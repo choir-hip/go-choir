@@ -112,6 +112,18 @@ sampled here), and the processor being busy with the on-device models at
 launch (one of nine dropped turns had model-runtime lines beside it, eight
 did not).
 
+## A fourth source, once (run 1128m, main 03d285d94)
+
+In seven signed-in runs since the budgets, one overrun: `paperFront`, the
+front page's read, took 104.1 ms against 100. It is a resource, not a
+mutation, and Exact asked it again by itself 250 ms of drive time later ("a
+turn over its budget, asked again"), so nothing was lost; the proof still
+fails on the line, as it should. In the trace the lines just before it are the
+run sheet's save of a 60,227-character sheet, with its laps, on the same
+thread: consistent with a turn being charged for other work on its thread,
+and not shown to be that. No budget was raised for it: one more number
+raised without knowing where the time goes would be tuning.
+
 ## What was changed
 
 `turnBudgets` in `app.ts` gives the radio's hold and write 400 ms and sign-out
