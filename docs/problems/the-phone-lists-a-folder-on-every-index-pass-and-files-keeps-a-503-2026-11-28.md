@@ -1,0 +1,68 @@
+# The phone lists the imported folder on every index pass, and Files keeps a 503 on the screen
+
+Standing: governing | kind: happened | settled-by: run 1128k of mobile/scripts/proof-real.sh on main 7dd0bfde3 and Node B's access log for that run, read 2026-11-28; nothing fixed
+
+Two defects seen in one signed-in proof run. Neither is new with the commit
+the run was on.
+
+## 1. A folder list on every index pass
+
+### Problem
+
+In one run of about 75 minutes the app asked the server for the folder
+`/Imported documents` 113 times: 111 answers of 404 (the drill account has no
+such folder), one 502 and one 503. In the stretch read closely, 18:46:45Z to
+18:48:42Z, it asked twelve times, about every eight to ten seconds.
+
+### Evidence
+
+Node B's access log, 18:20Z to 19:40Z on 2026-11-28, by path and status:
+`/api/files/Imported%20documents` 404: 111; `/api/files` 200: 25.
+
+In code: the search index's runtime reads every document source on each pass
+and on each ask (`mobile/AutoradioLab/retrieval-run.ts`, `refresh`, called
+from `pass` and `serve`). The imported documents' source starts a new folder
+list each time it is read unless one is already in flight
+(`imported-source.ts:13-25`), and that list is a network read
+(`imported-search.ts:39`, `imported.ts:113-122`). So every pass and every ask
+costs a request, for as long as the app runs, whether the folder exists or
+not.
+
+### Belief
+
+The source was written to never block an ask on the network, and it does not.
+What it lacks is any memory that it just looked. A folder changes when the
+person imports or removes a document on this phone, when the account changes,
+or when another device changes it: none of those is "an index pass ran".
+
+Not measured: how often a pass runs on a phone in ordinary use, and what
+kicks it every few seconds in the proof.
+
+## 2. Files shows "Could not read your files." and stays there
+
+### Problem
+
+At 18:46:24Z the server answered one `GET /api/files` with a 503 in 0 ms. The
+Files page showed "Could not read your files." and still showed it two
+minutes later in the run's screenshot; the next request for the root came at
+18:49:16Z, after the page was left and opened again, and was a 200.
+
+### Evidence
+
+The run's screenshot `real-09-files-root.png`; the check `files: root listing`
+failed; the access log has one 503 for `/api/files` and one for the imported
+folder in the same second, and 25 answers of 200 for the root before and
+after.
+
+### Belief
+
+Two things, separately. Why the server answered 503 for that second is not
+known (a 0 ms answer is the proxy's own, not the computer's; not
+investigated). And the page treats one refused read as final: it does not ask
+again while it is open, so a one-second fault becomes an error the person
+must leave the page to clear.
+
+## Remaining error
+
+Neither is fixed. The cause of the 503 is not known. Whether other pages keep
+a single 5xx the same way is not checked.
