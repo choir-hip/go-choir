@@ -92,3 +92,17 @@ the paper is back within fifteen minutes of credit being added. Still open:
 the credit itself (the owner's act), telling the owner the hour it starts, and
 whether the callers should treat the held answer differently from a failed
 score.
+
+## After the deploy (2026-11-28)
+
+The fix was deployed at 19:50:59Z (39efe12cc). With the provider still
+refusing, the gateway made four calls in nine minutes (19:51, 19:52, 19:56,
+20:00), each opening a longer hold, against about 130 in the ten minutes
+before. The owner added credit at about 20:02Z; the probe at 20:08Z was
+answered and 178 calls succeeded in the rest of that hour. Judgment was down
+from 14:30Z to 20:08Z, five hours and thirty-eight minutes.
+
+Still open: nothing tells the owner when it starts; what the paper showed a
+reader in those hours was not read; and the front-importance caller sends many
+twelve-question calls in the same second, which the one-context rule for Jev
+calls reads as a defect of its own (not examined here).
