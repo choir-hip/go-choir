@@ -34,6 +34,8 @@ setup() { # name
   # sqlite3 ".backup 'path'": make the file and note the order in $LOG/order.
   cat > "$R/bin/sqlite3" <<EOF
 #!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$R/log/sqlite-argv"
+case "\$*" in *account_deletions*) [ -f "$R/deletions-count" ] || exit 1; cat "$R/deletions-count"; exit 0 ;; esac
 dest="\${2#.backup \'}"; dest="\${dest%\'}"
 printf 'sqlite3 %s\n' "\$(basename "\$dest")" >> "$R/log/order"
 printf 'SQLITE\n' > "\$dest"
@@ -79,9 +81,39 @@ check "the ledger is copied after auth.db is backed up" \
 check "the ledger line count is logged (hashes only, never a user)" "$(grep -q 'ledger copied: 2 lines' <<<"$OUT"; echo $?)"
 
 # 3: no ledger yet.
-setup without; run
+setup without; printf '0\n' > "$R/deletions-count"; run
 check "no ledger yet: the run still exits 0" "$([ "$RC" = 0 ]; echo $?)"
 check "no ledger yet: the run says so" "$(grep -q 'no deletion ledger yet' <<<"$OUT"; echo $?)"
+
+# 5 to 8: "no ledger" is recorded as a fact only when auth.db agrees (2026-11-28: the
+# restore drill could not tell "no deletion ever" from "the ledger was lost").
+#  5. No ledger and auth.db counts no deletion: a marker file travels with the run.
+#  6. No ledger and auth.db counts deletions: the ledger is lost. No marker; the run is partial.
+#  7. No ledger and auth.db cannot be asked: no marker (the drill then fails, as before); the run goes on.
+#  8. A ledger appears after a marker was staged: the marker is removed.
+#  9. The live ledger is gone but an earlier run staged one: no marker; the run is partial.
+MARK="account-deletion-ledger.none"
+setup zero; printf '0\n' > "$R/deletions-count"; run
+check "no ledger, no deletion in auth.db: exit 0" "$([ "$RC" = 0 ]; echo $?)"
+check "no ledger, no deletion in auth.db: the marker is in staging when restic runs" "$(grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+printf '{"user_hash":"aaaa","job_id":"job-1"}\n' > "$LEDGER"; run
+check "a ledger after a marker: the marker is gone when restic runs" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+check "a ledger after a marker: the ledger is staged" "$(grep -q account-deletion-ledger.jsonl "$R/log/staged-at-backup"; echo $?)"
+rm -f "$LEDGER"; run
+check "the live ledger gone after one was staged: partial" "$([ "$RC" = 3 ]; echo $?)"
+check "the live ledger gone after one was staged: no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+check "the live ledger gone after one was staged: it says so" "$(grep -q 'ledger is gone' <<<"$OUT"; echo $?)"
+
+setup lost; printf '2\n' > "$R/deletions-count"; run
+check "no ledger but auth.db counts deletions: partial" "$([ "$RC" = 3 ]; echo $?)"
+check "no ledger but auth.db counts deletions: no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+check "no ledger but auth.db counts deletions: it says so" "$(grep -q 'records 2 account deletion' <<<"$OUT"; echo $?)"
+
+setup unasked; run
+check "auth.db cannot be asked: exit 0" "$([ "$RC" = 0 ]; echo $?)"
+check "auth.db cannot be asked: no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+
+check "auth.db's copy is asked immutable (no -shm or -wal left to travel)" "$(grep -q 'immutable=1' "$R/log/sqlite-argv"; echo $?)"
 
 # 4: a ledger that cannot be read.
 setup unreadable

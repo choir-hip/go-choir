@@ -191,6 +191,18 @@ delete window closing.
 During the pg piece Node B's disk went from 79% to 84% and returned to 81%
 within minutes: a 23 GiB restore is a tenth of what is free.
 
+The deletions false alarm has a fix: [the backup records that no account
+deletion has begun](../changes/2026-11-28-the-backup-records-that-no-account-deletion-has-begun.md).
+While checking it, the lead ran a read-only `sqlite3` query on the staged
+`auth.db` on Node B at 23:10Z, which left an `auth.db-shm` and an empty
+`auth.db-wal` beside it in the backup's staging folder. Both were removed
+within a minute and the backup had not run in between. A read-only open of a
+WAL database writes those files; the fix opens the copy immutable for that
+reason.
+
+Also seen: `scripts/off-host-backup-shards-test.sh` fails three checks on the
+Mac, on main as well as in the lane. Not examined.
+
 ## Where the documents disagree
 
 - `docs/node-a-shared-host.md` says Node A carries only the builder; the

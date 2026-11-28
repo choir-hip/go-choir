@@ -469,15 +469,33 @@ stage() {
   # a ledger that stayed here would be lost with the host, and every account
   # purged since the restored snapshot would come back unnoticed (privacy
   # policy, "backups"; scripts/off-host-restore-drill.sh piece "deletions").
-  local ledger="$ROOT/auth/account-deletion-ledger.jsonl"
+  # "No ledger" travels too, as a marker file, and only when this run's copy of
+  # auth.db counts no deletion: a restore drill must tell "no deletion has ever
+  # begun" from "the ledger was lost" (2026-11-28: it could not, and failed on a
+  # host that had never deleted an account). A ledger that is gone while auth.db
+  # counts deletions, or while an earlier run's copy is still in staging, is a
+  # lost ledger: no marker, and the run is partial. When auth.db cannot be asked
+  # there is no marker either, and the drill fails as it did before.
+  # The copy is opened immutable: a plain or read-only open of a WAL database
+  # writes -shm and -wal files beside it, and those would travel in the snapshot
+  # (seen on Node B, 2026-11-28).
+  local ledger="$ROOT/auth/account-deletion-ledger.jsonl" none="$STAGING/sqlite/account-deletion-ledger.none" n
+  rm -f "$none"
   if [ -e "$ledger" ]; then
     if cp "$ledger" "$STAGING/sqlite/account-deletion-ledger.jsonl" 2>/dev/null; then
       log "deletion ledger copied: $(grep -c '' "$STAGING/sqlite/account-deletion-ledger.jsonl") lines"
     else
       err "the deletion ledger could not be copied; a restore could bring deleted accounts back unnoticed"; ok=1
     fi
+  elif [ -e "$STAGING/sqlite/account-deletion-ledger.jsonl" ]; then
+    err "the deletion ledger is gone from the host, and an earlier run copied one; that copy still travels, and a restore could bring back accounts deleted since it"; ok=1
+  elif [ -f "$STAGING/sqlite/auth.db" ] && n="$(sqlite3 "file:$STAGING/sqlite/auth.db?immutable=1" "select count(*) from account_deletions" 2>/dev/null)" && [ "$n" = 0 ]; then
+    printf 'no account deletion had begun at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$none"
+    log "no deletion ledger yet (no account deletion has begun); recorded for the restore drill"
+  elif [ -n "${n:-}" ] && [ "$n" -gt 0 ] 2>/dev/null; then
+    err "there is no deletion ledger, and auth.db records $n account deletion(s); a restore could bring deleted accounts back unnoticed"; ok=1
   else
-    log "no deletion ledger yet (no account deletion has begun)"
+    log "no deletion ledger yet, and auth.db could not be asked whether a deletion has begun; nothing recorded"
   fi
   # Reflink clones are atomic per file: a crash-consistent image. They pin
   # copy-on-write extents while they exist; the EXIT trap removes them.

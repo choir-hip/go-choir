@@ -40,7 +40,7 @@ st=/var/lib/go-choir/offhost-backup/staging/sqlite
 mkdir -p "\$target\$st"
 case "\$snap" in
   OLD) printf 'OLD-AUTH\n' > "\$target\$st/auth.db"; printf '{"user_hash":"h1","job_id":"j1"}\n' > "\$target\$st/account-deletion-ledger.jsonl" ;;
-  latest) printf 'NEW-AUTH\n' > "\$target\$st/auth.db"; [ -z "\${FAKE_NO_LEDGER:-}" ] && printf '{"user_hash":"h1","job_id":"j1"}\n{"user_hash":"h2","job_id":"j2"}\n' > "\$target\$st/account-deletion-ledger.jsonl" ;;
+  latest) printf 'NEW-AUTH\n' > "\$target\$st/auth.db"; [ -z "\${FAKE_NO_LEDGER:-}" ] && printf '{"user_hash":"h1","job_id":"j1"}\n{"user_hash":"h2","job_id":"j2"}\n' > "\$target\$st/account-deletion-ledger.jsonl"; [ -n "\${FAKE_MARKER:-}" ] && printf 'no account deletion had begun at 2026-11-28T05:05:00Z\n' > "\$target\$st/account-deletion-ledger.none" ;;
 esac
 exit 0
 EOF
@@ -78,5 +78,15 @@ check "nothing found: exit 0" "$([ "$RC" = 0 ]; echo $?)"
 setup noledger; run OLD FAKE_NO_LEDGER=1
 check "no ledger in the repository: the drill fails (not green)" "$([ "$RC" != 0 ]; echo $?)"
 check "no ledger in the repository: it says so" "$(printf '%s' "$OUT" | grep -q 'no deletion ledger'; echo $?)"
+
+# 6. No ledger, and the newest snapshot says none had begun (the backup writes that only
+#    when its auth.db counts no deletion): nothing can be restored by mistake. It passes and says why.
+# 7. A ledger AND a stale marker: the ledger is read; the marker is ignored.
+setup marker; run OLD FAKE_NO_LEDGER=1 FAKE_MARKER=1
+check "no ledger, and the newest snapshot records none had begun: exit 0" "$([ "$RC" = 0 ]; echo $?)"
+check "no ledger, marker: it says why" "$(printf '%s' "$OUT" | grep -q 'no account deletion had begun'; echo $?)"
+check "no ledger, marker: the check was not run on nothing" "$(! grep -q '^auth ' "$R/log/argv"; echo $?)"
+setup both; run OLD FAKE_MARKER=1 FAKE_FOUND=1
+check "a ledger and a marker: the ledger is read and the finding stands" "$([ "$RC" = 1 ]; echo $?)"
 
 [ "$fails" = 0 ] && echo "all ok" || { echo "$fails failed"; exit 1; }

@@ -229,12 +229,23 @@ deletions)
   restic --no-lock restore latest --target "$D/rl" --include "$ST/account-deletion-ledger.jsonl" >"$D/restore.log" 2>&1 \
     || { echo "restore of the newest ledger failed: $(tail -c 400 "$D/restore.log")"; exit 1; }
   [ -f "$D/r$ST/auth.db" ] || { echo "snapshot $SNAP holds no auth.db"; exit 1; }
-  [ -f "$D/rl$ST/account-deletion-ledger.jsonl" ] \
-    || { echo "no deletion ledger in the newest snapshot: a restore now would bring back every account deleted since $SNAP unnoticed"; exit 1; }
+  if [ ! -f "$D/rl$ST/account-deletion-ledger.jsonl" ]; then
+    # No ledger is right only when the newest run recorded that none had begun
+    # (off-host-backup.sh writes the marker only when its auth.db counts no
+    # deletion). Then no snapshot can hold an account that was since deleted.
+    restic --no-lock restore latest --target "$D/rl" --include "$ST/account-deletion-ledger.none" >"$D/restore.log" 2>&1 || true
+    if [ -s "$D/rl$ST/account-deletion-ledger.none" ]; then
+      echo "no deletion ledger, and the newest snapshot records why: $(head -c 200 "$D/rl$ST/account-deletion-ledger.none" | tr -d '\n')"
+      rm -rf "$D/r" "$D/rl"
+    else
+      echo "no deletion ledger in the newest snapshot: a restore now would bring back every account deleted since $SNAP unnoticed"; exit 1
+    fi
+  else
   rc=0
   "$AUTHBIN" deletion-restore-check -db "$D/r$ST/auth.db" -ledger "$D/rl$ST/account-deletion-ledger.jsonl" || rc=$?
   rm -rf "$D/r" "$D/rl"
   [ "$rc" = 0 ] || { echo "deletion-restore-check exited $rc (1: restored accounts whose deletion was finished; 2: unreadable)"; exit "$rc"; }
+  fi
   ;;
   *) echo "piece is tape, dolt, image, snap, pg or deletions" >&2; exit 2 ;;
 esac
