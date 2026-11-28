@@ -115,3 +115,48 @@ sign-out.
   air was 311 and then 306 seconds long and the window is 300, so one entry
   began where the check wants three. The native console has no line for
   speech heard, so the check cannot tell this from silence.
+
+## Options for a cheaper save
+
+Read from the code on 2026-11-28; nothing here was built or run on a simulator. The lap marks that will say where the time goes in the app's engine (`place:`, `save:`, `hold:`, `signout:` lines, landed with the change `docs/changes/2026-11-28-the-listening-path-ends-its-turn-per-placement.md`) have not been read yet.
+
+### What a placement does (`runsheet-store.ts`, `runsheet-model.ts`)
+
+1. `run()` bounds the op, then `apply()`. `apply()` begins with `structuredClone(sheet)`: the whole sheet is copied for every op, then changed, then `trimTail`, then `applied_ops` gets the new id.
+2. A phone's own op (`place` by the listening path, a skip, a report) is pushed to `pending` and `flush()` posts it; the desk's (`applyFromDesk`) is not pending.
+3. `void this.save()` writes `JSON.stringify({ sheet, pending, epoch })`: the whole sheet, every time.
+4. `onChange` runs the director's `storeChanged` (a `reconcile` over the sheet, then `aheadChanged`, which queues `keepHeld`, which can call the deck).
+
+There is no journal of the sheet's ops and no snapshot-plus-log. `pending` is the nearest thing (ops the server has not answered, bounded at 2,000, each carrying its whole entry) but it is dropped as the server answers and is not a record of the sheet. `DeckJournal` is the Android deck's own audio journal (native, `docs/changes.md`), a different thing. Nothing unwired exists to adopt.
+
+### What is saved, and how big
+
+The file holds `sheet` (every entry, whole), `pending` and the epoch. The sheet keeps: every entry ahead and on air, up to 50 ended entries (`Bounds.maxTail`, `trimTail`), each with its `text` (up to 8 KB, `maxTextBytes`), up to 12 cites, a forecast and the ended record; and `applied_ops`, the last 512 op ids. There are no sentences or per-block data on the sheet: the stories' words are the `text` field, one string. A listening-only entry (`paperStory`) carries no text, so a sheet of those is small; a desk's entries carry their text, and the ended ones keep it too, which is the larger part of what is saved. Sizes of the fixture below: 50 ended and 20 ahead entries with 4 KB text and three cites each, 512 op ids: 305 KB; with 50 ended and 90 ahead: 603 KB; 200 pending place ops without text add 84 KB. The text bodies are about 90 percent of it.
+
+### How often `save()` serialises
+
+`save()` stringifies at once when no write is in flight; a call made while one is in flight only marks it dirty, and ONE more stringify follows when the write resolves (`saveDirty`). So a turn of several placements with no yield between serialises twice (the first, and one for the rest), and each placement that finds its predecessor's write resolved serialises again: with an end of turn after each placement (the desk's path, and now the listening path), about once per placement. `acknowledge()` and the restore also call `save()`.
+
+### Bun ratios of one placement (not Hermes)
+
+Fixture: `RadioRuntime` over the real `RunSheetStore`, a sheet built as above (the way `runsheet-store.test.ts` builds entries, scaled up), 100 to 200 runs of each step on the Mac, in Bun:
+
+| Sheet | clone | `apply` | `JSON.stringify` | `JSON.parse` | `onChange` | place + save + onChange |
+| --- | --- | --- | --- | --- | --- | --- |
+| 305 KB, 0 pending | 0.19 ms | 0.19 ms | 0.065 ms | 0.126 ms | about 0.002 ms | 0.19 ms |
+| 389 KB, 200 pending | 0.23 ms | 0.25 ms | 0.127 ms | 0.31 ms | about 0 ms | 0.22 ms |
+| 603 KB, 0 pending | 0.50 ms | 0.36 ms | 0.12 ms | 0.19 ms | about 0.001 ms | 0.35 ms |
+
+In Bun the clone inside `apply` costs about three times the stringify, and the two together are most of a placement; `onChange` over this sheet is close to nothing (an empty director; with a live one it also reaches the deck). The memory write in this fixture is free. **These ratios may not hold in Hermes**: Bun's `structuredClone` and `JSON.stringify` are native code, while Hermes is an interpreter and Exact may provide its own clone, so either could be far more or less than here. The measured 50 to 63 ms per placement in the app is 200 to 300 times the Bun figure, which is only a sign that the engine is the cost, not which step. The marks decide.
+
+### Options (none built)
+
+1. **Trim what is stored.** Keep the text only of entries ahead or on air; an ended entry's text is never read again (check the readers of `Sheet.entries[].text` first). That would cut about 60 percent of the 305 KB sheet (50 of the 70 texts) and does not change the number of saves. Risk: a restore or the "previous" op needs an ended entry's words (`previous` returns the entry before, `runsheet-store.test.ts` 16); the server's sheet carries the same field and the two must stay equal in what the reducer reads.
+2. **Save once per answer, not per placement.** A save at the end of the desk's or the listening stretch, and at each other mutation's end, instead of in `run()`. That turns about N serialisations per stretch into one. Risk: an answer dropped or let go before its save loses every placement in it from the file (not from the server for the phone's own ops, which are `pending` in memory only until saved too); a crash restart already drops in-flight work, so the loss is of entries the desk could write again, but a listener's own act in the same turn is lost with it. Needs a save in a `finally` and in sign-out's path.
+3. **An append-only op log with a periodic snapshot.** Write each applied op as one small line and a snapshot every N ops or at a launch; restore reads the snapshot and replays the lines through `apply` (the reducer is already pure and replayable, and `applied_ops` makes a replay safe). That turns a placement's write into the size of the op. Risk: it is a new durable format with its own corruption and wipe cases (the sign-out list `wipedPaths` and the stale-file rules), `Storage` is whole-file `write`/`read` now so an append needs a new storage call or a file per op, and the cost of `structuredClone` in `apply` is not touched by it.
+
+Also not in any option and probably the larger part per the Bun ratios: `apply` clones the whole sheet to change one entry. A reducer that copies only the entries array (entries are replaced, not edited in place, if `perform` is checked to keep that) would cut the clone to a shallow copy. That is a change to the reducer and needs its own review.
+
+### What this does not settle
+
+Which of clone, stringify, write or onChange the 50 ms is in Hermes. The options above are ordered by what the code says, not by a measure in the app. They should wait for the marks.
