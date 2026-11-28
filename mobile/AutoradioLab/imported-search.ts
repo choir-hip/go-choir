@@ -36,7 +36,7 @@ export async function importedDocs(storage: Storage | undefined, net: F.Net = F.
   if (!storage) return [];
   const out: Doc[] = [];
   let budget = MAX_PARTS;
-  for (const e of await entriesOf(net).catch(() => [])) {
+  for (const e of await entriesOf(net)) {          // a failed list throws (a missing folder is already an empty list): the source keeps what it held and tries again (imported-source.ts)
     if (budget <= 0) break;
     const t = await kept(e, storage);
     const d = t ? docOf(e, t) : null;

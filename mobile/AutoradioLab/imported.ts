@@ -211,6 +211,7 @@ const listing = (rows: ImportedList['rows'], message = '', status?: string): Imp
 });
 
 export async function importedList(_at: string, storage?: Storage, net: F.Net = F.realNet, message = ''): Promise<ImportedList> {
+  F.folderChanged();                    // the page is read: the search's copy of the folder is read again at its next read (imported-source.ts)
   try {
     const docs = await entries(net);
     const p = await loadPlaces(storage);

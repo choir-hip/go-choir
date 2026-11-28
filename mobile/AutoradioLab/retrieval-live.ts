@@ -12,6 +12,7 @@ import { Retrieval, nativeEmbedder, parseAsk, launcherSearch, registerSearchProv
 import { onSignOut, type Row } from './search.ts';
 import { contentDocs } from './content-run.ts';
 import { importedDocs } from './imported-search.ts';
+import { onFolderChange } from './files.ts';
 import { ImportedSource } from './imported-source.ts';
 
 /** The one runtime of the process. Document sources register here (`live.setDocSource`: the content store and the imported documents, both wired just below). */
@@ -36,8 +37,9 @@ onTestSearch(async (query) => {
 
 // The document sources: the phone's content store (content-run.ts) and the imported documents the phone holds the text of (imported-search.ts). Both read through the runtime's storage.
 live.setDocSource('store', () => contentDocs(live.storage));
-const importedSource = new ImportedSource(() => importedDocs(live.storage), () => accountGeneration(), () => live.kick());   // never awaited on an ask: the folder list is a network read (imported-search.ts)
+const importedSource = new ImportedSource(() => importedDocs(live.storage), () => accountGeneration(), () => live.kick(), () => clock.ms);   // never awaited on an ask: the folder list is a network read (imported-search.ts)
 live.setDocSource('imported', () => importedSource.docs());
+onFolderChange(() => importedSource.invalidate());   // an import or removal here, or the Imported documents page opened: the folder is listed again at the next read
 // Sign-out: the copy of the imported titles goes, and the warm-up runs again for the next account (the runtime's own reset empties its index and vectors).
 onSignOut(() => { importedSource.reset(); warmed = false; });
 // The launcher's local rows for imported documents: their titles, from the copy the index last read (the index is built before any search is useful).

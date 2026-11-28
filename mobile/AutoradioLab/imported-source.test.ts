@@ -2,6 +2,10 @@
 //  X1 docs() answers at once with what the source last read, whatever the loader is doing; the first call starts one read in the background.
 //  X2 one read at a time: calls while a read is in flight start no second one; a read that finds a change calls `changed` once.
 //  X3 a read that fails keeps what was held; a read that lands after the account moved is dropped.
+// The folder is listed only when something that can change it has happened (docs/problems/the-phone-lists-a-folder-on-every-index-pass-and-files-keeps-a-503-2026-11-28.md, defect 1):
+//  X4 N reads in a row make one load (a folder that answered empty is remembered the same way).   X5 an invalidation (an import or removal here, the Imported page opened) makes the next read load, once.
+//  X6 five minutes after the last load one more read loads (another device may have changed the folder); 4 min 59 s does not.   X7 a change of account generation loads on the next read and shows nothing of the old account.
+//  X8 a load that throws is tried again on the next read but not within 15 s of the failure, and keeps what was held.   X9 an invalidation that arrives while a load is running is not lost.
 import { describe, expect, test } from 'bun:test';
 import { ImportedSource } from './imported-source.ts';
 import type { Doc } from './search.ts';
@@ -12,7 +16,7 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 describe('the imported documents source', () => {
   test('X1 a loader that never answers does not hold the answer', async () => {
     let started = 0;
-    const s = new ImportedSource(() => { started++; return new Promise<Doc[]>(() => undefined); }, () => 0, () => undefined);
+    const s = new ImportedSource(() => { started++; return new Promise<Doc[]>(() => undefined); }, () => 0, () => undefined, () => 0);
     const t = performance.now();
     expect(await s.docs()).toEqual([]);
     expect(await s.docs()).toEqual([]);
@@ -25,8 +29,9 @@ describe('the imported documents source', () => {
     await s.docs(); await s.docs();
     release([d('a')]); await tick();
     expect(changed).toBe(1);
-    expect((await s.docs()).map((x) => x.id)).toEqual(['a']);        // held now; this call also starts the next read
-    expect(n).toBe(2);
+    expect((await s.docs()).map((x) => x.id)).toEqual(['a']);        // held now; no next read starts (X4)
+    expect(n).toBe(1);
+    s.invalidate(); await s.docs(); expect(n).toBe(2);
     release([d('a')]); await tick();
     expect(changed).toBe(1);                                         // nothing changed
   });
@@ -41,5 +46,61 @@ describe('the imported documents source', () => {
     const late = new ImportedSource(async () => { await tick(); return [d('z')]; }, () => gen, () => undefined);
     await late.docs(); gen++; await tick(); await tick();
     expect(await late.docs()).toEqual([]);
+  });
+});
+
+describe('the imported documents source lists the folder only when it can have changed', () => {
+  const R = 300_000, RETRY = 15_000;
+  const rig = (docs: Doc[] = [d('a')]) => {
+    const r = { t: 1_000, gen: 0, loads: 0, fail: false, docs, changed: 0 };
+    const s = new ImportedSource(async () => { r.loads++; if (r.fail) throw new Error('down'); return r.docs; }, () => r.gen, () => { r.changed++; }, () => r.t);
+    return { r, s };
+  };
+  test('X4 reads in a row make one load, an empty folder included', async () => {
+    const { r, s } = rig();
+    for (let i = 0; i < 10; i++) { await s.docs(); await tick(); r.t += 8_000; }
+    expect(r.loads).toBe(1);
+    const e = rig([]);
+    for (let i = 0; i < 10; i++) { await e.s.docs(); await tick(); e.r.t += 8_000; }
+    expect(e.r.loads).toBe(1);
+  });
+  test('X5 an invalidation makes the next read load, once', async () => {
+    const { r, s } = rig();
+    await s.docs(); await tick(); await s.docs(); await tick(); expect(r.loads).toBe(1);
+    s.invalidate(); await s.docs(); await tick(); await s.docs(); await tick();
+    expect(r.loads).toBe(2);
+  });
+  test('X6 five minutes after the last load one more read loads', async () => {
+    const { r, s } = rig();
+    await s.docs(); await tick();
+    r.t += R - 1; await s.docs(); await tick(); expect(r.loads).toBe(1);
+    r.t += 1; await s.docs(); await tick(); expect(r.loads).toBe(2);
+    await s.docs(); await tick(); expect(r.loads).toBe(2);
+  });
+  test('X7 a new account generation loads on the next read and shows nothing of the old one', async () => {
+    const { r, s } = rig();
+    await s.docs(); await tick(); expect((await s.docs()).length).toBe(1);
+    r.gen++; r.docs = [];
+    expect(await s.docs()).toEqual([]); await tick();
+    expect(r.loads).toBe(2);
+  });
+  test('X8 a load that throws is tried again on the next read, but not within 15 s', async () => {
+    const { r, s } = rig();
+    await s.docs(); await tick(); expect((await s.docs()).length).toBe(1);
+    r.fail = true; r.t += R; await s.docs(); await tick(); expect(r.loads).toBe(2);       // due, and it fails
+    r.t += 1_000; await s.docs(); await tick(); expect(r.loads).toBe(2);                   // too soon
+    r.t += RETRY - 1_000 - 1; await s.docs(); await tick(); expect(r.loads).toBe(2);
+    r.t += 1; r.fail = false; await s.docs(); await tick(); expect(r.loads).toBe(3);       // 15 s after the failure
+    expect((await s.docs()).length).toBe(1);
+    await s.docs(); await tick(); expect(r.loads).toBe(3);                                 // and it is remembered again
+    const f = rig();
+    f.r.fail = true; await f.s.docs(); await tick(); await f.s.docs(); expect(f.r.loads).toBe(1);   // a first load that fails is not repeated at once either
+    f.r.t += RETRY; await f.s.docs(); await tick(); expect(f.r.loads).toBe(2);
+  });
+  test('X9 an invalidation during a load is not lost', async () => {
+    let release: (v: Doc[]) => void = () => undefined; let loads = 0;
+    const s = new ImportedSource(() => { loads++; return new Promise<Doc[]>((r) => { release = r; }); }, () => 0, () => undefined, () => 1_000);
+    await s.docs(); s.invalidate(); release([d('a')]); await tick();
+    await s.docs(); expect(loads).toBe(2);
   });
 });

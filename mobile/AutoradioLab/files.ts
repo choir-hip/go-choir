@@ -75,6 +75,12 @@ async function reading<T>(ask: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Something on the computer's files may have changed (a write through this client succeeded, or a page that lists a folder was opened): a cache of a listing (the search's imported documents source) asks again at its next read. */
+const folderListeners = new Set<() => void>();
+export function onFolderChange(fn: () => void): () => void { folderListeners.add(fn); return () => { folderListeners.delete(fn); }; }
+export function folderChanged(): void { for (const f of [...folderListeners]) { try { f(); } catch { /* a listener never breaks a write */ } } }
+const wrote = async (p: Promise<unknown>): Promise<void> => { await p; folderChanged(); };
+
 function choirBackend(net: Net): Backend {
   return {
     async list(path) {
@@ -90,10 +96,10 @@ function choirBackend(net: Net): Backend {
     },
     async fetch(path) { return (await reading(() => net.bytes(route(path), { query: { disposition: 'inline' } }))).bytes; },
     async download(path, dest, storage) { return (await net.toFile(route(path), dest, { query: { disposition: 'inline' } }, storage)).bytes; },   // not asked again: a failed download of a big file is the person's to repeat
-    async put(path, bytes) { await net.json(route(path), { method: 'PUT', body: bytes, headers: { 'content-type': M.mimeOf(M.nameOf(path)) } }); },
-    async mkdir(path) { await net.json(route(path), { method: 'POST' }); },
-    async remove(path) { await net.json(route(path), { method: 'DELETE' }); },
-    async move(from, to) { await net.json(route(from), { method: 'PATCH', body: { move_to: to } }); },
+    async put(path, bytes) { await wrote(net.json(route(path), { method: 'PUT', body: bytes, headers: { 'content-type': M.mimeOf(M.nameOf(path)) } })); },
+    async mkdir(path) { await wrote(net.json(route(path), { method: 'POST' })); },
+    async remove(path) { await wrote(net.json(route(path), { method: 'DELETE' })); },
+    async move(from, to) { await wrote(net.json(route(from), { method: 'PATCH', body: { move_to: to } })); },
   };
 }
 

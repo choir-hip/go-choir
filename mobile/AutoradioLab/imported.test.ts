@@ -82,6 +82,7 @@ const PDF = 'First line\nsecond line\n\nNew paragraph here\f\fThird page text';
 const BOOK = '# One\n\nThe *lantern* was lit.\n\nThe harbour at dawn.\n\n# Two\n\nQuoted words here.\n';
 const id = M.idOf;
 beforeEach(() => {
+  F.retry.sleep = async () => {};
   I.forget(); F.forget(); calls = []; downloads = []; files.clear(); sizes.clear(); folder = null; texts = new Map(); fail = null;
 });
 const list = () => I.importedList('imported:', storage, net);
@@ -281,6 +282,24 @@ describe('I16 the search sees the documents the phone holds the text of', () => 
     expect(docs[0]).toMatchObject({ kind: 'document', address: 'doc:' + id('b.epub'), source: 'Imported documents' });
     expect(docs[0].parts!.map((p) => [p.label, p.block])).toEqual([['chapter 1: One', 0], ['chapter 2: Two', 3]]);
     expect(await S.importedDocs(undefined, net)).toEqual([]);
+  });
+});
+
+describe('I21 what can change the folder is announced (the search source lists the folder again only then)', () => {
+  test('the Imported page being read, an import, and a Files-page write each say so; a failed write does not', async () => {
+    let n = 0; const off = F.onFolderChange(() => { n++; });
+    await list(); expect(n).toBe(1);
+    files.set('app:/tmp/picked/q.pdf', bytes(300)); texts.set('q.pdf', PDF);
+    n = 0; await I.importedAdd({ from: 'app:/tmp/picked/q.pdf', name: 'q.pdf' }, storage, net); expect(n).toBeGreaterThan(0);
+    n = 0; await F.fileDelete({ path: '/Imported documents/q.pdf' }, storage, net); expect(n).toBe(1);
+    n = 0; fail = (c) => (c.method === 'DELETE' ? Object.assign(new Error('x'), { status: 500 }) : null); await F.fileDelete({ path: '/Imported documents/q.pdf' }, storage, net); fail = null; expect(n).toBe(0);
+    off();
+  });
+  test('the search source lets a failed list through, so the source retries it, and still reads a missing folder as empty', async () => {
+    const S = await import('./imported-search.ts');
+    expect(await S.importedDocs(storage, net)).toEqual([]);                                                // 404: no folder, no documents
+    fail = () => Object.assign(new Error('x'), { status: 503 });
+    await expect(S.importedDocs(storage, net)).rejects.toBeDefined(); fail = null;
   });
 });
 
