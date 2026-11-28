@@ -23,7 +23,12 @@ list of missions and does not end. Its first station is
 document filter and a batched, timed landing (both proved 2026-11-27; its
 closing pass waits on the owner). Its third is
 [finishing the move to Exact](definitions/choir-finish-the-move-to-exact-2026-11-27.md),
-authored 2026-11-27 and not yet built. Its second station is the
+authored 2026-11-27 and at the floor it can reach without the owner
+(2026-11-28). Its fourth, by the owner's order of 2026-11-28, is
+[infrastructure after Exact](definitions/choir-infrastructure-after-exact-2026-11-28.md):
+Node A as a Choir host and the builder, the lander and Mike as VMs the
+platform places, before Autoradio's fixes and features; drafted, nothing
+built. Its second station is the
 standing metamission below, unchanged, until the owner rules on folding it
 in. The plan the campaign follows is [big-picture.md](big-picture.md), a
 draft; the owner's words behind it are in [inbox.md](inbox.md).

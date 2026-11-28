@@ -1,0 +1,120 @@
+# What the infrastructure mission starts from
+
+Standing: governing | kind: happened | settled-by: a read-only survey of this repository at origin/main ee507f492 and of the Mike repository on the lead's Mac, by a Sonnet investigator, 2026-11-28 | note: no live host was looked at; station I0 of the mission checks these against the hosts
+
+Read for
+[infrastructure after Exact](../definitions/choir-infrastructure-after-exact-2026-11-28.md).
+Each fact says what it rests on: a config file that is deployed or run, code,
+or a document's claim.
+
+## Node A
+
+- Declared in the Mike repository, `infra/node-a/` (config). Its
+  `configuration.nix` imports the builder key, Mike's workstation VMs, Mike's
+  vault, staging and gate, the backup target and the agents VM.
+- This repository keeps a stale copy of the backup module
+  (`nix/node-a-choir-backup-target.nix`). `docs/node-a-shared-host.md` says
+  this repository stopped deploying Node A on 2026-10-09 (document).
+- **Nix builder** (config): `nix/node-b.nix:3394-3418` names Node A as a build
+  machine with three jobs. With Node A away, Node B builds locally under a
+  6 to 7 GiB cap on its nix daemon (`nix/node-b.nix:3422-3425`).
+  `internal/builder/builder.go:104-110` turns the remote builder off for
+  guest-authored builds.
+- **Agents VM** (config): 8 cores, 10 GiB, a 128 GiB home. It holds the
+  owner's Claude login and a GitHub token. It is the default `LAND_VM` of
+  `scripts/land` and the "build VM" of `docs/current-architecture.md`.
+- **Runner VM**: a landing-test runner with no login or token, fed by a git
+  push into a bare mirror. It exists only on the unpushed Mike branch
+  `infra/node-a-in-line-2026-11-14`. A handoff note says that branch "equals
+  what node-a runs" (document). Not confirmed.
+- **Backup target** (config): a restic rest-server, append-only, with a weekly
+  prune window.
+- **Other tenants** (config): Mike's workstations `ws-owner`, `ws-03` and
+  `ws-04`, its vault, gate and staging stack.
+- **Memory**: about 40 GiB of guests configured on a 31.9 GiB host (the
+  out-of-memory problem record).
+
+## If Node A is down for a day
+
+- CI is unaffected: every workflow runs on GitHub-hosted runners
+  (`.github/workflows/ci.yml`), and the deploy reaches only Node B.
+- Deploys work, with builds on Node B.
+- Landing stops: `scripts/land` runs the suites over ssh on the VM; only
+  `--local` avoids it. The push to main is made from the lead's checkout.
+- The nightly backup fails and its six-hourly freshness unit goes red.
+
+## Backups
+
+- Node B runs restic over a restricted ssh forward to Node A
+  (`nix/node-b.nix:352-410`): dumps of the control and graph databases, the
+  tape, the sqlite stores and snapshots, and the disk images of the paper
+  computer and the owner computer only. The repository password is on Node B
+  and in the owner's offline copy.
+- Nightly at 02:30 UTC; `restic check` on a rotating subset on Sundays; a
+  prune on Sundays keeping two snapshot sets; freshness every six hours.
+- The only recorded restore drill is
+  `docs/reports/off-host-restore-drill-2026-10-20.md`, before the move to
+  PostgreSQL.
+- `docs/problems/offhost-backup-prune-has-failed-for-twelve-days-2026-11-20.md`:
+  the prune failed from 2026-11-15 and the repository reached 211 GiB of a
+  450 GiB quota. No record of a repair was found.
+- Provider keys were found in the backup; a test script excludes them; the
+  exclusion was not confirmed in a snapshot.
+- Mike's own backups are separate; where they go was not read.
+
+## VM kinds
+
+- `VMKind` has one value, interactive (`internal/vmctl/ownership.go:85-89`).
+  A VM's record requires a computer id, a user id, a desktop id and a
+  credential (`:92-195`). Ownership is one file, `ownerships.json`
+  (`cmd/vmctl/main.go:44`).
+- No code for a service VM exists, wired or unwired. "Leased leaf VM" is in
+  `docs/big-picture.md` only. Capsules are namespaces inside a guest, not VMs.
+- What pins a VM to a computer today: the ownership record and boot checks,
+  admission and warmness (`warmness_policy.go`), the route authority
+  (`route_authority.go`), deploy refresh (`deploy_refresh.go`), and proxy
+  checks of the kind (`api_key_computer_authority.go:80,133,443`,
+  `compute_status.go:351`, `tape_follow.go:110`).
+
+## Landing and building
+
+- `scripts/land` rebases lanes into a train, picks tests by the import graph
+  and runs them over ssh on `LAND_VM` in shards; `scripts/land-queue` handles
+  bad lanes. The suites need no secret when the mirror is used; the push
+  credential stays on the Mac.
+- CI's Nix prebuild and the deploy run on Node B through its gate.
+
+## Mike
+
+- A fork of an open legal-chat product: a Node backend with PostgreSQL 17, an
+  auth service, object storage, Redis, a worker and a frontend
+  (`docker-compose.yml`), each chat in a per-account workstation VM, and a
+  vault of about 1,960 lines of TypeScript.
+- Paused. 494 commits ahead of and 362 behind its upstream at 2026-10-30.
+- `ws-03` and `ws-04` were assigned to accounts on 2026-10-13 (handoff note).
+
+## A host, in code
+
+There is no host record, host key or writer lease
+(`internal/objectgraph/writer.go:75` is a record issuer). Single-host
+assumptions found: `nix/node-b.nix:658` (host name), `:243-244` (PostgreSQL on
+localhost), `:360` (one backup host); `cmd/vmctl/main.go:44`;
+`internal/vmctl/ownership.go` (no host field);
+`internal/proxy/execution_identity.go:78-125`; CI's one deploy host and key;
+`.github/scripts/node-b-ci-deploy`.
+
+## Where the documents disagree
+
+- `docs/node-a-shared-host.md` says Node A carries only the builder; the
+  config also runs the agents VM, the backup target and Mike's stack.
+- `docs/system-map.md` calls the backup's state open; `nix/node-b.nix` has it
+  enabled.
+- The report of 2026-11-28 first called Node A the CI runner; corrected.
+
+## Not known
+
+Whether the runner VM is deployed or used. Node A's live memory and disk.
+Whether a backup has run since 2026-11-23, whether the prune works, and
+whether anything would restore. Where Mike's backups go. Whether `ws-03` and
+`ws-04` hold real data. Mike's real memory use, and any limit a Choir VM
+puts on memory.

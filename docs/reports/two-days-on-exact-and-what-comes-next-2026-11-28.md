@@ -60,7 +60,7 @@ But the same draft has a table of versions, and the campaign file follows that t
 
 So what you asked for today is what your own words already said, and not what the table says. I read your instruction as this order: finish Exact, then the infrastructure, then back to Autoradio fixes and features. I will record today's words in the inbox and move that row in the campaign to sit right after Exact. I have not pushed that yet, only because a landing is in flight and I do not push docs under it.
 
-The draft also names what must come before Node A changes role. The backup target moves to a third place, because Node A is where backups go today. Node A's system configuration moves out of the Mike repository. And the two workstations that hold account data are decided. Node A today is also the builder, the agents machine and the continuous integration runner. So the first design question is how it changes role without the landing path going down.
+The draft also names what must come before Node A changes role. The backup target moves to a third place, because Node A is where backups go today. Node A's system configuration moves out of the Mike repository. And the two workstations that hold account data are decided. Node A today is also the builder and the agents machine that landings run their tests on. So the first design question is how it changes role without the landing path going down. (Corrected the same day: an earlier text called Node A the continuous integration runner. The checks on a pushed commit run on GitHub's machines; Node A runs the tests a landing makes before it pushes.)
 
 ## What comes next
 

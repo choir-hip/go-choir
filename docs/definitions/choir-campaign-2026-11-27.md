@@ -27,6 +27,12 @@ metamission:
     status: working
     depends_on: []
     note: 'finishing the move of the phone app to Exact on a current Exact, and a turn that completes signed out on the phone. A prerequisite of version 1.1. Authored 2026-11-27 from a read-only count; nothing of it is built. It asks the owner (its D1) whether it takes over the phone stations of M1 under K2.'
+  - id: K4
+    path: docs/definitions/choir-infrastructure-after-exact-2026-11-28.md
+    readiness: drafted
+    status: working
+    depends_on: []
+    note: 'Node A as a Choir host, a service kind of VM, and the builder, the lander and Mike as its tenants. The owner, 2026-11-28, put it after the move to Exact and before Autoradio''s fixes and features. Drafted from a reading of both repositories; nothing is built and no host was looked at. Its stations I0 (the live facts), I1 (a restore drill) and I4 (the design of the service kind) need no owner decision.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -163,7 +169,9 @@ it.
 exact, before we return into fixes and feature for autoradio". So the two
 host rows marked 1.4 below (service VMs and Node A as a host; the builder,
 the lander and Mike as their first tenants) are the next mission to author
-after the move to Exact, ahead of the 1.1 row "the app made nice". The lead's
+after the move to Exact, ahead of the 1.1 row "the app made nice". That
+mission is authored as K4,
+[infrastructure after Exact](choir-infrastructure-after-exact-2026-11-28.md). The lead's
 reading, not yet confirmed: the version numbers stay as the table of what
 each version needs; only the order of work changes. Before Node A changes
 role, [big-picture.md](../big-picture.md) names three things: the backup
