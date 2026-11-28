@@ -11,7 +11,8 @@ import (
 // upstreamHold is the memory of a single upstream that has no per-model
 // breaker in front of it (the Jev judgment endpoint): after a failure the
 // gateway does not call it again until the hold ends, and each consecutive
-// failure doubles the hold. A transient failure (a 5xx, a 429, a timeout) is
+// failure doubles the hold. A transient failure (a 5xx, a 429, a timeout, a 402: the
+// account out of credit) is
 // held from upstreamTransientBase up to upstreamTransientCap; a hard one (a
 // refused key, a model that is gone) from upstreamHardBase up to
 // upstreamHardCap. A success clears it. Owner, 2026-11-09: the system

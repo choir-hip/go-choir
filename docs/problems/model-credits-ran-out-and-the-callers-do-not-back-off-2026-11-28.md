@@ -82,3 +82,13 @@ paper before this record is closed.
   owner the hour it starts.
 - Seen only because a proof run's Files page failed once and the journal was
   read for that minute.
+
+## Fixed in part (2026-11-28)
+
+A 402 now opens the gateway's short hold
+([change](../changes/2026-11-28-a-payment-refusal-holds-the-judgment-provider.md)):
+one minute doubling to fifteen, so the provider sees a few probes an hour and
+the paper is back within fifteen minutes of credit being added. Still open:
+the credit itself (the owner's act), telling the owner the hour it starts, and
+whether the callers should treat the held answer differently from a failed
+score.

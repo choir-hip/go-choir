@@ -198,6 +198,22 @@ func (t *JevTransport) call(ctx context.Context, computerID string, request Judg
 			// time the provider names, not a minute-long hold on every
 			// computer.
 			t.limit().backoff(parseRetryAfter(response.Header, t.clock()))
+		case code == http.StatusPaymentRequired && response.Header.Get("Retry-After") != "":
+			// The provider's own wait-and-retry 402 (its in-flight budget;
+			// https://openrouter.ai/docs/api-reference/errors, read
+			// 2026-11-28): the same shared backoff as a rate answer.
+			t.limit().backoff(parseRetryAfter(response.Header, t.clock()))
+		case code == http.StatusPaymentRequired && accountOutOfCredit(body):
+			// The account has no credit: the next call gets the same answer
+			// (the provider: "not a wait-and-retry case"). On 2026-11-28
+			// the callers sent about 3,800 more in five hours. Only the
+			// account-wide wording is held: a 402 that names the request
+			// (too large for what is left) is one caller's and must not
+			// close the provider for every computer. It takes the short
+			// hold, so the paper is back within upstreamTransientCap of
+			// credit being added.
+			until := t.hold.fail(t.clock(), false)
+			log.Printf("gateway: the Jev judgment provider refused payment (402, insufficient credits); held until %s", until.UTC().Format(time.RFC3339))
 		case code >= 500 || code == http.StatusRequestTimeout:
 			t.hold.fail(t.clock(), false)
 		}
@@ -464,6 +480,15 @@ const jevUpstreamMessageMax = 300
 // ": <message>", or "" when the body has none. Control characters and
 // newlines become spaces and the text is cut to jevUpstreamMessageMax bytes
 // on a rune boundary, so upstream content cannot forge a log line.
+// accountOutOfCredit reports whether a 402's message is the account-wide one
+// seen on 2026-11-28 ("Insufficient credits. Add more using ..."). A message
+// that speaks of the request ("requires more credits, or fewer max_tokens")
+// is not: its size is the caller's.
+func accountOutOfCredit(body []byte) bool {
+	message := strings.ToLower(upstreamErrorMessage(body))
+	return strings.Contains(message, "insufficient credits") && !strings.Contains(message, "max_tokens") && !strings.Contains(message, "this request")
+}
+
 func upstreamErrorMessage(body []byte) string {
 	var shape struct {
 		Error struct {
