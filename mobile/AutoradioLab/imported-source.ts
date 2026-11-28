@@ -11,7 +11,7 @@ export const RETRY_MS = 15_000;
  * `docs()` answers at once with what the last read found, and starts ONE read in the background only when the folder can have changed since: the first read after a launch or a sign-in (the account `generation`
  * moved), `invalidate()` (an import or removal on this phone, the Imported documents page opened: imported.ts `onFolderTouched`), and otherwise no sooner than REREAD_MS after the last read (another device).
  * A read between those returns what is held without a request, a folder that answered nothing included (a drill account has no such folder: 111 of 113 requests in one run were that 404).
- * A read that found a change says so (`changed`: the runtime indexes again). A read that fails keeps what was held and is tried at the next read no sooner than RETRY_MS after; one that lands after the account moved is dropped.
+ * A read that found a change says so (`changed`: the runtime indexes again). A read that fails keeps what was held and is tried at the next read no sooner than RETRY_MS after (not for a sign-out, not with no clock, and never for an invalidation); one that lands after the account moved is dropped.
  * `now` is the device's clock fact (clock.ts: 0 until native has said), so with no clock only the first read, the generation and `invalidate()` cause a read.
  */
 export class ImportedSource {
@@ -22,23 +22,32 @@ export class ImportedSource {
   private loadedAt: number | null = null;
   private dirty = false;
   private retryAt = 0;
+  private invalidations = 0;
   constructor(private load: () => Promise<Doc[]>, private generation: () => number, private changed: () => void, private now: () => number = () => 0) {}
   /** Something that can change the folder has happened here: the next read lists it again. */
-  invalidate(): void { this.dirty = true; }
+  invalidate(): void { this.dirty = true; this.invalidations++; this.retryAt = 0; }    // the 15 s wait is for the automatic retry only: something that can have changed the folder always loads at the next read
   async docs(): Promise<Doc[]> {
     const g = this.generation();
     if (this.heldGen !== null && this.heldGen !== g) { this.held = []; this.loadedAt = null; this.dirty = false; this.retryAt = 0; }      // another account: nothing of the last one is shown
     this.heldGen = g;
     const t = this.now();
     const due = this.loadedAt === null || this.dirty || t - this.loadedAt >= REREAD_MS;
-    if (due && t >= this.retryAt && (this.reading === null || this.readingGen !== g)) {
-      this.dirty = false;
+    const waiting = this.retryAt > t && this.retryAt - t <= RETRY_MS;        // a wait further off than RETRY_MS is a clock that moved back: not a wait
+    if (due && !waiting && (this.reading === null || this.readingGen !== g)) {
+      this.dirty = false; const seen = this.invalidations;
       const p: Promise<void> = this.load().then((docs) => {
         if (g !== this.generation()) return;
         const same = docs.length === this.held.length && docs.every((d, i) => d.id === this.held[i].id && d.key === this.held[i].key);
         this.held = docs; this.loadedAt = this.now(); this.retryAt = 0;
-        if (!same) this.changed();
-      }, () => { if (g === this.generation()) { this.dirty = true; this.retryAt = this.now() + RETRY_MS; } }).finally(() => { if (this.reading === p) this.reading = null; });
+        if (!same || this.invalidations !== seen) this.changed();        // an invalidation arrived while this read ran: the runtime reads again now, not at the next ask
+      }, (e: unknown) => {
+        if (g !== this.generation()) return;
+        this.dirty = true;
+        const signedOut = (e as { name?: string } | null)?.name === 'SignedOutError';                    // nobody to list for: no wait (the next account's first read must load)
+        const t0 = this.now();
+        if (this.invalidations !== seen) { this.changed(); return; }
+        if (!signedOut && t0 > 0) this.retryAt = t0 + RETRY_MS;                                            // no clock (0): no wait, so a clock that is not there never locks the source
+      }).finally(() => { if (this.reading === p) this.reading = null; });
       this.reading = p; this.readingGen = g;
     }
     return this.held;

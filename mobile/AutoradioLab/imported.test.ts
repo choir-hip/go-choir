@@ -14,7 +14,7 @@
 //  I13 read aloud and queue answer the words from the chosen block (when it is in the section on screen), else the section's start, as data for the native player; a document with no text hands nothing.
 //  I14 the original is copied under the cache for the page view and the share sheet, the bytes never in JavaScript; too large a copy is not made.
 //  I15 nothing here deletes a file of the computer, and no word of the page says books, shelf or library.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as I from './imported.ts';
 import * as F from './files.ts';
 import * as M from './imported-model.ts';
@@ -81,6 +81,8 @@ const put = (name: string, size = 100, text = '', modified = '2026-11-20T10:00:0
 const PDF = 'First line\nsecond line\n\nNew paragraph here\f\fThird page text';
 const BOOK = '# One\n\nThe *lantern* was lit.\n\nThe harbour at dawn.\n\n# Two\n\nQuoted words here.\n';
 const id = M.idOf;
+const realSleep = F.retry.sleep;
+afterEach(() => { F.retry.sleep = realSleep; });
 beforeEach(() => {
   F.retry.sleep = async () => {};
   I.forget(); F.forget(); calls = []; downloads = []; files.clear(); sizes.clear(); folder = null; texts = new Map(); fail = null;

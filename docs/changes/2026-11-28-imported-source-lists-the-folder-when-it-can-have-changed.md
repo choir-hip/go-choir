@@ -9,6 +9,8 @@ Why: in the 2026-11-28 proof run the app asked for the folder 113 times in 75 mi
 
 Proof: `imported-source.test.ts` X4 to X9 and the changed X2 failed on the old code and pass now: ten reads in a row make one load (an empty folder too); an invalidation makes the next read load once; 4:59 later no load, 5:00 later one; a generation change loads and shows nothing of the old account; a load that throws is retried on the next read but not within 15 s, and keeps what was held; an invalidation during a load is not lost. `imported.test.ts` I21 failed first and passes: the Imported page read, an import and a Files-page delete announce a change, a failed delete does not, and a failed list reaches the source. Not run on a simulator: the lead runs the proof.
 
+After review: the 15 s wait applies only to the automatic retry: an invalidation (import, removal, page opened) always loads at the next read, and one that arrives while a list runs makes the runtime read again at once (`changed`). No wait is armed for a sign-out failure (the next account's first read loads), nor when the clock reads 0 (`clock.ms` is 0 until native reports it), nor when the clock moved back.
+
 Replaced: the source's "start one list on every read when none is running"; the `.catch(() => [])` in `importedDocs`.
 
 Undo: revert the commit. The folder is listed on every pass and ask again.

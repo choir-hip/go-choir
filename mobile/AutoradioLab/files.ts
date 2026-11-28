@@ -61,16 +61,21 @@ const route = (path: string): string => (path === '/' ? '/api/files' : '/api/fil
  * Waiting on a timer is not CPU, so the Exact turn's 100 ms budget is not spent by it. `sleep` is a field so a test waits for nothing.
  */
 export const retry = { delays: [1000, 3000], sleep: (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)) };
+/** Known to be a transport failure: api.ts `send` reports a request that never got an answer as an Error whose message starts "network: " or "timeout: ". Any other error without a status (a body that is not JSON, an abort, an answer let go) is final. */
+const transport = (e: unknown): boolean => e instanceof Error && !(e as { status?: unknown }).status && /^(network|timeout): /.test(e.message);
 const again = (e: unknown): boolean => {
   if (isSignedOut(e) || e instanceof FilesError) return false;
   const status = (e as { status?: number } | null)?.status;
-  return typeof status === 'number' ? status === 502 || status === 503 || status === 504 : true;       // no status: the request never got an answer
+  return typeof status === 'number' ? status === 502 || status === 503 || status === 504 : transport(e);
 };
+/** The first error is the answer if the account is not the one that asked when a wait ends (a sign-out, or another account signed in): nothing is sent under another account. */
 async function reading<T>(ask: () => Promise<T>): Promise<T> {
+  const gen = accountGeneration();
   for (let i = 0; ; i++) {
     try { return await ask(); } catch (e) {
-      if (i >= retry.delays.length || !again(e)) throw e;
+      if (i >= retry.delays.length || !again(e) || gen !== accountGeneration()) throw e;
       await retry.sleep(retry.delays[i]);
+      if (gen !== accountGeneration()) throw e;
     }
   }
 }

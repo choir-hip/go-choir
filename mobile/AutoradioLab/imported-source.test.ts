@@ -5,6 +5,8 @@
 // The folder is listed only when something that can change it has happened (docs/problems/the-phone-lists-a-folder-on-every-index-pass-and-files-keeps-a-503-2026-11-28.md, defect 1):
 //  X4 N reads in a row make one load (a folder that answered empty is remembered the same way).   X5 an invalidation (an import or removal here, the Imported page opened) makes the next read load, once.
 //  X6 five minutes after the last load one more read loads (another device may have changed the folder); 4 min 59 s does not.   X7 a change of account generation loads on the next read and shows nothing of the old account.
+//  X10 an invalidation within 15 s of a failure loads at the next read (the 15 s wait is for the automatic retry only).   X11 a clock that reads 0 never locks the source: a failure at clock 0 is retried and an invalidation loads.
+//  X12 a load that fails because nobody is signed in arms no wait: the next account's first read loads.   X13 an invalidation that arrives during a load that then finds nothing new (or fails) is followed up at once (changed() is called).
 //  X8 a load that throws is tried again on the next read but not within 15 s of the failure, and keeps what was held.   X9 an invalidation that arrives while a load is running is not lost.
 import { describe, expect, test } from 'bun:test';
 import { ImportedSource } from './imported-source.ts';
@@ -102,5 +104,35 @@ describe('the imported documents source lists the folder only when it can have c
     const s = new ImportedSource(() => { loads++; return new Promise<Doc[]>((r) => { release = r; }); }, () => 0, () => undefined, () => 1_000);
     await s.docs(); s.invalidate(); release([d('a')]); await tick();
     await s.docs(); expect(loads).toBe(2);
+  });
+  test('X10 an invalidation loads at the next read even right after a failure', async () => {
+    const { r, s } = rig();
+    r.fail = true; await s.docs(); await tick(); expect(r.loads).toBe(1);
+    r.t += 1_000; await s.docs(); await tick(); expect(r.loads).toBe(1);        // the automatic retry still waits
+    s.invalidate(); r.fail = false; await s.docs(); await tick(); expect(r.loads).toBe(2);
+    expect((await s.docs()).length).toBe(1);
+  });
+  test('X11 a clock that reads 0 never locks the source', async () => {
+    const { r, s } = rig();
+    r.t = 0; r.fail = true; await s.docs(); await tick(); await s.docs(); await tick();
+    expect(r.loads).toBeGreaterThan(1);                                         // no clock, no wait: the next read is the retry
+    r.fail = false; s.invalidate(); await s.docs(); await tick(); expect((await s.docs()).length).toBe(1);
+    r.t = 5; r.fail = true; r.t = 1_000_000; await s.docs(); await tick();       // the clock moved back after a failure armed a wait: not locked
+    r.t = 10; r.fail = false; s.invalidate(); await s.docs(); await tick(); expect(r.loads).toBeGreaterThan(2);
+  });
+  test('X12 a failure while signed out arms no wait', async () => {
+    const { r, s } = rig();
+    let signedOut = true;
+    const t = new ImportedSource(async () => { r.loads++; if (signedOut) throw Object.assign(new Error('not signed in'), { name: 'SignedOutError' }); return r.docs; }, () => r.gen, () => undefined, () => r.t);
+    await t.docs(); await tick(); expect(r.loads).toBe(1);
+    signedOut = false; r.t += 1_000; await t.docs(); await tick(); expect(r.loads).toBe(2);
+    expect((await t.docs()).length).toBe(1); void s;
+  });
+  test('X13 an invalidation during a load that finds nothing new is followed up at once', async () => {
+    let release: (v: Doc[]) => void = () => undefined; let changed = 0;
+    const s = new ImportedSource(() => new Promise<Doc[]>((rs) => { release = rs; }), () => 0, () => { changed++; }, () => 1_000);
+    await s.docs(); release([]); await tick(); changed = 0;                      // loaded: empty, nothing new
+    s.invalidate(); await s.docs(); s.invalidate(); release([]); await tick();   // second load in flight when the invalidation arrived
+    expect(changed).toBe(1);
   });
 });

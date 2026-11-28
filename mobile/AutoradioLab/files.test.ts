@@ -14,7 +14,7 @@
 //  F21 the signed-in download (api.ts authedToFile): the body goes to the named app file, a refusal or a sign-out leaves none, a host that wrote nothing is an error.
 //  F22 audio from Files reaches the run sheet: the Play and Add to queue chips send queueAdd (kind file) with the app file the page brought, which the interface declares.
 //  F16 no word "Loading" in what the source answers.   F17 the grants cover the paths the module touches.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as F from './files.ts';
 import * as M from './files-model.ts';
 import { SignedOutError, type Reply } from './api.ts';
@@ -69,6 +69,8 @@ let toFileFail: unknown = null;
 };
 let bigSizes: Record<string, number> = {};
 const enc = (s: string) => new TextEncoder().encode(s);
+const realSleep = F.retry.sleep;
+afterEach(() => { F.retry.sleep = realSleep; });
 beforeEach(() => {
   F.retry.sleep = async () => {};            // a refused read is asked again after 1 s and 3 s (files-retry.test.ts); these tests do not wait
   F.forget(); calls = []; files.clear(); sizes.clear(); reads = []; bigSizes = {}; toFileFail = null; fail = null;

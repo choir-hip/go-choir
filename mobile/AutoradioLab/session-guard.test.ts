@@ -26,6 +26,7 @@ const ALLOWED: Record<string, string> = {
   'reader.ts': 'failDoc words read e.reason (locked and unknown get the unreadable words); a held page is not served for a SignedOutError, the error page says why',
   'settings.ts': 'plainAccountError asks unreadableWords first; a signed-out account line asks the key state and uses the unreadable words when the key could not be read',
   'steer.ts': 'a SignedOutError (any reason) keeps the tap queued as offline and says nothing',
+  'imported-source.ts': 'a list that failed for any sign-in reason (none, refused, locked, unknown) arms no retry wait: the next read lists again; it says nothing to the person',
   'take-session.ts': 'signInNotice asks unreadableWords first',
   'texture-edit.ts': 'sentence asks unreadableWords first; isOffline treats an unreadable key as offline (kept and retried)',
   'textures.ts': 'failure words read e.reason: locked and unknown get WORDS.locked and WORDS.unknown',
