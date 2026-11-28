@@ -471,7 +471,22 @@ export class RadioRuntime {
   async peek(): Promise<void> { await this.refreshFacts(); try { this.deckState = await this.deck.state(); } catch { /* the next pulse reads again */ } this.countSpoken(); }
   /** The deck's state as the contract read it (the package source `deckState`, handed to the pulse): the pulse makes no deck call of its own. */
   seeDeck(st: DeckState): void { this.deckState = st; this.countSpoken(); }
+  /** What the background proof reads as sound heard: a heartbeat that sound moved. A line is written when the deck says `playing` for the entry on air, at least 10 s of the device clock have passed since the last line (the first at once),
+   *  and the deck's position (block, whole seconds) differs from the one at the last line, in either direction: seconds can fall at a block boundary (the earlier blocks are an estimate: Deck.snapshot, ChoirPlayback.spokenReport),
+   *  and a new entry always differs. A deck that says playing while the position stands still writes nothing: that is the silence the check exists to catch. Numbers only. */
+  private heard: { id: string; block: number; sec: number; at: number } | undefined;
+  private noteHeard(): void {
+    const air = this.store.onAir(), st = this.deckState, now = clock.ms;
+    if (!air || !st || st.item !== air.id || st.why !== 'playing') return;      // paused, held, stopped or another item: nothing is heard
+    if (!Number.isFinite(st.seconds) || !Number.isFinite(st.block) || !Number.isFinite(now) || st.seconds < 0 || st.block < 0) return;
+    const h = this.heard, sec = Math.floor(st.seconds);
+    if (h && h.id === air.id && h.block === st.block && h.sec === sec) return;  // the position stands still
+    if (h && now >= h.at && now - h.at < 10_000) return;
+    this.heard = { id: air.id, block: st.block, sec, at: now };
+    console.log(`radio: heard ${sec} s of the entry on air, block ${st.block}`);
+  }
   private countSpoken(): void {
+    this.noteHeard();
     const air = this.store.onAir(), st = this.deckState, now = clock.ms;
     if (!air || audioSpec(air)) { this.spoken = { id: '', ms: 0, last: -1 }; return; }
     if (this.spoken.id !== air.id) this.spoken = { id: air.id, ms: 0, last: -1 };

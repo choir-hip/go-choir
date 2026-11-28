@@ -14,11 +14,12 @@
 //  T11 the screens' view (what is on air, the scrubber labels, the desk's notice) comes from the store, the deck's state and the player's own facts: nothing is invented.
 //  T12 a restart restores the sheet from the runtime's own file; what was on air is closed `failed` (a crash is not a choice) and nothing plays by itself.
 //  T13 a sign-out wipe forgets the sheet, the held items and what was on air: the deck is stopped and a late journal line for the old account does nothing.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { RadioRuntime, type Resolvers, type NativeFacts } from './radio-runtime.ts';
 import { DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckOp, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
 import type { Storage } from './runsheet-store.ts';
 import type { Entry, Op } from './runsheet-model.ts';
+import { clock } from './clock.ts';
 import { audio, paperStory, readAloud, book, webPage, filesAudio } from './runsheet-entries.ts';
 
 const story = (id: string, o: Partial<Entry> = {}): Entry => ({ id, kind: 'story', placed_by: 'desk', state: 'ahead', title: `T ${id}`, text: `Words of ${id}.`, est_seconds: 10, revision: 0, ...o });
@@ -523,5 +524,71 @@ describe('what the pulse says is due (the pump itself is a mutation: it is not l
     expect(rt.needsWork()).toBe(true);
     await rt.pump(); await rt.peek();
     expect(rt.needsWork()).toBe(false);
+  });
+});
+
+// The background proof reads sound HEARD from one console line, a heartbeat that sound moved: `radio: heard <n> s of the entry on air, block <b>`. A line is written when the deck says `playing` for the entry on air, at least 10 s of the
+// device clock have passed since the last line (the first at once), and the deck's position (block, whole seconds) DIFFERS from the one at the last line, in either direction (a block boundary can make seconds fall: the earlier
+// blocks are an estimate). A deck that says playing while the position stands still writes nothing: that is the silence the check catches. The failure list, written first:
+//  H1 an advancing position: a line at once, then one per 10 s of the clock at the soonest, the position and the block in it
+//  H2 a position that stands still writes nothing however long; a paused deck writes nothing
+//  H3 the line carries numbers only: no title, route or id
+//  H4 a new entry on air always differs, even at the same position
+//  H5 ticks of 4.9 to 5.1 s: lines are never more than 15 s apart, and never less than 10
+//  H6 seconds that FALL at a block change still write a line; so does a new block at the same seconds
+//  H7 a reading that is not a finite number writes nothing
+describe('the sound heard, for the background proof', () => {
+  const was = clock.ms;
+  afterAll(() => { clock.ms = was; });
+  const heardLines = async (fn: () => Promise<void>): Promise<string[]> => {
+    const out: string[] = [], log = console.log;
+    console.log = (...a: unknown[]) => { const s = a.join(' '); if (s.startsWith('radio: heard')) out.push(s); };
+    try { await fn(); } finally { console.log = log; }
+    return out;
+  };
+  const see = async (ms: number, seconds: number, block = 0, why: DeckWhy = 'playing') => { clock.ms = ms; deck.seconds = seconds; deck.block = block; deck.why = why; rt.seeDeck(await deck.state()); };
+  const read = (l: string) => { const m = /^radio: heard (\d+) s of the entry on air, block (\d+)$/.exec(l); return m ? [Number(m[1]), Number(m[2])] : []; };
+  beforeEach(async () => { rt.director.open({ ...story('p-secret-id'), kind: 'opening', placed_by: 'phone', title: 'A Secret Title' }); await idle(); });
+  test('H1 an advancing position writes a line at once, then one per 10 s at the soonest', async () => {
+    const lines = await heardLines(async () => { for (let k = 0; k <= 40; k++) await see(1_000_000 + k * 5000, 20 + k * 5, 3 + Math.floor(k / 4)); });
+    expect(lines.length).toBe(21);                               // 0, 10, ... 200 s of the clock
+    expect(lines[0]).toBe('radio: heard 20 s of the entry on air, block 3');
+    expect(lines[1]).toBe('radio: heard 30 s of the entry on air, block 3');
+  });
+  test('H2 a still position writes nothing however long; a paused deck writes nothing', async () => {
+    const lines = await heardLines(async () => { for (let k = 0; k <= 200; k++) await see(1_000_000 + k * 5000, 20, 2); await see(2_100_000, 40, 4, 'paused_listener'); });
+    expect(lines.length).toBe(1);                                // the first reading only
+  });
+  test('H3 the line is numbers only', async () => {
+    const lines = await heardLines(async () => { await see(1_000_000, 7, 1); await see(1_020_000, 27, 2); });
+    expect(lines.length).toBe(2);
+    for (const l of lines) { expect(l).not.toContain('p-secret-id'); expect(l).not.toContain('Secret'); expect(read(l).length).toBe(2); }
+  });
+  test('H4 a new entry on air always differs, even at the same position', async () => {
+    const lines = await heardLines(async () => {
+      await see(1_000_000, 50, 5); await see(1_020_000, 70, 7);
+      rt.director.applyFromDesk(placeOp(story('d-next')), 'extend'); await rt.pump(); await idle(); deck.end('finished'); await rt.pump(); await idle(); await rt.pump(); await idle();
+      await see(1_040_000, 70, 7); await see(1_060_000, 23, 2);
+    });
+    expect(lines.map((l) => read(l).join('/'))).toEqual(['50/5', '70/7', '70/7', '23/2']);
+  });
+  test('H5 ticks of 4.9 to 5.1 s: lines are 10 to 15 s apart', async () => {
+    let t = 1_000_000, x = 12345;
+    const lines = await heardLines(async () => {
+      for (let k = 0; k < 400; k++) { x = (x * 1103515245 + 12345) % 2147483648; t += 4900 + (x % 201); await see(t, 5 * k, 0); }
+    });
+    expect(lines.length).toBeGreaterThan(100);
+    // the clock of each line: reread from the position (5 s per tick, tick k at 5 * k): lines are whole ticks apart, 2 or 3 ticks (9.8 to 15.3 s)
+    const ks = lines.map((l) => read(l)[0] / 5);
+    for (let i = 1; i < ks.length; i++) expect(ks[i] - ks[i - 1]).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < ks.length; i++) expect(ks[i] - ks[i - 1]).toBeLessThanOrEqual(3);
+  });
+  test('H6 seconds that fall at a block change still write; a new block at the same seconds too', async () => {
+    const lines = await heardLines(async () => { await see(1_000_000, 100, 5); await see(1_010_000, 96, 6); await see(1_020_000, 96, 7); await see(1_030_000, 96, 7); });
+    expect(lines.map((l) => read(l).join('/'))).toEqual(['100/5', '96/6', '96/7']);
+  });
+  test('H7 a reading that is not finite writes nothing', async () => {
+    const lines = await heardLines(async () => { await see(1_000_000, Number.NaN, 1); await see(1_020_000, Number.POSITIVE_INFINITY, 2); });
+    expect(lines.length).toBe(0);
   });
 });

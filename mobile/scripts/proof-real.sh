@@ -77,6 +77,7 @@ legacy_clean() {
 }
 
 # ids found in a drive's tree dump: ids <file> <prefix>  -> every test id that starts with the prefix (one per line, in order)
+
 ids() { grep -o "\[$2[^]]*\]" "$1" 2>/dev/null | sed 's/^\[//; s/\]$//' | awk '!seen[$0]++'; }
 
 # Paper content is LIVE: the front page replaces its stories within minutes, and a tap on an id read from an earlier drive fails with "no view matches paper-story-..." (it did, in two lanes, in the read drive).
@@ -507,26 +508,33 @@ echo "background: plain launch, 45 s in: $(grep -c 'AUTORADIO on air ' "$BGLOG")
 echo "background: shared code's console in the plain launch (the simulator's log stream, $BGJSLOG: $(wc -l < "$BGJSLOG" | tr -d ' ') lines), the radio/onboarding/writer/deck/api lines:"; grep -E "(radio|onboarding|writer|deck|runsheet|api):" "$BGJSLOG" | tail -25 | cut -c1-260
 BGDIR=$(ls -d "$BGCONT"/Library/Application\ Support/exact/*/data "$BGCONT"/Library/Caches/exact/*/agent/*/data 2>/dev/null | head -2 | tr '\n' ' '); echo "background: data dirs: $BGDIR; files: $(ls $BGDIR 2>/dev/null | tr '\n' ' ')"
 BGT0=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+BGL0=$(date '+%Y-%m-%d %H:%M:%S')           # the same moment in the Mac's LOCAL time: the log stream's lines are stamped local, the native console's are UTC
 SIM launch "$EXACT_SIM" com.apple.springboard >/dev/null 2>&1           # the Home screen over the app: it is not frontmost
 sleep "$BG_SECONDS"
+BGL1=$(date -r $(( $(date +%s) + 1 )) '+%Y-%m-%d %H:%M:%S')       # one second late: the marks are whole seconds
 kill $BGLAUNCH $BGSTREAM 2>/dev/null
 sleep 2          # the log stream is flushed to its file as it stops
 echo "background: laps 50 ms to 3 s apart (lap.ts: the gap between two consecutive lap lines of the shared console, from the log stream's own timestamps):"
 awk '/console\] lap: / { split($2, t, ":"); ms = (t[1]*3600 + t[2]*60 + t[3]) * 1000; if (prev != "" && ms - pms > 50 && ms - pms < 3000) printf "  %d ms  from [%s] to [%s]\n", ms - pms, prev, substr($0, index($0, "lap: ") + 5); prev = substr($0, index($0, "lap: ") + 5); pms = ms }' "$BGJSLOG" | head -30
 echo "background: the radio/hold/writer lines of shared code after the $BG_SECONDS s:"; grep -E "(radio|writer|deck|runsheet):" "$BGJSLOG" | tail -25 | cut -c1-260
-if [ ! -f "$BGLOG" ]; then echo "MISSING: background: no native console ($BGLOG)"; FAILS="$FAILS [background journal]"
-else
+# Sound heard decides the window (bg-heard.awk over shared code's `radio: heard` lines in the log stream, local time): at least one line, and no gap over 45 s, the window's two ends included. The rule of 3 entries started is gone: it
+# passed on speech MADE ahead of time (a native `on air ... block=` line), so three short entries and then four silent minutes passed. The count of entries is information below, never a pass. A long story fills the window with
+# one entry, and its `heard` lines are the evidence it was playing.
+BGHEARD=$(awk -v from="$BGL0" -v to="$BGL1" -v gap=45 -f "$HERE/bg-heard.awk" "$BGJSLOG")
+BGN="no native console"; BGBLOCKS="?"
+if [ -f "$BGLOG" ]; then
   BGN=$(awk -v t0="$BGT0" '$1 >= t0 && /AUTORADIO on air / && / voice=/' "$BGLOG" | wc -l | tr -d ' ')
-  # Desk entries run 60 to 75 s, so 300 s holds four or five: three is the floor that still shows the radio advancing by
-  # itself more than once. What silence would look like is checked beside it: after the first entry of the window, no
-  # entry may start after a gap (native logs gap_ms only when an entry begins after silence).
-  BGGAPS=$(awk -v t0="$BGT0" '$1 >= t0 && /AUTORADIO on air / && / gap_ms=/' "$BGLOG" | wc -l | tr -d ' ')
-  # One long story can fill the window: on 2026-11-28 a story of 31 blocks (311 s of speech) was on air for all 300 s, so one entry began and this check failed. It still fails then: the native console has no line
-  # for speech heard (a block line marks speech made, ahead of time), so nothing here can tell a long story playing from an app gone silent. The failure names the last entry's blocks so a reader can tell which to suspect.
   bg_ids() { sed -n 's/.*AUTORADIO on air \([^ ]*\) .*'"$1"'.*/\1/p' "$BGLOG"; }      # the id after "on air", over the whole console
   BGBLOCKS=$(bg_ids 'block=' | grep -cxF -- "$(bg_ids 'voice=' | tail -1)")
-  if [ "$BGN" -ge 3 ]; then echo "ok: background: $BGN entries started on air after the app left the front (the Home screen over a plain-launched app, $BG_SECONDS s)"
-  else echo "MISSING: background: needs at least 3 entries started on air after the app left the front; the native console shows $BGN since $BGT0 (the last entry begun in the whole launch has $BGBLOCKS blocks: a story of 20 or more can fill the window by itself, and then a second run decides)"; FAILS="$FAILS [background entries]"; fi
+fi
+case "$BGHEARD" in
+  pass\ *) echo "ok: background: sound heard through the window ($BGHEARD; $BGL0 to $BGL1 local); $BGN entries started on air since $BGT0 (information)";;
+  *) echo "MISSING: background: no sound heard through the window: shared code's 'radio: heard' lines in the log stream between $BGL0 and $BGL1 local must be at least one with no gap over 45 s, the window's two ends included; got $BGHEARD; the native console shows $BGN entries started on air since $BGT0, the last entry begun in the whole launch has $BGBLOCKS blocks"; FAILS="$FAILS [background heard]";;
+esac
+if [ ! -f "$BGLOG" ]; then echo "MISSING: background: no native console ($BGLOG)"; FAILS="$FAILS [background journal]"
+else
+  # What silence would look like is also checked: after the first entry of the window, no entry may start after a gap (native logs gap_ms only when an entry begins after silence).
+  BGGAPS=$(awk -v t0="$BGT0" '$1 >= t0 && /AUTORADIO on air / && / gap_ms=/' "$BGLOG" | wc -l | tr -d ' ')
   if [ "$BGGAPS" -le 1 ]; then echo "ok: background: $BGGAPS entries began after silence in the window (at most the opening's hand-off)"
   else echo "MISSING: background: $BGGAPS entries began after silence since $BGT0 (gap_ms lines in the native console)"; FAILS="$FAILS [background gaps]"; fi
 fi

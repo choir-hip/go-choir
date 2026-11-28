@@ -217,4 +217,28 @@ simdev() { AR_SIMCTL="$T/bin/simctl-fake" AR_SIM_NAME=autoradio-lab FAKE_RUNTIME
 rm -f "$T/created.txt"; out=$(simdev "$T/rt-both.json"); grep -q 'SimRuntime.iOS-27-0' "$T/created.txt" 2>/dev/null && ok "sim-device: picks iOS 27.0 when 27.1 cannot host the iPhone 18 Pro" || no "sim-device pick: $out $(cat "$T/created.txt" 2>&1)"
 rm -f "$T/created.txt"; out=$(simdev "$T/rt-numeric.json"); grep -q 'SimRuntime.iOS-27-10' "$T/created.txt" 2>/dev/null && ok "sim-device: versions compare as numbers, an unavailable runtime is skipped" || no "sim-device numeric: $out $(cat "$T/created.txt" 2>&1)"
 rm -f "$T/created.txt"; if out=$(simdev "$T/rt-none.json"); then no "sim-device: no runtime fits, yet it succeeded"; else echo "$out" | grep -q 'iPhone-18-Pro' && [ ! -e "$T/created.txt" ] && ok "sim-device: no runtime supports the type: fails naming it, creates nothing" || no "sim-device none: $out"; fi
+# bg-heard.awk: the background check's judge of `radio: heard` lines in the log stream (local time stamps), between two local marks: at least one line, and no gap over GAP seconds between consecutive lines, from the window's start to the first, or from the last to the window's end
+mk() { # <start "HH:MM:SS" on 2026-11-28> <step s> <count> <first position> <pos step>: heard lines (the position is the line's own business: the judge reads times)
+  awk -v s0="$1" -v st="$2" -v n="$3" -v p0="$4" -v ps="$5" 'BEGIN { split(s0, a, ":"); t = a[1]*3600 + a[2]*60 + a[3]; for (i = 0; i < n; i++) { u = t + i*st; printf "2026-11-28 %02d:%02d:%02d.000 Df Autoradio 1 Dev[1:2] [news.choir.autoradio.lab.one:console] radio: heard %d s of the entry on air, block %d\n", u/3600, (u%3600)/60, u%60, p0 + i*ps, i }}'
+}
+judge() { awk -v from="2026-11-28 12:00:00" -v to="2026-11-28 12:05:00" -v gap=45 -f "$HERE/bg-heard.awk" "$1"; }
+mk 12:00:05 15 20 10 15 > "$T/h-all.txt"                        # 20 lines 15 s apart, 12:00:05 to 12:04:50
+[ "$(judge "$T/h-all.txt")" = "pass lines=20 maxgap=15.0" ] && ok "bg-heard: lines all through pass, saying lines and the longest gap" || no "bg-heard all: $(judge "$T/h-all.txt")"
+mk 12:00:05 15 10 10 15 > "$T/h-half.txt"                       # stops at 12:02:20: 160 s of silence at the end
+judge "$T/h-half.txt" | grep -q '^fail ' && ok "bg-heard: stops halfway fails" || no "bg-heard half: $(judge "$T/h-half.txt")"
+{ mk 12:00:05 15 8 10 15; mk 12:03:05 15 8 125 15; } > "$T/h-hole.txt"   # a 75 s hole after 12:01:50
+judge "$T/h-hole.txt" | grep -q '^fail lines=16 maxgap=75.0' && ok "bg-heard: a hole of more than 45 s fails, naming it" || no "bg-heard hole: $(judge "$T/h-hole.txt")"
+{ mk 12:00:05 30 10 10 30; mk 12:05:20 15 5 10 15; } > "$T/h-out.txt"       # 10 lines 30 s apart to 12:04:35; lines after the window are not read
+[ "$(judge "$T/h-out.txt")" = "pass lines=10 maxgap=30.0" ] && ok "bg-heard: lines after the window are not read" || no "bg-heard out: $(judge "$T/h-out.txt")"
+mk 11:50:00 15 20 10 15 > "$T/h-before.txt"; judge "$T/h-before.txt" | grep -q '^fail lines=0' && ok "bg-heard: lines before the window do not count" || no "bg-heard before: $(judge "$T/h-before.txt")"
+mk 12:00:05 10 24 10 12 > "$T/h-tail.txt"                        # a line every 10 s to 12:03:55, then nothing for the last 65 s
+judge "$T/h-tail.txt" | grep -q '^fail .*maxgap=65.0' && ok "bg-heard: silence at the end of the window fails" || no "bg-heard tail: $(judge "$T/h-tail.txt")"
+mk 12:01:00 10 24 10 12 > "$T/h-head.txt"                        # nothing for the first 60 s
+judge "$T/h-head.txt" | grep -q '^fail .*maxgap=60.0' && ok "bg-heard: silence at the start of the window fails" || no "bg-heard head: $(judge "$T/h-head.txt")"
+: > "$T/h-none.txt"; [ "$(judge "$T/h-none.txt")" = "fail lines=0 maxgap=300.0" ] && ok "bg-heard: no lines fails, naming zero" || no "bg-heard none: $(judge "$T/h-none.txt")"
+mk 12:00:45 45 6 10 0 > "$T/h-edge.txt"                          # 45 s from the start and 45 s apart, to 12:04:30 then 30 s to the end: 45.0 passes
+judge "$T/h-edge.txt" | grep -q '^pass .*maxgap=45.0' && ok "bg-heard: a gap of exactly 45 s passes" || no "bg-heard edge: $(judge "$T/h-edge.txt")"
+mk 12:00:46 46 6 10 0 > "$T/h-edge2.txt"; judge "$T/h-edge2.txt" | grep -q '^fail .*maxgap=46.0' && ok "bg-heard: a gap of 46 s fails" || no "bg-heard edge2: $(judge "$T/h-edge2.txt")"
+# the verdict is the judge's alone: the entry count never passes the window (proof-real.sh has no rule of 3 entries)
+grep -Eq 'bg_pass|BGN" -ge 3' "$HERE/proof-real.sh" && no "proof-real.sh still passes the background window on entry starts" || ok "proof-real.sh: the entry count is information, not a pass"
 [ "$fails" -eq 0 ] && echo "all ok" || { echo "$fails failed"; exit 1; }
