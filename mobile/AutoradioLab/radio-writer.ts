@@ -240,6 +240,10 @@ export class Writer {
             const e = { ...paperStory(c.route, c.title, 'phone'), est_seconds: LISTEN_STORY_SECONDS };
             const r = store.place(e, 'end', { by: 'phone', reason: 'listening only: the paper, in its own order' });
             if (r?.applied) { added += 1; received += 1; this.applied += 1; } else dropped += 1;
+            // Each placement saves the whole sheet (the desk's path below ends its turn the same way: 4 placements in one turn took 149 ms in the app's engine). What may change across the yield: a sign-out or stop (the generation
+            // or `stops` moves, or this flight is let go), and other answers (a pulse, a listener's op) may run and change the sheet. The loop is still right: `live()` is asked before each placement, so nothing is placed for an account
+            // that left, and `items` was decided before the loop; the placements are ops by the paper's own order that stand whatever else ran between them.
+            await yieldTurn('after placing a story');
           }
           throw Object.assign(new Error('listening only'), { kind: 'listening' });          // what is placed stands; the rest of the ask is the desk's and is not made
         }
