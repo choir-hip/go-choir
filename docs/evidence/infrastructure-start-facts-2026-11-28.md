@@ -131,6 +131,37 @@ which VM a landing's suites actually run on; where Mike's backups go; what
 `ws-03` and `ws-04` hold; and whether last night's snapshot restores, which
 is station I1.
 
+## Looked at on the hosts (station I0, second pass, 2026-11-28T18:40Z)
+
+Read-only, over ssh. Nothing was changed.
+
+- **Landings run in the `agents` guest on Node A.** `scripts/land` defaults
+  to it (`scripts/land:108`). It has 8 cores, 3 GiB of memory by its own
+  count, and a 125 GiB home disk at 78%; up 13 days. So the first tenant of
+  the service kind is today a guest that only Node A's configuration knows.
+- **The `runner` guest is up and looks unused.** 8 cores, 9 GiB, booted
+  2026-11-14, no login since, its one home folder last written 2026-11-24, no
+  runner or landing service in it. Not proved unused: nothing was traced.
+- **Node A's configuration** is generation 78 of a system built from
+  `/etc/nixos` on the host; no revision is recorded in it, so which Mike
+  branch it was built from cannot be read from the host.
+- **Mike's backup is on Node A's own disk.** `mike-staging-backup` writes a
+  dated folder under the service's own state folder on the same host, checks
+  that a restore has the same tables, and deletes folders older than 14 days.
+  Last night's run succeeded. Nothing copies it off the host: if Node A's disk
+  is lost, Mike's data and its backups go together.
+- **Mike's public health check is failing** (`mike-staging-health`, last at
+  18:37Z, exit 1). Not investigated: the Mike repository is read-only to this
+  mission. Reported to the owner.
+- **The prune unit shows failed, by its time limit.** `choir-backup-rest-prune`
+  last ran 2026-11-22 05:00Z to 07:00Z and was stopped at its two-hour runtime
+  limit; its last lines are the server deleting a lock, listing data and
+  shutting down cleanly. Read as the delete window closing on schedule, which
+  systemd reports as a timeout. Whether the prune inside that window finished
+  is Node B's log to say, not this unit's.
+- **`ws-03` and `ws-04`** hold about 270 MB each on the host; `ws-owner` holds
+  9.3 GiB. `ws-01` and `ws-02` have folders and no running unit.
+
 ## Where the documents disagree
 
 - `docs/node-a-shared-host.md` says Node A carries only the builder; the
@@ -141,7 +172,7 @@ is station I1.
 
 ## Not known
 
-Whether the runner VM is deployed or used. Node A's live memory and disk.
+(Second pass answers several of these above; what is left: what is inside `ws-03` and `ws-04`, which Mike branch built Node A, and whether a restore works, which is station I1.) Whether the runner VM is deployed or used. Node A's live memory and disk.
 Whether a backup has run since 2026-11-23, whether the prune works, and
 whether anything would restore. Where Mike's backups go. Whether `ws-03` and
 `ws-04` hold real data. Mike's real memory use, and any limit a Choir VM
