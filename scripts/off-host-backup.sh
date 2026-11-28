@@ -453,10 +453,12 @@ stage() {
   local ok=0 src
   install -d -m 0700 "$STAGING/sqlite" "$STAGING/vm-images" "$STATE/run"
   pg_stage || ok=1
+  local auth_staged=0   # set only when THIS run copied auth.db: staging is not emptied, and an older copy must not answer for today
   for src in "$ROOT/auth/auth.db" "$ROOT/mail/mail.db"; do
     [ -f "$src" ] || continue
     if sqlite3 "$src" ".backup '$STAGING/sqlite/$(basename "$src")'"; then
       log "sqlite backup $(basename "$src") ok"
+      [ "$(basename "$src")" = auth.db ] && auth_staged=1
     else
       err "sqlite backup of $(basename "$src") failed"; ok=1
     fi
@@ -489,7 +491,7 @@ stage() {
     fi
   elif [ -e "$STAGING/sqlite/account-deletion-ledger.jsonl" ]; then
     err "the deletion ledger is gone from the host, and an earlier run copied one; that copy still travels, and a restore could bring back accounts deleted since it"; ok=1
-  elif [ -f "$STAGING/sqlite/auth.db" ] && n="$(sqlite3 "file:$STAGING/sqlite/auth.db?immutable=1" "select count(*) from account_deletions" 2>/dev/null)" && [ "$n" = 0 ]; then
+  elif [ "$auth_staged" = 1 ] && n="$(sqlite3 "file:$STAGING/sqlite/auth.db?immutable=1" "select count(*) from account_deletions" 2>/dev/null)" && [ "$n" = 0 ]; then
     printf 'no account deletion had begun at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$none"
     log "no deletion ledger yet (no account deletion has begun); recorded for the restore drill"
   elif [ -n "${n:-}" ] && [ "$n" -gt 0 ] 2>/dev/null; then

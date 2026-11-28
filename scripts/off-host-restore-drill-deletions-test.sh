@@ -31,16 +31,19 @@ setup() { # name
 #!/usr/bin/env bash
 printf 'restic %s\n' "\$*" >> "$R/log/argv"
 [ "\$2" = restore ] || [ "\$1" = restore ] || exit 0
-snap=""; target=""
+snap=""; target=""; inc=""
 args=("\$@")
 for ((i=0;i<\${#args[@]};i++)); do
-  case "\${args[i]}" in restore) snap="\${args[i+1]}" ;; --target) target="\${args[i+1]}" ;; esac
+  case "\${args[i]}" in restore) snap="\${args[i+1]}" ;; --target) target="\${args[i+1]}" ;; --include) inc="\$inc \${args[i+1]##*/}" ;; esac
 done
+want() { case " \$inc " in *" \$1 "*) return 0 ;; esac; return 1; }   # only what --include names is restored
 st=/var/lib/go-choir/offhost-backup/staging/sqlite
 mkdir -p "\$target\$st"
 case "\$snap" in
-  OLD) printf 'OLD-AUTH\n' > "\$target\$st/auth.db"; printf '{"user_hash":"h1","job_id":"j1"}\n' > "\$target\$st/account-deletion-ledger.jsonl" ;;
-  latest) printf 'NEW-AUTH\n' > "\$target\$st/auth.db"; [ -z "\${FAKE_NO_LEDGER:-}" ] && printf '{"user_hash":"h1","job_id":"j1"}\n{"user_hash":"h2","job_id":"j2"}\n' > "\$target\$st/account-deletion-ledger.jsonl"; [ -n "\${FAKE_MARKER:-}" ] && printf 'no account deletion had begun at 2026-11-28T05:05:00Z\n' > "\$target\$st/account-deletion-ledger.none" ;;
+  OLD) want auth.db && printf 'OLD-AUTH\n' > "\$target\$st/auth.db"; want account-deletion-ledger.jsonl && printf '{"user_hash":"h1","job_id":"j1"}\n' > "\$target\$st/account-deletion-ledger.jsonl" ;;
+  latest) want auth.db && printf 'NEW-AUTH\n' > "\$target\$st/auth.db"
+    want account-deletion-ledger.jsonl && [ -z "\${FAKE_NO_LEDGER:-}" ] && printf '{"user_hash":"h1","job_id":"j1"}\n{"user_hash":"h2","job_id":"j2"}\n' > "\$target\$st/account-deletion-ledger.jsonl"
+    want account-deletion-ledger.none && [ -n "\${FAKE_MARKER:-}" ] && printf 'no account deletion had begun at 2026-11-28T05:05:00Z\n' > "\$target\$st/account-deletion-ledger.none" ;;
 esac
 exit 0
 EOF
@@ -86,6 +89,7 @@ setup marker; run OLD FAKE_NO_LEDGER=1 FAKE_MARKER=1
 check "no ledger, and the newest snapshot records none had begun: exit 0" "$([ "$RC" = 0 ]; echo $?)"
 check "no ledger, marker: it says why" "$(printf '%s' "$OUT" | grep -q 'no account deletion had begun'; echo $?)"
 check "no ledger, marker: the check was not run on nothing" "$(! grep -q '^auth ' "$R/log/argv"; echo $?)"
+check "the ledger and the marker come from one restore of the newest snapshot" "$([ "$(grep -c '^restic .*restore latest ' "$R/log/argv")" = 1 ]; echo $?)"
 setup both; run OLD FAKE_MARKER=1 FAKE_FOUND=1
 check "a ledger and a marker: the ledger is read and the finding stands" "$([ "$RC" = 1 ]; echo $?)"
 

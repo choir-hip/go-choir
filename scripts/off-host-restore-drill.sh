@@ -226,14 +226,14 @@ deletions)
   rm -rf "$D/r" "$D/rl"
   restic --no-lock restore "$SNAP" --target "$D/r" --include "$ST/auth.db" >"$D/restore.log" 2>&1 \
     || { echo "restore of auth.db from $SNAP failed: $(tail -c 400 "$D/restore.log")"; exit 1; }
-  restic --no-lock restore latest --target "$D/rl" --include "$ST/account-deletion-ledger.jsonl" >"$D/restore.log" 2>&1 \
+  restic --no-lock restore latest --target "$D/rl" --include "$ST/account-deletion-ledger.jsonl" --include "$ST/account-deletion-ledger.none" >"$D/restore.log" 2>&1 \
     || { echo "restore of the newest ledger failed: $(tail -c 400 "$D/restore.log")"; exit 1; }
   [ -f "$D/r$ST/auth.db" ] || { echo "snapshot $SNAP holds no auth.db"; exit 1; }
   if [ ! -f "$D/rl$ST/account-deletion-ledger.jsonl" ]; then
     # No ledger is right only when the newest run recorded that none had begun
     # (off-host-backup.sh writes the marker only when its auth.db counts no
     # deletion). Then no snapshot can hold an account that was since deleted.
-    restic --no-lock restore latest --target "$D/rl" --include "$ST/account-deletion-ledger.none" >"$D/restore.log" 2>&1 || true
+    # Both files come from the one restore above, so from one snapshot.
     if [ -s "$D/rl$ST/account-deletion-ledger.none" ]; then
       echo "no deletion ledger, and the newest snapshot records why: $(head -c 200 "$D/rl$ST/account-deletion-ledger.none" | tr -d '\n')"
       rm -rf "$D/r" "$D/rl"

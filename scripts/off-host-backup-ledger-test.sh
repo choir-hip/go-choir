@@ -37,6 +37,7 @@ setup() { # name
 printf '%s\n' "\$*" >> "$R/log/sqlite-argv"
 case "\$*" in *account_deletions*) [ -f "$R/deletions-count" ] || exit 1; cat "$R/deletions-count"; exit 0 ;; esac
 dest="\${2#.backup \'}"; dest="\${dest%\'}"
+[ -f "$R/backup-fails" ] && exit 1
 printf 'sqlite3 %s\n' "\$(basename "\$dest")" >> "$R/log/order"
 printf 'SQLITE\n' > "\$dest"
 EOF
@@ -103,6 +104,14 @@ rm -f "$LEDGER"; run
 check "the live ledger gone after one was staged: partial" "$([ "$RC" = 3 ]; echo $?)"
 check "the live ledger gone after one was staged: no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
 check "the live ledger gone after one was staged: it says so" "$(grep -q 'ledger is gone' <<<"$OUT"; echo $?)"
+
+# 10. This run's copy of auth.db failed and an earlier run's copy (which counted none) is still in
+#     staging: the old copy is not asked, so no marker (review, 2026-11-28).
+setup stale; printf '0\n' > "$R/deletions-count"; run
+check "a first run stages the marker" "$(grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+: > "$R/backup-fails"; run
+check "auth.db's copy failed this run: partial" "$([ "$RC" = 3 ]; echo $?)"
+check "auth.db's copy failed this run: the earlier copy is not asked, no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
 
 setup lost; printf '2\n' > "$R/deletions-count"; run
 check "no ledger but auth.db counts deletions: partial" "$([ "$RC" = 3 ]; echo $?)"
