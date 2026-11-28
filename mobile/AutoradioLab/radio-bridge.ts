@@ -379,26 +379,33 @@ async function holdInner(storage: Store | undefined, native: NativeReader | unde
   // A sign-out (wipeRadio) can run while this answer is yielded: its radio is discarded, and
   // nothing more may start on it (a deck play after the wipe would speak the old account's entry).
   const gone = (): boolean => radio !== r;
+  lap('hold: start');
   if (!(await restoreOf(r, storage))) return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false };       // not read yet: the pulse says hold again
+  lap('hold: restored');
   if (gone()) return EMPTY_PULSE;
 
   await r.rt.pump();
+  lap('hold: pumped');
   if (gone()) return EMPTY_PULSE;
 
   await turnEnd();
   if (gone()) return EMPTY_PULSE;
   if (!r.ready) r.ready = await firstRunOver(storage as never);
+  lap('hold: first run checked');
   if (gone()) return EMPTY_PULSE;
 
   await turnEnd();
   if (gone()) return EMPTY_PULSE;
+  lap('hold: inbox drain begins');
   while (r.inbox.length > 0) { if (gone()) return EMPTY_PULSE; await handle(r, r.inbox.shift() as string); }
+  lap('hold: inbox drained');
 
   await turnEnd();
   if (gone()) return EMPTY_PULSE;
   // Replay only after the turn's own messages (a `turnEnded` advances an entry that ended while the
   // listener was speaking): otherwise a finished entry is sent to the deck again from its start.
   await r.rt.replayOnAir();
+  lap('hold: on-air replayed');
   if (gone()) return EMPTY_PULSE;
 
   await turnEnd();
@@ -408,11 +415,13 @@ async function holdInner(storage: Store | undefined, native: NativeReader | unde
     // The front page it speaks from is fetched first and the radio opens in this same answer once it is held, or once 2 s have passed since the first run was over (the opening then says it has no front page yet).
     // (It used to fetch in one answer and open in the next: with nothing else moving the tick, no next answer was asked, and a plain launch never started.)
     if (r.front.lines.length === 0) { try { await r.fetchFront(); } catch { /* none yet */ } }
+    lap('hold: front page fetched');
     if (gone()) return EMPTY_PULSE;
 
     await turnEnd();
     if (gone()) return EMPTY_PULSE;
     if (r.front.lines.length > 0 || clock.ms - r.readySince > 2000) await openRadioOf(r);
+    lap('hold: radio opened');
     if (gone()) return EMPTY_PULSE;
 
     await turnEnd();
@@ -422,6 +431,7 @@ async function holdInner(storage: Store | undefined, native: NativeReader | unde
   await turnEnd();
   if (gone()) return EMPTY_PULSE;
   await r.rt.peek();
+  lap('hold: peeked');
 
   console.log(`radio: hold: ${r.rt.store.ahead().length} ahead on the sheet, the deck holds ${r.rt.deckLine().held}, playing ${r.rt.deckLine().item || 'nothing'}`);
   return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false };

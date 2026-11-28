@@ -8,6 +8,7 @@
 //
 // What stays native, and why: the sound and the facts only the audio code knows (`NativeFacts`: a turn is open, what is left of the spoken entry, the audio being played and where).
 // Nothing here is stored but the sheet's own file (the store's `Storage`), which is the store's, under app:/data.
+import { lap } from './lap.ts';
 import { Director, previousRestartsCurrent, plan as planEntry, type Command, type Words } from './radio-director.ts';
 import { RunSheetStore, NO_REPORT, type AirReport, type Poster, type Storage } from './runsheet-store.ts';
 import { audioSpec, displayTitle, kindWord } from './runsheet-entries.ts';
@@ -224,9 +225,12 @@ export class RadioRuntime {
     this.pumpCount += 1;
     const epoch = this.epoch;
     await RadioRuntime.turnEnd();
+    lap('hold: pump: begin');
     await this.refreshFacts();
+    lap('hold: pump: facts refreshed');
     let st: DeckState;
     try { st = await this.deck.state(); } catch { return; }              // the deck could not be read: it is not an empty deck. Nothing is decided from nothing; the next pump reads again
+    lap('hold: pump: deck state read');
     if (epoch !== this.epoch) return;
     this.deckState = st;
     this.inPump = true;
@@ -235,6 +239,7 @@ export class RadioRuntime {
     const lastStart = new Map<string, number>();
     lines.forEach((l, i) => { if (l.type === 'started') lastStart.set(l.item, i); });
     for (let i = 0; i < lines.length; i++) this.read(lines[i], (id) => (lastStart.get(id) ?? -1) > i);
+    lap('hold: pump: journal read');
     if (lines.length > 0) {
       this.lastSeq = lines[lines.length - 1].seq;
       await this.deck.ack(this.lastSeq);
@@ -245,9 +250,11 @@ export class RadioRuntime {
     this.inPump = false;
     if (starts.length > 0) console.log(`radio: pump starts ${starts.map((e) => e.id + (this.director.playingId === e.id ? '' : ' (not playing id ' + (this.director.playingId ?? 'none') + ')')).join(', ')}; deck item ${st.item || 'none'}`);
     for (const e of starts) if (this.director.playingId === e.id) await this.startEntry(e, st);
+    lap('hold: pump: starts done');
     if (epoch !== this.epoch) return;
     await RadioRuntime.turnEnd();
     await this.keepHeld();
+    lap('hold: pump: held list synced');
     this.onChange?.();
   }
 

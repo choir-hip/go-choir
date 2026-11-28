@@ -17,6 +17,7 @@
 //  6. A batch is over 64 ops or 256 KB: it is sent in several posts.
 //  7. A transition whose neighbours changed is hidden or removed by the phone: it is shown stale (`isStale`), never changed by the phone.
 import { now as clockNow } from './clock.ts';
+import { lap } from './lap.ts';
 import { boundedOp, mintId, refTooLong } from './runsheet-entries.ts';
 import { refusedHere } from './refused.ts';
 import {
@@ -191,7 +192,9 @@ export class RunSheetStore {
     if (!remote && op.op === 'place' && op.entry && refTooLong(op.entry)) return { op_id: op.op_id, applied: false, dropped: 'ref_too_long', version: this.sheet.version };
     if (!remote && namesDevicePath(op, this.home, this.tmp)) return { op_id: op.op_id, applied: false, dropped: 'local_path', version: this.sheet.version };
     if ((op.op === 'previous' || op.op === 'clear') && !remote) op = { ...op, base_version: this.sheet.version };
+    lap('place: before apply');
     const { sheet, result } = apply(this.sheet, op);
+    lap('place: after apply');
     if (!result.applied) { console.log(`runsheet: ${op.op}${op.at ? ' ' + op.at : ''} refused: ${result.dropped ?? 'no reason given'}`); return result; }
     this.sheet = sheet;
     if (!remote) { this.pending.push(op); this.bound(); }
@@ -393,7 +396,14 @@ export class RunSheetStore {
     if (this.saveInflight) { this.saveDirty = true; return this.saving; }
     this.saveInflight = true;
     const go = async (): Promise<void> => {
-      do { this.saveDirty = false; await storage.write(JSON.stringify({ sheet: this.sheet, pending: this.pending, epoch: this.sheetEpoch })).catch(() => undefined); } while (this.saveDirty);
+      do {
+        this.saveDirty = false;
+        lap('save: before stringify');
+        const text = JSON.stringify({ sheet: this.sheet, pending: this.pending, epoch: this.sheetEpoch });
+        lap(`save: after stringify, ${text.length} chars`);        // a length only, never content
+        await storage.write(text).catch(() => undefined);
+        lap('save: after write');
+      } while (this.saveDirty);
       this.saveInflight = false;
     };
     // In order: a write starts at once when none is in flight, else after the one before it (a wipe's removal is queued behind every earlier write).
