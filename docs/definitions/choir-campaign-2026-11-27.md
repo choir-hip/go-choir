@@ -158,6 +158,18 @@ Each row is a need from the version table in
 station when its file is written. The order is the version that first needs
 it.
 
+**Order, owner, 2026-11-28:** "I'm looking to get the infrastructure changes
+(eg node a as choir infra; mike and builder/lander as a vm) happening after
+exact, before we return into fixes and feature for autoradio". So the two
+host rows marked 1.4 below (service VMs and Node A as a host; the builder,
+the lander and Mike as their first tenants) are the next mission to author
+after the move to Exact, ahead of the 1.1 row "the app made nice". The lead's
+reading, not yet confirmed: the version numbers stay as the table of what
+each version needs; only the order of work changes. Before Node A changes
+role, [big-picture.md](../big-picture.md) names three things: the backup
+target moves to a third place, Node A's config moves out of the Mike
+repository, and the two workstations that hold account data are decided.
+
 | Needed by | Mission to author | Kind of work |
 | --- | --- | --- |
 | 1.1 | finish the move to Exact on the latest Exact, with a signed-out turn that completes on the phone | phone |

@@ -51,6 +51,11 @@ And this can extend later to users using selfdev to build freestanding apps
 choir host very soon, post docs transform. So much so that I want to
 integrate these desiderata as codesign for docs transform".
 
+**Infrastructure after Exact (2026-11-28).** "I'm looking to get the
+infrastructure changes (eg node a as choir infra; mike and builder/lander as
+a vm) happening after exact, before we return into fixes and feature for
+autoradio".
+
 **Zero downtime and scale.** "We have to figure out zero downtime deploys
 architecturally. It may need not just 2 but 3 machines... We will scale
 everything. User VMs, paper data sources, agents running in paper, desks
