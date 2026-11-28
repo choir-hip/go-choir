@@ -324,6 +324,13 @@ const sources: Sources = {
 let platformSeen = '';
 /** Tests that share a process: forget the platform an earlier answer saw. */
 export function resetPlatformSeen(): void { platformSeen = ''; }
+// Exact gives each turn of an answer 100 ms of processor time and FAILS a mutation on its first overrun, with no retry. A signed-in simulator run saw these three dropped at 101 to 262 ms (the hold fourteen times over two
+// runs, the write twice, sign-out twice: sign-out then left its marker, its stamp and the account's data). Ending the turn inside every loop did not stop it: the time is not in one stretch of our code, and where it goes
+// is not known (docs/problems/turns-run-over-exacts-100-ms-budget-and-are-dropped-2026-11-28.md). `turnBudgets` is Exact's own setting for this (its reference, "On Hermes each turn of an answer"); with 400 ms a
+// whole run dropped none. Exact reads it at build time, so it stays a literal map; turn-budgets.test.ts reads this line, so it stays on one.
+// Sign-out gets the most Exact allows: a dropped sign-out leaves data behind, nothing else happens on the page while it runs, and no phone has been measured. The radio's two run every second with the interface in use,
+// so they get what was measured to be enough and no more.
+export const turnBudgets = { radioHold: 400, radioWrite: 400, accountSignOut: 1000 };
 export const answer: Answer = async (source, args, store, storage, native) => {
   adoptNative(native as never, source);
   bindStore(store as never);

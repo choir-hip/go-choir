@@ -47,6 +47,21 @@ spec we can read.
   (`js/src/turn.rs`, `turns.rs`) [src, doc]. `turn.rs:1-6` holds a turn to its budget in the calling
   thread's **CPU time** with a wall-clock backstop, because a wall-clock budget
   once refused a 60 ms turn that read 247 ms under load.
+- **What a turn is charged** [src]: everything on its thread from the call or
+  resumption to the next await of the host: app code, the engine's own work and
+  garbage collection, the microtasks that follow, and decoding the reply that
+  resumed it (`js/src/turn.rs:107-150`, `lib.rs:1095-1143`). An `await` of a
+  value already there ends nothing.
+- **`turnBudgets`** [doc, used]: `export const turnBudgets = { source: ms }` in
+  `app.ts`, a literal map, 100 to 1000 ms per source, for work that cannot
+  yield; the wall limit is ten times the budget. The overrun line then names
+  that budget, not 100 ms. On the default (main) placement a longer
+  turn holds the interface that much longer. Ours: `radioHold`, `radioWrite`, at 400 and
+  `accountSignOut` at 1000 (2026-11-28).
+- **The app's clocks stand still inside a turn in an agent drive** [measured
+  2026-11-28]: `performance.now` and `Date.now` did not move across a loop of
+  two million steps. Shared code cannot time itself there; use the host
+  console's overrun line or Exact's trace.
 - Answers are **checked against the shape Contract declared** before the view
   sees them. A failing source shows the resource's `else` placeholder.
 - Native hosts: a resource's plain HTTP requests overlap, up to six at a time,

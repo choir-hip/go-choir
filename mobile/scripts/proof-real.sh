@@ -521,8 +521,12 @@ else
   # itself more than once. What silence would look like is checked beside it: after the first entry of the window, no
   # entry may start after a gap (native logs gap_ms only when an entry begins after silence).
   BGGAPS=$(awk -v t0="$BGT0" '$1 >= t0 && /AUTORADIO on air / && / gap_ms=/' "$BGLOG" | wc -l | tr -d ' ')
+  # One long story can fill the window: on 2026-11-28 a story of 31 blocks (311 s of speech) was on air for all 300 s, so one entry began and this check failed. It still fails then: the native console has no line
+  # for speech heard (a block line marks speech made, ahead of time), so nothing here can tell a long story playing from an app gone silent. The failure names the last entry's blocks so a reader can tell which to suspect.
+  bg_ids() { sed -n 's/.*AUTORADIO on air \([^ ]*\) .*'"$1"'.*/\1/p' "$BGLOG"; }      # the id after "on air", over the whole console
+  BGBLOCKS=$(bg_ids 'block=' | grep -cxF -- "$(bg_ids 'voice=' | tail -1)")
   if [ "$BGN" -ge 3 ]; then echo "ok: background: $BGN entries started on air after the app left the front (the Home screen over a plain-launched app, $BG_SECONDS s)"
-  else echo "MISSING: background: needs at least 3 entries started on air after the app left the front; the native console shows $BGN since $BGT0"; FAILS="$FAILS [background entries]"; fi
+  else echo "MISSING: background: needs at least 3 entries started on air after the app left the front; the native console shows $BGN since $BGT0 (the last entry begun in the whole launch has $BGBLOCKS blocks: a story of 20 or more can fill the window by itself, and then a second run decides)"; FAILS="$FAILS [background entries]"; fi
   if [ "$BGGAPS" -le 1 ]; then echo "ok: background: $BGGAPS entries began after silence in the window (at most the opening's hand-off)"
   else echo "MISSING: background: $BGGAPS entries began after silence since $BGT0 (gap_ms lines in the native console)"; FAILS="$FAILS [background gaps]"; fi
 fi
@@ -788,8 +792,9 @@ chk "content sync: documents ran too" 'content sync document: fetched [0-9]+, he
 bad "content sync: stories did not stop on an error" 'content sync story: .*stopped: error' "$NB"
 bad "content sync: the file walk is not a launch job" 'content sync file:' "$NB"
 chk "settings account again: signed in" '\[settings-account-signed\][^"]*"Yes"' "$SHOTS/drive-tour.txt"
-# the first shared answer after a launch must not run over the device's 100 ms turn (the app logs the failure that says so)
-bad "no resource over the 100 ms turn" 'over the 100 ms' "$OUT"
+# the first shared answer after a launch must not run over its turn budget (the app logs the failure that says so)
+# Exact's three wordings of an overrun (js/src/turn.rs `over`), whatever the source's budget (a source in app.ts turnBudgets is not held to 100 ms): processor time, no processor clock, and the wall-clock backstop.
+if grep -qE 'ms of its own \(CPU\) time|over the [0-9.]+ ms budget for one turn|over the [0-9.]+ ms a turn may take' "$OUT"; then echo "UNWANTED: no answer over its turn budget: $(grep -m1 -oE '`[A-Za-z0-9_]+` (took|waited) [^;]{0,160}' "$OUT")"; FAILS="$FAILS [no answer over its turn budget]"; else echo "ok: no answer over its turn budget"; fi
 # the reader is shared code on both platforms: it logs a count line (never a title) each time it reads a story or a document
 # signed in: the sign-in card never shows on the signed-in drives
 bad "signed in: no sign-in card on the survey" '\[signedout-banner\]' "$SV"
