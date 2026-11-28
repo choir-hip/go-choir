@@ -356,3 +356,22 @@ describe('C-4 a large document is read over several turns', () => {
     expect(ix.norms).toEqual(M.buildIndex(t1.blocks).norms); expect(c).toBeGreaterThan(20);
   });
 });
+
+// The list is a root resource asked with the address of whatever page is on top (members-imported.contract: importedList(pg.top, acs.state)), so every page change asked the
+// server for the folder: 113 requests in each of two proof runs of 29 drives (2026-11-28), 404 every time on an account with no such folder, and it marked the folder changed
+// each time, which made the search list it once more.
+//  I22 a page that is not the imported place asks the server nothing and announces nothing; the place itself still lists, and an import still answers with the list (I1).
+describe('I22 only the imported documents place lists the folder', () => {
+  test('I22 another page on top is no request and no announcement', async () => {
+    let told = 0; const off = F.onFolderChange(() => { told++; });
+    for (const at of ['', 'paper:', 'file:/', 'doc:abc', 'settings:voice', 'mail:']) {     // '' is no page on top (the home): not the place either
+      const l = await I.importedList(at, storage, net);
+      expect(l.status).toBe('loading'); expect(l.rows).toEqual([]);
+    }
+    expect(calls.length).toBe(0); expect(told).toBe(0);
+    put('A.pdf');
+    expect((await I.importedList('imported:', storage, net)).rows.length).toBe(1);
+    expect(calls.filter((c) => c.method === 'GET').length).toBe(1); expect(told).toBe(1);
+    off?.();
+  });
+});

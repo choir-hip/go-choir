@@ -72,3 +72,25 @@ Defect 2 (Files): a read through the Files client that gets 502, 503, 504 or a n
 
 Neither is fixed. The cause of the 503 is not known. Whether other pages keep
 a single 5xx the same way is not checked.
+
+## The first fix did not move the count (2026-11-28, run 1128m)
+
+On main 03d285d94, with the source fixed, the next proof run asked for the
+folder 115 times (113 answers of 404, 2 of 200). The claim that it would fall
+under 60 settled false. The title of this record names the wrong cause.
+
+The cause, read in code after the count: the imported place's list is a root
+resource asked with the address of the page on top
+(`members-imported.contract`: `importedList(pg.top, acs.state)`), and the
+function ignored that address. So every page change listed the folder, and the
+first fix had made each of those also announce "the folder changed", which
+made the search list it again at its next read. The proof changes page every
+few seconds, which is the eight to ten seconds seen.
+
+What the first fix did do stands: the search's source no longer lists on every
+index pass. It was not the main cause and its claim was scored on the count.
+
+Fixed for the page: [only the place lists](../changes/2026-11-28-only-the-imported-place-lists-its-folder.md).
+The lesson is the contract's first rule: the count was explained from code
+that looked guilty, and no trace was read to see what asked. One line of the
+app's own request log would have named the page resource.

@@ -210,7 +210,16 @@ const listing = (rows: ImportedList['rows'], message = '', status?: string): Imp
   status: status ?? (rows.length === 0 ? 'empty' : 'ready'), message: message === '' && rows.length === 0 && status !== 'error' ? EMPTY_MESSAGE : message, count: rows.length, rows,
 });
 
-export async function importedList(_at: string, storage?: Storage, net: F.Net = F.realNet, message = ''): Promise<ImportedList> {
+/** The address of the place (launcher.contract; pages.ts). */
+export const PLACE = 'imported:';
+
+/**
+ * The place's list. The contract asks it with the address of whatever page is on top (members-imported.contract), so it is asked on every page change: only the place itself reads the folder
+ * (an import answers as the place). Any other page gets an empty "loading" record, with no request and nothing announced (as importedDoc answers an address
+ * that is not a document). On 2026-11-28 each page change was a request: 113 in a proof run, 404 every time.
+ */
+export async function importedList(at: string, storage?: Storage, net: F.Net = F.realNet, message = ''): Promise<ImportedList> {
+  if (at !== PLACE) return listing([], '', 'loading');
   F.folderChanged();                    // the page is read: the search's copy of the folder is read again at its next read (imported-source.ts)
   try {
     const docs = await entries(net);
@@ -307,7 +316,7 @@ export const importedQueue = (a: { address: string; section: number; block: numb
 
 /** Put a picked file on the person's computer, in the Imported documents folder, through the Files client. `from` is the system picker's copy under app:/tmp/picked. Answers the list. */
 export async function importedAdd(a: { from: string; name: string }, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedList> {
-  const again = (message: string): Promise<ImportedList> => importedList('', storage, net, message);
+  const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
   if (a.from === '' || !storage) return again('Nothing was chosen to add.');
   const kind = M.kindOfName(a.name);
   if (!kind) return again('Only PDF and EPUB files can be imported.');
