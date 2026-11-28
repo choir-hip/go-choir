@@ -70,6 +70,7 @@ let toFileFail: unknown = null;
 let bigSizes: Record<string, number> = {};
 const enc = (s: string) => new TextEncoder().encode(s);
 beforeEach(() => {
+  F.retry.sleep = async () => {};            // a refused read is asked again after 1 s and 3 s (files-retry.test.ts); these tests do not wait
   F.forget(); calls = []; files.clear(); sizes.clear(); reads = []; bigSizes = {}; toFileFail = null; fail = null;
   tree = { '/': rootListing, '/Documents': [{ name: 'Council notes.txt', type: 'file', size: 30, modified: '2026-11-18T10:00:00Z' }, { name: 'Sub', type: 'directory', size: 0, modified: '2026-11-01T00:00:00Z' }], '/Documents/Sub': [{ name: 'deep lamp.png', type: 'file', size: 9, modified: '2026-11-01T00:00:00Z' }] };
   blobs = { '/readings.csv': enc('day,mm\nMon,"1,5"\r\nTue,"say ""hi"""\nWed'), '/Notes 2.txt': enc('Two lamps.\n'), '/Harbor.md': enc('# Harbor\n\nA note.\n') };

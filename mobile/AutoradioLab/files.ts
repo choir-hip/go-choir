@@ -54,10 +54,31 @@ type Backend = {
 
 const route = (path: string): string => (path === '/' ? '/api/files' : '/api/files' + M.encodePath(path));
 
+/**
+ * A READ through the Files client that the server's own front refused for a moment (502, 503, 504) or that never reached it (a network error) is asked again, twice at most, after 1 s and then 3 s,
+ * before the page shows an error. A write and a download to disk are never asked again (a PUT that was half-taken must not run twice), and 401, 403, 404 and every other answer are final.
+ * Scope: only this client's reads. `net.json` is shared with the mail and Texture clients (api.ts authedJSON, which does not tell a read from a write at the seam), so nothing is changed there.
+ * Waiting on a timer is not CPU, so the Exact turn's 100 ms budget is not spent by it. `sleep` is a field so a test waits for nothing.
+ */
+export const retry = { delays: [1000, 3000], sleep: (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)) };
+const again = (e: unknown): boolean => {
+  if (isSignedOut(e) || e instanceof FilesError) return false;
+  const status = (e as { status?: number } | null)?.status;
+  return typeof status === 'number' ? status === 502 || status === 503 || status === 504 : true;       // no status: the request never got an answer
+};
+async function reading<T>(ask: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await ask(); } catch (e) {
+      if (i >= retry.delays.length || !again(e)) throw e;
+      await retry.sleep(retry.delays[i]);
+    }
+  }
+}
+
 function choirBackend(net: Net): Backend {
   return {
     async list(path) {
-      const r = await net.json(route(path));
+      const r = await reading(() => net.json(route(path)));
       if (!Array.isArray(r.body)) throw new Error('not a file listing');
       const entries: Entry[] = [];
       for (const o of r.body as Record<string, unknown>[]) {
@@ -67,8 +88,8 @@ function choirBackend(net: Net): Backend {
       }
       return { entries, now: r.serverTime };
     },
-    async fetch(path) { return (await net.bytes(route(path), { query: { disposition: 'inline' } })).bytes; },
-    async download(path, dest, storage) { return (await net.toFile(route(path), dest, { query: { disposition: 'inline' } }, storage)).bytes; },
+    async fetch(path) { return (await reading(() => net.bytes(route(path), { query: { disposition: 'inline' } }))).bytes; },
+    async download(path, dest, storage) { return (await net.toFile(route(path), dest, { query: { disposition: 'inline' } }, storage)).bytes; },   // not asked again: a failed download of a big file is the person's to repeat
     async put(path, bytes) { await net.json(route(path), { method: 'PUT', body: bytes, headers: { 'content-type': M.mimeOf(M.nameOf(path)) } }); },
     async mkdir(path) { await net.json(route(path), { method: 'POST' }); },
     async remove(path) { await net.json(route(path), { method: 'DELETE' }); },

@@ -62,6 +62,10 @@ investigated). And the page treats one refused read as final: it does not ask
 again while it is open, so a one-second fault becomes an error the person
 must leave the page to clear.
 
+## Fixed
+
+Defect 2 (Files): a read through the Files client that gets 502, 503, 504 or a network error is asked again after 1 s and then 3 s, twice at most, before the page shows the error; writes, downloads to disk and every other answer are tried once. Entry: [docs/changes/2026-11-28-files-asks-a-refused-read-again.md](../changes/2026-11-28-files-asks-a-refused-read-again.md). Not proved on a device. The shared request function (mail, Texture) is unchanged, so whether other pages keep a single 5xx is still not checked.
+
 ## Remaining error
 
 Neither is fixed. The cause of the 503 is not known. Whether other pages keep
