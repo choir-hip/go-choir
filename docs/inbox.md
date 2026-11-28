@@ -379,3 +379,14 @@ that and use it to refine the roadmap and scope of next missions. one key
 factor is we need to do better at completing missions. its easy for me to
 request something, much harder to land. so we make landing easier, and we
 make follow through and expectations setting easier and more accurate."
+
+## Telling the owner when something breaks (2026-11-28)
+
+Found today, not said by the owner: the model credits ran out and nothing
+told anyone for five and a half hours, the second time in five weeks
+([record](problems/model-credits-ran-out-and-the-callers-do-not-back-off-2026-11-28.md)).
+Node B and Node A have no alert path at all. Question for the owner: which
+channel should reach you when a provider refuses payment, a backup misses a
+night or a health check fails: a push to the phone app, mail, or a status
+line you read? Default until answered: none is built; each session's first
+look reads the hosts' failed units and the gateway's refusals.

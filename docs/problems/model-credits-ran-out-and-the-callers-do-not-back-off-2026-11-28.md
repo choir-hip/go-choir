@@ -106,3 +106,35 @@ Still open: nothing tells the owner when it starts; what the paper showed a
 reader in those hours was not read; and the front-importance caller sends many
 twelve-question calls in the same second, which the one-context rule for Jev
 calls reads as a defect of its own (not examined here).
+
+## This is the second time
+
+The same account ran out of credit on 2026-10-22 and nobody knew for
+thirteen hours
+([record](front-importance-silent-provider-outage-2026-10-23.md)). That
+record listed four options and chose none: alert when a scorer run scores
+nothing, log the provider's status, show the state on the paper, and watch the
+provider's balance from the host. Only the second was done since, which is why
+today's journal says "402, insufficient credits" in words. Today it was five
+hours and thirty-eight minutes, found by accident.
+
+What is the same both times: every caller treats a failed judgment as best
+effort, keeps yesterday's answer and logs a line; and the host has no way to
+tell a person anything. There is no alert path on Node B at all: no unit has
+an `OnFailure`, nothing sends mail or a push, and the two units found failed
+on Node A today (Mike's health check, the prune window) had told nobody
+either.
+
+So the missing thing is not a check, it is a channel. Which channel reaches
+the owner is the owner's to say (a push to the phone app, mail from the
+platform's own mail desk, or a status line the owner reads). Until then the
+conservative step that needs no channel is the fourth option as a reading: the
+provider's remaining credit read from the host and written where the next
+session's first look will see it (`docs/system-map.md` names what a session
+reads first). Not built.
+
+Also seen while reading the journal, and not examined: front importance made
+209 calls in an hour, every one of twelve questions about one story, up to 38
+in a single second. The contract's rule for these calls is one context holding
+every story it can; [the structural assessment](jev-misuse-structural-assessment-2026-11-15.md)
+is the place that question is kept.
