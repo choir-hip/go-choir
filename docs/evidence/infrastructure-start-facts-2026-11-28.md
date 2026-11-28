@@ -162,6 +162,35 @@ Read-only, over ssh. Nothing was changed.
 - **`ws-03` and `ws-04`** hold about 270 MB each on the host; `ws-owner` holds
   9.3 GiB. `ws-01` and `ws-02` have folders and no running unit.
 
+## The restore drill (station I1, 2026-11-28T20:20Z)
+
+The existing drill (`scripts/off-host-restore-drill.sh`), run on Node B under
+its documented memory cap, into scratch, against last night's snapshot
+(`e5181607`, run 20261128T023947Z). The last drill before this was
+2026-10-21.
+
+| Piece | Result |
+| --- | --- |
+| pg | passed: the dumps restored in 90 s (23 GiB); `control` lists 145 entries and `graph` 73, as the run recorded |
+| tape | passed: 200 sampled files identical, 0 different, 0 missing; 10 sealed tape segments (20 files, 334 MB) identical; `auth.db` and `mail.db` pass their integrity checks (19 and 22 tables) |
+| deletions | reported failure, read as a false alarm: no deletion ledger is in the snapshot because none exists on the live host (the backup logs "no account deletion has begun"). The drill cannot tell "never needed" from "lost" |
+
+What this proves: last night's snapshot can be read, its files are the live
+files, and its database dumps are whole. What it does not: that the dumps load
+into a running PostgreSQL and answer queries (the drill reads their table of
+contents only), that a person's computer boots from restored state, or how
+long a full restore takes. The dolt, snap and image pieces were not run (they
+apply to snapshots from before the database cutover, or need a stopped test
+computer).
+
+The prune is answered by Node B's own status file: the run of 2026-11-22
+succeeded (7 runs forgotten, 247 GB to 113 GB, 12 minutes). The weekly verify
+of the same day passed its 8/10 subset. The failed unit on Node A is only the
+delete window closing.
+
+During the pg piece Node B's disk went from 79% to 84% and returned to 81%
+within minutes: a 23 GiB restore is a tenth of what is free.
+
 ## Where the documents disagree
 
 - `docs/node-a-shared-host.md` says Node A carries only the builder; the

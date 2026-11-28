@@ -106,8 +106,8 @@ stations:
   class: red
   review: two seats for any change to the backup units
   depends_on: [I0]
-  carrier: none yet
-  status: pending
+  carrier: 'docs/evidence/infrastructure-start-facts-2026-11-28.md, ''The restore drill'' (the existing drill''s pg and tape pieces passed on last night''s snapshot; the prune is working; left: the two dumps loaded into a running PostgreSQL, which needs tens of GiB that Node B should not lend unattended, and the drill''s false alarm when no deletion ledger exists)'
+  status: working
 - id: I2
   name: backups in a third place
   scope: 'a second restic target that is neither host, on the same append-only protocol, filled and drilled; Node A stays a second copy until the drill passes. Waits on the owner for the place and the spend (N2)'

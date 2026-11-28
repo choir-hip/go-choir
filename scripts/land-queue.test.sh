@@ -102,6 +102,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "gh $*" >>"$T/gh.calls"' \
   'done' >"$T/bin/gh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "curl $*" >>"$T/curl.calls"' \
   'if [ -e "$T/staging.child" ]; then rm -f "$T/staging.child"; rm -rf "$T/sc"; git clone -q "$O" "$T/sc"; (cd "$T/sc"; echo c >child.txt; git add -A; git -c user.name=t -c user.email=t@example.com commit -q -m child; git push -q origin HEAD:main); fi' \
+  'if [ -e "$T/staging.partial" ]; then case "$*" in *health*) echo "{\"status\":\"ok\",\"platform\":{\"deployed_commit\":\"$(git --git-dir="$O" rev-parse main)\",\"source\":\"receipt.deployed_commit\"}}" ;; *) echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main~1)" ;; esac; exit 0; fi' \
   'echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main)"' >"$T/bin/curl"
 chmod +x "$T/gate.sh" "$T/bin/gh" "$T/bin/curl"
 # the queue's own tree: the lane tool in real life; here a worktree of the throwaway repository
@@ -214,6 +215,17 @@ queue --wait-staging s2
 expect "exit 0" 0 $rc
 [ -e "$T/curl.calls" ] && ok "staging polled with --wait-staging" || bad "staging not polled with --wait-staging"
 has "report says staging serves it" "staging serves it" "$out"
+
+echo "--wait-staging, a deploy that restarted other services and not the proxy"
+# 2026-11-28: a gateway-only change deployed at 19:50Z and the proxy, not restarted, kept answering with the commit
+# it was built from, so the queue waited an hour for a header that could not change. The platform's deployed commit
+# is on /health (platform.deployed_commit, from the deploy receipt).
+lane s3 x/s3.txt 3
+touch "$T/staging.partial"
+out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_QUEUE_TIMEOUT=8 LAND_QUEUE_POLL=1 LAND_QUEUE_LOGS=$T/logs-s3 bash "$QUEUE" --local --wait-staging s3 2>&1); rc=$?
+rm -f "$T/staging.partial"
+expect "partial deploy: exit 0" 0 $rc
+has "partial deploy: the deployed commit on /health counts" "staging has deployed" "$out"
 
 echo "--serial"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$1" >>"$T/green.calls"' 'exit 0' >"$T/green.sh"

@@ -271,7 +271,7 @@ wait_green() {
   return "$rc"
 }
 wait_green_run() { # sha [staging 1|0] [base]
-  local sha=$1 base=${3:-} t0 c appear=${LAND_QUEUE_CI_APPEAR:-300} limit=${LAND_QUEUE_TIMEOUT:-3600} poll=${LAND_QUEUE_POLL:-30}
+  local sha=$1 base=${3:-} t0 c d appear=${LAND_QUEUE_CI_APPEAR:-300} limit=${LAND_QUEUE_TIMEOUT:-3600} poll=${LAND_QUEUE_POLL:-30}
   t0=$(date +%s); DOCS_ONLY=0
   while :; do
     ci_decide "$sha"
@@ -311,7 +311,16 @@ wait_green_run() { # sha [staging 1|0] [base]
       if git cat-file -e "$c^{commit}" 2>/dev/null && git merge-base --is-ancestor "$sha" "$c" 2>/dev/null; then
         say "staging serves ${c:0:9}, which holds ${sha:0:9}"; return 0; fi
     fi
-    [ $(( $(date +%s) - t0 )) -lt "$limit" ] || { say "staging did not serve ${sha:0:9} in ${limit}s (it serves ${c:-nothing readable})"; return 2; }
+    # A deploy restarts only the services whose builds changed. A proxy that was not restarted keeps answering with the
+    # commit it was built from (2026-11-28: a gateway-only change, and an hour's wait for a header that could not change).
+    # The platform's deployed commit, from the deploy receipt, is on /health.
+    d=$(curl -s -m 20 "${STAGING_URL:-https://choir.news/}health" | tr -d '\r\n' | sed -n 's/.*"deployed_commit":"\([0-9a-f]\{40\}\)".*/\1/p')
+    if [ -n "$d" ]; then
+      [ "$d" = "$sha" ] && { say "staging has deployed ${sha:0:9} (the proxy, not restarted, still answers as ${c:0:9})"; return 0; }
+      if git cat-file -e "$d^{commit}" 2>/dev/null && git merge-base --is-ancestor "$sha" "$d" 2>/dev/null; then
+        say "staging has deployed ${d:0:9}, which holds ${sha:0:9} (the proxy, not restarted, still answers as ${c:0:9})"; return 0; fi
+    fi
+    [ $(( $(date +%s) - t0 )) -lt "$limit" ] || { say "staging did not serve ${sha:0:9} in ${limit}s (the proxy answers as ${c:-nothing readable}; deployed: ${d:-not readable})"; return 2; }
     sleep "$poll"
   done
 }
