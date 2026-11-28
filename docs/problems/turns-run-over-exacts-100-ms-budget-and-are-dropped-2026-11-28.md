@@ -78,6 +78,40 @@ already makes at most one write and one more for a turn's worth of changes).
 Not shown: that the hold and sign-out overruns have the same cause. The log
 stream's timestamps can settle both, with a log line between the steps.
 
+## Measured with lap marks (run 1128j, main 989af51d5)
+
+The marks landed in fc4772780. One signed-in run, read from the log stream's
+real timestamps. No answer was dropped in 29 drives.
+
+- **Applying an op and saving the sheet cost nothing that shows.** Across 21
+  ops the gap around `apply` was 0 ms twenty times and 1 ms once. Across 19
+  saves the gap around the serialisation was 0 or 1 ms, for sheets of 1,500 to
+  73,500 characters; the write after it took about 9 ms of waiting. The claim
+  that the clone costs more than the save settled false: neither costs.
+- **The listening path placed four stories in 26 ms**, turn ends included,
+  where run 1128f took 149 ms for the same four in one turn. The sheet was
+  small in this run (the placements came after the sign-out drill), so the two
+  are not the same case, and the 149 ms is still not explained by any step
+  measured here.
+- **Gaps over 50 ms inside a hold**: 60 and 69 ms from "front page fetched" to
+  the first op (the opening built from the front page); 61, 204 and 418 ms
+  from "journal read" to "starts done" (the deck's starts, which wait on
+  native); 98 ms from "facts refreshed" to "deck state read" (one native
+  call); 560 ms from "hold: start" to the first op (the restore). Which of
+  these is our code working and which is waiting on the host is not told by
+  a lap gap: a wait costs wall time and no processor time.
+- **Sign-out's wipes**, each one a wait on storage: edition-picks 347 ms,
+  podcasts 178, content 129, mail 111, onboarding 58, files 48, the rest
+  under 25.
+
+So the costly step is not the op and not the save. What remains unexplained
+is why the same code is sometimes many times slower. Not ruled out: a
+garbage collection inside the turn, the engine's first run of code it has
+not run before, the size of the sheet early in a signed-in launch (not
+sampled here), and the processor being busy with the on-device models at
+launch (one of nine dropped turns had model-runtime lines beside it, eight
+did not).
+
 ## What was changed
 
 `turnBudgets` in `app.ts` gives the radio's hold and write 400 ms and sign-out
@@ -90,10 +124,9 @@ sign-out.
 
 ## Remaining error
 
-- Which step costs what. The measure is a log line between the steps of the
-  writer's listening path, of a hold and of sign-out, read against the log
-  stream's real timestamps in a plain launch. Then the costly step is fixed
-  where it is and the budgets can come down again.
+- Why the same code is sometimes many times slower. The marks are in; the
+  next dropped or slow turn in any run is located by them. The proof prints
+  every gap over 50 ms. Until one is caught, the budgets stay.
 - For the radio, 400 ms is 1.5 times the largest overrun seen on one Mac;
   sign-out's 1,000 ms is eight times its own. A phone, and Android
   most of all, may need more or may not need it at all; Exact's reference says
