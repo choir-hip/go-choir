@@ -192,9 +192,9 @@ export class RunSheetStore {
     if (!remote && op.op === 'place' && op.entry && refTooLong(op.entry)) return { op_id: op.op_id, applied: false, dropped: 'ref_too_long', version: this.sheet.version };
     if (!remote && namesDevicePath(op, this.home, this.tmp)) return { op_id: op.op_id, applied: false, dropped: 'local_path', version: this.sheet.version };
     if ((op.op === 'previous' || op.op === 'clear') && !remote) op = { ...op, base_version: this.sheet.version };
-    lap('place: before apply');
+    lap('op: before apply');
     const { sheet, result } = apply(this.sheet, op);
-    lap('place: after apply');
+    lap('op: after apply');
     if (!result.applied) { console.log(`runsheet: ${op.op}${op.at ? ' ' + op.at : ''} refused: ${result.dropped ?? 'no reason given'}`); return result; }
     this.sheet = sheet;
     if (!remote) { this.pending.push(op); this.bound(); }
