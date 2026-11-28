@@ -133,8 +133,12 @@ provider's remaining credit read from the host and written where the next
 session's first look will see it (`docs/system-map.md` names what a session
 reads first). Not built.
 
-Also seen while reading the journal, and not examined: front importance made
-209 calls in an hour, every one of twelve questions about one story, up to 38
-in a single second. The contract's rule for these calls is one context holding
-every story it can; [the structural assessment](jev-misuse-structural-assessment-2026-11-15.md)
-is the place that question is kept.
+Also seen while reading the journal, then read in code: front importance made
+209 calls in an hour, each of twelve questions about one story, up to 38 in a
+second. That is not a new defect. One story per call is a recorded choice
+(`internal/frontimportance/scorer.go`, `maxStoriesPerCall = 1`) that waits on
+a named measurement of accuracy when stories share a call
+(`docs/design/jev-batched-questions-2026-11-10.md`, section 7); the calls are
+one after another, never at once; and the hour read was the catch-up after
+the outage. An ordinary run scores about three stories (20:59Z: 100 stories,
+97 kept, 3 scored). The measurement is still owed.
