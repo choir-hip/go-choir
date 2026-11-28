@@ -6,6 +6,7 @@ shape ConsentView
   signIn: string
   make: string
   later: string
+  unreadable: string
   micPre: string
   micOff: string
   micContinue: string

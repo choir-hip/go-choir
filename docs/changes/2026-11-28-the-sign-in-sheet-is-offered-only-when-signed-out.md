@@ -1,0 +1,29 @@
+---
+date: 2026-11-28
+title: the sign-in sheet is offered only when the phone is signed out; a key that could not be read gets a try-again line
+class: red
+---
+What: one rule, `keyGate(signedIn, state)` in `mobile/AutoradioLab/signrule/sign-rule.contract`, decides what a press that needs an account does. `spine.contract` `askGate` is that rule applied to `au.signedIn` and the account's own state `acs.state`; the ask bar (`sendAsk`), the microphone button (`micTap`), Record (`members-takes.contract`) and Mail's ask (`members-mail.contract`) read `askGate` and nothing else to open a sheet. The answers: `""` (signed in; the press goes on and an ask is sent, as on main), `signin` (the sign-in sheet, as on main, for every other state with no key: clean signed out, not answered yet, no native package, no passkey), `keyread` (the key is there and could not be read: no sign-in sheet, nothing sent, the typed text stays, a try-again sheet says the shared words). The ask, a URL typed in the bar and a take are sent under `au.signedIn`; the microphone button's two sends (hands-free on, and the page of voice models) are under `askGate == ""`; Mail's `mailAsk`, which only notes the question on the page, is not guarded, as on main. A sheet opens only under `askGate != ""`, and `askGate` is `""` exactly when `au.signedIn` is true, so no site both opens a sheet and sends. The try-again line is `acs.message` for a locked phone ("Unlock your phone to continue.") and `WORDS.unknown` for an unknown state (carried to the contract by `consentView.unreadable`): no new wording. The first-run welcome card, which said "sign in or make an account" over a key that could not be read, says the same line instead. Out of scope, unchanged: `members-settings.contract` and `members-notebook.contract` still pass `au.signedIn` to their sources, and `bar.ts` still turns "not signed in" into "Sign in to talk to your computer".
+
+The five states, and what each site does in each (the same table heads `sign-rule.test.ts`):
+
+| state | au.signedIn | acs.state / action | keyGate | ask bar, mic, Record, Mail ask | first-run welcome card |
+| --- | --- | --- | --- | --- | --- |
+| signed in | true | signedIn / "" | "" | the ask is sent (Record: the microphone line, then records) | the models card |
+| signed out (clean, no key) | false | signedOut / signIn | signin | the sign-in sheet; nothing sent; text stays | the sign-in sentence |
+| locked | false | locked / "" | keyread | the try-again sheet ("Unlock your phone to continue."); nothing sent; text stays | the same words, not "sign in" |
+| unknown | false | unknown / "" | keyread | the try-again sheet (`WORDS.unknown`); nothing sent; text stays | the same words, not "sign in" |
+| refused (server refused the key) | true | rejected / signIn | "" | as signed in, as on main: the ask is sent, no sheet; the account's own card says to sign in again | the models card |
+| (not answered yet) | false or true | "" / "" | signin when signed out, "" when signed in | as main: a signed-in listener's ask goes; a signed-out press opens the sign-in sheet | as main |
+| (noSignIn: no native package) | false | noSignIn / "" | signin | as on main: the sign-in sheet | as on main |
+| (noPasskey: no passkey in this build) | false | noPasskey / "" | signin | as on main: the sign-in sheet | as on main |
+
+In the first moments after launch `au` and `acs` are asked separately. While `acs` is pending its state is "" and `au.signedIn` decides, as on main: a signed-in listener is never blocked on `acs`. A locked or unknown phone that is pressed before `acs` answers still gets the sign-in sheet, as on main; it gets the try-again sheet from the moment `acs` answers (it is asked again every 3 s while locked). The other way round: `acs` answers "unknown" until the host's kind is known, which can take up to 1.5 s after launch, and for as long as a bridge error lasts. A signed-out person who presses in that window gets the try-again line where main gave the sign-in sheet, and the sheet has no sign-in button; a second press after the answer gets the sign-in sheet.
+
+Why: a locked phone (the key is there, the read was refused) offered the sign-in sheet over a live account; signing in there writes a new key over it and the account-change check may wipe the account's stores ([problem](../problems/the-sign-in-sheet-is-offered-while-the-key-cannot-be-read-2026-11-28.md)). The earlier attempt moved the sites to `acs.action` alone, and for a key the server refused (`action` is `signIn`, `au.signedIn` is true) opened the sheet and sent the ask, and cleared the text ([evidence](../evidence/key-read-refused-three-rounds-2026-11-28.md)). One function over both facts, with one answer per state, cannot do both.
+
+Proof: bun tests in `sign-rule.test.ts` (S1 to S8): the rule is one function; `askGate` is its only user; every line that sets `gate` to a sheet is under an `if` that names `askGate` and not `au.signedIn`; the sends of an ask, a bar URL and a take are not under `askGate` (S4), and the microphone's two sends are under `askGate == ""` with its sheet under the opposite (S4b, added after review); `sendAsk` has exactly the expected lines (the sheet branch sets only the gate); every `au.signedIn` in a contract is listed with what it does; the words are the shared ones; and the fixture `signrule/` evaluates `keyGate` for nine cases under Exact's web host. S1, S2, S3, S5, S6, S7 and S8 failed before the change (S4 held on main and guards it). The web host cannot fake a locked account, so no contract test presses a locked phone. Not proved on a phone.
+
+Replaced: `askGate = au.signedIn ? "" : "signin"`; the `au.signedIn == false` sheet lines in `sendAsk`, `takesDo` and `askMail`; the unconditional "sign in" sentence of the welcome card.
+
+Undo: revert the commit. Nothing is stored; no setting; the rule is always on.

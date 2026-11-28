@@ -1,0 +1,7 @@
+// May the sign-in sheet be offered? One rule for the five states of the account, read by every site that opens a sheet over a press (the ask bar, the microphone button, Record, Mail's ask: spine.contract `askGate`).
+// Inputs: `au.signedIn` (a key is there and was read) and the account's own state `acs.state` (account-state.ts).
+//   ""        the listener is signed in (a key the server refused is still "signed in" here: the press goes on as it always did, and the account's own card says to sign in again)
+//   "signin"  every other state with no key (clean signed out, not answered yet, no native package, no passkey in this build): the sign-in sheet, as on main
+//   "keyread" the key is there and could not be read (locked, unknown): no sign-in sheet and nothing sent; the try-again line instead (spine.contract `keyLine`)
+// "" is answered only for a signed-in listener, so no site can both open a sheet and send. The cases are in signrule/app.test.contract (run by ../sign-rule.test.ts).
+fn keyGate(signedIn: bool, state: string): string = (signedIn ? "" : (state == "locked" or state == "unknown" ? "keyread" : "signin"))

@@ -1,7 +1,7 @@
 // The sheet that stands between a signed-out listener and an ask: "Sign in to ask the radio". It rises over the app and is put away with Not now: listening never needs an account. The words are consent-text.ts.
 // (No consent sheet before the radio answers: owner, 2026-11-23. The agreement to outside AI companies is the create-account screen's line.) The buttons start the passkey sign-in (`gateSignIn`) or open the create-account screen (`gateMakeAccount`);
 // both put SignInScreen up (account.contract `authOpen`), which shows the attempt's waiting, Cancel and failure.
-// testIds: gate-sheet, gate-scrim, gate-signin-title, gate-signin-why, gate-signin, gate-make, gate-later, gate-mic-pre, gate-mic-continue, gate-mic-later, gate-mic-off, gate-mic-ok.
+// testIds: gate-sheet, gate-scrim, gate-signin-title, gate-signin-why, gate-signin, gate-make, gate-later, gate-mic-pre, gate-mic-continue, gate-mic-later, gate-mic-off, gate-mic-ok, gate-keyread, gate-keyread-ok.
 use Theme from "@choir/autoradio"
 use ConsentView from "./consent-types.contract"
 use Btn from "./ui.contract"
@@ -15,6 +15,7 @@ component GateSheet
     gateSignIn: action
     gateMakeAccount: action
     micContinue: action
+    keyLine: string
   view
     if gate != ""
       box testId="gate-scrim" position="absolute" inset=0 z-index=40 background-color=th.fg opacity=0.4 press=hideGate aria-label="Close"
@@ -28,6 +29,11 @@ component GateSheet
             Btn(label=cons.make, primary=false, wide=true)
           button press=hideGate testId="gate-later" appearance="none"
             Btn(label=cons.later, primary=false, wide=true)
+        // A key that is there and could not be read (a locked phone, a read refused): no sign-in is offered over a live account; the shared words say to try again.
+        if gate == "keyread"
+          text keyLine testId="gate-keyread" font-family=th.fontText font-size="-exact-body" line-height=1.4 color=th.fg
+          button press=hideGate testId="gate-keyread-ok" appearance="none"
+            Btn(label=cons.micOk, primary=false, wide=true)
         if gate == "micpre"
           text cons.micPre testId="gate-mic-pre" font-family=th.fontText font-size="-exact-body" line-height=1.4 color=th.fg
           button press=micContinue testId="gate-mic-continue" appearance="none"

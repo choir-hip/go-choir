@@ -1,0 +1,16 @@
+// A test fixture app around the production file ./sign-rule.contract (keyGate): nothing builds it into the Autoradio app. Run by `bun exact.mjs test web` in this folder, and by ../sign-rule.test.ts.
+// Every row is one state of the account at the moment of a press: (au.signedIn, acs.state, acs.action), evaluated by the same function the real contracts' `askGate` is.
+use keyGate from "./sign-rule.contract"
+
+component App
+  view
+    column
+      text keyGate(true, "signedIn") testId="g-in"
+      text keyGate(false, "signedOut") testId="g-out"
+      text keyGate(false, "locked") testId="g-locked"
+      text keyGate(false, "unknown") testId="g-unknown"
+      text keyGate(true, "rejected") testId="g-refused"
+      text keyGate(false, "") testId="g-pending"
+      text keyGate(true, "") testId="g-pending-in"
+      text keyGate(false, "noSignIn") testId="g-nosignin"
+      text keyGate(false, "noPasskey") testId="g-nopasskey"

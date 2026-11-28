@@ -1,0 +1,12 @@
+// The five states of the sign-in sheet's rule, and the three the account can also be in (not answered yet, no sign-in on this host, no passkey in this build: all as on main, the sign-in sheet), on fixed inputs.
+// "" = the press goes on (an ask is sent); "signin" = the sign-in sheet; "keyread" = the try-again sheet.
+test "keyGate: one answer for each state"
+  expect text "g-in" == ""
+  expect text "g-out" == "signin"
+  expect text "g-locked" == "keyread"
+  expect text "g-unknown" == "keyread"
+  expect text "g-refused" == ""
+  expect text "g-pending" == "signin"
+  expect text "g-pending-in" == ""
+  expect text "g-nosignin" == "signin"
+  expect text "g-nopasskey" == "signin"

@@ -328,6 +328,8 @@ component OnboardingPage
   inject
     th: Theme
     au: ChoirAuth
+    askGate: string
+    keyLine: string
     dl: ModelsView
     ob: Onboarding
     openPage: action
@@ -372,7 +374,11 @@ component OnboardingPage
             text "The radio reads the paper to you. Tiny Voca, included with Autoradio, is its voice. It reads on this phone even offline." font-size="-exact-body" line-height=1.45 font-family=th.fontText
             if dl.voiceReady
               text "The radio's voice is on this phone." testId="ob-voice-ready" font-family=th.fontLabel font-size="-exact-footnote" color=th.success
-            text "To ask the radio, or to make your edition, sign in or make an account." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+            // a key that could not be read is not signed out: the shared words, not "sign in" (sign-rule.contract)
+            if askGate == "keyread"
+              text keyLine testId="ob-keyread" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+            if askGate != "keyread"
+              text "To ask the radio, or to make your edition, sign in or make an account." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         button press=obSkip testId="ob-skip" appearance="none" padding=10
           text "Not now" font-family=th.fontAction font-size="-exact-subheadline" color=th.muted font-weight=600
       if (ob.step == "welcome" or ob.step == "skipped") and au.signedIn

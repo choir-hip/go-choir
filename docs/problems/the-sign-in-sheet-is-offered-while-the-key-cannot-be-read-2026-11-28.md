@@ -64,3 +64,13 @@ Nothing here needs a decision to stay safe today: main's behaviour is
 unchanged. The next step is a fresh, small change with the five-state table
 written first. Say if the locked-key case should be left as it is until the
 key's home is decided (D6), since that decision changes who reads the key.
+
+## Fixed
+
+The sheet's sites now read one rule, `keyGate` (`signrule/sign-rule.contract`), through `askGate`: the sign-in sheet opens, as on main, in every state with no key except locked and unknown; a locked or unknown key opens a try-again sheet in the shared words, sends nothing and keeps the typed text; a signed-in phone and a key the server refused behave as on main (the ask is sent). The ask bar, the microphone button, Record, Mail's ask and the first-run welcome card are fixed. The table and the proof are in [the change entry](../changes/2026-11-28-the-sign-in-sheet-is-offered-only-when-signed-out.md). Not proved on a phone; the web host cannot fake a locked account.
+
+Remains:
+
+- `members-settings.contract` and `members-notebook.contract` still pass `au.signedIn` to their sources, so on a locked key the Computer buttons and the notebook skip their work as if signed out.
+- `bar.ts` still turns an engine error containing "not signed in" into "Sign in to talk to your computer"; whether a locked-key error reaches it is not traced.
+- In the first moments after launch, before `acs` has answered, a press on a locked phone still opens the sign-in sheet (as on main).

@@ -62,6 +62,8 @@ component Autoradio
     gateSignIn
     gateMakeAccount
     micContinue
+    keyLine
+    askGate
     // ---- lane autoradio-joins ----
     shClips
     hearClips

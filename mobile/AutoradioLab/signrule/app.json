@@ -1,0 +1,1 @@
+{ "name": "Sign rule fixture", "short_name": "SignRule", "id": "news.choir.autoradio.signrulefixture", "start_url": "/", "display": "standalone", "app": { "id": "news.choir.autoradio.signrulefixture", "name": "Sign rule fixture" } }
