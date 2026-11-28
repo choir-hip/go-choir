@@ -94,3 +94,13 @@ Fixed for the page: [only the place lists](../changes/2026-11-28-only-the-import
 The lesson is the contract's first rule: the count was explained from code
 that looked guilty, and no trace was read to see what asked. One line of the
 app's own request log would have named the page resource.
+
+## After the page fix (run 1128n, main 2f3de2ca8)
+
+One request for the folder in the whole run (a 404), against 113 and 115. The
+imported documents drive passed its five checks. The same run is the first of
+the day in which every check passed: 29 drives, "PROOF OK", the Files root
+listed, the background window heard through, no answer over its budget.
+
+Still not known: why the server answered one 503 at 18:46:24Z, and whether
+other pages keep a single refused read the way Files did.
