@@ -54,10 +54,30 @@ turn was working, not waiting.
 
 ## Belief
 
-Not understood. The likeliest, at about even odds: the cost is Exact's and the
-engine's work around many small host results delivered into one turn. The
-alternatives: our own code in a place the yields did not reach, or main-thread
-work charged to the turn.
+Corrected the same day, after the budgets landed. The time is in our own
+code, in one place: **a placement on the run sheet saves the whole sheet, and
+several placements run in one turn.**
+
+The simulator's log stream stamps every line with real time, also where the
+app's own clock stands still. In run 1128f, at 08:41:42:
+
+- `.529` shared code logs "writer: after the front list" and the turn of
+  `radioWrite` resumes;
+- `.678` it logs "writer: listening only: 4 of the paper's stories placed";
+- `.686` Exact fails the turn: 141.3 ms.
+
+Between the two log lines `radio-writer.ts` runs `fromFront` and then four
+`store.place` calls in a loop with no end of turn between them
+(`radio-writer.ts:238-243`). The desk's path beside it ends its turn after
+every placement, with the comment "each placement saves the whole sheet".
+The listening path never did, and the yields of lane `turn-budget` did not
+add one there. That is about 35 ms a placement in the app's engine, where
+Bun measured 1 to 3 ms for a whole phase: the engine has no compiler, and
+the save is one serialisation of a sheet of several hundred kilobytes.
+
+Not yet shown: that the hold and sign-out overruns are the same save. The
+hold's lines sit about 100 ms apart, which fits one or two saves of a larger
+sheet, and if one save can cost that much no yield helps.
 
 ## What was changed
 
@@ -71,9 +91,10 @@ sign-out.
 
 ## Remaining error
 
-- The cause. The next step is a measurement that an agent drive cannot
-  falsify: Exact's own trace (`bun scripts/agent.mjs trace --pid`) or a native
-  clock around the host calls of one hold.
+- The cost of one save, and the saves per turn, are not counted. The fix is
+  in the substrate: fewer and cheaper saves (one per turn, or not the whole
+  sheet), with a test that counts saves between ends of turn; a count needs
+  no clock. Then the budgets can come down again.
 - For the radio, 400 ms is 1.5 times the largest overrun seen on one Mac;
   sign-out's 1,000 ms is eight times its own. A phone, and Android
   most of all, may need more or may not need it at all; Exact's reference says
