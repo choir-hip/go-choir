@@ -130,11 +130,11 @@ stations:
   class: green
   review: a panel (skills/agentic-consensus), then the owner
   depends_on: []
-  carrier: none yet
-  status: pending
+  carrier: docs/design/service-vm-kind-2026-11-28.md (written and revised after a five-member panel, all REVISE and all for the same shape; the owner has not read it)
+  status: working
 - id: I5
   name: the service kind, built
-  scope: 'a second VMKind with its boot path, admission, warmness, route and deploy-refresh rules, behind no switch; proved on staging with a VM that does nothing but answer a health check through a restart and a deploy'
+  scope: 'the service VM as the design has it (a new platform object with its own record and launch path, not a second kind of computer; the first wording here, a second VMKind, is corrected by the design), behind no switch; waits for the owner to accept the design; proved on staging with a VM that does nothing but answer a health check through a restart and a deploy'
   class: red
   review: two seats
   depends_on: [I4]
@@ -254,7 +254,7 @@ now:
     main_uncertainty: 'whether last night''s backup would restore (it ran and the prune works, seen on the hosts 2026-11-28; no restore has been tried since 2026-10-20)'
     next_observation: station I0, read-only on both hosts
   blocker_or_risk: 'If the restore fails, the first work is repairing the backup, and nothing about Node A changes until it passes. If the false claim is true the other way (the unpushed branch is not what is deployed), I3 starts from the host and not from either branch.'
-  next_action: 'I0: read both hosts; then I1''s drill and I4''s design in parallel; the owner: N2 (the third place) and N1, N3, N5'
+  next_action: 'the owner reads the service VM design (I4) and answers its four questions; meanwhile I0''s remaining facts and I1''s restore drill; the owner: N2 (the third place) and N1, N3, N5'
 receipts: []
 ---
 
