@@ -114,11 +114,17 @@ describe('the imported documents source lists the folder only when it can have c
   });
   test('X11 a clock that reads 0 never locks the source', async () => {
     const { r, s } = rig();
-    r.t = 0; r.fail = true; await s.docs(); await tick(); await s.docs(); await tick();
-    expect(r.loads).toBeGreaterThan(1);                                         // no clock, no wait: the next read is the retry
-    r.fail = false; s.invalidate(); await s.docs(); await tick(); expect((await s.docs()).length).toBe(1);
-    r.t = 5; r.fail = true; r.t = 1_000_000; await s.docs(); await tick();       // the clock moved back after a failure armed a wait: not locked
-    r.t = 10; r.fail = false; s.invalidate(); await s.docs(); await tick(); expect(r.loads).toBeGreaterThan(2);
+    r.t = 0; r.fail = true; await s.docs(); await tick(); expect(r.loads).toBe(1);
+    await s.docs(); await tick(); expect(r.loads).toBe(2);                      // no clock, no wait: the next read is the retry
+    await s.docs(); await tick(); expect(r.loads).toBe(3);
+  });
+  test('X11b a clock that moved back after a failure armed a wait does not lock the source', async () => {
+    const { r, s } = rig();
+    r.t = 1_000_000; r.fail = true; await s.docs(); await tick(); expect(r.loads).toBe(1);     // the wait is armed for 1,015,000
+    r.t = 1_001_000; await s.docs(); await tick(); expect(r.loads).toBe(1);                    // a real wait: 14 s to go
+    r.t = 10; r.fail = false; const before = r.loads;                                          // the clock moved back; no invalidation
+    await s.docs(); await tick(); expect(r.loads).toBe(before + 1);
+    expect((await s.docs()).length).toBe(1);
   });
   test('X12 a failure while signed out arms no wait', async () => {
     const { r, s } = rig();
@@ -134,5 +140,19 @@ describe('the imported documents source lists the folder only when it can have c
     await s.docs(); release([]); await tick(); changed = 0;                      // loaded: empty, nothing new
     s.invalidate(); await s.docs(); s.invalidate(); release([]); await tick();   // second load in flight when the invalidation arrived
     expect(changed).toBe(1);
+  });
+  test('X13b the runtime reading again from inside `changed` starts the next read at once', async () => {
+    let release: (v: Doc[]) => void = () => undefined; let loads = 0;
+    const s: ImportedSource = new ImportedSource(() => { loads++; return new Promise<Doc[]>((rs) => { release = rs; }); }, () => 0, () => { void s.docs(); }, () => 1_000);
+    await s.docs(); s.invalidate(); expect(loads).toBe(1);                       // an invalidation arrives while the first read runs
+    release([d('a')]); await tick();
+    expect(loads).toBe(2);                                                       // `changed` read again and that read was not refused as "one in flight"
+  });
+  test('X13c an invalidation during a read that fails is followed up at once, with no wait', async () => {
+    let fail: (e: unknown) => void = () => undefined; let loads = 0; let changed = 0; let t = 1_000;
+    const s = new ImportedSource(() => { loads++; return new Promise<Doc[]>((_, rj) => { fail = rj; }); }, () => 0, () => { changed++; }, () => t);
+    await s.docs(); s.invalidate(); fail(new Error('down')); await tick();
+    expect(changed).toBe(1);
+    t += 1; await s.docs(); expect(loads).toBe(2);                               // no 15 s wait was armed
   });
 });

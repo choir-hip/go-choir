@@ -89,9 +89,17 @@ describe('R the Files client asks a refused read again', () => {
     expect(tries).toBe(1);
   });
   test('R12 the answer that comes late for the folder left says it is that folder\'s', async () => {
+    let letGo: () => void = () => undefined;
+    F.retry.sleep = (ms) => { waits.push(ms); return new Promise<void>((r) => { letGo = r; }); };   // the wait of /Old's retry is held open
     script = [503];
-    const a = await F.fileList({ path: '/Old', mode: 'browse', sort: 'name', desc: false, query: '' }, storage, net);
+    const old = F.fileList({ path: '/Old', mode: 'browse', sort: 'name', desc: false, query: '' }, storage, net);
+    for (let i = 0; i < 20 && waits.length === 0; i++) await Promise.resolve();
+    expect(waits).toEqual([1000]);                                                                   // /Old was refused and is waiting
+    F.retry.sleep = async () => {};
     const b = await F.fileList({ path: '/New', mode: 'browse', sort: 'name', desc: false, query: '' }, storage, net);
-    expect(a.path).toBe('/Old'); expect(b.path).toBe('/New');
+    expect(b.path).toBe('/New');                                                                     // the folder moved to answered while /Old waits
+    letGo(); const a = await old;
+    expect(a.path).toBe('/Old');                                                                     // the late answer names its own folder, so nothing can take it for /New's
+    expect(calls.filter((c) => c.method === 'GET').length).toBe(3);
   });
 });

@@ -35,19 +35,23 @@ export class ImportedSource {
     const waiting = this.retryAt > t && this.retryAt - t <= RETRY_MS;        // a wait further off than RETRY_MS is a clock that moved back: not a wait
     if (due && !waiting && (this.reading === null || this.readingGen !== g)) {
       this.dirty = false; const seen = this.invalidations;
+      // The read is over before `changed` is told: a runtime that reads again from inside `changed` must be able to start the next one.
+      const over = (): void => { if (this.reading === p) this.reading = null; };
       const p: Promise<void> = this.load().then((docs) => {
+        over();
         if (g !== this.generation()) return;
         const same = docs.length === this.held.length && docs.every((d, i) => d.id === this.held[i].id && d.key === this.held[i].key);
         this.held = docs; this.loadedAt = this.now(); this.retryAt = 0;
         if (!same || this.invalidations !== seen) this.changed();        // an invalidation arrived while this read ran: the runtime reads again now, not at the next ask
       }, (e: unknown) => {
+        over();
         if (g !== this.generation()) return;
         this.dirty = true;
         const signedOut = (e as { name?: string } | null)?.name === 'SignedOutError';                    // nobody to list for: no wait (the next account's first read must load)
         const t0 = this.now();
         if (this.invalidations !== seen) { this.changed(); return; }
         if (!signedOut && t0 > 0) this.retryAt = t0 + RETRY_MS;                                            // no clock (0): no wait, so a clock that is not there never locks the source
-      }).finally(() => { if (this.reading === p) this.reading = null; });
+      }).finally(over);
       this.reading = p; this.readingGen = g;
     }
     return this.held;
