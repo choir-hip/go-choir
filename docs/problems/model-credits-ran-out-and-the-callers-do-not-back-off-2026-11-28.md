@@ -1,0 +1,84 @@
+# The paper's model credits ran out, and the callers do not back off
+
+Standing: governing | kind: happened | settled-by: Node B's journal read on 2026-11-28 at 19:30Z (the gateway's `jev call` lines by hour and status); nothing fixed
+
+## Problem
+
+Since 2026-11-28 at 14:23Z the model provider answers the platform's judgment
+calls with `402 Payment Required: Insufficient credits`. The last call that
+succeeded was at 14:30Z. Every judgment the paper makes through the gateway has
+failed since: front-page importance, the event layer, intake labels, the
+support judge, the desk cast judge and story analysis.
+
+The callers did not slow down. They sped up.
+
+## Evidence
+
+The gateway's `jev call` lines on Node B, by hour (UTC):
+
+| Hour | Answered 200 | Refused 402 |
+| --- | --- | --- |
+| 10 | 217 | 0 |
+| 11 | 169 | 0 |
+| 12 | 260 | 0 |
+| 13 | 299 | 0 |
+| 14 | 121 | 346 |
+| 15 | 0 | 663 |
+| 16 | 0 | 752 |
+| 17 | 0 | 797 |
+| 18 | 0 | 916 |
+
+Refusals by caller from 14:23Z to 19:30Z: front importance 1,460, event layer
+1,009, intake labels 894, support judge 292, desk cast judge 55, story analysis
+47. About 3,800 in five hours.
+
+In one second (18:46:10Z) the front-importance caller made at least eight
+calls of twelve questions each, every one refused in about 20 ms.
+
+In code, the gateway already has the mechanism and a 402 is not in it. A
+shared hold (`internal/gateway/upstream_hold.go:44-63`) refuses calls without
+calling out, for a wait that doubles with each failure, when the provider
+answers 401 ("hard": our key refused, which no guest request can cause,
+`upstream_hold.go:90-96`), 5xx or a timeout (`jev.go:193-203`). A 429 gets
+the provider's own retry time. A 402 matches none of the cases, so it is
+returned and nothing is held.
+
+## Belief
+
+Two separate things.
+
+1. **The credits are spent.** Adding credit is the owner's act: it spends the
+   owner's money. Nothing here can or should do it.
+2. **A refusal that will not change in a second is retried as if it might.**
+   The contract keeps "backing off after a provider's real refusal" as a thing
+   our code must do. A payment refusal is as real as a refusal gets. Each
+   caller treats its failed score as work still owed and asks again on its
+   next pass, and the fast failure makes the passes faster. This is the
+   caller's defect and the gateway's: neither holds the fact "the provider is
+   refusing payment" for longer than one call.
+
+Also not checked: whether a refused call costs anything, and whether the
+provider rate-limits or flags an account that sends thousands of refused
+calls.
+
+## What a reader of the paper sees
+
+Not measured. Stories still arrive and are published by the parts that need no
+judgment; importance, grouping into events and labels are not being made, so
+the front page is ordered by stale or missing scores. To be read from the
+paper before this record is closed.
+
+## Remaining error
+
+- No fix is built. The fix wanted is small and in the existing mechanism: a
+  402 is hard in the same sense as a 401 (our account refused; no guest
+  request can cause it), so it takes the same hold. Then the gateway answers
+  its callers at once without calling out, and probes the provider at the
+  hold's growing interval. Whether the callers then also need to stop
+  counting the held answer as work to redo at once is read after that lands.
+  It is not a limit on our own calls: it is the back-off after a real refusal
+  that the contract keeps.
+- Nothing told anyone for five hours. A refusal of payment should reach the
+  owner the hour it starts.
+- Seen only because a proof run's Files page failed once and the journal was
+  read for that minute.
