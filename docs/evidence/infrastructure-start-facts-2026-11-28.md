@@ -1,6 +1,6 @@
 # What the infrastructure mission starts from
 
-Standing: governing | kind: happened | settled-by: a read-only survey of this repository at origin/main ee507f492 and of the Mike repository on the lead's Mac, by a Sonnet investigator, 2026-11-28 | note: no live host was looked at; station I0 of the mission checks these against the hosts
+Standing: governing | kind: happened | settled-by: a read-only survey of this repository at origin/main ee507f492 and of the Mike repository on the lead's Mac, by a Sonnet investigator, 2026-11-28 | note: the file reading looked at no host; the section "Looked at on the hosts" is the first pass of station I0 and was read-only
 
 Read for
 [infrastructure after Exact](../definitions/choir-infrastructure-after-exact-2026-11-28.md).
@@ -102,6 +102,34 @@ localhost), `:360` (one backup host); `cmd/vmctl/main.go:44`;
 `internal/vmctl/ownership.go` (no host field);
 `internal/proxy/execution_identity.go:78-125`; CI's one deploy host and key;
 `.github/scripts/node-b-ci-deploy`.
+
+## Looked at on the hosts (station I0, first pass, 2026-11-28T16:21Z)
+
+Read-only, over ssh from the lead's Mac. Nothing was changed.
+
+- **Node A runs five guests**: `agents`, `runner`, `ws-owner`, `ws-03` and
+  `ws-04`, plus `mike-staging` and the backup rest-server. So the runner VM
+  of the unpushed branch is deployed and up (8 cores, 9 GiB seen inside it).
+- **Node A's size**: 12 cores, 31 GiB of memory with 10 GiB available and
+  none free; its disk is 953 GiB, 84% used. The guests' resident memory was
+  about 6.2, 6.1, 3.4, 0.5 and 0.5 GiB.
+- **Last night's backup succeeded** on Node B (2026-11-28 02:52 UTC, twelve
+  minutes, a snapshot added). The freshness check passed at 10:34 UTC.
+- **The prune and the verify last ran on 2026-11-22, and both succeeded** on
+  Node B. The repository on Node A is 160 GiB, down from the 211 GiB of the
+  problem record of 2026-11-20. So the prune works again; that record needs
+  its ending written.
+- Node A's own prune-window unit shows as failed with `timeout`. Its limit is
+  two hours and it ended exactly at the limit, after the prune had finished
+  at 05:17: that looks like the window closing, reported as a failure. Not
+  confirmed against the unit's design.
+- **Node B**: 12 cores, 31 GiB with 20 GiB available; its disk is 476 GiB,
+  80% used.
+
+Still not looked at: Node A's deployed generation against the two branches;
+which VM a landing's suites actually run on; where Mike's backups go; what
+`ws-03` and `ws-04` hold; and whether last night's snapshot restores, which
+is station I1.
 
 ## Where the documents disagree
 

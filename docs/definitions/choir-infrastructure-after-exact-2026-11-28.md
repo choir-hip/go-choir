@@ -98,8 +98,8 @@ stations:
   class: green
   review: none
   depends_on: []
-  carrier: none yet
-  status: pending
+  carrier: 'first pass in docs/evidence/infrastructure-start-facts-2026-11-28.md, "Looked at on the hosts": the runner VM is deployed, last night''s backup succeeded, the prune works again (160 GiB). Left: Node A''s generation against the branches, which VM landings use, Mike''s backups, the two workstations'
+  status: working
 - id: I1
   name: the backup is proved before it is moved
   scope: 'a restore drill of the newest snapshot into scratch space, with both databases loaded and checked; the prune repaired if it still fails; the provider-keys exclusion confirmed in a real snapshot; the drill left as a script that reruns'
@@ -223,7 +223,7 @@ owner_rulings:
   said: "we should upgrade the platform so that in addition to running choir VMs, we can run arbitrary VMs inside the choir platform, including builder and lander, or utilities like podcast transcription or whatever."
 now:
   status: working
-  slice: 'authored 2026-11-28 from a reading of both repositories; nothing is built. I0 (the live facts), I1 (the restore drill) and I4 (the design of the service kind) need no decision and are next.'
+  slice: 'authored 2026-11-28 from a reading of both repositories; nothing is built. I0 has had a first read-only pass on both hosts. I1 (the restore drill) and I4 (the design of the service kind) need no decision and are next.'
   source_ref: origin/main 94407bbc7
   deploy_identity: staging on 7108e9194
   candidate:
@@ -251,7 +251,7 @@ now:
     owner_ratification_ref: none
   belief:
     believed_state: 'Node A is a hand-made machine declared in another project''s public repository, partly from a branch on one Mac, and it is the only backup target and the only place landings test. The platform has no notion of a host or of a VM that is not a computer.'
-    main_uncertainty: 'what Node A actually runs today, and whether last night''s backup would restore'
+    main_uncertainty: 'whether last night''s backup would restore (it ran and the prune works, seen on the hosts 2026-11-28; no restore has been tried since 2026-10-20)'
     next_observation: station I0, read-only on both hosts
   blocker_or_risk: 'If the restore fails, the first work is repairing the backup, and nothing about Node A changes until it passes. If the false claim is true the other way (the unpushed branch is not what is deployed), I3 starts from the host and not from either branch.'
   next_action: 'I0: read both hosts; then I1''s drill and I4''s design in parallel; the owner: N2 (the third place) and N1, N3, N5'
