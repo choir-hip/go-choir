@@ -232,7 +232,8 @@ deletions)
   if [ ! -f "$D/rl$ST/account-deletion-ledger.jsonl" ]; then
     # No ledger is right only when the newest run recorded that none had begun
     # (off-host-backup.sh writes the marker only when its auth.db counts no
-    # deletion). Then no snapshot can hold an account that was since deleted.
+    # deletion). Then no account had been deleted when that run staged its files;
+    # one deleted since is as unseen as with a ledger of that age.
     # Both files come from the one restore above, so from one snapshot.
     if [ -s "$D/rl$ST/account-deletion-ledger.none" ]; then
       echo "no deletion ledger, and the newest snapshot records why: $(head -c 200 "$D/rl$ST/account-deletion-ledger.none" | tr -d '\n')"

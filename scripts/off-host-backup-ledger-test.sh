@@ -111,7 +111,7 @@ setup stale; printf '0\n' > "$R/deletions-count"; run
 check "a first run stages the marker" "$(grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
 : > "$R/backup-fails"; run
 check "auth.db's copy failed this run: partial" "$([ "$RC" = 3 ]; echo $?)"
-check "auth.db's copy failed this run: the earlier copy is not asked, no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
+check "auth.db's copy failed this run: no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
 
 setup lost; printf '2\n' > "$R/deletions-count"; run
 check "no ledger but auth.db counts deletions: partial" "$([ "$RC" = 3 ]; echo $?)"
@@ -122,7 +122,7 @@ setup unasked; run
 check "auth.db cannot be asked: exit 0" "$([ "$RC" = 0 ]; echo $?)"
 check "auth.db cannot be asked: no marker" "$(! grep -q "$MARK" "$R/log/staged-at-backup"; echo $?)"
 
-check "auth.db's copy is asked immutable (no -shm or -wal left to travel)" "$(grep -q 'immutable=1' "$R/log/sqlite-argv"; echo $?)"
+check "auth.db's copy is asked with immutable=1 (the flag only; a real sqlite3 was checked on Node B)" "$(grep -q 'immutable=1' "$R/log/sqlite-argv"; echo $?)"
 
 # 4: a ledger that cannot be read.
 setup unreadable
