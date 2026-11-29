@@ -102,5 +102,38 @@ imported documents drive passed its five checks. The same run is the first of
 the day in which every check passed: 29 drives, "PROOF OK", the Files root
 listed, the background window heard through, no answer over its budget.
 
-Still not known: why the server answered one 503 at 18:46:24Z, and whether
-other pages keep a single refused read the way Files did.
+## Why the server answered 503 (read 2026-11-29 from Node B's journal)
+
+The account's computer was being refreshed by a deploy. At 18:46:16Z the
+deploy of 7dd0bfde3 stopped the test account's computer for its planned
+refresh ("destructive kill ... cause=refresh") and it was booted again at
+18:46:29Z. The two Files requests at 18:46:24Z arrived in between, and the
+proxy refused them: "a computer in state "booting" is not woken by a
+request". So the 503 was correct, and the window was thirteen seconds.
+
+What follows from it:
+
+- Any request for a person's computer gets a 503 for about thirteen seconds
+  on every deploy that refreshes it. With expedited deploys that is several
+  times a day.
+- The Files retry that landed waits one and then three seconds, four in all.
+  It covers a request late in the window and not one early in it. It was
+  sized before this cause was known.
+- The proxy does say how long to wait: the answer is 503
+  `computer_waking_failed` with `Retry-After: 5` and the computer's state
+  (`internal/proxy/api_key_computer_authority.go`, `writeComputerWakeFailure`),
+  and the phone's client already carries that number on its error
+  (`mobile/AutoradioLab/api.ts`, `HTTPError.retryAfter`). Nothing reads it.
+- So the right repair is in the client, once, for every read: wait what the
+  server said, for as long as it keeps saying the computer is booting, within
+  a bound of about twenty seconds. That would replace the guessed one and
+  three seconds in Files and cover the pages not yet looked at.
+
+Not built. This is the fourth defect of the day in how the phone reads a
+person's computer (the folder listed per pass, the folder listed per page, a
+refused read kept, and now the wait that is too short), and the contract asks
+for an assessment of the cluster before the next patch. The assessment is
+this section: the three earlier fixes each treated one caller, and the cause
+they share is that no single place in the client decides what a refused or
+repeated read means. The next change belongs in `api.ts`, not in a fourth
+caller.
