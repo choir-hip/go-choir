@@ -227,11 +227,30 @@ same load ran three times: the first two stopped after `pg_restore` on a
 fault in the lead's scratch script (a search for error lines that found none
 ended it), not in the dump.
 
-Not run: the control database (30 GiB live, about 45 GiB at the peak with its
-dump, which would take Node B to roughly 90% full). That waits for a place
-with room, or for the owner to say Node B may carry it for half an hour. So
-the claim that the whole backup restores stays open. Also not shown: that
-the platform starts against a restored database.
+## The control database loads and answers (2026-11-29T03:29Z to 03:37Z)
+
+The same snapshot's control dump, streamed from the repository into the
+throwaway PostgreSQL and never written to Node B's disk (so the peak is the
+loaded database alone), with a watchdog that would have stopped the scratch
+server under 58 GiB free:
+
+| Step | Result |
+| --- | --- |
+| `pg_restore` from the stream, one job | exit 0 in 396 s, no error line |
+| loaded size | 20 GiB (live: 30 GiB) |
+| tables | 38, as live |
+| indexes | 59, none invalid |
+| rows | event receipts 16,157,321 against 16,160,850 live fifty minutes on; lifecycle receipts 33,339, checkpoints 1,527, owner acts 79 and key escrows 57, each equal to live |
+
+Disk went from 94 GiB free to 77 at the peak and back to 93. Streaming is the
+way to run this drill from now on: it needs no room for the dump.
+
+So both databases of last night's backup load into a running PostgreSQL with
+no repair and answer queries, and the drill's pg, tape and deletions pieces
+pass. Not shown: that the platform starts and serves against a restored
+database, that a person's computer boots from restored state, and how long a
+whole restore of the host takes. The scratch load is not yet a piece of the
+drill script.
 
 ## Where the documents disagree
 
