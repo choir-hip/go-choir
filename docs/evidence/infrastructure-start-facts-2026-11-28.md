@@ -207,6 +207,32 @@ reason.
 Also seen: `scripts/off-host-backup-shards-test.sh` fails three checks on the
 Mac, on main as well as in the lane. Not examined.
 
+## The graph database loads and answers (2026-11-29T03:17Z to 03:26Z)
+
+The graph dump of snapshot `71fafad2` (run 20261129T024435Z), restored from
+Node A and loaded into a throwaway PostgreSQL 17 on Node B (a capped unit at
+idle priority, a socket and no network address, removed afterwards):
+
+| Step | Result |
+| --- | --- |
+| restore of `graph.dump` | 8.5 GiB in 34 s |
+| `pg_restore`, two jobs | exit 0 in 393 s, no error line |
+| loaded size | 14 GiB (live: 16 GiB) |
+| tables | 14, as live |
+| indexes | 43, none invalid |
+| rows | each table within 0.1% below live, counted about 40 minutes after the snapshot: objects 3,258,503 against 3,260,159; edges 2,483,212 against 2,484,627; capture terms 3,690,788 against 3,691,501; the six empty tables empty |
+
+Disk on Node B went from 94 GiB free to 74 at the peak and back to 93. The
+same load ran three times: the first two stopped after `pg_restore` on a
+fault in the lead's scratch script (a search for error lines that found none
+ended it), not in the dump.
+
+Not run: the control database (30 GiB live, about 45 GiB at the peak with its
+dump, which would take Node B to roughly 90% full). That waits for a place
+with room, or for the owner to say Node B may carry it for half an hour. So
+the claim that the whole backup restores stays open. Also not shown: that
+the platform starts against a restored database.
+
 ## Where the documents disagree
 
 - `docs/node-a-shared-host.md` says Node A carries only the builder; the
