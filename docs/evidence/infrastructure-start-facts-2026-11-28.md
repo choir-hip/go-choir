@@ -249,8 +249,13 @@ So both databases of last night's backup load into a running PostgreSQL with
 no repair and answer queries, and the drill's pg, tape and deletions pieces
 pass. Not shown: that the platform starts and serves against a restored
 database, that a person's computer boots from restored state, and how long a
-whole restore of the host takes. The scratch load is not yet a piece of the
-drill script.
+whole restore of the host takes.
+
+The load is now a piece of the drill, `pgload`
+(`scripts/off-host-restore-drill.sh <snapshot> pgload`). Its first run, on
+the same snapshot at 2026-11-29T03:50Z, exited 0: control loaded in 317 s (38
+tables, 20 GB), graph in 599 s (14 tables, 14 GB), no error line, no invalid
+index, 52 tables counted, 77 GiB free at the lowest.
 
 ## Where the documents disagree
 

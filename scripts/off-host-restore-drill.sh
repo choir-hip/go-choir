@@ -37,6 +37,14 @@
 #          item I7): each restored from staging/pg, `pg_restore --list`
 #          read, its entry count compared with the run's manifest. The dolt
 #          and snap pieces apply to snapshots from before the cutover.
+#   pgload: each PostgreSQL dump of the run streamed from the repository into
+#          a throwaway PostgreSQL under the drill folder (a socket, no network
+#          address; the dump is never written here, so the room needed is the
+#          loaded database alone) and asked: pg_restore's exit and error lines,
+#          the table count, every table's row count, invalid indexes. It
+#          refuses to start under OFFHOST_PGLOAD_MIN_FREE_GIB (70) free and
+#          stops its own server under OFFHOST_PGLOAD_FLOOR_GIB (58). First run
+#          by hand on 2026-11-29 (docs/evidence/infrastructure-start-facts-2026-11-28.md).
 #   image: one stopped test computer's data.img, compared with live and
 #          checked read-only.
 #   snap:  the Dolt stores captured as btrfs snapshots (section 13 item 16):
@@ -49,7 +57,7 @@
 # Secrets are read from files and never printed. Each piece deletes its
 # restore before the next.
 set -euo pipefail
-SNAP="${1:?snapshot}"; PIECE="${2:?tape|dolt|image|snap|pg|deletions}"
+SNAP="${1:?snapshot}"; PIECE="${2:?tape|dolt|image|snap|pg|pgload|deletions}"
 A=/var/lib/go-choir/platform-artifacts/sha256
 S="${OFFHOST_SECRETS_DIR:-/var/lib/go-choir/secrets/offhost-backup}"
 D="${OFFHOST_DRILL_DIR:-/var/lib/go-choir-restore-drill}"
@@ -64,7 +72,7 @@ CTL="$D/ssh2.ctl"
 ssh -i "$S/ssh-key" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$S/known-hosts" \
   -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ControlMaster=yes -o ControlPath="$CTL" \
   -f -N -L 127.0.0.1:18002:127.0.0.1:8000 choir-backup@51.81.93.94
-trap 'ssh -O exit -o ControlPath="$CTL" choir-backup@51.81.93.94 >/dev/null 2>&1 || true; rm -rf "$D/r" "$D/r2" "$D/rl" "$D/dolt-restored"' EXIT
+trap '[ ! -d "$D/pgdata" ] || runuser -u postgres -- pg_ctl -D "$D/pgdata" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$D/pgdata" "$D/sock"; ssh -O exit -o ControlPath="$CTL" choir-backup@51.81.93.94 >/dev/null 2>&1 || true; rm -rf "$D/r" "$D/r2" "$D/rl" "$D/dolt-restored"' EXIT
 export RESTIC_PASSWORD_FILE="$S/restic-password" RESTIC_REST_USERNAME=nodeb
 RESTIC_REST_PASSWORD="$(cat "$S/rest-password")"; export RESTIC_REST_PASSWORD
 export RESTIC_REPOSITORY=rest:http://127.0.0.1:18002/nodeb/daily RESTIC_CACHE_DIR="$D/cache"
@@ -213,6 +221,46 @@ snap)
     rm -rf "$D/r2" "$D/dolt-restored"
   done
   ;;
+pgload)
+  M=/var/lib/go-choir/offhost-backup/staging/manifest.json
+  MINFREE="${OFFHOST_PGLOAD_MIN_FREE_GIB:-70}"; FLOOR="${OFFHOST_PGLOAD_FLOOR_GIB:-58}"
+  [ "$(free_gib)" -ge "$MINFREE" ] || { echo "only $(free_gib) GiB free, under $MINFREE: not starting"; exit 1; }
+  [ ! -e "$D/pgdata" ] || { echo "$D/pgdata exists (another load, or one that was killed): not starting"; exit 1; }
+  rm -rf "$D/r"; restic --no-lock restore "$SNAP" --target "$D/r" --include "$M" >"$D/restore.log" 2>&1 \
+    || { echo "manifest restore failed: $(tail -c 400 "$D/restore.log")"; exit 1; }
+  ents="$(jq -r '.pg_entries // ""' "$D/r$M")"; rm -rf "$D/r"
+  [ -n "$ents" ] || { echo "the manifest records no PostgreSQL dump"; exit 1; }
+  # The server runs as postgres and reaches its folders through $D (0700 root): open $D for traversal only.
+  install -d -m 0700 -o postgres "$D/pgdata" "$D/sock"; chmod 0711 "$D"
+  P() { runuser -u postgres -- "$@"; }
+  Q() { P psql -h "$D/sock" -p 54399 -U postgres -At "$@"; }
+  P initdb -D "$D/pgdata" -A trust -U postgres >"$D/pgload.log" 2>&1 || { echo "initdb failed: $(tail -c 300 "$D/pgload.log")"; exit 1; }
+  # fsync off: the cluster is thrown away, and a crash of it is a failed drill, not lost data.
+  P pg_ctl -D "$D/pgdata" -w -l "$D/pgdata/log" -o "-c listen_addresses='' -c unix_socket_directories=$D/sock -c port=54399 -c shared_buffers=256MB -c fsync=off -c max_wal_size=2GB" start >/dev/null \
+    || { echo "the scratch server did not start: $(tail -c 300 "$D/pgdata/log")"; exit 1; }
+  bad=0
+  for kv in $ents; do
+    db="${kv%%=*}"; Q -c "create database \"drill_$db\"" >/dev/null
+    ( while sleep 20; do [ "$(free_gib)" -ge "$FLOOR" ] || { echo "$(free_gib) GiB free, under $FLOOR: stopping the scratch server"; P pg_ctl -D "$D/pgdata" -m immediate stop >/dev/null 2>&1; break; }; done ) & wd=$!
+    t0=$(date +%s); rc=0; : > "$D/pgrestore.err"; chown postgres "$D/pgrestore.err"
+    restic --no-lock dump "$SNAP" "/var/lib/go-choir/offhost-backup/staging/pg/$db.dump" 2>"$D/dump.err" \
+      | P pg_restore -h "$D/sock" -p 54399 -U postgres -d "drill_$db" --no-owner --no-acl 2>"$D/pgrestore.err" || rc=$?
+    kill "$wd" 2>/dev/null || true
+    errs="$(grep -c 'error:' "$D/pgrestore.err" || true)"
+    [ ! -s "$D/dump.err" ] || { echo "$db: restic dump said: $(tail -c 300 "$D/dump.err" | tr -d '\n')"; bad=1; }
+    tables="$(Q -d "drill_$db" -c "select count(*) from pg_tables where schemaname not in ('pg_catalog','information_schema')" 2>/dev/null || echo unread)"
+    invalid="$(Q -d "drill_$db" -c "select count(*) from pg_index where not indisvalid" 2>/dev/null || echo unread)"
+    echo "$db: pg_restore exit $rc in $(( $(date +%s) - t0 )) s, $errs error lines; $tables tables, $invalid invalid indexes, $(Q -d "drill_$db" -c "select pg_size_pretty(pg_database_size('drill_$db'))" 2>/dev/null || echo unread) loaded; $(free_gib) GiB free"
+    for t in $(Q -d "drill_$db" -c "select quote_ident(schemaname)||'.'||quote_ident(tablename) from pg_tables where schemaname not in ('pg_catalog','information_schema') order by 1" 2>/dev/null); do
+      echo "  $db $t rows $(Q -d "drill_$db" -c "select count(*) from $t" 2>/dev/null || echo unread)"
+    done
+    { [ "$rc" = 0 ] && [ "$errs" = 0 ] && [ "$invalid" = 0 ] && [ "$tables" != unread ] && [ "$tables" -gt 0 ]; } || bad=1
+    Q -c "drop database \"drill_$db\"" >/dev/null 2>&1 || true   # one database's room at a time
+  done
+  P pg_ctl -D "$D/pgdata" -m fast stop >/dev/null 2>&1 || true
+  rm -rf "$D/pgdata" "$D/sock"; chmod 0700 "$D"
+  [ "$bad" = 0 ] || { echo "a dump did not load cleanly"; exit 1; }
+  ;;
 deletions)
   # Round 3, B2: the accounts deleted since the chosen snapshot are found by the
   # NEWEST ledger (an append-only file, so the newest holds every line of the
@@ -248,5 +296,5 @@ deletions)
   [ "$rc" = 0 ] || { echo "deletion-restore-check exited $rc (1: restored accounts whose deletion was finished; 2: unreadable)"; exit "$rc"; }
   fi
   ;;
-  *) echo "piece is tape, dolt, image, snap, pg or deletions" >&2; exit 2 ;;
+  *) echo "piece is tape, dolt, image, snap, pg, pgload or deletions" >&2; exit 2 ;;
 esac
