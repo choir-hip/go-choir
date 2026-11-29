@@ -193,6 +193,10 @@ within minutes: a 23 GiB restore is a tenth of what is free.
 
 The deletions false alarm has a fix: [the backup records that no account
 deletion has begun](../changes/2026-11-28-the-backup-records-that-no-account-deletion-has-begun.md).
+Proved on 2026-11-29: the nightly run of 02:44Z logged that it recorded no
+deletion has begun, and the drill's deletions piece on that snapshot
+(`71fafad2`) exited 0 and printed the marker's line. The drill ran in a
+capped unit on Node B, in a scratch folder that was removed afterwards.
 While checking it, the lead ran a read-only `sqlite3` query on the staged
 `auth.db` on Node B at 23:10Z, which left an `auth.db-shm` and an empty
 `auth.db-wal` beside it in the backup's staging folder. Both were removed
