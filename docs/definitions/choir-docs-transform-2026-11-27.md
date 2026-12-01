@@ -162,8 +162,8 @@ stations:
   class: green, and the owner's sequence
   review: the owner
   depends_on: [T0]
-  carrier: none yet
-  status: pending
+  carrier: the docs commit of 2026-12-01
+  status: landed
 - id: T10
   name: what exists, in one place
   scope: 'the facts of the 126 built designs that current-architecture.md lacks are added to it; the three vault designs, the dozen storage designs and the four SwiftUI-era app designs are each given a governing member or marked undecided'
@@ -199,17 +199,16 @@ decisions_for_the_owner:
   why: It is the one file every outside agent loads, and the owner's contract.
   options: accept the draft; edit it; keep the present file
   default: the draft waits in a lane and the present file stays; T3 makes only the two edits its change needs
-- id: D3
-  question: Does the campaign file replace the standing metamission, ACTIVE.md and the mission graph (T9)?
-  why: Other sessions run /goal on the standing metamission today.
-  options: replace now; replace when the missions under it next change state; keep both
-  default: keep both; the campaign lists the standing metamission as one station
 - id: D4
   question: Which of the 49 switch-registry entries past their expiry are retired, deleted or extended?
   why: Each is a setting that was meant to be temporary.
   options: a list with a proposed verdict per entry, for one reading
   default: none is changed; T2 only stops a date from failing a run
 owner_rulings:
+- on: 2026-12-01
+  decision: one plan (T9, formerly D3)
+  said: "it occurs to me that the docs transform got borked if we are still including planning docs from October while we have updated plans. [...] Yes, we should make the big picture replace active.md, the mission graph, and campaign reflect the standing metamission"
+  reading: 'docs/big-picture.md replaces the roadmap, ACTIVE.md and the mission graph; the campaign carries the standing metamission''s missions. The default had been keep both, which left two plans standing; that default was the lead''s error. ACTIVE.md stays as a stub because many records cite its path; the graph and the old ACTIVE are in docs/archive.'
 - on: 2026-11-28
   decision: superseded documents move to the archive
   said: "We should move all superseded docs to docs archive. And I think we can delete the current docs archive first. Have we referenced any archived docs recently?"

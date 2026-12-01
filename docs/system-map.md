@@ -387,13 +387,15 @@ CLAUDE.md (301 lines), 1,692 files under docs/ (43 MB), and a calibration
 ledger of the lead's own claims (C20 to C198) [8].
 
 Key paths: `scripts/land`, `scripts/land-queue`, `scripts/gates`, `docs/calibration/claude-ledger.md`,
-`docs/current-architecture.md`, `docs/ACTIVE.md`, `docs/changes.md`,
-`docs/definitions/choir-standing-metamission-2026-11-22.md`.
+`docs/current-architecture.md`, `docs/big-picture.md` (the plan), `docs/changes.md`,
+`docs/definitions/choir-campaign-2026-11-27.md` (the live missions).
 
 Not true, though a reader would assume it:
-- No single list of live work exists; ACTIVE.md (667 lines), the mission
-  graph (36 "working" nodes, 24 pointing at archived files) and the roadmap
-  disagree [8].
+- Until 2026-12-01 no single list of live work existed: ACTIVE.md, the mission
+  graph and the roadmap disagreed [8]. Since then the plan is
+  `docs/big-picture.md` and the list is the campaign; the three old files are
+  retired. The campaign's rows M1 to M9 carry statuses last recorded on
+  2026-11-24 and not yet re-read.
 - Problem records are not closed when fixed (6 of 30 sampled "open" ones
   were fixed or moot) [8].
 - Review output is not stored (`.agentic-consensus/` is gitignored), and a
@@ -510,7 +512,7 @@ One line each; source in brackets.
 - Changing self-development: `docs/design/selfdev-apply-and-revert-
   2026-11-06.md`; `internal/agentcore/freeze_candidate.go`;
   `self_development_standing_consensus.go` [5].
-- Catching up on what changed: `docs/changes.md`, then `docs/ACTIVE.md`
-  lines 1 to 70 and the standing metamission [8][CH].
+- Catching up on what changed: `docs/changes/`, then the campaign's now
+  card and `docs/big-picture.md` [8][CH].
 - Checking a claim about "what exists": `docs/current-architecture.md`, but
   treat every "built, not deployed" cell as unchecked [8].

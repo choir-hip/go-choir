@@ -97,8 +97,9 @@ Node B — a surface neither external agent operators nor co-supers will have.)*
 ## Registry hygiene contract
 
 When a Definition is created, superseded, or settled, the same change must
-update all three navigation surfaces — `docs/ACTIVE.md`,
-`docs/mission-graph.yaml`, `docs/doc-authority-manifest.yaml` — or the next
+update its station in the campaign
+(`docs/definitions/choir-campaign-2026-11-27.md`; `docs/ACTIVE.md` and the
+mission graph were retired on 2026-12-01) — or the next
 agent executes stale topology. Verify no dangling references remain:
 
 ```bash

@@ -13,7 +13,7 @@ live owners elsewhere.
   re-observe directly (`GET https://choir.news/health` for proxy/vmctl
   status and deployed commit). A health response is a diagnostic lead, not
   product-path acceptance; see doctrine `C9`, `I8–I9`.
-- Active mission state and work-state caveats: [`ACTIVE.md`](ACTIVE.md).
+- The plan: [`big-picture.md`](big-picture.md). The live missions: [the campaign](definitions/choir-campaign-2026-11-27.md). (`ACTIVE.md` was retired 2026-12-01.)
   A promoted working Definition is the sole current authority root.
 - The learning and alignment mechanism (the four-stroke learning engine):
   [`learning-engine.md`](learning-engine.md).

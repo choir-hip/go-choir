@@ -1,14 +1,18 @@
 # The big picture
 
-Standing: undecided | kind: wanted | settled-by: nothing; this file's status (line 5): draft for the owner to cut down
+Standing: governing | kind: decided | settled-by: owner 2026-12-01, quoted in docs/inbox.md: 'we should make the big picture replace active.md, the mission graph'; 'we will revise the big picture ofc' | note: the plan; its version table and order are still to be revised by the owner
 
-Date: 2026-11-27. Status: **draft for the owner to cut down. It is not
-authority.** The canonical sequence is still
-[roadmap-2026-10-31.md](roadmap-2026-10-31.md), and what exists is still
-[current-architecture.md](current-architecture.md). This file gathers a
-two-day planning session (2026-11-26 and 27) into one place so the docs
-transform can start from it. The owner's own words from the session are in
-[inbox.md](inbox.md). The missions that carry it out are listed in
+Date: 2026-11-27; made the plan on 2026-12-01. Status: **the plan.** The
+owner, 2026-12-01: "we should make the big picture replace active.md, the
+mission graph, and campaign reflect the standing metamission. And we will
+revise the big picture ofc." It replaces
+[roadmap-2026-10-31.md](roadmap-2026-10-31.md), [ACTIVE.md](ACTIVE.md) and
+the mission graph. It was written as a draft from a two-day planning session
+(2026-11-26 and 27) and the owner has not yet cut it down, so where a line
+here differs from a later owner statement in [inbox.md](inbox.md), the later
+statement wins and this file is corrected. What exists is still
+[current-architecture.md](current-architecture.md). The live missions, and
+the file `/goal` runs, are in
 [the campaign](definitions/choir-campaign-2026-11-27.md).
 
 Each fact below says how it is known: **measured** (a command was run),
@@ -168,6 +172,17 @@ What the table shows:
 
 ### Next, in order
 
+**Order corrected 2026-11-28 and 2026-12-01 (owner).** "I'm looking to get
+the infrastructure changes (eg node a as choir infra; mike and builder/lander
+as a vm) happening after exact, before we return into fixes and feature for
+autoradio" (2026-11-28); "I think we can do the infrastructure work now
+while other stuff is blocking on decisions" (2026-12-01). So items 5 and 6
+below (Node A as a host; service VMs, with the lander, the builder and Mike
+as tenants) are worked now, beside what is left of item 1, and ahead of
+items 2 and 3. The version table above still says which version needs what;
+it does not set this order. The numbering below is the draft's and is kept
+until the owner's revision.
+
 1. **Finish the move to Exact.** About a day of agent work (owner). Update
    the Exact pin to the latest first. Design the on-phone turn and the
    onboarding flow into the voice turn code as it moves.
@@ -277,7 +292,9 @@ what is seen (owner). So the filter is itself checked: on a schedule, a
 sample of what it hides is read against outcomes. The deletion week is
 that check.
 
-## Where this sits in the roadmap
+## Where this sat in the roadmap of 2026-10-31
+
+Kept as written on 2026-11-27, when that roadmap still governed.
 
 The session did not contradict the roadmap; it filled in later stages.
 Stage 4 (voice and Autoradio) reached the App Store. "More servers,

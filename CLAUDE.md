@@ -34,8 +34,11 @@ wins unless this file carries a newer, explicitly promoted update.
   fresh and never reads the old native file; no migration, marker or proof
   of ownership. This holds until the app is launched. Where the app stands against this rule:
   [docs/problems/autoradio-app-logic-is-swift-not-exact-2026-11-18.md](docs/problems/autoradio-app-logic-is-swift-not-exact-2026-11-18.md).
-- The roadmap is [docs/roadmap-2026-10-31.md](docs/roadmap-2026-10-31.md); the
-  live station is [docs/ACTIVE.md](docs/ACTIVE.md).
+- The plan is [docs/big-picture.md](docs/big-picture.md) (owner, 2026-12-01);
+  the live missions are
+  [the campaign](docs/definitions/choir-campaign-2026-11-27.md), which is
+  the file `/goal` runs. The roadmap of 2026-10-31, `docs/ACTIVE.md` and the
+  mission graph are retired.
 - **Read [docs/system-map.md](docs/system-map.md) first** (owner, 2026-11-22:
   "each compaction you lose context on the complex system"). One page: the
   parts, the numbers, what is not true that a reader would assume, where the
@@ -252,9 +255,9 @@ record lands alone first. See
   transforms or a panel, take the conservative option and say so, or record a
   named residual and continue. Ask only before something irreversible with no
   safe default, or a credential or authority question.
-- After a mission lands, closes or is superseded: update `docs/ACTIVE.md` and
-  `docs/mission-graph.yaml`, author the next goal file, delete superseded
-  drafts.
+- After a mission lands, closes or is superseded: update its station in
+  [the campaign](docs/definitions/choir-campaign-2026-11-27.md), author the
+  next goal file, delete superseded drafts.
 - The data system cutover runs under its own tempo rules, kept in the
   rationale file under "Operating Tempo".
 

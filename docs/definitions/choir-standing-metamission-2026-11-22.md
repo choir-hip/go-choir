@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: drafted
 authority: 'the owner, 2026-11-22: "we are still working on exact train arent we. we should of course continue that"; "whats the right goalstring for running both missions at once? maybe make a metamission which covers them both, and any 3rd or nth mission we add. so we can keep /goal running continuously".'
 review:
   reviewer: none (the owner's statement is the authority; each station file carries its own)
@@ -113,7 +113,9 @@ operating_notes:
 - 'Adding a mission: write its goal file, add one station entry here, name it in docs/ACTIVE.md and docs/mission-graph.yaml. Run with /goal docs/definitions/choir-standing-metamission-2026-11-22.md.'
 - Each hourly tick reads both station files' now cards and rewrites this one's.
 now:
-  status: working
+  status: superseded
+  superseded_by: docs/definitions/choir-campaign-2026-11-27.md
+  superseded_note: 'owner, 2026-12-01: "campaign reflect the standing metamission". M1 to M9 are stations of the campaign, which is the file /goal runs. The card below is as it stood on 2026-11-24.'
   as_of: 2026-11-24T02:10Z
   slice: 'M7 first: the phone lanes through review and landing toward one native build and the first archive (apply to App Review by about 2026-11-25T02:30Z is the owner''s win line); beside it M2 G1 and G2 building, M5 offline model arms running, M3 S3 and the disk-leftovers lane, M6 Fluid Speech Mini and Pro and the larger answering model'
   source_ref: origin/main at the time of this card

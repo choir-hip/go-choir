@@ -8,7 +8,7 @@ file. It was rewritten in the 2026-10-14 prune (what was removed and why:
 Choir documentation has four lanes:
 
 1. **Semantics** — durable terms, invariants, and authority boundaries.
-2. **ACTIVE** — the currently confirmed work surface (`NOW.md` is a retired stub).
+2. **The plan and the campaign** — `big-picture.md` is the plan and `definitions/choir-campaign-2026-11-27.md` lists the live missions (`ACTIVE.md` and `NOW.md` are retired stubs).
 3. **Records** — dated problems, evidence receipts, reports, goal files: what
    happened and why, written first and cited by the work that follows.
 4. **History** — `archive/`, opt-in, never current authority.
@@ -43,7 +43,7 @@ They are the whole default packet; everything else is on demand.
 3. [`choir-doctrine.md`](choir-doctrine.md) — apex doctrine.
 4. [`semantic-registry.md`](semantic-registry.md) — compact, non-overriding
    map of the doctrine's stable semantics.
-5. [`ACTIVE.md`](ACTIVE.md) — confirmed active work and work-state caveats.
+5. [`big-picture.md`](big-picture.md) — the plan; and [the campaign](definitions/choir-campaign-2026-11-27.md) — the live missions.
 6. [`computer-ontology.md`](computer-ontology.md) — persistent computer,
    candidate, promotion, and rollback contract.
 7. [`runtime-invariants.md`](runtime-invariants.md) — runtime authority and
@@ -104,11 +104,10 @@ Read the relevant contract before touching its protected surface.
 - `semantic-registry.md` is a compact derived map; domain contracts govern only
   their stated scope and cannot override doctrine.
 - `NOW.md` is retired; it routes deployment-health questions to direct observation
-  and work-state questions to `ACTIVE.md`.
-- `ACTIVE.md` is the curated work view. A promoted working goal file is the
-  sole current authority root; completed goals remain evidence.
-- `mission-graph.yaml` is discovery metadata. Goal files own their state; the
-  graph and Git history are not executable authority.
+  and work-state questions to the campaign.
+- `big-picture.md` is the plan (owner, 2026-12-01) and the campaign is the list
+  of live missions. A goal file owns its own state; completed goals remain evidence.
+- `ACTIVE.md` and the mission graph were retired on 2026-12-01; both are in `archive/`.
 - `archive/` is searchable historical material, never current doctrine,
   executable mission authority, or part of the default packet. Verify retained
   claims against current doctrine, contracts, goal files, and observed state.

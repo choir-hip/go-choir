@@ -390,3 +390,22 @@ channel should reach you when a provider refuses payment, a backup misses a
 night or a health check fails: a push to the phone app, mail, or a status
 line you read? Default until answered: none is built; each session's first
 look reads the hosts' failed units and the gateway's refusals.
+
+## One plan (2026-12-01)
+
+The owner, reading the report of 2026-11-28, which quoted "the roadmap from
+October": "it occurs to me that the docs transform got borked if we are
+still including planning docs from October while we have updated plans."
+
+Then: "Yes, we should make the big picture replace active.md, the mission
+graph, and campaign reflect the standing metamission. And we will revise the
+big picture ofc. I think we can do the infrastructure work now while other
+stuff is blocking on decisions."
+
+Reading (the lead's): [big-picture.md](big-picture.md) is the plan and
+replaces the roadmap of 2026-10-31, `ACTIVE.md` and the mission graph; the
+campaign lists the standing metamission's nine missions as its own stations
+and is the file `/goal` runs; the owner will revise the big picture; the
+infrastructure mission is worked now, not after the last of Exact. Done the
+same day. The lead had left this as a decision with the default "keep both",
+which is what left two plans standing.
