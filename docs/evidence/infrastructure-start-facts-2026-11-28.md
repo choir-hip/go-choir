@@ -272,3 +272,19 @@ Whether a backup has run since 2026-11-23, whether the prune works, and
 whether anything would restore. Where Mike's backups go. Whether `ws-03` and
 `ws-04` hold real data. Mike's real memory use, and any limit a Choir VM
 puts on memory.
+
+## The backup repository on the drive (2026-12-01)
+
+The owner, 2026-12-01: backups go on the external drive on the Mac for now.
+The older plain copy of 2026-11-24 was deleted on the owner's word after a
+check that Node B still held all of it. The repository on Node A
+(`/srv/choir-backup`, two sets: daily and archive) was then copied to the
+drive by rsync, read-only on Node A: 2,276 files, 150,559,442,083 bytes on
+both sides. Every one of the 2,274 files named by its content hash was
+re-read on the drive and hashed to its name; the other two are the sets'
+config files and match by size. Not shown: a restore run from the drive,
+which needs restic and the repository password on the Mac. Not built: the
+repeat sync and the check of the copy's age.
+
+The same day the hosts gained an alert path
+([change entry](../changes/2026-12-01-host-alerts-mail-the-owner.md)).
