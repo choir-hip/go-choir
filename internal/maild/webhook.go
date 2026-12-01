@@ -84,6 +84,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(DigestPath, h.HandleDigest)
 	s.HandleFunc(DigestSendNowPath, h.HandleDigestSendNow)
 	s.HandleFunc(DigestRunPath, h.HandleDigestRun)
+	s.HandleFunc(HostAlertPath, h.HandleHostAlert)
 }
 
 // HandleResendWebhook verifies and stores Resend webhook metadata.
