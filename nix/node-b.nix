@@ -2497,8 +2497,10 @@ in
   # route /internal/maild/host-alert, when a host unit has ended failed (this
   # is how a failed or stale off-host backup arrives: its units fail) or when
   # the gateway journal shows a model provider refusing payment. One mail on
-  # first sight, a reminder every 24 h, one "recovered" mail; state in
-  # /var/lib/go-choir/alerts, written only after maild answered 202. The
+  # first sight, a reminder every 24 h, one "recovered" mail. State in
+  # /var/lib/go-choir/alerts is the incident: a file is written at first sight
+  # with mailed=0 and the journal lines captured, mail is driven from it, and
+  # mailed is set only after maild answered 202; one sweep at a time (flock). The
   # recipient is MAILD_ALERT_TO in /var/lib/go-choir/maild.env (never in git);
   # unset, maild answers 503 and the unit fails with a journal line at err.
   # Same host-credential pattern as go-choir-digest. Send a test mail:
@@ -2508,7 +2510,7 @@ in
   systemd.services.go-choir-host-alerts = {
     description = "go-choir host alerts sweep (failed units, provider payment refusal; mails the owner)";
     after = [ "go-choir-maild.service" ];
-    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq pkgs.curl pkgs.systemd ];
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq pkgs.curl pkgs.systemd pkgs.util-linux ];
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
       TimeoutStartSec = "3min";
