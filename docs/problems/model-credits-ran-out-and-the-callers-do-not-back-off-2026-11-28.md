@@ -142,3 +142,15 @@ a named measurement of accuracy when stories share a call
 one after another, never at once; and the hour read was the catch-up after
 the outage. An ordinary run scores about three stories (20:59Z: 100 stories,
 97 kept, 3 scored). The measurement is still owed.
+
+Update 2026-12-01 (lane `host-alerts`; written, not deployed, not proved): the
+owner chose mail ("Emailing me for notifications is something we can do
+now"). An alert path now exists in the tree: maild's host-internal route
+`/internal/maild/host-alert` and a five-minute sweeper
+(`scripts/node-b-host-alerts`) that mails when a host unit ends failed (the
+off-host backup units, among others) or the gateway journal shows
+"refused payment". It reads the gateway's existing log line and changes no
+gateway code. Until the deploy, the recipient is set on the host and a test
+mail and a failed-unit drill have passed, the paragraph above ("no alert path
+on Node B at all") remains the state of the running system. The disk alarm
+still only writes journal lines.

@@ -2491,6 +2491,67 @@ in
     };
   };
 
+  # Host alerts (scripts/node-b-host-alerts; tests:
+  # scripts/test-node-b-host-alerts.sh; docs/changes/2026-12-01-host-alerts-mail-the-owner.md).
+  # Every 5 minutes one sweep mails the owner, through maild's host-internal
+  # route /internal/maild/host-alert, when a host unit has ended failed (this
+  # is how a failed or stale off-host backup arrives: its units fail) or when
+  # the gateway journal shows a model provider refusing payment. One mail on
+  # first sight, a reminder every 24 h, one "recovered" mail; state in
+  # /var/lib/go-choir/alerts, written only after maild answered 202. The
+  # recipient is MAILD_ALERT_TO in /var/lib/go-choir/maild.env (never in git);
+  # unset, maild answers 503 and the unit fails with a journal line at err.
+  # Same host-credential pattern as go-choir-digest. Send a test mail:
+  #   systemctl start go-choir-host-alerts-test.service
+  # Gap, named: go-choir-host-disk-alarm only writes journal lines and does not
+  # mail. Rollback: remove these two services and the timer.
+  systemd.services.go-choir-host-alerts = {
+    description = "go-choir host alerts sweep (failed units, provider payment refusal; mails the owner)";
+    after = [ "go-choir-maild.service" ];
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq pkgs.curl pkgs.systemd ];
+    serviceConfig = commonServiceHardening // {
+      Type = "oneshot";
+      TimeoutStartSec = "3min";
+      Nice = 10;
+      StateDirectory = "go-choir/alerts";
+      StateDirectoryMode = "0700";
+      # the journal is read by name; root is not enough on a host that sets
+      # journal files 0640 root:systemd-journal and drops every capability
+      SupplementaryGroups = [ "systemd-journal" ];
+      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      # systemctl needs PID 1's socket and the system bus, like vmctl's state read
+      InaccessiblePaths = hiddenSecretsExcept [ "systemdPrivate" "dbusSystemSocket" ];
+      ExecStart = pkgs.writeShellScript "go-choir-host-alerts"
+        (builtins.readFile ../scripts/node-b-host-alerts);
+    };
+  };
+
+  systemd.services.go-choir-host-alerts-test = {
+    description = "go-choir host alerts: send one [TEST] mail through the real route";
+    after = [ "go-choir-maild.service" ];
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq pkgs.curl pkgs.systemd ];
+    serviceConfig = commonServiceHardening // {
+      Type = "oneshot";
+      TimeoutStartSec = "1min";
+      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      InaccessiblePaths = hiddenSecretsExcept [ ];
+      ExecStart = "${pkgs.writeShellScript "go-choir-host-alerts-test"
+        (builtins.readFile ../scripts/node-b-host-alerts)} test";
+    };
+  };
+
+  systemd.timers.go-choir-host-alerts = {
+    description = "go-choir host alerts sweep every 5 minutes";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "5min";
+      OnUnitActiveSec = "5min";
+      AccuracySec = "10s";
+      # a missed sweep is not replayed; the next one sees the same state
+      Persistent = false;
+    };
+  };
+
   # Off-host backup to node-a (see offHostBackup in the let block). Every
   # attribute below is behind offHostBackup.enable. The daily job is append-only on the remote and
   # cannot delete backups; pruning is a supervised monthly act (design,

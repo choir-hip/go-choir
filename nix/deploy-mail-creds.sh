@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Deploy mail transport credentials to Node B for the go-choir-maild service.
 #
+# MAILD_ALERT_TO (optional) is the one address host alerts are mailed to
+# (maild's /internal/maild/host-alert route). It is written to the env file like
+# the other values; the dry run lists the key and never prints the value.
+#
 # This reads RESEND_API_KEY and RESEND_WEBHOOK_SECRET from
 # ${CHOIR_MAIL_ENV_FILE:-./.env}, an optional webhook secret file, or the current
 # environment, writes them to /var/lib/go-choir/maild.env, and restarts maild.
@@ -90,7 +94,7 @@ ENVS=(
   "RESEND_WEBHOOK_SECRET=${RESEND_WEBHOOK_SECRET}"
 )
 
-for key in RESEND_BASE_URL MAILD_ROOT_OWNER_ID MAILD_PRIMARY_DOMAIN; do
+for key in RESEND_BASE_URL MAILD_ROOT_OWNER_ID MAILD_PRIMARY_DOMAIN MAILD_ALERT_TO; do
   if [ -n "${!key:-}" ]; then
     ENVS+=("${key}=${!key}")
   fi
@@ -113,7 +117,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "configured_keys:"
   printf '  - RESEND_API_KEY\n'
   printf '  - RESEND_WEBHOOK_SECRET\n'
-  for key in RESEND_BASE_URL MAILD_ROOT_OWNER_ID MAILD_PRIMARY_DOMAIN; do
+  for key in RESEND_BASE_URL MAILD_ROOT_OWNER_ID MAILD_PRIMARY_DOMAIN MAILD_ALERT_TO; do
     if [ -n "${!key:-}" ]; then
       printf '  - %s\n' "$key"
     fi
