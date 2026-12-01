@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Contract test for .github/scripts/ci-workflow-deploy-guard: the real workflow passes, and every
+# mutation below (each one a way a land-verify/** or lane/** push could deploy, read a secret or
+# cancel a main run) is refused, with the reason the mutation is about.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+guard=.github/scripts/ci-workflow-deploy-guard
+$guard .github/workflows/ci.yml >/dev/null
+python3 -I - "$guard" .github/workflows/ci.yml <<'PY'
+import subprocess, sys, tempfile, os
+guard, ci = sys.argv[1], sys.argv[2]
+TABLE = os.path.join(os.path.dirname(ci), "..", "ci-required-jobs")
+text = open(ci).read()
+def in_job(job, old, new):
+    """Replace the first `old` after the header of `job` (a way to reach a step of one job)."""
+    def f(t):
+        i = t.index("\n  %s:\n" % job)
+        j = t.index(old, i)
+        return t[:j] + new + t[j + len(old):]
+    return f
+
+J = "needs.deploy-impact.outputs.deploy_needed == 'true'"
+M = "github.ref == 'refs/heads/main'"
+# (name, old, new, reason the guard must give)
+cases = [
+ ("branches lose land-verify", "'land-verify/**', ", "", "on.push.branches"),
+ ("branches lose lane", "'lane/**', ", "", "on.push.branches"),
+ ("branches lose the transfer-ref exclusion", ", '!lane/land-*'", "", "on.push.branches"),
+ ("push gains tags", "'!lane/land-*']\n", "'!lane/land-*']\n    tags: ['v*']\n", "besides branches"),
+ ("concurrency group not per ref", "group: ci-${{ github.ref }}", "group: ci-${{ github.workflow }}", "concurrency.group"),
+ ("concurrency never cancels", "cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", "cancel-in-progress: false", "cancel-in-progress"),
+ ("concurrency cancels main", "cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", "cancel-in-progress: true", "cancel-in-progress"),
+ ("deploy-staging loses the main ref", "if: always() && %s && %s && needs.check" % (M, J), "if: always() && %s && needs.check" % J, "deploy-staging: `if:` has no top-level conjunct"),
+ ("deploy-staging if gains a top-level ||", "if: always() && %s && %s && needs.check" % (M, J), "if: github.event_name == 'push' || always() && %s && %s && needs.check" % (M, J), "deploy-staging: `if:` is missing, has a top-level ||"),
+ ("deploy-staging if names main only in a comment", "if: always() && %s && %s && needs.check" % (M, J), "if: always() && %s && needs.check" % J + " # " + M + " && x\n    #", "deploy-staging"),
+ ("deploy-staging if names main only in a string", "if: always() && %s && %s && needs.check" % (M, J), "if: always() && 'github.ref == refs/heads/main' != '' && %s && needs.check" % J, "deploy-staging: `if:` has no top-level conjunct"),
+ ("deploy-staging loses the check result", " && needs.check.result == 'success' && (needs.deploy-impact.outputs.deploy_frontend", " && (needs.deploy-impact.outputs.deploy_frontend", "needs.check.result == 'success'"),
+ ("deploy-staging stops needing check", "needs: [check, build-frontend, deploy-impact]", "needs: [build-frontend, deploy-impact]", "deploy-staging: needs"),
+ ("deploy-staging loses deploy-impact", "needs: [check, build-frontend, deploy-impact]", "needs: [check, build-frontend]", "deploy-staging: needs"),
+ ("deploy-staging loses deploy_needed", "&& %s && needs.check.result == 'success' && (" % J, "&& needs.check.result == 'success' && (", "deploy_needed"),
+ ("prebuild loses the main ref", "if: always() && %s && needs.deploy-impact.outputs.deploy_needed == 'true'\n    steps" % M, "if: always() && needs.deploy-impact.outputs.deploy_needed == 'true'\n    steps", "prebuild-staging: `if:` has no top-level conjunct"),
+ ("prebuild stops needing deploy-impact", "needs: [plan, deploy-impact]\n    if: always() && %s" % M, "needs: [plan]\n    if: always() && %s" % M, "prebuild-staging: needs"),
+ ("deploy-impact loses the main ref", "if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && %s &&" % M, "if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&", "deploy-impact: `if:` has no top-level conjunct"),
+ ("flakehub gains an ||", "&& needs.plan.outputs.flakehub == 'true' && needs.check.result == 'success'", "&& needs.plan.outputs.flakehub == 'true' && needs.check.result == 'success' || github.event_name == 'push'", "flakehub-publish: `if:` is missing, has a top-level ||"),
+ ("flakehub loses the main ref", "if: always() && github.event_name == 'push' && %s && needs.plan.outputs.flakehub" % M, "if: always() && github.event_name == 'push' && needs.plan.outputs.flakehub", "flakehub-publish: `if:` has no top-level conjunct"),
+ ("sbom loses the main ref", "if: always() && github.event_name == 'push' && %s && needs.plan.outputs.sbom == 'true' && needs.check" % M, "if: always() && github.event_name == 'push' && needs.plan.outputs.sbom == 'true' && needs.check", "sbom: `if:` has no top-level conjunct"),
+ ("sbom-candidate loses the main ref", "if: github.event_name == 'push' && %s && needs.plan.outputs.sbom == 'true'\n" % M, "if: github.event_name == 'push' && needs.plan.outputs.sbom == 'true'\n", "sbom-candidate: `if:` has no top-level conjunct"),
+ ("base-packages-listed loses the main ref", "if: github.event_name == 'push' && %s && needs.plan.outputs.frontend" % M, "if: github.event_name == 'push' && needs.plan.outputs.frontend", "base-packages-listed: `if:` has no top-level conjunct"),
+ ("a job renamed away", "  flakehub-publish:\n", "  flakehub-publishx:\n", "job flakehub-publish is missing"),
+ ("a candidate job reads a lower-case secret", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          GH_REPO:", "GH_TOKEN: ${{ secrets.deploy_key }}\n          GH_REPO:", "uses the secrets context beyond the default token"),
+ ("a candidate job reads a bracketed secret", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          GH_REPO:", "GH_TOKEN: ${{ secrets['OVH_DEPLOY_SSH_KEY'] }}\n          GH_REPO:", "uses the secrets context beyond the default token"),
+ ("a candidate job joins the whole secrets context", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          GH_REPO:", "GH_TOKEN: ${{ join(secrets, ',') }}\n          GH_REPO:", "uses the secrets context beyond the default token"),
+ ("a candidate job passes the bare secrets context", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          GH_REPO:", "GH_TOKEN: ${{ secrets }}\n          GH_REPO:", "uses the secrets context beyond the default token"),
+ ("a candidate job serialises the secrets context", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          GH_REPO:", "GH_TOKEN: ${{ toJSON(secrets) }}\n          GH_REPO:", "uses the secrets context beyond the default token"),
+ ("a candidate job tests the secrets context in its if", "  doccheck:\n", "  doccheck:\n    if: secrets != ''\n", "uses the secrets context beyond the default token"),
+ ("a candidate job reads a secret named like the token", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n          GH_REPO:", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN_DEPLOY }}\n          GH_REPO:", "uses the secrets context beyond the default token"),
+ ("a candidate job inherits secrets", "  doccheck:\n", "  doccheck:\n    secrets: inherit\n", "has a `secrets:` key"),
+ ("a candidate job gets an environment", "  doccheck:\n", "  doccheck:\n    environment: production\n", "does not recognise"),
+ ("a candidate job gets an unknown key", "  doccheck:\n", "  doccheck:\n    strategy-x: 1\n", "does not recognise"),
+ ("a reusable-workflow job", "\njobs:\n", "\njobs:\n  extra_job:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n", "does not recognise"),
+ ("a candidate job mints an OIDC token", "      contents: read\n      actions: read\n", "      contents: read\n      actions: read\n      id-token: write\n", "more than read"),
+ ("a candidate job may write contents", "      contents: read\n      actions: read\n", "      contents: write\n      actions: read\n", "more than read"),
+ ("a candidate job has write-all", "  doccheck:\n", "  doccheck:\n    permissions: write-all\n", "permissions 'write-all'"),
+ ("the workflow drops its read-only permissions", "\npermissions:\n  contents: read\n\n", "\n", "the workflow has no `permissions:`"),
+ ("the workflow-level permissions may write", "\npermissions:\n  contents: read\n\n", "\npermissions:\n  contents: write\n\n", "the workflow: permission contents: write is more than read"),
+ ("the workflow-level permissions are write-all", "\npermissions:\n  contents: read\n\n", "\npermissions: write-all\n\n", "the workflow: permissions 'write-all'"),
+ ("workflow-level secret", "  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n", "  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n  X: ${{ secrets.OVH_DEPLOY_SSH_KEY }}\n", "workflow-level settings use the secrets context"),
+ ("a candidate job has its own concurrency", "  doccheck:\n", "  doccheck:\n    concurrency:\n      group: x\n      cancel-in-progress: true\n", "own concurrency"),
+ # triggers
+ ("workflow_run trigger", "  pull_request:\n", "  workflow_run:\n    workflows: [CI]\n    types: [completed]\n  pull_request:\n", "`on:` has triggers"),
+ ("pull_request_target trigger", "  pull_request:\n    branches: [main]\n", "  pull_request_target:\n    branches: [main]\n", "`on:` has triggers"),
+ ("schedule trigger", "  pull_request:\n", "  schedule:\n    - cron: '0 * * * *'\n  pull_request:\n", "`on:` has triggers"),
+ ("workflow_call trigger", "  pull_request:\n", "  workflow_call:\n  pull_request:\n", "`on:` has triggers"),
+ ("an `on` string key beside the real one", "\njobs:\n", "\n\"on\":\n  workflow_run:\n    workflows: [CI]\n\njobs:\n", "both an `on` string key"),
+ ("pull_request gains a branch", "  pull_request:\n    branches: [main]\n", "  pull_request:\n    branches: [main, 'lane/**']\n", "on.pull_request"),
+ ("deploy-impact accepts workflow_run", "if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && %s &&" % M, "if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') && %s &&" % M, "deploy-impact: `if:` has no top-level conjunct \"(github.event_name"),
+ # the reuse step and the expression reader
+ ("the reuse step loses the main ref", "if: github.event_name == 'push' && %s && steps.classify.outputs.go == 'true'" % M, "if: github.event_name == 'push' && steps.classify.outputs.go == 'true'", "`reuse` step"),
+ ("the reuse step gains an ||", "if: github.event_name == 'push' && %s && steps.classify.outputs.go == 'true'" % M, "if: github.event_name == 'push' && %s && steps.classify.outputs.go == 'true' || true" % M, "`reuse` step"),
+ ("an unmatched parenthesis in a deploy if", "if: always() && %s && %s && needs.check" % (M, J), "if: always() && %s) && %s && needs.check" % (M, J), "unbalanced parentheses"),
+ ("a table job gets job-level continue-on-error", "  doccheck:\n", "  doccheck:\n    continue-on-error: true\n", "doccheck is in the required-jobs table"),
+ ("the aggregate check gets job-level continue-on-error", "    name: Go Vet + Test + Build\n", "    name: Go Vet + Test + Build\n    continue-on-error: true\n", "job check is in the required-jobs table"),
+ ("a Go lane gets job-level continue-on-error", "  go-vet-build:\n", "  go-vet-build:\n    continue-on-error: true\n", "job go-vet-build is in the required-jobs table"),
+ ("a table job's step gets continue-on-error", in_job("heresy-detector", "      - uses:", "      - continue-on-error: true\n        uses:"), None, "job heresy-detector is in the required-jobs table"),
+ ("the aggregate check's step gets continue-on-error", in_job("check", "      - name: Confirm selected CI gates passed", "      - continue-on-error: true\n        name: Confirm selected CI gates passed"), None, "job check is in the required-jobs table"),
+ ("a Go shard's step gets continue-on-error", in_job("go-test", "      - uses:", "      - continue-on-error: true\n        uses:"), None, "job go-test is in the required-jobs table"),
+ ("a candidate job runs on a self-hosted runner", "  doccheck:\n    name: Docs Truth Check\n    runs-on: ubuntu-latest\n", "  doccheck:\n    name: Docs Truth Check\n    runs-on: self-hosted\n", "not one of the GitHub-hosted labels"),
+ ("a candidate job runs on another hosted label", "  doccheck:\n    name: Docs Truth Check\n    runs-on: ubuntu-latest\n", "  doccheck:\n    name: Docs Truth Check\n    runs-on: ubuntu-22.04\n", "not one of the GitHub-hosted labels"),
+ ("a candidate job's runner is a list", "  doccheck:\n    name: Docs Truth Check\n    runs-on: ubuntu-latest\n", "  doccheck:\n    name: Docs Truth Check\n    runs-on: [self-hosted, linux]\n", "not one of the GitHub-hosted labels"),
+ ("a candidate job's runner is an expression", "  doccheck:\n    name: Docs Truth Check\n    runs-on: ubuntu-latest\n", "  doccheck:\n    name: Docs Truth Check\n    runs-on: ${{ matrix.os }}\n", "not one of the GitHub-hosted labels"),
+ ("a candidate job gets a container", "  doccheck:\n", "  doccheck:\n    container: alpine\n", "does not recognise"),
+ ("a candidate job gets services", "  doccheck:\n", "  doccheck:\n    services:\n      db:\n        image: postgres\n", "does not recognise"),
+ ("the plan job loses actions: read", "      contents: read\n      actions: read\n", "      contents: read\n", "job plan needs permissions"),
+ ("the word inherit in prose is not a finding", "Plan CI Lanes", "Plan CI Lanes inherit", None),
+]
+fails = 0
+for name, old, new, why in cases:
+    if why is None and not callable(old):           # a change the guard must NOT refuse
+        if text.count(old) < 1:
+            print("POSITIVE CASE DOES NOT APPLY: " + name); fails += 1; continue
+        with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+            f.write(text.replace(old, new, 1)); path = f.name
+        r = subprocess.run([guard, path, TABLE], capture_output=True, text=True); os.unlink(path)
+        if r.returncode != 0:
+            print("WRONGLY REFUSED: %s\n  %s" % (name, r.stderr.strip())); fails += 1
+        continue
+    if callable(old):
+        mutated = old(text)
+        if mutated == text:
+            print("MUTATION CHANGES NOTHING: " + name); fails += 1; continue
+        with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+            f.write(mutated); path = f.name
+        r = subprocess.run([guard, path, TABLE], capture_output=True, text=True); os.unlink(path)
+        if r.returncode == 0:
+            print("NOT REFUSED: " + name); fails += 1
+        elif why not in r.stderr:
+            print("REFUSED FOR ANOTHER REASON: %s\n  wanted %r\n  got %s" % (name, why, r.stderr.strip())); fails += 1
+        continue
+    if text.count(old) != 1:
+        print("MUTATION DOES NOT APPLY ONCE (%d): %s" % (text.count(old), name)); fails += 1; continue
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        f.write(text.replace(old, new)); path = f.name
+    r = subprocess.run([guard, path, TABLE], capture_output=True, text=True)
+    os.unlink(path)
+    if r.returncode == 0:
+        print("NOT REFUSED: " + name); fails += 1
+    elif why not in r.stderr:
+        print("REFUSED FOR ANOTHER REASON: %s\n  wanted %r\n  got %s" % (name, why, r.stderr.strip())); fails += 1
+if fails:
+    sys.exit(1)
+# `on:` that is not a mapping is refused cleanly (no traceback)
+import re
+for name, repl in (("on is a string", "\non: push\n\n"), ("on is a list", "\non: [push, pull_request]\n\n")):
+    mutated, n = re.subn(r"\non:\n.*?\n\n(?=# Main runs)", repl, text, count=1, flags=re.S)
+    assert n == 1, name
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        f.write(mutated); path = f.name
+    r = subprocess.run([guard, path, TABLE], capture_output=True, text=True); os.unlink(path)
+    if r.returncode != 1 or "not a mapping of triggers" not in r.stderr or "Traceback" in r.stderr:
+        print("NOT REFUSED CLEANLY: %s\n%s" % (name, r.stderr)); fails += 1
+for name, pat, repl, want in (
+    ("concurrency is a string", r"\nconcurrency:\n  group:[^\n]*\n  cancel-in-progress:[^\n]*\n", "\nconcurrency: ci\n", "top-level concurrency is"),
+    ("concurrency is a list", r"\nconcurrency:\n  group:[^\n]*\n  cancel-in-progress:[^\n]*\n", "\nconcurrency: [ci]\n", "top-level concurrency is"),
+    ("concurrency is absent", r"\nconcurrency:\n  group:[^\n]*\n  cancel-in-progress:[^\n]*\n", "\n", "top-level concurrency is"),
+):
+    mutated, n = re.subn(pat, repl, text, count=1)
+    assert n == 1, name
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        f.write(mutated); path = f.name
+    r = subprocess.run([guard, path, TABLE], capture_output=True, text=True); os.unlink(path)
+    if r.returncode != 1 or want not in r.stderr or "Traceback" in r.stderr:
+        print("NOT REFUSED CLEANLY: %s\n%s" % (name, r.stderr)); fails += 1
+    cases.append((name, 0, 0, "x"))
+cases += [("on is a string", 0, 0, "x"), ("on is a list", 0, 0, "x")]
+if fails:
+    sys.exit(1)
+refused = sum(1 for c in cases if c[3] is not None)
+print("ci-workflow-deploy-guard-test: %d mutations refused, %d harmless changes accepted, the real workflow passes" % (refused, len(cases) - refused))
+PY

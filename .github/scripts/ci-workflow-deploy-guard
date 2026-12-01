@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# ci-workflow-deploy-guard <ci.yml> [<ci-required-jobs>]: a push to land-verify/** or lane/** runs the checks and can never
+# deploy, publish, read a deploy secret, write with the token or cancel a main run. The workflow is read
+# as YAML (PyYAML, which ubuntu-latest and the dev shell both have for `python3 -I`), not grepped, so a
+# comment, a string or an `||` cannot satisfy it. Exit 1 with one line per problem.
+# Every mutation of the workflow that must be refused: .github/scripts/ci-workflow-deploy-guard-test.
+set -euo pipefail
+exec python3 -I - "${1:?usage: ci-workflow-deploy-guard <ci.yml> [<ci-required-jobs>]}" "${2:-$(dirname "$1")/../ci-required-jobs}" <<'PY'
+import re, sys
+import yaml
+
+doc = yaml.safe_load(open(sys.argv[1]))
+table_path = sys.argv[2]
+problems = []
+
+def fail(msg):
+    problems.append(msg)
+
+MAIN = "github.ref == 'refs/heads/main'"
+# Jobs that may deploy, publish or read a deploy secret: each must be gated to main in its own `if:`.
+# job: (the jobs it must need, the other top-level && terms its `if:` must carry)
+MAIN_ONLY = {
+    "deploy-impact": ({"plan"}, {"(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"}),
+    "prebuild-staging": ({"plan", "deploy-impact"}, {"needs.deploy-impact.outputs.deploy_needed == 'true'"}),
+    "deploy-staging": ({"check", "build-frontend", "deploy-impact"},
+                       {"needs.deploy-impact.outputs.deploy_needed == 'true'", "needs.check.result == 'success'"}),
+    "sbom-candidate": ({"plan"}, set()),
+    "sbom": ({"check", "sbom-candidate"}, {"needs.check.result == 'success'", "needs.sbom-candidate.result == 'success'"}),
+    "flakehub-publish": ({"check"}, {"needs.check.result == 'success'"}),
+    "base-packages-listed": ({"plan"}, set()),
+}
+JOB_KEYS = {"name", "runs-on", "needs", "if", "outputs", "steps", "env", "permissions", "timeout-minutes",
+            "continue-on-error", "strategy", "concurrency", "defaults"}
+MAIN_ONLY_KEYS = {"environment", "container", "services"}   # no job a candidate or lane can run has a container or services today
+HOSTED = {"ubuntu-latest", "ubuntu-24.04"}                  # the GitHub-hosted labels in use; anything else needs a decision
+# What the main run's own steps need from the token, beyond contents: read (the repository default is read-only):
+# the plan job's reuse step asks the Actions API for runs.
+JOB_NEEDS = {"plan": {"contents": "read", "actions": "read"}}
+READ_ONLY = ("read", "none")
+
+
+# ---------------------------------------------------------------- triggers
+def check_triggers():
+    if "on" in doc and True in doc:
+        fail("the workflow has both an `on` string key and an unquoted `on` (a boolean key): one hides the other")
+        return
+    on = doc.get("on", doc.get(True))
+    if not isinstance(on, dict):
+        fail("`on:` is %r, not a mapping of triggers" % (on,))
+        return
+    allowed = {"push", "pull_request", "workflow_dispatch"}
+    if set(on) != allowed:
+        fail("`on:` has triggers %s, want exactly %s (workflow_run, pull_request_target, schedule, workflow_call... would run with main's context or secrets)"
+             % (sorted(map(str, on)), sorted(allowed)))
+    push = on.get("push")
+    want = ["main", "land-verify/**", "lane/**", "!lane/land-*"]
+    if not isinstance(push, dict) or push.get("branches") != want:
+        fail("on.push.branches is %r, want %r" % (push.get("branches") if isinstance(push, dict) else push, want))
+    if isinstance(push, dict) and set(push) != {"branches"}:
+        fail("on.push has keys %s besides branches (branches-ignore, paths, tags... change what runs)" % sorted(set(push) - {"branches"}))
+    pr = on.get("pull_request")
+    if not isinstance(pr, dict) or pr.get("branches") != ["main"] or set(pr) != {"branches"}:
+        fail("on.pull_request is %r, want branches: [main] and nothing else" % (pr,))
+
+
+# ------------------------------------------------------------- concurrency
+def check_concurrency():
+    conc = doc.get("concurrency")
+    if not isinstance(conc, dict):
+        fail("top-level concurrency is %r, not a mapping with group and cancel-in-progress" % (conc,))
+        conc = {}
+    if conc.get("group") != "ci-${{ github.ref }}":
+        fail("top-level concurrency.group is %r, want 'ci-${{ github.ref }}' (one group per ref)" % (conc.get("group"),))
+    if conc.get("cancel-in-progress") != "${{ github.ref != 'refs/heads/main' }}":
+        fail("top-level concurrency.cancel-in-progress is %r, want \"${{ github.ref != 'refs/heads/main' }}\"" % (conc.get("cancel-in-progress"),))
+    for name, job in (doc.get("jobs") or {}).items():
+        if isinstance(job, dict) and "concurrency" in job and name not in ("prebuild-staging", "deploy-staging"):
+            fail("job %s has its own concurrency block; only the two main-only deploy jobs may" % name)
+
+
+# ------------------------------------------------------------ expressions
+def conjuncts(expr):
+    """The top-level && terms of an expression, or None when it has a top-level ||, a comment, a newline
+    or unbalanced parentheses (the guard then cannot say what it means)."""
+    expr = expr.strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", expr, re.S)
+    if m:
+        expr = m.group(1).strip()
+    if "#" in expr or "\n" in expr:
+        return None
+    terms, depth, cur, i, quote = [], 0, "", 0, None
+    while i < len(expr):
+        ch = expr[i]
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch; cur += ch
+        elif ch == "(":
+            depth += 1; cur += ch
+        elif ch == ")":
+            depth -= 1; cur += ch
+            if depth < 0:
+                return None
+        elif depth == 0 and expr.startswith("||", i):
+            return None
+        elif depth == 0 and expr.startswith("&&", i):
+            terms.append(cur.strip()); cur = ""; i += 1
+        else:
+            cur += ch
+        i += 1
+    if depth != 0 or quote:
+        return None
+    terms.append(cur.strip())
+    return terms
+
+
+def expressions(node, key=None):
+    """Every expression text under node: the inside of each ${{ }} in a string, and a whole `if:` value."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from expressions(v, k)
+    elif isinstance(node, list):
+        for v in node:
+            yield from expressions(v, key)
+    elif isinstance(node, str):
+        if key == "if":
+            yield node
+        for m in re.finditer(r"\$\{\{(.*?)\}\}", node, re.S):
+            yield m.group(1)
+
+
+# the one use of the secrets context a candidate or lane job may make: the default token
+TOKEN = re.compile(r"""\bsecrets\s*(\.\s*github_token\b|\[\s*(['"])github_token\2\s*\])""", re.I)
+
+def secret_uses(node):
+    """Expressions under node that use the secrets context other than as the default token."""
+    out = []
+    for e in expressions(node):
+        if re.search(r"\bsecrets\b", TOKEN.sub("", e), re.I):
+            out.append(e.strip())
+    return out
+
+def has_secrets_key(node):
+    if isinstance(node, dict):
+        return any(str(k).lower() == "secrets" or has_secrets_key(v) for k, v in node.items())
+    if isinstance(node, list):
+        return any(has_secrets_key(v) for v in node)
+    return False
+
+
+# ------------------------------------------------------------ permissions
+def check_permissions(where, perms, required):
+    if perms is None:
+        if required:
+            fail("%s has no `permissions:`; it must say read-only explicitly" % where)
+        return
+    if isinstance(perms, str):
+        if perms not in ("read-all", "{}"):
+            fail("%s: permissions %r" % (where, perms))
+    elif isinstance(perms, dict):
+        for k, v in perms.items():
+            if v not in READ_ONLY:
+                fail("%s: permission %s: %s is more than read" % (where, k, v))
+    else:
+        fail("%s: permissions is neither a map nor a string" % where)
+
+
+# ------------------------------------------------------------------- jobs
+def check_jobs():
+    jobs = doc.get("jobs") or {}
+    for name in MAIN_ONLY:
+        if name not in jobs:
+            fail("job %s is missing" % name)
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            fail("job %s is not a mapping" % name); continue
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", str(name)):
+            fail("job id %r is not one the contract reads" % (name,))
+        main_only = name in MAIN_ONLY
+        # `secrets` is a known key so that a candidate-reachable job with one is reported by the secrets check below
+        known = JOB_KEYS | {"secrets"} | (MAIN_ONLY_KEYS if main_only else set())
+        unknown = set(job) - known
+        if unknown:
+            fail("job %s has keys the contract does not recognise: %s (a reusable workflow `uses:`, `environment:`...)" % (name, sorted(map(str, unknown))))
+        if not (isinstance(job.get("runs-on"), str) and job["runs-on"] in HOSTED):
+            fail("job %s runs-on %r, not one of the GitHub-hosted labels in use %s" % (name, job.get("runs-on"), sorted(HOSTED)))
+        needs = job.get("needs") or []
+        needs = {needs} if isinstance(needs, str) else set(needs)
+        if main_only:
+            want_needs, want_terms = MAIN_ONLY[name]
+            terms = conjuncts(str(job.get("if"))) if "if" in job else None
+            if terms is None:
+                fail("job %s: `if:` is missing, has a top-level ||, a comment or unbalanced parentheses: %r" % (name, job.get("if")))
+            else:
+                for t in {MAIN} | want_terms:
+                    if t not in terms:
+                        fail("job %s: `if:` has no top-level conjunct %r: %r" % (name, t, job.get("if")))
+            if not want_needs <= needs:
+                fail("job %s: needs %s lacks %s" % (name, sorted(needs), sorted(want_needs - needs)))
+        else:
+            # runs on a candidate or a lane: the default token only, read-only, no inherited secrets
+            for e in secret_uses(job):
+                fail("job %s uses the secrets context beyond the default token: %s" % (name, e[:80]))
+            if has_secrets_key(job):
+                fail("job %s has a `secrets:` key (secrets: inherit or a map)" % name)
+            check_permissions("job " + name, job.get("permissions"), required=False)
+
+
+def table_job_heads():
+    """The first words (before ' (') of every job name the required-jobs table names."""
+    heads = set()
+    for line in open(table_path).read().split("\n"):
+        f = line.split("\t")
+        if len(f) == 4 and not line.startswith("#"):
+            heads.add(f[3].split(" (")[0].strip())
+    return heads
+
+
+def check_masking():
+    """A job the table names, and the aggregate check, must not be able to pass while its work failed."""
+    heads = table_job_heads()
+    jobs = doc.get("jobs") or {}
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        named = str(job.get("name", "")).split(" (")[0].strip() in heads or name == "check"
+        if not named:
+            continue
+        if "continue-on-error" in job:
+            fail("job %s is in the required-jobs table (or is the aggregate check) and sets continue-on-error" % name)
+        for i, step in enumerate(job.get("steps") or []):
+            if isinstance(step, dict) and "continue-on-error" in step:
+                fail("job %s is in the required-jobs table (or is the aggregate check) and its step %d sets continue-on-error" % (name, i + 1))
+
+
+def check_job_needs():
+    jobs = doc.get("jobs") or {}
+    for name, want in JOB_NEEDS.items():
+        perms = (jobs.get(name) or {}).get("permissions")
+        if not isinstance(perms, dict) or any(perms.get(k) != v for k, v in want.items()):
+            fail("job %s needs permissions %s for its API calls (the reuse step), has %r" % (name, want, perms))
+
+
+def check_reuse_step():
+    """The step that lets a main run reuse another run's Go lanes must be main-only, so a candidate or a lane
+    run can never skip its own jobs by reusing a different run."""
+    steps = ((doc.get("jobs") or {}).get("plan") or {}).get("steps") or []
+    reuse = [s for s in steps if isinstance(s, dict) and s.get("id") == "reuse"]
+    if len(reuse) != 1:
+        fail("the plan job has %d steps with id `reuse`, want 1" % len(reuse))
+        return
+    terms = conjuncts(str(reuse[0].get("if")))
+    if terms is None or MAIN not in terms:
+        fail("the plan job's `reuse` step has no top-level conjunct %r in its `if:`: %r" % (MAIN, reuse[0].get("if")))
+
+
+def check_workflow_level():
+    top = {k: v for k, v in doc.items() if k != "jobs"}
+    for e in secret_uses(top):
+        fail("workflow-level settings use the secrets context: %s" % e[:80])
+    check_permissions("the workflow", doc.get("permissions"), required=True)
+
+
+check_triggers()
+check_concurrency()
+check_workflow_level()
+check_jobs()
+check_masking()
+check_job_needs()
+check_reuse_step()
+
+if problems:
+    print("ci-workflow-deploy-guard: a landing candidate or a lane could reach a deploy, a secret or a write:", file=sys.stderr)
+    for p in problems:
+        print("  " + p, file=sys.stderr)
+    sys.exit(1)
+print("ci-workflow-deploy-guard: ok (%d jobs, %d main-only)" % (len(doc.get("jobs") or {}), len(MAIN_ONLY)))
+PY

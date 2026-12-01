@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# scripts/land [--dry-run] [--no-push] [--local] <branch-or-sha>...
+# scripts/land [--dry-run] [--no-push] [--local | --verify actions|vm|host|local] <branch-or-sha>...
 #
 # Makes landing mechanical (docs/design/sdlc-audit-2026-11-10.md items 1 and 2):
 # cherry-pick the named lanes in order onto fresh origin/main (a train), compute
 # the test set from the import graph, run build + vet + gates + the whole suites
-# uncached on the build VM, then push the train to main.
+# uncached on GitHub Actions (default; --verify vm or --local to choose a fallback),
+# then push the train to main.
 #
 # Steps: 1 guards  2 train  3 plan (packages + why)  4 local build/vet/gates/nix
-#        5 suites (VM by default, --local here)  6 fail loud, push nothing
+#        5 suites (Actions by default; --verify vm: the build VM; --local: here)  6 fail loud, push nothing
 #        7 fetch again, rebase if main moved (rerun once if it touched a tested
 #          package or its dependencies), push, report Ring-Expedite status.
 #        Step 4 also compiles the iPhone and Android apps in the build tree when the train touches
@@ -30,16 +31,39 @@
 # bad-lane lane=<lane> (does not resolve), empty-train, main-moved (origin/main
 # moved and the rebase or the push could not take it), refused reason=<why> (a guard
 # stopped it before any lane was tried: usage, primary, dirty, lock, fetch, checkout,
-# vm, vm-lost), pushing head=<sha> (written, with its skipped lane=<lane> lines,
+# vm, vm-lost, actions), pushing head=<sha> (written, with its skipped lane=<lane> lines,
 # just before git push and replaced by landed after it: a run that dies in between leaves this, and the caller asks
 # origin/main whether the sha arrived). Exit codes are unchanged:
-# 1 for all of those, 3 and 4 for the VM, 6 from the after-verify hook.
+# 1 for all of those, 3 and 4 for the VM, 5 for Actions unknown, 6 from the after-verify hook.
+#
+# Where the suites run (step 5), chosen once and never swapped silently:
+#   (default) / --verify actions   GitHub Actions. The train's commit is pushed to the branch
+#       land-verify/<short sha>-<pid>-<time> (never to main), CI runs there (the same checks as
+#       main, nothing that deploys: .github/workflows/ci.yml gates every deploy job to main),
+#       and the script waits for that run with gh. Only a finished run with conclusion success
+#       is green. gh failing, no run for the pushed sha within LAND_ACTIONS_APPEAR seconds (300),
+#       or no finish within LAND_ACTIONS_WAIT seconds (7200) is UNKNOWN: nothing is pushed to main,
+#       the result is "refused reason=actions", the exit is 5, and the message prints the two
+#       commands that choose a fallback. The same commit is then pushed to main and the branch
+#       deleted; a branch with an unknown result is left for inspection.
+#       Shortcut: a single lane that is already on top of current origin/main (so the train is the
+#       lane's own commits, same shas) and has a finished green push run of that exact sha on its
+#       lane/** branch is pushed to main as it is, no candidate; a lane run still in progress is
+#       waited for; a failed, cancelled or missing one means a candidate as above.
+#   --verify vm (or host)   the suites on the build VM over ssh, as before.
+#   --no-push still verifies (on Actions that means a candidate branch, deleted afterwards) and then stops; --dry-run
+#   stops before anything is run or pushed.
+#   --local (or --verify local)   the suites on this machine.
+# The quick local steps (build, vet, gates, nix eval, app compile, shared-code tests) run here
+# in every mode: CI does not run all of them on a candidate (docs/changes/2026-12-01-land-verify-on-actions.md
+# lists which). When main moves and the train is rebased, the new commit is verified on Actions again.
 #
 # Hidden modes (used by scripts/land.test.sh): --select <from-ref> prints the
 # test plan for the diff <from-ref>..HEAD of the current tree and exits;
 # --print-runner prints the VM runner for the train and exits.
 #
-# Environment: LAND_VM (ssh host, default choir-agents), LAND_VM_MIRROR (a bare
+# Environment: LAND_ACTIONS_GH (the gh command, default gh; a test seam),
+# LAND_ACTIONS_APPEAR, LAND_ACTIONS_WAIT (above), LAND_VM (ssh host, default choir-agents), LAND_VM_MIRROR (a bare
 # repository on the VM that is its checkout's origin; set it for a VM with no
 # GitHub login, such as choir-runner with go-choir-mirror.git, and the lane
 # ref is pushed there over ssh as well), LAND_PRIMARY (checkout
@@ -67,6 +91,11 @@ if [ -z "${LAND_STAGE_DIR:-}" ]; then
   src=$(cd "$(dirname "$0")" && pwd -P)
   cp "$src/land" "$stage/land" && { cp "$src/gates" "$stage/gates" 2>/dev/null || true; cp "$src/check-app-compiles" "$stage/check-app-compiles" 2>/dev/null || true; cp "$src/check-shared-code-tests" "$stage/check-shared-code-tests" 2>/dev/null || true; }
   cp "$src/land-timing.sh" "$stage/land-timing.sh" 2>/dev/null || true
+  # What decides whether a CI run is green for landing: the required-jobs program and its table, and the classifier
+  # that names the lanes a change touches (the plan job's own), staged like the gates so checking out main cannot change them.
+  cp "$src/ci-required-jobs" "$stage/ci-required-jobs" 2>/dev/null || true
+  cp "$src/../.github/ci-required-jobs" "$stage/ci-required-jobs.tsv" 2>/dev/null || true
+  mkdir -p "$stage/ci" && cp "$src/../.github/scripts/ci-impact-classify" "$src/../.github/scripts/ci-docs-like-paths" "$stage/ci/" 2>/dev/null || true
   LAND_STAGE_DIR=$stage exec bash "$stage/land" "$@"
 fi
 # A LAND_STAGE_DIR the caller set is not trusted: it must be a stage this script made
@@ -89,6 +118,7 @@ result() {
   [ -z "$RESULT_FILE" ] || printf '%s\n' "$*" >"$RESULT_FILE" 2>/dev/null || true
   return 0
 }
+CAND_BRANCH=""; CAND_KEEP=0  # the land-verify/* candidate branch this run pushed, and whether to leave it (unknown result)
 LAND_LOCK=""  # set once this run holds the tree's lock (guards, below)
 # Step timings (scripts/land-timing.sh, staged beside this file). They only observe:
 # without the helper file they are no-ops, and nothing they do can fail a landing.
@@ -102,9 +132,18 @@ if command -v lt_log_path >/dev/null 2>&1; then LAND_TIMING_LOG=$(lt_log_path); 
 land_exit() {
   local rc=$?
   lt_finish "$rc" || true
+  if [ -n "$CAND_BRANCH" ] && [ "$CAND_KEEP" = 0 ]; then
+    git push -q origin ":refs/heads/$CAND_BRANCH" >/dev/null 2>&1 || true
+  elif [ -n "$CAND_BRANCH" ]; then
+    echo "land: the candidate branch $CAND_BRANCH is kept on origin (its run may still finish: gh run list --branch $CAND_BRANCH); delete it with: git push origin :refs/heads/$CAND_BRANCH" >&2
+  fi
   rm -rf "$LAND_STAGE_DIR"; [ -z "$LAND_LOCK" ] || rm -rf "$LAND_LOCK"
 }
 trap land_exit EXIT
+# A signal ends the run through the exit handler, so the lock and the stage directory are released (and a candidate
+# branch is kept, with its name printed, when the run is interrupted before its result is known).
+trap 'echo "land: interrupted" >&2; exit 130' INT
+trap 'echo "land: terminated" >&2; exit 143' TERM
 VM=${LAND_VM:-choir-agents}
 PRIMARY=${LAND_PRIMARY:-/Users/wiz/Dev/go-choir}
 POLL=${LAND_POLL:-20}
@@ -186,19 +225,37 @@ if [ "${1:-}" = "--select" ]; then
 fi
 
 # ---------------------------------------------------------------- arguments
-DRY=0; NOPUSH=0; LOCAL=0; PRINT_RUNNER=0; LANES=()
+DRY=0; NOPUSH=0; LOCAL=0; PRINT_RUNNER=0; VERIFY=actions; VERIFY_SET=''; LANES=()
+want_verify=0
 for a in "$@"; do
+  if [ "$want_verify" = 1 ]; then want_verify=0; VERIFY_SET=$a; continue; fi
   case "$a" in
+    --verify) want_verify=1 ;;
+    --verify=*) VERIFY_SET=${a#--verify=} ;;
     --dry-run) DRY=1 ;;
     --no-push) NOPUSH=1 ;;
     --local) LOCAL=1 ;;
     --print-runner) PRINT_RUNNER=1 ;;  # hidden (scripts/land.test.sh): print the VM runner for the train and exit
     -h|--help) sed -n 2,5p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    -*) result "refused reason=usage"; die "unknown flag $a (usage: scripts/land [--dry-run] [--no-push] [--local] <branch-or-sha>...)" ;;
+    -*) result "refused reason=usage"; die "unknown flag $a (usage: scripts/land [--dry-run] [--no-push] [--local | --verify actions|vm|host|local] <branch-or-sha>...)" ;;
     *) LANES+=("$a") ;;
   esac
 done
-[ "${#LANES[@]}" -gt 0 ] || { result "refused reason=usage"; die "usage: scripts/land [--dry-run] [--no-push] [--local] <branch-or-sha>..."; }
+[ "$want_verify" = 0 ] || { result "refused reason=usage"; die "--verify needs a value (actions, vm, host or local)"; }
+# Where the suites run. The default is GitHub Actions; the build VM ("vm", also "host") and this machine ("local",
+# the same as --local) are the fallbacks, chosen by the caller and never taken silently.
+case "${VERIFY_SET:-}" in
+  '') ;;
+  actions|vm|local) VERIFY=$VERIFY_SET ;;
+  host) VERIFY=vm ;;
+  *) result "refused reason=usage"; die "--verify takes actions, vm (or host) or local, not '$VERIFY_SET'" ;;
+esac
+if [ "$LOCAL" = 1 ]; then
+  { [ -z "$VERIFY_SET" ] || [ "$VERIFY" = local ]; } || { result "refused reason=usage"; die "--local and --verify $VERIFY_SET are two different places to run the suites; pick one"; }
+  VERIFY=local
+fi
+[ "$VERIFY" != local ] || LOCAL=1
+[ "${#LANES[@]}" -gt 0 ] || { result "refused reason=usage"; die "usage: scripts/land [--dry-run] [--no-push] [--local | --verify actions|vm|host|local] <branch-or-sha>..."; }
 
 lt_init land "$(IFS=,; echo "${LANES[*]}")"; lt_step guards
 # ------------------------------------------------------------ 1. guards
@@ -260,7 +317,7 @@ union_docs() {
 }
 lt_step train
 git checkout -q --detach "$BASE" || { result "refused reason=checkout"; die "cannot check out origin/main"; }
-TRAIN_LANES=(); TRAIN_WHOLE=(); skipped=0
+TRAIN_LANES=(); TRAIN_WHOLE=(); skipped=0; DIRECT=0  # DIRECT=1: the train is one lane's own commits, unchanged (same shas)
 for lane in "${LANES[@]}"; do
   sha=$(git rev-parse --verify -q "$lane^{commit}" || git rev-parse --verify -q "origin/$lane^{commit}") || { restore; result "bad-lane lane=$lane"; die "lane '$lane' does not resolve to a commit"; }
   commits=$(git rev-list --reverse --no-merges --right-only --cherry-pick "$BASE...$sha")
@@ -268,7 +325,15 @@ for lane in "${LANES[@]}"; do
   allc=$(git rev-list --no-merges "$BASE..$sha" | wc -l | tr -d ' '); mrg=$(git rev-list --merges "$BASE..$sha" | wc -l | tr -d ' ')
   if [ -z "$commits" ]; then say "lane $lane ($(git rev-parse --short "$sha")): nothing to land (already on main or empty); skipped"; skipped=$((skipped+1)); SKIPPED_LANES="$SKIPPED_LANES $lane"; continue; fi
   n=$(printf '%s\n' "$commits" | wc -l | tr -d ' ')
-  say "lane $lane: cherry-picking $n commit(s)"
+  # A single lane already on top of origin/main, with no merges, is landed as it is (same shas), so a green run of its
+  # own push (lane/**) can stand for it; any other train is cherry-picked, which makes new shas.
+  if [ "$VERIFY" = actions ] && [ "${#LANES[@]}" = 1 ] && [ "$allc" = "$n" ] && [ "$mrg" = 0 ] && git merge-base --is-ancestor "$BASE" "$sha" 2>/dev/null; then
+    git checkout -q --detach "$sha" || { restore; result "refused reason=checkout"; die "cannot check out lane '$lane'"; }
+    say "lane $lane: already on top of origin/main; landing its $n commit(s) unchanged"
+    DIRECT=1; commits=""
+  else
+    say "lane $lane: cherry-picking $n commit(s)"
+  fi
   for c in $commits; do
     if ! git cherry-pick --empty=drop "$c" >/dev/null 2>&1 && ! union_docs; then
       files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
@@ -285,7 +350,7 @@ done
 lt_set_lanes "$(IFS=,; echo "${TRAIN_LANES[*]}")"; lt_set_head "$(git rev-parse HEAD 2>/dev/null)"
 lt_step plan
 # ------------------------------------------------------------ 3. the plan
-PKGS_CHANGED=""; PKGS_ALL=""; SEL=""; NOTES=""
+PKGS_CHANGED=""; PKGS_ALL=""; SEL=""; NOTES=""; DOCS=0
 make_plan() { # $1 = base
   local files
   SEL=$(select_packages "$1") || fail_step "package selection"
@@ -317,7 +382,8 @@ print_plan() {
   [ "$GH" = 1 ] && echo "  .github/ changed: will run .github/scripts/*-test"
   [ "$APP" = 1 ] && echo "  app-side native code (or what it compiles against) changed: will compile the $(printf '%s' "$APP_PLATFORMS" | sed 's/ios/iPhone/; s/android/Android/; s/ / and /') app in the build tree (iPhone about 10 min, Android about 2 min, under the Mac build lock; refused if that tree is dirty)"
   [ "$SCT" = 1 ] && echo "  the phone-app shared-code tests read a changed path: will run them as CI does (pinned Bun, no Exact checkout, scratch copy; several minutes)"
-  if [ "$LOCAL" = 1 ]; then echo "  suites run: locally ($(pwd -P))"; else echo "  suites run: on $VM (ssh), -race only for changed packages"; fi
+  if [ "$VERIFY" = actions ]; then echo "  suites run: on GitHub Actions (branch land-verify/<sha>-<pid>-<time>, then the same sha to main)"
+  elif [ "$LOCAL" = 1 ]; then echo "  suites run: locally ($(pwd -P))"; else echo "  suites run: on $VM (ssh), -race only for changed packages"; fi
 }
 make_plan "$BASE"
 print_plan
@@ -396,7 +462,12 @@ EOF
   [ "$FE" = 1 ] && echo '(cd frontend && run pnpm install --frozen-lockfile && run pnpm run build) || exit $?' >>"$1"
   echo "exit 0" >>"$1"
 }
-have_work() { [ -n "$PKGS_ALL" ] || [ "$GH" = 1 ] || [ "$FE" = 1 ]; }
+# On Actions every landing that is not docs-only gets a run (the jobs it requires are decided from what it touched):
+# a frontend, nix, script or mobile change has Actions jobs to run even when no Go package is selected.
+have_work() {
+  case "${DOCS:-}" in 0|1) ;; *) result "refused reason=internal"; die "internal error: DOCS is '${DOCS:-}', not 0 or 1 (a non-docs train must not skip its verification)" ;; esac
+  [ -n "$PKGS_ALL" ] || [ "$GH" = 1 ] || [ "$FE" = 1 ] || { [ "$VERIFY" = actions ] && [ "$DOCS" = 0 ]; }
+}
 if [ "$PRINT_RUNNER" = 1 ]; then lt_off; LOCAL=0; write_runner /dev/stdout; restore; exit 0; fi
 
 run_suites_remote() {
@@ -447,6 +518,112 @@ run_suites_remote() {
   until ssh -o ConnectTimeout=15 -o BatchMode=yes "$VM" "cat $R" >"$RESULT_TMP" 2>/dev/null; do sleep "$POLL"; done
   return "$code"
 }
+# run_suites_actions: get a green CI run of exactly HEAD's sha, and return 0 only for conclusion success.
+# DIRECT=1 first looks for that sha's own push run on a lane/** branch (waits for one in progress); a missing,
+# failed or cancelled one means a candidate: push HEAD to land-verify/<short>-<pid>-<time>, wait for the run
+# of that sha. Unknown (gh failing, no run, no finish in time) exits 5 with nothing pushed to main. Failure
+# returns 1 with the run's address.
+run_suites_actions() {
+  local gh=${LAND_ACTIONS_GH:-gh} sha short br appear wait t0 fails=0 maxid rid="" out line st concl url found vj
+  appear=${LAND_ACTIONS_APPEAR:-300}; wait=${LAND_ACTIONS_WAIT:-7200}
+  case "$appear$wait" in *[!0-9]*|'') result "refused reason=usage"; die "LAND_ACTIONS_APPEAR and LAND_ACTIONS_WAIT must be whole seconds" ;; esac
+  sha=$(git rev-parse HEAD); short=$(git rev-parse --short=10 HEAD); br="land-verify/$short-$$-$(date +%s)"
+  lt_step "suites: actions preflight"
+  unknown() { echo "land: GitHub Actions: $1. Nothing pushed to main. To use a fallback you choose it: scripts/land --verify vm ${LANES[*]}   (the build VM $VM)   or   scripts/land --local ${LANES[*]}   (this machine); or run the same command again." >&2
+              result "refused reason=actions"; exit 5; }
+  # wait_run <id> <seconds-label>: poll until the run finishes; sets st concl url; unknown on gh failure, another sha or time out.
+  wait_run() {
+    local id=$1 w0; w0=$(date +%s); fails=0
+    while :; do
+      if line=$("$gh" run view "$id" --json status,conclusion,url,headSha -q '[.status,.conclusion,.url,.headSha]|@tsv' 2>/dev/null); then
+        fails=0
+        st=$(printf '%s' "$line" | cut -f1); concl=$(printf '%s' "$line" | cut -f2); url=$(printf '%s' "$line" | cut -f3); found=$(printf '%s' "$line" | cut -f4)
+        [ "$found" = "$sha" ] || unknown "run $id is for $found, not $sha"
+        [ "$st" != completed ] || return 0
+      else fails=$((fails+1)); say "$(date +%H:%M:%S) gh poll failed ($fails/$POLL_FAILS)"; [ "$fails" -lt "$POLL_FAILS" ] || unknown "gh keeps failing; run $id is unknown"
+      fi
+      [ $(( $(date +%s) - w0 )) -lt "$wait" ] || unknown "run $id did not finish within ${wait}s"
+      sleep "$POLL"
+    done
+  }
+  # verify_jobs <id>: a run that finished with success is green for landing only when the jobs this change requires
+  # (.github/ci-required-jobs, decided by scripts/ci-required-jobs from the classifier's lanes for the change) all ran
+  # and succeeded: a skipped Go job is not a pass. 0 green; 1 not green (JOBS_WHY says why); unknown (exit 5) when it cannot decide.
+  verify_jobs() {
+    local jf ff rc
+    jf=$(mktemp "${TMPDIR:-/tmp}/land-jobs.XXXXXX")
+    "$gh" run view "$1" --json jobs -q '.jobs[]|.name+"\t"+(.conclusion // "")' >"$jf" 2>/dev/null \
+      || { rm -f "$jf"; unknown "gh could not read the jobs of run $1"; }
+    # The change's file list goes to a file first: a failed git diff is unknown, never an empty list that requires fewer jobs.
+    ff=$(mktemp "${TMPDIR:-/tmp}/land-files.XXXXXX")
+    git diff --name-only --no-renames "$BASE" HEAD >"$ff" 2>/dev/null || { rm -f "$jf" "$ff"; unknown "git could not list the files this change touches"; }
+    # The table the lander judges by was staged from the caller's checkout; a landed tree that carries a different one is not judged by it.
+    if git cat-file -e "HEAD:.github/ci-required-jobs" 2>/dev/null && ! git show "HEAD:.github/ci-required-jobs" 2>/dev/null | cmp -s - "$SELF_DIR/ci-required-jobs.tsv"; then
+      rm -f "$jf" "$ff"; unknown "the tree being landed has a different .github/ci-required-jobs than the one this lander was started from; rebase the lane onto origin/main and run scripts/land from it"
+    fi
+    JOBS_WHY=$(python3 -I "$SELF_DIR/ci-required-jobs" --classifier "$SELF_DIR/ci/ci-impact-classify" --sha "$sha" --jobs "$jf" --table "$SELF_DIR/ci-required-jobs.tsv" <"$ff" 2>&1); rc=$?
+    rm -f "$jf" "$ff"
+    case "$rc" in 0) return 0 ;; 1) return 1 ;; *) unknown "run $1 finished but the required jobs could not be decided: $JOBS_WHY" ;; esac
+  }
+  if [ "$DIRECT" = 1 ]; then
+    lt_step "suites: actions lane run"
+    out=$("$gh" run list --workflow ci.yml --event push --commit "$sha" --limit 30 --json databaseId,headBranch,status,conclusion -q '.[]|select((.headBranch // "")|(startswith("lane/") and (startswith("lane/land-")|not)))|(.databaseId|tostring)+" "+.status+" "+(.conclusion // "")' 2>/dev/null) \
+      || unknown "gh could not read the runs of $short (not installed, not logged in, or GitHub is unreachable)"
+    rid=$(printf '%s\n' "$out" | awk 'BEGIN{b=0} $2!="completed" || $3=="success" {if ($1+0>b) b=$1+0} END{if(b)print b}')
+    if [ -n "$rid" ]; then
+      say "lane push run $rid already covers $short; no candidate"
+      wait_run "$rid"
+      if [ "$concl" = success ] && verify_jobs "$rid"; then
+        RESULT_TMP=$(mktemp "${TMPDIR:-/tmp}/land-result.XXXXXX"); echo "STEP actions lane run $rid $url" >"$RESULT_TMP"
+        say "CI run $rid (the lane's own push) succeeded, required jobs ran: $url"; return 0
+      fi
+      if [ "$concl" = success ]; then say "the lane's own run $rid succeeded but is not green for landing: $JOBS_WHY"
+      else say "the lane's own run $rid concluded '$concl'"; fi
+      say "trying a candidate run"
+    fi
+  fi
+  maxid=$("$gh" run list --workflow ci.yml --branch "$br" --event push --limit 50 --json databaseId -q 'map(.databaseId)|max // 0' 2>/dev/null) \
+    || unknown "gh could not read the workflow runs (not installed, not logged in, or GitHub is unreachable)"
+  case "$maxid" in ''|*[!0-9]*) unknown "gh answered with something that is not a run id ('$maxid')" ;; esac
+  lt_step "suites: actions push"
+  # A rebase after main moved makes a new candidate; the earlier one is finished with.
+  if [ -n "$CAND_BRANCH" ] && [ "$CAND_BRANCH" != "$br" ]; then git push -q origin ":refs/heads/$CAND_BRANCH" >/dev/null 2>&1 || true; CAND_BRANCH=""; fi
+  # The name carries this run's pid and the time, so no other run (or a branch an earlier unknown run kept)
+  # shares the ref: this run pushes, and deletes, only the branch it made.
+  say "pushing candidate $br ($short) to origin; main is not touched"
+  # No -f: a ref that already exists is refused, never overwritten; this run owns the branch only once its push has succeeded.
+  git push -q origin "HEAD:refs/heads/$br" || unknown "the push of $br failed (or the branch already exists)"
+  CAND_BRANCH=$br; CAND_KEEP=1
+  lt_step "suites: actions appear"
+  t0=$(date +%s); rid=""
+  while [ -z "$rid" ]; do
+    if out=$("$gh" run list --workflow ci.yml --branch "$br" --event push --limit 20 --json databaseId,headSha -q '.[]|select((.headSha // "") != "")|(.databaseId|tostring)+" "+.headSha' 2>/dev/null); then
+      fails=0
+      # a run with no headSha is not ours (the filter above drops it, so it can never match): it is waited out and ends as "no CI run appeared"
+      rid=$(printf '%s\n' "$out" | awk -v s="$sha" -v m="$maxid" 'BEGIN{best=0} $2==s && $1+0>m+0 && $1+0>best {best=$1+0} END{if(best)print best}')
+    else fails=$((fails+1)); say "$(date +%H:%M:%S) gh poll failed ($fails/$POLL_FAILS)"; [ "$fails" -lt "$POLL_FAILS" ] || unknown "gh keeps failing; the run of $br is unknown"
+    fi
+    [ -n "$rid" ] && break
+    [ $(( $(date +%s) - t0 )) -lt "$appear" ] || unknown "no CI run appeared for $short on $br within ${appear}s (is the workflow triggered on land-verify/**?)"
+    sleep "$POLL"
+  done
+  say "CI run $rid started for $short"
+  lt_step "suites: actions run $rid"
+  wait_run "$rid"
+  RESULT_TMP=$(mktemp "${TMPDIR:-/tmp}/land-result.XXXXXX")
+  # A finished run's branch is no longer needed, whatever the run said, but only once the verdict is known: an unknown
+  # verdict (verify_jobs cannot decide) exits with the branch kept and named.
+  if [ "$concl" = success ]; then
+    verify_jobs "$rid" && vj=0 || vj=1
+    CAND_KEEP=0
+    if [ "$vj" = 0 ]; then say "CI run $rid succeeded, required jobs ran: $url"; echo "STEP actions run $rid $url" >"$RESULT_TMP"; return 0; fi
+    { echo "STEP FAILED: CI run $rid concluded 'success' but is not green for landing: $url"; echo "$JOBS_WHY"; } >"$RESULT_TMP"
+    return 1
+  fi
+  CAND_KEEP=0
+  { echo "STEP FAILED: CI run $rid concluded '$concl': $url"; "$gh" run view "$rid" --json jobs -q '.jobs[]|select(.conclusion!="success" and .conclusion!="skipped")|"  job \(.name): \(.conclusion)"' 2>/dev/null; } >"$RESULT_TMP"
+  return 1
+}
 run_suites_local() {
   local c runner; runner=$(mktemp "${TMPDIR:-/tmp}/land-runner.XXXXXX"); write_runner "$runner"
   RESULT_TMP=$(mktemp "${TMPDIR:-/tmp}/land-result.XXXXXX")
@@ -492,7 +669,7 @@ verify() { # $1 = run suites (1/0)
   [ "$1" = 1 ] || return 0
   have_work || { say "no suites to run"; return 0; }
   RESULT_TMP=""
-  if [ "$LOCAL" = 1 ]; then lt_step "suites (local)"; run_suites_local; else run_suites_remote; fi
+  if [ "$VERIFY" = actions ]; then run_suites_actions; elif [ "$LOCAL" = 1 ]; then lt_step "suites (local)"; run_suites_local; else run_suites_remote; fi
   t=$?
   if [ "$t" -ne 0 ]; then
     result "failed step=suites"
@@ -531,7 +708,7 @@ while :; do
     result "main-moved"
     die "rebase onto moved origin/main conflicted in: $files(nothing pushed)"
   fi
-  OLD=$BASE; BASE=$NEW; TRAIN_HEAD=$(git rev-parse HEAD); lt_set_head "$TRAIN_HEAD"
+  DIRECT=0; OLD=$BASE; BASE=$NEW; TRAIN_HEAD=$(git rev-parse HEAD); lt_set_head "$TRAIN_HEAD"
   prev_all=$PKGS_ALL
   # What the moved commits (OLD..NEW) affect, seen through the rebased tree's graph.
   hit=""
@@ -539,8 +716,11 @@ while :; do
     case " $prev_all " in *" $p "*) hit="$hit $p" ;; esac
   done
   make_plan "$BASE"
-  if [ -n "$hit" ]; then
-    say "the moved commits touch tested packages or their dependencies ($hit ); rerunning from the plan"
+  # On Actions the rebased commit is a new sha that no CI run covers: whatever moved (docs included), it is
+  # verified there again, so the sha pushed to main is always the sha that ran green.
+  if [ -n "$hit" ] || [ "$VERIFY" = actions ]; then
+    [ -z "$hit" ] || say "the moved commits touch tested packages or their dependencies ($hit ); rerunning from the plan"
+    [ "$VERIFY" != actions ] || [ -n "$hit" ] || say "main moved and the train is a new sha; verifying it on Actions again"
     print_plan; verify 1
   else
     say "the moved commits touch nothing under test; build + gates only"

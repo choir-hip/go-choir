@@ -15,15 +15,17 @@ def jobs(**over):
     names = ["Go Test (race, non-runtime shard %d)" % i for i in range(8)]
     names += ["Go Test (race, agentcore/textureowner shard %d)" % i for i in range(8)]
     names += ["Go Test (scale, isolated load-sensitive tests)", "Go Vet + Build", "Go Vet + Test + Build",
-              "Plan CI Lanes", "Docs Truth Check"]
+              "Plan CI Lanes", "Docs Truth Check", "Desk Protocol Lock"]
     out = [{"name": n, "conclusion": "success"} for n in names]
     return out
 
 def scenario(**kw):
     s = {
-        "runs": {"workflow_runs": [{"id": 77, "head_sha": AFTER, "event": "pull_request", "conclusion": "success",
+        "runs": {"workflow_runs": [{"id": 77, "head_sha": AFTER, "event": "pull_request", "status": "completed", "conclusion": "success",
                                      "html_url": "https://example/runs/77",
                                      "pull_requests": [{"base": {"sha": BASE}}]}]},
+        "push_runs": {"workflow_runs": []},
+        "exact_runs": {"workflow_runs": []},
         "commits": [{"sha": AFTER}] + [{"sha": "%040x" % i} for i in range(1, 6)],
         "compare": {"status": "ahead"},           # base...tested
         "delta": {"status": "ahead", "ahead_by": 1, "files": [{"filename": "docs/x.md"}]},   # tested...after
@@ -50,6 +52,9 @@ if "/jobs" in path: out = s["jobs"]
 elif "/commits?" in path: out = s["commits"]
 elif "/compare/" in path:
     out = s["delta"] if path.split("/compare/")[1].startswith(s["tested"]) else s["compare"]
+elif "/runs?" in path and "status=completed" not in path: sys.exit(4)
+elif "/runs?" in path and "head_sha=" in path: out = s["exact_runs"]
+elif "/runs?" in path and "event=push" in path: out = s["push_runs"]
 elif "/runs?" in path: out = s["runs"]
 else: sys.exit(3)
 if out == "garbage": print("not json"); sys.exit(0)
@@ -72,7 +77,7 @@ print(json.dumps(out))
 
     rid, note = run(scenario())
     assert rid == "77", (rid, note)
-    assert "base bbbbbbbbb" in note and "Go Vet + Build=1" in note, note
+    assert "base bbbbbbbbb" in note and "required jobs succeeded" in note, note
     assert run(scenario(compare={"status": "identical"}))[0] == "77"
 
     def none(label, s, **kw):
@@ -139,9 +144,71 @@ print(json.dumps(out))
     none("scale skipped", with_jobs([dict(j, conclusion="skipped") if "scale" in j["name"] else j for j in base_jobs]))
     none("standard not race", with_jobs([dict(j, name=j["name"].replace("(race,", "(standard,")) for j in base_jobs]))
     none("check missing", with_jobs([j for j in base_jobs if j["name"] != "Go Vet + Test + Build"]))
+    none("desk-protocol missing", with_jobs([j for j in base_jobs if j["name"] != "Desk Protocol Lock"]))
+    none("plan skipped", with_jobs([dict(j, conclusion="skipped") if j["name"] == "Plan CI Lanes" else j for j in base_jobs]))
     none("vet-build missing", with_jobs([j for j in base_jobs if j["name"] != "Go Vet + Build"]))
     none("duplicate shard names", with_jobs([dict(j, name="Go Test (race, non-runtime shard 0)") if "non-runtime shard 1)" in j["name"] else j for j in base_jobs]))
     none("job list truncated", with_jobs(base_jobs, total=len(base_jobs) + 40))
+
+    # A landing candidate (a push run on a land-verify/** branch) is reused like a
+    # green pull-request run, without a base check, and only as itself.
+    cand = {"id": 91, "head_sha": AFTER, "event": "push", "status": "completed", "conclusion": "success", "head_branch": "land-verify/abc123",
+            "html_url": "https://example/runs/91", "pull_requests": []}
+    def only_cand(c, **kw):
+        return scenario(runs={"workflow_runs": []}, push_runs={"workflow_runs": [c]}, **kw)
+    rid, note = run(only_cand(cand))
+    assert rid == "91" and "candidate" in note and "required jobs succeeded" in note, (rid, note)
+    none("candidate in progress", only_cand(dict(cand, status="in_progress")))
+    none("candidate with no status", only_cand({k: v for k, v in cand.items() if k != "status"}))
+    none("pull-request run in progress", scenario(runs={"workflow_runs": [dict(r, status="in_progress")]}))
+    none("pull-request run with no status", scenario(runs={"workflow_runs": [{k: v for k, v in r.items() if k != "status"}]}))
+    skipped_go = [dict(j, conclusion="skipped") if j["name"].startswith(("Go Test", "Go Vet")) else j for j in jobs()]
+    none("candidate whose Go jobs were all skipped (an empty diff)", scenario(runs={"workflow_runs": []}, push_runs={"workflow_runs": [cand]},
+         jobs={"total_count": len(skipped_go), "jobs": skipped_go}))
+    none("candidate failed", only_cand(dict(cand, conclusion="failure")))
+    none("candidate cancelled", only_cand(dict(cand, conclusion="cancelled")))
+    none("candidate on main", only_cand(dict(cand, head_branch="main")))
+    none("candidate on a lookalike branch", only_cand(dict(cand, head_branch="xland-verify/a")))
+    none("candidate on the bare prefix", only_cand(dict(cand, head_branch="land-verify/")))
+    none("candidate on a lane branch", only_cand(dict(cand, head_branch="lane/land-verify/a")))
+    none("candidate event is not push", only_cand(dict(cand, event="workflow_dispatch")))
+    none("candidate has no branch", only_cand({k: v for k, v in cand.items() if k != "head_branch"}))
+    none("candidate other sha", only_cand(dict(cand, head_sha="c" * 40)))
+    none("candidate string id", only_cand(dict(cand, id="91")))
+    none("candidate missing a lane", scenario(runs={"workflow_runs": []}, push_runs={"workflow_runs": [cand]},
+         jobs={"total_count": 20, "jobs": [j for j in jobs() if j["name"] != "Go Test (race, non-runtime shard 3)"]}))
+    none("candidate and a green pull-request run of one sha", scenario(push_runs={"workflow_runs": [cand]}))
+    none("push runs answer is garbage", scenario(push_runs="garbage"))
+    none("push runs shape", scenario(push_runs={}))
+    rid, note = run(scenario(runs={"workflow_runs": [dict(r, conclusion="failure")]}, push_runs={"workflow_runs": [cand]}))
+    assert rid == "91", (rid, note)
+    # A candidate older than AFTER: reused only across docs-only changes, as for a pull request.
+    cand_anc = dict(cand, head_sha=ANC)
+    rid, note = run(scenario(runs={"workflow_runs": []}, push_runs={"workflow_runs": [cand_anc]}, tested=ANC, delta=docs))
+    assert rid == "91" and "no Go or CI path" in note, (rid, note)
+    none("candidate then a go file", scenario(runs={"workflow_runs": []}, push_runs={"workflow_runs": [cand_anc]}, tested=ANC,
+         delta=dict(docs, files=[{"filename": "internal/store/x.go"}])))
+
+    # A lane push run (lane/**) counts for the exact sha only, found by head_sha.
+    lane = dict(cand, id=93, head_branch="lane/some-lane", html_url="https://example/runs/93")
+    def only_lane(l, **kw):
+        return scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": [l]}, **kw)
+    rid, note = run(only_lane(lane))
+    assert rid == "93" and "lane push" in note, (rid, note)
+    none("lane run failed", only_lane(dict(lane, conclusion="failure")))
+    none("lane run in progress", only_lane(dict(lane, status="in_progress")))
+    none("lane run of the VM transfer ref", only_lane(dict(lane, head_branch="lane/land-abc123")))
+    none("lane run on a lookalike", only_lane(dict(lane, head_branch="xlane/a")))
+    none("lane run on the bare prefix", only_lane(dict(lane, head_branch="lane/")))
+    none("lane run of another sha", only_lane(dict(lane, head_sha="c" * 40)))
+    none("lane run is a pull_request event", only_lane(dict(lane, event="pull_request")))
+    none("lane run and a candidate of the same sha", scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": [lane]}, push_runs={"workflow_runs": [cand]}))
+    none("exact answer is garbage", scenario(exact_runs="garbage"))
+    none("exact query fails", scenario(fail="head_sha="))
+    # an ancestor tested only on a lane is never extended over a docs-only delta
+    none("lane run of an ancestor", scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": []},
+         push_runs={"workflow_runs": [dict(lane, head_sha=ANC)]}, tested=ANC, delta=docs))
+    none("lane run of an ancestor offered as exact", scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": [dict(lane, head_sha=ANC)]}, tested=ANC, delta=docs))
 
     # API failures at each call, garbage, a bad sha and a bad repo.
     for part in ("/runs?", "/compare/", "/jobs"):
