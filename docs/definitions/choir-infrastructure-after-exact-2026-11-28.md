@@ -220,7 +220,7 @@ owner_rulings:
   read_as: 'the third place for now is the external drive ChoirArchive on the lead''s Mac; nothing is rented. Seen the same day: the drive holds one copy of Node B taken 2026-11-24 (184 GiB), has 210 GiB free and is not encrypted. How a nightly copy reaches a drive on a Mac that is not always on is I2''s design.'
 - on: 2026-12-01
   decision: N1, Mike's stack on Node A
-  said: "We can temporarily turn Mike off; downtime is worth accelerating the cutover." "Yes, we may stop the runner and builder VMs on node a. We can stop anything on node a to accelerate the cutover."
+  said: "We can temporarily turn Mike off; downtime is worth accelerating the cutover. [...] Yes, we may stop the runner and builder VMs on node a. We can stop anything on node a to accelerate the cutover."
   read_as: 'Mike''s staging stack, the runner guest and the builder may be stopped. Stopped, not deleted: no disk or state of any guest is removed. The agents guest is where landings run today, so it is stopped only once landings run somewhere else.'
 - on: 2026-12-01
   decision: N4, the account workstations
