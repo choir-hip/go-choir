@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Node B host alerts: mail the owner when something on the host needs a person.
+# Every 5 minutes the go-choir-host-alerts timer runs this sweeper, which
+# looks for two things:
+#   1. a host unit that ended failed (`systemctl list-units --failed`). This is
+#      how a failed off-host backup, a stale backup (go-choir-offhost-backup-
+#      freshness fails when the last good backup is over 36 h old) or any other
+#      failed oneshot reaches the owner. Transient run-*.scope/.service units
+#      and this sweeper's own unit are ignored.
+#   2. a model provider that refused payment, from the gateway's journal line
+#      "the Jev judgment provider refused payment (402, insufficient credits)".
+# Each is an incident with a key: "unit:<name>:<time it entered failed>" (a new
+# failure of the same unit is a new incident) or "payment". One state file per
+# incident under $ALERT_STATE_DIR:
+#   first sight        mail, then record; the record is written only after maild
+#                      answered 202, so a failed send is retried on the next tick
+#   still there        silence until 24 h after the last mail, then one "still
+#                      failing" reminder per 24 h
+#   gone               one "recovered" mail, then the record is deleted
+# The payment incident ends after 30 minutes with no refusal line.
+# The mail goes through maild's host-internal route; the recipient is maild's
+# own configuration (MAILD_ALERT_TO), never this script's. A send that does not
+# get 202 is logged at priority err ("<3>") and the script exits nonzero.
+#
+#   node-b-host-alerts          one sweep (what the timer runs)
+#   node-b-host-alerts test     send one [TEST] mail through the real route
+#
+# Not covered, named gaps: go-choir-host-disk-alarm exits 0 and only writes
+# journal lines, so a low disk does not mail; a unit that is down without
+# being failed (stopped, or a timer that never fires) does not mail.
+# Tests: scripts/test-node-b-host-alerts.sh
+set -u
+
+STATE_DIR="${ALERT_STATE_DIR:-${STATE_DIRECTORY:-/var/lib/go-choir/alerts}}"
+MAILD_URL="${ALERT_MAILD_URL:-http://127.0.0.1:8087/internal/maild/host-alert}"
+TOKEN_HEADER="${ALERT_TOKEN_HEADER_FILE:-${CREDENTIALS_DIRECTORY:-/nonexistent}/choir-internal-token.header}"
+GATEWAY_UNIT="${ALERT_GATEWAY_UNIT:-go-choir-gateway.service}"
+SELF_UNIT="${ALERT_SELF_UNIT:-go-choir-host-alerts.service}"
+REMIND_SECS="${ALERT_REMIND_SECS:-86400}"
+PAYMENT_WINDOW="${ALERT_PAYMENT_WINDOW:-10min}"
+PAYMENT_QUIET_SECS="${ALERT_PAYMENT_QUIET_SECS:-1800}"
+TAIL_LINES="${ALERT_TAIL_LINES:-15}"
+PAYMENT_PATTERN='refused payment'
+
+now() { if [ -n "${ALERT_NOW:-}" ]; then echo "$ALERT_NOW"; else date +%s; fi; }
+iso() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%M:%S UTC'; }
+info() { echo "<6>host-alerts: $*"; }
+err() { echo "<3>host-alerts: $*"; }
+
+# ci WORD: a sed bracket pattern that matches WORD in any case (portable; BSD sed has no I flag).
+ci() {
+  local w="$1" out="" c i
+  for ((i = 0; i < ${#w}; i++)); do
+    c="${w:i:1}"
+    case "$c" in
+      [a-zA-Z]) out="${out}[$(printf '%s' "$c" | tr 'a-z' 'A-Z')$(printf '%s' "$c" | tr 'A-Z' 'a-z')]" ;;
+      *) out="${out}${c}" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# redact: stdin to stdout with anything that looks like a credential removed.
+# No shared helper exists in scripts/, so this is the one place. It is
+# deliberately greedy: an unneeded redaction costs a word, a leaked key costs
+# the key.
+redact() {
+  local kw
+  kw="($(ci authorization)|$(ci bearer)|$(ci token)|$(ci secret)|$(ci password)|$(ci passwd)|$(ci apikey)|$(ci api_key)|$(ci api-key)|$(ci credential)|$(ci cookie)|$(ci private_key)|[A-Za-z0-9_.-]*key)"
+  sed -E \
+    -e "s#(://)[^/@[:space:]]+@#\\1[redacted]@#g" \
+    -e "s#$(ci bearer)[[:space:]]+[A-Za-z0-9._~+/=-]+#Bearer [redacted]#g" \
+    -e "s#${kw}[A-Za-z0-9_.-]*[[:space:]]*[=:][[:space:]]*\"?[^[:space:]\",;&]+#\\1=[redacted]#g" \
+    -e "s#(sk|rk|pk|re|ghp|gho|ghs|xox[bap]|choir_rt|AKIA)[-_]?[A-Za-z0-9_-]{8,}#[redacted]#g" \
+    -e "s#[A-Za-z0-9_+/=-]{32,}#[redacted]#g"
+}
+
+# json_send SUBJECT BODY: POST to maild; success only on HTTP 202.
+send_mail() {
+  local subject="$1" body="$2" code resp
+  if [ ! -r "$TOKEN_HEADER" ]; then
+    err "host-internal credential header is not readable; not calling maild without it"
+    return 1
+  fi
+  resp="$(mktemp)"
+  code="$(jq -n --arg s "$subject" --arg b "$body" '{subject:$s, body:$b}' |
+    curl -sS --max-time 30 -o "$resp" -w '%{http_code}' -X POST \
+      -H 'X-Internal-Caller: true' -H "@${TOKEN_HEADER}" -H 'Content-Type: application/json' \
+      --data-binary @- "$MAILD_URL")"
+  local rc=$?
+  if [ "$rc" -ne 0 ] || [ "$code" != "202" ]; then
+    err "maild did not accept the alert (curl exit $rc, http ${code:-none}): $(head -c 300 "$resp" | tr '\r\n' '  ')"
+    rm -f "$resp"
+    return 1
+  fi
+  rm -f "$resp"
+  return 0
+}
+
+fname() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+
+# field FILE NAME: the value of NAME= in a state or incident file.
+field() { sed -n "s/^$2=//p" "$1" | head -n 1; }
+
+unit_tail() { journalctl -u "$1" -n "$TAIL_LINES" --no-pager -o short-iso 2>/dev/null | redact; }
+payment_lines() {
+  journalctl -u "$GATEWAY_UNIT" --since "-$PAYMENT_WINDOW" --no-pager -o short-iso 2>/dev/null | grep -F "$PAYMENT_PATTERN"
+}
+
+# incident_body FILE KIND: the mail body for a first sight or a reminder.
+incident_body() {
+  local f="$1" kind="$2" name since lines
+  case "$(field "$f" kind)" in
+    unit)
+      name="$(field "$f" name)"; since="$(field "$f" since)"
+      printf 'The host unit %s has ended failed.\nIt entered the failed state at: %s\n' "$name" "$since"
+      [ "$kind" = reminder ] && printf 'This incident was first reported %s; it has not cleared.\n' "$(iso "$(field "$f" first)")"
+      printf '\nLast %s journal lines of the unit (credentials redacted):\n\n%s\n' "$TAIL_LINES" "$(unit_tail "$name")"
+      printf '\nAfter fixing: systemctl reset-failed %s\n' "$name"
+      ;;
+    payment)
+      printf 'A model provider refused payment (HTTP 402, insufficient credits). Calls to it are held until the credits are restored.\n'
+      printf 'First seen by this sweeper: %s\n' "$(iso "$(field "$f" first)")"
+      lines="$(payment_lines | tail -n 5 | redact)"
+      printf '\nRecent gateway journal lines (%s, credentials redacted):\n\n%s\n' "$GATEWAY_UNIT" "${lines:-<none in the last $PAYMENT_WINDOW; the incident is still open until 30 minutes pass without one>}"
+      ;;
+  esac
+}
+
+incident_title() {
+  case "$(field "$1" kind)" in
+    unit) printf 'unit %s failed' "$(field "$1" name)" ;;
+    payment) printf 'a model provider refused payment (credits)' ;;
+  esac
+}
+
+write_state() { # FILE KIND_OF_INCIDENT_FILE first last_mail last_seen
+  local dest="$1" src="$2" tmp
+  tmp="$(mktemp "$STATE_DIR/.tmp.XXXXXX")" || return 1
+  {
+    echo "kind=$(field "$src" kind)"
+    echo "name=$(field "$src" name)"
+    echo "since=$(field "$src" since)"
+    echo "first=$3"
+    echo "last_mail=$4"
+    echo "last_seen=$5"
+  } >"$tmp" && mv "$tmp" "$dest"
+}
+
+sweep() {
+  local rc=0 t cur f n u ts key base line st
+  t="$(now)"
+  mkdir -p "$STATE_DIR" || { err "cannot create $STATE_DIR"; return 1; }
+  cur="$(mktemp -d)"
+  trap 'rm -rf "$cur"' RETURN
+
+  # 1. failed units
+  local list
+  if ! list="$(systemctl list-units --failed --plain --no-legend --no-pager 2>&1)"; then
+    err "systemctl list-units --failed failed: $(printf '%s' "$list" | head -c 200 | tr '\n' ' ')"
+    rc=1
+    list=""
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    set -- $line
+    u="$1"; if [ "$u" = "●" ] || [ "$u" = "*" ]; then u="${2:-}"; fi
+    case "$u" in
+      "" | run-*) continue ;;
+      "$SELF_UNIT") continue ;;
+    esac
+    case "$u" in *[!A-Za-z0-9:_.@\\-]*) continue ;; esac
+    ts="$(systemctl show -p StateChangeTimestamp --value "$u" 2>/dev/null)"
+    [ -n "$ts" ] || ts="unknown"
+    key="unit:$u:$ts"
+    printf 'kind=unit\nname=%s\nsince=%s\nkey=%s\n' "$u" "$ts" "$key" >"$cur/$(fname "$key").state"
+  done <<<"$list"
+
+  # 2. a model provider's refusal of payment
+  local seen=0
+  if payment_lines >/dev/null 2>&1 && [ -n "$(payment_lines)" ]; then seen=1; fi
+  st="$STATE_DIR/payment.state"
+  if [ "$seen" = 1 ]; then
+    printf 'kind=payment\nname=payment\nsince=%s\nkey=payment\n' "$(iso "$t")" >"$cur/payment.state"
+    if [ -f "$st" ]; then write_state "$st" "$st" "$(field "$st" first)" "$(field "$st" last_mail)" "$t"; fi
+  elif [ -f "$st" ]; then
+    local last_seen; last_seen="$(field "$st" last_seen)"
+    if [ $((t - ${last_seen:-0})) -lt "$PAYMENT_QUIET_SECS" ]; then
+      printf 'kind=payment\nname=payment\nsince=\nkey=payment\n' >"$cur/payment.state"
+    fi
+  fi
+
+  # new and continuing incidents
+  for f in "$cur"/*.state; do
+    [ -e "$f" ] || continue
+    base="$(basename "$f")"; st="$STATE_DIR/$base"
+    if [ ! -f "$st" ]; then
+      if send_mail "$(incident_title "$f")" "$(incident_body "$f" first)"; then
+        write_state "$st" "$f" "$t" "$t" "$t" || { err "cannot write $st"; rc=1; }
+        info "alerted: $(incident_title "$f")"
+      else
+        rc=1
+      fi
+    else
+      local last_mail; last_mail="$(field "$st" last_mail)"
+      if [ $((t - ${last_mail:-0})) -ge "$REMIND_SECS" ]; then
+        if send_mail "still failing: $(incident_title "$f")" "$(incident_body "$st" reminder)"; then
+          write_state "$st" "$st" "$(field "$st" first)" "$t" "$(field "$st" last_seen)" || { err "cannot write $st"; rc=1; }
+          info "reminded: $(incident_title "$f")"
+        else
+          rc=1
+        fi
+      fi
+    fi
+  done
+
+  # incidents that are gone
+  for st in "$STATE_DIR"/*.state; do
+    [ -e "$st" ] || continue
+    base="$(basename "$st")"
+    [ -e "$cur/$base" ] && continue
+    if [ "$(field "$st" kind)" = unit ]; then
+      n="$(field "$st" name)"
+      # the same unit failed again later: the old incident is replaced, not recovered
+      if grep -lx "name=$n" "$cur"/*.state >/dev/null 2>&1; then
+        rm -f "$st"; continue
+      fi
+    fi
+    if send_mail "recovered: $(incident_title "$st")" "$(printf 'This incident has cleared.\n%s\nFirst reported: %s\n' "$(incident_title "$st")" "$(iso "$(field "$st" first)")")"; then
+      rm -f "$st"
+      info "recovered: $(incident_title "$st")"
+    else
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
+case "${1:-sweep}" in
+  sweep) sweep || exit 1 ;;
+  test)
+    if send_mail "[TEST] host alert path" "$(printf 'This is a test of the host alert path, sent at %s.\nIf you can read this the route, the recipient and the sender work.' "$(iso "$(now)")")"; then
+      info "test mail accepted by maild"
+    else
+      exit 1
+    fi
+    ;;
+  *) echo "usage: node-b-host-alerts [sweep|test]" >&2; exit 2 ;;
+esac
