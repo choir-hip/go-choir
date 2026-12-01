@@ -484,3 +484,15 @@ alert path deploys.
 Not yet a ruling on order: the owner said "maybe". The lead's answer and the
 order it proposes are in the session; the load balancer is not described
 anywhere in this repository and its details are asked for.
+
+## Actions by default, and on lanes (2026-12-01)
+
+"I don't want GitHub actions behind a flag. It should be default as much as
+possible. Can we get it working for non-main branches too?"
+
+Reading (the lead's): a landing verifies on GitHub Actions by default, and
+the check on our own machine is the fallback a caller names, never a silent
+one; pushes to lane branches run CI too, so a lane is checked as it is
+worked and a lane that lands unchanged can reuse its own green run. The
+deploy stays reachable only from main. Given to the builder of lane
+actions-lander the same hour.
