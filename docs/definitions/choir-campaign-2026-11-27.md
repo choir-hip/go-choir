@@ -236,10 +236,9 @@ repository, and the two workstations that hold account data are decided.
 | --- | --- | --- |
 | 1.1 | finish the move to Exact on the latest Exact, with a signed-out turn that completes on the phone | phone |
 | 1.1 | the app made nice, deeper on-device models, the onboarding interview | phone |
-| 1.1 | account deletion deployed | server and phone |
 | 1.2 | takes and social: record on a phone, publish from the person's computer, screen, respond, permalinks | phone and server |
 | 1.2 | a price and a way to pay | server, phone, App Store |
-| 1.2 | the platform's secrets vault | host |
+| now | the platform's secrets vault (owner, 2026-12-01: "The vault is key infra. Choir needs that too anyway. Both vaults.") | host |
 | 1.2 | backups in a third place | host |
 | 1.3 | discovery: search, explore, podcast explore, the first recommender | phone and server |
 | 1.3 | monitoring as a desk, with public figures | server |
@@ -251,7 +250,8 @@ repository, and the two workstations that hold account data are decided.
 | 1.6 | the second-host rearchitecture: host record, writer lease, host key, state that moves | host |
 | 1.7 | metering, one unit of account, credits | server |
 | 1.8 | agentic red teaming | all |
-| 1.9 | the people's credentials vault, an MCP client in the computer, driving a computer from outside | host and server |
+| now | the people's credentials vault, ported from Mike to Go as a host service (owner, 2026-12-01, the same words) | host |
+| 1.9 | an MCP client in the computer, driving a computer from outside | host and server |
 | 1.10 | the learning engine in everything | all |
 | 1.11 | recalibration: a sample of what the document filter hides, read against outcomes | docs |
 
