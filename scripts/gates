@@ -262,6 +262,8 @@ run bash scripts/test-check-guest-app-layer.sh
 run bash scripts/test-guest-tool-exec-wrapper.sh
 run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
+# the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
+run bash scripts/test-node-b-host-alerts.sh
 # no host log entry outlives 30 days, with margin; the bound is computed from the settings (needs nix and python3)
 gate_tag serial
 run bash scripts/test-node-b-log-retention.sh
