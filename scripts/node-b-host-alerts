@@ -68,9 +68,11 @@ redact() {
   local kw
   kw="($(ci authorization)|$(ci bearer)|$(ci token)|$(ci secret)|$(ci password)|$(ci passwd)|$(ci apikey)|$(ci api_key)|$(ci api-key)|$(ci credential)|$(ci cookie)|$(ci private_key)|[A-Za-z0-9_.-]*key)"
   sed -E \
+    -e "s#((^|[^A-Za-z0-9_-])($(ci set-cookie)|$(ci cookie)|$(ci authorization)))\"?[[:space:]]*[:=].*#\1: [redacted]#g" \
     -e "s#(://)[^/@[:space:]]+@#\\1[redacted]@#g" \
     -e "s#$(ci bearer)[[:space:]]+[A-Za-z0-9._~+/=-]+#Bearer [redacted]#g" \
-    -e "s#${kw}[A-Za-z0-9_.-]*[[:space:]]*[=:][[:space:]]*\"?[^[:space:]\",;&]+#\\1=[redacted]#g" \
+    -e "s#${kw}[A-Za-z0-9_.-]*\"?[[:space:]]*[=:][[:space:]]*(\"[^\"]*\"|'[^']*')#\\1=[redacted]#g" \
+    -e "s#${kw}[A-Za-z0-9_.-]*\"?[[:space:]]*[=:][[:space:]]*\"?[^[:space:]\",;&]+#\\1=[redacted]#g" \
     -e "s#(sk|rk|pk|re|ghp|gho|ghs|xox[bap]|choir_rt|AKIA)[-_]?[A-Za-z0-9_-]{8,}#[redacted]#g" \
     -e "s#[A-Za-z0-9_+/=-]{32,}#[redacted]#g"
 }
@@ -103,9 +105,8 @@ fname() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
 field() { sed -n "s/^$2=//p" "$1" | head -n 1; }
 
 unit_tail() { journalctl -u "$1" -n "$TAIL_LINES" --no-pager -o short-iso 2>/dev/null | redact; }
-payment_lines() {
-  journalctl -u "$GATEWAY_UNIT" --since "-$PAYMENT_WINDOW" --no-pager -o short-iso 2>/dev/null | grep -F "$PAYMENT_PATTERN"
-}
+# PAY_LINES: the gateway's refusal lines of the last window, set once per sweep.
+PAY_LINES=""
 
 # incident_body FILE KIND: the mail body for a first sight or a reminder.
 incident_body() {
@@ -121,7 +122,7 @@ incident_body() {
     payment)
       printf 'A model provider refused payment (HTTP 402, insufficient credits). Calls to it are held until the credits are restored.\n'
       printf 'First seen by this sweeper: %s\n' "$(iso "$(field "$f" first)")"
-      lines="$(payment_lines | tail -n 5 | redact)"
+      lines="$(printf '%s\n' "$PAY_LINES" | sed '/^$/d' | tail -n 5 | redact)"
       printf '\nRecent gateway journal lines (%s, credentials redacted):\n\n%s\n' "$GATEWAY_UNIT" "${lines:-<none in the last $PAYMENT_WINDOW; the incident is still open until 30 minutes pass without one>}"
       ;;
   esac
@@ -148,44 +149,55 @@ write_state() { # FILE KIND_OF_INCIDENT_FILE first last_mail last_seen
 }
 
 sweep() {
-  local rc=0 t cur f n u ts key base line st
+  local rc=0 t cur f n u ts key base line st o a b rest
+  local units_ok=1 payment_ok=1 jout
   t="$(now)"
   mkdir -p "$STATE_DIR" || { err "cannot create $STATE_DIR"; return 1; }
-  cur="$(mktemp -d)"
+  cur="$(mktemp -d)" || { err "cannot make a temporary directory"; return 1; }
   trap 'rm -rf "$cur"' RETURN
+  : >"$cur/skipped"
 
-  # 1. failed units
+  # 1. failed units. A failed read closes nothing: units_ok=0 keeps every unit incident as it is.
   local list
   if ! list="$(systemctl list-units --failed --plain --no-legend --no-pager 2>&1)"; then
     err "systemctl list-units --failed failed: $(printf '%s' "$list" | head -c 200 | tr '\n' ' ')"
-    rc=1
-    list=""
+    rc=1; units_ok=0; list=""
   fi
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    set -- $line
-    u="$1"; if [ "$u" = "●" ] || [ "$u" = "*" ]; then u="${2:-}"; fi
+    read -r a b rest <<<"$line"
+    u="$a"; if [ "$u" = "●" ] || [ "$u" = "*" ]; then u="$b"; fi
     case "$u" in
       "" | run-*) continue ;;
       "$SELF_UNIT") continue ;;
     esac
     case "$u" in *[!A-Za-z0-9:_.@\\-]*) continue ;; esac
-    ts="$(systemctl show -p StateChangeTimestamp --value "$u" 2>/dev/null)"
-    [ -n "$ts" ] || ts="unknown"
+    if ! ts="$(systemctl show -p StateChangeTimestamp --value "$u" 2>/dev/null)" || [ -z "$ts" ]; then
+      err "cannot read when $u entered failed; leaving its incident as it is this tick"
+      printf '%s\n' "$u" >>"$cur/skipped"
+      rc=1
+      continue
+    fi
     key="unit:$u:$ts"
     printf 'kind=unit\nname=%s\nsince=%s\nkey=%s\n' "$u" "$ts" "$key" >"$cur/$(fname "$key").state"
   done <<<"$list"
 
-  # 2. a model provider's refusal of payment
+  # 2. a model provider's refusal of payment (one journal read; a failed read closes nothing)
   local seen=0
-  if payment_lines >/dev/null 2>&1 && [ -n "$(payment_lines)" ]; then seen=1; fi
+  if jout="$(journalctl -u "$GATEWAY_UNIT" --since "-$PAYMENT_WINDOW" --no-pager -o short-iso 2>&1)"; then
+    PAY_LINES="$(printf '%s\n' "$jout" | grep -F "$PAYMENT_PATTERN")"
+    [ -n "$PAY_LINES" ] && seen=1
+  else
+    err "journalctl for $GATEWAY_UNIT failed: $(printf '%s' "$jout" | head -c 200 | tr '\n' ' ')"
+    rc=1; payment_ok=0
+  fi
   st="$STATE_DIR/payment.state"
   if [ "$seen" = 1 ]; then
     printf 'kind=payment\nname=payment\nsince=%s\nkey=payment\n' "$(iso "$t")" >"$cur/payment.state"
     if [ -f "$st" ]; then write_state "$st" "$st" "$(field "$st" first)" "$(field "$st" last_mail)" "$t"; fi
   elif [ -f "$st" ]; then
     local last_seen; last_seen="$(field "$st" last_seen)"
-    if [ $((t - ${last_seen:-0})) -lt "$PAYMENT_QUIET_SECS" ]; then
+    if [ "$payment_ok" = 0 ] || [ $((t - ${last_seen:-0})) -lt "$PAYMENT_QUIET_SECS" ]; then
       printf 'kind=payment\nname=payment\nsince=\nkey=payment\n' >"$cur/payment.state"
     fi
   fi
@@ -220,10 +232,17 @@ sweep() {
     base="$(basename "$st")"
     [ -e "$cur/$base" ] && continue
     if [ "$(field "$st" kind)" = unit ]; then
+      # an unread unit list, or an unread unit, says nothing about the incident
+      [ "$units_ok" = 1 ] || continue
       n="$(field "$st" name)"
-      # the same unit failed again later: the old incident is replaced, not recovered
-      if grep -lx "name=$n" "$cur"/*.state >/dev/null 2>&1; then
-        rm -f "$st"; continue
+      grep -Fqx "$n" "$cur/skipped" && continue
+      if grep -Fqx "name=$n" "$cur"/*.state 2>/dev/null; then
+        # the unit failed again at a new time: this record is replaced, but only
+        # once the new incident's record exists (its mail was accepted)
+        for o in "$STATE_DIR"/*.state; do
+          [ "$o" != "$st" ] && [ -e "$o" ] && grep -Fqx "name=$n" "$o" && { rm -f "$st"; break; }
+        done
+        continue
       fi
     fi
     if send_mail "recovered: $(incident_title "$st")" "$(printf 'This incident has cleared.\n%s\nFirst reported: %s\n' "$(incident_title "$st")" "$(iso "$(field "$st" first)")")"; then

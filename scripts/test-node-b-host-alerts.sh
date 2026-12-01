@@ -26,32 +26,61 @@ pass=0; fail=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
 root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
-mkdir -p "$root/bin" "$root/state" "$root/sent"
+mkdir -p "$root/bin" "$root/state" "$root/sent" "$root/cwd"; touch "$root/cwd/aaa.service" "$root/cwd/bbb"
 echo 'X-Internal-Token: fake-test-credential' >"$root/header"
 
 cat >"$root/bin/systemctl" <<'EOS'
 #!/usr/bin/env bash
+# Strict: the flags the sweeper must pass are asserted, not ignored.
 R="${FAKE_ROOT:?}"
+echo "systemctl $*" >>"$R/calls"
+has() { local w; for w in "${@:2}"; do [ "$w" = "$1" ] && return 0; done; return 1; }
 case "$1" in
-  list-units) cat "$R/failed" 2>/dev/null; exit 0 ;;
-  show) for a in "$@"; do u="$a"; done; cat "$R/ts.$u" 2>/dev/null; exit 0 ;;
+  list-units)
+    for f in --failed --plain --no-legend --no-pager; do has "$f" "$@" || { echo "fake systemctl: missing $f" >&2; exit 64; }; done
+    [ -f "$R/systemctl-fail" ] && { echo "Failed to connect to bus" >&2; exit 1; }
+    cat "$R/failed" 2>/dev/null; exit 0 ;;
+  show)
+    [ "$2" = "-p" ] && [ "$3" = "StateChangeTimestamp" ] && has --value "$@" || { echo "fake systemctl: bad show flags: $*" >&2; exit 64; }
+    for a in "$@"; do u="$a"; done
+    [ -f "$R/show-fail.$u" ] && exit 1
+    cat "$R/ts.$u" 2>/dev/null; exit 0 ;;
 esac
 exit 1
 EOS
 cat >"$root/bin/journalctl" <<'EOS'
 #!/usr/bin/env bash
 R="${FAKE_ROOT:?}"
+has() { local w; for w in "${@:2}"; do [ "$w" = "$1" ] && return 0; done; return 1; }
+has --no-pager "$@" && has -o "$@" || { echo "fake journalctl: missing --no-pager/-o" >&2; exit 64; }
 case "$*" in
-  *go-choir-gateway.service*) cat "$R/gateway-journal" 2>/dev/null ;;
-  *) cat "$R/unit-journal" 2>/dev/null ;;
+  *"-u go-choir-gateway.service"*)
+    echo "journalctl gateway $*" >>"$R/calls"
+    has --since "$@" && has -10min "$@" || { echo "fake journalctl: gateway needs --since -10min" >&2; exit 64; }
+    [ -f "$R/journal-fail" ] && { echo "journal read failed" >&2; exit 1; }
+    cat "$R/gateway-journal" 2>/dev/null ;;
+  *"-u "*)
+    has -n "$@" && has 15 "$@" || { echo "fake journalctl: unit tail needs -n 15" >&2; exit 64; }
+    [ -f "$R/unit-journal-fail" ] && exit 1
+    cat "$R/unit-journal" 2>/dev/null ;;
+  *) exit 64 ;;
 esac
 exit 0
 EOS
 cat >"$root/bin/curl" <<'EOS'
 #!/usr/bin/env bash
+# Strict: method, the internal-caller marker and the credential header file are asserted.
 R="${FAKE_ROOT:?}"
-out=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; esac; shift; done
+out=""; post=0; marker=0; cred=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -X) [ "$2" = POST ] && post=1; shift ;;
+    -H) [ "$2" = "X-Internal-Caller: true" ] && marker=1; [ "$2" = "@$R/header" ] && cred=1; shift ;;
+  esac
+  shift
+done
+if [ $post = 0 ] || [ $marker = 0 ] || [ $cred = 0 ]; then echo "fake curl: post=$post marker=$marker cred=$cred" >&2; exit 64; fi
 n=$(ls "$R/sent" | wc -l | tr -d ' ')
 cat >"$R/sent/$((n + 1)).json"
 echo '{"status":"sent"}' >"$out"
@@ -64,12 +93,12 @@ chmod +x "$root/bin/"*
 NOW=1800000000
 run() { # ticks at ALERT_NOW=$1, extra args after
   local t="$1"; shift
-  out="$(env FAKE_ROOT="$root" PATH="$root/bin:$PATH" ALERT_NOW="$t" ALERT_STATE_DIR="$root/state" \
+  out="$(cd "$root/cwd" && env FAKE_ROOT="$root" PATH="$root/bin:$PATH" ALERT_NOW="$t" ALERT_STATE_DIR="$root/state" \
     ALERT_TOKEN_HEADER_FILE="${HDR:-$root/header}" ALERT_MAILD_URL=http://127.0.0.1:1/x "$SCRIPT" "$@" 2>&1)"
   rc=$?
 }
 sent() { ls "$root/sent" | wc -l | tr -d ' '; }
-reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root/unit-journal"; }
+reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root/unit-journal" "$root/systemctl-fail" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
 subj() { jq -r .subject "$root/sent/$1.json"; }
 body() { jq -r .body "$root/sent/$1.json"; }
 expect() { # name want got
@@ -165,6 +194,77 @@ reset; run $NOW test; expect "B12 rc" 0 $rc; expect "B12 one mail" 1 "$(sent)"
 case "$(subj 1)" in "[TEST]"*) ok ;; *) bad "B12 subject: $(subj 1)" ;; esac
 expect "B12 no state" 0 "$(ls "$root/state" | wc -l | tr -d ' ')"
 echo 500 >"$root/curl-code"; run $NOW test; expect "B12 failure rc" 1 $rc
+
+# B14 (review 1) a failed systemctl read never closes a unit incident
+reset; failed_unit a.service "T1"; run $NOW; expect "B14 first" 1 "$(sent)"
+touch "$root/systemctl-fail"; run $((NOW + 300))
+expect "B14 rc" 1 $rc; expect "B14 no recovered mail" 1 "$(sent)"; expect "B14 state kept" 1 "$(ls "$root/state" | wc -l | tr -d ' ')"
+case "$out" in *"<3>"*) ok ;; *) bad "B14 no err line: $out" ;; esac
+rm "$root/systemctl-fail"; run $((NOW + 600)); expect "B14 no re-alert after read returns" 1 "$(sent)"
+
+# B15 (review 2) globbing: a line starting with * or holding * is not expanded against the cwd
+reset; printf '* x.service loaded failed failed Some * description ?\n' >"$root/failed"; printf 'T1' >"$root/ts.x.service"
+run $NOW; expect "B15 one mail" 1 "$(sent)"
+case "$(subj 1 2>/dev/null)" in *x.service*) ok ;; *) bad "B15 wrong unit: $(subj 1 2>/dev/null)" ;; esac
+
+# B16 (review 4) a journal read that fails never closes the payment incident; one read per tick
+reset; echo "2026-12-01T10:00:00+0000 gw: the Jev judgment provider refused payment (402)" >"$root/gateway-journal"
+run $NOW; expect "B16 mail" 1 "$(sent)"
+expect "B16 one gateway read at first sight" 1 "$(grep -c 'journalctl gateway' "$root/calls")"
+rm "$root/gateway-journal"; touch "$root/journal-fail"
+run $((NOW + 5000)); expect "B16 rc" 1 $rc; expect "B16 no false recovery" 1 "$(sent)"; expect "B16 state kept" 1 "$(ls "$root/state" | wc -l | tr -d ' ')"
+case "$out" in *"<3>"*) ok ;; *) bad "B16 no err line" ;; esac
+rm "$root/journal-fail"; rm -f "$root/calls"; run $((NOW + 6000))
+expect "B16 recovers once the read works" 2 "$(sent)"
+expect "B16 one gateway read per tick" 1 "$(grep -c 'journalctl gateway' "$root/calls")"
+# a failed journal read with no incident is an error line, not a mail
+reset; touch "$root/journal-fail"; run $NOW; expect "B16 no incident rc" 1 $rc; expect "B16 no incident mail" 0 "$(sent)"
+
+# B17 (review 5) a unit name with a backslash escape is matched as text
+reset; failed_unit 'mnt-my\x2ddir.mount' "T1"; run $NOW; expect "B17 first" 1 "$(sent)"
+printf 'T2' >"$root/ts.mnt-my\x2ddir.mount"; run $((NOW + 300))
+expect "B17 new incident" 2 "$(sent)"
+case "$(subj 2)" in recovered*) bad "B17 false recovered" ;; *) ok ;; esac
+expect "B17 one state" 1 "$(ls "$root/state" | wc -l | tr -d ' ')"
+reset; failed_unit 'aXb.service' "T1"; run $NOW
+rm "$root/failed"; failed_unit 'a.b.service' "T9"; run $((NOW + 300))
+case "$(subj 3)" in recovered*aXb*) ok ;; *) bad "B17 dot treated as wildcard: $(subj 3)" ;; esac
+
+# B18 (review 6) a replaced incident is deleted only after the new one is recorded
+reset; failed_unit b.service "T1"; run $NOW; expect "B18 first" 1 "$(sent)"
+printf 'T2' >"$root/ts.b.service"; echo 500 >"$root/curl-code"
+run $((NOW + 300)); expect "B18 rc" 1 $rc
+expect "B18 old state kept" 1 "$(ls "$root/state" | wc -l | tr -d ' ')"
+case "$(cat "$root/state"/*.state)" in *"since=T1"*) ok ;; *) bad "B18 old state lost" ;; esac
+rm "$root/failed" "$root/curl-code"; run $((NOW + 600))
+case "$(subj "$(sent)")" in recovered*b.service*) ok ;; *) bad "B18 no recovery after reset: $(subj "$(sent)")" ;; esac
+expect "B18 state gone" 0 "$(ls "$root/state" | wc -l | tr -d ' ')"
+
+# B19 (review 9) a failed per-unit time read neither invents a key nor touches state
+reset; failed_unit c.service "T1"; run $NOW; expect "B19 first" 1 "$(sent)"
+touch "$root/show-fail.c.service"; run $((NOW + 300))
+expect "B19 rc" 1 $rc; expect "B19 silent" 1 "$(sent)"; expect "B19 state untouched" 1 "$(ls "$root/state" | wc -l | tr -d ' ')"
+reset; failed_unit d.service "T1"; touch "$root/show-fail.d.service"; run $NOW
+expect "B19 first sight skipped" 0 "$(sent)"; expect "B19 no state" 0 "$(ls "$root/state" | wc -l | tr -d ' ')"
+
+# B20 an unreadable unit journal still mails
+reset; failed_unit e.service "T1"; touch "$root/unit-journal-fail"; run $NOW; expect "B20 mail" 1 "$(sent)"
+
+# B21 (review 3) more redaction
+reset; failed_unit f.service "T1"
+cat >"$root/unit-journal" <<'EOT'
+Dec 01 h x[1]: Authorization: Basic YWRtaW46c2VjcmV0
+Dec 01 h x[1]: Cookie: a=1; session=cookiesecret1
+Dec 01 h x[1]: Set-Cookie: sid=setcookiesecret2; Path=/
+Dec 01 h x[1]: password="my secret pass" next
+Dec 01 h x[1]: {"api_key": "two words here"}
+Dec 01 h x[1]: ordinary line
+EOT
+run $NOW; b="$(body 1)"
+for sec in YWRtaW46c2VjcmV0 cookiesecret1 setcookiesecret2 "secret pass" "two words"; do
+  case "$b" in *"$sec"*) bad "B21 leaked $sec" ;; *) ok ;; esac
+done
+case "$b" in *"ordinary line"*) ok ;; *) bad "B21 over-redacted" ;; esac
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
