@@ -101,7 +101,9 @@ func TestHostAlertRefusesNonHostCallers(t *testing.T) {
 	}
 }
 
-func TestHostAlertRequiresHostCredentialInEnforce(t *testing.T) {
+// The handler itself checks the credential: it is called directly here, with
+// no middleware around it, so removing hostauth.Authorize from it fails this.
+func TestHostAlertHandlerRequiresHostCredentialInEnforce(t *testing.T) {
 	const token = "maild-host-alert-gate-token-0123456789abcdef0123"
 	restore := hostauth.SetForTesting(hostauth.ModeEnforce, token)
 	defer restore()
@@ -113,7 +115,39 @@ func TestHostAlertRequiresHostCredentialInEnforce(t *testing.T) {
 			req.Header.Set(hostauth.Header, presented)
 		}
 		w := httptest.NewRecorder()
-		hostauth.Middleware(http.HandlerFunc(h.HandleHostAlert)).ServeHTTP(w, req)
+		h.HandleHostAlert(w, req)
+		return w.Code, fake.count()
+	}
+	if code, n := call(""); code != http.StatusForbidden || n != 0 {
+		t.Fatalf("no credential: status=%d sends=%d", code, n)
+	}
+	if code, n := call("wrong-credential-0123456789abcdef0123456789"); code != http.StatusForbidden || n != 0 {
+		t.Fatalf("wrong credential: status=%d sends=%d", code, n)
+	}
+	// The verdict that a valid credential earns is set by the middleware the
+	// server wraps routes in, so a bare handler call must refuse even a valid
+	// header (the registered-route test below proves the accepted path).
+	if code, n := call(token); code != http.StatusForbidden || n != 0 {
+		t.Fatalf("valid header without the middleware verdict: status=%d sends=%d", code, n)
+	}
+}
+
+// The registered route, through the server, under enforce.
+func TestHostAlertRegisteredRouteRequiresHostCredentialInEnforce(t *testing.T) {
+	const token = "maild-host-alert-route-token-0123456789abcdef012"
+	restore := hostauth.SetForTesting(hostauth.ModeEnforce, token)
+	defer restore()
+	call := func(presented string) (int, int) {
+		h, fake := hostAlertHandler(t, testAlertTo)
+		s := server.NewServer("maild", "0")
+		RegisterRoutes(s, h)
+		req := hostAlertRequest(hostAlertBody("s", "b"))
+		req.RemoteAddr = "127.0.0.1:8000"
+		if presented != "" {
+			req.Header.Set(hostauth.Header, presented)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
 		return w.Code, fake.count()
 	}
 	if code, n := call(""); code != http.StatusForbidden || n != 0 {
@@ -258,18 +292,35 @@ func TestHostAlertProviderFailureIsNot202(t *testing.T) {
 }
 
 func TestHostAlertLogsNeitherContentNorRecipient(t *testing.T) {
-	var logs bytes.Buffer
-	prev := log.Writer()
-	log.SetOutput(&logs)
-	defer log.SetOutput(prev)
-	h, _ := hostAlertHandler(t, testAlertTo)
-	w := httptest.NewRecorder()
-	h.HandleHostAlert(w, hostAlertRequest(hostAlertBody("SUBJECT-MARK", "BODY-MARK")))
-	out := logs.String()
-	for _, secret := range []string{"SUBJECT-MARK", "BODY-MARK", "owner-alerts"} {
-		if strings.Contains(out, secret) || strings.Contains(w.Body.String(), secret) {
-			t.Fatalf("%q leaked: logs=%q body=%q", secret, out, w.Body.String())
-		}
+	for name, fail := range map[string]bool{"sent": false, "provider error": true} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(prev)
+			h, _ := hostAlertHandler(t, testAlertTo)
+			if fail {
+				// A provider that rejects the send and echoes the address back.
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					_, _ = w.Write([]byte(`{"message":"invalid to: ` + testAlertTo + `"}`))
+				}))
+				defer srv.Close()
+				h.cfg.ResendBaseURL = srv.URL
+				h.resend = newResendClient(h.cfg, srv.Client())
+			}
+			w := httptest.NewRecorder()
+			h.HandleHostAlert(w, hostAlertRequest(hostAlertBody("SUBJECT-MARK", "BODY-MARK")))
+			if fail && w.Code != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502", w.Code)
+			}
+			out := logs.String()
+			for _, secret := range []string{"SUBJECT-MARK", "BODY-MARK", "owner-alerts"} {
+				if strings.Contains(out, secret) || strings.Contains(w.Body.String(), secret) {
+					t.Fatalf("%q leaked: logs=%q body=%q", secret, out, w.Body.String())
+				}
+			}
+		})
 	}
 }
 
