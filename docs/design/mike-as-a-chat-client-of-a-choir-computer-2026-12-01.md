@@ -11,6 +11,26 @@ station I9). This page is the later shape: Mike's front end and backend stay
 a thin host-side service, and each person's Choir computer takes the place of
 their Mike workstation.
 
+**Corrected the same day.** The owner, after reading this: "The long term
+Mike design is as an appagent inside a choir computer." So the later shape
+is not the one this page scoped (a host-side Mike backend driving the
+computer from outside). It is Mike as an app and its agent inside the
+computer, registered like the other package desks. What changes in the list
+below, as the lead reads it and has not designed it:
+
+- The agent loop and its Python kernel run inside the computer. Items 2 and
+  3 (a command and a two-way stream from outside) are no longer needed for
+  Mike; item 2 is still wanted for the command, MCP and Choir in Choir.
+- Item 10 becomes a rewrite of Mike's agent as a desk in the in-cell module
+  surface, not an adapter in Mike's backend. That is the largest item and is
+  not sized.
+- Item 9 goes away: the person is already signed in to their computer.
+- Items 7 and 8 (both vaults) and item 11 (moving each home folder) stand.
+- Whether Mike's chat front end becomes an app in the Choir desktop or stays
+  its own site is not decided.
+
+The facts below about what Mike uses today still hold.
+
 Paths beginning `mike:` are in the Mike repository, read only.
 
 ## What Mike asks of a workstation today

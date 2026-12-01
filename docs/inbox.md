@@ -434,3 +434,10 @@ and in CLAUDE.md. Defaults accepted for the remaining questions of the
 interview: the service kind's network reach is strict; the key on the phone
 stays as today; the old-build revoke stays; an on-device turn works signed
 out.
+
+## Mike's long-term shape (2026-12-01)
+
+"The long term Mike design is as an appagent inside a choir computer."
+Recorded in [the infrastructure mission](definitions/choir-infrastructure-after-exact-2026-11-28.md)
+and as a correction to
+[the scoping](design/mike-as-a-chat-client-of-a-choir-computer-2026-12-01.md).

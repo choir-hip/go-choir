@@ -215,6 +215,10 @@ decisions_for_the_owner:
   default: in parallel in its own lane, since it shares no files with this mission
 owner_rulings:
 - on: 2026-12-01
+  decision: Mike's long-term shape (N6)
+  said: "The long term Mike design is as an appagent inside a choir computer."
+  read_as: 'later, Mike is an app with its agent inside a person''s Choir computer, registered like the other package desks, and not a host-side service that uses the computer as a workstation. Mike as a service machine (I9) is the step for now and is built so that nothing in it has to survive the move. The scoping of 2026-12-01 assumed the host-side shape and is corrected.'
+- on: 2026-12-01
   decision: N3, N6, N7, N8, the vaults, and the old copy on the drive
   said: "Yes, delete the older copy on the drive, so it just has to hold the incremental backup and doesn't get nearly full. The drive is quite slow but it's ok for now. Can move node a config to new private repo. Mike as service machine vs chat client of choir computer? Hmm, I want the latter but the former seems easier. Scope out the latter and what it entails. I think it'll be the former now and the latter later. The vault is key infra. Choir needs that too anyway. Both vaults. Remember. Mac never sleeps so I think it's fine if signing key for deploys is only on it. We already setup account deletion for App Store. We are in the App Store already."
   read_as: 'N3: Node A''s config goes to a new private repository, not this one, which is public. N6: Mike returns as a service machine now and becomes a chat client of a Choir computer later; the later shape is scoped in writing first. N7: the credential that can write to main stays on the Mac alone. N8 is closed: account deletion landed in ed89268fa and its route answers on staging (seen 2026-12-01). Both vaults (the platform''s secrets and people''s credentials) are missions to author, not later options. The copy of 2026-11-24 on the drive was deleted the same day after a check that Node B still holds every tape folder with at least as many files, more capture bodies and all 44 chunk folders; the torn paper database and the evidence folder on the drive were left.'
