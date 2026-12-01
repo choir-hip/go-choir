@@ -68,6 +68,10 @@ type Config struct {
 	// DigestOff is the digest kill switch (MAILD_DIGEST=off). The zero value
 	// is on, but nobody is subscribed until the owner opts in.
 	DigestOff bool
+	// AlertTo is the one address host alerts are mailed to (MAILD_ALERT_TO,
+	// set only in the host's maild.env, never in git or in a request). Empty
+	// means the host-alert route answers 503 and sends nothing.
+	AlertTo string
 }
 
 // LoadConfig resolves MAILD_* and RESEND_* environment variables.
@@ -93,6 +97,7 @@ func LoadConfig() (*Config, error) {
 		TrustedAuthservIDs:      parseAuthservIDs(os.Getenv("MAILD_TRUSTED_AUTHSERV_IDS")),
 		CorpusdURL:              envOr("MAILD_CORPUSD_URL", DefaultCorpusdURL),
 		DigestOff:               strings.EqualFold(strings.TrimSpace(os.Getenv("MAILD_DIGEST")), "off"),
+		AlertTo:                 strings.TrimSpace(os.Getenv("MAILD_ALERT_TO")),
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
