@@ -33,6 +33,22 @@
 #  D7  the payment mail prints an empty first-seen time or a date error
 #  D8  the credential guard is not pinned: curl is called with no header file
 #  D9  a long journal tail cuts away the newest lines and the closing line
+# Round three (crash safety; one mechanism for every write and read of state):
+#  E1  a state file with a missing or non-numeric field is used (arithmetic
+#      aborts the whole sweep) instead of being set aside as .corrupt while the
+#      other incidents are still mailed
+#  E2  an unreadable state file is replaced or treated as unmailed
+#  E3  an unmailed T1 is lost when T2 of the same unit appears
+#  E4  the combined mail is not retried after a failed send
+#  E5  a second sweep started while one holds the lock sends or writes
+#  E6  a kill after the state write and before the send leaves nothing the next
+#      tick mails
+#  E7  a kill between the accepted send and the mark gives more than one
+#      duplicate (the named at-least-once gap allows one)
+#  E8  a TERM during a send leaks the sweep's temp directory
+#  E9  stale temp files, or evidence files with no state file, are never swept
+#  E10 a tick keeps sending past its budget instead of leaving the rest pending
+#  E11 the unit named to journalctl -u is not the incident's unit
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/node-b-host-alerts"
@@ -75,6 +91,7 @@ case "$*" in
     [ -f "$R/journal-fail" ] && { echo "journal read failed" >&2; exit 1; }
     cat "$R/gateway-journal" 2>/dev/null ;;
   *"-u "*)
+    prev=""; for a in "$@"; do [ "$prev" = "-u" ] && echo "journalctl unit $a" >>"$R/calls"; prev="$a"; done
     has -n "$@" && has 15 "$@" || { echo "fake journalctl: unit tail needs -n 15" >&2; exit 64; }
     [ -f "$R/unit-journal-fail" ] && exit 1
     cat "$R/unit-journal" 2>/dev/null ;;
@@ -96,6 +113,17 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+kill_script() { # the topmost ancestor whose command line is the sweeper
+  local pid=$$ top="" cmd
+  while pid="$(ps -o ppid= -p "$pid" | tr -d ' ')" && [ -n "$pid" ] && [ "$pid" != 1 ] && [ "$pid" != 0 ]; do
+    cmd="$(ps -o command= -p "$pid")"
+    case "$cmd" in *"$FAKE_SCRIPT"*) top="$pid" ;; *) [ -n "$top" ] && break ;; esac
+  done
+  [ -n "$top" ] && kill "-$1" "$top"
+}
+mode="$(cat "$R/curl-kill" 2>/dev/null)"
+[ "$mode" = before ] && { kill_script KILL; sleep 1; exit 1; }
+[ "$mode" = term ] && { kill_script TERM; sleep 1; exit 1; }
 if [ $post = 0 ] || [ $marker = 0 ] || [ $cred = 0 ]; then echo "fake curl: post=$post marker=$marker cred=$cred" >&2; exit 64; fi
 n=$(ls "$R/sent" | wc -l | tr -d ' ')
 cat >"$R/sent/$((n + 1)).json"
@@ -103,6 +131,7 @@ echo '{"status":"sent"}' >"$out"
 [ -f "$R/curl-exit" ] && exit "$(cat "$R/curl-exit")"
 code="$(cat "$R/curl-code" 2>/dev/null || echo 202)"
 [ "$code" = 202 ] && echo "$n" >>"$R/accepted"
+[ "$mode" = after ] && { kill_script KILL; sleep 1; exit 1; }
 printf '%s' "$code"
 exit 0
 EOS
@@ -111,15 +140,15 @@ chmod +x "$root/bin/"*
 NOW=1800000000
 run() { # ticks at ALERT_NOW=$1, extra args after
   local t="$1"; shift
-  out="$(cd "$root/cwd" && env FAKE_ROOT="$root" PATH="$root/bin:$PATH" ALERT_NOW="$t" ALERT_STATE_DIR="$root/state" \
-    ALERT_TOKEN_HEADER_FILE="${HDR:-$root/header}" ALERT_MAILD_URL=http://127.0.0.1:1/x "$SCRIPT" "$@" 2>&1)"
+  out="$(cd "$root/cwd" && env FAKE_SCRIPT="$SCRIPT" FAKE_ROOT="$root" PATH="$root/bin:$PATH" ALERT_NOW="$t" ALERT_STATE_DIR="$root/state" \
+    TMPDIR="${RUN_TMPDIR:-${TMPDIR:-/tmp}}" ${RUN_ENV:+$RUN_ENV} ALERT_TOKEN_HEADER_FILE="${HDR:-$root/header}" ALERT_MAILD_URL=http://127.0.0.1:1/x "$SCRIPT" "$@" 2>&1)"
   rc=$?
 }
 states() { ls "$root/state" | grep -c '\.state$' || true; }
 states_all() { ls "$root/state" | wc -l | tr -d ' '; }
 acc() { if [ -f "$root/accepted" ]; then wc -l <"$root/accepted" | tr -d ' '; else echo 0; fi; }
 sent() { ls "$root/sent" | wc -l | tr -d ' '; }
-reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root/unit-journal" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
+reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
 subj() { jq -r .subject "$root/sent/$1.json"; }
 body() { jq -r .body "$root/sent/$1.json"; }
 expect() { # name want got
@@ -339,6 +368,79 @@ run $NOW; b="$(body 1)"
 expect "D9 under the server cap" 1 "$([ ${#b} -lt 7500 ] && echo 1 || echo 0)"
 case "$b" in *"line 0400"*) ok ;; *) bad "D9 newest line cut" ;; esac
 case "$b" in *"reset-failed g.service"*) ok ;; *) bad "D9 closing line cut" ;; esac
+
+# E11 the unit named to journalctl -u is the incident's unit
+reset; failed_unit alpha.service "T1"; run $NOW
+case "$(grep '^journalctl unit' "$root/calls")" in "journalctl unit alpha.service") ok ;; *) bad "E11 journalctl -u: $(grep '^journalctl unit' "$root/calls")" ;; esac
+
+# E1 a corrupt state file is set aside; the others still mail; the sweep does not abort
+reset; failed_unit ok.service "T1"
+printf 'key=payment\nkind=payment\nname=payment\nfirst=1\nmailed=0\n' >"$root/state/aaaa.state"      # no last_seen
+printf 'key=x\nkind=unit\nname=x.service\nfirst=abc\nlast_seen=1\nmailed=0\n' >"$root/state/bbbb.state"  # first not numeric
+printf 'key=y\nmailed=0\n' >"$root/state/cccc.state"                                                          # one line
+run $NOW; expect "E1 rc" 1 $rc; expect "E1 the good one mailed" 1 "$(acc)"
+for c in aaaa bbbb cccc; do [ -f "$root/state/$c.corrupt" ] && [ ! -f "$root/state/$c.state" ] && ok || bad "E1 $c not set aside"; done
+case "$out" in *"syntax error"*|*"value too great"*) bad "E1 arithmetic error: $out" ;; *) ok ;; esac
+case "$out" in *"<3>"*) ok ;; *) bad "E1 no err line" ;; esac
+run $((NOW + 300)); expect "E1 quiet next tick" 1 "$(acc)"; expect "E1 corrupt files kept" 3 "$(ls "$root/state" | grep -c '\.corrupt$')"
+
+# E2 an unreadable state file is left as it is; the others still mail
+if [ "$(id -u)" != 0 ]; then
+  reset; failed_unit a.service "T1"; run $NOW; expect "E2 first" 1 "$(acc)"
+  f="$(ls "$root/state"/*.state)"; before="$(cat "$f")"; chmod 000 "$f"
+  failed_unit b.service "T1"; run $((NOW + 300)); chmod 600 "$f"
+  expect "E2 other mailed" 2 "$(acc)"; expect "E2 rc" 1 $rc
+  expect "E2 file intact" "$before" "$(cat "$f")"
+  expect "E2 not set aside" 0 "$(ls "$root/state" | grep -c '\.corrupt$')"
+fi
+
+# E3 T1 still unmailed when T2 of the same unit appears: both are mailed
+reset; failed_unit b.service "T1"; echo 500 >"$root/curl-code"; run $NOW
+printf 'T2' >"$root/ts.b.service"; run $((NOW + 300)); expect "E3 two states" 2 "$(states)"
+rm "$root/curl-code"; run $((NOW + 600)); expect "E3 both mailed" 2 "$(acc)"
+expect "E3 T1 gone, T2 kept" 1 "$(states)"
+
+# E4 the combined mail is retried after a failed send
+reset; failed_unit a.service "T1"; echo 7 >"$root/curl-exit"; run $NOW
+rm "$root/failed"; run $((NOW + 300)); run $((NOW + 600)); expect "E4 none yet" 0 "$(acc)"; expect "E4 kept" 1 "$(states)"
+rm "$root/curl-exit"; run $((NOW + 900)); expect "E4 one combined mail" 1 "$(acc)"; expect "E4 gone" 0 "$(states_all)"
+
+# E5 a second sweep while the lock is held does nothing
+reset; failed_unit a.service "T1"
+( flock 9; sleep 4 ) 9>"$root/state/.lock" & lockpid=$!
+sleep 1; run $NOW; expect "E5 rc" 0 $rc; expect "E5 no mail" 0 "$(sent)"; expect "E5 no state" 0 "$(states)"
+wait $lockpid; run $((NOW + 300)); expect "E5 runs once the lock is free" 1 "$(acc)"
+
+# E6 a kill after the state write and before the send: the next tick mails it
+reset; failed_unit a.service "T1"; echo before >"$root/curl-kill"; run $NOW
+expect "E6 nothing accepted" 0 "$(acc)"; expect "E6 state on file" 1 "$(states)"
+case "$(cat "$root/state"/*.state)" in *mailed=0*) ok ;; *) bad "E6 not pending" ;; esac
+rm "$root/curl-kill"; run $((NOW + 300)); expect "E6 mailed next tick" 1 "$(acc)"
+
+# E7 a kill between the accepted send and the mark: one duplicate, no more
+reset; failed_unit a.service "T1"; echo after >"$root/curl-kill"; run $NOW
+expect "E7 the send was accepted" 1 "$(acc)"
+rm "$root/curl-kill"; run $((NOW + 300)); expect "E7 one duplicate" 2 "$(acc)"
+run $((NOW + 600)); expect "E7 then quiet" 2 "$(acc)"
+
+# E8 a TERM during a send leaves no temp directory behind
+reset; mkdir -p "$root/tmpd"; rm -rf "$root/tmpd"/*; failed_unit a.service "T1"; echo term >"$root/curl-kill"
+RUN_TMPDIR="$root/tmpd" run $NOW
+expect "E8 temp dir removed" 0 "$(ls "$root/tmpd" | wc -l | tr -d ' ')"
+
+# E9 stale temp files and orphan evidence are swept; a state's evidence is not
+reset; failed_unit a.service "T1"; run $NOW
+touch "$root/state/.tmp.abc123" "$root/state/deadbeef.evidence"
+run $((NOW + 300))
+[ ! -e "$root/state/.tmp.abc123" ] && ok || bad "E9 stale temp kept"
+[ ! -e "$root/state/deadbeef.evidence" ] && ok || bad "E9 orphan evidence kept"
+expect "E9 live evidence kept" 1 "$(ls "$root/state" | grep -c '\.evidence$')"
+
+# E10 a tick stops sending when its budget is used up, leaving the rest pending
+reset; failed_unit a.service "T1"; failed_unit b.service "T1"
+RUN_ENV="ALERT_SEND_BUDGET_SECS=0" run $NOW
+expect "E10 rc" 1 $rc; expect "E10 no curl" 0 "$(grep -c '^curl' "$root/calls" 2>/dev/null || true)"; expect "E10 both pending" 2 "$(states)"
+run $((NOW + 300)); expect "E10 next tick sends both" 2 "$(acc)"
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
