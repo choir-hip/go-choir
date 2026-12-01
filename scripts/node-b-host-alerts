@@ -10,14 +10,28 @@
 #   2. a model provider that refused payment, from the gateway's journal line
 #      "the Jev judgment provider refused payment (402, insufficient credits)".
 # Each is an incident with a key: "unit:<name>:<time it entered failed>" (a new
-# failure of the same unit is a new incident) or "payment". One state file per
-# incident under $ALERT_STATE_DIR:
-#   first sight        mail, then record; the record is written only after maild
-#                      answered 202, so a failed send is retried on the next tick
+# failure of the same unit is a new incident) or "payment". THE STATE FILE IS
+# THE INCIDENT. One file per incident under $ALERT_STATE_DIR, named by the
+# sha256 of its key, holding key, kind, name, since, first, last_seen and
+# mailed (0 until maild accepts the first alert, then the time of the last
+# accepted mail); a sibling .evidence file holds the journal lines captured
+# when the incident was first seen. The evidence is the only thing that can
+# scroll away, so it is written down at first sight, before any mail:
+#   first sight        write the state file (mailed=0), then send from it. A
+#                      mail that maild does not accept leaves the file pending
+#                      and every later tick retries it, from the file, however
+#                      long maild stays down and whatever the journal now says
 #   still there        silence until 24 h after the last mail, then one "still
 #                      failing" reminder per 24 h
-#   gone               one "recovered" mail, then the record is deleted
-# The payment incident ends after 30 minutes with no refusal line.
+#   gone               if the owner was mailed: one "recovered" mail; if not
+#                      (it opened and cleared while maild was refusing): one
+#                      combined mail saying it happened, since when, and that
+#                      it is already clear. The file is deleted after a 202.
+# The payment incident is gone after 30 minutes with no refusal line seen
+# (last_seen in its file); a unit incident is gone when the unit is no longer
+# listed failed. A read that fails (systemctl, journalctl, the time a unit
+# entered failed) closes nothing and opens nothing: it logs at err, exits
+# nonzero and leaves every file as it is.
 # The mail goes through maild's host-internal route; the recipient is maild's
 # own configuration (MAILD_ALERT_TO), never this script's. A send that does not
 # get 202 is logged at priority err ("<3>") and the script exits nonzero.
@@ -25,6 +39,9 @@
 #   node-b-host-alerts          one sweep (what the timer runs)
 #   node-b-host-alerts test     send one [TEST] mail through the real route
 #
+# Accepted limits: delivery is at least once (if maild sends and dies before it
+# answers 202, the next tick sends again); a unit that fails and recovers, or
+# is restarted into health, between two ticks is never seen.
 # Not covered, named gaps: go-choir-host-disk-alarm exits 0 and only writes
 # journal lines, so a low disk does not mail; a unit that is down without
 # being failed (stopped, or a timer that never fires) does not mail.
@@ -40,6 +57,7 @@ REMIND_SECS="${ALERT_REMIND_SECS:-86400}"
 PAYMENT_WINDOW="${ALERT_PAYMENT_WINDOW:-10min}"
 PAYMENT_QUIET_SECS="${ALERT_PAYMENT_QUIET_SECS:-1800}"
 TAIL_LINES="${ALERT_TAIL_LINES:-15}"
+TAIL_BYTES="${ALERT_TAIL_BYTES:-5000}"
 PAYMENT_PATTERN='refused payment'
 
 now() { if [ -n "${ALERT_NOW:-}" ]; then echo "$ALERT_NOW"; else date +%s; fi; }
@@ -99,68 +117,88 @@ send_mail() {
   return 0
 }
 
-fname() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+# state_name KEY: the file name for an incident, independent of what the key holds.
+state_name() { printf '%s.state' "$(printf '%s' "$1" | sha)"; }
 
 # field FILE NAME: the value of NAME= in a state or incident file.
 field() { sed -n "s/^$2=//p" "$1" | head -n 1; }
+# set_field FILE NAME VALUE: replace one line, atomically.
+set_field() {
+  local tmp
+  tmp="$(mktemp "$STATE_DIR/.tmp.XXXXXX")" || return 1
+  { grep -v "^$2=" "$1"; printf '%s=%s\n' "$2" "$3"; } >"$tmp" && mv "$tmp" "$1"
+}
+evidence_of() { printf '%s' "${1%.state}.evidence"; }
 
-unit_tail() { journalctl -u "$1" -n "$TAIL_LINES" --no-pager -o short-iso 2>/dev/null | redact; }
 # PAY_LINES: the gateway's refusal lines of the last window, set once per sweep.
 PAY_LINES=""
+capture_evidence() { # observed-file
+  case "$(field "$1" kind)" in
+    unit) journalctl -u "$(field "$1" name)" -n "$TAIL_LINES" --no-pager -o short-iso 2>/dev/null | redact | tail -c "$TAIL_BYTES" ;;
+    payment) printf '%s\n' "$PAY_LINES" | sed '/^$/d' | tail -n 5 | redact | tail -c "$TAIL_BYTES" ;;
+  esac
+}
 
-# incident_body FILE KIND: the mail body for a first sight or a reminder.
-incident_body() {
-  local f="$1" kind="$2" name since lines
+incident_title() { # state-file kind(alert|reminder|recovered|combined)
+  local what
+  case "$(field "$1" kind)" in
+    unit) what="unit $(field "$1" name) failed" ;;
+    payment) what="a model provider refused payment (credits)" ;;
+  esac
+  case "$2" in
+    reminder) printf 'still failing: %s' "$what" ;;
+    recovered) printf 'recovered: %s' "$what" ;;
+    combined) printf '%s, already cleared' "$what" ;;
+    *) printf '%s' "$what" ;;
+  esac
+}
+
+incident_body() { # state-file kind
+  local f="$1" kind="$2" name since ev first
+  name="$(field "$f" name)"; since="$(field "$f" since)"; first="$(iso "$(field "$f" first)")"
+  ev="$(cat "$(evidence_of "$f")" 2>/dev/null)"
+  [ -n "$ev" ] || ev="<no journal lines were captured>"
   case "$(field "$f" kind)" in
     unit)
-      name="$(field "$f" name)"; since="$(field "$f" since)"
-      printf 'The host unit %s has ended failed.\nIt entered the failed state at: %s\n' "$name" "$since"
-      [ "$kind" = reminder ] && printf 'This incident was first reported %s; it has not cleared.\n' "$(iso "$(field "$f" first)")"
-      printf '\nLast %s journal lines of the unit (credentials redacted):\n\n%s\n' "$TAIL_LINES" "$(unit_tail "$name")"
-      printf '\nAfter fixing: systemctl reset-failed %s\n' "$name"
+      case "$kind" in
+        combined) printf 'The host unit %s ended failed (it entered the failed state at %s, first seen %s) and is already clear, or was replaced by a newer failure. This is the only mail for that failure: maild did not accept earlier attempts, so you were not told while it lasted.\n' "$name" "$since" "$first" ;;
+        recovered) printf 'The host unit %s is no longer failed. It had been failed since %s (first seen %s).\n' "$name" "$since" "$first" ;;
+        *) printf 'The host unit %s has ended failed.\nIt entered the failed state at: %s\n' "$name" "$since"
+           [ "$kind" = reminder ] && printf 'First seen %s; it has not cleared.\n' "$first" ;;
+      esac
+      printf '\nJournal lines of the unit when it was first seen, newest last (credentials redacted):\n\n%s\n' "$ev"
+      [ "$kind" = alert ] || [ "$kind" = reminder ] && printf '\nAfter fixing: systemctl reset-failed %s\n' "$name"
       ;;
     payment)
-      printf 'A model provider refused payment (HTTP 402, insufficient credits). Calls to it are held until the credits are restored.\n'
-      printf 'First seen by this sweeper: %s\n' "$(iso "$(field "$f" first)")"
-      lines="$(printf '%s\n' "$PAY_LINES" | sed '/^$/d' | tail -n 5 | redact)"
-      printf '\nRecent gateway journal lines (%s, credentials redacted):\n\n%s\n' "$GATEWAY_UNIT" "${lines:-<none in the last $PAYMENT_WINDOW; the incident is still open until 30 minutes pass without one>}"
+      case "$kind" in
+        combined) printf 'A model provider refused payment (HTTP 402, insufficient credits), first seen %s, and the refusals have stopped. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" ;;
+        recovered) printf 'The provider has not refused payment for 30 minutes. First seen %s.\n' "$first" ;;
+        *) printf 'A model provider refused payment (HTTP 402, insufficient credits). Calls to it are held until the credits are restored.\nFirst seen: %s\n' "$first" ;;
+      esac
+      printf '\nGateway journal lines (%s, newest last, credentials redacted):\n\n%s\n' "$GATEWAY_UNIT" "$ev"
       ;;
   esac
+  return 0
 }
 
-incident_title() {
-  case "$(field "$1" kind)" in
-    unit) printf 'unit %s failed' "$(field "$1" name)" ;;
-    payment) printf 'a model provider refused payment (credits)' ;;
-  esac
-}
+drop_incident() { rm -f "$1" "$(evidence_of "$1")"; }
 
-write_state() { # FILE KIND_OF_INCIDENT_FILE first last_mail last_seen
-  local dest="$1" src="$2" tmp
-  tmp="$(mktemp "$STATE_DIR/.tmp.XXXXXX")" || return 1
-  {
-    echo "kind=$(field "$src" kind)"
-    echo "name=$(field "$src" name)"
-    echo "since=$(field "$src" since)"
-    echo "first=$3"
-    echo "last_mail=$4"
-    echo "last_seen=$5"
-  } >"$tmp" && mv "$tmp" "$dest"
-}
+# mail_incident STATE KIND: send one mail built from the state file; 0 only on 202.
+mail_incident() { send_mail "$(incident_title "$1" "$2")" "$(incident_body "$1" "$2")"; }
 
 sweep() {
-  local rc=0 t cur f n u ts key base line st o a b rest
-  local units_ok=1 payment_ok=1 jout
+  local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed
+  local units_ok=1 payment_ok=1
   t="$(now)"
   mkdir -p "$STATE_DIR" || { err "cannot create $STATE_DIR"; return 1; }
   cur="$(mktemp -d)" || { err "cannot make a temporary directory"; return 1; }
   trap 'rm -rf "$cur"' RETURN
   : >"$cur/skipped"
 
-  # 1. failed units. A failed read closes nothing: units_ok=0 keeps every unit incident as it is.
-  local list
-  if ! list="$(systemctl list-units --failed --plain --no-legend --no-pager 2>&1)"; then
-    err "systemctl list-units --failed failed: $(printf '%s' "$list" | head -c 200 | tr '\n' ' ')"
+  # 1. observe the units. A failed read closes nothing: units_ok=0 keeps every unit incident as it is.
+  if ! list="$(systemctl list-units --failed --plain --no-legend --no-pager 2>"$cur/systemctl.err")"; then
+    err "systemctl list-units --failed failed: $(head -c 200 "$cur/systemctl.err" | tr '\n' ' ')"
     rc=1; units_ok=0; list=""
   fi
   while IFS= read -r line; do
@@ -179,11 +217,10 @@ sweep() {
       continue
     fi
     key="unit:$u:$ts"
-    printf 'kind=unit\nname=%s\nsince=%s\nkey=%s\n' "$u" "$ts" "$key" >"$cur/$(fname "$key").state"
+    printf 'key=%s\nkind=unit\nname=%s\nsince=%s\n' "$key" "$u" "$ts" >"$cur/$(state_name "$key")"
   done <<<"$list"
 
-  # 2. a model provider's refusal of payment (one journal read; a failed read closes nothing)
-  local seen=0
+  # 2. observe the payment refusal (one journal read; a failed read closes nothing)
   if jout="$(journalctl -u "$GATEWAY_UNIT" --since "-$PAYMENT_WINDOW" --no-pager -o short-iso 2>&1)"; then
     PAY_LINES="$(printf '%s\n' "$jout" | grep -F "$PAYMENT_PATTERN")"
     [ -n "$PAY_LINES" ] && seen=1
@@ -191,63 +228,81 @@ sweep() {
     err "journalctl for $GATEWAY_UNIT failed: $(printf '%s' "$jout" | head -c 200 | tr '\n' ' ')"
     rc=1; payment_ok=0
   fi
-  st="$STATE_DIR/payment.state"
+  st="$STATE_DIR/$(state_name payment)"
   if [ "$seen" = 1 ]; then
-    printf 'kind=payment\nname=payment\nsince=%s\nkey=payment\n' "$(iso "$t")" >"$cur/payment.state"
-    if [ -f "$st" ]; then write_state "$st" "$st" "$(field "$st" first)" "$(field "$st" last_mail)" "$t"; fi
+    printf 'key=payment\nkind=payment\nname=payment\nsince=%s\n' "$(iso "$t")" >"$cur/$(state_name payment)"
   elif [ -f "$st" ]; then
-    local last_seen; last_seen="$(field "$st" last_seen)"
-    if [ "$payment_ok" = 0 ] || [ $((t - ${last_seen:-0})) -lt "$PAYMENT_QUIET_SECS" ]; then
-      printf 'kind=payment\nname=payment\nsince=\nkey=payment\n' >"$cur/payment.state"
+    # still open: a failed read, or fewer than the quiet period since the last refusal seen
+    if [ "$payment_ok" = 0 ] || [ $((t - $(field "$st" last_seen))) -lt "$PAYMENT_QUIET_SECS" ]; then
+      printf 'key=payment\nkind=payment\nname=payment\ncarried=1\n' >"$cur/$(state_name payment)"
     fi
   fi
 
-  # new and continuing incidents
+  # 3. the record: every observed incident is on file before anything is sent
   for f in "$cur"/*.state; do
     [ -e "$f" ] || continue
     base="$(basename "$f")"; st="$STATE_DIR/$base"
     if [ ! -f "$st" ]; then
-      if send_mail "$(incident_title "$f")" "$(incident_body "$f" first)"; then
-        write_state "$st" "$f" "$t" "$t" "$t" || { err "cannot write $st"; rc=1; }
-        info "alerted: $(incident_title "$f")"
-      else
-        rc=1
-      fi
-    else
-      local last_mail; last_mail="$(field "$st" last_mail)"
-      if [ $((t - ${last_mail:-0})) -ge "$REMIND_SECS" ]; then
-        if send_mail "still failing: $(incident_title "$f")" "$(incident_body "$st" reminder)"; then
-          write_state "$st" "$st" "$(field "$st" first)" "$t" "$(field "$st" last_seen)" || { err "cannot write $st"; rc=1; }
-          info "reminded: $(incident_title "$f")"
-        else
-          rc=1
-        fi
+      capture_evidence "$f" >"$(evidence_of "$st")"
+      {
+        echo "key=$(field "$f" key)"; echo "kind=$(field "$f" kind)"; echo "name=$(field "$f" name)"
+        echo "since=$(field "$f" since)"; echo "first=$t"; echo "last_seen=$t"; echo "mailed=0"
+      } >"$st.tmp" && mv "$st.tmp" "$st" || { err "cannot write $st"; rc=1; rm -f "$st.tmp"; continue; }
+      info "recorded: $(incident_title "$st" alert)"
+    elif [ -z "$(field "$f" carried)" ]; then
+      set_field "$st" last_seen "$t" || rc=1
+      # a refusal still unmailed keeps its newest lines
+      if [ "$(field "$st" kind)" = payment ] && [ "$(field "$st" mailed)" = 0 ]; then
+        capture_evidence "$f" >"$(evidence_of "$st")"
       fi
     fi
   done
 
-  # incidents that are gone
+  # 4. send from the files: pending ones until maild accepts, reminders after 24 h
+  for f in "$cur"/*.state; do
+    [ -e "$f" ] || continue
+    st="$STATE_DIR/$(basename "$f")"
+    [ -f "$st" ] || continue
+    mailed="$(field "$st" mailed)"; mailed="${mailed:-0}"
+    if [ "$mailed" = 0 ]; then
+      if mail_incident "$st" alert; then
+        set_field "$st" mailed "$t" || rc=1
+        info "alerted: $(incident_title "$st" alert)"
+      else
+        rc=1
+      fi
+    elif [ $((t - mailed)) -ge "$REMIND_SECS" ]; then
+      if mail_incident "$st" reminder; then
+        set_field "$st" mailed "$t" || rc=1
+        info "reminded: $(incident_title "$st" alert)"
+      else
+        rc=1
+      fi
+    fi
+  done
+
+  # 5. incidents that are gone
   for st in "$STATE_DIR"/*.state; do
     [ -e "$st" ] || continue
     base="$(basename "$st")"
     [ -e "$cur/$base" ] && continue
+    mailed="$(field "$st" mailed)"; mailed="${mailed:-0}"
     if [ "$(field "$st" kind)" = unit ]; then
       # an unread unit list, or an unread unit, says nothing about the incident
       [ "$units_ok" = 1 ] || continue
       n="$(field "$st" name)"
       grep -Fqx "$n" "$cur/skipped" && continue
       if grep -Fqx "name=$n" "$cur"/*.state 2>/dev/null; then
-        # the unit failed again at a new time: this record is replaced, but only
-        # once the new incident's record exists (its mail was accepted)
-        for o in "$STATE_DIR"/*.state; do
-          [ "$o" != "$st" ] && [ -e "$o" ] && grep -Fqx "name=$n" "$o" && { rm -f "$st"; break; }
-        done
-        continue
+        # the unit failed again at a new time. The newer incident is already on
+        # file (step 3). If the owner was told about this one, it is replaced;
+        # if not, it still gets its one combined mail.
+        if [ "$mailed" != 0 ]; then drop_incident "$st"; continue; fi
       fi
     fi
-    if send_mail "recovered: $(incident_title "$st")" "$(printf 'This incident has cleared.\n%s\nFirst reported: %s\n' "$(incident_title "$st")" "$(iso "$(field "$st" first)")")"; then
-      rm -f "$st"
-      info "recovered: $(incident_title "$st")"
+    if [ "$mailed" != 0 ]; then o=recovered; else o=combined; fi
+    if mail_incident "$st" "$o"; then
+      info "$o: $(incident_title "$st" alert)"
+      drop_incident "$st"
     else
       rc=1
     fi
