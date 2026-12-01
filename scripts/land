@@ -89,13 +89,11 @@ if [ -z "${LAND_STAGE_DIR:-}" ]; then
   stage=$(mktemp -d "${TMPDIR:-/tmp}/land-stage.XXXXXX") || exit 1
   echo $$ >"$stage/.stage-owner" || exit 1
   src=$(cd "$(dirname "$0")" && pwd -P)
-  cp "$src/land" "$stage/land" && { cp "$src/gates" "$stage/gates" 2>/dev/null || true; cp "$src/check-app-compiles" "$stage/check-app-compiles" 2>/dev/null || true; cp "$src/check-shared-code-tests" "$stage/check-shared-code-tests" 2>/dev/null || true; }
-  cp "$src/land-timing.sh" "$stage/land-timing.sh" 2>/dev/null || true
-  # What decides whether a CI run is green for landing: the required-jobs program and its table, and the classifier
-  # that names the lanes a change touches (the plan job's own), staged like the gates so checking out main cannot change them.
-  cp "$src/ci-required-jobs" "$stage/ci-required-jobs" 2>/dev/null || true
-  cp "$src/../.github/ci-required-jobs" "$stage/ci-required-jobs.tsv" 2>/dev/null || true
-  mkdir -p "$stage/ci" && cp "$src/../.github/scripts/ci-impact-classify" "$src/../.github/scripts/ci-docs-like-paths" "$stage/ci/" 2>/dev/null || true
+  cp "$src/land" "$stage/land" || exit 1
+  # What else a landing needs from its own checkout (the gates, the CI checks, the required-jobs table and the
+  # classifier), in the layout scripts/land-stage.sh describes. A missing file is not fatal here: the Actions verify
+  # refuses at its start, naming it.
+  [ -f "$src/land-stage.sh" ] && { . "$src/land-stage.sh"; land_stage_copy "$src" "$stage"; }
   LAND_STAGE_DIR=$stage exec bash "$stage/land" "$@"
 fi
 # A LAND_STAGE_DIR the caller set is not trusted: it must be a stage this script made
@@ -107,6 +105,15 @@ if [ -z "$_opid" ] || ! kill -0 "$_opid" 2>/dev/null \
   exit 2
 fi
 SELF_DIR=$LAND_STAGE_DIR
+# The files an Actions verify judges by must be in this stage: a missing one is refused at the start (below), by name,
+# and never reported later as "different".
+land_need_ci_files() {
+  local f missing=""
+  for f in ci-required-jobs ci-required-jobs.tsv ci/ci-impact-classify ci/ci-docs-like-paths; do
+    [ -s "$SELF_DIR/$f" ] || missing="$missing $f"
+  done
+  [ -z "$missing" ] || { result "refused reason=stage"; die "this lander's stage (${SELF_DIR}) lacks${missing}, which the Actions verify judges by (a stale copy of scripts/land-queue, or a checkout without them); nothing pushed. Run scripts/land from a checkout that has them, or choose --verify vm or --local"; }
+}
 # The result of this run for scripts/land-queue: a line printed for people, and the
 # same line written to the file named by LAND_RESULT_FILE. The variable is unset
 # at once, so no build, gate, test or hook this script runs can see the path; the
@@ -151,6 +158,11 @@ POLL_FAILS=${LAND_POLL_FAILS:-90}
 HEAVY="internal/agentcore internal/textureowner internal/store"
 
 die() { echo "land: $*" >&2; exit 1; }
+# An Actions result that cannot be decided: nothing is pushed to main; the caller chooses a fallback.
+actions_unknown() {
+  echo "land: GitHub Actions: $1. Nothing pushed to main. To use a fallback you choose it: scripts/land --verify vm ${LANES[*]}   (the build VM $VM)   or   scripts/land --local ${LANES[*]}   (this machine); or run the same command again." >&2
+  result "refused reason=actions"; exit 5
+}
 say() { echo "land: $*"; }
 
 # select_packages <from-ref> [to-ref]: print the test plan for the diff <from>..<to>
@@ -255,6 +267,7 @@ if [ "$LOCAL" = 1 ]; then
   VERIFY=local
 fi
 [ "$VERIFY" != local ] || LOCAL=1
+[ "$VERIFY" != actions ] || land_need_ci_files
 [ "${#LANES[@]}" -gt 0 ] || { result "refused reason=usage"; die "usage: scripts/land [--dry-run] [--no-push] [--local | --verify actions|vm|host|local] <branch-or-sha>..."; }
 
 lt_init land "$(IFS=,; echo "${LANES[*]}")"; lt_step guards
@@ -529,8 +542,7 @@ run_suites_actions() {
   case "$appear$wait" in *[!0-9]*|'') result "refused reason=usage"; die "LAND_ACTIONS_APPEAR and LAND_ACTIONS_WAIT must be whole seconds" ;; esac
   sha=$(git rev-parse HEAD); short=$(git rev-parse --short=10 HEAD); br="land-verify/$short-$$-$(date +%s)"
   lt_step "suites: actions preflight"
-  unknown() { echo "land: GitHub Actions: $1. Nothing pushed to main. To use a fallback you choose it: scripts/land --verify vm ${LANES[*]}   (the build VM $VM)   or   scripts/land --local ${LANES[*]}   (this machine); or run the same command again." >&2
-              result "refused reason=actions"; exit 5; }
+  unknown() { actions_unknown "$1"; }
   # wait_run <id> <seconds-label>: poll until the run finishes; sets st concl url; unknown on gh failure, another sha or time out.
   wait_run() {
     local id=$1 w0; w0=$(date +%s); fails=0
@@ -557,10 +569,6 @@ run_suites_actions() {
     # The change's file list goes to a file first: a failed git diff is unknown, never an empty list that requires fewer jobs.
     ff=$(mktemp "${TMPDIR:-/tmp}/land-files.XXXXXX")
     git diff --name-only --no-renames "$BASE" HEAD >"$ff" 2>/dev/null || { rm -f "$jf" "$ff"; unknown "git could not list the files this change touches"; }
-    # The table the lander judges by was staged from the caller's checkout; a landed tree that carries a different one is not judged by it.
-    if git cat-file -e "HEAD:.github/ci-required-jobs" 2>/dev/null && ! git show "HEAD:.github/ci-required-jobs" 2>/dev/null | cmp -s - "$SELF_DIR/ci-required-jobs.tsv"; then
-      rm -f "$jf" "$ff"; unknown "the tree being landed has a different .github/ci-required-jobs than the one this lander was started from; rebase the lane onto origin/main and run scripts/land from it"
-    fi
     JOBS_WHY=$(python3 -I "$SELF_DIR/ci-required-jobs" --classifier "$SELF_DIR/ci/ci-impact-classify" --sha "$sha" --jobs "$jf" --table "$SELF_DIR/ci-required-jobs.tsv" <"$ff" 2>&1); rc=$?
     rm -f "$jf" "$ff"
     case "$rc" in 0) return 0 ;; 1) return 1 ;; *) unknown "run $1 finished but the required jobs could not be decided: $JOBS_WHY" ;; esac
@@ -634,8 +642,17 @@ run_suites_local() {
 }
 
 # ---------------------------------------------- 4+5. verify (one attempt)
+# actions_table_check: the required-jobs table this lander judges by (staged from the caller's checkout) must be the one
+# the tree being landed carries. It needs only HEAD, so it runs before anything is pushed or waited for.
+actions_table_check() {
+  [ "$VERIFY" = actions ] || return 0
+  if git cat-file -e "HEAD:.github/ci-required-jobs" 2>/dev/null && ! git show "HEAD:.github/ci-required-jobs" 2>/dev/null | cmp -s - "$SELF_DIR/ci-required-jobs.tsv"; then
+    actions_unknown "the tree being landed has a different .github/ci-required-jobs than the one this lander was started from; rebase the lane onto origin/main and run scripts/land from it"
+  fi
+}
 verify() { # $1 = run suites (1/0)
   local t out=/tmp/none
+  actions_table_check
   out=$(mktemp "${TMPDIR:-/tmp}/land-step.XXXXXX")
   if [ "$DOCS" = 0 ]; then
     lt_step build; say "go build ./..."; go build ./... >"$out" 2>&1 || fail_step "go build ./..." "$out"

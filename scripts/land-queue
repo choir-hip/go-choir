@@ -122,10 +122,9 @@ if [ -z "${LAND_QUEUE_STAGE:-}" ]; then
   echo $$ >"$stage/.stage-owner" || exit 1
   src=$(cd "$(dirname "$0")" && pwd -P)
   cp "$0" "$stage/land-queue" && cp "$src/land" "$stage/land" || exit 1
-  cp "$src/gates" "$stage/gates" 2>/dev/null || true
-  cp "$src/check-app-compiles" "$stage/check-app-compiles" 2>/dev/null || true
-  cp "$src/check-shared-code-tests" "$stage/check-shared-code-tests" 2>/dev/null || true
-  cp "$src/land-timing.sh" "$stage/land-timing.sh" 2>/dev/null || true
+  # The rest of what scripts/land stages from its own directory (gates, CI checks, the required-jobs table and the
+  # classifier) is staged here in the layout scripts/land-stage.sh states, so that the land run from this stage finds it.
+  [ -f "$src/land-stage.sh" ] && { . "$src/land-stage.sh"; land_stage_copy "$src" "$stage"; }
   LAND_QUEUE_STAGE=$stage exec bash "$stage/land-queue" "$@"
 fi
 # A LAND_QUEUE_STAGE the caller set is not trusted: it must be a stage this script made.
