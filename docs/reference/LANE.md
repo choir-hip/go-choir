@@ -38,7 +38,12 @@ splitting and sets it aside, and does not wait for CI between pushes (it runs in
 a lane of its own, `land-queue-<pid>-<epoch>`, made and removed with `lane`, and
 never resets a tree given with `--tree`);
 `--serial` lands one at a time, each waiting for the last one's CI and staging,
-for lanes that each need a deployed proof). We do not use `lane merge` or `lane push`: the landing loop is `scripts/land`.
+for lanes that each need a deployed proof). Both run the suites on GitHub Actions by default
+(the train is pushed to a `land-verify/<sha>-<pid>-<time>` branch, CI runs there with no deploy, and the
+same sha goes to main; a single lane already on top of main whose own `lane/**` push has a green run is
+pushed as it is). `--verify vm` (the build VM) and `--local` are fallbacks the caller chooses: when
+Actions is unreachable or the run is unknown the script exits 5 and prints the two commands. A push to
+`lane/<name>` starts CI on that lane (the same checks, no deploy). We do not use `lane merge` or `lane push`: the landing loop is `scripts/land`.
 
 ## Rules
 

@@ -240,10 +240,10 @@ echo "no --local on /bin/bash (empty LANDFLAGS under set -u)"
 if /bin/bash -c 'set -u; A=(); : "${A[@]}"' 2>/dev/null; then ok "(this bash tolerates an empty array; the case below is not discriminating)"
 else ok "/bin/bash here fails on an empty array under set -u, so the case below is real"; fi
 lane nl1 x/nl1.txt 1
-out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_VM=nonexistent.invalid LAND_QUEUE_LOGS=$T/logs-nl /bin/bash "$QUEUE" nl1 2>&1); rc=$?
+out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_ACTIONS_GH=false LAND_QUEUE_LOGS=$T/logs-nl /bin/bash "$QUEUE" nl1 2>&1); rc=$?
 hasnt "no unbound variable" "unbound variable" "$out"
-expect "the VM is unreachable: queue exit 1" 1 $rc
-has "land ran and the queue said why it stopped" "refused (reason=vm)" "$out"
+expect "Actions is unreachable (no flag, the default): queue exit 1" 1 $rc
+has "land ran and the queue said why it stopped" "refused (reason=actions)" "$out"
 expect "nothing of nl1 on main" 0 "$(mainlog | grep -c nl1)"
 
 echo "forged output cannot steer the queue"

@@ -32,6 +32,15 @@
 #   each lane waits for the case "queue": lane 2's push waits on lane 1's green
 #     last one's CI+deploy  (LAND_QUEUE_GREEN), both land; a red lane 1 stops
 #     before starting       lane 2 before its push, exit 1
+#   --verify actions        cases "actions": a fake gh answers for the CI run. Green only
+#                           for status completed and conclusion success, and then the
+#                           SAME sha is pushed to main and land-verify/* deleted; failure,
+#                           cancelled, skipped, neutral are red (exit 1, main untouched);
+#                           gh failing, no run for the sha, a run for another sha, a run
+#                           that never finishes, are UNKNOWN (exit 5, "refused
+#                           reason=actions", main untouched, branch kept); --local with
+#                           --verify actions, and an unknown --verify value, are refused;
+#                           a moved main is re-verified on Actions, docs-only move or not.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 LAND=$here/land
@@ -215,7 +224,7 @@ expect "main moves twice: nothing of the train pushed" 0 "$(git --git-dir="$O" l
 git fetch -q origin main
 lane laneVM c/c.go 'package c
 func C() int { return 11 }'
-out=$(cd "$W" && LAND_VM=nonexistent.invalid "$LAND" laneVM 2>&1); rc=$?
+out=$(cd "$W" && LAND_VM=nonexistent.invalid "$LAND" --verify vm laneVM 2>&1); rc=$?
 expect "VM unreachable: exit 4" 4 $rc
 case "$out" in *"--local"*) ok "hint names --local";; *) bad "VM hint" "$out";; esac
 
@@ -320,6 +329,314 @@ expect "the landing succeeds with a skipped lane" 0 $rc
 case "$out" in *"land: landed: laneR1; remove it with: (cd /nonexistent && lane rm laneR1 --force)"*) ok "a landed lane gets its removal command";; *) bad "removal command" "$out";; esac
 case "$out" in *"laneS1 was not fully landed here"*"do not remove it"*) ok "a skipped lane gets a do-not-remove line";; *) bad "do-not-remove line" "$out";; esac
 expect "nothing was removed: the branch, the tree and its file are there" "laneR1 stray" "$(git -C "$M" rev-parse --verify -q laneR1 >/dev/null && echo laneR1) $(cat "$T/lw-r1/stray.txt")"
+
+# --verify actions: a fake gh stands in for GitHub. `run list --branch B` prints "<id> <sha of
+# origin's B>" once the branch exists (FAKE_NORUN=1: nothing; FAKE_OTHERSHA=1: a different sha;
+# FAKE_LISTFAIL=1: fails); `run view` answers FAKE_STATUS/FAKE_CONCL (FAKE_INPROG=N: N polls of in_progress first).
+echo "actions verify"
+cat >"$T/fakegh" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$T/gh.calls"
+case "$1 $2" in
+  "run list")
+    [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1
+    case "$*" in *" --commit "*)
+      c=""; prev=""; for a in "$@"; do [ "$prev" = --commit ] && c=$a; prev=$a; done
+      [ -n "${FAKE_LANE_RUN:-}" ] || exit 0
+      echo "$c" >"$T/cand.sha"; echo "4300 $FAKE_LANE_RUN"; exit 0 ;; esac
+    case "$*" in *"max // 0"*) echo "${FAKE_MAXID:-0}"; exit 0 ;; esac
+    [ "${FAKE_NORUN:-0}" = 1 ] && exit 0
+    br=""; prev=""; for a in "$@"; do [ "$prev" = --branch ] && br=$a; prev=$a; done
+    sha=$(git --git-dir="$O" rev-parse -q --verify "refs/heads/$br" 2>/dev/null) || exit 0
+    [ "${FAKE_OTHERSHA:-0}" = 1 ] && sha=$(printf 'f%.0s' $(seq 40))
+    echo "$sha" >"$T/cand.sha"; echo "4242 $sha" ;;
+  "run view")
+    case "$*" in *"select("*) echo "  job go-test: failure"; exit 0 ;; esac
+    case "$*" in *jobs*)
+      [ "${FAKE_JOBS_FAIL:-0}" = 1 ] && exit 1
+      # every job any lane can require, each success unless its name starts with a prefix in FAKE_JOBS_SKIP (| separated)
+      { echo "Plan CI Lanes"; echo "Docs Truth Check"; echo "Go Vet + Test + Build"; echo "Heresy Detector"; echo "Vocabulary Gates"
+        echo "Go Vet + Build"; echo "Go Test (scale, isolated load-sensitive tests)"; echo "Desk Protocol Lock"; echo "Package Modularity"
+        echo "Build Frontend"; echo "Autoradio Shared-Code Tests"; echo "Receipts Index Swap Script"; echo "Boot Prune Unit Ordering"; echo "Guest Floor Digest Is Commit-Free"
+        for i in 0 1 2 3 4 5 6 7; do echo "Go Test (race, non-runtime shard $i)"; echo "Go Test (race, agentcore/textureowner shard $i)"; done; } |
+      while IFS= read -r n; do
+        c=success; IFS='|' read -ra sk <<<"${FAKE_JOBS_SKIP:-}"
+        for p in "${sk[@]}"; do [ -n "$p" ] && case "$n" in "$p"*) c=skipped ;; esac; done
+        printf '%s\t%s\n' "$n" "$c"
+      done; exit 0 ;; esac
+    sha=$(cat "$T/cand.sha" 2>/dev/null)
+    { [ "${FAKE_OTHERSHA:-0}" = 1 ] || [ "${FAKE_VIEW_OTHERSHA:-0}" = 1 ]; } && sha=$(printf 'f%.0s' $(seq 40))
+    n=$(cat "$T/gh.inprog" 2>/dev/null || echo 0)
+    if [ "$n" -lt "${FAKE_INPROG:-0}" ]; then echo $((n+1)) >"$T/gh.inprog"; printf 'in_progress\t\thttps://example/runs/4242\t%s\n' "$sha"; exit 0; fi
+    printf '%s\t%s\thttps://example/runs/4242\t%s\n' "${FAKE_STATUS:-completed}" "${FAKE_CONCL-success}" "$sha" ;;
+  *) exit 2 ;;
+esac
+FAKE
+chmod +x "$T/fakegh"
+export LAND_ACTIONS_GH=$T/fakegh LAND_ACTIONS_APPEAR=3 LAND_ACTIONS_WAIT=4
+cand_branches() { git --git-dir="$O" for-each-ref --format='%(refname:short)' 'refs/heads/land-verify/*' | tr '\n' ' '; }
+alane() { git fetch -q origin main; lane "$1" c/c.go "package c
+func C() int { return $2 }"; git checkout -q --detach "$base"; }
+act() { rm -f "$T/gh.calls" "$T/gh.inprog"; out=$(cd "$W" && "$LAND" "$@" 2>&1); rc=$?; }
+
+alane laneAx1 41
+before=$(git --git-dir="$O" rev-parse main)
+act --verify actions laneAx1
+expect "actions: green run lands" 0 $rc
+after=$(git --git-dir="$O" rev-parse main)
+case "$out" in *"CI run 4242 succeeded"*) ok "green run named";; *) bad "green message" "$out";; esac
+expect "actions: main got exactly one commit" 1 "$(git --git-dir="$O" rev-list --count "$before..$after")"
+expect "actions: the sha on main is the sha CI ran" "$(cat "$T/cand.sha")" "$after"
+cb=$(sed -n 's/^run list .*--branch \(land-verify\/[^ ]*\) .*/\1/p' "$T/gh.calls" | head -1)
+case "$cb" in land-verify/[0-9a-f]*-[0-9]*-[0-9]*) ok "the candidate branch name carries the sha, the pid and the time";; *) bad "candidate branch name" "$cb";; esac
+expect "actions: the candidate branch is gone after the push" "" "$(cand_branches)"
+case "$out" in *"suites run: on GitHub Actions"*) ok "plan says where the suites run";; *) bad "plan line" "$out";; esac
+
+alane laneAx2 42
+FAKE_INPROG=2 act --verify actions laneAx2
+expect "actions: a run still in progress is waited for, then green" 0 $rc
+
+for c in failure cancelled skipped neutral timed_out action_required stale ""; do
+  alane "laneAxR$c" 50; cur=$(git --git-dir="$O" rev-parse main)
+  FAKE_CONCL=$c act --verify actions "laneAxR$c"
+  expect "actions: conclusion '$c' is red, exit 1" 1 $rc
+  expect "actions: conclusion '$c' pushed nothing to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+  expect "actions: conclusion '$c' leaves no candidate branch" "" "$(cand_branches)"
+done
+case "$out" in *"STEP FAILED"*|*"nothing pushed to main"*) ok "red names the run";; *) bad "red message" "$out";; esac
+
+alane laneAxU 60; cur=$(git --git-dir="$O" rev-parse main)
+FAKE_LISTFAIL=1 act --verify actions laneAxU
+expect "actions: gh failing is unknown, exit 5" 5 $rc
+expect "actions: gh failing pushed nothing to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+case "$out" in *"scripts/land --verify vm"*"scripts/land --local"*) ok "unknown names the fallbacks";; *) bad "unknown message" "$out";; esac
+FAKE_NORUN=1 act --verify actions laneAxU
+expect "actions: no run for the sha is unknown, exit 5" 5 $rc
+case "$out" in *"no CI run appeared"*) ok "the appear timeout is named";; *) bad "appear message" "$out";; esac
+expect "actions: unknown pushed nothing to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+expect "actions: an unknown result leaves the branch for inspection" 1 "$(cand_branches | wc -w | tr -d ' ')"
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+FAKE_OTHERSHA=1 act --verify actions laneAxU
+expect "actions: a run listed for another sha is unknown, exit 5" 5 $rc
+case "$out" in *"no CI run appeared"*) ok "a run of another sha never counts as appeared";; *) bad "other sha (list)" "$out";; esac
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+FAKE_VIEW_OTHERSHA=1 act --verify actions laneAxU
+expect "actions: a run whose view shows another sha is unknown, exit 5" 5 $rc
+case "$out" in *"is for ffff"*"not "*) ok "the headSha check in the run view names both shas";; *) bad "other sha (view)" "$out";; esac
+expect "actions: a view for another sha pushed nothing to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+FAKE_MAXID=5000 act --verify actions laneAxU
+expect "actions: a stale run (id <= the highest before the push) is ignored: unknown, exit 5" 5 $rc
+case "$out" in *"no CI run appeared"*) ok "the stale run never counted";; *) bad "stale run" "$out";; esac
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+FAKE_STATUS=in_progress FAKE_CONCL= act --verify actions laneAxU
+expect "actions: a run that never finishes is unknown, exit 5" 5 $rc
+case "$out" in *"did not finish within 4s"*) ok "the wait timeout is named, and is not the appear timeout";; *) bad "wait message" "$out";; esac
+case "$out" in *"no CI run appeared"*) bad "wait timeout reported as appear" "$out";; *) ok "wait timeout is not the appear timeout";; esac
+expect "actions: never finishing pushed nothing to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+rf=$T/actions.result; rm -f "$rf"
+out=$(cd "$W" && FAKE_LISTFAIL=1 LAND_RESULT_FILE=$rf "$LAND" --verify actions laneAxU 2>&1)
+expect "actions: unknown writes 'refused reason=actions'" "refused reason=actions" "$(head -n1 "$rf")"
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+
+act --verify actions --local laneAxU; expect "actions: --local with --verify actions refused" 1 $rc
+act --verify vm2 laneAxU; expect "actions: an unknown --verify value refused" 1 $rc
+act --verify; expect "actions: --verify with no value refused" 1 $rc
+act --verify=actions --no-push laneAxU
+expect "actions: --no-push verifies on Actions and pushes nothing" 0 $rc
+expect "actions: --no-push pushed nothing to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+expect "actions: --no-push asked gh for the run" "yes" "$(grep -q '^run view' "$T/gh.calls" && echo yes || echo no)"
+expect "actions: --no-push leaves no candidate branch" "" "$(cand_branches)"
+# two invocations never share a branch name
+act --verify actions --no-push laneAxU; b1=$(sed -n 's/^run list .*--branch \(land-verify\/[^ ]*\) .*/\1/p' "$T/gh.calls" | head -1)
+act --verify actions --no-push laneAxU; b2=$(sed -n 's/^run list .*--branch \(land-verify\/[^ ]*\) .*/\1/p' "$T/gh.calls" | head -1)
+[ -n "$b1" ] && [ "$b1" != "$b2" ] && ok "two runs of one commit use two branch names" || bad "branch names" "$b1" "$b2"
+# a kept branch of an unknown run is untouched by the next run
+FAKE_NORUN=1 act --verify actions laneAxU; kept=$(cand_branches)
+act --verify actions --no-push laneAxU
+expect "actions: an earlier run's kept branch survives a later run" "$kept" "$(cand_branches)"
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+# docs-only: no suites, so nothing goes to Actions
+git fetch -q origin main; lane laneAxD docs/ax.md 'docs'; git checkout -q --detach "$base"
+act --verify actions laneAxD
+expect "actions: a docs-only train lands without a CI run" 0 $rc
+expect "actions: a docs-only train never called gh" "" "$(cat "$T/gh.calls" 2>/dev/null)"
+
+# main moves after the verify: a code move reruns on Actions, a docs move does not
+alane laneAxM1 71; resetmover
+out=$(cd "$W" && LAND_HOOK_AFTER_VERIFY="bash $T/mover.sh 1 docs/mv.md" "$LAND" --verify actions laneAxM1 2>&1); rc=$?
+expect "actions: main moves by docs only: lands" 0 $rc
+expect "actions: a docs-only move reruns on Actions too (the pushed sha is the verified sha)" 2 "$(printf '%s\n' "$out" | grep -c 'CI run 4242 succeeded')"
+git fetch -q origin main
+expect "actions: after a rebase the sha on main is the sha of the last CI run" "$(cat "$T/cand.sha")" "$(git --git-dir="$O" rev-parse main)"
+alane laneAxM2 72; resetmover
+out=$(cd "$W" && LAND_HOOK_AFTER_VERIFY="bash $T/mover.sh 1 a/a.go" "$LAND" --verify actions laneAxM2 2>&1); rc=$?
+expect "actions: main moves by code: lands" 0 $rc
+expect "actions: the sha on main is the sha of the last CI run (code move)" "$(cat "$T/cand.sha")" "$(git --git-dir="$O" rev-parse main)"
+expect "actions: a code move reruns on Actions (two green runs)" 2 "$(printf '%s\n' "$out" | grep -c 'CI run 4242 succeeded')"
+expect "actions: no candidate branch is left behind" "" "$(cand_branches)"
+
+
+# a run that finished with success is green for landing only if the jobs the change requires RAN (a skipped job is not a pass)
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneGo1 internal/q/q.go 'package q
+func Q() int { return 1 }'; git checkout -q --detach "$base"; cur=$(git --git-dir="$O" rev-parse main)
+FAKE_JOBS_SKIP="Go Test|Go Vet + Build" act laneGo1
+expect "required jobs: success at the top with the Go jobs skipped is not green (exit 1)" 1 $rc
+case "$out" in *"not green for landing"*"Go Vet + Build"*"skipped"*) ok "required jobs: the skipped Go jobs are named";; *) bad "skipped go jobs message" "$out";; esac
+expect "required jobs: nothing was pushed to main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+expect "required jobs: the candidate branch is gone" "" "$(cand_branches)"
+FAKE_JOBS_SKIP="Go Test (race, non-runtime shard 3)" act laneGo1
+expect "required jobs: one skipped shard is not green either" 1 $rc
+FAKE_JOBS_FAIL=1 act laneGo1
+expect "required jobs: gh cannot read the jobs: unknown, exit 5" 5 $rc
+expect "required jobs: unknown pushed nothing" "$cur" "$(git --git-dir="$O" rev-parse main)"
+expect "required jobs: an unknown verdict keeps the candidate branch" 1 "$(cand_branches | wc -w | tr -d ' ')"
+case "$out" in *"is kept on origin"*"$(cand_branches | tr -d ' ')"*) ok "required jobs: the kept branch is named";; *) bad "kept branch name" "$out";; esac
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+# the direct shortcut: a lane run that is success with the Go jobs skipped is not taken; the candidate is tried, and it is judged the same
+FAKE_LANE_RUN="completed success" FAKE_JOBS_SKIP="Go Test|Go Vet + Build" act laneGo1
+expect "required jobs: a lane run with the Go jobs skipped does not stand for the lane (exit 1 after the candidate)" 1 $rc
+case "$out" in *"lane's own run 4300 succeeded but is not green for landing"*"pushing candidate"*) ok "required jobs: the lane run was refused, then a candidate was pushed";; *) bad "lane run refused" "$out";; esac
+expect "required jobs: the lane's sha is not on main" "$cur" "$(git --git-dir="$O" rev-parse main)"
+FAKE_LANE_RUN="completed success" act laneGo1
+expect "required jobs: a lane run whose Go jobs ran lands the lane as it is" 0 $rc
+# a change with no Go work: the Go jobs may be skipped, the lanes it touches must have run
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneNoGo frontend/src/x.js 'export const x = 1'; git checkout -q --detach "$base"
+FAKE_JOBS_SKIP="Go Test|Go Vet + Build|Desk Protocol|Autoradio" act laneNoGo
+expect "required jobs: no Go work, Go jobs skipped, the frontend jobs ran: green and lands" 0 $rc
+expect "required jobs: a landing with no Go package still got an Actions run" "yes" "$(grep -q '^run view' "$T/gh.calls" && echo yes || echo no)"
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneNoGo2 frontend/src/y.js 'export const y = 1'; git checkout -q --detach "$base"; cur=$(git --git-dir="$O" rev-parse main)
+FAKE_JOBS_SKIP="Build Frontend" act laneNoGo2
+expect "required jobs: the frontend change needs the frontend jobs: skipped is not green" 1 $rc
+expect "required jobs: nothing pushed for it" "$cur" "$(git --git-dir="$O" rev-parse main)"
+# a script-only change (no Go, no frontend): still a run, with the always-required jobs
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneScript scripts/tool.sh '#!/bin/sh'; git checkout -q --detach "$base"
+act laneScript
+expect "required jobs: a script-only landing gets an Actions run and lands" 0 $rc
+expect "required jobs: ... and gh was asked" "yes" "$(grep -q '^run view' "$T/gh.calls" && echo yes || echo no)"
+
+# a signal ends the run through the exit handler: lock and stage released, the candidate kept and named
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneSig c/sig.go 'package c
+var Sig = 1'; git checkout -q --detach "$base"
+mkdir -p "$T/sigtmp"; rm -f "$T/gh.inprog"
+( cd "$W" && TMPDIR="$T/sigtmp" FAKE_STATUS=in_progress FAKE_CONCL= LAND_ACTIONS_WAIT=120 exec "$LAND" --verify actions laneSig >"$T/sig.out" 2>&1 ) &
+spid=$!
+n=0; until [ -n "$(cand_branches)" ] || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
+sleep 2
+kill -TERM "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; src=$?
+expect "signal: SIGTERM ends the run with 143" 143 $src
+gdir=$(git -C "$W" rev-parse --absolute-git-dir)
+expect "signal: the tree's lock is released" "no" "$([ -e "$gdir/land.lock" ] && echo yes || echo no)"
+expect "signal: the stage directory is removed" "0" "$(ls -d "$T"/sigtmp/land-stage.* 2>/dev/null | wc -l | tr -d ' ')"
+expect "signal: the candidate branch is kept on origin" 1 "$(cand_branches | wc -w | tr -d ' ')"
+case "$(cat "$T/sig.out")" in *"is kept on origin"*"$(cand_branches | tr -d ' ')"*) ok "signal: the kept branch is named";; *) bad "kept branch message" "$(cat "$T/sig.out")";; esac
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+# a second run can take the tree after the signal
+act --verify actions --no-push laneSig
+expect "signal: the tree can be used again" 0 $rc
+
+# --dry-run stops before anything is pushed; --no-push verifies (a candidate, deleted afterwards) and stops
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneDry c/dry.go 'package c
+var Dry = 1'; git checkout -q --detach "$base"
+act --dry-run laneDry
+expect "dry-run: exit 0" 0 $rc
+expect "dry-run: no candidate branch was pushed" "" "$(cand_branches)"
+expect "dry-run: gh was never called" "" "$(cat "$T/gh.calls" 2>/dev/null)"
+act --no-push laneDry
+expect "no-push: verifies on Actions (gh asked for the run)" "yes" "$(grep -q '^run view' "$T/gh.calls" && echo yes || echo no)"
+expect "no-push: the candidate is deleted afterwards" "" "$(cand_branches)"
+
+# the required-jobs table the lander judges by was staged from its own checkout: a landed tree with another one is unknown
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneTab .github/ci-required-jobs 'always	exact	1	Plan CI Lanes'; git checkout -q --detach "$base"; cur=$(git --git-dir="$O" rev-parse main)
+act laneTab
+expect "table: a landed tree with a different required-jobs table is unknown (exit 5)" 5 $rc
+case "$out" in *"different .github/ci-required-jobs"*) ok "table: the message says why";; *) bad "table message" "$out";; esac
+expect "table: nothing pushed" "$cur" "$(git --git-dir="$O" rev-parse main)"
+git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*' | while read -r r; do git --git-dir="$O" update-ref -d "$r"; done
+git fetch -q origin main; base=$(git rev-parse origin/main)
+git checkout -q -B laneTab2 "$base" 2>/dev/null; mkdir -p .github; cp "$here/../.github/ci-required-jobs" .github/ci-required-jobs; G add -A; G commit -q -m "lane laneTab2"; git checkout -q --detach "$base"
+act laneTab2
+expect "table: the same table is judged by it and lands" 0 $rc
+
+# have_work refuses a DOCS that is not 0 or 1 (a non-docs train must never skip its verification)
+hw=$(sed -n '/^have_work() {/,/^}/p' "$LAND")
+out=$(bash -c 'die() { echo "$*" >&2; exit 1; }; result() { :; }; PKGS_ALL=""; GH=0; FE=0; VERIFY=actions; DOCS=; '"$hw"'; have_work' 2>&1); rc=$?
+expect "have_work: an empty DOCS is refused, not read as docs-only" 1 $rc
+case "$out" in *"DOCS is ''"*) ok "have_work: names the bad value";; *) bad "have_work message" "$out";; esac
+out=$(bash -c 'die() { echo "$*" >&2; exit 1; }; result() { :; }; PKGS_ALL=""; GH=0; FE=0; VERIFY=actions; DOCS=0; '"$hw"'; have_work' 2>&1); rc=$?
+expect "have_work: DOCS=0 on Actions is work" 0 $rc
+out=$(bash -c 'die() { echo "$*" >&2; exit 1; }; result() { :; }; PKGS_ALL=""; GH=0; FE=0; VERIFY=actions; DOCS=1; '"$hw"'; have_work' 2>&1); rc=$?
+expect "have_work: DOCS=1 is no work" 1 $rc
+
+# the default is Actions; the fallbacks are chosen, never taken
+alane laneAxDef 81; cur=$(git --git-dir="$O" rev-parse main)
+act laneAxDef --no-push
+expect "default verify is Actions (no flag): gh was asked" "yes" "$(grep -q '^run view' "$T/gh.calls" && echo yes || echo no)"
+LAND_VM=nonexistent.invalid act --verify host laneAxDef; expect "--verify host is the build VM (unreachable here: exit 4)" 4 $rc
+LAND_VM=nonexistent.invalid act --verify vm laneAxDef; expect "--verify vm is the build VM (unreachable here: exit 4)" 4 $rc
+act --verify local --no-push laneAxDef; expect "--verify local runs the suites here" 0 $rc
+case "$out" in *"suites run: locally"*) ok "--verify local says it runs locally";; *) bad "local line" "$out";; esac
+expect "--verify local never asked gh" "" "$(cat "$T/gh.calls" 2>/dev/null)"
+FAKE_LISTFAIL=1 act laneAxDef
+expect "default verify with gh failing: unknown, exit 5" 5 $rc
+case "$out" in *"scripts/land --verify vm laneAxDef"*"scripts/land --local laneAxDef"*) ok "unknown prints the exact fallback commands";; *) bad "fallback commands" "$out";; esac
+
+# a single lane already on top of origin/main with a finished green push run of its own sha: no candidate
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneDir c/c.go 'package c
+func C() int { return 91 }'; lanesha=$(git rev-parse laneDir); git checkout -q --detach "$base"
+FAKE_LANE_RUN="completed success" act laneDir
+expect "direct: a green lane run lands the lane as it is" 0 $rc
+expect "direct: main is the lane's own sha, not a new one" "$lanesha" "$(git --git-dir="$O" rev-parse main)"
+expect "direct: no candidate branch was pushed" "" "$(cand_branches)"
+case "$out" in *"landing its 1 commit(s) unchanged"*"no candidate"*) ok "direct: says so";; *) bad "direct message" "$out";; esac
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneDir2 c/c.go 'package c
+func C() int { return 92 }'; lanesha=$(git rev-parse laneDir2); git checkout -q --detach "$base"
+FAKE_LANE_RUN="in_progress " FAKE_INPROG=2 act laneDir2
+expect "direct: a lane run in progress is waited for" 0 $rc
+expect "direct: main is the lane's own sha after the wait" "$lanesha" "$(git --git-dir="$O" rev-parse main)"
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneDir3 c/c.go 'package c
+func C() int { return 93 }'; lanesha=$(git rev-parse laneDir3); git checkout -q --detach "$base"
+FAKE_LANE_RUN="completed failure" act laneDir3
+expect "direct: a failed lane run means a candidate (which here is green)" 0 $rc
+case "$out" in *"pushing candidate land-verify/"*) ok "direct: a failed lane run is not reused";; *) bad "failed lane run" "$out";; esac
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneDir4 c/c.go 'package c
+func C() int { return 94 }'; lanesha=$(git rev-parse laneDir4); git checkout -q --detach "$base"
+act laneDir4
+case "$out" in *"pushing candidate land-verify/"*) ok "direct: no lane run means a candidate";; *) bad "no lane run" "$out";; esac
+# a lane not on top of main is cherry-picked (a new sha) and goes through a candidate, whatever its own run says
+git checkout -q -B laneOld "$base~1" 2>/dev/null; mkdir -p c; printf 'package c\nvar Old = 1\n' >c/old.go; G add -A; G commit -q -m "lane laneOld"; oldsha=$(git rev-parse laneOld); git checkout -q --detach "$base"
+FAKE_LANE_RUN="completed success" act laneOld
+expect "direct: a lane behind main lands through a candidate" 0 $rc
+case "$out" in *"landing its"*"unchanged"*) bad "a lane behind main was landed unchanged" "$out";; *) ok "direct: a lane behind main is not landed unchanged";; esac
+# two lanes are a train: no shortcut
+git fetch -q origin main
+lane laneT1 c/t1.go 'package c
+var T1 = 1'
+lane laneT2 c/t2.go 'package c
+var T2 = 1'
+git checkout -q --detach "$base"
+FAKE_LANE_RUN="completed success" act --no-push laneT1 laneT2
+case "$out" in *"unchanged"*) bad "a two-lane train took the shortcut" "$out";; *) ok "direct: two lanes are never the shortcut";; esac
+
+unset LAND_ACTIONS_GH LAND_ACTIONS_APPEAR LAND_ACTIONS_WAIT
+
+# land-queue passes --verify (both spellings) to land: an unknown value is refused by land
+out=$(cd "$W" && bash "$here/land-queue" --local --verify=bogus --tree "$W" laneAxU 2>&1); rc=$?
+case "$out" in *"unknown flag"*) bad "queue --verify=" "$out";; *"reason=usage"*) ok "queue passes --verify=value through";; *) bad "queue --verify=" "$out";; esac
+out=$(cd "$W" && bash "$here/land-queue" --verify bogus --tree "$W" laneAxU 2>&1); rc=$?
+case "$out" in *"unknown flag"*) bad "queue --verify" "$out";; *"reason=usage"*) ok "queue passes --verify value through";; *) bad "queue --verify" "$out";; esac
 
 # guards
 out=$(cd "$M" && "$LAND" --dry-run laneA 2>&1); rc=$?

@@ -14,7 +14,12 @@ on:
         required: false
         default: false
   push:
-    branches: [main]
+    # land-verify/** is a landing candidate (the lander's verify-on-Actions mode) and
+    # lane/** is a builder's lane: the same checks as main, and nothing that deploys.
+    # Every job that deploys, publishes or reads a deploy secret is gated to
+    # github.ref == main; the contract is in .github/scripts/ci-workflow-contract-test.
+    # lane/land-* are the lander's build-VM transfer refs, not lanes: no run for them.
+    branches: [main, 'land-verify/**', 'lane/**', '!lane/land-*']
   pull_request:
     branches: [main]
 
@@ -26,6 +31,11 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Read-only unless a job says otherwise: a push to a lane or a landing candidate gets a token that cannot
+# write, whatever the repository's default for the token is. (ci-workflow-deploy-guard requires this.)
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -91,6 +101,24 @@ jobs:
               ;;
             push)
               before="$PUSH_BEFORE"
+              # A landing candidate (land-verify/**) or a lane (lane/**) is a train on top of
+              # main: plan against its merge-base with main (the same range the
+              # landing's own plan uses). If the base cannot be found, every
+              # lane runs. It never reads the live staging host.
+              if [[ "$GITHUB_REF" == refs/heads/land-verify/* || "$GITHUB_REF" == refs/heads/lane/* ]]; then
+                deployed=""
+                if git fetch --no-tags --depth=200 origin main "$AFTER" >/dev/null 2>&1; then
+                  deployed="$(git merge-base origin/main "$AFTER" 2>/dev/null || true)"
+                fi
+                if [[ -z "$deployed" ]]; then
+                  force_all=true
+                  before=""
+                  echo "Plan base: no merge-base with main for the candidate or lane; running every lane"
+                else
+                  before="$deployed"
+                  echo "Plan base: candidate merge-base with main $deployed"
+                fi
+              fi
               # On main, plan against the live staging commit (deploy-impact's
               # base), not the push's own before: a docs push that superseded a
               # queued code run must still test and deploy that code
@@ -141,6 +169,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME_FULL: ${{ github.ref }}
           GO_SELECTED: ${{ steps.classify.outputs.go }}
           HIGH_RISK_RACE: ${{ steps.classify.outputs.high_risk_race }}
           SAMPLED_RACE: ${{ steps.classify.outputs.sampled_race }}
@@ -150,12 +179,13 @@ jobs:
           # it always runs the Go lanes under -race when Go is selected.
           if [[ "$HIGH_RISK_RACE" == "true" ]] || \
              [[ "$EVENT_NAME" == "pull_request" && "$GO_SELECTED" == "true" ]] || \
+             [[ "$EVENT_NAME" == "push" && ("$GITHUB_REF_NAME_FULL" == refs/heads/land-verify/* || "$GITHUB_REF_NAME_FULL" == refs/heads/lane/*) && "$GO_SELECTED" == "true" ]] || \
              [[ "$EVENT_NAME" == "push" && "$GO_SELECTED" == "true" && "$SAMPLED_RACE" == "true" ]]; then
             race_selected=true
           fi
           echo "race_selected=$race_selected" >> "$GITHUB_OUTPUT"
 
-      - name: Find a green pull-request run of this exact commit (prove once)
+      - name: Find a green pull-request or landing-candidate run of this exact commit (prove once)
         # Prove once (docs/design/ci-prove-once-2026-10-24.md): a push to main
         # whose exact commit a green pull-request run already tested (the run's
         # lanes and base checked through the API) skips the Go test lanes.
@@ -189,6 +219,8 @@ jobs:
           .github/scripts/build-sboms-differential-test
           .github/scripts/verify-sbom-candidate-test
           .github/scripts/ci-workflow-contract-test
+          .github/scripts/ci-workflow-deploy-guard-test
+          .github/scripts/ci-required-jobs-test
           .github/scripts/deploy-impact-classify-test
           .github/scripts/deploy-workflow-contract-test
           .github/scripts/deploy-base-select-test

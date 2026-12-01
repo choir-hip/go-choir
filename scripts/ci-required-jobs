@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Which CI jobs must have run before a commit counts as verified, decided in one place.
+
+The table is .github/ci-required-jobs (lane, match, count, job name). A run is green for landing only
+when it finished with success AND every job the commit's change requires is present with conclusion
+success: a skipped job is not success. The lanes a change requires come from ci-impact-classify run on
+the change's file list, the classifier the plan job itself uses.
+
+  scripts/ci-required-jobs --classifier <ci-impact-classify> --sha <sha> --jobs <file> [--table <table>]
+      reads the change's file names on stdin; <file> has one "<job name><TAB><conclusion>" per line.
+      exit 0 all required jobs succeeded, 1 something required is missing, skipped or red (each named),
+      2 it could not decide (unreadable table, classifier failed).
+
+scripts/ci-find-green-pr-run imports load() and check() for the lanes always and go.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_TABLE = os.path.join(HERE, "..", ".github", "ci-required-jobs")
+LANES = ("always", "non_docs", "go", "frontend", "mobile", "receipts_swap", "guest_unit", "sbom")
+
+
+class Undecided(Exception):
+    pass
+
+
+def load(path=DEFAULT_TABLE):
+    rows = []
+    try:
+        text = open(path).read()
+    except OSError as err:
+        raise Undecided("cannot read the required-jobs table %s: %s" % (path, err))
+    for n, line in enumerate(text.split("\n"), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        f = line.split("\t")
+        if len(f) != 4 or f[0] not in LANES or f[1] not in ("exact", "prefix") or not re.fullmatch(r"[0-9]+", f[2]) or not f[3]:
+            raise Undecided("%s line %d is not lane<TAB>exact|prefix<TAB>count<TAB>name: %r" % (path, n, line))
+        rows.append((f[0], f[1], int(f[2]), f[3]))
+    if not rows:
+        raise Undecided("%s has no rows" % path)
+    return rows
+
+
+def check(rows, lanes, jobs):
+    """jobs: iterable of (name, conclusion). Returns the problems (empty: every required job succeeded)."""
+    jobs = list(jobs)
+    problems = []
+    for lane, kind, want, name in rows:
+        if lane not in lanes:
+            continue
+        hit = [(n, c) for n, c in jobs if (n == name if kind == "exact" else n.startswith(name))]
+        ok = {n for n, c in hit if c == "success"}
+        if len(ok) != want:
+            seen = sorted({"%s=%s" % (n, c or "none") for n, c in hit})
+            problems.append("%s: need %d successful '%s'%s, have %d (%s)" % (
+                lane, want, name.strip(" ("), "*" if kind == "prefix" else "", len(ok), ", ".join(seen)[:300] or "absent"))
+    return problems
+
+
+def lanes_of(classifier, sha, files):
+    try:
+        proc = subprocess.run([classifier, "--sha", sha], input="\n".join(files) + "\n", capture_output=True,
+                              text=True, timeout=60, env=dict(os.environ, CI_FORCE_ALL="false"))
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise Undecided("the classifier did not run: %s" % err)
+    if proc.returncode != 0:
+        raise Undecided("the classifier failed: %s" % proc.stderr.strip()[:200])
+    out = dict(l.split("=", 1) for l in proc.stdout.splitlines() if re.fullmatch(r"[a-z_]+=[a-z0-9-]*", l))
+    lanes = {"always"}
+    for lane in LANES[1:]:
+        if lane not in out:
+            raise Undecided("the classifier did not report %s" % lane)
+        if out[lane] not in ("true", "false"):
+            raise Undecided("the classifier reported %s=%r, not true or false" % (lane, out[lane]))
+        if out[lane] == "true":
+            lanes.add(lane)
+    return lanes
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--classifier", required=True)
+    ap.add_argument("--sha", required=True)
+    ap.add_argument("--jobs", required=True)
+    ap.add_argument("--table", default=DEFAULT_TABLE)
+    a = ap.parse_args(argv)
+    try:
+        rows = load(a.table)
+        files = [l for l in sys.stdin.read().split("\n") if l]
+        lanes = lanes_of(a.classifier, a.sha, files)
+        jobs = []
+        for line in open(a.jobs).read().split("\n"):
+            if line:
+                name, _, concl = line.partition("\t")
+                jobs.append((name, concl))
+    except (Undecided, OSError) as err:
+        print("ci-required-jobs: cannot decide: %s" % err, file=sys.stderr)
+        return 2
+    problems = check(rows, lanes, jobs)
+    if problems:
+        print("ci-required-jobs: the run is not green for landing (lanes %s):" % ",".join(sorted(lanes)), file=sys.stderr)
+        for p in problems:
+            print("  " + p, file=sys.stderr)
+        return 1
+    print("ci-required-jobs: every required job succeeded (lanes %s)" % ",".join(sorted(lanes)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -365,4 +365,12 @@ if [[ -n "$unpinned" ]]; then
   exit 1
 fi
 
+# A landing candidate (a push to land-verify/**) and a lane (lane/**) run the checks and never
+# deploy, publish, read a deploy secret or cancel a main run: the workflow is read as YAML by
+# ci-workflow-deploy-guard, and ci-workflow-deploy-guard-test shows each way to break that is refused.
+"$root/.github/scripts/ci-workflow-deploy-guard" "$ci"
+"$root/.github/scripts/ci-workflow-deploy-guard-test"
+# Candidates and lanes run the Go lanes under -race, as a pull request does.
+require "$ci" '("$GITHUB_REF_NAME_FULL" == refs/heads/land-verify/* || "$GITHUB_REF_NAME_FULL" == refs/heads/lane/*) && "$GO_SELECTED" == "true" ]]'
+
 echo "ci-workflow-contract: all tests passed"

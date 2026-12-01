@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Contract test for scripts/ci-required-jobs and .github/ci-required-jobs: a run is green for landing
+# only when the jobs its change requires ran and succeeded; a skipped job is not success.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+python3 -I - <<'PY'
+import os, subprocess, tempfile
+SCRIPT, CLASS = "scripts/ci-required-jobs", ".github/scripts/ci-impact-classify"
+SHA = "a" * 40
+
+def jobs(skip=(), drop=(), red=()):
+    names = ["Plan CI Lanes", "Docs Truth Check", "Go Vet + Test + Build", "Heresy Detector", "Vocabulary Gates",
+             "Go Vet + Build", "Go Test (scale, isolated load-sensitive tests)", "Desk Protocol Lock",
+             "Package Modularity", "Build Frontend", "Autoradio Shared-Code Tests",
+             "Receipts Index Swap Script", "Boot Prune Unit Ordering", "Guest Floor Digest Is Commit-Free"]
+    names += ["Go Test (race, non-runtime shard %d)" % i for i in range(8)]
+    names += ["Go Test (race, agentcore/textureowner shard %d)" % i for i in range(8)]
+    out = []
+    for n in names:
+        if any(n.startswith(d) for d in drop):
+            continue
+        c = "skipped" if any(n.startswith(s) for s in skip) else ("failure" if any(n.startswith(r) for r in red) else "success")
+        out.append("%s\t%s" % (n, c))
+    return "\n".join(out) + "\n"
+
+def run(files, jobtext, table=None, classifier=CLASS):
+    with tempfile.NamedTemporaryFile("w", delete=False) as f:
+        f.write(jobtext); jf = f.name
+    cmd = [SCRIPT, "--classifier", classifier, "--sha", SHA, "--jobs", jf]
+    if table:
+        cmd += ["--table", table]
+    r = subprocess.run(cmd, input="\n".join(files) + "\n", capture_output=True, text=True)
+    os.unlink(jf)
+    return r.returncode, r.stdout + r.stderr
+
+GO = ["internal/store/x.go"]
+rc, out = run(GO, jobs()); assert rc == 0, out
+# the blocking case: the run is green at the top but the Go jobs were skipped
+rc, out = run(GO, jobs(skip=("Go Test", "Go Vet + Build"))); assert rc == 1 and "Go Vet + Build" in out and "skipped" in out, out
+rc, out = run(GO, jobs(skip=("Go Test (race, non-runtime shard 3)",))); assert rc == 1 and "non-runtime" in out, out
+rc, out = run(GO, jobs(drop=("Go Test (race, agentcore",))); assert rc == 1 and "agentcore" in out, out
+rc, out = run(GO, jobs(skip=("Desk Protocol Lock",))); assert rc == 1, out
+rc, out = run(GO, jobs(red=("Go Test (scale",))); assert rc == 1, out
+rc, out = run(GO, jobs(skip=("Plan CI Lanes",))); assert rc == 1, out
+rc, out = run(GO, jobs(skip=("Go Vet + Test + Build",))); assert rc == 1, out
+rc, out = run(GO, jobs(skip=("Heresy Detector",))); assert rc == 1, out
+# the same Go jobs skipped is fine when the change has no Go work, and the frontend jobs are then required
+FE = ["frontend/src/a.js"]
+rc, out = run(FE, jobs(skip=("Go Test", "Go Vet + Build", "Desk Protocol Lock"))); assert rc == 0, out
+rc, out = run(FE, jobs(skip=("Build Frontend",))); assert rc == 1 and "frontend" in out, out
+rc, out = run(FE, jobs(skip=("Package Modularity",))); assert rc == 1, out
+# docs only: just the always lane
+rc, out = run(["docs/a.md"], jobs(skip=("Go Test", "Go Vet + Build", "Heresy", "Vocab", "Package", "Build Frontend", "Desk"))); assert rc == 0, out
+rc, out = run(["docs/a.md"], jobs(skip=("Docs Truth Check",))); assert rc == 1, out
+# mobile, receipts and guest lanes
+rc, out = run(["mobile/AutoradioLab/x.ts"], jobs(skip=("Autoradio",))); assert rc == 1, out
+rc, out = run(["scripts/receipts-index-swap"], jobs(skip=("Receipts",))); assert rc == 1, out
+# a change to the table or the workflow forces every lane the classifier names for CI changes
+rc, out = run([".github/workflows/ci.yml"], jobs(skip=("Go Test",))); assert rc == 1, out
+rc, out = run([".github/workflows/ci.yml"], jobs(skip=("Guest Floor",))); assert rc == 1 and "sbom" in out, out
+rc, out = run(["scripts/ci-required-jobs"], jobs(skip=("Go Test", "Go Vet + Build", "Desk"))); assert rc == 0, out   # the program is CI tooling: the plan job's tests run it
+# a classifier that answers anything but true or false for a lane is undecided, never false
+with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sh") as f:
+    f.write("#!/bin/sh\ncat >/dev/null\nfor l in non_docs go frontend mobile receipts_swap guest_unit sbom; do echo $l=maybe; done\n"); weird = f.name
+os.chmod(weird, 0o755)
+rc, out = run(GO, jobs(), classifier=weird); assert rc == 2 and "not true or false" in out, out
+with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sh") as f:
+    f.write("#!/bin/sh\ncat >/dev/null\necho go=true\n"); short = f.name
+os.chmod(short, 0o755)
+rc, out = run(GO, jobs(), classifier=short); assert rc == 2 and "did not report" in out, out
+os.unlink(weird); os.unlink(short)
+# The table and the workflow agree, both ways: every job the aggregate check needs (except the main-only
+# ones) has a row, under the lane its own `if:` is gated by, and every row names a job that exists.
+import copy, re, yaml
+MAIN_ONLY = {"base-packages-listed"}
+def head(name):
+    return str(name).split(" (")[0].strip()      # a templated name (the Go shards) is matched by what comes before " ("
+def agree(wf, table_text):
+    rows = [l.split("\t") for l in table_text.splitlines() if l and not l.startswith("#")]
+    jobs = wf["jobs"]
+    problems = []
+    for jname in jobs["check"]["needs"]:
+        if jname in MAIN_ONLY:
+            continue
+        job = jobs.get(jname)
+        if job is None:
+            problems.append("check needs %s, which is not a job" % jname); continue
+        gates = re.findall(r"needs\.plan\.outputs\.(\w+) == 'true'", str(job.get("if", "")))
+        lane = gates[0] if gates else "always"
+        if not any(r[0] == lane and head(r[3]) == head(job.get("name")) for r in rows):
+            problems.append("job %s (%s) has no row under lane %s" % (jname, job.get("name"), lane))
+    names = {head(j.get("name")) for j in jobs.values() if isinstance(j, dict)}
+    for r in rows:
+        if head(r[3]) not in names:
+            problems.append("the row '%s' names no job in the workflow" % r[3])
+    return problems
+wf = yaml.safe_load(open(".github/workflows/ci.yml"))
+table = open(".github/ci-required-jobs").read()
+assert agree(wf, table) == [], agree(wf, table)
+# removing a row, or a job, or moving a row to another lane, is refused
+for line in [l for l in table.splitlines() if l and not l.startswith("#")]:
+    h = head(line.split("\t")[3])
+    if h in ("Plan CI Lanes", "Go Vet + Test + Build", "Go Test") or "agentcore" in line:   # not in the check's needs, or sharing a row's head
+        continue
+    assert agree(wf, table.replace(line + "\n", "")) != [], "dropping the row %r is not noticed" % line
+moved = table.replace("sbom\texact\t1\tGuest Floor", "go\texact\t1\tGuest Floor")
+assert agree(wf, moved) != [], "a row under the wrong lane is not noticed"
+wf2 = copy.deepcopy(wf); del wf2["jobs"]["boot-prune-unit"]
+assert agree(wf2, table) != [], "a job removed from the workflow is not noticed"
+wf4 = copy.deepcopy(wf); wf4["jobs"]["check"]["needs"].append("govulncheck")
+assert agree(wf4, table) != [], "a job added to the aggregate check without a row is not noticed"
+wf5 = copy.deepcopy(wf); wf5["jobs"]["doccheck"]["name"] = "Docs Truth Check Renamed"
+assert agree(wf5, table) != [], "a renamed job whose row is stale is not noticed"
+print("ci-required-jobs: all tests passed")
+PY
