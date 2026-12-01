@@ -145,6 +145,10 @@ assert_output skills-go-file $'skills/throughline/check/main.go\n' \
 assert_output dev-scripts-only $'scripts/land\nscripts/system_briefing.py\nscripts/probes/x.sh\nscripts/prove-autoradio-turns\n' \
   'docs_only=true' 'non_docs=false' 'go=false' 'flakehub=false'
 
+# The program that decides which CI jobs a run must have run is CI tooling: the plan job's tests run for it.
+assert_output required-jobs-program $'scripts/ci-required-jobs\n' \
+  'docs_only=false' 'non_docs=true' 'ci=true'
+
 # A Go test (internal/gateway's log-forgery test) runs scripts/spend-report.
 assert_output go-run-script $'scripts/spend-report\n' \
   'docs_only=false' 'go=true'

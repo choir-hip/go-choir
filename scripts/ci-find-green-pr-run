@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Find the green pull-request run that already tested a main push's commit.
 
-docs/design/ci-prove-once-2026-10-24.md. Prints `reuse_pr_run=<id>` (empty when
+docs/design/ci-prove-once-2026-10-24.md. Also names a green push run of the exact commit on a lane/** branch (a lane that
+reached main unchanged: only that sha, never an ancestor, because a lane is a
+builder's mutable branch), and a green landing-candidate
+run (a push run on a land-verify/** branch, from the lander's verify-on-Actions mode) of
+the commit or one of its recent ancestors: that run tested the commit itself,
+not a merge, so it needs no base check. Prints `reuse_pr_run=<id>` (empty when
 nothing is provable) and a `reuse_note=...` line, appended to the file named by
 argv[1] when given, otherwise to stdout. Every failure, ambiguity or doubt
 prints an empty id: the caller then runs the tests. Exits non-zero only on a
@@ -17,14 +22,20 @@ import subprocess
 import sys
 
 WORKFLOW = "ci.yml"
-# (job name, exact or prefix, distinct successful jobs wanted).
-EXPECTED = (
-    ("Go Test (race, non-runtime shard ", "prefix", 8),
-    ("Go Test (race, agentcore/textureowner shard ", "prefix", 8),
-    ("Go Test (scale, isolated load-sensitive tests)", "exact", 1),
-    ("Go Vet + Build", "exact", 1),
-    ("Go Vet + Test + Build", "exact", 1),
-)
+# The jobs a reusable run must have run come from the one table both this script and the lander read
+# (.github/ci-required-jobs, through scripts/ci-required-jobs): the lanes `always` and `go`.
+REUSE_LANES = {"always", "go"}
+
+
+def required_jobs():
+    import importlib.machinery
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci-required-jobs")
+    loader = importlib.machinery.SourceFileLoader("ci_required_jobs", path)
+    spec = importlib.util.spec_from_loader("ci_required_jobs", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
 
 
 class NoReuse(Exception):
@@ -53,6 +64,8 @@ def gh_json(path):
 
 SHA = re.compile(r"[0-9a-f]{40}")
 ANCESTORS = 50
+CANDIDATE_PREFIX = "land-verify/"
+LANE_PREFIX = "lane/"
 
 
 def decide(repo, after):
@@ -72,11 +85,37 @@ def decide(repo, after):
     ).get("workflow_runs")
     if not isinstance(runs, list):
         raise NoReuse("no workflow_runs list in the answer")
+    # A landing candidate: a completed push run on a land-verify/** branch. It
+    # tested exactly its head commit (no merge), so only the branch name, the
+    # event, the conclusion and the job list below are checked. Main's own push
+    # runs never qualify: the branch must be a candidate branch.
+    pushed = gh_json(
+        "repos/%s/actions/workflows/%s/runs?event=push&status=completed&per_page=100" % (repo, WORKFLOW)
+    ).get("workflow_runs")
+    if not isinstance(pushed, list):
+        raise NoReuse("no workflow_runs list in the push answer")
+    candidates = [r for r in pushed
+                  if r.get("event") == "push" and isinstance(r.get("head_branch"), str)
+                  and r["head_branch"].startswith(CANDIDATE_PREFIX) and len(r["head_branch"]) > len(CANDIDATE_PREFIX)]
+    # A lane push run counts only for AFTER itself (the exact commit): asked for by head_sha, so a busy main
+    # cannot push it out of a page. An ancestor tested on a lane is never extended over later commits.
+    exact = gh_json(
+        "repos/%s/actions/workflows/%s/runs?event=push&status=completed&head_sha=%s&per_page=100" % (repo, WORKFLOW, after)
+    ).get("workflow_runs")
+    if not isinstance(exact, list):
+        raise NoReuse("no workflow_runs list in the exact-sha answer")
+    lane_runs = [r for r in exact
+                 if r.get("event") == "push" and r.get("head_sha") == after and isinstance(r.get("head_branch"), str)
+                 and r["head_branch"].startswith(LANE_PREFIX) and len(r["head_branch"]) > len(LANE_PREFIX)
+                 and not r["head_branch"].startswith("lane/land-")]
     # A sha with a failed sibling run is fine (the green one counts); a sha
     # with two green runs is ambiguous and counts for nothing.
     green = {}
     for r in runs:
-        if r.get("event") == "pull_request" and r.get("conclusion") == "success" and isinstance(r.get("head_sha"), str):
+        if r.get("event") == "pull_request" and r.get("status") == "completed" and r.get("conclusion") == "success" and isinstance(r.get("head_sha"), str):
+            green.setdefault(r["head_sha"], []).append(r)
+    for r in candidates + lane_runs:
+        if r.get("status") == "completed" and r.get("conclusion") == "success" and isinstance(r.get("head_sha"), str):
             green.setdefault(r["head_sha"], []).append(r)
     tested = next((sha for sha in order if sha in green), None)
     if tested is None:
@@ -87,18 +126,22 @@ def decide(repo, after):
     run_id = run.get("id")
     if not isinstance(run_id, int):
         raise NoReuse("run has no id")
-    prs = run.get("pull_requests") or []
-    if len(prs) != 1:
-        raise NoReuse("run %s belongs to %d pull requests; want 1" % (run_id, len(prs)))
-    base = (prs[0].get("base") or {}).get("sha")
-    if not SHA.fullmatch(base or ""):
-        raise NoReuse("run %s has no base sha" % run_id)
-    # The run tested the merge of its head into its base. That merge has the
-    # head's own tree only when the base is an ancestor of the head.
-    status = gh_json("repos/%s/compare/%s...%s" % (repo, base, tested)).get("status")
-    if status not in ("ahead", "identical"):
-        raise NoReuse("run %s tested a merge into %s; %s is %s it, so its tree may differ"
-                      % (run_id, base[:9], tested[:9], status))
+    if run.get("event") == "push":
+        base, status = "its own branch", ("lane push" if str(run.get("head_branch", "")).startswith(LANE_PREFIX) else "candidate")
+    else:
+        prs = run.get("pull_requests") or []
+        if len(prs) != 1:
+            raise NoReuse("run %s belongs to %d pull requests; want 1" % (run_id, len(prs)))
+        base = (prs[0].get("base") or {}).get("sha")
+        if not SHA.fullmatch(base or ""):
+            raise NoReuse("run %s has no base sha" % run_id)
+        # The run tested the merge of its head into its base. That merge has the
+        # head's own tree only when the base is an ancestor of the head.
+        status = gh_json("repos/%s/compare/%s...%s" % (repo, base, tested)).get("status")
+        if status not in ("ahead", "identical"):
+            raise NoReuse("run %s tested a merge into %s; %s is %s it, so its tree may differ"
+                          % (run_id, base[:9], tested[:9], status))
+        base = base[:9]
     # What changed from the tested commit to AFTER must be nothing the Go
     # lanes or the CI contract tests look at (the classifier decides, as it
     # does for a docs-only push today).
@@ -133,16 +176,17 @@ def decide(repo, after):
     listed = jobs.get("jobs")
     if not isinstance(listed, list) or jobs.get("total_count") != len(listed):
         raise NoReuse("run %s job list is incomplete" % run_id)
-    counts = []
-    for name, kind, want in EXPECTED:
-        names = {j["name"] for j in listed
-                 if isinstance(j.get("name"), str) and j.get("conclusion") == "success"
-                 and (j["name"] == name if kind == "exact" else j["name"].startswith(name))}
-        if len(names) != want:
-            raise NoReuse("run %s has %d successful '%s' jobs, want %d" % (run_id, len(names), name.strip(" ("), want))
-        counts.append("%s=%d" % (name.strip(" ("), len(names)))
+    mod = required_jobs()
+    try:
+        rows = mod.load()
+    except mod.Undecided as err:
+        raise NoReuse(str(err))
+    problems = mod.check(rows, REUSE_LANES, [(j.get("name"), j.get("conclusion")) for j in listed if isinstance(j.get("name"), str)])
+    if problems:
+        raise NoReuse("run %s: %s" % (run_id, "; ".join(problems)))
+    counts = ["%d required jobs succeeded" % sum(1 for r in rows if r[0] in REUSE_LANES)]
     return run_id, "run %s %s tested %s (base %s, %s); change to %s is %s with no Go or CI path; jobs: %s" % (
-        run_id, run.get("html_url", ""), tested[:9], base[:9], status, after[:9], delta, "; ".join(counts))
+        run_id, run.get("html_url", ""), tested[:9], base, status, after[:9], delta, "; ".join(counts))
 
 
 def main(argv):

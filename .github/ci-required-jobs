@@ -1,0 +1,25 @@
+# The jobs a CI run must have RUN (conclusion success, not skipped) before its commit may be
+# treated as verified. One place, read by the lander (a candidate or lane run) and by
+# scripts/ci-find-green-pr-run (main reusing a run) through scripts/ci-required-jobs.
+#
+# lane <TAB> match <TAB> count <TAB> job name
+#   lane   always, or one of ci-impact-classify's outputs (non_docs go frontend mobile receipts_swap
+#          guest_unit sbom): the row applies when the commit's change makes that output true
+#   match  exact (the job name) or prefix (the start of the name; `count` distinct names)
+# The Go test shard names are the -race ones: a candidate or lane run is always planned under -race.
+always	exact	1	Plan CI Lanes
+always	exact	1	Docs Truth Check
+always	exact	1	Go Vet + Test + Build
+non_docs	exact	1	Heresy Detector
+non_docs	exact	1	Vocabulary Gates
+go	exact	1	Go Vet + Build
+go	prefix	8	Go Test (race, non-runtime shard 
+go	prefix	8	Go Test (race, agentcore/textureowner shard 
+go	exact	1	Go Test (scale, isolated load-sensitive tests)
+go	exact	1	Desk Protocol Lock
+frontend	exact	1	Package Modularity
+frontend	exact	1	Build Frontend
+mobile	exact	1	Autoradio Shared-Code Tests
+receipts_swap	exact	1	Receipts Index Swap Script
+guest_unit	exact	1	Boot Prune Unit Ordering
+sbom	exact	1	Guest Floor Digest Is Commit-Free

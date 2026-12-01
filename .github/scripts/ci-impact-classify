@@ -130,7 +130,7 @@ else
     esac
 
     case "$path" in
-      .github/*|scripts/ci-find-green-pr-run)
+      .github/*|scripts/ci-find-green-pr-run|scripts/ci-required-jobs)
         mark ci "$path -> CI tooling verification"
         ;;
     esac

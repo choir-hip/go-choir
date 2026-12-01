@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/land-queue [--tree DIR] [--keep-tree] [--local] [--serial] [--wait-staging] <lane>...
+# scripts/land-queue [--tree DIR] [--keep-tree] [--local] [--verify actions|vm|local] [--serial] [--wait-staging] <lane>...
 #
 # Lands every lane it is given as ONE batch where it can: one scripts/land run
 # with all the lanes in order, so one verify and one push. A queue of N lanes
@@ -86,6 +86,9 @@
 #                    queue (default: the queue's own tree)
 #   --keep-tree      keep the queue's own tree if an attempt failed, and print it
 #   --local          passed to scripts/land
+#   --verify <where> passed to scripts/land: actions (the default), vm or local; see scripts/land. When
+#                    Actions is unknown, scripts/land refuses (reason=actions) and the queue stops with its
+#                    message, which prints the fallback commands; the queue never falls back by itself
 #   --serial         one lane at a time, each waiting for the last one's CI and staging
 #   --wait-staging   after the last push, also wait for staging to serve it
 #   --wait-green <sha> [--base <sha>] [--no-staging]   (used by the queue itself) wait
@@ -363,6 +366,8 @@ while [ $# -gt 0 ]; do
     --tree) TREE_ARG=${2:?--tree needs a directory}; shift ;;
     --keep-tree) KEEP_TREE=1 ;;
     --local) LANDFLAGS+=(--local) ;;
+    --verify) LANDFLAGS+=(--verify "${2:?--verify needs a value (actions)}"); shift ;;
+    --verify=*) LANDFLAGS+=("$1") ;;
     --serial) MODE=serial ;;
     --wait-staging) WAIT_STAGING=1 ;;
     -h|--help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; exit 0 ;;
@@ -371,7 +376,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ "${#LANES[@]}" -gt 0 ] || { echo "usage: scripts/land-queue [--tree DIR] [--keep-tree] [--local] [--serial] [--wait-staging] <lane>..." >&2; exit 2; }
+[ "${#LANES[@]}" -gt 0 ] || { echo "usage: scripts/land-queue [--tree DIR] [--keep-tree] [--local] [--verify actions|vm|local] [--serial] [--wait-staging] <lane>..." >&2; exit 2; }
 # Lane names: one word of [A-Za-z0-9._/-], each once.
 _seen=" "
 for l in "${LANES[@]}"; do
