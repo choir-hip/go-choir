@@ -313,3 +313,7 @@ Small proof files from experiments. Not a backup of anything.
   in [omni-voice-2026-11-24/README.md](omni-voice-2026-11-24/README.md).
   Source: generated locally, no Node B data. About 3.3 MB. Check with
   `VERIFY.sh` (it has a `MANIFEST.sha256`).
+
+## Update, 2026-12-01
+
+`backups/node-b-2026-11-24/` was deleted on 2026-12-01 on the owner's word ("delete the older copy on the drive, so it just has to hold the incremental backup"). Before the delete, Node B was checked and still held every tape folder with at least as many files, more capture bodies than the copy, and all 44 chunk folders; nothing had been pruned there. What this file says above about that folder describes what was here until then. The drive is now to hold a copy of Node B's nightly backup repository (encrypted by the backup tool, refreshed incrementally). `paper-db/` and `evidence/` are unchanged.
