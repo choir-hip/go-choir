@@ -1,6 +1,7 @@
 package maild
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -77,8 +78,14 @@ func (h *Handler) HandleHostAlert(w http.ResponseWriter, r *http.Request) {
 	}
 	sent, err := h.resend.sendEmail(r.Context(), h.buildHostAlertMail(to, subject, text))
 	if err != nil {
-		// The error text may carry provider detail; log it, never the content.
-		log.Printf("maild: operation=host_alert result=error error=%q", err)
+		// Provider error bodies can echo the rejected recipient: log the
+		// class and the status only, never the text.
+		var httpErr *resendHTTPError
+		if errors.As(err, &httpErr) {
+			log.Printf("maild: operation=host_alert result=error class=provider_http status=%d", httpErr.StatusCode)
+		} else {
+			log.Printf("maild: operation=host_alert result=error class=transport")
+		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to send host alert"})
 		return
 	}
