@@ -288,3 +288,32 @@ repeat sync and the check of the copy's age.
 
 The same day the hosts gained an alert path
 ([change entry](../changes/2026-12-01-host-alerts-mail-the-owner.md)).
+
+## Mike stopped on Node A and copied to the drive (2026-12-01)
+
+On the owner's word ("We can temporarily turn Mike off"; "we may stop
+anything on node a") the lead stopped, at about 19:58Z: Mike's containers
+(compose stop), its gate and vault with their sockets, its backup and health
+timers, the three workstations (ws-owner, ws-03, ws-04) and the unused runner
+guest. Nothing was deleted or disabled; each starts again with
+`systemctl start`. The agents guest stays up as the landing fallback.
+Available memory on Node A went from about 10 GiB to 24 GiB.
+
+Before the stop, Mike's own backup unit ran once more: 142 MB, 75 public
+tables live and 75 after its restore check.
+
+Copied to the drive, folder `mike-node-a-2026-12-01`, each stream compressed
+with zstd and its sha256 on Node A equal to its sha256 on arrival: the three
+workstation home disks (4 MB, 5 MB and 5.3 GB compressed; the two account
+workstations were last written on 2026-10-23 and are close to empty) and one
+archive of Mike's state folders, vault and container volumes (2.6 GB). The
+files are encrypted with age to the Mac's ssh key, because the drive is not
+encrypted and the archive holds the vault with its master key.
+
+Not shown: that the files decrypt. The key has a passphrase only the owner
+holds; the check is the owner's to run. Until it passes, Node A's copy is
+the one relied on and nothing of Mike's there is deleted. Not copied: the
+364 GiB of per-turn workstation snapshots, which are undo history.
+
+One failed unit was seen on Node A and not caused by this work:
+`choir-backup-rest-prune.service`. It is not yet investigated.
