@@ -215,6 +215,14 @@ decisions_for_the_owner:
   default: in parallel in its own lane, since it shares no files with this mission
 owner_rulings:
 - on: 2026-12-01
+  decision: the lander, GitHub Actions, and user apps (the design's questions 1 and 2)
+  said: "Idc whether we stop landings on agents vm on node a or not. Can use it or the Mac intelligently. Also we should be using GitHub actions more. That's one of our plans right? Should accelerate that. I don't think we should run the lander on node b. Not if we don't have to. Also we don't need to support user apps now, just make it correctly abstracted for such capabilities to come later seamlessly."
+  read_as: 'the lander does not run on Node B. A landing''s checks move to GitHub Actions as compute (the owner''s plan of 2026-11-27, recorded in the docs transform), with the agents guest or the Mac used meanwhile at the lead''s judgment. The service kind is built for the platform''s own services only, with its owner field and accounting shaped so a person''s paid app can be added without changing the kind.'
+- on: 2026-12-01
+  decision: the backup on the drive
+  said: "The backup isn't incremental??? Hmm, can we fix that?"
+  read_as: 'a correction owed by the lead, not a change: the nightly backup is incremental (a deduplicated repository of 160 GiB in all; a night adds what changed). The copy of 2026-11-24 on the drive is a one-time plain copy and is not. The drive is to hold a copy of the repository itself, refreshed incrementally.'
+- on: 2026-12-01
   decision: N2, the third place for backups
   said: "For now, We can put backups on the external drive on the Mac. Weve already started this. We will get more servers and storage later."
   read_as: 'the third place for now is the external drive ChoirArchive on the lead''s Mac; nothing is rented. Seen the same day: the drive holds one copy of Node B taken 2026-11-24 (184 GiB), has 210 GiB free and is not encrypted. How a nightly copy reaches a drive on a Mac that is not always on is I2''s design.'
