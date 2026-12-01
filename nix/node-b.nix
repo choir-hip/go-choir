@@ -2515,6 +2515,10 @@ in
       Nice = 10;
       StateDirectory = "go-choir/alerts";
       StateDirectoryMode = "0700";
+      # Sandbox read (checked 2026-12-01): commonServiceHardening sets no
+      # RestrictAddressFamilies or IPAddress* and hostSecretPaths hides neither
+      # /var/log/journal nor /run/log/journal, so the journal and curl to
+      # 127.0.0.1 are reachable; the exceptions below keep systemctl's sockets.
       # the journal is read by name; root is not enough on a host that sets
       # journal files 0640 root:systemd-journal and drops every capability
       SupplementaryGroups = [ "systemd-journal" ];
