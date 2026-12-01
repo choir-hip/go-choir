@@ -452,3 +452,18 @@ thinking after the infra work then I'll return to the app, bug fixes and
 onboarding and podcast integration and improving the learning system for
 paper and radio and recording/publishing takes."
 Recorded in [big-picture.md](big-picture.md), "Next, in order".
+
+## Twenty hours, Actions, and the old missions (2026-12-01)
+
+"The infra work should be done in about 20 hours. Remember to accelerate the
+GitHub actions for builder/lander. Should massively speed up. And we can do
+some concurrent development. For the open missions, we have done much of
+them already. They should be audited, updated with current status,
+superseded, and cleared from campaign so they go into changelog. And for the
+two open questions I take defaults."
+
+Reading (the lead's). The two open questions had no stated default, which
+the lead had said; taken as the conservative course: the client's wait
+during a deploy stays held until the app work resumes, where it is first
+among the bug fixes, and push notifications are built in the app phase after
+the infrastructure work, not ahead of it.
