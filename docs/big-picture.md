@@ -183,6 +183,17 @@ items 2 and 3. The version table above still says which version needs what;
 it does not set this order. The numbering below is the draft's and is kept
 until the owner's revision.
 
+**The order, owner, 2026-12-01:** "I'm thinking after the infra work then
+I'll return to the app, bug fixes and onboarding and podcast integration and
+improving the learning system for paper and radio and recording/publishing
+takes." And on Mike: "The Mike app will become a choir frontend then will
+get published on App Store. The ui will be embedded into choir.news and also
+pop out into its own full screen web app. But this is probably a month away.
+Many priorities between now and it." So: the infrastructure work; then the
+app (bug fixes, onboarding, podcast integration, the learning system for the
+paper and the radio, recording and publishing takes); Mike as a Choir front
+end about a month out.
+
 1. **Finish the move to Exact.** About a day of agent work (owner). Update
    the Exact pin to the latest first. Design the on-phone turn and the
    onboarding flow into the voice turn code as it moves.

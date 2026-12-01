@@ -26,8 +26,10 @@ below, as the lead reads it and has not designed it:
   not sized.
 - Item 9 goes away: the person is already signed in to their computer.
 - Items 7 and 8 (both vaults) and item 11 (moving each home folder) stand.
-- Whether Mike's chat front end becomes an app in the Choir desktop or stays
-  its own site is not decided.
+- The front end (owner, the same day): "The Mike app will become a choir
+  frontend then will get published on App Store. The ui will be embedded
+  into choir.news and also pop out into its own full screen web app. But
+  this is probably a month away."
 
 The facts below about what Mike uses today still hold.
 

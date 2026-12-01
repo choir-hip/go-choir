@@ -441,3 +441,14 @@ out.
 Recorded in [the infrastructure mission](definitions/choir-infrastructure-after-exact-2026-11-28.md)
 and as a correction to
 [the scoping](design/mike-as-a-chat-client-of-a-choir-computer-2026-12-01.md).
+
+## The order, and Mike's front end (2026-12-01)
+
+"The Mike app will become a choir frontend then will get published on App
+Store. The ui will be embedded into choir.news and also pop out into its own
+full screen web app. But this is probably a month away. Many priorities
+between now and it. Indeed, what is our order of operations now? I'm
+thinking after the infra work then I'll return to the app, bug fixes and
+onboarding and podcast integration and improving the learning system for
+paper and radio and recording/publishing takes."
+Recorded in [big-picture.md](big-picture.md), "Next, in order".
