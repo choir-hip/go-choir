@@ -106,7 +106,9 @@ decisions_for_the_owner:
   - the owner reads them from the provider's usage page
   default: the old numbers stay and the reading is marked stale
 now:
-  status: working
+  status: checkpoint_incomplete
+  closed_on: 2026-12-01
+  closed_note: 'nothing of O0 to O3 is built. The podcast worker moves to the service work of the infrastructure mission and after; the provider-cost question (O3, ''after the free month'', dated 2026-12-04) is put to the owner. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-23T22:02Z
   slice: deferred until the plan is defined, on the owner's word
   source_ref: origin/main bcea7eefd

@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 authority: 'the owner, 2026-11-22 about 04:50Z, on draft 2 of docs/design/first-design-2026-11-22.md read back from the top: "great, this is the plan for the next throughline". Earlier the same day: "we are approaching a fundamental redesign. not a refactor but a redesign... in some ways, this is the first design"; "we need to make this efficient and fast".'
 review:
   reviewer: none (the owner's statement is the authority for the plan; each station names its own review tier, and the design gets a panel before any red station starts)
@@ -320,7 +320,9 @@ stations:
   status: pending
 decisions_for_the_owner: []
 now:
-  status: working
+  status: checkpoint_incomplete
+  closed_on: 2026-12-01
+  closed_note: 'G1 (36ef46900) and G2 (f35902963) landed; their claims C244 and C249 are still open in the ledger. G3 to G6 (delegation as a protocol act, the capture desk, the root as designed) are not built and move to the learning-system work in the campaign''s list. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-24T02:10Z
   slice: G1 (lane/spacer-out) and G2 (lane/corpus-repl) building in parallel; the offline model arms (E5) running; the design is docs/design/desks-and-engine-2026-11-24.md
   source_ref: origin/main at the time of this card

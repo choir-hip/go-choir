@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 authority: 'the owner, 2026-11-23: "i just renewed my apple developer account. so, another new mission is doing our app store/testflight application... we need to do this and also make screenshots and video previews... and improve the onboarding (voice onboarding as mentioned above) and explanatory materials for the apple reviewers"; "you should be able to make an account (which also applies to choir.news) first inside autoradio app. so, we may have a list of things to do like this before we can ship".'
 review:
   reviewer: none (an intention recorded from the owner's words; reviewed before it becomes executable)
@@ -309,7 +309,9 @@ stations:
   status: pending
 decisions_for_the_owner: []
 now:
-  status: working
+  status: checkpoint_incomplete
+  closed_on: 2026-12-01
+  closed_note: 'Autoradio 1 was approved for the App Store on 2026-11-25 with account deletion, passkey sign-in, a reviewer account and the support page (ed89268fa and the store-build commits). Testers (P7) and the agent-run release (P9) are not built; whether the log retention job and the unproved-accounts purge ever ran on the host was not determined. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-24T02:21Z
   slice: 'landed: the association file (caf05a3cc) and the player lane (255007456). In review or review fixes: native-passkey (a race in register/finish), tester-capacity (4 GiB computers), account-delete (both seats sent back), store-build (approach changed: one route and a judged artifact), onboard-consent (five blocking), exact-rest (re-review), voice-default. The owner''s win line: apply to App Review by about 2026-11-25T02:30Z'
   source_ref: origin/main bcea7eefd

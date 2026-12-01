@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 authority: 'the owner, 2026-11-22: "hmm, we should be able to rearchitect this to be 2x as efficient? or maybe more because the store is copying the corpus a lot too, no?"; "we will offload the tape soon. for now, lets do the other efficiencies"; "so, the new storage work should be written up as a new throughline mission added to the metamission".'
 review:
   reviewer: none (the owner's statement is the authority; each station names its own review tier)
@@ -189,7 +189,9 @@ stations:
   status: working
 decisions_for_the_owner: []
 now:
-  status: working
+  status: checkpoint_incomplete
+  closed_on: 2026-12-01
+  closed_note: 'S0, S1 and S2 landed (0f4421aae, 06c49c1b8, 9e3e2060f); S10''s report and S11''s sweep landed, the sweep not shown applied. S3 to S9 and S10''s collector are not built and move to a store-budget row in the campaign''s list; the restore half overlaps the infrastructure mission''s I1. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-24T02:21Z
   slice: S3 review fixes; S10 report and S11 command built in lane disk-leftovers and awaiting review; a 55.7 GB copy of the paper's database is on the Mac for a backlog measurement (owner's permission, 2026-11-24) and is deleted when that is done
   source_ref: origin/main c8d48a589

@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 authority: 'the owner, 2026-11-23: "We can''t lose logs"; "we want to have some measure of perplexity of our corpus versus the world"; "We should do experiments before we decide on the design"; on records and measurement as its own track: "Yes, that matches as a third track".'
 review:
   reviewer: none (an intention recorded from the owner's words; reviewed before it becomes executable)
@@ -170,7 +170,9 @@ decisions_for_the_owner:
   - a desk holds all of it
   default: the host holds derived folds; nothing canonical is added until the owner rules
 now:
-  status: working
+  status: checkpoint_incomplete
+  closed_on: 2026-12-01
+  closed_note: 'the decision record and front render record landed (6a0cb4298, 5ccb97789), deploy not shown; E1 to E3 proved (29472d829); E4 and E5 exist only on the unmerged lane offline-experiments. R1 to R3 are not built and move to the learning-system work. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-24T02:21Z
   slice: E5's model arms running; R0 with the page-render record building in lane decision-record; a backlog measurement from a copy of the paper's database
   source_ref: origin/main bcea7eefd

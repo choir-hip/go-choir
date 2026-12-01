@@ -214,7 +214,9 @@ stations:
   status: pending
 decisions_for_the_owner: []
 now:
-  status: working
+  status: checkpoint_incomplete
+  closed_on: 2026-12-01
+  closed_note: 'Fluid Speech Mini landed (165c0883e); Pro, the larger answering model and enrolment are on main and not proved on a phone. V3 to V6 and V10 are not built and move to the app work (deeper on-device models); V11 is the conversation logic, now with the Exact mission. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-24T02:21Z
   slice: V2 in review fixes (lane voice-default); V7 enrolment in lane onboard-consent; V8 and V9 building and measuring on the Mac
   source_ref: origin/main bcea7eefd

@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 supersedes: docs/archive/definitions/choir-exact-search-entities-2026-11-20.md
 authority: 'the owner, 2026-11-20 about 22:40Z: "we need to be aggressive with the cutover from Swift to exact, and aggressive with the ontology work for search events and entities, with the right design for the REPL to be queried so that we are more efficiently using our external search provider credits. And I think we should write a new throughline goal mission, and then I''ll set thread so that we''re using it."'
 review:
@@ -393,7 +393,9 @@ decisions_for_the_owner:
   - build a syntax-hiding editor for Android
   default: accept for now; Android is outside this mission
 now:
-  status: working
+  status: superseded
+  closed_on: 2026-12-01
+  closed_note: 'the phone pages X0 to X8 landed or are carried by docs/definitions/choir-finish-the-move-to-exact-2026-11-27.md; the conversation logic X9 to X15 is not built and moves there as later stations; the ontology track went to the first design. Its P1 label carry and R1 were not determined. Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-24T02:21Z
   slice: lane exact-rest (reader, editor, run sheet, clips, notebook, pages, mail out of Swift) in its second two-seat review; onboarding's enrolment logic moving to Exact in lane onboard-consent; X9 to X15 (the conversation logic beside the voice) wait for the voice lanes to land
   source_ref: origin/main 8578a1aa8 plus docs

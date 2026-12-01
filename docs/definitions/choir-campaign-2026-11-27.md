@@ -15,61 +15,13 @@ metamission:
     status: working
     depends_on: []
     note: 'the docs transform and the landing process: this campaign and the plan landed, landings timed and batched, one file per change-log and ledger entry, a document filter that fits the readers that exist. The prerequisite of version 1.1. First on the owner''s word, 2026-11-27.'
-  # M1 to M9 were the stations of the standing metamission of 2026-11-22, folded in here on the owner's word of 2026-12-01. Each status and note is as that file last recorded it (its card is dated 2026-11-24) and has not been re-read against the mission's own file; the mission's own now card is the authority.
-  - id: M1
-    path: docs/definitions/choir-exact-cutover-and-ontology-2026-11-20.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'the phone: every page outside voice in shared Exact code, and the account boundary; and the search changes in flight (graph-first). Its ontology track (events and entities as separate kinds) is replaced by M2. Added 2026-11-24 on the owner''s word ("we need to convert everything to exact that can be converted. im adamant about this. its essential"): the conversation logic beside the voice moves too (turn policy, hands-free state, the turn pipeline, model choice, speaker scoring, deck rules), with its tests rewritten from the behaviour; the audit and slice order are in docs/evidence/exact-conversion-audit-2026-11-24.md (about 55% of the remaining 19,280 Swift lines and 369 of 669 tests move). It starts when the voice lanes in flight have landed.'
-  - id: M2
-    path: docs/definitions/choir-first-design-2026-11-22.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'the desks and engine: docs/design/desks-and-engine-2026-11-24.md is the current design (owner rulings of 2026-11-24). Stations G1 to G6: remove the spacer; the corpus in the REPL; creating an RLM as a protocol act with a prediction; the capture desk in shadow; the capture desk takes over and the management task path is deleted; the root as designed. F1 to F5 are superseded. G1 and G2 are building.'
-  - id: M3
-    path: docs/definitions/choir-storage-efficiency-2026-11-22.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'storage: no routine operation writes a second copy of a store, restore fits its budget, the store is measured by kind and cut. Stations S0 to S7. Added on the owner''s word after Node B''s disk refused deploys and wakes on 2026-11-22. Runs in the background before and during the other tracks (owner, 2026-11-23). Added 2026-11-24: S10 (self-development leftovers measured, then collected after boot when idle) and S11 (the removed computers'' remains, the owner sees the dry-run list first).'
+  # The standing metamission's other eight missions were audited on 2026-12-01 and closed out of this list (docs/evidence/old-missions-audit-2026-12-01.md; docs/changes/2026-12-01-eight-older-missions-closed-out-of-the-campaign.md). Their unfinished work is in the table below.
   - id: M4
     path: docs/definitions/choir-autoradio-on-android-2026-11-22.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'Android: Autoradio 1 with shipped-iOS feature parity on the connected Motorola from the shared Exact codebase, plus a measured table of which on-device models the old phone can run. Stations A0 to A7. Added on the owner''s word, 2026-11-22; deferred 2026-11-23; reactivated and expanded on the owner''s word, 2026-11-25: "what we need is android... feature parity with exact ios for exact android... build autoradio 1 for the connected android."'
-  - id: M5
-    path: docs/definitions/choir-records-and-measurement-2026-11-23.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'track T3: the decision record (with a row per front page render), turn records, the measure, and the experiments. E1 to E3 settled 2026-11-24 and E4 has one day (importance on subjects holds; novelty is open; no saturation law; a group is not a kind); E5''s model arms are running and choose the capture desk''s first context recipe.'
-  - id: M6
-    path: docs/definitions/choir-voice-pipeline-2026-11-23.md
-    readiness: intent
-    status: working
-    depends_on: []
-    note: 'track T1: the voice pipeline as the owner specified it, on the phone: kept choices, model speech detection, the named recogniser, model end of turn, the same sound with voice on, the handover to the desk, spoken onboarding. Intent; written up after the design discussion. Added 2026-11-24: V2 Fluid Speech Mini and V7 enrolment are in review fixes; V8 Fluid Speech Pro, V9 a larger answering model, V10 the served model list, V11 the conversation logic in Exact (M1 X9 to X15).'
-  - id: M7
-    path: docs/definitions/choir-shipping-the-app-2026-11-23.md
-    readiness: drafted
-    status: working
-    depends_on: []
-    note: 'FIRST in order on the owner''s word (2026-11-23: "metamission wise, we can prioritize this, as we will have a couple days to wait on apples review"). Track T5: TestFlight and the App Store; the radio signed out, an account made and deleted in the app, consent and permissions, screenshots and previews, reviewer notes, a release an agent runs. Intent; the owners account steps come first. Added 2026-11-24: P13 (test accounts deleted, usage watched) and P14 (thirty days of host logs enforced). Win line: apply by about 2026-11-25T02:30Z.'
-  - id: M8
-    path: docs/definitions/choir-operations-podcasts-and-providers-2026-11-23.md
-    readiness: intent
-    status: pending
-    depends_on: []
-    note: 'part of track T4: podcast transcription on a durable host and model calls routed by each providers reported headroom. Intent; built after the plan is defined (owner, 2026-11-23).'
-  - id: M9
-    path: docs/definitions/choir-autoradio-in-the-desktop-2026-11-23.md
-    readiness: intent
-    status: pending
-    depends_on: []
-    note: Autoradio as an app in the choir.news desktop, listening only with a local model. Intent; deferred until after M4 (owner, 2026-11-23).
+    note: 'Android: Autoradio 1 with parity on the Motorola from the shared Exact code. Audited 2026-12-01: the signed-out floor (A0) and background play (A2) are proved on the phone; the passkey boundary (A1) landed and waits on the owner''s biometric act; the shell (A3), the model matrix (A5) and hands-free voice (A6) are partly landed; mail secrecy (A4, which now owes a Kotlin copy of the mail seal) and the parity proof (A7) are not built. It follows each step of the app work on its own track.'
   - id: K3
     path: docs/definitions/choir-finish-the-move-to-exact-2026-11-27.md
     readiness: executable
@@ -193,11 +145,11 @@ now:
     evidence_ref: none
     owner_ratification_ref: not_applicable
   belief:
-    believed_state: 'one plan since 2026-12-01: the big picture, with this file as the list of missions. K1''s closing pass and shortened loaded file wait on the owner. K3 is at the floor it reaches without the owner. K4 has its facts, a backup shown to restore both databases, and a service kind designed. M1 to M9 carry the statuses the standing metamission last recorded on 2026-11-24, not re-read.'
-    main_uncertainty: which of M1 to M9 are still live; several were last touched before the App Store release and K3 may have taken over M1's phone stations
-    next_observation: each M station's own now card, read and its row corrected; the owner's revision of docs/big-picture.md
+    believed_state: 'one plan since 2026-12-01: the big picture, with this file as the list of missions. K1''s closing pass and shortened loaded file wait on the owner. K3 is at the floor it reaches without the owner. K4 has its facts, a backup shown to restore both databases, and a service kind designed. Eight of the nine older missions were audited and closed on 2026-12-01; Android (M4) stays.'
+    main_uncertainty: whether the infrastructure work fits the twenty hours the owner gave it
+    next_observation: the first landing verified on GitHub Actions; the owner's revision of docs/big-picture.md
   blocker_or_risk: none
-  next_action: 'K4: the stations that need no owner decision, in its own file''s order; read each of M1 to M9''s own card and correct its row here; K3''s remaining work when its decisions or a phone arrive'
+  next_action: 'K4: the stations that need no owner decision, in its own file''s order; K3''s remaining work when its decisions or a phone arrive'
 receipts: []
 ---
 
@@ -236,6 +188,11 @@ repository, and the two workstations that hold account data are decided.
 | --- | --- | --- |
 | 1.1 | finish the move to Exact on the latest Exact, with a signed-out turn that completes on the phone | phone |
 | 1.1 | the app made nice, deeper on-device models, the onboarding interview | phone |
+| after infrastructure | the conversation logic beside the voice in Exact (turn policy, hands-free state, the turn pipeline, model choice, deck rules; the old X9 to X15), as later stations of the Exact mission | phone |
+| after infrastructure | the learning system for the paper and the radio: delegation as a protocol act, the capture desk in shadow and then in charge, the root as designed (the old G3 to G6); turn records, the measure and the offline results E4 and E5, which are on an unmerged lane (the old R1 to R3) | server |
+| after infrastructure | the voice pipeline's unbuilt parts: model end of turn, echo handling, the quick local decision, the served model list (the old V3 to V6, V10), and a phone proof of the models already on main | phone |
+| after infrastructure | testers and a release an agent runs (the old P7, P9) | phone, App Store |
+| when the disk next presses | a store budget: the snapshot captured in one pass, restore inside its budget, the deploy floor (the old S3 to S9) | host |
 | 1.2 | takes and social: record on a phone, publish from the person's computer, screen, respond, permalinks | phone and server |
 | 1.2 | a price and a way to pay | server, phone, App Store |
 | now | the platform's secrets vault (owner, 2026-12-01: "The vault is key infra. Choir needs that too anyway. Both vaults.") | host |

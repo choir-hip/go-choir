@@ -87,7 +87,9 @@ decisions_for_the_owner:
   - native to the desktop
   default: host Exact, decided after W0's finding
 now:
-  status: working
+  status: superseded
+  closed_on: 2026-12-01
+  closed_note: 'nothing built; folded into the plan''s desktop work (docs/big-picture.md, 1.5). Audit: docs/evidence/old-missions-audit-2026-12-01.md. The rest of this card is as it stood before the audit.'
   as_of: 2026-11-23T22:02Z
   slice: deferred until after Android (M4), which is itself deferred
   source_ref: origin/main bcea7eefd
