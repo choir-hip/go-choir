@@ -119,6 +119,12 @@ A commit subject ends with its class and rollback, for example
 
 ## Review
 
+- `scripts/land` verifies a landing on GitHub Actions by default: a
+  candidate branch `land-verify/...`, or the lane's own green run when the
+  lane sits on top of main. A run counts only when every job
+  `.github/ci-required-jobs` names for the change ran green. Exit 5 means
+  the result is unknown and nothing was pushed; `--verify vm|host|local`
+  are fallbacks, named in the report when used.
 - Cheap checks run before every landing: `scripts/land` (when present) or, by
   hand, the build, the repo gates, the **whole** uncached suite of every
   touched package and of every package that imports it, a nix eval of both
@@ -150,8 +156,10 @@ A commit subject ends with its class and rollback, for example
   `Security-Effect-Reviewed-By` trailers (`scripts/check-guest-security-epoch`).
   Never write a review trailer that no review backs.
 - Models: Opus for open-ended design only; Sonnet for investigation, building
-  and review. Builders work in their own worktrees and compile on the build
-  VM (`ssh choir-agents`). Never `pkill`; kill only your own PIDs.
+  and review. Builders work in their own worktrees; a push to a `lane/<name>`
+  branch runs CI on GitHub Actions with no deploy, and that is where a
+  builder's full suite runs (owner, 2026-12-01: "I don't want GitHub actions
+  behind a flag"). The build VM (`ssh choir-agents`) is a fallback. Never `pkill`; kill only your own PIDs.
 - Panels for decisions:
   [skills/agentic-consensus](skills/agentic-consensus/SKILL.md). While
   blocked on CI or a deploy, use the time for a big-picture review.
