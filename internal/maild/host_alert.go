@@ -112,7 +112,7 @@ func (h *Handler) buildHostAlertMail(to, subject, text string) resendSendRequest
 func sanitizeAlertSubject(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToValidUTF8(s, "") {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if isAlertHidden(r) {
 			r = ' '
 		}
 		b.WriteRune(r)
@@ -132,7 +132,7 @@ func sanitizeAlertBody(s string) string {
 		switch {
 		case r == '\n' || r == '\t':
 			b.WriteRune(r)
-		case unicode.IsControl(r) || r == ' ' || r == ' ':
+		case isAlertHidden(r):
 		default:
 			b.WriteRune(r)
 		}
@@ -146,4 +146,13 @@ func sanitizeAlertBody(s string) string {
 		out = out[:cut] + hostAlertTruncated
 	}
 	return out
+}
+
+// isAlertHidden reports a rune that must not reach a mail header or body: a
+// control character (Cc), a format character (Cf: zero-width characters and
+// the bidi controls such as U+202E that can make text read backwards), and the
+// line and paragraph separators U+2028 and U+2029 (Zl, Zp), which some mail
+// clients treat as line breaks.
+func isAlertHidden(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
 }

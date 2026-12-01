@@ -42,6 +42,9 @@ func hostAlertHandler(t *testing.T, to string) (*Handler, *fakeResend) {
 
 func hostAlertRequest(body string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, HostAlertPath, strings.NewReader(body))
+	// httptest's default 192.0.2.1 passes only because hostauth allows it in a
+	// test binary; say loopback outright.
+	req.RemoteAddr = "127.0.0.1:8000"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Caller", "true")
 	return req
@@ -349,5 +352,42 @@ func TestLoadConfigReadsAlertRecipientFromEnvOnly(t *testing.T) {
 	cfg, err = LoadConfig()
 	if err != nil || cfg.AlertTo != "" {
 		t.Fatalf("unset: AlertTo=%q err=%v", cfg.AlertTo, err)
+	}
+}
+
+// An address that is neither loopback nor the test network hostauth allows in a
+// test binary (192.0.2.0/24) is refused, in every mode.
+func TestHostAlertRefusesAnAddressThatIsNotLoopback(t *testing.T) {
+	for _, addr := range []string{"198.51.100.7:4000", "10.200.0.7:40000", "[2001:db8::1]:4000"} {
+		if hostauth.TestNetworkAllowed(addr) {
+			t.Fatalf("%s is allowed as a test network; pick another", addr)
+		}
+		h, fake := hostAlertHandler(t, testAlertTo)
+		req := hostAlertRequest(hostAlertBody("s", "b"))
+		req.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		h.HandleHostAlert(w, req)
+		if w.Code != http.StatusForbidden || fake.count() != 0 {
+			t.Fatalf("%s: status=%d sends=%d, want 403 and 0", addr, w.Code, fake.count())
+		}
+	}
+}
+
+func TestHostAlertStripsFormatAndSeparatorCharacters(t *testing.T) {
+	h, fake := hostAlertHandler(t, testAlertTo)
+	const rlo, zwsp, ls = "\u202e", "\u200b", "\u2028"
+	w := httptest.NewRecorder()
+	h.HandleHostAlert(w, hostAlertRequest(hostAlertBody("pay"+rlo+"ment"+ls+"x"+zwsp, "line"+rlo+"one"+ls+"\nline"+zwsp+"two")))
+	if w.Code != http.StatusAccepted || fake.count() != 1 {
+		t.Fatalf("status=%d sends=%d", w.Code, fake.count())
+	}
+	p := fake.payloads[0]
+	for _, bad := range []string{rlo, zwsp, ls} {
+		if strings.Contains(p.Subject, bad) || strings.Contains(p.Text, bad) {
+			t.Fatalf("%q survived: subject=%q text=%q", bad, p.Subject, p.Text)
+		}
+	}
+	if !strings.Contains(p.Text, "lineone") || !strings.Contains(p.Text, "linetwo") {
+		t.Fatalf("text damaged: %q", p.Text)
 	}
 }
