@@ -577,8 +577,15 @@ func TestBodyCapProbeCannotReachAProvider(t *testing.T) {
 
 func TestBodyCapProbeIsFixedSizeSerializedAndSpaced(t *testing.T) {
 	g := newGatewayDouble(t, true)
+	// The spacing is measured from the start of a run, and a run makes real
+	// network calls, so no wall-clock upper bound can be asserted: on a loaded
+	// machine a run can outlast any short interval. Spaced-ness is therefore
+	// proved in two parts that each bound the clock from one side only. An
+	// interval no test can outlast shows the refusal; a short interval shows
+	// that a run is let through once the interval has certainly passed (the
+	// sleep is a lower bound, and a later run is only more allowed).
 	opts := fastBodyCapOptions()
-	opts.minInterval = 300 * time.Millisecond
+	opts.minInterval = time.Hour
 	h := gatewayBodyCapHandler(func() (string, string) { return g.srv.URL, diagProbeToken }, opts)
 
 	// Caller-supplied sizes and targets are ignored.
@@ -590,15 +597,25 @@ func TestBodyCapProbeIsFixedSizeSerializedAndSpaced(t *testing.T) {
 	if n := g.searchSeen.Load(); n > 1<<20+1 {
 		t.Fatalf("the gateway read %d search bytes; a capped gateway reads at most the cap plus one", n)
 	}
-	// Spaced: an immediate second run is turned away with Retry-After.
+	// Spaced: a second run inside the interval is turned away with Retry-After.
 	rec = httptest.NewRecorder()
 	h(rec, hostPeerRequest(http.MethodGet, "/internal/diag/gateway-body-cap"))
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
-		t.Fatalf("second immediate run = %d Retry-After=%q, want 429 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+		t.Fatalf("second run inside the interval = %d Retry-After=%q, want 429 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
 	}
-	time.Sleep(350 * time.Millisecond)
+
+	// And a run after the interval has passed is allowed.
+	short := fastBodyCapOptions()
+	short.minInterval = 50 * time.Millisecond
+	h2 := gatewayBodyCapHandler(func() (string, string) { return g.srv.URL, diagProbeToken }, short)
 	rec = httptest.NewRecorder()
-	h(rec, hostPeerRequest(http.MethodGet, "/internal/diag/gateway-body-cap"))
+	h2(rec, hostPeerRequest(http.MethodGet, "/internal/diag/gateway-body-cap"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first run of the short-interval handler = %d: %s", rec.Code, rec.Body.String())
+	}
+	time.Sleep(2 * short.minInterval)
+	rec = httptest.NewRecorder()
+	h2(rec, hostPeerRequest(http.MethodGet, "/internal/diag/gateway-body-cap"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("run after the interval = %d: %s", rec.Code, rec.Body.String())
 	}
