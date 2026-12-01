@@ -630,6 +630,69 @@ git checkout -q --detach "$base"
 FAKE_LANE_RUN="completed success" act --no-push laneT1 laneT2
 case "$out" in *"unchanged"*) bad "a two-lane train took the shortcut" "$out";; *) ok "direct: two lanes are never the shortcut";; esac
 
+
+# The real chain: land-queue stages, then runs land from its stage, which stages again (scripts/land-stage.sh).
+# A landing through the queue on Actions verify lands; a landed tree with another required-jobs table is refused;
+# a stage without the files the verify judges by is refused at the start, by name.
+echo "queue -> land staging chain"
+QCHAIN() { ( cd "$W" && LAND_QUEUE_GREEN="bash $T/green.sh" LAND_QUEUE_LOGS=$T/qlogs-chain "$@" 2>&1 ); }
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$T/green.sh"
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneChain1 c/chain1.go 'package c
+var Chain1 = 1'; git checkout -q --detach "$base"; cur=$(git --git-dir="$O" rev-parse main)
+rm -f "$T/gh.calls"
+out=$(QCHAIN bash "$here/land-queue" --verify actions --tree "$W" laneChain1); rc=$?
+expect "chain: land-queue -> land with Actions verify lands" 0 $rc
+case "$(cat "$T"/qlogs-chain/attempt-*.log 2>/dev/null)" in *"succeeded, required jobs ran"*) ok "chain: the required jobs were checked from the staged files";; *) bad "chain required jobs" "$(cat "$T"/qlogs-chain/attempt-*.log 2>/dev/null | tail -20)";; esac
+case "$out" in *"different .github/ci-required-jobs"*|*"lacks"*) bad "chain: a staged-file refusal on identical tables" "$out";; *) ok "chain: no staged-file refusal";; esac
+expect "chain: main moved by the lane's commit" 1 "$(git --git-dir="$O" rev-list --count "$cur..main")"
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneChain2 .github/ci-required-jobs 'always	exact	1	Plan CI Lanes'; git checkout -q --detach "$base"; cur=$(git --git-dir="$O" rev-parse main)
+rm -f "$T/gh.calls"
+out=$(QCHAIN bash "$here/land-queue" --verify actions --tree "$W" laneChain2); rc=$?
+expect "chain: a landed tree with another table is refused through the queue" 1 $rc
+case "$out" in *"reason=actions"*) ok "chain: the queue names the actions refusal";; *) bad "chain refusal" "$out";; esac
+expect "chain: nothing pushed" "$cur" "$(git --git-dir="$O" rev-parse main)"
+expect "chain: the table is compared before any candidate is pushed or any run is waited for" "" "$(cat "$T/gh.calls" 2>/dev/null)"
+expect "chain: no candidate branch" "" "$(cand_branches)"
+# a stage missing what the verify judges by: refused at the start, naming the file, nothing pushed, gh never asked
+R3=$T/r3; rm -rf "$R3"; mkdir -p "$R3/.github"; cp -R "$here" "$R3/scripts"; cp -R "$here/../.github/scripts" "$R3/.github/scripts"; cp "$here/../.github/ci-required-jobs" "$R3/.github/ci-required-jobs"
+git fetch -q origin main; base=$(git rev-parse origin/main)
+lane laneChain3 c/chain3.go 'package c
+var Chain3 = 1'; git checkout -q --detach "$base"; cur=$(git --git-dir="$O" rev-parse main)
+for gone in scripts/ci-required-jobs .github/ci-required-jobs .github/scripts/ci-impact-classify .github/scripts/ci-docs-like-paths; do
+  cp -R "$R3" "$T/r3x"; rm -f "$T/r3x/$gone"; rm -f "$T/gh.calls"
+  out=$(cd "$W" && "$T/r3x/scripts/land" --verify actions laneChain3 2>&1); rc=$?
+  expect "stage missing $gone: refused at the start" 1 $rc
+  want=$(basename "$gone"); [ "$want" = ci-required-jobs ] && [ "${gone#.github}" != "$gone" ] && want=ci-required-jobs.tsv; [ "${gone#.github/scripts/}" != "$gone" ] && want=ci/$(basename "$gone")
+  case "$out" in *"lacks"*"$want"*) ok "stage missing $gone: the message names $want";; *) bad "stage message for $gone (want $want)" "$out";; esac
+  case "$out" in *"different"*) bad "a missing file was reported as different" "$out";; *) ok "stage missing $gone: not reported as different";; esac
+  expect "stage missing $gone: gh never asked, nothing pushed" "$cur" "$(git --git-dir="$O" rev-parse main)$(cat "$T/gh.calls" 2>/dev/null)"
+  out=$(QCHAIN bash "$T/r3x/scripts/land-queue" --verify actions --tree "$W" laneChain3); rc=$?
+  case "$out" in *"reason=stage"*) ok "stage missing $gone: through the queue too";; *) bad "queue stage refusal for $gone" "$out";; esac
+  rm -rf "$T/r3x"
+done
+# the layout is decided once: a flat stage (it holds .stage-owner) never reads its parent, a checkout never reads scripts/ci
+FS=$T/flatstage; rm -rf "$FS" "$T/.github"; mkdir -p "$FS/ci" "$T/.github/scripts"
+cp "$R3/scripts/land" "$R3/scripts/land-stage.sh" "$R3/scripts/ci-required-jobs" "$FS/"; cp "$R3/.github/ci-required-jobs" "$FS/ci-required-jobs.tsv"; cp "$R3/.github/scripts/ci-docs-like-paths" "$FS/ci/"
+echo $$ >"$FS/.stage-owner"
+cp "$R3/.github/scripts/ci-impact-classify" "$T/.github/scripts/ci-impact-classify"      # planted in the stage's parent
+out=$(cd "$W" && LAND_STAGE_DIR= "$FS/land" --verify actions laneChain3 2>&1); rc=$?
+expect "layout: a flat stage missing the classifier is refused although its parent holds one" 1 $rc
+case "$out" in *"lacks"*"ci/ci-impact-classify"*) ok "layout: the stage message names the classifier";; *) bad "flat stage planted parent" "$out";; esac
+rm -rf "$T/.github"
+CK=$T/ck; rm -rf "$CK"; cp -R "$R3" "$CK"; mkdir -p "$CK/scripts/ci"; printf '#!/bin/sh\necho STRAY\n' >"$CK/scripts/ci/ci-impact-classify"
+SD=$T/ckstage; rm -rf "$SD"; mkdir -p "$SD"; echo $$ >"$SD/.stage-owner"
+( . "$CK/scripts/land-stage.sh"; land_stage_copy "$CK/scripts" "$SD" )
+expect "layout: a checkout's classifier comes from .github, not from a stray scripts/ci" "$(cat "$R3/.github/scripts/ci-impact-classify")" "$(cat "$SD/ci/ci-impact-classify")"
+SD2=$T/ckstage2; rm -rf "$SD2"; mkdir -p "$SD2"; echo $$ >"$SD2/.stage-owner"; mkdir -p "$SD/../.github"
+( . "$CK/scripts/land-stage.sh"; land_stage_copy "$SD" "$SD2" )
+expect "layout: a flat stage is staged again from its own flat names" "$(cat "$R3/.github/scripts/ci-impact-classify")" "$(cat "$SD2/ci/ci-impact-classify")"
+rm -rf "$CK" "$SD" "$SD2" "$FS"
+# the flat-stage layout works from a repository layout that is staged twice (the chain above) and fallbacks stay explicit
+out=$(cd "$W" && "$R3/scripts/land" --verify local --dry-run laneChain3 2>&1); rc=$?
+expect "a stage lacking the CI files does not matter for --verify local" 0 $rc
+
 unset LAND_ACTIONS_GH LAND_ACTIONS_APPEAR LAND_ACTIONS_WAIT
 
 # land-queue passes --verify (both spellings) to land: an unknown value is refused by land
