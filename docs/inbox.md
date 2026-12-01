@@ -420,3 +420,17 @@ and anything on Node A stopped to speed the cutover; the Mike workstations
 are kept and migrated, and their continuity is the proof; an independent
 host now, designed so computers can later move between hosts and so desktops
 can be hosts.
+
+## Alerts, and what the native rule is (2026-12-01)
+
+The owner, interviewed in the session: "Emailing me for notifications is something we can do now. App notifications in the next iOS app build (later this week). A status page is good too, but I'd rather it integrated into an app in my choir desktop. One of our tasks is to rewrite the monitoring apps in the choir desktop. We have 2 and they both suck. The rule isn't about voice qua voice but about making everything that can be shared code in exact shared. As much exact as possible. Obviously shared code is preferred as it enables multiplatform upgrades. The mail encryption issue is that android sandboxing sucks so we do need to protect data with native code... it's not voice that's the constraint but general nonfunctional requirements. (Security > dev velocity) Otherwise I accept defaults"
+
+Reading (the lead's). Alerts: mail to the owner now; push notifications in
+the next iPhone build; a status view as an app in the owner's Choir desktop,
+as part of rewriting the two monitoring apps there, which is a mission to
+author. The native rule and the mail seal: recorded in
+[the Exact mission](definitions/choir-finish-the-move-to-exact-2026-11-27.md)
+and in CLAUDE.md. Defaults accepted for the remaining questions of the
+interview: the service kind's network reach is strict; the key on the phone
+stays as today; the old-build revoke stays; an on-device turn works signed
+out.

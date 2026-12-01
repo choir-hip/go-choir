@@ -15,6 +15,14 @@ wins unless this file carries a newer, explicitly promoted update.
 - Names are never camel case: Autopaper, Autoputer, Autoradio. "World Wire",
   "Universal Wire" and "sourcecycled" are retired names for Autopaper. The
   shared graph of published objects is **the Autopaper object graph**.
+- **Everything that shared code can carry is Exact** (owner, 2026-12-01:
+  "The rule isn't about voice qua voice but about making everything that
+  can be shared code in exact shared. As much exact as possible"). Native
+  code is for what Exact cannot carry or cannot carry safely: voice, and
+  nonfunctional needs such as protecting stored data ("android sandboxing
+  sucks so we do need to protect data with native code... Security > dev
+  velocity"). Each native file outside voice has its reason beside it. The
+  earlier wording follows and is read in this light.
 - **The phone app is Exact; only voice is native** (owner, 2026-11-18: "only
   the voice stuff should be swift. the rest should be exact... the whole
   point is the codebase is shared, using EXACT"). The audio session, the

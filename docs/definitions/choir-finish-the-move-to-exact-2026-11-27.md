@@ -204,6 +204,10 @@ decisions_for_the_owner:
   options: 'the owner confirms their devices have run a current build (or revokes old keys in the account page), and the code is deleted; it stays'
   default: 'it stays. The rest of E6.1 came to two lines (a wipe step also done at every launch); one of two reviewers sent that back as cheap protection worth keeping, so it was dropped and nothing of E6.1 landed'
 owner_rulings:
+- on: 2026-12-01
+  decision: the rule itself (D2), the mail seal (D4), and the defaults of D3, D6 and D7
+  said: "The rule isn't about voice qua voice but about making everything that can be shared code in exact shared. As much exact as possible. Obviously shared code is preferred as it enables multiplatform upgrades. The mail encryption issue is that android sandboxing sucks so we do need to protect data with native code... it's not voice that's the constraint but general nonfunctional requirements. (Security > dev velocity) Otherwise I accept defaults"
+  read_as: 'D2: the test for a native file is not "is it voice" but "can shared code carry it"; what shared code cannot carry, or cannot carry safely, stays native with its reason beside it. The list the gate reads is therefore a list of native-by-necessity files, each with a reason, and the lead prepares it file by file for the owner to see. D4: the mail seal stays native and Android gets its Kotlin copy; security outranks development speed. D3 by its default: an on-device turn works signed out and nothing is sent to the server. D6 by its default: the key stays as today. D7 by its default: the old-build revoke stays.'
 - on: 2026-11-27
   decision: order
   said: "docs transform precedes into sdlc improvements, as that is the next code thing, then exact cutover finishing and android launching."
