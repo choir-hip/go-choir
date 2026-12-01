@@ -409,3 +409,14 @@ and is the file `/goal` runs; the owner will revise the big picture; the
 infrastructure mission is worked now, not after the last of Exact. Done the
 same day. The lead had left this as a decision with the default "keep both",
 which is what left two plans standing.
+
+## Infrastructure, first answers (2026-12-01)
+
+The owner, interviewed in the session, on the infrastructure mission's
+decisions N2, N1, N4 and N5. The words and the lead's reading are in
+[the mission's owner_rulings](definitions/choir-infrastructure-after-exact-2026-11-28.md):
+backups go to the external drive on the Mac for now; Mike may be turned off
+and anything on Node A stopped to speed the cutover; the Mike workstations
+are kept and migrated, and their continuity is the proof; an independent
+host now, designed so computers can later move between hosts and so desktops
+can be hosts.

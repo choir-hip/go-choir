@@ -214,6 +214,22 @@ decisions_for_the_owner:
   options: account deletion first; in parallel in its own lane; after
   default: in parallel in its own lane, since it shares no files with this mission
 owner_rulings:
+- on: 2026-12-01
+  decision: N2, the third place for backups
+  said: "For now, We can put backups on the external drive on the Mac. Weve already started this. We will get more servers and storage later."
+  read_as: 'the third place for now is the external drive ChoirArchive on the lead''s Mac; nothing is rented. Seen the same day: the drive holds one copy of Node B taken 2026-11-24 (184 GiB), has 210 GiB free and is not encrypted. How a nightly copy reaches a drive on a Mac that is not always on is I2''s design.'
+- on: 2026-12-01
+  decision: N1, Mike's stack on Node A
+  said: "We can temporarily turn Mike off; downtime is worth accelerating the cutover." "Yes, we may stop the runner and builder VMs on node a. We can stop anything on node a to accelerate the cutover."
+  read_as: 'Mike''s staging stack, the runner guest and the builder may be stopped. Stopped, not deleted: no disk or state of any guest is removed. The agents guest is where landings run today, so it is stopped only once landings run somewhere else.'
+- on: 2026-12-01
+  decision: N4, the account workstations
+  said: "The workstations on Mike should be maintained and migrated over. They do have somewhat valuable data. Important to show continuity as proof of successful migration."
+  read_as: 'ws-03, ws-04 and ws-owner are kept, backed up off the host before anything on Node A changes, and migrated into the new arrangement; the migration''s acceptance includes each workstation''s data being present and the same afterwards.'
+- on: 2026-12-01
+  decision: N5, what Node A as Choir infrastructure means
+  said: "We do want to have computers moving between hosts, but this isn't the immediate priority. We just need to think about codesign for that, and for desktop (macOS, windows, Linux) hosts. Again, not immediately important but should design for future proof. And remember it won't take months at agentic speed to engineer this."
+  read_as: 'an independent host now. The service kind and Node A''s host work are designed so that a host record, a writer lease and state that moves can be added without redoing them, and so that a desktop (macOS, Windows, Linux) can be a host; the design says where each of those would attach. The lead''s estimate of months for the second-host work is withdrawn.'
 - on: 2026-11-28
   decision: order
   said: "I'm looking to get the infrastructure changes (eg node a as choir infra; mike and builder/lander as a vm) happening after exact, before we return into fixes and feature for autoradio"
