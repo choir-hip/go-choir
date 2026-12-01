@@ -467,3 +467,20 @@ the lead had said; taken as the conservative course: the client's wait
 during a deploy stays held until the app work resumes, where it is first
 among the bug fixes, and push notifications are built in the app phase after
 the infrastructure work, not ahead of it.
+
+## Accelerating multi-host (2026-12-01)
+
+After the lead's answer on zero-downtime deploys (one host can hold requests
+through a refresh; two hosts allow planned moves; a third vote is needed
+only for automatic failover): "Hmm, maybe we should accelerate multi host,
+both additional server hosts and also Mac workstation host. Since this will
+enable zero downtime deployments. Note we do have a load balancer running on
+ovh already."
+
+The owner also named the address alerts go to. It is not written here: the
+repository is public. It is set in the host's private mail settings when the
+alert path deploys.
+
+Not yet a ruling on order: the owner said "maybe". The lead's answer and the
+order it proposes are in the session; the load balancer is not described
+anywhere in this repository and its details are asked for.

@@ -206,7 +206,7 @@ repository, and the two workstations that hold account data are decided.
 | 1.4 | service VMs; Node A as an independent host | host |
 | 1.4 | the transcription and pictures services | host |
 | 1.5 | the desktop app with computer use | desktop |
-| 1.6 | the second-host rearchitecture: host record, writer lease, host key, state that moves | host |
+| 1.6, and the owner is weighing bringing it forward (2026-12-01: "maybe we should accelerate multi host, both additional server hosts and also Mac workstation host. Since this will enable zero downtime deployments") | the second-host rearchitecture: host record, writer lease, host key, state that moves; a Mac as a host | host |
 | 1.7 | metering, one unit of account, credits | server |
 | 1.8 | agentic red teaming | all |
 | now | the people's credentials vault, ported from Mike to Go as a host service (owner, 2026-12-01, the same words) | host |
