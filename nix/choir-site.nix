@@ -1,0 +1,743 @@
+# The lines that make a host able to RUN computers: Firecracker and its
+# jailer, the VM slice, vmctl's unit, the guest image and kernel of the
+# current release, the guest-release directories, KVM's posture. Factored out
+# of node-b.nix (multi-host design, docs/design/multi-host-2026-12-02.md
+# sections 1 and 7.1, station N1) so Node B and Node A import the same lines.
+#
+# Node B imports this from node-b.nix. Its evaluated system is unchanged by
+# the factoring: nix eval of its toplevel drvPath is identical before and
+# after (the change entry names both). Node A imports it through the flake
+# output nixosModules.choir-site, which adds the two flake-level modules
+# this one needs, the kernel pin (choirKernelModule: boot.kernelPackages and
+# the security-floor assertion) and the Firecracker pin (choirFirecrackerModule:
+# the overlay and the version assertions). A warm move of a computer between
+# hosts needs both at the same version on both.
+#
+# What the two hosts truly differ in is a parameter below; nothing else is.
+# Arguments, from specialArgs: guestImage and guestImageLayered, the host
+# system's guest images (null leaves the release steps out).
+{ config, lib, pkgs, guestImage ? null, guestImageLayered ? null, ... }:
+let
+  cfg = config.choirSite;
+
+  # Release materialization (scripts/node-b-guest-release-*; tests:
+  # scripts/test-node-b-guest-release-retention.sh).
+  guestReleaseDedupe = pkgs.writeScript "go-choir-guest-release-dedupe"
+    ''
+      #!${pkgs.python3}/bin/python3
+      ${builtins.readFile ../scripts/node-b-guest-release-dedupe}
+    '';
+  guestReleaseMaterialize = pkgs.writeShellScript "go-choir-guest-release-materialize"
+    ''
+      # sed reads the layered source's layers.json: without it, activation
+      # (whose PATH has no sed) logged "layers.json names no base" and
+      # installed no layered release (2026-10-31, deploy fc5076ab0).
+      export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.systemd ]}:$PATH"
+      export GO_CHOIR_GUEST_RELEASE_DEDUPE="${guestReleaseDedupe}"
+      ${builtins.readFile ../scripts/node-b-guest-release-materialize}
+    '';
+
+  # Common systemd service hardening, shared with node-b.nix's other units
+  # through cfg.serviceHardening.
+  serviceHardening = {
+    # Prevent the service from modifying the Nix store.
+    ProtectSystem = "strict";
+    # Give the service its own /tmp, invisible to other services.
+    PrivateTmp = true;
+    # Disallow creating new setuid/setgid binaries.
+    NoNewPrivileges = true;
+    # Prevent the service from loading new kernel modules.
+    ProtectKernelModules = true;
+    # Prevent the service from tuning kernel parameters.
+    ProtectKernelTunables = true;
+    # Prevent the service from writing to sysctl knobs.
+    ProtectControlGroups = true;
+    # Restrict system call surface.
+    SystemCallArchitectures = "native";
+    # Remove /dev nodes that are not needed.
+    PrivateDevices = true;
+    # Restrict which system calls the service can make. "~@privileged"
+    # removes chown, setuid, capset, chroot, bpf, acct, ...; the old third
+    # entry "@privileged" re-allowed them (systemd applies the list in
+    # order; docs/problems/loopback-is-a-credential-2026-10-14.md). No host
+    # service or tool it runs (ip, iptables, mkfs.ext4, git,
+    # ssh-keygen, firecracker without the jailer) calls one.
+    SystemCallFilter = [ "@system-service" "~@privileged" "~@mount" ];
+    # A filtered call fails with EPERM (logged by the caller) instead of
+    # killing the process with SIGSYS, so a missed syscall degrades one
+    # operation rather than crash-looping a unit.
+    SystemCallErrorNumber = "EPERM";
+    # Don't allow the service to change its mount namespace.
+    MountFlags = "private";
+    # No root service needs a capability: every file in their state is
+    # root-owned and owner-writable (live check 2026-10-14), ports are
+    # unprivileged, and none changes uid. Units that need one (vmctl:
+    # CAP_NET_ADMIN) override this.
+    CapabilityBoundingSet = "";
+    # /root, /home and /run/user are an empty read-only tmpfs. "tmpfs" (not
+    # "yes") so a tool that probes $HOME (git) sees ENOENT, not EACCES.
+    ProtectHome = "tmpfs";
+  };
+  # State directories and the KVM node, in groups (cfg.tmpfilesRules).
+  tmpfilesRules = {
+    # D2 S2: guest release directories (root-owned; vmctl reads them read-only).
+    guestDirs = [
+      "d /var/lib/go-choir/guest-releases 0755 root root -"
+      "d /var/lib/go-choir/guest-bases 0755 root root -"
+      "d /var/lib/go-choir/guest-tools 0755 root root -"
+    ];
+    # KSM off (SEC-09; review N4): merged pages across guests are a
+    # cross-tenant side channel. 2 stops ksmd and unmerges what it merged.
+    # Firecracker does not madvise guest memory MERGEABLE, so nothing was
+    # merged; this makes the posture explicit. Rollback: drop the line.
+    # /dev/kvm 0660 root:kvm, not systemd's 0666 (NET-07): direct VMMs run
+    # as root and jailed VMMs get their own device node from the jailer, so
+    # no other local user needs KVM. Rollback: drop the line and the udev
+    # rule in this module.
+    kvm = [
+      "w /sys/kernel/mm/ksm/run - - - - 2"
+      "z /dev/kvm 0660 root kvm -"
+    ];
+    stateRoot = [ "d /var/lib/go-choir 0750 root root -" ];
+    services = [ "d /var/lib/go-choir/services 0755 root root -" ];
+    vmState = [ "d /var/lib/go-choir/vm-state 0750 root root -" ];
+  };
+in
+{
+  options.choirSite = {
+    isHome = lib.mkOption {
+      type = lib.types.bool;
+      description = ''
+        Whether this host is also home: the host that holds the cloud's
+        control database, tape, sessions and gateway. A home host lays out
+        its own state directories and secrets (node-b.nix does, in its own
+        order); a site that is not home gets them from this module.
+      '';
+    };
+    siteId = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        The site's name (node-a). Null leaves the host unnamed, which is Node
+        B until the sites table (station P1) names it; naming it here would
+        change its evaluated system. When set: vmctl gets VMCTL_SITE_ID, the
+        host writes /etc/choir/site-id, and a site signing key is generated
+        on the host at first boot (never in the repository or the store).
+      '';
+    };
+    snapshotReleaseRetain = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "D2: keep the outgoing guest image as a release directory at every switch (node-b.nix has the rationale).";
+    };
+    guestLayeredComputers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "*" ];
+      description = "The computers that launch the layered guest image (VM_GUEST_LAYERED_COMPUTERS).";
+    };
+    guestToolProfile = lib.mkOption {
+      type = lib.types.str;
+      default = "toolchain=*;office=*;browser=*;delegate=*";
+      description = "Which tool layers a layered computer gets (VM_GUEST_TOOL_PROFILE).";
+    };
+    jailerOnly = lib.mkOption {
+      type = lib.types.str;
+      default = "*";
+      description = "The computers the jailer launches (VMCTL_JAILER_ONLY). Node B names its classes and the paper; a site takes every computer.";
+    };
+    vmctl = {
+      exec = lib.mkOption {
+        type = lib.types.str;
+        description = "vmctl's ExecStart: the program that runs vmctl.";
+      };
+      homeUnits = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Units on the same host that vmctl wants and starts after (corpusd, on the home).";
+      };
+      afterExtra = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "More units vmctl starts after (the control database, on the home).";
+      };
+      requires = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Units vmctl requires.";
+      };
+      loadCredential = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "vmctl's LoadCredential entries.";
+      };
+      inaccessiblePaths = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Paths hidden from vmctl and every VMM it starts (host secrets).";
+      };
+      extraReadOnlyPaths = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Read-only paths vmctl has beside the guest and service directories (the home's auth directory).";
+      };
+      environmentHead = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        description = "vmctl's environment before this module's site block.";
+      };
+      environmentTail = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        description = "vmctl's environment after this module's site block (the host's own policy).";
+      };
+    };
+    serviceHardening = lib.mkOption {
+      type = lib.types.attrs;
+      readOnly = true;
+      internal = true;
+      default = serviceHardening;
+      description = "The hardening node-b.nix applies to every go-choir unit.";
+    };
+    guestReleaseDedupe = lib.mkOption {
+      type = lib.types.package;
+      readOnly = true;
+      internal = true;
+      default = guestReleaseDedupe;
+      description = "The release dedupe program (node-b.nix's retention unit runs it too).";
+    };
+    guestReleaseMaterialize = lib.mkOption {
+      type = lib.types.package;
+      readOnly = true;
+      internal = true;
+      default = guestReleaseMaterialize;
+      description = "The release materialize program.";
+    };
+    tmpfilesRules = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+      readOnly = true;
+      internal = true;
+      default = tmpfilesRules;
+      description = ''
+        The state directories and the KVM node, in groups. node-b.nix places
+        each group where its own list has always had it (the order of that
+        list is part of Node B's evaluated system); a site that is not home
+        gets them all from this module.
+      '';
+    };
+  };
+
+  config = lib.mkMerge [
+    {
+  # Jailed Firecracker VMs' cgroups: system.slice/system-choirvms.slice/vms/<vm>
+  # (docs/problems/vmctl-restart-fails-while-a-jailed-vm-runs-2026-10-24.md,
+  # "Design: the VM slice"). The jailer writes +cpu +io +memory +pids into
+  # every ancestor of a VM leaf; inside vmctl's unit that made systemd refuse to
+  # spawn ExecStartPre (EBUSY) and wedged every vmctl restart while a jailed
+  # VM ran. The dash makes this a child of system.slice, a sibling of the
+  # vmctl unit, so the VMs keep their CPU and memory position. No Delegate=:
+  # systemd ignores it on slices; vmctl owns vms/ below. A switch never
+  # stops or restarts a changed slice (switch-to-configuration-ng
+  # cannot_be_restarted_directly), and X-StopOnRemoval=false keeps a rollback
+  # that drops this unit from stopping it. Never `systemctl kill` it.
+  systemd.slices.system-choirvms = {
+    description = "go-choir jailed Firecracker VMs (vmctl owns vms/)";
+    unitConfig."X-StopOnRemoval" = false;
+    sliceConfig = {
+      # Guests never swap; snapshot_diff.go's guestMemoryCannotSwap reads
+      # this as the jailed leaf's bound (else diffs are refused).
+      MemorySwapMax = "0";
+      # No memory.low (owner, 2026-11-01: "obv I don't want to protect file
+      # cache. The point is that the host shouldn't thrash, neither should
+      # the guests"). Guest memory is Firecracker anon and this slice never
+      # swaps, so the kernel cannot reclaim it anyway; memory.low here
+      # protected only the host's cache of guest disk images (14 GiB of
+      # inactive_file on 2026-11-01, guests' anon 4.4 GiB). It was 14G.
+      MemoryLow = "0";
+      # Guest isolation I3 (2026-11-01; owner: "a thrashing guest shouldn't
+      # obstruct other guests"): under iocost (go-choir-iocost below) the
+      # VMs together weigh one host service, not half (review, Devin #5: at
+      # half, a multi-service storm would starve them); the backup, the
+      # known storm, weighs 10. Each VM's leaf carries its own io.weight
+      # (VMCTL_JAILER_IO_WEIGHT). Weights only bind when the disk is
+      # contended. Writes are bounded per leaf too (io.max wbps on each NVMe
+      # member, VMCTL_JAILER_IO_WRITE_MIBPS, default 400; 0 omits): weights
+      # cannot protect a latency-bound reader from a write storm
+      # (internal/vmmanager/io_write_cap.go). Rollback: drop this line; the
+      # bound alone: VMCTL_JAILER_IO_WRITE_MIBPS=0 in vmctl's environment.
+      IOWeight = 100;
+    };
+  };
+
+  # Memory protection only reaches a cgroup through its parents: a child's
+  # effective memory.low is bounded by its parent's (docs/problems/
+  # vmctl-memory-low-protects-nothing-2026-10-24.md). system.slice defaulted
+  # to 0, so the vmctl unit's 14G and the VM slice's protection were dead.
+  # 18G covers the guests' anon memory, which never swaps, plus their disk
+  # cache, leaving 13 GiB of the host's 31 for everything else. memory.low is
+  # best effort: under pressure the kernel takes unprotected memory first and
+  # protected memory only when nothing else is left, so it never OOMs by
+  # itself. Owner, 2026-10-24: "Go with memory protection."
+  # NixOS already writes system.slice as a full unit file (systemd ships no
+  # file for it), so a change that ever dropped every definition would take
+  # the removal path and stop system.slice with everything under it.
+  # X-StopOnRemoval=false forbids that (bunch 192). Rollback: MemoryLow = "0"
+  # here, or live: systemctl set-property --runtime system.slice MemoryLow=0.
+  # 2026-11-01: 0, was 18G. The guests below never swap, so protection kept
+  # only file cache (see the VM slice); the owner wants no file cache
+  # protected.
+  systemd.slices.system = {
+    unitConfig."X-StopOnRemoval" = false;
+    sliceConfig.MemoryLow = "0";
+  };
+
+  systemd.services.go-choir-vmctl = {
+    # No crash loops (docs/restart-subsystem-design-2026-10-13.md, L1a): after 10 starts in 10 minutes the unit stays failed until a deploy or an operator (systemctl reset-failed) starts it again.
+    startLimitIntervalSec = 600;
+    startLimitBurst = 10;
+    description = "go-choir VMCtl Service (Firecracker VM lifecycle)";
+    wantedBy = [ "multi-user.target" ];
+    # The deploy restarts vmctl once, after the service pointer holds the new
+    # binary. A switch-time restart ran the old pointer and doubled every
+    # deploy's restarts, each of which detaches every guest (vmctl 360 review
+    # Phase 0 step 6).
+    restartIfChanged = false;
+    # The VM slice: wants, not requires, so neither stopping the other.
+    after = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ] ++ cfg.vmctl.afterExtra;
+    wants = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ];
+    requires = cfg.vmctl.requires;
+    serviceConfig = serviceHardening // {
+      ExecStart = cfg.vmctl.exec;
+      Restart = "on-failure";
+      RuntimeDirectory = "go-choir";
+      RuntimeDirectoryMode = "0700";
+      RestartSec = 3;
+      # Firecracker needs access to /dev/kvm for VM hardware acceleration.
+      # We must allow KVM device access while keeping other hardening.
+      PrivateDevices = lib.mkForce false;
+      # VMM jailer slice 1 (docs/problems/firecracker-runs-as-root-without-
+      # jailer-2026-10-14.md, "Design: slice 1"). vmctl's bounding set:
+      #   NET_ADMIN   ip tuntap/addr/link/route and iptables (vmctl only);
+      #   SYS_ADMIN MKNOD CHOWN SETUID SETGID   the jailer it runs (mount
+      #               namespace, pivot_root, device nodes, uid drop);
+      #   DAC_OVERRIDE FOWNER KILL   VM files, sockets, /proc entries and
+      #               signals now belong to per-VM uids;
+      #   SETPCAP     cut the bounding set of every VMM launch (direct VMMs
+      #               keep NET_ADMIN only; jailed VMMs run as a non-root uid
+      #               and hold nothing).
+      # CAP_SYS_PTRACE is gone: nothing used it (it came with 7a15266d7).
+      CapabilityBoundingSet = [
+        "CAP_NET_ADMIN" "CAP_SYS_ADMIN" "CAP_MKNOD" "CAP_CHOWN" "CAP_SETUID" "CAP_SETGID"
+        "CAP_DAC_OVERRIDE" "CAP_FOWNER" "CAP_KILL" "CAP_SETPCAP"
+      ];
+      # The jailer mounts and pivot_roots in its own mount namespace.
+      # mincore: Firecracker's Diff snapshot (D5) reads resident guest pages
+      # with mincore(2) when dirty tracking is off. The filter is inherited by
+      # every VMM this unit launches, and with SystemCallErrorNumber=EPERM a
+      # missing mincore made every Diff fail ("Error calling mincore:
+      # Operation not permitted") and fall back to Full. Firecracker's own
+      # filter still allows it only on its vmm thread.
+      # docs/problems/diff-snapshot-mincore-eperm-under-jailer-2026-10-26.md
+      SystemCallFilter = [ "@system-service" "@privileged" "@mount" "mincore" ];
+      # vmctl runs in <unit>/supervisor with the direct VMMs. Jailed VMMs
+      # run in system-choirvms.slice/vms/<vm> (above), never in this unit:
+      # VMCTL_JAILER_CGROUP_PARENT below, and vmctl refuses a parent inside
+      # its own unit.
+      Delegate = "yes";
+      DelegateSubgroup = "supervisor";
+      ProtectControlGroups = lib.mkForce false;
+      # Host memory budget: direct Firecracker guests live in this cgroup
+      # (jailed ones in system-choirvms.slice, with their own). Reserve
+      # 14G for them against reclaim by everything else (3 always-on 4 GiB
+      # guests plus slack), never swap them, and keep them last in OOM order.
+      # Guest count admission against this reservation is vmctl's job.
+      # 2026-11-01: MemoryLow 0, was 14G. MemorySwapMax=0 already keeps the
+      # guests' anon from reclaim; the 14G protected only the host's cache of
+      # their disk images (owner: no file cache protected).
+      MemoryLow = "0";
+      MemorySwapMax = "0";
+      # vmctl must outlive every VM under global OOM. Firecracker children
+      # set their own priority at launch (+500, lowered to -400 for
+      # protected computers by vmctl's process reconcile) instead of
+      # inheriting this (docs/archive/problems/node-b-oom-from-retained-qa-computers-2026-10-10.md).
+      OOMScoreAdjust = -900;
+      # Let Firecracker child processes survive vmctl process replacement.
+      # The new vmctl process reattaches using durable ownership + pid files
+      # after proving the guest health endpoint still responds.
+      KillMode = "process";
+      # IP forwarding must be enabled for guest↔host communication.
+      # ProtectKernelTunables blocks /proc/sys writes, so we override it
+      # and use ExecStartPre to set ip_forward before the service starts.
+      ProtectKernelTunables = lib.mkForce false;
+      ExecStartPre = [
+        ""  # Reset the ExecStartPre list
+        "${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true'"
+      ];
+      # VM state directory for Firecracker VM persistence and epoch tracking.
+      # Persistent user data in VMs is stored here and survives stop/resume
+      # cycles (VAL-CROSS-116). Provider credentials are NEVER written here
+      # (VAL-VM-011).
+      StateDirectory = "go-choir/vm-state";
+      # data.img files were 0644 in a 0755 vm-state, private only because
+      # /var/lib/go-choir is 0750.
+      StateDirectoryMode = "0750";
+      ReadWritePaths = [ "/var/lib/go-choir" "/var/lib/go-choir/vm-state" ];
+      # vmctl reads none of the host secrets, and every Firecracker VMM runs
+      # in vmctl's mount namespace: hiding them here takes the JWT key,
+      # provider credentials, escrow key and operator tokens out of reach of
+      # a VMM escape (F1 partial; VMMs started before the restart keep the
+      # old view until their next boot).
+      # vmctl's host-stop path asks systemctl for the system state, so it
+      # keeps PID 1's sockets (named residual: root-equivalent through them).
+      InaccessiblePaths = cfg.vmctl.inaccessiblePaths;
+      # vmctl reads but never writes the deployed service binaries and the
+      # guest images (the shared images attach read-only; data.img lives in
+      # vm-state). Read-only here means a VMM escape cannot replace corpusd's
+      # binary or the kernel every later cold boot runs. auth/ stays readable
+      # for the retention sweep (VMCTL_RETENTION_AUTH_DB_PATH).
+      # The account purge reads the deletion record through the same mount
+      # (internal/purgeguard). SQLite reads a WAL database on a read-only
+      # mount only while another process (the auth service) holds it open and
+      # its -wal and -shm exist: internal/vmctl/account_deletion_ro_test.go
+      # runs exactly that, with the files and the directory read-only. With
+      # the auth service down the read FAILS and never answers empty, the
+      # retention sweeper keeps everything, and the purge's preflight (a
+      # vmctl route, before anything irreversible) pauses the purge with the
+      # account whole and cancellable. Do not widen this to ReadWritePaths:
+      # vmctl runs the VMs.
+      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
+      LoadCredential = cfg.vmctl.loadCredential;
+      # Computer tiers (paid accounts, platform computers) are not host
+      # configuration: they live in internal/computertiers/computer-tiers.json,
+      # embedded in vmctl and changed by a reviewed commit (owner ruling
+      # 2026-10-13). The old vmctl-priority.env always-on list is retired.
+      # The environment is three parts: the host's head, this module's site block (Firecracker, the jailer, the guest images, the state directory) and the host's tail.
+      Environment = cfg.vmctl.environmentHead ++ [
+        # Firecracker VM configuration (VAL-VM-010):
+        # Guest images are built from the repo via `nix build .#guest-image`.
+        # The microvm.nix approach produces:
+        #   - vmlinux (kernel)
+        #   - rootfs.ext4 (boot disk / guest root filesystem)
+        #   - initrd (for systemd module loading)
+        #   - storedisk.erofs (shared nix store)
+        # pkgs.firecracker is 1.17.0 via flake.nix choirFirecrackerModule
+        # (one package: this binary and VM_JAILER_BIN below move together;
+        # docs/problems/firecracker-1-17-for-every-computer-2026-10-22.md).
+        # A later version is staged the NET-08 way: a fresh
+        # nix/firecracker-next.nix and VM_FIRECRACKER_NEXT_BIN/_ONLY
+        # (internal/vmmanager/vmm_next.go), one test computer first.
+        "VM_FIRECRACKER_BIN=${pkgs.firecracker}/bin/firecracker"
+        # VMM jailer slice 1: off until staging proves it on one test
+        # computer. Rollout (FP8 station, SEC-04): VMCTL_JAILER=on with
+        # VMCTL_JAILER_ONLY=<that computer's id>, verify with
+        # scripts/vmm_confinement_verify.py; then VMCTL_JAILER_ONLY=class:test
+        # (every test account's computer); then drop VMCTL_JAILER_ONLY.
+        # Jailed VMs share one inode per store image (RES-05). Rollback:
+        # VMCTL_JAILER=off (new launches go direct; a jailed snapshot is
+        # refused and the computer cold boots).
+        # SEC-04 steps 1 to 3 (2026-10-23): two fresh test computers,
+        # fp8-jailer-1023 and fp8-jailer-1023b (RES-05: one shared store image).
+        # On again (2026-10-24) for class:test, now that
+        # jailed VMs live in system-choirvms.slice, outside this unit
+        # (docs/problems/vmctl-restart-fails-while-a-jailed-vm-runs-2026-10-24.md).
+        # SEC-04 step 4, wave 1 (owner, 2026-10-24: "yes, I want the jailer on
+        # every real computer"): every primary computer joins class:test. The
+        # owner's computers (premium_always_on) and the paper
+        # (critical_protected) follow in later waves, the paper alone at a
+        # planned restart. Each selected computer cold boots once, at its
+        # next launch; a running VM is not touched. Wave 2a (owner,
+        # 2026-10-24: "Let's apply the jailer everywhere") adds the owner's
+        # computers (premium_always_on). Last, alone: "*" for the paper
+        # (critical_protected) and platform computers, at a watched planned
+        # refresh, not at the unattended 04:00 compaction. Rollback:
+        # VMCTL_JAILER_ONLY=class:test,class:primary.
+        "VMCTL_JAILER=on"
+        # Wave 2b (guest isolation I2, 2026-11-01; owner: "Should paper be
+        # jailed?", the mission docs/definitions/choir-guest-isolation-
+        # 2026-11-01.md): the paper, by its computer id, at the planned
+        # refresh of this deploy, watched. public_platform computers and "*"
+        # stay for later. Rollback: drop the id (the paper cold boots
+        # direct at its next launch).
+        "VMCTL_JAILER_ONLY=${cfg.jailerOnly}"
+        "VM_JAILER_BIN=${pkgs.firecracker}/bin/jailer"
+        # The jailer copies its exec file into the jail, which holds no
+        # loader: the glibc build above cannot exec there ("Failed to exec
+        # into Firecracker: No such file or directory", docs/problems/
+        # jailed-firecracker-cannot-exec-dynamic-binary-2026-10-23.md). The
+        # jailed VMM is the same pinned 1.17.0 source built static (musl,
+        # upstream's release target); direct launches keep the glibc build,
+        # so no direct computer's snapshot changes. vmctl refuses (JAILER
+        # UNAVAILABLE) an exec file that is dynamic or of another version.
+        "VM_JAILER_FIRECRACKER_BIN=${pkgs.pkgsStatic.firecracker}/bin/firecracker"
+        # Outside this unit (docs/problems/vmctl-restart-fails-while-a-
+        # jailed-vm-runs-2026-10-24.md). Switch it only while no process
+        # lives under the old <unit>/vms.
+        "VMCTL_JAILER_CGROUP_PARENT=system.slice/system-choirvms.slice/vms"
+        "VM_MKFS_EXT4_BIN=${pkgs.e2fsprogs}/bin/mkfs.ext4"
+        "VM_KERNEL_IMAGE=/var/lib/go-choir/guest/vmlinux"
+        "VM_ROOTFS_IMAGE=/var/lib/go-choir/guest/rootfs.ext4"
+        "VM_INITRD_IMAGE=/var/lib/go-choir/guest/initrd"
+        "VM_STORE_DISK_IMAGE=/var/lib/go-choir/guest/storedisk.erofs"
+        "VM_KERNEL_PARAMS_FILE=/var/lib/go-choir/guest/kernel-params"
+        # D2 (docs/design/density-d2-snapshots-survive-deploys-2026-10-26.md):
+        # snapshotReleaseRetain (let-binding above) is the one switch. Off, the
+        # launch is byte-identical to a vmctl without it and release-bound
+        # snapshots refuse (release_retain_off).
+        "VM_SNAPSHOT_RELEASE_RETAIN=${if cfg.snapshotReleaseRetain then "on" else "off"}"
+        "VM_GUEST_RELEASE_LINK=/var/lib/go-choir/guest"
+        "VM_GUEST_RELEASES_DIR=/var/lib/go-choir/guest-releases"
+        "VM_GUEST_RELEASE_SUPPORT_WINDOW=168h"
+        # Layered ring: the layered release's link and the computers that
+        # launch it (internal/vmmanager/layered_ring.go).
+        "VM_GUEST_LAYERED_RELEASE_LINK=/var/lib/go-choir/guest-layered"
+        "VM_GUEST_LAYERED_COMPUTERS=${lib.concatStringsSep "," cfg.guestLayeredComputers}"
+        # Tool layers of the layered ring (internal/vmmanager/tool_layers.go).
+        "VM_GUEST_TOOLS_DIR=/var/lib/go-choir/guest-tools"
+        "VM_GUEST_TOOL_PROFILE=${cfg.guestToolProfile}"
+        # D2 S4: how long a user must be away before a computer that woke from
+        # a snapshot onto an older release is updated (the planned,
+        # marker-backed deploy refresh).
+        "VMCTL_BEHIND_REFRESH_IDLE=2m"
+        "VM_STATE_DIR=/var/lib/go-choir/vm-state"
+        "VM_HOST_BASE_PORT=9000"
+        # Which site this is, when it is named.
+      ] ++ lib.optional (cfg.siteId != null) "VMCTL_SITE_ID=${cfg.siteId}"
+      ++ cfg.vmctl.environmentTail;
+    };
+  };
+
+  # The host system closure owns the exact immutable guest image. Point vmctl
+  # at that store output atomically; never let current host binaries boot an
+  # unrelated mutable directory. Preserve the one pre-managed image directory
+  # as an explicit rollback ref during the first cutover.
+  # D2 S2: the release snippet runs first (deps) and cannot fail the switch;
+  # it only does anything while snapshotReleaseRetain is on.
+  system.activationScripts.go-choir-guest-release = lib.optionalString (guestImage != null && cfg.snapshotReleaseRetain) ''
+    ${guestReleaseMaterialize} "${guestImage}" /var/lib/go-choir/guest-releases || true
+  '';
+
+  # The layered image is a second release, installed by the same materialize
+  # step, and a second link. It is never the fleet's current: the guest link
+  # below names the single image. The link moves only once the layered
+  # release directory exists, so vmctl never reads a half-installed one (it
+  # also checks the release itself and falls back to the single image).
+  system.activationScripts.go-choir-guest-release-layered = {
+    deps = [ "go-choir-guest-release" ];
+    text = lib.optionalString (guestImageLayered != null && cfg.snapshotReleaseRetain) ''
+    ${guestReleaseMaterialize} "${guestImageLayered}" /var/lib/go-choir/guest-releases || true
+    lid=$(basename "${guestImageLayered}" | cut -c1-32)
+    if [ -d "/var/lib/go-choir/guest-releases/$lid" ]; then
+      rm -f /var/lib/go-choir/.guest-layered-next || true
+      ln -s "${guestImageLayered}" /var/lib/go-choir/.guest-layered-next \
+        && mv -T /var/lib/go-choir/.guest-layered-next /var/lib/go-choir/guest-layered || true
+    fi
+  '';
+  };
+
+  system.activationScripts.go-choir-guest-image = {
+    deps = [ "go-choir-guest-release" ];
+    text = lib.optionalString (guestImage != null) ''
+    set -euo pipefail
+    state=/var/lib/go-choir
+    target="$state/guest"
+    legacy="$state/guest-pre-managed-rollback"
+    conflict="$state/guest-cutover-conflict-recovery"
+    next="$state/.guest-next"
+    src="${guestImage}"
+    for artifact in vmlinux rootfs.ext4 initrd storedisk.erofs kernel-params build.json; do
+      if [ ! -f "$src/$artifact" ]; then
+        echo "go-choir guest image missing $artifact in $src" >&2
+        exit 1
+      fi
+    done
+    mkdir -p "$state"
+    moved_to=
+    restore_moved_guest() {
+      local current_target=
+      if [ -z "$moved_to" ]; then
+        return 0
+      fi
+      if [ -L "$target" ]; then
+        if ! current_target=$(readlink "$target"); then
+          return 1
+        fi
+        if [ "$current_target" != "$src" ]; then
+          echo "go-choir guest image cutover refuses to replace unexpected target $target -> $current_target" >&2
+          return 1
+        fi
+        if ! rm -f "$target"; then
+          return 1
+        fi
+      fi
+      if [ -e "$target" ] || [ -L "$target" ]; then
+        echo "go-choir guest image cutover refuses to restore over existing target $target" >&2
+        return 1
+      fi
+      if ! mv -T "$moved_to" "$target"; then
+        echo "go-choir guest image cutover could not restore $moved_to to $target" >&2
+        return 1
+      fi
+      moved_to=
+    }
+    saved_hup=$(trap -p HUP)
+    saved_int=$(trap -p INT)
+    saved_term=$(trap -p TERM)
+    restore_saved_trap() {
+      local signal="$1"
+      local saved="$2"
+      if [ -n "$saved" ]; then
+        eval "$saved"
+      else
+        trap - "$signal"
+      fi
+    }
+    restore_cutover_traps() {
+      restore_saved_trap HUP "$saved_hup"
+      restore_saved_trap INT "$saved_int"
+      restore_saved_trap TERM "$saved_term"
+    }
+    on_cutover_signal() {
+      local signal="$1"
+      restore_moved_guest || true
+      case "$signal" in
+        HUP) exit 129 ;;
+        INT) exit 130 ;;
+        TERM) exit 143 ;;
+      esac
+    }
+    move_to=
+    preserved_conflict=false
+    if [ -e "$target" ] && [ ! -L "$target" ]; then
+      if [ -e "$legacy" ] || [ -L "$legacy" ]; then
+        if [ -e "$conflict" ] || [ -L "$conflict" ]; then
+          echo "go-choir guest image cutover refuses a second ambiguous guest tree; recovery already exists at $conflict" >&2
+          exit 1
+        fi
+        move_to="$conflict"
+        preserved_conflict=true
+      else
+        move_to="$legacy"
+      fi
+    fi
+    rm -f "$next"
+    ln -s "$src" "$next"
+    trap 'on_cutover_signal HUP' HUP
+    trap 'on_cutover_signal INT' INT
+    trap 'on_cutover_signal TERM' TERM
+    if [ -n "$move_to" ]; then
+      moved_to="$move_to"
+      if mv -T "$target" "$moved_to"; then
+        :
+      else
+        status=$?
+        moved_to=
+        restore_cutover_traps
+        rm -f "$next" || true
+        exit "$status"
+      fi
+    fi
+    if mv -Tf "$next" "$target"; then
+      :
+    else
+      status=$?
+      restore_moved_guest || status=1
+      restore_cutover_traps
+      rm -f "$next" || true
+      exit "$status"
+    fi
+    moved_to=
+    restore_cutover_traps
+    if [ "$preserved_conflict" = true ]; then
+      echo "go-choir guest image cutover preserved ambiguous active tree at $conflict" || true
+    fi
+    echo "go-choir guest image pointer updated to $src" || true
+  '';
+  };
+
+  # KVM halt polling off (docs/archive/reports/computer-cpu-efficiency-2026-10-14.md,
+  # lever C5 there, C4 in the store-scan fix mission). After each guest HLT
+  # the host spun up to 200 us (the default halt_poll_ns=200000) hoping the
+  # vCPU wakes again; KVM's own guidance is to reduce polling when vCPUs
+  # overcommit host threads. Takes effect at the next host boot. Rollback:
+  # delete this line (or echo 200000 into /sys/module/kvm/parameters/halt_poll_ns).
+  boot.kernelParams = [ "kvm.halt_poll_ns=0" ];
+
+  # Nested virtualization off (docs/problems/host-kernel-216-days-unpatched-
+  # 2026-10-15.md; docs/archive/reports/boundary-strength-ladder-2026-10-15.md rung
+  # 4a). No Choir guest runs a hypervisor: Firecracker is host-only and its
+  # guests never get VMX. nested=Y only widened the KVM surface: the
+  # Januscape shadow-MMU bug needs guest root plus nested virtualization.
+  # Takes effect when kvm_intel next loads, i.e. at the next host boot
+  # (verify: cat /sys/module/kvm_intel/parameters/nested -> N).
+  # Rollback: delete this line and reboot. (node-b.nix adds its own ifb line.)
+  boot.extraModprobeConfig = lib.mkBefore "options kvm_intel nested=0";
+
+  # The udev half of the /dev/kvm mode (the tmpfiles rule sets the live node).
+  services.udev.extraRules = ''
+    KERNEL=="kvm", GROUP="kvm", MODE="0660"
+  '';
+    }
+
+    # A site that is not home has no node-b.nix to lay its state out, nor to
+    # generate its secrets. Generated on the host, never in the repository
+    # or the store; root 0600.
+    (lib.mkIf (!cfg.isHome) {
+      systemd.tmpfiles.rules = lib.concatLists (lib.attrValues tmpfilesRules) ++ [
+        "d /var/lib/go-choir/secrets 0700 root root -"
+      ];
+      # vmctl's host-internal credential (internal/hostauth), the same file
+      # name node-b.nix uses, so the same vmctl reads it the same way.
+      systemd.services.go-choir-site-secrets = {
+        description = "go-choir site secrets (generated on the host at first boot)";
+        wantedBy = [ "multi-user.target" ];
+        before = [ "go-choir-vmctl.service" ];
+        unitConfig.RequiresMountsFor = "/var/lib/go-choir";
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          set -eu
+          umask 077
+          d=/var/lib/go-choir/secrets
+          mkdir -p "$d"
+          if [ ! -s "$d/internal-service-token" ]; then
+            ${pkgs.openssl}/bin/openssl rand -hex 32 > "$d/internal-service-token.next"
+            mv -f "$d/internal-service-token.next" "$d/internal-service-token"
+          fi
+          chmod 0600 "$d/internal-service-token"
+        '';
+      };
+    })
+
+    (lib.mkIf (cfg.siteId != null) {
+      environment.etc."choir/site-id".text = cfg.siteId + "\n";
+      # The site's signing key (design section 5 and station N2: the relay
+      # adds the site's signature). Ed25519, PEM, generated once at first
+      # boot like Node B's owner-act key; the public half is derived beside
+      # it. Never leaves the host.
+      systemd.services.go-choir-site-key = {
+        description = "go-choir site signing key (generated on the host at first boot)";
+        wantedBy = [ "multi-user.target" ];
+        unitConfig.RequiresMountsFor = "/var/lib/go-choir";
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          set -eu
+          umask 077
+          d=/var/lib/go-choir/site
+          mkdir -p "$d"
+          key="$d/site-signing-key"
+          if [ ! -s "$key" ]; then
+            ${pkgs.openssl}/bin/openssl genpkey -algorithm ed25519 -out "$key.next"
+            mv -f "$key.next" "$key"
+          fi
+          if [ ! -s "$key.pub" ]; then
+            ${pkgs.openssl}/bin/openssl pkey -in "$key" -pubout -out "$key.pub.next"
+            mv -f "$key.pub.next" "$key.pub"
+          fi
+          chmod 0600 "$key" "$key.pub"
+        '';
+      };
+    })
+  ];
+}

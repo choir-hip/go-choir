@@ -18,17 +18,18 @@ import (
 // default and in the deployed VM_HOST_BASE_PORT.
 func TestCredentialPortsNeverInGuestHostPortRange(t *testing.T) {
 	bases := map[string]int{"vmmanager default": vmmanager.DefaultManagerConfig().HostBasePort}
-	nix, err := os.ReadFile("../../nix/node-b.nix")
+	// VM_HOST_BASE_PORT is in the site module (station N1), beside Firecracker.
+	nix, err := os.ReadFile("../../nix/choir-site.nix")
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := regexp.MustCompile(`"VM_HOST_BASE_PORT=(\d+)"`).FindAllSubmatch(nix, -1)
 	if len(m) == 0 {
-		t.Fatal("nix/node-b.nix sets no VM_HOST_BASE_PORT")
+		t.Fatal("nix/choir-site.nix sets no VM_HOST_BASE_PORT")
 	}
 	for _, sub := range m {
 		n, _ := strconv.Atoi(string(sub[1]))
-		bases["nix/node-b.nix VM_HOST_BASE_PORT="+string(sub[1])] = n
+		bases["nix/choir-site.nix VM_HOST_BASE_PORT="+string(sub[1])] = n
 	}
 	if len(hostauth.DefaultPortsForTest) == 0 {
 		t.Fatal("no credential ports")
