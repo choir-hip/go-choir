@@ -353,13 +353,18 @@ Selftest: `bash scripts/selftest-drive-backup-sync`.
   and `/var/lib/go-choir/drive-copy/status` on Node B. The Node B sweeper
   (`scripts/node-b-host-alerts`, every 5 min) mails the owner when the report's
   `last_good_epoch` is over 36 h old (also when no report arrives: Mac off, drive
-  unplugged, agent not running) or when `result=failed`. Unmounted drive or
+  unplugged, agent not running) or when `result=failed`. The mail's first sentence follows the cause: could
+  not write to / read the external drive, could not read the repository on
+  Node A, or (only a hash mismatch, a source far smaller than the copy or the
+  removal limit) "failed an integrity or safety check"; the recovery mail shows
+  the first-seen and the latest report. Unmounted drive or
   unreachable Node A is not `failed`: it becomes the age alert at 36 h, once,
   with a reminder every 24 h and a recovery mail.
 - macOS may stop a background agent from writing to an external volume until
-  bash and rsync are allowed (Privacy & Security, Files and Folders / Full Disk
-  Access); if the log says "Operation not permitted" after install, grant it
-  and `launchctl kickstart -k gui/$(id -u)/news.choir.drive-backup-sync`.
+  `/bin/bash` is allowed under Privacy & Security > Full Disk Access (the
+  alert mail then says "could not write to the external drive", cause "the
+  drive copy is not writable"; the log says "Operation not permitted"); grant
+  it and `launchctl kickstart -k gui/$(id -u)/news.choir.drive-backup-sync`.
 
 ### Restore proof from the drive (2026-12-02)
 

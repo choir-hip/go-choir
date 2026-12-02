@@ -491,6 +491,36 @@ reset; echo 'garbage' >"$root/drive/status"; drun $NOW; expect "H6 garbled is st
 reset; rm -rf "$root/drive"; drive_status $((NOW - 37 * 3600)) failed "token=abcdefghijklmnop1234567890 failed"
 drun $NOW; expect "H8 two incidents" 2 "$(sent)"; expect "H8 two states" 2 "$(states)"
 case "$(body 1)$(body 2)" in *abcdefghijklmnop1234567890*) bad "H7 leaked" ;; *) ok ;; esac
+# H11 the first sentence follows the cause (one mail per cause class)
+first_line() { body "$1" | head -n 1; }
+cause_mail() { # cause
+  reset; rm -rf "$root/drive"; drive_status $((NOW - 60)) failed "$1"; drun $NOW; expect "H11 mail for: $1" 1 "$(sent)"
+}
+cause_mail "the drive copy is not writable"
+case "$(first_line 1)" in *"could not write to the external drive"*) ok ;; *) bad "H11 not writable: $(first_line 1)" ;; esac
+case "$(first_line 1)" in *"integrity or safety"*) bad "H11 not writable says integrity" ;; *) ok ;; esac
+case "$(body 1)" in *"/bin/bash"*"Full Disk Access"*) ok ;; *) bad "H11 not writable lacks the remedy: $(body 1)" ;; esac
+cause_mail "the drive has too little free space (100 KiB) for 5000 bytes"
+case "$(first_line 1)" in *"could not write to the external drive"*) ok ;; *) bad "H11 space: $(first_line 1)" ;; esac
+case "$(body 1)" in *"Full Disk Access"*) bad "H11 space gave the permission remedy" ;; *) ok ;; esac
+cause_mail "cannot move aside nodeb/daily/data/ab/x"
+case "$(first_line 1)" in *"could not write to the external drive"*) ok ;; *) bad "H11 move aside: $(first_line 1)" ;; esac
+cause_mail "cannot list the drive copy"
+case "$(first_line 1)" in *"could not read the external drive"*) ok ;; *) bad "H11 list drive: $(first_line 1)" ;; esac
+cause_mail "cannot list node-a:/srv/choir-backup (exit 1): find failed; nothing copied or removed"
+case "$(first_line 1)" in *"could not read the backup repository on Node A"*) ok ;; *) bad "H11 list source: $(first_line 1)" ;; esac
+cause_mail "cannot list the source after the copy: boom"
+case "$(first_line 1)" in *"could not read the backup repository on Node A"*) ok ;; *) bad "H11 list source 2: $(first_line 1)" ;; esac
+for c in "2 copied file(s) cannot be read or do not match their content hash (e.g. x)" "source looks wrong: nodeb/daily has 3 files, the drive copy has 90; nothing copied or removed" "refused to remove 50 of 100 files, over 40%: nothing was removed"; do
+  cause_mail "$c"
+  case "$(first_line 1)" in *"failed an integrity or safety check"*) ok ;; *) bad "H11 check: $(first_line 1)" ;; esac
+done
+cause_mail "something new"
+case "$(first_line 1)" in *"integrity or safety"*) bad "H11 unknown cause claims integrity" ;; *"failed"*) ok ;; *) bad "H11 unknown: $(first_line 1)" ;; esac
+# H12 the recovery mail shows the first-seen report and the latest one
+reset; rm -rf "$root/drive"; drive_status $((NOW - 60)) failed "the drive copy is not writable"; drun $NOW
+drive_status $((NOW + 590)) ok "fine now"; drun $((NOW + 600)); expect "H12 recovered" 2 "$(sent)"
+case "$(body 2)" in *"Last report from the Mac when first seen"*"result=failed"*"Latest report from the Mac"*"result=ok"*) ok ;; *) bad "H12 body: $(body 2)" ;; esac
 rm -rf "$root/drive"
 
 echo "host alerts: $pass passed, $fail failed"
