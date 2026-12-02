@@ -508,3 +508,19 @@ actions-lander the same hour.
   stopped Mike's stack on Node A on 2026-12-01 at about 19:58Z, on the
   owner's words of that day ("We can temporarily turn Mike off; downtime is
   worth accelerating the cutover"). Nothing was deleted.
+- Owner, on multi-host (interview in the chat, 2026-12-02): Node A's role:
+  "Site now, independent later. I think ultimate design splits host out
+  from VMs. But what do you think and suggest? Opportunity here for
+  improvement not just continuity". The goal: "we can move the running VMs
+  from node b to node a without service disruption." Target: cold move
+  first, warm move (memory carried) next. Scope for the night: the drill
+  computer there and back, then "Move them all one by one", the owner's
+  primary account last. Reading (the lead's): every owner computer except
+  the paper; the paper after the owner has seen the others. Node A's disk:
+  delete the 364 GiB of Mike workstation undo snapshots (done, 94
+  subvolumes). The Mac as a host: "Design for it, build after". Mike's
+  workstations: keep as they are for now. Authority for the night: the lead
+  switches Node A as the stations need and reports each switch. "We should
+  get the design for multihost done in the next 30 or so minutes... Let's
+  look to implement this overnight"; "We should have a flurry of infra work
+  for the next 24 hours, then we will get into app dev".
