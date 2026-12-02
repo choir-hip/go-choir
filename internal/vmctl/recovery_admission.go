@@ -49,6 +49,10 @@ const (
 	// RecoveryRefusalGuestStartupFailed: the guest hit a fatal startup error
 	// outside the recovery planner and reported it before readiness.
 	RecoveryRefusalGuestStartupFailed RecoveryRefusalKind = "guest_startup_failed"
+	// RecoveryRefusalPlacementUnavailable: the control database could not be
+	// read for longer than the bounded retry in the placement gate. Nothing
+	// spawned; the same request succeeds when the database answers.
+	RecoveryRefusalPlacementUnavailable RecoveryRefusalKind = "placement_unavailable"
 )
 
 // privacyKeyRetryAfterSeconds: waiting does not supply a key; the hint only

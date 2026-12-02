@@ -4,14 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/purgeguard"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbxtest.Main(m)) }
@@ -397,5 +403,405 @@ func TestPlacementOnlyTheHomeWritesSiteState(t *testing.T) {
 	}
 	if s, _ := f.store.Site(context.Background(), "node-a"); s.State != "active" || s.Epoch != 1 {
 		t.Fatalf("a non-home vmctl wrote the site row: %+v", s)
+	}
+}
+
+// hookGate wraps the real gate with test hooks.
+type hookGate struct {
+	PlacementGate
+	onAdmit     func(id string) error
+	onRemove    func(id string)
+	onEnsureAll func(ids []string)
+	ensureAlls  int
+}
+
+func (g *hookGate) Admit(ctx context.Context, id string) error {
+	if g.onAdmit != nil {
+		if err := g.onAdmit(id); err != nil {
+			return err
+		}
+	}
+	return g.PlacementGate.Admit(ctx, id)
+}
+func (g *hookGate) Remove(ctx context.Context, id string) error {
+	if g.onRemove != nil {
+		g.onRemove(id)
+	}
+	return g.PlacementGate.Remove(ctx, id)
+}
+func (g *hookGate) EnsureAll(ctx context.Context, ids []string) (int, error) {
+	g.ensureAlls++
+	if g.onEnsureAll != nil {
+		g.onEnsureAll(ids)
+	}
+	return g.PlacementGate.EnsureAll(ctx, ids)
+}
+
+func setPlacementRetryWindow(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := placementRetryWindow
+	placementRetryWindow = d
+	t.Cleanup(func() { placementRetryWindow = old })
+}
+
+// Item 1: every call that starts a VM is in spawnClaimed or in one of the two
+// first boots that place the computer first. A new VM kind added later fails
+// this test until it is placed or named here.
+func TestPlacementEveryVMStartIsGatedOrPlacedFirst(t *testing.T) {
+	starts := map[string]bool{"BootVM": true, "RecoverVM": true, "RefreshVM": true, "ResumeVM": true, "ResumeVMFromSnapshot": true}
+	placedFirst := map[string]bool{"resolveDesktopContext": true, "ensureUniversalWirePlatformOwnership": true}
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]int{}
+	for _, pkg := range pkgs {
+		for _, file := range pkg.Files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				var walk func(n ast.Node, inSpawn bool)
+				walk = func(n ast.Node, inSpawn bool) {
+					ast.Inspect(n, func(c ast.Node) bool {
+						call, ok := c.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						sel, _ := call.Fun.(*ast.SelectorExpr)
+						// bootTracked is the one helper that starts a VM for its
+						// callers; its own calls are allowed, and each of its callers
+						// must be inside spawnClaimed.
+						if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "bootTracked" && !inSpawn {
+							t.Errorf("%s calls bootTracked outside spawnClaimed", fn.Name.Name)
+						}
+						if fn.Name.Name == "bootTracked" {
+							return true
+						}
+						if sel != nil && sel.Sel.Name == "spawnClaimed" {
+							for _, a := range call.Args {
+								walk(a, true)
+							}
+							return false
+						}
+						if sel != nil && starts[sel.Sel.Name] && !inSpawn {
+							// Declarations and the interface adapters are not calls on mgr.
+							if id, ok := sel.X.(*ast.Ident); ok && (id.Name == "mgr" || id.Name == "resumer") {
+								name := fn.Name.Name
+								found[name]++
+								if !placedFirst[name] {
+									t.Errorf("%s starts a VM (%s) outside spawnClaimed and is not a first boot that places the computer first", name, sel.Sel.Name)
+								}
+							}
+						}
+						return true
+					})
+				}
+				walk(fn.Body, false)
+			}
+		}
+	}
+	for name := range placedFirst {
+		if found[name] == 0 {
+			t.Errorf("first-boot site %s no longer starts a VM directly; update the allowlist", name)
+		}
+	}
+}
+
+// Item 1: the platform computer. First boot places it; a failed placement
+// leaves no ownership and no row, so the next ensure places it again; a stopped
+// platform computer wakes through the gate.
+func TestPlacementPlatformComputerIsPlacedAndWakesThroughTheGate(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	// A failed placement at first boot (the database is unreachable).
+	setPlacementRetryWindow(t, 0)
+	good := f.gate
+	f.reg.SetPlacementGate(NewStorePlacementGate(placement.NewStore(closedDB(t)), placement.HomeSiteID))
+	if err := f.reg.EnsureUniversalWirePlatformComputer(ctx); err == nil {
+		t.Fatal("platform computer booted with no placement")
+	}
+	f.reg.mu.RLock()
+	left := len(f.reg.ownerships) + len(f.reg.vmByID) + len(f.reg.pendingWaiters)
+	f.reg.mu.RUnlock()
+	if left != 0 || len(f.mgr.boots) != 0 {
+		t.Fatalf("a refused first boot left %d registry entries and %d boots", left, len(f.mgr.boots))
+	}
+	// The retry places and boots it.
+	f.reg.SetPlacementGate(good)
+	if err := f.reg.EnsureUniversalWirePlatformComputer(ctx); err != nil {
+		t.Fatalf("second ensure: %v", err)
+	}
+	own := f.reg.GetOwnershipForDesktop(UniversalWirePlatformOwnerID, UniversalWirePlatformDesktopID)
+	if own == nil {
+		t.Fatal("no platform ownership")
+	}
+	id := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+	if p, err := f.store.Get(ctx, id); err != nil || p.SiteID != placement.HomeSiteID || p.Epoch != 1 {
+		t.Fatalf("platform placement = %+v %v", p, err)
+	}
+	// Stopped, it wakes (the warm path spawns through the gate) ...
+	f.reg.mu.Lock()
+	f.reg.vmByID[own.VMID].State = VMStateStopped
+	f.reg.mu.Unlock()
+	pass := func(context.Context, string, string) error { return nil }
+	if n := f.reg.WarmUniversalWirePlatformComputer(ctx, pass); n != 1 {
+		t.Fatalf("warm = %d, want 1", n)
+	}
+	// ... and with its placement on another site it does not.
+	if _, err := f.db.Exec(`INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site','active',1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Move(ctx, id, 1, "node-a", placement.StatePlaced, "", "t"); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.mu.Lock()
+	f.reg.vmByID[own.VMID].State = VMStateStopped
+	f.reg.mu.Unlock()
+	if n := f.reg.WarmUniversalWirePlatformComputer(ctx, pass); n != 0 {
+		t.Fatalf("warm on another site's placement = %d, want 0", n)
+	}
+}
+
+func closedDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db := dbxtest.Postgres(t)
+	_ = db.Close()
+	return db
+}
+
+// Item 1: a rescue boot (deploy rescue) is gated and a placed computer rescues.
+func TestPlacementRescueBootIsGated(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	if _, err := f.reg.ResolveOrAssign("user-rescue"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-rescue")
+	own := *f.reg.GetOwnership("user-rescue")
+	f.sleep("user-rescue")
+	if _, err := f.reg.rescueBoot(own, f.mgr); err != nil {
+		t.Fatalf("rescue of a placed computer: %v", err)
+	}
+	f.sleep("user-rescue")
+	if _, err := f.db.Exec(`DELETE FROM placements WHERE computer_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.mgr.boots) + len(f.mgr.refreshes)
+	if _, err := f.reg.rescueBoot(own, f.mgr); err == nil || !strings.Contains(err.Error(), "no placement") {
+		t.Fatalf("rescue with no placement: %v", err)
+	}
+	if len(f.mgr.boots)+len(f.mgr.refreshes) != before {
+		t.Fatal("a refused rescue spawned")
+	}
+	_ = ctx
+}
+
+// A VM that is in no ownership is refused by name: no kind of VM reaches the
+// gate without an ownership row (the source scan above).
+func TestPlacementVMWithNoOwnershipIsRefusedByName(t *testing.T) {
+	f := newPlacementFixture(t)
+	called := false
+	_, err := f.reg.spawnClaimed("vm-stranger", bootClaimBoot, 1, func() (*VMInstanceInfo, error) { called = true; return nil, nil })
+	var refusal *PlacementRefusal
+	if called || !asPlacementRefusal(err, &refusal) || !strings.Contains(err.Error(), "vm-stranger") {
+		t.Fatalf("stranger: called=%v err=%v", called, err)
+	}
+}
+
+// Item 2: remove then recreate the same id: it boots, the epoch advanced,
+// exactly one row.
+func TestPlacementRecreateAfterRemoveBootsAtTheNextEpochWithOneRow(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	if _, err := f.reg.ResolveOrAssign("user-again"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-again")
+	if err := f.reg.RemoveOwnership("user-again"); err != nil {
+		t.Fatal(err)
+	}
+	boots := len(f.mgr.boots)
+	if _, err := f.reg.ResolveOrAssign("user-again"); err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	if f.computerID("user-again") != id {
+		t.Fatal("the id is not deterministic; the premise changed")
+	}
+	if len(f.mgr.boots) != boots+1 {
+		t.Fatalf("recreated computer did not boot")
+	}
+	rows, _ := f.store.List(ctx)
+	if len(rows) != 1 || rows[0].Epoch != 3 || rows[0].State != placement.StatePlaced {
+		t.Fatalf("rows = %+v", rows)
+	}
+	// It wakes through the gate like any other.
+	f.sleep("user-again")
+	if _, err := f.reg.ResumeVM("user-again"); err != nil {
+		t.Fatalf("wake of the recreated computer: %v", err)
+	}
+}
+
+// Item 2: a recreation that arrives while the removal's tombstone is still
+// being written is told to retry; it is never tombstoned by the earlier removal.
+func TestPlacementRecreateWaitsForThePendingTombstone(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	hg := &hookGate{PlacementGate: f.gate}
+	entered, release := make(chan struct{}), make(chan struct{})
+	hg.onRemove = func(string) { close(entered); <-release }
+	f.reg.SetPlacementGate(hg)
+	if _, err := f.reg.ResolveOrAssign("user-race"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-race")
+	done := make(chan error, 1)
+	go func() { done <- f.reg.RemoveOwnership("user-race") }()
+	<-entered
+	_, err := f.reg.ResolveOrAssign("user-race")
+	if err == nil || !IsTransientStartRefusal(err) {
+		t.Fatalf("recreate during the pending tombstone = %v, want a transient refusal", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.ResolveOrAssign("user-race"); err != nil {
+		t.Fatalf("recreate after the tombstone: %v", err)
+	}
+	p, _ := f.store.Get(ctx, id)
+	if p.State != placement.StatePlaced || p.Epoch != 3 {
+		t.Fatalf("after the race: %+v", p)
+	}
+}
+
+// Item 3: backfill runs before the gate is installed, and a second pass after
+// it catches a computer created in between.
+func TestPlacementBackfillRunsBeforeTheGateIsInstalled(t *testing.T) {
+	db := dbxtest.Postgres(t)
+	store := placement.NewStore(db)
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reg := NewOwnershipRegistry("")
+	reg.ownerships[ownershipKey("u", PrimaryDesktopID)] = &VMOwnership{VMID: "vm-u", UserID: "u", DesktopID: PrimaryDesktopID, State: VMStateStopped}
+	hg := &hookGate{PlacementGate: NewStorePlacementGate(store, placement.HomeSiteID)}
+	var gateDuringFirst, gateDuringSecond bool
+	hg.onEnsureAll = func([]string) {
+		if hg.ensureAlls == 1 {
+			gateDuringFirst = reg.placementGateHandle() != nil
+			// a computer created while the first pass ran
+			reg.ownerships[ownershipKey("late", PrimaryDesktopID)] = &VMOwnership{VMID: "vm-late", UserID: "late", DesktopID: PrimaryDesktopID, State: VMStateStopped}
+		} else {
+			gateDuringSecond = reg.placementGateHandle() != nil
+		}
+	}
+	if err := installPlacements(context.Background(), reg, hg); err != nil {
+		t.Fatal(err)
+	}
+	if gateDuringFirst || !gateDuringSecond || hg.ensureAlls != 2 {
+		t.Fatalf("first pass gated=%v, second pass gated=%v, passes=%d", gateDuringFirst, gateDuringSecond, hg.ensureAlls)
+	}
+	if rows, _ := store.List(context.Background()); len(rows) != 2 {
+		t.Fatalf("rows = %+v, want both computers placed", rows)
+	}
+}
+
+func TestPlacementSiteIDIsResolvedOnce(t *testing.T) {
+	if DefaultSiteID != placement.HomeSiteID {
+		t.Fatalf("DefaultSiteID %q is not the seeded site %q", DefaultSiteID, placement.HomeSiteID)
+	}
+	if ResolveSiteID("  ") != DefaultSiteID || ResolveSiteID(" node-a ") != "node-a" {
+		t.Fatal("ResolveSiteID does not default and trim")
+	}
+}
+
+// Item 4: a database blip inside the bounded window does not fail the wake;
+// outside it, the person gets a typed, retriable refusal.
+func TestPlacementBlipInsideTheWindowDoesNotFailTheWake(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-blip"); err != nil {
+		t.Fatal(err)
+	}
+	f.sleep("user-blip")
+	setPlacementRetryWindow(t, 5*time.Second)
+	var fails int
+	hg := &hookGate{PlacementGate: f.gate}
+	hg.onAdmit = func(string) error {
+		fails++
+		if fails <= 2 {
+			return fmt.Errorf("%w: connection reset", errPlacementUnavailable)
+		}
+		return nil
+	}
+	f.reg.SetPlacementGate(hg)
+	if _, err := f.reg.ResumeVM("user-blip"); err != nil {
+		t.Fatalf("a two-read blip failed the wake: %v", err)
+	}
+	if fails != 3 {
+		t.Fatalf("admit reads = %d, want 3", fails)
+	}
+}
+
+func TestPlacementOutageBeyondTheWindowIsATypedRetriableRefusal(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-out"); err != nil {
+		t.Fatal(err)
+	}
+	f.sleep("user-out")
+	setPlacementRetryWindow(t, 400*time.Millisecond)
+	hg := &hookGate{PlacementGate: f.gate, onAdmit: func(string) error { return fmt.Errorf("%w: down", errPlacementUnavailable) }}
+	f.reg.SetPlacementGate(hg)
+	bootsBefore := len(f.mgr.boots) + len(f.mgr.resumes) + len(f.mgr.refreshes)
+	start := time.Now()
+	_, err := f.reg.ResumeVM("user-out")
+	refusal := RecoveryRefusalFrom(err)
+	if refusal == nil || refusal.Kind != RecoveryRefusalPlacementUnavailable || refusal.RetryAfterSeconds <= 0 || !IsTransientStartRefusal(err) {
+		t.Fatalf("err = %v, want a typed transient refusal with Retry-After", err)
+	}
+	if took := time.Since(start); took < 150*time.Millisecond || took > 5*time.Second {
+		t.Fatalf("the admit took %s, want about the 400 ms window", took)
+	}
+	if len(f.mgr.boots)+len(f.mgr.resumes)+len(f.mgr.refreshes) != bootsBefore {
+		t.Fatal("a refused wake spawned")
+	}
+}
+
+// Item 7: the tombstone is written outside r.mu, for the stable id, by every
+// removal path.
+func TestPlacementTombstoneIsWrittenOutsideTheRegistryLock(t *testing.T) {
+	e := newAcctEnv(t)
+	db := dbxtest.Postgres(t)
+	store := placement.NewStore(db)
+	ctx := context.Background()
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	hg := &hookGate{PlacementGate: NewStorePlacementGate(store, placement.HomeSiteID)}
+	var lockedDuringRemove bool
+	hg.onRemove = func(string) {
+		if !e.reg.mu.TryLock() {
+			lockedDuringRemove = true
+			return
+		}
+		e.reg.mu.Unlock()
+	}
+	e.reg.SetPlacementGate(hg)
+	if _, err := e.reg.BackfillPlacements(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := stableComputerID(e.own.UserID, e.own.DesktopID, e.own.ComputerID)
+	now := time.Now().UTC()
+	e.request(t, now.Add(-purgeguard.GracePeriod-time.Hour))
+	if _, err := e.reg.DestroyAccountComputers(e.user, now); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+	if lockedDuringRemove {
+		t.Fatal("r.mu was held across the placement write")
+	}
+	if p, err := store.Get(ctx, id); err != nil || p.State != placement.StateRemoved {
+		t.Fatalf("placement after account deletion = %+v %v (id %s)", p, err, id)
 	}
 }

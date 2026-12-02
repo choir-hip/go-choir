@@ -43,9 +43,54 @@ func (e *PlacementRefusal) Error() string {
 
 func asPlacementRefusal(err error, target **PlacementRefusal) bool { return errors.As(err, target) }
 
-// errPlacementUnavailable is a start refused because the control database
-// could not be read. It clears by itself, like a refusal for host memory.
+// errPlacementUnavailable is what the gate says when the control database
+// could not be read. The registry retries it inside a deadline
+// (placementRetryWindow) and then refuses with a typed, retriable
+// RecoveryRefusalPlacementUnavailable, which the resolve route answers as a 503
+// with Retry-After like any other typed refusal.
 var errPlacementUnavailable = errors.New("the placement of the computer cannot be read from the control database")
+
+// placementRetryWindow bounds how long one admit or ensure waits for the
+// control database (a deadline on a database read, not a count of calls).
+var placementRetryWindow = 10 * time.Second
+
+const placementRetryAfterSeconds = 5
+
+// retryPlacement runs fn until it answers, fails for a reason other than the
+// database being unreadable, or the window ends.
+func retryPlacement(what string, fn func(ctx context.Context) error) error {
+	deadline := time.Now().Add(placementRetryWindow)
+	delay := 200 * time.Millisecond
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := fn(ctx)
+		cancel()
+		if !errors.Is(err, errPlacementUnavailable) {
+			return err
+		}
+		if time.Now().Add(delay).After(deadline) {
+			log.Printf("vmctl: %s: control database unreadable for %s: %v", what, placementRetryWindow, err)
+			return &RecoveryRefusal{
+				Kind:              RecoveryRefusalPlacementUnavailable,
+				Reason:            "the control database did not answer; retry shortly",
+				RetryAfterSeconds: placementRetryAfterSeconds,
+			}
+		}
+		time.Sleep(delay)
+		if delay < time.Second {
+			delay *= 2
+		}
+	}
+}
+
+// ResolveSiteID is this host's site id from VMCTL_SITE_ID: trimmed, and
+// DefaultSiteID when empty. It is resolved once and the result used everywhere.
+func ResolveSiteID(env string) string {
+	if env = strings.TrimSpace(env); env != "" {
+		return env
+	}
+	return DefaultSiteID
+}
 
 // PlacementGate is what the registry asks about placements.
 type PlacementGate interface {
@@ -105,7 +150,10 @@ func (g *StorePlacementGate) EnsureAll(ctx context.Context, computerIDs []string
 }
 
 func (g *StorePlacementGate) Remove(ctx context.Context, computerID string) error {
-	return g.store.Remove(ctx, computerID)
+	if err := g.store.Remove(ctx, computerID); err != nil {
+		return fmt.Errorf("%w: %v", errPlacementUnavailable, err)
+	}
+	return nil
 }
 
 // SetPlacementGate installs the gate. It is set once at start, before vmctl
@@ -138,9 +186,7 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 	if computerID == "" {
 		return &PlacementRefusal{ComputerID: vmID, Reason: "the VM has no computer in the ownership registry"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return gate.Admit(ctx, computerID)
+	return retryPlacement("admit "+computerID, func(ctx context.Context) error { return gate.Admit(ctx, computerID) })
 }
 
 // ensurePlacementFor places a computer that is about to boot for the first
@@ -150,22 +196,47 @@ func (r *OwnershipRegistry) ensurePlacementFor(own *VMOwnership) error {
 	if gate == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return gate.Ensure(ctx, stableComputerID(own.UserID, own.DesktopID, own.ComputerID))
+	computerID := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+	return retryPlacement("place "+computerID, func(ctx context.Context) error { return gate.Ensure(ctx, computerID) })
 }
 
-// releasePlacement tombstones a removed computer's placement. The ownership
-// is already gone, so a failure is logged, not returned: a leftover placed row
-// for a computer nothing holds boots nothing, and the listing shows it.
+// markPlacementReleasingLocked records, in the critical section that removes
+// an ownership, that its placement tombstone is not written yet. A computer
+// with the same stable id cannot be created until releasePlacement clears the
+// mark (placementReleasingLocked), so the earlier removal's tombstone can never
+// land on the new computer. r.mu is held.
+func (r *OwnershipRegistry) markPlacementReleasingLocked(computerID string) {
+	if r.placementReleasing == nil {
+		r.placementReleasing = make(map[string]struct{})
+	}
+	r.placementReleasing[computerID] = struct{}{}
+}
+
+func (r *OwnershipRegistry) placementReleasingLocked(computerID string) bool {
+	_, busy := r.placementReleasing[computerID]
+	return busy
+}
+
+// releasePlacement tombstones a removed computer's placement and clears the
+// mark set by markPlacementReleasingLocked. It runs outside r.mu. The
+// ownership is already gone, so a failure is logged, not returned: a leftover
+// placed row for a computer nothing holds boots nothing, and the listing shows
+// it.
 func (r *OwnershipRegistry) releasePlacement(computerID string) {
-	gate := r.placementGateHandle()
-	if gate == nil || computerID == "" {
+	if computerID == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := gate.Remove(ctx, computerID); err != nil {
+	defer func() {
+		r.mu.Lock()
+		delete(r.placementReleasing, computerID)
+		r.mu.Unlock()
+	}()
+	gate := r.placementGateHandle()
+	if gate == nil {
+		return
+	}
+	err := retryPlacement("tombstone "+computerID, func(ctx context.Context) error { return gate.Remove(ctx, computerID) })
+	if err != nil {
 		log.Printf("vmctl: WARNING: placement of removed computer %s not tombstoned: %v", computerID, err)
 	}
 }
@@ -177,6 +248,10 @@ func (r *OwnershipRegistry) BackfillPlacements(ctx context.Context) (int, error)
 	if gate == nil {
 		return 0, nil
 	}
+	return r.backfillWith(ctx, gate)
+}
+
+func (r *OwnershipRegistry) backfillWith(ctx context.Context, gate PlacementGate) (int, error) {
 	r.mu.RLock()
 	ids := make([]string, 0, len(r.ownerships))
 	for _, own := range r.ownerships {
@@ -189,32 +264,50 @@ func (r *OwnershipRegistry) BackfillPlacements(ctx context.Context) (int, error)
 
 // InitPlacements is vmctl's start-up step for the placement tables: create
 // them (and node-b) in the control database, check that this host's site id
-// is a site in them, install the gate and backfill. On any error nothing is
-// installed and the caller must not serve: the caller retries with backoff,
-// so vmctl's health stays down and the deploy's health guard rolls a bad
-// release back, instead of vmctl starting with every computer unbootable.
+// is a site in them, backfill, install the gate, and backfill once more. On any
+// error the gate is not installed and the caller must not serve: it retries
+// with backoff, so vmctl's health stays down and the deploy's health guard
+// rolls a bad release back, instead of vmctl starting with every computer
+// unbootable. siteID is the result of ResolveSiteID.
 func InitPlacements(ctx context.Context, reg *OwnershipRegistry, db *sql.DB, siteID string) (*placement.Store, error) {
-	siteID = strings.TrimSpace(siteID)
-	if siteID == "" {
-		siteID = DefaultSiteID
-	}
+	siteID = ResolveSiteID(siteID)
 	store := placement.NewStore(db)
 	if err := store.EnsureSchema(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := store.Site(ctx, siteID); err != nil {
-		return nil, fmt.Errorf("this host's site id %q has no row in sites (VMCTL_SITE_ID): %w", siteID, err)
+		if errors.Is(err, placement.ErrNotFound) {
+			return nil, fmt.Errorf("VMCTL_SITE_ID %q is not a site: the sites table has no such row (only %s is seeded; a second host must be enrolled before its vmctl starts)", siteID, placement.HomeSiteID)
+		}
+		return nil, fmt.Errorf("read this host's site %q: %w", siteID, err)
 	}
-	gate := NewStorePlacementGate(store, siteID)
+	if err := installPlacements(ctx, reg, NewStorePlacementGate(store, siteID)); err != nil {
+		return nil, err
+	}
+	log.Printf("vmctl: placements ready: site=%s", siteID)
+	return store, nil
+}
+
+// installPlacements backfills before the gate exists, installs it, and
+// backfills again for a computer created in between. Nothing can spawn in the
+// window in production: vmctl serves no request and starts no loop until
+// InitPlacements returns (cmd/vmctl/main.go), and before the gate is installed
+// a start is not gated, so the window refuses nothing. On error the gate is
+// removed again.
+func installPlacements(ctx context.Context, reg *OwnershipRegistry, gate PlacementGate) error {
+	wrote, err := reg.backfillWith(ctx, gate)
+	if err != nil {
+		return fmt.Errorf("backfill placements: %w", err)
+	}
 	prev := reg.placementGateHandle()
 	reg.SetPlacementGate(gate)
-	wrote, err := reg.BackfillPlacements(ctx)
+	more, err := reg.backfillWith(ctx, gate)
 	if err != nil {
 		reg.SetPlacementGate(prev)
-		return nil, fmt.Errorf("backfill placements: %w", err)
+		return fmt.Errorf("backfill placements (second pass): %w", err)
 	}
-	log.Printf("vmctl: placements ready: site=%s, %d computer(s) newly placed at epoch 1", siteID, wrote)
-	return store, nil
+	log.Printf("vmctl: %d computer(s) newly placed at epoch 1 (%d in the second pass)", wrote+more, more)
+	return nil
 }
 
 // SetPlacements gives the handler the store behind the operator routes.

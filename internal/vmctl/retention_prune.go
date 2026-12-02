@@ -752,6 +752,7 @@ func (r *OwnershipRegistry) destroyRetentionCandidate(candidate RetentionPruneCa
 		return true
 	}
 	removedComputerID = stableComputerID(current.UserID, current.DesktopID, current.ComputerID)
+	r.markPlacementReleasingLocked(removedComputerID)
 	delete(r.ownerships, ownershipKey(current.UserID, current.DesktopID))
 	delete(r.vmByID, current.VMID)
 	r.saveLocked()

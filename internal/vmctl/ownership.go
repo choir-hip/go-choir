@@ -565,6 +565,9 @@ type OwnershipRegistry struct {
 	// placementGate refuses a start of a computer whose placement does not
 	// name this site (placement_gate.go). nil: no control database.
 	placementGate PlacementGate
+	// placementReleasing holds the stable ids of removed computers whose
+	// placement tombstone is not written yet (placement_gate.go).
+	placementReleasing map[string]struct{}
 
 	// deployRefreshInFlight reports whether a deploy refresh of the computer is
 	// running (the handler's tracker; SetDeployRefreshInFlight). Hibernate
@@ -2629,6 +2632,12 @@ func (r *OwnershipRegistry) resolveDesktopContext(ctx context.Context, userID, d
 		r.mu.Unlock()
 		return nil, errHostStopping
 	}
+	// A computer of this id whose removal is still being recorded cannot be
+	// created yet: its tombstone would land on the new computer.
+	if id := stableComputerID(userID, desktopID, ""); r.placementReleasingLocked(id) {
+		r.mu.Unlock()
+		return nil, fmt.Errorf("computer %s: its removal is still being recorded, retry: %w", id, errLifecycleBusy)
+	}
 	mgr := r.vmManager
 	epoch := r.nextEpoch()
 
@@ -3280,7 +3289,9 @@ func (r *OwnershipRegistry) removeOwnershipForDesktop(userID, desktopID string) 
 	delete(r.vmByID, own.VMID)
 	r.saveLocked()
 	log.Printf("vmctl: removed VM %s ownership for user %s desktop %s", own.VMID, userID, own.DesktopID)
-	return stableComputerID(own.UserID, own.DesktopID, own.ComputerID), nil
+	computerID := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+	r.markPlacementReleasingLocked(computerID)
+	return computerID, nil
 }
 
 // MarkUnhealthy marks the VM for the given user's primary desktop as degraded.
@@ -4447,7 +4458,7 @@ func (r *OwnershipRegistry) markRecoveryFailed(vmID string) {
 func IsTransientStartRefusal(err error) bool { return transientStartRefusal(err) }
 
 func transientStartRefusal(err error) bool {
-	if errors.Is(err, errLifecycleBusy) || errors.Is(err, errHostStopping) || errors.Is(err, errPlacementUnavailable) {
+	if errors.Is(err, errLifecycleBusy) || errors.Is(err, errHostStopping) {
 		return true
 	}
 	refusal := RecoveryRefusalFrom(err)
@@ -4455,7 +4466,7 @@ func transientStartRefusal(err error) bool {
 		return false
 	}
 	switch refusal.Kind {
-	case RecoveryRefusalHostMemoryPressure, RecoveryRefusalHostDiskPressure, RecoveryRefusalGuestReattachPending, RecoveryRefusalGuestWorking:
+	case RecoveryRefusalHostMemoryPressure, RecoveryRefusalHostDiskPressure, RecoveryRefusalGuestReattachPending, RecoveryRefusalGuestWorking, RecoveryRefusalPlacementUnavailable:
 		return true
 	}
 	return false

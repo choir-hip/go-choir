@@ -152,3 +152,101 @@ func TestRemoveTombstonesAndRecreationTakesTheNextEpoch(t *testing.T) {
 		t.Fatalf("recreated = %+v created=%v err=%v", p, created, err)
 	}
 }
+
+func TestDatabaseErrorsAreNotReportedAsStale(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, _, err := s.Ensure(ctx, "computer-e", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.db.Close()
+	if _, err := s.Move(ctx, "computer-e", 1, HomeSiteID, StatePlaced, "", ""); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("Move on a dead database = %v, want a real error", err)
+	}
+	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, SiteActive); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetSiteState on a dead database = %v, want a real error", err)
+	}
+}
+
+func TestMoveToAnUnknownSiteIsInvalidNotStale(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, _, err := s.Ensure(ctx, "computer-f", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Move(ctx, "computer-f", 1, "node-nowhere", StatePlaced, "", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Move to an unknown site = %v, want ErrInvalid", err)
+	}
+	if p, _ := s.Get(ctx, "computer-f"); p.Epoch != 1 || p.SiteID != HomeSiteID {
+		t.Fatalf("a refused move changed the row: %+v", p)
+	}
+}
+
+func TestMoveReturnsTheRowItWroteEvenUnderContention(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, _, err := s.Ensure(ctx, "computer-g", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Move(ctx, "computer-g", 1, HomeSiteID, StateMoving, HomeSiteID, "mine")
+	if err != nil || p.Epoch != 2 || p.Reason != "mine" || p.State != StateMoving {
+		t.Fatalf("Move = %+v %v", p, err)
+	}
+}
+
+func TestIdsAreTrimmedEverywhere(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, _, err := s.Ensure(ctx, "  computer-h ", " "+HomeSiteID+" "); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Get(ctx, " computer-h")
+	if err != nil || p.ComputerID != "computer-h" || p.SiteID != HomeSiteID {
+		t.Fatalf("Get = %+v %v", p, err)
+	}
+	if _, err := s.Move(ctx, " computer-h ", 1, " "+HomeSiteID, StatePlaced, "", ""); err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	if err := s.Remove(ctx, " computer-h "); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.Get(ctx, "computer-h"); p.State != StateRemoved {
+		t.Fatalf("Remove did not find the trimmed id: %+v", p)
+	}
+	if rows, _ := s.List(ctx); len(rows) != 1 {
+		t.Fatalf("rows = %+v, want exactly one", rows)
+	}
+}
+
+func TestEnsureNeverAnswersARemovedRowWithNoError(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, _, err := s.Ensure(ctx, "computer-i", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				if err := s.Remove(ctx, "computer-i"); err != nil {
+					t.Errorf("Remove: %v", err)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				p, _, err := s.Ensure(ctx, "computer-i", HomeSiteID)
+				if err == nil && p.State == StateRemoved {
+					t.Errorf("Ensure answered a removed row with no error: %+v", p)
+				}
+				if err != nil && !errors.Is(err, ErrStale) {
+					t.Errorf("Ensure: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

@@ -244,6 +244,9 @@ func main() {
 			log.Fatalf("vmctl: open ComputerVersion route database: %v", err)
 		}
 		defer func() { _ = routeDB.Close() }()
+		// This host's site id is resolved once, here, for the backfill, the gate
+		// and the routes.
+		siteID := vmctl.ResolveSiteID(os.Getenv("VMCTL_SITE_ID"))
 		var placementStore *placement.Store
 		artifactVerifier := computerversion.NewLocalArtifactContentVerifier(os.Getenv("VMCTL_ARTIFACTS_ROOT"))
 		inputs := computerversion.NewSQLInputCatalog(routeDB, artifactVerifier)
@@ -274,7 +277,7 @@ func main() {
 			// Until they are ready vmctl does not serve and its health stays
 			// down, so the deploy's health guard rolls a bad release back; it
 			// never starts with computers it would refuse to boot.
-			store, err := vmctl.InitPlacements(ctx, registry, routeDB, os.Getenv("VMCTL_SITE_ID"))
+			store, err := vmctl.InitPlacements(ctx, registry, routeDB, siteID)
 			if err != nil {
 				return fmt.Errorf("initialize sites and placements: %w", err)
 			}
@@ -291,10 +294,6 @@ func main() {
 			log.Fatalf("vmctl: initialize ComputerVersion route authority: %v", err)
 		}
 		handler.SetRouteAuthority(authority)
-		siteID := strings.TrimSpace(os.Getenv("VMCTL_SITE_ID"))
-		if siteID == "" {
-			siteID = vmctl.DefaultSiteID
-		}
 		handler.SetPlacements(placementStore, siteID)
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {

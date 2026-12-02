@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // HomeSiteID is the one site that exists before any second host: Node B,
@@ -209,6 +209,7 @@ func (s *Store) Site(ctx context.Context, id string) (Site, error) {
 	if err := s.check(); err != nil {
 		return Site{}, err
 	}
+	id = strings.TrimSpace(id)
 	site, err := scanSite(s.db.QueryRowContext(ctx, `SELECT `+siteColumns+` FROM sites WHERE site_id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Site{}, ErrNotFound
@@ -246,25 +247,23 @@ func (s *Store) SetSiteState(ctx context.Context, id string, expectedEpoch int64
 	if err := s.check(); err != nil {
 		return Site{}, err
 	}
+	id = strings.TrimSpace(id)
 	if !siteStates[state] {
 		return Site{}, fmt.Errorf("%w: site state %q", ErrInvalid, state)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE sites SET state = ?, epoch = epoch + 1, updated_at = ?
-		WHERE site_id = ? AND epoch = ?`, state, s.now().UTC(), id, expectedEpoch)
-	if err != nil {
-		return Site{}, fmt.Errorf("placement: set site %s state: %w", id, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return Site{}, fmt.Errorf("placement: inspect site write: %w", err)
-	}
-	if n != 1 {
-		if _, err := s.Site(ctx, id); errors.Is(err, ErrNotFound) {
-			return Site{}, ErrNotFound
+	site, err := scanSite(s.db.QueryRowContext(ctx, `UPDATE sites SET state = ?, epoch = epoch + 1, updated_at = ?
+		WHERE site_id = ? AND epoch = ? RETURNING `+siteColumns, state, s.now().UTC(), id, expectedEpoch))
+	if errors.Is(err, sql.ErrNoRows) {
+		// Not written: say why from a read, and report a failed read as itself.
+		if _, rerr := s.Site(ctx, id); rerr != nil {
+			return Site{}, rerr
 		}
 		return Site{}, ErrStale
 	}
-	return s.Site(ctx, id)
+	if err != nil {
+		return Site{}, fmt.Errorf("placement: set site %s state: %w", id, err)
+	}
+	return site, nil
 }
 
 const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, updated_at`
@@ -280,6 +279,7 @@ func (s *Store) Get(ctx context.Context, computerID string) (Placement, error) {
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
+	computerID = strings.TrimSpace(computerID)
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE computer_id = ?`, computerID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Placement{}, ErrNotFound
@@ -320,36 +320,47 @@ func (s *Store) Ensure(ctx context.Context, computerID, siteID string) (p Placem
 	if err := s.check(); err != nil {
 		return Placement{}, false, err
 	}
-	computerID = strings.TrimSpace(computerID)
-	if computerID == "" || strings.TrimSpace(siteID) == "" {
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	if computerID == "" || siteID == "" {
 		return Placement{}, false, fmt.Errorf("%w: computer and site ids are required", ErrInvalid)
 	}
-	now := s.now().UTC()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO placements
-		(computer_id, site_id, epoch, state, target_site_id, reason, updated_at)
-		VALUES (?, ?, 1, ?, '', 'created', ?)
-		ON CONFLICT (computer_id) DO NOTHING`, computerID, siteID, StatePlaced, now)
-	if err != nil {
-		return Placement{}, false, fmt.Errorf("placement: place %s: %w", computerID, err)
+	// A tombstone taken over by another writer between our read and our write
+	// is read again; a removed row is never answered as if it were placed.
+	for attempt := 0; attempt < 5; attempt++ {
+		res, err := s.db.ExecContext(ctx, `INSERT INTO placements
+			(computer_id, site_id, epoch, state, target_site_id, reason, updated_at)
+			VALUES (?, ?, 1, ?, '', 'created', ?)
+			ON CONFLICT (computer_id) DO NOTHING`, computerID, siteID, StatePlaced, s.now().UTC())
+		if err != nil {
+			return Placement{}, false, wrapFK(fmt.Errorf("placement: place %s: %w", computerID, err))
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return Placement{}, false, fmt.Errorf("placement: inspect insert: %w", err)
+		}
+		cur, err := s.Get(ctx, computerID)
+		if errors.Is(err, ErrNotFound) {
+			continue // removed from under us: insert again
+		}
+		if err != nil {
+			return Placement{}, false, err
+		}
+		if n == 1 {
+			return cur, true, nil
+		}
+		if cur.State != StateRemoved {
+			return cur, false, nil
+		}
+		revived, err := s.cas(ctx, computerID, cur.Epoch, siteID, StatePlaced, "", "recreated")
+		if errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return Placement{}, false, err
+		}
+		return revived, true, nil
 	}
-	if n, _ := res.RowsAffected(); n == 1 {
-		p, err := s.Get(ctx, computerID)
-		return p, true, err
-	}
-	cur, err := s.Get(ctx, computerID)
-	if err != nil {
-		return Placement{}, false, err
-	}
-	if cur.State != StateRemoved {
-		return cur, false, nil
-	}
-	revived, err := s.cas(ctx, computerID, cur.Epoch, siteID, StatePlaced, "", "recreated")
-	if errors.Is(err, ErrStale) {
-		// Another writer took it first; what it wrote is the answer.
-		p, gerr := s.Get(ctx, computerID)
-		return p, false, gerr
-	}
-	return revived, err == nil, err
+	return Placement{}, false, ErrStale
 }
 
 // Move is the compare-and-swap of a placement: it sets site, state, target and
@@ -366,6 +377,15 @@ func (s *Store) Move(ctx context.Context, computerID string, expectedEpoch int64
 	return s.cas(ctx, computerID, expectedEpoch, siteID, state, targetSiteID, reason)
 }
 
+// wrapFK reports a write that names a site that is not in `sites` as invalid.
+func wrapFK(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return err
+}
+
 // Remove tombstones a computer's placement (compare-and-swap on its current
 // epoch, bumping it). It is idempotent: a missing or already removed row is
 // success.
@@ -373,6 +393,7 @@ func (s *Store) Remove(ctx context.Context, computerID string) error {
 	if err := s.check(); err != nil {
 		return err
 	}
+	computerID = strings.TrimSpace(computerID)
 	for attempt := 0; attempt < 5; attempt++ {
 		cur, err := s.Get(ctx, computerID)
 		if errors.Is(err, ErrNotFound) || (err == nil && cur.State == StateRemoved) {
@@ -390,30 +411,25 @@ func (s *Store) Remove(ctx context.Context, computerID string) error {
 }
 
 func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64, siteID, state, target, reason string) (Placement, error) {
-	if strings.TrimSpace(siteID) == "" {
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	if siteID == "" {
 		return Placement{}, fmt.Errorf("%w: site id is required", ErrInvalid)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE placements
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ?`,
-		siteID, state, target, reason, s.now().UTC(), computerID, expectedEpoch)
-	if err != nil {
-		if dbx.IsUniqueViolation(err) {
-			return Placement{}, ErrStale
-		}
-		return Placement{}, fmt.Errorf("placement: write %s: %w", computerID, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return Placement{}, fmt.Errorf("placement: inspect write: %w", err)
-	}
-	if n != 1 {
-		if _, err := s.Get(ctx, computerID); errors.Is(err, ErrNotFound) {
-			return Placement{}, ErrNotFound
+		WHERE computer_id = ? AND epoch = ? RETURNING `+placementColumns,
+		siteID, state, strings.TrimSpace(target), reason, s.now().UTC(), computerID, expectedEpoch))
+	if errors.Is(err, sql.ErrNoRows) {
+		// Not written: say why from a read, and report a failed read as itself.
+		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+			return Placement{}, rerr
 		}
 		return Placement{}, ErrStale
 	}
-	return s.Get(ctx, computerID)
+	if err != nil {
+		return Placement{}, wrapFK(fmt.Errorf("placement: write %s: %w", computerID, err))
+	}
+	return p, nil
 }
 
 // EnsureAll is Ensure for many computers, for the start-up backfill. It
