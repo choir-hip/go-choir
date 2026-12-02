@@ -4,21 +4,46 @@
 # of node-b.nix (multi-host design, docs/design/multi-host-2026-12-02.md
 # sections 1 and 7.1, station N1) so Node B and Node A import the same lines.
 #
-# Node B imports this from node-b.nix. Its evaluated system is unchanged by
-# the factoring: nix eval of its toplevel drvPath is identical before and
-# after (the change entry names both). Node A imports it through the flake
-# output nixosModules.choir-site, which adds the two flake-level modules
-# this one needs, the kernel pin (choirKernelModule: boot.kernelPackages and
-# the security-floor assertion) and the Firecracker pin (choirFirecrackerModule:
-# the overlay and the version assertions). A warm move of a computer between
-# hosts needs both at the same version on both.
+# Node B imports this from node-b.nix. Node A imports it by path from the
+# go-choir flake input, together with nix/choir-site-pins.nix (the kernel and
+# Firecracker pins; flake.nix is on the guest floor and is not edited for
+# this). A warm move of a computer between hosts needs both hosts on the
+# same kernel and the same Firecracker.
 #
 # What the two hosts truly differ in is a parameter below; nothing else is.
+# The options without a default are the ones Node B must say outright, so a
+# later change here cannot change Node B without an error or a diff.
+#
+# HOW TO PROVE "NODE B UNCHANGED" for any edit to this file, node-b.nix or
+# choir-site-pins.nix (a recorded value would change with every commit, so
+# there is no gate for it; the reviewer runs this, in the lane, on a tree
+# that differs from the base only by the edit under review, with a trivial
+# tracked change in docs/ on the base side so both sides carry the same
+# "-dirty" revision, which the guest release files embed):
+#   nix develop -c bash -c 'nix eval --raw \
+#     .#nixosConfigurations.go-choir-b.config.system.build.toplevel.drvPath'
+# on the base, then the same on the edited tree; the two lines must be
+# identical. If they differ: nix shell nixpkgs#nix-diff -c nix-diff <a> <b>.
+#
 # Arguments, from specialArgs: guestImage and guestImageLayered, the host
 # system's guest images (null leaves the release steps out).
 { config, lib, pkgs, guestImage ? null, guestImageLayered ? null, ... }:
 let
   cfg = config.choirSite;
+
+  # A host that is not home generates its own secrets (below). vmctl gets
+  # what it needs by LoadCredential, read-only, as on Node B (systemd reads
+  # the file outside the unit's mount namespace), and the directories are
+  # hidden from the unit and from every VMM it starts. The site signing key
+  # is for the relay of station N2, not for vmctl: vmctl never sees it.
+  # With no guest image the activation script never makes the guest link,
+  # and a ReadOnlyPaths entry for a missing path fails the unit's namespace
+  # setup: optional ("-") then. With an image the entry stays as it always
+  # was (Node B's unit is byte-identical).
+  guestLinkOptional = lib.optionalString (guestImage == null) "-";
+  siteSecretsUnit = lib.optional (!cfg.isHome) "go-choir-site-secrets.service";
+  siteCredential = lib.optional (!cfg.isHome) "choir-internal-token:/var/lib/go-choir/secrets/internal-service-token";
+  siteHidden = lib.optionals (!cfg.isHome) [ "/var/lib/go-choir/secrets" "-/var/lib/go-choir/site" ];
 
   # Release materialization (scripts/node-b-guest-release-*; tests:
   # scripts/test-node-b-guest-release-retention.sh).
@@ -127,23 +152,19 @@ in
     };
     snapshotReleaseRetain = lib.mkOption {
       type = lib.types.bool;
-      default = true;
       description = "D2: keep the outgoing guest image as a release directory at every switch (node-b.nix has the rationale).";
     };
     guestLayeredComputers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "*" ];
       description = "The computers that launch the layered guest image (VM_GUEST_LAYERED_COMPUTERS).";
     };
     guestToolProfile = lib.mkOption {
       type = lib.types.str;
-      default = "toolchain=*;office=*;browser=*;delegate=*";
       description = "Which tool layers a layered computer gets (VM_GUEST_TOOL_PROFILE).";
     };
     jailerOnly = lib.mkOption {
       type = lib.types.str;
-      default = "*";
-      description = "The computers the jailer launches (VMCTL_JAILER_ONLY). Node B names its classes and the paper; a site takes every computer.";
+      description = "The computers the jailer launches (VMCTL_JAILER_ONLY). Node B names its classes and the paper; a site names its own (no default: say it).";
     };
     vmctl = {
       exec = lib.mkOption {
@@ -226,6 +247,11 @@ in
 
   config = lib.mkMerge [
     {
+      assertions = [{
+        assertion = cfg.isHome || cfg.siteId != null;
+        message = "choirSite: a host that is not home must name its site (choirSite.siteId); without it vmctl gets no site id and no site key is made.";
+      }];
+
   # Jailed Firecracker VMs' cgroups: system.slice/system-choirvms.slice/vms/<vm>
   # (docs/problems/vmctl-restart-fails-while-a-jailed-vm-runs-2026-10-24.md,
   # "Design: the VM slice"). The jailer writes +cpu +io +memory +pids into
@@ -300,9 +326,9 @@ in
     # Phase 0 step 6).
     restartIfChanged = false;
     # The VM slice: wants, not requires, so neither stopping the other.
-    after = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ] ++ cfg.vmctl.afterExtra;
+    after = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ] ++ cfg.vmctl.afterExtra ++ siteSecretsUnit;
     wants = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ];
-    requires = cfg.vmctl.requires;
+    requires = cfg.vmctl.requires ++ siteSecretsUnit;
     serviceConfig = serviceHardening // {
       ExecStart = cfg.vmctl.exec;
       Restart = "on-failure";
@@ -386,7 +412,7 @@ in
       # old view until their next boot).
       # vmctl's host-stop path asks systemctl for the system state, so it
       # keeps PID 1's sockets (named residual: root-equivalent through them).
-      InaccessiblePaths = cfg.vmctl.inaccessiblePaths;
+      InaccessiblePaths = cfg.vmctl.inaccessiblePaths ++ siteHidden;
       # vmctl reads but never writes the deployed service binaries and the
       # guest images (the shared images attach read-only; data.img lives in
       # vm-state). Read-only here means a VMM escape cannot replace corpusd's
@@ -402,8 +428,8 @@ in
       # vmctl route, before anything irreversible) pauses the purge with the
       # account whole and cancellable. Do not widen this to ReadWritePaths:
       # vmctl runs the VMs.
-      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
-      LoadCredential = cfg.vmctl.loadCredential;
+      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "${guestLinkOptional}/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
+      LoadCredential = cfg.vmctl.loadCredential ++ siteCredential;
       # Computer tiers (paid accounts, platform computers) are not host
       # configuration: they live in internal/computertiers/computer-tiers.json,
       # embedded in vmctl and changed by a reviewed commit (owner ruling
@@ -689,9 +715,10 @@ in
         wantedBy = [ "multi-user.target" ];
         before = [ "go-choir-vmctl.service" ];
         unitConfig.RequiresMountsFor = "/var/lib/go-choir";
-        serviceConfig = {
+        serviceConfig = serviceHardening // {
           Type = "oneshot";
           RemainAfterExit = true;
+          ReadWritePaths = [ "/var/lib/go-choir" ];
         };
         script = ''
           set -eu
@@ -716,10 +743,12 @@ in
       systemd.services.go-choir-site-key = {
         description = "go-choir site signing key (generated on the host at first boot)";
         wantedBy = [ "multi-user.target" ];
+        before = [ "go-choir-vmctl.service" ];
         unitConfig.RequiresMountsFor = "/var/lib/go-choir";
-        serviceConfig = {
+        serviceConfig = serviceHardening // {
           Type = "oneshot";
           RemainAfterExit = true;
+          ReadWritePaths = [ "/var/lib/go-choir" ];
         };
         script = ''
           set -eu

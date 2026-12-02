@@ -1461,6 +1461,9 @@ in
   # units, credentials and policy.
   choirSite = {
     isHome = true;
+    # Unnamed until the sites table (station P1) names it; naming it here
+    # would change this host's evaluated system.
+    siteId = null;
     inherit snapshotReleaseRetain guestLayeredComputers guestToolProfile;
     jailerOnly = "class:test,class:primary,class:premium_always_on,computer-1355b83bced1613eb048ee28d66688a8";
     vmctl = {

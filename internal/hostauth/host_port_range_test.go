@@ -18,18 +18,24 @@ import (
 // default and in the deployed VM_HOST_BASE_PORT.
 func TestCredentialPortsNeverInGuestHostPortRange(t *testing.T) {
 	bases := map[string]int{"vmmanager default": vmmanager.DefaultManagerConfig().HostBasePort}
-	// VM_HOST_BASE_PORT is in the site module (station N1), beside Firecracker.
-	nix, err := os.ReadFile("../../nix/choir-site.nix")
-	if err != nil {
-		t.Fatal(err)
+	// VM_HOST_BASE_PORT is set in the site module (station N1) and could be
+	// set again in the host's own environment head or tail in node-b.nix:
+	// both files are read, so neither can bypass the check.
+	re := regexp.MustCompile(`"VM_HOST_BASE_PORT=(\d+)"`)
+	found := 0
+	for _, f := range []string{"nix/choir-site.nix", "nix/node-b.nix"} {
+		nix, err := os.ReadFile("../../" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sub := range re.FindAllSubmatch(nix, -1) {
+			n, _ := strconv.Atoi(string(sub[1]))
+			bases[f+" VM_HOST_BASE_PORT="+string(sub[1])] = n
+			found++
+		}
 	}
-	m := regexp.MustCompile(`"VM_HOST_BASE_PORT=(\d+)"`).FindAllSubmatch(nix, -1)
-	if len(m) == 0 {
-		t.Fatal("nix/choir-site.nix sets no VM_HOST_BASE_PORT")
-	}
-	for _, sub := range m {
-		n, _ := strconv.Atoi(string(sub[1]))
-		bases["nix/choir-site.nix VM_HOST_BASE_PORT="+string(sub[1])] = n
+	if found == 0 {
+		t.Fatal("neither nix/choir-site.nix nor nix/node-b.nix sets VM_HOST_BASE_PORT")
 	}
 	if len(hostauth.DefaultPortsForTest) == 0 {
 		t.Fatal("no credential ports")
