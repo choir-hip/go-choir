@@ -530,7 +530,7 @@ func TestPlacementPlatformComputerIsPlacedAndWakesThroughTheGate(t *testing.T) {
 	f := newPlacementFixture(t)
 	ctx := context.Background()
 	// A failed placement at first boot (the database is unreachable).
-	setPlacementRetryWindow(t, 0)
+	setPlacementRetryWindow(t, 100*time.Millisecond) // a closed handle fails at once; restored below for the retry
 	good := f.gate
 	f.reg.SetPlacementGate(NewStorePlacementGate(placement.NewStore(closedDB(t)), placement.HomeSiteID))
 	if err := f.reg.EnsureUniversalWirePlatformComputer(ctx); err == nil {
@@ -543,6 +543,7 @@ func TestPlacementPlatformComputerIsPlacedAndWakesThroughTheGate(t *testing.T) {
 		t.Fatalf("a refused first boot left %d registry entries and %d boots", left, len(f.mgr.boots))
 	}
 	// The retry places and boots it.
+	setPlacementRetryWindow(t, 10*time.Second)
 	f.reg.SetPlacementGate(good)
 	if err := f.reg.EnsureUniversalWirePlatformComputer(ctx); err != nil {
 		t.Fatalf("second ensure: %v", err)
@@ -1046,5 +1047,64 @@ func TestPlacementRetentionPruneReleasesItsMark(t *testing.T) {
 	lock := strings.LastIndex(s[:mark], "r.mu.Lock()")
 	if mark < 0 || deferRelease < 0 || deferRelease > lock {
 		t.Fatalf("the release must be deferred before the lock that precedes the mark (defer %d, lock %d, mark %d)", deferRelease, lock, mark)
+	}
+}
+
+// A legacy ownership whose VM id starts with "candidate-" (retention_prune.go
+// knows the prefix) is an ordinary ownership: the backfill places it, and its
+// boot at vmctl start goes through spawnClaimed and the gate.
+func TestPlacementLegacyCandidateNamedVMIsPlacedAndGated(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	own := &VMOwnership{VMID: "candidate-fleet-20260101-a", UserID: "user-cand", DesktopID: PrimaryDesktopID, State: VMStateStopped, Kind: VMKindInteractive}
+	f.reg.ownerships[ownershipKey(own.UserID, own.DesktopID)] = own
+	f.reg.vmByID[own.VMID] = own
+	if n, err := f.reg.BackfillPlacements(ctx); err != nil || n != 1 {
+		t.Fatalf("backfill = %d %v", n, err)
+	}
+	id := ownershipComputerID(own)
+	if p, err := f.store.Get(ctx, id); err != nil || p.Epoch != 1 || p.SiteID != placement.HomeSiteID {
+		t.Fatalf("placement = %+v %v", p, err)
+	}
+	if _, err := f.reg.ResumeVM("user-cand"); err != nil {
+		t.Fatalf("boot of the candidate-named VM: %v", err)
+	}
+	f.sleep("user-cand")
+	if _, err := f.db.Exec(`DELETE FROM placements WHERE computer_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.ResumeVM("user-cand"); err == nil || !strings.Contains(err.Error(), "no placement") {
+		t.Fatalf("the gate did not refuse it without a placement: %v", err)
+	}
+}
+
+// The only caller of the VM manager's start methods outside the registry is
+// vmctl's adapter, which forwards the registry's own calls.
+func TestPlacementNoStartPathBypassesTheRegistry(t *testing.T) {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, "../../cmd/vmctl", func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := map[string]bool{"BootVM": true, "RecoverVM": true, "RefreshVM": true, "ResumeVM": true, "ResumeVMFromSnapshot": true}
+	for _, pkg := range pkgs {
+		for _, file := range pkg.Files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && starts[sel.Sel.Name] && fn.Name.Name != sel.Sel.Name {
+						t.Errorf("cmd/vmctl %s calls %s outside the adapter method of that name", fn.Name.Name, sel.Sel.Name)
+					}
+					return true
+				})
+			}
+		}
 	}
 }
