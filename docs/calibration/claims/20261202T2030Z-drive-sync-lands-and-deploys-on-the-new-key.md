@@ -1,13 +1,13 @@
 ---
-id: 20261202T2330Z-drive-sync-lands-and-deploys-on-the-new-key
-recorded: 2026-12-02T23:30Z
+id: 20261202T2030Z-drive-sync-lands-and-deploys-on-the-new-key
+recorded: 2026-12-02T20:30Z
 who: lead
 kind: landing
 p: 0.5
 settle_by: 2026-12-03T12:00Z
 evidence_source: scripts/land-queue --wait-staging drive-backup-sync (exit code, attempts); main's CI run (the deploy job's conclusion); Node B sshd's record of the key fingerprint used by that deploy; on Node B the sweeper's journal after the deploy
 status: settled
-settled: 2026-12-03T01:30Z
+settled: 2026-12-02T22:20Z
 outcome: true
 evidence: land-queue exit 0 on attempt 1 (lane shortcut), main run for a201bda97 with Deploy to Staging success, staging health serves a201bda97, Node B sshd logged only the new deploy key fingerprint during the deploy, host alerts sweep finished clean after it
 brier: 0.25
