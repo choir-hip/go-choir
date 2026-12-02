@@ -382,6 +382,13 @@ func (h *Handler) HandleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.DesktopID = normalizeDesktopID(req.DesktopID)
+	// Station P3: a computer whose placement names another site, or that is
+	// moving or recovering, is answered with where it is. Nothing is started
+	// here for it, and no crash history is touched.
+	if answer := h.placedElsewhere(r.Context(), req.UserID, req.DesktopID); answer != nil {
+		writeVMCTLJSON(w, http.StatusConflict, answer)
+		return
+	}
 	route, routeKnown, err := h.resolveComputerVersionRoute(r.Context(), req.UserID, req.DesktopID)
 	if err != nil {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})

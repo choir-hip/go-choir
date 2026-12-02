@@ -239,18 +239,58 @@ func (h *Handler) resolveActiveComputerURLForComputerTarget(ctx context.Context,
 }
 
 func (h *Handler) resolveAPIKeyComputerURL(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string, wake bool) (string, error) {
+	route, err := h.resolveAPIKeyRoute(ctx, authResult, target, desktopID, wake)
+	if err != nil {
+		return "", err
+	}
+	return urlOnly(route)
+}
+
+// resolveComputerRouteForComputerTarget is resolveComputerURLForComputerTarget
+// with the placement: the callers that can forward to another site take this.
+func (h *Handler) resolveComputerRouteForComputerTarget(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string) (*computerRoute, error) {
+	if h.testWakingResolverHook != nil {
+		h.testWakingResolverHook()
+	}
+	return h.resolveAPIKeyRoute(ctx, authResult, target, desktopID, true)
+}
+
+func (h *Handler) resolveAPIKeyRoute(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string, wake bool) (*computerRoute, error) {
 	if authResult == nil {
-		return "", fmt.Errorf("authentication authority unavailable")
+		return nil, fmt.Errorf("authentication authority unavailable")
 	}
 	if authResult.AuthMethod != "api_key" {
-		return h.resolveComputerURL(ctx, authResult.UserID, desktopID)
+		return h.resolveComputerRoute(ctx, authResult.UserID, desktopID)
 	}
 	if target == nil || target.UserID != authResult.UserID || target.ComputerID == "" {
-		return "", fmt.Errorf("api key computer authority unavailable")
+		return nil, fmt.Errorf("api key computer authority unavailable")
 	}
 	if authResult.ComputerID != "" && target.ComputerID != authResult.ComputerID {
-		return "", fmt.Errorf("api key computer authority unavailable")
+		return nil, fmt.Errorf("api key computer authority unavailable")
 	}
+	if h.vmctlClient == nil {
+		return h.apiKeyRouteLocal(ctx, target, wake)
+	}
+	// The key names its computer, so the placement is read by that id.
+	var url string
+	route, err := h.routeThrough(ctx, target.UserID, target.DesktopID, target.ComputerID, func(ctx context.Context) (string, error) {
+		var err error
+		url, err = h.apiKeyComputerURLLocal(ctx, target, wake)
+		return url, err
+	})
+	return route, err
+}
+
+func (h *Handler) apiKeyRouteLocal(ctx context.Context, target *resolvedComputerTarget, wake bool) (*computerRoute, error) {
+	url, err := h.apiKeyComputerURLLocal(ctx, target, wake)
+	if err != nil {
+		return nil, err
+	}
+	return &computerRoute{URL: url}, nil
+}
+
+// apiKeyComputerURLLocal is the bearer resolve as it was before placements.
+func (h *Handler) apiKeyComputerURLLocal(ctx context.Context, target *resolvedComputerTarget, wake bool) (string, error) {
 	if target.State != "active" || target.ComputerURL == "" {
 		if !wake {
 			return "", errAPIKeyRealizationUnavailable

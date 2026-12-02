@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 // Client is an HTTP client for the vmctl service. The proxy uses this
@@ -186,6 +187,9 @@ func (c *Client) ResolveDesktopContext(ctx context.Context, userID, desktopID st
 	if resp.StatusCode != http.StatusOK {
 		if refusal := decodeRecoveryRefusal(resp.StatusCode, body, resp.Header.Get("Retry-After")); refusal != nil {
 			return nil, refusal
+		}
+		if elsewhere := decodePlacedElsewhere(resp.StatusCode, body); elsewhere != nil {
+			return nil, elsewhere
 		}
 		var errResp vmctlErrorResponse
 		if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error != "" {
@@ -671,4 +675,67 @@ func (c *Client) postActionContext(ctx context.Context, endpoint, userID, deskto
 	}
 
 	return nil
+}
+
+// PlacedElsewhereError is a resolve that vmctl answered with where the computer
+// is instead of starting it: its placement names another site, or it is moving
+// or recovering (station P3). Every caller that treats a resolve error as a
+// refusal keeps doing so; the proxy's router reads the fields.
+type PlacedElsewhereError struct {
+	ComputerID   string
+	SiteID       string
+	Epoch        int64
+	State        string
+	TargetSiteID string
+}
+
+func (e *PlacedElsewhereError) Error() string {
+	return fmt.Sprintf("vmctl client: computer %s is placed on %s (%s, epoch %d)", e.ComputerID, e.SiteID, e.State, e.Epoch)
+}
+
+func decodePlacedElsewhere(status int, body []byte) *PlacedElsewhereError {
+	if status != http.StatusConflict {
+		return nil
+	}
+	var answer placedElsewhereResponse
+	if err := json.Unmarshal(body, &answer); err != nil || answer.Kind != PlacedElsewhereKind || answer.ComputerID == "" {
+		return nil
+	}
+	return &PlacedElsewhereError{ComputerID: answer.ComputerID, SiteID: answer.SiteID, Epoch: answer.Epoch, State: answer.State, TargetSiteID: answer.TargetSiteID}
+}
+
+// PlacementSnapshot is the body of GET /internal/vmctl/placements.
+type PlacementSnapshot struct {
+	SiteID     string                `json:"site_id"`
+	Sites      []placement.Site      `json:"sites"`
+	Placements []placement.Placement `json:"placements"`
+}
+
+// Placements reads every placement and site from the home's vmctl.
+func (c *Client) Placements(ctx context.Context) (*PlacementSnapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/internal/vmctl/placements", nil)
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: create placements request: %w", err)
+	}
+	hostauth.MarkInternal(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: placements call failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: read placements: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("vmctl client: placements failed with status %s", resp.Status)
+	}
+	var snap PlacementSnapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		return nil, fmt.Errorf("vmctl client: decode placements: %w", err)
+	}
+	return &snap, nil
 }
