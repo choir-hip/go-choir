@@ -6,7 +6,11 @@ kind: landing
 p: 0.6
 settle_by: 2026-12-03T12:00Z
 evidence_source: scripts/land-queue --wait-staging mh-n1-site-module (exit code, attempts); main's CI run and deploy job; on Node B the unit file of go-choir-vmctl before and after the deploy (sha256 of systemctl cat) and the count of running computers
-status: open
+status: settled
+settled: 2026-12-02T23:40Z
+outcome: false
+evidence: land-queue set the lane aside twice and pushed nothing. Attempt 1, the lane run and candidate run 46992656096 failed in shard 7 on TestPlacementPlatformComputerIsPlacedAndWakesThroughTheGate, a test landed an hour earlier with the placement record (sql database is closed); attempt 2 failed local gates on three checks while other lanes ran gates. Neither failure is in the site module, but the claim allowed two attempts and both were spent.
+brier: 0.36
 ---
 
 The site module lands within two attempts, deploys, staging serves the
