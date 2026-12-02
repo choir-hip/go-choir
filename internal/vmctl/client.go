@@ -704,6 +704,10 @@ func decodePlacedElsewhere(status int, body []byte) *PlacedElsewhereError {
 	return &PlacedElsewhereError{ComputerID: answer.ComputerID, SiteID: answer.SiteID, Epoch: answer.Epoch, State: answer.State, TargetSiteID: answer.TargetSiteID}
 }
 
+// maxPlacementsBody bounds a placements answer. A row is about 200 bytes, so
+// 8 MiB holds some 40,000 computers; an answer over it is refused, not cut.
+const maxPlacementsBody = 8 << 20
+
 // PlacementSnapshot is the body of GET /internal/vmctl/placements.
 type PlacementSnapshot struct {
 	SiteID     string                `json:"site_id"`
@@ -726,9 +730,12 @@ func (c *Client) Placements(ctx context.Context) (*PlacementSnapshot, error) {
 		return nil, fmt.Errorf("vmctl client: placements call failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPlacementsBody+1))
 	if err != nil {
 		return nil, fmt.Errorf("vmctl client: read placements: %w", err)
+	}
+	if len(body) > maxPlacementsBody {
+		return nil, fmt.Errorf("vmctl client: placements answer is over %d bytes", maxPlacementsBody)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("vmctl client: placements failed with status %s", resp.Status)

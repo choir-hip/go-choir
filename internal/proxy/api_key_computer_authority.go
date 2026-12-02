@@ -277,7 +277,7 @@ func (h *Handler) resolveAPIKeyRoute(ctx context.Context, authResult *AuthResult
 		var err error
 		url, err = h.apiKeyComputerURLLocal(ctx, target, wake)
 		return url, err
-	})
+	}, !wake)
 	return route, err
 }
 

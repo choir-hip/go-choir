@@ -139,7 +139,7 @@ func NewSiteEdge(cfg SiteEdgeConfig) http.Handler {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	seen := &nonceSet{max: 8192, m: map[string]time.Time{}}
+	seen := &nonceSet{max: 65536, m: map[string]time.Time{}}
 	window := cfg.NonceWindow
 	if window <= 0 {
 		window = 2 * siteForwardSkew
@@ -204,28 +204,40 @@ func NewSiteEdge(cfg SiteEdgeConfig) http.Handler {
 	})
 }
 
+// nonceSet remembers the nonces of the window. Expired ones are dropped from
+// the front on every add, so the cost of an add does not grow with the set and
+// a full set means max live nonces inside one window, not a stale backlog.
 type nonceSet struct {
-	mu  sync.Mutex
-	max int
-	m   map[string]time.Time
+	mu    sync.Mutex
+	max   int
+	m     map[string]time.Time
+	order []nonceAt
+}
+
+type nonceAt struct {
+	nonce string
+	at    time.Time
 }
 
 func (s *nonceSet) add(nonce string, now time.Time, window time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.m) >= s.max {
-		for k, t := range s.m {
-			if now.Sub(t) > window {
-				delete(s.m, k)
-			}
+	for len(s.order) > 0 && now.Sub(s.order[0].at) > window {
+		if t, ok := s.m[s.order[0].nonce]; ok && t.Equal(s.order[0].at) {
+			delete(s.m, s.order[0].nonce)
 		}
-		if len(s.m) >= s.max {
-			return false // full of live nonces: refuse rather than forget
-		}
+		s.order = s.order[1:]
 	}
-	if t, ok := s.m[nonce]; ok && now.Sub(t) <= window {
+	if len(s.order) == 0 {
+		s.order = nil
+	}
+	if _, ok := s.m[nonce]; ok {
 		return false
 	}
+	if len(s.m) >= s.max {
+		return false // max live nonces inside one window: refuse rather than forget
+	}
 	s.m[nonce] = now
+	s.order = append(s.order, nonceAt{nonce, now})
 	return true
 }

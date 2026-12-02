@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1187,5 +1188,115 @@ func TestPlacementClientDecodesPlacedElsewhere(t *testing.T) {
 	var pe *PlacedElsewhereError
 	if !errors.As(err, &pe) || pe.SiteID != "node-a" || pe.Epoch != 4 || pe.State != "moving" || pe.TargetSiteID != "node-b" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Review of station P3.
+
+func TestPlacementResolveIsNotAnsweredElsewhereWithoutASiteIdOrForARemovedRow(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-nosite"); err != nil {
+		t.Fatal(err)
+	}
+	// A handler with placements but no site id has nothing to compare with.
+	h.SetPlacements(f.store, "")
+	w := httptest.NewRecorder()
+	h.HandleResolve(w, resolveBody("user-nosite"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty site id = %d %s, want 200", w.Code, w.Body)
+	}
+	// No placements installed at all: as before.
+	bare := NewHandler(f.reg)
+	w = httptest.NewRecorder()
+	bare.HandleResolve(w, resolveBody("user-nosite"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("no placements = %d %s, want 200", w.Code, w.Body)
+	}
+	// A home-placed, owned desktop is a plain 200.
+	h.SetPlacements(f.store, placement.HomeSiteID)
+	w = httptest.NewRecorder()
+	h.HandleResolve(w, resolveBody("user-nosite"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("home placed = %d %s, want 200", w.Code, w.Body)
+	}
+	// A tombstone is not "elsewhere": the resolve goes on as before.
+	id := f.computerID("user-nosite")
+	cur, _ := f.store.Get(context.Background(), id)
+	if err := f.store.Remove(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := f.store.Get(context.Background(), id); now.State != placement.StateRemoved || now.Epoch <= cur.Epoch {
+		t.Fatalf("not removed: %+v", now)
+	}
+	if got := h.placedElsewhere(context.Background(), "user-nosite", PrimaryDesktopID); got != nil {
+		t.Fatalf("removed row answered elsewhere: %+v", got)
+	}
+}
+
+func TestPlacementResolveReadOfAStalledStoreCostsOnceNotEveryResolve(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-slow"); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int64
+	h.placementGet = func(ctx context.Context, id string) (placement.Placement, error) {
+		reads.Add(1)
+		<-ctx.Done() // a store that does not answer
+		return placement.Placement{}, ctx.Err()
+	}
+	timed := func() time.Duration {
+		start := time.Now()
+		w := httptest.NewRecorder()
+		h.HandleResolve(w, resolveBody("user-slow"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("resolve with a stalled store = %d %s, want 200", w.Code, w.Body)
+		}
+		return time.Since(start)
+	}
+	if d := timed(); d > placementResolveReadBound+400*time.Millisecond {
+		t.Fatalf("first resolve took %v, want about the %v read bound", d, placementResolveReadBound)
+	}
+	for i := 0; i < 20; i++ {
+		if d := timed(); d > 150*time.Millisecond {
+			t.Fatalf("resolve %d took %v during the cooldown, want none of the read", i, d)
+		}
+	}
+	if reads.Load() != 1 {
+		t.Fatalf("reads = %d, want 1: a stalled store must not be read by every resolve", reads.Load())
+	}
+}
+
+func TestPlacementClientRefusesAnOversizedPlacementsAnswer(t *testing.T) {
+	var written atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := make([]byte, 1<<20)
+		for i := 0; i < 64; i++ { // 64 MiB offered
+			n, err := w.Write(chunk)
+			written.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL).Placements(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "over") {
+		t.Fatalf("err = %v, want a refusal for size", err)
+	}
+	if written.Load() > 32<<20 {
+		t.Fatalf("the client drew %d bytes before refusing", written.Load())
+	}
+}
+
+func TestPlacementClientRefusesGarbageAndNon200Placements(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"garbage": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{not json")) },
+		"500":     func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) },
+	} {
+		srv := httptest.NewServer(h)
+		if _, err := NewClient(srv.URL).Placements(context.Background()); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+		srv.Close()
 	}
 }

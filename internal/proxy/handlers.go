@@ -236,6 +236,7 @@ type Handler struct {
 	// router is the placement router (placement_route.go), built on first
 	// use from cfg and vmctlClient.
 	router     *placementRouter
+	wsGrace    time.Duration // websocket close grace; zero is the default
 	routerOnce sync.Once
 
 	// Story expansion requests (platform_expand.go): open to every signed-in
@@ -1320,16 +1321,27 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	if route != nil && route.Site != nil {
 		rt := h.placementRouter()
-		signSiteRequest(rt.signKey, rt.keyID, route.Site, http.MethodGet, "/api/ws", r.URL.RawQuery, autoputerHeader, time.Now(), rt.nonces())
+		wsPath, wsQuery := "/api/ws", r.URL.RawQuery
+		if u, perr := url.Parse(autoputerWSURL); perr == nil {
+			wsPath, wsQuery = u.EscapedPath(), u.RawQuery
+		}
+		signSiteRequest(rt.signKey, rt.keyID, route.Site, http.MethodGet, wsPath, wsQuery, autoputerHeader, time.Now(), rt.nonces())
 	}
 
 	dialStarted := time.Now()
-	autoputerConn, _, err := h.dialer.Dial(autoputerWSURL, autoputerHeader)
+	autoputerConn, dialResp, err := h.dialer.DialContext(r.Context(), autoputerWSURL, autoputerHeader)
 	if err != nil {
 		log.Printf("proxy WS: dial autoputer %s: %v", autoputerWSURL, err)
+		reason := "upstream unavailable"
+		if dialResp != nil && dialResp.Header.Get(siteStaleHeader) != "" {
+			// The far site says the computer is not placed on it at this
+			// epoch: read the placements again; the client reconnects.
+			h.placementRouter().view.forceRefresh()
+			reason = routeKindStale
+		}
 		// Close the client connection since we can't reach the autoputer.
 		_ = clientW.writeMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "upstream unavailable"))
+			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, reason))
 		h.lifecycle.record("ws.dial", "error", time.Since(dialStarted))
 		h.lifecycle.record("ws.total", "dial_error", time.Since(started))
 		return
@@ -1360,34 +1372,44 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for one direction to finish, or for the placement to cut the
 	// connection, then close both connections.
+	closeCode, closeText := websocket.CloseNormalClosure, ""
+	clientDone := false
 	select {
 	case <-relayDone:
+		clientDone = true
 	case <-r.Context().Done():
 		if ref := cutCause(r.Context()); ref != nil {
 			// 1012: service restart. The reason names the kind; the client
 			// reconnects (the proxy holds the new connection while moving).
-			_ = clientW.writeMessage(websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseServiceRestart, ref.Kind))
-			_ = autoputerW.writeMessage(websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseGoingAway, ref.Kind))
-			_ = autoputerConn.Close()
-			<-relayDone
-			<-relayDone
-			return
+			closeCode, closeText = websocket.CloseServiceRestart, ref.Kind
 		}
-		<-relayDone
 	}
 
-	// Send close messages to both sides to unblock the other relay goroutine.
-	// These writes are serialized against the still-running relay goroutine's
-	// writes via the per-connection wsWriter mutex.
-	_ = clientW.writeMessage(websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-	_ = autoputerW.writeMessage(websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	// Send close messages to both sides. These writes are serialized against
+	// the still-running relay goroutines' writes via the per-connection
+	// wsWriter mutex.
+	_ = clientW.writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, closeText))
+	_ = autoputerW.writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
 
-	// Wait briefly for the second goroutine to finish.
-	<-relayDone
+	// Wait for the other relay, but not for ever: a peer that never answers
+	// the close frame must not hold this goroutine and both sockets. After the
+	// grace both sockets are closed, which unblocks every read.
+	remaining := 2
+	if clientDone {
+		remaining = 1
+	}
+	grace := time.NewTimer(h.wsCloseGrace())
+	defer grace.Stop()
+	for remaining > 0 {
+		select {
+		case <-relayDone:
+			remaining--
+		case <-grace.C:
+			_ = clientConn.Close()
+			_ = autoputerConn.Close()
+			grace.Reset(time.Hour)
+		}
+	}
 }
 
 // autoputerWSURLForTarget derives the WebSocket URL for a specific autoputer URL.

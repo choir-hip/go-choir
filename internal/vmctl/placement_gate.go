@@ -370,6 +370,7 @@ func installPlacements(ctx context.Context, reg *OwnershipRegistry, gate Placeme
 func (h *Handler) SetPlacements(store *placement.Store, siteID string) {
 	h.placements = store
 	h.placementSiteID = siteID
+	h.placementGet = store.Get
 }
 
 // HandlePlacements handles GET /internal/vmctl/placements: every placement
@@ -465,7 +466,15 @@ const PlacedElsewhereKind = "placed_elsewhere"
 // read is advisory here: an error or a timeout is logged and the resolve goes
 // on as before, because the gate at spawn (Admit) still refuses what this site
 // may not start. A resolve that succeeded before P3 cannot fail because of it.
-const placementResolveReadBound = time.Second
+//
+// A read that fails or runs out of time also stops further reads for
+// placementResolveCooldown, so a stalled store costs one resolve at most the
+// bound, once per cooldown, not every resolve; the log line is limited the
+// same way.
+const (
+	placementResolveReadBound = 200 * time.Millisecond
+	placementResolveCooldown  = 5 * time.Second
+)
 
 // placedElsewhereResponse is the body of that 409.
 type placedElsewhereResponse struct {
@@ -485,7 +494,10 @@ type placedElsewhereResponse struct {
 // computer is placed here, has no ownership here, has no row, or the read
 // failed.
 func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string) *placedElsewhereResponse {
-	if h == nil || h.placements == nil || h.registry == nil {
+	// No site id (a handler built without placements, a dev vmctl with no
+	// control database) means there is nothing to compare a row with: not a
+	// computer placed elsewhere.
+	if h == nil || h.placements == nil || h.placementSiteID == "" || h.registry == nil {
 		return nil
 	}
 	own := h.registry.GetOwnershipForDesktop(userID, desktopID)
@@ -493,12 +505,23 @@ func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string)
 		return nil
 	}
 	id := ownershipComputerID(own)
+	now := time.Now()
+	if now.UnixNano() < h.placementSkipUntil.Load() {
+		return nil
+	}
+	get := h.placementGet
+	if get == nil {
+		get = h.placements.Get
+	}
 	readCtx, cancel := context.WithTimeout(ctx, placementResolveReadBound)
 	defer cancel()
-	p, err := h.placements.Get(readCtx, id)
+	p, err := get(readCtx, id)
 	if err != nil {
 		if !errors.Is(err, placement.ErrNotFound) {
-			log.Printf("vmctl: resolve: placement of %s not read, resolving as before: %v", id, err)
+			h.placementSkipUntil.Store(now.Add(placementResolveCooldown).UnixNano())
+			if last := h.placementLogAt.Load(); now.UnixNano()-last > int64(30*time.Second) && h.placementLogAt.CompareAndSwap(last, now.UnixNano()) {
+				log.Printf("vmctl: resolve: placement of %s not read, resolving as before (reads paused %s; this line at most every 30s): %v", id, placementResolveCooldown, err)
+			}
 		}
 		return nil
 	}

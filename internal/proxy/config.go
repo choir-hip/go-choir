@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/ed25519"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
 // Config holds all runtime configuration for the proxy service, resolved from
@@ -95,6 +97,11 @@ type Config struct {
 	// names it (PROXY_SITE_KEY_ID).
 	SiteSigningKeyPath string
 	SiteSigningKeyID   string
+
+	// PlacementSource is where the placement view reads the home's placements.
+	// Nil means vmctl's `GET /internal/vmctl/placements`; a test hands it a
+	// fake. It is a source, not a switch: there is always one.
+	PlacementSource func(context.Context) (*vmctl.PlacementSnapshot, error)
 
 	// ExpandPublic opens the door to readers with no owner session
 	// (PROXY_EXPAND_PUBLIC=on; default off). See platform_expand.go.

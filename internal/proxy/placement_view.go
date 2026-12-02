@@ -110,10 +110,18 @@ type placementView struct {
 	pins      map[*routePin]struct{}
 	waiters   int
 
-	// quiet stops the background reader. Only a test binary sets it (see
-	// newPlacementRouter): existing tests pin the exact set of vmctl paths a
-	// request may call, and the reader is the one new, deliberate call.
-	quiet bool
+	// after is the reader's clock between reads (time.After in production);
+	// a test hands it a channel it controls.
+	after       func(time.Duration) <-chan time.Time
+	readTimeout time.Duration
+
+	seq       atomic.Uint64 // the number the next read starts with
+	applied   uint64        // the highest read number applied; v.mu
+	forcing   atomic.Bool
+	lastForce atomic.Int64
+	// enabled is set by Start: the reader runs only in a process that began
+	// serving (cmd/proxy), and a handler built by a test is not one.
+	enabled atomic.Bool
 
 	lastTouch atomic.Int64
 	running   atomic.Bool
@@ -122,7 +130,7 @@ type placementView struct {
 
 func newPlacementView(fetch func(context.Context) (*vmctl.PlacementSnapshot, error)) *placementView {
 	return &placementView{
-		fetch: fetch, now: time.Now,
+		fetch: fetch, now: time.Now, after: time.After, readTimeout: placementViewReadTime,
 		interval: placementViewInterval, maxAge: placementViewMaxAge, idleExit: placementViewIdleExit,
 		changed: make(chan struct{}), pins: map[*routePin]struct{}{},
 	}
@@ -131,7 +139,7 @@ func newPlacementView(fetch func(context.Context) (*vmctl.PlacementSnapshot, err
 // touch notes that a request needs the view and starts the reader if it is not
 // running. It is two atomic operations on the request path.
 func (v *placementView) touch() {
-	if v == nil || v.fetch == nil || v.quiet {
+	if v == nil || v.fetch == nil || !v.enabled.Load() {
 		return
 	}
 	v.lastTouch.Store(v.now().UnixNano())
@@ -142,13 +150,13 @@ func (v *placementView) touch() {
 
 func (v *placementView) run() {
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), placementViewReadTime)
+		ctx, cancel := context.WithTimeout(context.Background(), v.readTimeout)
 		err := v.refresh(ctx)
 		cancel()
 		if err != nil {
 			v.logRefreshFailure(err)
 		}
-		time.Sleep(v.interval)
+		<-v.after(v.interval)
 		if !v.needed() {
 			v.running.Store(false)
 			// A request that touched between the check and the store would
@@ -182,6 +190,9 @@ func (v *placementView) logRefreshFailure(err error) {
 // refresh reads the home once and applies the answer. A failed read changes
 // nothing; the view simply ages.
 func (v *placementView) refresh(ctx context.Context) error {
+	// A read is numbered when it starts: a slow read that finishes after a
+	// later one was applied must not put older rows back.
+	seq := v.seq.Add(1)
 	snap, err := v.fetch(ctx)
 	if err != nil {
 		return err
@@ -189,11 +200,11 @@ func (v *placementView) refresh(ctx context.Context) error {
 	if snap == nil {
 		return errors.New("empty placements answer")
 	}
-	v.apply(snap)
+	v.apply(seq, snap)
 	return nil
 }
 
-func (v *placementView) apply(snap *vmctl.PlacementSnapshot) {
+func (v *placementView) apply(seq uint64, snap *vmctl.PlacementSnapshot) {
 	rows := make(map[string]placement.Placement, len(snap.Placements))
 	for _, p := range snap.Placements {
 		rows[p.ComputerID] = p
@@ -208,6 +219,11 @@ func (v *placementView) apply(snap *vmctl.PlacementSnapshot) {
 	}
 	var cuts []cutting
 	v.mu.Lock()
+	if seq <= v.applied {
+		v.mu.Unlock()
+		return
+	}
+	v.applied = seq
 	v.rows, v.sites, v.fetchedAt = rows, sites, v.now()
 	for pin := range v.pins {
 		if ref := violation(pin.want, rows); ref != nil {
@@ -334,16 +350,39 @@ func (v *placementView) nextChange() <-chan struct{} {
 }
 
 // forceRefresh reads again soon, off the request path (a far site said the
-// route was stale).
+// route was stale). One read at a time and at most one a second, so a run of
+// stale answers cannot become a run of reads of the home.
 func (v *placementView) forceRefresh() {
 	if v == nil || v.fetch == nil {
 		return
 	}
+	now := v.now().UnixNano()
+	if last := v.lastForce.Load(); now-last < int64(time.Second) || !v.lastForce.CompareAndSwap(last, now) {
+		return
+	}
+	if !v.forcing.CompareAndSwap(false, true) {
+		return
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), placementViewReadTime)
+		defer v.forcing.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), v.readTimeout)
 		defer cancel()
 		_ = v.refresh(ctx)
 	}()
+}
+
+// hasSite reports whether a fresh view knows the site.
+func (v *placementView) hasSite(id string) bool {
+	if v == nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.freshLocked() {
+		return false
+	}
+	_, ok := v.sites[id]
+	return ok
 }
 
 // idMemo remembers which computer a (user, desktop) is, learned from vmctl's
@@ -394,6 +433,7 @@ type holdGate struct {
 	per         map[string]int
 	maxTotal    int
 	maxPerCompu int
+	acquired    uint64 // slots ever taken (a test reads it)
 }
 
 const (
@@ -411,6 +451,7 @@ func (g *holdGate) acquire(computerID string) (func(), bool) {
 		return nil, false
 	}
 	g.total++
+	g.acquired++
 	g.per[computerID]++
 	return func() {
 		g.mu.Lock()

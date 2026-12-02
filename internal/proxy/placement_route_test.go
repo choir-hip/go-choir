@@ -45,12 +45,20 @@ type routerEnv struct {
 	elsewhere        map[string]*vmctl.PlacedElsewhereError // user -> 409 answer
 	onResolve        func(user string)
 	placementsStatus int
+	homeURL          string
 
 	resolveCalls, placementCalls atomic.Int64
 	homeSeen, siteSeen           chan http.Header
 	edgePlacement                func(id string) (placement.Placement, error)
 	edgeGuestHits                atomic.Int64
 	homeHits                     atomic.Int64
+}
+
+// homeURLOverride makes vmctl answer the home guest's address as url.
+func (e *routerEnv) homeURLOverride(url string) {
+	e.mu.Lock()
+	e.homeURL = url
+	e.mu.Unlock()
 }
 
 func (e *routerEnv) setRows(sites []placement.Site, rows ...placement.Placement) {
@@ -161,7 +169,7 @@ func newRouterEnv(t *testing.T) *routerEnv {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"vm_id": "vm-" + req.UserID, "computer_id": "computer-" + req.UserID, "user_id": req.UserID,
-			"desktop_id": "primary", "computer_url": e.home.URL, "state": "active"})
+			"desktop_id": "primary", "computer_url": e.guestURL(), "state": "active"})
 	})
 	vmux.HandleFunc("/internal/vmctl/placements", func(w http.ResponseWriter, r *http.Request) {
 		e.placementCalls.Add(1)
@@ -184,7 +192,7 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	}
 	e.h = h
 	rt := h.placementRouter()
-	rt.view.quiet = false
+	rt.view.enabled.Store(true)
 	rt.view.interval = 10 * time.Millisecond
 	rt.view.maxAge = time.Minute
 	rt.holdBound = 5 * time.Second
@@ -730,4 +738,13 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal(fmt.Sprint("condition not reached"))
+}
+
+func (e *routerEnv) guestURL() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.homeURL != "" {
+		return e.homeURL
+	}
+	return e.home.URL
 }

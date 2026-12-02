@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerversion"
@@ -209,10 +210,17 @@ type Handler struct {
 
 	// placements is the control database behind the placement routes, and
 	// placementSiteID this host's site id (placement_gate.go).
-	placements        *placement.Store
-	placementSiteID   string
-	coldRecoveryMu    sync.Mutex
-	coldRecoveryState *coldRecoveryState
+	placements      *placement.Store
+	placementSiteID string
+	// placementGet reads one placement for the resolve (placedElsewhere); a
+	// test replaces it. placementSkipUntil is the time (UnixNano) before
+	// which resolve does not read at all after a read that failed or ran out
+	// of time; placementLogAt is the last such log line.
+	placementGet       func(context.Context, string) (placement.Placement, error)
+	placementSkipUntil atomic.Int64
+	placementLogAt     atomic.Int64
+	coldRecoveryMu     sync.Mutex
+	coldRecoveryState  *coldRecoveryState
 	// guestMarker asks a guest to write its planned-restart marker before a
 	// deploy refresh (nil: the HTTP client).
 	guestMarker guestPlannedRestartMarker

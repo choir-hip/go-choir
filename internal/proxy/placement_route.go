@@ -10,13 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
-	"testing"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
@@ -41,6 +43,9 @@ const defaultHoldBound = 60 * time.Second
 // view cannot be trusted.
 const holdFallbackPoll = 2 * time.Second
 
+// holdFallbackPollMax is where that backs off to.
+const holdFallbackPollMax = 10 * time.Second
+
 type siteRoute struct {
 	SiteID     string
 	Epoch      int64
@@ -64,6 +69,7 @@ type placementRouter struct {
 	view *placementView
 	ids  idMemo
 
+	warned    atomic.Bool
 	holdBound time.Duration
 	holds     holdGate
 	nonces    func() string
@@ -78,7 +84,6 @@ func newPlacementRouter(cfg *Config, fetch func(context.Context) (*vmctl.Placeme
 		holds:     holdGate{maxTotal: defaultHoldMaxTotal, maxPerCompu: defaultHoldMaxPer},
 		nonces:    randomNonce,
 	}
-	rt.view.quiet = testing.Testing()
 	if rt.localSite == "" {
 		rt.localSite = placement.HomeSiteID
 	}
@@ -144,6 +149,12 @@ type routeDecision struct {
 
 // decide turns a placement row into a decision. siteState is the state of the
 // row's site when known ("" when the view cannot say).
+func (rt *placementRouter) warnLocalMissing() {
+	if rt.warned.CompareAndSwap(false, true) {
+		log.Printf("proxy: site %q (PROXY_SITE_ID) is not in the home's sites table: placements are ignored until it is", rt.localSite)
+	}
+}
+
 func (rt *placementRouter) decide(p placement.Placement, siteState string) routeDecision {
 	switch p.State {
 	case placement.StateMoving:
@@ -152,6 +163,11 @@ func (rt *placementRouter) decide(p placement.Placement, siteState string) route
 		return routeDecision{kind: decRefuse, refusal: &routeRefusal{Kind: routeKindRecovering, Message: "This computer is being recovered. Please try again in a minute.", RetryAfterSeconds: 10}}
 	case placement.StateRemoved:
 		return routeDecision{kind: decProceed}
+	case placement.StatePlaced:
+	default:
+		// A state this code does not know is not served anywhere: the same
+		// answer a pin gives it (violation), so one predicate decides both.
+		return routeDecision{kind: decRefuse, refusal: &routeRefusal{Kind: routeKindStale, Message: "This computer's placement is changing. Please retry.", RetryAfterSeconds: 5}}
 	}
 	if p.SiteID == rt.localSite {
 		return routeDecision{kind: decProceed, want: &routeWant{ComputerID: p.ComputerID, SiteID: p.SiteID, Epoch: p.Epoch}}
@@ -179,14 +195,23 @@ func (rt *placementRouter) known(userID, desktopID, computerID string) (routeDec
 	if !ok {
 		return routeDecision{}, false
 	}
+	if !rt.view.hasSite(rt.localSite) {
+		// This proxy's own site is not in the home's table (a mismatched
+		// PROXY_SITE_ID): the view cannot be read against it, so it is not
+		// used, and every request goes the way it went before placements.
+		rt.warnLocalMissing()
+		return routeDecision{}, false
+	}
 	return rt.decide(p, site.State), true
 }
 
 // routeThrough is the one loop every computer resolve goes through. proceed is
 // the resolve as it was before this station; it runs only when the placement
 // says the computer is served here (or cannot be read).
-func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID string, proceed func(context.Context) (string, error)) (*computerRoute, error) {
+func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID string, proceed func(context.Context) (string, error), noHold ...bool) (*computerRoute, error) {
 	rt := h.placementRouter()
+	failFast := len(noHold) > 0 && noHold[0]
+	pollWait := holdFallbackPoll
 	rt.view.touch()
 	if knownID != "" {
 		rt.ids.put(userID, desktopID, knownID)
@@ -206,6 +231,9 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 			dec     routeDecision
 			haveDec bool
 		)
+		if fact != nil && fact.State == placement.StateRemoved {
+			return nil, &routeRefusal{Kind: routeKindRemoved, Message: "This computer was removed.", RetryAfterSeconds: 30}
+		}
 		if fact != nil {
 			dec, haveDec = rt.decide(*fact, rt.view.siteState(fact.SiteID)), true
 		} else {
@@ -223,6 +251,12 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 				return nil, dec.refusal
 			case decHold:
 				h.dropRouteCache(userID, desktopID)
+				if failFast {
+					// A read that must not wake or wait (an owner act that
+					// rewrites guest state, a diagnostic read) is refused
+					// at once.
+					return nil, movingRefusal(5)
+				}
 				id := dec.computerIDForHold(rt, userID, desktopID, knownID)
 				if releaseHold == nil {
 					rel, ok := rt.holds.acquire(id)
@@ -232,8 +266,13 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 					releaseHold = rel
 					deadline = time.Now().Add(rt.holdBound)
 				}
-				if err := rt.waitForChange(ctx, deadline); err != nil {
+				if err := rt.waitForChange(ctx, deadline, pollWait); err != nil {
 					return nil, err
+				}
+				// While the view cannot be read, each wake asks vmctl; the
+				// asks back off so held requests are not a load on it.
+				if pollWait *= 2; pollWait > holdFallbackPollMax {
+					pollWait = holdFallbackPollMax
 				}
 				continue
 			case decProceed:
@@ -276,14 +315,13 @@ func (d routeDecision) computerIDForHold(rt *placementRouter, userID, desktopID,
 // waitForChange waits for the next view read, a fallback poll, the hold
 // deadline or the client going away, whichever is first. It returns nil to ask
 // the caller to decide again.
-func (rt *placementRouter) waitForChange(ctx context.Context, deadline time.Time) error {
+func (rt *placementRouter) waitForChange(ctx context.Context, deadline time.Time, poll time.Duration) error {
 	ch, release := rt.view.wait()
 	defer release()
 	left := time.Until(deadline)
 	if left <= 0 {
 		return movingRefusal(5)
 	}
-	poll := holdFallbackPoll
 	if left < poll {
 		poll = left
 	}
@@ -317,6 +355,10 @@ func (h *Handler) placementRouter() *placementRouter {
 		cfg := h.cfg
 		if cfg == nil {
 			cfg = &Config{}
+		}
+		if cfg.PlacementSource != nil {
+			h.router = newPlacementRouter(cfg, cfg.PlacementSource)
+			return
 		}
 		h.router = newPlacementRouter(cfg, func(ctx context.Context) (*vmctl.PlacementSnapshot, error) {
 			if h.vmctlClient == nil {
@@ -472,7 +514,38 @@ func parseSiteEndpoints(raw string) (map[string]string, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is not an http(s) URL without credentials", id)
 		}
+		if u.Scheme == "http" && !privateHost(u.Hostname()) {
+			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is plain http to a public address; signed identity would cross it unencrypted", id)
+		}
 		out[id] = strings.TrimRight(ep, "/")
 	}
 	return out, nil
+}
+
+// defaultWSCloseGrace is how long a closing websocket waits for the far side
+// to answer the close frame before both sockets are closed under it.
+const defaultWSCloseGrace = 2 * time.Second
+
+func (h *Handler) wsCloseGrace() time.Duration {
+	if h.wsGrace > 0 {
+		return h.wsGrace
+	}
+	return defaultWSCloseGrace
+}
+
+// privateHost reports whether host is localhost or a loopback or private
+// address: the tunnel between hosts carries plain http only on those.
+func privateHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// StartPlacementView lets the placement reader run. cmd/proxy calls it once
+// after NewHandler; until then (a handler built by a test, a tool) requests
+// route by vmctl's answers alone, which is the behavior before placements.
+func (h *Handler) StartPlacementView() {
+	h.placementRouter().view.enabled.Store(true)
 }

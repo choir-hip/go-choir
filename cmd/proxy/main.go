@@ -33,6 +33,9 @@ func main() {
 		log.Fatalf("proxy handler: %v", err)
 	}
 
+	// Route by placement: start the reader of the home's placements.
+	handler.StartPlacementView()
+
 	s := server.NewServer("proxy", cfg.Port)
 
 	// Register proxy routes.
