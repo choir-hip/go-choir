@@ -13,6 +13,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 const computerEventSchemaDDL = `
@@ -162,7 +163,7 @@ CREATE TABLE IF NOT EXISTS computer_route_projection_certificates (
   created_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (computer_id, idempotency_key),
   CONSTRAINT computer_route_projection_certificate_digest_uq UNIQUE (certificate_digest)
-);`
+);` + placementBindingsDDL
 
 var ErrComputerEventCASConflict = errors.New("computer event head CAS conflict")
 
@@ -200,7 +201,26 @@ func (c *ComputerEventCAS) Head(ctx context.Context, computerID string) (*comput
 	return readComputerEventHead(ctx, c.store.db, computerID, false)
 }
 
+// unfencedEpoch is the presented epoch of a caller that holds no token: a host
+// -internal append. It is written under the computer's current placement and
+// is never stale.
+const unfencedEpoch int64 = -1
+
+// CompareAndSwap is the head compare-and-swap for a caller that holds no
+// guest token. A guest's append goes through CompareAndSwapAtEpoch with the
+// epoch its token was issued under.
 func (c *ComputerEventCAS) CompareAndSwap(ctx context.Context, request computerevent.CASRequest) (computerevent.Receipt, error) {
+	return c.CompareAndSwapAtEpoch(ctx, request, unfencedEpoch)
+}
+
+// CompareAndSwapAtEpoch is the head compare-and-swap for a writer that holds
+// the placement epoch presented. The placement row is read FOR SHARE inside the
+// head transaction, so the epoch check and the head write are one atomic step:
+// a placer that moves the computer between the writer's token check and its
+// commit waits for, or loses to, this transaction, and a writer below the
+// placement's epoch is refused with a placement.StaleEpochError and writes
+// nothing.
+func (c *ComputerEventCAS) CompareAndSwapAtEpoch(ctx context.Context, request computerevent.CASRequest, presentedEpoch int64) (computerevent.Receipt, error) {
 	if request.Event.ComputerID == "" || request.EventDigest == "" || request.EventArtifactDigest != request.EventDigest || request.EventPinReceiptDigest == "" {
 		return computerevent.Receipt{}, fmt.Errorf("computer event CAS: incomplete request")
 	}
@@ -235,7 +255,7 @@ func (c *ComputerEventCAS) CompareAndSwap(ctx context.Context, request computere
 	// (predicate locks are per page). The retry re-reads the head.
 	return dbx.Retry(ctx, 5, func() (computerevent.Receipt, error) {
 		started := time.Now()
-		receipt, err := c.compareAndSwapTx(ctx, request)
+		receipt, err := c.compareAndSwapTx(ctx, request, presentedEpoch)
 		if err == nil {
 			c.store.appendTimes.record(request.Event.ComputerID, time.Since(started))
 		}
@@ -245,7 +265,7 @@ func (c *ComputerEventCAS) CompareAndSwap(ctx context.Context, request computere
 
 // compareAndSwapTx is one serializable attempt at the append; the caller
 // holds the computer's lock and the tombstone gate.
-func (c *ComputerEventCAS) compareAndSwapTx(ctx context.Context, request computerevent.CASRequest) (computerevent.Receipt, error) {
+func (c *ComputerEventCAS) compareAndSwapTx(ctx context.Context, request computerevent.CASRequest, presentedEpoch int64) (computerevent.Receipt, error) {
 	tx, err := c.store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return computerevent.Receipt{}, fmt.Errorf("computer event CAS: begin: %w", err)
@@ -253,6 +273,20 @@ func (c *ComputerEventCAS) compareAndSwapTx(ctx context.Context, request compute
 	defer tx.Rollback()
 	if receipt, found, err := existingComputerEventReceipt(ctx, tx, request.Event.ComputerID, request.Event.IdempotencyKey, request.Event.RequestCommitment); err != nil || found {
 		return receipt, err
+	}
+	// The epoch fence, in the head's own transaction (station P2).
+	placed, placedFound, err := readPlacement(ctx, tx, request.Event.ComputerID, true)
+	if err != nil {
+		return computerevent.Receipt{}, err
+	}
+	if placedFound {
+		presented := presentedEpoch
+		if presented == unfencedEpoch {
+			presented = placed.Epoch
+		}
+		if err := placement.CheckEpoch(placed, presented); err != nil {
+			return computerevent.Receipt{}, err
+		}
 	}
 	current, err := readComputerEventHead(ctx, tx, request.Event.ComputerID, true)
 	if err != nil {
@@ -277,6 +311,11 @@ func (c *ComputerEventCAS) compareAndSwapTx(ctx context.Context, request compute
 
 	now := c.now().UTC()
 	fields := eventHeadReceiptFields(request)
+	if placedFound {
+		// The epoch and the site the head moved under.
+		fields["placement_epoch"] = placed.Epoch
+		fields["site"] = placed.SiteID
+	}
 	receipt, err := computerevent.NewSignedReceipt("EventHeadReceipt", c.issuer, fields, []computerevent.SigningKey{c.signingKey}, now)
 	if err != nil {
 		return computerevent.Receipt{}, err

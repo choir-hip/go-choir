@@ -159,6 +159,9 @@ const bindingRetryAfter = "2"
 // written is the gateway's fault (503). Everything else is the same generic
 // 401 as before, and no answer names an address.
 func authFailure(err error) (status int, retryAfter, message string) {
+	if status, retry, body, ok := fenceFailure(err); ok {
+		return status, retry, body.Error
+	}
 	switch {
 	case errors.Is(err, errPeerPinMismatch), errors.Is(err, errPeerUnpinned):
 		return http.StatusTooManyRequests, bindingRetryAfter, "credential is not attested for this address; retry shortly"
@@ -171,6 +174,9 @@ func authFailure(err error) (status int, retryAfter, message string) {
 // writeAuthFailure answers a failed authenticateAutoputer in the gateway's
 // own error envelope.
 func writeAuthFailure(w http.ResponseWriter, err error) {
+	if writeFenceRefusal(w, err) {
+		return
+	}
 	status, retry, message := authFailure(err)
 	if retry != "" {
 		w.Header().Set("Retry-After", retry)

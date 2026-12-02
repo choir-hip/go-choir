@@ -400,6 +400,9 @@ func (h *Handler) HandleJudgment(w http.ResponseWriter, r *http.Request) {
 	}
 	computerID, err := h.authenticateBearer(r)
 	if err != nil {
+		if writeFenceRefusal(w, err) {
+			return
+		}
 		writeGatewayJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
 		return
 	}

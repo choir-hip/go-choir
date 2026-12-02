@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"strconv"
 )
 
@@ -116,6 +117,12 @@ func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID
 	if err != nil {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
 	}
+	// A removed computer is issued nothing (station P2).
+	if placed, found, err := readPlacement(ctx, s.store.db, computerID, false); err != nil {
+		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
+	} else if found && placed.State == placement.StateRemoved {
+		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, placement.CheckEpoch(placed, placed.Epoch)
+	}
 	var epoch uint64
 	if head != nil {
 		epoch = head.CredentialRevocationEpoch
@@ -137,10 +144,18 @@ func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
 	} else if found {
 		envelope, err := s.buildCredentialEnvelope(computerID, realizationID, idempotencyKey, requestCommitment, epoch, completedAt, expiresAt)
+		if err == nil {
+			err = s.bindIssuedEpoch(ctx, computerID, envelope.Nonce, expiresAt)
+		}
 		return envelope, existing, err
 	}
 	envelope, err := s.buildCredentialEnvelope(computerID, realizationID, idempotencyKey, requestCommitment, epoch, issuedAt, expiresAt)
 	if err != nil {
+		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
+	}
+	// The envelope's tokens are bound to the placement epoch they were issued
+	// under (placement_fence.go); the first binding of a nonce stands.
+	if err := s.bindIssuedEpoch(ctx, computerID, envelope.Nonce, expiresAt); err != nil {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
 	}
 	receipt, err := computerevent.NewSignedReceipt("LifecycleReceipt", "corpusd", map[string]any{
@@ -209,6 +224,16 @@ func (s *Service) exchangeComputerCredentialEnvelope(ctx context.Context, encode
 	} else if !found {
 		return CredentialExchangeResult{}, fmt.Errorf("credential envelope: issuance record absent")
 	}
+	// The envelope was issued under a placement epoch; the placement must
+	// still be at it. An envelope issued before a move cannot be exchanged
+	// after it, so a copy that was never told cannot mint itself a token.
+	issuedEpoch, err := boundPlacementEpoch(ctx, s.store.db, envelope.ComputerID, envelope.Nonce)
+	if err != nil {
+		return CredentialExchangeResult{}, err
+	}
+	if _, _, err := fencePlacement(ctx, s.store.db, envelope.ComputerID, issuedEpoch, false); err != nil {
+		return CredentialExchangeResult{}, err
+	}
 	consumeKey := "credential-envelope-consume:" + envelope.Nonce
 
 	s.writeMu.Lock()
@@ -235,6 +260,9 @@ func (s *Service) exchangeComputerCredentialEnvelope(ctx context.Context, encode
 			RevocationEpoch: envelope.RevocationEpoch + 1, Nonce: envelope.Nonce + ":revoked",
 		}, s.signingKey.Private)
 		if err != nil {
+			return CredentialExchangeResult{}, err
+		}
+		if err := s.bindEpochTo(ctx, envelope.ComputerID, envelope.Nonce+":revoked", issuedEpoch, expiresAt); err != nil {
 			return CredentialExchangeResult{}, err
 		}
 	}
@@ -296,7 +324,18 @@ func (s *Service) ConsumeComputerCredentialEnvelope(ctx context.Context, request
 	}
 	return CredentialExchangeResult{Receipt: receipt, PendingLifecycleReceipts: pending}, nil
 }
+
+// RenewComputerCapability renews under the computer's current placement epoch:
+// the caller is host-side and holds no token. A guest's renewal goes through
+// RenewComputerCapabilityAt with the epoch of the token that asked.
 func (s *Service) RenewComputerCapability(ctx context.Context, computerID string) (CredentialExchangeResult, error) {
+	return s.RenewComputerCapabilityAt(ctx, computerID, unfencedEpoch)
+}
+
+// RenewComputerCapabilityAt renews a capability for a writer that holds the
+// placement epoch presented. The renewed tokens are bound to that epoch, never
+// a newer one, and a placement above it refuses the renewal.
+func (s *Service) RenewComputerCapabilityAt(ctx context.Context, computerID string, presentedEpoch int64) (CredentialExchangeResult, error) {
 	if s == nil || s.store == nil || s.signingKey == nil || computerID == "" {
 		return CredentialExchangeResult{}, fmt.Errorf("computer capability renewal unavailable")
 	}
@@ -309,16 +348,36 @@ func (s *Service) RenewComputerCapability(ctx context.Context, computerID string
 		epoch = head.CredentialRevocationEpoch
 	}
 	expiresAt := time.Now().UTC().Truncate(time.Microsecond).Add(defaultComputerCapabilityTTL)
+	placed, placedFound, err := readPlacement(ctx, s.store.db, computerID, false)
+	if err != nil {
+		return CredentialExchangeResult{}, err
+	}
+	boundEpoch := presentedEpoch
+	if presentedEpoch == unfencedEpoch {
+		boundEpoch = placed.Epoch // a host-side renewal is at the placement's own epoch
+	}
+	if placedFound {
+		if err := placement.CheckEpoch(placed, boundEpoch); err != nil {
+			return CredentialExchangeResult{}, err
+		}
+	}
+	prunePlacementBindings(ctx, s.store.db, time.Now())
 	mint := func(revocationEpoch uint64) (string, error) {
 		var nonceBytes [32]byte
 		if _, err := rand.Read(nonceBytes[:]); err != nil {
 			return "", err
 		}
+		nonce := base64.RawURLEncoding.EncodeToString(nonceBytes[:])
+		if placedFound {
+			if err := bindPlacementEpoch(ctx, s.store.db, nonce, computerID, boundEpoch, expiresAt); err != nil {
+				return "", err
+			}
+		}
 		return MintComputerCapability(ComputerCapability{
 			Version: 1, ComputerID: computerID,
 			Scopes:    []string{"event:read", "event:pin", "event:append"},
 			ExpiresAt: expiresAt.Format(time.RFC3339Nano), RevocationEpoch: revocationEpoch,
-			Nonce: base64.RawURLEncoding.EncodeToString(nonceBytes[:]),
+			Nonce: nonce,
 		}, s.signingKey.Private)
 	}
 	token, err := mint(epoch)
@@ -456,4 +515,25 @@ func (s *Service) insertCredentialLifecycleReceipt(ctx context.Context, computer
 		return fmt.Errorf("credential envelope: persist lifecycle receipt: %w", err)
 	}
 	return nil
+}
+
+// bindIssuedEpoch binds an issued envelope's nonce to the computer's current
+// placement epoch. A computer with no placement is not fenced and gets no row
+// (a token with none is epoch 1, which is what a later row would be).
+func (s *Service) bindIssuedEpoch(ctx context.Context, computerID, nonce string, expiresAt time.Time) error {
+	placed, found, err := readPlacement(ctx, s.store.db, computerID, false)
+	if err != nil || !found {
+		return err
+	}
+	if placed.State == placement.StateRemoved {
+		return placement.CheckEpoch(placed, placed.Epoch)
+	}
+	return s.bindEpochTo(ctx, computerID, nonce, placed.Epoch, expiresAt)
+}
+
+func (s *Service) bindEpochTo(ctx context.Context, computerID, nonce string, epoch int64, expiresAt time.Time) error {
+	if _, found, err := readPlacement(ctx, s.store.db, computerID, false); err != nil || !found {
+		return err
+	}
+	return bindPlacementEpoch(ctx, s.store.db, nonce, computerID, epoch, expiresAt)
 }

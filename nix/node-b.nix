@@ -2436,7 +2436,10 @@ in
     startLimitBurst = 10;
     description = "go-choir Gateway Service";
     wantedBy = [ "multi-user.target" ];
-    after = [ "network-online.target" "searx.service" ];
+    # The epoch fence reads placements from the control database (station P2);
+    # ordered after it, not requiring it: with the database down the fence
+    # refuses calls as a retriable 503 and the gateway stays up.
+    after = [ "network-online.target" "searx.service" ] ++ pgClientAfter;
     wants = [ "network-online.target" "searx.service" ];
     serviceConfig = commonServiceHardening // {
       ExecStart = "${serviceExec "gateway" goChoirPackages.gateway}";
@@ -2505,7 +2508,7 @@ in
       #   SERPAPI_API_KEY=...
       #   KEENABLE_API_KEY=...
       EnvironmentFile = "-/var/lib/go-choir/gateway-provider.env";
-      LoadCredential = internalTokenCredential;
+      LoadCredential = internalTokenCredential ++ pgClientCredential;
       ReadWritePaths = [ "/var/lib/go-choir" ];
       InaccessiblePaths = hiddenSecretsExcept [ "codexAuth" "gatewayIdentities" "jwtKey" ] ++ [
         "-/var/lib/go-choir/vm-state"
@@ -2574,7 +2577,7 @@ in
         # CHOIR_SEARCH_PROVIDER_RPS brave=1,keenable=8, under its plan's 10)
         # and its own 429 / quota answers cool it.
         internalAuthEnv
-      ];
+      ] ++ pgControlEnv;
     };
   };
 

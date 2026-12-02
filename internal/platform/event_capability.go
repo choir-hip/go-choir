@@ -54,55 +54,70 @@ func MintComputerCapability(capability ComputerCapability, privateKey ed25519.Pr
 }
 
 func (v SignedCapabilityVerifier) Authorize(r *http.Request, computerID, requiredScope string) error {
-	return v.authorize(r, computerID, requiredScope, 0)
+	_, err := v.authorize(r, computerID, requiredScope, 0)
+	return err
 }
 
 func (v SignedCapabilityVerifier) AuthorizeRenewal(r *http.Request, computerID string) error {
+	_, err := v.authorize(r, computerID, "event:append", capabilityRenewalGrace)
+	return err
+}
+
+// AuthorizeEpoch is Authorize that also returns the placement epoch the
+// token was issued under (placement_fence.go). A token whose epoch is below
+// the computer's placement is refused with a *placement.StaleEpochError.
+func (v SignedCapabilityVerifier) AuthorizeEpoch(r *http.Request, computerID, requiredScope string) (int64, error) {
+	return v.authorize(r, computerID, requiredScope, 0)
+}
+
+// AuthorizeRenewalEpoch is AuthorizeRenewal that also returns the token's
+// placement epoch; a renewed token inherits it and never a newer one.
+func (v SignedCapabilityVerifier) AuthorizeRenewalEpoch(r *http.Request, computerID string) (int64, error) {
 	return v.authorize(r, computerID, "event:append", capabilityRenewalGrace)
 }
 
-func (v SignedCapabilityVerifier) authorize(r *http.Request, computerID, requiredScope string, expiryGrace time.Duration) error {
+func (v SignedCapabilityVerifier) authorize(r *http.Request, computerID, requiredScope string, expiryGrace time.Duration) (int64, error) {
 	if v.Store == nil || len(v.PublicKey) != ed25519.PublicKeySize {
-		return fmt.Errorf("computer capability: verifier unavailable")
+		return 0, fmt.Errorf("computer capability: verifier unavailable")
 	}
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(header, "Bearer ") {
-		return fmt.Errorf("computer capability: bearer required")
+		return 0, fmt.Errorf("computer capability: bearer required")
 	}
 	parts := strings.Split(strings.TrimPrefix(header, "Bearer "), ".")
 	if len(parts) != 2 {
-		return fmt.Errorf("computer capability: malformed token")
+		return 0, fmt.Errorf("computer capability: malformed token")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return fmt.Errorf("computer capability: malformed payload")
+		return 0, fmt.Errorf("computer capability: malformed payload")
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || len(signature) != ed25519.SignatureSize {
-		return fmt.Errorf("computer capability: malformed signature")
+		return 0, fmt.Errorf("computer capability: malformed signature")
 	}
 	if !ed25519.Verify(v.PublicKey, computerCapabilityPreimage(payload), signature) {
-		return fmt.Errorf("computer capability: invalid signature")
+		return 0, fmt.Errorf("computer capability: invalid signature")
 	}
 	var capability ComputerCapability
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&capability); err != nil {
-		return fmt.Errorf("computer capability: invalid payload")
+		return 0, fmt.Errorf("computer capability: invalid payload")
 	}
 	canonical, err := computerevent.CanonicalJSON(capability)
 	if err != nil || !bytes.Equal(canonical, payload) {
-		return fmt.Errorf("computer capability: non-canonical payload")
+		return 0, fmt.Errorf("computer capability: non-canonical payload")
 	}
 	if capability.Version != 1 || capability.ComputerID != computerID {
-		return fmt.Errorf("computer capability: computer scope mismatch")
+		return 0, fmt.Errorf("computer capability: computer scope mismatch")
 	}
 	expiresAt, err := time.Parse(time.RFC3339Nano, capability.ExpiresAt)
 	if err != nil {
-		return fmt.Errorf("computer capability: invalid expiry")
+		return 0, fmt.Errorf("computer capability: invalid expiry")
 	}
 	if expiresAt.Location() != time.UTC || expiresAt.Format(time.RFC3339Nano) != capability.ExpiresAt {
-		return fmt.Errorf("computer capability: expiry must be canonical UTC RFC3339")
+		return 0, fmt.Errorf("computer capability: expiry must be canonical UTC RFC3339")
 	}
 	now := time.Now().UTC()
 	if v.Now != nil {
@@ -112,32 +127,40 @@ func (v SignedCapabilityVerifier) authorize(r *http.Request, computerID, require
 		expiryGrace = 0
 	}
 	if !now.Before(expiresAt.Add(expiryGrace)) {
-		return fmt.Errorf("computer capability: expired")
+		return 0, fmt.Errorf("computer capability: expired")
 	}
 	maxTTL := v.MaxTTL
 	if maxTTL <= 0 {
 		maxTTL = defaultComputerCapabilityTTL
 	}
 	if expiresAt.After(now) && expiresAt.Sub(now) > maxTTL {
-		return fmt.Errorf("computer capability: expiry exceeds maximum lifetime")
+		return 0, fmt.Errorf("computer capability: expiry exceeds maximum lifetime")
 	}
 	if !validCapabilityScopes(capability.Scopes) {
-		return fmt.Errorf("computer capability: invalid scope set")
+		return 0, fmt.Errorf("computer capability: invalid scope set")
 	}
 	if !containsCapabilityScope(capability.Scopes, requiredScope) {
-		return fmt.Errorf("computer capability: scope refused")
+		return 0, fmt.Errorf("computer capability: scope refused")
 	}
 	head, err := readComputerEventHead(r.Context(), v.Store.db, computerID, false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if head != nil && head.CredentialRevocationEpoch != capability.RevocationEpoch {
-		return fmt.Errorf("computer capability: revoked")
+		return 0, fmt.Errorf("computer capability: revoked")
 	}
 	if head == nil && capability.RevocationEpoch != 0 {
-		return fmt.Errorf("computer capability: invalid pre-genesis epoch")
+		return 0, fmt.Errorf("computer capability: invalid pre-genesis epoch")
 	}
-	return nil
+	// The epoch fence: the token's placement epoch against the placement's.
+	epoch, err := boundPlacementEpoch(r.Context(), v.Store.db, computerID, capability.Nonce)
+	if err != nil {
+		return 0, err
+	}
+	if _, _, err := fencePlacement(r.Context(), v.Store.db, computerID, epoch, false); err != nil {
+		return 0, err
+	}
+	return epoch, nil
 }
 
 func computerCapabilityPreimage(payload []byte) []byte {

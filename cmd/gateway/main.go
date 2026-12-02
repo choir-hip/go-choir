@@ -5,10 +5,14 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/dbcred"
+	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/gateway"
 	"github.com/yusefmosiah/go-choir/internal/health"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 	"github.com/yusefmosiah/go-choir/internal/server"
 )
@@ -94,6 +98,18 @@ func main() {
 	bindingMode := gateway.LoadBindingMode()
 	handler.SetBearerBinding(bindingMode)
 	log.Printf("gateway: bearer binding mode: %s", bindingMode)
+
+	// Station P2, the epoch fence: a bearer issued under a placement epoch the
+	// computer has moved past is refused. The placements are read from the
+	// control database vmctl writes. With no DSN (development) nothing is
+	// fenced and /health says so; with one, a database that does not answer
+	// refuses calls as a retriable 503 and is retried on the next call.
+	if dsn := strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")); dsn != "" {
+		handler.SetPlacementFence(&lazyPlacementReader{dsn: dsn})
+		log.Printf("gateway: placement fence active: a bearer issued under a stale placement epoch is refused")
+	} else {
+		log.Printf("gateway: placement fence NOT active (CHOIR_PG_CONTROL_DSN is not set): bearers are not checked against placements (development only; deployed hosts always have the control database)")
+	}
 
 	// SEC-08 Option K: the Claude delegate's key, held here. Dark unless the
 	// owner's Console API key, the relay identities and a window are all set;
@@ -232,4 +248,34 @@ func loadProviderConfig() provider.ProviderConfig {
 	}
 
 	return cfg
+}
+
+// lazyPlacementReader opens the control database on the first read that finds
+// it reachable, and again after a failure that closes it, so a gateway that
+// starts before PostgreSQL answers neither crash-loops nor goes unfenced: its
+// reads fail, and the fence refuses, until the database is there.
+type lazyPlacementReader struct {
+	dsn   string
+	mu    sync.Mutex
+	store *placement.Store
+}
+
+func (l *lazyPlacementReader) Get(ctx context.Context, computerID string) (placement.Placement, error) {
+	l.mu.Lock()
+	if l.store == nil {
+		dsn, err := dbcred.ApplyPGDSN(l.dsn)
+		if err != nil {
+			l.mu.Unlock()
+			return placement.Placement{}, err
+		}
+		db, err := dbx.OpenPostgres(dsn, dbx.PGOptions{MaxOpenConns: 4, MaxIdleConns: 2})
+		if err != nil {
+			l.mu.Unlock()
+			return placement.Placement{}, err
+		}
+		l.store = placement.NewStore(db)
+	}
+	store := l.store
+	l.mu.Unlock()
+	return store.Get(ctx, computerID)
 }

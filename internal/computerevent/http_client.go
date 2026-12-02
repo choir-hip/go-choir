@@ -19,6 +19,16 @@ import (
 
 var ErrCASConflict = errors.New("computer event CAS conflict")
 
+// ErrStalePlacementEpoch is corpusd's refusal of a writer whose placement
+// epoch is behind the computer's placement (station P2): the computer was
+// moved and this copy is the old one. It is a definite refusal and a retry
+// cannot clear it. StalePlacementEpochCode is its code in the response body
+// (internal/placement.RefusalCode; not imported here, the guest does not link
+// the database driver).
+var ErrStalePlacementEpoch = errors.New("stale placement epoch")
+
+const StalePlacementEpochCode = "stale_placement_epoch"
+
 type CapabilitySource func(context.Context) (string, error)
 
 type HTTPClient struct {
@@ -448,10 +458,14 @@ func (c *HTTPClient) doWithResponseLimit(ctx context.Context, method, path strin
 	if result.StatusCode < 200 || result.StatusCode >= 300 {
 		var failure struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 		}
 		_ = json.NewDecoder(responseReader).Decode(&failure)
 		if failure.Error == "" {
 			failure.Error = http.StatusText(result.StatusCode)
+		}
+		if result.StatusCode == http.StatusForbidden && failure.Code == StalePlacementEpochCode {
+			return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s: %w", result.StatusCode, failure.Error, ErrStalePlacementEpoch)
 		}
 		return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s", result.StatusCode, failure.Error)
 	}
