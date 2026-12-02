@@ -327,16 +327,15 @@ func (s *Store) Ensure(ctx context.Context, computerID, siteID string) (p Placem
 	// A tombstone taken over by another writer between our read and our write
 	// is read again; a removed row is never answered as if it were placed.
 	for attempt := 0; attempt < 5; attempt++ {
-		res, err := s.db.ExecContext(ctx, `INSERT INTO placements
+		inserted, err := scanPlacement(s.db.QueryRowContext(ctx, `INSERT INTO placements
 			(computer_id, site_id, epoch, state, target_site_id, reason, updated_at)
 			VALUES (?, ?, 1, ?, '', 'created', ?)
-			ON CONFLICT (computer_id) DO NOTHING`, computerID, siteID, StatePlaced, s.now().UTC())
-		if err != nil {
-			return Placement{}, false, wrapFK(fmt.Errorf("placement: place %s: %w", computerID, err))
+			ON CONFLICT (computer_id) DO NOTHING RETURNING `+placementColumns, computerID, siteID, StatePlaced, s.now().UTC()))
+		if err == nil {
+			return inserted, true, nil // the row this call wrote, not a later read
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return Placement{}, false, fmt.Errorf("placement: inspect insert: %w", err)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return Placement{}, false, wrapFK(fmt.Errorf("placement: place %s: %w", computerID, err))
 		}
 		cur, err := s.Get(ctx, computerID)
 		if errors.Is(err, ErrNotFound) {
@@ -344,9 +343,6 @@ func (s *Store) Ensure(ctx context.Context, computerID, siteID string) (p Placem
 		}
 		if err != nil {
 			return Placement{}, false, err
-		}
-		if n == 1 {
-			return cur, true, nil
 		}
 		if cur.State != StateRemoved {
 			return cur, false, nil

@@ -57,18 +57,33 @@ var placementRetryWindow = 10 * time.Second
 const placementRetryAfterSeconds = 5
 
 // retryPlacement runs fn until it answers, fails for a reason other than the
-// database being unreadable, or the window ends.
-func retryPlacement(what string, fn func(ctx context.Context) error) error {
+// database being unreadable, the caller's ctx ends, stop reports a stopping
+// host, or the window ends. The window bounds the whole call: an attempt gets
+// the time left, never a fresh allowance. No caller holds r.mu or another
+// computer's claim across it: spawnClaimed, resolveDesktopContext (after
+// r.mu.Unlock), the platform first boot (before r.mu.Lock) and
+// releasePlacement all call it with no registry lock held.
+func retryPlacement(ctx context.Context, stop func() bool, what string, fn func(ctx context.Context) error) error {
 	deadline := time.Now().Add(placementRetryWindow)
 	delay := 200 * time.Millisecond
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := fn(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if stop != nil && stop() {
+			return errHostStopping
+		}
+		left := time.Until(deadline)
+		attemptCtx, cancel := context.WithTimeout(ctx, minDuration(5*time.Second, maxDuration(left, time.Millisecond)))
+		err := fn(attemptCtx)
 		cancel()
 		if !errors.Is(err, errPlacementUnavailable) {
 			return err
 		}
-		if time.Now().Add(delay).After(deadline) {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		if time.Until(deadline) <= delay {
 			log.Printf("vmctl: %s: control database unreadable for %s: %v", what, placementRetryWindow, err)
 			return &RecoveryRefusal{
 				Kind:              RecoveryRefusalPlacementUnavailable,
@@ -76,12 +91,56 @@ func retryPlacement(what string, fn func(ctx context.Context) error) error {
 				RetryAfterSeconds: placementRetryAfterSeconds,
 			}
 		}
-		time.Sleep(delay)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 		if delay < time.Second {
 			delay *= 2
 		}
 	}
 }
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxDuration(a, b time.Duration) time.Duration {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// classifyPlacementErr keeps permanent store answers as themselves (an invalid
+// write, a lost compare-and-swap) and calls anything else what it is, a
+// database that did not answer, which the registry retries inside its window.
+func classifyPlacementErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, placement.ErrInvalid), errors.Is(err, placement.ErrStale), errors.Is(err, placement.ErrNotFound):
+		return err
+	}
+	return fmt.Errorf("%w: %v", errPlacementUnavailable, err)
+}
+
+// ownershipComputerID is the id a computer's placement and marks are keyed by.
+func ownershipComputerID(own *VMOwnership) string {
+	return stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+}
+
+// newComputerID is the id a computer created now for (user, desktop) gets
+// (resolveDesktopContext creates it with no stored id). For an ownership with
+// no stored id, or the derived one, it equals ownershipComputerID; a legacy
+// ownership that stored another id keeps it, and a new computer gets this one.
+func newComputerID(userID, desktopID string) string { return stableComputerID(userID, desktopID, "") }
 
 // ResolveSiteID is this host's site id from VMCTL_SITE_ID: trimmed, and
 // DefaultSiteID when empty. It is resolved once and the result used everywhere.
@@ -137,7 +196,7 @@ func (g *StorePlacementGate) Admit(ctx context.Context, computerID string) error
 func (g *StorePlacementGate) Ensure(ctx context.Context, computerID string) error {
 	p, _, err := g.store.Ensure(ctx, computerID, g.siteID)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errPlacementUnavailable, err)
+		return classifyPlacementErr(err)
 	}
 	if p.SiteID != g.siteID || p.State == placement.StateRemoved {
 		return &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement names site %s (%s) at epoch %d; this host is %s", p.SiteID, p.State, p.Epoch, g.siteID)}
@@ -150,10 +209,7 @@ func (g *StorePlacementGate) EnsureAll(ctx context.Context, computerIDs []string
 }
 
 func (g *StorePlacementGate) Remove(ctx context.Context, computerID string) error {
-	if err := g.store.Remove(ctx, computerID); err != nil {
-		return fmt.Errorf("%w: %v", errPlacementUnavailable, err)
-	}
-	return nil
+	return classifyPlacementErr(g.store.Remove(ctx, computerID))
 }
 
 // SetPlacementGate installs the gate. It is set once at start, before vmctl
@@ -177,7 +233,7 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 	gate := r.placementGate
 	var computerID string
 	if own := r.vmByID[vmID]; own != nil {
-		computerID = stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+		computerID = ownershipComputerID(own)
 	}
 	r.mu.RUnlock()
 	if gate == nil {
@@ -186,18 +242,18 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 	if computerID == "" {
 		return &PlacementRefusal{ComputerID: vmID, Reason: "the VM has no computer in the ownership registry"}
 	}
-	return retryPlacement("admit "+computerID, func(ctx context.Context) error { return gate.Admit(ctx, computerID) })
+	return retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error { return gate.Admit(ctx, computerID) })
 }
 
 // ensurePlacementFor places a computer that is about to boot for the first
 // time. It runs in the step that creates the computer, before anything boots.
-func (r *OwnershipRegistry) ensurePlacementFor(own *VMOwnership) error {
+func (r *OwnershipRegistry) ensurePlacementFor(ctx context.Context, own *VMOwnership) error {
 	gate := r.placementGateHandle()
 	if gate == nil {
 		return nil
 	}
-	computerID := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
-	return retryPlacement("place "+computerID, func(ctx context.Context) error { return gate.Ensure(ctx, computerID) })
+	computerID := ownershipComputerID(own)
+	return retryPlacement(ctx, r.hostStopping.Load, "place "+computerID, func(ctx context.Context) error { return gate.Ensure(ctx, computerID) })
 }
 
 // markPlacementReleasingLocked records, in the critical section that removes
@@ -235,7 +291,7 @@ func (r *OwnershipRegistry) releasePlacement(computerID string) {
 	if gate == nil {
 		return
 	}
-	err := retryPlacement("tombstone "+computerID, func(ctx context.Context) error { return gate.Remove(ctx, computerID) })
+	err := retryPlacement(context.Background(), nil, "tombstone "+computerID, func(ctx context.Context) error { return gate.Remove(ctx, computerID) })
 	if err != nil {
 		log.Printf("vmctl: WARNING: placement of removed computer %s not tombstoned: %v", computerID, err)
 	}

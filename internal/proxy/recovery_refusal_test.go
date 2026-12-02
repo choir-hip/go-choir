@@ -19,6 +19,11 @@ import (
 // answers route-absent and then a structured 503 recovery refusal.
 func recoveryRefusalProxyEnvironment(t *testing.T) (*Handler, ed25519.PrivateKey, *int64, *int64) {
 	t.Helper()
+	return recoveryRefusalProxyEnvironmentKind(t, "recovery_tail_excess", "recovery tail 423720 events exceeds 10000; publish a fresher base (local=0 W=148431 H=572151)", 60)
+}
+
+func recoveryRefusalProxyEnvironmentKind(t *testing.T, kind, reason string, retryAfter int) (*Handler, ed25519.PrivateKey, *int64, *int64) {
+	t.Helper()
 	var routeCalls, resolveCalls int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/vmctl/computer-version-routes/resolve", func(w http.ResponseWriter, r *http.Request) {
@@ -31,9 +36,9 @@ func recoveryRefusalProxyEnvironment(t *testing.T) (*Handler, ed25519.PrivateKey
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"error":               "computer recovery blocked",
-			"reason":              "recovery tail 423720 events exceeds 10000; publish a fresher base (local=0 W=148431 H=572151)",
-			"kind":                "recovery_tail_excess",
-			"retry_after_seconds": 60,
+			"reason":              reason,
+			"kind":                kind,
+			"retry_after_seconds": retryAfter,
 		})
 	})
 	vmctlServer := httptest.NewServer(mux)
@@ -142,5 +147,21 @@ func TestComputerSurfaceRequiresAuthBeforeRecoveryRefusal(t *testing.T) {
 	}
 	if got := atomic.LoadInt64(resolveCalls); got != 0 {
 		t.Fatalf("unauthenticated request reached vmctl resolve %d times", got)
+	}
+}
+
+// vmctl's database-outage refusal (placement_unavailable) reaches the person as
+// a 503 with Retry-After: 5 and its kind, never a 500 or 502.
+func TestComputerSurfaceReturns503RetryAfterForPlacementUnavailable(t *testing.T) {
+	h, priv, _, _ := recoveryRefusalProxyEnvironmentKind(t, string(vmctl.RecoveryRefusalPlacementUnavailable), "the control database did not answer; retry shortly", 5)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(&http.Cookie{Name: "choir_access", Value: issueTestAccessJWT(priv, "owner")})
+	recorder := httptest.NewRecorder()
+	h.HandleComputerSurface(recorder, request)
+	if recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") != "5" {
+		t.Fatalf("status %d Retry-After %q body=%s", recorder.Code, recorder.Header().Get("Retry-After"), recorder.Body)
+	}
+	if !strings.Contains(recorder.Body.String(), `"kind":"placement_unavailable"`) {
+		t.Fatalf("body = %s", recorder.Body)
 	}
 }

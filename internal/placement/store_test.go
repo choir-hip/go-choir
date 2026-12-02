@@ -230,7 +230,7 @@ func TestEnsureNeverAnswersARemovedRowWithNoError(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 30; i++ {
-				if err := s.Remove(ctx, "computer-i"); err != nil {
+				if err := s.Remove(ctx, "computer-i"); err != nil && !errors.Is(err, ErrStale) {
 					t.Errorf("Remove: %v", err)
 				}
 			}

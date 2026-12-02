@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,6 +104,7 @@ func TestPlacementNewComputerIsPlacedInTheStepThatCreatesIt(t *testing.T) {
 
 func TestPlacementRowCannotBeWrittenRefusesTheNewComputerAndLeavesNothing(t *testing.T) {
 	f := newPlacementFixture(t)
+	setPlacementRetryWindow(t, 100*time.Millisecond)
 	_ = f.db.Close() // the control database is gone
 	_, err := f.reg.ResolveOrAssign("user-nodb")
 	if err == nil {
@@ -286,6 +289,7 @@ func TestPlacementRemovingAComputerTombstonesItsPlacement(t *testing.T) {
 
 func TestPlacementDatabaseUnreachableRefusesAWakeAsTransient(t *testing.T) {
 	f := newPlacementFixture(t)
+	setPlacementRetryWindow(t, 100*time.Millisecond)
 	if _, err := f.reg.ResolveOrAssign("user-pg"); err != nil {
 		t.Fatal(err)
 	}
@@ -412,6 +416,7 @@ type hookGate struct {
 	onAdmit     func(id string) error
 	onRemove    func(id string)
 	onEnsureAll func(ids []string)
+	onEnsure    func(id string) error
 	ensureAlls  int
 }
 
@@ -422,6 +427,14 @@ func (g *hookGate) Admit(ctx context.Context, id string) error {
 		}
 	}
 	return g.PlacementGate.Admit(ctx, id)
+}
+func (g *hookGate) Ensure(ctx context.Context, id string) error {
+	if g.onEnsure != nil {
+		if err := g.onEnsure(id); err != nil {
+			return err
+		}
+	}
+	return g.PlacementGate.Ensure(ctx, id)
 }
 func (g *hookGate) Remove(ctx context.Context, id string) error {
 	if g.onRemove != nil {
@@ -803,5 +816,235 @@ func TestPlacementTombstoneIsWrittenOutsideTheRegistryLock(t *testing.T) {
 	}
 	if p, err := store.Get(ctx, id); err != nil || p.State != placement.StateRemoved {
 		t.Fatalf("placement after account deletion = %+v %v (id %s)", p, err, id)
+	}
+}
+
+func unavailable() error { return fmt.Errorf("%w: connection refused", errPlacementUnavailable) }
+
+func resolveReq(t *testing.T, h *Handler, user string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/internal/vmctl/resolve", strings.NewReader(`{"user_id":"`+user+`","desktop_id":"primary"}`))
+	req.Header.Set("X-Internal-Caller", "true")
+	rec := httptest.NewRecorder()
+	h.HandleResolve(rec, req)
+	return rec
+}
+
+func assertPlacementOutage503(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" {
+		t.Fatalf("Retry-After = %q, want 5", got)
+	}
+	var body struct {
+		Error string `json:"error"`
+		Kind  string `json:"kind"`
+		Retry int    `json:"retry_after_seconds"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Kind != "placement_unavailable" || body.Retry != 5 {
+		t.Fatalf("body = %s (%v)", rec.Body, err)
+	}
+}
+
+// Item 2: what the person's request gets on a database outage: a 503 with a
+// typed code and Retry-After, never a 500. A new computer and a wake.
+func TestPlacementOutageAnswersResolveWith503TypedRetryAfter(t *testing.T) {
+	f := newPlacementFixture(t)
+	setPlacementRetryWindow(t, 100*time.Millisecond)
+	h := NewHandler(f.reg)
+	if _, err := f.reg.ResolveOrAssign("user-wake503"); err != nil {
+		t.Fatal(err)
+	}
+	f.sleep("user-wake503")
+	f.reg.SetPlacementGate(&hookGate{PlacementGate: f.gate, onAdmit: func(string) error { return unavailable() }, onEnsure: func(string) error { return unavailable() }})
+	assertPlacementOutage503(t, resolveReq(t, h, "user-wake503")) // a wake
+	rec := resolveReq(t, h, "user-new503")                        // a new computer
+	assertPlacementOutage503(t, rec)
+	if f.reg.GetOwnership("user-new503") != nil {
+		t.Fatal("the refused creation left an ownership")
+	}
+}
+
+// Item 2: a planned deploy refresh that meets the outage is deferred (409,
+// retried by the sweep), its marker cleared, and nothing is killed.
+func TestPlacementOutageDefersADeployRefresh(t *testing.T) {
+	h, mgr, fake := newDeployRefreshFixture(t, "owner-outage")
+	setPlacementRetryWindow(t, 100*time.Millisecond)
+	f := newPlacementFixture(t)
+	h.registry.SetPlacementGate(&hookGate{PlacementGate: f.gate, onAdmit: func(string) error { return unavailable() }})
+	fake.outcome = guestMarkWritten
+	code, resp := postDeployRefresh(t, h, `{"user_id":"owner-outage","desktop_id":"primary","target":"761d94c5"}`)
+	if code != http.StatusConflict || resp.Outcome != deployRefreshDeferred {
+		t.Fatalf("refresh during an outage: %d %+v, want 409 deferred", code, resp)
+	}
+	if len(mgr.refreshes) != 0 || fake.clears != 1 {
+		t.Fatalf("refreshes=%v clears=%d", mgr.refreshes, fake.clears)
+	}
+}
+
+// Item 3: the caller's context and a stopping host end the wait; the bound is
+// the window, not window plus an attempt.
+func TestPlacementRetryEndsOnCancelAndOnHostStop(t *testing.T) {
+	f := newPlacementFixture(t)
+	setPlacementRetryWindow(t, 10*time.Second)
+	f.reg.SetPlacementGate(&hookGate{PlacementGate: f.gate, onEnsure: func(string) error { return unavailable() }})
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(150 * time.Millisecond); cancel() }()
+	start := time.Now()
+	err := f.reg.ensurePlacementFor(ctx, &VMOwnership{UserID: "u", DesktopID: PrimaryDesktopID})
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 2*time.Second {
+		t.Fatalf("cancelled ensure = %v after %s", err, time.Since(start))
+	}
+	f.reg.SetPlacementGate(&hookGate{PlacementGate: f.gate, onAdmit: func(string) error { return unavailable() }})
+	f.reg.hostStopping.Store(true)
+	start = time.Now()
+	err = f.reg.admitPlacementFor("vm-x")
+	if time.Since(start) > 2*time.Second || err == nil {
+		t.Fatalf("admit on a stopping host = %v after %s", err, time.Since(start))
+	}
+}
+
+func TestPlacementRetryNeverOutlastsTheWindow(t *testing.T) {
+	setPlacementRetryWindow(t, 700*time.Millisecond)
+	start := time.Now()
+	err := retryPlacement(context.Background(), nil, "t", func(ctx context.Context) error {
+		// an attempt that would run far longer than the window
+		<-ctx.Done()
+		return unavailable()
+	})
+	if took := time.Since(start); took > 1500*time.Millisecond || RecoveryRefusalFrom(err) == nil {
+		t.Fatalf("took %s, err %v; the bound is the window", took, err)
+	}
+}
+
+// Item 3: one computer retrying holds nothing another computer's start needs.
+// Call sites: spawnClaimed (no r.mu, no per-VM claim beyond its own computer's
+// lifecycle), ensurePlacementFor in resolveDesktopContext after r.mu.Unlock,
+// releasePlacement outside r.mu, the platform first boot before r.mu.Lock.
+func TestPlacementOneComputerRetryingDoesNotBlockAnother(t *testing.T) {
+	f := newPlacementFixture(t)
+	for _, u := range []string{"user-slow", "user-fast"} {
+		if _, err := f.reg.ResolveOrAssign(u); err != nil {
+			t.Fatal(err)
+		}
+		f.sleep(u)
+	}
+	slow := f.computerID("user-slow")
+	setPlacementRetryWindow(t, 5*time.Second)
+	entered := make(chan struct{})
+	var once sync.Once
+	f.reg.SetPlacementGate(&hookGate{PlacementGate: f.gate, onAdmit: func(id string) error {
+		if id == slow {
+			once.Do(func() { close(entered) })
+			return unavailable()
+		}
+		return nil
+	}})
+	done := make(chan error, 1)
+	go func() { _, err := f.reg.ResumeVM("user-slow"); done <- err }()
+	<-entered
+	fast := make(chan error, 1)
+	go func() { _, err := f.reg.ResumeVM("user-fast"); fast <- err }()
+	select {
+	case err := <-fast:
+		if err != nil {
+			t.Fatalf("the other computer's wake failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the other computer's wake waited on a retrying computer")
+	}
+	// Registry reads and the lock stay free meanwhile.
+	if !f.reg.mu.TryLock() {
+		t.Fatal("r.mu is held across the retry")
+	}
+	f.reg.mu.Unlock()
+	f.reg.hostStopping.Store(true) // lets the slow one go
+	<-done
+}
+
+// Item 4: only database trouble is retried; permanent answers return at once.
+func TestPlacementGateClassifiesStoreErrors(t *testing.T) {
+	if classifyPlacementErr(placement.ErrInvalid) != placement.ErrInvalid || !errors.Is(classifyPlacementErr(placement.ErrStale), placement.ErrStale) {
+		t.Fatal("permanent store errors were rewritten")
+	}
+	if !errors.Is(classifyPlacementErr(errors.New("conn reset")), errPlacementUnavailable) {
+		t.Fatal("a database error was not classed unavailable")
+	}
+	if classifyPlacementErr(nil) != nil {
+		t.Fatal("nil became an error")
+	}
+	// End to end: a site the table does not know is permanent, immediately.
+	f := newPlacementFixture(t)
+	setPlacementRetryWindow(t, 5*time.Second)
+	f.reg.SetPlacementGate(NewStorePlacementGate(f.store, "node-ghost"))
+	start := time.Now()
+	err := f.reg.ensurePlacementFor(context.Background(), &VMOwnership{UserID: "u-ghost", DesktopID: PrimaryDesktopID})
+	if !errors.Is(err, placement.ErrInvalid) || RecoveryRefusalFrom(err) != nil || time.Since(start) > time.Second {
+		t.Fatalf("ensure at an unknown site = %v after %s", err, time.Since(start))
+	}
+}
+
+// Item 1: the key the creation check uses and the key a removal marks are one
+// function of the ownership, for every shape that can reach either.
+func TestPlacementMarkerKeyMatchesCreationKey(t *testing.T) {
+	derived := stableComputerID("u", PrimaryDesktopID, "")
+	for name, stored := range map[string]string{"none": "", "derived": derived, "the desktop id": PrimaryDesktopID, "the vm id": "vm-123"} {
+		own := &VMOwnership{VMID: "vm-123", UserID: "u", DesktopID: PrimaryDesktopID, ComputerID: stored}
+		if got := ownershipComputerID(own); got != newComputerID("u", PrimaryDesktopID) {
+			t.Errorf("stored %s: mark key %q != creation key %q", name, got, newComputerID("u", PrimaryDesktopID))
+		}
+	}
+}
+
+// A legacy ownership with a stored id that is not the derived one: its marker
+// and the new computer's id differ, so a recreation during its pending
+// tombstone is a different row and neither touches the other.
+func TestPlacementLegacyStoredIdDoesNotCrossTombstones(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	legacy := "computer-legacy0123456789"
+	f.reg.ownerships[ownershipKey("user-legacy", PrimaryDesktopID)] = &VMOwnership{VMID: "vm-legacy", UserID: "user-legacy", DesktopID: PrimaryDesktopID, ComputerID: legacy, State: VMStateStopped}
+	f.reg.vmByID["vm-legacy"] = f.reg.ownerships[ownershipKey("user-legacy", PrimaryDesktopID)]
+	if _, err := f.reg.BackfillPlacements(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Get(ctx, legacy); err != nil {
+		t.Fatalf("legacy id not placed: %v", err)
+	}
+	hg := &hookGate{PlacementGate: f.gate}
+	entered, release := make(chan struct{}), make(chan struct{})
+	hg.onRemove = func(string) { close(entered); <-release }
+	f.reg.SetPlacementGate(hg)
+	done := make(chan error, 1)
+	go func() { done <- f.reg.RemoveOwnership("user-legacy") }()
+	<-entered
+	if _, err := f.reg.ResolveOrAssign("user-legacy"); err != nil {
+		t.Fatalf("recreation under the derived id: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	old, _ := f.store.Get(ctx, legacy)
+	neu, _ := f.store.Get(ctx, stableComputerID("user-legacy", PrimaryDesktopID, ""))
+	if old.State != placement.StateRemoved || neu.State != placement.StatePlaced {
+		t.Fatalf("legacy %+v, new %+v", old, neu)
+	}
+}
+
+// Item 5: the retention prune path that marks always releases.
+func TestPlacementRetentionPruneReleasesItsMark(t *testing.T) {
+	src, err := os.ReadFile("retention_prune.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	mark := strings.Index(s, "markPlacementReleasingLocked(removedComputerID)")
+	deferRelease := strings.Index(s, "defer func() { r.releasePlacement(removedComputerID) }()")
+	lock := strings.LastIndex(s[:mark], "r.mu.Lock()")
+	if mark < 0 || deferRelease < 0 || deferRelease > lock {
+		t.Fatalf("the release must be deferred before the lock that precedes the mark (defer %d, lock %d, mark %d)", deferRelease, lock, mark)
 	}
 }

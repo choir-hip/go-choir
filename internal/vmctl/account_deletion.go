@@ -260,6 +260,9 @@ func (r *OwnershipRegistry) DestroyAccountComputers(userID string, now time.Time
 		removedComputerID := ""
 		err := func() error {
 			defer r.releaseLifecycle(key, lifecycleAccountDeletion)
+			// Registered before the lock below, so it runs after the unlock, on
+			// every exit: no later error path can leave the mark set.
+			defer func() { r.releasePlacement(removedComputerID) }()
 			// Stop it if it runs: DestroyVMState refuses a live VM.
 			if liveState(cur.State) {
 				if err := mgr.StopVM(c.VMID); err != nil {
@@ -274,7 +277,7 @@ func (r *OwnershipRegistry) DestroyAccountComputers(userID string, now time.Time
 			if cur := r.ownerships[key]; cur != nil {
 				delete(r.ownerships, key)
 				delete(r.vmByID, cur.VMID)
-				removedComputerID = stableComputerID(cur.UserID, cur.DesktopID, cur.ComputerID)
+				removedComputerID = ownershipComputerID(cur)
 				r.markPlacementReleasingLocked(removedComputerID)
 				// The ownership file must say it is gone: if the write fails
 				// the entry is put back and the step fails, so a restart
@@ -297,7 +300,6 @@ func (r *OwnershipRegistry) DestroyAccountComputers(userID string, now time.Time
 		res.Computers = append(res.Computers, c.ComputerID)
 		res.VMIDs = append(res.VMIDs, c.VMID)
 		res.VMStates++
-		r.releasePlacement(removedComputerID)
 		log.Printf("vmctl: account deletion destroyed computer %s (%s)", c.ComputerID, c.VMID)
 	}
 	return res, errors.Join(errs...)

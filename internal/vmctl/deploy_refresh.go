@@ -574,6 +574,11 @@ func (h *Handler) deployRefreshWith(ctx context.Context, req deployRefreshReques
 			// Another start of this computer holds it; nothing was killed.
 			return reply(deployRefreshDeferred, err.Error()+"; the retry sweep asks again", http.StatusConflict)
 		}
+		if refusal := RecoveryRefusalFrom(err); refusal != nil && refusal.Kind == RecoveryRefusalPlacementUnavailable {
+			// The control database did not answer; nothing was killed and the
+			// retry sweep asks again.
+			return reply(deployRefreshDeferred, err.Error()+"; the retry sweep asks again", http.StatusConflict)
+		}
 		status := http.StatusInternalServerError
 		if RecoveryRefusalFrom(err) != nil {
 			status = http.StatusConflict

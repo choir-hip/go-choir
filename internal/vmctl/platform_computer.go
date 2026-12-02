@@ -465,7 +465,7 @@ func (r *OwnershipRegistry) ensureUniversalWirePlatformOwnership(ctx context.Con
 	}
 	// The platform computer is placed before its first boot, as any new
 	// computer is (placement_gate.go).
-	if err := r.ensurePlacementFor(platformOwn); err != nil {
+	if err := r.ensurePlacementFor(ctx, platformOwn); err != nil {
 		r.mu.Lock()
 		waiters := r.pendingWaiters[key]
 		delete(r.pendingWaiters, key)

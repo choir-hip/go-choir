@@ -2634,7 +2634,7 @@ func (r *OwnershipRegistry) resolveDesktopContext(ctx context.Context, userID, d
 	}
 	// A computer of this id whose removal is still being recorded cannot be
 	// created yet: its tombstone would land on the new computer.
-	if id := stableComputerID(userID, desktopID, ""); r.placementReleasingLocked(id) {
+	if id := newComputerID(userID, desktopID); r.placementReleasingLocked(id) {
 		r.mu.Unlock()
 		return nil, fmt.Errorf("computer %s: its removal is still being recorded, retry: %w", id, errLifecycleBusy)
 	}
@@ -2675,7 +2675,7 @@ func (r *OwnershipRegistry) resolveDesktopContext(ctx context.Context, userID, d
 	// The placement row is written in the step that creates the computer,
 	// before anything boots or is reserved (placement_gate.go). With no row
 	// the computer is not created.
-	if err := r.ensurePlacementFor(own); err != nil {
+	if err := r.ensurePlacementFor(ctx, own); err != nil {
 		r.mu.Lock()
 		delete(r.ownerships, key)
 		delete(r.vmByID, vmID)
@@ -3289,7 +3289,7 @@ func (r *OwnershipRegistry) removeOwnershipForDesktop(userID, desktopID string) 
 	delete(r.vmByID, own.VMID)
 	r.saveLocked()
 	log.Printf("vmctl: removed VM %s ownership for user %s desktop %s", own.VMID, userID, own.DesktopID)
-	computerID := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+	computerID := ownershipComputerID(own)
 	r.markPlacementReleasingLocked(computerID)
 	return computerID, nil
 }
