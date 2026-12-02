@@ -98,6 +98,9 @@ var tapePurgeTables = []tapePurgeTable{
 	{name: "computer_event_receipt_compaction", where: "computer_id=?"},
 	{name: "computer_event_receipt_compaction_v2", where: "computer_id=?"},
 	{name: "tape_sweep_ref_chunks", where: "computer_id=?", derived: true},
+	// The epoch each issued token was bound to (placement_fence.go): a cache
+	// of the placement, not tape; placements are vmctl's and keep a tombstone.
+	{name: "computer_placement_bindings", where: "computer_id=?", derived: true},
 	{name: "control_key_history", where: "computer_id=?"},
 	{name: "control_key_activations", where: "computer_id=?"},
 	{name: "computer_self_development_modes", where: "computer_id=?"},

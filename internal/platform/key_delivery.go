@@ -64,8 +64,9 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 	}
 	copy(recipient[:], decoded)
 
-	if h.authorizeKeyEscrowGuest(r, input.ComputerID, "event:append") != nil {
-		writeJSON(w, http.StatusForbidden, apiError{Error: "computer capability required"})
+	presentedEpoch, authErr := h.authorizeKeyEscrowGuestEpoch(r, input.ComputerID, "event:append")
+	if authErr != nil {
+		refuseKeyEscrowGuest(w, authErr, "computer capability required")
 		return
 	}
 	capability, err := presentedCapability(r)
@@ -109,19 +110,42 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "invalid escrow record"})
 		return
 	}
+	// The fence once more, immediately before the key is released and the
+	// delivery recorded: a placement that moved while the record was read is
+	// refused here, and a refused delivery leaves no transparency entry.
+	placed, placedFound, err := fencePlacement(ctx, h.service.store.db, input.ComputerID, presentedEpoch, false)
+	if err != nil {
+		if writeStalePlacementEpoch(w, err) {
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read placement"})
+		return
+	}
 	recipientDigest := sha256.Sum256(recipient[:])
-	payload, err := json.Marshal(map[string]any{
+	deliveryRecord := map[string]any{
 		"type": "realization_delivery", "computer_id": input.ComputerID,
 		"request_commitment": input.RequestCommitment, "key_digest": keyDigest,
 		"recipient_key_digest": fmt.Sprintf("%x", recipientDigest),
 		"head_sequence":        head.Sequence, "delivered_at": time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	}
+	if placedFound {
+		deliveryRecord["placement_epoch"] = placed.Epoch
+		deliveryRecord["site"] = placed.SiteID
+	}
+	payload, err := json.Marshal(deliveryRecord)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record escrow transparency"})
 		return
 	}
 	if _, _, err := h.service.store.AppendKeyEscrowTransparency(ctx, payload); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record escrow transparency"})
+		return
+	}
+	if _, _, err := fencePlacement(ctx, h.service.store.db, input.ComputerID, presentedEpoch, false); err != nil {
+		if writeStalePlacementEpoch(w, err) {
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read placement"})
 		return
 	}
 	dek, err := keyescrow.OpenDEK(h.keyEscrow.privateKey, record, input.ComputerID)

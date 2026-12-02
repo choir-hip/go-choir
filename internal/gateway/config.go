@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 // Config holds gateway service configuration resolved from environment variables.
@@ -193,6 +195,15 @@ type AutoputerIdentity struct {
 	// Empty on an identity issued before it existed: such an identity is
 	// never granted by computer, and a cold boot re-issues it with the field.
 	ProductComputerID string `json:",omitempty"`
+
+	// PlacementEpoch is the epoch of the computer's placement at the moment
+	// this bearer was issued (station P2, placement_fence.go). The bearer is
+	// refused once the placement is above it. Zero is an identity from before
+	// epochs, or one issued where nothing was placed: both are epoch 1, and a
+	// load writes that forward. A previous gateway release ignores the field
+	// (the store is read without DisallowUnknownFields), so a rollback only
+	// stops fencing.
+	PlacementEpoch int64 `json:",omitempty"`
 }
 
 // validProductComputerID bounds the product computer id the host names: a
@@ -267,6 +278,13 @@ func (r *IdentityRegistry) loadLocked() error {
 	if identities == nil {
 		identities = make(map[string]*AutoputerIdentity)
 	}
+	// An identity from before placement epochs is at epoch 1; written forward
+	// here, durable with the next write of the store.
+	for _, identity := range identities {
+		if identity != nil && identity.PlacementEpoch < placement.LegacyEpoch {
+			identity.PlacementEpoch = placement.LegacyEpoch
+		}
+	}
 	r.identities = identities
 	return nil
 }
@@ -327,6 +345,12 @@ func (r *IdentityRegistry) IssueCredential(computerID string) (*CredentialResult
 // productComputerID, which the identity records. An empty productComputerID
 // issues an identity no computer-keyed authority grants.
 func (r *IdentityRegistry) IssueCredentialForComputer(computerID, productComputerID string) (*CredentialResult, error) {
+	return r.IssueCredentialForPlacement(computerID, productComputerID, 0)
+}
+
+// IssueCredentialForPlacement is IssueCredentialForComputer for a bearer
+// issued under a placement at placementEpoch (0: nothing placed).
+func (r *IdentityRegistry) IssueCredentialForPlacement(computerID, productComputerID string, placementEpoch int64) (*CredentialResult, error) {
 	productComputerID = strings.TrimSpace(productComputerID)
 	if productComputerID != "" && !validProductComputerID(productComputerID) {
 		return nil, fmt.Errorf("invalid product computer id")
@@ -354,6 +378,7 @@ func (r *IdentityRegistry) IssueCredentialForComputer(computerID, productCompute
 		ExpiresAt:         now.Add(r.tokenTTL),
 		Active:            true,
 		ProductComputerID: productComputerID,
+		PlacementEpoch:    placementEpoch,
 	}
 	r.identities[computerID] = identity
 	if err := r.persistLocked(); err != nil {
@@ -397,6 +422,13 @@ func (r *IdentityRegistry) EnsureCredentialForPeer(rawToken, peerIP string) (*Cr
 // identity issued without one (before the field existed) is not given one
 // here, since only a cold boot's issuance names it.
 func (r *IdentityRegistry) EnsureCredentialForComputer(rawToken, peerIP, productComputerID string) (*CredentialEnsureResult, error) {
+	return r.EnsureCredentialForPlacement(rawToken, peerIP, productComputerID, 0)
+}
+
+// EnsureCredentialForPlacement is EnsureCredentialForComputer that stamps an
+// imported identity with the placement epoch it is imported under. A known
+// identity keeps the epoch it was issued with: only a new bearer raises it.
+func (r *IdentityRegistry) EnsureCredentialForPlacement(rawToken, peerIP, productComputerID string, placementEpoch int64) (*CredentialEnsureResult, error) {
 	productComputerID = strings.TrimSpace(productComputerID)
 	if productComputerID != "" && !validProductComputerID(productComputerID) {
 		return nil, fmt.Errorf("invalid product computer id")
@@ -475,6 +507,7 @@ func (r *IdentityRegistry) EnsureCredentialForComputer(rawToken, peerIP, product
 		Active:            true,
 		PeerIP:            peerIP,
 		ProductComputerID: productComputerID,
+		PlacementEpoch:    placementEpoch,
 	}
 	r.identities[computerID] = identity
 	if err := r.persistLocked(); err != nil {
@@ -499,25 +532,33 @@ func (r *IdentityRegistry) ValidateCredential(rawToken string) (string, error) {
 // as the validation, so the two always describe one identity. The product
 // computer id is "" for an identity issued before it was recorded.
 func (r *IdentityRegistry) ValidateCredentialIdentity(rawToken string) (string, string, error) {
+	computerID, product, _, err := r.ValidateCredentialPlacement(rawToken)
+	return computerID, product, err
+}
+
+// ValidateCredentialPlacement is ValidateCredentialIdentity that also returns
+// the placement epoch the bearer was issued under (1 for an identity from
+// before epochs).
+func (r *IdentityRegistry) ValidateCredentialPlacement(rawToken string) (string, string, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	computerID, token, ok := splitCredential(rawToken)
 	if !ok {
-		return "", "", fmt.Errorf("invalid credential format")
+		return "", "", 0, fmt.Errorf("invalid credential format")
 	}
 
 	identity, ok := r.identities[computerID]
 	if !ok {
-		return "", "", fmt.Errorf("unknown autoputer identity")
+		return "", "", 0, fmt.Errorf("unknown autoputer identity")
 	}
 
 	if !identity.Active {
-		return "", "", fmt.Errorf("credential revoked")
+		return "", "", 0, fmt.Errorf("credential revoked")
 	}
 
 	if time.Now().After(identity.ExpiresAt) {
-		return "", "", fmt.Errorf("credential expired")
+		return "", "", 0, fmt.Errorf("credential expired")
 	}
 
 	// Verify the token hash in constant time (SEC-05): the stored value is
@@ -525,10 +566,10 @@ func (r *IdentityRegistry) ValidateCredentialIdentity(rawToken string) (string, 
 	// comparison costs nothing to make safe.
 	hash := sha256.Sum256([]byte(token))
 	if !hashesEqual(hex.EncodeToString(hash[:]), identity.TokenHash) {
-		return "", "", fmt.Errorf("invalid credential")
+		return "", "", 0, fmt.Errorf("invalid credential")
 	}
 
-	return computerID, identity.ProductComputerID, nil
+	return computerID, identity.ProductComputerID, placement.EffectiveEpoch(identity.PlacementEpoch), nil
 }
 
 // PeerState is the outcome of checking a call's source address against a

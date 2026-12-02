@@ -87,12 +87,31 @@ func (h *Handler) HandleComputerCredentialRenew(w http.ResponseWriter, r *http.R
 		return
 	}
 	request.ComputerID = strings.TrimSpace(request.ComputerID)
-	if h == nil || h.eventAuth == nil || h.service == nil || h.eventAuth.AuthorizeRenewal(r, request.ComputerID) != nil {
+	if h == nil || h.eventAuth == nil || h.service == nil {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
 		return
 	}
-	result, err := h.service.RenewComputerCapability(r.Context(), request.ComputerID)
+	// A renewed token inherits the placement epoch of the token that asked,
+	// so a writer the placement has moved past cannot renew into the new epoch.
+	epoch := unfencedEpoch
+	if authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer); ok {
+		var authErr error
+		if epoch, authErr = authorizer.AuthorizeRenewalEpoch(r, request.ComputerID); authErr != nil {
+			if writeStalePlacementEpoch(w, authErr) {
+				return
+			}
+			writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
+			return
+		}
+	} else if h.eventAuth.AuthorizeRenewal(r, request.ComputerID) != nil {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
+		return
+	}
+	result, err := h.service.RenewComputerCapabilityAt(r.Context(), request.ComputerID, epoch)
 	if err != nil {
+		if writeStalePlacementEpoch(w, err) {
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "credential renewal unavailable"})
 		return
 	}
@@ -115,6 +134,9 @@ func (h *Handler) HandleComputerCredentialExchange(w http.ResponseWriter, r *htt
 	}
 	result, err := h.service.exchangeComputerCredentialEnvelope(r.Context(), encoded)
 	if err != nil {
+		if writeStalePlacementEpoch(w, err) {
+			return
+		}
 		writeJSON(w, http.StatusForbidden, apiError{Error: "credential envelope refused"})
 		return
 	}
@@ -249,11 +271,15 @@ func (h *Handler) HandleComputerEventAppend(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
 		return
 	}
-	if !h.authorizeComputerEvent(w, r, request.Event.ComputerID, "event:append") {
+	epoch, ok := h.authorizeComputerEventEpoch(w, r, request.Event.ComputerID, "event:append")
+	if !ok {
 		return
 	}
-	receipt, err := h.eventCAS.CompareAndSwap(r.Context(), request)
+	receipt, err := h.eventCAS.CompareAndSwapAtEpoch(r.Context(), request, epoch)
 	if err != nil {
+		if writeStalePlacementEpoch(w, err) {
+			return
+		}
 		status, message := computerEventAppendError(err)
 		if status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "1")
@@ -335,13 +361,21 @@ func (h *Handler) HandleComputerEventReplay(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *Handler) authorizeComputerEvent(w http.ResponseWriter, r *http.Request, computerID, scope string) bool {
+	_, ok := h.authorizeComputerEventEpoch(w, r, computerID, scope)
+	return ok
+}
+
+// authorizeComputerEventEpoch is authorizeComputerEvent that also returns the
+// placement epoch the caller's token was issued under (unfencedEpoch for a
+// host-internal read). A stale epoch is answered here with its typed 403.
+func (h *Handler) authorizeComputerEventEpoch(w http.ResponseWriter, r *http.Request, computerID, scope string) (int64, bool) {
 	if h == nil || h.eventCAS == nil || h.eventArtifacts == nil || h.eventAuth == nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "computer event service disabled"})
-		return false
+		return unfencedEpoch, false
 	}
 	if computerID == "" {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "computer_id is required"})
-		return false
+		return unfencedEpoch, false
 	}
 	// Host-orchestrated recover_current: allow internal caller with owner attestation
 	// to read the canonical head without a per-computer capability, so that
@@ -351,11 +385,21 @@ func (h *Handler) authorizeComputerEvent(w http.ResponseWriter, r *http.Request,
 	// ownership/route check in vmctl which re-derives owner from the registry.
 	// Only event:read is allowlisted; append/pin still require capabilities.
 	if scope == "event:read" && trustedInternalCaller(r) && strings.TrimSpace(r.Header.Get("X-Authenticated-User")) != "" {
-		return true
+		return unfencedEpoch, true
 	}
-	if err := h.eventAuth.Authorize(r, computerID, scope); err != nil {
+	epoch := unfencedEpoch
+	var err error
+	if authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer); ok {
+		epoch, err = authorizer.AuthorizeEpoch(r, computerID, scope)
+	} else {
+		err = h.eventAuth.Authorize(r, computerID, scope)
+	}
+	if err != nil {
+		if writeStalePlacementEpoch(w, err) {
+			return unfencedEpoch, false
+		}
 		writeJSON(w, http.StatusForbidden, apiError{Error: "computer event capability refused"})
-		return false
+		return unfencedEpoch, false
 	}
-	return true
+	return epoch, true
 }

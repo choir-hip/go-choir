@@ -39,6 +39,9 @@ type gatewayHealthResponse struct {
 	// bearer that is only ever refreshed expires one TTL after its last cold
 	// boot unless the host's ensure renews it.
 	Credentials *gatewayCredentialHealth `json:"credentials,omitempty"`
+	// PlacementFence is the epoch fence: whether it reads placements, and
+	// how many bearers it has refused as issued under a stale epoch.
+	PlacementFence *placementFenceHealth `json:"placement_fence,omitempty"`
 	// AnthropicRelay is "off" (no key), "dark" (a key, but no identity or no
 	// open window) or "on". It names neither the key nor an identity.
 	AnthropicRelay string `json:"anthropic_relay,omitempty"`
@@ -219,6 +222,8 @@ type Handler struct {
 	bindingMode BindingMode
 	binding     bindingCounters
 	bindingLogState
+	// placementFenceState is the epoch fence (placement_fence.go).
+	placementFenceState
 	// anthropicRelay serves /provider/anthropic/* (SEC-08, Option K); nil
 	// means every relay call is answered 503.
 	anthropicRelay *AnthropicRelay
@@ -320,6 +325,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 
 	resp.BearerBinding = h.bindingHealth()
 	resp.Credentials = h.credentialHealth()
+	resp.PlacementFence = h.placementFenceHealth()
 	resp.AnthropicRelay = h.anthropicRelay.status()
 	resp.BodyCaps = h.bodyCapsHealth()
 	if st, ok := provider.SyntheticGateStatus(); ok {
@@ -747,7 +753,16 @@ func (h *Handler) HandleIssueCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := h.registry.IssueCredentialForComputer(req.ComputerID, product)
+	// The bearer is stamped with the placement epoch it is issued under; a
+	// removed computer is issued nothing (placement_fence.go).
+	epoch, err := h.issueEpochFor(r.Context(), product)
+	if err != nil {
+		if !writeFenceRefusal(w, err) {
+			writeGatewayJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to issue credential"})
+		}
+		return
+	}
+	result, err := h.registry.IssueCredentialForPlacement(req.ComputerID, product, epoch)
 	if err != nil {
 		writeGatewayJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to issue credential"})
 		return
@@ -883,7 +898,16 @@ func (h *Handler) HandleEnsureCredential(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	result, err := h.registry.EnsureCredentialForComputer(req.RawToken, peer, req.ProductComputerID)
+	// An identity imported here is stamped with the placement epoch it is
+	// imported under; a known identity keeps the epoch it was issued with.
+	epoch, err := h.issueEpochFor(r.Context(), strings.TrimSpace(req.ProductComputerID))
+	if err != nil {
+		if !writeFenceRefusal(w, err) {
+			writeGatewayJSON(w, http.StatusConflict, ErrorResponse{Error: "credential could not be ensured"})
+		}
+		return
+	}
+	result, err := h.registry.EnsureCredentialForPlacement(req.RawToken, peer, req.ProductComputerID, epoch)
 	if err != nil {
 		writeGatewayJSON(w, http.StatusConflict, ErrorResponse{Error: "credential could not be ensured"})
 		return

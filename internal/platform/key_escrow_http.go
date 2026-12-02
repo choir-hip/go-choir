@@ -67,8 +67,12 @@ func (h *Handler) HandleKeyEscrowPublicKey(w http.ResponseWriter, r *http.Reques
 	// capability (read scope) and internal callers use X-Internal-Caller.
 	if !internalKeyEscrowCaller(r) {
 		computerID := strings.TrimSpace(r.URL.Query().Get("computer_id"))
-		if computerID == "" || h.authorizeKeyEscrowGuest(r, computerID, "event:read") != nil {
+		if computerID == "" {
 			writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
+			return
+		}
+		if err := h.authorizeKeyEscrowGuest(r, computerID, "event:read"); err != nil {
+			refuseKeyEscrowGuest(w, err, "internal caller required")
 			return
 		}
 	}
@@ -96,8 +100,8 @@ func (h *Handler) HandleKeyEscrow(w http.ResponseWriter, r *http.Request) {
 	// Guest-facing: the computer authorizes with its signed capability
 	// (write scope); host-internal callers use X-Internal-Caller.
 	if !internalKeyEscrowCaller(r) {
-		if h.authorizeKeyEscrowGuest(r, input.ComputerID, "event:append") != nil {
-			writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
+		if err := h.authorizeKeyEscrowGuest(r, input.ComputerID, "event:append"); err != nil {
+			refuseKeyEscrowGuest(w, err, "internal caller required")
 			return
 		}
 	}
@@ -138,8 +142,8 @@ func (h *Handler) HandleKeyEscrowStatus(w http.ResponseWriter, r *http.Request) 
 	// Guest-facing: the computer reads its own escrow status with its signed
 	// capability (read scope); host-internal callers use X-Internal-Caller.
 	if !internalKeyEscrowCaller(r) {
-		if h.authorizeKeyEscrowGuest(r, computerID, "event:read") != nil {
-			writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
+		if err := h.authorizeKeyEscrowGuest(r, computerID, "event:read"); err != nil {
+			refuseKeyEscrowGuest(w, err, "internal caller required")
 			return
 		}
 	}
@@ -340,10 +344,31 @@ func parseKeyEscrowOperators(raw string) (map[string][sha256.Size]byte, bool) {
 // signed platform capability. Returns nil when the capability is valid for
 // the named computer and carries the required scope.
 func (h *Handler) authorizeKeyEscrowGuest(r *http.Request, computerID, requiredScope string) error {
+	_, err := h.authorizeKeyEscrowGuestEpoch(r, computerID, requiredScope)
+	return err
+}
+
+// authorizeKeyEscrowGuestEpoch is authorizeKeyEscrowGuest that also returns
+// the placement epoch the capability was issued under (unfencedEpoch when the
+// verifier does not say).
+func (h *Handler) authorizeKeyEscrowGuestEpoch(r *http.Request, computerID, requiredScope string) (int64, error) {
 	if h == nil || h.eventAuth == nil {
-		return fmt.Errorf("key escrow: capability verifier unavailable")
+		return unfencedEpoch, fmt.Errorf("key escrow: capability verifier unavailable")
 	}
-	return h.eventAuth.Authorize(r, computerID, requiredScope)
+	if authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer); ok {
+		return authorizer.AuthorizeEpoch(r, computerID, requiredScope)
+	}
+	return unfencedEpoch, h.eventAuth.Authorize(r, computerID, requiredScope)
+}
+
+// refuseKeyEscrowGuest answers a failed guest authorization: the typed
+// stale-epoch 403 when the writer's placement epoch is behind, else the
+// handler's own 403.
+func refuseKeyEscrowGuest(w http.ResponseWriter, err error, message string) {
+	if writeStalePlacementEpoch(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusForbidden, apiError{Error: message})
 }
 
 func internalKeyEscrowCaller(r *http.Request) bool {

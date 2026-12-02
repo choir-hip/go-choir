@@ -122,6 +122,9 @@ func (h *Handler) HandleHostFetch(w http.ResponseWriter, r *http.Request) {
 	computerID, err := h.authenticateAutoputer(r)
 	if err != nil {
 		log.Printf("gateway: fetch authentication denied: %v", err)
+		if writeFenceRefusal(w, err) {
+			return
+		}
 		writeGatewayJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
 		return
 	}

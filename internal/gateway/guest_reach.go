@@ -60,12 +60,17 @@ func (h *Handler) authenticateBearerIdentity(r *http.Request) (string, string, e
 		return "", "", fmt.Errorf("empty bearer token")
 	}
 
-	computerID, productComputerID, err := h.registry.ValidateCredentialIdentity(token)
+	computerID, productComputerID, placementEpoch, err := h.registry.ValidateCredentialPlacement(token)
 	if err != nil {
 		return "", "", err
 	}
 	if !isAuthorizedRuntimePeer(r) {
 		return "", "", fmt.Errorf("gateway access is limited to choir runtime peers")
+	}
+	// The epoch fence: a bearer issued under a placement epoch the computer
+	// has moved past is refused, typed, before any route reads its body.
+	if err := h.checkPlacementFence(r.Context(), productComputerID, placementEpoch); err != nil {
+		return "", "", err
 	}
 	return computerID, productComputerID, nil
 }

@@ -28,7 +28,9 @@ not released [6][CH].
   placement names this host. The proxy reads them (station P3) to route a
   request to the placed site and to hold requests while a computer moves;
   every computer is on `node-b`, so nothing is routed away yet
-  (`design/multi-host-2026-12-02.md`).
+  (`design/multi-host-2026-12-02.md`). corpusd and the gateway read them too
+  and refuse a writer started under a lower epoch: its tape head, its key
+  request and its model call (station P2, the epoch fence).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the
