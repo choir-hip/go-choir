@@ -89,6 +89,16 @@ func Fingerprint(pub PublicKey) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// PublicKeySHA256 is the fingerprint of the public key derived from p. It is
+// public and is what a start logs.
+func (p PrivateKey) PublicKeySHA256() (string, error) {
+	pub, err := p.Public()
+	if err != nil {
+		return "", err
+	}
+	return Fingerprint(pub), nil
+}
+
 type sealedKeyRecord struct {
 	Version         int    `json:"version"`
 	Purpose         string `json:"purpose"`
@@ -374,6 +384,11 @@ func SealKeyFile(path string, kek []byte) (string, error) {
 	// Read directly: the off loader would generate a key for a missing file.
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("keyescrow: private key path must be absolute")
+	}
+	// The plaintext file beside a sealed copy is the previous release's key;
+	// sealing it in place would turn it into a record that release refuses.
+	if _, err := os.Lstat(SealedPathFor(path)); err == nil {
+		return "", fmt.Errorf("keyescrow: %s exists: sealing %s in place would rewrite the file the previous release reads; corpusd keeps the sealed copy itself", SealedPathFor(path), path)
 	}
 	raw, _, err := readBounded(path)
 	if err != nil {

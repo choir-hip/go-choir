@@ -127,6 +127,8 @@ func (s *Store) replacePreGenesisKeyEscrow(ctx context.Context, computerID, prot
 	return existing, nil
 }
 
+const keyEscrowProbeTimeout = 30 * time.Second
+
 // KeyEscrowsExist reports whether any computer has an escrow wrap. corpusd
 // asks it only when the escrow key file is missing: any wrap, or no answer,
 // forbids making a new key (a new key opens none of the existing wraps).
@@ -134,6 +136,9 @@ func (s *Store) KeyEscrowsExist(ctx context.Context) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, fmt.Errorf("key escrow: nil database")
 	}
+	// A black-holed database must refuse the start, not hang it.
+	ctx, cancel := context.WithTimeout(ctx, keyEscrowProbeTimeout)
+	defer cancel()
 	var exists bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM computer_key_escrows)`).Scan(&exists); err != nil {
 		return false, fmt.Errorf("key escrow: count wraps: %w", err)

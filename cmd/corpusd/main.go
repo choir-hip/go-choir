@@ -234,7 +234,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("corpusd key escrow key: refusing to start: %v", err)
 	}
-	log.Printf("corpusd key escrow key: %s (sealed file %s)", escrowKeyState, keyescrow.SealedPathFor(cfg.KeyEscrowKeyPath))
+	// The fingerprint is the public key's hash, public by design.
+	escrowFingerprint, err := escrowPrivateKey.PublicKeySHA256()
+	if err != nil {
+		log.Fatalf("corpusd key escrow key: derive fingerprint: %v", err)
+	}
+	log.Printf("corpusd key escrow key: %s (sealed file %s) public_key_sha256=%s", escrowKeyState, keyescrow.SealedPathFor(cfg.KeyEscrowKeyPath), escrowFingerprint)
 	if err := handler.ConfigureKeyEscrow(escrowPrivateKey, cfg.KeyEscrowOperatorsRaw); err != nil {
 		log.Fatalf("corpusd key escrow routes: %v", err)
 	}

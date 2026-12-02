@@ -80,15 +80,40 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 			fmt.Fprintf(stderr, "escrowkey check: %v\n", err)
 			return 1
 		}
-		opens := "no"
-		if insp.Opens {
-			opens = "yes"
+		report := func(prefix string, insp keyescrow.Inspection) {
+			opens := "no"
+			if insp.Opens {
+				opens = "yes"
+			}
+			fmt.Fprintf(stdout, "%sstate=%s %spublic_key_sha256=%s %sopens=%s\n", prefix, insp.State, prefix, insp.PublicKeySHA256, prefix, opens)
+			if insp.Reason != "" {
+				fmt.Fprintf(stdout, "%sreason=%s\n", prefix, insp.Reason)
+			}
 		}
-		fmt.Fprintf(stdout, "state=%s public_key_sha256=%s opens=%s\n", insp.State, insp.PublicKeySHA256, opens)
-		if insp.Reason != "" {
-			fmt.Fprintf(stdout, "reason=%s\n", insp.Reason)
+		report("", insp)
+		// The sealed sibling corpusd keeps beside the key (check covers it by
+		// default): report it and whether the two agree.
+		ok := insp.Opens || insp.State == keyescrow.KeyFileMissing
+		present := insp.State != keyescrow.KeyFileMissing
+		sibPath := keyescrow.SealedPathFor(*keyPath)
+		if sib, err := keyescrow.InspectKeyFile(sibPath, kek); err != nil {
+			fmt.Fprintf(stderr, "escrowkey check: %v\n", err)
+			return 1
+		} else if sib.State != keyescrow.KeyFileMissing {
+			report("sealed_", sib)
+			present = true
+			ok = ok && sib.Opens
+			if insp.State != keyescrow.KeyFileMissing {
+				agree := insp.Opens && sib.Opens && insp.PublicKeySHA256 == sib.PublicKeySHA256
+				if agree {
+					fmt.Fprintln(stdout, "agree=yes")
+				} else {
+					fmt.Fprintln(stdout, "agree=no")
+					ok = false
+				}
+			}
 		}
-		if !insp.Opens {
+		if !present || !ok {
 			return 1
 		}
 		return 0

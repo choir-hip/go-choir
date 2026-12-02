@@ -3,11 +3,13 @@ package keyescrow
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // V2 of the vaults design (docs/design/vaults-2026-12-02.md): the escrow key
@@ -141,24 +143,51 @@ func TestProvisionFreshInstallCreatesASealedKeyOnly(t *testing.T) {
 	}
 }
 
-func TestProvisionSealedFileIsUsedAndPlaintextNotRead(t *testing.T) {
+// P4: with a sealed file the sealed key is the one used, and a plaintext
+// beside it must be the same key: a divergent plaintext silently breaks the
+// rollback, a divergent sealed file breaks the wraps (review 2026-12-02).
+func TestProvisionSealedAndPlaintextMustAgree(t *testing.T) {
 	f := newProvisionFixture(t)
 	priv := writePlainKey(t, f.keyPath)
 	if _, _, err := f.open(t); err != nil { // migrate
 		t.Fatal(err)
 	}
-	// Replace the plaintext with garbage: a sealed start must not look at it.
-	garbage := []byte("not-the-key\n")
-	if err := os.WriteFile(f.keyPath, garbage, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.wraps = true // and wraps exist, which must not matter either
+	plain := mustRead(t, f.keyPath)
+	f.wraps = true // must not matter
 	got, state, err := f.open(t)
 	if err != nil || state != KeyFileSealed || got != priv {
-		t.Fatalf("P4: state=%s err=%v", state, err)
+		t.Fatalf("P4: agreeing files: state=%s err=%v", state, err)
 	}
-	if !bytes.Equal(mustRead(t, f.keyPath), garbage) {
+	if !bytes.Equal(mustRead(t, f.keyPath), plain) {
 		t.Fatal("P4: the plaintext file was rewritten")
+	}
+	other, _, _ := GenerateKeyPair()
+	for name, content := range map[string][]byte{
+		"another key": []byte(base64.RawStdEncoding.EncodeToString(other[:]) + "\n"),
+		"garbage":     []byte("not-the-key-secret-looking\n"),
+	} {
+		if err := os.WriteFile(f.keyPath, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := f.open(t)
+		if err == nil || !strings.Contains(err.Error(), "disagree") || !strings.Contains(err.Error(), f.keyPath) || !strings.Contains(err.Error(), f.sealedPath()) {
+			t.Fatalf("P4: plaintext %s: err=%v", name, err)
+		}
+		assertNoSecretInError(t, err, other[:], priv[:])
+		if strings.Contains(err.Error(), "secret-looking") {
+			t.Fatal("P4: the refusal quotes the file")
+		}
+	}
+	// A sealed file holding another key under the same KEK, plaintext intact.
+	if err := os.WriteFile(f.keyPath, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := SealPrivateKey(other, f.kek)
+	if err := os.WriteFile(f.sealedPath(), rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.open(t); err == nil || !strings.Contains(err.Error(), "disagree") {
+		t.Fatalf("P4: divergent sealed file: err=%v", err)
 	}
 }
 
@@ -343,22 +372,100 @@ func TestProvisionAPlaintextFileThatIsNotAKeyRefuses(t *testing.T) {
 	}
 }
 
-// P10: a crash after the temporary file is written and before the rename
+// P10: a crash after the temporary file is written and before the link
 // leaves the plaintext as it was and a stray temporary file; the next start
-// migrates and removes the stray.
-func TestProvisionRecoversFromACrashBeforeTheRename(t *testing.T) {
+// migrates and removes the stray once it is stale. A fresh temporary file
+// may be another start's work in progress and is left alone.
+func TestProvisionRecoversFromACrashBeforeTheLink(t *testing.T) {
 	f := newProvisionFixture(t)
 	priv := writePlainKey(t, f.keyPath)
-	stray := filepath.Join(f.dir, "."+filepath.Base(f.sealedPath())+".tmp-123")
-	if err := os.WriteFile(stray, []byte("half a record"), 0o600); err != nil {
+	prefix := "." + filepath.Base(f.sealedPath()) + ".tmp-"
+	stale := filepath.Join(f.dir, prefix+"stale")
+	fresh := filepath.Join(f.dir, prefix+"fresh")
+	for _, p := range []string{stale, fresh} {
+		if err := os.WriteFile(p, []byte("half a record"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
 	got, state, err := f.open(t)
 	if err != nil || state != KeyFileMigrated || got != priv {
 		t.Fatalf("P10: state=%s err=%v", state, err)
 	}
-	if _, err := os.Stat(stray); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("P10: the stray temporary file was left")
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("P10: the stale temporary file was left")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("P10: a fresh temporary file (another start's) was removed")
+	}
+}
+
+// P11: two starts racing on a fresh installation: the one that loses the
+// link reads the winner's file instead of failing (as the migration does).
+func TestProvisionFreshInstallLosingTheRaceUsesTheWinnersKey(t *testing.T) {
+	f := newProvisionFixture(t)
+	winner, _, _ := GenerateKeyPair()
+	p := f.provision()
+	p.beforeLink = func() {
+		rec, _ := SealPrivateKey(winner, f.kek)
+		if err := os.WriteFile(f.sealedPath(), rec, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p.beforeLink = nil
+	}
+	got, state, err := p.Open(context.Background())
+	if err != nil || state != KeyFileSealed || got != winner {
+		t.Fatalf("P11: state=%s err=%v", state, err)
+	}
+}
+
+// P12: the migration and the fresh install race the same way.
+func TestProvisionMigrationLosingTheRaceUsesTheWinnersKey(t *testing.T) {
+	f := newProvisionFixture(t)
+	priv := writePlainKey(t, f.keyPath)
+	p := f.provision()
+	p.beforeLink = func() {
+		rec, _ := SealPrivateKey(priv, f.kek)
+		if err := os.WriteFile(f.sealedPath(), rec, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p.beforeLink = nil
+	}
+	got, state, err := p.Open(context.Background())
+	if err != nil || state != KeyFileSealed || got != priv {
+		t.Fatalf("P12: state=%s err=%v", state, err)
+	}
+}
+
+// P13: the refusals for a lost KEK or an unopenable sealed file give the
+// exact recovery (the plaintext still there), and do not automate it.
+func TestProvisionRefusalsSayHowToRecoverFromALostKEK(t *testing.T) {
+	f := newProvisionFixture(t)
+	writePlainKey(t, f.keyPath)
+	if _, _, err := f.open(t); err != nil {
+		t.Fatal(err)
+	}
+	for name, kek := range map[string]string{
+		"absent":    filepath.Join(t.TempDir(), "key-escrow-kek"),
+		"different": writeKEKFile(t, t.TempDir(), testKEK(t, 0x42), 0o400, true),
+	} {
+		f.kekPath = kek
+		_, _, err := f.open(t)
+		if err == nil {
+			t.Fatalf("P13: %s KEK started", name)
+		}
+		for _, want := range []string{f.sealedPath(), "kek-generate", "move", "plaintext"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("P13: %s KEK: the refusal does not say %q: %v", name, want, err)
+			}
+		}
+	}
+	// And nothing was automated: the sealed file is where it was.
+	if _, err := os.Stat(f.sealedPath()); err != nil {
+		t.Fatal("P13: the sealed file was moved")
 	}
 }
 

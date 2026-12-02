@@ -222,6 +222,10 @@ let
   # LoadCredential=. Rollout: "observe" logs "owner-act: observe: would
   # refuse"; flip to "enforce" after a clean window. Rollback: "observe".
   ownerActMode = "observe";
+  # The escrow key (vaults design V2): one definition for the unit and the
+  # activation guard. The sealed copy is "<escrowKeyPath>.sealed".
+  escrowKeyPath = "${platformArtifactsDir}/key-escrow-key";
+  escrowKekFile = "/var/lib/go-choir/secrets/key-escrow-kek";
   ownerActKeyFile = "/var/lib/go-choir/secrets/owner-act-signing-key";
   ownerActPublicKeyFile = "${ownerActKeyFile}.pub";
   # PostgreSQL clients (nix/postgresql.nix; internal/dbcred.ApplyPGDSN). The
@@ -502,7 +506,7 @@ let
     gatewayIdentities = "-/var/lib/go-choir/gateway-identities.json";
     secretsDir = "-/var/lib/go-choir/secrets";
     platformSigningKey = "-${platformArtifactsDir}/signing-key";
-    escrowKey = "-${platformArtifactsDir}/key-escrow-key";
+    escrowKey = "-${escrowKeyPath}";
     mail = "-${mailDir}";
     # Env files read only through EnvironmentFile= (systemd reads them before
     # the namespace exists), hidden as one directory (unitEnvDir),
@@ -1192,7 +1196,7 @@ in
         # under it and corpusd does not start without it. The name starts
         # key-escrow-kek, which the daily backup excludes. Activation makes it
         # (go-choir-escrow-kek); a missing file fails this unit's start.
-        "key-escrow-kek:/var/lib/go-choir/secrets/key-escrow-kek"
+        "key-escrow-kek:${escrowKekFile}"
       ];
       # Track K two-approval operator credentials live in a deploy-created
       # file outside git (same trust class as gateway credentials):
@@ -1216,6 +1220,7 @@ in
         (unitEnvFile "corpusd-operators.env")
       ];
       Environment = [
+        "CHOIR_KEY_ESCROW_KEY_PATH=${escrowKeyPath}"
         "CHOIR_KEY_ESCROW_KEK_PATH=%d/key-escrow-kek"
         "SERVER_HOST=0.0.0.0"
         "CORPUSD_PORT=8086"
@@ -2636,16 +2641,19 @@ in
   # not out of a root shell); V3 moves it off the disk.
   system.activationScripts.go-choir-escrow-kek = ''
     install -d -m 0700 -o root -g root /var/lib/go-choir/secrets
-    if [ ! -s /var/lib/go-choir/secrets/key-escrow-kek ]; then
-      if [ -e /var/lib/go-choir/platform-artifacts/key-escrow-key.sealed ]; then
-        echo "go-choir: key-escrow-kek is missing and a sealed escrow key exists: NOT making a new KEK (corpusd will refuse to start)"
-      else
-        ( umask 077
-          ${pkgs.openssl}/bin/openssl rand -base64 32 > /var/lib/go-choir/secrets/key-escrow-kek.next \
-            && chmod 0400 /var/lib/go-choir/secrets/key-escrow-kek.next \
-            && mv -f /var/lib/go-choir/secrets/key-escrow-kek.next /var/lib/go-choir/secrets/key-escrow-kek ) \
-          || rm -f /var/lib/go-choir/secrets/key-escrow-kek.next
+    if [ ! -s ${escrowKekFile} ]; then
+      if [ -e ${escrowKeyPath}.sealed ]; then
+        echo "go-choir: ${escrowKekFile} is missing and a sealed escrow key exists: NOT making a new KEK; corpusd will refuse to start."
+        echo "go-choir: if the plaintext key ${escrowKeyPath} is still there (a restore from backup): stop corpusd, MOVE ${escrowKeyPath}.sealed aside (do not delete it), run 'escrowkey kek-generate --kek ${escrowKekFile}' (/var/lib/go-choir/services/corpusd/bin/escrowkey), start corpusd: it seals the plaintext again. If the plaintext is gone, restore the key from the recovery bundle."
+      elif ( umask 077
+             ${pkgs.openssl}/bin/openssl rand -base64 32 > ${escrowKekFile}.next \
+               && chmod 0400 ${escrowKekFile}.next \
+               && mv -f ${escrowKekFile}.next ${escrowKekFile} ); then
         echo "go-choir escrow KEK generated"
+      else
+        rm -f ${escrowKekFile}.next
+        echo "go-choir: FAILED to generate ${escrowKekFile}; corpusd will not start without it"
+        false
       fi
     fi
   '';

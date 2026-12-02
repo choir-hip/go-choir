@@ -85,6 +85,12 @@ if [ "${CHOIR_ENABLE_CORPUSD:-1}" = "1" ]; then
   # cluster, outside the artifacts root.
   export CHOIR_KEY_ESCROW_KEK_PATH="${CHOIR_KEY_ESCROW_KEK_PATH:-$PLATFORM_PG_DIR/key-escrow-kek}"
   if [ ! -s "$CHOIR_KEY_ESCROW_KEK_PATH" ]; then
+    # Never mint a KEK beside a sealed key: it would open nothing. To start
+    # over in dev, delete the sealed file (dev wraps are lost) or restore the KEK.
+    if [ -e "$CORPUSD_ARTIFACTS_ROOT/key-escrow-key.sealed" ]; then
+      echo "dev escrow KEK $CHOIR_KEY_ESCROW_KEK_PATH is missing but $CORPUSD_ARTIFACTS_ROOT/key-escrow-key.sealed exists: not making a new KEK; restore it or delete the sealed file"
+      exit 1
+    fi
     ( umask 077; openssl rand -base64 32 > "$CHOIR_KEY_ESCROW_KEK_PATH.next" && chmod 0400 "$CHOIR_KEY_ESCROW_KEK_PATH.next" \
       && mv -f "$CHOIR_KEY_ESCROW_KEK_PATH.next" "$CHOIR_KEY_ESCROW_KEK_PATH" ) || exit 1
   fi

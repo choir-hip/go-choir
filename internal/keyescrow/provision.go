@@ -6,9 +6,9 @@ package keyescrow
 //  1. The KEK must load (owner-only, named key-escrow-kek*). Without it the
 //     host does not start; nothing below is tried.
 //  2. A sealed file beside the key path ("<key path>.sealed") is the key. It
-//     is opened under the KEK and used; the plaintext file is not read. A
-//     sealed file that does not open is a refusal: no fallback to the
-//     plaintext, no new key.
+//     is opened under the KEK and used. A sealed file that does not open is
+//     a refusal: no fallback to the plaintext, no new key. A plaintext file
+//     beside it must hold the same key, or the start is refused.
 //  3. No sealed file but a plaintext file (today's Node B): the key is read,
 //     sealed to "<key path>.sealed" (written aside, read back, compared, then
 //     linked into place without replacing anything) and used. The plaintext
@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SealedSuffix is added to the key path to name the sealed file.
@@ -47,6 +48,19 @@ type Provision struct {
 	// is asked only when neither key file exists. An error means "cannot
 	// tell" and refuses.
 	WrapsExist func(context.Context) (bool, error)
+
+	// beforeLink is a test seam: it runs after the temporary file is
+	// verified and before it is linked into place.
+	beforeLink func()
+}
+
+// recovery is the exact way back when the KEK is lost but the plaintext key
+// file is still there (a restore from backup: the backup excludes the KEK).
+// It is told, never done: moving the sealed file aside and making a KEK are
+// the operator's acts.
+func (p Provision) recovery() string {
+	sealed := SealedPathFor(p.KeyPath)
+	return fmt.Sprintf("if the KEK is lost but the plaintext key file %s is still there: stop corpusd, move %s aside (move it, do not delete it), make a KEK with `escrowkey kek-generate --kek <the KEK path>`, then start corpusd, which seals the plaintext again; if the plaintext is gone, restore the key from the recovery bundle", p.KeyPath, sealed)
 }
 
 // Open loads the escrow private key by the rules above and reports which
@@ -61,18 +75,34 @@ func (p Provision) Open(ctx context.Context) (PrivateKey, KeyFileState, error) {
 	}
 	kek, err := LoadKEK(p.KEKPath)
 	if err != nil {
-		return PrivateKey{}, "", fmt.Errorf("keyescrow: the KEK that opens the sealed escrow key is unusable, so the host does not start: %w", err)
+		return PrivateKey{}, "", fmt.Errorf("keyescrow: the KEK that opens the sealed escrow key is unusable, so the host does not start: %w; %s", err, p.recovery())
 	}
 	defer clear(kek)
-	removeStrayTemps(sealedPath)
+	removeStaleTemps(sealedPath, strayTempAge)
 
-	// 2. A sealed file is the key.
+	// 2. A sealed file is the key, and a plaintext beside it must be the
+	// same key: a divergent plaintext silently breaks the rollback and a
+	// divergent sealed file breaks the wraps.
 	raw, _, err := readBounded(sealedPath)
 	if err == nil {
 		defer clear(raw)
 		priv, err := OpenSealedPrivateKey(raw, kek)
 		if err != nil {
-			return PrivateKey{}, "", fmt.Errorf("keyescrow: sealed escrow key %s does not open; it is not replaced and no other key is tried or made: %w", sealedPath, err)
+			return PrivateKey{}, "", fmt.Errorf("keyescrow: sealed escrow key %s does not open; it is not replaced and no other key is tried or made: %w; %s", sealedPath, err, p.recovery())
+		}
+		plain, _, perr := readBounded(p.KeyPath)
+		if perr == nil {
+			defer clear(plain)
+			old, derr := decodePlainKey(plain)
+			same := derr == nil && old == priv
+			clear(old[:])
+			if !same {
+				clear(priv[:])
+				return PrivateKey{}, "", fmt.Errorf("keyescrow: the plaintext key file %s and the sealed key file %s disagree (the plaintext is another key or not a key): a divergent plaintext breaks the rollback and a divergent sealed file breaks the wraps; refusing to start, decide which is right and restore the other from the recovery copy", p.KeyPath, sealedPath)
+			}
+		} else if !errors.Is(perr, os.ErrNotExist) {
+			clear(priv[:])
+			return PrivateKey{}, "", fmt.Errorf("keyescrow: read escrow private key %s: %v", p.KeyPath, sanitizeFileErr(perr))
 		}
 		return priv, KeyFileSealed, nil
 	}
@@ -96,7 +126,7 @@ func (p Provision) Open(ctx context.Context) (PrivateKey, KeyFileState, error) {
 			clear(priv[:])
 			return PrivateKey{}, "", err
 		}
-		if err := createVerified(sealedPath, sealed, func(data []byte) error {
+		if err := createVerified(sealedPath, sealed, p.beforeLink, func(data []byte) error {
 			got, err := OpenSealedPrivateKey(data, kek)
 			if err != nil {
 				return err
@@ -145,7 +175,7 @@ func (p Provision) Open(ctx context.Context) (PrivateKey, KeyFileState, error) {
 		clear(priv[:])
 		return PrivateKey{}, "", fmt.Errorf("keyescrow: create key dir: %v", sanitizeFileErr(err))
 	}
-	if err := createVerified(sealedPath, sealed, func(data []byte) error {
+	if err := createVerified(sealedPath, sealed, p.beforeLink, func(data []byte) error {
 		got, err := OpenSealedPrivateKey(data, kek)
 		if err != nil {
 			return err
@@ -157,6 +187,9 @@ func (p Provision) Open(ctx context.Context) (PrivateKey, KeyFileState, error) {
 		return nil
 	}); err != nil {
 		clear(priv[:])
+		if errors.Is(err, os.ErrExist) {
+			return p.Open(ctx)
+		}
 		return PrivateKey{}, "", err
 	}
 	return priv, KeyFileGenerated, nil
@@ -164,15 +197,23 @@ func (p Provision) Open(ctx context.Context) (PrivateKey, KeyFileState, error) {
 
 func tempPrefix(path string) string { return "." + filepath.Base(path) + ".tmp-" }
 
-// removeStrayTemps deletes temporary files an interrupted start left beside
-// the sealed path. They hold only ciphertext; they are never read.
-func removeStrayTemps(path string) {
+// strayTempAge is how old a temporary file must be before a start removes
+// it: a younger one may be another start's work in progress.
+const strayTempAge = time.Hour
+
+// removeStaleTemps deletes temporary files an interrupted start left beside
+// the sealed path, once they are older than age. They hold only ciphertext;
+// they are never read.
+func removeStaleTemps(path string, age time.Duration) {
 	entries, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), tempPrefix(path)) {
+		if !e.Type().IsRegular() || !strings.HasPrefix(e.Name(), tempPrefix(path)) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > age {
 			_ = os.Remove(filepath.Join(filepath.Dir(path), e.Name()))
 		}
 	}
@@ -182,7 +223,7 @@ func removeStrayTemps(path string) {
 // it, reads it back through verify and links it to path, which must not
 // exist (os.ErrExist otherwise; nothing is replaced). The directory is
 // synced. On failure no file is left at path.
-func createVerified(path string, data []byte, verify func([]byte) error) error {
+func createVerified(path string, data []byte, beforeLink func(), verify func([]byte) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, tempPrefix(path)+"*")
 	if err != nil {
@@ -212,6 +253,9 @@ func createVerified(path string, data []byte, verify func([]byte) error) error {
 	clear(back)
 	if verifyErr != nil {
 		return verifyErr
+	}
+	if beforeLink != nil {
+		beforeLink()
 	}
 	if err := os.Link(tmpPath, path); err != nil {
 		if errors.Is(err, os.ErrExist) {
