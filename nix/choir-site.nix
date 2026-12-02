@@ -41,9 +41,9 @@ let
   # setup: optional ("-") then. With an image the entry stays as it always
   # was (Node B's unit is byte-identical).
   guestLinkOptional = lib.optionalString (guestImage == null) "-";
-  siteSecretsUnit = lib.optional (!cfg.isHome) "go-choir-site-secrets.service";
+  siteSecretsUnit = lib.optionals (!cfg.isHome) [ "go-choir-site-secrets.service" "go-choir-site-key.service" ];
   siteCredential = lib.optional (!cfg.isHome) "choir-internal-token:/var/lib/go-choir/secrets/internal-service-token";
-  siteHidden = lib.optionals (!cfg.isHome) [ "/var/lib/go-choir/secrets" "-/var/lib/go-choir/site" ];
+  siteHidden = lib.optionals (!cfg.isHome) [ "/var/lib/go-choir/secrets" "/var/lib/go-choir/site" ];
 
   # Release materialization (scripts/node-b-guest-release-*; tests:
   # scripts/test-node-b-guest-release-retention.sh).
@@ -707,6 +707,7 @@ in
     (lib.mkIf (!cfg.isHome) {
       systemd.tmpfiles.rules = lib.concatLists (lib.attrValues tmpfilesRules) ++ [
         "d /var/lib/go-choir/secrets 0700 root root -"
+        "d /var/lib/go-choir/site 0700 root root -"
       ];
       # vmctl's host-internal credential (internal/hostauth), the same file
       # name node-b.nix uses, so the same vmctl reads it the same way.
@@ -718,7 +719,7 @@ in
         serviceConfig = serviceHardening // {
           Type = "oneshot";
           RemainAfterExit = true;
-          ReadWritePaths = [ "/var/lib/go-choir" ];
+          ReadWritePaths = [ "/var/lib/go-choir/secrets" ];
         };
         script = ''
           set -eu
@@ -748,7 +749,7 @@ in
         serviceConfig = serviceHardening // {
           Type = "oneshot";
           RemainAfterExit = true;
-          ReadWritePaths = [ "/var/lib/go-choir" ];
+          ReadWritePaths = [ "/var/lib/go-choir/site" ];
         };
         script = ''
           set -eu
