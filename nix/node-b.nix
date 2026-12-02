@@ -1186,7 +1186,14 @@ in
       StateDirectoryMode = "0750";
       ReadWritePaths = [ platformArtifactsDir "/var/lib/go-choir/host-build" ];
       InaccessiblePaths = hiddenSecretsExcept [ "platformSigningKey" "escrowKey" ];
-      LoadCredential = internalTokenCredential ++ issuerTokenCredential ++ pgClientCredential ++ [ "choir-owner-act-public-key:${ownerActPublicKeyFile}" ];
+      LoadCredential = internalTokenCredential ++ issuerTokenCredential ++ pgClientCredential ++ [
+        "choir-owner-act-public-key:${ownerActPublicKeyFile}"
+        # The escrow key's KEK (vaults design V2): the escrow key rests sealed
+        # under it and corpusd does not start without it. The name starts
+        # key-escrow-kek, which the daily backup excludes. Activation makes it
+        # (go-choir-escrow-kek); a missing file fails this unit's start.
+        "key-escrow-kek:/var/lib/go-choir/secrets/key-escrow-kek"
+      ];
       # Track K two-approval operator credentials live in a deploy-created
       # file outside git (same trust class as gateway credentials):
       # CHOIR_KEY_ESCROW_OPERATORS="name:token,..." — the unwrap gate stays
@@ -1209,6 +1216,7 @@ in
         (unitEnvFile "corpusd-operators.env")
       ];
       Environment = [
+        "CHOIR_KEY_ESCROW_KEK_PATH=%d/key-escrow-kek"
         "SERVER_HOST=0.0.0.0"
         "CORPUSD_PORT=8086"
         # The host's bulk embedder (nix/embedder.nix): the vector worker and
@@ -2616,6 +2624,30 @@ in
       echo "go-choir issuer credential generated"
     fi
     chmod 0600 ${issuerTokenFile}
+  '';
+
+  # The escrow key's KEK (vaults design V2; internal/keyescrow/provision.go).
+  # 32 random bytes as base64, root 0400, made once and never printed; the
+  # daily backup excludes key-escrow-kek*. It is made only while no sealed
+  # escrow key exists: a KEK minted beside an existing sealed key opens
+  # nothing, so a lost KEK must stop corpusd (the LoadCredential fails), not
+  # be quietly replaced. This KEK rests on the same disk as the sealed key
+  # (it keeps the key out of backups and snapshots of the artifacts volume,
+  # not out of a root shell); V3 moves it off the disk.
+  system.activationScripts.go-choir-escrow-kek = ''
+    install -d -m 0700 -o root -g root /var/lib/go-choir/secrets
+    if [ ! -s /var/lib/go-choir/secrets/key-escrow-kek ]; then
+      if [ -e /var/lib/go-choir/platform-artifacts/key-escrow-key.sealed ]; then
+        echo "go-choir: key-escrow-kek is missing and a sealed escrow key exists: NOT making a new KEK (corpusd will refuse to start)"
+      else
+        ( umask 077
+          ${pkgs.openssl}/bin/openssl rand -base64 32 > /var/lib/go-choir/secrets/key-escrow-kek.next \
+            && chmod 0400 /var/lib/go-choir/secrets/key-escrow-kek.next \
+            && mv -f /var/lib/go-choir/secrets/key-escrow-kek.next /var/lib/go-choir/secrets/key-escrow-kek ) \
+          || rm -f /var/lib/go-choir/secrets/key-escrow-kek.next
+        echo "go-choir escrow KEK generated"
+      fi
+    fi
   '';
 
   # S1 owner-act key (ownerActMode). Ed25519, generated once, PEM, root

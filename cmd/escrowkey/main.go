@@ -9,6 +9,10 @@
 //	escrowkey kek-generate  a new KEK file, mode 0400, never over an existing one
 //
 // --key defaults to CHOIR_KEY_ESCROW_KEY_PATH, --kek to CHOIR_KEY_ESCROW_KEK_PATH.
+// corpusd now keeps the sealed key at "<key path>.sealed" itself
+// (internal/keyescrow/provision.go) and leaves the plaintext file for the
+// previous release: do not run seal or unseal in place on Node B, it turns the
+// file that release reads into a sealed record. check is always safe.
 // Stop corpusd and do not run the checkpoint worker while sealing or
 // unsealing; both read the file only at start.
 package main

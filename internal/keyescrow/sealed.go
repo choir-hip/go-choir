@@ -8,11 +8,9 @@ package keyescrow
 // public-key fingerprint are associated data, so a record for another
 // purpose or with a swapped fingerprint does not open.
 //
-// CHOIR_KEY_ESCROW_SEAL selects the load rule: off (default, exactly the
-// LoadOrGeneratePrivateKey behavior), permit (sealed or plaintext, the
-// caller logs which) or require (plaintext refused). Under permit and
-// require a missing key file is an error, never a new key. Errors never
-// carry key material.
+// The key is always sealed at rest; there is no mode to select. Provision
+// (provision.go) decides which file is read at start. Errors never carry key
+// material.
 
 import (
 	"bytes"
@@ -39,8 +37,6 @@ const (
 	// SealPurposeEscrowPrivateKey names the escrow private key in a sealed record.
 	SealPurposeEscrowPrivateKey = "choir/keyescrow/v1/escrow-private-key"
 
-	// EnvSealMode selects off, permit or require.
-	EnvSealMode = "CHOIR_KEY_ESCROW_SEAL"
 	// EnvKEKPath is the absolute path of the KEK file (a systemd credential
 	// under the units).
 	EnvKEKPath = "CHOIR_KEY_ESCROW_KEK_PATH"
@@ -61,52 +57,6 @@ const (
 // purpose, or does not open under the KEK given.
 var ErrSealedKey = errors.New("keyescrow: sealed key does not open")
 
-// SealMode is the load rule for the escrow private key file.
-type SealMode string
-
-const (
-	SealOff     SealMode = "off"
-	SealPermit  SealMode = "permit"
-	SealRequire SealMode = "require"
-)
-
-// ParseSealMode reads a CHOIR_KEY_ESCROW_SEAL value. Empty is off; an
-// unknown value is an error, never off.
-func ParseSealMode(raw string) (SealMode, error) {
-	switch strings.TrimSpace(raw) {
-	case "", string(SealOff):
-		return SealOff, nil
-	case string(SealPermit):
-		return SealPermit, nil
-	case string(SealRequire):
-		return SealRequire, nil
-	}
-	return "", fmt.Errorf("keyescrow: %s must be off, permit or require", EnvSealMode)
-}
-
-// SealConfig is the load rule and the KEK location.
-type SealConfig struct {
-	Mode    SealMode
-	KEKPath string
-}
-
-// SealConfigFromEnv reads CHOIR_KEY_ESCROW_SEAL and CHOIR_KEY_ESCROW_KEK_PATH.
-// permit and require need an absolute KEK path.
-func SealConfigFromEnv(getenv func(string) string) (SealConfig, error) {
-	mode, err := ParseSealMode(getenv(EnvSealMode))
-	if err != nil {
-		return SealConfig{}, err
-	}
-	cfg := SealConfig{Mode: mode, KEKPath: strings.TrimSpace(getenv(EnvKEKPath))}
-	if mode == SealOff {
-		return cfg, nil
-	}
-	if cfg.KEKPath == "" || !filepath.IsAbs(cfg.KEKPath) {
-		return SealConfig{}, fmt.Errorf("keyescrow: %s=%s needs an absolute %s", EnvSealMode, mode, EnvKEKPath)
-	}
-	return cfg, nil
-}
-
 // KeyFileState is what a load or an inspection found at the key path.
 type KeyFileState string
 
@@ -114,9 +64,12 @@ const (
 	KeyFileMissing   KeyFileState = "missing"
 	KeyFilePlaintext KeyFileState = "plaintext"
 	KeyFileSealed    KeyFileState = "sealed"
-	// KeyFileGenerated is reported only under off, when the file was absent
-	// and a new key was written (today's behavior).
+	// KeyFileGenerated: a fresh installation (no wraps at all) made a key,
+	// written sealed, never as plaintext.
 	KeyFileGenerated KeyFileState = "generated"
+	// KeyFileMigrated: a sealed copy of the plaintext file was made at this
+	// start; the plaintext file is left as it was.
+	KeyFileMigrated KeyFileState = "migrated"
 )
 
 // Public derives the X25519 public key.
@@ -356,81 +309,6 @@ func decodePlainKey(data []byte) (PrivateKey, error) {
 	copy(priv[:], decoded)
 	clear(decoded)
 	return priv, nil
-}
-
-// LoadPrivateKey loads the escrow private key under cfg. Under off it is
-// LoadOrGeneratePrivateKey except that a sealed file is refused by name.
-func LoadPrivateKey(path string, cfg SealConfig) (PrivateKey, KeyFileState, error) {
-	if !filepath.IsAbs(path) {
-		return PrivateKey{}, "", fmt.Errorf("keyescrow: private key path must be absolute")
-	}
-	switch cfg.Mode {
-	case SealOff, "":
-		raw, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			priv, err := LoadOrGeneratePrivateKey(path)
-			if err != nil {
-				return PrivateKey{}, "", err
-			}
-			return priv, KeyFileGenerated, nil
-		}
-		if err != nil {
-			return PrivateKey{}, "", fmt.Errorf("keyescrow: read escrow private key: %v", sanitizeFileErr(err))
-		}
-		defer clear(raw)
-		if isSealedText(raw) {
-			return PrivateKey{}, "", fmt.Errorf("keyescrow: escrow private key file is sealed; set %s=permit or require with %s", EnvSealMode, EnvKEKPath)
-		}
-		priv, err := decodePlainKey(raw)
-		if err != nil {
-			return PrivateKey{}, "", err
-		}
-		return priv, KeyFilePlaintext, nil
-	case SealPermit, SealRequire:
-	default:
-		return PrivateKey{}, "", fmt.Errorf("keyescrow: unknown seal mode")
-	}
-	// The KEK is loaded first in both modes, so a broken KEK is found at the
-	// first start under permit, not at the first seal.
-	kek, err := LoadKEK(cfg.KEKPath)
-	if err != nil {
-		return PrivateKey{}, "", err
-	}
-	defer clear(kek)
-	raw, _, err := readBounded(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return PrivateKey{}, "", fmt.Errorf("keyescrow: escrow private key file absent; %s=%s never generates a key", EnvSealMode, cfg.Mode)
-		}
-		return PrivateKey{}, "", fmt.Errorf("keyescrow: read escrow private key: %v", sanitizeFileErr(err))
-	}
-	defer clear(raw)
-	if isSealedText(raw) {
-		priv, err := OpenSealedPrivateKey(raw, kek)
-		if err != nil {
-			return PrivateKey{}, "", err
-		}
-		return priv, KeyFileSealed, nil
-	}
-	if cfg.Mode == SealRequire {
-		return PrivateKey{}, "", fmt.Errorf("keyescrow: escrow private key file is plaintext and %s=require", EnvSealMode)
-	}
-	priv, err := decodePlainKey(raw)
-	if err != nil {
-		return PrivateKey{}, "", err
-	}
-	return priv, KeyFilePlaintext, nil
-}
-
-// LoadConfiguredPrivateKey reads the seal configuration from getenv and
-// loads the key; the service entry points call it.
-func LoadConfiguredPrivateKey(path string, getenv func(string) string) (PrivateKey, KeyFileState, SealMode, error) {
-	cfg, err := SealConfigFromEnv(getenv)
-	if err != nil {
-		return PrivateKey{}, "", "", err
-	}
-	priv, state, err := LoadPrivateKey(path, cfg)
-	return priv, state, cfg.Mode, err
 }
 
 // Inspection is what `escrowkey check` reports. Nothing in it is secret.

@@ -81,9 +81,9 @@ func TestEscrowKeyToolRoundTrip(t *testing.T) {
 		t.Fatalf("unseal: %d %q %q", code, out, errOut)
 	}
 	noSecrets(out, errOut)
-	got, state, err := keyescrow.LoadPrivateKey(keyPath, keyescrow.SealConfig{Mode: keyescrow.SealOff})
-	if err != nil || got != priv || state != keyescrow.KeyFilePlaintext {
-		t.Fatalf("after unseal: %s %v", state, err)
+	insp, err := keyescrow.InspectKeyFile(keyPath, nil)
+	if err != nil || insp.State != keyescrow.KeyFilePlaintext || !insp.Opens || insp.PublicKeySHA256 != fp {
+		t.Fatalf("after unseal: %+v %v", insp, err)
 	}
 }
 
