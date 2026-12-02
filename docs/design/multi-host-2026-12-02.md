@@ -1,6 +1,6 @@
 # Multi-host: more server hosts, the Mac as a host, and deploys with no downtime
 
-Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main 0e055819e and of the documents named below on 2026-12-02; not reviewed by a panel or read by the owner | note: section 8 holds the owner's decisions with the defaults the work proceeds on
+Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main 0e055819e on 2026-12-02; the owner answered its decisions the same day (section "The owner's rulings of 2026-12-02"); not reviewed by a panel | note: section 8 holds the owner's decisions with the defaults the work proceeds on
 
 Nothing in this document is built unless a line says so and names the file
 that shows it. It builds on [the resource fabric](resource-fabric-2026-10-31.md)
@@ -40,6 +40,26 @@ What the owner said about the load balancer (in the session, not yet in any
 file): an OVH load balancer exists and is healthy but unused; its 443 farm is
 TCP passthrough with Node A active and Node B inactive; choir.news resolves
 straight to Node B; both servers are in the same data centre.
+
+## The owner's rulings of 2026-12-02 on this design
+
+| On | Said | Read as (the lead's) |
+| --- | --- | --- |
+| Node A's role (D1) | "Site now, independent later. I think ultimate design splits host out from VMs. But what do you think and suggest? Opportunity here for improvement not just continuity" | Node A is a site of the one cloud now. The design separates the home (the services) from sites (hosts that only run computers), and makes the seam between them uniform, so the home can later move, be replicated or stand apart (section 1.1) |
+| The goal | "we can move the running VMs from node b to node a without service disruption"; "Cold move first, warm move next" | the cold move (M5), then the warm move (W1, section 3.1); both are pauses held at the proxy, not zero |
+| Tonight's scope | the drill computer there and back, then "Move them all one by one", the owner's primary account last | every owner computer except the paper tonight, after the drill passes; the primary account last; the paper after the owner has seen the others (section 7.1) |
+| Node A's disk (D6) | approved deleting the 364 GiB of Mike workstation undo snapshots | done by the lead the same day (94 subvolumes); space no longer holds back a home standby, which still waits |
+| The Mac (D4) | "Design for it, build after" | A1 stays after the server work |
+| Mike's workstations (D5) | keep as they are | no change tonight |
+| Authority | the lead may switch Node A's system as stations need and reports each switch; avoid 02:30 to 03:00 UTC; a reboot of Node A to align its kernel is allowed | station N0 |
+
+Measured by the lead on 2026-12-02: both hosts are Intel Xeon E-2236 with 12
+threads and identical CPU flag sets; kernels differ (Node A 6.18.37, Node B
+6.18.57); Node B's network cards are 1 Gbit/s, Node A's 10 Gbit/s; the round
+trip between them is 0.27 ms; Firecracker v1.17.0 on Node B; the running
+computers' resident memory about 1.4, 2.0 and 5.8 GiB; their data images on
+disk 0.6 to 18 GiB, the paper's 75 GiB. Node A's config is in the private
+repository `choir-hip/node-a-config`.
 
 ## Frame changes, before the design
 
@@ -83,8 +103,10 @@ built: the check falls back to a cold boot. The Mac the lead works on, read
 on 2026-12-02, is an M1 iMac with 16 GB, 8 cores and 203 GiB free. Apple's
 nested virtualization needs M3 or later, so Firecracker cannot run nested on
 it (`docs/reports/desktop-sync-and-local-vms-2026-10-14.md:434`). This
-changed three things: memory never moves; a disk moves by pre-copy then a
-small final copy; the paper never goes to the Mac.
+changed three things: the first move cold-boots and the warm move needs
+those bindings made equal or relaxed (section 3.1); a disk moves by pre-copy
+then a small final copy; the paper never goes to the Mac. The lead's
+measurements (above) later showed identical CPUs and different kernels.
 
 **Can one mechanism do several jobs?** Yes. vmctl already rebuilds a computer
 onto a fresh disk: `POST /internal/vmctl/computers/{id}/cold-recover` fences,
@@ -131,6 +153,28 @@ site and the tape is still compare-and-swapped at the home. A server site
 like Node A only ever uses R. The Mac starts with R, which needs no local
 tape store and no checkout. L is later, and R deforms into it: L moves the
 compare-and-swap to the workstation, and nothing in R has to be undone.
+
+### 1.1 The seam between home and site
+
+The owner: "I think ultimate design splits host out from VMs ... Opportunity
+here for improvement not just continuity." The improvement: a computer
+reaches the home's services the same way whichever site runs it.
+
+Today the seam is implicit. The guest's kernel arguments name each host
+service at the tap's host address (`choir.gateway_url=http://<tap host>:8084`,
+and 8082, 8083, 8086, 8087; `internal/vmmanager/manager.go:2149-2167`), and
+whatever listens there on Node B is the service itself. So "the host I am on"
+and "the home" are the same thing.
+
+The seam made explicit is **the home relay**: one process on every site that
+listens at those five tap-host ports and forwards to the home by name. The
+guest's arguments and image do not change. On Node A it forwards over the
+tunnel (station N2, tonight). On Node B it forwards to the local services
+(station H0, after tonight, so tonight's build does not grow). Once every
+site goes through the relay, the home is an address the relays are given,
+and it can move to its own machine, be replicated, or fail over without any
+guest knowing. The same split holds for vmctl: the placer is the home's
+role; booting VMs is a site's (station N1 adds site mode).
 
 **What a host is not:** a computer's identity, a route, or a writer of
 anyone's tape. A guest proposes appends; the home admits them (fabric,
@@ -218,7 +262,7 @@ automatically**. That is the price of having no third vote.
   minutes, `docs/computer-ontology.md`, "The tape"); in-guest state that was
   never on the tape (the portability inventory lists it:
   `docs/evidence/portability-inventory-and-verification-2026-10-28.md:30-86`,
-  partly stale since the cutover and re-checked in station M0). Every
+  partly stale since the cutover and re-checked by the M5 builder). Every
   open obligation closes as "interrupted by a restart": a markerless boot
   is a crash.
 - **When a lost site comes back**, its vmctl reads its placements, finds the
@@ -236,7 +280,7 @@ automatically**. That is the price of having no third vote.
 | --- | --- | --- |
 | Tape, receipts, heads, route slot, escrow wraps, sealed snapshots, file store | no | they are at the home already |
 | `data.img` (the guest store `state.db`, actor recovery log, local files) | yes | a reflink clone copied while the guest runs, then a second clone after a planned stop, copying only the 4 MiB blocks that differ |
-| Memory snapshot | no | it is bound to host CPU, kernel, Firecracker version, disk identity and tap subnet (`snapshot.go:88-136`); the target cold-boots |
+| Memory snapshot | no in the cold move; yes in the warm move | the cold move cold-boots; the warm move copies it under the conditions of section 3.1 |
 | Root image and release | no | the target has the release's image for its own architecture, or fetches it before the move starts |
 | Private key | no | released by escrow to the new placement at boot |
 | Gateway token, credential envelope, signer keys | no | minted again for the new realization, as on every restore (`portability-inventory...:84-85`) |
@@ -262,6 +306,46 @@ automatically**. That is the price of having no third vote.
    its marker and resumes once.
 7. The proxy routes C to T (section 4). S keeps its last clone until T's
    continuity proof passes, then deletes it.
+
+### 3.1 The warm move
+
+The owner chose "Cold move first, warm move next". The warm move carries the
+running memory, so the guest continues instead of booting.
+
+1. Pre-copy the disk while the computer runs, as in the cold move.
+2. Reserve the same tap subnet and address on the target. Guest memory holds
+   its IP and MAC (`internal/vmmanager/manager.go:732-735`).
+3. Pause the VM. Snapshot its memory. Copy the memory file (sparse,
+   compressed) and the disk's changed blocks.
+4. Swap the epoch. Restore on the target and resume.
+
+Conditions: the same kernel and Firecracker on both hosts (station N0); the
+same CPU (measured identical); the disk-identity check changed from inode
+and device to a generation id written in `meta.json` and the image; the
+subnet reserved at the target. Any failed check falls back to the cold move.
+
+**The pause, from the numbers.** The copy goes out through Node B's 1 Gbit/s
+card, about 110 MB/s. Copying only resident memory uncompressed: about 13 s
+for 1.4 GiB, 19 s for 2.0 GiB and 55 s for 5.8 GiB, plus the snapshot write,
+the disk delta and a resume (287 ms to about 1 s seen,
+`docs/system-map.md`, section 2). Compression and skipping zero pages should
+cut this; W1 measures it. A later form takes a full snapshot ahead and
+copies only pages dirtied since (diff snapshots exist: 503 MB of an 8.6 GB
+image in 1.6 s, `docs/evidence/switch-audit-2026-11-03.md:458`), bringing
+the pause near the dirty set. It is a pause, not zero.
+
+**During the pause** the placement is `moving` and the proxy holds the
+computer's requests (up to 60 s), then forwards to the target.
+
+**What breaks anyway.** The guest's open TCP connections to the home
+services were made through Node B's tap; on the target they no longer exist
+and reset when the guest resumes. These are the appender's requests to
+corpusd, model streams through the gateway, and any long poll. They recover
+as they recover from a service restart today: the appender retries an
+append that has no receipt; a model call in flight fails and is retried by
+its caller or ends the turn's step (W1 tests which). Clients' WebSockets to
+the computer are reconnected by the client. The guest's clock jumps by the
+pause.
 
 **Across architectures** (a server to the Mac): the same steps. `data.img`
 is a filesystem image and SQLite is architecture-neutral, so the disk
@@ -371,118 +455,191 @@ person's act on their tape.
 | Clock skew | heartbeat timestamps compared with the home's clock | wrong "unreachable" or a stale marker's 15-minute window misread | the epoch, not time, decides who may write; the marker's age is judged on the site that wrote it; heartbeats count beats, not wall time |
 | A site's disk full | the site's admission and the 60 GiB deploy floor | starts, moves in and deploys are refused | the placer chooses another site; moves out are allowed and free space |
 | The home unreachable | every site's relay | no appends, no model calls, no sign-in at the second edge | none automatic until a third vote exists (D3); planned switchover to the standby (H2) |
-| The load balancer sends traffic to a drained edge | the edge's health endpoint already says down | new connections refused for one probe interval | clients retry; probe interval read in M0 |
+| The load balancer sends traffic to a drained edge | the edge's health endpoint already says down | new connections refused for one probe interval | clients retry; probe interval read before E2 |
 
 ## 7. The build order
 
-### 7.1 Overnight: Node A takes a computer
+### 7.1 Overnight: Node A takes the computers, one at a time
 
-Each station is one landing a Sonnet builder can take alone, in its own lane
+The owner's scope (2026-12-02): the drill computer there and back, then "Move
+them all one by one", the owner's primary account last. Read (the lead's):
+every owner computer except the paper moves tonight after the drill passes;
+the paper moves only after the owner has seen the others in the morning.
+Cold move first, warm move next.
+
+Each station is one landing a Sonnet builder takes alone, in its own lane
 (`lane new <name> --base origin/main`), with the failure list written as tests
-before the code (CLAUDE.md, Proof). Every red station has two review seats and
-a deployed proof on staging. The overnight set assumes the defaults of D1
-(Node A is a site of the one cloud) and D5.
+before the code (CLAUDE.md, Proof). Red stations get two review seats.
+Switches of Node A's system are the lead's to make and report; none between
+02:30 and 03:00 UTC (production's backup).
 
-| # | Station | Class | Depends on |
-| --- | --- | --- | --- |
-| M0 | Facts | green | nothing |
-| N1 | Node A is a site | red | M0; the private repository for Node A's config |
-| N2 | The tunnel and the relay | red | N1 |
-| P1 | Sites and placements | red | nothing (code on Node B only) |
-| P2 | The epoch fence | red | P1 |
-| P3 | The proxy routes to the placed site | red | P1, N2 |
-| M5 | Node A takes a computer | red | P2, P3 |
+| # | Station | Class | After | Beside (no shared files) |
+| --- | --- | --- | --- | --- |
+| N0 | Node A's kernel and Firecracker equal Node B's | red (host) | nothing | P1, Z1 to Z3 |
+| N1 | Node A is a site | red (host, vmctl config) | N0 | P1 |
+| N2 | The home seam: tunnel and relay | red (gateway and corpusd reach) | N1 | P1, P2 |
+| P1 | Sites and placements | red (vmctl) | nothing | N0, N1, N2 |
+| P2 | The epoch fence | red (tape, escrow, gateway) | P1 | N2 |
+| P3 | The proxy routes to the placed site | red (routing) | P1, N2 | P2 |
+| M5 | The cold move | red (vmctl) | P2, P3 | nothing |
+| W1 | The warm move | red (vmctl, vmmanager) | M5 | nothing |
 
-P1 starts at once beside M0 and N1. N2 waits for N1; P2 for P1; P3 for P1 and
-N2; M5 for all. Z1 to Z3 (section 7.2) run beside all of them.
+Fit: N0 to P3 are each a few hours with review and a deploy (about 13
+minutes from push to serving at the median, `docs/big-picture.md`). M5 and
+the moves fit tonight only if no review blocks twice; W1 may spill into the
+morning. The facts that only the load balancer section needs (its probe
+interval, the PROXY protocol setting) are read before E2.
 
-**M0. Facts** (green; read-only on both hosts). Time a 10 GiB copy from Node
-B to Node A and back. Read both CPUs' model strings, kernels and Firecracker
-versions. Read the load balancer's farms, probe interval and PROXY protocol
-setting from the OVH panel or API (the owner's credentials; read only). Read
-Node A's free disk and memory now that Mike is stopped. Re-check the
-portability inventory's blockers
-(`docs/evidence/portability-inventory-and-verification-2026-10-28.md:30-86`)
-against main. Output: a section in
-`docs/evidence/infrastructure-start-facts-2026-11-28.md`. Rollback: none.
+File conflicts: P1, M5 and W1 all touch `internal/vmctl/`, so they are serial.
+P2 touches `internal/platform/` and the gateway, not vmctl's placement code
+beyond reading the epoch. P3 touches `internal/proxy/` only. N0 to N2 live in
+the private repository `choir-hip/node-a-config` (branch `match-reality`
+holds three ready commits), plus `nix/choir-site.nix` here for N1.
 
-**N1. Node A is a site** (red; in the private repository, not this one).
-Node A's NixOS config imports the site module: Firecracker, the jailer, the
-VM slice, vmctl in **site mode** (it keeps only local process state; the
-computer's record and its placement come from the home), the guest images for the current release, a host
-key generated on first boot. Mike's units stay stopped (owner, 2026-12-01).
-This repository gains only the module, `nix/choir-site.nix`, factored out of
-`nix/node-b.nix` so both hosts import the same lines; Node B's evaluated
-closure must not change. Fails if: Node B's closure changes; vmctl on Node A
-starts a VM with no placement; Node A's generation does not name the commit.
-Proof: Node A's generation names the commit; `vmctl` answers health; it runs
-no VM. Rollback: boot the previous generation.
+#### Brief N0: equal kernel and Firecracker on Node A
 
-**N2. The tunnel and the relay** (red: it opens a path to corpusd and the
-gateway). A WireGuard tunnel between Node A and Node B, keys in each host's
-secrets and never in the repository. On Node A, a relay listens on the host
-side of each tap at the ports the guest's kernel arguments name (`8082`,
-`8083`, `8084`, `8086`, `8087`; `internal/vmmanager/manager.go:2149-2167`)
-and forwards to the home over the tunnel, adding the site's signature. On
-Node B, the host services accept relayed calls only from the tunnel's
-address with a valid site signature. Fails if: a guest on Node A reaches
-anything at the home but those five services; anything on the public
-internet reaches them; a relayed call arrives without the site's signature.
-Proof: a probe VM on Node A gets corpusd's and the gateway's health through
-the relay and nothing else. Rollback: stop the tunnel.
+Read: `internal/vmmanager/snapshot.go:88-136` (what a resume compares),
+the lead's measurement (Node A kernel 6.18.37, Node B 6.18.57; Firecracker
+v1.17.0 on Node B). Change: pin Node A's kernel package and Firecracker to
+Node B's exact versions in `choir-hip/node-a-config`; reboot Node A (allowed,
+owner 2026-12-02). Tests first: a nix eval that fails when the two hosts'
+kernel or Firecracker store paths differ. Proof on the host: `uname -r` and
+`firecracker --version` equal on both; Node A boots. Rollback: boot the
+previous generation. Must not touch: Node B; this repository's
+`nix/node-b.nix`. Beside: P1, Z1 to Z3.
 
-**P1. Sites and placements** (red: vmctl). The two tables of section 2.1 in
-`control`, created by vmctl's migration; one `sites` row for `node-b` with
-roles home, site and edge; every existing computer placed on `node-b` at
-epoch 1. The home's vmctl is the only writer; every write is a
-compare-and-swap on `epoch`. vmctl on any host boots, wakes or refreshes a
-computer only if its placement names this host at the epoch it holds.
-Owner and operator routes: `POST /internal/vmctl/sites/{id}/state`,
-`GET /internal/vmctl/placements`. Fails if: a computer with no placement row
-boots; a vmctl restart or a deploy changes any placement; two writers both
-succeed at one epoch; any existing behaviour on Node B changes. Proof on
-staging: a deploy and a vmctl restart change nothing, and the table lists
-every computer on `node-b`. Rollback: revert; the tables are ignored.
+#### Brief N1: Node A is a site
 
-**P2. The epoch fence** (red: tape, escrow, gateway). The realization is
-given its placement epoch and site at boot (a kernel argument beside the VM
-id). corpusd's head compare-and-swap refuses an append whose epoch is not
-the current placement's; the signed receipt records epoch and site. Key
-escrow releases a computer's key only to the placed site at the current
-epoch. The gateway refuses to mint a token for a realization at a stale
-epoch. Fails if: any of the three accepts a stale epoch; an append on the
-current epoch is refused; the receipt lacks epoch or site. Proof on
-staging, on the drill computer only: bump its epoch by hand while it runs
-and see its next append, its next key request and its next token refused;
-put the epoch back and see it recover through a planned restart. Rollback:
-revert; receipts written meanwhile keep their extra fields.
+Read: `nix/node-b.nix` (the vmctl, Firecracker, jailer and VM slice units,
+about lines 1560-1990), `cmd/vmctl/main.go`, `internal/vmctl/ownership.go:1726-1830`.
+Change: factor those units into `nix/choir-site.nix`, imported by
+`nix/node-b.nix` with Node B's evaluated closure byte-identical, and by Node
+A's config. On Node A, vmctl runs in site mode: it keeps local process state
+only and boots nothing that the home has not placed on it (P1 supplies the
+read; until then it boots nothing). Node A generates a host key on first boot;
+its public half goes to the lead. Tests first: Node B's closure hash unchanged;
+site-mode vmctl with no placements starts no VM; it reattaches nothing it does
+not own. Proof on the host: Node A's generation names both commits; vmctl
+answers health and runs no VM. Rollback: previous generation on Node A;
+revert here. Must not touch: guest images, the deploy script. Beside: P1.
 
-**P3. The proxy routes to the placed site** (red: routing). The proxy asks
-the home's vmctl for the placement. Local: as today. On Node A: forward over
-the tunnel to Node A's vmctl-reported guest address, with the identity
-headers the proxy alone sets and the home's signature; Node A's side checks
-the computer is placed on it and refuses with a hint otherwise. Moving: hold
-up to 60 s. Unreachable site: 503 with a plain page. WebSockets are relayed
-the same way. Fails if: a request reaches a site that does not hold the
-placement; identity headers from a client survive; a WebSocket breaks when
-the computer is not moving. Proof: section 4's routing for a computer on
-Node B is unchanged on staging. Rollback: revert.
+#### Brief N2: the home seam (tunnel and relay)
 
-**M5. Node A takes a computer** (red: vmctl). The move of section 3, as an
-operator route `POST /internal/vmctl/computers/{id}/move {target_site}` and a
-`choir` command. It uses the existing deploy-refresh call for the marker,
-the backup's reflink clone for the disk, and cold boot on the target. The
-continuity receipt of section 3 is written to the tape as an event of the
-move. Fails if: the epoch swaps before the final copy lands; a busy
-non-protected computer is stopped; the receipt is missing any of its five
-parts; the source deletes its clone before the target's proof. Proof: the
-drill computer (never the paper or the owner's computers) moved to Node A,
-used through choir.news (a turn, an append, a model call), moved back; both
-receipts equal. Rollback: move it back; revert.
+Read: `internal/vmmanager/manager.go:2136-2187` (kernel arguments naming
+`http://<tap host address>:8082/8083/8084/8086/8087`), `internal/vmmanager/hostfirewall.go:171-205,578-594`.
+Change: a WireGuard tunnel between the hosts (keys in each host's secrets,
+never here). A relay, `choir-home-relay`, listens on each tap's host address
+at those five ports and forwards to the home: on Node A over the tunnel, with
+the site's signature; the home accepts relayed calls only from the tunnel
+with a valid signature. The kernel arguments and the guest image do not
+change. Tests first: a guest on Node A reaches only those five services;
+nothing off the tunnel reaches them; an unsigned relayed call is refused.
+Proof on the hosts: a probe VM on Node A reads corpusd's and the gateway's
+health through the relay. Rollback: stop the tunnel and relay. Must not
+touch: Node B's own guests' path (they keep direct calls tonight; section 1).
+Beside: P1, P2.
 
-**After M5, "Node A is a second Choir host that can take a computer" is
-true.** Owner's acts in this set: none, except reading the load balancer's
-settings in M0 with the owner's credentials.
+#### Brief P1: sites and placements
+
+Read: section 2 of this document; `internal/routeledger/sql_ledger.go`
+(a control table with compare-and-swap, the pattern to copy);
+`internal/vmctl/ownership.go:92-214,1726-1830`; `cmd/vmctl/main.go:235-303`.
+Change: `sites` and `placements` in `control`, migrated by vmctl; `node-b`
+row with roles home, site, edge; every computer placed on `node-b` at epoch 1.
+Only the home's vmctl writes; every write is a compare-and-swap on `epoch`.
+Every boot, wake and refresh path checks the placement names this host and
+epoch. Routes `GET /internal/vmctl/placements`, `POST /internal/vmctl/sites/{id}/state`
+(host callers only, as other control routes). A site-mode read for N1.
+Tests first: an unplaced computer does not boot; two writers at one epoch,
+one fails; a deploy or vmctl restart changes no placement; every existing
+vmctl test passes unchanged. Proof on staging: after a deploy and a vmctl
+restart, every computer is listed on `node-b`, epochs unchanged. Rollback:
+revert; the tables are ignored. Must not touch: the proxy, corpusd, the
+ring walk's selection. Beside: N0, N1, N2.
+
+#### Brief P2: the epoch fence
+
+Read: section 2.2; `internal/computerevent/appender.go`;
+`internal/platform/computer_events.go` (the head compare-and-swap);
+`internal/platform/key_escrow_http.go`; the token issue path at
+`internal/vmmanager/manager.go:861-876,1147` and the gateway's token check.
+Change: the realization gets `choir.placement_epoch` and `choir.site` as
+kernel arguments. corpusd refuses an append whose epoch is not the current
+placement's and records epoch and site in the receipt. Escrow releases a key
+only to the placed site and epoch. The gateway refuses a token minted for a
+stale epoch. Tests first: each of the three refuses a stale epoch and accepts
+the current one; a receipt without epoch and site fails a test. Proof on
+staging, drill computer only: bump its epoch by hand while it runs; its next
+append, key request and model call are refused; restore and see it recover
+through a planned restart. Rollback: revert; extra receipt fields stay
+harmless. Must not touch: the paper; placement writes (P1 owns them).
+Beside: N2, P3.
+
+#### Brief P3: the proxy routes to the placed site
+
+Read: section 4.1; `internal/proxy/handlers.go:270-303,1193-1356`.
+Change: the proxy asks the home's vmctl for the placement. Local: as today.
+Node A: forward over the tunnel to Node A's proxy endpoint with the identity
+headers it alone sets and the home's signature; Node A's side refuses a
+computer not placed on it. `moving`: hold up to 60 s, then forward. An
+unreachable site: 503 with a plain page. WebSockets relayed the same way.
+Tests first: a request never reaches an unplaced site; client identity
+headers are stripped; a hold during `moving` ends in the new site's answer,
+not 502; local routing is unchanged. Proof on staging: Node B's computers
+answer as before. Rollback: revert. Must not touch: vmctl, auth. Beside: P2.
+
+#### Brief M5: the cold move
+
+Read: section 3; `internal/vmctl/cold_recover.go`;
+`internal/vmctl/deploy_refresh.go:23-122`; `scripts/off-host-backup.sh:279-299`
+(the reflink clone). Change: `POST /internal/vmctl/computers/{id}/move
+{target_site}` and `choir computer move`. Steps 1 to 7 of section 3:
+admission at the target, clone and stream while running, the marker through
+the deploy-refresh call (409 means wait), stop, second clone and changed
+4 MiB blocks, epoch swap, cold boot on the target, the continuity receipt
+on the tape, the source's clone kept until the receipt passes. Tests first:
+no epoch swap before the final blocks land; a busy non-protected computer is
+not stopped; a crash at each step leaves one owner; the receipt has its five
+parts. Proof: the drill computer to Node A, a turn, an append and a model call
+through choir.news, and back; both receipts equal. Rollback: move back;
+revert. Must not touch: the paper. Beside: nothing.
+
+#### Brief W1: the warm move
+
+Read: section 3.1; `internal/vmmanager/snapshot.go:48-136,185-252`;
+`internal/vmmanager/manager.go:673-742`; `internal/vmctl/host_stop_hibernate.go`.
+Change: the move gains a warm form. Pre-copy the disk while running; pause;
+snapshot memory; copy memory and the disk delta; restore on the target in the
+same tap subnet and address; swap the epoch; resume. Relax two checks into
+ones that can hold on another host: disk identity by a generation id written
+in `meta.json` and in the image, not inode and device; the tap subnet
+reserved at the target before the copy starts. Host kernel, Firecracker
+version and CPU stay strict, and a failed check falls back to the cold move.
+Tests first: a resume with a different generation id refuses; a target
+without the subnet refuses before the pause; a mismatch falls back cold.
+Proof: the drill computer warm-moved and back, pause measured. Rollback:
+revert; the cold move remains. Beside: nothing.
+
+#### The per-move checklist (for every move tonight)
+
+1. Not between 02:30 and 03:00 UTC. Not the paper.
+2. Node A's free memory and disk exceed the computer's size with the floors.
+3. Record the before half of the continuity receipt.
+4. Move. Watch the proxy hold, not fail, during the pause.
+5. On Node A: a page loads, the home's head advances with the new epoch and
+   site in its receipt, a model call answers, no obligation closed as
+   interrupted.
+6. Record the after half; both halves equal.
+7. Only then delete the source's clone, and start the next computer.
+
+Order: the drill computer there and back; then each owner computer, smallest
+first; the owner's primary account last; the paper after the owner has
+looked, in the morning.
+
+**Back-out:** move the computer back with the same route; the source's
+clone is still there until step 7. If Node A is lost mid-night, the owner
+declares it lost and every computer on it is rebuilt on Node B by
+cold-recover (section 2.4).
 
 ### 7.2 In parallel overnight: fewer interruptions on one host
 
@@ -497,13 +654,14 @@ settings in M0 with the owner's credentials.
 | # | Station | Class | Owner's act |
 | --- | --- | --- | --- |
 | S1 | The service kind with placement and persistence (the revised I5); the probe on Node A | red | none |
-| W1 | Mike's workstations up on Node A under its new config, with the manifest proof | red | D5 |
+| K1 | Mike's workstations kept as they are (owner, 2026-12-02); their migration later, with the manifest proof | red | none |
 | Z4 | The proxy holds requests for a computer in planned refresh | red | none |
 | E1 | Node A as a second edge (Caddy, proxy, session checks against the home's auth, the home's certificate) | red | none |
 | E2 | The load balancer: both edges active, PROXY protocol, probes; drilled without DNS | red | **yes**: the load balancer's config |
 | E3 | choir.news resolves to the load balancer | red | **yes**: DNS (D2) |
 | H1 | Sessions and mail into PostgreSQL | red | none |
-| H2 | The home standby on Node A and a switchover drill | red | **yes** if disk must be freed (D6) |
+| H0 | Node B's own guests reach the home through the relay (section 1.1) | red | none |
+| H2 | The home standby on Node A and a switchover drill | red | none (D6 answered) |
 | R1 | The deploy runs the two-host sequence of section 9.1 | red | none |
 | A1 | The Mac as a site (section 9.3) | red | **yes**: enrolment by passkey; D4 |
 | F1 | A third vote and automatic failover | red | **yes**: D3, and money for a third server |
@@ -521,6 +679,7 @@ N5). An independent cloud has its own accounts, tape and choir.news, and a
 computer cannot move between clouds. Options: a site whose home is Node B;
 an independent cloud; a site now and a second home later. **Default: a site
 whose home is Node B.** Station I7 of that mission is read as this.
+**Answered 2026-12-02:** "Site now, independent later" (section 1.1).
 
 **D2. When does choir.news move onto the load balancer?** Why: it is the
 only path to two edges, and it changes DNS and the load balancer, which are
@@ -538,7 +697,8 @@ host's loss is declared by the owner from the phone or the command.**
 that escapes on the Mac reaches that key. Options: only the owner's own
 computers and the drill computer; also services that run lane code; the key
 moved to a hardware key first. **Default: only the owner's computers and the
-drill computer, and A1 starts after the server sites.**
+drill computer, and A1 starts after the server sites.** **Answered
+2026-12-02:** "Design for it, build after".
 
 **D5. Mike's three workstations after the move.** Why: the owner asked for
 them kept and migrated with continuity; they are Cloud Hypervisor guests
@@ -546,22 +706,19 @@ whose vault identifies callers by Cloud Hypervisor's socket, and the service
 kind launches Firecracker. Options: kept as units of Node A's own config,
 booted from their existing disks, until Mike is a service tenant; converted
 into service VMs now; moved into the Mac. **Default: kept as units of Node
-A's config, unchanged, with the manifest proof (W1).**
+A's config, unchanged.** **Answered 2026-12-02:** keep them as they are.
 
 **D6. Room on Node A for the home standby.** Why: Node A's disk is 84% used,
 364 GiB of it Mike's per-turn workstation snapshots (undo history, not
 copied to the drive), and the standby needs about 200 GiB. Deleting them
 cannot be undone. Options: delete them; copy them somewhere first; rent
-storage; delay H2. **Default: nothing is deleted; H2 waits; everything
-before it proceeds.**
+storage; delay H2. **Answered 2026-12-02:** the owner approved deleting
+the snapshots; the lead deleted them (94 subvolumes). Space no longer holds
+H2 back. H2 still waits for the work before it.
 
-**D7. Memory carried on moves between identical servers.** Why: carrying a
-memory snapshot would make an idle computer's move a sub-second wake
-instead of a cold boot (a wake is 287 ms to 1 s, `docs/system-map.md` and
-`docs/evidence/switch-audit-2026-11-03.md:458`), but it binds both servers to
-the same CPU, kernel and Firecracker version and keeps the tap subnet
-reserved across hosts. Options: never; only between hosts M0 finds
-identical. **Default: never; every move cold-boots with the marker.**
+**D7. Memory carried on moves.** **Answered 2026-12-02:** "Cold move first,
+warm move next". The warm move (section 3.1, station W1) follows the cold
+move tonight.
 
 ## 9. Later: designed for, not built overnight
 
@@ -673,7 +830,7 @@ The OVH load balancer's 443 farm passes TCP through. So:
   behaviour was not read.
 - **Draining an edge** means its health endpoint answers "down" first, the
   load balancer stops sending new connections after its probe interval
-  (not read; read in station M0), open streams are closed with a hint, and
+  (not read; read before E2), open streams are closed with a hint, and
   only then is anything restarted.
 
 Moving choir.news onto the load balancer is a DNS change: the owner's act
