@@ -1,0 +1,401 @@
+package vmctl
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
+	"github.com/yusefmosiah/go-choir/internal/placement"
+)
+
+func TestMain(m *testing.M) { os.Exit(dbxtest.Main(m)) }
+
+// placementFixture is a registry with a mock manager and a placement gate on
+// a fresh control database, as vmctl runs on node-b.
+type placementFixture struct {
+	t     *testing.T
+	db    *sql.DB
+	store *placement.Store
+	gate  *StorePlacementGate
+	reg   *OwnershipRegistry
+	mgr   *mockVMManager
+}
+
+func newPlacementFixture(t *testing.T) *placementFixture {
+	t.Helper()
+	db := dbxtest.Postgres(t)
+	store := placement.NewStore(db)
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f := &placementFixture{t: t, db: db, store: store, gate: NewStorePlacementGate(store, placement.HomeSiteID)}
+	f.mgr = &mockVMManager{getVMs: map[string]*VMInstanceInfo{}}
+	f.reg = f.newRegistry()
+	return f
+}
+
+func (f *placementFixture) newRegistry() *OwnershipRegistry {
+	reg := NewOwnershipRegistry("http://127.0.0.1:8085")
+	reg.SetVMManager(f.mgr)
+	reg.SetPlacementGate(f.gate)
+	return reg
+}
+
+func (f *placementFixture) computerID(user string) string {
+	own := f.reg.GetOwnership(user)
+	if own == nil {
+		f.t.Fatalf("no ownership for %s", user)
+	}
+	return stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
+}
+
+// sleep leaves the user's computer stopped, with no tracked VM.
+func (f *placementFixture) sleep(user string) {
+	f.t.Helper()
+	if err := f.reg.StopVM(user); err != nil {
+		f.t.Fatalf("StopVM: %v", err)
+	}
+	f.mgr.mu.Lock()
+	f.mgr.getVMs = map[string]*VMInstanceInfo{}
+	f.mgr.mu.Unlock()
+}
+
+func (f *placementFixture) noSpawn() {
+	f.t.Helper()
+	m := f.mgr
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n := len(m.boots) + len(m.resumes) + len(m.recovers) + len(m.refreshes); n != 0 {
+		f.t.Fatalf("a refused start spawned: boots %d resumes %v recovers %v refreshes %v", len(m.boots), m.resumes, m.recovers, m.refreshes)
+	}
+}
+
+func TestPlacementNewComputerIsPlacedInTheStepThatCreatesIt(t *testing.T) {
+	f := newPlacementFixture(t)
+	var atBoot placement.Placement
+	f.mgr.bootHook = func(cfg VMManagerConfig) {
+		p, err := f.store.Get(context.Background(), cfg.ComputerID)
+		if err != nil {
+			t.Errorf("no placement when the VM booted: %v", err)
+		}
+		atBoot = p
+	}
+	if _, err := f.reg.ResolveOrAssign("user-new"); err != nil {
+		t.Fatal(err)
+	}
+	if atBoot.SiteID != placement.HomeSiteID || atBoot.Epoch != 1 || atBoot.State != placement.StatePlaced {
+		t.Fatalf("placement at boot = %+v", atBoot)
+	}
+}
+
+func TestPlacementRowCannotBeWrittenRefusesTheNewComputerAndLeavesNothing(t *testing.T) {
+	f := newPlacementFixture(t)
+	_ = f.db.Close() // the control database is gone
+	_, err := f.reg.ResolveOrAssign("user-nodb")
+	if err == nil {
+		t.Fatal("a computer was created with no placement")
+	}
+	if f.reg.GetOwnership("user-nodb") != nil || len(f.mgr.boots) != 0 {
+		t.Fatalf("refused creation left an ownership or a boot: %v boots=%d", f.reg.GetOwnership("user-nodb"), len(f.mgr.boots))
+	}
+}
+
+func TestPlacementMissingRowDoesNotBootAndSaysWhy(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-norow"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-norow")
+	f.sleep("user-norow")
+	if _, err := f.db.Exec(`DELETE FROM placements WHERE computer_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.mgr.boots)
+	_, err := f.reg.ResumeVM("user-norow")
+	if err == nil {
+		t.Fatal("a computer with no placement row booted")
+	}
+	var refusal *PlacementRefusal
+	if !asPlacementRefusal(err, &refusal) || !strings.Contains(err.Error(), "no placement") || !strings.Contains(err.Error(), id) {
+		t.Fatalf("error does not say the placement is missing: %v", err)
+	}
+	if len(f.mgr.boots) != before {
+		t.Fatal("the manager was asked to boot")
+	}
+	if IsTransientStartRefusal(err) {
+		t.Fatal("a missing placement is not transient")
+	}
+}
+
+func TestPlacementNamingAnotherSiteRefusesBootWakeAndRefresh(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-away"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-away")
+	if _, err := f.db.Exec(`INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site','active',1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Move(context.Background(), id, 1, "node-a", placement.StatePlaced, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.sleep("user-away")
+	f.mgr.mu.Lock()
+	f.mgr.boots = nil
+	f.mgr.mu.Unlock()
+
+	if _, err := f.reg.ResumeVM("user-away"); err == nil || !strings.Contains(err.Error(), "node-a") {
+		t.Fatalf("wake: %v, want a refusal naming node-a", err)
+	}
+	if _, err := f.reg.RefreshVMForDesktop("user-away", PrimaryDesktopID); err == nil || !strings.Contains(err.Error(), "node-a") {
+		t.Fatalf("refresh: %v, want a refusal naming node-a", err)
+	}
+	if err := f.reg.MarkUnhealthy("user-away"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.RecoverVM("user-away"); err == nil || !strings.Contains(err.Error(), "node-a") {
+		t.Fatalf("recover: %v, want a refusal naming node-a", err)
+	}
+	f.noSpawn()
+}
+
+func TestPlacementRestartChangesNoPlacement(t *testing.T) {
+	f := newPlacementFixture(t)
+	for _, u := range []string{"user-1", "user-2"} {
+		if _, err := f.reg.ResolveOrAssign(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := f.store.List(context.Background())
+	// A vmctl restart: the schema step, the backfill from the ownerships and a
+	// wake, all again, on a new registry.
+	if err := f.store.EnsureSchema(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reg2 := f.newRegistry()
+	reg2.ownerships = f.reg.ownerships
+	reg2.vmByID = f.reg.vmByID
+	if _, err := reg2.BackfillPlacements(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.StopVM("user-1")
+	if _, err := reg2.ResumeVM("user-1"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := f.store.List(context.Background())
+	if len(before) != 2 || len(after) != 2 {
+		t.Fatalf("rows before %d after %d", len(before), len(after))
+	}
+	for i := range before {
+		if before[i] != after[i] {
+			t.Fatalf("a restart changed a placement: %+v -> %+v", before[i], after[i])
+		}
+	}
+}
+
+func TestPlacementDeployRefreshChangesNoPlacement(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-dr"); err != nil {
+		t.Fatal(err)
+	}
+	f.mgr.mu.Lock()
+	f.mgr.getVMs[f.reg.GetOwnership("user-dr").VMID] = &VMInstanceInfo{HostURL: "http://127.0.0.1:9001", Epoch: 1, Healthy: true, State: "running"}
+	f.mgr.mu.Unlock()
+	before, _ := f.store.List(context.Background())
+	if _, err := f.reg.RefreshVMForDesktop("user-dr", PrimaryDesktopID); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if len(f.mgr.refreshes) != 1 {
+		t.Fatalf("the refresh did not run: %d", len(f.mgr.refreshes))
+	}
+	after, _ := f.store.List(context.Background())
+	if len(before) != 1 || len(after) != 1 || before[0] != after[0] {
+		t.Fatalf("a refresh changed a placement: %+v -> %+v", before, after)
+	}
+}
+
+func TestPlacementBackfillIsIdempotentAndNeverBumpsAnEpoch(t *testing.T) {
+	db := dbxtest.Postgres(t)
+	store := placement.NewStore(db)
+	ctx := context.Background()
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reg := NewOwnershipRegistry("")
+	for _, u := range []string{"u1", "u2", "u3"} {
+		reg.ownerships[ownershipKey(u, PrimaryDesktopID)] = &VMOwnership{VMID: "vm-" + u, UserID: u, DesktopID: PrimaryDesktopID, State: VMStateStopped}
+	}
+	reg.SetPlacementGate(NewStorePlacementGate(store, placement.HomeSiteID))
+	n, err := reg.BackfillPlacements(ctx)
+	if err != nil || n != 3 {
+		t.Fatalf("first backfill wrote %d: %v", n, err)
+	}
+	rows, _ := store.List(ctx)
+	// One computer was moved on by the placer before the next start.
+	if _, err := store.Move(ctx, rows[0].ComputerID, 1, placement.HomeSiteID, placement.StatePlaced, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = store.List(ctx)
+	for i := 0; i < 3; i++ {
+		if n, err := reg.BackfillPlacements(ctx); err != nil || n != 0 {
+			t.Fatalf("backfill #%d wrote %d: %v", i, n, err)
+		}
+	}
+	again, _ := store.List(ctx)
+	for i := range rows {
+		if rows[i] != again[i] {
+			t.Fatalf("backfill changed %+v -> %+v", rows[i], again[i])
+		}
+	}
+}
+
+func TestPlacementRemovingAComputerTombstonesItsPlacement(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-rm"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-rm")
+	if err := f.reg.RemoveOwnership("user-rm"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.store.Get(context.Background(), id)
+	if err != nil || p.State != placement.StateRemoved {
+		t.Fatalf("placement after removal = %+v err=%v", p, err)
+	}
+	// The same user comes back: the same stable id, the next epoch.
+	if _, err := f.reg.ResolveOrAssign("user-rm"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = f.store.Get(context.Background(), id)
+	if p.State != placement.StatePlaced || p.Epoch != 3 {
+		t.Fatalf("placement after recreation = %+v", p)
+	}
+}
+
+func TestPlacementDatabaseUnreachableRefusesAWakeAsTransient(t *testing.T) {
+	f := newPlacementFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-pg"); err != nil {
+		t.Fatal(err)
+	}
+	f.sleep("user-pg")
+	_ = f.db.Close()
+	_, err := f.reg.ResumeVM("user-pg")
+	if err == nil {
+		t.Fatal("a wake went ahead with no way to read its placement")
+	}
+	if !IsTransientStartRefusal(err) {
+		t.Fatalf("an unreachable control database must be retriable, got %v", err)
+	}
+}
+
+func TestPlacementInitFailsLoudlyWhenTheDatabaseOrTheSiteIsWrong(t *testing.T) {
+	ctx := context.Background()
+	reg := NewOwnershipRegistry("")
+	// Unreachable database: no gate is installed and the error is returned,
+	// so the caller keeps retrying and vmctl never serves.
+	db := dbxtest.Postgres(t)
+	_ = db.Close()
+	if _, err := InitPlacements(ctx, reg, db, placement.HomeSiteID); err == nil {
+		t.Fatal("InitPlacements succeeded on a closed database")
+	}
+	if reg.placementGateHandle() != nil {
+		t.Fatal("a gate was installed after a failed init")
+	}
+	// A configured site id that has no row is a configuration error.
+	db2 := dbxtest.Postgres(t)
+	if _, err := InitPlacements(ctx, reg, db2, "node-typo"); err == nil || !strings.Contains(err.Error(), "node-typo") {
+		t.Fatalf("unknown site: %v", err)
+	}
+	if reg.placementGateHandle() != nil {
+		t.Fatal("a gate was installed for an unknown site")
+	}
+	// The good case installs the gate and backfills.
+	reg.ownerships[ownershipKey("u", PrimaryDesktopID)] = &VMOwnership{VMID: "vm-u", UserID: "u", DesktopID: PrimaryDesktopID, State: VMStateStopped}
+	store, err := InitPlacements(ctx, reg, db2, placement.HomeSiteID)
+	if err != nil || reg.placementGateHandle() == nil {
+		t.Fatalf("init: %v", err)
+	}
+	if rows, _ := store.List(ctx); len(rows) != 1 || rows[0].Epoch != 1 {
+		t.Fatalf("backfill = %+v", rows)
+	}
+}
+
+func placementRoutesFixture(t *testing.T) (*placementFixture, *Handler) {
+	f := newPlacementFixture(t)
+	h := NewHandler(f.reg)
+	h.SetPlacements(f.store, placement.HomeSiteID)
+	return f, h
+}
+
+func internalReq(method, path, body string) *http.Request {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("X-Internal-Caller", "true")
+	r.SetPathValue("id", strings.TrimSuffix(strings.TrimPrefix(path, "/internal/vmctl/sites/"), "/state"))
+	return r
+}
+
+func TestPlacementRoutesListAndSiteStateCompareAndSwap(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-rt"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.HandlePlacements(w, internalReq(http.MethodGet, "/internal/vmctl/placements", ""))
+	var list struct {
+		Placements []placement.Placement `json:"placements"`
+		Sites      []placement.Site      `json:"sites"`
+		SiteID     string                `json:"site_id"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Placements) != 1 || list.Placements[0].SiteID != "node-b" || len(list.Sites) != 1 || list.SiteID != "node-b" {
+		t.Fatalf("list = %d %s", w.Code, w.Body)
+	}
+
+	post := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.HandleSiteState(w, internalReq(http.MethodPost, "/internal/vmctl/sites/node-b/state", body))
+		return w
+	}
+	if w := post(`{"state":"draining","expected_epoch":1}`); w.Code != 200 {
+		t.Fatalf("state write = %d %s", w.Code, w.Body)
+	}
+	if w := post(`{"state":"active","expected_epoch":1}`); w.Code != http.StatusConflict {
+		t.Fatalf("stale state write = %d %s, want 409", w.Code, w.Body)
+	}
+	if w := post(`{"state":"bogus","expected_epoch":2}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("bogus state = %d", w.Code)
+	}
+	if w := post(`{"state":"active"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing expected_epoch = %d, want 400", w.Code)
+	}
+	// Not an internal caller: refused.
+	w = httptest.NewRecorder()
+	r := internalReq(http.MethodGet, "/internal/vmctl/placements", "")
+	r.Header.Del("X-Internal-Caller")
+	r.RemoteAddr = "203.0.113.9:4444"
+	h.HandlePlacements(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("public caller = %d", w.Code)
+	}
+}
+
+func TestPlacementOnlyTheHomeWritesSiteState(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.db.Exec(`INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site,edge','active',1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	h.SetPlacements(f.store, "node-a") // a vmctl that is a site but not the home
+	w := httptest.NewRecorder()
+	h.HandleSiteState(w, internalReq(http.MethodPost, "/internal/vmctl/sites/node-a/state", `{"state":"draining","expected_epoch":1}`))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-home write = %d %s, want 403", w.Code, w.Body)
+	}
+	if s, _ := f.store.Site(context.Background(), "node-a"); s.State != "active" || s.Epoch != 1 {
+		t.Fatalf("a non-home vmctl wrote the site row: %+v", s)
+	}
+}

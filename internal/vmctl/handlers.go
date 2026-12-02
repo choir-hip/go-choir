@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"io"
 	"log"
 	"net"
@@ -205,8 +206,13 @@ type Handler struct {
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority
 	routeAuthorityRequired bool
-	coldRecoveryMu         sync.Mutex
-	coldRecoveryState      *coldRecoveryState
+
+	// placements is the control database behind the placement routes, and
+	// placementSiteID this host's site id (placement_gate.go).
+	placements        *placement.Store
+	placementSiteID   string
+	coldRecoveryMu    sync.Mutex
+	coldRecoveryState *coldRecoveryState
 	// guestMarker asks a guest to write its planned-restart marker before a
 	// deploy refresh (nil: the HTTP client).
 	guestMarker guestPlannedRestartMarker

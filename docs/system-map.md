@@ -23,6 +23,10 @@ not released [6][CH].
 - One host, Node B. Caddy takes 80/443 and sends `/auth/*` to auth (:8081),
   `/api/*` and the rest to proxy (:8082), `/health/*` to gateway (:8084)
   [1]. It refuses `/provider/*` and `/internal/*` [7].
+- vmctl keeps `sites` (one row, `node-b`) and `placements` (every computer on
+  `node-b` at epoch 1) in `control` and starts a computer only if its
+  placement names this host; nothing else reads them yet (station P1,
+  `design/multi-host-2026-12-02.md`).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the

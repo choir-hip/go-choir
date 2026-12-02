@@ -741,12 +741,17 @@ func (r *OwnershipRegistry) destroyRetentionCandidate(candidate RetentionPruneCa
 		log.Printf("vmctl: retention prune skipped %s: %v", candidate.VMID, err)
 		return false
 	}
+	// Declared before the unlock's defer, so it runs after the unlock: the
+	// placement is tombstoned outside r.mu.
+	removedComputerID := ""
+	defer func() { r.releasePlacement(removedComputerID) }()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current = r.vmByID[candidate.VMID]
 	if current == nil {
 		return true
 	}
+	removedComputerID = stableComputerID(current.UserID, current.DesktopID, current.ComputerID)
 	delete(r.ownerships, ownershipKey(current.UserID, current.DesktopID))
 	delete(r.vmByID, current.VMID)
 	r.saveLocked()

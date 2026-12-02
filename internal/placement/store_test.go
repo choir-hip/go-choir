@@ -1,0 +1,154 @@
+package placement
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
+)
+
+func TestMain(m *testing.M) { os.Exit(dbxtest.Main(m)) }
+
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	s := NewStore(dbxtest.Postgres(t))
+	if err := s.EnsureSchema(context.Background()); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	return s
+}
+
+func TestSchemaSeedsNodeBAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	site, err := s.Site(ctx, HomeSiteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !site.HasRole(RoleHome) || !site.HasRole(RoleSite) || !site.HasRole(RoleEdge) || site.State != SiteActive || site.Epoch != 1 {
+		t.Fatalf("node-b = %+v", site)
+	}
+	// An operator's change survives a second EnsureSchema (a vmctl restart).
+	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, SiteDraining); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	site, _ = s.Site(ctx, HomeSiteID)
+	if site.State != SiteDraining || site.Epoch != 2 {
+		t.Fatalf("EnsureSchema rewrote the site row: %+v", site)
+	}
+}
+
+func TestEnsureIsIdempotentAndNeverBumpsEpoch(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	p, created, err := s.Ensure(ctx, "computer-a", HomeSiteID)
+	if err != nil || !created || p.Epoch != 1 || p.SiteID != HomeSiteID || p.State != StatePlaced {
+		t.Fatalf("first Ensure = %+v created=%v err=%v", p, created, err)
+	}
+	for i := 0; i < 3; i++ {
+		again, created, err := s.Ensure(ctx, "computer-a", HomeSiteID)
+		if err != nil || created || again != p {
+			t.Fatalf("Ensure #%d = %+v created=%v err=%v, want %+v untouched", i, again, created, err, p)
+		}
+	}
+	// An Ensure at another site does not move a placed computer either.
+	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, SiteActive); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.EnsureAll(ctx, HomeSiteID, []string{"computer-a", "computer-b"})
+	if err != nil || n != 1 {
+		t.Fatalf("EnsureAll wrote %d (%v), want 1", n, err)
+	}
+}
+
+func TestTwoWritersAtOneEpochExactlyOneSucceeds(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site,edge','active',1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Ensure(ctx, "computer-race", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 20; round++ {
+		cur, _ := s.Get(ctx, "computer-race")
+		var wins, stale int32
+		var wg sync.WaitGroup
+		for _, to := range []string{"node-a", HomeSiteID} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := s.Move(ctx, "computer-race", cur.Epoch, to, StatePlaced, "", "test")
+				switch {
+				case err == nil:
+					atomic.AddInt32(&wins, 1)
+				case errors.Is(err, ErrStale):
+					atomic.AddInt32(&stale, 1)
+				default:
+					t.Errorf("Move: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+		if wins != 1 || stale != 1 {
+			t.Fatalf("round %d: wins=%d stale=%d, want 1 and 1", round, wins, stale)
+		}
+		after, _ := s.Get(ctx, "computer-race")
+		if after.Epoch != cur.Epoch+1 {
+			t.Fatalf("epoch %d -> %d", cur.Epoch, after.Epoch)
+		}
+	}
+	// A writer holding an old epoch is refused.
+	if _, err := s.Move(ctx, "computer-race", 1, "node-a", StatePlaced, "", "late"); !errors.Is(err, ErrStale) {
+		t.Fatalf("late writer: %v", err)
+	}
+	if _, err := s.Move(ctx, "computer-none", 1, "node-a", StatePlaced, "", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing row: %v", err)
+	}
+}
+
+func TestSiteStateIsCompareAndSwap(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, err := s.SetSiteState(ctx, HomeSiteID, 7, SiteDraining); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale site write: %v", err)
+	}
+	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, "bogus"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bogus state: %v", err)
+	}
+	if _, err := s.SetSiteState(ctx, "node-z", 1, SiteActive); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing site: %v", err)
+	}
+}
+
+func TestRemoveTombstonesAndRecreationTakesTheNextEpoch(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, _, err := s.Ensure(ctx, "computer-r", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(ctx, "computer-r"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(ctx, "computer-r"); err != nil {
+		t.Fatalf("second Remove: %v", err)
+	}
+	if err := s.Remove(ctx, "computer-never"); err != nil {
+		t.Fatalf("Remove of a missing row: %v", err)
+	}
+	p, _ := s.Get(ctx, "computer-r")
+	if p.State != StateRemoved || p.Epoch != 2 {
+		t.Fatalf("tombstone = %+v", p)
+	}
+	p, created, err := s.Ensure(ctx, "computer-r", HomeSiteID)
+	if err != nil || !created || p.State != StatePlaced || p.Epoch != 3 {
+		t.Fatalf("recreated = %+v created=%v err=%v", p, created, err)
+	}
+}

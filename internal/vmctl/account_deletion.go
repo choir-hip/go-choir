@@ -292,6 +292,7 @@ func (r *OwnershipRegistry) DestroyAccountComputers(userID string, now time.Time
 		res.Computers = append(res.Computers, c.ComputerID)
 		res.VMIDs = append(res.VMIDs, c.VMID)
 		res.VMStates++
+		r.releasePlacement(c.ComputerID)
 		log.Printf("vmctl: account deletion destroyed computer %s (%s)", c.ComputerID, c.VMID)
 	}
 	return res, errors.Join(errs...)

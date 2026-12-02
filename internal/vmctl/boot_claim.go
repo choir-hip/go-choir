@@ -166,6 +166,12 @@ func (r *OwnershipRegistry) repeatedInterruptionBoundLocked(own *VMOwnership) bo
 // publish to clear. A start of a computer whose interrupted start is still
 // open is refused: the shield stays until the close ends the process.
 func (r *OwnershipRegistry) spawnClaimed(vmID, kind string, epoch int64, spawn func() (*VMInstanceInfo, error)) (*VMInstanceInfo, error) {
+	// The placement gate (placement_gate.go): every boot, wake, recover,
+	// refresh and resume of an existing computer starts only if its placement
+	// names this site. Nothing is claimed or spawned on a refusal.
+	if err := r.admitPlacementFor(vmID); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	// Every boot, resume and recover of an existing computer spawns here. A
 	// planned host stop's pass hibernates computers and a spawn of one would

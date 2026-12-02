@@ -562,6 +562,10 @@ type VMInstanceInfo struct {
 type OwnershipRegistry struct {
 	mu sync.RWMutex
 
+	// placementGate refuses a start of a computer whose placement does not
+	// name this site (placement_gate.go). nil: no control database.
+	placementGate PlacementGate
+
 	// deployRefreshInFlight reports whether a deploy refresh of the computer is
 	// running (the handler's tracker; SetDeployRefreshInFlight). Hibernate
 	// skips such a computer: the refresh holds the guest's planned-restart
@@ -2659,6 +2663,23 @@ func (r *OwnershipRegistry) resolveDesktopContext(ctx context.Context, userID, d
 	corpusdConfigured := strings.TrimSpace(r.corpusdURL) != ""
 	r.mu.Unlock()
 
+	// The placement row is written in the step that creates the computer,
+	// before anything boots or is reserved (placement_gate.go). With no row
+	// the computer is not created.
+	if err := r.ensurePlacementFor(own); err != nil {
+		r.mu.Lock()
+		delete(r.ownerships, key)
+		delete(r.vmByID, vmID)
+		r.saveLocked()
+		waiters := r.pendingWaiters[key]
+		delete(r.pendingWaiters, key)
+		r.mu.Unlock()
+		for _, ch := range waiters {
+			ch <- nil
+		}
+		return nil, fmt.Errorf("place new computer %s: %w", own.ComputerID, err)
+	}
+
 	// Retained-aware fail-fast before any gateway/credential/boot resource:
 	// a fresh realization has a provably empty store, so the shared planner can
 	// refuse deterministically when the existing chain demands a base whose
@@ -3226,16 +3247,26 @@ func (r *OwnershipRegistry) RemoveOwnership(userID string) error {
 // pair entirely (e.g. after logout). The VM is stopped and the mappings are
 // cleaned up.
 func (r *OwnershipRegistry) RemoveOwnershipForDesktop(userID, desktopID string) error {
+	computerID, err := r.removeOwnershipForDesktop(userID, desktopID)
+	if err == nil {
+		r.releasePlacement(computerID)
+	}
+	return err
+}
+
+// removeOwnershipForDesktop removes the ownership and returns the computer's
+// id ("" when there was none), for the placement to be tombstoned outside r.mu.
+func (r *OwnershipRegistry) removeOwnershipForDesktop(userID, desktopID string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	key := ownershipKey(userID, desktopID)
 	own, ok := r.ownerships[key]
 	if !ok {
-		return nil // already gone, idempotent
+		return "", nil // already gone, idempotent
 	}
 	if err := r.lifecycleConflictLocked(key); err != nil {
-		return err
+		return "", err
 	}
 
 	// Delegate to the real VM manager if available.
@@ -3249,7 +3280,7 @@ func (r *OwnershipRegistry) RemoveOwnershipForDesktop(userID, desktopID string) 
 	delete(r.vmByID, own.VMID)
 	r.saveLocked()
 	log.Printf("vmctl: removed VM %s ownership for user %s desktop %s", own.VMID, userID, own.DesktopID)
-	return nil
+	return stableComputerID(own.UserID, own.DesktopID, own.ComputerID), nil
 }
 
 // MarkUnhealthy marks the VM for the given user's primary desktop as degraded.
@@ -4416,7 +4447,7 @@ func (r *OwnershipRegistry) markRecoveryFailed(vmID string) {
 func IsTransientStartRefusal(err error) bool { return transientStartRefusal(err) }
 
 func transientStartRefusal(err error) bool {
-	if errors.Is(err, errLifecycleBusy) || errors.Is(err, errHostStopping) {
+	if errors.Is(err, errLifecycleBusy) || errors.Is(err, errHostStopping) || errors.Is(err, errPlacementUnavailable) {
 		return true
 	}
 	refusal := RecoveryRefusalFrom(err)

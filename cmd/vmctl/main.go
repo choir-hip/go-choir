@@ -20,6 +20,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/dbcred"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/hostroom"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/routeledger"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
@@ -243,6 +244,7 @@ func main() {
 			log.Fatalf("vmctl: open ComputerVersion route database: %v", err)
 		}
 		defer func() { _ = routeDB.Close() }()
+		var placementStore *placement.Store
 		artifactVerifier := computerversion.NewLocalArtifactContentVerifier(os.Getenv("VMCTL_ARTIFACTS_ROOT"))
 		inputs := computerversion.NewSQLInputCatalog(routeDB, artifactVerifier)
 		ledger := routeledger.NewSQLLedger(routeDB)
@@ -268,6 +270,15 @@ func main() {
 			if err := ledger.EnsureSchema(ctx); err != nil {
 				return fmt.Errorf("initialize route ledger: %w", err)
 			}
+			// Sites and placements (docs/design/multi-host-2026-12-02.md, P1).
+			// Until they are ready vmctl does not serve and its health stays
+			// down, so the deploy's health guard rolls a bad release back; it
+			// never starts with computers it would refuse to boot.
+			store, err := vmctl.InitPlacements(ctx, registry, routeDB, os.Getenv("VMCTL_SITE_ID"))
+			if err != nil {
+				return fmt.Errorf("initialize sites and placements: %w", err)
+			}
+			placementStore = store
 			return nil
 		})
 		stopWait()
@@ -280,9 +291,14 @@ func main() {
 			log.Fatalf("vmctl: initialize ComputerVersion route authority: %v", err)
 		}
 		handler.SetRouteAuthority(authority)
+		siteID := strings.TrimSpace(os.Getenv("VMCTL_SITE_ID"))
+		if siteID == "" {
+			siteID = vmctl.DefaultSiteID
+		}
+		handler.SetPlacements(placementStore, siteID)
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {
-		log.Printf("vmctl: ComputerVersion route authority unavailable (CHOIR_PG_CONTROL_DSN is not configured)")
+		log.Printf("vmctl: ComputerVersion route authority unavailable (CHOIR_PG_CONTROL_DSN is not configured); no placement gate: computers start without a placement (development only; deployed hosts always have the control database)")
 	}
 	// S3: drop memory snapshots of computers that are not hibernated (a
 	// stopped computer cold boots) and interrupted captures, before any

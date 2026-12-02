@@ -97,6 +97,8 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/vmctl/stop", attributedLifecycle(h.HandleStop))
 	s.HandleFunc("/internal/vmctl/remove", attributedLifecycle(h.HandleRemove))
 	s.HandleFunc("/internal/vmctl/list", h.HandleList)
+	s.HandleFunc("/internal/vmctl/placements", h.HandlePlacements)
+	s.HandleFunc("/internal/vmctl/sites/{id}/state", attributedLifecycle(h.HandleSiteState))
 	s.HandleFunc("/internal/vmctl/account/computers", h.HandleAccountComputers)
 	s.HandleFunc("/internal/vmctl/account/stop", attributedLifecycle(h.HandleAccountStop))
 	s.HandleFunc("/internal/vmctl/account/preflight", h.HandleAccountPreflight)
