@@ -92,10 +92,10 @@ for k in ("sysctl", "kernelParams", "nat"):
 wg = x["wg"]
 check("A4 one interface, no peer, key under the hidden secrets directory",
       list(wg) == ["wg-choir"] and wg["wg-choir"]["peers"] == [] and wg["wg-choir"]["privateKeyFile"] == "/var/lib/go-choir/secrets/tunnel/private-key", str(wg))
-check("A6 ingress binds the tunnel address only", x["ingressExec"].endswith("siterelay ingress -bind 10.77.0.1"), x["ingressExec"])
+check("A6 ingress binds the tunnel address only", x["ingressExec"].endswith("siterelay ingress -bind 10.66.0.1"), x["ingressExec"])
 ic = x["ingressConfig"]
 check("A6 ingress may reach loopback and the tunnel only",
-      ic["IPAddressDeny"] == "any" and sorted(ic["IPAddressAllow"]) == ["10.77.0.1/30", "127.0.0.0/8"], str({k: ic.get(k) for k in ("IPAddressDeny", "IPAddressAllow")}))
+      ic["IPAddressDeny"] == "any" and sorted(ic["IPAddressAllow"]) == ["10.66.0.1/30", "127.0.0.0/8"], str({k: ic.get(k) for k in ("IPAddressDeny", "IPAddressAllow")}))
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
     print("FAILED: " + ", ".join(fail)); sys.exit(1)

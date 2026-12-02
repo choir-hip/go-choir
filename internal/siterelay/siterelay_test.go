@@ -377,7 +377,7 @@ func TestGuestSuppliedRelayHeadersNeverReachAHomeService(t *testing.T) {
 
 // 9
 func TestRelayListensOnLoopbackLiteralOnly(t *testing.T) {
-	for _, bad := range []string{"", "0.0.0.0", "::", "[::]", "10.77.0.2", "192.0.2.1", "localhost", "127.0.0.1/8", "8.8.8.8", "::1x"} {
+	for _, bad := range []string{"", "0.0.0.0", "::", "[::]", "10.66.0.2", "192.0.2.1", "localhost", "127.0.0.1/8", "8.8.8.8", "::1x"} {
 		if err := ValidateListenIP(bad); err == nil {
 			t.Errorf("ValidateListenIP(%q) accepted", bad)
 		}
@@ -394,7 +394,7 @@ func TestRelayListensOnLoopbackLiteralOnly(t *testing.T) {
 	if err := ValidateIngressBind("0.0.0.0"); err == nil {
 		t.Error("an ingress bound to the wildcard was accepted")
 	}
-	if err := ValidateIngressBind("10.77.0.1"); err != nil {
+	if err := ValidateIngressBind("10.66.0.1"); err != nil {
 		t.Errorf("tunnel address refused: %v", err)
 	}
 }
@@ -439,7 +439,7 @@ func TestTunnelDownFailsFastWithAClearError(t *testing.T) {
 		"refused": {HomeAddr: "127.0.0.1:1"},
 		// The tunnel blackholes packets: the dial never completes, and
 		// only the bound ends it.
-		"blackhole": {HomeAddr: "10.77.0.1:18084", Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		"blackhole": {HomeAddr: "10.66.0.1:18084", Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}},

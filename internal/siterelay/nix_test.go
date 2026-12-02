@@ -71,7 +71,7 @@ func TestSeamModuleLeavesTheHostFirewallAlone(t *testing.T) {
 	// No wildcard or public address anywhere in the module.
 	for _, a := range regexp.MustCompile(`\b\d+\.\d+\.\d+\.\d+(?:/\d+)?\b`).FindAllString(code, -1) {
 		switch a {
-		case "10.77.0.1", "10.77.0.2", "10.77.0.1/30", "10.77.0.1/32", "127.0.0.0/8", "127.0.0.1", "10.200.0.0/13", "10.208.0.0/13":
+		case "10.66.0.1", "10.66.0.2", "10.66.0.1/30", "10.66.0.1/32", "127.0.0.0/8", "127.0.0.1", "10.200.0.0/13", "10.208.0.0/13":
 		default:
 			t.Errorf("the module names address %s", a)
 		}
@@ -223,7 +223,7 @@ func runRules(t *testing.T, dir string, env map[string]string, arg string) strin
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join("..", "..", "nix", "site-tunnel-rules.sh"), arg)
 	cmd.Env = append(os.Environ(), "STUB_DIR="+dir, "SEAM_IPTABLES="+filepath.Join(dir, "iptables"), "SEAM_WG="+filepath.Join(dir, "wg"),
-		"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR=10.77.0.2",
+		"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR=10.66.0.2",
 		"SEAM_PEER_KEY_FILE="+filepath.Join(dir, "peer-public-key"), "SEAM_PEER_ENDPOINT_FILE="+filepath.Join(dir, "peer-endpoint"))
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -273,7 +273,7 @@ func TestTunnelRulesAdmitOnlyThePeerAndOnlyTheFivePortsAtHome(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.9:51871\n"), 0o600)
 	out := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "18082,18083,18084,18086,18087"}, "start")
 	for _, want := range []string{
-		"rule CHOIR-TUNNEL-IN -s 10.77.0.2/32 -p tcp -m multiport --dports 18082,18083,18084,18086,18087 -j ACCEPT",
+		"rule CHOIR-TUNNEL-IN -s 10.66.0.2/32 -p tcp -m multiport --dports 18082,18083,18084,18086,18087 -j ACCEPT",
 		"rule CHOIR-TUNNEL-UDP -s 192.0.2.9/32 -j ACCEPT",
 		"rule INPUT -p udp --dport 51871 -m comment --comment go-choir-tunnel -j CHOIR-TUNNEL-UDP",
 	} {
@@ -286,7 +286,7 @@ func TestTunnelRulesAdmitOnlyThePeerAndOnlyTheFivePortsAtHome(t *testing.T) {
 		t.Errorf("DROP is not after the accepts:\n%s", out)
 	}
 	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	if !strings.Contains(string(calls), "wg set wg-test peer PEERKEY= allowed-ips 10.77.0.2/32 endpoint 192.0.2.9:51871 persistent-keepalive 25") {
+	if !strings.Contains(string(calls), "wg set wg-test peer PEERKEY= allowed-ips 10.66.0.2/32 endpoint 192.0.2.9:51871 persistent-keepalive 25") {
 		t.Errorf("the peer is not configured with its one allowed address:\n%s", calls)
 	}
 	// A second start changes nothing (idempotent), and stop removes everything.
@@ -304,7 +304,7 @@ func TestTunnelRulesOnASiteOpenNoTCPPortFromTheTunnel(t *testing.T) {
 	dir := setupStubs(t)
 	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("PEERKEY=\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.1:51871\n"), 0o600)
-	out := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "", "SEAM_PEER_ADDR": "10.77.0.1"}, "start")
+	out := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "", "SEAM_PEER_ADDR": "10.66.0.1"}, "start")
 	if strings.Contains(out, "-p tcp") {
 		t.Errorf("a site accepts TCP from the tunnel:\n%s", out)
 	}
@@ -320,7 +320,7 @@ func TestTunnelRulesRefuseAnEndpointThatIsNotIPv4Port(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte(ep+"\n"), 0o600)
 		cmd := exec.Command("bash", filepath.Join("..", "..", "nix", "site-tunnel-rules.sh"), "start")
 		cmd.Env = append(os.Environ(), "STUB_DIR="+dir, "SEAM_IPTABLES="+filepath.Join(dir, "iptables"), "SEAM_WG="+filepath.Join(dir, "wg"),
-			"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR=10.77.0.2",
+			"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR=10.66.0.2",
 			"SEAM_PEER_KEY_FILE="+filepath.Join(dir, "peer-public-key"), "SEAM_PEER_ENDPOINT_FILE="+filepath.Join(dir, "peer-endpoint"))
 		if out, err := cmd.CombinedOutput(); err == nil {
 			t.Errorf("endpoint %q accepted:\n%s", ep, out)

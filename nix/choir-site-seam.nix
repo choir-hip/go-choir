@@ -119,12 +119,12 @@ in
     };
     homeAddress = lib.mkOption {
       type = lib.types.str;
-      default = "10.77.0.1";
+      default = "10.66.0.1";
       description = "Home's address inside the tunnel. Outside every guest pool and every host network (vmmanager's allocator ranges).";
     };
     siteAddress = lib.mkOption {
       type = lib.types.str;
-      default = "10.77.0.2";
+      default = "10.66.0.2";
       description = "The site's address inside the tunnel.";
     };
     peerDir = lib.mkOption {

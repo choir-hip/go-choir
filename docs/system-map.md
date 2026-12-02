@@ -28,7 +28,7 @@ not released [6][CH].
   placement names this host; nothing else reads them yet (station P1,
   `design/multi-host-2026-12-02.md`).
 - The home seam (station N2, built, not deployed): a WireGuard tunnel between
-  the hosts (`wg-choir`, 10.77.0.1 home, 10.77.0.2 site), the **ingress** on
+  the hosts (`wg-choir`, 10.66.0.1 home, 10.66.0.2 site), the **ingress** on
   Node B (the tunnel address, ports 18082, 18083, 18084, 18086, 18087) and
   the **relay** a site runs (127.0.0.1 at 8082, 8083, 8084, 8086, 8087, where
   the per-tap NAT already sends a guest's calls). The relay signs each call
