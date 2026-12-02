@@ -496,3 +496,15 @@ one; pushes to lane branches run CI too, so a lane is checked as it is
 worked and a lane that lands unchanged can reuse its own green run. The
 deploy stays reachable only from main. Given to the builder of lane
 actions-lander the same hour.
+
+## 2026-12-02
+
+- Owner: "Yes, the alert mails arrived." Settles the one open term of the
+  host alerts proof: the five mails of 2026-12-01 reached the inbox.
+- Owner: "Yes multihost goes before app work." A ruling: multi-host (more
+  server hosts and the Mac as a workstation host) comes after the
+  infrastructure work and before the app phase. Recorded in the campaign.
+- Owner: "Choir-ip.com (hosting Mike) is down". It is down because the lead
+  stopped Mike's stack on Node A on 2026-12-01 at about 19:58Z, on the
+  owner's words of that day ("We can temporarily turn Mike off; downtime is
+  worth accelerating the cutover"). Nothing was deleted.
