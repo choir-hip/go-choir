@@ -678,7 +678,8 @@ run_mat "$src" "$d/rel"; rc=$?
 
 fi
 # --- wiring in nix/node-b.nix (text assertions) ---------------------------------------
-nix="$here/../nix/node-b.nix"
+# The site module holds the lines that make a host run computers (station N1); the checks read it with node-b.nix.
+nix=$(mktemp); cat "$here/../nix/node-b.nix" "$here/../nix/choir-site.nix" >"$nix"
 grep -qE '^\s*snapshotReleaseRetain = (true|false);' "$nix" && ok "nix: snapshotReleaseRetain is a let-binding" || bad "nix: the snapshotReleaseRetain let-binding is missing"
 grep -E 'ReadOnlyPaths' "$nix" | grep -q 'guest-releases' && ok "nix: vmctl reads guest-releases read-only" || bad "nix: guest-releases is not in vmctl's ReadOnlyPaths"
 grep -q 'd /var/lib/go-choir/guest-releases 0755 root root -' "$nix" && ok "nix: the tmpfiles rule" || bad "nix: the tmpfiles rule for guest-releases is missing"
@@ -687,12 +688,12 @@ grep -q 'systemd.services.go-choir-guest-release-retention' "$nix" && grep -q 's
 grep -q 'guestReleaseDedupe' "$nix" && grep -q 'go-choir-guest-release-dedupe' "$nix" && ok "nix: the dedupe tool is wired" || bad "nix: the dedupe tool is not wired"
 grep -q 'guestReleaseRetention' "$nix" && grep -c 'guestReleaseRetention' "$nix" | grep -qE '^[3-9]' && ok "nix: the disk retention sweep calls it" || bad "nix: diskRetentionSweep does not call the release retention"
 
-grep -q 'VM_SNAPSHOT_RELEASE_RETAIN=${if snapshotReleaseRetain then "on" else "off"}' "$nix" && grep -q 'VM_GUEST_RELEASES_DIR=/var/lib/go-choir/guest-releases' "$nix" && grep -q 'VM_GUEST_RELEASE_SUPPORT_WINDOW=168h' "$nix" && grep -q 'VM_GUEST_RELEASE_LINK=/var/lib/go-choir/guest"' "$nix" && ok "nix: vmctl's four release variables follow the one switch" || bad "nix: the vmctl release env lines are missing"
+grep -q 'VM_SNAPSHOT_RELEASE_RETAIN=${if cfg.snapshotReleaseRetain then "on" else "off"}' "$nix" && grep -q 'VM_GUEST_RELEASES_DIR=/var/lib/go-choir/guest-releases' "$nix" && grep -q 'VM_GUEST_RELEASE_SUPPORT_WINDOW=168h' "$nix" && grep -q 'VM_GUEST_RELEASE_LINK=/var/lib/go-choir/guest"' "$nix" && ok "nix: vmctl's four release variables follow the one switch" || bad "nix: the vmctl release env lines are missing"
 
 grep -E 'ReadOnlyPaths' "$nix" | grep -q 'guest-bases' && grep -q 'd /var/lib/go-choir/guest-bases 0755 root root -' "$nix" && ok "nix: guest-bases exists (tmpfiles) and vmctl reads it read-only" || bad "nix: guest-bases is not wired for vmctl"
 
 grep -q 'VM_GUEST_LAYERED_COMPUTERS=' "$nix" && grep -q 'VM_GUEST_LAYERED_RELEASE_LINK=/var/lib/go-choir/guest-layered"' "$nix" && grep -qE '^\s*guestLayeredComputers = \[ "\*" \];' "$nix" && ok "nix: the layered ring selector names every computer (the S3 flip)" || bad "nix: the layered ring selector is missing or not set to every computer"
-grep -q 'VM_GUEST_TOOL_PROFILE=${guestToolProfile}' "$nix" && grep -q 'VM_GUEST_TOOLS_DIR=/var/lib/go-choir/guest-tools"' "$nix" && grep -qE '^\s*guestToolProfile = "toolchain=\*;office=\*;browser=\*;delegate=\*";' "$nix" && grep -qE '^\s*claudeDelegateComputers = ' "$nix" \
+grep -q 'VM_GUEST_TOOL_PROFILE=${cfg.guestToolProfile}' "$nix" && grep -q 'VM_GUEST_TOOLS_DIR=/var/lib/go-choir/guest-tools"' "$nix" && grep -qE '^\s*guestToolProfile = "toolchain=\*;office=\*;browser=\*;delegate=\*";' "$nix" && grep -qE '^\s*claudeDelegateComputers = ' "$nix" \
 	&& grep -E 'ReadOnlyPaths' "$nix" | grep -q 'guest-tools' && grep -q 'd /var/lib/go-choir/guest-tools 0755 root root -' "$nix" \
 	&& ok "nix: the tool layer profile and guest-tools are wired for vmctl" || bad "nix: the tool layer profile or guest-tools wiring is missing"
 grep -q 'system.activationScripts.go-choir-guest-release-layered' "$nix" && grep -q 'guestImageLayered' "$nix" && ok "nix: the layered image is a second release and a second link, never the guest link" || bad "nix: the layered release activation is missing"
@@ -708,5 +709,6 @@ grep -qE '(^|[^a-z])grep ' "$here/node-b-guest-release-materialize" && ! printf 
 grep -qE 'systemd-run' "$here/node-b-guest-release-materialize" && ! printf '%s' "$mat_path" | grep -q 'pkgs.systemd' && missing="$missing systemd-run"
 [ -z "$missing" ] && ok "nix: the materialize wrapper's PATH has every tool the script calls" || bad "nix: the materialize wrapper's PATH lacks:$missing"
 
+rm -f "$nix"
 echo "node-b-guest-release-retention tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

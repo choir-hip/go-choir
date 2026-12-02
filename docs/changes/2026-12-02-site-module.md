@@ -1,0 +1,10 @@
+---
+date: 2026-12-02
+title: The lines that let a host run computers are a module two hosts can import
+class: red
+---
+What: `nix/choir-site.nix` holds what makes a host able to run computers, taken out of `nix/node-b.nix`: the VM slice and `system.slice` protection, vmctl's unit (hardening, capabilities, delegate, state directory, the Firecracker, jailer and guest-image environment), the three guest-release activation scripts, the guest-release and state directories, the KVM posture (nested off, halt polling, `/dev/kvm` mode, KSM off). The host's own parts are parameters: `isHome`, `siteId`, `vmctl.exec`, the units vmctl waits for, its credentials, hidden paths, and the head and tail of its environment (Node B's policy and per-computer lists stay in `node-b.nix`). A site that is not home also gets its state directories, a generated host-internal token and, when named, a site signing key generated on the host at first boot. `nix/choir-site-pins.nix` puts a second host on Node B's kernel (`nixpkgs-kernel`, 6.18.57) and Firecracker (1.17.0, built from Node B's base nixpkgs, so the same store paths); it asserts that `flake.nix` still says the same.
+Why: multi-host station N1 (docs/design/multi-host-2026-12-02.md). Node A must run the same lines as Node B, and a warm move needs identical kernel and Firecracker.
+Proof: `nix eval --raw .#nixosConfigurations.go-choir-b.config.system.build.toplevel.drvPath` is byte-identical before and after (same dirty-tree revision on both sides: `build_commit` is the revision, so a clean tree before and a new commit after cannot be compared). Node A's build is in the private repository's record. Not proved on a running host: vmctl without a control database has not been started on Node A.
+Replaced: the same lines inside `nix/node-b.nix`. `flake.nix` is untouched on purpose: it is on the guest floor, and any edit moves the floor digest (every computer cold boots once); the pins are repeated in `choir-site-pins.nix` with an assertion instead, and `flake.nix` should import them from there the next time it changes.
+Undo: revert this commit. Node A's branch `choir-site` in the private repository is not deployed.
