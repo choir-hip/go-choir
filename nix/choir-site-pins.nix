@@ -22,7 +22,13 @@
 { lib, pkgs, choirNixpkgsKernel, choirNixpkgsBase, ... }:
 let
   system = pkgs.stdenv.hostPlatform.system;
-  flakeText = builtins.readFile ../flake.nix;
+  # Exact lines of flake.nix, whole and trimmed: a comment or a substring of
+  # another binding does not match.
+  flakeLines = map lib.trim (lib.splitString "\n" (builtins.readFile ../flake.nix));
+  flakeHasLine = l: lib.elem l flakeLines;
+  # The revisions go-choir's own flake.lock pins, read from the lock file.
+  lock = builtins.fromJSON (builtins.readFile ../flake.lock);
+  lockedRev = input: lock.nodes.${lock.nodes.root.inputs.${input}}.locked.rev;
 
   floor =
     let f = lib.fileContents ./kernel-security-floor;
@@ -72,17 +78,19 @@ in
       message = "choir kernel ${kernelPackages.kernel.version} is below the ${floor} security floor (nix/kernel-security-floor)";
     }
     {
-      assertion = lib.hasInfix "(import nixpkgs-kernel { system = sys; }).linuxPackages_6_18" flakeText;
-      message = "flake.nix no longer pins the host kernel to linuxPackages_6_18 from nixpkgs-kernel: nix/choir-site-pins.nix must follow it, or the two hosts diverge.";
-    }
-    {
-      assertion = lib.all (s: lib.hasInfix s flakeText) [
+      assertion = lib.all flakeHasLine [
+        "mkChoirKernelPackages = sys: (import nixpkgs-kernel { system = sys; }).linuxPackages_6_18;"
         ''version = "${release.version}";''
         ''hash = "${release.hash}";''
         ''cargoHash = "${release.cargoHash}";''
         ''choirFirecrackerBelow = "${below}";''
+        "if p.lib.versionAtLeast p.firecracker.version choirFirecrackerRelease.version then p.firecracker"
       ];
-      message = "flake.nix pins another Firecracker than nix/choir-site-pins.nix (${release.version}, below ${below}): the two hosts must run the same VMM; change both.";
+      message = "flake.nix no longer has the exact kernel and Firecracker binding lines nix/choir-site-pins.nix repeats (linuxPackages_6_18 from nixpkgs-kernel; Firecracker ${release.version}, its hashes, below ${below}): the two hosts must run the same kernel and VMM; change both.";
+    }
+    {
+      assertion = lockedRev "nixpkgs-kernel" == choirNixpkgsKernel.rev && lockedRev "nixpkgs" == choirNixpkgsBase.rev;
+      message = "the nixpkgs-kernel or nixpkgs this host was given (${choirNixpkgsKernel.rev}, ${choirNixpkgsBase.rev}) is not the one go-choir's flake.lock pins (${lockedRev "nixpkgs-kernel"}, ${lockedRev "nixpkgs"}): the host would get another kernel or Firecracker than Node B.";
     }
     {
       assertion = pkgs.firecracker.version == release.version && pkgs.pkgsStatic.firecracker.version == release.version;
@@ -93,4 +101,11 @@ in
       message = "host Firecracker ${pkgs.firecracker.version} is not below ${below}.";
     }
   ];
+
+  # What these assertions still cannot check: that flake.nix's modules apply
+  # nothing else to Node B's kernel or VMM (a patch, a config option, another
+  # overlay); that the two lines above are the ones flake.nix actually uses
+  # rather than dead code; that a build of the importing host's nixpkgs
+  # accepts a 6.18 kernel (the build does, or does not). A reviewer of any
+  # change to flake.nix's kernel or Firecracker lines reads this file too.
 }
