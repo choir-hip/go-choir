@@ -1,11 +1,21 @@
 # The service VM kind
 
-Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main c10d7da6d on 2026-11-28, revised after a five-member panel (all REVISE, all keep option C, section "Panel reading, 2026-11-28"); not yet read by the owner, whom station I4 of definitions/choir-infrastructure-after-exact-2026-11-28.md names as the next reader
+Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main c10d7da6d on 2026-11-28, revised after a five-member panel (all REVISE, all keep option C, section "Panel reading, 2026-11-28"), and revised again on 2026-12-02 for the owner's rulings of 2026-12-01 and 2026-12-02; the owner has answered three of its four questions and not yet accepted the design
 
 Station I4 of [infrastructure after Exact](../definitions/choir-infrastructure-after-exact-2026-11-28.md),
 read with [the start facts](../evidence/infrastructure-start-facts-2026-11-28.md),
 [the ontology](../computer-ontology.md) and
 [the resource fabric](resource-fabric-2026-10-31.md). Nothing here is built.
+
+**Revised 2026-12-02** for the owner's rulings (recorded in the mission's
+`owner_rulings`): the lander does not run on Node B, and landings now verify
+on GitHub Actions, so the lander is no longer a tenant; the tenants are the
+builder, then Mike; services are for the platform only, with user apps a
+later attachment that needs no redesign (section 2, `principal`); network
+reach is strict (default accepted 2026-12-01); computers and services will
+move between hosts, and desktops will be hosts. Placement, moving a service
+and the host contract are in [multi-host](multi-host-2026-12-02.md), which
+supersedes this document's old section 9.
 
 The owner (2026-11-27): "we can run arbitrary VMs inside the choir platform,
 including builder and lander, or utilities like podcast transcription or
@@ -42,7 +52,14 @@ explicitly and never fall through to a computer default.
 
 **The limit case.** Many users' paid apps need an owner act on a tape and a
 payment, not a nix file. The record's `principal` is `platform` only, so that
-step later adds a new value, not a new kind.
+step later adds a new value, `computer:<ComputerID>`, not a new kind. That
+value brings: placement checked against that computer's owner's trust
+([multi-host](multi-host-2026-12-02.md), section 5); secrets from the
+per-computer vault; network reach granted by the owner's act on that
+computer's tape; cost charged to that owner; and declaration by that act
+instead of a commit on main. The record, the launch path, the moves and the
+accounting stay as they are (owner, 2026-12-01: "just make it correctly
+abstracted for such capabilities to come later seamlessly").
 
 **Docs this changes, once the owner accepts it:**
 - The ontology gains a "service VM" term beside host and platform computer.
@@ -79,19 +96,22 @@ user (`internal/vmctl/ownership.go:851`) and keys rows by user and desktop
 | Field | Meaning |
 |---|---|
 | `name` | `[a-z][a-z0-9-]{1,30}`; the VM id and state directory are `service-<name>` (a valid jailer id, `internal/vmmanager/confinement.go:253`) |
-| `principal` | `platform`, the only value now |
+| `principal` | `platform`, the only value now; `computer:<ComputerID>` later, for a person's app |
+| `site` | where it may run: a site id or a site class; the placer writes its placement in the shared `placements` table ([multi-host](multi-host-2026-12-02.md), section 2) |
 | `image` | kernel, initrd, root, store disk and kernel parameters, with their digest; every field required |
 | `vcpu`, `mem_mib`, `disk_gib` | from the catalog; disk grows only (`internal/vmmanager/manager.go:3385-3395` only grows), so a shrink is refused |
+| `persistence` | `cache` (not backed up; may be dropped) or `kept` (backed up off the host; moved with a file manifest as its continuity proof) |
 | `catalog_desired`, `operator_stop` | the catalog says running; an operator stop overrides it and persists across reloads and deploys until an operator start; removing an entry stops the service |
 | `state`, `stopped_by`, `epoch`, `boot_claim`, `crashes`, `hold` | the same meanings as on a computer row, in service-owned code |
 | `guest_url` | this boot's guest address, as for a computer (`internal/vmmanager/manager.go:1190`); allocation can hand back a different subnet at each boot (`:727-742`) |
 | `image_running`, `image_pending`, `image_last_good` | digests, for the move and its rollback |
 | `disk_generation` | a removed and re-added name adopts its old disk only if this matches; otherwise it refuses until an operator deletes the disk |
 
-**The catalog.** `nix/node-b.nix` declares `services.<name>` and writes one
-read-only file. vmctl reads that file at start from a path set per host
-(`VMCTL_SERVICE_CATALOG`), so Node A gets its own catalog at I7. An empty
-catalog is data, not a switch: the kind's code always runs.
+**The catalog.** The shared site module declares `services.<name>` and
+writes one read-only file. vmctl reads that file at start from a path set per
+host (`VMCTL_SERVICE_CATALOG`). The home's vmctl places each entry on a site
+its `site` field allows; a site's vmctl runs only what is placed on it. An
+empty catalog is data, not a switch: the kind's code always runs.
 
 **Who may create one:** a commit on main, through CI and the deploy gate.
 **Who may start or stop one:** a host caller of `/internal/vmctl/services/...`,
@@ -123,9 +143,9 @@ defaulted:
   disk is written.
 
 **Every boot is cold**, with no memory snapshot. **A crash restart never
-resumes work**: what ran inside is gone. The lander's boot writes a nonzero
-`EXIT` line, bound to the run and boot, for every run that has none, so
-`scripts/land` reads a failure rather than a lost VM (`scripts/land:426-441`).
+resumes work**: what ran inside is gone. Each tenant's boot marks every job
+it finds unfinished as failed before it accepts new work, so a caller reads a
+failure rather than a lost VM.
 **A planned restart resumes nothing**, and there is no marker. Today `StopVM`
 kills (`internal/vmmanager/manager.go:1323-1340`,
 `receipts.go:56`). A graceful stop is new code: a guest shutdown request, a
@@ -156,7 +176,7 @@ fence); vmctl stops it gracefully and boots the new image; a boot that fails
 health returns to `image_last_good`. A busy service is never killed for an
 image; an operator can force it.
 
-The probe has no work and needs no drain; the drain arrives with the lander.
+The probe has no work and needs no drain; the drain arrives with the builder.
 **It is never reaped as idle**; pressure is the one exception (section 7).
 
 **A wedge** is the computers' evidence, the port refusing connections for the
@@ -224,20 +244,25 @@ The computers' constructor stays byte for byte as it is.
   (`:196-199`); keep the host-to-guest DNAT for health and ssh.
 - DNS and egress, per service. The probe has neither: no DNS rules (`:587-591`,
   `:200-204`) and no per-tap accept in `CHOIR-GUEST-TAPS` (`:171-174`), so it
-  has no route out. The lander's reach is decided at I6 from its real
-  dependencies (the Go module proxy, perhaps nothing else), inside the
+  has no route out. The builder's reach is decided from its real
+  dependencies (the Nix binary cache, perhaps nothing else), inside the
   existing egress floor (`internal/vmmanager/guest_egress.go:11-29`).
 
 This changes a guest security surface (`nix/guest-security-surfaces.txt:120`).
 Node B enforces the epoch gate (`nix/node-b.nix:142,3303`).
 
-**Secrets.** There is no vault. The gap: a later tenant's secret can only come
-from a host file that the owner places, handed in on a read-only disk at each
-boot, with no rotation or audit. The vault missions own that fix. The probe
-and the lander need no secret.
+**Secrets, the gap.** A tenant's secret handed in on a read-only disk at
+each boot has no rotation or audit. The probe and the builder need none.
 
-**Persistence.** `service-<name>/data.img` survives restarts and deploys,
-is not backed up, and is wiped only by an operator act.
+**Persistence.** `service-<name>/data.img` survives restarts and deploys
+and is wiped only by an operator act. A `cache` disk is not backed up. A
+`kept` disk (Mike's database) is backed up off the host and moves with a
+manifest of every file's path, size and SHA-256, equal before and after.
+
+**Secrets.** Both vaults are missions to author now (owner, 2026-12-01: "The
+vault is key infra. Choir needs that too anyway. Both vaults."). Until the
+platform's vault exists, a tenant's secret comes only from a host file the
+owner places.
 
 ## 7. Resource accounting
 
@@ -259,38 +284,41 @@ So "people's computers win" holds only with these rules:
 - **Shared pools.** The same subnets (`internal/vmmanager/manager.go:727-742`)
   and disk floor as people's computers.
 
-The lander's budget is measured, not assumed: available memory less the floor,
+Each tenant's budget is measured, not assumed: available memory less the floor,
 the nightly backup (up to 12 GiB, `nix/node-b.nix:447`) and the computers'
 use.
 
 ## 8. The tenants
 
-**The lander (I6)** is Node A's runner rewritten for Firecracker. It has git,
-Go, PostgreSQL 17 with pgvector, sshd for one user and a bare mirror as its
-checkout's origin, and it holds no login or token. Its disk holds the mirror,
-worktrees and caches, and it keeps the existing rule that cleans the cache at
-85% (`scripts/land:357`). `scripts/land` changes only `LAND_VM` and
-`LAND_VM_MIRROR` (`:413-415`); the push to main stays on the Mac. I6 also
-brings the drain endpoint, per-VM disk sizing, the lander's egress, and a
-host ssh relay with a pinned host key and a key that may run only the relay
-(a new host credential with its own security entry).
+The lander is no longer a tenant. Landings verify on GitHub Actions by
+default (`docs/changes/2026-12-01-land-verify-on-actions.md`), and the owner
+does not want it on Node B (2026-12-01: "I don't think we should run the
+lander on node b. Not if we don't have to"). The agents guest on Node A or
+the Mac is the fallback, at the lead's judgment.
 
-**The Nix builder (later)** adds a signing key (the vault gap made real),
-inbound ssh from Node B's nix daemon and a store disk worth keeping; Node B
-must still build alone (I8). **Mike (later)** adds a database of real data, so
-a backed-up disk; secrets; an inbound proxy route for people's traffic; and an
-unknown memory need (I9, N6).
+**The Nix builder (first tenant)** adds a signing key (the vault gap made
+real), inbound ssh from Node B's nix daemon and a store disk that is `cache`;
+it runs on Node A, and Node B must still build alone (I8).
+
+**Mike (second tenant)** adds a database of real data, so a `kept` disk;
+secrets; an inbound route from the edge for its own hostname; and an unknown
+memory need (I9). Mike's three workstations are kept and migrated with
+continuity shown (owner, 2026-12-01); where they run meanwhile is decision D5
+of [multi-host](multi-host-2026-12-02.md). Long term Mike is an app agent
+inside a person's Choir computer (owner, 2026-12-01), so nothing in its
+service form has to survive.
 
 ## 9. A second host
 
-At I7 Node A has its own catalog path and `services.json`; a service lives on
-one host and nothing moves. Left to the second-host design: a host field,
-placement, moving or failover, cross-host lookup, the host key.
+Cut on 2026-12-02. Placement, moving a service between hosts, the host
+contract and desktop hosts are in [multi-host](multi-host-2026-12-02.md),
+sections 2, 3 and 9.3. A service moves by the same steps as a computer, with
+no marker.
 
 ## 10. The smallest build that proves it
 
-I5 is the health probe only; ssh, the lander, the drain and disk sizing are
-I6. Failure cases are written first and land with the code that passes them.
+I5 is the health probe only; the drain, disk sizing and the builder's
+reach come with the builder (I8). Failure cases are written first and land with the code that passes them.
 No computer contract is weakened; new behavior gets new cases.
 
 | # | The test fails if |
@@ -366,20 +394,18 @@ memory back.
 ## 12. Not known, and the owner's questions
 
 **Not known:** whether a non-guest image boots under the jailer; the
-lander's real memory, disk and egress needs; which VM landings use today (I0).
+builder's real memory, disk and egress needs.
 
 **Engineering defaults, not owner questions:** only a commit on main declares
-a service; service disks are unbacked cache, wiped only by an operator act;
-the probe has no egress.
+a service; service disks are `cache` unless the catalog says `kept`, and are
+wiped only by an operator act; the probe has no egress.
 
-**The owner's questions:**
-1. May the lander run on Node B, the production host, before Node A runs
-   vmctl? Default: no. Only the probe runs on Node B, and the lander waits for
-   I7. If the owner says yes, it runs only under a measured budget, with the
-   stop-before-reclaim order.
-2. Is anything built now for users' paid apps? Default: no; `principal` stays
-   `platform`.
-3. May any tenant that is not the platform's own, or any service, get wider
-   egress than its stated dependencies? Default: no.
-4. Is the design accepted (station I4's owner reading)? Default: nothing in I5
-   starts until it is.
+**The owner's questions,** with the answers of 2026-12-01:
+1. May the lander run on Node B? **Answered: no.** Landings verify on GitHub
+   Actions; the lander is not a tenant.
+2. Is anything built now for users' paid apps? **Answered: no, but
+   abstracted** so they attach later ("The frame", "The limit case").
+3. May any service get wider egress than its stated dependencies?
+   **Answered: no** (the default, accepted 2026-12-01: strict reach).
+4. Is the design accepted (station I4's owner reading)? Open. Default:
+   nothing in I5 starts until it is.
