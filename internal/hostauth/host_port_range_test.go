@@ -18,24 +18,27 @@ import (
 // default and in the deployed VM_HOST_BASE_PORT.
 func TestCredentialPortsNeverInGuestHostPortRange(t *testing.T) {
 	bases := map[string]int{"vmmanager default": vmmanager.DefaultManagerConfig().HostBasePort}
-	// VM_HOST_BASE_PORT is set in the site module (station N1) and could be
-	// set again in the host's own environment head or tail in node-b.nix:
-	// both files are read, so neither can bypass the check.
+	// VM_HOST_BASE_PORT is owned by the site module (station N1, the file
+	// that sets it for every host that runs computers): it must set it. The
+	// host's own file may override it in its environment head or tail, and
+	// then that value is checked too; no override is fine.
 	re := regexp.MustCompile(`"VM_HOST_BASE_PORT=(\d+)"`)
-	found := 0
-	for _, f := range []string{"nix/choir-site.nix", "nix/node-b.nix"} {
-		nix, err := os.ReadFile("../../" + f)
+	for _, f := range []struct {
+		path     string
+		required bool
+	}{{"nix/choir-site.nix", true}, {"nix/node-b.nix", false}} {
+		nix, err := os.ReadFile("../../" + f.path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, sub := range re.FindAllSubmatch(nix, -1) {
-			n, _ := strconv.Atoi(string(sub[1]))
-			bases[f+" VM_HOST_BASE_PORT="+string(sub[1])] = n
-			found++
+		m := re.FindAllSubmatch(nix, -1)
+		if f.required && len(m) == 0 {
+			t.Fatalf("%s (the owner of the host port base) sets no VM_HOST_BASE_PORT", f.path)
 		}
-	}
-	if found == 0 {
-		t.Fatal("neither nix/choir-site.nix nor nix/node-b.nix sets VM_HOST_BASE_PORT")
+		for _, sub := range m {
+			n, _ := strconv.Atoi(string(sub[1]))
+			bases[f.path+" VM_HOST_BASE_PORT="+string(sub[1])] = n
+		}
 	}
 	if len(hostauth.DefaultPortsForTest) == 0 {
 		t.Fatal("no credential ports")

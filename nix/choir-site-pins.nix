@@ -19,7 +19,7 @@
 # Arguments, from the importing flake's specialArgs:
 #   choirNixpkgsKernel  go-choir's input nixpkgs-kernel
 #   choirNixpkgsBase    go-choir's input nixpkgs
-{ lib, pkgs, choirNixpkgsKernel, choirNixpkgsBase, ... }:
+{ config, lib, pkgs, choirNixpkgsKernel, choirNixpkgsBase, ... }:
 let
   system = pkgs.stdenv.hostPlatform.system;
   # Exact lines of flake.nix, whole and trimmed: a comment or a substring of
@@ -93,6 +93,16 @@ in
       message = "the nixpkgs-kernel or nixpkgs this host was given (${choirNixpkgsKernel.rev}, ${choirNixpkgsBase.rev}) is not the one go-choir's flake.lock pins (${lockedRev "nixpkgs-kernel"}, ${lockedRev "nixpkgs"}): the host would get another kernel or Firecracker than Node B.";
     }
     {
+      # The effective packages are the intended ones, not merely ones of the
+      # same version: an overlay, patch, mkForce or different-hash override
+      # anywhere else on the importing host changes the store path.
+      assertion = config.boot.kernelPackages.kernel.outPath == kernelPackages.kernel.outPath
+        && pkgs.firecracker.outPath == (mk base).outPath
+        && pkgs.pkgsStatic.firecracker.outPath == (mk base.pkgsStatic).outPath
+        && pkgs.firecracker.src.outputHash == release.hash;
+      message = "the effective kernel or Firecracker (kernel ${config.boot.kernelPackages.kernel.version}, VMM ${pkgs.firecracker.version}, source hash ${pkgs.firecracker.src.outputHash or "none"}) is not the one nix/choir-site-pins.nix pins (kernel ${kernelPackages.kernel.version}, VMM ${release.version}, source hash ${release.hash}): another module, overlay, patch or override has replaced it, and a warm move between hosts would break.";
+    }
+    {
       assertion = pkgs.firecracker.version == release.version && pkgs.pkgsStatic.firecracker.version == release.version;
       message = "the host Firecracker (${pkgs.firecracker.version}) and the static jailer build (${pkgs.pkgsStatic.firecracker.version}) must both be ${release.version}.";
     }
@@ -102,10 +112,16 @@ in
     }
   ];
 
-  # What these assertions still cannot check: that flake.nix's modules apply
-  # nothing else to Node B's kernel or VMM (a patch, a config option, another
-  # overlay); that the two lines above are the ones flake.nix actually uses
-  # rather than dead code; that a build of the importing host's nixpkgs
-  # accepts a 6.18 kernel (the build does, or does not). A reviewer of any
-  # change to flake.nix's kernel or Firecracker lines reads this file too.
+  # What these assertions still cannot check: that the flake.nix lines they
+  # find are live code rather than a dead line (a binding flake.nix never
+  # uses would satisfy them); that flake.nix's modules apply nothing else to
+  # Node B's kernel or VMM (an extra overlay, a patch, a config option, a
+  # same-version different-hash override on Node B's side: the checks above
+  # compare this host's packages to this file's recipe, and this file's
+  # recipe to flake.nix's text, never Node B's built packages); that a build
+  # of the importing host's nixpkgs accepts a 6.18 kernel (the build does, or
+  # does not). A reviewer of any change to flake.nix's kernel or Firecracker
+  # lines reads this file too, and compares the two store paths printed by
+  # `nix eval .#nixosConfigurations.go-choir-b.pkgs.firecracker.outPath`
+  # (go-choir) and the same attribute of the importing host.
 }
