@@ -633,6 +633,11 @@ let
   # gate as root. The gate accepts three verbs (receipt, prebuild, deploy)
   # with typed values and runs the deploy program read from a commit on main.
   ciDeployKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHR2N41wH+Uw3BFTbgThe4f4PGnODEcm6nVI6aPN2ugf github-actions-deploy@go-choir";
+  # The replacement deploy key (2026-12-02). Its private half exists only as
+  # the OVH_DEPLOY_SSH_KEY secret of the GitHub environment "production",
+  # which GitHub gives only to runs on main. Both keys are accepted until a
+  # deploy has succeeded with the new one; then ciDeployKey above is removed.
+  ciDeployKeyNext = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE7iua6bFECMzTk6SP6Xg+rgkqJtJQ+arx+2dlUV0MKJ github-actions-deploy-2026-12@go-choir";
   ciDeployGate = pkgs.writeShellScript "go-choir-ci-deploy-gate"
     (builtins.readFile ../scripts/node-b-ci-gate);
   ciDeployForcedCommand = pkgs.writeShellScript "go-choir-ci-deploy-forced-command" ''
@@ -687,6 +692,7 @@ in
     useDefaultShell = true;
     openssh.authorizedKeys.keys = [
       ''restrict,command="${ciDeployForcedCommand}" ${ciDeployKey}''
+      ''restrict,command="${ciDeployForcedCommand}" ${ciDeployKeyNext}''
     ];
   };
   security.sudo.extraRules = [
