@@ -1380,6 +1380,8 @@ jobs:
 
   deploy-impact:
     name: Detect Staging Deploy Impact
+    # Deploy secrets live in this environment, which GitHub gives only to runs on main.
+    environment: production
     runs-on: ubuntu-latest
     needs: plan
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.plan.outputs.non_docs == 'true'
@@ -1526,6 +1528,8 @@ jobs:
 
   prebuild-staging:
     name: Prebuild Deploy Artifacts (Node B)
+    # Deploy secrets live in this environment, which GitHub gives only to runs on main.
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Latency-hiding only: nix build is pure and writes only to the Node B
@@ -1579,6 +1583,8 @@ jobs:
 
   deploy-staging:
     name: Deploy to Staging (Node B)
+    # Deploy secrets live in this environment, which GitHub gives only to runs on main.
+    environment: production
     runs-on: ubuntu-latest
     # Own lane: a running deploy is never cancelled — killing a deploy
     # mid-refresh is more dangerous than deploying a stale commit (a newer
