@@ -44,3 +44,4 @@ land-conditional .github/scripts/*-test only when the change touches .github/ (G
 land-conditional scripts/go-test-runtime-shards only when agentcore and textureowner are both changed importers and not --local (SHARD=1, line 224)
 land-conditional scripts/go-test-with-timing only when agentcore and textureowner are both changed importers and not --local (SHARD=1, line 224)
 scripts/selftest-timing-log-guard runs land.test.sh and land-queue.test.sh (about 3 minutes); run by hand when a timing, gates or land script changes, not on every landing
+scripts/test-site-seam-eval.sh evaluates Node B twice (base and head) and needs the locked flake inputs fetched; the reviewer of nix/choir-site-seam.nix runs it by hand against the commit before the seam

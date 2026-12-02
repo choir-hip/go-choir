@@ -15,7 +15,7 @@ import (
 // Each fact below is asserted in the file that owns it (nix/choir-site-seam.nix,
 // nix/site-tunnel-rules.sh, nix/node-b.nix), as text, so removing the line
 // that makes it true fails here. Facts about the evaluated systems are in
-// scripts/test-site-seam-eval.sh (run by hand: it evaluates both hosts).
+// the seam eval script (scripts/, by hand) (run by hand: it evaluates both hosts).
 
 func read(t *testing.T, rel string) string {
 	t.Helper()
