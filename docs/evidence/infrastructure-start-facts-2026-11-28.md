@@ -317,3 +317,17 @@ the one relied on and nothing of Mike's there is deleted. Not copied: the
 
 One failed unit was seen on Node A and not caused by this work:
 `choir-backup-rest-prune.service`. It is not yet investigated.
+
+### The Mike copy made readable (2026-12-02)
+
+The copy of 2026-12-01 was encrypted to the Mac's main ssh key, whose
+passphrase lives only in the macOS keychain and which the owner does not
+remember, so it could not be opened. The lead copied the same four items
+from Node A again into `mike-node-a-2026-12-02`, encrypted to the Mac's
+host-access key (`id_ed25519_ovh`, no passphrase; it already opens root on
+both hosts, so it guards nothing that it did not already reach). Each
+stream's hash matched Node A again and matched the first copy's; all four
+files were then decrypted on the Mac and hashed to the same value, and the
+state archive lists 18,263 entries. The first folder cannot be opened and
+is left for the owner to delete. Still not shown: a workstation booted
+from its restored disk.
