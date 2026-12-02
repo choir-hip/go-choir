@@ -23,5 +23,9 @@ neither test.
 **What it did not do.** It pushed nothing to main: the failure is a
 refusal. The cost is time and a landing path that does not work.
 
-**Remaining error.** Until the fix lands, landings use `--verify local` or
+**Repaired** 2026-12-01 in 583a20b8e: one staging rule (`scripts/land-stage.sh`), a start-time refusal that names a missing file, the table compared before the candidate push, and a test of the real queue-to-lander chain. Proved by the next landing, a4d607e26, through the default under the queue (candidate run 46768492745).
+
+**Found by that landing.** `land-queue --wait-staging` waited the full hour and exited 4 for a tests-only change, which CI never deploys; the wait should end when main's run shows the deploy was not needed. Not fixed.
+
+**Remaining error (before the repair).** Until the fix lands, landings use `--verify local` or
 `--verify vm`. The lane shortcut is also unproved.

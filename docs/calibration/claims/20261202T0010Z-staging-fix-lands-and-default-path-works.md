@@ -6,7 +6,11 @@ kind: landing
 p: 0.5
 settle_by: 2026-12-02T12:00Z
 evidence_source: scripts/land --verify local lander-staging (exit code); then scripts/land-queue --wait-staging flaky-bodycap with no --verify flag (exit code, the candidate run id, main's CI run)
-status: open
+status: settled
+settled: 2026-12-02T01:30Z
+outcome: true
+evidence: scripts/land --verify local lander-staging exited 0 (583a20b8e); scripts/land-queue flaky-bodycap, attempt 1, pushed candidate land-verify/a4d607e262-77100-1796167109, run 46768492745 "succeeded, required jobs ran", pushed a4d607e26 to main, no land-verify branch left on origin, main run 46770364406 green in 383 s. The queue then exited 4 after waiting an hour for a deploy that a tests-only change never makes; that wait is outside this claim and is recorded as a defect.
+brier: 0.25
 ---
 
 The staging fix (lane lander-staging) lands on its first attempt, and the
