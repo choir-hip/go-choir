@@ -317,3 +317,83 @@ Small proof files from experiments. Not a backup of anything.
 ## Update, 2026-12-01
 
 `backups/node-b-2026-11-24/` was deleted on 2026-12-01 on the owner's word ("delete the older copy on the drive, so it just has to hold the incremental backup"). Before the delete, Node B was checked and still held every tape folder with at least as many files, more capture bodies than the copy, and all 44 chunk folders; nothing had been pruned there. What this file says above about that folder describes what was here until then. The drive is now to hold a copy of Node B's nightly backup repository (encrypted by the backup tool, refreshed incrementally). `paper-db/` and `evidence/` are unchanged.
+
+---
+
+## The backup repository copy (2026-12-02)
+
+Since 2026-12-01 the drive holds a copy of Node B's restic repository (owner
+ruling: backups go on this drive for now): `/Volumes/ChoirArchive/backup-repository/nodeb/{daily,archive}`,
+copied from `node-a:/srv/choir-backup`. The old plain copy of 2026-11-24 above
+was deleted on 2026-12-01; this page's sections above describe it as it was.
+The drive is still one copy, unencrypted; the backup is encrypted by restic and
+the password lives only on Node B (`/var/lib/go-choir/secrets/offhost-backup/restic-password`)
+and in the owner's offline copy.
+
+### Keeping it fresh
+
+`scripts/drive-backup-sync` (header of the script has the full rules) runs on
+the Mac. Install once, by hand: `scripts/install-drive-backup-sync` (copies the
+script to `~/Library/Application Support/choir-drive-backup/bin/`, loads the
+launchd agent `news.choir.drive-backup-sync`: at load and every 6 hours;
+`--print` shows the plist, `--uninstall` removes it). Re-run the installer
+after changing the script. Log: `~/Library/Logs/choir-drive-backup-sync.log`.
+By hand: `bash scripts/drive-backup-sync`; `DRY_RUN=1` lists and compares only.
+Selftest: `bash scripts/selftest-drive-backup-sync`.
+
+- It copies only files the drive lacks and never overwrites one. It never
+  deletes in the copy: files Node A no longer has (restic prunes weekly, last
+  Sunday) are moved to `backup-repository-removed/<run>/` and expire after 14
+  days; a source that looks wrong (a set missing config or keys, or index,
+  snapshots or data the copy has; under 50% of the files or bytes) is refused
+  before anything is copied; a removal over 40% is refused (the owner accepts a
+  real big prune with `DRIVE_SYNC_ACCEPT_REMOVALS=1`; if the source also fell under `SOURCE_MIN_PCT`, default 50, the share of the copy's files or bytes the source must keep, set that lower for the same one run, e.g. `SOURCE_MIN_PCT=30 DRIVE_SYNC_ACCEPT_REMOVALS=1`; `REMOVE_LIMIT_PCT`, default 40, is the removal limit). Bad files go to
+  `backup-repository-bad/<run>/`.
+- State: `backup-repository.sync-state` on the drive, `state` in the app folder,
+  and `/var/lib/go-choir/drive-copy/status` on Node B. The Node B sweeper
+  (`scripts/node-b-host-alerts`, every 5 min) mails the owner when the report's
+  `last_good_epoch` is over 36 h old (also when no report arrives: Mac off, drive
+  unplugged, agent not running) or when `result=failed`. Unmounted drive or
+  unreachable Node A is not `failed`: it becomes the age alert at 36 h, once,
+  with a reminder every 24 h and a recovery mail.
+- macOS may stop a background agent from writing to an external volume until
+  bash and rsync are allowed (Privacy & Security, Files and Folders / Full Disk
+  Access); if the log says "Operation not permitted" after install, grant it
+  and `launchctl kickstart -k gui/$(id -u)/news.choir.drive-backup-sync`.
+
+### Restore proof from the drive (2026-12-02)
+
+restic is not installed on the Mac; use `nix shell nixpkgs#restic -c restic ...`
+from the repo root. The password goes into a 0600 file in a scratch folder
+(`ssh node-b cat ... > "$S/rp"`, never printed, deleted after). Always
+`--no-lock` (the copy is read-only in spirit) and a cache dir off the drive:
+
+```sh
+R=/Volumes/ChoirArchive/backup-repository/nodeb; S=$(mktemp -d); umask 077
+ssh node-b 'cat /var/lib/go-choir/secrets/offhost-backup/restic-password' >"$S/rp"
+rs() { nix shell nixpkgs#restic -c restic -r "$R/$SET" --password-file "$S/rp" --no-lock --cache-dir "$S/cache" "$@"; }
+SET=daily;   rs snapshots
+SET=archive; rs snapshots                      # empty today (see below)
+SET=daily;   rs check                          # structure, trees, blobs
+SET=daily;   rs check --read-data-subset=5%    # reads about 5% of the packs
+SET=daily;   rs restore latest --target "$S/out" \
+  --include /var/lib/go-choir/offhost-backup/staging/manifest.json \
+  --include /var/lib/go-choir/offhost-backup/staging/sqlite
+shasum -a 256 $(find "$S/out" -type f)         # compare with: ssh node-b sha256sum <path>
+rm -rf "$S"                                    # the restore holds the accounts database
+```
+
+Result of 2026-12-02 on the copy synced at 20:44Z (2,468 files, 163,130,862,241
+bytes, equal to Node A): `daily` has 5 snapshots, 2026-11-28 to 2026-12-02 (02:3x
+to 02:4xZ each night, tag `run-<date>`, 11 paths, the newest `e1c7f88a` of 2026-12-02
+02:36:50Z, 18 h old at the time); `archive` has 0 snapshots (an initialised, empty
+repository: nothing has been archived yet). `restic check` of both: no errors;
+`check --read-data-subset=5%` of daily (121 of 121 packs): no errors, 30 s on this
+drive. Restored from `e1c7f88a` into a scratch folder: `staging/manifest.json`
+(234 bytes), `staging/sqlite/{auth.db,mail.db,account-deletion-ledger.none}` and
+`vm-state/ownerships.json` (9,204 bytes); the four staging files hash the same as
+the live files on Node B (staged at 02:35Z, not rewritten since); `ownerships.json`
+differs from live, which rewrites it all day (size 9,204 then, 9,173 now), as expected.
+Not shown: a restore of the large paths (tape segments, snapshot chunks, the
+Postgres dumps), `check --read-data` of everything (about 160 GB), a restore on a
+host, anything from `archive`.

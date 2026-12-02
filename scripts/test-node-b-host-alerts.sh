@@ -442,5 +442,56 @@ RUN_ENV="ALERT_SEND_BUDGET_SECS=0" run $NOW
 expect "E10 rc" 1 $rc; expect "E10 no curl" 0 "$(grep -c '^curl' "$root/calls" 2>/dev/null || true)"; expect "E10 both pending" 2 "$(states)"
 run $((NOW + 300)); expect "E10 next tick sends both" 2 "$(acc)"
 
+# H: the drive copy check (the Mac reports to $ALERT_DRIVE_DIR/status)
+#  H1 no report directory (not set up) is silent; H2 a fresh good report is silent
+#  H3 a report older than 36 h gives one stale mail, a reminder at 24 h, and a
+#     recovery mail when it is fresh again; H4 result=failed mails at once and
+#     recovers; H5 result absent or unreachable with a fresh good time is silent;
+#  H6 a directory with no report, or a garbled one, is stale; H7 secrets in the
+#     report do not reach the mail; H8 stale and failed together are two incidents
+drive_status() { # last_good_epoch result cause
+  mkdir -p "$root/drive"
+  printf 'last_good_epoch=%s\nlast_attempt_epoch=%s\nresult=%s\ncause=%s\nfiles=3\nbytes=9\nrun=r\n' "$1" "$NOW" "$2" "$3" >"$root/drive/status"
+}
+drun() { RUN_ENV="ALERT_DRIVE_DIR=$root/drive" run "$@"; }
+reset; rm -rf "$root/drive"; drun $NOW; expect "H1 rc" 0 $rc; expect "H1 silent" 0 "$(sent)"; expect "H1 no state" 0 "$(states)"
+reset; rm -rf "$root/drive"; drive_status $((NOW - 3600)) ok "fine"; drun $NOW; expect "H2 silent" 0 "$(sent)"
+drun $((NOW + 100000)); expect "H3 not yet stale at 35 h" 0 "$(sent)"
+reset; rm -rf "$root/drive"; drive_status $((NOW - 37 * 3600)) ok "fine"
+drun $NOW; expect "H3 one stale mail" 1 "$(sent)"
+case "$(subj 1)" in *"drive copy"*stale*) ok ;; *) bad "H3 subject: $(subj 1)" ;; esac
+case "$(body 1)" in *"36 hours"*"last_good_epoch"*) ok ;; *) bad "H3 body: $(body 1)" ;; esac
+drun $((NOW + 300)); expect "H3 silent after" 1 "$(sent)"
+drun $((NOW + 86400 + 10)); expect "H3 reminder" 2 "$(sent)"
+case "$(subj 2)" in "still failing"*stale*) ok ;; *) bad "H3 reminder subject: $(subj 2)" ;; esac
+drive_status $((NOW + 86500)) ok "fine"; drun $((NOW + 86500)); expect "H3 recovered mail" 3 "$(sent)"
+case "$(subj 3)" in recovered*"drive copy"*) ok ;; *) bad "H3 recovered subject: $(subj 3)" ;; esac
+expect "H3 state gone" 0 "$(states)"
+reset; rm -rf "$root/drive"; drive_status $((NOW - 60)) failed "2 copied file(s) do not match their content hash"
+drun $NOW; expect "H4 failed mail" 1 "$(sent)"
+case "$(subj 1)" in *"drive copy"*failed*) ok ;; *) bad "H4 subject: $(subj 1)" ;; esac
+case "$(body 1)" in *"do not match their content hash"*"Nothing was deleted"*|*"Nothing was deleted"*"do not match their content hash"*) ok ;; *) bad "H4 body: $(body 1)" ;; esac
+drun $((NOW + 300)); expect "H4 silent" 1 "$(sent)"
+drive_status $((NOW + 600)) ok "fine"; drun $((NOW + 600)); expect "H4 recovered" 2 "$(sent)"
+# H9 a failed incident that clears because the next run was absent or unreachable does not say "succeeded"
+reset; rm -rf "$root/drive"; drive_status $((NOW - 60)) failed "bad hash"; drun $NOW
+drive_status $((NOW - 60)) absent "the drive is not mounted"; drun $((NOW + 300))
+expect "H9 recovered mail" 2 "$(sent)"
+case "$(body 2)" in *"succeeded"*) bad "H9 said succeeded: $(body 2)" ;; *"did not fail"*absent*) ok ;; *) bad "H9 body: $(body 2)" ;; esac
+# H10 the combined stale mail labels the good time
+reset; rm -rf "$root/drive"; drive_status $((NOW - 37 * 3600)) ok "fine"; echo 500 >"$root/curl-code"; drun $NOW
+rm "$root/curl-code"; drive_status $((NOW + 300)) ok "fine"; drun $((NOW + 300))
+case "$(body "$(sent)")" in *"last verified good then at"*"already fresh"*) ok ;; *) bad "H10 body: $(body "$(sent)")" ;; esac
+for r in absent unreachable; do
+  reset; rm -rf "$root/drive"; drive_status $((NOW - 3600)) $r "the drive is not mounted"; drun $NOW; expect "H5 $r silent" 0 "$(sent)"
+done
+reset; rm -rf "$root/drive"; mkdir -p "$root/drive"; drun $NOW; expect "H6 no report is stale" 1 "$(sent)"
+case "$(body 1)" in *"never"*) ok ;; *) bad "H6 body: $(body 1)" ;; esac
+reset; echo 'garbage' >"$root/drive/status"; drun $NOW; expect "H6 garbled is stale" 1 "$(sent)"
+reset; rm -rf "$root/drive"; drive_status $((NOW - 37 * 3600)) failed "token=abcdefghijklmnop1234567890 failed"
+drun $NOW; expect "H8 two incidents" 2 "$(sent)"; expect "H8 two states" 2 "$(states)"
+case "$(body 1)$(body 2)" in *abcdefghijklmnop1234567890*) bad "H7 leaked" ;; *) ok ;; esac
+rm -rf "$root/drive"
+
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

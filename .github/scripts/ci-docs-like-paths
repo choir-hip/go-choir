@@ -72,6 +72,8 @@ ci_deploy_script_path() {
     scripts/status-hourly|scripts/status-paper-usage|scripts/status-storage) return 0 ;;
     # Run by scripts/selftest-e1, which scripts/gates runs.
     scripts/e1) return 0 ;;
+    # Run (the installer: read) by scripts/selftest-drive-backup-sync, which scripts/gates runs.
+    scripts/drive-backup-sync|scripts/install-drive-backup-sync) return 0 ;;
     # CI runs it (the boot prune's ordering test).
     scripts/updater-prune-unit-nix-test.sh) return 0 ;;
     # Read by a gate CI runs (check-jev-entry).

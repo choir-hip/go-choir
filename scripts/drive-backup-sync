@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# Copy Node B's restic backup repository from Node A to the Mac's external
+# drive, check the copy, and tell Node B how old it is. Runs on the Mac, from
+# launchd every 6 hours (scripts/install-drive-backup-sync) or by hand.
+# Selftest: scripts/selftest-drive-backup-sync. Runbook: docs/reference/BACKUP-DRIVE.md.
+#
+# The source is node-a:/srv/choir-backup (sets nodeb/daily and nodeb/archive).
+# It is only read. The copy is $DRIVE_MOUNT/backup-repository (a mirror).
+#
+# What a run does
+#   1. lock (one run at a time); the drive must be mounted, else result=absent.
+#   2. list the source (path and size of every file but locks/) once, as L0.
+#      Refuse the run if L0 does not look like the repository (see "source
+#      looks wrong"): nothing is copied, moved or removed.
+#   3. copy exactly the files of L0 that the drive lacks (rsync --files-from,
+#      --ignore-existing: an existing file is never overwritten, so a damaged
+#      source cannot replace a good copy; restic files never change in place).
+#      Listing first and copying that list means a snapshot file is copied only
+#      with the packs it was written after: data is sent first, snapshots last.
+#   4. verify: every file copied in this run (all but config) must hash to its
+#      name; config is compared with Node A's sha256; every file of L0 must be
+#      on the drive with its size. A file that fails is moved to
+#      $DRIVE_MOUNT/backup-repository-bad/<run>/ (never left in the mirror).
+#   5. removals, only when everything above was clean and the source did not
+#      change under the run: files absent from the source (L0 and a second
+#      listing L1) are MOVED to $DRIVE_MOUNT/backup-repository-removed/<run>/,
+#      never deleted by the run. Restic prunes weekly on Node A, so this is
+#      normal. Refused (result=failed) when they would be over 40% of the
+#      drive's files or bytes. Moved files are purged after RETAIN_DAYS (14),
+#      by a run that was fully clean.
+#   6. write the state on the drive, locally, and to Node B (below).
+#
+# THE DELETION RULE (why): a blind rsync --delete would copy a wiped or damaged
+# source onto the only good copy. This script never deletes in the copy's
+# tree. A file leaves the mirror only into a holding folder, only in a run
+# whose source passed the sanity check twice (before and after), only when the
+# source is stable and the removal is under 40%; and the holding folder is
+# emptied only 14 days later by another clean run. If the source is wiped, the
+# run refuses before copying; if it is wiped between two runs, the run refuses;
+# if it is half-wiped, the removal limit refuses; if it is nearly intact, the
+# files are in the holding folder for 14 days. Restic only removes files
+# after a forget, so what leaves is what the source no longer references.
+#
+# Source looks wrong (any of): a set lacks config or keys, or lacks index,
+# snapshots or data that the drive copy has; a set or the whole source has
+# fewer than 50% of the files (or bytes) the copy had. The 40%
+# removal limit can be accepted by the owner with DRIVE_SYNC_ACCEPT_REMOVALS=1.
+#
+# How Node B learns the age: after every run (when it can reach Node B) the
+# script writes $REPORT_PATH/status there over ssh (atomic rename), lines:
+#   last_good_epoch  when the drive copy was last verified complete
+#   last_attempt_epoch, result, cause, files, bytes, run
+# result is ok, failed (integrity or safety: alert at once), unreachable (Node A
+# or the transfer failed: retried; alerts only through age), or absent (drive
+# not mounted: alerts only through age). The sweeper scripts/node-b-host-alerts
+# mails the owner when last_good_epoch is over 36 h old or result=failed. If
+# the Mac, the drive or this script stops, no report arrives and the age alert
+# fires by itself. Nothing here names a recipient.
+#
+# DRY_RUN=1: list, compare and say what would be copied; change nothing, report nothing.
+#
+# Exit: 0 ok, absent, or another run holding the lock; 1 failed or unreachable.
+set -u
+export LC_ALL=C
+
+DRIVE_MOUNT="${DRIVE_MOUNT:-/Volumes/ChoirArchive}"
+REPO_DIR="${REPO_DIR:-$DRIVE_MOUNT/backup-repository}"
+REMOVED_DIR="${REMOVED_DIR:-$DRIVE_MOUNT/backup-repository-removed}"
+BAD_DIR="${BAD_DIR:-$DRIVE_MOUNT/backup-repository-bad}"
+STATE_DRIVE="${STATE_DRIVE:-$DRIVE_MOUNT/backup-repository.sync-state}"
+LOCAL_DIR="${LOCAL_DIR:-$HOME/Library/Application Support/choir-drive-backup}"
+SRC_HOST="${SRC_HOST:-node-a}"
+SRC_PATH="${SRC_PATH:-/srv/choir-backup}"
+REPORT_HOST="${REPORT_HOST:-node-b}"
+REPORT_PATH="${REPORT_PATH:-/var/lib/go-choir/drive-copy}"
+SETS="${SETS:-nodeb/daily nodeb/archive}"
+SSH_CMD="${SSH_CMD:-ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=6}"
+RSYNC_CMD="${RSYNC_CMD:-rsync}"
+RETAIN_DAYS="${RETAIN_DAYS:-14}"
+REMOVE_LIMIT_PCT="${REMOVE_LIMIT_PCT:-40}"
+SOURCE_MIN_PCT="${SOURCE_MIN_PCT:-50}"
+MIN_FREE_KIB="${MIN_FREE_KIB:-5242880}"
+HASH_JOBS="${HASH_JOBS:-4}"
+
+log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) drive-backup-sync: $*"; }
+now() { date +%s; }
+
+LOCKD="$LOCAL_DIR/lock.d"
+W=""
+HAVE_LOCK=0
+cleanup() {
+  [ -n "$W" ] && rm -rf "$W"
+  [ "$HAVE_LOCK" = 1 ] && rm -rf "$LOCKD"
+  return 0
+}
+
+# ---- state ---------------------------------------------------------------
+LAST_GOOD=0; LAST_FILES=0; LAST_BYTES=0
+sfield() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+load_state() {
+  local f g
+  for f in "$LOCAL_DIR/state" "$STATE_DRIVE"; do
+    [ -r "$f" ] || continue
+    g="$(sfield "$f" last_good_epoch)"
+    case "$g" in ''|*[!0-9]*) continue ;; esac
+    if [ "$g" -gt "$LAST_GOOD" ]; then
+      LAST_GOOD="$g"
+      LAST_FILES="$(sfield "$f" files)"; LAST_BYTES="$(sfield "$f" bytes)"
+      case "$LAST_FILES" in ''|*[!0-9]*) LAST_FILES=0 ;; esac
+      case "$LAST_BYTES" in ''|*[!0-9]*) LAST_BYTES=0 ;; esac
+    fi
+  done
+}
+
+RUN="$(date -u +%Y%m%dT%H%M%SZ)"
+FILES=0; BYTES=0
+# finish RESULT CAUSE: record the run everywhere it is recorded, then exit.
+finish() {
+  local result="$1" cause t body
+  if [ "${DRY_RUN:-0}" = 1 ]; then log "dry run: result=$result $2"; case "$result" in ok|absent) exit 0 ;; *) exit 1 ;; esac; fi
+  cause="$(printf '%s' "$2" | tr -c '[:print:]' ' ' | tr -s ' ' | cut -c1-240)"
+  t="$(now)"
+  if [ "$result" = ok ]; then LAST_GOOD="$t"; LAST_FILES="$FILES"; LAST_BYTES="$BYTES"; fi
+  body="$(printf 'last_good_epoch=%s\nlast_attempt_epoch=%s\nresult=%s\ncause=%s\nfiles=%s\nbytes=%s\nrun=%s\n' \
+    "$LAST_GOOD" "$t" "$result" "$cause" "$LAST_FILES" "$LAST_BYTES" "$RUN")"
+  mkdir -p "$LOCAL_DIR" && printf '%s\n' "$body" >"$LOCAL_DIR/state.new" && mv -f "$LOCAL_DIR/state.new" "$LOCAL_DIR/state" \
+    || log "cannot write the local state"
+  if [ "$result" != absent ] && [ -d "$DRIVE_MOUNT" ]; then
+    printf '%s\n' "$body" >"$STATE_DRIVE.new" 2>/dev/null && mv -f "$STATE_DRIVE.new" "$STATE_DRIVE" 2>/dev/null \
+      || log "cannot write the state on the drive"
+  fi
+  if printf '%s\n' "$body" | $SSH_CMD "$REPORT_HOST" \
+    "umask 077; mkdir -p '$REPORT_PATH' && cat >'$REPORT_PATH/.status.new' && mv -f '$REPORT_PATH/.status.new' '$REPORT_PATH/status'" 2>"$W/report.err"; then
+    log "reported to $REPORT_HOST: result=$result"
+  else
+    log "could not report to $REPORT_HOST ($(head -c 200 "$W/report.err" | tr '\n' ' ')); its age check will fire on its own"
+  fi
+  log "result=$result run=$RUN $cause"
+  case "$result" in ok|absent) exit 0 ;; *) exit 1 ;; esac
+}
+
+# ---- listings ------------------------------------------------------------
+# "path size" per file, sorted, run on the source (over ssh) or on the drive.
+# pipefail: a find (or wc) that fails partway fails the listing, so a truncated
+# listing is never taken for the source or the drive.
+list_script() {
+  cat <<'EOS'
+set -o pipefail
+cd "$1" && find nodeb -type f ! -path '*/locks/*' ! -name '.*' -exec wc -c {} + | awk '$2 != "total" { print $2, $1 }' | LC_ALL=C sort
+EOS
+}
+list_src() { list_script | $SSH_CMD "$SRC_HOST" bash -s -- "$SRC_PATH"; }
+list_drive() { list_script | bash -s -- "$REPO_DIR"; }
+total_of() { awk '{ n++; b += $2 } END { printf "%d %d\n", n, b }' "$1"; }
+
+# source_ok SOURCE-LISTING DRIVE-LISTING: 0 when the source still looks like the
+# repository the drive copy holds; the reason on stdout otherwise. A set must
+# have config and a key; index, snapshots and data are required wherever the
+# drive copy already has some (the archive set is an initialised, empty
+# repository at 2026-12-02, so it may have none), and each set must keep at least
+# SOURCE_MIN_PCT of the files the drive copy has of it. The whole source must keep
+# that share of the last good run's files and bytes.
+source_ok() {
+  local l="$1" d="$2" s k n dn n_files n_bytes sn dsn
+  for s in $SETS; do
+    for k in config keys; do
+      n="$(grep -c "^$s/$k\( \|/\)" "$l")"
+      if [ "$n" = 0 ]; then echo "source looks wrong: $s has no $k"; return 1; fi
+    done
+    for k in index snapshots data; do
+      dn="$(grep -c "^$s/$k/" "$d")"
+      n="$(grep -c "^$s/$k/" "$l")"
+      if [ "$n" = 0 ] && [ "$dn" != 0 ]; then echo "source looks wrong: $s has no $k (the drive copy has $dn)"; return 1; fi
+    done
+    sn="$(grep -c "^$s/" "$l")"; dsn="$(grep -c "^$s/" "$d")"
+    if [ $((sn * 100)) -lt $((dsn * SOURCE_MIN_PCT)) ]; then echo "source looks wrong: $s has $sn files, the drive copy has $dsn"; return 1; fi
+  done
+  read -r n_files n_bytes <<<"$(total_of "$l")"
+  if [ "$LAST_FILES" -gt 0 ] && [ $((n_files * 100)) -lt $((LAST_FILES * SOURCE_MIN_PCT)) ]; then
+    echo "source looks wrong: $n_files files, the last good run had $LAST_FILES"; return 1
+  fi
+  if [ "$LAST_BYTES" -gt 0 ] && [ $((n_bytes * 100)) -lt $((LAST_BYTES * SOURCE_MIN_PCT)) ]; then
+    echo "source looks wrong: $n_bytes bytes, the last good run had $LAST_BYTES"; return 1
+  fi
+  return 0
+}
+
+# ---- run -----------------------------------------------------------------
+mkdir -p "$LOCAL_DIR" || { log "cannot create $LOCAL_DIR"; exit 1; }
+if ! mkdir "$LOCKD" 2>/dev/null; then
+  op="$(cat "$LOCKD/pid" 2>/dev/null)"
+  if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then
+    log "another run (pid $op) holds the lock; nothing done"; exit 0
+  fi
+  log "taking over the lock of a run that is gone (pid ${op:-unknown})"
+  rm -rf "$LOCKD"
+  mkdir "$LOCKD" || { log "cannot take the lock"; exit 1; }
+fi
+HAVE_LOCK=1
+echo $$ >"$LOCKD/pid"
+W="$(mktemp -d)" || { log "cannot make a temporary directory"; cleanup; exit 1; }
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+load_state
+
+if [ ! -d "$REPO_DIR/nodeb" ] || { [ "${TEST_SKIP_MOUNT_CHECK:-0}" != 1 ] && ! mount | grep -q " on $DRIVE_MOUNT ("; }; then
+  finish absent "the drive is not mounted ($DRIVE_MOUNT); nothing copied"
+fi
+if ! touch "$REPO_DIR/.write-test" 2>/dev/null; then finish failed "the drive copy is not writable"; fi
+rm -f "$REPO_DIR/.write-test"
+
+log "run $RUN: listing the source"
+list_src >"$W/l0" 2>"$W/l0.err"; lrc=$?
+if [ "$lrc" -ne 0 ]; then
+  # 255 is ssh itself failing: Node A is not reachable. Anything else is the listing failing on Node A.
+  [ "$lrc" -eq 255 ] && lres=unreachable || lres=failed
+  finish "$lres" "cannot list $SRC_HOST:$SRC_PATH (exit $lrc): $(head -c 150 "$W/l0.err" | tr '\n' ' '); nothing copied or removed"
+fi
+list_drive >"$W/d0" || finish failed "cannot list the drive copy"
+if reason="$(source_ok "$W/l0" "$W/d0")"; then :; else finish failed "$reason; nothing copied or removed"; fi
+
+# files the drive lacks, or has with another size
+comm -23 "$W/l0" "$W/d0" >"$W/need"
+awk '{ print $1 }' "$W/need" >"$W/need.paths"
+awk 'FILENAME == ARGV[1] { have[$1] = 1; next } ($1 in have) { print $1 }' "$W/d0" "$W/need" >"$W/wrongsize"
+# data first, snapshots last
+awk '{ p = $1; split(p, a, "/"); k = a[3]; r = 5
+  if (k == "data") r = 0; else if (k == "index") r = 1; else if (k == "keys") r = 2; else if (k == "config") r = 3; else if (k == "snapshots") r = 4
+  print r, p }' "$W/need" | LC_ALL=C sort -k1,1n -k2,2 | cut -d' ' -f2- >"$W/need.sorted"
+read -r nneed bneed <<<"$(total_of "$W/need")"
+log "source: $(total_of "$W/l0" | tr ' ' ' ') files/bytes; to copy: $nneed files, $bneed bytes"
+
+if [ "${DRY_RUN:-0}" = 1 ]; then
+  log "dry run: would copy $nneed files, $bneed bytes; wrong-size files to move aside: $(wc -l <"$W/wrongsize" | tr -d ' ')"
+  head -n 5 "$W/need.sorted"; exit 0
+fi
+
+# an existing file of the wrong size is moved aside so it is copied again
+if [ -s "$W/wrongsize" ]; then
+  while IFS= read -r p; do
+    mkdir -p "$BAD_DIR/$RUN/$(dirname "$p")" && mv -f "$REPO_DIR/$p" "$BAD_DIR/$RUN/$p" || finish failed "cannot move aside $p"
+  done <"$W/wrongsize"
+  log "$(wc -l <"$W/wrongsize" | tr -d ' ') drive file(s) had the wrong size; moved to $BAD_DIR/$RUN"
+fi
+free="$(df -k "$REPO_DIR" | awk 'NR == 2 { print $4 }')"
+case "$free" in ''|*[!0-9]*) free=0 ;; esac
+if [ "$free" -lt $((bneed / 1024 + MIN_FREE_KIB)) ]; then finish failed "the drive has too little free space ($free KiB) for $bneed bytes"; fi
+
+RSYNC_RC=0
+if [ "$nneed" -gt 0 ]; then
+  mkdir -p "$REPO_DIR"
+  $RSYNC_CMD -a --ignore-existing --timeout=600 --files-from="$W/need.sorted" -e "$SSH_CMD" \
+    "$SRC_HOST:$SRC_PATH/" "$REPO_DIR/" >"$W/rsync.out" 2>"$W/rsync.err"
+  RSYNC_RC=$?
+  log "rsync exit $RSYNC_RC"
+fi
+
+# what arrived, and what the source looks like now
+list_drive >"$W/d1" || finish failed "cannot list the drive copy after the copy"
+list_src >"$W/l1" 2>"$W/l1.err"; lrc=$?
+if [ "$lrc" -ne 0 ]; then
+  [ "$lrc" -eq 255 ] && lres=unreachable || lres=failed
+  finish "$lres" "cannot list the source after the copy: $(head -c 150 "$W/l1.err" | tr '\n' ' ')"
+fi
+comm -23 "$W/l0" "$W/d1" >"$W/still"           # in L0, not on the drive with that size
+awk '{ print $1 }' "$W/still" >"$W/still.paths"
+LC_ALL=C comm -23 "$W/need.paths" "$W/still.paths" >"$W/copied"   # copied this run (paths)
+awk '{ print $1 }' "$W/l1" >"$W/l1.paths"
+awk '{ print $1 }' "$W/l0" >"$W/l0.paths"
+LC_ALL=C comm -23 "$W/l0.paths" "$W/l1.paths" >"$W/vanished"      # in L0, gone from the source since
+CHANGED=0; [ -s "$W/vanished" ] && CHANGED=1
+
+# 4. verify what was copied: content-named files hash to their names
+: >"$W/badhash"
+nbad=0
+if [ -s "$W/copied" ]; then
+  grep -v '^nodeb/[^/]*/config$' "$W/copied" >"$W/tohash"
+  tr '\n' '\0' <"$W/tohash" | (cd "$REPO_DIR" && xargs -0 -n 20 -P "$HASH_JOBS" shasum -a 256 2>"$W/hash.err") >"$W/hashes"
+  awk '{ h = $1; p = $2; n = split(p, a, "/"); if (a[n] != h) print p }' "$W/hashes" >"$W/badhash"
+  # a file that gave no hash line (unreadable) is a failure, never skipped
+  awk '{ print $2 }' "$W/hashes" | sort >"$W/hashed"
+  sort "$W/tohash" | comm -23 - "$W/hashed" >>"$W/badhash"
+  for s in $SETS; do
+    grep -qx "$s/config" "$W/copied" || continue
+    want="$(printf 'cd "$1" && sha256sum "$2" 2>/dev/null || shasum -a 256 "$2"\n' | $SSH_CMD "$SRC_HOST" bash -s -- "$SRC_PATH" "$s/config" 2>/dev/null | awk '{ print $1 }')"
+    have="$(shasum -a 256 "$REPO_DIR/$s/config" | awk '{ print $1 }')"
+    [ -n "$want" ] && [ "$want" = "$have" ] || echo "$s/config" >>"$W/badhash"
+  done
+  nbad="$(wc -l <"$W/badhash" | tr -d ' ')"
+fi
+if [ "$nbad" -gt 0 ]; then
+  while IFS= read -r p; do
+    mkdir -p "$BAD_DIR/$RUN/$(dirname "$p")" && mv -f "$REPO_DIR/$p" "$BAD_DIR/$RUN/$p"
+  done <"$W/badhash"
+  finish failed "$nbad copied file(s) cannot be read or do not match their content hash (e.g. $(head -n 1 "$W/badhash")); moved to $BAD_DIR/$RUN"
+fi
+
+# files still missing: gone from the source meanwhile (a prune), or a partial transfer
+LC_ALL=C comm -23 "$W/still.paths" "$W/vanished" >"$W/missing"
+if [ -s "$W/missing" ]; then
+  finish unreachable "partial transfer: $(wc -l <"$W/missing" | tr -d ' ') file(s) not copied (rsync exit $RSYNC_RC), the rest verified; the next run continues: $(tail -n 1 "$W/rsync.err" | cut -c1-120)"
+fi
+if [ "$RSYNC_RC" -ne 0 ] && [ "$RSYNC_RC" -ne 23 ] && [ "$RSYNC_RC" -ne 24 ]; then
+  finish unreachable "rsync exit $RSYNC_RC with every listed file present: $(tail -n 1 "$W/rsync.err" | cut -c1-120)"
+fi
+# count and bytes against the source: every L0 file not pruned meanwhile is on the drive with its size
+awk 'FILENAME == ARGV[1] { gone[$1] = 1; next } !($1 in gone)' "$W/vanished" "$W/l0" >"$W/l0.kept"
+read -r FILES BYTES <<<"$(total_of "$W/l0.kept")"
+
+# 5. removals (never deletes in the mirror), and the holding folder's expiry
+cause="$FILES files, $BYTES bytes match $SRC_HOST; $nneed copied this run"
+if [ "$CHANGED" = 1 ]; then
+  finish ok "$cause; the source changed during the run (a prune), removals left to the next run"
+fi
+if ! reason="$(source_ok "$W/l1" "$W/d1")"; then finish failed "$reason (second listing, after the copy); nothing removed"; fi
+list_drive >"$W/d2" || finish failed "cannot list the drive copy"
+awk '{ print $1 }' "$W/d2" >"$W/d2.paths"
+LC_ALL=C comm -23 "$W/d2.paths" "$W/l1.paths" >"$W/extra"
+if [ -s "$W/extra" ]; then
+  awk 'FILENAME == ARGV[1] { x[$1] = 1; next } ($1 in x)' "$W/extra" "$W/d2" >"$W/extra.sized"
+  read -r nx bx <<<"$(total_of "$W/extra.sized")"
+  read -r nd bd <<<"$(total_of "$W/d2")"
+  if [ "${DRIVE_SYNC_ACCEPT_REMOVALS:-0}" != 1 ] && { [ $((nx * 100)) -gt $((nd * REMOVE_LIMIT_PCT)) ] || [ $((bx * 100)) -gt $((bd * REMOVE_LIMIT_PCT)) ]; }; then
+    finish failed "refused to remove $nx of $nd files ($bx of $bd bytes), over $REMOVE_LIMIT_PCT%: the source has far fewer files than the copy (a large prune or damage); nothing was removed. If it is a real prune, run once with DRIVE_SYNC_ACCEPT_REMOVALS=1"
+  fi
+  while IFS= read -r p; do
+    mkdir -p "$REMOVED_DIR/$RUN/$(dirname "$p")" && mv -f "$REPO_DIR/$p" "$REMOVED_DIR/$RUN/$p" || finish failed "cannot move aside $p"
+  done <"$W/extra"
+  cause="$cause; $nx file(s) ($bx bytes) no longer on the source moved to $REMOVED_DIR/$RUN"
+fi
+if [ -d "$REMOVED_DIR" ]; then
+  # clean run: expire holding folders older than RETAIN_DAYS (the folder's own name is its date)
+  cutoff="$(date -u -v-"${RETAIN_DAYS}"d +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d "$RETAIN_DAYS days ago" +%Y%m%dT%H%M%SZ)"
+  for d in "$REMOVED_DIR"/*; do
+    [ -d "$d" ] || continue
+    b="$(basename "$d")"
+    case "$b" in [0-9]*T[0-9]*Z) ;; *) continue ;; esac
+    if [ "$b" \< "$cutoff" ]; then rm -rf "$d" && log "expired the holding folder $b"; fi
+  done
+fi
+finish ok "$cause"

@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Behavioural test for scripts/drive-backup-sync with a fake source repository,
+# fake ssh (runs the command locally), fake rsync (injects faults), a fake
+# drive (a folder) and a fake Node B (a folder). Run: bash scripts/selftest-drive-backup-sync
+#
+# Failure list, written before the script:
+#  S1  first run does not copy everything, or leaves the state or the report out
+#  S2  a second run with nothing new copies again (the run must be a no-op)
+#  S3  the drive is absent: a failure result, a mail-worthy "failed", or a lost last-good time
+#  S4  the source looks wrong (a set emptied, whole source gone): anything on the drive is touched
+#  S5  a partial transfer: reported ok, or files removed, or the next run does not finish
+#  S6  a file that does not hash to its name stays in the mirror, or is reported ok
+#  S7  a file the source pruned is deleted at once (it must be moved, then expire after 14 days)
+#  S8  a removal over the limit is carried out
+#  S9  a drive file of the wrong size is not replaced
+#  S10 the lock is held by a live run: it runs anyway or overwrites the report; a dead holder blocks forever
+#  S11 Node B unreachable makes the run fail
+#  S12 an existing good file is overwritten by a different one from the source
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$HERE/drive-backup-sync"
+pass=0; fail=0
+ok() { pass=$((pass + 1)); }
+bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
+expect() { if [ "$2" = "$3" ]; then ok; else bad "$1: want [$2] got [$3]"; fi; }
+root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/bin"
+sha() { shasum -a 256 | cut -d' ' -f1; }
+
+cat >"$root/bin/ssh" <<'EOS'
+#!/usr/bin/env bash
+# fake ssh: drop options and the host, run the rest locally; a host named in $FAKE_DOWN fails
+while [ "${1:-}" = -o ]; do shift 2; done
+host="$1"; shift
+for h in ${FAKE_DOWN:-}; do [ "$h" = "$host" ] && { echo "ssh: connect to host $host: Connection refused" >&2; exit 255; }; done
+echo "$host" >>"$FAKE_ROOT/ssh-hosts"
+sh -c "$*"
+EOS
+cat >"$root/bin/rsync" <<'EOS'
+#!/usr/bin/env bash
+# fake rsync: strip "host:" from the source, run the real one; FAKE_RSYNC_MODE injects faults
+echo "rsync" >>"$FAKE_ROOT/rsync-calls"
+args=(); for a in "$@"; do case "$a" in *:/*) a="${a#*:}" ;; esac; args+=("$a"); done
+mode="$(cat "$FAKE_ROOT/rsync-mode" 2>/dev/null)"
+if [ "$mode" = partial ]; then
+  # copy only the first half of the list, then fail like a dropped connection
+  for i in "${!args[@]}"; do case "${args[$i]}" in --files-from=*) f="${args[$i]#--files-from=}"; n=$(wc -l <"$f"); head -n $((n / 2)) "$f" >"$f.half"; args[$i]="--files-from=$f.half" ;; esac; done
+  /usr/bin/rsync "${args[@]}"; echo "rsync: connection unexpectedly closed" >&2; exit 12
+fi
+/usr/bin/rsync "${args[@]}"; rc=$?
+if [ "$mode" = unreadable ]; then
+  p="$(find "$FAKE_DRIVE/backup-repository/nodeb/daily/data" -type f | head -n 1)"; chmod 000 "$p"
+fi
+if [ "$mode" = corrupt ]; then # flip a byte of the first data file that arrived, same size
+  p="$(find "$FAKE_DRIVE/backup-repository/nodeb/daily/data" -type f | head -n 1)"; printf 'Z' | dd of="$p" bs=1 count=1 conv=notrunc 2>/dev/null
+fi
+exit $rc
+EOS
+cat >"$root/bin/shasum" <<'EOS'
+#!/usr/bin/env bash
+# fake shasum: with FAKE_SHASUM_SKIP set, files under data/<digit>* give no output and an error (an unreadable file)
+[ "$1" = -a ] && shift 2
+rc=0
+for f in "$@"; do
+  case "$f" in *data/[0-9]*) [ -n "${FAKE_SHASUM_SKIP:-}" ] && { echo "shasum: $f: Input/output error" >&2; rc=1; continue; } ;; esac
+  /usr/bin/shasum -a 256 "$f" || rc=1
+done
+[ $# -eq 0 ] && exec /usr/bin/shasum -a 256
+exit $rc
+EOS
+chmod +x "$root/bin/"*
+
+SRC="$root/src"; DRIVE="$root/drive"; NODEB="$root/nodeb-report"; LOCAL="$root/local"
+mkfile() { # set kind-dir content: a content-named file under the source
+  local s="$1" dir="$2" content="$3" h
+  h="$(printf '%s' "$content" | sha)"; mkdir -p "$SRC/$s/$dir"; printf '%s' "$content" >"$SRC/$s/$dir/$h"
+}
+datafile() { local s="$1" content="$2" h; h="$(printf '%s' "$content" | sha)"; mkdir -p "$SRC/$s/data/${h:0:2}"; printf '%s' "$content" >"$SRC/$s/data/${h:0:2}/$h"; }
+build_src() {
+  rm -rf "$SRC"; mkdir -p "$SRC"
+  for s in nodeb/daily nodeb/archive; do
+    mkdir -p "$SRC/$s/locks"; printf 'config-%s' "$s" >"$SRC/$s/config"
+    mkfile "$s" keys "key-$s"; mkfile "$s" index "index-$s"; mkfile "$s" snapshots "snap-$s"
+    for i in 1 2 3 4 5 6 7 8 9 10; do datafile "$s" "pack-$s-$i-xxxxxxxxxxxxxxxxxxxxxxxx"; done
+  done
+  touch "$SRC/nodeb/daily/locks/lock1"
+}
+fresh() { # new drive with the empty mirror folder, no local state, no report, no mode
+  rm -rf "$DRIVE" "$NODEB" "$LOCAL" "$root/ssh-hosts" "$root/rsync-calls" "$root/rsync-mode"
+  mkdir -p "$DRIVE/backup-repository/nodeb" "$NODEB"; build_src
+}
+run() { # extra env words in RUN_ENV
+  out="$(env FAKE_ROOT="$root" FAKE_DRIVE="$DRIVE" PATH="$root/bin:$PATH" HOME="$root/home" TEST_SKIP_MOUNT_CHECK=1 \
+    DRIVE_MOUNT="$DRIVE" LOCAL_DIR="$LOCAL" SRC_HOST=srchost SRC_PATH="$SRC" REPORT_HOST=reporthost REPORT_PATH="$NODEB" \
+    SSH_CMD="ssh -o BatchMode=yes" RSYNC_CMD="$root/bin/rsync" RETAIN_DAYS=14 ${RUN_ENV:-} "$SCRIPT" 2>&1)"
+  rc=$?
+}
+rfield() { sed -n "s/^$1=//p" "$NODEB/status" 2>/dev/null | head -n 1; }
+nfiles() { find "$1" -type f ! -name '.*' ! -path '*/locks/*' 2>/dev/null | wc -l | tr -d ' '; }
+
+# S1 first run, S2 second run no-op, S12 never overwrites
+fresh; run; expect "S1 rc" 0 $rc; expect "S1 result" ok "$(rfield result)"
+expect "S1 all files copied" "$(nfiles "$SRC")" "$(nfiles "$DRIVE/backup-repository")"
+expect "S1 files reported" "$(nfiles "$SRC")" "$(rfield files)"
+case "$(rfield last_good_epoch)" in ''|0|*[!0-9]*) bad "S1 last_good_epoch: $(rfield last_good_epoch)" ;; *) ok ;; esac
+[ -s "$DRIVE/backup-repository.sync-state" ] && ok || bad "S1 no state on the drive"
+[ -s "$LOCAL/state" ] && ok || bad "S1 no local state"
+[ ! -e "$LOCAL/lock.d" ] && ok || bad "S1 lock left behind"
+cmp -s "$SRC/nodeb/daily/config" "$DRIVE/backup-repository/nodeb/daily/config" && ok || bad "S1 config differs"
+run; expect "S2 rc" 0 $rc; case "$out" in *"rsync exit"*) bad "S2 rsync ran again" ;; *) ok ;; esac; expect "S2 result" ok "$(rfield result)"
+# S12: a source file that changed under the same name is not copied over the good one
+printf 'config-nodeb/XXXXX' >"$SRC/nodeb/daily/config"; before="$(cat "$DRIVE/backup-repository/nodeb/daily/config")"
+run; expect "S12 good config kept" "$before" "$(cat "$DRIVE/backup-repository/nodeb/daily/config")"
+
+# S3 drive absent
+fresh; run; good="$(rfield last_good_epoch)"
+RUN_ENV="DRIVE_MOUNT=$root/nodrive STATE_DRIVE=$root/nodrive/state" run
+expect "S3 rc" 0 $rc; expect "S3 result" absent "$(rfield result)"; expect "S3 last good kept" "$good" "$(rfield last_good_epoch)"
+case "$(rfield cause)" in *"not mounted"*) ok ;; *) bad "S3 cause: $(rfield cause)" ;; esac
+[ ! -e "$root/nodrive" ] && ok || bad "S3 created the drive folder"
+run; expect "S3 back: ok" ok "$(rfield result)"
+# a mount point that is only an empty folder (the drive is gone but the path exists): no copy into it
+fresh; rm -rf "$DRIVE/backup-repository"; run; expect "S3 empty mountpoint" absent "$(rfield result)"; expect "S3 nothing written" 0 "$(nfiles "$DRIVE")"
+
+# S4 source looks wrong
+fresh; run; n="$(nfiles "$DRIVE/backup-repository")"
+rm -f "$SRC"/nodeb/daily/snapshots/*; run
+expect "S4 rc" 1 $rc; expect "S4 result" failed "$(rfield result)"; expect "S4 nothing removed" "$n" "$(nfiles "$DRIVE/backup-repository")"
+case "$(rfield cause)" in *"looks wrong"*snapshots*) ok ;; *) bad "S4 cause: $(rfield cause)" ;; esac
+[ ! -d "$DRIVE/backup-repository-removed" ] && ok || bad "S4 holding folder made"
+fresh; run; n="$(nfiles "$DRIVE/backup-repository")"; rm -rf "$SRC"; mkdir -p "$SRC"; run
+expect "S4 empty source result" failed "$(rfield result)"; expect "S4 empty source nothing removed" "$n" "$(nfiles "$DRIVE/backup-repository")"
+# a source with its structure but far fewer files than the last good run
+fresh; run; n="$(nfiles "$DRIVE/backup-repository")"
+for s in daily archive; do ls "$SRC/nodeb/$s/data" | tail -n 3 | while read -r d; do rm -rf "$SRC/nodeb/$s/data/$d"; done; done
+find "$SRC" -type f -path '*/data/*' | head -n 15 | xargs rm -f
+run; expect "S4 half-gone source result" failed "$(rfield result)"; expect "S4 half-gone nothing removed" "$n" "$(nfiles "$DRIVE/backup-repository")"
+
+# an empty initialised set (the real archive set today) is not "wrong"
+fresh; rm -rf "$SRC"/nodeb/archive/data "$SRC"/nodeb/archive/index "$SRC"/nodeb/archive/snapshots; mkdir -p "$SRC/nodeb/archive/data" "$SRC/nodeb/archive/index" "$SRC/nodeb/archive/snapshots"
+run; expect "S4 empty archive set is fine" ok "$(rfield result)"
+run; expect "S4 and again" ok "$(rfield result)"
+
+# S5 partial transfer
+fresh; echo partial >"$root/rsync-mode"; run
+expect "S5 rc" 1 $rc; expect "S5 result" unreachable "$(rfield result)"
+case "$(rfield cause)" in *"partial transfer"*) ok ;; *) bad "S5 cause: $(rfield cause)" ;; esac
+[ "$(rfield last_good_epoch)" = 0 ] && ok || bad "S5 last good moved: $(rfield last_good_epoch)"
+got="$(nfiles "$DRIVE/backup-repository")"; [ "$got" -gt 0 ] && [ "$got" -lt "$(nfiles "$SRC")" ] && ok || bad "S5 not partial: $got"
+rm "$root/rsync-mode"; run; expect "S5 next run finishes" ok "$(rfield result)"; expect "S5 complete" "$(nfiles "$SRC")" "$(nfiles "$DRIVE/backup-repository")"
+
+# S6 hash mismatch
+fresh; echo corrupt >"$root/rsync-mode"; run
+expect "S6 rc" 1 $rc; expect "S6 result" failed "$(rfield result)"
+case "$(rfield cause)" in *"content hash"*) ok ;; *) bad "S6 cause: $(rfield cause)" ;; esac
+expect "S6 bad file moved out" 1 "$(nfiles "$DRIVE/backup-repository-bad")"
+expect "S6 mirror lacks it" "$(( $(nfiles "$SRC") - 1 ))" "$(nfiles "$DRIVE/backup-repository")"
+rm "$root/rsync-mode"; run; expect "S6 next run recopies" ok "$(rfield result)"; expect "S6 complete" "$(nfiles "$SRC")" "$(nfiles "$DRIVE/backup-repository")"
+[ "$(rfield last_good_epoch)" != 0 ] && ok || bad "S6 no last good"
+
+# S7 a pruned file is moved, not deleted; expires after 14 days
+fresh; run
+gone="$(find "$SRC/nodeb/daily/data" -type f | head -n 1)"; rel="${gone#$SRC/}"; rm -f "$gone"
+run; expect "S7 result" ok "$(rfield result)"
+[ ! -e "$DRIVE/backup-repository/$rel" ] && ok || bad "S7 still in the mirror"
+expect "S7 held" 1 "$(nfiles "$DRIVE/backup-repository-removed")"
+[ -n "$(find "$DRIVE/backup-repository-removed" -path "*/$rel" -type f)" ] && ok || bad "S7 not held at its path"
+run; expect "S7 still held after another run" 1 "$(nfiles "$DRIVE/backup-repository-removed")"
+old="$DRIVE/backup-repository-removed/20200101T000000Z"; mkdir -p "$old/x"; echo old >"$old/x/f"
+run; [ ! -e "$old" ] && ok || bad "S7 old holding folder not expired"
+expect "S7 recent holding kept" 1 "$(nfiles "$DRIVE/backup-repository-removed")"
+
+# S8 a removal over the limit is refused
+fresh; run; n="$(nfiles "$DRIVE/backup-repository")"
+find "$SRC" -type f -path '*/data/*' | awk 'NR % 5 != 0 && NR % 5 != 3' | head -n 12 | xargs rm -f   # 12 of 28 files: over 40%, under the 50% source sanity limit
+RUN_ENV="SOURCE_MIN_PCT=30" run; expect "S8 result" failed "$(rfield result)"
+case "$(rfield cause)" in *"refused to remove"*"ACCEPT_REMOVALS"*) ok ;; *) bad "S8 cause: $(rfield cause)" ;; esac
+expect "S8 nothing removed" "$n" "$(nfiles "$DRIVE/backup-repository")"
+RUN_ENV="SOURCE_MIN_PCT=30 DRIVE_SYNC_ACCEPT_REMOVALS=1" run; expect "S8 accepted by the owner" ok "$(rfield result)"
+expect "S8 moved, not deleted" 12 "$(nfiles "$DRIVE/backup-repository-removed")"
+
+# S9 a truncated drive file is replaced
+fresh; run; f="$(find "$DRIVE/backup-repository/nodeb/daily/data" -type f | head -n 1)"; : >"$f"
+run; expect "S9 result" ok "$(rfield result)"; cmp -s "$f" "${SRC}/${f#$DRIVE/backup-repository/}" && ok || bad "S9 not replaced"
+expect "S9 truncated one kept aside" 1 "$(nfiles "$DRIVE/backup-repository-bad")"
+
+# S10 lock
+fresh; mkdir -p "$LOCAL/lock.d"; sleep 30 & holder=$!; echo $holder >"$LOCAL/lock.d/pid"
+run; expect "S10 rc" 0 $rc; expect "S10 nothing copied" 0 "$(nfiles "$DRIVE/backup-repository")"
+[ ! -e "$NODEB/status" ] && ok || bad "S10 wrote a report"
+case "$out" in *"holds the lock"*) ok ;; *) bad "S10 message: $out" ;; esac
+[ -e "$LOCAL/lock.d" ] && ok || bad "S10 took the holder's lock away"
+kill $holder 2>/dev/null; wait $holder 2>/dev/null
+run; expect "S10 dead holder replaced" ok "$(rfield result)"
+
+# S11 Node B unreachable: the run still succeeds; Node A unreachable: unreachable
+fresh; RUN_ENV="FAKE_DOWN=reporthost" run; expect "S11 rc" 0 $rc
+case "$out" in *"could not report"*) ok ;; *) bad "S11 no log line: $out" ;; esac
+[ "$(sed -n 's/^result=//p' "$LOCAL/state")" = ok ] && ok || bad "S11 local state"
+fresh; RUN_ENV="FAKE_DOWN=srchost" run; expect "S11 source down rc" 1 $rc; expect "S11 source down result" unreachable "$(rfield result)"
+expect "S11 nothing copied" 0 "$(nfiles "$DRIVE/backup-repository")"
+
+# S13 a find that fails partway must fail the listing, not give a short one that moves files away
+fresh; run; n="$(nfiles "$DRIVE/backup-repository")"
+d="$(find "$SRC/nodeb/daily/data" -type f | head -n 1 | xargs dirname)"; chmod 000 "$d"
+run; chmod 755 "$d"
+expect "S13 rc" 1 $rc; expect "S13 result" failed "$(rfield result)"
+case "$(rfield cause)" in *"cannot list"*) ok ;; *) bad "S13 cause: $(rfield cause)" ;; esac
+expect "S13 nothing removed" "$n" "$(nfiles "$DRIVE/backup-repository")"
+[ ! -d "$DRIVE/backup-repository-removed" ] && ok || bad "S13 holding folder made"
+# the same on the drive side (a drive folder that cannot be read)
+fresh; run; d="$(find "$DRIVE/backup-repository/nodeb/daily/data" -type f | head -n 1 | xargs dirname)"; chmod 000 "$d"
+run; chmod 755 "$d"; expect "S13 drive listing failure result" failed "$(rfield result)"
+[ ! -d "$DRIVE/backup-repository-removed" ] && ok || bad "S13 drive: holding folder made"
+
+# S14 a copied file that cannot be read is a failure, not skipped
+fresh; RUN_ENV="FAKE_SHASUM_SKIP=1" run
+expect "S14 hash: rc" 1 $rc; expect "S14 hash: result" failed "$(rfield result)"
+case "$(rfield cause)" in *"cannot be read or do not match"*) ok ;; *) bad "S14 hash cause: $(rfield cause)" ;; esac
+[ "$(rfield last_good_epoch)" = 0 ] && ok || bad "S14 hash: last good moved"
+run; expect "S14 hash: next run recopies" ok "$(rfield result)"
+fresh; echo unreadable >"$root/rsync-mode"; run
+expect "S14 rc" 1 $rc; expect "S14 result" failed "$(rfield result)"
+case "$(rfield cause)" in *"cannot be read"*|*"cannot list the drive"*) ok ;; *) bad "S14 cause: $(rfield cause)" ;; esac
+[ "$(rfield last_good_epoch)" = 0 ] && ok || bad "S14 last good moved"
+rm "$root/rsync-mode"
+
+echo "drive-backup-sync: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: scripts/install-drive-backup-sync fills @HOME@ and @PROGRAM@. Runs
+     scripts/drive-backup-sync at load and every 6 hours (21600 s). launchd never
+     starts a second copy of a job that is still running; the script's own lock
+     covers a hand run beside it. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>news.choir.drive-backup-sync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@PROGRAM@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>21600</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>@HOME@/Library/Logs/choir-drive-backup-sync.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/Library/Logs/choir-drive-backup-sync.log</string>
+</dict>
+</plist>

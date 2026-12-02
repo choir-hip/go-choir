@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Install (or remove) the launchd agent that runs scripts/drive-backup-sync on
+# the Mac at load and every 6 hours. Run it yourself; nothing else installs it.
+#   scripts/install-drive-backup-sync            copy the script, write the plist, load it
+#   scripts/install-drive-backup-sync --print    print the plist it would write; change nothing
+#   scripts/install-drive-backup-sync --uninstall  unload and remove the plist (the copied script and the drive stay)
+# The agent runs a COPY of the script (so removing a lane or checkout does not
+# break it): ~/Library/Application Support/choir-drive-backup/bin/drive-backup-sync.
+# Re-run this script after changing scripts/drive-backup-sync.
+# Log: ~/Library/Logs/choir-drive-backup-sync.log.
+# macOS may refuse a background agent access to an external volume until bash
+# (and rsync) are allowed under Privacy & Security > Files and Folders /
+# Full Disk Access; the first log lines then say "Operation not permitted".
+set -eu
+HERE="$(cd "$(dirname "$0")" && pwd)"
+LABEL=news.choir.drive-backup-sync
+APPDIR="${DRIVE_SYNC_APPDIR:-$HOME/Library/Application Support/choir-drive-backup}"
+PROGRAM="$APPDIR/bin/drive-backup-sync"
+PLIST="${DRIVE_SYNC_PLIST:-$HOME/Library/LaunchAgents/$LABEL.plist}"
+render() { sed -e "s#@HOME@#$HOME#g" -e "s#@PROGRAM@#$PROGRAM#g" "$HERE/launchd/$LABEL.plist"; }
+case "${1:-install}" in
+  --print) render ;;
+  --uninstall)
+    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    rm -f "$PLIST"; echo "removed $PLIST (the copied script stays in $APPDIR/bin)" ;;
+  install)
+    mkdir -p "$APPDIR/bin" "$HOME/Library/Logs" "$(dirname "$PLIST")"
+    cp "$HERE/drive-backup-sync" "$PROGRAM"; chmod 755 "$PROGRAM"
+    render >"$PLIST.new"; plutil -lint "$PLIST.new" >/dev/null
+    mv -f "$PLIST.new" "$PLIST"
+    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PLIST"
+    echo "loaded $LABEL; log: $HOME/Library/Logs/choir-drive-backup-sync.log" ;;
+  *) echo "usage: install-drive-backup-sync [--print|--uninstall]" >&2; exit 2 ;;
+esac

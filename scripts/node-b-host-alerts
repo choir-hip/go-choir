@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Node B host alerts: mail the owner when something on the host needs a person.
 # Every 5 minutes the go-choir-host-alerts timer runs this sweeper, which
-# looks for two things:
+# looks for three things:
 #   1. a host unit that ended failed (`systemctl list-units --failed`). This is
 #      how a failed off-host backup, a stale backup (go-choir-offhost-backup-
 #      freshness fails when the last good backup is over 36 h old) or any other
@@ -9,8 +9,17 @@
 #      and this sweeper's own unit are ignored.
 #   2. a model provider that refused payment, from the gateway's journal line
 #      "the Jev judgment provider refused payment (402, insufficient credits)".
+#   3. the drive copy of the backups (docs/reference/BACKUP-DRIVE.md): the Mac
+#      that copies Node A's backup repository to its external drive reports to
+#      $DRIVE_DIR/status after every run (scripts/drive-backup-sync). One
+#      incident "drive:stale" when last_good_epoch there is over 36 h old (or
+#      the file is unreadable or has no number), one "drive:failed" when the
+#      last run's result is failed (an integrity or safety refusal). A run that
+#      found the drive unmounted or Node A unreachable is not failed: it shows
+#      only as age. If $DRIVE_DIR does not exist the check is not set up and
+#      says nothing. If the Mac stops reporting, the age alert fires by itself.
 # Each is an incident with a key: "unit:<name>:<time it entered failed>" (a new
-# failure of the same unit is a new incident) or "payment". THE STATE FILE IS
+# failure of the same unit is a new incident) or "payment", "drive:stale", "drive:failed". THE STATE FILE IS
 # THE INCIDENT. One file per incident under $ALERT_STATE_DIR, named by the
 # sha256 of its key, holding key, kind, name, since, first, last_seen and
 # mailed (0 until maild accepts the first alert, then the time of the last
@@ -58,6 +67,8 @@ PAYMENT_WINDOW="${ALERT_PAYMENT_WINDOW:-10min}"
 PAYMENT_QUIET_SECS="${ALERT_PAYMENT_QUIET_SECS:-1800}"
 TAIL_LINES="${ALERT_TAIL_LINES:-15}"
 TAIL_BYTES="${ALERT_TAIL_BYTES:-5000}"
+DRIVE_DIR="${ALERT_DRIVE_DIR:-/var/lib/go-choir/drive-copy}"
+DRIVE_STALE_SECS="${ALERT_DRIVE_STALE_SECS:-129600}"  # 36 h
 SEND_BUDGET_SECS="${ALERT_SEND_BUDGET_SECS:-120}"  # well under the unit's TimeoutStartSec
 CUR=""
 BUDGET_NOTED=0
@@ -154,7 +165,7 @@ valid_state_text() {
     case "$k" in first|last_seen|mailed) case "$v" in *[!0-9]*) return 1 ;; esac ;; esac
   done
   v="$(printf '%s\n' "$text" | sed -n 's/^kind=//p' | head -n 1)"
-  [ "$v" = unit ] || [ "$v" = payment ]
+  [ "$v" = unit ] || [ "$v" = payment ] || [ "$v" = drive ]
 }
 # usable FILE: false for a state file that exists but was not validated this tick.
 usable() { [ ! -e "$1" ] || grep -Fqx "$1" "$CUR/states"; }
@@ -167,6 +178,7 @@ capture_evidence() { # observed-file
   case "$(field "$1" kind)" in
     unit) journalctl -u "$(field "$1" name)" -n "$TAIL_LINES" --no-pager -o short-iso 2>/dev/null | redact | tail -c "$TAIL_BYTES" ;;
     payment) printf '%s\n' "$PAY_LINES" | sed '/^$/d' | tail -n 5 | redact | tail -c "$TAIL_BYTES" ;;
+    drive) redact <"$DRIVE_DIR/status" 2>/dev/null | tail -c "$TAIL_BYTES" ;;
   esac
 }
 
@@ -175,6 +187,10 @@ incident_title() { # state-file kind(alert|reminder|recovered|combined)
   case "$(field "$1" kind)" in
     unit) what="unit $(field "$1" name) failed" ;;
     payment) what="a model provider refused payment (credits)" ;;
+    drive) case "$(field "$1" name)" in
+        drive-failed) what="the drive copy of the backups failed its last run" ;;
+        *) what="the drive copy of the backups is stale" ;;
+      esac ;;
   esac
   case "$2" in
     reminder) printf 'still failing: %s' "$what" ;;
@@ -186,6 +202,7 @@ incident_title() { # state-file kind(alert|reminder|recovered|combined)
 
 incident_body() { # state-file kind
   local f="$1" kind="$2" name since ev first
+  if [ "$(field "$f" kind)" = drive ]; then drive_body "$f" "$kind"; return 0; fi
   name="$(field "$f" name)"; since="$(field "$f" since)"; first="$(iso "$(field "$f" first)")"
   ev="$(cat "$(evidence_of "$f")" 2>/dev/null)"
   [ -n "$ev" ] || ev="<no journal lines were captured>"
@@ -210,6 +227,33 @@ incident_body() { # state-file kind
       ;;
   esac
   return 0
+}
+
+drive_body() { # state-file kind
+  local f="$1" kind="$2" first ev now_run r
+  first="$(iso "$(field "$f" first)")"
+  r="$(field "$DRIVE_DIR/status" result 2>/dev/null)"
+  case "$r" in
+    ok) now_run="the latest run succeeded" ;;
+    "") now_run="no report is readable now" ;;
+    *) now_run="the latest run did not fail (it was: $r; $(field "$DRIVE_DIR/status" cause 2>/dev/null | head -c 150))" ;;
+  esac
+  ev="$(cat "$(evidence_of "$f")" 2>/dev/null)"; [ -n "$ev" ] || ev="<no report was captured>"
+  case "$(field "$f" name)" in
+    drive-failed)
+      case "$kind" in
+        combined) printf 'The last run copying the backup repository to the external drive failed (first seen %s) and is already clear: %s. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" "$now_run" ;;
+        recovered) printf 'The drive copy of the backups no longer reports a failure (first seen %s): %s.\n' "$first" "$now_run" ;;
+        *) printf 'The last run copying the backup repository to the external drive failed an integrity or safety check (first seen %s). Nothing was deleted on the drive. Read ~/Library/Logs/choir-drive-backup-sync.log on the Mac and the runbook in docs/reference/BACKUP-DRIVE.md.\n' "$first" ;;
+      esac ;;
+    *)
+      case "$kind" in
+        combined) printf 'The drive copy of the backups was over %s hours old (first seen %s; last verified good then at %s) and is already fresh again. This is the only mail for it.\n' "$((DRIVE_STALE_SECS / 3600))" "$first" "$(field "$f" since)" ;;
+        recovered) printf 'The drive copy of the backups is fresh again. It had been stale since %s.\n' "$first" ;;
+        *) printf 'The drive copy of the backups is older than %s hours (last verified good: %s). The Mac may be off, the drive unmounted or Node A unreachable; the report below says what the last run saw.\n' "$((DRIVE_STALE_SECS / 3600))" "$(field "$f" since)" ;;
+      esac ;;
+  esac
+  printf '\nLast report from the Mac when first seen (credentials redacted):\n\n%s\n' "$ev"
 }
 
 drop_incident() { rm -f "$1" "$(evidence_of "$1")"; }
@@ -286,6 +330,23 @@ sweep() {
     key="unit:$u:$ts"
     printf 'key=%s\nkind=unit\nname=%s\nsince=%s\n' "$key" "$u" "$ts" >"$cur/$(state_name "$key")"
   done <<<"$list"
+
+  # 1b. the drive copy's report. An unreadable or malformed report is stale, not silence.
+  if [ -d "$DRIVE_DIR" ]; then
+    local good dres dsince="never"
+    good="$(field "$DRIVE_DIR/status" last_good_epoch 2>/dev/null)"
+    dres="$(field "$DRIVE_DIR/status" result 2>/dev/null)"
+    case "$good" in
+      ""|*[!0-9]*) good="" ;;
+      *) dsince="$(iso "$good")" ;;
+    esac
+    if [ -z "$good" ] || [ $((t - good)) -gt "$DRIVE_STALE_SECS" ]; then
+      printf 'key=drive:stale\nkind=drive\nname=drive-stale\nsince=%s\n' "$dsince" >"$cur/$(state_name drive:stale)"
+    fi
+    if [ "$dres" = failed ]; then
+      printf 'key=drive:failed\nkind=drive\nname=drive-failed\nsince=%s\n' "$(iso "$t")" >"$cur/$(state_name drive:failed)"
+    fi
+  fi
 
   # 2. observe the payment refusal (one journal read; a failed read closes nothing)
   if jout="$(journalctl -u "$GATEWAY_UNIT" --since "-$PAYMENT_WINDOW" --no-pager -o short-iso 2>&1)"; then
