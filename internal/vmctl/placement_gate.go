@@ -517,7 +517,10 @@ func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string)
 	defer cancel()
 	p, err := get(readCtx, id)
 	if err != nil {
-		if !errors.Is(err, placement.ErrNotFound) {
+		// Only a failing store pauses the reads: a missing row is an answer,
+		// and a caller that went away (its ctx canceled) says nothing about
+		// the store. A read that ran out of its own bound does.
+		if !errors.Is(err, placement.ErrNotFound) && ctx.Err() == nil {
 			h.placementSkipUntil.Store(now.Add(placementResolveCooldown).UnixNano())
 			if last := h.placementLogAt.Load(); now.UnixNano()-last > int64(30*time.Second) && h.placementLogAt.CompareAndSwap(last, now.UnixNano()) {
 				log.Printf("vmctl: resolve: placement of %s not read, resolving as before (reads paused %s; this line at most every 30s): %v", id, placementResolveCooldown, err)
@@ -525,7 +528,7 @@ func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string)
 		}
 		return nil
 	}
-	if p.State == placement.StateRemoved || (p.SiteID == h.placementSiteID && p.State == placement.StatePlaced) {
+	if !p.ClaimsSite() || (p.SiteID == h.placementSiteID && p.State == placement.StatePlaced) {
 		return nil
 	}
 	return &placedElsewhereResponse{

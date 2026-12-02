@@ -1300,3 +1300,39 @@ func TestPlacementClientRefusesGarbageAndNon200Placements(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// A caller going away is not a failing store: it must not pause the reads for
+// everyone else.
+func TestPlacementResolveReadPauseIsNotTrippedByAClientDisconnect(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-gone"); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int64
+	h.placementGet = func(ctx context.Context, id string) (placement.Placement, error) {
+		reads.Add(1)
+		<-ctx.Done()
+		return placement.Placement{}, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the caller has gone
+	_ = h.placedElsewhere(ctx, "user-gone", PrimaryDesktopID)
+	_ = h.placedElsewhere(context.Background(), "user-gone", PrimaryDesktopID) // a real deadline: pauses
+	_ = h.placedElsewhere(context.Background(), "user-gone", PrimaryDesktopID) // paused
+	if reads.Load() != 2 {
+		t.Fatalf("reads = %d, want 2: the disconnect must not start the pause, the real timeout must", reads.Load())
+	}
+}
+
+// A removed row claims no site: vmctl, the router's decision and the fact path
+// read it the same way.
+func TestPlacementRemovedClaimsNoSite(t *testing.T) {
+	if (placement.Placement{State: placement.StateRemoved}).ClaimsSite() {
+		t.Fatal("a removed row claims a site")
+	}
+	for _, s := range []string{placement.StatePlaced, placement.StateMoving, placement.StateRecovering} {
+		if !(placement.Placement{State: s}).ClaimsSite() {
+			t.Fatalf("%s claims no site", s)
+		}
+	}
+}

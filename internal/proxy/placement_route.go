@@ -161,7 +161,7 @@ func (rt *placementRouter) decide(p placement.Placement, siteState string) route
 		return routeDecision{kind: decHold}
 	case placement.StateRecovering:
 		return routeDecision{kind: decRefuse, refusal: &routeRefusal{Kind: routeKindRecovering, Message: "This computer is being recovered. Please try again in a minute.", RetryAfterSeconds: 10}}
-	case placement.StateRemoved:
+	case placement.StateRemoved: // !ClaimsSite: vmctl decides
 		return routeDecision{kind: decProceed}
 	case placement.StatePlaced:
 	default:
@@ -231,8 +231,11 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 			dec     routeDecision
 			haveDec bool
 		)
-		if fact != nil && fact.State == placement.StateRemoved {
-			return nil, &routeRefusal{Kind: routeKindRemoved, Message: "This computer was removed.", RetryAfterSeconds: 30}
+		if fact != nil && !fact.ClaimsSite() {
+			// vmctl does not answer "elsewhere" for a row that claims no site
+			// (placement.Placement.ClaimsSite); an answer that does is not
+			// consistent with the placements this proxy reads.
+			return nil, &routeRefusal{Kind: routeKindPlacementError, Message: "This computer's placement is not consistent. Please try again shortly.", RetryAfterSeconds: 5}
 		}
 		if fact != nil {
 			dec, haveDec = rt.decide(*fact, rt.view.siteState(fact.SiteID)), true
@@ -515,7 +518,7 @@ func parseSiteEndpoints(raw string) (map[string]string, error) {
 			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is not an http(s) URL without credentials", id)
 		}
 		if u.Scheme == "http" && !privateHost(u.Hostname()) {
-			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is plain http to a public address; signed identity would cross it unencrypted", id)
+			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is plain http to %q, and the signed identity would cross it unencrypted. Plain http is accepted only for localhost or a literal loopback or private IP address (for example http://10.0.0.2:8443); name any other host with https", id, u.Hostname())
 		}
 		out[id] = strings.TrimRight(ep, "/")
 	}

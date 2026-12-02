@@ -1385,11 +1385,12 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Send close messages to both sides. These writes are serialized against
-	// the still-running relay goroutines' writes via the per-connection
-	// wsWriter mutex.
-	_ = clientW.writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, closeText))
-	_ = autoputerW.writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	// Send close frames to both sides as control frames with a deadline. They
+	// do not take the wsWriter lock, which a relay stalled in a write to a peer
+	// that stopped reading holds, and a deadline bounds the frame itself.
+	deadline := time.Now().Add(h.wsCloseGrace())
+	_ = clientConn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, closeText), deadline)
+	_ = autoputerConn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), deadline)
 
 	// Wait for the other relay, but not for ever: a peer that never answers
 	// the close frame must not hold this goroutine and both sockets. After the
@@ -1405,8 +1406,10 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		case <-relayDone:
 			remaining--
 		case <-grace.C:
-			_ = clientConn.Close()
-			_ = autoputerConn.Close()
+			// The underlying sockets, not Conn.Close: closing the socket
+			// fails every stalled read and write at once.
+			_ = clientConn.UnderlyingConn().Close()
+			_ = autoputerConn.UnderlyingConn().Close()
 			grace.Reset(time.Hour)
 		}
 	}

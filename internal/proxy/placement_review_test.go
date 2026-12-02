@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -147,12 +148,19 @@ func TestRouterDecisionsAgreeWithPinsOnUnknownStatesAndRemovedFacts(t *testing.T
 	if d.kind != decRefuse || violation(routeWant{ComputerID: "c", SiteID: "node-b", Epoch: 1}, map[string]placement.Placement{"c": row("c", "node-b", "mystery", 1)}) == nil {
 		t.Fatalf("an unknown state: decide=%v, pin must refuse it too", d.kind)
 	}
-	// vmctl answering "removed" is a removed computer, not a disagreement.
+	// One predicate (placement.Placement.ClaimsSite): a removed row claims no
+	// site, so the view's decision proceeds to vmctl, and a vmctl that answers
+	// "placed elsewhere" for one has broken its contract, which is a
+	// disagreement, never a silent proceed.
+	rem := row("c", "site-a", "removed", 4)
+	if d := rt.decide(rem, "active"); d.kind != decProceed || rem.ClaimsSite() {
+		t.Fatalf("removed row: decide=%v claims=%v", d.kind, rem.ClaimsSite())
+	}
 	e.mu.Lock()
 	e.elsewhere["rem"] = &vmctl.PlacedElsewhereError{ComputerID: "computer-rem", SiteID: "node-b", Epoch: 4, State: "removed"}
 	e.mu.Unlock()
 	w := e.do("rem", "/api/thing")
-	if w.Code != 503 || body(w)["kind"] != routeKindRemoved {
+	if w.Code != 503 || body(w)["kind"] != routeKindPlacementError {
 		t.Fatalf("= %d %s", w.Code, w.Body)
 	}
 }
@@ -252,8 +260,15 @@ func TestParseSiteEndpointsRefusesPlainHTTPToAPublicAddress(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"a=http://203.0.113.9", "a=http://site-a.example.invalid"} {
-		if _, err := parseSiteEndpoints(bad); err == nil {
+		_, err := parseSiteEndpoints(bad)
+		if err == nil {
 			t.Fatalf("%s parsed: signed identity would cross it unencrypted", bad)
+		}
+		// The error says exactly what is accepted.
+		for _, want := range []string{"localhost", "loopback or private IP address", "https"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: %q does not say %q", bad, err, want)
+			}
 		}
 	}
 }

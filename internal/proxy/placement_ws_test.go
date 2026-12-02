@@ -98,3 +98,45 @@ func TestWSEndsWhenTheGuestNeverAnswersTheClose(t *testing.T) {
 	}
 	_ = strings.TrimSpace
 }
+
+// A peer that stops reading (a black hole) leaves a relay blocked in a stalled
+// write. The cut must still return the handler: the close frame and the close
+// of the sockets must not wait on the lock that stalled write holds.
+func TestWSCutReturnsWhenAPeerStopsReading(t *testing.T) {
+	e := newRouterEnv(t)
+	e.h.wsGrace = 100 * time.Millisecond
+	e.setRows(routerSites, row("computer-bh", "node-b", "placed", 1))
+	e.refresh()
+	e.h.placementRouter().ids.put("bh", "primary", "computer-bh")
+
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	flood := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		chunk := make([]byte, 256<<10)
+		for {
+			if conn.WriteMessage(websocket.BinaryMessage, chunk) != nil {
+				return
+			}
+		}
+	}))
+	defer flood.Close()
+	e.homeURLOverride(flood.URL)
+
+	done := make(chan struct{}, 1)
+	srv := wsProxyDone(e, done)
+	defer srv.Close()
+	c := rawWSClient(t, e, srv, "bh") // never reads: the proxy's write to it stalls
+	defer c.Close()
+	time.Sleep(700 * time.Millisecond) // let the buffers fill and the relay block
+	e.setRows(routerSites, row("computer-bh", "node-b", "moving", 2))
+	e.refresh()
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("HandleWS stayed blocked behind a stalled write to a peer that stopped reading")
+	}
+}
