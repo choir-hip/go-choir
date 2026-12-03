@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 60 GiB (2026-10-22, docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md).
+# 50 GiB (2026-12-03, owner ruling "Lower floor to 50gb", a bridge until
+# computers move to a second host).
 # A deploy that starts here must end above nix's min-free (24 GiB in
 # nix/node-b.nix), where nix's auto-GC would delete the build's own unrooted
 # inputs (the 2026-09-17 deploy loop), with everything that can overlap it:
-#   60 >= 24 min-free + 8 deploy + 14 guest store compaction peak + 10 paper regrowth + 4 margin
+#   50 >= 24 min-free + 8 deploy + 14 guest store compaction peak + 4 margin
+# The earlier 10 GiB paper-regrowth term is removed: measured paper image
+# regrowth is about 2.6 GiB a day
+# (docs/problems/node-b-disk-below-the-deploy-floor-2026-12-03.md) and a
+# deploy takes under an hour, so that term covered days, not a deploy. It
+# returns (floor back to 60 GiB) when free space is back above 100 GiB or
+# computers have moved off this host.
 # scripts/test_node_b_disk_policy.py checks this. The guard below keeps the
 # floor above the *live* min-free whatever this default says.
-# (Earlier: 100 GiB on 2026-08-26, 90 GiB on 2026-09-15 while min-free was 80.)
-min_free_kib="${DEPLOY_MIN_FREE_KIB:-62914560}"
+# (Earlier: 60 GiB on 2026-10-22, docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md;
+# 100 GiB on 2026-08-26, 90 GiB on 2026-09-15 while min-free was 80.)
+min_free_kib="${DEPLOY_MIN_FREE_KIB:-52428800}"
 
 # Every number this script compares has at most 15 digits (999 TB even in
 # bytes), so bash's 64-bit arithmetic cannot wrap; it is read as decimal
@@ -31,12 +39,12 @@ at_least() { # $1 >= $2; a comparison that errors refuses the deploy
 # Guard (docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md,
 # review rounds 2 and 3): the floor must sit above the min-free nix runs
 # with *now*, not the one this checkout will install at its switch, by the
-# same terms as the default above (deploy 8 + compaction 14 + regrowth 10 +
-# margin 4 = 36 GiB, R3-F2), so the work that can overlap a deploy fits
+# same terms as the default above (deploy 8 + compaction 14 + margin 4 =
+# 26 GiB, R3-F2; the regrowth term was removed 2026-12-03), so the work that can overlap a deploy fits
 # whatever min-free is live. Below that, nix's auto-GC can fire inside the
 # build and delete its unrooted inputs (2026-09-17). So the floor is the
 # larger of the two. A min-free that cannot be read fails closed to the
-# band before deploy 1 (80 GiB, node-b.nix's rollback value): 116 GiB. This
+# band before deploy 1 (80 GiB, node-b.nix's rollback value): 106 GiB. This
 # keeps a lowered floor safe if it lands with, or outlives, the min-free
 # change it depends on.
 #
@@ -48,13 +56,13 @@ at_least() { # $1 >= $2; a comparison that errors refuses the deploy
 # reading of this same file. The preflight runs before this deploy's switch,
 # so it reads the file the last completed switch installed.
 GiB_KIB=1048576
-overlap_kib=$(((8 + 14 + 10 + 4) * GiB_KIB))
+overlap_kib=$(((8 + 14 + 4) * GiB_KIB))
 fallback_floor_kib=$((80 * GiB_KIB + overlap_kib))
 nix_conf="${PREFLIGHT_NIX_CONF:-/etc/nix/nix.conf}"
 if is_count "$min_free_kib"; then
   min_free_kib=$((10#$min_free_kib))
 else
-  echo "    DEPLOY_MIN_FREE_KIB=\"${min_free_kib}\" is not a number of KiB; the floor is at least 116 GiB"
+  echo "    DEPLOY_MIN_FREE_KIB=\"${min_free_kib}\" is not a number of KiB; the floor is at least 106 GiB"
   min_free_kib="$fallback_floor_kib"
 fi
 live_min_free="$(awk -F'[[:space:]]*=[[:space:]]*' '$1 ~ /^[[:space:]]*min-free$/ {v = $2} END {print v}' "$nix_conf" 2>/dev/null || true)"
@@ -62,7 +70,7 @@ if is_count "$live_min_free"; then
   live_min_free_kib=$((10#$live_min_free / 1024))
   guard_floor_kib=$((live_min_free_kib + overlap_kib))
 else
-  echo "    cannot read min-free from ${nix_conf} (\"${live_min_free}\"); the floor is at least 116 GiB"
+  echo "    cannot read min-free from ${nix_conf} (\"${live_min_free}\"); the floor is at least 106 GiB"
   live_min_free_kib=unknown
   guard_floor_kib="$fallback_floor_kib"
 fi

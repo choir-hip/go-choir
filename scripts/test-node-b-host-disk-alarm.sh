@@ -6,7 +6,7 @@
 #
 # Failure modes (docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md),
 # written before the script:
-#   A1  free under the deploy floor (60 GiB) is not a warning
+#   A1  free under the 60 GiB warning line (the deploy floor is 50 GiB) is not a warning
 #   A2  btrfs unallocated under 20 GiB is not a warning
 #   A3  free under nix min-free (24 GiB) or unallocated under 10 GiB is not
 #       an error-priority line

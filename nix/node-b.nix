@@ -33,7 +33,7 @@ let
   # that is not set, closes sign-up. The Pulse capacity reading shows the same
   # number. No constant bounds accounts, so there is no cap to raise and no
   # exemption for anyone: the operator's accounts take places like everyone's.
-  #   reserve    100 GiB: the 60 GiB deploy floor (scripts/node-b-deploy-disk-
+  #   reserve    100 GiB: the 60 GiB warning line, 10 GiB over the deploy floor (50 GiB since 2026-12-03; scripts/node-b-deploy-disk-
   #              preflight) and 40 GiB for the paper's growth (about 2 GiB a
   #              day on a 51 GiB store, docs/system-map.md).
   #   footprint    2 GiB: what a real user's computer takes (owner,
@@ -2003,7 +2003,7 @@ in
   # scripts/test-node-b-host-disk-alarm.sh;
   # docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md). Every
   # 15 minutes, one journal line with root free space, btrfs unallocated
-  # space and metadata use: priority warning under the deploy floor (60 GiB)
+  # space and metadata use: priority warning under 60 GiB free (10 GiB above the 50 GiB deploy floor)
   # or 20 GiB unallocated (go-choir-btrfs-headroom balances under 30), error
   # under nix min-free (24 GiB) or 10 GiB unallocated, or when a reading
   # fails. Read-only; always exits 0. See alarms:
@@ -2091,7 +2091,7 @@ in
   # scripts/test-node-b-disk-forecast.sh; storage assessment B2). Hourly, 25
   # minutes past, after the growth meter's reading. Reads the last 7 days of
   # the hourly ledger and prints journald-prefixed lines: days to the 60 GiB
-  # deploy floor from the slope of daily free-space minima (warning under 7
+  # warning line (the deploy floor is 50 GiB) from the slope of daily free-space minima (warning under 7
   # days, error under 3), a fast-drain line (warning when free space fell
   # more than 3 GiB in 6 hours) and the top five 24 hour growers by ledger
   # key. Read-only; always exits 0. Alarms:

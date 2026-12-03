@@ -3,7 +3,7 @@
 # btrfs unallocated space and metadata use
 # (docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md).
 # Read-only. The priority prefix carries the alarm (journald reads <N> on a
-# unit's stdout): <4> warning when free space is under the deploy floor or
+# unit's stdout): <4> warning when free space is under the 60 GiB warning line (the deploy floor is 50 GiB, so this warns before a deploy is refused) or
 # unallocated space is under the metadata headroom line, <3> error under nix
 # min-free or 10 GiB unallocated, or when a reading fails; <4> when the
 # metadata line cannot be read (metadata use is informational: unallocated
@@ -40,7 +40,7 @@ meta="$(awk -F'[:, ]+' '/^Metadata,/ {for (i = 1; i <= NF; i++) { if ($i == "Siz
 err="" warn=""
 [ "$free_gib" -lt "$err_free" ] && err+="free ${free_gib} GiB below ${err_free} GiB (nix min-free); "
 [ "$unalloc_gib" -lt "$err_unalloc" ] && err+="btrfs unallocated ${unalloc_gib} GiB below ${err_unalloc} GiB; "
-[ "$free_gib" -lt "$warn_free" ] && warn+="free ${free_gib} GiB below ${warn_free} GiB (the deploy floor); "
+[ "$free_gib" -lt "$warn_free" ] && warn+="free ${free_gib} GiB below ${warn_free} GiB (the warning line, above the 50 GiB deploy floor); "
 [ "$unalloc_gib" -lt "$warn_unalloc" ] && warn+="btrfs unallocated ${unalloc_gib} GiB below ${warn_unalloc} GiB (metadata headroom); "
 if [ -z "$meta" ]; then
   meta="metadata unknown"

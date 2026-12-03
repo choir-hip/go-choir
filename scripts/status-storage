@@ -42,7 +42,7 @@ RECEIPTS_KEY = "pg.control.receipts_since_last." + PAPER_COMPUTER
 IMG_KEY = "fs.vm-state.%s.data.img" % PAPER_VM
 GIB = 1 << 30
 
-FREE_FLAG_MIB = 65 * 1024     # the deploy floor is 60 GiB; flag with 5 GiB of notice
+FREE_FLAG_MIB = 55 * 1024     # the deploy floor is 50 GiB (2026-12-03); flag with 5 GiB of notice
 DRAIN_FLAG_GIB_PER_H = 1.0    # over the 6 h window
 SNAPSHOT_MAX_AGE_H = 24
 FORECAST_STALE_GIB = 10       # a forecast free figure this far from the live df is stale

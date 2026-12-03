@@ -39,7 +39,7 @@
 #   S4  the paper's chunks and data image footprint is not the newest value
 #   S5  the snapshot root time, head sequence and age are not shown, or a
 #       missing root is not a flag
-#   S6  flags: free under 65 GiB; 6 h drain over 1 GiB/h; no root in 24 h; the
+#   S6  flags: free under 55 GiB; 6 h drain over 1 GiB/h; no root in 24 h; the
 #       forecast unit's own WARNING or ERROR line
 #  hourly
 #   H1  it does not print both reports then ONE last line under 200 chars
@@ -230,8 +230,8 @@ check "S6 healthy: no flags, exit 0" '[ "$(jq_ "len(d[\"flags\"])")" = 0 ] && [ 
 runstore
 check "S1 human report names free space and the snapshot" 'grep -q "77926 MiB" "$root/out" && grep -q "snapshot" "$root/out"'
 
-mkstore 66000 '78 + 0.25 * h' 3;  runstore --json
-check "S6 66000 MiB (64.5 GiB) is under 65 GiB: flag" 'jq_ "d[\"flags\"]" | grep -q "free"'
+mkstore 55000 '78 + 0.25 * h' 3;  runstore --json
+check "S6 55000 MiB (53.7 GiB) is under 55 GiB: flag" 'jq_ "d[\"flags\"]" | grep -q "free"'
 mkstore 77926 '78 + 2 * h' 3;  runstore --json
 check "S6 drain 2 GiB/h over 6 h: flag, exit 1" 'jq_ "d[\"flags\"]" | grep -q "drain" && [ "$(cat "$root/rc")" = 1 ]'
 mkstore 77926 '78 + 0.25 * h' 3
