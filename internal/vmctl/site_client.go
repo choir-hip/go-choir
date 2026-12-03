@@ -136,9 +136,11 @@ func (c *SiteClient) Status(ctx context.Context, mc MoveComputer, epoch int64) (
 	return st, err
 }
 
-func (c *SiteClient) Quiesce(ctx context.Context, mc MoveComputer, epoch int64, allowBusy bool) (ImageInfo, error) {
+// QuiesceAndHold stops the computer on the site and holds its image aside under
+// the move epoch, as one instructed operation.
+func (c *SiteClient) QuiesceAndHold(ctx context.Context, mc MoveComputer, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {
 	var info ImageInfo
-	status, _, raw, err := c.do(ctx, "quiesce", http.MethodPost, "/internal/site/quiesce", nil, mc, epoch, mustJSON(siteVMRequest{VMID: mc.VMID, AllowBusy: allowBusy}))
+	status, _, raw, err := c.do(ctx, "quiesce", http.MethodPost, "/internal/site/quiesce", nil, mc, epoch, mustJSON(siteVMRequest{VMID: mc.VMID, AllowBusy: allowBusy, MoveEpoch: moveEpoch}))
 	if err != nil {
 		return ImageInfo{}, err
 	}
@@ -236,10 +238,6 @@ func (c *SiteClient) Stop(ctx context.Context, mc MoveComputer, epoch int64) err
 
 func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64) error {
 	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
-}
-
-func (c *SiteClient) MoveAside(ctx context.Context, mc MoveComputer, epoch int64) error {
-	return c.json(ctx, "aside", http.MethodPost, "/internal/site/aside", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }
 
 func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch int64) error {

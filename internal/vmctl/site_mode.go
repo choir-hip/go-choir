@@ -170,7 +170,6 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/start", s.handle("start", http.MethodPost, s.start))
 	mux.HandleFunc("/internal/site/stop", s.handle("stop", http.MethodPost, s.stop))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
-	mux.HandleFunc("/internal/site/aside", s.handle("aside", http.MethodPost, s.aside))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
 }
 
@@ -287,7 +286,7 @@ func (s *SiteController) quiesce(w http.ResponseWriter, r *http.Request, in Site
 	if !decodeBody(w, body, &req) {
 		return
 	}
-	info, err := s.hc.Quiesce(r.Context(), req.VMID, in.ComputerID, in.PlacementEpoch, req.AllowBusy)
+	info, err := s.hc.QuiesceAndHold(r.Context(), req.VMID, in.ComputerID, in.PlacementEpoch, req.MoveEpoch, req.AllowBusy)
 	if err != nil {
 		reply(w, err)
 		return
@@ -407,18 +406,6 @@ func (s *SiteController) supersede(w http.ResponseWriter, r *http.Request, in Si
 	st := s.hc.Status(req.VMID)
 	st.Site = s.cfg.SiteID
 	writeVMCTLJSON(w, http.StatusOK, st)
-}
-
-func (s *SiteController) aside(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
-	var req siteVMRequest
-	if !decodeBody(w, body, &req) {
-		return
-	}
-	if err := s.hc.MoveAside(req.VMID, in.ComputerID, in.PlacementEpoch); err != nil {
-		reply(w, err)
-		return
-	}
-	writeVMCTLJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *SiteController) restore(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {

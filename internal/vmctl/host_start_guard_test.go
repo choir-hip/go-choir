@@ -85,7 +85,7 @@ func TestAQuiesceThatCannotRecordItsStopFails(t *testing.T) {
 		t.Fatalf("start = %d %s", status, body)
 	}
 	f.ctl.cfg.StateFile = filepath.Join(t.TempDir(), "gone", "state.json")
-	if status, _ := f.do("quiesce", "POST", "/internal/site/quiesce", `{"vm_id":"vm1"}`, 2); status == http.StatusOK {
+	if status, _ := f.do("quiesce", "POST", "/internal/site/quiesce", `{"vm_id":"vm1","move_epoch":3}`, 2); status == http.StatusOK {
 		t.Fatal("a quiesce answered 200 although it could not record that it stopped the VM")
 	}
 }

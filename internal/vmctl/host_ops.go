@@ -224,6 +224,15 @@ func (h *HostController) BeginOrdinaryStart(vmID string, admit func() (computerI
 		g.endStart()
 		return nil, err
 	}
+	// The start is an admission at this epoch: the high-water mark learns it, so a
+	// stop at an older epoch can never reach the copy it starts. (With no placement
+	// gate there is no epoch, and nothing to record.)
+	if epoch > 0 {
+		if err := h.raise(computerID, epoch); err != nil {
+			g.endStart()
+			return nil, err
+		}
+	}
 	return g.endStart, nil
 }
 
@@ -237,7 +246,7 @@ func (h *HostController) checkStartable(vmID, computerID string, epoch int64, ex
 	h.mu.Lock()
 	floor := h.st.StopFloor[computerID]
 	h.mu.Unlock()
-	if epoch <= floor {
+	if floor > 0 && epoch <= floor {
 		return fmt.Errorf("the computer was stopped at placement epoch %d: nothing starts at or below it", floor)
 	}
 	img, err := h.images.Info(vmID)
@@ -451,10 +460,17 @@ func (h *HostController) markStopped(vmID string, floor bool, computerID string,
 	return h.saveLocked()
 }
 
-// Quiesce stops a running computer cleanly: its guest is asked for a
-// planned-restart marker first (it refuses with a 409 while busy unless
-// allowBusy), then the VM is stopped and proven down. It returns the live image.
-func (h *HostController) Quiesce(ctx context.Context, vmID, computerID string, epoch int64, allowBusy bool) (ImageInfo, error) {
+// QuiesceAndHold is ONE operation under the per-computer gate: a running
+// computer's guest is asked for a planned-restart marker (it refuses with a 409
+// while busy unless allowBusy), the VM is stopped and proven down, the stop
+// leaves its floor at epoch, and the image goes aside under the move's epoch
+// (the name data.img held by an empty directory). There is no instant between the
+// stop, the floor and the hold at which a start could get in. It returns the
+// image as it was before it went aside. Idempotent.
+func (h *HostController) QuiesceAndHold(ctx context.Context, vmID, computerID string, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {
+	if moveEpoch <= epoch {
+		return ImageInfo{}, hErr(http.StatusBadRequest, nil, "the move epoch %d must be above the placement epoch %d", moveEpoch, epoch)
+	}
 	release, err := h.op(vmID, computerID, epoch, true)
 	if err != nil {
 		return ImageInfo{}, err
@@ -483,11 +499,25 @@ func (h *HostController) Quiesce(ctx context.Context, vmID, computerID string, e
 		if err := h.stopVM(vmID); err != nil {
 			return ImageInfo{}, err
 		}
-		if err := h.markStopped(vmID, false, computerID, epoch); err != nil {
-			return ImageInfo{}, hErr(http.StatusInternalServerError, err, "the VM was stopped but the host's state cannot be saved")
-		}
 	}
-	return h.images.Info(vmID)
+	if err := h.provenDown(vmID); err != nil {
+		return ImageInfo{}, err
+	}
+	// The floor is durable before the image goes aside.
+	if err := h.markStopped(vmID, true, computerID, epoch); err != nil {
+		return ImageInfo{}, hErr(http.StatusInternalServerError, err, "the VM was stopped but the host's state cannot be saved")
+	}
+	before, err := h.images.Info(vmID)
+	if err != nil {
+		return ImageInfo{}, hErr(http.StatusConflict, err, "")
+	}
+	if err := h.images.MoveAside(vmID, moveEpoch); err != nil {
+		return ImageInfo{}, hErr(http.StatusConflict, err, "the image could not be held")
+	}
+	if before.Moved == moveEpoch {
+		return h.images.Info(vmID)
+	}
+	return before, nil
 }
 
 // Stop stops the computer, proves it down, and leaves the floor: answered only
@@ -498,6 +528,15 @@ func (h *HostController) Stop(vmID, computerID string, epoch int64) error {
 		return err
 	}
 	defer release()
+	// A stop never hits a copy admitted at a newer epoch: the high-water mark
+	// (raised by every instructed op and every ordinary start) already refused an
+	// older epoch; a copy this host recorded under a newer one is refused too.
+	h.mu.Lock()
+	rec := h.st.VMs[vmID]
+	h.mu.Unlock()
+	if rec != nil && rec.PlacementEpoch > epoch && rec.Phase != "stopped" {
+		return hErr(http.StatusConflict, errStaleInstruct, "a copy admitted at placement epoch %d runs here; a stop at %d does not reach it", rec.PlacementEpoch, epoch)
+	}
 	if err := h.stopVM(vmID); err != nil {
 		return err
 	}
@@ -578,17 +617,6 @@ func (h *HostController) Finish(vmID, computerID string, epoch, size int64, sha 
 	})
 }
 
-// MoveAside takes the image out of the name every start opens, for the move at
-// moveEpoch, once the VM is proven down.
-func (h *HostController) MoveAside(vmID, computerID string, moveEpoch int64) error {
-	return h.atRest(vmID, computerID, moveEpoch, false, func() error {
-		if e := h.images.MoveAside(vmID, moveEpoch); e != nil {
-			return hErr(http.StatusConflict, e, "")
-		}
-		return nil
-	})
-}
-
 // Restore puts the moved image back.
 func (h *HostController) Restore(vmID, computerID string, moveEpoch int64) error {
 	return h.atRest(vmID, computerID, moveEpoch, false, func() error {
@@ -602,12 +630,16 @@ func (h *HostController) Restore(vmID, computerID string, moveEpoch int64) error
 // Supersede marks the moved image as left behind by the move that completed.
 func (h *HostController) Supersede(vmID, computerID string, moveEpoch int64) error {
 	return h.atRest(vmID, computerID, moveEpoch, true, func() error {
-		if e := h.images.SupersedeMoved(vmID, moveEpoch); e != nil {
-			// An image that never moved aside (an endpoint before rule 3) is
-			// marked where it is.
+		e := h.images.SupersedeMoved(vmID, moveEpoch)
+		if errors.Is(e, errNoMovedImage) {
+			// An image that never moved aside is marked where it is.
 			if e2 := h.images.Supersede(vmID, moveEpoch); e2 != nil {
-				return hErr(http.StatusBadGateway, e, "")
+				return hErr(http.StatusBadGateway, e2, "")
 			}
+			return nil
+		}
+		if e != nil {
+			return hErr(http.StatusBadGateway, e, "the moved image could not be superseded")
 		}
 		return nil
 	})
@@ -779,9 +811,4 @@ func (h *HostController) Reconcile() []string {
 		}
 	}
 	return out
-}
-
-// QuiesceAndHold is a stub of the test commit.
-func (h *HostController) QuiesceAndHold(ctx context.Context, vmID, computerID string, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {
-	return h.Quiesce(ctx, vmID, computerID, epoch, allowBusy)
 }

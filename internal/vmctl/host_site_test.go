@@ -66,7 +66,7 @@ func TestASiteNeverTakesAVMItCannotSeeForStopped(t *testing.T) {
 	f.host.orphans["vm1"] = true // a survivor of a restart: in the process table, not in the manager's
 	const vm = `{"vm_id":"vm1"}`
 	for name, call := range map[string]func() (int, string){
-		"quiesce":  func() (int, string) { return f.do("quiesce", "POST", "/internal/site/quiesce", vm, 2) },
+		"quiesce":  func() (int, string) { return f.do("quiesce", "POST", "/internal/site/quiesce", `{"vm_id":"vm1","move_epoch":3}`, 2) },
 		"checksum": func() (int, string) { return f.do("checksum", "POST", "/internal/site/checksum", vm, 2) },
 		"read": func() (int, string) {
 			return f.do("image_read", "GET", "/internal/site/image/read?vm_id=vm1&offset=0&length=4", "", 2)

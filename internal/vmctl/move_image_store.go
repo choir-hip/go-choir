@@ -139,6 +139,9 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 	if rerr != nil {
 		return ImageInfo{}, fmt.Errorf("the image install did not finish: %w", rerr)
 	}
+	if _, _, _, amb := resolveImageChecked(dir); amb {
+		return ImageInfo{}, errAmbiguousAside
+	}
 	_, moved, live := resolveImage(dir)
 	st, err := os.Stat(filepath.Join(dir, imageFile))
 	if !live || errors.Is(err, os.ErrNotExist) || (err == nil && !st.Mode().IsRegular()) {
@@ -173,6 +176,9 @@ func (s *imageStore) Checksum(vmID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if _, _, _, amb := resolveImageChecked(dir); amb {
+		return "", errAmbiguousAside
+	}
 	return fileSHA256(readPathIn(dir))
 }
 
@@ -195,6 +201,9 @@ func (s *imageStore) ReadChunk(vmID string, off int64, n int) (data []byte, hole
 	dir, err := s.vmDir(vmID)
 	if err != nil {
 		return nil, false, 0, err
+	}
+	if _, _, _, amb := resolveImageChecked(dir); amb {
+		return nil, false, 0, errAmbiguousAside
 	}
 	f, err := os.Open(readPathIn(dir))
 	if err != nil {
@@ -535,6 +544,9 @@ func freeBytes(path string) (uint64, error) {
 // renamed to data.img.moved-<move epoch> and the name data.img is held by an
 // empty directory: every open of it fails, nothing creates a file over it.
 
+// errNoMovedImage: there is no image aside for the epoch (and none superseded).
+var errNoMovedImage = errors.New("there is no moved image to supersede")
+
 func movedName(epoch int64) string { return fmt.Sprintf("%s.moved-%d", imageFile, epoch) }
 
 // movedCrashHook is a crash point for tests: aside_before, aside_after,
@@ -554,11 +566,21 @@ func movedCrash(point string) error {
 // aside. A leftover aside beside a live image (a supersede that failed) is never
 // read as the image. Info, Checksum, ReadChunk and the start guard all ask it.
 func resolveImage(dir string) (path string, aside int64, live bool) {
+	p, a, l, _ := resolveImageChecked(dir)
+	return p, a, l
+}
+
+// resolveImageChecked is resolveImage that also says when it cannot decide: with
+// no live image and more than one image aside, nothing guesses between them.
+func resolveImageChecked(dir string) (path string, aside int64, live bool, ambiguous bool) {
 	livePath := filepath.Join(dir, imageFile)
 	if fi, err := os.Stat(livePath); err == nil && fi.Mode().IsRegular() {
-		return livePath, 0, true
+		return livePath, 0, true, false
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, imageFile+".moved-*"))
+	if len(matches) > 1 {
+		return livePath, 0, false, true
+	}
 	var best int64
 	for _, m := range matches {
 		var n int64
@@ -567,10 +589,12 @@ func resolveImage(dir string) (path string, aside int64, live bool) {
 		}
 	}
 	if best > 0 {
-		return filepath.Join(dir, movedName(best)), best, false
+		return filepath.Join(dir, movedName(best)), best, false, false
 	}
-	return livePath, 0, false
+	return livePath, 0, false, false
 }
+
+var errAmbiguousAside = errors.New("more than one image is aside and none is live: the host does not guess which is the computer's")
 
 // movedEpochIn is the epoch of the move whose image is aside in dir (and is the
 // image), or 0.
@@ -680,7 +704,7 @@ func (s *imageStore) SupersedeMoved(vmID string, epoch int64) error {
 		if exists(done) {
 			return nil
 		}
-		return fmt.Errorf("there is no moved image for epoch %d to supersede", epoch)
+		return fmt.Errorf("%w for epoch %d", errNoMovedImage, epoch)
 	}
 	if err := movedCrash("supersede_before"); err != nil {
 		return err
