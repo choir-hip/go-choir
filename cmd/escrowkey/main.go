@@ -9,6 +9,10 @@
 //	escrowkey kek-generate  a new KEK file, mode 0400, never over an existing one
 //
 // --key defaults to CHOIR_KEY_ESCROW_KEY_PATH, --kek to CHOIR_KEY_ESCROW_KEK_PATH.
+// corpusd now keeps the sealed key at "<key path>.sealed" itself
+// (internal/keyescrow/provision.go) and leaves the plaintext file for the
+// previous release: do not run seal or unseal in place on Node B, it turns the
+// file that release reads into a sealed record. check is always safe.
 // Stop corpusd and do not run the checkpoint worker while sealing or
 // unsealing; both read the file only at start.
 package main
@@ -76,15 +80,40 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 			fmt.Fprintf(stderr, "escrowkey check: %v\n", err)
 			return 1
 		}
-		opens := "no"
-		if insp.Opens {
-			opens = "yes"
+		report := func(prefix string, insp keyescrow.Inspection) {
+			opens := "no"
+			if insp.Opens {
+				opens = "yes"
+			}
+			fmt.Fprintf(stdout, "%sstate=%s %spublic_key_sha256=%s %sopens=%s\n", prefix, insp.State, prefix, insp.PublicKeySHA256, prefix, opens)
+			if insp.Reason != "" {
+				fmt.Fprintf(stdout, "%sreason=%s\n", prefix, insp.Reason)
+			}
 		}
-		fmt.Fprintf(stdout, "state=%s public_key_sha256=%s opens=%s\n", insp.State, insp.PublicKeySHA256, opens)
-		if insp.Reason != "" {
-			fmt.Fprintf(stdout, "reason=%s\n", insp.Reason)
+		report("", insp)
+		// The sealed sibling corpusd keeps beside the key (check covers it by
+		// default): report it and whether the two agree.
+		ok := insp.Opens || insp.State == keyescrow.KeyFileMissing
+		present := insp.State != keyescrow.KeyFileMissing
+		sibPath := keyescrow.SealedPathFor(*keyPath)
+		if sib, err := keyescrow.InspectKeyFile(sibPath, kek); err != nil {
+			fmt.Fprintf(stderr, "escrowkey check: %v\n", err)
+			return 1
+		} else if sib.State != keyescrow.KeyFileMissing {
+			report("sealed_", sib)
+			present = true
+			ok = ok && sib.Opens
+			if insp.State != keyescrow.KeyFileMissing {
+				agree := insp.Opens && sib.Opens && insp.PublicKeySHA256 == sib.PublicKeySHA256
+				if agree {
+					fmt.Fprintln(stdout, "agree=yes")
+				} else {
+					fmt.Fprintln(stdout, "agree=no")
+					ok = false
+				}
+			}
 		}
-		if !insp.Opens {
+		if !present || !ok {
 			return 1
 		}
 		return 0

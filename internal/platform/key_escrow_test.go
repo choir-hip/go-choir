@@ -327,3 +327,39 @@ func TestKeyEscrowIsWriteOncePerKeyDigest(t *testing.T) {
 		t.Fatalf("conflicting escrow PUT status = %d body=%s, want 409", response.Code, response.Body.String())
 	}
 }
+
+// V2: the answer corpusd's start rests on. No wrap is false, a wrap is true,
+// and a store that cannot answer is an error, never false.
+func TestKeyEscrowsExist(t *testing.T) {
+	store, _ := openTestPlatformStore(t)
+	ctx := context.Background()
+	exists, err := store.KeyEscrowsExist(ctx)
+	if err != nil || exists {
+		t.Fatalf("empty store: exists=%v err=%v", exists, err)
+	}
+	_, publicKey, err := keyescrow.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := keyescrow.SealDEK(publicKey, "computer-wraps-exist", bytes.Repeat([]byte{0x43}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrappedJSON, _ := json.Marshal(wrapped)
+	if err := store.UpsertKeyEscrow(ctx, wrapped.ComputerID, wrapped.Protector, wrappedJSON, wrapped.KeyDigest); err != nil {
+		t.Fatal(err)
+	}
+	exists, err = store.KeyEscrowsExist(ctx)
+	if err != nil || !exists {
+		t.Fatalf("one wrap: exists=%v err=%v", exists, err)
+	}
+	var nilStore *Store
+	if exists, err := nilStore.KeyEscrowsExist(ctx); err == nil || exists {
+		t.Fatalf("nil store answered: exists=%v err=%v", exists, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if exists, err := store.KeyEscrowsExist(cancelled); err == nil || exists {
+		t.Fatalf("cancelled query answered: exists=%v err=%v", exists, err)
+	}
+}
