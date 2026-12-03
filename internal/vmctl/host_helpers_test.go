@@ -1,0 +1,125 @@
+package vmctl
+
+import (
+	"context"
+	"errors"
+	"sync"
+)
+
+type fakeSiteHost struct {
+	mu       sync.Mutex
+	vms      map[string]*VMInstanceInfo
+	orphans  map[string]bool // processes the manager does not track (a restart's survivors)
+	epochs   map[string]int64
+	boots    []VMManagerConfig
+	failBoot error
+	liveErr  error
+	reapErr  error
+	reattach []string
+	// reattachErr makes ReattachVM fail; reaped records every ReapVM call;
+	// afterReserve runs inside ReserveBootEpoch; afterBoot after a boot.
+	reattachErr  error
+	reaped       []string
+	afterReserve func()
+	afterBoot    func()
+}
+
+func newFakeSiteHost() *fakeSiteHost {
+	return &fakeSiteHost{vms: map[string]*VMInstanceInfo{}, orphans: map[string]bool{}, epochs: map[string]int64{}}
+}
+func (h *fakeSiteHost) ReserveBootEpoch(vmID string, min int64) (int64, error) {
+	if h.afterReserve != nil {
+		h.afterReserve()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	next := h.epochs[vmID] + 1
+	if next < min {
+		next = min
+	}
+	h.epochs[vmID] = next
+	return next, nil
+}
+func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failBoot != nil {
+		return nil, h.failBoot
+	}
+	h.boots = append(h.boots, cfg)
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch}
+	if h.afterBoot != nil {
+		h.afterBoot()
+	}
+	return h.vms[cfg.VMID], nil
+}
+func (h *fakeSiteHost) StopVM(vmID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.vms, vmID)
+	return nil
+}
+func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.liveErr != nil {
+		return nil, h.liveErr
+	}
+	out := map[string][]int{}
+	for id := range h.vms {
+		out[id] = []int{100}
+	}
+	for id := range h.orphans {
+		out[id] = []int{200}
+	}
+	return out, nil
+}
+func (h *fakeSiteHost) ReapVM(vmID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reaped = append(h.reaped, vmID)
+	if h.reapErr != nil {
+		return h.reapErr
+	}
+	delete(h.orphans, vmID)
+	return nil
+}
+func (h *fakeSiteHost) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstanceInfo, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.reattachErr != nil {
+		return nil, h.reattachErr
+	}
+	if !h.orphans[vmID] {
+		return nil, errors.New("no such process")
+	}
+	delete(h.orphans, vmID)
+	h.vms[vmID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: epoch, HostURL: hostURL}
+	h.reattach = append(h.reattach, vmID)
+	return h.vms[vmID], nil
+}
+func (h *fakeSiteHost) GetVM(vmID string) *VMInstanceInfo {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.vms[vmID]
+}
+func (h *fakeSiteHost) CheckHealth(vmID string) (bool, error) { return h.GetVM(vmID) != nil, nil }
+func (h *fakeSiteHost) bootCount() int                        { h.mu.Lock(); defer h.mu.Unlock(); return len(h.boots) }
+
+type fakeMarker struct{ outcome guestMarkOutcome }
+
+func (m fakeMarker) mark(ctx context.Context, own VMOwnership, target string, allowBusy bool) (guestMarkOutcome, string) {
+	if m.outcome != 0 {
+		return m.outcome, "refused"
+	}
+	return guestMarkWritten, ""
+}
+
+func (fakeMarker) clear(ctx context.Context, own VMOwnership) {}
+
+func (g *gateHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
+	<-g.gate
+	return g.fakeSiteHost.BootVM(cfg)
+}
+
+func (h *healthErrHost) CheckHealth(string) (bool, error) { return false, h.err }

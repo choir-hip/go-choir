@@ -1,0 +1,862 @@
+package vmctl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+)
+
+// The one host-side implementation (station M5, rule 1 of
+// docs/problems/cold-move-review-does-not-converge-2026-12-03.md).
+//
+// A site's vmctl and the home's own host do the same job for a move: stop a
+// computer and PROVE it down, keep a floor under which nothing starts again,
+// serialize a stop with a start in flight, start a computer on the image that
+// arrived for its epoch, hold the image, move it aside and back. Three rounds of
+// review found the same asymmetry three times (home lacked what the site had),
+// so there is one implementation, HostController, and two thin adapters over
+// it: SiteController (signed HTTP) and LocalEndpoint (home's registry). Neither
+// adapter has stop, proof, floor, lock or image logic of its own.
+//
+// What it guarantees, for one VM:
+//   - a stop returns only once the VM is proven down (the manager's table AND the
+//     host's process table; an unreadable table is unknown, never down), and
+//     only after every start admitted before it has finished: starts register
+//     with the VM's gate, a stop takes the gate exclusively and waits for them;
+//   - a stop at epoch E leaves a floor: no start at E or below is admitted, by
+//     the instruction path or by any ordinary start of the registry (wake,
+//     refresh, recovery: the registry's spawnClaimed enters the same gate);
+//   - an image that is aside (data.img.moved-<epoch>, the name held by an empty
+//     directory) is startable by no one.
+
+// Sentinel errors, each carried by a hostError with the HTTP status a site
+// answers.
+var (
+	errNotProvenDown = errors.New("the VM cannot be proven down on this host (it may still be running)")
+	errStaleInstruct = errors.New("the instruction's placement epoch is behind what this host has obeyed for the computer")
+	errGateBusy      = errors.New("a stop of this computer is in progress")
+)
+
+// hostError is an error with the status a site answers for it.
+type hostError struct {
+	Status int
+	Msg    string
+	Err    error
+}
+
+func (e *hostError) Error() string {
+	if e.Msg == "" && e.Err != nil {
+		return e.Err.Error()
+	}
+	if e.Err != nil && e.Msg != "" {
+		return e.Msg + ": " + e.Err.Error()
+	}
+	return e.Msg
+}
+func (e *hostError) Unwrap() error { return e.Err }
+
+func hErr(status int, err error, format string, args ...any) *hostError {
+	return &hostError{Status: status, Err: err, Msg: fmt.Sprintf(format, args...)}
+}
+
+// siteVMRecord is what the host started: enough to re-adopt after its own restart.
+type siteVMRecord struct {
+	ComputerID     string `json:"computer_id"`
+	VMID           string `json:"vm_id"`
+	PlacementEpoch int64  `json:"placement_epoch"`
+	BootEpoch      int64  `json:"boot_epoch"`
+	HostURL        string `json:"host_url,omitempty"`
+	Phase          string `json:"phase"` // starting | running | stopped
+}
+
+type siteState struct {
+	Epochs    map[string]int64         `json:"epochs"`     // computer -> highest placement epoch obeyed
+	StopFloor map[string]int64         `json:"stop_floor"` // computer -> epoch at or below which nothing starts (set by an explicit stop)
+	VMs       map[string]*siteVMRecord `json:"vms"`        // vm id -> record
+	Bound     map[string]string        `json:"bound"`      // vm id -> the computer it was first used for
+}
+
+// HostConfig configures a HostController. The accessors are read at each use,
+// so a test (or a reconfiguration) can swap what they return.
+type HostConfig struct {
+	Label     string // for logs: the site id
+	StateDir  string // <StateDir>/<vmID>/data.img
+	StateFile func() string
+	Host      func() SiteHost
+	Marker    func() guestPlannedRestartMarker
+}
+
+type vmGate struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	starts int
+	excl   bool
+	serial sync.Mutex // one instructed start at a time
+}
+
+// HostController is the host-side implementation of a move's operations.
+type HostController struct {
+	cfg    HostConfig
+	images *imageStore
+
+	mu    sync.Mutex
+	st    siteState
+	gates map[string]*vmGate
+}
+
+func newHostController(cfg HostConfig) (*HostController, error) {
+	h := &HostController{cfg: cfg, images: newImageStore(cfg.StateDir), gates: map[string]*vmGate{}}
+	if sf := cfg.StateFile(); sf != "" {
+		// The state directory is made here, once. If it cannot be made the host
+		// still starts: the ordinary start never depends on it, and an instructed
+		// operation fails on its own save.
+		if err := os.MkdirAll(filepath.Dir(sf), 0o750); err != nil {
+			log.Printf("vmctl: host state directory %s cannot be created: %v", filepath.Dir(sf), err)
+		}
+	}
+	h.st = siteState{Epochs: map[string]int64{}, StopFloor: map[string]int64{}, VMs: map[string]*siteVMRecord{}, Bound: map[string]string{}}
+	if sf := cfg.StateFile(); sf != "" {
+		var saved siteState
+		if err := readJSON(sf, &saved); err == nil {
+			if saved.Epochs != nil {
+				h.st.Epochs = saved.Epochs
+			}
+			if saved.StopFloor != nil {
+				h.st.StopFloor = saved.StopFloor
+			}
+			if saved.VMs != nil {
+				h.st.VMs = saved.VMs
+			}
+			if saved.Bound != nil {
+				h.st.Bound = saved.Bound
+			}
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, fmt.Errorf("host state %s: %w", sf, err)
+		}
+	}
+	// A crash between the rename that put an image aside and the empty directory
+	// that holds its name leaves the name free (vmmanager would make a fresh
+	// image there): held again before this host starts or serves anything.
+	if err := h.images.HoldAll(); err != nil {
+		return nil, fmt.Errorf("host images: %w", err)
+	}
+	return h, nil
+}
+
+func (h *HostController) saveLocked() error {
+	sf := h.cfg.StateFile()
+	if sf == "" {
+		return nil
+	}
+	return writeJSONAtomic(sf, h.st)
+}
+
+func (h *HostController) host() SiteHost { return h.cfg.Host() }
+
+// ---- the per-VM gate ----------------------------------------------------------
+
+func (h *HostController) gate(vmID string) *vmGate {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	g := h.gates[vmID]
+	if g == nil {
+		g = &vmGate{}
+		g.cond = sync.NewCond(&g.mu)
+		h.gates[vmID] = g
+	}
+	return g
+}
+
+// beginStart registers a start. It is refused (not queued) while a stop holds
+// the gate, which also keeps a start that is inside another start (the
+// registry's, inside an instructed one) from ever waiting on a stop that waits
+// on it.
+func (g *vmGate) beginStart() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.excl {
+		return errGateBusy
+	}
+	g.starts++
+	return nil
+}
+
+func (g *vmGate) endStart() {
+	g.mu.Lock()
+	g.starts--
+	g.cond.Broadcast()
+	g.mu.Unlock()
+}
+
+// lockExcl takes the gate exclusively once every start registered before it has
+// finished.
+func (g *vmGate) lockExcl() {
+	g.mu.Lock()
+	for g.excl {
+		g.cond.Wait()
+	}
+	g.excl = true
+	for g.starts > 0 {
+		g.cond.Wait()
+	}
+	g.mu.Unlock()
+}
+
+func (g *vmGate) unlockExcl() {
+	g.mu.Lock()
+	g.excl = false
+	g.cond.Broadcast()
+	g.mu.Unlock()
+}
+
+// BeginOrdinaryStart is what the registry's spawnClaimed enters before it boots,
+// wakes, recovers or refreshes a computer of this host. admit reads the
+// placement and returns the computer and the epoch it admits. The start is
+// refused if a stop left a floor at or above that epoch, or if the VM's image is
+// aside. The returned end is called when the spawn is over.
+func (h *HostController) BeginOrdinaryStart(vmID string, admit func() (computerID string, epoch int64, err error)) (func(), error) {
+	g := h.gate(vmID)
+	if err := g.beginStart(); err != nil {
+		return nil, err
+	}
+	// A panic in the admission or the check must not leak the registered start:
+	// it would wedge every later exclusive lock of this VM.
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			g.endStart()
+		}
+	}()
+	computerID, epoch, err := admit()
+	if err != nil {
+		return nil, err
+	}
+	if err := h.checkStartable(vmID, computerID, epoch, false, false); err != nil {
+		return nil, err
+	}
+	// The start is an admission at this epoch: the high-water mark learns it, so a
+	// stop at an older epoch can never reach the copy it starts. (With no placement
+	// gate there is no epoch, and nothing to record.)
+	if epoch > 0 {
+		if err := h.raiseOrdinary(computerID, epoch); err != nil {
+			return nil, err
+		}
+	}
+	handedOver = true
+	return g.endStart, nil
+}
+
+// checkStartable is the ONE check of whether a computer's image may be started at
+// a placement epoch, asked by the ordinary start (exact=false: an image verified
+// at or before the epoch, or none yet, which vmmanager makes) and by the
+// instructed start of a move (exact=true: the image verified for exactly this
+// epoch, and present). It reads the floor, whether the image is aside, and the
+// image as resolveImage reads it.
+func (h *HostController) checkStartable(vmID, computerID string, epoch int64, exact, mustExist bool) error {
+	h.mu.Lock()
+	floor := h.st.StopFloor[computerID]
+	h.mu.Unlock()
+	if floor > 0 && epoch <= floor {
+		return fmt.Errorf("the computer was stopped at placement epoch %d: nothing starts at or below it", floor)
+	}
+	img, err := h.images.Info(vmID)
+	if err != nil {
+		// On the ordinary path an unreadable image is refused only on positive
+		// evidence of a hold, an aside or an unfinished install; otherwise the
+		// start proceeds exactly as it did before this lane.
+		if !exact && !mustExist {
+			if why := h.images.holdEvidence(vmID); why != "" {
+				return fmt.Errorf("%s (%v)", why, err)
+			}
+			log.Printf("vmctl: the image of %s cannot be read (%v): the ordinary start proceeds", vmID, err)
+			return nil
+		}
+		return err
+	}
+	if img.AsideBeside > 0 {
+		return fmt.Errorf("an image is aside (epoch %d) beside a live data image: which is the computer's is an operator's decision", img.AsideBeside)
+	}
+	if img.Moved > 0 {
+		return fmt.Errorf("the image of the computer is aside for a move (epoch %d): nothing starts it", img.Moved)
+	}
+	if !img.Present {
+		if mustExist {
+			return fmt.Errorf("this host holds no data image for the computer")
+		}
+		return nil
+	}
+	if img.Superseded {
+		return fmt.Errorf("the data image here is superseded: it was left behind by a move")
+	}
+	if (exact && img.Epoch != epoch) || (!exact && img.Epoch > epoch) {
+		return fmt.Errorf("the data image was verified for placement epoch %d, not %d", img.Epoch, epoch)
+	}
+	return nil
+}
+
+// Touch validates the VM id and binds it to the computer, without taking the
+// gate: what a status needs.
+func (h *HostController) Touch(vmID, computerID string) error {
+	if vmID == "" {
+		return hErr(http.StatusBadRequest, nil, "vm_id is required")
+	}
+	if _, err := h.images.vmDir(vmID); err != nil {
+		return hErr(http.StatusBadRequest, err, "")
+	}
+	return h.bind(vmID, computerID)
+}
+
+// ---- bind, raise ------------------------------------------------------------------
+
+// op is the preamble of an operation on a VM: the VM id is bound to the
+// instruction's computer (the first computer to use a VM id owns it here), the
+// gate is taken exclusively, and with raise the epoch high-water mark is raised
+// under it. release must be called.
+func (h *HostController) op(vmID, computerID string, epoch int64, raise bool) (release func(), err error) {
+	if vmID == "" {
+		return nil, hErr(http.StatusBadRequest, nil, "vm_id is required")
+	}
+	if _, err := h.images.vmDir(vmID); err != nil {
+		return nil, hErr(http.StatusBadRequest, err, "")
+	}
+	g := h.gate(vmID)
+	g.lockExcl()
+	release = g.unlockExcl
+	if err := h.bind(vmID, computerID); err != nil {
+		release()
+		return nil, err
+	}
+	if raise {
+		if err := h.raise(computerID, epoch); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	return release, nil
+}
+
+func (h *HostController) bind(vmID, computerID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	owner, bound := h.st.Bound[vmID]
+	if bound && owner != computerID {
+		return hErr(http.StatusForbidden, nil, "the VM id belongs to another computer on this host")
+	}
+	if !bound {
+		h.st.Bound[vmID] = computerID
+		if err := h.saveLocked(); err != nil {
+			delete(h.st.Bound, vmID)
+			return hErr(http.StatusInternalServerError, err, "the host's state cannot be saved")
+		}
+	}
+	return nil
+}
+
+// raise records that the host obeys an instruction at epoch, durably. An epoch
+// behind the high-water mark is refused, checked under the same lock as the
+// write; a write that cannot be made fails the operation.
+// raiseOrdinary is raise for an ordinary start: the high-water mark is raised in
+// memory whatever the disk says (a state file that cannot be written does not
+// refuse a start that never needed it), and a failed save is logged. A stale
+// epoch is still refused.
+func (h *HostController) raiseOrdinary(computerID string, epoch int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if epoch < h.st.Epochs[computerID] {
+		return hErr(http.StatusConflict, errStaleInstruct, "")
+	}
+	if epoch > h.st.Epochs[computerID] {
+		h.st.Epochs[computerID] = epoch
+		if err := h.saveLocked(); err != nil {
+			log.Printf("vmctl: the host's high-water mark for %s cannot be saved (%v): the start proceeds, the mark is in memory only", computerID, err)
+		}
+	}
+	return nil
+}
+
+func (h *HostController) raise(computerID string, epoch int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if epoch < h.st.Epochs[computerID] {
+		return hErr(http.StatusConflict, errStaleInstruct, "")
+	}
+	if epoch > h.st.Epochs[computerID] {
+		prev := h.st.Epochs[computerID]
+		h.st.Epochs[computerID] = epoch
+		if err := h.saveLocked(); err != nil {
+			h.st.Epochs[computerID] = prev
+			return hErr(http.StatusInternalServerError, err, "the host's state cannot be saved")
+		}
+	}
+	return nil
+}
+
+// behind reports an instruction below the high-water mark (checked before any
+// work, again under raise).
+func (h *HostController) behind(computerID string, epoch int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return epoch < h.st.Epochs[computerID]
+}
+
+// ---- the proof of down --------------------------------------------------------------
+
+// vmUpState is the one proof that a VM is or is not running. A VM is down only
+// when the manager does not track it AND no Firecracker process of that VM id
+// exists; a process table that cannot be read is unknown, never down; a process
+// the manager does not track is up.
+func vmUpState(tracked func(vmID string) bool, live func() (map[string][]int, error), vmID string) (up, unknown bool) {
+	if tracked(vmID) {
+		return true, false
+	}
+	table, err := live()
+	if err != nil || table == nil {
+		return false, true
+	}
+	if len(table[vmID]) > 0 {
+		return true, false
+	}
+	return false, false
+}
+
+func (h *HostController) liveState(vmID string) (up, unknown bool) {
+	host := h.host()
+	return vmUpState(func(id string) bool { return host.GetVM(id) != nil }, host.LiveVMs, vmID)
+}
+
+func (h *HostController) provenDown(vmID string) error {
+	if up, unknown := h.liveState(vmID); up || unknown {
+		return hErr(http.StatusConflict, errNotProvenDown, "")
+	}
+	return nil
+}
+
+// stopVM stops the VM and returns nil only when it is proven down: a tracked VM
+// is stopped through the manager, a process still there after that (or one the
+// manager never tracked, a survivor of a restart) is reaped, and the process
+// table is read again.
+func (h *HostController) stopVM(vmID string) error {
+	host := h.host()
+	if host.GetVM(vmID) != nil {
+		if err := host.StopVM(vmID); err != nil {
+			return hErr(http.StatusConflict, err, "stop VM")
+		}
+	}
+	live, err := host.LiveVMs()
+	if err != nil {
+		return hErr(http.StatusConflict, errNotProvenDown, "%v", err)
+	}
+	if len(live[vmID]) > 0 {
+		if err := host.ReapVM(vmID); err != nil {
+			return hErr(http.StatusConflict, errNotProvenDown, "reap: %v", err)
+		}
+	}
+	return h.provenDown(vmID)
+}
+
+// Status is what the host says of a VM.
+func (h *HostController) Status(vmID string) EndpointStatus {
+	st := EndpointStatus{}
+	if info, err := h.images.Info(vmID); err == nil {
+		st.Image = info
+	}
+	h.mu.Lock()
+	rec := h.st.VMs[vmID]
+	h.mu.Unlock()
+	if rec != nil {
+		st.BootEpoch = rec.BootEpoch
+		st.StartedAtMove = rec.PlacementEpoch
+	}
+	up, unknown := h.liveState(vmID)
+	st.Running, st.Unknown = up, unknown
+	host := h.host()
+	if st.Running && host.GetVM(vmID) == nil {
+		// Running, and nothing here has adopted it: its health is not known, and
+		// "not healthy" would be a fabricated answer.
+		st.Unknown = true
+	}
+	if vm := host.GetVM(vmID); vm != nil {
+		st.Healthy = vm.Healthy
+		if ok, err := host.CheckHealth(vmID); err != nil {
+			// A probe that errors says nothing: not the last value, not healthy.
+			st.Healthy, st.Unknown = false, true
+		} else {
+			st.Healthy = ok
+		}
+		if vm.Epoch > st.BootEpoch {
+			st.BootEpoch = vm.Epoch
+		}
+	}
+	return st
+}
+
+func (h *HostController) markStopped(vmID string, floor bool, computerID string, epoch int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if rec := h.st.VMs[vmID]; rec != nil {
+		rec.Phase = "stopped"
+	}
+	if floor && epoch > h.st.StopFloor[computerID] {
+		h.st.StopFloor[computerID] = epoch
+	}
+	return h.saveLocked()
+}
+
+// QuiesceAndHold is ONE operation under the per-computer gate: a running
+// computer's guest is asked for a planned-restart marker (it refuses with a 409
+// while busy unless allowBusy), the VM is stopped and proven down, the stop
+// leaves its floor at epoch, and the image goes aside under the move's epoch
+// (the name data.img held by an empty directory). There is no instant between the
+// stop, the floor and the hold at which a start could get in. It returns the
+// image as it was before it went aside. Idempotent.
+func (h *HostController) QuiesceAndHold(ctx context.Context, vmID, computerID string, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {
+	if moveEpoch <= epoch {
+		return ImageInfo{}, hErr(http.StatusBadRequest, nil, "the move epoch %d must be above the placement epoch %d", moveEpoch, epoch)
+	}
+	release, err := h.op(vmID, computerID, epoch, true)
+	if err != nil {
+		return ImageInfo{}, err
+	}
+	defer release()
+	up, unknown := h.liveState(vmID)
+	if unknown {
+		return ImageInfo{}, hErr(http.StatusConflict, errNotProvenDown, "")
+	}
+	if up {
+		vm := h.host().GetVM(vmID)
+		if vm == nil {
+			return ImageInfo{}, hErr(http.StatusConflict, errNotProvenDown, "a process the host's manager does not track runs it")
+		}
+		marker := h.cfg.Marker()
+		if marker == nil {
+			marker = httpGuestMarker{}
+		}
+		switch outcome, detail := marker.mark(ctx, VMOwnership{VMID: vmID, ComputerURL: vm.HostURL}, "cold-move", allowBusy); outcome {
+		case guestMarkWritten:
+		case guestMarkBusy:
+			return ImageInfo{}, hErr(http.StatusConflict, ErrComputerBusy, "%s", detail)
+		default:
+			return ImageInfo{}, hErr(http.StatusBadGateway, nil, "the guest could not write its planned-restart marker (%s): %s", outcome, detail)
+		}
+		if err := h.stopVM(vmID); err != nil {
+			return ImageInfo{}, err
+		}
+	}
+	if err := h.provenDown(vmID); err != nil {
+		return ImageInfo{}, err
+	}
+	// The floor is durable before the image goes aside.
+	if err := h.markStopped(vmID, true, computerID, epoch); err != nil {
+		return ImageInfo{}, hErr(http.StatusInternalServerError, err, "the VM was stopped but the host's state cannot be saved")
+	}
+	before, err := h.images.Info(vmID)
+	if err != nil {
+		return ImageInfo{}, hErr(http.StatusConflict, err, "")
+	}
+	if err := h.images.MoveAside(vmID, moveEpoch); err != nil {
+		return ImageInfo{}, hErr(http.StatusConflict, err, "the image could not be held")
+	}
+	if before.Moved == moveEpoch {
+		return h.images.Info(vmID)
+	}
+	return before, nil
+}
+
+// Stop stops the computer, proves it down, and leaves the floor: answered only
+// after the floor is durable.
+func (h *HostController) Stop(vmID, computerID string, epoch int64) error {
+	release, err := h.op(vmID, computerID, epoch, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// A stop never hits a copy admitted at a newer epoch: the high-water mark
+	// (raised by every instructed op and every ordinary start) already refused an
+	// older epoch; a copy this host recorded under a newer one is refused too.
+	h.mu.Lock()
+	rec := h.st.VMs[vmID]
+	h.mu.Unlock()
+	if rec != nil && rec.PlacementEpoch > epoch && rec.Phase != "stopped" {
+		return hErr(http.StatusConflict, errStaleInstruct, "a copy admitted at placement epoch %d runs here; a stop at %d does not reach it", rec.PlacementEpoch, epoch)
+	}
+	if err := h.stopVM(vmID); err != nil {
+		return err
+	}
+	if err := h.markStopped(vmID, true, computerID, epoch); err != nil {
+		return hErr(http.StatusInternalServerError, err, "the host's state cannot be saved")
+	}
+	return nil
+}
+
+// atRest runs fn on the image of a VM proven down.
+func (h *HostController) atRest(vmID, computerID string, epoch int64, raise bool, fn func() error) error {
+	release, err := h.op(vmID, computerID, epoch, raise)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := h.provenDown(vmID); err != nil {
+		return hErr(http.StatusConflict, ErrImageBusy, "%v", err)
+	}
+	return fn()
+}
+
+func (h *HostController) Checksum(vmID, computerID string, epoch int64) (sum string, err error) {
+	err = h.atRest(vmID, computerID, epoch, false, func() error {
+		var e error
+		sum, e = h.images.Checksum(vmID)
+		if e != nil {
+			return hErr(http.StatusNotFound, e, "")
+		}
+		return nil
+	})
+	return
+}
+
+func (h *HostController) ReadChunk(vmID, computerID string, epoch, off int64, n int) (data []byte, hole bool, length int, err error) {
+	err = h.atRest(vmID, computerID, epoch, false, func() error {
+		var e error
+		data, hole, length, e = h.images.ReadChunk(vmID, off, n)
+		if e != nil {
+			return hErr(http.StatusNotFound, e, "")
+		}
+		return nil
+	})
+	return
+}
+
+func (h *HostController) Received(vmID, computerID string, epoch, size int64) (n int64, err error) {
+	release, err := h.op(vmID, computerID, epoch, false)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	n, e := h.images.Received(vmID, epoch, size)
+	if e != nil {
+		return 0, hErr(http.StatusBadRequest, e, "")
+	}
+	return n, nil
+}
+
+func (h *HostController) WriteChunk(vmID, computerID string, epoch, size, off int64, data []byte, hole bool, n int64) error {
+	return h.atRest(vmID, computerID, epoch, true, func() error {
+		if e := h.images.WriteChunk(vmID, epoch, size, off, data, hole, n); e != nil {
+			return hErr(http.StatusConflict, e, "")
+		}
+		return nil
+	})
+}
+
+func (h *HostController) Finish(vmID, computerID string, epoch, size int64, sha string) error {
+	return h.atRest(vmID, computerID, epoch, true, func() error {
+		switch e := h.images.Finish(vmID, epoch, size, sha); {
+		case errors.Is(e, ErrChecksumMismatch):
+			return hErr(http.StatusUnprocessableEntity, e, "")
+		case e != nil:
+			return hErr(http.StatusConflict, e, "")
+		}
+		return nil
+	})
+}
+
+// Restore puts the moved image back.
+func (h *HostController) Restore(vmID, computerID string, moveEpoch int64) error {
+	return h.atRest(vmID, computerID, moveEpoch, false, func() error {
+		if e := h.images.Restore(vmID, moveEpoch); e != nil {
+			return hErr(http.StatusConflict, e, "")
+		}
+		return nil
+	})
+}
+
+// Supersede marks the moved image as left behind by the move that completed.
+func (h *HostController) Supersede(vmID, computerID string, moveEpoch int64) error {
+	return h.atRest(vmID, computerID, moveEpoch, true, func() error {
+		e := h.images.SupersedeMoved(vmID, moveEpoch)
+		if errors.Is(e, errNoMovedImage) {
+			// An image that never moved aside is marked where it is.
+			if e2 := h.images.Supersede(vmID, moveEpoch); e2 != nil {
+				return hErr(http.StatusBadGateway, e2, "")
+			}
+			return nil
+		}
+		if e != nil {
+			return hErr(http.StatusBadGateway, e, "the moved image could not be superseded")
+		}
+		return nil
+	})
+}
+
+// ---- start --------------------------------------------------------------------------
+
+// bootEpochHeld: the host's manager holds a boot epoch other than the one named.
+type bootEpochHeld struct{ Held int64 }
+
+func (e *bootEpochHeld) Error() string { return fmt.Sprintf("the host holds boot epoch %d", e.Held) }
+
+// Start boots the computer. It is the one start of a moved computer, on a site
+// (boot reserves the boot epoch and calls the manager) and on home (boot resumes
+// the registry's computer under the mover's permission). Beyond the caller's
+// checks it needs: an epoch above any explicit stop of the computer; the image
+// present, not superseded, verified for exactly this placement epoch (a restart
+// of the host's own image: at or before it); an idempotent answer for a VM that
+// is already up under this admission. A boot that fails leaves no record behind,
+// and a record that cannot be saved stops the VM it just booted and fails.
+func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, error)) error {
+	c := spec.Computer
+	if c.VMID == "" || spec.BootEpoch < 1 {
+		return hErr(http.StatusBadRequest, nil, "the start carries no VM id or boot epoch")
+	}
+	if _, err := h.images.vmDir(c.VMID); err != nil {
+		return hErr(http.StatusBadRequest, err, "")
+	}
+	g := h.gate(c.VMID)
+	if err := g.beginStart(); err != nil {
+		return hErr(http.StatusConflict, err, "")
+	}
+	defer g.endStart()
+	g.serial.Lock()
+	defer g.serial.Unlock()
+	if err := h.bind(c.VMID, c.ComputerID); err != nil {
+		return err
+	}
+
+	h.mu.Lock()
+	rec := h.st.VMs[c.VMID]
+	h.mu.Unlock()
+	up, unknown := h.liveState(c.VMID)
+	if unknown {
+		return hErr(http.StatusConflict, errNotProvenDown, "")
+	}
+	if up {
+		if rec != nil && rec.PlacementEpoch == spec.PlacementEpoch && h.host().GetVM(c.VMID) != nil {
+			return nil // already started for this admission
+		}
+		return hErr(http.StatusConflict, nil, "the computer runs here under another placement epoch (or untracked); stop it first")
+	}
+	if rec != nil && rec.PlacementEpoch == spec.PlacementEpoch && !spec.Restart {
+		return hErr(http.StatusConflict, nil, "the computer was already started at placement epoch %d and is down; a new epoch is needed", spec.PlacementEpoch)
+	}
+	if err := h.checkStartable(c.VMID, c.ComputerID, spec.PlacementEpoch, !spec.Restart, true); err != nil {
+		return hErr(http.StatusConflict, nil, "%v", err)
+	}
+	// The epoch is raised BEFORE any record is written: a refusal leaves nothing.
+	if err := h.raise(c.ComputerID, spec.PlacementEpoch); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	prev := h.st.VMs[c.VMID]
+	h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, PlacementEpoch: spec.PlacementEpoch, BootEpoch: spec.BootEpoch, Phase: "starting"}
+	err := h.saveLocked()
+	if err != nil {
+		h.restoreRecordLocked(c.VMID, prev)
+	}
+	h.mu.Unlock()
+	if err != nil {
+		return hErr(http.StatusInternalServerError, err, "the host's state cannot be saved")
+	}
+
+	info, err := boot()
+	if err != nil {
+		// A boot that did not happen is not a start that ran: the record goes back
+		// to what it was, so the same epoch can be tried again.
+		h.mu.Lock()
+		var held *bootEpochHeld
+		if errors.As(err, &held) {
+			h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: held.Held, Phase: "stopped"}
+		} else {
+			h.restoreRecordLocked(c.VMID, prev)
+		}
+		_ = h.saveLocked()
+		h.mu.Unlock()
+		var herr *hostError
+		if errors.As(err, &herr) {
+			return herr
+		}
+		if errors.As(err, &held) {
+			return hErr(http.StatusConflict, nil, "boot epoch %d cannot be used on this host (it holds %d)", spec.BootEpoch, held.Held)
+		}
+		if errors.Is(err, ErrStartedNotRecorded) {
+			return err // it runs; the caller says so
+		}
+		return hErr(http.StatusBadGateway, err, "boot")
+	}
+	h.mu.Lock()
+	if r := h.st.VMs[c.VMID]; r != nil {
+		r.Phase = "running"
+		if info != nil {
+			r.HostURL = info.HostURL
+		}
+	}
+	err = h.saveLocked()
+	h.mu.Unlock()
+	if err != nil {
+		// A VM nothing on this host records cannot be found again after a restart:
+		// it is stopped, and the start fails. (Saved again first: a fault that
+		// passed is not a reason to stop a running computer.)
+		h.mu.Lock()
+		again := h.saveLocked()
+		h.mu.Unlock()
+		if again == nil {
+			return nil
+		}
+		if serr := h.stopVM(c.VMID); serr != nil {
+			return hErr(http.StatusInternalServerError, err, "the VM booted, its record could not be saved, and it could NOT be stopped (%v): it is unproven", serr)
+		}
+		return hErr(http.StatusInternalServerError, err, "the VM booted but the host's state cannot be saved; it was stopped")
+	}
+	log.Printf("vmctl: host %s started %s under placement epoch %d (boot epoch %d)", h.cfg.Label, c.ComputerID, spec.PlacementEpoch, spec.BootEpoch)
+	return nil
+}
+
+func (h *HostController) restoreRecordLocked(vmID string, prev *siteVMRecord) {
+	if prev != nil {
+		h.st.VMs[vmID] = prev
+	} else {
+		delete(h.st.VMs, vmID)
+	}
+}
+
+// Reconcile is run once when the host's vmctl starts, before it serves. It
+// starts nothing and KILLS NOTHING: a surviving process may be the rightful
+// current copy, and killing it is a guess. For each VM the host recorded as
+// started that is still a live process it tries to re-adopt it; where it cannot,
+// and for a live process it has no record of, the VM is left running and
+// unproven: every operation on it answers 409 until a signed stop instruction
+// (the only thing that kills) or a re-adoption. It returns what it found.
+func (h *HostController) Reconcile() []string {
+	var out []string
+	host := h.host()
+	live, err := host.LiveVMs()
+	if err != nil {
+		return []string{fmt.Sprintf("the process table cannot be read (%v): every VM stays unproven", err)}
+	}
+	h.mu.Lock()
+	recs := make(map[string]siteVMRecord, len(h.st.VMs))
+	for id, rec := range h.st.VMs {
+		recs[id] = *rec
+	}
+	h.mu.Unlock()
+	for vmID, pids := range live {
+		rec, known := recs[vmID]
+		switch {
+		case !known || rec.Phase == "stopped":
+			out = append(out, fmt.Sprintf("VM %s runs as pids %v and this host has no running record of it: left alone, unproven", vmID, pids))
+		case rec.HostURL == "":
+			out = append(out, fmt.Sprintf("VM %s of %s runs as pids %v and its record (%s) names no VMM address: it cannot be re-adopted; left alone, unproven", vmID, rec.ComputerID, pids, rec.Phase))
+		default:
+			if _, err := host.ReattachVM(vmID, rec.HostURL, rec.BootEpoch); err != nil {
+				out = append(out, fmt.Sprintf("VM %s of %s runs as pids %v and could not be re-adopted (%v): left alone, unproven; a stop instruction from home ends it", vmID, rec.ComputerID, pids, err))
+			} else {
+				out = append(out, fmt.Sprintf("VM %s of %s re-adopted (placement epoch %d)", vmID, rec.ComputerID, rec.PlacementEpoch))
+			}
+		}
+	}
+	return out
+}
