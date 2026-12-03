@@ -499,6 +499,9 @@ func (h *HostController) Status(vmID string) EndpointStatus {
 	}
 	if vm := host.GetVM(vmID); vm != nil {
 		st.Healthy = vm.Healthy
+		if st.Running {
+			st.GuestAddress = guestAddressOf(vm.HostURL)
+		}
 		if ok, err := host.CheckHealth(vmID); err != nil {
 			// A probe that errors says nothing: not the last value, not healthy.
 			st.Healthy, st.Unknown = false, true

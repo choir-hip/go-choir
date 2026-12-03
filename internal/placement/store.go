@@ -163,7 +163,8 @@ type Placement struct {
 const (
 	StuckHolding = "holding" // a placed row: the intent to hold the image is written; no move has written its row
 	StuckFailed  = "failed"  // a step failed or was in doubt; nothing was undone
-	// StuckAddressHeld (stub): the bind was refused, the address is held.
+	// StuckAddressHeld: the mover's bind of the target's guest address was refused
+	// (another computer holds it). One exit: resume, once the holder is gone.
 	StuckAddressHeld = "address_held"
 	StuckAbandoning  = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
 	StuckTapeAhead   = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
@@ -571,10 +572,10 @@ func (s *Store) BeginMove(ctx context.Context, computerID string, epoch int64, s
 	if sourceSiteID == "" || targetSiteID == "" {
 		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
 	}
-	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+	p, err := s.bumpWrite(ctx, `UPDATE placements
 		SET state = ?, target_site_id = ?, reason = ?, stuck = '', epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck = '' OR stuck LIKE ?) RETURNING `+placementColumns,
-		StateMoving, targetSiteID, reason, s.now().UTC(), computerID, epoch, StatePlaced, sourceSiteID, StuckHolding+"@%"))
+		StateMoving, targetSiteID, reason, s.now().UTC(), computerID, epoch, StatePlaced, sourceSiteID, StuckHolding+"@%")
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
 			return Placement{}, rerr
@@ -597,10 +598,10 @@ func (s *Store) Reclaim(ctx context.Context, computerID string, epoch int64, sit
 		return Placement{}, err
 	}
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
-	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+	p, err := s.bumpWrite(ctx, `UPDATE placements
 		SET state = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck LIKE ? OR stuck LIKE ?) RETURNING `+placementColumns,
-		StateRecovering, reason, StuckMark(StuckAbandoning, "restore"), s.now().UTC(), computerID, epoch, StatePlaced, siteID, StuckHolding+"@%", StuckFailed+"@%"))
+		StateRecovering, reason, StuckMark(StuckAbandoning, "restore"), s.now().UTC(), computerID, epoch, StatePlaced, siteID, StuckHolding+"@%", StuckFailed+"@%")
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
 			return Placement{}, rerr
@@ -657,10 +658,10 @@ func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, so
 	if !strings.HasPrefix(stuck, StuckAbandoning+"@") {
 		return Placement{}, fmt.Errorf("%w: a rollback always writes its abandoning mark", ErrInvalid)
 	}
-	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+	p, err := s.bumpWrite(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = '', reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
-		sourceSiteID, StateRecovering, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
+		sourceSiteID, StateRecovering, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
 		if rerr != nil {
@@ -958,4 +959,27 @@ func (s *Store) StuckRowsNeedingOperator(ctx context.Context) ([]Placement, erro
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// bumpWrite runs an UPDATE ... RETURNING that bumps a placement's epoch and, in
+// the same transaction, forgets the computer's bindings of older epochs (station
+// R1): no reader sees the new epoch with the old guest addresses. It returns
+// sql.ErrNoRows when the guard matched nothing.
+func (s *Store) bumpWrite(ctx context.Context, query string, args ...any) (Placement, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Placement{}, err
+	}
+	defer tx.Rollback()
+	p, err := scanPlacement(tx.QueryRowContext(ctx, query, args...))
+	if err != nil {
+		return Placement{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ? AND epoch <> ?`, p.ComputerID, p.Epoch); err != nil {
+		return Placement{}, fmt.Errorf("placement: forget the stale site guests of %s: %w", p.ComputerID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Placement{}, err
+	}
+	return p, nil
 }

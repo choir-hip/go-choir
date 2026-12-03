@@ -118,6 +118,7 @@ was expected` means the row changed under you: read it again.
 | `failed@abandon-no-head` | moving | an abandon was refused because the move recorded no tape head (nothing is known to have appended) | the row's reason | `resume` (go forward) |
 | `diverged@abandon` | recovering | the target appended after it was fenced, after the claim; the source is NOT restarted | read the heads | none the mover offers. STOP: this needs the lead and the owner. Collect: `GET .../move` (the row and the receipt), the tape heads (the row's `head:` and corpusd's now), the target's image status (`/internal/site/status`) and the logs of both vmctls |
 | `abandoning@unknown` | recovering | a recovering row with no mark was found at start and backfilled (nothing but the mover writes `recovering`, so this is not expected) | the row, the receipts, the log line `recovering row(s) had no mark` | none the mover offers. STOP: fetch the lead |
+| `address_held@bind` | moving | the target site's guest address is bound to another computer that still holds it | `placement` site_guests (who holds the address on the target) | `resume` after the holder is stopped, moved or released (it binds and completes) |
 | `abandoning@restart` | placed on the source | the image is back and the row is placed, but the source did not start (or the act died first) | the source's status | `abandon` again (a fresh `move` is refused with that instruction) |
 | `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
 

@@ -45,6 +45,7 @@ import (
 //	copy        resumable, the source's checksum known before the first byte
 //	start       the target, cold, at the moving epoch, credentials minted for it
 //	verify      the target's image against the source's, and its health
+//	bind        BindSiteGuest: the target site's guest address, for a site target (R1)
 //	complete    CompleteMove: placed on the target at the SAME epoch
 //	supersede   the source's image marked left behind
 //	receipt     a report, never state
@@ -64,7 +65,7 @@ const (
 )
 
 // MoveSteps lists the steps in order.
-var MoveSteps = []string{StepPreflight, StepHold, StepChecksum, StepMarkMoving, StepRouteLag, StepCopy, StepStart, StepVerify, StepComplete, StepSupersede, StepReceipt}
+var MoveSteps = []string{StepPreflight, StepHold, StepChecksum, StepMarkMoving, StepRouteLag, StepCopy, StepStart, StepVerify, StepBind, StepComplete, StepSupersede, StepReceipt}
 
 var (
 	ErrMoveInFlight  = errors.New("a move of this computer is already in flight")
@@ -754,6 +755,11 @@ func (r *moveRun) save(outcome string) {
 // place the fact lives, and returns the failure. Nothing is undone. A crash
 // (the test hook) ends the act with no write at all.
 func (r *moveRun) stop(ctx context.Context, step string, err error) (MoveReceipt, error) {
+	return r.stopKind(ctx, step, err, placement.StuckFailed)
+}
+
+// stopKind is stop with the kind the mark carries.
+func (r *moveRun) stopKind(ctx context.Context, step string, err error, kind string) (MoveReceipt, error) {
 	if r.crashed || r.lost || errors.Is(err, errCrashed) || ctx.Err() != nil {
 		return MoveReceipt{}, err
 	}
@@ -763,7 +769,7 @@ func (r *moveRun) stop(ctx context.Context, step string, err error) (MoveReceipt
 	r.rc.Error = fmt.Sprintf("%s: %v", step, err)
 	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil && cur.Epoch == r.row.Epoch && cur.State == r.row.State {
 		r.row = cur
-		if serr := r.m.Store.SetStuck(ctx, r.c.ComputerID, cur.Epoch, cur.State, placement.StuckMark(placement.StuckFailed, step)); serr != nil {
+		if serr := r.m.Store.SetStuck(ctx, r.c.ComputerID, cur.Epoch, cur.State, placement.StuckMark(kind, step)); serr != nil {
 			r.m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s could NOT be written to the row (%v): %v", r.c.ComputerID, step, serr, err)
 		}
 	} else {
@@ -872,6 +878,13 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 			return "", err
 		}
 		r.rc.ImageBytes = img.Size
+		// A computer stopped on a site with no placement change is no longer reachable
+		// by its address (R1): its bindings go with the stop.
+		if r.rc.Source != placement.HomeSiteID {
+			if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
+				return "", fmt.Errorf("release the guest address of the stopped computer: %w", err)
+			}
+		}
 		return "", nil
 	}); err != nil {
 		if errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrRowChanged) {
@@ -979,6 +992,15 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	}
 	if err := r.step(StepVerify, func() (string, error) { return r.verify(ctx, p, size) }); err != nil {
 		return r.stop(ctx, StepVerify, err)
+	}
+	if err := r.ours(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := r.step(StepBind, func() (string, error) { return r.bindGuest(ctx, p) }); err != nil {
+		if errors.Is(err, placement.ErrAddressHeld) {
+			return r.stopKind(ctx, StepBind, err, placement.StuckAddressHeld)
+		}
+		return r.stop(ctx, StepBind, err)
 	}
 	if err := r.ours(ctx); err != nil {
 		return MoveReceipt{}, err
@@ -1312,6 +1334,10 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 			if err := r.expect(ctx, row); err != nil {
 				return MoveReceipt{}, err
 			}
+			// The target is proven down: its guest address binds nothing any more.
+			if err := m.Store.ReleaseSiteGuests(ctx, r.c.ComputerID); err != nil {
+				return fail("release", fmt.Errorf("release the guest address: %w", err))
+			}
 			if err := m.Fence.FenceAndAwaitAck(ctx, row); err != nil {
 				return fail("ack", fmt.Errorf("the gateway has not acknowledged epoch %d: %w", row.Epoch, err))
 			}
@@ -1387,6 +1413,9 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 	if err := r.restartSource(ctx, row); err != nil {
 		return fail("restart", err)
 	}
+	if err := r.bindGuestAt(ctx, r.rc.Source, row.Epoch); err != nil {
+		return fail("restart", fmt.Errorf("bind the restarted source's guest address: %w", err))
+	}
 	if err := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, placement.StatePlaced, ""); err != nil {
 		return MoveReceipt{}, fmt.Errorf("the source runs but the abandon's mark could not be cleared: %w", err)
 	}
@@ -1431,4 +1460,35 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 		r.rc.Warnings = append(r.rc.Warnings, "the source restarted but its start record was not saved: "+err.Error())
 	}
 	return nil
+}
+
+// bindGuest binds the target site's guest address to the computer at the moving
+// epoch, after the start is verified and before the completion (station R1). A
+// target that is home binds nothing: home's guests are identified by their tap.
+func (r *moveRun) bindGuest(ctx context.Context, p placement.Placement) (string, error) {
+	if r.rc.Target == placement.HomeSiteID {
+		return "home: nothing to bind", nil
+	}
+	return "", r.bindGuestAt(ctx, r.rc.Target, p.Epoch)
+}
+
+// bindGuestAt reads the guest address the site reports and binds it at epoch. A
+// source that is home binds nothing.
+func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) error {
+	if site == placement.HomeSiteID {
+		return nil
+	}
+	ep := r.dst
+	if site == r.rc.Source {
+		ep = r.src
+	}
+	st, err := ep.Status(ctx, r.c, epoch)
+	if err != nil {
+		return fmt.Errorf("the site's status cannot be read: %w", err)
+	}
+	if st.Unknown || !st.Running || st.GuestAddress == "" {
+		return fmt.Errorf("the site %s reports no guest address for a running guest (running %v, unknown %v)", site, st.Running, st.Unknown)
+	}
+	return r.m.Store.BindSiteGuest(ctx, placement.SiteGuest{SiteID: site, Address: st.GuestAddress, ComputerID: r.c.ComputerID,
+		Epoch: epoch, UserID: r.c.OwnerID, DesktopID: r.c.DesktopID, VMID: r.c.VMID})
 }
