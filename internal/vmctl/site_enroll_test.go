@@ -1,0 +1,200 @@
+package vmctl
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/placement"
+)
+
+func enrollBody(over string) string {
+	b := `{"site_id":"node-a","host_key_id":"key-a","endpoint":"http://10.66.0.2:8093","arch":"x86_64","backend":"firecracker","capacity":"{\"guests\":8}"}`
+	if over != "" {
+		b = over
+	}
+	return b
+}
+
+func sitesReq(method, body string) *http.Request {
+	r := httptest.NewRequest(method, "/internal/vmctl/sites", strings.NewReader(body))
+	r.Header.Set("X-Internal-Caller", "true")
+	return r
+}
+
+func TestSiteEnrolmentRouteUpsertsAndListsSites(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	w := httptest.NewRecorder()
+	h.HandleSites(w, sitesReq(http.MethodPost, enrollBody("")))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("enrol = %d %s, want 201", w.Code, w.Body)
+	}
+	var site placement.Site
+	if json.Unmarshal(w.Body.Bytes(), &site) != nil || site.ID != "node-a" || site.State != placement.SiteJoining || site.Endpoint != "http://10.66.0.2:8093" {
+		t.Fatalf("answer = %s", w.Body)
+	}
+	w = httptest.NewRecorder()
+	h.HandleSites(w, sitesReq(http.MethodPost, enrollBody("")))
+	if w.Code != http.StatusOK {
+		t.Fatalf("the same enrolment again = %d %s, want 200", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	h.HandleSites(w, sitesReq(http.MethodGet, ""))
+	var list struct {
+		Sites []placement.Site `json:"sites"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Sites) != 2 {
+		t.Fatalf("list = %d %s", w.Code, w.Body)
+	}
+	got, _ := f.store.Site(context.Background(), "node-a")
+	if got.HostKeyID != "key-a" {
+		t.Fatalf("row = %+v", got)
+	}
+}
+
+func TestSiteEnrolmentRouteRefusals(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.HandleSites(w, sitesReq(http.MethodPost, body))
+		return w
+	}
+	if w := post(`{"site_id":"node-b","host_key_id":"k","endpoint":"http://10.66.0.2:1"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("enrolling the home row = %d %s, want 400", w.Code, w.Body)
+	}
+	if w := post(`{"site_id":"node-a"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing fields = %d, want 400", w.Code)
+	}
+	if w := post(`not json`); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad json = %d", w.Code)
+	}
+	if w := post(enrollBody("")); w.Code != http.StatusCreated {
+		t.Fatalf("setup = %d %s", w.Code, w.Body)
+	}
+	if _, _, err := f.store.Ensure(context.Background(), "computer-x", "node-a"); err != nil {
+		t.Fatal(err)
+	}
+	if w := post(strings.Replace(enrollBody(""), "8093", "8094", 1)); w.Code != http.StatusConflict {
+		t.Fatalf("changing a site with a computer = %d %s, want 409", w.Code, w.Body)
+	}
+	// A public caller, a relayed caller, a non-home vmctl.
+	w := httptest.NewRecorder()
+	r := sitesReq(http.MethodPost, enrollBody(""))
+	r.Header.Del("X-Internal-Caller")
+	r.RemoteAddr = "203.0.113.9:4444"
+	h.HandleSites(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("public caller = %d", w.Code)
+	}
+	h.SetPlacements(f.store, "node-a")
+	w = httptest.NewRecorder()
+	h.HandleSites(w, sitesReq(http.MethodPost, enrollBody("")))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("a vmctl that is not the home = %d %s, want 403", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	h.HandleSites(w, sitesReq(http.MethodPut, ""))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT = %d", w.Code)
+	}
+}
+
+func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
+	w := newMoveWorld(t)
+	ctx := context.Background()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	local := w.home
+	resolve := NewSiteEndpoints(w.store, placement.HomeSiteID, local, NewInstructionSigner(priv))
+
+	if ep, err := resolve(placement.HomeSiteID); err != nil || ep != MoveEndpoint(local) {
+		t.Fatalf("home = %v %v", ep, err)
+	}
+	if _, err := resolve("node-a"); err == nil || !strings.Contains(err.Error(), "no endpoint") {
+		t.Fatalf("a site row with no endpoint = %v, want a typed refusal naming the endpoint", err)
+	}
+	if _, err := resolve("node-zz"); err == nil {
+		t.Fatal("an unknown site resolved")
+	}
+	if _, _, err := w.store.EnrollSite(ctx, placement.SiteEnrollment{ID: "node-c", HostKeyID: "k", Endpoint: "http://10.66.0.2:8093"}); err != nil {
+		t.Fatal(err)
+	}
+	ep, err := resolve("node-c")
+	c, ok := ep.(*SiteClient)
+	if err != nil || !ok || c.BaseURL != "http://10.66.0.2:8093" || c.Site != "node-c" {
+		t.Fatalf("enrolled site = %#v %v", ep, err)
+	}
+	// A later enrolment of a changed endpoint is seen by the next move, no restart.
+	if _, _, err := w.store.EnrollSite(ctx, placement.SiteEnrollment{ID: "node-c", HostKeyID: "k", Endpoint: "http://10.66.0.2:8099"}); err != nil {
+		t.Fatal(err)
+	}
+	ep, _ = resolve("node-c")
+	if ep.(*SiteClient).BaseURL != "http://10.66.0.2:8099" {
+		t.Fatalf("the resolver cached the endpoint: %#v", ep)
+	}
+	// No instruction key: a site is refused with that reason, the home is not.
+	noKey := NewSiteEndpoints(w.store, placement.HomeSiteID, local, nil)
+	if _, err := noKey("node-c"); err == nil || !strings.Contains(err.Error(), "instruction key") {
+		t.Fatalf("no key = %v", err)
+	}
+	if _, err := noKey(placement.HomeSiteID); err != nil {
+		t.Fatalf("home with no key = %v", err)
+	}
+}
+
+// ---- G6: the guest release a cold move boots on the site --------------------------
+
+func TestAMoveToASiteWithoutTheHomesGuestReleaseIsRefusedBeforeAnythingChanges(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.HomeRelease = func() string { return "release-home" }
+	w.site.cfg.HasRelease = func(id string) bool { return id == "release-site" }
+	w.site.cfg.CurrentRelease = func() string { return "release-site" }
+	_, err := w.move()
+	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "release-home") {
+		t.Fatalf("err = %v, want a typed preflight refusal naming release-home", err)
+	}
+	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Epoch != 1 {
+		t.Fatalf("a refused preflight changed the row: %+v", p)
+	}
+	if w.siteRunning() || !w.homeRunning() {
+		t.Fatal("a refused preflight started or stopped something")
+	}
+}
+
+func TestAMoveWithNoNamedReleaseBootsTheHomesReleaseOrIsRefused(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.HomeRelease = func() string { return "" }
+	if _, err := w.move(); !errors.Is(err, ErrPreflight) {
+		t.Fatalf("home cannot say its release: err = %v, want ErrPreflight", err)
+	}
+	w.mover.HomeRelease = nil
+	if _, err := w.move(); !errors.Is(err, ErrPreflight) {
+		t.Fatalf("no release source: err = %v, want ErrPreflight", err)
+	}
+	if p := w.row(); p.State != placement.StatePlaced || p.Epoch != 1 {
+		t.Fatalf("row = %+v", p)
+	}
+	w.mover.HomeRelease = func() string { return "release-1" }
+	w.site.cfg.HasRelease = func(id string) bool { return id == "release-1" }
+	if _, err := w.move(); err != nil {
+		t.Fatalf("matching release: %v", err)
+	}
+	if p := w.row(); p.SiteID != "node-a" || p.State != placement.StatePlaced {
+		t.Fatalf("row = %+v", p)
+	}
+}
+
+func TestANamedReleaseOverridesTheHomesAndTheSiteMustHoldIt(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.HomeRelease = func() string { return "release-1" }
+	w.site.cfg.HasRelease = func(id string) bool { return id == "release-1" }
+	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a", ExpectedEpoch: 1, GuestRelease: "release-2"})
+	if !errors.Is(err, ErrPreflight) {
+		t.Fatalf("err = %v, want ErrPreflight", err)
+	}
+}
