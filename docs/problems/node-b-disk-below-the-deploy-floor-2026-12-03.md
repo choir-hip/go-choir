@@ -31,6 +31,19 @@ space itself.
   after deletion (the 7.6 GiB `lsof +L1` shows is PostgreSQL shared memory,
   not disk).
 
+- The same refusal is on record five times before
+  (`docs/archive/problems/node-b-deploy-disk-headroom-2026-10-04.md`,
+  `docs/problems/node-b-deploy-refused-disk-headroom-2026-11-11.md`); the
+  floor was 90 GiB in October and is 60 now.
+- Growth, from the host's hourly growth meter, 02:00 UTC on 2026-12-02 to
+  02:00 on 2026-12-03: free space fell 15.1 GiB. The nix store grew 6.6
+  (three host deploys in the night; two generations are 21 GiB together and
+  every root together holds 32), the paper's data image 2.6, the tape
+  segments 2.0 (1.8 of it the paper's), the graph database 0.6, the control
+  database 0.1; guest releases fell 1.1. About 3 GiB is not attributed. The
+  disk alarm's readings fell steadily from 75 GiB at 04:30 to 68 at 18:30
+  before the night's deploys began.
+
 ## Belief
 
 Nothing is leaking. The host is full of data the product keeps on purpose,
@@ -41,8 +54,12 @@ other host has about 468 GiB free.
 
 ## Remaining error
 
-- Not measured: how much of the 7 GiB tonight was the guest releases, the
-  snapshot, and ordinary growth of the tape and captures.
+- Ordinary growth without deploys is about 5 to 7 GiB a day, most of it the
+  paper. A floor lowered to 45 GiB would be reached again in two or three
+  days; only moving computers off the host, or removing data, changes the
+  slope. The other computers together hold about 30 GiB of disk here and
+  the paper's computer 75.
+- About 3 GiB of the day's fall is not attributed.
 - No reclaim was found that is both safe and not the owner's to decide.
   Candidates, none taken: lowering the floor (weakens a guard); deleting
   data of a computer (irreversible); moving cold platform artifacts to the
