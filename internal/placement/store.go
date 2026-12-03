@@ -157,6 +157,12 @@ const (
 	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
 )
 
+// ErrMoveInProgress (stub): a generic writer met a moving, recovering or stuck row.
+var ErrMoveInProgress = errors.New("placement: a move is in progress or stuck on this row")
+
+// StuckDiverged (stub): the target appended after it was fenced.
+const StuckDiverged = "diverged"
+
 // ErrMarkRefused: a stuck write the row's CURRENT mark forbids (an abandon under
 // way is not downgraded to another kind). Not a stale epoch.
 var ErrMarkRefused = errors.New("placement: stuck mark refused by the current mark")
