@@ -387,6 +387,17 @@ in
       };
     })
 
+    # Home: every service learns the ingress's address from the one option.
+    (lib.mkIf isHome {
+      # Every home service believes a relayed guest's headers only from the
+      # connection the ingress makes, whose source is this address: the same
+      # option the ingress binds to (-bind below), so the services and the
+      # ingress cannot disagree (internal/guestident; unset, they believe no
+      # relayed call at all). The one place the address is written.
+      systemd.services = lib.genAttrs [ "go-choir-corpusd" "go-choir-gateway" "go-choir-proxy" "go-choir-maild" "go-choir-vmctl" ]
+        (_: { environment.CHOIR_RELAY_INGRESS_IP = cfg.homeAddress; });
+    })
+
     # Home: the ingress.
     (lib.mkIf isHome {
       systemd.services.go-choir-home-ingress = {

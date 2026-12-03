@@ -41,10 +41,10 @@
 //     headers are not believed (and the routes that refuse a relayed caller
 //     see them present and refuse too, placement.Relayed).
 //
-// The address is a compiled-in default (DefaultIngressIP, the tunnel module's
-// default home address); a test binary may set another with SetIngressIPForTest.
-// A service whose address is not the ingress's source refuses every relayed
-// call (fail closed): it never believes the headers from anyone else.
+// The address is configuration (EnvIngressIP, set by the seam module from its
+// one homeAddress option); a test binary may set another with
+// SetIngressIPForTest. A service with none configured believes no pair (fail
+// closed): it never believes the headers from anyone else.
 package guestident
 
 import (
@@ -65,18 +65,24 @@ const (
 	HeaderGuest = "X-Choir-Relayed-Guest" // "<site>/<address>"
 )
 
-// EnvIngressIP overrides the default; it must name a non-loopback address.
+// EnvIngressIP names the ingress's source address: home's tunnel address. The
+// seam module (nix/choir-site-seam.nix) sets it on every home service from its
+// one option, homeAddress, which is also the address the ingress binds, so the
+// two cannot differ. Unset, unparsable, loopback or unspecified means no
+// ingress is configured and no connection is believed to be one: a relayed pair
+// is never believed (fail closed). Loopback is a credential on Node B
+// (docs/problems/loopback-is-a-credential-2026-10-14.md) and is never the
+// ingress's address.
 const EnvIngressIP = "CHOIR_RELAY_INGRESS_IP"
 
-// DefaultIngressIP is home's tunnel address in the tunnel module
-// (nix/choir-site-seam.nix, homeAddress): the source of every connection the
-// ingress makes to a service.
-const DefaultIngressIP = "10.66.0.1"
+// ExampleIngressIP is the seam module's default homeAddress, for tests; no
+// production path uses it.
+const ExampleIngressIP = "10.66.0.1"
 
-// ExampleIngressIP is the seam module's default homeAddress, for tests.
-const ExampleIngressIP = DefaultIngressIP
-
-var ingressSet atomic.Bool
+var (
+	ingressIP  atomic.Pointer[net.IP]
+	ingressSet atomic.Bool
+)
 
 var (
 	// ErrForged: the relayed headers came on a connection that is not the
@@ -86,6 +92,15 @@ var (
 	// inconsistent or not an address.
 	ErrMalformed = errors.New("relayed identity is missing or malformed")
 )
+
+// PublicationRefusalCode is the refusal of the proxy's publication route for a
+// guest on another site; the ingress door and the proxy both answer it.
+const PublicationRefusalCode = "relayed_publication_unsupported"
+
+// PublicationRefusalMessage says why: the publish path fetches the document
+// and revision from the computer, and home cannot reach a computer on another
+// site.
+const PublicationRefusalMessage = "publishing from a computer on another site is not supported yet: home fetches the document from the computer's own address and cannot reach a computer on another site"
 
 // Refusal is the code of a refusal in a response body.
 const RefusalCode = "relayed_identity_refused"
@@ -115,39 +130,43 @@ func (i Identity) Key() string {
 // LocalGuest reports a tap-sourced guest on home with an address.
 func (i Identity) LocalGuest() bool { return i.Site == "" && i.Address != "" }
 
-var ingressIP atomic.Pointer[net.IP]
-
-func configuredIngressIP() net.IP {
-	if p := ingressIP.Load(); p != nil {
+// IngressIP is the configured source address of the ingress, or nil.
+func IngressIP() net.IP {
+	if p := ingressIP.Load(); p != nil || ingressSet.Load() {
+		if p == nil {
+			return nil
+		}
 		return *p
 	}
-	raw := strings.TrimSpace(os.Getenv(EnvIngressIP))
-	if raw == "" {
-		raw = DefaultIngressIP
+	raw, present := os.LookupEnv(EnvIngressIP)
+	if !present && testing.Testing() {
+		raw = ExampleIngressIP // a test binary with nothing configured
 	}
-	ip := net.ParseIP(raw)
-	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
-		// Loopback is a credential on Node B
-		// (docs/problems/loopback-is-a-credential-2026-10-14.md): never the
-		// ingress's address. Fall back to the default.
-		ip = net.ParseIP(DefaultIngressIP)
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		ip = nil
 	}
-	ingressIP.Store(&ip)
+	if ip != nil {
+		ingressIP.Store(&ip)
+	}
 	return ip
 }
 
-// IngressIP is the source address the ingress connects from.
-func IngressIP() net.IP { return configuredIngressIP() }
-
-// SetIngressIPForTest sets the ingress address in a test binary only. A test
-// that runs a real ingress in-process on loopback sets it to loopback.
+// SetIngressIPForTest sets the ingress address in a test binary only; nil
+// configures none. A test that runs a real ingress in-process on loopback sets
+// it to loopback. Unset in a test binary, the ingress is ExampleIngressIP.
 func SetIngressIPForTest(ip net.IP) (restore func()) {
 	if !testing.Testing() {
 		panic("guestident: SetIngressIPForTest outside a test binary")
 	}
-	old := ingressIP.Load()
-	ingressIP.Store(&ip)
-	return func() { ingressIP.Store(old) }
+	oldP, oldSet := ingressIP.Load(), ingressSet.Load()
+	if ip == nil {
+		ingressIP.Store(nil)
+	} else {
+		ingressIP.Store(&ip)
+	}
+	ingressSet.Store(true)
+	return func() { ingressIP.Store(oldP); ingressSet.Store(oldSet) }
 }
 
 // PeerHost is the host part of the connection's source address, "" for an

@@ -153,15 +153,19 @@ func TestAColdMovedGuestBootsThroughARealRelayAndIngress(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The mover has written `moving` (epoch 2, target site-a) and minted the
-	// credentials for exactly that admission; the guest boots on site-a.
+	// The mover has written `moving` (target site-a) and minted the credentials
+	// for the epoch and site the row then names; the guest boots on site-a.
+	// (The mover's own admission of a moving target is its lane's: the
+	// envelope is minted at the placed epoch on site-a and the row is then set
+	// the way the mover leaves it, moving at the same epoch.)
 	f.addSites(t, "site-a", "site-b")
-	moving := f.moveSite(t, placement.HomeSiteID, placement.StateMoving, "site-a")
+	moving := f.moveSite(t, "site-a", placement.StatePlaced, "")
 	envelope, _, err := f.service.mintEnvelope(f.ctx, f.computerID, "boot-1", "issue-boot-1", time.Time{}, time.Now().UTC().Add(4*time.Minute),
 		placement.Admission{Present: true, Epoch: moving.Epoch, Site: "site-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.forceMoving(t, placement.HomeSiteID, "site-a")
 	raw, _ := computerevent.CanonicalJSON(envelope)
 
 	// 1. credential exchange: the envelope is the credential.

@@ -130,7 +130,8 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			return
 		}
 		if !allow(cfg.Service, r.Method, r.RequestURI) {
-			writeError(w, http.StatusForbidden, "service_restricted", "this route is not relayed to home", false)
+			code, msg := RefusalFor(cfg.Service, r.Method, r.RequestURI)
+			writeError(w, http.StatusForbidden, code, msg, false)
 			return
 		}
 		// The site, its key and its state have passed: only now does the

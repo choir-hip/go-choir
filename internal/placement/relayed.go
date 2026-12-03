@@ -61,11 +61,16 @@ type SiteGuest struct {
 }
 
 // BindSiteGuest records that the guest at (site, address) is computer
-// ComputerID started at Epoch. Home's vmctl writes it from the site's own
-// status of the computer it started (a site can say what runs on it, and only
-// for a computer it was given: a lookup also checks the placement). Binding an
-// address already bound replaces it: the pool hands an address out again after
-// the computer that held it stopped. The address must be an IP.
+// ComputerID started at Epoch. It is the one interface the mover calls, from
+// home's vmctl, with the guest address the target site reports for the
+// computer it started (nothing else writes the table). It refuses (ErrInvalid)
+// unless the computer's placement is at Epoch and serves the site
+// (ServesRelayed), so a binding can only be made for a computer the site was
+// given at the epoch it was started under; every placement write that bumps the
+// epoch forgets the older bindings of the computer (cas), and Remove forgets
+// them all. Binding an address already bound replaces it: the pool hands an
+// address out again after the computer that held it stopped. The address must
+// be an IP.
 func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 	if err := s.check(); err != nil {
 		return err
@@ -74,7 +79,20 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 	if g.SiteID == "" || g.ComputerID == "" || g.Epoch < LegacyEpoch || net.ParseIP(g.Address) == nil {
 		return fmt.Errorf("%w: a site guest needs a site, an IP address, a computer and an epoch", ErrInvalid)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO site_guests (site_id, address, computer_id, epoch, user_id, desktop_id, vm_id, bound_at)
+	p, err := s.Get(ctx, g.ComputerID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: no placement for %s", ErrInvalid, g.ComputerID)
+	}
+	if err != nil {
+		return err
+	}
+	if p.Epoch != g.Epoch {
+		return fmt.Errorf("%w: the placement of %s is at epoch %d, not %d", ErrInvalid, g.ComputerID, p.Epoch, g.Epoch)
+	}
+	if err := ServesRelayed(p, g.SiteID); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO site_guests (site_id, address, computer_id, epoch, user_id, desktop_id, vm_id, bound_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (site_id, address) DO UPDATE SET computer_id = EXCLUDED.computer_id, epoch = EXCLUDED.epoch,
 		  user_id = EXCLUDED.user_id, desktop_id = EXCLUDED.desktop_id, vm_id = EXCLUDED.vm_id, bound_at = EXCLUDED.bound_at`,
@@ -129,6 +147,15 @@ func (s *Store) ResolveRelayed(ctx context.Context, site, address string) (SiteG
 func (s *Store) dropSiteGuests(ctx context.Context, computerID string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ?`, computerID); err != nil {
 		return fmt.Errorf("placement: forget the site guests of %s: %w", computerID, err)
+	}
+	return nil
+}
+
+// dropStaleSiteGuests forgets the bindings of a computer made under an epoch
+// other than the placement's current one.
+func (s *Store) dropStaleSiteGuests(ctx context.Context, computerID string, epoch int64) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ? AND epoch <> ?`, computerID, epoch); err != nil {
+		return fmt.Errorf("placement: forget the stale site guests of %s: %w", computerID, err)
 	}
 	return nil
 }

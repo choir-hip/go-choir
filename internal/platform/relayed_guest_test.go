@@ -63,9 +63,6 @@ func (f *fenceFixture) tokenFor(t *testing.T, realization string) string {
 		t.Fatal(err)
 	}
 	site := p.SiteID
-	if p.State == placement.StateMoving {
-		site = p.TargetSiteID
-	}
 	envelope, _, err := f.service.mintEnvelope(f.ctx, f.computerID, realization, "issue-"+realization, time.Time{}, time.Now().UTC().Add(4*time.Minute), placement.Admission{Present: true, Epoch: p.Epoch, Site: site})
 	if err != nil {
 		t.Fatal(err)
@@ -159,15 +156,25 @@ func TestAComputerMovedAwayFromASiteIsNotServedToIt(t *testing.T) {
 	}
 }
 
+// moving sets the row the way the mover does after it has minted for the
+// target: moving, the source's site, the target named, the SAME epoch. (The
+// mover's own admission of a moving target is its lane's; the credentials here
+// are minted just before, at the epoch and for the site the row then names.)
+func (f *fenceFixture) forceMoving(t *testing.T, source, target string) {
+	t.Helper()
+	if _, err := f.store.db.ExecContext(f.ctx, `UPDATE placements SET state = 'moving', site_id = ?, target_site_id = ? WHERE computer_id = ?`, source, target, f.computerID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDuringAMoveTheTargetIsServedAndTheSourceIsNot(t *testing.T) {
 	f := newFenceFixture(t)
 	f.seedHead(t, f.computerID)
 	f.place(t)
 	f.addSites(t, "site-a", "site-b")
-	f.moveSite(t, "site-a", placement.StatePlaced, "")
-	// site-a -> site-b: moving. The target boots under the new epoch.
-	f.moveSite(t, "site-a", placement.StateMoving, "site-b")
+	f.moveSite(t, "site-b", placement.StatePlaced, "")
 	token := f.tokenFor(t, "r-target")
+	f.forceMoving(t, "site-a", "site-b")
 	if w := f.head(token, "site-b"); w.Code != http.StatusOK {
 		t.Fatalf("the target during the move: %d %s", w.Code, w.Body.String())
 	}

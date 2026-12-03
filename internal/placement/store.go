@@ -446,6 +446,13 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	if err != nil {
 		return Placement{}, wrapFK(fmt.Errorf("placement: write %s: %w", computerID, err))
 	}
+	// Every write bumps the epoch, and a guest address bound under an older
+	// one is of a boot that has been fenced: forget it (station R1). A write
+	// that does not bump the epoch (CompleteMove) keeps the bindings of its
+	// epoch.
+	if err := s.dropStaleSiteGuests(ctx, computerID, p.Epoch); err != nil {
+		return Placement{}, err
+	}
 	return p, nil
 }
 

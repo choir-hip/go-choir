@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/server"
@@ -142,6 +143,14 @@ func (h *Handler) HandleGuestTexturePublication(w http.ResponseWriter, r *http.R
 	started := time.Now()
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		return
+	}
+	// A guest on another site: home fetches the document from the computer's
+	// own URL and cannot reach a computer there (design note in the change
+	// entry 2026-12-03-relayed-guest-identity.md). Refused before any lookup.
+	if id, ierr := guestident.Resolve(r); ierr == nil && id.Relayed() {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": guestident.PublicationRefusalMessage, "code": guestident.PublicationRefusalCode})
+		h.lifecycle.record("platform_publish.guest", "relayed_unsupported", time.Since(started))
 		return
 	}
 	ownership, err := h.boundProxyGuest(r)

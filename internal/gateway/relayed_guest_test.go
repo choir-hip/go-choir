@@ -1,8 +1,8 @@
 package gateway
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,13 +101,16 @@ func TestAComputerMovedAwayFromASiteIsNotServedToIt(t *testing.T) {
 
 func TestDuringAMoveTheTargetIsServedAndTheSourceIsNot(t *testing.T) {
 	h, _, places := fencedHandler(t, 1)
-	places.set(fenceProduct, 2, "site-a", placement.StatePlaced)
-	moving := placement.Placement{ComputerID: fenceProduct, SiteID: "site-a", Epoch: 3, State: placement.StateMoving, TargetSiteID: "site-b"}
+	// The bearer is minted for site-b at epoch 3 (the mover's own admission of a
+	// moving target is its lane's; here the row is set the way the mover sets
+	// it after the mint, at the same epoch).
+	places.set(fenceProduct, 3, "site-b", placement.StatePlaced)
+	push(t, h, fenceProduct, 3, placement.StatePlaced)
+	raw := rawTokenOf(t, issueVia(t, h, "vm-t", fenceProduct, admitted(3, "site-b")))
 	places.mu.Lock()
-	places.rows[fenceProduct] = moving
+	places.rows[fenceProduct] = placement.Placement{ComputerID: fenceProduct, SiteID: "site-a", Epoch: 3, State: placement.StateMoving, TargetSiteID: "site-b"}
 	places.mu.Unlock()
 	push(t, h, fenceProduct, 3, placement.StateMoving)
-	raw := rawTokenOf(t, issueVia(t, h, "vm-t", fenceProduct, admitted(3, "site-b")))
 	if w := relayedCall(h, modelsRoute(h), raw, "site-b", "10.200.0.2"); w.Code != http.StatusOK {
 		t.Fatalf("the target during the move: %d %s", w.Code, w.Body.String())
 	}

@@ -1,6 +1,7 @@
 package siterelay
 
 import (
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"net/http"
 	"net/url"
 	"path"
@@ -26,14 +27,15 @@ import (
 //	         tape/bundle, host builds, packages, listings, every
 //	         /internal/platform route that is not a read in the list below
 //	         (publications/*, texture/*, podcasts, takes, account purge,
-//	         artifact-gc, vectors/import, search-leads), the operator routes;
+//	         artifact-gc, vectors/import), the operator routes;
 //	gateway  credentials/issue|ensure|forget, placement/fence (the epoch push),
 //	         spend, breakers, host/judgments, models, openai/*, search/health*;
 //	vmctl    everything but the two guest routes and /health: resolve, lookup,
 //	         lookup-guest, stop, remove, move, placements, sites, account/*,
 //	         refresh, every operator route;
-//	proxy    everything but the publication route (the object-graph routes a
-//	         guest reaches at the proxy, captures, verdicts, feeds);
+//	proxy    everything, the publication route with a typed refusal of its own
+//	         (the object-graph routes a guest reaches at the proxy, captures,
+//	         verdicts, feeds, are closed);
 //	maild    everything but the message read.
 type route struct {
 	path    string // exact path, or a prefix when it ends in "/"
@@ -55,10 +57,9 @@ func prefix(p, methods string) route { return route{path: p + "/", methods: meth
 
 // relayedRoutes maps a service port to the routes a relayed guest may reach.
 var relayedRoutes = map[int][]route{
-	// proxy
-	8082: {
-		exact("/internal/platform/texture/publications", "POST"),
-	},
+	// proxy: no route. The publication route reads the document from the
+	// guest's own URL, which home cannot dial on another site (see RefusalFor).
+	8082: {},
 	// vmctl
 	8083: {
 		exact("/internal/vmctl/computers/capsule-reservations", "POST"),
@@ -108,6 +109,10 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/platform/opeds", "GET"),
 		exact("/internal/platform/notices", "GET"),
 		exact("/internal/platform/oped-verdicts", "GET POST"),
+		// search leads: the research desk's reads and writes, judged by the
+		// same (site, address) binding and owner/computer match as captures
+		exact("/internal/platform/search-leads", "POST"),
+		prefix("/internal/platform/search-leads", "POST"),
 		prefix("/internal/platform/publications/versions", "GET"),
 	},
 	// maild
@@ -159,7 +164,21 @@ func RelayedRoutes() map[int][]string {
 	return out
 }
 
-// RefusalFor is the typed refusal of a route the door does not relay.
+// The publication refusal is guestident's, so the door and the proxy say the
+// same thing.
+const (
+	PublicationRefusalCode    = guestident.PublicationRefusalCode
+	PublicationRefusalMessage = guestident.PublicationRefusalMessage
+)
+
+// publicationRoute is POST /internal/platform/texture/publications at the proxy.
+const publicationRoute = "/internal/platform/texture/publications"
+
+// RefusalFor is the typed refusal of a route the door does not relay: the
+// publication route says why it is closed; every other says it is restricted.
 func RefusalFor(service int, method, requestURI string) (code, message string) {
-	return "", ""
+	if t, err := url.ParseRequestURI(requestURI); err == nil && service == 8082 && method == http.MethodPost && t.Path == publicationRoute {
+		return PublicationRefusalCode, PublicationRefusalMessage
+	}
+	return "service_restricted", "this route is not relayed to home"
 }
