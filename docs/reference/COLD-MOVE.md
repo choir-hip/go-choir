@@ -114,8 +114,9 @@ was expected` means the row changed under you: read it again.
 | `failed@route_lag`, `failed@copy`, `failed@start`, `failed@verify`, `failed@complete` | moving | the row is fenced against the source; the target may hold part or all of the image, and may be running | the target site: the image received so far, the VM; the source stays down | `resume` goes on from that step; `abandon` only if the tape head still equals the row's `head:` |
 | `failed@complete`, `failed@supersede` | placed on the target (a `move` that ends here answers 207, not 200: the move is done, the source image is not marked) | the move is complete; the source image is not marked superseded | the computer runs on the target | `resume` (finishes the supersede) |
 | `abandoning@<step>` (stop, ack, tape, restore, finish, restart) | `recovering` (placed once the image is back) | an abandon claimed the row and stopped part-way | the step named; the target proven down; the image back | `abandon` again, naming the row's epoch now |
-| `tape_ahead@abandon` on a moving row | moving | an abandon was refused: the tape head differs from the recorded one, so the target appended and the target is the copy | read the heads | `resume` (go forward: the move completes on the target). There is no abandon that discards what the target appended |
-| `tape_ahead@abandon` on a `recovering` row | recovering | the target appended after it was fenced, after the claim; the source is NOT restarted | read the heads | none the mover offers. STOP: this needs the lead and the owner. Collect: `GET .../move` (the row and the receipt), the tape heads (the row's `head:` and corpusd's now), the target's image status (`/internal/site/status`) and the logs of both vmctls |
+| `tape_ahead@abandon` (moving rows only) | moving | an abandon was refused: the tape head differs from the recorded one, so the target appended and the target is the copy | read the heads | `resume` (go forward: the move completes on the target). There is no abandon that discards what the target appended |
+| `failed@abandon-no-head` | moving | an abandon was refused because the move recorded no tape head (nothing is known to have appended) | the row's reason | `resume` (go forward) |
+| `diverged@abandon` | recovering | the target appended after it was fenced, after the claim; the source is NOT restarted | read the heads | none the mover offers. STOP: this needs the lead and the owner. Collect: `GET .../move` (the row and the receipt), the tape heads (the row's `head:` and corpusd's now), the target's image status (`/internal/site/status`) and the logs of both vmctls |
 | `abandoning@unknown` | recovering | a recovering row with no mark was found at start and backfilled (nothing but the mover writes `recovering`, so this is not expected) | the row, the receipts, the log line `recovering row(s) had no mark` | none the mover offers. STOP: fetch the lead |
 | `abandoning@restart` | placed on the source | the image is back and the row is placed, but the source did not start (or the act died first) | the source's status | `abandon` again (a fresh `move` is refused with that instruction) |
 | `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
@@ -129,6 +130,11 @@ nothing more (check the row before acting again). A `move` answers 202 only afte
 the lock and the hold's grant (`holding@hold`, which also records the target, so a
 `resume` needs no `target_site`; one that names an unknown site, or the source, is
 `400`).
+
+A wedged act (an HTTP call that never returns) holds the computer's lock until
+that vmctl restarts: the lock is a session lock, so a restart (or the death of its
+connection) frees it, and nothing else does. Every other act on the computer is
+`409` meanwhile; read the row, do not retry in a loop.
 
 `recovering` admits no start anywhere (`placement.CheckStart`): between the claim
 and the restore a wake, a refresh or a recovery is refused by the gate. What a wake

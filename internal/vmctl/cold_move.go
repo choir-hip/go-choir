@@ -413,7 +413,9 @@ func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placeme
 	if !m.begin(computerID) {
 		return no(fmt.Errorf("%w (%w)", ErrMoveBusy, ErrMoveInFlight))
 	}
-	lk, err := m.Store.LockComputer(context.Background(), computerID)
+	lctx, lcancel := context.WithTimeout(ctx, 10*time.Second)
+	lk, err := m.Store.LockComputer(lctx, computerID)
+	lcancel()
 	if err != nil {
 		m.end(computerID)
 		if errors.Is(err, placement.ErrComputerLocked) {
@@ -617,7 +619,7 @@ func (m *Mover) abandon(ctx context.Context, computerID string, expectedEpoch in
 			return MoveReceipt{}, err
 		}
 		return run.abandonMoving(ctx)
-	case (p.State == placement.StateRecovering || p.State == placement.StatePlaced) && (kind == placement.StuckAbandoning || kind == placement.StuckTapeAhead) && p.Stuck != "":
+	case (p.State == placement.StateRecovering || p.State == placement.StatePlaced) && (kind == placement.StuckAbandoning || kind == placement.StuckDiverged) && p.Stuck != "":
 		// The abandon was claimed: go on from there. The target (if any) is in the reason.
 		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: reasonField(p.Reason, "target"), EpochMoving: p.Epoch - 1, EpochFinal: p.Epoch, StartedAt: m.now()}
 		return run.finishAbandon(ctx, p)
@@ -655,7 +657,22 @@ func (m *Mover) StuckMoves(ctx context.Context) []placement.Placement {
 		m.logf("<3>the stuck moves cannot be read: %v", err)
 		return nil
 	}
-	return rows
+	// A moving row with no mark is a healthy move in flight while some process holds
+	// its lock; it needs an operator only when nothing does (its process died).
+	out := rows[:0]
+	for _, p := range rows {
+		if p.Stuck == "" && p.State == placement.StateMoving {
+			lk, lerr := m.Store.LockComputer(ctx, p.ComputerID)
+			if errors.Is(lerr, placement.ErrComputerLocked) {
+				continue
+			}
+			if lerr == nil {
+				lk.Unlock()
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // ---- the forward procedure ---------------------------------------------------------
@@ -799,6 +816,9 @@ func (r *moveRun) prepare(ctx context.Context) error {
 	// preflight: nothing has changed; a refusal here is a refusal, not a stuck move.
 	var srcImage ImageInfo
 	if err := r.step(StepPreflight, func() (string, error) {
+		if r.req.TargetSite == p.SiteID {
+			return "", fmt.Errorf("%w: the target is the source", ErrPreflight)
+		}
 		site, err := m.Store.Site(ctx, r.req.TargetSite)
 		if err != nil {
 			return "", fmt.Errorf("%w: target site: %v", ErrPreflight, err)
@@ -1116,6 +1136,9 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 		if err != nil {
 			return "", fmt.Errorf("source status: %w", err)
 		}
+		if srcSt.Unknown || srcSt.Running {
+			return "", fmt.Errorf("the source %s cannot say it is down (running %v, unknown %v): no start on the target", r.rc.Source, srcSt.Running, srcSt.Unknown)
+		}
 		boot := st.BootEpoch
 		if srcSt.BootEpoch > boot {
 			boot = srcSt.BootEpoch
@@ -1189,22 +1212,26 @@ func (r *moveRun) abandonMoving(ctx context.Context) (MoveReceipt, error) {
 	m := r.m
 	cur := r.row
 	head, recorded := reasonHead(cur.Reason)
-	refuse := func(err error) (MoveReceipt, error) {
-		if serr := m.Store.SetStuck(ctx, cur.ComputerID, cur.Epoch, cur.State, placement.StuckMark(placement.StuckTapeAhead, "abandon")); serr != nil {
+	refuse := func(mark string, err error) (MoveReceipt, error) {
+		if r.alive() != nil {
+			return MoveReceipt{}, err // the lock is gone: nothing is written
+		}
+		if serr := m.Store.SetStuck(ctx, cur.ComputerID, cur.Epoch, cur.State, mark); serr != nil {
 			err = fmt.Errorf("%w (and the refusal could not be written to the row: %v)", err, serr)
 		}
 		m.logf("<3>COLD-MOVE-STUCK computer=%s: the abandon is refused: %v", cur.ComputerID, err)
 		return MoveReceipt{}, err
 	}
 	if !recorded {
-		return refuse(errors.New("no tape head was recorded for this move: an abandon cannot tell whether the target appended (resume goes forward)"))
+		// Nothing appended: a missing head is a refusal, not a tape_ahead. Resume goes forward.
+		return refuse(placement.StuckMark(placement.StuckFailed, "abandon-no-head"), errors.New("no tape head was recorded for this move: an abandon cannot tell whether the target appended (resume goes forward)"))
 	}
 	now, err := m.Tape.Head(ctx, r.c)
 	if err != nil {
 		return MoveReceipt{}, fmt.Errorf("the tape head cannot be read: %w", err)
 	}
 	if now != head {
-		return refuse(fmt.Errorf("the tape head moved since the hold (%.12s, now %.12s): the target appended, so the target is the copy: resume completes the move", head, now))
+		return refuse(placement.StuckMark(placement.StuckTapeAhead, "abandon"), fmt.Errorf("the tape head moved since the hold (%.12s, now %.12s): the target appended, so the target is the copy: resume completes the move", head, now))
 	}
 	if err := m.Fence.Ready(ctx); err != nil {
 		return MoveReceipt{}, err
@@ -1270,7 +1297,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 	if _, step := placement.SplitStuck(row.Stuck); step == "unknown" {
 		return MoveReceipt{}, fmt.Errorf("%w: abandoning@unknown is a recovering row no move claimed: STOP, this needs the lead (COLD-MOVE.md)", ErrNothingToDo)
 	}
-	if kind, _ := placement.SplitStuck(row.Stuck); kind == placement.StuckTapeAhead {
+	if kind, _ := placement.SplitStuck(row.Stuck); kind == placement.StuckDiverged {
 		return MoveReceipt{}, fmt.Errorf("%w: the target appended after it was fenced and the claim is made: there is no exit the mover offers. STOP: this needs the lead and the owner (collect the row, the receipt, the tape heads, the target's image status and the logs of both vmctls; COLD-MOVE.md)", ErrNothingToDo)
 	}
 	held := heldEpochOf(row.Reason)
@@ -1314,7 +1341,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 					return fail("tape", fmt.Errorf("the tape head cannot be read: %w", herr))
 				}
 				if head != want {
-					if serr := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, state, placement.StuckMark(placement.StuckTapeAhead, "abandon")); serr != nil {
+					if serr := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, state, placement.StuckMark(placement.StuckDiverged, "abandon")); serr != nil {
 						m.logf("<3>the tape_ahead mark of %s could not be written: %v", r.c.ComputerID, serr)
 					}
 					err := fmt.Errorf("the tape head moved before the target was fenced (%.12s, now %.12s): the target's writes are the copy; the source is NOT restarted (the lead and the owner decide)", want, head)
@@ -1325,6 +1352,16 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 		}
 		if err := r.expect(ctx, row); err != nil {
 			return MoveReceipt{}, err
+		}
+		// Every path tells the gateway the new epoch (a reclaim has no target to fence,
+		// but it wrote the next epoch all the same).
+		if r.rc.Target == "" {
+			if err := r.expect(ctx, row); err != nil {
+				return MoveReceipt{}, err
+			}
+			if err := m.Fence.FenceAndAwaitAck(ctx, row); err != nil {
+				return fail("ack", fmt.Errorf("the gateway has not acknowledged epoch %d: %w", row.Epoch, err))
+			}
 		}
 		// The source is stopped and proven down on every path before its image is put
 		// back: a stop at the epoch before the claim (it never reaches a copy admitted

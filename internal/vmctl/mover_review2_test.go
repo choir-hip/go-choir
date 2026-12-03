@@ -159,7 +159,7 @@ func TestTheGenericWritersNeverTouchARecoveringRowAndItAlwaysCarriesAMark(t *tes
 	if rec.State != placement.StateRecovering {
 		t.Fatalf("row = %+v", rec)
 	}
-	if _, err := w2.store.Move(ctx, testComputer, rec.Epoch, "node-a", placement.StatePlaced, "", "x"); !errors.Is(err, placement.ErrStale) {
+	if _, err := w2.store.Move(ctx, testComputer, rec.Epoch, "node-a", placement.StatePlaced, "", "x"); !errors.Is(err, placement.ErrMoveInProgress) {
 		t.Fatalf("Move over a recovering row = %v", err)
 	}
 	if err := w2.store.Remove(ctx, testComputer); err == nil {

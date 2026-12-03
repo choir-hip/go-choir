@@ -216,6 +216,7 @@ type Handler struct {
 	stuckMu    sync.Mutex
 	stuckAt    time.Time
 	stuckN     int
+	stuckBusy  bool
 
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority

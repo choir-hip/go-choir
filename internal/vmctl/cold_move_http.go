@@ -128,6 +128,8 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 		writeVMCTLJSON(w, http.StatusOK, rc)
 	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
+	case errors.Is(err, placement.ErrMarkRefused), errors.Is(err, placement.ErrMoveInProgress):
+		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, placement.ErrComputerLocked):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: ErrMoveBusy.Error()})
 	case errors.Is(err, ErrSupersedePending):
@@ -159,18 +161,25 @@ func (h *Handler) coldMoveStuck(ctx context.Context) int {
 		now = h.stuckNow
 	}
 	h.stuckMu.Lock()
-	defer h.stuckMu.Unlock()
-	if !h.stuckAt.IsZero() && now().Sub(h.stuckAt) < stuckCacheTTL {
-		return h.stuckN
+	if !h.stuckAt.IsZero() && now().Sub(h.stuckAt) < stuckCacheTTL || h.stuckBusy {
+		n := h.stuckN
+		h.stuckMu.Unlock()
+		return n // fresh, or another request is already asking: serve the cached count
 	}
+	h.stuckBusy = true
+	h.stuckMu.Unlock()
+	// The query runs outside the mutex: one request asks, the others serve the cache.
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	count := h.stuckCount
 	if count == nil {
 		count = func(c context.Context) int { return len(h.mover.StuckMoves(c)) }
 	}
-	h.stuckN, h.stuckAt = count(qctx), now()
-	return h.stuckN
+	n := count(qctx)
+	h.stuckMu.Lock()
+	h.stuckN, h.stuckAt, h.stuckBusy = n, now(), false
+	h.stuckMu.Unlock()
+	return n
 }
 
 // HandleMoveAct handles the operator's two guarded acts on a stuck move. Both name

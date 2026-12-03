@@ -101,8 +101,6 @@ CREATE TABLE IF NOT EXISTS placements (
   updated_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT placements_state_check CHECK (state IN ('placed','moving','recovering','removed'))
 );
-ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck TEXT NOT NULL DEFAULT '';
-ALTER TABLE placements ALTER COLUMN stuck TYPE TEXT;
 CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);`
 
 // Site is one row of `sites`.
@@ -157,10 +155,13 @@ const (
 	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
 )
 
-// ErrMoveInProgress (stub): a generic writer met a moving, recovering or stuck row.
+// ErrMoveInProgress: a generic writer met a moving, recovering or stuck row. Not a
+// stale epoch: the caller must not retry it.
 var ErrMoveInProgress = errors.New("placement: a move is in progress or stuck on this row")
 
-// StuckDiverged (stub): the target appended after it was fenced.
+// StuckDiverged: the target appended after it was fenced, after the abandon's
+// claim. It exists only on a `recovering` row and no act of the mover accepts it:
+// stop and fetch the lead and the owner (COLD-MOVE.md).
 const StuckDiverged = "diverged"
 
 // ErrMarkRefused: a stuck write the row's CURRENT mark forbids (an abandon under
@@ -205,12 +206,34 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("placement: ensure schema: %w", err)
+	// At steady state this step executes no DDL: every statement is guarded by a
+	// read of the catalog, and nothing is ever dropped and added again.
+	var tablesReady bool
+	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('sites') IS NOT NULL AND to_regclass('placements') IS NOT NULL AND to_regclass('placements_site') IS NOT NULL`).Scan(&tablesReady); err != nil {
+		return fmt.Errorf("placement: read the catalog: %w", err)
+	}
+	if !tablesReady {
+		if _, err := s.db.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("placement: ensure schema: %w", err)
+		}
+	}
+	var colType sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'placements' AND column_name = 'stuck'`).Scan(&colType)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("placement: read the stuck column: %w", err)
+	}
+	if !colType.Valid {
+		if err := s.ddl(ctx, `ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck TEXT NOT NULL DEFAULT ''`, "42701"); err != nil {
+			return err
+		}
+	} else if colType.String != "text" {
+		if err := s.ddl(ctx, `ALTER TABLE placements ALTER COLUMN stuck TYPE TEXT`); err != nil {
+			return err
+		}
 	}
 	// A recovering row always carries a mark. Backfill first (expected to touch no
 	// row: nothing wrote `recovering` before the mover), then the constraint, then
-	// validate it. Idempotent.
+	// validate it.
 	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = 'abandoning@unknown' WHERE state = 'recovering' AND stuck = ''`)
 	if err != nil {
 		return fmt.Errorf("placement: backfill recovering marks: %w", err)
@@ -218,13 +241,19 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("<3>placement: %d recovering row(s) had no mark and now say abandoning@unknown: stop and fetch the lead", n)
 	}
-	for _, stmt := range []string{
-		`ALTER TABLE placements DROP CONSTRAINT IF EXISTS placements_recovering_marked`,
-		`ALTER TABLE placements ADD CONSTRAINT placements_recovering_marked CHECK (state <> 'recovering' OR stuck <> '') NOT VALID`,
-		`ALTER TABLE placements VALIDATE CONSTRAINT placements_recovering_marked`,
-	} {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("placement: recovering mark constraint: %w", err)
+	var validated bool
+	err = s.db.QueryRowContext(ctx, `SELECT convalidated FROM pg_constraint WHERE conname = 'placements_recovering_marked' AND conrelid = 'placements'::regclass`).Scan(&validated)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err := s.ddl(ctx, `ALTER TABLE placements ADD CONSTRAINT placements_recovering_marked CHECK (state <> 'recovering' OR stuck <> '') NOT VALID`, "42710"); err != nil {
+			return err
+		}
+		validated = false
+	} else if err != nil {
+		return fmt.Errorf("placement: read the recovering constraint: %w", err)
+	}
+	if !validated {
+		if err := s.ddl(ctx, `ALTER TABLE placements VALIDATE CONSTRAINT placements_recovering_marked`); err != nil {
+			return err
 		}
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites
@@ -486,12 +515,15 @@ func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, st
 	}
 	computerID = strings.TrimSpace(computerID)
 	// An abandon under way is never downgraded to another kind: it may be kept,
-	// cleared, or turned into a refusal (tape_ahead).
+	// cleared, or turned into a refusal (tape_ahead on a moving row, diverged on a
+	// recovering one). Those two exist only on the row states where an act accepts
+	// them: tape_ahead is left by resume on a moving row; diverged is for the lead.
 	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ?
-		AND (stuck NOT LIKE ? OR ? = '' OR ? LIKE ? OR ? LIKE ?)`,
-		mark, s.now().UTC(), computerID, epoch, state,
-		StuckAbandoning+"@%", mark, mark, StuckAbandoning+"@%", mark, StuckTapeAhead+"@%")
+		AND (stuck NOT LIKE 'abandoning@%' OR ? = '' OR ? LIKE 'abandoning@%' OR ? LIKE 'tape_ahead@%' OR ? LIKE 'diverged@%')
+		AND (? NOT LIKE 'tape_ahead@%' OR state = 'moving')
+		AND (? NOT LIKE 'diverged@%' OR state = 'recovering')`,
+		mark, s.now().UTC(), computerID, epoch, state, mark, mark, mark, mark, mark, mark)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
@@ -505,7 +537,7 @@ func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, st
 			return rerr
 		}
 		if cur.Epoch == epoch && cur.State == state {
-			return ErrMarkRefused // the row is the one named; its current mark forbids this one
+			return ErrMarkRefused // the row is the one named; its state or current mark forbids this one
 		}
 		return ErrStale
 	}
@@ -674,8 +706,12 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 		siteID, state, strings.TrimSpace(target), reason, "", s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
-		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
 			return Placement{}, rerr
+		}
+		if cur.Epoch == expectedEpoch && (cur.State == StateMoving || cur.State == StateRecovering || cur.Stuck != "") {
+			return Placement{}, ErrMoveInProgress
 		}
 		return Placement{}, ErrStale
 	}
@@ -838,4 +874,21 @@ func (l *ComputerLock) Unlock() {
 	}
 	_ = l.conn.Close()
 	l.conn = nil
+}
+
+// ddl runs one schema statement, tolerating the listed SQLSTATEs (a concurrent
+// start that got there first).
+func (s *Store) ddl(ctx context.Context, stmt string, tolerate ...string) error {
+	if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			for _, code := range tolerate {
+				if pgErr.Code == code {
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("placement: %s: %w", stmt, err)
+	}
+	return nil
 }

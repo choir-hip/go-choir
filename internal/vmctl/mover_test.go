@@ -592,7 +592,7 @@ func TestTheStoreRefusesToOverwriteAMovingOrStuckRowExceptByTheMoversOwnGuards(t
 	_, err := w.move()
 	w.failedAt(StepStart, err)
 	row := w.row()
-	if _, err := w.store.Move(ctx, testComputer, row.Epoch, "node-a", placement.StatePlaced, "", "someone else"); !errors.Is(err, placement.ErrStale) {
+	if _, err := w.store.Move(ctx, testComputer, row.Epoch, "node-a", placement.StatePlaced, "", "someone else"); !errors.Is(err, placement.ErrMoveInProgress) {
 		t.Fatalf("Move over a moving row = %v", err)
 	}
 	if w.row() != row {
@@ -603,7 +603,7 @@ func TestTheStoreRefusesToOverwriteAMovingOrStuckRowExceptByTheMoversOwnGuards(t
 	if err := w2.store.SetStuck(ctx, testComputer, 1, placement.StatePlaced, placement.StuckMark(placement.StuckHolding, StepHold)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w2.store.Move(ctx, testComputer, 1, "node-a", placement.StateMoving, "node-a", "x"); !errors.Is(err, placement.ErrStale) {
+	if _, err := w2.store.Move(ctx, testComputer, 1, "node-a", placement.StateMoving, "node-a", "x"); !errors.Is(err, placement.ErrMoveInProgress) {
 		t.Fatalf("Move over a stuck row = %v", err)
 	}
 	// An abandon's claim, a CompleteMove and the mover's BeginMove are the guarded paths.

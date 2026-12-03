@@ -101,7 +101,7 @@ func TestNoOrdinaryStartIsAdmittedInAnyIntermediateStateOfAnAbandon(t *testing.T
 			if err := w.admitHome(); err == nil {
 				t.Fatalf("an ordinary start is admitted at %+v", p)
 			}
-			if kind, step := placement.SplitStuck(p.Stuck); (kind != placement.StuckAbandoning && kind != placement.StuckTapeAhead) || (tc.wantStep != "" && step != tc.wantStep) {
+			if kind, step := placement.SplitStuck(p.Stuck); (kind != placement.StuckAbandoning && kind != placement.StuckDiverged) || (tc.wantStep != "" && step != tc.wantStep) {
 				t.Fatalf("stuck = %q, want a mark at %s", p.Stuck, tc.wantStep)
 			}
 			// The exit: undo the fault, run it again at the row's new epoch.
