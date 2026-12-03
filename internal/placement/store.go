@@ -161,10 +161,12 @@ type Placement struct {
 // the operator may do, the step says where the move stopped. Nothing is undone
 // by the move itself; the operator resumes or abandons (docs/reference/COLD-MOVE.md).
 const (
-	StuckHolding    = "holding"    // a placed row: the intent to hold the image is written; no move has written its row
-	StuckFailed     = "failed"     // a step failed or was in doubt; nothing was undone
-	StuckAbandoning = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
-	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
+	StuckHolding = "holding" // a placed row: the intent to hold the image is written; no move has written its row
+	StuckFailed  = "failed"  // a step failed or was in doubt; nothing was undone
+	// StuckAddressHeld (stub): the bind was refused, the address is held.
+	StuckAddressHeld = "address_held"
+	StuckAbandoning  = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
+	StuckTapeAhead   = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
 )
 
 // ErrMoveInProgress: a generic writer met a moving, recovering or stuck row. Not a

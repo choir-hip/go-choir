@@ -47,7 +47,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 		return nil, h.failBoot
 	}
 	h.boots = append(h.boots, cfg)
-	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch}
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: "http://10.200.0.2:8080"}
 	if h.afterBoot != nil {
 		h.afterBoot()
 	}

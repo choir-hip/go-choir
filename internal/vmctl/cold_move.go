@@ -57,6 +57,7 @@ const (
 	StepCopy       = "copy"
 	StepStart      = "start"
 	StepVerify     = "verify"
+	StepBind       = "bind"
 	StepComplete   = "complete"
 	StepSupersede  = "supersede"
 	StepReceipt    = "receipt"

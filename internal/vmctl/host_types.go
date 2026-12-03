@@ -58,6 +58,9 @@ type EndpointStatus struct {
 	StartedAtMove int64     `json:"started_at_placement_epoch"` // the placement epoch it was started under
 	Image         ImageInfo `json:"image"`
 	GuestRelease  string    `json:"guest_release,omitempty"`
+	// GuestAddress is the guest's own address on the site, once it runs (station R1:
+	// home binds it for the relayed identity).
+	GuestAddress string `json:"guest_address,omitempty"`
 }
 
 // PreflightNeed is what a computer needs of a target.

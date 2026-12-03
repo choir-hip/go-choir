@@ -117,7 +117,14 @@ func TestABindingServesOnlyWhilePlacementIsAtItsEpochAndSite(t *testing.T) {
 	}
 	// The computer moves away from site-a: its old binding binds nothing.
 	cur, _ := s.Get(ctx, "computer-x")
-	if _, err := s.Move(ctx, "computer-x", cur.Epoch, HomeSiteID, StatePlaced, "", "back home"); err != nil {
+	rolled, err := s.Rollback(ctx, "computer-x", cur.Epoch, HomeSiteID, "site-a", "move:x rolled", StuckMark(StuckAbandoning, "stop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishAbandon(ctx, "computer-x", rolled.Epoch, HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetStuck(ctx, "computer-x", rolled.Epoch, StatePlaced, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
@@ -229,7 +236,7 @@ func TestAPlacementWriteForgetsOlderBindings(t *testing.T) {
 	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); err != nil {
 		t.Fatalf("the binding of the current epoch: %v", err)
 	}
-	if _, err := s.Move(ctx, "computer-z", moving.Epoch, "site-a", StatePlaced, "", "re-placed"); err != nil {
+	if _, err := s.Rollback(ctx, "computer-z", moving.Epoch, HomeSiteID, "site-a", "move:z rolled", StuckMark(StuckAbandoning, "stop")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
@@ -343,5 +350,75 @@ func TestTwoConcurrentBindsToOneAddressExactlyOneWins(t *testing.T) {
 		if g.ComputerID != winner || g.UserID != "u-"+winner {
 			t.Fatalf("round %d: the winner %s lost its row: %+v", round, winner, g)
 		}
+	}
+}
+
+// Station R1 meets M5: the mover's own writers forget older bindings in the same
+// transaction as the epoch bump, and its completion (same epoch) keeps the binding
+// it just made.
+func TestTheMoversWritersForgetOlderBindingsAndItsCompletionKeepsTheNewOne(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	bind := func(id string, epoch int64, site string) {
+		t.Helper()
+		if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: site, Address: "10.200.0.2", ComputerID: id, Epoch: epoch}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(why string) {
+		t.Helper()
+		if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s kept an older binding: %v", why, err)
+		}
+	}
+	// BeginMove: placed on site-a with a binding at epoch 1; the move bumps.
+	if _, _, err := s.Ensure(ctx, "c-begin", "site-a"); err != nil {
+		t.Fatal(err)
+	}
+	bind("c-begin", 1, "site-a")
+	if _, err := s.BeginMove(ctx, "c-begin", 1, "site-a", HomeSiteID, "move:b head:h sha:s"); err != nil {
+		t.Fatal(err)
+	}
+	gone("BeginMove")
+	// Rollback.
+	if _, _, err := s.Ensure(ctx, "c-roll", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	mv, err := s.BeginMove(ctx, "c-roll", 1, HomeSiteID, "site-a", "move:r head:h sha:s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind("c-roll", mv.Epoch, "site-a")
+	if _, err := s.Rollback(ctx, "c-roll", mv.Epoch, HomeSiteID, "site-a", "move:r rolled", StuckMark(StuckAbandoning, "stop")); err != nil {
+		t.Fatal(err)
+	}
+	gone("Rollback")
+	// Reclaim.
+	if _, _, err := s.Ensure(ctx, "c-reclaim", "site-a"); err != nil {
+		t.Fatal(err)
+	}
+	bind("c-reclaim", 1, "site-a")
+	if err := s.SetStuck(ctx, "c-reclaim", 1, StatePlaced, StuckMark(StuckHolding, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reclaim(ctx, "c-reclaim", 1, "site-a", "move:q reclaimed held:2"); err != nil {
+		t.Fatal(err)
+	}
+	gone("Reclaim")
+	// CompleteMove keeps the binding of its own epoch.
+	if _, _, err := s.Ensure(ctx, "c-done", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	mv, err = s.BeginMove(ctx, "c-done", 1, HomeSiteID, "site-a", "move:d head:h sha:s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind("c-done", mv.Epoch, "site-a")
+	if _, err := s.CompleteMove(ctx, "c-done", mv.Epoch, "site-a", "move:d done", ""); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); err != nil || g.ComputerID != "c-done" {
+		t.Fatalf("the completion forgot the binding it just made: %v %+v", err, g)
 	}
 }
