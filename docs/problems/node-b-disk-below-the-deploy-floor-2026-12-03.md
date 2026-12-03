@@ -79,3 +79,23 @@ other host has about 468 GiB free.
 - The lead named two computers "candidate machines" in reports on
   2026-12-02 from their VM ids; they are ordinary owner computers created
   in July, one of them always on.
+
+## 2026-12-03 14:20 UTC: what is safe to delete, measured
+
+The owner said to find something safe to delete. Deleted: archived journals
+(1.4 GiB), crash dumps (0.24 GiB), root's build caches (0.2 GiB). Free went
+from 54.8 to 56.2 GiB. The floor is 60 GiB and the deploy's own build takes
+about 5 GiB before the check, so a deploy needs about 65 GiB free: 9 GiB short.
+
+Nothing else regenerable is large. Of 411 GiB used: tape segments 132 GiB
+(108 GiB one computer), computer images 115 GiB (77 GiB one image), artifact
+blobs 53 GiB, capture bodies 50 GiB, PostgreSQL 49 GiB, the nix store 31 GiB
+after its collector ran, guest releases 9 GiB with retention at three. The
+designed collectors (disk, nix, guest releases) all ran today. Left alone as
+not mine and not known to be regenerable: about 1 GiB of October scratch in
+root's home (a cutover's text dumps, a vector import's staging files).
+
+Belief: no deletion that is safe by inspection clears the floor. The levers
+that would are each a decision: lowering the floor, repacking the largest
+tape, trimming unused blocks inside the largest image, or moving a computer
+to Node A, which is the work the floor is blocking.
