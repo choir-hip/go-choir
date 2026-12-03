@@ -48,6 +48,12 @@ func ServesRelayed(p Placement, site string) error {
 	return &SiteMismatchError{ComputerID: p.ComputerID}
 }
 
+// SQL dialect: PostgreSQL, through pgx (the control database; cmd/vmctl opens it
+// with dbx.OpenPostgres). `?` is rebound to `$n` by dbx.Rebind (internal/dbx/
+// rebind.go:19) in the wrapped connection, so FOR SHARE, FOR UPDATE,
+// pg_advisory_xact_lock, ON CONFLICT ... WHERE and RETURNING are valid here and
+// run against real PostgreSQL in this package's tests (dbxtest.Postgres).
+
 // SiteGuest is a guest address on a site bound to a computer, at the placement
 // epoch the computer was started under there.
 type SiteGuest struct {
@@ -89,6 +95,12 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 		return fmt.Errorf("placement: bind site guest: %w", err)
 	}
 	defer tx.Rollback()
+	// Serialise binds of one (site, address) by construction: FOR UPDATE on a
+	// row that does not exist yet locks nothing, so the address itself is
+	// locked, for this transaction, before anything is read.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, g.SiteID+"/"+g.Address); err != nil {
+		return fmt.Errorf("placement: bind site guest: %w", err)
+	}
 	p, err := scanPlacement(tx.QueryRowContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE computer_id = ? FOR SHARE`, g.ComputerID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: no placement for %s", ErrInvalid, g.ComputerID)
@@ -121,12 +133,19 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 			return fmt.Errorf("placement: bind site guest: %w", herr)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO site_guests (site_id, address, computer_id, epoch, user_id, desktop_id, vm_id, bound_at)
+	// The upsert replaces a row only if it is this computer's or the stale
+	// holder read above; zero rows affected is a holder that is live.
+	res, err := tx.ExecContext(ctx, `INSERT INTO site_guests (site_id, address, computer_id, epoch, user_id, desktop_id, vm_id, bound_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (site_id, address) DO UPDATE SET computer_id = EXCLUDED.computer_id, epoch = EXCLUDED.epoch,
-		  user_id = EXCLUDED.user_id, desktop_id = EXCLUDED.desktop_id, vm_id = EXCLUDED.vm_id, bound_at = EXCLUDED.bound_at`,
-		g.SiteID, g.Address, g.ComputerID, g.Epoch, g.UserID, g.DesktopID, g.VMID, s.now().UTC()); err != nil {
+		  user_id = EXCLUDED.user_id, desktop_id = EXCLUDED.desktop_id, vm_id = EXCLUDED.vm_id, bound_at = EXCLUDED.bound_at
+		WHERE site_guests.computer_id = EXCLUDED.computer_id OR site_guests.computer_id = ?`,
+		g.SiteID, g.Address, g.ComputerID, g.Epoch, g.UserID, g.DesktopID, g.VMID, s.now().UTC(), holder)
+	if err != nil {
 		return wrapFK(fmt.Errorf("placement: bind site guest: %w", err))
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: %s/%s", ErrAddressHeld, g.SiteID, g.Address)
 	}
 	return tx.Commit()
 }
