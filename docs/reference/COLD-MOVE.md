@@ -157,38 +157,64 @@ never calls `nft`, `tc`, `mount` or `cp`.
   a site on a filesystem without reflink only loses the speed of the template
   clone and of `capture-data-image`.
 
-## What home must accept from a relayed guest (requirement for station N2)
+## What home accepts from a relayed guest (built by station R1)
 
 The guest on the site calls the five home services by the same kernel-argument
-URLs. N2's ingress (`internal/siterelay/ingress.go`) passes `GET /health` to
-vmctl and forwards the other four ports with `X-Choir-Relayed-Site` and
-`X-Choir-Relayed-Guest` (`<site>/<address>`); no service reads those headers.
-For a cold boot and normal running, a guest on a site calls (host side:
-`internal/platform/guest_reach.go`, `internal/gateway/guest_reach.go`,
-`internal/vmctl/guest_reach.go`; guest side as named):
+URLs. N2's ingress (`internal/siterelay/ingress.go`) verifies the site's
+signature and forwards the listed routes (`internal/siterelay/routes.go`, default
+deny) with `X-Choir-Relayed-Site` and `X-Choir-Relayed-Guest` (`<site>/<address>`).
+Every service resolves a request to a guest identity through one rule
+(`internal/guestident`, wrapped around each service by `server.NewServer`):
 
-| Service (port) | Routes | When | Needs today | Relayed today |
-| --- | --- | --- | --- | --- |
-| corpusd (8086) | `POST /internal/computers/credentials/exchange`, `.../consume` (guest: `internal/selfdev/credentials.go:109,203`, from `internal/autoputer/run.go:357`) | cold boot | the credential envelope in the body; bearer for consume | accepted (no source check) |
-| corpusd | `POST /internal/computers/keys/realization-delivery` (`internal/autoputer/key_delivery.go:48`, `run.go:416`): the disk key | cold boot | bearer issuance token at the admitted epoch; the key release reads the placement | accepted |
-| corpusd | `GET /internal/computers/events/head`, `GET .../events/replay`, `GET .../events/payload`, `POST .../events/append`, `POST .../events/pin` (`internal/computerevent/http_client.go:130,153,239,268,341`) | cold boot and running | bearer capability at the epoch | accepted |
-| corpusd | `.../keys/escrow*`, `.../files/root*`, `.../files/chunks/*`, `.../checkpoints*`, `.../credentials/renew`, `.../platform-updates/blob/*`, self-development routes | running | bearer | accepted |
-| corpusd | `/internal/platform/captures*`, `objects`, `published/*`, `opeds`, `notices` (`internal/researchtools/*`, `internal/agentcore/platform_feed.go:172-187`) | running | tap-bound guest by source address (`internal/platform/authority.go:49-100`) | **refused**: the tunnel address is not a guest |
-| gateway (8084) | `POST /provider/v1/inference`, `/judgments`, `/search`, `/source-api`, `/fetch`, `/provider/anthropic/*` (`internal/gatewayruntime/provider.go:361`, `jev.go:89`, `search/search.go:185`) | running | bearer pinned to the peer address (`bearer_binding.go:190`, `guest_reach.go:85-114`) | **refused** |
-| vmctl (8083) | `POST /internal/vmctl/computers/capsule-reservations`, `GET /internal/vmctl/computer-version-routes/resolve` (`internal/autoputer/capsule_host_memory.go:74`, `run.go:1101`) | running | tap address bound to a computer (`guest_reach.go:35-48`) | **refused**; ingress passes only `/health` |
-| proxy (8082) | `POST /internal/platform/texture/publications` (`internal/agentcore/story_publish.go:515`) | running | `boundProxyGuest` (`guest_authority.go:55`) | **refused** |
-| maild (8087) | `GET /api/email/messages/{ref}` (`internal/maildesk/http.go:38`) | running | tap-bound owner (`maild/api.go:126-150`) | **refused** |
+- **Trust.** The pair is read only from a connection whose source is the
+  ingress's address, home's tunnel address (`guestident.DefaultIngressIP`,
+  `10.66.0.1`; `nix/choir-site-seam.nix` `homeAddress`, pinned equal by a test;
+  never loopback). Nothing can present that source but a process on home: a
+  guest on home is dropped at its tap unless its source is its own address, a
+  guest or host on a site arrives over the tunnel from the peer's address and
+  reaches only the ingress ports. The same headers from any other guest are a
+  typed 403 before any route runs; from a loopback or socket peer they are
+  ignored. The ingress strips every `X-Choir-Relay*` header from what it
+  forwards before it sets the two (`ingress.go:89-91`, `proto.go:112`).
+- **Key.** A guest is (site, address). vmctl keeps `placement.site_guests`, filled
+  by the mover from the target's reported guest address, and binds a relayed
+  guest only while the computer's placement is at the epoch it was bound at and
+  serves that site (`placement.ServesRelayed`). The same address on home and on
+  two sites binds three computers, or none.
+- **Site equals placement.** corpusd (the signed capability on every bearer
+  route, the envelope exchange, the tape head swap, key delivery, renewal) and
+  the gateway (every bearer route) refuse a relayed call unless the relayed site
+  is the placement's: `placed` there, or `moving` with that site as the target
+  (the booting guest). Typed 403 `placement_site_mismatch`; a computer with no
+  row is refused. The bearer's epoch check is unchanged.
 
-What home needs, for N2 (not built by M5): one resolver that reads the pair
-(`X-Choir-Relayed-Site`, `X-Choir-Relayed-Guest`) only when the connection comes
-from the tunnel address; lookups of a guest by (site, address) in vmctl's
-`lookup-guest`, corpusd's `bindTapCaller`, the gateway's bearer pin, the proxy's
-`boundProxyGuest` and maild's owner binding (guest pools of two sites collide);
-vmctl's ingress allowlist widened to the two guest routes only after that;
-the relayed site equal to the placement's site on every relayed call (the
-bearer's epoch is already checked); the issuer, fence-push and import routes
-left closed to relayed requests (`placement.Relayed`). The move itself needs
-only the first two rows' routes for the boot (credential exchange and key
-delivery, the head and replay) plus `/health`: with those the guest boots and
-reports healthy, which is what the mover waits for. The move to a site fails
-safely, by rollback, until they exist.
+| Service (port) | Routes relayed | How the guest is known |
+| --- | --- | --- |
+| corpusd (8086) | `credentials/exchange`, `consume`, `renew`; `keys/realization-delivery`; `events/head`, `replay`, `payload`, `append`, `pin`; `keys/escrow`, `escrow/status`, `escrow-public-key`; `files/root`, `roots`, `chunks/*`; `checkpoints`, `checkpoints/list`; `verifier-key/preflight`; `route-projection-certificates`; `platform-updates/blob/*`; `self-development/mode`, `consensus`, `package-publish` | the envelope or signed capability (epoch-bound), plus the site check |
+| corpusd | `/internal/platform/captures*`, `objects`, `published/*`, `opeds`, `notices`, `oped-verdicts`, `publications/versions/*` | (site, address) bound by vmctl, as for a home guest; the owner and computer a write names must be the binding's |
+| gateway (8084) | `inference`, `judgments`, `search`, `source-api`, `fetch`, `provider/anthropic/*` | the bearer, pinned to `site/address` at first use, plus the site check |
+| vmctl (8083) | `computers/capsule-reservations`, `computer-version-routes/resolve`, `GET /health` | (site, address) |
+| proxy (8082) | `POST /internal/platform/texture/publications` | (site, address); see below |
+| maild (8087) | `GET /api/email/messages/*` | (site, address) bound to the asserted owner |
+
+Left closed at the ingress (and refused again inside the service for any request
+that carries a relay header, `placement.Relayed`): the issuer
+(`credentials/issue`), the gateway's issue, ensure (import) and forget, the
+mover's epoch push, `platform-updates/offer`, lifecycle control, key unwrap
+requests and transparency head, `verifier-key/repin`, `checkpoints/verdict`,
+tape bundle, host builds, packages, listings, account purge, artifact gc, vector
+import, every vmctl route but the two above, every other proxy and maild route,
+the gateway's models, spend, breakers and host judgments, and `search-leads`
+(the research desk calls it; not in the table, so degraded rather than opened).
+
+What a compromised site can do: see the change entry
+`docs/changes/2026-12-03-relayed-guest-identity.md`.
+
+Known gaps. The proxy's publication route passes the door, but a relayed guest
+cannot publish through it: the publish path reads the document and revision from
+the guest's own URL, which home cannot dial on another site; it answers 403.
+The Anthropic relay serves only an identity already pinned, and a relayed
+identity is pinned at its first use on another route (the host cannot attest an
+address it does not know). The mover binds the guest's address from the site's
+status; a site that reports none leaves the address-only routes closed (the boot
+and the bearer routes do not need it).
