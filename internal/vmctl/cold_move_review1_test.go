@@ -55,6 +55,7 @@ type wrapEndpoint struct {
 	onStop                                                  func()
 	afterStart                                              func() error
 	stops                                                   int
+	onFinish                                                func(sha string)
 	statusErr, stopErr, supersedeErr, writeErr, checksumErr error
 	statusFn                                                func(EndpointStatus) EndpointStatus
 }
@@ -87,6 +88,12 @@ func (w *wrapEndpoint) Stop(ctx context.Context, c MoveComputer, e int64) error 
 		return w.stopErr
 	}
 	return w.MoveEndpoint.Stop(ctx, c, e)
+}
+func (w *wrapEndpoint) FinishImage(ctx context.Context, c MoveComputer, e, size int64, sha string) error {
+	if w.onFinish != nil {
+		w.onFinish(sha)
+	}
+	return w.MoveEndpoint.FinishImage(ctx, c, e, size, sha)
 }
 func (w *wrapEndpoint) Supersede(ctx context.Context, c MoveComputer, e int64) error {
 	if w.supersedeErr != nil {
@@ -231,7 +238,7 @@ func TestRollbackAndCompletionRacingOnOneRowOnlyOneCommits(t *testing.T) {
 	}
 	t.Run("completion first, then rollback", func(t *testing.T) {
 		w := moving(t)
-		if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done"); err != nil {
+		if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done", ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back", ""); !errors.Is(err, placement.ErrStale) {
@@ -250,7 +257,7 @@ func TestRollbackAndCompletionRacingOnOneRowOnlyOneCommits(t *testing.T) {
 		if _, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back", ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done"); !errors.Is(err, placement.ErrStale) {
+		if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done", ""); !errors.Is(err, placement.ErrStale) {
 			t.Fatalf("a completion after a rollback = %v, want ErrStale", err)
 		}
 		if p := w.row(); p.SiteID != placement.HomeSiteID || p.State != placement.StatePlaced || p.Epoch != 3 {
@@ -798,7 +805,10 @@ func TestHomeAsTargetStartsOnlyTheVerifiedImageOfThisEpochAndOnlyByTheMover(t *t
 	if _, err := f.store.Move(ctx, id, 2, "node-a", placement.StateMoving, placement.HomeSiteID, "move:x"); err != nil {
 		t.Fatal(err)
 	}
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e, lerr := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
 	e.Marker = fakeMarker{}
 	c := MoveComputer{ComputerID: id, VMID: own.VMID}
 	spec := StartSpec{Computer: c, PlacementEpoch: 3, Site: placement.HomeSiteID, BootEpoch: 2}

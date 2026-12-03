@@ -42,7 +42,10 @@ func newHomeEndpoint(t *testing.T, f *placementFixture) (*LocalEndpoint, MoveCom
 	}
 	own := f.reg.GetOwnership("user-r1")
 	f.sleep("user-r1")
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e, lerr := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
 	e.Marker = fakeMarker{}
 	return e, MoveComputer{ComputerID: f.computerID("user-r1"), VMID: own.VMID}, pc
 }
@@ -132,7 +135,7 @@ func TestARollbackThatLosesTheRaceTouchesNothingAndFinishesForward(t *testing.T)
 	// The completion commits, and the reply that would have said so is lost: the
 	// mover sees a failed start although the target runs and the row says placed.
 	we.afterStart = func() error {
-		if _, err := w.store.CompleteMove(context.Background(), testComputer, 2, "node-a", "move:other done"); err != nil {
+		if _, err := w.store.CompleteMove(context.Background(), testComputer, 2, "node-a", "move:other done", ""); err != nil {
 			t.Error(err)
 		}
 		return errors.New("the reply was lost")
@@ -479,7 +482,7 @@ func TestTheStuckKindIsKeptOnTheRowAndClearedByTheNextWrite(t *testing.T) {
 	if rows, _ := w.store.StuckRows(ctx); len(rows) != 1 || rows[0].Stuck != placement.StuckTargetUnproven {
 		t.Fatalf("StuckRows = %+v", rows)
 	}
-	if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done"); err != nil {
+	if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done", ""); err != nil {
 		t.Fatal(err)
 	}
 	if p := w.row(); p.Stuck != "" {

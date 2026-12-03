@@ -108,7 +108,10 @@ func homeEndpointFor(t *testing.T, f *placementFixture, mgr VMManager) (*LocalEn
 	own := f.reg.GetOwnership("user-home")
 	f.sleep("user-home")
 	f.reg.SetVMManager(mgr)
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e, lerr := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
 	e.Marker = fakeMarker{}
 	return e, MoveComputer{ComputerID: f.computerID("user-home"), VMID: own.VMID}
 }
@@ -442,7 +445,10 @@ func TestTheMoveStartIsBoundToTheVerifiedImageAtTheGateNotOnlyInTheMoversCall(t 
 	f.store.Move(ctx, id, 1, "node-a", placement.StatePlaced, "", "t")
 	f.store.Move(ctx, id, 2, "node-a", placement.StateMoving, placement.HomeSiteID, "move:x")
 	f.reg.SetPressureReclaimConfig(PressureReclaimConfig{StateDir: t.TempDir()})
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e, lerr := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
 	e.Marker = fakeMarker{}
 	release := f.reg.AllowMoveStart(id, 3)
 	defer release()

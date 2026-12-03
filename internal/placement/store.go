@@ -129,12 +129,12 @@ func (s Site) HasRole(role string) bool {
 
 // Placement is one row of `placements`.
 type Placement struct {
-	ComputerID   string    `json:"computer_id"`
-	SiteID       string    `json:"site_id"`
-	Epoch        int64     `json:"epoch"`
-	State        string    `json:"state"`
-	TargetSiteID string    `json:"target_site_id,omitempty"`
-	Reason       string    `json:"reason,omitempty"`
+	ComputerID   string `json:"computer_id"`
+	SiteID       string `json:"site_id"`
+	Epoch        int64  `json:"epoch"`
+	State        string `json:"state"`
+	TargetSiteID string `json:"target_site_id,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 	// Stuck is a fact of the row (station M5): a cold move that cannot finish
 	// or undo itself says so here, in the same write where it can, and the
 	// resolver, vmctl's health count and the logs read this column and nothing
@@ -153,6 +153,9 @@ const (
 	// On a `placed` row, after a rollback was claimed.
 	StuckRollbackPending = "rollback_pending" // the target is not yet proven down, or the gateway has not acknowledged, or the source is not yet running
 	StuckNoTarget        = "no_target"        // a `moving` row that names no target
+	// On a `placed` row, before a move's write exists or after it completed.
+	StuckAsidePending     = "aside_pending"     // the source image is (about to be) aside and no move has written its row
+	StuckSupersedePending = "supersede_pending" // the move completed; the source image left behind is not yet marked superseded
 )
 
 // ClaimsSite reports whether the row says where the computer is. A removed row
@@ -405,7 +408,7 @@ func (s *Store) Move(ctx context.Context, computerID string, expectedEpoch int64
 // credentials. It is idempotent: a row already placed on the target at that
 // epoch is returned as it is. A row that is anything else (another epoch,
 // another target, not moving) is ErrStale.
-func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64, targetSiteID, reason string) (Placement, error) {
+func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64, targetSiteID, reason, stuck string) (Placement, error) {
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
@@ -414,9 +417,9 @@ func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64
 		return Placement{}, fmt.Errorf("%w: target site id is required", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
-		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, stuck = '', updated_at = ?
+		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, stuck = ?, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? RETURNING `+placementColumns,
-		StatePlaced, reason, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID))
+		StatePlaced, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
 		if rerr != nil {

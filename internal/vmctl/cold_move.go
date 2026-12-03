@@ -723,7 +723,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	if err := r.step(StepComplete, func() (string, error) {
 		var last error
 		for attempt := 0; attempt < 5; attempt++ {
-			done, last = m.Store.CompleteMove(ctx, p.ComputerID, p.Epoch, p.TargetSiteID, "move:"+r.rc.MoveID+" done")
+			done, last = m.Store.CompleteMove(ctx, p.ComputerID, p.Epoch, p.TargetSiteID, "move:"+r.rc.MoveID+" done source:"+r.rc.Source, "")
 			if last == nil {
 				r.row = done
 				r.rc.EpochFinal = done.Epoch

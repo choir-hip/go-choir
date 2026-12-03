@@ -27,7 +27,11 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 	if p := strings.TrimSpace(os.Getenv("VMCTL_OWNERSHIP_PATH")); p != "" {
 		stateDir = filepath.Dir(p)
 	}
-	local := vmctl.NewLocalEndpoint(siteID, registry, filepath.Join(stateDir, "cold-move-local.json"))
+	local, lerr := vmctl.NewLocalEndpoint(siteID, registry, filepath.Join(stateDir, "cold-move-local.json"))
+	if lerr != nil {
+		log.Printf("<3>vmctl: cold move: not started (a state file that cannot be read would lose the stop floors): %v", lerr)
+		return
+	}
 
 	var signer *vmctl.InstructionSigner
 	if keyPath := strings.TrimSpace(os.Getenv("VMCTL_INSTRUCTION_KEY_FILE")); keyPath != "" {

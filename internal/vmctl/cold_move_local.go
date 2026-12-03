@@ -35,7 +35,7 @@ var _ MoveEndpoint = (*LocalEndpoint)(nil)
 
 // NewLocalEndpoint returns home's host as an endpoint. The image root is the
 // registry's data image state directory.
-func NewLocalEndpoint(site string, r *OwnershipRegistry, stateFile string) *LocalEndpoint {
+func NewLocalEndpoint(site string, r *OwnershipRegistry, stateFile string) (*LocalEndpoint, error) {
 	e := &LocalEndpoint{Site: site, Registry: r, Marker: httpGuestMarker{}, host: &homeHost{r: r}}
 	hc, err := newHostController(HostConfig{
 		Label:     site,
@@ -53,7 +53,7 @@ func NewLocalEndpoint(site string, r *OwnershipRegistry, stateFile string) *Loca
 	// image the move brought.
 	r.SetHostGuard(hc.BeginOrdinaryStart)
 	r.SetMoveStartVerifier(func(computerID string, epoch int64) error { return e.host.verifyMoveStart(hc, computerID, epoch) })
-	return e
+	return e, nil
 }
 
 func (e *LocalEndpoint) SiteID() string            { return e.Site }

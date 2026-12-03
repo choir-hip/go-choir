@@ -262,24 +262,24 @@ func TestCompleteMoveKeepsTheMovingEpochAndIsIdempotent(t *testing.T) {
 	if _, _, err := s.Ensure(ctx, "computer-m5", HomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x"); !errors.Is(err, ErrStale) {
+	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x", ""); !errors.Is(err, ErrStale) {
 		t.Fatalf("CompleteMove of a placed row = %v, want ErrStale", err)
 	}
 	m, err := s.Move(ctx, "computer-m5", 1, HomeSiteID, StateMoving, "node-a", "move:1")
 	if err != nil || m.Epoch != 2 {
 		t.Fatalf("Move = %+v %v", m, err)
 	}
-	if _, err := s.CompleteMove(ctx, "computer-m5", 2, "node-b", "x"); !errors.Is(err, ErrStale) {
+	if _, err := s.CompleteMove(ctx, "computer-m5", 2, "node-b", "x", ""); !errors.Is(err, ErrStale) {
 		t.Fatalf("CompleteMove to a site that is not the target = %v, want ErrStale", err)
 	}
-	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x"); !errors.Is(err, ErrStale) {
+	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x", ""); !errors.Is(err, ErrStale) {
 		t.Fatalf("CompleteMove at another epoch = %v, want ErrStale", err)
 	}
-	p, err := s.CompleteMove(ctx, "computer-m5", 2, "node-a", "move:1 done")
+	p, err := s.CompleteMove(ctx, "computer-m5", 2, "node-a", "move:1 done", "")
 	if err != nil || p.Epoch != 2 || p.SiteID != "node-a" || p.State != StatePlaced || p.TargetSiteID != "" {
 		t.Fatalf("CompleteMove = %+v %v", p, err)
 	}
-	again, err := s.CompleteMove(ctx, "computer-m5", 2, "node-a", "move:1 done")
+	again, err := s.CompleteMove(ctx, "computer-m5", 2, "node-a", "move:1 done", "")
 	if err != nil || again.Epoch != 2 || again.SiteID != "node-a" {
 		t.Fatalf("second CompleteMove = %+v %v", again, err)
 	}
