@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Node B stuck-move alert. Every minute the go-choir-cold-move-stuck timer runs
+# this oneshot. It reads vmctl's /health, whose cold_move_stuck is the (cached)
+# count of placement rows that need an operator: a stuck mark, or a move whose
+# process died. Zero: it exits 0, which also resets the unit if it had failed.
+# Above zero: it names every such computer, its state and its stuck kind in log
+# lines (priority err) and EXITS NONZERO, so the unit ends failed and the host
+# alert sweep (scripts/node-b-host-alerts) mails the owner through the path it
+# already has. No mail code lives here. The unit is failed from the first minute
+# a move is stuck until the first minute it is not; the sweep decides when to
+# remind (24 h) and when to say recovered.
+#
+# A health that cannot be read exits 0 and says so: vmctl restarts during every
+# deploy, and a failed vmctl is the sweep's own business (its unit). Accepted
+# gap: a stuck move on a host whose vmctl stays unreadable is not reported here.
+# Tests: scripts/test-node-b-cold-move-stuck.sh
+set -u
+vmctl="${VMCTL_URL:-http://127.0.0.1:8083}"
+auth=()
+if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/choir-internal-token.header" ]; then
+  auth=(-H "@${CREDENTIALS_DIRECTORY}/choir-internal-token.header")
+fi
+
+health="$(curl -fsS -m 10 "$vmctl/health" 2>/dev/null)" || {
+  echo "<4>cold-move-stuck: cannot read vmctl's health; nothing is reported this minute"
+  exit 0
+}
+count="$(printf '%s' "$health" | jq -r '.cold_move_stuck // 0' 2>/dev/null)" || count=""
+case "$count" in
+  ''|*[!0-9]*)
+    echo "<4>cold-move-stuck: cannot read cold_move_stuck from vmctl's health; nothing is reported this minute"
+    exit 0 ;;
+esac
+[ "$count" -eq 0 ] && exit 0
+
+echo "<3>COLD-MOVE-STUCK: $count cold move(s) need an operator (docs/reference/COLD-MOVE.md: read the row, then resume or abandon)"
+rows="$(curl -fsS -m 10 -H 'X-Internal-Caller: true' "${auth[@]}" "$vmctl/internal/vmctl/placements" 2>/dev/null \
+  | jq -r '.placements[]? | select((.stuck // "") != "" or .state == "moving" or .state == "recovering")
+      | "computer=\(.computer_id) state=\(.state) site=\(.site_id) target=\(.target_site_id // "") epoch=\(.epoch) stuck=\(.stuck // "")"' 2>/dev/null)" || rows=""
+if [ -z "$rows" ]; then
+  echo "<3>COLD-MOVE-STUCK: the names cannot be read (the placements route did not answer); the count above stands"
+else
+  printf '%s\n' "$rows" | while IFS= read -r line; do echo "<3>COLD-MOVE-STUCK: $line"; done
+fi
+exit 1

@@ -2284,6 +2284,41 @@ in
     };
   };
 
+  # A stuck cold move pages through the same path as a failed unit: this oneshot
+  # reads vmctl's health every minute and FAILS while a move needs an operator,
+  # naming the computers and stuck kinds in its log; the host alert sweep above
+  # mails a failed unit and says recovered when it succeeds again. No mail code.
+  # scripts/node-b-cold-move-stuck; tests: scripts/test-node-b-cold-move-stuck.sh.
+  systemd.services.go-choir-cold-move-stuck = {
+    description = "go-choir stuck cold move check (fails while a move needs an operator)";
+    after = [ "go-choir-vmctl.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 1;
+      MemoryMax = "64M";
+      TimeoutStartSec = "30s";
+      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      ExecStart = pkgs.writeShellScript "go-choir-cold-move-stuck" ''
+        export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.jq ]}:$PATH"
+        ${builtins.readFile ../scripts/node-b-cold-move-stuck}
+      '';
+    };
+  };
+
+  systemd.timers.go-choir-cold-move-stuck = {
+    description = "go-choir stuck cold move check every minute";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "3min";
+      OnUnitActiveSec = "1min";
+      AccuracySec = "10s";
+      # a missed check is not replayed; the next one sees the same state
+      Persistent = false;
+    };
+  };
+
   systemd.timers.go-choir-host-alerts = {
     description = "go-choir host alerts sweep every 5 minutes";
     wantedBy = [ "timers.target" ];
