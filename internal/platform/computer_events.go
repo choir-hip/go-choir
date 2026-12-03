@@ -312,11 +312,11 @@ func (c *ComputerEventCAS) compareAndSwapTx(ctx context.Context, request compute
 
 	now := c.now().UTC()
 	fields := eventHeadReceiptFields(request)
-	if placedFound {
-		// The epoch and the site the head moved under.
-		fields["placement_epoch"] = placed.Epoch
-		fields["site"] = placed.SiteID
-	}
+	// The receipt's field set is fixed (computerevent.EventHeadReceiptFields):
+	// every guest verifies it with an exact count at replay. The fence above
+	// refuses a stale epoch; it adds nothing to the receipt. From the fence's
+	// deploy on 2026-12-03 until this fix the epoch and the site were added
+	// here, and every computer that appended in that window could not boot.
 	receipt, err := computerevent.NewSignedReceipt("EventHeadReceipt", c.issuer, fields, []computerevent.SigningKey{c.signingKey}, now)
 	if err != nil {
 		return computerevent.Receipt{}, err
