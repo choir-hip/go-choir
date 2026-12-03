@@ -277,6 +277,9 @@ func (s *SiteController) preflight(w http.ResponseWriter, r *http.Request, in Si
 type siteVMRequest struct {
 	VMID      string `json:"vm_id"`
 	AllowBusy bool   `json:"allow_busy,omitempty"`
+	// MoveEpoch, on a quiesce, is the epoch of the move that holds the image: the
+	// stop and the hold are one operation.
+	MoveEpoch int64 `json:"move_epoch,omitempty"`
 }
 
 func (s *SiteController) quiesce(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {

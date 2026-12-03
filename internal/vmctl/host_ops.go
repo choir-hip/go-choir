@@ -780,3 +780,8 @@ func (h *HostController) Reconcile() []string {
 	}
 	return out
 }
+
+// QuiesceAndHold is a stub of the test commit.
+func (h *HostController) QuiesceAndHold(ctx context.Context, vmID, computerID string, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {
+	return h.Quiesce(ctx, vmID, computerID, epoch, allowBusy)
+}
