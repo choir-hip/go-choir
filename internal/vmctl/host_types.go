@@ -1,0 +1,93 @@
+package vmctl
+
+import "errors"
+
+// The vocabulary the host-side implementation (host_ops.go), the site's
+// controller and the image store share with whoever drives a move.
+
+// errCrashed is what a test's crash hook returns: a crash point ends the call as a
+// crash would.
+var errCrashed = errors.New("simulated crash")
+
+// ErrComputerBusy: the guest refused its planned-restart marker (it is working).
+var ErrComputerBusy = errors.New("the computer is busy; the move waits for it to be idle")
+
+// ErrStartedNotRecorded: the computer started, and the record of it could not be
+// saved. The caller treats the computer as running.
+var ErrStartedNotRecorded = errors.New("the computer started but the record of it was not saved")
+
+// MoveComputer is what the mover needs to know of a computer.
+type MoveComputer struct {
+	ComputerID        string `json:"computer_id"`
+	VMID              string `json:"vm_id"`
+	OwnerID           string `json:"owner_id"`
+	DesktopID         string `json:"desktop_id"`
+	ComputerKind      string `json:"computer_kind"`
+	MachineCPUCount   int    `json:"cpu"`
+	MachineMemSizeMib int    `json:"mem_mib"`
+	WarmnessClass     string `json:"warmness_class,omitempty"`
+}
+
+// ImageInfo describes a computer's live data image on one site.
+type ImageInfo struct {
+	Present    bool   `json:"present"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256,omitempty"` // of the image as verified on arrival
+	Epoch      int64  `json:"epoch,omitempty"`  // the move that brought it
+	Superseded bool   `json:"superseded,omitempty"`
+	// Moved is the placement epoch of the move whose image is aside, or 0.
+	Moved             int64 `json:"moved,omitempty"`
+	SupersededAtEpoch int64 `json:"superseded_at_epoch,omitempty"`
+	// AsideBeside is the epoch of an image aside that sits beside a live regular
+	// file. Never a healthy shape: a blank image the manager made in the window
+	// between the rename aside and the placeholder cannot be told from a real one by
+	// its content, so the structure refuses.
+	AsideBeside int64 `json:"aside_beside_live,omitempty"`
+}
+
+// EndpointStatus is what a site says about a computer.
+type EndpointStatus struct {
+	Site    string `json:"site"`
+	Running bool   `json:"running"`
+	// Unknown: the site cannot say whether the VM is up (its process table is
+	// unreadable, or a process runs that it does not track). "Not running" is
+	// believed only when Unknown is false.
+	Unknown       bool      `json:"unknown,omitempty"`
+	Healthy       bool      `json:"healthy"`
+	BootEpoch     int64     `json:"boot_epoch"`
+	StartedAtMove int64     `json:"started_at_placement_epoch"` // the placement epoch it was started under
+	Image         ImageInfo `json:"image"`
+	GuestRelease  string    `json:"guest_release,omitempty"`
+}
+
+// PreflightNeed is what a computer needs of a target.
+type PreflightNeed struct {
+	VMID         string `json:"vm_id"`
+	DiskBytes    int64  `json:"disk_bytes"`
+	MemMiB       int    `json:"mem_mib"`
+	GuestRelease string `json:"guest_release,omitempty"`
+}
+
+// PreflightResult is the target's answer. Reasons is why not, if not OK.
+type PreflightResult struct {
+	OK           bool     `json:"ok"`
+	Reasons      []string `json:"reasons,omitempty"`
+	GuestRelease string   `json:"guest_release,omitempty"`
+}
+
+// StartSpec is what a target needs to cold boot the computer.
+type StartSpec struct {
+	Computer       MoveComputer `json:"computer"`
+	PlacementEpoch int64        `json:"placement_epoch"`
+	Site           string       `json:"site"`
+	BootEpoch      int64        `json:"boot_epoch"`
+	RealizationID  string       `json:"realization_id"`
+	GuestRelease   string       `json:"guest_release,omitempty"`
+	// Restart is a rollback's start of the image the site already held, not
+	// the start of one that arrived for this epoch.
+	Restart bool `json:"restart,omitempty"`
+	// Minted by home for exactly this admission; empty for home's own host,
+	// which mints through its registry.
+	GatewayToken               string `json:"gateway_token,omitempty"`
+	ComputerCredentialEnvelope string `json:"computer_credential_envelope,omitempty"`
+}

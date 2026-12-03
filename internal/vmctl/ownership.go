@@ -569,6 +569,9 @@ type OwnershipRegistry struct {
 	// placementReleasing holds the stable ids of removed computers whose
 	// placement tombstone is not written yet (placement_gate.go).
 	placementReleasing map[string]struct{}
+	// hostGuard is the host-side gate every spawn of an existing computer enters
+	// (host_ops.go; SetHostGuard).
+	hostGuard func(vmID string, admit func() (computerID string, epoch int64, err error)) (end func(), err error)
 
 	// deployRefreshInFlight reports whether a deploy refresh of the computer is
 	// running (the handler's tracker; SetDeployRefreshInFlight). Hibernate

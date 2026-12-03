@@ -237,6 +237,15 @@ func (r *OwnershipRegistry) placementGateHandle() PlacementGate {
 
 // admitPlacementFor is the check before a spawn of an existing computer.
 func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
+	_, _, err := r.admitPlacementEpochFor(vmID)
+	return err
+}
+
+// admitPlacementEpochFor is admitPlacementFor, answering the computer and the
+// placement epoch it admitted. With no gate (a development vmctl, a test) the
+// epoch is 0: the host's stop floor, which is a floor under placement epochs,
+// does not apply.
+func (r *OwnershipRegistry) admitPlacementEpochFor(vmID string) (string, int64, error) {
 	r.mu.RLock()
 	gate := r.placementGate
 	var computerID string
@@ -245,12 +254,31 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 	}
 	r.mu.RUnlock()
 	if gate == nil {
-		return nil
+		return computerID, 0, nil
 	}
 	if computerID == "" {
-		return &PlacementRefusal{ComputerID: vmID, Reason: "the VM has no computer in the ownership registry"}
+		return "", 0, &PlacementRefusal{ComputerID: vmID, Reason: "the VM has no computer in the ownership registry"}
 	}
-	return retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error { _, err := gate.Admit(ctx, computerID); return err })
+	var epoch int64
+	err := retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error {
+		p, err := gate.Admit(ctx, computerID)
+		if err != nil {
+			return err
+		}
+		epoch = p.Epoch
+		return nil
+	})
+	return computerID, epoch, err
+}
+
+// SetHostGuard installs the gate every ordinary start of a computer of this host
+// enters (HostController.BeginOrdinaryStart): wake, refresh, recovery and resume
+// all pass spawnClaimed, so a stop that proved the computer down is not undone by
+// a start admitted before it or after its floor.
+func (r *OwnershipRegistry) SetHostGuard(f func(vmID string, admit func() (computerID string, epoch int64, err error)) (end func(), err error)) {
+	r.mu.Lock()
+	r.hostGuard = f
+	r.mu.Unlock()
 }
 
 // admissionFor is what vmctl, the placements' single writer and home's issuer,
