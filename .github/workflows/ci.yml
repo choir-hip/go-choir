@@ -787,7 +787,8 @@ jobs:
   # The boot prune is safe only while it is ordered before the updater and the
   # runtime and cannot run beside them (docs/problems/updater-prune-three-
   # rounds-structural-assessment-2026-11-14.md). Selected whenever a nix module,
-  # the test or this workflow changes (ci-impact-classify guest_unit).
+  # the test or this workflow changes, or the home relay's source or the Go module
+  # files do (ci-impact-classify guest_unit); it also builds the home relay package.
   boot-prune-unit:
     name: Boot Prune Unit Ordering
     runs-on: ubuntu-latest
@@ -804,6 +805,14 @@ jobs:
       - name: Boot prune unit is ordered before the updater and the runtime
         shell: bash
         run: bash scripts/updater-prune-unit-nix-test.sh
+
+      # The home relay (nix/choir-site-seam.nix) is built from the module's own
+      # source with a pinned vendor hash, and Node B's closure includes it: a
+      # stale hash or a broken cmd/siterelay would otherwise fail the switch at
+      # deploy time. Same job, same required name (.github/ci-required-jobs).
+      - name: The home relay package builds with Node B's Go
+        shell: bash
+        run: nix build --no-link --print-out-paths '.#nixosConfigurations.go-choir-b.config.system.build.siterelay'
 
   # The phone app's shared code: Exact contracts and TypeScript under mobile/AutoradioLab, with their own `bun test` (about 20 s on a runner, plus the Bun download).
   # No Exact checkout, no Xcode: the suite is pure TypeScript over the committed fixtures. Selected by ci-impact-classify `mobile`.
