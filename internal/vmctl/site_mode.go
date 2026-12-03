@@ -411,7 +411,7 @@ func (s *SiteController) restore(w http.ResponseWriter, r *http.Request, in Site
 	if !decodeBody(w, body, &req) {
 		return
 	}
-	if err := s.hc.Restore(req.VMID, in.ComputerID, in.PlacementEpoch); err != nil {
+	if err := s.hc.Restore(req.VMID, in.ComputerID, in.PlacementEpoch, req.MoveEpoch); err != nil {
 		reply(w, err)
 		return
 	}

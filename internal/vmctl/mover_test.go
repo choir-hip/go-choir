@@ -50,6 +50,7 @@ type fakeHomeHost struct {
 	noRoom     bool
 	starts     int
 	holds      int
+	restoreAt  []int64
 	stops      []int64
 	corruptOut bool // flip a byte of what is written to this host
 	// startRecordErr: the start happened and then failed to be recorded.
@@ -336,8 +337,9 @@ func (w *moveWorld) move() (MoveReceipt, error) {
 
 // ---- the move, there and back -----------------------------------------------
 
-func (h *fakeHomeHost) Restore(ctx context.Context, c MoveComputer, epoch int64) error {
-	return h.images.Restore(h.vmID, epoch)
+func (h *fakeHomeHost) Restore(ctx context.Context, c MoveComputer, epoch, moveEpoch int64) error {
+	h.restoreAt = append(h.restoreAt, epoch)
+	return h.images.Restore(h.vmID, moveEpoch)
 }
 
 // ---- the tests ---------------------------------------------------------------------
@@ -635,3 +637,49 @@ func TestTheHealthCountOfStuckMovesIsTheRowsThatNeedAnOperator(t *testing.T) {
 var _ = fmt.Sprintf
 var _ = sync.Mutex{}
 var _ = time.Second
+
+func TestAnAbandonInstructsTheRestoreAtTheNewEpoch(t *testing.T) {
+	w := newMoveWorld(t)
+	w.siteH.failBoot = errors.New("no kernel")
+	_, err := w.move()
+	w.failedAt(StepStart, err)
+	row := w.row()
+	if _, err := w.mover.Abandon(context.Background(), testComputer, row.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.home.restoreAt) == 0 || w.home.restoreAt[len(w.home.restoreAt)-1] != row.Epoch+1 {
+		t.Fatalf("restore instructed at %v, want the new epoch %d (a site refuses instructions behind its high-water)", w.home.restoreAt, row.Epoch+1)
+	}
+}
+
+func TestTheMoverRefusesEveryActWhileHomesControllerIsDegraded(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.Ready = func() error { return errors.New("state file unwritable") }
+	before := w.row()
+	if _, err := w.move(); !errors.Is(err, ErrHomeDegraded) {
+		t.Fatalf("move = %v", err)
+	}
+	if _, err := w.mover.Resume(context.Background(), testComputer, before.Epoch, MoveRequest{}); !errors.Is(err, ErrHomeDegraded) {
+		t.Fatalf("resume = %v", err)
+	}
+	if _, err := w.mover.Abandon(context.Background(), testComputer, before.Epoch); !errors.Is(err, ErrHomeDegraded) {
+		t.Fatalf("abandon = %v", err)
+	}
+	if w.row() != before || w.home.holds != 0 {
+		t.Fatal("a refused act changed something")
+	}
+}
+
+func TestAHostControllerWhoseStateCannotBeSavedIsDegraded(t *testing.T) {
+	dir := t.TempDir()
+	sf := filepath.Join(dir, "sub", "state.json")
+	hc := plainController(t, sf)
+	if err := hc.Degraded(); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(filepath.Dir(sf))
+	_ = hc.Stop("vm1", "c1", 2) // an instructed op: its save fails
+	if err := hc.Degraded(); err == nil {
+		t.Fatal("a failed save did not degrade the controller")
+	}
+}

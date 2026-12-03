@@ -92,8 +92,8 @@ func (e *LocalEndpoint) Supersede(ctx context.Context, c MoveComputer, epoch int
 	return e.hc.Supersede(c.VMID, c.ComputerID, epoch)
 }
 
-func (e *LocalEndpoint) Restore(ctx context.Context, c MoveComputer, epoch int64) error {
-	return e.hc.Restore(c.VMID, c.ComputerID, epoch)
+func (e *LocalEndpoint) Restore(ctx context.Context, c MoveComputer, epoch, moveEpoch int64) error {
+	return e.hc.Restore(c.VMID, c.ComputerID, epoch, moveEpoch)
 }
 
 // RegistryComputers finds the computer the mover moves.

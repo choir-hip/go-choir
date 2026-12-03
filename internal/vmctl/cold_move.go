@@ -72,6 +72,8 @@ var (
 	// ErrMoveStuck: the row says a move is stuck or in flight; the operator resumes
 	// or abandons it, a new move does not start over it.
 	ErrMoveStuck = errors.New("the computer's last move is stuck or unfinished: resume or abandon it")
+	// ErrHomeDegraded: home's host controller cannot hold floors and holds.
+	ErrHomeDegraded = errors.New("home's host controller is degraded: no move, resume or abandon until it is healthy")
 	// ErrRowChanged: the row is not what the operator named or what the procedure
 	// last saw; nothing was done.
 	ErrRowChanged = errors.New("the placement row is not what was expected; nothing was done")
@@ -103,7 +105,8 @@ type MoveEndpoint interface {
 	// there again. It never reaches a copy admitted at a newer epoch.
 	Stop(ctx context.Context, c MoveComputer, placementEpoch int64) error
 	Supersede(ctx context.Context, c MoveComputer, moveEpoch int64) error
-	Restore(ctx context.Context, c MoveComputer, moveEpoch int64) error
+	// Restore puts the image held for moveEpoch back, instructed at placementEpoch.
+	Restore(ctx context.Context, c MoveComputer, placementEpoch, moveEpoch int64) error
 }
 
 // MoveTape reads the tape head of a computer.
@@ -189,6 +192,11 @@ type Mover struct {
 	Minter    CredentialMinter
 	Receipts  ReceiptSink
 	Computer  func(ctx context.Context, computerID string) (MoveComputer, error)
+
+	// Ready says whether home can act on a move at all: nil, or why not (its host
+	// controller is degraded). A move, a resume and an abandon are refused while it
+	// says why not; with no controller at all there is no Mover.
+	Ready func() error
 
 	// RouteLag is the wait after `moving` is written (placement.RouteLagBound).
 	RouteLag time.Duration
@@ -364,6 +372,11 @@ func abandonReason(moveID, head string, headRecorded bool, target string) string
 // ---- the operator's three acts ---------------------------------------------------
 
 func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placement, MoveComputer, func(), error) {
+	if m.Ready != nil {
+		if err := m.Ready(); err != nil {
+			return placement.Placement{}, MoveComputer{}, nil, fmt.Errorf("%w: %v", ErrHomeDegraded, err)
+		}
+	}
 	if computerID == "" {
 		return placement.Placement{}, MoveComputer{}, nil, errors.New("a computer is required")
 	}
@@ -1109,7 +1122,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 		return fail("restore", err)
 	}
 	if st.Image.Moved > 0 {
-		if err := r.src.Restore(ctx, r.c, st.Image.Moved); err != nil {
+		if err := r.src.Restore(ctx, r.c, row.Epoch, st.Image.Moved); err != nil {
 			return fail("restore", fmt.Errorf("put the source image back: %w", err))
 		}
 	}
