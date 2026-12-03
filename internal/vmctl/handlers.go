@@ -58,6 +58,10 @@ func writeVMCTLRecoveryRefusal(w http.ResponseWriter, refusal *RecoveryRefusal) 
 
 // vmctlHealthResponse is the JSON structure for GET /health.
 type vmctlHealthResponse struct {
+	// ColdMoveStuck counts the placement rows that need an operator (stuck, or
+	// moving or recovering: a count, not their ids, since the health route is
+	// reachable from guests). It is one cheap query at most every few seconds.
+	ColdMoveStuck   int                   `json:"cold_move_stuck,omitempty"`
 	Status          string                `json:"status"`
 	Service         string                `json:"service"`
 	ActiveVMs       int                   `json:"active_vms"`
@@ -206,13 +210,23 @@ type reclaimResponse struct {
 
 // Handler provides HTTP handlers for the vmctl service.
 type Handler struct {
+	// stuckNow, stuckMu, stuckAt, stuckN cache the health route's stuck count (stub).
+	stuckNow   func() time.Time
+	stuckCount func(ctx context.Context) int
+	stuckMu    sync.Mutex
+	stuckAt    time.Time
+	stuckN     int
+	stuckBusy  bool
+
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority
 	routeAuthorityRequired bool
 
 	// placements is the control database behind the placement routes, and
 	// placementSiteID this host's site id (placement_gate.go).
-	placements      *placement.Store
+	placements *placement.Store
+	// mover drives cold moves (cold_move.go); nil on a site.
+	mover           *Mover
 	placementSiteID string
 	// placementGet reads one placement for the resolve (placedElsewhere); a
 	// test replaces it. placementSkipUntil is the time (UnixNano) before
@@ -306,6 +320,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		GuestReleaseCurrent: releaseCurrent,
 		GuestReleases:       releaseComputers,
 		Memory:              vmctlMemoryHealth{CacheReturn: h.registry.GuestCacheReturnSummary()},
+		ColdMoveStuck:       h.coldMoveStuck(r.Context()),
 	})
 }
 
