@@ -247,6 +247,9 @@ func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64
 	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }
 
-func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch int64) error {
-	return c.json(ctx, "restore", http.MethodPost, "/internal/site/restore", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+// Restore puts the image held for moveEpoch back. The instruction carries the
+// placement epoch (the NEW one on an abandon: a site refuses an instruction behind
+// what it has obeyed), the body the move epoch.
+func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch, moveEpoch int64) error {
+	return c.json(ctx, "restore", http.MethodPost, "/internal/site/restore", nil, mc, epoch, siteVMRequest{VMID: mc.VMID, MoveEpoch: moveEpoch}, nil)
 }

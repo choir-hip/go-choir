@@ -108,6 +108,8 @@ type HostController struct {
 	mu    sync.Mutex
 	st    siteState
 	gates map[string]*vmGate
+	// saveErr is the result of the last save of the state file.
+	saveErr error
 }
 
 func newHostController(cfg HostConfig) (*HostController, error) {
@@ -154,7 +156,21 @@ func (h *HostController) saveLocked() error {
 	if sf == "" {
 		return nil
 	}
-	return writeJSONAtomic(sf, h.st)
+	err := writeJSONAtomic(sf, h.st)
+	h.saveErr = err
+	return err
+}
+
+// Degraded says why this host controller cannot be trusted to hold a move's
+// floors and holds: its last save of the state file failed. nil when it can.
+// The mover refuses to start, resume or abandon a move while it is degraded.
+func (h *HostController) Degraded() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.saveErr != nil {
+		return fmt.Errorf("the host controller cannot save its state: %w", h.saveErr)
+	}
+	return nil
 }
 
 func (h *HostController) host() SiteHost { return h.cfg.Host() }
@@ -666,8 +682,8 @@ func (h *HostController) Finish(vmID, computerID string, epoch, size int64, sha 
 }
 
 // Restore puts the moved image back.
-func (h *HostController) Restore(vmID, computerID string, moveEpoch int64) error {
-	return h.atRest(vmID, computerID, moveEpoch, false, func() error {
+func (h *HostController) Restore(vmID, computerID string, epoch, moveEpoch int64) error {
+	return h.atRest(vmID, computerID, epoch, false, func() error {
 		if e := h.images.Restore(vmID, moveEpoch); e != nil {
 			return hErr(http.StatusConflict, e, "")
 		}
@@ -772,6 +788,13 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 			h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: held.Held, Phase: "stopped"}
 		} else {
 			h.restoreRecordLocked(c.VMID, prev)
+			// The boot epoch was reserved by the attempt and is spent: the next
+			// try (an operator's resume) must use a higher one.
+			if r := h.st.VMs[c.VMID]; r == nil {
+				h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: spec.BootEpoch, Phase: "stopped"}
+			} else if r.BootEpoch < spec.BootEpoch {
+				r.BootEpoch = spec.BootEpoch
+			}
 		}
 		_ = h.saveLocked()
 		h.mu.Unlock()

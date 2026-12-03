@@ -13,8 +13,10 @@ package placement
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -140,13 +142,51 @@ func (s Site) HasRole(role string) bool {
 
 // Placement is one row of `placements`.
 type Placement struct {
-	ComputerID   string    `json:"computer_id"`
-	SiteID       string    `json:"site_id"`
-	Epoch        int64     `json:"epoch"`
-	State        string    `json:"state"`
-	TargetSiteID string    `json:"target_site_id,omitempty"`
-	Reason       string    `json:"reason,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ComputerID   string `json:"computer_id"`
+	SiteID       string `json:"site_id"`
+	Epoch        int64  `json:"epoch"`
+	State        string `json:"state"`
+	TargetSiteID string `json:"target_site_id,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	// Stuck is a fact of the row (station M5): a cold move that cannot finish
+	// or undo itself says so here, in the same write where it can, and the
+	// resolver, vmctl's health count and the logs read this column and nothing
+	// else. A receipt file is a report. "" means not stuck. Every write that
+	// changes the epoch or completes a move clears it.
+	Stuck     string    `json:"stuck,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Stuck kinds (station M5). A stuck mark is "<kind>@<step>": the kind says what
+// the operator may do, the step says where the move stopped. Nothing is undone
+// by the move itself; the operator resumes or abandons (docs/reference/COLD-MOVE.md).
+const (
+	StuckHolding    = "holding"    // a placed row: the intent to hold the image is written; no move has written its row
+	StuckFailed     = "failed"     // a step failed or was in doubt; nothing was undone
+	StuckAbandoning = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
+	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
+)
+
+// ErrMoveInProgress: a generic writer met a moving, recovering or stuck row. Not a
+// stale epoch: the caller must not retry it.
+var ErrMoveInProgress = errors.New("placement: a move is in progress or stuck on this row")
+
+// StuckDiverged: the target appended after it was fenced, after the abandon's
+// claim. It exists only on a `recovering` row and no act of the mover accepts it:
+// stop and fetch the lead and the owner (COLD-MOVE.md).
+const StuckDiverged = "diverged"
+
+// ErrMarkRefused: a stuck write the row's CURRENT mark forbids (an abandon under
+// way is not downgraded to another kind). Not a stale epoch.
+var ErrMarkRefused = errors.New("placement: stuck mark refused by the current mark")
+
+// StuckMark builds "<kind>@<step>".
+func StuckMark(kind, step string) string { return kind + "@" + step }
+
+// SplitStuck is the kind and step of a stuck mark ("" and "" for none).
+func SplitStuck(mark string) (kind, step string) {
+	kind, step, _ = strings.Cut(mark, "@")
+	return kind, step
 }
 
 // ClaimsSite reports whether the row says where the computer is. A removed row
@@ -178,8 +218,56 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("placement: ensure schema: %w", err)
+	// At steady state this step executes no DDL: every statement is guarded by a
+	// read of the catalog, and nothing is ever dropped and added again.
+	var tablesReady bool
+	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('sites') IS NOT NULL AND to_regclass('placements') IS NOT NULL AND to_regclass('placements_site') IS NOT NULL`).Scan(&tablesReady); err != nil {
+		return fmt.Errorf("placement: read the catalog: %w", err)
+	}
+	if !tablesReady {
+		if _, err := s.db.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("placement: ensure schema: %w", err)
+		}
+	}
+	// The table is resolved by one rule, the search path, exactly as the CREATE does.
+	var colType sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'placements'::regclass AND attname = 'stuck' AND NOT attisdropped`).Scan(&colType)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("placement: read the stuck column: %w", err)
+	}
+	if !colType.Valid {
+		if err := s.ddl(ctx, `ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck TEXT NOT NULL DEFAULT ''`, "42701"); err != nil {
+			return err
+		}
+	} else if colType.String != "text" {
+		if err := s.ddl(ctx, `ALTER TABLE placements ALTER COLUMN stuck TYPE TEXT`); err != nil {
+			return err
+		}
+	}
+	// A recovering row always carries a mark. Backfill first (expected to touch no
+	// row: nothing wrote `recovering` before the mover), then the constraint, then
+	// validate it.
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = 'abandoning@unknown' WHERE state = 'recovering' AND stuck = ''`)
+	if err != nil {
+		return fmt.Errorf("placement: backfill recovering marks: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		log.Printf("<3>placement: %d recovering row(s) had no mark and now say abandoning@unknown: stop and fetch the lead", n)
+	}
+	var validated bool
+	err = s.db.QueryRowContext(ctx, `SELECT convalidated FROM pg_constraint WHERE conname = 'placements_recovering_marked' AND conrelid = 'placements'::regclass`).Scan(&validated)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err := s.ddl(ctx, `ALTER TABLE placements ADD CONSTRAINT placements_recovering_marked CHECK (state <> 'recovering' OR stuck <> '') NOT VALID`, "42710"); err != nil {
+			return err
+		}
+		validated = false
+	} else if err != nil {
+		return fmt.Errorf("placement: read the recovering constraint: %w", err)
+	}
+	if !validated {
+		if err := s.ddl(ctx, `ALTER TABLE placements VALIDATE CONSTRAINT placements_recovering_marked`); err != nil {
+			return err
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites
 		(site_id, host_key_id, class, roles, arch, backend, capacity, state, epoch, updated_at)
@@ -284,11 +372,11 @@ func (s *Store) SetSiteState(ctx context.Context, id string, expectedEpoch int64
 	return site, nil
 }
 
-const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, updated_at`
+const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, stuck, updated_at`
 
 func scanPlacement(row interface{ Scan(...any) error }) (Placement, error) {
 	var p Placement
-	err := row.Scan(&p.ComputerID, &p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID, &p.Reason, &p.UpdatedAt)
+	err := row.Scan(&p.ComputerID, &p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID, &p.Reason, &p.Stuck, &p.UpdatedAt)
 	return p, err
 }
 
@@ -377,18 +465,214 @@ func (s *Store) Ensure(ctx context.Context, computerID, siteID string) (p Placem
 	return Placement{}, false, ErrStale
 }
 
-// Move is the compare-and-swap of a placement: it sets site, state, target and
-// reason and bumps the epoch, only if the row is still at expectedEpoch. Of
-// two writers that read the same epoch exactly one succeeds; the other gets
-// ErrStale.
+// Move is the compare-and-swap of a placement for every writer except the cold
+// move: it sets site, state, target and reason and bumps the epoch, only if the row
+// is still at expectedEpoch (of two writers that read the same epoch exactly one
+// succeeds; the other gets ErrStale). It refuses a row that is moving, recovering
+// or stuck, so no generic writer overwrites a move or erases a mark, and it
+// refuses to WRITE `recovering`, which only the mover's Rollback and Reclaim do,
+// always with an abandoning mark. The callers are Ensure's revival of a tombstone,
+// Remove, and vmctl's BumpEpochFenced.
 func (s *Store) Move(ctx context.Context, computerID string, expectedEpoch int64, siteID, state, targetSiteID, reason string) (Placement, error) {
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
-	if !placementStates[state] || state == StateRemoved {
+	if !placementStates[state] || state == StateRemoved || state == StateRecovering {
 		return Placement{}, fmt.Errorf("%w: placement state %q", ErrInvalid, state)
 	}
 	return s.cas(ctx, computerID, expectedEpoch, siteID, state, targetSiteID, reason)
+}
+
+// CompleteMove is the last step of a cold move (station M5): the row that says
+// `moving` from a source to a target becomes `placed` on the target, by
+// compare-and-swap on the epoch, WITHOUT bumping it. The epoch of the move is
+// the one `Move` wrote when it marked `moving`; it fenced the source then, and
+// the target was started under it, so a bump here would fence the target's own
+// credentials. It is idempotent: a row already placed on the target at that
+// epoch is returned as it is. A row that is anything else (another epoch,
+// another target, not moving) is ErrStale.
+func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64, targetSiteID, reason, stuck string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(targetSiteID)
+	if targetSiteID == "" {
+		return Placement{}, fmt.Errorf("%w: target site id is required", ErrInvalid)
+	}
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, stuck = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? RETURNING `+placementColumns,
+		StatePlaced, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID))
+	if errors.Is(err, sql.ErrNoRows) {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return Placement{}, rerr
+		}
+		if cur.Epoch == epoch && cur.State == StatePlaced && cur.SiteID == targetSiteID {
+			return cur, nil
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: complete move of %s: %w", computerID, err)
+	}
+	return p, nil
+}
+
+// SetStuck records (or, with kind "", clears) that a move on the row at exactly
+// `epoch` and `state` cannot finish or undo itself. It changes nothing else: not
+// the epoch, not the site, not the state. A row that has moved on is ErrStale.
+func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, state, mark string) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	computerID = strings.TrimSpace(computerID)
+	// An abandon under way is never downgraded to another kind: it may be kept,
+	// cleared, or turned into a refusal (tape_ahead on a moving row, diverged on a
+	// recovering one). Those two exist only on the row states where an act accepts
+	// them: tape_ahead is left by resume on a moving row; diverged is for the lead.
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ?
+		AND (stuck NOT LIKE 'abandoning@%' OR ? = '' OR ? LIKE 'abandoning@%' OR ? LIKE 'tape_ahead@%' OR ? LIKE 'diverged@%')
+		AND (? NOT LIKE 'tape_ahead@%' OR state = 'moving')
+		AND (? NOT LIKE 'diverged@%' OR state = 'recovering')`,
+		mark, s.now().UTC(), computerID, epoch, state, mark, mark, mark, mark, mark, mark)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+			return fmt.Errorf("%w: %v", ErrMarkRefused, err)
+		}
+		return fmt.Errorf("placement: set stuck %s: %w", computerID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return rerr
+		}
+		if cur.Epoch == epoch && cur.State == state {
+			return ErrMarkRefused // the row is the one named; its state or current mark forbids this one
+		}
+		return ErrStale
+	}
+	return nil
+}
+
+// BeginMove is the mover's write of `moving`: placed on source at exactly
+// `epoch`, with no stuck mark or only the mover's own `holding` intent, becomes
+// moving to target at epoch+1 (which fences the source), with the stuck mark
+// cleared. Nothing else writes a moving row into being.
+func (s *Store) BeginMove(ctx context.Context, computerID string, epoch int64, sourceSiteID, targetSiteID, reason string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, sourceSiteID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(sourceSiteID), strings.TrimSpace(targetSiteID)
+	if sourceSiteID == "" || targetSiteID == "" {
+		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
+	}
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET state = ?, target_site_id = ?, reason = ?, stuck = '', epoch = epoch + 1, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck = '' OR stuck LIKE ?) RETURNING `+placementColumns,
+		StateMoving, targetSiteID, reason, s.now().UTC(), computerID, epoch, StatePlaced, sourceSiteID, StuckHolding+"@%"))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+			return Placement{}, rerr
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, wrapFK(fmt.Errorf("placement: begin move %s: %w", computerID, err))
+	}
+	return p, nil
+}
+
+// Reclaim is the operator's abandon of a move that never wrote its row: the row
+// placed on the site at exactly `epoch` and stuck (holding or failed) goes to the
+// next epoch, which is above the floor the hold left, and says abandoning. The
+// image is then put back and the computer started under the new epoch. The row
+// is `recovering` (no start is admitted) until FinishAbandon.
+func (s *Store) Reclaim(ctx context.Context, computerID string, epoch int64, siteID, reason string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET state = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck LIKE ? OR stuck LIKE ?) RETURNING `+placementColumns,
+		StateRecovering, reason, StuckMark(StuckAbandoning, "restore"), s.now().UTC(), computerID, epoch, StatePlaced, siteID, StuckHolding+"@%", StuckFailed+"@%"))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+			return Placement{}, rerr
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: reclaim %s: %w", computerID, err)
+	}
+	return p, nil
+}
+
+// StuckRows lists the rows that need an operator: those that say they are stuck
+// and every row still moving (a move whose process is gone).
+func (s *Store) StuckRows(ctx context.Context) ([]Placement, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE stuck <> '' OR state IN ('moving', 'recovering') ORDER BY computer_id`)
+	if err != nil {
+		return nil, fmt.Errorf("placement: list stuck: %w", err)
+	}
+	defer rows.Close()
+	var out []Placement
+	for rows.Next() {
+		p, err := scanPlacement(rows)
+		if err != nil {
+			return nil, fmt.Errorf("placement: scan stuck: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Rollback is the abandonment of a move (station M5): the row that says
+// `moving` from sourceSiteID to targetSiteID at exactly `epoch` becomes
+// `recovering` on the source at the NEXT epoch, which fences whatever the target
+// started. `recovering` admits no start (CheckStart): the row becomes `placed`
+// again only through FinishAbandon, after the target is proven down, the gateway
+// has acknowledged, the tape is read and the image is back. Like CompleteMove it carries the state, the target and the epoch in
+// its guard, so of a rollback and a completion racing on one row exactly one
+// commits, in either order: a rollback after a completion finds `placed` and
+// writes nothing; a completion after a rollback finds a bumped epoch and
+// writes nothing. It is idempotent for the same reason (a row already placed
+// on the source at epoch+1 by this reason is returned).
+func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, sourceSiteID, targetSiteID, reason, stuck string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, sourceSiteID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(sourceSiteID), strings.TrimSpace(targetSiteID)
+	if sourceSiteID == "" || targetSiteID == "" {
+		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
+	}
+	if !strings.HasPrefix(stuck, StuckAbandoning+"@") {
+		return Placement{}, fmt.Errorf("%w: a rollback always writes its abandoning mark", ErrInvalid)
+	}
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET site_id = ?, state = ?, target_site_id = '', reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
+		sourceSiteID, StateRecovering, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
+	if errors.Is(err, sql.ErrNoRows) {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return Placement{}, rerr
+		}
+		if cur.Epoch == epoch+1 && (cur.State == StateRecovering || cur.State == StatePlaced) && cur.SiteID == sourceSiteID && cur.Reason == reason {
+			return cur, nil
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, wrapFK(fmt.Errorf("placement: roll back %s: %w", computerID, err))
+	}
+	return p, nil
 }
 
 // wrapFK reports a write that names a site that is not in `sites` as invalid.
@@ -438,14 +722,18 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	}
 	defer tx.Rollback()
 	p, err := scanPlacement(tx.QueryRowContext(ctx, `UPDATE placements
-		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? RETURNING `+placementColumns,
-		siteID, state, strings.TrimSpace(target), reason, s.now().UTC(), computerID, expectedEpoch))
+		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND stuck = '' AND state NOT IN ('moving', 'recovering') RETURNING `+placementColumns,
+		siteID, state, strings.TrimSpace(target), reason, "", s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
 		_ = tx.Rollback()
-		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
 			return Placement{}, rerr
+		}
+		if cur.Epoch == expectedEpoch && (cur.State == StateMoving || cur.State == StateRecovering || cur.Stuck != "") {
+			return Placement{}, ErrMoveInProgress
 		}
 		return Placement{}, ErrStale
 	}
@@ -480,4 +768,192 @@ func (s *Store) EnsureAll(ctx context.Context, siteID string, computerIDs []stri
 		}
 	}
 	return wrote, nil
+}
+
+// BeginHold is the grant of the hold: the row placed on the site at exactly
+// `epoch` with NO stuck mark records the intent to hold the image
+// (holding@hold) in one compare-and-swap. Of two requests that read the same row
+// exactly one is granted; the other gets ErrStale and touches nothing.
+func (s *Store) BeginHold(ctx context.Context, computerID string, epoch int64, siteID, targetSiteID, reason string) error {
+	return s.hold(ctx, computerID, epoch, siteID, targetSiteID, reason, false)
+}
+
+// ResumeHold is BeginHold for an operator's resume of a move that never wrote its
+// row: the row may already say holding or failed.
+func (s *Store) ResumeHold(ctx context.Context, computerID string, epoch int64, siteID, targetSiteID, reason string) error {
+	return s.hold(ctx, computerID, epoch, siteID, targetSiteID, reason, true)
+}
+
+func (s *Store) hold(ctx context.Context, computerID string, epoch int64, siteID, targetSiteID, reason string, resume bool) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	cond := "stuck = ''"
+	args := []any{StuckMark(StuckHolding, "hold"), reason, s.now().UTC(), computerID, epoch, StatePlaced, siteID}
+	if resume {
+		cond = "(stuck = '' OR stuck LIKE ? OR stuck LIKE ?)"
+		args = append(args, StuckHolding+"@%", StuckFailed+"@%")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, reason = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND `+cond, args...)
+	if err != nil {
+		return fmt.Errorf("placement: hold %s: %w", computerID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+			return rerr
+		}
+		return ErrStale
+	}
+	return nil
+}
+
+// FinishAbandon is the LAST step of an abandon before the source starts: the row
+// `recovering` on the site at exactly `epoch` becomes `placed` on it at the SAME
+// epoch (the claim already bumped it), marked abandoning@restart until the source
+// runs. Nothing before it admits a start. Idempotent.
+func (s *Store) FinishAbandon(ctx context.Context, computerID string, epoch int64, siteID string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET state = ?, stuck = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND stuck LIKE ? RETURNING `+placementColumns,
+		StatePlaced, StuckMark(StuckAbandoning, "restart"), s.now().UTC(), computerID, epoch, StateRecovering, siteID, StuckAbandoning+"@%"))
+	if errors.Is(err, sql.ErrNoRows) {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return Placement{}, rerr
+		}
+		if cur.Epoch == epoch && cur.State == StatePlaced && cur.SiteID == siteID {
+			return cur, nil
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: finish abandon %s: %w", computerID, err)
+	}
+	return p, nil
+}
+
+// ErrComputerLocked: another session holds the computer's move lock.
+var ErrComputerLocked = errors.New("placement: the computer's move lock is held by another session")
+
+// ComputerLock is a PostgreSQL SESSION advisory lock on one computer, held on a
+// dedicated connection for as long as an act runs. It dies with the process or the
+// connection: a crash frees it and nothing is left to clean. Alive says whether the
+// connection is still there; an act checks it before every step.
+type ComputerLock struct {
+	conn *sql.Conn
+	pid  int
+	id   string
+}
+
+// LockComputer takes the lock without waiting; ErrComputerLocked if another
+// session holds it.
+func (s *Store) LockComputer(ctx context.Context, computerID string) (*ComputerLock, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("placement: lock connection: %w", err)
+	}
+	key := "cold-move:" + strings.TrimSpace(computerID)
+	var got bool
+	var pid int
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended(?, 0)), pg_backend_pid()`, key).Scan(&got, &pid); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("placement: lock %s: %w", computerID, err)
+	}
+	if !got {
+		_ = conn.Close()
+		return nil, ErrComputerLocked
+	}
+	return &ComputerLock{conn: conn, pid: pid, id: key}, nil
+}
+
+// PID is the backend process of the lock's connection (for tests and logs).
+func (l *ComputerLock) PID() int {
+	if l == nil {
+		return 0
+	}
+	return l.pid
+}
+
+// Alive is nil while the lock's connection answers.
+func (l *ComputerLock) Alive(ctx context.Context) error {
+	if l == nil || l.conn == nil {
+		return errors.New("no lock")
+	}
+	var one int
+	return l.conn.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+}
+
+// Unlock releases the lock. A connection that cannot be unlocked is discarded,
+// never returned to the pool still holding it.
+func (l *ComputerLock) Unlock() {
+	if l == nil || l.conn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var ok bool
+	err := l.conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock(hashtextextended(?, 0))`, l.id).Scan(&ok)
+	if err != nil || !ok {
+		_ = l.conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	_ = l.conn.Close()
+	l.conn = nil
+}
+
+// ddl runs one schema statement, tolerating the listed SQLSTATEs (a concurrent
+// start that got there first).
+func (s *Store) ddl(ctx context.Context, stmt string, tolerate ...string) error {
+	if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			for _, code := range tolerate {
+				if pgErr.Code == code {
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("placement: %s: %w", stmt, err)
+	}
+	return nil
+}
+
+// StuckRowsNeedingOperator is StuckRows without the moves that are alive: a moving
+// row with no mark whose advisory lock some session holds. It reads pg_locks in the
+// same query and takes no lock itself, so a probe never makes an operator's act
+// busy.
+func (s *Store) StuckRowsNeedingOperator(ctx context.Context) ([]Placement, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements p
+		WHERE stuck <> '' OR state = 'recovering'
+		OR (state = 'moving' AND NOT EXISTS (
+			SELECT 1 FROM pg_locks l, (SELECT hashtextextended('cold-move:' || p.computer_id, 0) AS k) h
+			WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+			AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND l.classid::bigint = ((h.k >> 32) & 4294967295)
+			AND l.objid::bigint = (h.k & 4294967295)))
+		ORDER BY computer_id`)
+	if err != nil {
+		return nil, fmt.Errorf("placement: list stuck: %w", err)
+	}
+	defer rows.Close()
+	var out []Placement
+	for rows.Next() {
+		p, err := scanPlacement(rows)
+		if err != nil {
+			return nil, fmt.Errorf("placement: scan stuck: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
