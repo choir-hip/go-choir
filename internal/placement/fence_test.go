@@ -1,7 +1,9 @@
 package placement
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -69,11 +71,21 @@ func TestStaleEpochIsNotACASLoss(t *testing.T) {
 
 func TestRefusalWireForm(t *testing.T) {
 	err := CheckEpoch(Placement{ComputerID: "computer-a", Epoch: 4, State: StatePlaced}, 2)
-	w := StaleEpochWire(err)
-	if w.Code != RefusalCode || w.Error != "stale placement epoch" || w.PresentedEpoch != 2 || w.CurrentEpoch != 4 || w.ComputerID != "computer-a" {
+	w := RefusalWire(err)
+	if w.Code != RefusalCode || w.Error != "stale placement epoch" || w.Reason != ReasonCredentialBehind {
 		t.Fatalf("wire = %+v", w)
 	}
-	if w := StaleEpochWire(errors.New("other")); w.Code != "" {
+	// The body is an oracle for nothing: no epoch, no computer.
+	raw, _ := json.Marshal(w)
+	for _, leak := range []string{"computer-a", "4", "2"} {
+		if strings.Contains(string(raw), `"`+leak+`"`) || strings.Contains(string(raw), ":"+leak+",") {
+			t.Fatalf("refusal body leaks %q: %s", leak, raw)
+		}
+	}
+	if w := RefusalWire(CheckEpoch(Placement{ComputerID: "c", Epoch: 2, State: StateRemoved}, 2)); w.Reason != ReasonRemoved {
+		t.Fatalf("removed wire = %+v", w)
+	}
+	if w := RefusalWire(errors.New("other")); w.Code != "" {
 		t.Fatalf("a different error produced a refusal body: %+v", w)
 	}
 }

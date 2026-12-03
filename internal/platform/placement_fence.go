@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
@@ -56,22 +54,13 @@ type placementExecer interface {
 }
 
 // readPlacement reads the computer's placement row. found is false for a
-// computer with no row and for a database with no placements table. With lock
-// the row is held FOR SHARE until the caller's transaction ends, so the placer
-// cannot move the computer between this check and the commit; a transaction
-// that fails a statement is aborted, so that path asks whether the table exists
-// first (to_regclass never fails), and the others read it and take an undefined
-// table (SQLSTATE 42P01) as no row.
+// computer with no row; the caller decides what that means (the tape and key
+// checks serve a token that exists, the issuance route and key release refuse
+// it). A placements table that is not there is an outage (placement.ErrUnavailable,
+// answered as a retriable 503), never "no placement": Bootstrap creates it. With
+// lock the row is held FOR SHARE until the caller's transaction ends, so the
+// placer cannot move the computer between this check and the commit.
 func readPlacement(ctx context.Context, q placementQuerier, computerID string, lock bool) (placement.Placement, bool, error) {
-	if lock {
-		var exists bool
-		if err := q.QueryRowContext(ctx, `SELECT to_regclass('placements') IS NOT NULL`).Scan(&exists); err != nil {
-			return placement.Placement{}, false, fmt.Errorf("placement fence: probe placements table: %w", err)
-		}
-		if !exists {
-			return placement.Placement{}, false, nil
-		}
-	}
 	query := `SELECT site_id, epoch, state FROM placements WHERE computer_id=?`
 	if lock {
 		query += ` FOR SHARE`
@@ -81,12 +70,8 @@ func readPlacement(ctx context.Context, q placementQuerier, computerID string, l
 	if errors.Is(err, sql.ErrNoRows) {
 		return placement.Placement{}, false, nil
 	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-		return placement.Placement{}, false, nil
-	}
 	if err != nil {
-		return placement.Placement{}, false, fmt.Errorf("placement fence: read placement: %w", err)
+		return placement.Placement{}, false, placement.Unavailable(fmt.Errorf("read placement: %w", err))
 	}
 	return p, true, nil
 }
@@ -100,7 +85,9 @@ func boundPlacementEpoch(ctx context.Context, q placementQuerier, computerID, no
 		return placement.LegacyEpoch, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("placement fence: read binding: %w", err)
+		// Including a binding table that is not there yet (SQLSTATE 42P01,
+		// a binary ahead of its schema): retriable, never a verdict.
+		return 0, placement.Unavailable(fmt.Errorf("read binding: %w", err))
 	}
 	return placement.EffectiveEpoch(epoch), nil
 }
@@ -130,17 +117,25 @@ func fencePlacement(ctx context.Context, q placementQuerier, computerID string, 
 	return p, true, placement.CheckEpoch(p, presented)
 }
 
-// writeStalePlacementEpoch answers a stale-epoch refusal with its typed body
-// and reports whether err was one. 403 is a definite refusal to the guest's
-// appender (it drops the row and does not retry as a conflict).
-func writeStalePlacementEpoch(w http.ResponseWriter, err error) bool {
-	body := placement.StaleEpochWire(err)
+// writeFenceRefusal answers a fence refusal with its typed body and reports
+// whether err was one. A verdict about the writer (stale epoch, missing
+// placement, wrong site, a start not allowed) is a 403, which the guest's
+// appender reads as a definite refusal; a placement that could not be read is
+// a retriable 503 with Retry-After and is never a 403: a database blip is not
+// a verdict, and the guest clients retry it.
+func writeFenceRefusal(w http.ResponseWriter, err error) bool {
+	body := placement.RefusalWire(err)
 	if body.Code == "" {
 		return false
 	}
-	w.Header().Set("X-Choir-Refusal", "stale-placement-epoch")
+	status := placement.RefusalStatus(err)
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "1")
+	} else {
+		w.Header().Set("X-Choir-Refusal", body.Code)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusForbidden)
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
 	return true
 }
@@ -150,4 +145,26 @@ func writeStalePlacementEpoch(w http.ResponseWriter, err error) bool {
 type EpochCapabilityAuthorizer interface {
 	AuthorizeEpoch(r *http.Request, computerID, requiredScope string) (int64, error)
 	AuthorizeRenewalEpoch(r *http.Request, computerID string) (int64, error)
+}
+
+// PlacementFenceHealth is corpusd's /health "placement_fence". Active means the
+// placements table is readable and the bindings table is there; Cache is "none"
+// because corpusd holds no epoch.
+type PlacementFenceHealth struct {
+	Active bool   `json:"active"`
+	Mode   string `json:"mode"`
+	Cache  string `json:"cache"`
+}
+
+func (s *Store) placementFenceHealth(ctx context.Context) PlacementFenceHealth {
+	h := PlacementFenceHealth{Mode: "for_share_in_the_write_transaction", Cache: "none"}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM placements LIMIT 1) p`).Scan(&n); err != nil {
+		return h
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM computer_placement_bindings LIMIT 1) b`).Scan(&n); err != nil {
+		return h
+	}
+	h.Active = true
+	return h
 }

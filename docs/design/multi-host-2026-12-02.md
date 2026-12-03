@@ -573,7 +573,12 @@ staging, drill computer only: bump its epoch by hand while it runs; its next
 append, key request and model call are refused; restore and see it recover
 through a planned restart. Rollback: revert; extra receipt fields stay
 harmless. Must not touch: the paper; placement writes (P1 owns them).
-Beside: N2, P3.
+**As built (review round 1):** the epoch is not a kernel argument the guest
+reports: a credential is bound server-side to the epoch the controller
+admitted (`placement.CheckAdmission`), the tape head and the key release read
+the placement `FOR SHARE` in their own transaction, and the gateway holds
+each epoch in memory, loaded at start and pushed by the mover
+(`vmctl.BumpEpochFenced`, `FenceAndAwaitAck`). Beside: N2, P3.
 
 #### Brief P3: the proxy routes to the placed site
 
@@ -617,6 +622,17 @@ reserved at the target before the copy starts. Host kernel, Firecracker
 version and CPU stay strict, and a failed check falls back to the cold move.
 Tests first: a resume with a different generation id refuses; a target
 without the subnet refuses before the pause; a mismatch falls back cold.
+**Credentials on resume (epoch fence, station P2):** a snapshot holds the old
+epoch's tape capability, privacy-key proof and gateway bearer in memory and on
+its disk, and they are fenced the moment the epoch swaps (every refusal reads
+"credential epoch behind placement; re-issue required"). The warm move must
+therefore re-issue them at the admitted epoch on resume: vmctl's admit at the
+target (`admissionFor`), then a fresh envelope and a fresh gateway bearer (an
+ensure of the old bearer never raises its epoch), handed to the resumed guest
+through the credential disk or the resume hook. Until it does, a resumed guest
+at a higher epoch is refused and cannot recover without a cold boot. The
+epoch itself is swapped through `vmctl.BumpEpochFenced`, which refuses unless
+every home service reports its fence active.
 Proof: the drill computer warm-moved and back, pause measured. Rollback:
 revert; the cold move remains. Beside: nothing.
 

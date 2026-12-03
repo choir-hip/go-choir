@@ -44,6 +44,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/holdlock"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/hostroom"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 // VMState represents the lifecycle state of a VM.
@@ -1691,9 +1692,17 @@ func (r *OwnershipRegistry) reserveFreshVMConfig(own *VMOwnership, gatewayToken 
 	cfg.RealizationID = realizationIDFor(own.VMID, epoch)
 	corpusdURL := r.corpusdURL
 	r.mu.Unlock()
+	// A computer whose placement does not admit a start here is refused with
+	// the typed refusal (deferred, not "credential unavailable") before any
+	// credential is requested for it.
+	if strings.TrimSpace(corpusdURL) != "" {
+		if err := r.admitPlacementFor(own.VMID); err != nil {
+			return VMManagerConfig{}, err
+		}
+	}
 
 	cfg.WarmnessClass = string(warmness)
-	cfg.ComputerCredentialEnvelope = issueComputerCredentialEnvelope(corpusdURL, cfg.ComputerID, cfg.RealizationID, cfg.Epoch)
+	cfg.ComputerCredentialEnvelope = r.issueComputerCredentialEnvelope(cfg.ComputerID, cfg.RealizationID, cfg.Epoch)
 	if cfg.ComputerCredentialEnvelope == "" && strings.TrimSpace(corpusdURL) != "" {
 		return VMManagerConfig{}, fmt.Errorf("realization credential unavailable")
 	}
@@ -1896,7 +1905,7 @@ func (r *OwnershipRegistry) resumeCredentialIssuer(own *VMOwnership) func() (str
 	realizationID := realizationIDFor(own.VMID, epoch)
 	key := fmt.Sprintf("guest-credential-resume:%s:%d:%s", realizationID, epoch, hex.EncodeToString(nonce[:]))
 	return func() (string, error) {
-		envelope := issueComputerCredentialEnvelopeWithKey(corpusdURL, computerID, realizationID, key)
+		envelope := r.issueEnvelopeAdmitted(corpusdURL, computerID, realizationID, key)
 		if envelope == "" {
 			return "", fmt.Errorf("resume credential for %s unavailable", realizationID)
 		}
@@ -1923,7 +1932,7 @@ func (r *OwnershipRegistry) maintenanceCredentialIssuer(cfg VMManagerConfig) fun
 	computerID, realizationID := cfg.ComputerID, cfg.RealizationID
 	key := fmt.Sprintf("guest-credential-maintained:%s:%d", realizationID, cfg.Epoch)
 	return func() (string, error) {
-		envelope := issueComputerCredentialEnvelopeWithKey(corpusdURL, computerID, realizationID, key)
+		envelope := r.issueEnvelopeAdmitted(corpusdURL, computerID, realizationID, key)
 		if envelope == "" {
 			return "", fmt.Errorf("post-maintenance credential for %s unavailable", realizationID)
 		}
@@ -1980,7 +1989,15 @@ func (r *OwnershipRegistry) issueGatewayTokenForComputer(vmID, productComputerID
 	r.mu.RLock()
 	gwURL := r.gatewayURL
 	r.mu.RUnlock()
-	return issueGatewayTokenAt(gwURL, vmID, productComputerID)
+	if strings.TrimSpace(gwURL) == "" {
+		return ""
+	}
+	admission, err := r.admissionFor(productComputerID)
+	if err != nil {
+		log.Printf("vmctl: no gateway credential for VM %s: its placement does not admit a start: %v", vmID, err)
+		return ""
+	}
+	return issueGatewayTokenAtAdmitted(gwURL, vmID, productComputerID, admission)
 }
 
 // gatewayProductComputerID is the product computer id vmctl names to the
@@ -2028,7 +2045,22 @@ func (r *OwnershipRegistry) issueComputerCredentialEnvelope(computerID, realizat
 	r.mu.RLock()
 	corpusdURL := r.corpusdURL
 	r.mu.RUnlock()
-	return issueComputerCredentialEnvelope(corpusdURL, computerID, realizationID, epoch)
+	return r.issueEnvelopeAdmitted(corpusdURL, computerID, realizationID, fmt.Sprintf("guest-credential:%s:%d", realizationID, epoch))
+}
+
+// issueEnvelopeAdmitted requests an envelope bound to the epoch and site vmctl
+// admits for the computer (admissionFor). Nothing is requested for a computer
+// whose placement does not admit a start here.
+func (r *OwnershipRegistry) issueEnvelopeAdmitted(corpusdURL, computerID, realizationID, idempotencyKey string) string {
+	if strings.TrimSpace(corpusdURL) == "" || computerID == "" || realizationID == "" || idempotencyKey == "" {
+		return ""
+	}
+	admission, err := r.admissionFor(computerID)
+	if err != nil {
+		log.Printf("vmctl: no computer credential for %s: its placement does not admit a start: %v", realizationID, err)
+		return ""
+	}
+	return issueComputerCredentialEnvelopeAdmitted(corpusdURL, computerID, realizationID, idempotencyKey, admission)
 }
 
 // credentialIssueAttempts bounds issuance retries inside one realization;
@@ -2047,11 +2079,17 @@ func issueComputerCredentialEnvelope(corpusdURL, computerID, realizationID strin
 // issueComputerCredentialEnvelopeWithKey requests an envelope under an
 // explicit idempotency key, retrying transport errors and 5xx with that key.
 func issueComputerCredentialEnvelopeWithKey(corpusdURL, computerID, realizationID, idempotencyKey string) string {
+	return issueComputerCredentialEnvelopeAdmitted(corpusdURL, computerID, realizationID, idempotencyKey, placement.Admission{})
+}
+
+// issueComputerCredentialEnvelopeAdmitted is the request with the admitted
+// epoch and site in headers (a binary that does not know them ignores them).
+func issueComputerCredentialEnvelopeAdmitted(corpusdURL, computerID, realizationID, idempotencyKey string, admission placement.Admission) string {
 	if corpusdURL == "" || computerID == "" || realizationID == "" || idempotencyKey == "" {
 		return ""
 	}
 	for attempt := 1; ; attempt++ {
-		envelope, retryable := issueComputerCredentialEnvelopeOnce(corpusdURL, computerID, realizationID, idempotencyKey)
+		envelope, retryable := issueComputerCredentialEnvelopeOnce(corpusdURL, computerID, realizationID, idempotencyKey, admission)
 		if envelope != "" || !retryable || attempt >= credentialIssueAttempts {
 			return envelope
 		}
@@ -2062,7 +2100,7 @@ func issueComputerCredentialEnvelopeWithKey(corpusdURL, computerID, realizationI
 
 // issueComputerCredentialEnvelopeOnce makes one issuance request. retryable
 // is true for transport errors and 5xx; an explicit refusal is final.
-func issueComputerCredentialEnvelopeOnce(corpusdURL, computerID, realizationID, idempotencyKey string) (string, bool) {
+func issueComputerCredentialEnvelopeOnce(corpusdURL, computerID, realizationID, idempotencyKey string, admission placement.Admission) (string, bool) {
 	body, _ := json.Marshal(map[string]string{
 		"computer_id":     computerID,
 		"realization_id":  realizationID,
@@ -2077,6 +2115,7 @@ func issueComputerCredentialEnvelopeOnce(corpusdURL, computerID, realizationID, 
 	request.Header.Set("Content-Type", "application/json")
 	hostauth.MarkInternal(request)
 	hostauth.MarkIssuer(request)
+	admission.Mark(request)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		log.Printf("vmctl: computer credential request failed for %s: %v", realizationID, err)
@@ -2106,6 +2145,13 @@ func issueComputerCredentialEnvelopeOnce(corpusdURL, computerID, realizationID, 
 }
 
 func issueGatewayTokenAt(gwURL, computerID, productComputerID string) string {
+	return issueGatewayTokenAtAdmitted(gwURL, computerID, productComputerID, placement.Admission{})
+}
+
+// issueGatewayTokenAtAdmitted is issueGatewayTokenAt with the epoch and site
+// vmctl admitted. The request carries the issuer credential, which only vmctl
+// holds, as the corpusd issuance route requires.
+func issueGatewayTokenAtAdmitted(gwURL, computerID, productComputerID string, admission placement.Admission) string {
 	if gwURL == "" {
 		return ""
 	}
@@ -2134,6 +2180,7 @@ func issueGatewayTokenAt(gwURL, computerID, productComputerID string) string {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	hostauth.MarkInternal(req)
+	admission.Mark(req)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -2265,6 +2312,16 @@ func (r *OwnershipRegistry) ensureExistingGatewayCredential(vmID string) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	hostauth.MarkInternal(req)
+	// An identity the gateway does not know is imported under the epoch and
+	// site vmctl admits; a known one keeps the epoch it was issued with.
+	if product != "" {
+		admission, err := r.admissionFor(product)
+		if err != nil {
+			log.Printf("vmctl: gateway credential ensure skipped for VM %s: its placement does not admit a start: %v", vmID, err)
+			return
+		}
+		admission.Mark(req)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		log.Printf("vmctl: gateway credential ensure failed for VM %s: %v", vmID, err)

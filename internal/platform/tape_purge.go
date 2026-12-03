@@ -134,6 +134,8 @@ var tapeKeptComputerTables = []string{
 	"computer_event_heads",
 	"computer_tape_tombstones",
 	"computer_version_route_slots",
+	// vmctl's: the placement and its tombstone are never purged here.
+	"placements",
 }
 
 // TapeSweepClassCounts is the files, bytes and rows of one class: a tape

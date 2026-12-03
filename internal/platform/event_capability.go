@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 const defaultComputerCapabilityTTL = 30 * time.Minute
@@ -144,7 +145,7 @@ func (v SignedCapabilityVerifier) authorize(r *http.Request, computerID, require
 	}
 	head, err := readComputerEventHead(r.Context(), v.Store.db, computerID, false)
 	if err != nil {
-		return 0, err
+		return 0, placement.Unavailable(err)
 	}
 	if head != nil && head.CredentialRevocationEpoch != capability.RevocationEpoch {
 		return 0, fmt.Errorf("computer capability: revoked")

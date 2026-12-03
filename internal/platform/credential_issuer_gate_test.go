@@ -2,7 +2,9 @@ package platform
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -20,6 +22,9 @@ func TestCredentialIssueNeedsIssuerCredential(t *testing.T) {
 	const issuerToken = "fedcba9876543210fedcba9876543210fedcba9876543210"
 	store, root := openTestPlatformStore(t)
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-issuer-gate", placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
 	handler := hostauth.Middleware(http.HandlerFunc(NewHandler(service).HandleComputerCredentialIssue))
 	issue := func(realizationID string, issuer string) int {
 		t.Helper()

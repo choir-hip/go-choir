@@ -3,7 +3,9 @@ package gateway
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,149 +14,204 @@ import (
 )
 
 // The epoch fence in the gateway (docs/design/multi-host-2026-12-02.md,
-// station P2). A computer's model bearer records the placement epoch it was
-// issued under (AutoputerIdentity.PlacementEpoch), and every route that
-// authenticates a computer refuses a bearer whose epoch is below the
-// computer's placement at home: the copy of a computer that was moved away
-// cannot call a model, whatever its site has heard. The refusal is a 403 whose
-// error is "stale placement epoch" and whose kind is placement.RefusalCode; a
-// retry cannot clear it.
+// station P2, and its review round 1).
 //
-// The epoch of a bearer only rises with a new bearer: IssueCredential (a cold
-// boot, a rotation) stamps the placement's epoch, and the host's ensure
-// (which keeps the token across a refresh or a recovery) never raises it. So a
-// realization at a new epoch must be issued a new bearer, and the old copy's
-// bearer, still holding the old one, stays fenced.
+// A computer's model bearer records the placement epoch it was issued under
+// (AutoputerIdentity.PlacementEpoch). Every route that authenticates a computer
+// refuses a bearer whose epoch is below the computer's epoch, so the copy of a
+// computer that was moved away cannot call a model.
 //
-// Where the placement comes from: the same `placements` table vmctl writes,
-// read from the control database. A computer with no row (or an identity that
-// names no product computer) is not fenced: nothing says it moved, and vmctl
-// starts no computer that has no row. A removed computer admits no bearer.
-// When the database cannot be read, the last placement read for that computer
-// stands for placementStaleOK; past it, or with none, the call is refused as
-// a retriable 503, because a bearer that cannot be checked is not known to be
-// current.
+// The gateway does NOT read the database per call. It holds each computer's
+// current epoch in memory: loaded at start (and every placementReloadEvery, a
+// safety net against a missed push), read for the one computer at an issue, and
+// PUSHED by the mover (vmctl.FenceAndAwaitAck; POST /provider/v1/placement/fence)
+// when it bumps an epoch, which does not continue the move until the gateway
+// acknowledges. So after an acknowledged push the old copy is refused with no
+// database read, and a database outage does not touch healthy computers' model
+// calls. There is no positive cache of the database: the table only moves up.
+//
+// Until its first successful load the gateway answers a fenced call with the
+// typed, retriable 503 (never serving stale, never unfenced). A database that
+// cannot be read is never a 403: it is that 503 when the gateway has no answer
+// (not loaded, or an issue that must read the row), and it is nothing at all
+// when the gateway already holds the epoch.
+//
+// A bearer is issued only for the epoch and site the controller admitted
+// (placement.CheckAdmission against the row), and only for a computer: an
+// empty product computer id is refused on the issue and ensure routes, so no
+// route hands out a bearer that no placement can fence. Identities that
+// predate the field are kept until they expire and are counted on /health
+// (unbound_identities); the mover refuses to bump an epoch while any is live.
 
-// PlacementReader is what the fence reads placements through; *placement.Store
+// PlacementSource is what the fence reads placements through; *placement.Store
 // is one.
-type PlacementReader interface {
+type PlacementSource interface {
+	List(ctx context.Context) ([]placement.Placement, error)
 	Get(ctx context.Context, computerID string) (placement.Placement, error)
 }
 
 const (
 	// placementReadTimeout bounds one read of the control database.
 	placementReadTimeout = 2 * time.Second
-	// placementStaleOK is how long the last placement read for a computer
-	// stands while the database does not answer.
-	placementStaleOK = 10 * time.Minute
+	// placementReloadEvery is how often the table is reloaded from the
+	// database once loaded. Not a cache: a load only raises epochs.
+	placementReloadEvery = 30 * time.Second
 )
 
-// errPlacementUnavailable is a placement that could not be read and has no
-// recent answer to stand on.
-var errPlacementUnavailable = errors.New("placement could not be read; retry shortly")
+// errPlacementUnavailable is a fence that cannot answer yet.
+var errPlacementUnavailable = placement.Unavailable(errors.New("the gateway has no placement to check against yet"))
 
-type knownPlacement struct {
-	p     placement.Placement
-	found bool
-	at    time.Time
+type fenceEntry struct {
+	epoch int64
+	state string
 }
 
 // placementFenceState is the handler's fence; it is embedded so the Handler
 // literals in the constructors stay unchanged.
 type placementFenceState struct {
-	fenceReader PlacementReader
-	fenceMu     sync.Mutex
-	fenceKnown  map[string]knownPlacement
-	fenceNow    func() time.Time
+	fenceMu       sync.Mutex
+	fenceEnabled  bool
+	fenceSource   PlacementSource
+	fenceTable    map[string]fenceEntry
+	fenceLoaded   bool
+	fenceLoadedAt time.Time
+	fenceLastPush time.Time
 
 	fenceRefused     atomic.Int64
 	fenceUnavailable atomic.Int64
-	fenceUnfenced    atomic.Int64
+	fencePushes      atomic.Int64
 }
 
-// SetPlacementFence installs the placement reader. A handler without one does
-// not fence (development, or a host with no control database); /health says
-// so.
-func (h *Handler) SetPlacementFence(reader PlacementReader) {
+// EnablePlacementFence turns the fence on: from here every computer route
+// answers the typed 503 until the placements are loaded.
+func (h *Handler) EnablePlacementFence() {
 	h.fenceMu.Lock()
-	h.fenceReader = reader
-	h.fenceKnown = make(map[string]knownPlacement)
+	h.fenceEnabled = true
+	if h.fenceTable == nil {
+		h.fenceTable = make(map[string]fenceEntry)
+	}
 	h.fenceMu.Unlock()
 }
 
-func (h *Handler) fenceClock() time.Time {
-	if h.fenceNow != nil {
-		return h.fenceNow()
-	}
-	return time.Now()
+// SetPlacementSource gives the fence its database.
+func (h *Handler) SetPlacementSource(src PlacementSource) {
+	h.fenceMu.Lock()
+	h.fenceSource = src
+	h.fenceMu.Unlock()
 }
 
-// placementOf reads the placement of a product computer. found is false when
-// there is none to check against.
-func (h *Handler) placementOf(ctx context.Context, productComputerID string) (placement.Placement, bool, error) {
+// SetPlacementFence enables the fence over src and loads it once.
+func (h *Handler) SetPlacementFence(src PlacementSource) error {
+	h.EnablePlacementFence()
+	h.SetPlacementSource(src)
+	return h.LoadPlacements(context.Background())
+}
+
+func (h *Handler) fenceActive() bool {
 	h.fenceMu.Lock()
-	reader := h.fenceReader
-	h.fenceMu.Unlock()
-	if reader == nil || productComputerID == "" {
-		return placement.Placement{}, false, nil
+	defer h.fenceMu.Unlock()
+	return h.fenceEnabled
+}
+
+func (h *Handler) source() PlacementSource {
+	h.fenceMu.Lock()
+	defer h.fenceMu.Unlock()
+	return h.fenceSource
+}
+
+// mergeEntry records an epoch, never lowering one the gateway holds.
+func (h *Handler) mergeEntry(computerID string, e fenceEntry) fenceEntry {
+	h.fenceMu.Lock()
+	defer h.fenceMu.Unlock()
+	if h.fenceTable == nil {
+		h.fenceTable = make(map[string]fenceEntry)
 	}
-	readCtx, cancel := context.WithTimeout(ctx, placementReadTimeout)
+	cur, ok := h.fenceTable[computerID]
+	if !ok || e.epoch > cur.epoch || (e.epoch == cur.epoch && e.state != "") {
+		h.fenceTable[computerID] = e
+		return e
+	}
+	return cur
+}
+
+// LoadPlacements reads every placement and merges it into the table. It marks
+// the fence loaded on success; on failure the table is left as it was.
+func (h *Handler) LoadPlacements(ctx context.Context) error {
+	src := h.source()
+	if src == nil {
+		return errPlacementUnavailable
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	p, err := reader.Get(readCtx, productComputerID)
-	now := h.fenceClock()
-	switch {
-	case err == nil:
-		h.rememberPlacement(productComputerID, knownPlacement{p: p, found: true, at: now})
-		return p, true, nil
-	case errors.Is(err, placement.ErrNotFound):
-		h.rememberPlacement(productComputerID, knownPlacement{at: now})
-		return placement.Placement{}, false, nil
+	rows, err := src.List(readCtx)
+	if err != nil {
+		return placement.Unavailable(err)
+	}
+	for _, p := range rows {
+		h.mergeEntry(p.ComputerID, fenceEntry{epoch: p.Epoch, state: p.State})
 	}
 	h.fenceMu.Lock()
-	last, ok := h.fenceKnown[productComputerID]
+	h.fenceLoaded = true
+	h.fenceLoadedAt = time.Now()
 	h.fenceMu.Unlock()
-	if ok && now.Sub(last.at) <= placementStaleOK {
-		return last.p, last.found, nil
-	}
-	h.fenceUnavailable.Add(1)
-	h.bindingLogf("placement-unreadable/"+productComputerID, "gateway: placement fence: the placement of %s could not be read and none is recent: %v", productComputerID, err)
-	return placement.Placement{}, false, errPlacementUnavailable
+	return nil
 }
 
-func (h *Handler) rememberPlacement(id string, k knownPlacement) {
-	const maxKnown = 8192
-	h.fenceMu.Lock()
-	if h.fenceKnown == nil {
-		h.fenceKnown = make(map[string]knownPlacement)
+// RunPlacementFence loads the placements, retrying with backoff until the
+// first success, then reloads them every placementReloadEvery until ctx ends.
+func (h *Handler) RunPlacementFence(ctx context.Context) {
+	delay := time.Second
+	for {
+		err := h.LoadPlacements(ctx)
+		wait := placementReloadEvery
+		if err != nil {
+			log.Printf("gateway: placement fence: load failed (calls answer 503 until it succeeds): %v", err)
+			wait = delay
+			if delay < 10*time.Second {
+				delay *= 2
+			}
+		} else {
+			delay = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
-	if len(h.fenceKnown) >= maxKnown {
-		h.fenceKnown = make(map[string]knownPlacement)
-	}
-	h.fenceKnown[id] = k
-	h.fenceMu.Unlock()
 }
 
 // checkPlacementFence refuses a bearer issued under an epoch below the
-// computer's placement. identityEpoch is the identity's recorded epoch; an
-// identity from before epochs recorded none, which is epoch 1.
+// computer's. identityEpoch is the identity's recorded epoch; an identity from
+// before epochs recorded none, which is epoch 1. It reads no database unless
+// the gateway has never heard of the computer.
 func (h *Handler) checkPlacementFence(ctx context.Context, productComputerID string, identityEpoch int64) error {
-	h.fenceMu.Lock()
-	reader := h.fenceReader
-	h.fenceMu.Unlock()
-	if reader == nil {
+	if !h.fenceActive() {
 		return nil
 	}
 	if productComputerID == "" {
-		// Issued before the product computer was recorded: there is no
-		// placement to name. A cold boot re-issues it with the field.
-		h.fenceUnfenced.Add(1)
+		// An identity from before the field: kept until it expires, counted,
+		// and never created again (issue and ensure refuse an empty id).
 		return nil
 	}
-	p, found, err := h.placementOf(ctx, productComputerID)
-	if err != nil || !found {
-		return err
+	h.fenceMu.Lock()
+	loaded := h.fenceLoaded
+	entry, known := h.fenceTable[productComputerID]
+	h.fenceMu.Unlock()
+	if !loaded {
+		h.fenceUnavailable.Add(1)
+		return errPlacementUnavailable
 	}
-	if err := placement.CheckEpoch(p, identityEpoch); err != nil {
+	if !known {
+		// Not in the table after a full load: a computer placed since. Ask
+		// the database once; no row is a refusal, not "unfenced".
+		p, err := h.readPlacement(ctx, productComputerID)
+		if err != nil {
+			return err
+		}
+		entry = fenceEntry{epoch: p.Epoch, state: p.State}
+	}
+	if err := placement.CheckEpoch(placement.Placement{ComputerID: productComputerID, Epoch: entry.epoch, State: entry.state}, identityEpoch); err != nil {
 		h.fenceRefused.Add(1)
 		h.bindingLogf("stale-epoch/"+productComputerID, "gateway: placement fence: refused a bearer of %s: %v", productComputerID, err)
 		return err
@@ -162,46 +219,150 @@ func (h *Handler) checkPlacementFence(ctx context.Context, productComputerID str
 	return nil
 }
 
-// issueEpochFor is the epoch a bearer issued now for productComputerID is
-// stamped with: the placement's. 0 stamps nothing (no fence, no row, no
-// product computer). A removed computer is issued nothing.
-func (h *Handler) issueEpochFor(ctx context.Context, productComputerID string) (int64, error) {
-	p, found, err := h.placementOf(ctx, productComputerID)
-	if err != nil || !found {
+// readPlacement reads one computer's row from the database (a miss in the
+// table, or an issue) and merges it. No row is a placement.MissingError; an
+// unreadable database is the unavailable error.
+func (h *Handler) readPlacement(ctx context.Context, computerID string) (placement.Placement, error) {
+	src := h.source()
+	if src == nil {
+		h.fenceUnavailable.Add(1)
+		return placement.Placement{}, errPlacementUnavailable
+	}
+	readCtx, cancel := context.WithTimeout(ctx, placementReadTimeout)
+	defer cancel()
+	p, err := src.Get(readCtx, computerID)
+	switch {
+	case errors.Is(err, placement.ErrNotFound):
+		return placement.Placement{}, &placement.MissingError{ComputerID: computerID}
+	case err != nil:
+		h.fenceUnavailable.Add(1)
+		h.bindingLogf("placement-unreadable/"+computerID, "gateway: placement fence: the placement of %s could not be read: %v", computerID, err)
+		return placement.Placement{}, placement.Unavailable(err)
+	}
+	h.mergeEntry(computerID, fenceEntry{epoch: p.Epoch, state: p.State})
+	return p, nil
+}
+
+// issueEpochFor is the epoch a bearer is stamped with: the epoch the
+// controller ADMITTED, after home has checked it against the placement (row
+// present, epoch equal, site equal, a state that allows a start; no admission
+// only at epoch 1, for a vmctl from before the fence). Nothing is read from the
+// placement to decide what to stamp. With no fence (development) the admitted
+// epoch is stamped unchecked, or none.
+func (h *Handler) issueEpochFor(ctx context.Context, productComputerID string, adm placement.Admission) (int64, error) {
+	if !h.fenceActive() {
+		if adm.Present {
+			return adm.Epoch, nil
+		}
+		return 0, nil
+	}
+	p, err := h.readPlacement(ctx, productComputerID)
+	var missing *placement.MissingError
+	found := !errors.As(err, &missing)
+	if err != nil && found {
 		return 0, err
 	}
-	if err := placement.CheckEpoch(p, p.Epoch); err != nil {
+	p.ComputerID = productComputerID
+	if err := placement.CheckAdmission(p, found, adm); err != nil {
 		return 0, err
+	}
+	if adm.Present {
+		return adm.Epoch, nil
 	}
 	return p.Epoch, nil
 }
 
+// HandlePlacementFence handles POST /provider/v1/placement/fence: the mover
+// tells the gateway a computer's epoch (and state) was bumped, and waits for
+// the answer, which holds the epoch the gateway now has. Host-internal callers
+// only (the other credential routes' gate). It never lowers an epoch.
+func (h *Handler) HandlePlacementFence(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeGatewayJSON(w, http.StatusMethodNotAllowed, ErrorResponse{Error: "method not allowed"})
+		return
+	}
+	if !isAuthorizedCredentialCaller(r) {
+		writeGatewayJSON(w, http.StatusForbidden, ErrorResponse{Error: "access denied"})
+		return
+	}
+	if !h.fenceActive() {
+		writeGatewayJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "placement fence is not active"})
+		return
+	}
+	var req struct {
+		ComputerID string `json:"computer_id"`
+		Epoch      int64  `json:"epoch"`
+		State      string `json:"state"`
+	}
+	if err := h.decodeBody(w, r, bodyRouteOperator, "host", &req, false); err != nil {
+		if status, ok := bodyRefusal(w, err); ok {
+			writeGatewayJSON(w, status, ErrorResponse{Error: err.Error()})
+			return
+		}
+		writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request body"})
+		return
+	}
+	id := strings.TrimSpace(req.ComputerID)
+	if !validProductComputerID(id) || req.Epoch < placement.LegacyEpoch {
+		writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "a computer id and an epoch of at least 1 are required"})
+		return
+	}
+	held := h.mergeEntry(id, fenceEntry{epoch: req.Epoch, state: strings.TrimSpace(req.State)})
+	h.fenceMu.Lock()
+	h.fenceLastPush = time.Now()
+	h.fenceMu.Unlock()
+	h.fencePushes.Add(1)
+	log.Printf("gateway: placement fence: %s is at epoch %d", id, held.epoch)
+	writeGatewayJSON(w, http.StatusOK, map[string]any{"computer_id": id, "epoch": held.epoch})
+}
+
 type placementFenceHealth struct {
-	Active      bool  `json:"active"`
-	Refused     int64 `json:"refused"`
-	Unavailable int64 `json:"unavailable"`
-	// Unfenced counts calls whose identity names no product computer.
-	Unfenced int64 `json:"unfenced_identities"`
+	Active      bool       `json:"active"`
+	Loaded      bool       `json:"loaded"`
+	LoadedAt    *time.Time `json:"loaded_at,omitempty"`
+	EpochsKnown int        `json:"epochs_known"`
+	LastPush    *time.Time `json:"last_push,omitempty"`
+	Pushes      int64      `json:"pushes"`
+	Refused     int64      `json:"refused"`
+	Unavailable int64      `json:"unavailable"`
+	// UnboundIdentities counts live identities that name no product computer:
+	// they predate the field, no placement can fence them, and none can be
+	// created now. The mover refuses to bump an epoch while any is live.
+	UnboundIdentities int `json:"unbound_identities"`
 }
 
 func (h *Handler) placementFenceHealth() *placementFenceHealth {
 	h.fenceMu.Lock()
-	active := h.fenceReader != nil
+	out := &placementFenceHealth{Active: h.fenceEnabled, Loaded: h.fenceLoaded, EpochsKnown: len(h.fenceTable)}
+	if !h.fenceLoadedAt.IsZero() {
+		t := h.fenceLoadedAt
+		out.LoadedAt = &t
+	}
+	if !h.fenceLastPush.IsZero() {
+		t := h.fenceLastPush
+		out.LastPush = &t
+	}
 	h.fenceMu.Unlock()
-	return &placementFenceHealth{Active: active, Refused: h.fenceRefused.Load(), Unavailable: h.fenceUnavailable.Load(), Unfenced: h.fenceUnfenced.Load()}
+	out.Pushes = h.fencePushes.Load()
+	out.Refused = h.fenceRefused.Load()
+	out.Unavailable = h.fenceUnavailable.Load()
+	out.UnboundIdentities = h.registry.UnboundLive()
+	return out
 }
 
 // fenceFailure maps a fence refusal to its answer; ok is false for any other
-// error.
+// error. The bodies are the typed ones of internal/placement: a code and a
+// reason, no epoch, no computer.
 func fenceFailure(err error) (status int, retryAfter string, body ErrorResponse, ok bool) {
-	var stale *placement.StaleEpochError
-	switch {
-	case errors.As(err, &stale):
-		return http.StatusForbidden, "", ErrorResponse{Error: placement.ErrStalePlacementEpoch.Error(), Kind: placement.RefusalCode}, true
-	case errors.Is(err, errPlacementUnavailable):
-		return http.StatusServiceUnavailable, bindingRetryAfter, ErrorResponse{Error: errPlacementUnavailable.Error()}, true
+	wire := placement.RefusalWire(err)
+	if wire.Code == "" {
+		return 0, "", ErrorResponse{}, false
 	}
-	return 0, "", ErrorResponse{}, false
+	status = placement.RefusalStatus(err)
+	if status == http.StatusServiceUnavailable {
+		retryAfter = bindingRetryAfter
+	}
+	return status, retryAfter, ErrorResponse{Error: wire.Error, Kind: wire.Code, Reason: wire.Reason}, true
 }
 
 // writeFenceRefusal answers a fence refusal and reports whether err was one.

@@ -69,22 +69,28 @@ func CheckEpoch(p Placement, presented int64) error {
 	return nil
 }
 
-// RefusalBody is what a stale-epoch refusal looks like on the wire. It names
-// the computer and both epochs, which the writer already holds or may learn.
+// Reasons, in a refusal body. The first is what a snapshot-resumed guest at an
+// older epoch sees (design W1: a warm move must re-issue its credentials at
+// the admitted epoch on resume).
+const (
+	ReasonCredentialBehind = "credential epoch behind placement; re-issue required"
+	ReasonRemoved          = "computer removed"
+)
+
+// RefusalBody is what a refusal looks like on the wire. It carries a code and
+// a reason and nothing a caller could use to read the placement: no epoch, no
+// computer, no site.
 type RefusalBody struct {
-	Error          string `json:"error"`
-	Code           string `json:"code"`
-	ComputerID     string `json:"computer_id,omitempty"`
-	PresentedEpoch int64  `json:"presented_epoch,omitempty"`
-	CurrentEpoch   int64  `json:"current_epoch,omitempty"`
+	Error  string `json:"error"`
+	Code   string `json:"code"`
+	Reason string `json:"reason,omitempty"`
 }
 
-// StaleEpochWire returns the body for err, or the zero value when err is not
-// a stale-epoch refusal.
+// StaleEpochWire is RefusalWire for a stale-epoch refusal only.
 func StaleEpochWire(err error) RefusalBody {
 	var stale *StaleEpochError
 	if !errors.As(err, &stale) {
 		return RefusalBody{}
 	}
-	return RefusalBody{Error: ErrStalePlacementEpoch.Error(), Code: RefusalCode, ComputerID: stale.ComputerID, PresentedEpoch: stale.Presented, CurrentEpoch: stale.Current}
+	return RefusalWire(err)
 }

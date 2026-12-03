@@ -2436,11 +2436,13 @@ in
     startLimitBurst = 10;
     description = "go-choir Gateway Service";
     wantedBy = [ "multi-user.target" ];
-    # The epoch fence reads placements from the control database (station P2);
-    # ordered after it, not requiring it: with the database down the fence
-    # refuses calls as a retriable 503 and the gateway stays up.
+    # The epoch fence loads the placements from the control database at start
+    # (station P2): ordered after it and requiring it, as corpusd is. Until the
+    # first load succeeds every computer route answers the typed, retriable 503,
+    # never an unfenced call and never a stale one.
     after = [ "network-online.target" "searx.service" ] ++ pgClientAfter;
     wants = [ "network-online.target" "searx.service" ];
+    requires = [ "postgresql.service" ];
     serviceConfig = commonServiceHardening // {
       ExecStart = "${serviceExec "gateway" goChoirPackages.gateway}";
       Restart = "on-failure";

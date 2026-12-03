@@ -12,6 +12,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/dbcred"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 type Store struct {
@@ -253,6 +254,13 @@ func (s *Store) Bootstrap(ctx context.Context) error {
 	}
 	if _, err := s.db.ExecContext(ctx, computerEventSchemaDDL); err != nil {
 		return fmt.Errorf("platform store: bootstrap computer event schema: %w", err)
+	}
+	// The placements the epoch fence reads (internal/placement; vmctl is their
+	// only writer). Created here too, idempotently and without touching a row,
+	// so a corpusd that starts before vmctl finds the table and a missing
+	// relation afterwards is an outage, not "no placement".
+	if err := placement.NewStore(s.db).EnsureSchema(ctx); err != nil {
+		return fmt.Errorf("platform store: bootstrap placements schema: %w", err)
 	}
 	if err := s.ensureFreshReceiptIndex(ctx); err != nil {
 		return fmt.Errorf("platform store: bootstrap receipt index: %w", err)

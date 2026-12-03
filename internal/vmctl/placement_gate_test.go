@@ -420,10 +420,10 @@ type hookGate struct {
 	ensureAlls  int
 }
 
-func (g *hookGate) Admit(ctx context.Context, id string) error {
+func (g *hookGate) Admit(ctx context.Context, id string) (placement.Placement, error) {
 	if g.onAdmit != nil {
 		if err := g.onAdmit(id); err != nil {
-			return err
+			return placement.Placement{}, err
 		}
 	}
 	return g.PlacementGate.Admit(ctx, id)

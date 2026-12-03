@@ -153,8 +153,10 @@ func ResolveSiteID(env string) string {
 
 // PlacementGate is what the registry asks about placements.
 type PlacementGate interface {
-	// Admit returns nil only if the computer's placement names this site.
-	Admit(ctx context.Context, computerID string) error
+	// Admit returns the computer's placement only if it names this site and
+	// allows a start. The epoch and site it returns are what the issuer binds
+	// every credential it mints for this start to (admission.go).
+	Admit(ctx context.Context, computerID string) (placement.Placement, error)
 	// Ensure places a computer with no row on this site at epoch 1.
 	Ensure(ctx context.Context, computerID string) error
 	// EnsureAll is Ensure for many computers; it returns the rows written.
@@ -174,23 +176,23 @@ func NewStorePlacementGate(store *placement.Store, siteID string) *StorePlacemen
 	return &StorePlacementGate{store: store, siteID: siteID}
 }
 
-func (g *StorePlacementGate) Admit(ctx context.Context, computerID string) error {
+func (g *StorePlacementGate) Admit(ctx context.Context, computerID string) (placement.Placement, error) {
 	p, err := g.store.Get(ctx, computerID)
 	switch {
 	case errors.Is(err, placement.ErrNotFound):
-		return &PlacementRefusal{ComputerID: computerID, Reason: "no placement row exists for it, so nothing proves no other site runs it (site " + g.siteID + ")"}
+		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: "no placement row exists for it, so nothing proves no other site runs it (site " + g.siteID + ")"}
 	case err != nil:
-		return fmt.Errorf("%w: %v", errPlacementUnavailable, err)
+		return placement.Placement{}, fmt.Errorf("%w: %v", errPlacementUnavailable, err)
 	}
 	switch {
 	case p.State == placement.StateRemoved:
-		return &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement is removed (epoch %d)", p.Epoch)}
+		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement is removed (epoch %d)", p.Epoch)}
 	case p.SiteID != g.siteID:
-		return &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement names site %s at epoch %d; this host is %s", p.SiteID, p.Epoch, g.siteID)}
+		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement names site %s at epoch %d; this host is %s", p.SiteID, p.Epoch, g.siteID)}
 	case p.State == placement.StateRecovering:
-		return &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement at epoch %d is recovering", p.Epoch)}
+		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement at epoch %d is recovering", p.Epoch)}
 	}
-	return nil
+	return p, nil
 }
 
 func (g *StorePlacementGate) Ensure(ctx context.Context, computerID string) error {
@@ -242,7 +244,31 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 	if computerID == "" {
 		return &PlacementRefusal{ComputerID: vmID, Reason: "the VM has no computer in the ownership registry"}
 	}
-	return retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error { return gate.Admit(ctx, computerID) })
+	return retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error { _, err := gate.Admit(ctx, computerID); return err })
+}
+
+// admissionFor is what vmctl, the placements' single writer and home's issuer,
+// admits for a start of computerID on this host: the epoch and the site of its
+// placement, read by the same gate that guards spawnClaimed. Every credential
+// minted for the start (the tape capability envelope, the gateway bearer) is
+// bound to them and to nothing home reads at mint time, and home refuses a
+// mismatch. With no gate (development) nothing is admitted and nothing is
+// bound. A refusal or an unreadable database mints nothing.
+func (r *OwnershipRegistry) admissionFor(computerID string) (placement.Admission, error) {
+	gate := r.placementGateHandle()
+	if gate == nil {
+		return placement.Admission{}, nil
+	}
+	var admitted placement.Placement
+	err := retryPlacement(context.Background(), r.hostStopping.Load, "admit credentials of "+computerID, func(ctx context.Context) error {
+		p, err := gate.Admit(ctx, computerID)
+		admitted = p
+		return err
+	})
+	if err != nil {
+		return placement.Admission{}, err
+	}
+	return placement.Admission{Present: true, Epoch: admitted.Epoch, Site: admitted.SiteID}, nil
 }
 
 // ensurePlacementFor places a computer that is about to boot for the first
