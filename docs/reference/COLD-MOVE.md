@@ -82,10 +82,12 @@ Placeholders: `<site>` the site id (for example `node-a`, never `node-b`);
 4. **The site's relay key id**, on the site: `siterelay key-id
    /var/lib/go-choir/site/site-signing-key.pub` (the binary is `system.build.siterelay`
    of the site's configuration) prints `<key-id>`; keep it.
-5. **Enrol it on home** (the row starts `joining`):
+5. **Enrol it on home** (the row starts `joining`). Set `EP` in the shell first to
+   the site's endpoint (`http://` then the site's tunnel address, a colon, its vmctl
+   port):
    ```
    curl -s -X POST -H "X-Choir-Internal-Token: $TOKEN" \
-     -d '{"site_id":"<site>","host_key_id":"<key-id>","endpoint":"http://<site-tunnel-addr>:<vmctl-port>","arch":"x86_64","backend":"firecracker","capacity":"{\"guests\":8}"}' \
+     -d '{"site_id":"<site>","host_key_id":"<key-id>","endpoint":"'"$EP"'","arch":"x86_64","backend":"firecracker","capacity":"{\"guests\":8}"}' \
      http://127.0.0.1:8083/internal/vmctl/sites
    curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/internal/vmctl/sites
    ```
