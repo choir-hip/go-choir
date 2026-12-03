@@ -32,7 +32,9 @@ func TestCheckAdmission(t *testing.T) {
 		want  string // "" ok, else the error class
 	}{
 		{"current epoch and site", placed(2, "node-a", StatePlaced), true, Admission{Present: true, Epoch: 2, Site: "node-a"}, ""},
-		{"moving admits the source", placed(1, "node-b", StateMoving), true, Admission{Present: true, Epoch: 1, Site: "node-b"}, ""},
+		{"moving refuses the source (station M5: it is fenced from the moment the row says moving)", placed(2, "node-b", StateMoving), true, Admission{Present: true, Epoch: 2, Site: "node-b"}, "state"},
+		{"moving admits the target at the moving epoch", Placement{ComputerID: "c", SiteID: "node-b", Epoch: 2, State: StateMoving, TargetSiteID: "node-a"}, true, Admission{Present: true, Epoch: 2, Site: "node-a"}, ""},
+		{"moving refuses the target at another epoch", Placement{ComputerID: "c", SiteID: "node-b", Epoch: 2, State: StateMoving, TargetSiteID: "node-a"}, true, Admission{Present: true, Epoch: 1, Site: "node-a"}, "stale"},
 		{"behind", placed(3, "node-a", StatePlaced), true, Admission{Present: true, Epoch: 2, Site: "node-a"}, "stale"},
 		{"ahead", placed(2, "node-a", StatePlaced), true, Admission{Present: true, Epoch: 3, Site: "node-a"}, "stale"},
 		{"other site", placed(2, "node-a", StatePlaced), true, Admission{Present: true, Epoch: 2, Site: "node-b"}, "site"},
@@ -122,15 +124,15 @@ func CheckEpochForTest() error {
 }
 
 // CheckStart is the one predicate for "a start on site S at this epoch may be
-// issued credentials": placed and moving on the placement's own site, nothing
-// else.
+// issued credentials": placed on the placement's own site, or moving and the
+// site is the move's target; nothing else (the source of a move is refused).
 func TestCheckStartTable(t *testing.T) {
 	for _, tc := range []struct {
 		state, site string
 		want        string
 	}{
 		{StatePlaced, "node-b", ""},
-		{StateMoving, "node-b", ""},
+		{StateMoving, "node-b", "state"},
 		{StateRecovering, "node-b", "state"},
 		{StateRemoved, "node-b", "stale"},
 		{StatePlaced, "node-a", "site"},
@@ -161,6 +163,22 @@ func TestCheckStartTable(t *testing.T) {
 		if (CheckAdmission(p, true, adm) == nil) != (tc.want == "") {
 			t.Errorf("CheckAdmission and CheckStart disagree for %s on %s", tc.state, tc.site)
 		}
+	}
+}
+
+// The target of a move may start at the moving epoch; no other site may.
+func TestCheckStartMovingAdmitsOnlyTheTarget(t *testing.T) {
+	p := Placement{ComputerID: "c", SiteID: "node-b", Epoch: 2, State: StateMoving, TargetSiteID: "node-a"}
+	if err := CheckStart(p, "node-a"); err != nil {
+		t.Fatalf("the target is refused: %v", err)
+	}
+	var state *StartNotAllowedError
+	if err := CheckStart(p, "node-b"); !errors.As(err, &state) {
+		t.Fatalf("the source is not refused as not-allowed: %v", err)
+	}
+	var site *SiteMismatchError
+	if err := CheckStart(p, "node-c"); !errors.As(err, &site) {
+		t.Fatalf("a third site is not refused as a mismatch: %v", err)
 	}
 }
 

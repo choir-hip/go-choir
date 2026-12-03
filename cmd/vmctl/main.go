@@ -310,7 +310,7 @@ func main() {
 		}
 		handler.SetRouteAuthority(authority)
 		handler.SetPlacements(placementStore, siteID)
-		installHostGuard(registry)
+		setUpColdMove(handler, registry, placementStore, siteID, installHostGuard(registry))
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {
 		log.Printf("vmctl: ComputerVersion route authority unavailable (CHOIR_PG_CONTROL_DSN is not configured); no placement gate: computers start without a placement (development only; deployed hosts always have the control database)")

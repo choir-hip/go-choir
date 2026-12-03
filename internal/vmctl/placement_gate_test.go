@@ -1142,7 +1142,14 @@ func TestPlacementResolveAnswersPlacedElsewhereForAnotherSiteMovingAndRecovering
 		{"node-a", placement.StatePlaced, ""},
 		{"node-a", placement.StateRecovering, ""},
 	} {
-		moved, err := f.store.Move(context.Background(), id, cur.Epoch, step.site, step.state, step.target, "test")
+		var moved placement.Placement
+		var err error
+		if cur.State == placement.StateMoving {
+			// A moving row is overwritten by nothing but the move's own completion.
+			moved, err = f.store.CompleteMove(context.Background(), id, cur.Epoch, step.site, "test", "")
+		} else {
+			moved, err = f.store.Move(context.Background(), id, cur.Epoch, step.site, step.state, step.target, "test")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

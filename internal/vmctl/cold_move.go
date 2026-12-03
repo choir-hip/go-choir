@@ -1,0 +1,1159 @@
+package vmctl
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/placement"
+)
+
+// The cold move (station M5, docs/design/multi-host-2026-12-02.md, section 3):
+// a computer's realization is replaced by one on another site, by an OPERATOR-
+// STEPPED procedure. Three rounds of review of an automatic one (rollback,
+// recovery, resolver, retries) kept finding interleavings, so nothing here
+// decides on its own:
+//
+//   - `move` runs FORWARD only. Any failure or doubt at any step stops, writes the
+//     step and the kind to the placement row (stuck "<kind>@<step>"), and leaves
+//     everything as it is. Nothing is undone, retried or resolved by the mover.
+//   - A crash leaves the row as it is. At start vmctl re-makes the image holds
+//     (the host controller does) and reports the rows that need an operator
+//     (ReportStuck); it acts on none.
+//   - Two explicit operator acts on a move, each ONE guarded procedure that names
+//     the computer and the row epoch it expects and re-reads the row before every
+//     step, aborting if it changed: `resume` (forward again from the recorded
+//     step, every step before it verified again) and `abandon` (the rollback: the
+//     tape head equal to the recorded one or refuse; claim by compare-and-swap;
+//     stop the target and prove it down; the gateway's acknowledgement; the image
+//     back; the source started).
+//
+// The row is the only authority. The steps:
+//
+//	preflight   target active, room, release, fence ready (no row change)
+//	hold        ONE host operation on the source under its gate: stop, prove down, the
+//	            floor, the image aside (HostController.QuiesceAndHold)
+//	checksum    two equal samples of the image checksum and the tape head
+//	mark_moving BeginMove: placed -> moving at epoch+1 (fences the source)
+//	route_lag   RouteLagBound from the write
+//	copy        resumable, the source's checksum known before the first byte
+//	start       the target, cold, at the moving epoch, credentials minted for it
+//	verify      the target's image against the source's, and its health
+//	complete    CompleteMove: placed on the target at the SAME epoch
+//	supersede   the source's image marked left behind
+//	receipt     a report, never state
+const (
+	StepPreflight  = "preflight"
+	StepHold       = "hold"
+	StepChecksum   = "checksum"
+	StepMarkMoving = "mark_moving"
+	StepRouteLag   = "route_lag"
+	StepCopy       = "copy"
+	StepStart      = "start"
+	StepVerify     = "verify"
+	StepComplete   = "complete"
+	StepSupersede  = "supersede"
+	StepReceipt    = "receipt"
+)
+
+// MoveSteps lists the steps in order.
+var MoveSteps = []string{StepPreflight, StepHold, StepChecksum, StepMarkMoving, StepRouteLag, StepCopy, StepStart, StepVerify, StepComplete, StepSupersede, StepReceipt}
+
+var (
+	ErrMoveInFlight  = errors.New("a move of this computer is already in flight")
+	ErrAlreadyPlaced = errors.New("the computer is already placed on the target site")
+	ErrPreflight     = errors.New("the target site cannot take the computer")
+	// ErrMoveStuck: the row says a move is stuck or in flight; the operator resumes
+	// or abandons it, a new move does not start over it.
+	ErrMoveStuck = errors.New("the computer's last move is stuck or unfinished: resume or abandon it")
+	// ErrRowChanged: the row is not what the operator named or what the procedure
+	// last saw; nothing was done.
+	ErrRowChanged = errors.New("the placement row is not what was expected; nothing was done")
+	// ErrNothingToDo: the row is in no state this act applies to.
+	ErrNothingToDo = errors.New("the placement row is in no state this act applies to")
+	// errUnverifiable: nothing could be compared, so nothing is accepted.
+	errUnverifiable = errors.New("the image on the target cannot be compared with the source's")
+)
+
+// MoveEndpoint is one site as the mover sees it: home's own host, or a site's
+// vmctl over the tunnel. Both are adapters over HostController.
+type MoveEndpoint interface {
+	SiteID() string
+	// MintsOwnCredentials is true for home's own host, whose start mints through
+	// the registry and its placement gate.
+	MintsOwnCredentials() bool
+	Preflight(ctx context.Context, c MoveComputer, placementEpoch int64, need PreflightNeed) (PreflightResult, error)
+	Status(ctx context.Context, c MoveComputer, placementEpoch int64) (EndpointStatus, error)
+	// QuiesceAndHold is the one host operation: stop, prove down, floor, image aside.
+	QuiesceAndHold(ctx context.Context, c MoveComputer, placementEpoch, moveEpoch int64, allowBusy bool) (ImageInfo, error)
+	Checksum(ctx context.Context, c MoveComputer, placementEpoch int64) (string, error)
+	ReadChunk(ctx context.Context, c MoveComputer, placementEpoch, off int64, n int) (data []byte, hole bool, length int, err error)
+	ImageReceived(ctx context.Context, c MoveComputer, placementEpoch, size int64) (int64, error)
+	WriteChunk(ctx context.Context, c MoveComputer, placementEpoch, size, off int64, data []byte, hole bool, n int64) error
+	FinishImage(ctx context.Context, c MoveComputer, placementEpoch, size int64, sha string) error
+	Start(ctx context.Context, spec StartSpec) error
+	// Stop returns nil only when the computer is PROVEN not running, and (on a
+	// site) the endpoint has recorded that nothing at this epoch or below starts
+	// there again. It never reaches a copy admitted at a newer epoch.
+	Stop(ctx context.Context, c MoveComputer, placementEpoch int64) error
+	Supersede(ctx context.Context, c MoveComputer, moveEpoch int64) error
+	Restore(ctx context.Context, c MoveComputer, moveEpoch int64) error
+}
+
+// MoveTape reads the tape head of a computer.
+type MoveTape interface {
+	Head(ctx context.Context, c MoveComputer) (string, error)
+}
+
+// CredentialMinter mints, at home, the credentials a remote start carries.
+type CredentialMinter interface {
+	Mint(ctx context.Context, c MoveComputer, bootEpoch int64, adm placement.Admission) (gatewayToken, envelope string, err error)
+}
+
+// MoveRequest is an operator's request to move.
+type MoveRequest struct {
+	ComputerID   string
+	TargetSite   string
+	AllowBusy    bool // the owner's explicit act: move a busy computer
+	GuestRelease string
+}
+
+// StepTiming is one step's wall time.
+type StepTiming struct {
+	Step      string    `json:"step"`
+	StartedAt time.Time `json:"started_at"`
+	Millis    int64     `json:"millis"`
+	Detail    string    `json:"detail,omitempty"`
+}
+
+// MoveReceipt is the continuity report of a move. It is a report: nothing reads
+// it back to decide anything, and one that cannot be saved loses nothing.
+type MoveReceipt struct {
+	MoveID     string `json:"move_id"`
+	ComputerID string `json:"computer_id"`
+	Source     string `json:"source_site"`
+	Target     string `json:"target_site"`
+	Outcome    string `json:"outcome"` // in_progress | moved | stuck | abandoned
+	Error      string `json:"error,omitempty"`
+
+	EpochBefore int64 `json:"epoch_before"`
+	EpochMoving int64 `json:"epoch_moving"`
+	EpochFinal  int64 `json:"epoch_final"`
+
+	HeadBefore string `json:"tape_head_before"`
+	HeadAfter  string `json:"tape_head_after,omitempty"`
+
+	ImageBytes        int64  `json:"image_bytes"`
+	ImageSHA256Source string `json:"image_sha256_source"`
+	ImageSHA256Target string `json:"image_sha256_target,omitempty"`
+
+	TargetBootEpoch int64        `json:"target_boot_epoch,omitempty"`
+	Steps           []StepTiming `json:"steps"`
+	Warnings        []string     `json:"warnings,omitempty"`
+	StartedAt       time.Time    `json:"started_at"`
+	FinishedAt      time.Time    `json:"finished_at,omitempty"`
+	// PausedMillis is from the row saying moving to the row saying placed on the
+	// target: how long the proxy held.
+	PausedMillis int64 `json:"paused_millis,omitempty"`
+}
+
+// ReceiptSink keeps the report of a move.
+type ReceiptSink interface {
+	Save(r MoveReceipt) error
+	Load(computerID string) (MoveReceipt, bool, error)
+}
+
+// MoveFailure is a step that did not complete; the row says where and why.
+type MoveFailure struct {
+	Step string
+	Err  error
+}
+
+func (e *MoveFailure) Error() string {
+	return fmt.Sprintf("the move stopped at %s and is stuck (nothing was undone; resume or abandon it): %v", e.Step, e.Err)
+}
+func (e *MoveFailure) Unwrap() error { return e.Err }
+
+// Mover is the home's driver of cold moves.
+type Mover struct {
+	Store     *placement.Store
+	Fence     *FenceClient
+	Endpoints func(siteID string) (MoveEndpoint, error)
+	Tape      MoveTape
+	Minter    CredentialMinter
+	Receipts  ReceiptSink
+	Computer  func(ctx context.Context, computerID string) (MoveComputer, error)
+
+	// RouteLag is the wait after `moving` is written (placement.RouteLagBound).
+	RouteLag time.Duration
+	// HealthDeadline bounds the wait for the target's guest to be healthy.
+	HealthDeadline time.Duration
+	// SettleInterval is the pause between the two quiet samples of the hold.
+	SettleInterval time.Duration
+	Sleep          func(ctx context.Context, d time.Duration) error
+	Now            func() time.Time
+	Logf           func(format string, args ...any)
+
+	// hook is a test's crash: called after each step completes; a non-nil error
+	// ends the call as a crash would (nothing written, nothing cleaned up).
+	hook func(step string) error
+
+	mu       sync.Mutex
+	inflight map[string]bool
+}
+
+func (m *Mover) logf(format string, args ...any) {
+	if m.Logf != nil {
+		m.Logf(format, args...)
+		return
+	}
+	log.Printf("vmctl: cold move: "+format, args...)
+}
+
+func (m *Mover) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
+	}
+	return time.Now()
+}
+
+func (m *Mover) sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	if m.Sleep != nil {
+		return m.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (m *Mover) routeLag() time.Duration {
+	if m.RouteLag > 0 {
+		return m.RouteLag
+	}
+	return placement.RouteLagBound
+}
+
+func (m *Mover) settleInterval() time.Duration {
+	if m.SettleInterval > 0 {
+		return m.SettleInterval
+	}
+	return 2 * time.Second
+}
+
+func (m *Mover) healthDeadline() time.Duration {
+	if m.HealthDeadline > 0 {
+		return m.HealthDeadline
+	}
+	return 3 * time.Minute
+}
+
+// begin and end keep one act on a computer at a time IN THIS PROCESS; the row's
+// compare-and-swaps are what keep two processes apart.
+func (m *Mover) begin(computerID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inflight == nil {
+		m.inflight = make(map[string]bool)
+	}
+	if m.inflight[computerID] {
+		return false
+	}
+	m.inflight[computerID] = true
+	return true
+}
+
+func (m *Mover) end(computerID string) {
+	m.mu.Lock()
+	delete(m.inflight, computerID)
+	m.mu.Unlock()
+}
+
+// InFlight reports whether an act on the computer runs in this process.
+func (m *Mover) InFlight(computerID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inflight[computerID]
+}
+
+// moveRun is one act's working state.
+type moveRun struct {
+	m        *Mover
+	c        MoveComputer
+	req      MoveRequest
+	src, dst MoveEndpoint
+	rc       MoveReceipt
+	row      placement.Placement // the row as this act last wrote or read it
+	crashed  bool
+}
+
+func newMoveID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// The row's reason carries what a decision needs without any receipt:
+// "move:<id> head:<tape head before>" while moving; an abandon adds
+// " rolled:back target:<site>"; a completed move says " done source:<site>".
+func movingReason(id, head string) string { return "move:" + id + " head:" + encodeHead(head) }
+
+// An empty tape head is a head ("recorded and empty"), not the absence of one:
+// it is stored as "@empty", and a row with no head field at all has none.
+func encodeHead(h string) string {
+	if h == "" {
+		return "@empty"
+	}
+	return h
+}
+
+func reasonField(reason, key string) string {
+	for _, f := range strings.Fields(reason) {
+		if strings.HasPrefix(f, key+":") {
+			return strings.TrimPrefix(f, key+":")
+		}
+	}
+	return ""
+}
+
+// reasonHead is the tape head a row's reason recorded, and whether it recorded one.
+func reasonHead(reason string) (string, bool) {
+	switch v := reasonField(reason, "head"); v {
+	case "":
+		return "", false
+	case "@empty":
+		return "", true
+	default:
+		return v, true
+	}
+}
+
+func moveIDOf(reason string) string {
+	const p = "move:"
+	if len(reason) > len(p) && reason[:len(p)] == p {
+		id := reason[len(p):]
+		if i := strings.IndexByte(id, ' '); i >= 0 {
+			return id[:i]
+		}
+		return id
+	}
+	return ""
+}
+
+func abandonReason(moveID, head string, headRecorded bool, target string) string {
+	h := ""
+	if headRecorded {
+		h = " head:" + encodeHead(head)
+	}
+	return "move:" + moveID + " rolled:back" + h + " target:" + target
+}
+
+// ---- the operator's three acts ---------------------------------------------------
+
+func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placement, MoveComputer, func(), error) {
+	if computerID == "" {
+		return placement.Placement{}, MoveComputer{}, nil, errors.New("a computer is required")
+	}
+	if !m.begin(computerID) {
+		return placement.Placement{}, MoveComputer{}, nil, ErrMoveInFlight
+	}
+	p, err := m.Store.Get(ctx, computerID)
+	if err != nil {
+		m.end(computerID)
+		return placement.Placement{}, MoveComputer{}, nil, fmt.Errorf("read placement: %w", err)
+	}
+	c, err := m.Computer(ctx, computerID)
+	if err != nil {
+		m.end(computerID)
+		return placement.Placement{}, MoveComputer{}, nil, fmt.Errorf("find computer: %w", err)
+	}
+	return p, c, func() { m.end(computerID) }, nil
+}
+
+// Move starts a move, forward only. It refuses a row that is moving or says it
+// is stuck: those are resumed or abandoned, not started over.
+func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveReceipt, error) {
+	if req.TargetSite == "" {
+		return MoveReceipt{}, errors.New("a target site is required")
+	}
+	p, c, done, err := m.enter(ctx, req.ComputerID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	defer done()
+	if p.State == placement.StateMoving || p.Stuck != "" {
+		return MoveReceipt{}, fmt.Errorf("%w (%s, %s)", ErrMoveStuck, p.State, p.Stuck)
+	}
+	if p.State != placement.StatePlaced {
+		return MoveReceipt{}, fmt.Errorf("the placement is %s: no move", p.State)
+	}
+	if p.SiteID == req.TargetSite {
+		return MoveReceipt{}, ErrAlreadyPlaced // a move to where it is is not a move
+	}
+	if _, err := m.Store.Site(ctx, req.TargetSite); err != nil {
+		return MoveReceipt{}, fmt.Errorf("%w: target site %q: %v", ErrPreflight, req.TargetSite, err)
+	}
+	run := &moveRun{m: m, c: c, req: req, row: p}
+	return run.fresh(ctx)
+}
+
+// Resume is the operator's act on a stuck or interrupted move: forward again
+// from the recorded step, every step before it verified again. It names the
+// computer and the row epoch it expects, re-reads the row before every step and
+// aborts if the row changed.
+func (m *Mover) Resume(ctx context.Context, computerID string, expectedEpoch int64, req MoveRequest) (MoveReceipt, error) {
+	p, c, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	defer done()
+	if p.Epoch != expectedEpoch {
+		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+	}
+	run := &moveRun{m: m, c: c, req: req, row: p}
+	kind, step := placement.SplitStuck(p.Stuck)
+	switch {
+	case p.State == placement.StateMoving:
+		if err := run.openMoving(p); err != nil {
+			return MoveReceipt{}, err
+		}
+		return run.forward(ctx)
+	case p.State == placement.StatePlaced && kind == placement.StuckFailed && step == StepSupersede && reasonField(p.Reason, "source") != "":
+		// A completed move whose last steps did not finish: finish them.
+		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: reasonField(p.Reason, "source"), Target: p.SiteID, EpochMoving: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
+		if run.src, err = m.Endpoints(run.rc.Source); err != nil {
+			return MoveReceipt{}, err
+		}
+		if run.dst, err = m.Endpoints(run.rc.Target); err != nil {
+			return MoveReceipt{}, err
+		}
+		return run.finishBookkeeping(ctx)
+	case p.State == placement.StatePlaced && (kind == placement.StuckHolding || kind == placement.StuckFailed) && reasonField(p.Reason, "source") == "":
+		// The move never wrote its row: its first steps are done again (the hold is
+		// idempotent). The target is named again by the operator.
+		if req.TargetSite == "" || req.TargetSite == p.SiteID {
+			return MoveReceipt{}, errors.New("resuming a move that never wrote its row needs its target site")
+		}
+		req.ComputerID = computerID
+		run.req = req
+		return run.fresh(ctx)
+	}
+	return MoveReceipt{}, fmt.Errorf("%w (%s, %s)", ErrNothingToDo, p.State, p.Stuck)
+}
+
+// Abandon is the operator's rollback of a stuck or interrupted move, one guarded
+// procedure: for a moving row, the tape head equal to the recorded one (or refuse),
+// the claim by compare-and-swap, the target stopped and proven down, the
+// gateway's acknowledgement, the head read again, the image back, the source
+// started; for a row that never wrote its move, a new epoch above the hold's
+// floor, then the same last steps. Re-running it finishes what it began.
+func (m *Mover) Abandon(ctx context.Context, computerID string, expectedEpoch int64) (MoveReceipt, error) {
+	p, c, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	defer done()
+	if p.Epoch != expectedEpoch {
+		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+	}
+	run := &moveRun{m: m, c: c, row: p}
+	kind, _ := placement.SplitStuck(p.Stuck)
+	switch {
+	case p.State == placement.StateMoving:
+		if err := run.openMoving(p); err != nil {
+			return MoveReceipt{}, err
+		}
+		return run.abandonMoving(ctx)
+	case p.State == placement.StatePlaced && kind == placement.StuckAbandoning:
+		// The abandon was claimed: go on from there. The target (if any) is in the reason.
+		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: reasonField(p.Reason, "target"), EpochMoving: p.Epoch - 1, EpochFinal: p.Epoch, StartedAt: m.now()}
+		return run.finishAbandon(ctx, p)
+	case p.State == placement.StatePlaced && (kind == placement.StuckHolding || kind == placement.StuckFailed) && reasonField(p.Reason, "source") == "":
+		back, err := m.Store.Reclaim(ctx, computerID, p.Epoch, p.SiteID, "move:"+newMoveID()+" reclaimed")
+		if err != nil {
+			return MoveReceipt{}, fmt.Errorf("%w: %v", ErrRowChanged, err)
+		}
+		run.row = back
+		run.rc = MoveReceipt{MoveID: moveIDOf(back.Reason), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: back.Epoch, StartedAt: m.now()}
+		return run.finishAbandon(ctx, back)
+	}
+	return MoveReceipt{}, fmt.Errorf("%w (%s, %s)", ErrNothingToDo, p.State, p.Stuck)
+}
+
+// ReportStuck is what vmctl does at start: it reports, loudly, every row that
+// needs an operator (a stuck mark, or a move whose process is gone). It acts on none.
+func (m *Mover) ReportStuck(ctx context.Context) []placement.Placement {
+	rows := m.StuckMoves(ctx)
+	for _, p := range rows {
+		state := "stuck " + p.Stuck
+		if p.Stuck == "" {
+			state = "interrupted (its process is gone)"
+		}
+		m.logf("<3>COLD-MOVE-STUCK computer=%s state=%s epoch=%d: %s: resume or abandon it (docs/reference/COLD-MOVE.md)", p.ComputerID, p.State, p.Epoch, state)
+	}
+	return rows
+}
+
+// StuckMoves lists the rows that need an operator: the health count reads it.
+func (m *Mover) StuckMoves(ctx context.Context) []placement.Placement {
+	rows, err := m.Store.StuckRows(ctx)
+	if err != nil {
+		m.logf("<3>the stuck moves cannot be read: %v", err)
+		return nil
+	}
+	return rows
+}
+
+// ---- the forward procedure ---------------------------------------------------------
+
+func (r *moveRun) endpoints(source, target string) error {
+	var err error
+	if r.src, err = r.m.Endpoints(source); err != nil {
+		return fmt.Errorf("source site %s: %w", source, err)
+	}
+	if r.dst, err = r.m.Endpoints(target); err != nil {
+		return fmt.Errorf("target site %s: %w", target, err)
+	}
+	return nil
+}
+
+// openMoving sets up an act on a moving row from the row alone.
+func (r *moveRun) openMoving(p placement.Placement) error {
+	if p.TargetSiteID == "" {
+		return errors.New("the placement reads moving with no target: it is resolved by hand")
+	}
+	head, _ := reasonHead(p.Reason)
+	r.row = p
+	r.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: r.c.ComputerID, Source: p.SiteID, Target: p.TargetSiteID,
+		EpochBefore: p.Epoch - 1, EpochMoving: p.Epoch, HeadBefore: head, StartedAt: r.m.now()}
+	if prev, ok, _ := r.m.receiptsLoad(r.c.ComputerID); ok && prev.MoveID == r.rc.MoveID {
+		r.rc = prev
+	}
+	r.req.TargetSite = p.TargetSiteID
+	r.req.ComputerID = r.c.ComputerID
+	return r.endpoints(p.SiteID, p.TargetSiteID)
+}
+
+func (m *Mover) receiptsLoad(computerID string) (MoveReceipt, bool, error) {
+	if m.Receipts == nil {
+		return MoveReceipt{}, false, nil
+	}
+	return m.Receipts.Load(computerID)
+}
+
+// step runs fn as a timed, recorded step and then the crash hook. A failure is
+// returned as it is; the caller writes it to the row.
+func (r *moveRun) step(name string, fn func() (string, error)) error {
+	started := r.m.now()
+	detail, err := fn()
+	r.rc.Steps = append(r.rc.Steps, StepTiming{Step: name, StartedAt: started, Millis: r.m.now().Sub(started).Milliseconds(), Detail: detail})
+	if err != nil {
+		return err
+	}
+	r.save("in_progress")
+	if r.m.hook != nil {
+		if herr := r.m.hook(name); herr != nil {
+			r.crashed = true
+			return herr
+		}
+	}
+	return nil
+}
+
+func (r *moveRun) save(outcome string) {
+	r.rc.Outcome = outcome
+	if r.m.Receipts != nil {
+		if err := r.m.Receipts.Save(r.rc); err != nil {
+			r.m.logf("the report of the move of %s is not saved (it is a report; nothing is lost): %v", r.c.ComputerID, err)
+		}
+	}
+}
+
+// stop ends the act at a step: it writes "<kind>@<step>" to the row, the one
+// place the fact lives, and returns the failure. Nothing is undone. A crash
+// (the test hook) ends the act with no write at all.
+func (r *moveRun) stop(ctx context.Context, step string, err error) (MoveReceipt, error) {
+	if r.crashed || errors.Is(err, errCrashed) || ctx.Err() != nil {
+		return MoveReceipt{}, err
+	}
+	r.rc.Error = fmt.Sprintf("%s: %v", step, err)
+	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil && cur.Epoch == r.row.Epoch {
+		r.row = cur
+		if serr := r.m.Store.SetStuck(ctx, r.c.ComputerID, cur.Epoch, cur.State, placement.StuckMark(placement.StuckFailed, step)); serr != nil {
+			r.m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s could NOT be written to the row (%v): %v", r.c.ComputerID, step, serr, err)
+		}
+	} else {
+		r.m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s: the row is not the one this act wrote, so nothing was written: %v", r.c.ComputerID, step, err)
+	}
+	r.rc.FinishedAt = r.m.now()
+	r.save("stuck")
+	r.m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s: %v", r.c.ComputerID, step, err)
+	return MoveReceipt{}, &MoveFailure{Step: step, Err: err}
+}
+
+// ours re-reads the row and requires it to be this act's moving row.
+func (r *moveRun) ours(ctx context.Context) error {
+	cur, err := r.m.Store.Get(ctx, r.c.ComputerID)
+	if err != nil {
+		return err
+	}
+	if cur.State != placement.StateMoving || cur.SiteID != r.rc.Source || cur.TargetSiteID != r.rc.Target || cur.Epoch != r.row.Epoch {
+		return fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
+	}
+	r.row = cur
+	return nil
+}
+
+// fresh is a move from `placed`: preflight, hold, checksum, mark, then the rest.
+func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
+	m := r.m
+	p := r.row
+	if err := r.endpoints(p.SiteID, r.req.TargetSite); err != nil {
+		return MoveReceipt{}, err
+	}
+	r.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: r.c.ComputerID, Source: p.SiteID, Target: r.req.TargetSite,
+		EpochBefore: p.Epoch, EpochMoving: p.Epoch + 1, StartedAt: m.now()}
+
+	// preflight: nothing has changed; a refusal here is a refusal, not a stuck move.
+	var srcImage ImageInfo
+	if err := r.step(StepPreflight, func() (string, error) {
+		site, err := m.Store.Site(ctx, r.req.TargetSite)
+		if err != nil {
+			return "", fmt.Errorf("%w: target site: %v", ErrPreflight, err)
+		}
+		if site.State != placement.SiteActive {
+			return "", fmt.Errorf("%w: site %s is %s", ErrPreflight, site.ID, site.State)
+		}
+		if err := m.Fence.Ready(ctx); err != nil {
+			return "", err
+		}
+		st, err := r.src.Status(ctx, r.c, p.Epoch)
+		if err != nil {
+			return "", fmt.Errorf("source status: %w", err)
+		}
+		srcImage = st.Image
+		if !srcImage.Present && srcImage.Moved != p.Epoch+1 {
+			return "", fmt.Errorf("%w: the source holds no data image", ErrPreflight)
+		}
+		res, err := r.dst.Preflight(ctx, r.c, p.Epoch, PreflightNeed{VMID: r.c.VMID, DiskBytes: srcImage.Size, MemMiB: r.c.MachineMemSizeMib, GuestRelease: r.req.GuestRelease})
+		if err != nil {
+			return "", fmt.Errorf("target preflight: %w", err)
+		}
+		if !res.OK {
+			return "", fmt.Errorf("%w: %v", ErrPreflight, res.Reasons)
+		}
+		return "", nil
+	}); err != nil {
+		return MoveReceipt{}, err
+	}
+
+	// hold: the intent first (a crash after it leaves a row that says what to
+	// look for), then ONE host operation under the source's gate.
+	if err := r.step(StepHold, func() (string, error) {
+		if err := m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, placement.StatePlaced, placement.StuckMark(placement.StuckHolding, StepHold)); err != nil {
+			return "", fmt.Errorf("record the intent to hold the image: %w", err)
+		}
+		img, err := r.src.QuiesceAndHold(ctx, r.c, p.Epoch, p.Epoch+1, r.req.AllowBusy)
+		if err != nil {
+			if errors.Is(err, ErrComputerBusy) {
+				// Refused before anything changed: the intent goes, the refusal stands.
+				_ = m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, placement.StatePlaced, "")
+				return "", err
+			}
+			return "", err
+		}
+		r.rc.ImageBytes = img.Size
+		return "", nil
+	}); err != nil {
+		if errors.Is(err, ErrComputerBusy) {
+			return MoveReceipt{}, err
+		}
+		return r.stop(ctx, StepHold, err)
+	}
+
+	// checksum: two equal samples of the image checksum and the tape head.
+	if err := r.step(StepChecksum, func() (string, error) {
+		var sha, head string
+		for attempt := 0; ; attempt++ {
+			s1, err := r.src.Checksum(ctx, r.c, p.Epoch)
+			if err != nil {
+				return "", fmt.Errorf("checksum source image: %w", err)
+			}
+			h1, err := m.Tape.Head(ctx, r.c)
+			if err != nil {
+				return "", fmt.Errorf("read tape head: %w", err)
+			}
+			if attempt > 0 && s1 == sha && h1 == head {
+				break
+			}
+			if attempt >= 5 {
+				return "", fmt.Errorf("the source image and the tape head did not settle in %d samples", attempt+1)
+			}
+			sha, head = s1, h1
+			if err := m.sleep(ctx, m.settleInterval()); err != nil {
+				return "", err
+			}
+		}
+		if sha == "" {
+			return "", errors.New("the source checksum is empty")
+		}
+		r.rc.ImageSHA256Source, r.rc.HeadBefore = sha, head
+		return "", nil
+	}); err != nil {
+		return r.stop(ctx, StepChecksum, err)
+	}
+
+	// mark moving: the guarded write that fences the source. Losing it touches
+	// nothing: another vmctl wrote the row first and owns the computer.
+	if err := r.step(StepMarkMoving, func() (string, error) {
+		moving, err := BeginMoveFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, movingReason(r.rc.MoveID, r.rc.HeadBefore))
+		if err != nil && !errors.Is(err, ErrFenceNotAcknowledged) {
+			return "", err
+		}
+		r.row = moving
+		r.rc.EpochMoving = moving.Epoch
+		if err != nil {
+			if err := m.Fence.FenceAndAwaitAck(ctx, moving); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	}); err != nil {
+		if errors.Is(err, placement.ErrStale) {
+			return MoveReceipt{}, fmt.Errorf("%w: another vmctl wrote the placement first", ErrMoveInFlight)
+		}
+		return r.stop(ctx, StepMarkMoving, err)
+	}
+	return r.forward(ctx)
+}
+
+// forward is route_lag to receipt, for a row that says moving. Every step reads
+// the row first; every failure stops and records.
+func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
+	m := r.m
+	if err := r.ours(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	p := r.row
+	size := r.rc.ImageBytes
+	if size == 0 {
+		st, err := r.src.Status(ctx, r.c, p.Epoch)
+		if err != nil {
+			return r.stop(ctx, StepCopy, err)
+		}
+		size = st.Image.Size
+		r.rc.ImageBytes = size
+	}
+	if size == 0 {
+		return r.stop(ctx, StepCopy, errors.New("the source image's size is not known"))
+	}
+
+	if err := r.step(StepRouteLag, func() (string, error) {
+		return "", m.sleep(ctx, m.routeLag()-m.now().Sub(p.UpdatedAt))
+	}); err != nil {
+		return r.stop(ctx, StepRouteLag, err)
+	}
+	if err := r.ours(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := r.step(StepCopy, func() (string, error) { return r.copyImage(ctx, p.Epoch, size) }); err != nil {
+		return r.stop(ctx, StepCopy, err)
+	}
+	if err := r.ours(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := r.step(StepStart, func() (string, error) { return r.startTarget(ctx, p) }); err != nil {
+		return r.stop(ctx, StepStart, err)
+	}
+	if err := r.ours(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := r.step(StepVerify, func() (string, error) { return r.verify(ctx, p, size) }); err != nil {
+		return r.stop(ctx, StepVerify, err)
+	}
+	if err := r.ours(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := r.step(StepComplete, func() (string, error) {
+		// The mark that says the supersede is still to do is written in the SAME
+		// write as the completion.
+		done, err := m.Store.CompleteMove(ctx, p.ComputerID, p.Epoch, p.TargetSiteID, "move:"+r.rc.MoveID+" done source:"+r.rc.Source, placement.StuckMark(placement.StuckFailed, StepSupersede))
+		if err != nil {
+			return "", err
+		}
+		r.row = done
+		r.rc.EpochFinal = done.Epoch
+		r.rc.PausedMillis = m.now().Sub(p.UpdatedAt).Milliseconds()
+		if err := m.Fence.FenceAndAwaitAck(ctx, done); err != nil {
+			// The epoch is unchanged and the gateway holds it; the state is
+			// refreshed by its own reload. Said, and gone on from.
+			r.rc.Warnings = append(r.rc.Warnings, "the gateway was not told the move is complete (it reloads placements itself): "+err.Error())
+		}
+		return "", nil
+	}); err != nil {
+		return r.stop(ctx, StepComplete, err)
+	}
+	return r.finishBookkeeping(ctx)
+}
+
+// finishBookkeeping is supersede and receipt, for a move whose completion is
+// committed. A failure leaves the row's mark (failed@supersede); the move is
+// done and stays done.
+func (r *moveRun) finishBookkeeping(ctx context.Context) (MoveReceipt, error) {
+	m := r.m
+	epoch := r.row.Epoch
+	if err := r.step(StepSupersede, func() (string, error) {
+		if err := r.src.Supersede(ctx, r.c, epoch); err != nil {
+			return "", err
+		}
+		return "", m.Store.SetStuck(ctx, r.c.ComputerID, epoch, placement.StatePlaced, "")
+	}); err != nil {
+		if r.crashed {
+			return MoveReceipt{}, err
+		}
+		r.rc.Warnings = append(r.rc.Warnings, "the source image is not marked superseded: "+err.Error())
+		m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s: the move is done; the image it left behind is not marked: %v", r.c.ComputerID, StepSupersede, err)
+		r.save("moved")
+		return r.rc, nil
+	}
+	if err := r.step(StepReceipt, func() (string, error) {
+		if st, serr := r.dst.Status(ctx, r.c, epoch); serr == nil {
+			r.rc.ImageSHA256Target = st.Image.SHA256
+			r.rc.TargetBootEpoch = st.BootEpoch
+		}
+		if head, err := m.Tape.Head(ctx, r.c); err != nil {
+			r.rc.Warnings = append(r.rc.Warnings, "the tape head after the move is not read: "+err.Error())
+		} else {
+			r.rc.HeadAfter = head
+		}
+		r.rc.FinishedAt = m.now()
+		return "", nil
+	}); err != nil {
+		return MoveReceipt{}, err
+	}
+	r.save("moved")
+	return r.rc, nil
+}
+
+// copyImage copies the image in chunks, from where the target says it is. The
+// source's checksum is known before the first byte moves (an empty checksum
+// matches nothing).
+func (r *moveRun) copyImage(ctx context.Context, epoch, size int64) (string, error) {
+	if r.rc.ImageSHA256Source == "" {
+		sha, err := r.src.Checksum(ctx, r.c, epoch)
+		if err != nil || sha == "" {
+			return "", fmt.Errorf("the source checksum is needed before the copy and cannot be read: %v", err)
+		}
+		r.rc.ImageSHA256Source = sha
+	}
+	have, err := r.dst.ImageReceived(ctx, r.c, epoch, size)
+	if err != nil {
+		return "", fmt.Errorf("target image state: %w", err)
+	}
+	if st, serr := r.dst.Status(ctx, r.c, epoch); serr == nil && st.Image.Present && st.Image.Epoch == epoch && st.Image.SHA256 != "" && st.Image.SHA256 == r.rc.ImageSHA256Source && st.Image.Size == size {
+		return "image already verified on the target", nil
+	}
+	if now, err := r.src.Checksum(ctx, r.c, epoch); err != nil {
+		return "", fmt.Errorf("checksum the source again: %w", err)
+	} else if now != r.rc.ImageSHA256Source {
+		return "", errors.New("the source image changed after the hold")
+	}
+	resumed := have
+	lastLog := r.m.now()
+	for off := have; off < size; {
+		n := MoveChunkSize
+		if rest := size - off; rest < int64(n) {
+			n = int(rest)
+		}
+		data, hole, length, err := r.src.ReadChunk(ctx, r.c, epoch, off, n)
+		if err != nil {
+			return "", fmt.Errorf("read source at %d: %w", off, err)
+		}
+		if length <= 0 {
+			return "", fmt.Errorf("source image ends at %d, expected %d bytes", off, size)
+		}
+		if err := r.dst.WriteChunk(ctx, r.c, epoch, size, off, data, hole, int64(length)); err != nil {
+			return "", fmt.Errorf("write target at %d: %w", off, err)
+		}
+		off += int64(length)
+		if r.m.now().Sub(lastLog) > 10*time.Second {
+			r.m.logf("copy of %s: %d of %d bytes (%d%%)", r.c.ComputerID, off, size, off*100/size)
+			lastLog = r.m.now()
+		}
+	}
+	if err := r.dst.FinishImage(ctx, r.c, epoch, size, r.rc.ImageSHA256Source); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d bytes, resumed from %d", size, resumed), nil
+}
+
+// startTarget cold boots the computer on the target at the row's epoch, only on a
+// target that is PROVEN not running (or already runs it under this very epoch),
+// and waits for its guest to be healthy.
+func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (string, error) {
+	m := r.m
+	if err := placement.CheckStart(p, p.TargetSiteID); err != nil {
+		return "", err
+	}
+	st, err := r.dst.Status(ctx, r.c, p.Epoch)
+	if err != nil {
+		return "", fmt.Errorf("target status: %w", err)
+	}
+	switch {
+	case st.Unknown:
+		return "", fmt.Errorf("the target %s cannot say whether it already runs the computer: no start", p.TargetSiteID)
+	case st.Running && st.StartedAtMove != p.Epoch:
+		return "", fmt.Errorf("the target %s runs the computer under placement epoch %d, not %d: no start", p.TargetSiteID, st.StartedAtMove, p.Epoch)
+	}
+	if !st.Running {
+		srcSt, err := r.src.Status(ctx, r.c, p.Epoch)
+		if err != nil {
+			return "", fmt.Errorf("source status: %w", err)
+		}
+		boot := st.BootEpoch
+		if srcSt.BootEpoch > boot {
+			boot = srcSt.BootEpoch
+		}
+		boot++
+		spec := StartSpec{Computer: r.c, PlacementEpoch: p.Epoch, Site: p.TargetSiteID, BootEpoch: boot,
+			RealizationID: realizationIDFor(r.c.VMID, boot), GuestRelease: r.req.GuestRelease}
+		if !r.dst.MintsOwnCredentials() {
+			gw, env, err := m.Minter.Mint(ctx, r.c, boot, placement.Admission{Present: true, Epoch: p.Epoch, Site: p.TargetSiteID})
+			if err != nil {
+				return "", fmt.Errorf("mint credentials for the admission: %w", err)
+			}
+			spec.GatewayToken, spec.ComputerCredentialEnvelope = gw, env
+		}
+		if err := r.dst.Start(ctx, spec); err != nil {
+			if !errors.Is(err, ErrStartedNotRecorded) {
+				return "", fmt.Errorf("start on %s: %w", p.TargetSiteID, err)
+			}
+			r.rc.Warnings = append(r.rc.Warnings, "the target started but its start record was not saved: "+err.Error())
+		}
+	}
+	end := m.now().Add(m.healthDeadline())
+	for {
+		st, err := r.dst.Status(ctx, r.c, p.Epoch)
+		if err == nil && st.Running && st.Healthy && !st.Unknown {
+			r.rc.TargetBootEpoch = st.BootEpoch
+			return fmt.Sprintf("healthy, boot epoch %d", st.BootEpoch), nil
+		}
+		if m.now().After(end) {
+			return "", fmt.Errorf("the guest on %s was not healthy within %s", p.TargetSiteID, m.healthDeadline())
+		}
+		if err := m.sleep(ctx, 500*time.Millisecond); err != nil {
+			return "", err
+		}
+	}
+}
+
+// verify compares the target's image with the source's and requires the target
+// to run it healthily under this epoch. A comparison that cannot be made is a
+// failure: nothing is accepted on trust.
+func (r *moveRun) verify(ctx context.Context, p placement.Placement, size int64) (string, error) {
+	st, err := r.dst.Status(ctx, r.c, p.Epoch)
+	if err != nil {
+		return "", fmt.Errorf("the target's status cannot be read: %w", err)
+	}
+	if !(st.Running && st.Healthy && !st.Unknown && st.StartedAtMove == p.Epoch) {
+		return "", fmt.Errorf("the target does not run the computer healthily under epoch %d", p.Epoch)
+	}
+	img := st.Image
+	if !img.Present || img.Superseded || img.Epoch != p.Epoch || img.Size != size || img.SHA256 == "" {
+		return "", fmt.Errorf("the image on the target is not this move's (present %v, superseded %v, epoch %d, size %d)", img.Present, img.Superseded, img.Epoch, img.Size)
+	}
+	want := r.rc.ImageSHA256Source
+	if want == "" {
+		sha, err := r.src.Checksum(ctx, r.c, p.Epoch)
+		if err != nil || sha == "" {
+			return "", fmt.Errorf("%w: the source's checksum is not recorded and cannot be read: %v", errUnverifiable, err)
+		}
+		want, r.rc.ImageSHA256Source = sha, sha
+	}
+	if img.SHA256 != want {
+		return "", fmt.Errorf("the image on the target (%s) is not the source's (%s)", img.SHA256, want)
+	}
+	return "", nil
+}
+
+// ---- abandon -----------------------------------------------------------------------
+
+// abandonMoving is abandon on a moving row: the tape decides, then the claim.
+func (r *moveRun) abandonMoving(ctx context.Context) (MoveReceipt, error) {
+	m := r.m
+	cur := r.row
+	head, recorded := reasonHead(cur.Reason)
+	refuse := func(err error) (MoveReceipt, error) {
+		_ = m.Store.SetStuck(ctx, cur.ComputerID, cur.Epoch, cur.State, placement.StuckMark(placement.StuckTapeAhead, "abandon"))
+		m.logf("<3>COLD-MOVE-STUCK computer=%s: the abandon is refused: %v", cur.ComputerID, err)
+		return MoveReceipt{}, err
+	}
+	if !recorded {
+		return refuse(errors.New("no tape head was recorded for this move: an abandon cannot tell whether the target appended"))
+	}
+	now, err := m.Tape.Head(ctx, r.c)
+	if err != nil {
+		return MoveReceipt{}, fmt.Errorf("the tape head cannot be read: %w", err)
+	}
+	if now != head {
+		return refuse(fmt.Errorf("the tape head moved since the hold (%.12s, now %.12s): the target appended, and an abandon would lose its writes", head, now))
+	}
+	if err := m.Fence.Ready(ctx); err != nil {
+		return MoveReceipt{}, err
+	}
+	back, err := m.Store.Rollback(ctx, cur.ComputerID, cur.Epoch, r.rc.Source, r.rc.Target, abandonReason(r.rc.MoveID, head, recorded, r.rc.Target), placement.StuckMark(placement.StuckAbandoning, "stop"))
+	if errors.Is(err, placement.ErrStale) {
+		return MoveReceipt{}, fmt.Errorf("%w: the claim lost", ErrRowChanged)
+	}
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	r.rc.EpochFinal = back.Epoch
+	return r.finishAbandon(ctx, back)
+}
+
+// expect re-reads the row and requires it to be this abandon's claimed row.
+func (r *moveRun) expect(ctx context.Context, want placement.Placement) error {
+	cur, err := r.m.Store.Get(ctx, r.c.ComputerID)
+	if err != nil {
+		return err
+	}
+	kind, _ := placement.SplitStuck(cur.Stuck)
+	if cur.State != placement.StatePlaced || cur.SiteID != want.SiteID || cur.Epoch != want.Epoch || kind != placement.StuckAbandoning {
+		return fmt.Errorf("%w (now %s on %s at epoch %d, %q)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch, cur.Stuck)
+	}
+	return nil
+}
+
+// finishAbandon is everything after the claim, each step preceded by a re-read
+// of the row, each failure marking "abandoning@<step>" and stopping. Re-running
+// the abandon does the steps again.
+func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (MoveReceipt, error) {
+	m := r.m
+	if r.src == nil {
+		var err error
+		if r.src, err = m.Endpoints(row.SiteID); err != nil {
+			return MoveReceipt{}, err
+		}
+	}
+	r.rc.Source = row.SiteID
+	fail := func(step string, err error) (MoveReceipt, error) {
+		if serr := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, placement.StatePlaced, placement.StuckMark(placement.StuckAbandoning, step)); serr != nil && !errors.Is(serr, placement.ErrStale) {
+			m.logf("<3>the abandon's stuck mark of %s could not be written: %v", r.c.ComputerID, serr)
+		}
+		r.rc.Error = fmt.Sprintf("abandon %s: %v", step, err)
+		r.rc.FinishedAt = m.now()
+		r.save("stuck")
+		m.logf("<3>COLD-MOVE-STUCK computer=%s step=abandon:%s: %v", r.c.ComputerID, step, err)
+		return MoveReceipt{}, &MoveFailure{Step: "abandon:" + step, Err: err}
+	}
+	if target := r.rc.Target; target != "" {
+		dst, err := m.Endpoints(target)
+		if err != nil {
+			return fail("stop", err)
+		}
+		r.dst = dst
+		if err := r.expect(ctx, row); err != nil {
+			return MoveReceipt{}, err
+		}
+		// The target is stopped and proven down (it was fenced by the claim; this
+		// ends the process that could still write its own disk). The stop carries
+		// the moving epoch: it never reaches a copy admitted at a newer one.
+		if err := dst.Stop(ctx, r.c, row.Epoch-1); err != nil {
+			return fail("stop", fmt.Errorf("the target %s is not confirmed down: %w", target, err))
+		}
+		if err := r.expect(ctx, row); err != nil {
+			return MoveReceipt{}, err
+		}
+		if err := m.Fence.FenceAndAwaitAck(ctx, row); err != nil {
+			return fail("ack", fmt.Errorf("the gateway has not acknowledged epoch %d: %w", row.Epoch, err))
+		}
+		// The head that decides is read HERE, after the target is proven down and
+		// fenced: nothing can append after it.
+		want, recorded := reasonHead(row.Reason)
+		if !recorded {
+			return fail("tape", errors.New("no tape head was recorded for this move"))
+		}
+		if err := r.expect(ctx, row); err != nil {
+			return MoveReceipt{}, err
+		}
+		head, herr := m.Tape.Head(ctx, r.c)
+		if herr != nil {
+			return fail("tape", fmt.Errorf("the tape head cannot be read: %w", herr))
+		}
+		if head != want {
+			_ = m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, placement.StatePlaced, placement.StuckMark(placement.StuckTapeAhead, "abandon"))
+			err := fmt.Errorf("the tape head moved before the target was fenced (%.12s, now %.12s): the target's writes are the copy; the source is NOT restarted", want, head)
+			m.logf("<3>COLD-MOVE-STUCK computer=%s: %v", r.c.ComputerID, err)
+			return MoveReceipt{}, &MoveFailure{Step: "abandon:tape", Err: err}
+		}
+	}
+	if err := r.expect(ctx, row); err != nil {
+		return MoveReceipt{}, err
+	}
+	st, err := r.src.Status(ctx, r.c, row.Epoch)
+	if err != nil {
+		return fail("restore", err)
+	}
+	if st.Image.Moved > 0 {
+		if err := r.src.Restore(ctx, r.c, st.Image.Moved); err != nil {
+			return fail("restore", fmt.Errorf("put the source image back: %w", err))
+		}
+	}
+	if err := r.expect(ctx, row); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := r.restartSource(ctx, row); err != nil {
+		return fail("restart", err)
+	}
+	if err := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, placement.StatePlaced, ""); err != nil {
+		return MoveReceipt{}, fmt.Errorf("the source runs but the abandon's mark could not be cleared: %w", err)
+	}
+	r.rc.FinishedAt = m.now()
+	r.save("abandoned")
+	return r.rc, nil
+}
+
+// restartSource starts the computer on the source under the row as it stands. A
+// source that runs (or cannot say) is left alone and reported: a doubt stops the
+// act, it is never resolved by stopping a copy.
+func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) error {
+	st, err := r.src.Status(ctx, r.c, row.Epoch)
+	if err != nil {
+		return err
+	}
+	if st.Unknown {
+		return fmt.Errorf("the source %s cannot say whether it runs the computer: no restart", r.rc.Source)
+	}
+	if st.Running {
+		return fmt.Errorf("the source %s already runs the computer (under placement epoch %d): it is not stopped or started again by an abandon", r.rc.Source, st.StartedAtMove)
+	}
+	boot := st.BootEpoch + 1
+	spec := StartSpec{Computer: r.c, PlacementEpoch: row.Epoch, Site: r.rc.Source, BootEpoch: boot, RealizationID: realizationIDFor(r.c.VMID, boot), Restart: true}
+	if !r.src.MintsOwnCredentials() {
+		gw, env, err := r.m.Minter.Mint(ctx, r.c, boot, placement.Admission{Present: true, Epoch: row.Epoch, Site: r.rc.Source})
+		if err != nil {
+			return err
+		}
+		spec.GatewayToken, spec.ComputerCredentialEnvelope = gw, env
+	}
+	if err := r.src.Start(ctx, spec); err != nil && !errors.Is(err, ErrStartedNotRecorded) {
+		return err
+	} else if err != nil {
+		r.rc.Warnings = append(r.rc.Warnings, "the source restarted but its start record was not saved: "+err.Error())
+	}
+	return nil
+}

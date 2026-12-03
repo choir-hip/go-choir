@@ -3,6 +3,7 @@ package vmctl
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
@@ -113,10 +114,69 @@ func (h *homeHost) ReattachVM(string, string, int64) (*VMInstanceInfo, error) {
 	return nil, errors.New("home re-adopts through its registry")
 }
 
+var moverStartMu sync.Mutex
+
+// boot is home's boot closure for HostController.Start: the registry resumes the
+// computer under the mover's permission for exactly this epoch, which the gate
+// (checkMoverStart) holds to the image the move brought.
+func (h *homeHost) boot(spec StartSpec) func() (*VMInstanceInfo, error) {
+	return func() (*VMInstanceInfo, error) {
+		own := h.ownership(spec.Computer.VMID)
+		if own == nil {
+			return nil, fmt.Errorf("home holds no ownership of computer %s", spec.Computer.ComputerID)
+		}
+		release := h.r.AllowMoveStart(spec.Computer.ComputerID, spec.PlacementEpoch)
+		defer release()
+		started, err := h.r.ResumeVMForDesktop(own.UserID, own.DesktopID)
+		if err != nil {
+			return nil, err
+		}
+		return &VMInstanceInfo{HostURL: started.ComputerURL, Epoch: started.Epoch}, nil
+	}
+}
+
+// verifyMoveStart is the image rule of a start of this host as the TARGET of a
+// move, asked by the gate of whoever starts the computer while the row says
+// moving: present, not superseded, verified for exactly this epoch.
+func (h *homeHost) verifyMoveStart(hc *HostController, computerID string, epoch int64) error {
+	own := h.r.GetOwnershipByComputerID(computerID)
+	if own == nil {
+		return fmt.Errorf("home holds no ownership of computer %s", computerID)
+	}
+	img, err := hc.images.Info(own.VMID)
+	switch {
+	case err != nil:
+		return err
+	case !img.Present:
+		return fmt.Errorf("home holds no data image for the computer")
+	case img.Superseded:
+		return fmt.Errorf("the data image here is superseded")
+	case img.Epoch != epoch:
+		return fmt.Errorf("the data image was verified for placement epoch %d, not %d", img.Epoch, epoch)
+	}
+	return nil
+}
+
+func (h *homeHost) preflight(root string, need PreflightNeed) PreflightResult {
+	res := PreflightResult{OK: true}
+	if free, err := freeBytes(root); err != nil {
+		res.OK, res.Reasons = false, append(res.Reasons, "disk space not readable: "+err.Error())
+	} else if need.DiskBytes > 0 && free < uint64(need.DiskBytes) {
+		res.OK, res.Reasons = false, append(res.Reasons, fmt.Sprintf("disk: %d bytes free, the image needs %d", free, need.DiskBytes))
+	}
+	if mem, err := hostAvailableMemMiB(); err == nil && need.MemMiB > 0 && mem < need.MemMiB {
+		res.OK, res.Reasons = false, append(res.Reasons, fmt.Sprintf("memory: %d MiB available, the computer needs %d", mem, need.MemMiB))
+	}
+	return res
+}
+
+var _ = placement.HomeSiteID
+
 // NewHomeHostController builds home's HostController over the registry and
 // installs it as the gate every ordinary start of a computer of this host enters
 // (SetHostGuard). A state file that cannot be read is an error: it would lose
-// every stop floor, so no controller and no guard.
+// every stop floor, so no controller and no guard. It is the ONE controller of
+// home: the cold move's LocalEndpoint is an adapter over this same value.
 func NewHomeHostController(r *OwnershipRegistry, stateFile string, marker func() guestPlannedRestartMarker) (*HostController, error) {
 	host := &homeHost{r: r}
 	if marker == nil {

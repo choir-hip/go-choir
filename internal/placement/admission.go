@@ -106,25 +106,43 @@ func AdmissionFromRequest(r *http.Request) (Admission, error) {
 }
 
 // CheckStart is THE predicate for "may a start on site S at this placement's
-// epoch be issued credentials": the placement is not removed, it names S, and
-// its state is placed (the owner) or moving (the source is still the owner
-// until the epoch swaps; a move never changes the source's epoch). A
-// recovering placement allows no start: it is being rebuilt, and credentials
-// are issued after it becomes placed. vmctl's gate (Admit), its credential
-// admission (admissionFor), home's mint check (CheckAdmission) and the
-// router's site-claim helpers all call it, so they cannot disagree. The
-// change entry has the table state x operation.
+// epoch be issued credentials": the placement is not removed, and
+//   - placed: it names S;
+//   - moving (station M5): S is the move's TARGET. The source is refused from
+//     the instant the row says moving: its epoch has already been bumped, so
+//     its old credentials are fenced, and a new start there at the moving
+//     epoch would be a second owner once the move completes at that same
+//     epoch (CompleteMove does not bump it). The mover's own rollback first
+//     writes `placed` on the source at a higher epoch;
+//   - recovering: no start; it is being rebuilt, and credentials are issued
+//     after it becomes placed.
+//
+// vmctl's gate (Admit), its credential admission (admissionFor), home's mint
+// check (CheckAdmission) and the router's site-claim helpers all call it, so
+// they cannot disagree. The change entry has the table state x operation.
 func CheckStart(p Placement, site string) error {
 	if p.State == StateRemoved {
 		return &StaleEpochError{ComputerID: p.ComputerID, Presented: p.Epoch, Current: p.Epoch, Removed: true}
 	}
+	switch p.State {
+	case StatePlaced:
+		if p.SiteID != site {
+			return &SiteMismatchError{ComputerID: p.ComputerID}
+		}
+		return nil
+	case StateMoving:
+		if p.TargetSiteID == "" || p.TargetSiteID != site {
+			if p.SiteID != site {
+				return &SiteMismatchError{ComputerID: p.ComputerID}
+			}
+			return &StartNotAllowedError{ComputerID: p.ComputerID, State: p.State}
+		}
+		return nil
+	}
 	if p.SiteID != site {
 		return &SiteMismatchError{ComputerID: p.ComputerID}
 	}
-	if p.State != StatePlaced && p.State != StateMoving {
-		return &StartNotAllowedError{ComputerID: p.ComputerID, State: p.State}
-	}
-	return nil
+	return &StartNotAllowedError{ComputerID: p.ComputerID, State: p.State}
 }
 
 // CheckAdmission is home's check before it mints. found is whether a placement

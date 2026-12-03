@@ -724,6 +724,13 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 			h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: held.Held, Phase: "stopped"}
 		} else {
 			h.restoreRecordLocked(c.VMID, prev)
+			// The boot epoch was reserved by the attempt and is spent: the next
+			// try (an operator's resume) must use a higher one.
+			if r := h.st.VMs[c.VMID]; r == nil {
+				h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: spec.BootEpoch, Phase: "stopped"}
+			} else if r.BootEpoch < spec.BootEpoch {
+				r.BootEpoch = spec.BootEpoch
+			}
 		}
 		_ = h.saveLocked()
 		h.mu.Unlock()
