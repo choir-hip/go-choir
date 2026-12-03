@@ -13,6 +13,7 @@ package placement
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"sort"
@@ -99,7 +100,10 @@ CREATE TABLE IF NOT EXISTS placements (
   updated_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT placements_state_check CHECK (state IN ('placed','moving','recovering','removed'))
 );
-ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck VARCHAR(32) NOT NULL DEFAULT '';
+ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck TEXT NOT NULL DEFAULT '';
+ALTER TABLE placements ALTER COLUMN stuck TYPE TEXT;
+ALTER TABLE placements DROP CONSTRAINT IF EXISTS placements_recovering_marked;
+ALTER TABLE placements ADD CONSTRAINT placements_recovering_marked CHECK (state <> 'recovering' OR stuck <> '') NOT VALID;
 CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);`
 
 // Site is one row of `sites`.
@@ -152,13 +156,14 @@ const (
 	StuckFailed     = "failed"     // a step failed or was in doubt; nothing was undone
 	StuckAbandoning = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
 	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
+	// StuckRecovering marks a row the generic writer put in `recovering` (a site
+	// recovery, not an abandon): a recovering row always carries a mark.
+	StuckRecovering = "recovering"
 )
 
-// ErrMarkRefused (stub): a stuck write the current mark forbids.
-var ErrMarkRefused = errors.New("placement: stuck mark refused")
-
-// StuckRecovering marks a row put in recovering by the generic writer (stub).
-const StuckRecovering = "recovering"
+// ErrMarkRefused: a stuck write the row's CURRENT mark forbids (an abandon under
+// way is not downgraded to another kind). Not a stale epoch.
+var ErrMarkRefused = errors.New("placement: stuck mark refused by the current mark")
 
 // StuckMark builds "<kind>@<step>".
 func StuckMark(kind, step string) string { return kind + "@" + step }
@@ -474,8 +479,12 @@ func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, st
 		return fmt.Errorf("placement: set stuck %s: %w", computerID, err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
 			return rerr
+		}
+		if cur.Epoch == epoch && cur.State == state {
+			return ErrMarkRefused // the row is the one named; its current mark forbids this one
 		}
 		return ErrStale
 	}
@@ -542,7 +551,7 @@ func (s *Store) StuckRows(ctx context.Context) ([]Placement, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE stuck <> '' OR state = 'moving' ORDER BY computer_id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE stuck <> '' OR state IN ('moving', 'recovering') ORDER BY computer_id`)
 	if err != nil {
 		return nil, fmt.Errorf("placement: list stuck: %w", err)
 	}
@@ -576,6 +585,9 @@ func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, so
 	computerID, sourceSiteID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(sourceSiteID), strings.TrimSpace(targetSiteID)
 	if sourceSiteID == "" || targetSiteID == "" {
 		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
+	}
+	if !strings.HasPrefix(stuck, StuckAbandoning+"@") {
+		return Placement{}, fmt.Errorf("%w: a rollback always writes its abandoning mark", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = '', reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
@@ -636,9 +648,9 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 		return Placement{}, fmt.Errorf("%w: site id is required", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
-		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, stuck = '', epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND stuck = '' AND state <> 'moving' RETURNING `+placementColumns,
-		siteID, state, strings.TrimSpace(target), reason, s.now().UTC(), computerID, expectedEpoch))
+		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND stuck = '' AND state NOT IN ('moving', 'recovering') RETURNING `+placementColumns,
+		siteID, state, strings.TrimSpace(target), reason, genericMark(state), s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
@@ -672,28 +684,28 @@ func (s *Store) EnsureAll(ctx context.Context, siteID string, computerIDs []stri
 // `epoch` with NO stuck mark records the intent to hold the image
 // (holding@hold) in one compare-and-swap. Of two requests that read the same row
 // exactly one is granted; the other gets ErrStale and touches nothing.
-func (s *Store) BeginHold(ctx context.Context, computerID string, epoch int64, siteID string) error {
-	return s.hold(ctx, computerID, epoch, siteID, false)
+func (s *Store) BeginHold(ctx context.Context, computerID string, epoch int64, siteID, targetSiteID, reason string) error {
+	return s.hold(ctx, computerID, epoch, siteID, targetSiteID, reason, false)
 }
 
 // ResumeHold is BeginHold for an operator's resume of a move that never wrote its
 // row: the row may already say holding or failed.
-func (s *Store) ResumeHold(ctx context.Context, computerID string, epoch int64, siteID string) error {
-	return s.hold(ctx, computerID, epoch, siteID, true)
+func (s *Store) ResumeHold(ctx context.Context, computerID string, epoch int64, siteID, targetSiteID, reason string) error {
+	return s.hold(ctx, computerID, epoch, siteID, targetSiteID, reason, true)
 }
 
-func (s *Store) hold(ctx context.Context, computerID string, epoch int64, siteID string, resume bool) error {
+func (s *Store) hold(ctx context.Context, computerID string, epoch int64, siteID, targetSiteID, reason string, resume bool) error {
 	if err := s.check(); err != nil {
 		return err
 	}
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
 	cond := "stuck = ''"
-	args := []any{StuckMark(StuckHolding, "hold"), s.now().UTC(), computerID, epoch, StatePlaced, siteID}
+	args := []any{StuckMark(StuckHolding, "hold"), reason, s.now().UTC(), computerID, epoch, StatePlaced, siteID}
 	if resume {
 		cond = "(stuck = '' OR stuck LIKE ? OR stuck LIKE ?)"
 		args = append(args, StuckHolding+"@%", StuckFailed+"@%")
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ?
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, reason = ?, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND `+cond, args...)
 	if err != nil {
 		return fmt.Errorf("placement: hold %s: %w", computerID, err)
@@ -734,4 +746,84 @@ func (s *Store) FinishAbandon(ctx context.Context, computerID string, epoch int6
 		return Placement{}, fmt.Errorf("placement: finish abandon %s: %w", computerID, err)
 	}
 	return p, nil
+}
+
+// genericMark is the stuck mark a generic write carries: none, except into
+// `recovering`, which never exists without one.
+func genericMark(state string) string {
+	if state == StateRecovering {
+		return StuckMark(StuckRecovering, "placement")
+	}
+	return ""
+}
+
+// ErrComputerLocked: another session holds the computer's move lock.
+var ErrComputerLocked = errors.New("placement: the computer's move lock is held by another session")
+
+// ComputerLock is a PostgreSQL SESSION advisory lock on one computer, held on a
+// dedicated connection for as long as an act runs. It dies with the process or the
+// connection: a crash frees it and nothing is left to clean. Alive says whether the
+// connection is still there; an act checks it before every step.
+type ComputerLock struct {
+	conn *sql.Conn
+	pid  int
+	id   string
+}
+
+// LockComputer takes the lock without waiting; ErrComputerLocked if another
+// session holds it.
+func (s *Store) LockComputer(ctx context.Context, computerID string) (*ComputerLock, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("placement: lock connection: %w", err)
+	}
+	key := "cold-move:" + strings.TrimSpace(computerID)
+	var got bool
+	var pid int
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended(?, 0)), pg_backend_pid()`, key).Scan(&got, &pid); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("placement: lock %s: %w", computerID, err)
+	}
+	if !got {
+		_ = conn.Close()
+		return nil, ErrComputerLocked
+	}
+	return &ComputerLock{conn: conn, pid: pid, id: key}, nil
+}
+
+// PID is the backend process of the lock's connection (for tests and logs).
+func (l *ComputerLock) PID() int {
+	if l == nil {
+		return 0
+	}
+	return l.pid
+}
+
+// Alive is nil while the lock's connection answers.
+func (l *ComputerLock) Alive(ctx context.Context) error {
+	if l == nil || l.conn == nil {
+		return errors.New("no lock")
+	}
+	var one int
+	return l.conn.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+}
+
+// Unlock releases the lock. A connection that cannot be unlocked is discarded,
+// never returned to the pool still holding it.
+func (l *ComputerLock) Unlock() {
+	if l == nil || l.conn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var ok bool
+	err := l.conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock(hashtextextended(?, 0))`, l.id).Scan(&ok)
+	if err != nil || !ok {
+		_ = l.conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	_ = l.conn.Close()
+	l.conn = nil
 }

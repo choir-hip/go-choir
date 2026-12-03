@@ -238,10 +238,10 @@ func (s *supersedeFails) Supersede(ctx context.Context, c MoveComputer, e int64)
 func TestTheHoldIsGrantedByACompareAndSwapOnTheRowsEpoch(t *testing.T) {
 	w := newMoveWorld(t)
 	ctx := context.Background()
-	if err := w.store.BeginHold(ctx, testComputer, 1, placement.HomeSiteID); err != nil {
+	if err := w.store.BeginHold(ctx, testComputer, 1, placement.HomeSiteID, "node-a", "hold"); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.BeginHold(ctx, testComputer, 1, placement.HomeSiteID); !errors.Is(err, placement.ErrStale) {
+	if err := w.store.BeginHold(ctx, testComputer, 1, placement.HomeSiteID, "node-a", "hold"); !errors.Is(err, placement.ErrStale) {
 		t.Fatalf("a second grant of the hold at the same epoch = %v: only one request may hold", err)
 	}
 	// Move names the epoch it read; a different one does nothing.

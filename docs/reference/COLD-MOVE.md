@@ -114,8 +114,19 @@ was expected` means the row changed under you: read it again.
 | `failed@route_lag`, `failed@copy`, `failed@start`, `failed@verify`, `failed@complete` | moving | the row is fenced against the source; the target may hold part or all of the image, and may be running | the target site: the image received so far, the VM; the source stays down | `resume` goes on from that step; `abandon` only if the tape head still equals the row's `head:` |
 | `failed@complete`, `failed@supersede` | placed on the target | the move is complete; the source image is not marked superseded | the computer runs on the target | `resume` (finishes the supersede) |
 | `abandoning@<step>` (stop, ack, tape, restore, finish, restart) | `recovering` (placed once the image is back) | an abandon claimed the row and stopped part-way | the step named; the target proven down; the image back | `abandon` again, naming the row's epoch now |
-| `tape_ahead@abandon` | moving, or `recovering` | the tape head differs from the recorded one: the target appended; the source is NOT restarted | read the heads | on a moving row `resume` (go forward); on either, `abandon` with `"accept_loss": true` is the owner's decision to leave the target's writes behind (they stay on the target's disk) |
+| `tape_ahead@abandon` on a moving row | moving | an abandon was refused: the tape head differs from the recorded one, so the target appended and the target is the copy | read the heads | `resume` (go forward: the move completes on the target). There is no abandon that discards what the target appended |
+| `tape_ahead@abandon` on a `recovering` row | recovering | the target appended after it was fenced, after the claim; the source is NOT restarted | read the heads | none the mover offers. STOP: this needs the lead and the owner. Collect: `GET .../move` (the row and the receipt), the tape heads (the row's `head:` and corpusd's now), the target's image status (`/internal/site/status`) and the logs of both vmctls |
 | `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
+
+One act at a time, by construction: every `move`, `resume` and `abandon` takes a
+PostgreSQL session advisory lock on the computer (a dedicated connection, held for
+the whole act, try-lock). A second act, from any process, is `409 a move act is
+running for this computer`. The lock dies with the process or the connection, so a
+crash frees it; an act whose connection is lost stops at its next step and writes
+nothing more (check the row before acting again). A `move` answers 202 only after
+the lock and the hold's grant (`holding@hold`, which also records the target, so a
+`resume` needs no `target_site`; one that names an unknown site, or the source, is
+`400`).
 
 `recovering` admits no start anywhere (`placement.CheckStart`): between the claim
 and the restore a wake, a refresh or a recovery is refused by the gate. What a wake

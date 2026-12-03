@@ -31,13 +31,10 @@ import (
 func (h *Handler) SetMover(m *Mover) { h.mover = m }
 
 type moveRequestBody struct {
-	ExpectedEpoch int64 `json:"expected_epoch,omitempty"`
-	// AcceptLoss (abandon only): the operator accepts that what the target
-	// appended is not carried back.
-	AcceptLoss   bool   `json:"accept_loss,omitempty"`
-	TargetSite   string `json:"target_site"`
-	AllowBusy    bool   `json:"allow_busy,omitempty"`
-	GuestRelease string `json:"guest_release,omitempty"`
+	ExpectedEpoch int64  `json:"expected_epoch,omitempty"`
+	TargetSite    string `json:"target_site"`
+	AllowBusy     bool   `json:"allow_busy,omitempty"`
+	GuestRelease  string `json:"guest_release,omitempty"`
 }
 
 // moveAllowed is the checks every move route shares: an internal operator, never
@@ -95,19 +92,22 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req := MoveRequest{ComputerID: id, TargetSite: body.TargetSite, ExpectedEpoch: body.ExpectedEpoch, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease}
-		if h.mover.InFlight(id) {
-			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: ErrMoveInFlight.Error()})
+		// The lock, the checks, the preflight and the grant of the hold come first:
+		// the answer is 202 only when the move has been granted, never before.
+		pm, perr := h.mover.Prepare(r.Context(), req)
+		if perr != nil {
+			writeMoveResult(w, MoveReceipt{}, perr)
 			return
 		}
 		if r.URL.Query().Get("wait") == "1" {
-			rc, merr := h.mover.Move(r.Context(), req)
+			rc, merr := pm.Run(r.Context())
 			writeMoveResult(w, rc, merr)
 			return
 		}
 		// The move outlives the request: it runs on its own context and is
 		// read back with GET.
 		go func() {
-			rc, merr := h.mover.Move(context.Background(), req)
+			rc, merr := pm.Run(context.Background())
 			if merr != nil {
 				log.Printf("vmctl: cold move of %s to %s: %v", id, body.TargetSite, merr)
 			} else {
@@ -125,8 +125,10 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 	switch {
 	case err == nil:
 		writeVMCTLJSON(w, http.StatusOK, rc)
-	case errors.Is(err, ErrMoveInFlight):
+	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
+	case errors.Is(err, ErrBadTarget):
+		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, ErrAlreadyPlaced):
 		writeVMCTLJSON(w, http.StatusOK, map[string]string{"status": "already_placed"})
 	case errors.Is(err, ErrComputerBusy), errors.Is(err, ErrPreflight), errors.Is(err, ErrFenceNotReady):
@@ -168,16 +170,12 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 	case "resume":
 		rc, err = h.mover.Resume(r.Context(), id, body.ExpectedEpoch, MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease})
 	case "abandon":
-		if body.AcceptLoss {
-			rc, err = h.mover.AbandonAcceptingLoss(r.Context(), id, body.ExpectedEpoch)
-		} else {
-			rc, err = h.mover.Abandon(r.Context(), id, body.ExpectedEpoch)
-		}
+		rc, err = h.mover.Abandon(r.Context(), id, body.ExpectedEpoch)
 	default:
 		writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: "no such act"})
 		return
 	}
-	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) {
+	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 		return
 	}

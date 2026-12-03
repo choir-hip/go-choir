@@ -305,7 +305,7 @@ func TestStartPredicateIsTheSameForTheGateTheAdmissionAndHome(t *testing.T) {
 		if _, _, err := f.store.Ensure(ctx, id, placement.HomeSiteID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id=$2, state=$3 WHERE computer_id=$1`, id, tc.site, tc.state); err != nil {
+		if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id=$2, state=$3, stuck=$4 WHERE computer_id=$1`, id, tc.site, tc.state, map[bool]string{true: "recovering@placement"}[tc.state == placement.StateRecovering]); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := f.store.Get(ctx, id)
