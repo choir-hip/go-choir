@@ -140,17 +140,31 @@ printf '#!/usr/bin/env bash\nexec %s\n' "$direct" >"${chain[4]}"
 chmod +x "${chain[4]}"
 expect_refusal depth "${chain[0]}" "Nix exec wrapper depth exceeded"
 
-node_b_config="$root/nix/node-b.nix"
+# The vmctl unit moved to the site module (station N1): each fact is asserted
+# in the file that owns it, and where node-b.nix supplies a value the module
+# uses, on both sides, so removing either side fails. The paths can be
+# overridden to prove that (the mutations in the change record).
+node_b_config="${GO_CHOIR_NB_NIX:-$root/nix/node-b.nix}"
+site_config="${GO_CHOIR_SITE_NIX:-$root/nix/choir-site.nix}"
+# node-b.nix owns the corpusd port and the URLs of its callers, and the exec wrapper's corpusd URL.
 grep -Fq '"CORPUSD_PORT=8086"' "$node_b_config"
 grep -Fq '"PROXY_CORPUSD_URL=http://127.0.0.1:8086"' "$node_b_config"
 grep -Fq '"VMCTL_CORPUSD_URL=http://127.0.0.1:8086"' "$node_b_config"
 grep -Fq 'export VMCTL_CORPUSD_URL="http://127.0.0.1:8086"' "$node_b_config"
-grep -Fq 'ExecStart = "${vmctlExec}"' "$node_b_config"
-grep -Fq 'after = [ "network-online.target" "go-choir-corpusd.service" "system-choirvms.slice" ]' "$node_b_config"
-grep -Fq 'wants = [ "network-online.target" "go-choir-corpusd.service" "system-choirvms.slice" ]' "$node_b_config"
-if grep -Fq '"VMCTL_CORPUSD_URL=http://127.0.0.1:8082"' "$node_b_config"; then
-  echo "vmctl credential issuer points at proxy instead of corpusd" >&2
-  exit 1
-fi
+# vmctl's ExecStart: the module runs cfg.vmctl.exec, node-b supplies the wrapper.
+grep -Fq 'ExecStart = cfg.vmctl.exec;' "$site_config"
+grep -Fq 'exec = "${vmctlExec}";' "$node_b_config"
+# vmctl starts after and wants the home's corpusd and the VM slice: the module orders after and wants the
+# host's home units and the slice, and node-b names corpusd as its home unit.
+grep -Fq 'after = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ]' "$site_config"
+grep -Fq 'wants = [ "network-online.target" ] ++ cfg.vmctl.homeUnits ++ [ "system-choirvms.slice" ]' "$site_config"
+grep -Fq 'homeUnits = [ "go-choir-corpusd.service" ];' "$node_b_config"
+# The credential issuer must not point at the proxy port, in either file.
+for f in "$node_b_config" "$site_config"; do
+  if grep -Fq '"VMCTL_CORPUSD_URL=http://127.0.0.1:8082"' "$f"; then
+    echo "vmctl credential issuer points at proxy instead of corpusd ($f)" >&2
+    exit 1
+  fi
+done
 
 echo "node-b service pointer resolver tests passed"
