@@ -40,6 +40,7 @@ const (
 	incomingMeta   = "data.img.incoming.json"
 	supersededMeta = "data.img.superseded.json"
 	verifiedMeta   = "data.img.verified.json"
+	installMeta    = "data.img.install.json"
 )
 
 // ErrChecksumMismatch: the image that arrived is not the image that was sent.
@@ -120,6 +121,9 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 	if err != nil {
 		return ImageInfo{}, err
 	}
+	s.mu.Lock()
+	s.recoverInstallLocked(dir)
+	s.mu.Unlock()
 	st, err := os.Stat(filepath.Join(dir, imageFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return ImageInfo{}, nil
@@ -216,6 +220,14 @@ func (s *imageStore) Received(vmID string, epoch, size int64) (int64, error) {
 		_ = os.Remove(filepath.Join(dir, incomingMeta))
 		return 0, nil
 	}
+	// What the sidecar says is written must be on disk: a size shorter than
+	// Received (a crash between the sidecar and the data) is a shorter copy.
+	if fi, err := os.Stat(filepath.Join(dir, incomingFile)); err != nil {
+		return 0, nil
+	} else if fi.Size() < st.Received {
+		st.Received = fi.Size()
+		_ = writeJSONAtomic(filepath.Join(dir, incomingMeta), st)
+	}
 	return st.Received, nil
 }
 
@@ -253,6 +265,11 @@ func (s *imageStore) WriteChunk(vmID string, epoch, size, off int64, data []byte
 			return err
 		}
 	}
+	// The data is durable before the sidecar says it is written: a crash then
+	// leaves Received at or below what the file holds, never above.
+	if err := f.Sync(); err != nil {
+		return err
+	}
 	if end := off + n; end > st.Received {
 		st.Received = end
 	}
@@ -269,6 +286,7 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 	if err != nil {
 		return err
 	}
+	s.recoverInstallLocked(dir)
 	var st incomingState
 	if err := readJSON(filepath.Join(dir, incomingMeta), &st); err != nil || st.Epoch != epoch || st.Size != size || st.Received != size {
 		// A finish that is repeated after it succeeded is a success.
@@ -292,31 +310,95 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 		return ErrChecksumMismatch
 	}
 	f, err := os.OpenFile(incoming, os.O_RDWR, 0)
-	if err == nil {
-		_ = f.Sync()
-		_ = f.Close()
+	if err != nil {
+		return fmt.Errorf("open the verified image to sync it: %w", err)
 	}
-	live := filepath.Join(dir, imageFile)
-	if _, err := os.Stat(live); err == nil {
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return fmt.Errorf("sync the verified image: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// The install is two renames (the live image aside, the verified one in),
+	// so the intent is written first with the verified marker's content: a
+	// crash between them is finished by recoverInstallLocked, never left as a
+	// directory with no live image.
+	old := ""
+	if _, err := os.Stat(filepath.Join(dir, imageFile)); err == nil {
+		old = fmt.Sprintf("%s.superseded-%d", imageFile, epoch)
 		var sup supersededState
-		old := fmt.Sprintf("%s.superseded-%d", imageFile, epoch)
 		if readJSON(filepath.Join(dir, supersededMeta), &sup) == nil && sup.Epoch > 0 {
 			old = fmt.Sprintf("%s.superseded-%d", imageFile, sup.Epoch)
 		}
-		if err := os.Rename(live, filepath.Join(dir, old)); err != nil {
+	}
+	in := installState{Epoch: epoch, Size: size, SHA256: sha, Old: old}
+	if err := writeJSONAtomic(filepath.Join(dir, installMeta), in); err != nil {
+		return err
+	}
+	return s.completeInstallLocked(dir, in)
+}
+
+// installState is the intent of an install in progress.
+type installState struct {
+	Epoch  int64  `json:"epoch"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Old    string `json:"old,omitempty"` // where the previous live image goes
+}
+
+// installCrashHook is a crash point for tests (named "aside": after the live
+// image was moved away, before the verified one is moved in).
+var installCrashHook func(point string) error
+
+func (s *imageStore) completeInstallLocked(dir string, in installState) error {
+	live, incoming := filepath.Join(dir, imageFile), filepath.Join(dir, incomingFile)
+	if in.Old != "" {
+		if _, err := os.Stat(live); err == nil {
+			if err := os.Rename(live, filepath.Join(dir, in.Old)); err != nil {
+				return err
+			}
+			_ = os.Remove(filepath.Join(dir, supersededMeta))
+		}
+	}
+	if installCrashHook != nil {
+		if err := installCrashHook("aside"); err != nil {
 			return err
 		}
-		_ = os.Remove(filepath.Join(dir, supersededMeta))
 	}
-	if err := os.Rename(incoming, live); err != nil {
-		return err
+	if _, err := os.Stat(incoming); err == nil {
+		if err := os.Rename(incoming, live); err != nil {
+			return err
+		}
 	}
 	_ = os.Remove(filepath.Join(dir, incomingMeta))
-	if err := writeJSONAtomic(filepath.Join(dir, verifiedMeta), verifiedState{Epoch: epoch, Size: size, SHA256: sha}); err != nil {
+	if err := writeJSONAtomic(filepath.Join(dir, verifiedMeta), verifiedState{Epoch: in.Epoch, Size: in.Size, SHA256: in.SHA256}); err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(dir, installMeta))
 	syncDir(dir)
 	return nil
+}
+
+// recoverInstallLocked finishes an install a crash cut short. With the intent
+// on disk and the verified image either still incoming or already live, the
+// install is completed; with the intent but nothing renamed yet, it is
+// dropped (Finish runs again from the incoming image).
+func (s *imageStore) recoverInstallLocked(dir string) {
+	var in installState
+	if readJSON(filepath.Join(dir, installMeta), &in) != nil {
+		return
+	}
+	_, liveErr := os.Stat(filepath.Join(dir, imageFile))
+	_, incErr := os.Stat(filepath.Join(dir, incomingFile))
+	switch {
+	case incErr == nil && liveErr != nil: // the live image was moved aside, the new one not yet in
+		_ = s.completeInstallLocked(dir, in)
+	case incErr != nil && liveErr == nil: // both renames done, the marker not written
+		_ = s.completeInstallLocked(dir, in)
+	default: // intent only: nothing moved yet
+		_ = os.Remove(filepath.Join(dir, installMeta))
+	}
 }
 
 func syncDir(dir string) {

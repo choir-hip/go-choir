@@ -100,8 +100,12 @@ type ImageInfo struct {
 
 // EndpointStatus is what a site says about a computer.
 type EndpointStatus struct {
-	Site          string    `json:"site"`
-	Running       bool      `json:"running"`
+	Site    string `json:"site"`
+	Running bool   `json:"running"`
+	// Unknown: the site cannot say whether the VM is up (its process table is
+	// unreadable, or a process runs that it does not track). "Not running" is
+	// believed only when Unknown is false.
+	Unknown       bool      `json:"unknown,omitempty"`
 	Healthy       bool      `json:"healthy"`
 	BootEpoch     int64     `json:"boot_epoch"`
 	StartedAtMove int64     `json:"started_at_placement_epoch"` // the placement epoch it was started under
@@ -164,6 +168,10 @@ type MoveEndpoint interface {
 	// ErrChecksumMismatch when it differs (the partial image is discarded).
 	FinishImage(ctx context.Context, c MoveComputer, placementEpoch, size int64, sha string) error
 	Start(ctx context.Context, spec StartSpec) error
+	// Stop returns nil only when the computer is PROVEN not running on the
+	// endpoint, and (on a site) after the endpoint has recorded that nothing at
+	// this epoch or below will start there again. An endpoint that cannot prove
+	// it returns an error: "not known to be running" is not "stopped".
 	Stop(ctx context.Context, c MoveComputer, placementEpoch int64) error
 	Supersede(ctx context.Context, c MoveComputer, placementEpoch int64) error
 }
@@ -217,8 +225,10 @@ type MoveReceipt struct {
 
 	TargetBootEpoch int64        `json:"target_boot_epoch,omitempty"`
 	Steps           []StepTiming `json:"steps"`
-	StartedAt       time.Time    `json:"started_at"`
-	FinishedAt      time.Time    `json:"finished_at,omitempty"`
+	// Warnings are what went wrong after the move was done (it is not undone).
+	Warnings   []string  `json:"warnings,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
 	// PausedMillis is from the row saying moving to the row saying placed on
 	// the target: how long the proxy held.
 	PausedMillis int64 `json:"paused_millis,omitempty"`
@@ -264,6 +274,12 @@ type Mover struct {
 	RouteLag time.Duration
 	// HealthDeadline bounds the wait for the target's guest to be healthy.
 	HealthDeadline time.Duration
+	// RecoverDeadline bounds how long boot recovery waits for a target it
+	// cannot read or that is still booting; past it the move is `stuck`, never
+	// rolled back on a guess.
+	RecoverDeadline time.Duration
+	// SettleInterval is the pause between the two quiet samples of the quiesce.
+	SettleInterval time.Duration
 	Sleep          func(ctx context.Context, d time.Duration) error
 	Now            func() time.Time
 	Logf           func(format string, args ...any)
@@ -385,10 +401,16 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveReceipt, error) 
 	switch p.State {
 	case placement.StatePlaced:
 		if p.SiteID == req.TargetSite {
-			return MoveReceipt{}, ErrAlreadyPlaced
+			return MoveReceipt{}, ErrAlreadyPlaced // a move to where it is is not a move
+		}
+		if _, err := m.Store.Site(ctx, req.TargetSite); err != nil {
+			return MoveReceipt{}, fmt.Errorf("%w: target site %q: %v", ErrPreflight, req.TargetSite, err)
 		}
 		return run.fresh(ctx)
 	case placement.StateMoving:
+		if p.TargetSiteID == "" {
+			return MoveReceipt{}, fmt.Errorf("the placement of %s reads moving with no target (a row from before the move had one): resolve it by hand", p.ComputerID)
+		}
 		if p.TargetSiteID != req.TargetSite {
 			return MoveReceipt{}, ErrMoveInFlight
 		}
@@ -485,12 +507,32 @@ func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
 			return "", err
 		}
 		r.rc.ImageBytes = img.Size
-		if r.rc.ImageSHA256Source, err = r.src.Checksum(ctx, r.c, p.Epoch); err != nil {
-			return "", fmt.Errorf("checksum source image: %w", err)
+		// Settle: two samples of the image checksum and the tape head, taken
+		// apart, must agree. A flush that lands after the guest was stopped, or
+		// an append still in flight, shows as a difference and is waited out,
+		// so no acknowledged pre-stop write is left out of the copy.
+		var sha, head string
+		for attempt := 0; ; attempt++ {
+			s1, err := r.src.Checksum(ctx, r.c, p.Epoch)
+			if err != nil {
+				return "", fmt.Errorf("checksum source image: %w", err)
+			}
+			h1, err := m.Tape.Head(ctx, r.c)
+			if err != nil {
+				return "", fmt.Errorf("read tape head: %w", err)
+			}
+			if attempt > 0 && s1 == sha && h1 == head {
+				break
+			}
+			if attempt >= 5 {
+				return "", fmt.Errorf("the source image and the tape head did not settle in %d samples", attempt+1)
+			}
+			sha, head = s1, h1
+			if err := m.sleep(ctx, m.settleInterval()); err != nil {
+				return "", err
+			}
 		}
-		if r.rc.HeadBefore, err = m.Tape.Head(ctx, r.c); err != nil {
-			return "", fmt.Errorf("read tape head: %w", err)
-		}
+		r.rc.ImageSHA256Source, r.rc.HeadBefore = sha, head
 		return "", nil
 	}); err != nil {
 		return r.fail(ctx, StepQuiesce, err, true)
@@ -533,7 +575,13 @@ func (r *moveRun) resume(ctx context.Context) (MoveReceipt, error) {
 	if r.rc.MoveID == "" {
 		r.rc.MoveID = newMoveID()
 	}
-	// The source's image and head are re-derived when the journal lacks them.
+	// The target is read first. A target that runs the computer healthily at
+	// this epoch is never undone because the source, or a lost journal, cannot
+	// be read: that path goes straight to the completion.
+	if st, err := r.dst.Status(ctx, r.c, p.Epoch); err == nil && r.targetRunning(st, p) {
+		return r.forward(ctx)
+	}
+	// The source's image is re-derived when the journal lacks it.
 	if r.rc.ImageSHA256Source == "" {
 		sha, err := r.src.Checksum(ctx, r.c, p.Epoch)
 		if err != nil {
@@ -556,20 +604,29 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	m := r.m
 	p := r.row
 	size := r.rc.ImageBytes
-	if size == 0 {
-		st, err := r.src.Status(ctx, r.c, r.row.Epoch)
-		if err != nil {
-			return r.fail(ctx, StepCopy, err, false)
-		}
-		size = st.Image.Size
-		r.rc.ImageBytes = size
-	}
 
 	// A target that already runs the computer healthily at this epoch has
-	// passed d to f (a resume after a crash between f and g).
-	if st, err := r.dst.Status(ctx, r.c, r.row.Epoch); err == nil && st.Running && st.Healthy && st.StartedAtMove == p.Epoch {
+	// passed d to f (a resume after a crash between f and g). Its image is
+	// checked against what the source sent before the move is completed on its
+	// word: running and healthy is not the same as the right image.
+	if st, err := r.dst.Status(ctx, r.c, p.Epoch); err == nil && r.targetRunning(st, p) {
+		if size == 0 {
+			size = st.Image.Size
+			r.rc.ImageBytes = size
+		}
+		if err := r.verifyTargetImage(ctx, st, p, size); err != nil {
+			return r.fail(ctx, StepStart, err, false)
+		}
 		r.rc.TargetBootEpoch = st.BootEpoch
 	} else {
+		if size == 0 {
+			st, err := r.src.Status(ctx, r.c, p.Epoch)
+			if err != nil {
+				return r.fail(ctx, StepCopy, err, false)
+			}
+			size = st.Image.Size
+			r.rc.ImageBytes = size
+		}
 		// d: route lag, counted from the write of the row.
 		if err := r.step(StepRouteLag, func() (string, error) {
 			return "", m.sleep(ctx, m.routeLag()-m.now().Sub(p.UpdatedAt))
@@ -612,6 +669,9 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		if r.crashed {
 			return MoveReceipt{}, err
 		}
+		// The move is done and stays done; the image left behind is not marked.
+		// Say so in the receipt, where the operator reads it.
+		r.rc.Warnings = append(r.rc.Warnings, "the source image was not marked superseded: "+err.Error())
 		m.logf("source image of %s not marked superseded: %v", r.c.ComputerID, err)
 	}
 	if err := r.step(StepReceipt, func() (string, error) {
@@ -632,11 +692,55 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	return r.rc, nil
 }
 
+func (m *Mover) settleInterval() time.Duration {
+	if m.SettleInterval > 0 {
+		return m.SettleInterval
+	}
+	return 2 * time.Second
+}
+
+func (m *Mover) recoverDeadline() time.Duration {
+	if m.RecoverDeadline > 0 {
+		return m.RecoverDeadline
+	}
+	return 5 * time.Minute
+}
+
 func (m *Mover) routeLag() time.Duration {
 	if m.RouteLag > 0 {
 		return m.RouteLag
 	}
 	return placement.RouteLagBound
+}
+
+// targetRunning is a target that runs the computer healthily under this very
+// move's epoch, and can say so.
+func (r *moveRun) targetRunning(st EndpointStatus, p placement.Placement) bool {
+	return st.Running && st.Healthy && !st.Unknown && st.StartedAtMove == p.Epoch
+}
+
+// verifyTargetImage checks that the image the target runs is the one this move
+// sent: present, not superseded, verified for this epoch, of the size, and with
+// the checksum of the source's image when that is known (the journal's, or the
+// source's own, read now if the journal is lost and the source can be read).
+func (r *moveRun) verifyTargetImage(ctx context.Context, st EndpointStatus, p placement.Placement, size int64) error {
+	img := st.Image
+	if !img.Present || img.Superseded || img.Epoch != p.Epoch || (size > 0 && img.Size != size) || img.SHA256 == "" {
+		return fmt.Errorf("the image on the target is not this move's (present %v, superseded %v, epoch %d, size %d)", img.Present, img.Superseded, img.Epoch, img.Size)
+	}
+	want := r.rc.ImageSHA256Source
+	if want == "" {
+		if sha, err := r.src.Checksum(ctx, r.c, p.Epoch); err == nil {
+			want, r.rc.ImageSHA256Source = sha, sha
+		} else {
+			r.rc.Warnings = append(r.rc.Warnings, "the source image could not be read to compare with the target's: "+err.Error())
+			return nil // the target's image was verified by checksum on arrival, for this epoch
+		}
+	}
+	if img.SHA256 != want {
+		return fmt.Errorf("the image on the target (%s) is not the source's (%s)", img.SHA256, want)
+	}
+	return nil
 }
 
 // copyImage copies the image in chunks, from where the target says it is. The
@@ -790,33 +894,65 @@ func (r *moveRun) fail(ctx context.Context, step string, cause error, restartOnl
 	return MoveReceipt{}, failure
 }
 
-// rollback writes the row back to `placed` on the source at a higher epoch
-// and restarts the source. It reports whether the row was written.
+// rollback abandons the move: the source runs again only when it is proven
+// safe to.
+//
+// The barrier, in order, and nothing after a step that fails:
+//  1. the target is stopped and the site CONFIRMS the computer is not running
+//     (and will start nothing at this epoch or below). The credential fence
+//     does not stop a VM from writing its local image, so "fenced" is not
+//     enough; an unreachable target, a start still in flight (the site's stop
+//     waits for it), or a process the site cannot account for leaves the move
+//     stuck, the row `moving` and the proxy holding;
+//  2. the row is written back by the GUARDED compare-and-swap (state moving,
+//     this epoch, this target; placement.Store.Rollback), which a racing
+//     completion defeats and which defeats it;
+//  3. the gateway acknowledges the new epoch (retried, bounded); without that
+//     the source is NOT restarted and the move is reported stuck;
+//  4. the source is restarted.
 func (r *moveRun) rollback(ctx context.Context) (bool, error) {
 	m := r.m
-	// The target is stopped first, best effort: the epoch bump below fences it
-	// either way.
 	if err := r.dst.Stop(ctx, r.c, r.row.Epoch); err != nil {
-		m.logf("target %s not stopped during rollback of %s (its credentials are fenced by the epoch bump): %v", r.dst.SiteID(), r.c.ComputerID, err)
+		err = fmt.Errorf("the target %s is not confirmed down: %w", r.dst.SiteID(), err)
+		r.markStuck(err)
+		return false, err
 	}
 	cur, err := m.Store.Get(ctx, r.c.ComputerID)
 	if err != nil {
 		r.markStuck(err)
 		return false, err
 	}
+	reason := "move:" + r.rc.MoveID + " rolled back"
 	switch {
-	case cur.State == placement.StateMoving && cur.TargetSiteID == r.rc.Target:
-		back, err := BumpEpochFenced(ctx, m.Store, m.Fence, cur.ComputerID, cur.Epoch, r.rc.Source, placement.StatePlaced, "", "move:"+r.rc.MoveID+" rolled back")
-		if err != nil && !errors.Is(err, ErrFenceNotAcknowledged) {
+	case cur.State == placement.StateMoving && cur.TargetSiteID == r.rc.Target && cur.SiteID == r.rc.Source:
+		back, err := RollbackEpochFenced(ctx, m.Store, m.Fence, cur.ComputerID, cur.Epoch, r.rc.Source, r.rc.Target, reason)
+		if errors.Is(err, placement.ErrStale) {
+			err = fmt.Errorf("the placement changed under the rollback (a completion won the race): %w", err)
 			r.markStuck(err)
 			return false, err
 		}
-		if err != nil {
-			_ = m.Fence.FenceAndAwaitAck(ctx, back)
+		if errors.Is(err, ErrFenceNotAcknowledged) {
+			// Written; ask again, bounded, before the source may run.
+			for attempt := 0; attempt < 5 && err != nil; attempt++ {
+				if serr := m.sleep(ctx, time.Duration(attempt+1)*time.Second); serr != nil {
+					break
+				}
+				err = m.Fence.FenceAndAwaitAck(ctx, back)
+			}
+			if err != nil {
+				r.row = back
+				r.rc.EpochFinal = back.Epoch
+				err = fmt.Errorf("the row is placed on the source at epoch %d, the gateway has not acknowledged it, and the source is NOT restarted: %w", back.Epoch, err)
+				r.markStuck(err)
+				return true, err
+			}
+		} else if err != nil {
+			r.markStuck(err)
+			return false, err
 		}
 		r.row = back
-	case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Source:
-		r.row = cur // already rolled back
+	case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Source && cur.Reason == reason:
+		r.row = cur // this rollback, already written
 	default:
 		err := fmt.Errorf("the placement is %s on %s at epoch %d: not this move's to roll back", cur.State, cur.SiteID, cur.Epoch)
 		r.markStuck(err)
@@ -861,9 +997,15 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 }
 
 // RecoverOnBoot resolves every move the row says is in flight, deciding from
-// the row and the world alone (no marker; see the file comment): forward when
-// the target already runs the computer healthily at the move's epoch,
-// otherwise a rollback. It is called once when home's vmctl starts.
+// the row and the world alone (no marker; see the file comment):
+//   - the target runs the computer healthily at the move's epoch: forward;
+//   - the target is proven not running: rolled back, through the barrier;
+//   - the target cannot be read, is still booting, or cannot say: NOT grounds
+//     for a rollback. Boot recovery waits and asks again until its deadline and
+//     then leaves the move stuck (row moving, proxy holding): never a restart
+//     of the source on a guess.
+//
+// It is called once when home's vmctl starts.
 func (m *Mover) RecoverOnBoot(ctx context.Context) error {
 	rows, err := m.Store.List(ctx)
 	if err != nil {
@@ -871,7 +1013,20 @@ func (m *Mover) RecoverOnBoot(ctx context.Context) error {
 	}
 	var first error
 	for _, p := range rows {
-		if p.State != placement.StateMoving || p.TargetSiteID == "" {
+		if p.State != placement.StateMoving {
+			continue
+		}
+		if p.TargetSiteID == "" {
+			// A row from before the target was recorded: nothing here can finish
+			// or undo it. Said, and left as a visible stuck state.
+			err := fmt.Errorf("the placement of %s reads moving with no target: resolve it by hand", p.ComputerID)
+			m.logf("%v", err)
+			if m.Receipts != nil {
+				_ = m.Receipts.Save(MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: p.ComputerID, Source: p.SiteID, Outcome: "stuck", Error: err.Error(), EpochMoving: p.Epoch, StartedAt: m.now()})
+			}
+			if first == nil {
+				first = err
+			}
 			continue
 		}
 		if !m.begin(p.ComputerID) {
@@ -903,13 +1058,37 @@ func (m *Mover) resolveOne(ctx context.Context, p placement.Placement) error {
 	if prev, ok, _ := m.receiptsLoad(c.ComputerID); ok && prev.MoveID == run.rc.MoveID {
 		run.rc = prev
 	}
-	if st, err := run.dst.Status(ctx, c, p.Epoch); err == nil && st.Running && st.Healthy && st.StartedAtMove == p.Epoch {
-		m.logf("move %s of %s: the target already runs it at epoch %d; completing", run.rc.MoveID, c.ComputerID, p.Epoch)
-		run.req = MoveRequest{ComputerID: c.ComputerID, TargetSite: p.TargetSiteID}
-		_, err := run.forward(ctx)
-		return err
+	run.req = MoveRequest{ComputerID: c.ComputerID, TargetSite: p.TargetSiteID}
+	deadline := m.now().Add(m.recoverDeadline())
+	var last string
+	for {
+		st, err := run.dst.Status(ctx, c, p.Epoch)
+		switch {
+		case err == nil && run.targetRunning(st, p):
+			m.logf("move %s of %s: the target already runs it at epoch %d; completing", run.rc.MoveID, c.ComputerID, p.Epoch)
+			_, err := run.forward(ctx)
+			return err
+		case err == nil && !st.Running && !st.Unknown:
+			m.logf("move %s of %s was interrupted before the target ran it: rolling back", run.rc.MoveID, c.ComputerID)
+			_, err := run.rollback(ctx)
+			return err
+		case err != nil:
+			last = "the target cannot be read: " + err.Error()
+		case st.Unknown:
+			last = "the target cannot say whether it runs the computer"
+		default:
+			last = "the target is running but not healthy at this move's epoch (still booting?)"
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if m.now().After(deadline) {
+			err := fmt.Errorf("%s, after %s: the move stays stuck (row moving, proxy holding); not rolled back on a guess", last, m.recoverDeadline())
+			run.markStuck(err)
+			return err
+		}
+		if err := m.sleep(ctx, 2*time.Second); err != nil {
+			return err
+		}
 	}
-	m.logf("move %s of %s was interrupted before the target ran it: rolling back", run.rc.MoveID, c.ComputerID)
-	_, err = run.rollback(ctx)
-	return err
 }

@@ -12,6 +12,36 @@ that came through a relay, and the proxy does not forward `/internal/vmctl/`.
 Run everything from a shell on home (Node B). `$TOKEN` is the host-internal
 credential read from its file on the host; never paste it into a file or a log.
 
+## What a stuck move is, and what the mover will not do
+
+"Not known to be running" is never "stopped", and the credential fence does not
+stop a VM from writing its local image. So the mover restarts the source only
+after the target site CONFIRMS the computer is not running (the site's stop
+answers 200 only when the manager does not track it and no Firecracker process
+of that VM id exists, and it records that nothing at that placement epoch or
+below will start there again), after the rollback's guarded write
+(`placement.Store.Rollback`: state moving, this epoch, this target) and after
+the gateway acknowledges the new epoch. If the target cannot be reached, a
+start is still in flight (the site's stop waits for it), or a process cannot
+be accounted for, the receipt says `stuck`, the row still reads `moving`, the
+proxy answers its typed 503 and **the source stays down**. Boot recovery does
+the same: a target it cannot read, that says it cannot tell, or that is still
+booting is waited on until `RecoverDeadline` (5 minutes) and then left stuck;
+only a target proven not running is rolled back. If the gateway does not
+acknowledge the rollback's epoch the row is already `placed` on the source
+(there is no hold any more), the target is proven down, and the source is still
+not restarted by the mover: the receipt says so. To finish a stuck move: make
+the site answer, then restart home's vmctl or repeat the move request.
+
+On a site, a vmctl restart does not lose what it started: it keeps a record
+(computer, VM id, placement epoch, boot epoch, host URL) in its state file,
+re-adopts a surviving VM it recorded, kills and confirms one it cannot adopt,
+and leaves one it has no record of alone; every operation on a VM it cannot
+prove down answers 409. A site is `site` mode unless `VMCTL_ROLE=home`, or its
+site id is `node-b`, or it has no site id and holds the control database (Node B
+today: `choirSite.siteId = null` and `CHOIR_PG_CONTROL_DSN` set), so Node B stays
+home with no host change and an unset or mistyped id on a site is a site.
+
 ## Before the first move (the lead, once)
 
 1. A site key pair. On home: `openssl genpkey -algorithm ed25519 -out home-instruction.key`

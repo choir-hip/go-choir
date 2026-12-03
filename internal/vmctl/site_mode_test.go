@@ -186,10 +186,12 @@ func TestAStaleEpochIsRefusedAfterTheSiteObeyedANewerOne(t *testing.T) {
 	// The epoch survives a restart of the site's vmctl.
 	state := filepath.Join(t.TempDir(), "s.json")
 	a, _ := NewSiteController(SiteConfig{SiteID: "node-a", StateDir: t.TempDir(), StateFile: state, Host: f.host, Verifier: NewInstructionVerifier(f.pub, "node-a")})
-	a.raise("c1", 7)
+	if err := a.raise("c1", 7); err != nil {
+		t.Fatal(err)
+	}
 	b, _ := NewSiteController(SiteConfig{SiteID: "node-a", StateDir: t.TempDir(), StateFile: state, Host: f.host})
-	if b.epochs["c1"] != 7 {
-		t.Fatalf("epochs after a restart = %v", b.epochs)
+	if b.st.Epochs["c1"] != 7 {
+		t.Fatalf("epochs after a restart = %v", b.st.Epochs)
 	}
 }
 
@@ -236,11 +238,32 @@ func TestAStartNeedsAVerifiedImageForItsEpochAndTheRelease(t *testing.T) {
 	}
 }
 
-func TestSiteRoleComesFromTheSiteId(t *testing.T) {
-	for id, want := range map[string]string{"": SiteRoleHome, placement.HomeSiteID: SiteRoleHome, "node-a": SiteRoleSite, "mac": SiteRoleSite} {
-		if got := SiteRoleFor(id); got != want {
-			t.Errorf("SiteRoleFor(%q) = %s, want %s", id, got, want)
+func TestTheRoleFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		role, site string
+		dsn        bool
+		want, id   string
+	}{
+		{"", "", true, SiteRoleHome, "node-b"},         // Node B today: no site id in its unit, the control database present
+		{"", "node-b", false, SiteRoleHome, "node-b"},  // the home's own id
+		{"home", "", false, SiteRoleHome, "node-b"},    // the explicit marker, a development host
+		{"", "", false, SiteRoleSite, ""},              // unset and no control database: NOT home
+		{"", "node-bb", true, SiteRoleSite, "node-bb"}, // a typo of the home's id
+		{"", "Node-B", true, SiteRoleSite, "Node-B"},
+		{"", "node-a", false, SiteRoleSite, "node-a"},
+		{"", "node-a", true, SiteRoleSite, "node-a"}, // a named site never becomes home by holding a DSN
+		{"site", "node-b", true, SiteRoleSite, "node-b"},
+		{"HOME ", "node-a", false, SiteRoleHome, "node-a"},
+	} {
+		role, id := ResolveRole(tc.role, tc.site, tc.dsn)
+		if role != tc.want || (tc.want == SiteRoleSite && id != tc.id) {
+			t.Errorf("ResolveRole(%q, %q, dsn=%v) = %s, %q; want %s, %q", tc.role, tc.site, tc.dsn, role, id, tc.want, tc.id)
 		}
+	}
+	// A site role with no usable id builds no controller: it fails to start
+	// rather than run unnamed.
+	if _, err := NewSiteController(SiteConfig{SiteID: "", StateDir: t.TempDir(), Host: newFakeSiteHost()}); err == nil {
+		t.Fatal("a site controller was built with no site id")
 	}
 	if _, err := NewSiteController(SiteConfig{SiteID: placement.HomeSiteID, StateDir: t.TempDir(), Host: newFakeSiteHost()}); err == nil {
 		t.Fatal("a site controller was built with the home's site id")

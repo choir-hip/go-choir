@@ -28,11 +28,14 @@ import (
 )
 
 func main() {
-	// The role comes from the site id (VMCTL_SITE_ID, set by nix/choir-site.nix
-	// on a host that is not home): a vmctl whose site is not the home's holds no
-	// authority and takes no part in what follows (site_mode.go).
-	if siteID := vmctl.ResolveSiteID(os.Getenv("VMCTL_SITE_ID")); vmctl.SiteRoleFor(siteID) == vmctl.SiteRoleSite {
-		runSiteMode(siteID)
+	// The role fails closed (vmctl.ResolveRole): home only by an explicit
+	// marker (VMCTL_ROLE=home, the home's site id, or no site id on a host that
+	// holds the control database, which is Node B today); anything else is a
+	// site, which holds no authority and takes no part in what follows
+	// (site_mode.go).
+	role, roleSiteID := vmctl.ResolveRole(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")) != "")
+	if role == vmctl.SiteRoleSite {
+		runSiteMode(roleSiteID)
 		return
 	}
 	port := server.PortFromEnv("VMCTL_PORT", "8083")

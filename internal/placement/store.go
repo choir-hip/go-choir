@@ -415,6 +415,43 @@ func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64
 	return p, nil
 }
 
+// Rollback is the abandonment of a move (station M5): the row that says
+// `moving` from sourceSiteID to targetSiteID at exactly `epoch` becomes
+// `placed` on the source at the NEXT epoch, which fences whatever the target
+// started. Like CompleteMove it carries the state, the target and the epoch in
+// its guard, so of a rollback and a completion racing on one row exactly one
+// commits, in either order: a rollback after a completion finds `placed` and
+// writes nothing; a completion after a rollback finds a bumped epoch and
+// writes nothing. It is idempotent for the same reason (a row already placed
+// on the source at epoch+1 by this reason is returned).
+func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, sourceSiteID, targetSiteID, reason string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, sourceSiteID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(sourceSiteID), strings.TrimSpace(targetSiteID)
+	if sourceSiteID == "" || targetSiteID == "" {
+		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
+	}
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET site_id = ?, state = ?, target_site_id = '', reason = ?, epoch = epoch + 1, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
+		sourceSiteID, StatePlaced, reason, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
+	if errors.Is(err, sql.ErrNoRows) {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return Placement{}, rerr
+		}
+		if cur.Epoch == epoch+1 && cur.State == StatePlaced && cur.SiteID == sourceSiteID && cur.Reason == reason {
+			return cur, nil
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, wrapFK(fmt.Errorf("placement: roll back %s: %w", computerID, err))
+	}
+	return p, nil
+}
+
 // wrapFK reports a write that names a site that is not in `sites` as invalid.
 func wrapFK(err error) error {
 	var pgErr *pgconn.PgError

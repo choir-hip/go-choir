@@ -50,13 +50,17 @@ import (
 type fakeSiteHost struct {
 	mu       sync.Mutex
 	vms      map[string]*VMInstanceInfo
+	orphans  map[string]bool // processes the manager does not track (a restart's survivors)
 	epochs   map[string]int64
 	boots    []VMManagerConfig
 	failBoot error
+	liveErr  error
+	reapErr  error
+	reattach []string
 }
 
 func newFakeSiteHost() *fakeSiteHost {
-	return &fakeSiteHost{vms: map[string]*VMInstanceInfo{}, epochs: map[string]int64{}}
+	return &fakeSiteHost{vms: map[string]*VMInstanceInfo{}, orphans: map[string]bool{}, epochs: map[string]int64{}}
 }
 func (h *fakeSiteHost) ReserveBootEpoch(vmID string, min int64) (int64, error) {
 	h.mu.Lock()
@@ -83,6 +87,41 @@ func (h *fakeSiteHost) StopVM(vmID string) error {
 	defer h.mu.Unlock()
 	delete(h.vms, vmID)
 	return nil
+}
+func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.liveErr != nil {
+		return nil, h.liveErr
+	}
+	out := map[string][]int{}
+	for id := range h.vms {
+		out[id] = []int{100}
+	}
+	for id := range h.orphans {
+		out[id] = []int{200}
+	}
+	return out, nil
+}
+func (h *fakeSiteHost) ReapVM(vmID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.reapErr != nil {
+		return h.reapErr
+	}
+	delete(h.orphans, vmID)
+	return nil
+}
+func (h *fakeSiteHost) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstanceInfo, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.orphans[vmID] {
+		return nil, errors.New("no such process")
+	}
+	delete(h.orphans, vmID)
+	h.vms[vmID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: epoch, HostURL: hostURL}
+	h.reattach = append(h.reattach, vmID)
+	return h.vms[vmID], nil
 }
 func (h *fakeSiteHost) GetVM(vmID string) *VMInstanceInfo {
 	h.mu.Lock()
@@ -226,11 +265,18 @@ func (m *recordingMinter) Mint(ctx context.Context, c MoveComputer, boot int64, 
 type fakeTape struct {
 	mu   sync.Mutex
 	head string
+	// next, when set, answers each read (a head that moves under the settle).
+	next func(call int) string
+	n    int
 }
 
 func (t *fakeTape) Head(ctx context.Context, c MoveComputer) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.n++
+	if t.next != nil {
+		return t.next(t.n), nil
+	}
 	return t.head, nil
 }
 
@@ -252,6 +298,8 @@ type moveWorld struct {
 	dir    string
 	comp   MoveComputer
 	sleeps []time.Duration
+	// wrapped overrides the endpoint a site id resolves to (a test's fault).
+	wrapped map[string]MoveEndpoint
 }
 
 const (
@@ -280,7 +328,7 @@ func writeTestImage(t *testing.T, path string) {
 func newMoveWorld(t *testing.T) *moveWorld {
 	t.Helper()
 	ctx := context.Background()
-	w := &moveWorld{t: t, dir: t.TempDir()}
+	w := &moveWorld{t: t, dir: t.TempDir(), wrapped: map[string]MoveEndpoint{}}
 	db := dbxtest.Postgres(t)
 	w.store = placement.NewStore(db)
 	if err := w.store.EnsureSchema(ctx); err != nil {
@@ -325,6 +373,9 @@ func (w *moveWorld) newMover() *Mover {
 		Store: w.store, Fence: w.fence, Tape: w.tape, Minter: w.minter,
 		Receipts: FileReceipts{Dir: filepath.Join(w.dir, "receipts")},
 		Endpoints: func(id string) (MoveEndpoint, error) {
+			if e, ok := w.wrapped[id]; ok {
+				return e, nil
+			}
 			switch id {
 			case placement.HomeSiteID:
 				return w.home, nil
@@ -335,6 +386,7 @@ func (w *moveWorld) newMover() *Mover {
 		},
 		Computer:       func(ctx context.Context, id string) (MoveComputer, error) { return w.comp, nil },
 		RouteLag:       time.Second,
+		SettleInterval: time.Millisecond,
 		HealthDeadline: 5 * time.Second,
 		Sleep:          func(ctx context.Context, d time.Duration) error { w.sleeps = append(w.sleeps, d); return nil },
 		Logf:           func(string, ...any) {},
@@ -715,9 +767,11 @@ func TestTheSourceIsFencedFromTheMomentTheRowSaysMoving(t *testing.T) {
 func TestASecondMoveWhileOneIsInFlightIsRefused(t *testing.T) {
 	w := newMoveWorld(t)
 	entered, release := make(chan struct{}), make(chan struct{})
-	w.mover.Sleep = func(ctx context.Context, d time.Duration) error {
-		close(entered)
-		<-release
+	w.mover.hook = func(step string) error {
+		if step == StepMarkMoving { // the row says moving; hold the move here
+			close(entered)
+			<-release
+		}
 		return nil
 	}
 	done := make(chan error, 1)
