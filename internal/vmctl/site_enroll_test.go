@@ -272,9 +272,16 @@ func TestAHoldRecordsTheResolvedReleaseAndAResumeAfterAHomeDeployKeepsIt(t *test
 	w.mover.HomeRelease = func() string { return "release-1" }
 	w.site.cfg.HasRelease = func(id string) bool { return id == "release-1" }
 	// The operator names no release: the hold must record home's, as resolved.
-	if _, err := w.mover.Prepare(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a", ExpectedEpoch: 1}); err != nil {
-		t.Fatal(err)
+	w.mover.hook = func(step string) error {
+		if step == StepHold {
+			return errCrashed
+		}
+		return nil
 	}
+	if _, err := w.move(); !errors.Is(err, errCrashed) {
+		t.Fatalf("err = %v, want the crash after the hold", err)
+	}
+	w.mover.hook = nil
 	held := w.row()
 	if !strings.Contains(held.Reason, "release:release-1") || !strings.Contains(held.Reason, "relepoch:1") {
 		t.Fatalf("the hold's reason = %q, want the resolved release bound to epoch 1", held.Reason)

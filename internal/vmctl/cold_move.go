@@ -10,6 +10,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -347,27 +348,39 @@ func newMoveID() string {
 // The row's reason carries what a decision needs without any receipt:
 // "move:<id> head:<tape head before>" while moving; an abandon adds
 // " rolled:back target:<site>"; a completed move says " done source:<site>".
-func movingReason(id, head, sha, release string) string {
+func movingReason(id, head, sha, release string, sourceEpoch int64) string {
 	r := "move:" + id + " head:" + encodeHead(head) + " sha:" + sha
-	if release != "" {
-		r += " release:" + release
-	}
-	return r
+	return r + releaseField(release, sourceEpoch)
 }
 
-func releaseField(rel string) string {
+// releaseField records the release a move resolved, bound to the epoch of the
+// placed row the move started from (the hold is written at it, `moving` one above).
+func releaseField(rel string, sourceEpoch int64) string {
 	if rel == "" {
 		return ""
 	}
-	return " release:" + rel
+	return fmt.Sprintf(" release:%s relepoch:%d", rel, sourceEpoch)
 }
 
 // recordedRelease is the guest release a move named at its hold, kept in the row's
 // reason so that a resume after a deploy of home boots the same release: only a
 // holding or moving row's own reason counts, never a stale one.
 func recordedRelease(p placement.Placement) string {
-	if p.State == placement.StateMoving || strings.Contains(p.Reason, " hold target:") {
-		return reasonField(p.Reason, "release")
+	rel := reasonField(p.Reason, "release")
+	if rel == "" {
+		return ""
+	}
+	n, err := strconv.ParseInt(reasonField(p.Reason, "relepoch"), 10, 64)
+	if err != nil {
+		return ""
+	}
+	// Bound to this move's epoch: a reason left by an earlier hold that was rolled
+	// back (the row's epoch has moved on since) is never replayed.
+	switch {
+	case p.State == placement.StateMoving && n == p.Epoch-1:
+		return rel
+	case p.State != placement.StateMoving && strings.Contains(p.Reason, " hold target:") && n == p.Epoch:
+		return rel
 	}
 	return ""
 }
@@ -912,7 +925,7 @@ func (r *moveRun) prepare(ctx context.Context) error {
 	if err := r.alive(); err != nil {
 		return err
 	}
-	if err := grant(ctx, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, fmt.Sprintf("move:%s hold target:%s%s", r.rc.MoveID, r.req.TargetSite, releaseField(r.req.GuestRelease))); err != nil {
+	if err := grant(ctx, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, fmt.Sprintf("move:%s hold target:%s%s", r.rc.MoveID, r.req.TargetSite, releaseField(r.req.GuestRelease, p.Epoch))); err != nil {
 		if errors.Is(err, placement.ErrStale) {
 			return fmt.Errorf("%w: the hold was not granted: another request holds the computer or the row moved", ErrRowChanged)
 		}
@@ -1001,7 +1014,16 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 	// mark moving: the guarded write that fences the source. Losing it touches
 	// nothing: another vmctl wrote the row first and owns the computer.
 	if err := r.step(StepMarkMoving, func() (string, error) {
-		moving, err := BeginMoveFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, movingReason(r.rc.MoveID, r.rc.HeadBefore, r.rc.ImageSHA256Source, r.req.GuestRelease))
+		// The release as resolved (named, recorded at the hold, or home's), never
+		// the request's possibly empty field.
+		rel := r.req.GuestRelease
+		if rel == "" {
+			var rerr error
+			if rel, rerr = r.guestRelease(p); rerr != nil {
+				return "", rerr
+			}
+		}
+		moving, err := BeginMoveFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, movingReason(r.rc.MoveID, r.rc.HeadBefore, r.rc.ImageSHA256Source, rel, p.Epoch))
 		if err != nil && !errors.Is(err, ErrFenceNotAcknowledged) {
 			return "", err
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -90,4 +91,12 @@ func currentGuestRelease(registry *vmctl.OwnershipRegistry) string {
 		return id
 	}
 	return ""
+}
+
+// tunnelLine is the one line vmctl logs at start about its tunnel.
+func tunnelLine(tn placement.Tunnel) string {
+	if !tn.Configured() {
+		return "vmctl: no tunnel configured: no site can be enrolled or moved to"
+	}
+	return fmt.Sprintf("vmctl: tunnel network %s (home %s): site endpoints must be inside it", tn.Net, tn.Home)
 }
