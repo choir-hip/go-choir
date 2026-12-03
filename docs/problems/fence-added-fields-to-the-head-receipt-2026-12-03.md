@@ -53,3 +53,12 @@ fact about an append goes in a new receipt kind or beside the receipt.
   structure needs a test that runs the oldest live guest verifier over it.
 - The deploy's automatic rollback did not fire although a protected
   computer's health check failed. Not yet investigated.
+
+## 2026-12-03 16:10 UTC: restored
+
+The hotfix deployed at 16:04 UTC (staging 7b7b37792). The three computers
+append again and the paper answers its health check; no refusal since. The
+computers could not append for about 41 minutes (15:24 to 16:05 UTC). A
+test that runs the guest's own verifiers over what the host returns, with a
+placement row, at epochs 1, 2 and 3, now exists on the mover's stack
+(lane mh-stack-b) and reproduces the incident without the fix.
