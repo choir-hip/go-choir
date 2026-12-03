@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
+	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
@@ -167,4 +170,17 @@ func (s *Store) placementFenceHealth(ctx context.Context) PlacementFenceHealth {
 	}
 	h.Active = true
 	return h
+}
+
+// isDatabaseError reports an error that comes from the database not answering
+// (a driver error, a closed pool, a deadline), as opposed to a verdict.
+func isDatabaseError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	var netErr net.Error
+	return errors.As(err, &pgErr) || errors.As(err, &netErr) ||
+		errors.Is(err, sql.ErrConnDone) || errors.Is(err, context.DeadlineExceeded) ||
+		strings.Contains(err.Error(), "database is closed")
 }

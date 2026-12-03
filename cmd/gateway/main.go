@@ -291,7 +291,9 @@ func openPlacementStore(dsn string) (*placement.Store, error) {
 		return nil, err
 	}
 	store := placement.NewStore(db)
-	if err := store.EnsureSchema(context.Background()); err != nil {
+	ensureCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := store.EnsureSchema(ensureCtx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

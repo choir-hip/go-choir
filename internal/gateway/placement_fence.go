@@ -50,12 +50,17 @@ type PlacementSource interface {
 	Get(ctx context.Context, computerID string) (placement.Placement, error)
 }
 
-const (
-	// placementReadTimeout bounds one read of the control database.
-	placementReadTimeout = 2 * time.Second
+const placementReadTimeout = 2 * time.Second // one read of the control database
+
+var (
 	// placementReloadEvery is how often the table is reloaded from the
-	// database once loaded. Not a cache: a load only raises epochs.
+	// database once loaded. Not a cache: a load only raises epochs, and a
+	// failed reload changes nothing (the gateway keeps serving from memory).
 	placementReloadEvery = 30 * time.Second
+	// placementRetryFirst and placementRetryMax bound the backoff between
+	// loads until the first one succeeds.
+	placementRetryFirst = time.Second
+	placementRetryMax   = 10 * time.Second
 )
 
 // errPlacementUnavailable is a fence that cannot answer yet.
@@ -160,18 +165,22 @@ func (h *Handler) LoadPlacements(ctx context.Context) error {
 // RunPlacementFence loads the placements, retrying with backoff until the
 // first success, then reloads them every placementReloadEvery until ctx ends.
 func (h *Handler) RunPlacementFence(ctx context.Context) {
-	delay := time.Second
+	delay := placementRetryFirst
 	for {
 		err := h.LoadPlacements(ctx)
 		wait := placementReloadEvery
 		if err != nil {
-			log.Printf("gateway: placement fence: load failed (calls answer 503 until it succeeds): %v", err)
-			wait = delay
-			if delay < 10*time.Second {
-				delay *= 2
+			if h.placementFenceHealth().Loaded {
+				log.Printf("gateway: placement fence: reload failed (serving from memory): %v", err)
+			} else {
+				log.Printf("gateway: placement fence: load failed (computer calls answer 503 until it succeeds): %v", err)
+				wait = delay
+				if delay < placementRetryMax {
+					delay *= 2
+				}
 			}
 		} else {
-			delay = time.Second
+			delay = placementRetryFirst
 		}
 		select {
 		case <-ctx.Done():

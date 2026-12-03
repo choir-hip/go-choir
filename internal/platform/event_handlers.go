@@ -51,7 +51,7 @@ func (h *Handler) HandleComputerCredentialIssue(w http.ResponseWriter, r *http.R
 	// shared internal credential alone must not mint an envelope for any
 	// computer (it leads to that computer's data key through exchange and
 	// realization delivery).
-	if !trustedInternalCaller(r) || !hostauth.AuthorizeIssuer(r) || h == nil || h.service == nil {
+	if !trustedInternalCaller(r) || placement.Relayed(r) || !hostauth.AuthorizeIssuer(r) || h == nil || h.service == nil {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "credential issuance refused"})
 		return
 	}
@@ -73,8 +73,11 @@ func (h *Handler) HandleComputerCredentialIssue(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid credential issuance request"})
 		return
 	}
-	envelope, receipt, err := h.service.IssueComputerCredentialEnvelopeAdmitted(r.Context(), request.ComputerID, request.RealizationID, request.IdempotencyKey, 10*time.Minute, admission)
+	envelope, receipt, err := h.service.IssueComputerCredentialEnvelope(r.Context(), request.ComputerID, request.RealizationID, request.IdempotencyKey, 10*time.Minute, admission)
 	if err != nil {
+		if isDatabaseError(err) {
+			err = placement.Unavailable(err) // retriable: vmctl retries a 503, never a final refusal
+		}
 		if writeFenceRefusal(w, err) {
 			return
 		}

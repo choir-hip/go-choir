@@ -661,3 +661,99 @@ func TestFenceNoFenceWithoutADatabaseIsVisibleOnHealth(t *testing.T) {
 		t.Fatal("a fenced handler reports no fence")
 	}
 }
+
+// The gateway starts with the database down, retries the load with backoff,
+// and serves from memory when the database goes away later.
+func TestFenceRunLoadsAfterTheDatabaseComesUpAndKeepsServingWhenItGoesAway(t *testing.T) {
+	oldFirst, oldMax, oldEvery := placementRetryFirst, placementRetryMax, placementReloadEvery
+	placementRetryFirst, placementRetryMax, placementReloadEvery = 10*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+	defer func() { placementRetryFirst, placementRetryMax, placementReloadEvery = oldFirst, oldMax, oldEvery }()
+
+	h, reg, _ := setupHandler(t)
+	h.SetBearerBinding(BindingOff)
+	places := &fakePlacements{down: true}
+	places.set(fenceProduct, 1, placement.HomeSiteID, placement.StatePlaced)
+	h.EnablePlacementFence()
+	h.SetPlacementSource(places)
+	cred, _ := reg.IssueCredentialForPlacement("vm-a", fenceProduct, 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.RunPlacementFence(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	// Database down at start: the typed 503, the gateway is up.
+	time.Sleep(60 * time.Millisecond)
+	w := callRoute(fenceRoutes(h)[0], cred.RawToken)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("database down at start: %d %s", w.Code, w.Body.String())
+	}
+	if places.readCount() < 2 {
+		t.Fatalf("the load was not retried (%d reads)", places.readCount())
+	}
+	// It comes up: the load succeeds with no restart.
+	places.mu.Lock()
+	places.down = false
+	places.mu.Unlock()
+	deadline := time.Now().Add(2 * time.Second)
+	for !h.placementFenceHealth().Loaded && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if code := inferFrom(h, cred.RawToken, peerA); code != http.StatusOK {
+		t.Fatalf("after the first load: %d", code)
+	}
+	// It goes away again after the load: reloads fail, nothing is unloaded.
+	places.mu.Lock()
+	places.down = true
+	places.mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	if hl := h.placementFenceHealth(); !hl.Loaded {
+		t.Fatalf("a failed reload unloaded the fence: %+v", hl)
+	}
+	for i := 0; i < 3; i++ {
+		if code := inferFrom(h, cred.RawToken, peerA); code != http.StatusOK {
+			t.Fatalf("database down after the load, call %d: %d", i, code)
+		}
+	}
+}
+
+// The three routes that carry the admission or move an epoch are for home's
+// own vmctl: loopback, the internal marker and credential, and no relayed-site
+// header. Each is refused otherwise.
+func TestFenceCredentialRoutesRefuseGuestsRelayedRequestsAndForgedAdmissions(t *testing.T) {
+	h, _, _ := fencedHandler(t, 1)
+	routes := map[string]struct {
+		handler http.HandlerFunc
+		body    string
+	}{
+		"issue":  {h.HandleIssueCredential, `{"computer_id":"vm-x","product_computer_id":"` + fenceProduct + `"}`},
+		"ensure": {h.HandleEnsureCredential, `{"raw_token":"vm-x:abc","product_computer_id":"` + fenceProduct + `"}`},
+		"fence":  {h.HandlePlacementFence, `{"computer_id":"` + fenceProduct + `","epoch":2}`},
+	}
+	for name, rt := range routes {
+		call := func(mutate func(*http.Request)) int {
+			req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(rt.body))
+			req.RemoteAddr = "127.0.0.1:1234"
+			req.Header.Set(internalCallerHeader, "true")
+			admitted(1, placement.HomeSiteID).Mark(req)
+			mutate(req)
+			w := httptest.NewRecorder()
+			rt.handler(w, req)
+			return w.Code
+		}
+		if code := call(func(r *http.Request) {}); code == http.StatusForbidden {
+			t.Fatalf("%s: the host's own call was refused", name)
+		}
+		for what, mutate := range map[string]func(*http.Request){
+			"a guest address":        func(r *http.Request) { r.RemoteAddr = "10.200.0.2:4000" },
+			"the tunnel address":     func(r *http.Request) { r.RemoteAddr = "10.99.0.2:4000" },
+			"a relayed-site marker":  func(r *http.Request) { r.Header.Set("X-Choir-Relayed-Site", "node-a") },
+			"a relayed-guest marker": func(r *http.Request) { r.Header.Set("X-Choir-Relayed-Guest", "10.1.2.3") },
+			"no internal marker":     func(r *http.Request) { r.Header.Del(internalCallerHeader) },
+		} {
+			if code := call(mutate); code != http.StatusForbidden {
+				t.Errorf("%s from %s: %d, want 403", name, what, code)
+			}
+		}
+	}
+}

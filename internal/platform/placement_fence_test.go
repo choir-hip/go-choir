@@ -95,7 +95,7 @@ func (f *fenceFixture) bump(t *testing.T) placement.Placement {
 // realize is a boot: an envelope issued now, exchanged for the capability.
 func (f *fenceFixture) realize(t *testing.T, realization string) (ComputerCredentialEnvelope, string) {
 	t.Helper()
-	envelope, _, err := f.service.MintComputerCredentialEnvelope(f.ctx, f.computerID, realization, "issue-"+realization, time.Now().UTC().Add(4*time.Minute))
+	envelope, _, err := testMint(f.ctx, f.service, f.computerID, realization, "issue-"+realization, time.Now().UTC().Add(4*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestFenceExchangeOfAnEnvelopeIssuedBeforeTheMoveIsRefused(t *testing.T) {
 	f := newFenceFixture(t)
 	f.seedHead(t, f.computerID)
 	f.place(t)
-	envelope, _, err := f.service.MintComputerCredentialEnvelope(f.ctx, f.computerID, "realization-1", "issue-1", time.Now().UTC().Add(4*time.Minute))
+	envelope, _, err := testMint(f.ctx, f.service, f.computerID, "realization-1", "issue-1", time.Now().UTC().Add(4*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestFenceIssuanceStampsTheEpochAndRefusesARemovedComputer(t *testing.T) {
 	if err := f.places.Remove(f.ctx, f.computerID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := f.service.MintComputerCredentialEnvelope(f.ctx, f.computerID, "realization-2", "issue-2", time.Now().UTC().Add(4*time.Minute))
+	_, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "realization-2", "issue-2", 4*time.Minute, placement.Admission{Present: true, Epoch: 2, Site: placement.HomeSiteID})
 	if !errors.Is(err, placement.ErrStalePlacementEpoch) {
 		t.Fatalf("issuance for a removed computer = %v, want the stale-epoch refusal", err)
 	}
@@ -312,8 +312,16 @@ func TestFenceIssuanceStampsTheEpochAndRefusesARemovedComputer(t *testing.T) {
 func TestFenceTapeServesATokenForAComputerWithNoPlacementRow(t *testing.T) {
 	f := newFenceFixture(t)
 	head := f.seedHead(t, f.computerID)
-	// No placement row: a computer the table never named.
-	_, token := f.realize(t, "realization-1")
+	// No placement row: a computer the table never named. No route mints for
+	// such a computer (TestNoRouteMintsATokenForAComputerWithoutARow), so the
+	// token is one signed by hand, as a pre-fence token would be.
+	token, err := MintComputerCapability(ComputerCapability{
+		Version: 1, ComputerID: f.computerID, Scopes: []string{"event:read", "event:pin", "event:append"},
+		ExpiresAt: time.Now().UTC().Add(10 * time.Minute).Truncate(time.Microsecond).Format(time.RFC3339Nano), Nonce: "pre-fence-nonce",
+	}, f.service.signingKey.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := f.post(t, token, accepted(t, head, AuthorityPlatformUpdate, "", digestOf('c'), nil, digestOf('0')))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("append with no placement row: %d %s", w.Code, w.Body.String())
@@ -326,7 +334,7 @@ func TestFenceTapeServesATokenForAComputerWithNoPlacementRow(t *testing.T) {
 	if _, err := f.store.db.Exec(`DROP TABLE placements`); err != nil {
 		t.Fatal(err)
 	}
-	err := (SignedCapabilityVerifier{Store: f.store, PublicKey: f.service.signingKey.Public}).Authorize(authorizedRequest(token), f.computerID, "event:append")
+	err = (SignedCapabilityVerifier{Store: f.store, PublicKey: f.service.signingKey.Public}).Authorize(authorizedRequest(token), f.computerID, "event:append")
 	if !errors.Is(err, placement.ErrUnavailable) {
 		t.Fatalf("authorize with no placements table = %v, want the unavailable refusal", err)
 	}
@@ -540,4 +548,19 @@ func TestFenceBindingsArePrunedAfterExpiry(t *testing.T) {
 	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM computer_placement_bindings WHERE nonce='old-nonce'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("an expired binding survived a renewal (%d, %v)", n, err)
 	}
+}
+
+// testMint is a mint for a test that wants a computer with a credential: the
+// computer is placed on node-b if it has no row, and the envelope is issued for
+// the epoch and site its placement has, as vmctl would admit them.
+func testMint(ctx context.Context, s *Service, computerID, realizationID, key string, expiresAt time.Time) (ComputerCredentialEnvelope, computerevent.Receipt, error) {
+	store := placement.NewStore(s.store.db)
+	p, err := store.Get(ctx, computerID)
+	if errors.Is(err, placement.ErrNotFound) {
+		p, _, err = store.Ensure(ctx, computerID, placement.HomeSiteID)
+	}
+	if err != nil {
+		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
+	}
+	return s.mintEnvelope(ctx, computerID, realizationID, key, time.Time{}, expiresAt, placement.Admission{Present: true, Epoch: p.Epoch, Site: p.SiteID})
 }
