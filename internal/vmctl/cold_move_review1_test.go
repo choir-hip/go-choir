@@ -539,23 +539,19 @@ func TestStopKillsASurvivorConfirmsItAndForbidsAnyStartAtThatEpoch(t *testing.T)
 	}
 }
 
-func TestSiteReconcileReadoptsWhatItStartedKillsWhatItCannotAndLeavesStrangersAlone(t *testing.T) {
+func TestSiteReconcileReadoptsWhatItStartedAndNeverKillsWhatItCannotAdopt(t *testing.T) {
 	f := newSiteFixture(t)
 	f.ctl.st.VMs["vm-ours"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-ours", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
-	f.ctl.st.VMs["vm-nourl"] = &siteVMRecord{ComputerID: "c2", VMID: "vm-nourl", PlacementEpoch: 2, BootEpoch: 5, Phase: "starting"}
-	f.host.orphans["vm-ours"], f.host.orphans["vm-nourl"], f.host.orphans["vm-stranger"] = true, true, true
+	f.host.orphans["vm-ours"], f.host.orphans["vm-stranger"] = true, true
 	lines := strings.Join(f.ctl.Reconcile(), "\n")
 	if len(f.host.reattach) != 1 || f.host.reattach[0] != "vm-ours" || f.host.GetVM("vm-ours") == nil {
 		t.Fatalf("reattached %v:\n%s", f.host.reattach, lines)
 	}
-	if f.host.orphans["vm-nourl"] {
-		t.Fatalf("a survivor with no way back was not killed:\n%s", lines)
-	}
 	if !f.host.orphans["vm-stranger"] || !strings.Contains(lines, "vm-stranger") || !strings.Contains(lines, "unproven") {
 		t.Fatalf("a stranger was touched or not reported:\n%s", lines)
 	}
-	if f.host.bootCount() != 0 {
-		t.Fatal("reconcile booted a VM")
+	if len(f.host.reaped) != 0 || f.host.bootCount() != 0 {
+		t.Fatalf("reconcile killed %v or booted %d", f.host.reaped, f.host.bootCount())
 	}
 }
 

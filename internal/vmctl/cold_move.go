@@ -211,6 +211,11 @@ type MoveReceipt struct {
 	Target     string `json:"target_site"`
 	Outcome    string `json:"outcome"` // moved | rolled_back | stuck | in_progress
 	Error      string `json:"error,omitempty"`
+	// StuckKind says why a stuck move is stuck, for the resolver and the
+	// operator: target_unproven (row moving), ack_pending (row placed on the
+	// source, the gateway has not acknowledged, source down), source_down (row
+	// placed on the source, the source could not be proven down to restart).
+	StuckKind string `json:"stuck_kind,omitempty"`
 
 	EpochBefore int64 `json:"epoch_before"`
 	EpochMoving int64 `json:"epoch_moving"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -57,12 +58,21 @@ type fakeSiteHost struct {
 	liveErr  error
 	reapErr  error
 	reattach []string
+	// reattachErr makes ReattachVM fail; reaped records every ReapVM call;
+	// afterReserve runs inside ReserveBootEpoch; afterBoot after a boot.
+	reattachErr  error
+	reaped       []string
+	afterReserve func()
+	afterBoot    func()
 }
 
 func newFakeSiteHost() *fakeSiteHost {
 	return &fakeSiteHost{vms: map[string]*VMInstanceInfo{}, orphans: map[string]bool{}, epochs: map[string]int64{}}
 }
 func (h *fakeSiteHost) ReserveBootEpoch(vmID string, min int64) (int64, error) {
+	if h.afterReserve != nil {
+		h.afterReserve()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	next := h.epochs[vmID] + 1
@@ -80,6 +90,9 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 	}
 	h.boots = append(h.boots, cfg)
 	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch}
+	if h.afterBoot != nil {
+		h.afterBoot()
+	}
 	return h.vms[cfg.VMID], nil
 }
 func (h *fakeSiteHost) StopVM(vmID string) error {
@@ -106,6 +119,7 @@ func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
 func (h *fakeSiteHost) ReapVM(vmID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.reaped = append(h.reaped, vmID)
 	if h.reapErr != nil {
 		return h.reapErr
 	}
@@ -115,6 +129,9 @@ func (h *fakeSiteHost) ReapVM(vmID string) error {
 func (h *fakeSiteHost) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstanceInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.reattachErr != nil {
+		return nil, h.reattachErr
+	}
 	if !h.orphans[vmID] {
 		return nil, errors.New("no such process")
 	}
@@ -136,6 +153,7 @@ func (h *fakeSiteHost) bootCount() int                        { h.mu.Lock(); def
 type fakeHomeHost struct {
 	site   string
 	store  *placement.Store
+	db     *sql.DB
 	images *imageStore
 	vmID   string
 
@@ -149,6 +167,8 @@ type fakeHomeHost struct {
 	noRoom     bool
 	starts     int
 	corruptOut bool // flip a byte of what is written to this host
+	// startRecordErr: the start happened and then failed to be recorded.
+	startRecordErr error
 }
 
 func (h *fakeHomeHost) SiteID() string            { return h.site }
@@ -224,7 +244,7 @@ func (h *fakeHomeHost) Start(ctx context.Context, spec StartSpec) error {
 	h.running, h.startedAt, h.boot = true, spec.PlacementEpoch, spec.BootEpoch
 	h.startRows = append(h.startRows, row)
 	h.starts++
-	return nil
+	return h.startRecordErr
 }
 func (h *fakeHomeHost) Stop(ctx context.Context, c MoveComputer, e int64) error {
 	h.mu.Lock()
@@ -281,6 +301,7 @@ func (t *fakeTape) Head(ctx context.Context, c MoveComputer) (string, error) {
 }
 
 type moveWorld struct {
+	db     *sql.DB
 	t      *testing.T
 	store  *placement.Store
 	home   *fakeHomeHost
@@ -330,6 +351,7 @@ func newMoveWorld(t *testing.T) *moveWorld {
 	ctx := context.Background()
 	w := &moveWorld{t: t, dir: t.TempDir(), wrapped: map[string]MoveEndpoint{}}
 	db := dbxtest.Postgres(t)
+	w.db = db
 	w.store = placement.NewStore(db)
 	if err := w.store.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
