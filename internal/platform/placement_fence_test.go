@@ -168,10 +168,20 @@ func TestFenceAppendCurrentEpochAccepted(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("append at the current epoch: %d %s", w.Code, w.Body.String())
 	}
-	// A receipt without the epoch and the site is a defect.
+	// The head receipt's field set is fixed: every guest release verifies it
+	// with an exact count, so a fenced append adds nothing to it (2026-12-03,
+	// docs/problems/fence-added-fields-to-the-head-receipt-2026-12-03.md).
 	fields := receiptFields(t, w.Body.Bytes())
-	if fmt.Sprint(fields["placement_epoch"]) != "1" || fields["site"] != placement.HomeSiteID {
-		t.Fatalf("head receipt fields = %v, want placement_epoch 1 and site %s", fields, placement.HomeSiteID)
+	if len(fields) != 12 || fields["placement_epoch"] != nil || fields["site"] != nil {
+		t.Fatalf("head receipt fields = %v, want the 12 fixed fields and no placement", fields)
+	}
+	// And it has exactly the set the oldest guest release in the field requires.
+	var receipt computerevent.Receipt
+	if err := json.Unmarshal(w.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if err := receipt.RequireKindFields(computerevent.EventHeadReceiptFields()...); err != nil {
+		t.Fatalf("a guest that verifies with the exact set refuses this receipt: %v", err)
 	}
 }
 
@@ -201,8 +211,8 @@ func TestFenceAppendStaleEpochRefusedTypedAndWritesNothing(t *testing.T) {
 	_, newToken := f.realize(t, "realization-2")
 	if w := f.post(t, newToken, request); w.Code != http.StatusCreated {
 		t.Fatalf("append at the new epoch: %d %s", w.Code, w.Body.String())
-	} else if fields := receiptFields(t, w.Body.Bytes()); fmt.Sprint(fields["placement_epoch"]) != "2" {
-		t.Fatalf("receipt epoch = %v, want 2", fields["placement_epoch"])
+	} else if fields := receiptFields(t, w.Body.Bytes()); len(fields) != 12 {
+		t.Fatalf("receipt fields = %v, want the 12 fixed fields", fields)
 	}
 	// And the old copy is still fenced after the new one has written.
 	requireStaleRefusal(t, f.post(t, oldToken, accepted(t, computerevent.Head{ComputerID: f.computerID, Sequence: 2, CanonicalEventHead: digestOf('1'), DesiredEventHead: digestOf('1'), EffectiveEventHead: digestOf('1'), DesiredStateCommitment: digestOf('2'), EffectiveStateCommitment: digestOf('2'), ReducerVersion: computerevent.ReducerVersionV1}, AuthorityPlatformUpdate, "", digestOf('d'), nil, digestOf('0'))), 1, 2)
