@@ -658,3 +658,8 @@ func (s *Store) EnsureAll(ctx context.Context, siteID string, computerIDs []stri
 	}
 	return wrote, nil
 }
+
+// BeginHold is a stub of the test commit.
+func (s *Store) BeginHold(ctx context.Context, computerID string, epoch int64, siteID string) error {
+	return s.SetStuck(ctx, computerID, epoch, StatePlaced, StuckMark(StuckHolding, "hold"))
+}

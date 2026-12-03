@@ -121,10 +121,12 @@ type CredentialMinter interface {
 
 // MoveRequest is an operator's request to move.
 type MoveRequest struct {
-	ComputerID   string
-	TargetSite   string
-	AllowBusy    bool // the owner's explicit act: move a busy computer
-	GuestRelease string
+	ComputerID string
+	TargetSite string
+	// ExpectedEpoch is the placement epoch of the row the operator read (stub).
+	ExpectedEpoch int64
+	AllowBusy     bool // the owner's explicit act: move a busy computer
+	GuestRelease  string
 }
 
 // StepTiming is one step's wall time.
@@ -1169,4 +1171,9 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 		r.rc.Warnings = append(r.rc.Warnings, "the source restarted but its start record was not saved: "+err.Error())
 	}
 	return nil
+}
+
+// AbandonAcceptingLoss is a stub of the test commit.
+func (m *Mover) AbandonAcceptingLoss(ctx context.Context, computerID string, expectedEpoch int64) (MoveReceipt, error) {
+	return m.Abandon(ctx, computerID, expectedEpoch)
 }
