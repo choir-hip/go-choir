@@ -64,6 +64,9 @@ let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; s
   ingressExec = svc.go-choir-home-ingress.serviceConfig.ExecStart;
   ingressConfig = builtins.removeAttrs svc.go-choir-home-ingress.serviceConfig [ "ExecStart" ];
   hasRelay = svc ? go-choir-home-relay;
+  wgUnit = { inherit (svc."wireguard-wg-choir") after requires partOf; };
+  fenceUnit = { before = svc.go-choir-tunnel-fence.before; stop = svc.go-choir-tunnel-fence.serviceConfig.ExecStop; };
+  peerUnit = { inherit (svc.go-choir-tunnel-peer) after requires partOf; stop = svc.go-choir-tunnel-peer.serviceConfig.ExecStop; };
 }'''
 def ev(expr, root):
     out = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", expr.replace("ROOT", root)],
@@ -82,7 +85,7 @@ check("A1 firewall unchanged", b["firewall"] == h["firewall"], f"{b['firewall']}
 check("A1 TCP 22 80 443 only, no UDP", sorted(h["firewall"]["tcp"]) == [22, 80, 443] and h["firewall"]["udp"] == [], str(h["firewall"]))
 new = sorted(set(h["services"]) - set(b["services"]))
 gone = sorted(set(b["services"]) - set(h["services"]))
-want = sorted(["go-choir-home-ingress", "go-choir-tunnel-key", "go-choir-tunnel-rules", "go-choir-tunnel-rules-reload", "wireguard-wg-choir"])
+want = sorted(["go-choir-home-ingress", "go-choir-tunnel-key", "go-choir-tunnel-fence", "go-choir-tunnel-peer", "go-choir-tunnel-peer-reload", "wireguard-wg-choir"])
 check("A3 only the seam's services are new", new == want and not gone, f"new={new} gone={gone}")
 check("A3 no relay on Node B", x["hasRelay"] is False)
 changed = [n for n in b["services"] if n in h["services"] and b["services"][n] != h["services"][n]]
@@ -96,6 +99,12 @@ check("A6 ingress binds the tunnel address only, pinned to the tunnel subnet", x
 ic = x["ingressConfig"]
 check("A6 ingress may reach loopback and the tunnel only",
       ic["IPAddressDeny"] == "any" and sorted(ic["IPAddressAllow"]) == ["10.66.0.1/30", "127.0.0.0/8"], str({k: ic.get(k) for k in ("IPAddressDeny", "IPAddressAllow")}))
+check("A7 the interface requires and follows the fence, and the fence starts before it",
+      "go-choir-tunnel-fence.service" in x["wgUnit"]["requires"] and "go-choir-tunnel-fence.service" in x["wgUnit"]["after"]
+      and "wireguard-wg-choir.service" in x["fenceUnit"]["before"], str(x))
+check("A7 a stopped fence closes (fence-closed), a stopped peer unit removes the peer, and the peer follows the interface",
+      x["fenceUnit"]["stop"].endswith("fence-closed") and x["peerUnit"]["stop"].endswith("peer-down")
+      and "wireguard-wg-choir.service" in x["peerUnit"]["partOf"] and "wireguard-wg-choir.service" in x["peerUnit"]["requires"], str(x))
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
     print("FAILED: " + ", ".join(fail)); sys.exit(1)

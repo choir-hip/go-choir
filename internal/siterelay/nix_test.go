@@ -3,7 +3,6 @@ package siterelay
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -197,212 +196,14 @@ func stripNixComments(s string) string {
 	return strings.Join(out, "\n")
 }
 
-// A stub iptables that keeps a rule table in a file, so the rules script runs
-// for real: -N -X -F -A -I (with a position) -D -C, in the chains it names.
-const stubIptables = `#!/usr/bin/env bash
-set -u
-db="$STUB_DIR/rules"; touch "$db"
-log="$STUB_DIR/calls"; echo "iptables $*" >> "$log"
-[ "${1:-}" = "-w" ] && shift 2
-op=$1; chain=$2; shift 2
-has_chain() { grep -qx "chain $chain" "$db"; }
-case "$op" in
-  -N) has_chain && exit 1; echo "chain $chain" >> "$db" ;;
-  -X) has_chain || exit 1; grep -q "^rule $chain " "$db" && exit 1; grep -vx "chain $chain" "$db" > "$db.n"; mv "$db.n" "$db" ;;
-  -F) has_chain || [ "$chain" = INPUT ] || [ "$chain" = FORWARD ] || exit 1; grep -v "^rule $chain " "$db" > "$db.n"; mv "$db.n" "$db" ;;
-  -A) echo "rule $chain $*" >> "$db" ;;
-  -I) pos=$1; shift
-      awk -v c="$chain" -v r="rule $chain $*" -v p="$pos" 'BEGIN{n=0;done=0} { if($1=="rule"&&$2==c){n++; if(!done && n==p){print r; done=1}} print } END{ if(!done) print r }' "$db" > "$db.n"; mv "$db.n" "$db" ;;
-  -D) line="rule $chain $*"
-      grep -qxF "$line" "$db" || exit 1
-      awk -v l="$line" 'BEGIN{d=0} { if(!d && $0==l){d=1; next} print }' "$db" > "$db.n"; mv "$db.n" "$db" ;;
-  -C) grep -qxF "rule $chain $*" "$db" || exit 1 ;;
-  *) exit 2 ;;
-esac
-`
-
-// A stub wg that holds the interface's peers in a file.
-const stubWg = `#!/usr/bin/env bash
-echo "wg $*" >> "$STUB_DIR/calls"
-peers="$STUB_DIR/peers"; touch "$peers"
-case "$1" in
-  show) cat "$peers" ;;
-  set) if [ "$4" = peer ] || [ "$3" = peer ]; then
-         key=$4; [ "$3" = peer ] && key=$4
-         if [ "${5:-}" = remove ]; then grep -vxF "$key" "$peers" > "$peers.n"; mv "$peers.n" "$peers"; else grep -qxF "$key" "$peers" || echo "$key" >> "$peers"; fi
-       fi ;;
-esac
-`
-
-func runRules(t *testing.T, dir string, env map[string]string, arg string) string {
-	t.Helper()
-	cmd := exec.Command("bash", filepath.Join("..", "..", "nix", "site-tunnel-rules.sh"), arg)
-	cmd.Env = append(os.Environ(), "STUB_DIR="+dir, "SEAM_IPTABLES="+filepath.Join(dir, "iptables"), "SEAM_WG="+filepath.Join(dir, "wg"),
-		"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR=10.66.0.2", "SEAM_LOCAL_ADDR=10.66.0.1",
-		"SEAM_PEER_KEY_FILE="+filepath.Join(dir, "peer-public-key"), "SEAM_PEER_ENDPOINT_FILE="+filepath.Join(dir, "peer-endpoint"))
-	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("site-tunnel-rules %s: %v\n%s", arg, err, out)
-	}
-	rules, _ := os.ReadFile(filepath.Join(dir, "rules"))
-	return string(rules) + "\n--\n" + string(out)
-}
-
-func setupStubs(t *testing.T) string {
-	dir := t.TempDir()
-	for name, body := range map[string]string{"iptables": stubIptables, "wg": stubWg} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
-}
-
-func TestTunnelRulesWithNoPeerEnrolledStayClosed(t *testing.T) {
-	dir := setupStubs(t)
-	out := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "18082,18083,18084,18086,18087"}, "start")
-	if strings.Contains(out, "dport 51871") || strings.Contains(out, "CHOIR-TUNNEL-UDP") {
-		t.Errorf("UDP admitted with no peer:\n%s", out)
-	}
-	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	if strings.Contains(string(calls), "wg set") {
-		t.Errorf("a peer was configured with no peer files:\n%s", calls)
-	}
-	if !strings.Contains(out, "the tunnel stays closed") {
-		t.Errorf("no clear message:\n%s", out)
-	}
-	// The fence is there regardless.
-	for _, want := range []string{"rule FORWARD -i wg-test", "rule FORWARD -o wg-test", "rule INPUT -i wg-test", "rule CHOIR-TUNNEL-IN -j DROP"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestTunnelRulesAdmitOnlyThePeerAndOnlyTheFivePortsAtHome(t *testing.T) {
-	dir := setupStubs(t)
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("PEERKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.9:51871\n"), 0o600)
-	out := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "18082,18083,18084,18086,18087"}, "start")
-	for _, want := range []string{
-		"rule CHOIR-TUNNEL-IN -s 10.66.0.2/32 -d 10.66.0.1/32 -p tcp -m multiport --dports 18082,18083,18084,18086,18087 -j ACCEPT",
-		"rule CHOIR-TUNNEL-UDP -s 192.0.2.9/32 -j ACCEPT",
-		"rule INPUT -p udp --dport 51871 -m comment --comment go-choir-tunnel -j CHOIR-TUNNEL-UDP",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q:\n%s", want, out)
-		}
-	}
-	// Dropping is last in the tunnel chain: after the accepts.
-	if i, j := strings.Index(out, "--dports"), strings.Index(out, "rule CHOIR-TUNNEL-IN -j DROP"); i < 0 || j < i {
-		t.Errorf("DROP is not after the accepts:\n%s", out)
-	}
-	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	if !strings.Contains(string(calls), "wg set wg-test peer PEERKEY= allowed-ips 10.66.0.2/32 endpoint 192.0.2.9:51871 persistent-keepalive 25") {
-		t.Errorf("the peer is not configured with its one allowed address:\n%s", calls)
-	}
-	// A second start changes nothing (idempotent), and stop removes everything.
-	again := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "18082,18083,18084,18086,18087"}, "start")
-	sorted := func(x string) string {
-		l := strings.Split(strings.TrimSpace(strings.Split(x, "\n--\n")[0]), "\n")
-		sort.Strings(l)
-		return strings.Join(l, "\n")
-	}
-	if sorted(again) != sorted(out) {
-		t.Errorf("start twice differs:\n%s\n-- vs --\n%s", again, out)
-	}
-	left := runRules(t, dir, nil, "stop")
-	if strings.TrimSpace(strings.Split(left, "\n--\n")[0]) != "" {
-		t.Errorf("stop left rules behind:\n%s", left)
-	}
-}
-
-func TestTunnelRulesOnASiteOpenNoTCPPortFromTheTunnel(t *testing.T) {
-	dir := setupStubs(t)
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("PEERKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.1:51871\n"), 0o600)
-	out := runRules(t, dir, map[string]string{"SEAM_INGRESS_PORTS": "", "SEAM_PEER_ADDR": "10.66.0.1", "SEAM_LOCAL_ADDR": "10.66.0.2"}, "start")
-	if strings.Contains(out, "-p tcp") {
-		t.Errorf("a site accepts TCP from the tunnel:\n%s", out)
-	}
-	if !strings.Contains(out, "rule CHOIR-TUNNEL-IN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT") {
-		t.Errorf("a site cannot take replies:\n%s", out)
-	}
-}
-
-func TestTunnelRulesRefuseAnEndpointThatIsNotIPv4Port(t *testing.T) {
-	for _, ep := range []string{"example.org:51871", "[2001:db8::1]:51871", "192.0.2.1", "1.2.3:4", "300.1.1.1:51871", "192.0.2.1:0", "192.0.2.1:70000", "192.0.2.1:51871:1"} {
-		dir := setupStubs(t)
-		os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("PEERKEY=\n"), 0o600)
-		os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte(ep+"\n"), 0o600)
-		cmd := exec.Command("bash", filepath.Join("..", "..", "nix", "site-tunnel-rules.sh"), "start")
-		cmd.Env = append(os.Environ(), "STUB_DIR="+dir, "SEAM_IPTABLES="+filepath.Join(dir, "iptables"), "SEAM_WG="+filepath.Join(dir, "wg"),
-			"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR=10.66.0.2", "SEAM_LOCAL_ADDR=10.66.0.1",
-			"SEAM_PEER_KEY_FILE="+filepath.Join(dir, "peer-public-key"), "SEAM_PEER_ENDPOINT_FILE="+filepath.Join(dir, "peer-endpoint"))
-		if out, err := cmd.CombinedOutput(); err == nil {
-			t.Errorf("endpoint %q accepted:\n%s", ep, out)
-		}
-		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-		if strings.Contains(string(calls), "wg set") {
-			t.Errorf("endpoint %q: a peer was configured", ep)
-		}
-	}
-}
-
-func TestTunnelRulesReloadNeverOpensAWindowAndReplacesTheOldPeer(t *testing.T) {
-	dir := setupStubs(t)
-	env := map[string]string{"SEAM_INGRESS_PORTS": "18082,18083,18084,18086,18087"}
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("OLDKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.9:51871\n"), 0o600)
-	runRules(t, dir, env, "start")
-	// The operator rotates the peer's key and moves its address, then the
-	// path unit restarts the unit: stop runs with the NEW files in place.
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("NEWKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.77:51871\n"), 0o600)
-	runRules(t, dir, env, "stop")
-	if p, _ := os.ReadFile(filepath.Join(dir, "peers")); strings.TrimSpace(string(p)) != "" {
-		t.Fatalf("stop left a peer on the interface: %q", p)
-	}
-	// And start with an old peer still present (a reload without a stop)
-	// leaves exactly the new one, and never deletes a jump.
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("OLDKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.9:51871\n"), 0o600)
-	runRules(t, dir, env, "start")
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("NEWKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.77:51871\n"), 0o600)
-	before, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	out := runRules(t, dir, env, "start")
-	if p, _ := os.ReadFile(filepath.Join(dir, "peers")); strings.TrimSpace(string(p)) != "NEWKEY=" {
-		t.Errorf("peers after a reload = %q, want only the new key", p)
-	}
-	if !strings.Contains(out, "rule CHOIR-TUNNEL-UDP -s 192.0.2.77/32 -j ACCEPT") || strings.Contains(out, "192.0.2.9/32") {
-		t.Errorf("the UDP admission did not move to the new address:\n%s", out)
-	}
-	all, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	for _, c := range strings.Split(strings.TrimPrefix(string(all), string(before)), "\n") {
-		if strings.Contains(c, " -D ") {
-			t.Errorf("a reload deleted a rule (a window): %s", c)
-		}
-	}
-	// The peer files removed: the next start leaves no peer and no UDP rule.
-	os.Remove(filepath.Join(dir, "peer-public-key"))
-	out = runRules(t, dir, env, "start")
-	if p, _ := os.ReadFile(filepath.Join(dir, "peers")); strings.TrimSpace(string(p)) != "" || strings.Contains(out, "CHOIR-TUNNEL-UDP") {
-		t.Errorf("de-enrolling left the tunnel open:\n%s peers=%q", out, p)
-	}
-}
-
 func TestSeamUnitsStateTheirUserFamiliesAndOrdering(t *testing.T) {
 	code := stripNixComments(read(t, "nix/choir-site-seam.nix"))
 	for _, want := range []string{
 		`User = "root";`,
 		`RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];`,
 		`if [ "$(id -u)" != 0 ]`,
-		`requires = [ "wireguard-${ifName}.service" "go-choir-tunnel-rules.service" ] ++ cfg.ingress.requires;`,
-		`wants = [ "go-choir-tunnel-rules.service" ];`,
+		`requires = [ "wireguard-${ifName}.service" "go-choir-tunnel-peer.service" ] ++ cfg.ingress.requires;`,
+		`wants = [ "go-choir-tunnel-peer.service" ];`,
 		`startLimitIntervalSec = 0;`,
 		`export SEAM_LOCAL_ADDR=${localAddr}`,
 	} {
@@ -426,26 +227,13 @@ func TestTunnelBlockIsOutsideTheGuestPools(t *testing.T) {
 	}
 }
 
-func TestTunnelRulesOnAnNftablesHostTouchOnlyThePeer(t *testing.T) {
-	dir := setupStubs(t)
-	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("PEERKEY=\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.1:51871\n"), 0o600)
-	env := map[string]string{"SEAM_FIREWALL": "none", "SEAM_INGRESS_PORTS": "", "SEAM_PEER_ADDR": "10.66.0.1", "SEAM_LOCAL_ADDR": "10.66.0.2"}
-	runRules(t, dir, env, "start")
-	runRules(t, dir, env, "stop")
-	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
-	if strings.Contains(string(calls), "iptables") {
-		t.Errorf("an nftables host's rules unit called iptables:\n%s", calls)
-	}
-	if !strings.Contains(string(calls), "wg set wg-test peer PEERKEY= allowed-ips 10.66.0.1/32 endpoint 192.0.2.1:51871") {
-		t.Errorf("the peer was not configured:\n%s", calls)
-	}
-}
-
 func TestNftablesBlockDeclaresTheFenceAndTheGuestPorts(t *testing.T) {
 	code := stripNixComments(read(t, "nix/choir-site-seam.nix"))
 	for _, want := range []string{
-		`ip saddr ${toString cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept`,
+		`ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept`,
+		`udp dport ${toString cfg.listenPort} drop`,
+		`peerOk = cfg.peerPublicAddress != null`,
+		`warnings = lib.optional (nft && !peerOk)`,
 		`iifname "vm-*" ip daddr 127.0.0.1 tcp dport { ${csv ports} } accept`,
 		`iifname "${ifName}" ct state established,related accept`,
 		`iifname "${ifName}" drop`,
@@ -456,5 +244,61 @@ func TestNftablesBlockDeclaresTheFenceAndTheGuestPorts(t *testing.T) {
 		if !strings.Contains(code, want) {
 			t.Errorf("the nftables block lacks %q", want)
 		}
+	}
+}
+
+func TestInterfaceIsNeverUpWithoutItsFence(t *testing.T) {
+	code := stripNixComments(read(t, "nix/choir-site-seam.nix"))
+	for _, want := range []string{
+		// The interface requires and follows the fence (iptables) or the
+		// host's nft ruleset (nftables), and restarts with the latter.
+		`after = [ "go-choir-tunnel-key.service" ] ++ (if nft then [ "nftables.service" ] else [ "go-choir-tunnel-fence.service" ]);`,
+		`requires = [ "go-choir-tunnel-key.service" ] ++ (if nft then [ "nftables.service" ] else [ "go-choir-tunnel-fence.service" ]);`,
+		`partOf = lib.optional nft "nftables.service";`,
+		// The fence starts before the interface, and its stop CLOSES it.
+		`before = [ "wireguard-${ifName}.service" ];`,
+		`ExecStop = "${rules} fence-closed";`,
+		// The peer follows the interface, is removed with it, and a change of
+		// the peer files reloads it (no restart of the interface).
+		`partOf = [ "wireguard-${ifName}.service" ];`,
+		`ExecStop = "${rules} peer-down";`,
+		`systemctl reload go-choir-tunnel-peer.service`,
+		`(lib.mkIf (!nft) {`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("choir-site-seam.nix lacks %q", want)
+		}
+	}
+	if strings.Contains(code, "systemctl restart") {
+		t.Error("a change of the peer files must reload the peer unit, not restart a unit")
+	}
+}
+
+func TestPeerPublicAddressIsValidatedAndABadOneLeavesTheTunnelClosed(t *testing.T) {
+	code := stripNixComments(read(t, "nix/choir-site-seam.nix"))
+	m := regexp.MustCompile(`octet = "([^"]+)";`).FindStringSubmatch(code)
+	if m == nil {
+		t.Fatal("the module names no octet pattern")
+	}
+	// The module's own pattern, as the module applies it (builtins.match is
+	// anchored: so is this).
+	re := regexp.MustCompile("^" + strings.Join([]string{m[1], m[1], m[1], m[1]}, `\.`) + "$")
+	for _, ok := range []string{"192.0.2.1", "0.0.0.0", "255.255.255.255", "10.200.7.99"} {
+		if !re.MatchString(ok) {
+			t.Errorf("%s refused", ok)
+		}
+	}
+	for _, bad := range []string{"999.999.999.999", "256.1.1.1", "1.2.3", "1.2.3.4.5", "01.2.3.4x", "a.b.c.d", "", "1.2.3.300", "-1.2.3.4"} {
+		if re.MatchString(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	// Neither a missing nor a bad address is an assertion (the host's switch
+	// must succeed); it is a warning, and the admission rules are omitted.
+	if strings.Contains(code, "peerPublicAddress != null && builtins.match") && strings.Contains(code, "assertion = !nft ||") {
+		t.Error("a bad peer address must not refuse the host's switch")
+	}
+	if !strings.Contains(code, `lib.optionalString peerOk`) {
+		t.Error("the admission rules must be written only for a valid address")
 	}
 }

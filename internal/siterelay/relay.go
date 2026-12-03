@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,8 +29,10 @@ type RelayConfig struct {
 	DialTimeout time.Duration
 	// What one site's guests can cause here. Zero takes the default.
 	MaxConcurrent int           // requests in flight on this port (DefaultMaxConcurrent)
+	MaxPerGuest   int           // of those, one guest address may hold this many (DefaultMaxConcurrent/8, at least 1)
 	MaxBody       int64         // request body bytes (DefaultMaxBody)
 	BodyIdle      time.Duration // a body that sends nothing for this long is cut (DefaultBodyIdle)
+	BodyTotal     time.Duration // and one that takes longer than this in all, however steadily (DefaultBodyTotal)
 	// Dial replaces the network dial (tests).
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -51,7 +54,48 @@ const (
 	DefaultMaxConcurrent = 256
 	DefaultMaxBody       = 640 << 20
 	DefaultBodyIdle      = 60 * time.Second
+	DefaultBodyTotal     = 15 * time.Minute
 )
+
+// guestSlots bounds what one guest address can hold of a port's in-flight
+// slots, so a guest cannot take all of them from its neighbours.
+type guestSlots struct {
+	mu    sync.Mutex
+	total int
+	per   int
+	used  int
+	m     map[string]int
+}
+
+func newGuestSlots(total, per int) *guestSlots {
+	return &guestSlots{total: total, per: per, m: map[string]int{}}
+}
+
+// Acquire takes a slot for guest; release returns it.
+func (g *guestSlots) Acquire(guest string) (func(), bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.used >= g.total || g.m[guest] >= g.per {
+		return nil, false
+	}
+	g.used++
+	g.m[guest]++
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.used--
+		if g.m[guest]--; g.m[guest] <= 0 {
+			delete(g.m, guest)
+		}
+	}, true
+}
+
+// Len is how many guests hold a slot.
+func (g *guestSlots) Len() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.m)
+}
 
 type guestKey struct{}
 
@@ -76,13 +120,18 @@ func (t signingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // idleBody resets the connection's read deadline before every read, so a
 // body that stalls is cut after idle however large it is declared.
 type idleBody struct {
-	r    io.ReadCloser
-	idle time.Duration
-	set  func(time.Time) error
+	r     io.ReadCloser
+	idle  time.Duration
+	set   func(time.Time) error
+	until time.Time // hard stop for the whole body; zero: none
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
-	_ = b.set(time.Now().Add(b.idle))
+	d := time.Now().Add(b.idle)
+	if !b.until.IsZero() && b.until.Before(d) {
+		d = b.until // one byte a minute still ends at the total deadline
+	}
+	_ = b.set(d)
 	n, err := b.r.Read(p)
 	if err == io.EOF {
 		_ = b.set(time.Time{}) // the body is over: no deadline for the answer
@@ -133,15 +182,20 @@ func NewRelayHandler(cfg RelayConfig) (http.Handler, error) {
 		d := &net.Dialer{}
 		dial = d.DialContext
 	}
+	// No connection is reused: http.Transport retries an idempotent request
+	// itself only on a reused connection that turned out dead, and that retry
+	// would resend the same signed request (the same nonce) and be refused as a
+	// replay. With none reused there is no transparent retry: every attempt is
+	// one fresh signature, and a guest's own retry is a new request. One
+	// connection over a 0.3 ms tunnel is the price.
 	base := &http.Transport{
+		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			return dial(ctx, network, addr)
 		},
-		DisableCompression:  true,
-		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:     60 * time.Second,
+		DisableCompression: true,
 		// No response timeout: inference answers run for minutes.
 	}
 	tr := signingTransport{base: base, signer: cfg.Signer, service: cfg.Service}
@@ -156,7 +210,18 @@ func NewRelayHandler(cfg RelayConfig) (http.Handler, error) {
 	if bodyIdle <= 0 {
 		bodyIdle = DefaultBodyIdle
 	}
-	slots := make(chan struct{}, maxConc)
+	maxGuest := cfg.MaxPerGuest
+	if maxGuest <= 0 {
+		maxGuest = maxConc / 8
+	}
+	if maxGuest < 1 {
+		maxGuest = 1
+	}
+	bodyTotal := cfg.BodyTotal
+	if bodyTotal <= 0 {
+		bodyTotal = DefaultBodyTotal
+	}
+	slots := newGuestSlots(maxConc, maxGuest)
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
@@ -188,20 +253,23 @@ func NewRelayHandler(cfg RelayConfig) (http.Handler, error) {
 		if refuseUnrelayed(w, r) {
 			return
 		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			writeError(w, http.StatusServiceUnavailable, "relay_busy", fmt.Sprintf("the relay for %d is serving its limit of %d calls; retry", cfg.Service, maxConc), true)
+		guest, _, gerr := net.SplitHostPort(r.RemoteAddr)
+		if gerr != nil {
+			guest = r.RemoteAddr
+		}
+		release, ok := slots.Acquire(guest)
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "relay_busy", fmt.Sprintf("the relay for %d is serving its limit (%d calls, %d for one guest); retry", cfg.Service, maxConc, maxGuest), true)
 			return
 		}
+		defer release()
 		if r.ContentLength > maxBody {
 			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("the request body is over %d bytes", maxBody), false)
 			return
 		}
 		if r.Body != nil && r.Body != http.NoBody {
 			rc := http.NewResponseController(w)
-			body := &idleBody{r: http.MaxBytesReader(w, r.Body, maxBody), idle: bodyIdle, set: rc.SetReadDeadline}
+			body := &idleBody{r: http.MaxBytesReader(w, r.Body, maxBody), idle: bodyIdle, set: rc.SetReadDeadline, until: time.Now().Add(bodyTotal)}
 			r.Body = body
 		}
 		proxy.ServeHTTP(w, r)

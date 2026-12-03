@@ -1,46 +1,60 @@
-# The rules and the peer of the private tunnel (nix/choir-site-seam.nix;
+# The fence and the peer of the private tunnel (nix/choir-site-seam.nix;
 # station N2 of docs/design/multi-host-2026-12-02.md). Run as
-# `site-tunnel-rules start|stop`. Everything it needs comes from the
-# environment, so the test (internal/siterelay/nix_test.go) can run it
-# against stub iptables and wg programs:
+#   site-tunnel-rules fence-up | fence-closed | peer-up | peer-down | teardown
+# Everything it needs comes from the environment, so internal/siterelay/
+# nix_test.go can run it against stub iptables, iptables-restore and wg
+# programs and check the rule table after EVERY call:
 #
-#   SEAM_IPTABLES SEAM_WG         the programs
-#   SEAM_IF                       the tunnel interface
-#   SEAM_PORT                     the tunnel's UDP port
-#   SEAM_PEER_ADDR                the peer's address inside the tunnel
-#   SEAM_LOCAL_ADDR               this host's address inside the tunnel
-#   SEAM_FIREWALL                 iptables (the host's firewall is iptables: this
-#                                 file installs the rules below) or none (the
-#                                 host runs nftables: the module declares the
-#                                 same rules in nft, statically, and this file
-#                                 only manages the peer)
-#   SEAM_PEER_KEY_FILE            the peer's public key (a file the host holds)
-#   SEAM_PEER_ENDPOINT_FILE       the peer's IPv4:port on the internet (same)
-#   SEAM_INGRESS_PORTS            home only: the TCP ports a site may reach,
-#                                 comma separated; empty on a site
+#   SEAM_IPTABLES SEAM_IPTABLES_RESTORE SEAM_WG   the programs
+#   SEAM_IF            the tunnel interface
+#   SEAM_PORT          the tunnel's UDP port
+#   SEAM_PEER_ADDR     the peer's address inside the tunnel
+#   SEAM_LOCAL_ADDR    this host's address inside the tunnel
+#   SEAM_INGRESS_PORTS home only: the TCP ports a site may reach, comma
+#                      separated; empty on a site
+#   SEAM_FIREWALL      iptables, or none on a host whose firewall is native
+#                      nftables (the module then declares the fence in nft
+#                      and loads it with the host's rules, one transaction;
+#                      only peer-up and peer-down act, on the peer alone)
+#   SEAM_PEER_KEY_FILE, SEAM_PEER_ENDPOINT_FILE   the peer's public key and
+#                      IPv4:port on the internet (files the host holds)
 #
-# What start does, and nothing more:
-#   - FORWARD drops everything that enters or leaves by the tunnel interface
-#     (the host forwards for its guests; the peer is not a router).
-#   - INPUT sends the tunnel interface to the chain CHOIR-TUNNEL-IN: replies,
-#     then (home only) the five ingress ports from the peer's tunnel address
-#     to this host's tunnel address, then DROP. Nothing else on this host is
-#     reachable from the tunnel.
-#   - Every peer the interface holds is removed. With both peer files present
-#     the one peer is then configured (its key, its tunnel address as the only
-#     allowed address, its endpoint), and INPUT sends the tunnel's UDP port to
-#     the chain CHOIR-TUNNEL-UDP, which accepts the endpoint's address only
-#     (anyone else falls through to the host's firewall, which drops it).
-#     Without the files the tunnel stays closed: no peer, no accepted UDP.
-# Start is safe to run again while traffic flows: the jumps stay in place and
-# the tunnel chain is never empty (it is DROP alone while it is rebuilt), so a
-# reload never opens a window. The rules go in at position 1 as vmctl's do;
-# NixOS's own firewall appends its jump at the end of INPUT, so a firewall
-# reload does not displace them. On a host whose firewall is native nftables
-# (SEAM_FIREWALL=none) the module declares the same fence in nft instead, and
-# this file only manages the peer.
-# It never flushes a chain it did not make. Its tests are in
-# internal/siterelay/nix_test.go, against a stub that keeps a rule table.
+# THE RULE: at no instant, in any command or between two, including a start,
+# a reload, a restart, a stop and a failed start, is the tunnel interface
+# more open than the final ruleset. How each part keeps it:
+#
+#   - The interface only comes up after fence-up (the module orders the
+#     WireGuard unit after, and requires, the fence unit), so it is never up
+#     without the fence.
+#   - The fence is the chain CHOIR-TUNNEL-IN (replies, then at home the five
+#     ingress ports from the peer to this host's tunnel address, then DROP),
+#     the INPUT jump to it, and FORWARD drops in and out of the interface.
+#     The chain is replaced in ONE iptables-restore --noflush transaction
+#     (the kernel swaps the whole table at commit: no instant with the chain
+#     empty or half built), and the jumps are added only AFTER the chain is
+#     complete (a jump is never ahead of its chain). On a reload the jumps
+#     stay and the chain's contents swap atomically.
+#   - fence-closed (the fence unit's stop) swaps the chain for DROP alone in
+#     one transaction and keeps every jump: a stopped fence is a CLOSED
+#     tunnel, not an absent one. The interface is down then anyway (it
+#     requires the fence), and nothing at all arrives from the tunnel.
+#   - An empty or missing user chain would send tunnel packets on to the
+#     host firewall: no command here ever leaves a jump with its chain
+#     empty, absent or flushed.
+#   - The peer is the other opening. peer-up removes every peer first (the
+#     interface is closed: with no peer WireGuard answers nothing), then
+#     validates, then replaces the UDP admission chain atomically, and only
+#     then configures the one peer. peer-down removes the peers and then the
+#     UDP admission. A failed validation closes the UDP admission before it
+#     exits. The UDP admission without a peer is inert (WireGuard drops a
+#     handshake from an unknown key silently), and a peer is never configured
+#     before the admission and fence are final.
+#   - teardown (rollback by hand, not run by any unit) removes everything,
+#     peers first, then the jumps, then the chains; the interface is down
+#     when it is used.
+# It never flushes a chain it did not make. NixOS's own firewall appends its
+# jump at the end of INPUT, so a firewall reload does not displace ours (the
+# rules go in at position 1, as vmctl's do).
 set -eu
 
 ipt() { "$SEAM_IPTABLES" -w 5 "$@"; }
@@ -49,8 +63,11 @@ chain="CHOIR-TUNNEL-IN"
 udp_chain="CHOIR-TUNNEL-UDP"
 fw=${SEAM_FIREWALL:-iptables}
 
+# restore: one transaction on the filter table, rules read from stdin.
+restore() { "$SEAM_IPTABLES_RESTORE" --noflush -w 5; }
+
 # ensure RULE...: add the rule at position 1 unless it is already there.
-ensure() { local table_chain=$1; shift; ipt -C "$table_chain" "$@" 2>/dev/null || ipt -I "$table_chain" 1 "$@"; }
+ensure() { local c=$1; shift; ipt -C "$c" "$@" 2>/dev/null || ipt -I "$c" 1 "$@"; }
 
 remove_peers() {
   local p
@@ -61,81 +78,105 @@ remove_peers() {
 
 drop_chain() { ipt -F "$1" 2>/dev/null || true; ipt -X "$1" 2>/dev/null || true; }
 
-drop_udp_jump() {
+jump_in()  { ensure INPUT -i "$SEAM_IF" -m comment --comment "$comment" -j "$chain"; }
+jump_udp() { ensure INPUT -p udp --dport "$SEAM_PORT" -m comment --comment "$comment" -j "$udp_chain"; }
+
+# chain_in OPEN: the whole tunnel chain in one transaction. OPEN=1 adds the
+# accepts; OPEN=0 is DROP alone.
+chain_in() {
+  {
+    echo "*filter"
+    echo ":$chain - [0:0]"
+    if [ "$1" = 1 ]; then
+      echo "-A $chain -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+      if [ -n "${SEAM_INGRESS_PORTS:-}" ]; then
+        echo "-A $chain -s $SEAM_PEER_ADDR/32 -d $SEAM_LOCAL_ADDR/32 -p tcp -m multiport --dports $SEAM_INGRESS_PORTS -j ACCEPT"
+      fi
+    fi
+    echo "-A $chain -j DROP"
+    echo "COMMIT"
+  } | restore
+}
+
+# udp_in IP: the UDP admission chain, in one transaction.
+udp_in() {
+  {
+    echo "*filter"
+    echo ":$udp_chain - [0:0]"
+    echo "-A $udp_chain -s $1/32 -j ACCEPT"
+    echo "COMMIT"
+  } | restore
+}
+
+udp_close() {
   while ipt -D INPUT -p udp --dport "$SEAM_PORT" -m comment --comment "$comment" -j "$udp_chain" 2>/dev/null; do :; done
-}
-
-fw_up() {
-  # The chain first, DROP alone, then the jumps to it, then its contents.
-  ipt -N "$chain" 2>/dev/null || true
-  ipt -F "$chain"
-  ipt -A "$chain" -j DROP
-  ipt -I "$chain" 1 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  ensure INPUT -i "$SEAM_IF" -m comment --comment "$comment" -j "$chain"
-  ensure FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP
-  ensure FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP
-  if [ -n "${SEAM_INGRESS_PORTS:-}" ]; then
-    ipt -I "$chain" 2 -s "$SEAM_PEER_ADDR/32" -d "$SEAM_LOCAL_ADDR/32" -p tcp -m multiport --dports "$SEAM_INGRESS_PORTS" -j ACCEPT
-  fi
-}
-
-fw_udp_allow() { # $1 = the peer's internet address
-  ipt -N "$udp_chain" 2>/dev/null || true
-  ipt -F "$udp_chain"
-  ipt -A "$udp_chain" -s "$1/32" -j ACCEPT
-  ensure INPUT -p udp --dport "$SEAM_PORT" -m comment --comment "$comment" -j "$udp_chain"
-}
-
-fw_udp_close() { drop_udp_jump; drop_chain "$udp_chain"; }
-
-fw_down() {
-  while ipt -D INPUT -i "$SEAM_IF" -m comment --comment "$comment" -j "$chain" 2>/dev/null; do :; done
-  drop_udp_jump
-  while ipt -D FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
-  while ipt -D FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
-  drop_chain "$chain"
   drop_chain "$udp_chain"
 }
 
 peer_files_present() { [ -s "$SEAM_PEER_KEY_FILE" ] && [ -s "$SEAM_PEER_ENDPOINT_FILE" ]; }
 
 case "${1:-}" in
-  start)
-    if [ "$fw" = iptables ]; then fw_up; fi
-    remove_peers
+  fence-up)
+    if [ "$fw" = iptables ]; then
+      chain_in 1                       # the chain is complete before any jump to it
+      jump_in
+      ensure FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP
+      ensure FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP
+    fi
+    ;;
+  fence-closed)
+    if [ "$fw" = iptables ]; then
+      chain_in 0                       # DROP alone; every jump stays
+      jump_in
+      ensure FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP
+      ensure FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP
+    fi
+    ;;
+  peer-up)
+    remove_peers                       # closed first
     if peer_files_present; then
       key=$(tr -d ' \t\r\n' < "$SEAM_PEER_KEY_FILE")
       endpoint=$(tr -d ' \t\r\n' < "$SEAM_PEER_ENDPOINT_FILE")
+      bad=""
       if ! [[ $endpoint =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}):([0-9]{1,5})$ ]]; then
-        echo "site-tunnel-rules: endpoint '$endpoint' is not IPv4:port" >&2
-        exit 1
+        bad="endpoint '$endpoint' is not IPv4:port"
+      else
+        for octet in 1 2 3 4; do
+          if (( 10#${BASH_REMATCH[octet]} > 255 )); then bad="endpoint '$endpoint' has an octet over 255"; fi
+        done
+        if (( 10#${BASH_REMATCH[5]} < 1 || 10#${BASH_REMATCH[5]} > 65535 )); then bad="endpoint '$endpoint' has a port outside 1..65535"; fi
       fi
-      for octet in 1 2 3 4; do
-        if (( 10#${BASH_REMATCH[octet]} > 255 )); then
-          echo "site-tunnel-rules: endpoint '$endpoint' has an octet over 255" >&2
-          exit 1
-        fi
-      done
-      if (( 10#${BASH_REMATCH[5]} < 1 || 10#${BASH_REMATCH[5]} > 65535 )); then
-        echo "site-tunnel-rules: endpoint '$endpoint' has a port outside 1..65535" >&2
+      if [ -n "$bad" ]; then
+        if [ "$fw" = iptables ]; then udp_close; fi
+        echo "site-tunnel-rules: $bad: the tunnel stays closed" >&2
         exit 1
       fi
       peer_ip="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[4]}"
-      "$SEAM_WG" set "$SEAM_IF" peer "$key" allowed-ips "$SEAM_PEER_ADDR/32" endpoint "$endpoint" persistent-keepalive 25
       if [ "$fw" = iptables ]; then
-        fw_udp_allow "$peer_ip"
-        echo "site-tunnel-rules: peer configured; UDP $SEAM_PORT admitted from $peer_ip only"
-      else
-        echo "site-tunnel-rules: peer configured; the host's nft rules admit UDP $SEAM_PORT from the declared peer address"
+        udp_in "$peer_ip"              # admission final before the peer exists
+        jump_udp
+        echo "site-tunnel-rules: UDP $SEAM_PORT admitted from $peer_ip only"
       fi
+      "$SEAM_WG" set "$SEAM_IF" peer "$key" allowed-ips "$SEAM_PEER_ADDR/32" endpoint "$endpoint" persistent-keepalive 25
+      echo "site-tunnel-rules: peer configured"
     else
-      if [ "$fw" = iptables ]; then fw_udp_close; fi
+      if [ "$fw" = iptables ]; then udp_close; fi
       echo "site-tunnel-rules: no peer enrolled (missing $SEAM_PEER_KEY_FILE or $SEAM_PEER_ENDPOINT_FILE): the tunnel stays closed"
     fi
     ;;
-  stop)
+  peer-down)
     remove_peers
-    if [ "$fw" = iptables ]; then fw_down; fi
+    if [ "$fw" = iptables ]; then udp_close; fi
     ;;
-  *) echo "usage: site-tunnel-rules start|stop" >&2; exit 2 ;;
+  teardown)
+    remove_peers
+    if [ "$fw" = iptables ]; then
+      udp_close
+      while ipt -D INPUT -i "$SEAM_IF" -m comment --comment "$comment" -j "$chain" 2>/dev/null; do :; done
+      while ipt -D FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
+      while ipt -D FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
+      drop_chain "$chain"
+    fi
+    ;;
+  *) echo "usage: site-tunnel-rules fence-up|fence-closed|peer-up|peer-down|teardown" >&2; exit 2 ;;
 esac

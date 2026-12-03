@@ -57,7 +57,10 @@ func NewNonceCache(cap int, window time.Duration) *NonceCache {
 func (c *NonceCache) Add(nonce string, now time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for c.head < len(c.q) && !c.q[c.head].at.Add(c.window).After(now) {
+	// A nonce is held through the instant receipt+window inclusive: a request
+	// stamped at the late edge of the acceptance window is still verifiable
+	// then, so it is only free strictly after.
+	for c.head < len(c.q) && now.After(c.q[c.head].at.Add(c.window)) {
 		delete(c.set, c.q[c.head].nonce)
 		c.q[c.head] = nonceEntry{}
 		c.head++

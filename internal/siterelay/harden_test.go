@@ -350,7 +350,7 @@ func TestRelayBoundsConcurrencyBodyAndAStalledBody(t *testing.T) {
 	arrived := make(chan struct{}, 8)
 	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { arrived <- struct{}{}; <-release }))
 	defer hang.Close()
-	h, _ := NewRelayHandler(RelayConfig{Service: 8084, Signer: r.signer(), HomeAddr: strings.TrimPrefix(hang.URL, "http://"), MaxConcurrent: 2})
+	h, _ := NewRelayHandler(RelayConfig{Service: 8084, Signer: r.signer(), HomeAddr: strings.TrimPrefix(hang.URL, "http://"), MaxConcurrent: 2, MaxPerGuest: 2})
 	busy := httptest.NewServer(h)
 	defer busy.Close()
 	defer close(release) // runs first: the hung handlers end, then the servers close
@@ -466,4 +466,179 @@ func TestIdleBodyResetsTheReadDeadlineBeforeEveryRead(t *testing.T) {
 		t.Fatalf("deadline set %d times for 3 reads", len(deadlines))
 	}
 	_ = context.Background
+}
+
+// Review round 2.
+
+func TestReplayIsRefusedAtTheInclusiveEdgeOfTheAcceptanceWindow(t *testing.T) {
+	// Verification accepts |now - ts| <= skew, inclusively. A request stamped
+	// at the late edge (ts = receipt + skew) can be replayed until
+	// ts + skew = receipt + 2*skew, inclusive: the nonce must still be held then.
+	r := newRig(t, "active")
+	s := Signer{SiteID: "node-a", Key: r.priv, Now: func() time.Time { return r.clock.Add(DefaultSkew) }}
+	req, _ := http.NewRequest("GET", r.ingress.URL+"/health", nil)
+	req.RequestURI = "/health"
+	s.Sign(req, 8084, "10.200.0.2")
+	req.RequestURI = ""
+	hdr := req.Header
+	do := func() int {
+		q, _ := http.NewRequest("GET", r.ingress.URL+"/health", nil)
+		q.Header = hdr.Clone()
+		resp, err := http.DefaultClient.Do(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := do(); c != 200 {
+		t.Fatalf("first delivery at the early edge: %d", c)
+	}
+	*r.clock = r.clock.Add(2 * DefaultSkew) // now - ts == skew exactly: still verifiable
+	if _, err := VerifyHeaders(&http.Request{Method: "GET", RequestURI: "/health", Header: hdr}, 8084, *r.clock, DefaultSkew); err != nil {
+		t.Fatalf("the replay at the inclusive edge is no longer verifiable (the test's premise): %v", err)
+	}
+	if c := do(); c != http.StatusUnauthorized {
+		t.Errorf("replay at receipt+2*skew exactly: %d, want 401", c)
+	}
+	c := NewNonceCache(10, 2*DefaultSkew)
+	t0 := time.Unix(1_800_000_000, 0)
+	_ = c.Add("n", t0)
+	if err := c.Add("n", t0.Add(2*DefaultSkew)); err != ErrNonceReplay {
+		t.Errorf("at the boundary instant: %v", err)
+	}
+	if err := c.Add("n", t0.Add(2*DefaultSkew+time.Nanosecond)); err != nil {
+		t.Errorf("just past the boundary the nonce is free again: %v", err)
+	}
+}
+
+func TestEveryAttemptToHomeIsSignedFreshAndNoneIsRetriedByTheTransport(t *testing.T) {
+	// A transport that retried an idempotent request on a dead reused
+	// connection would resend the SAME signed request (same nonce) and be
+	// refused as a replay. The relay's transport never reuses a connection, so
+	// it never retries: each guest request is one attempt, one nonce, one
+	// connection; the guest's own retry is a new request with a new nonce.
+	var mu sync.Mutex
+	nonces := map[string]int{}
+	conns := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		mu.Lock()
+		nonces[q.Header.Get(HeaderNonce)]++
+		mu.Unlock()
+		w.Write([]byte("ok"))
+	}))
+	srv.Config.ConnState = func(c net.Conn, st http.ConnState) {
+		if st == http.StateNew {
+			mu.Lock()
+			conns++
+			mu.Unlock()
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	r := newRig(t, "active")
+	h, _ := NewRelayHandler(RelayConfig{Service: 8084, Signer: r.signer(), HomeAddr: strings.TrimPrefix(srv.URL, "http://")})
+	relay := httptest.NewServer(h)
+	defer relay.Close()
+	const n = 12
+	for i := 0; i < n; i++ {
+		resp, err := http.Get(relay.URL + "/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(nonces) != n || conns != n {
+		t.Errorf("%d requests: %d distinct nonces, %d connections (want one of each per request)", n, len(nonces), conns)
+	}
+	for k, c := range nonces {
+		if c != 1 {
+			t.Errorf("nonce %s was sent %d times", k, c)
+		}
+	}
+}
+
+func TestABodyThatTricklesIsCutByTheTotalDeadline(t *testing.T) {
+	r := newRig(t, "active")
+	h, _ := NewRelayHandler(RelayConfig{Service: 8084, Signer: r.signer(), HomeAddr: strings.TrimPrefix(r.ingress.URL, "http://"),
+		BodyIdle: 300 * time.Millisecond, BodyTotal: 600 * time.Millisecond})
+	relay := httptest.NewServer(h)
+	defer relay.Close()
+	c, err := net.Dial("tcp", strings.TrimPrefix(relay.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	io.WriteString(c, "POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 40; i++ { // a byte every 100 ms: never idle for 300 ms
+			if _, err := io.WriteString(c, "a"); err != nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	start := time.Now()
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.Copy(io.Discard, c)
+	if d := time.Since(start); d > 2500*time.Millisecond {
+		t.Errorf("a trickling body held the relay for %v; the total deadline is 600ms", d)
+	}
+	c.Close()
+	<-done
+}
+
+func TestOneGuestCannotTakeAllTheSlotsOfAPort(t *testing.T) {
+	g := newGuestSlots(4, 2)
+	relA1, ok1 := g.Acquire("10.200.0.2")
+	relA2, ok2 := g.Acquire("10.200.0.2")
+	_, ok3 := g.Acquire("10.200.0.2")
+	if !ok1 || !ok2 || ok3 {
+		t.Fatalf("guest A got %v %v %v, want true true false (2 per guest)", ok1, ok2, ok3)
+	}
+	relB1, okB1 := g.Acquire("10.200.0.6")
+	relB2, okB2 := g.Acquire("10.200.0.6")
+	_, okC := g.Acquire("10.200.0.10")
+	if !okB1 || !okB2 || okC {
+		t.Fatalf("guest B %v %v, guest C past the port total %v: want true true false", okB1, okB2, okC)
+	}
+	relA1()
+	if _, ok := g.Acquire("10.200.0.10"); !ok {
+		t.Error("a freed slot was not available to another guest")
+	}
+	relA2()
+	relB1()
+	relB2()
+	if n := g.Len(); n != 1 { // only the guest C slot just taken
+		t.Errorf("guest map holds %d entries after releases, want the one live", n)
+	}
+	// Handler level: one guest address, a per-guest bound of 1.
+	r := newRig(t, "active")
+	release := make(chan struct{})
+	arrived := make(chan struct{}, 4)
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { arrived <- struct{}{}; <-release }))
+	h, _ := NewRelayHandler(RelayConfig{Service: 8084, Signer: r.signer(), HomeAddr: strings.TrimPrefix(hang.URL, "http://"), MaxConcurrent: 8, MaxPerGuest: 1})
+	relay := httptest.NewServer(h)
+	defer hang.Close()
+	defer relay.Close()
+	defer close(release)
+	go func() {
+		if resp, err := http.Get(relay.URL + "/x"); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-arrived
+	resp, err := (&http.Client{Timeout: time.Second}).Get(relay.URL + "/y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 503 || !strings.Contains(string(b), "relay_busy") {
+		t.Errorf("a second concurrent call from one guest: %d %s", resp.StatusCode, b)
+	}
 }

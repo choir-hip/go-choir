@@ -11,9 +11,12 @@
 # What a host gets:
 #   both     a WireGuard interface (wg-choir) at a private address, its key
 #            generated on the host (never in the repository or the store), and
-#            the tunnel rules unit: only the peer, only its UDP port from the
-#            peer's internet address, nothing forwarded, nothing else reachable
-#            from the tunnel (nix/site-tunnel-rules.sh says exactly what).
+#            the fence (iptables host: a unit that starts before the interface;
+#            nftables host: a table loaded with the host's rules) and the peer
+#            unit: only the peer, only its UDP port from the peer's internet
+#            address, nothing forwarded, nothing else reachable from the tunnel,
+#            and at no instant more open than that (nix/site-tunnel-rules.sh
+#            says how each instant is kept).
 #   home     choir-home-ingress: listens on the home's tunnel address at the
 #            five ports + 10000, verifies each relayed call (signature, the
 #            site's enrolled key, the site's state in the sites table) and
@@ -81,6 +84,12 @@ let
   };
 
   nft = config.networking.nftables.enable;
+  # The other host's address, as the nft rules need it: a valid dotted quad or
+  # nothing. A bad or absent value leaves the tunnel closed (no admission rule
+  # is written) and the host's switch succeeding, with a warning.
+  octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+  peerOk = cfg.peerPublicAddress != null
+    && builtins.match "${octet}\\.${octet}\\.${octet}\\.${octet}" cfg.peerPublicAddress != null;
 
   rules = pkgs.writeShellScript "go-choir-site-tunnel-rules" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils ]}:$PATH
@@ -90,6 +99,7 @@ let
       exit 1
     fi
     export SEAM_IPTABLES=${pkgs.iptables}/bin/iptables
+    export SEAM_IPTABLES_RESTORE=${pkgs.iptables}/bin/iptables-restore
     export SEAM_WG=${pkgs.wireguard-tools}/bin/wg
     export SEAM_FIREWALL=${if nft then "none" else "iptables"}
     export SEAM_IF=${ifName}
@@ -103,6 +113,17 @@ let
   '';
 
   hardening = site.serviceHardening;
+  # iptables and wg need root with the netlink capability and family. The base
+  # hardening names no user and restricts no family; these say so outright.
+  netAdmin = {
+    Type = "oneshot";
+    RemainAfterExit = true;
+    User = "root";
+    RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
+    CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_NET_RAW" ];
+    # ProtectSystem=strict would make /run read-only; iptables writes /run/xtables.lock.
+    ProtectSystem = "full";
+  };
   # A relay and an ingress are unprivileged and talk to two addresses.
   daemonHardening = hardening // {
     DynamicUser = true;
@@ -193,14 +214,13 @@ in
       # check that the vendor hash is right for this host's Go).
       system.build.siterelay = siterelay;
 
+      warnings = lib.optional (nft && !peerOk)
+        "choirSeam: choirSeam.peerPublicAddress is unset or is not an IPv4 address: the tunnel's UDP stays closed on this host until it is set (the switch is not refused).";
+
       assertions = [
         {
           assertion = !(nft && isHome);
           message = "choirSeam: a home host on a native nftables firewall is not supported (home is Node B, on iptables).";
-        }
-        {
-          assertion = !nft || (cfg.peerPublicAddress != null && builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+" cfg.peerPublicAddress != null);
-          message = "choirSeam: on an nftables host choirSeam.peerPublicAddress (the other host's IPv4 address) must be set, from the host's private configuration.";
         }
         {
           assertion = !(lib.hasPrefix "vm-" ifName);
@@ -262,52 +282,68 @@ in
         privateKeyFile = "${keyDir}/private-key";
         peers = [ ];
       };
+      # Ordering is the rule "the interface is never up without its fence":
+      # on an iptables host the interface requires, and starts after, the
+      # fence unit, and stops before it; on an nftables host the fence is the
+      # host's own ruleset (nftables.service loads it in one transaction) and
+      # the interface requires and follows that service, and is restarted with
+      # it.
       systemd.services."wireguard-${ifName}" = {
-        after = [ "go-choir-tunnel-key.service" ];
-        requires = [ "go-choir-tunnel-key.service" ];
+        after = [ "go-choir-tunnel-key.service" ] ++ (if nft then [ "nftables.service" ] else [ "go-choir-tunnel-fence.service" ]);
+        requires = [ "go-choir-tunnel-key.service" ] ++ (if nft then [ "nftables.service" ] else [ "go-choir-tunnel-fence.service" ]);
+        partOf = lib.optional nft "nftables.service";
       };
 
-      # The rules and the peer. Restarted when the operator changes either
-      # peer file (the path unit), and with the interface.
-      systemd.services.go-choir-tunnel-rules = {
-        description = "go-choir tunnel rules and peer";
+      # The peer: set when the interface is up (after the fence is final),
+      # removed when it goes. Reloaded, not restarted, when the operator changes
+      # either peer file.
+      systemd.services.go-choir-tunnel-peer = {
+        description = "go-choir tunnel peer";
         wantedBy = [ "multi-user.target" ];
         after = [ "wireguard-${ifName}.service" "network-pre.target" ];
         requires = [ "wireguard-${ifName}.service" ];
         partOf = [ "wireguard-${ifName}.service" ];
-        unitConfig.RequiresMountsFor = "/var/lib/go-choir";
-        serviceConfig = hardening // {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          User = "root";
-          # wg (generic netlink) and iptables (netlink or the legacy sockets)
-          # need these families; the base hardening restricts none, and this
-          # names them so that stays true if it ever does.
-          RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
-          ExecStart = "${rules} start";
-          ExecStop = "${rules} stop";
-          # iptables and wg need the netlink capability; ProtectSystem=strict
-          # would make /run read-only and iptables writes /run/xtables.lock.
-          CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_NET_RAW" ];
-          ProtectSystem = "full";
+        serviceConfig = hardening // netAdmin // {
+          ExecStart = "${rules} peer-up";
+          ExecReload = "${rules} peer-up";
+          ExecStop = "${rules} peer-down";
         };
       };
-      systemd.paths.go-choir-tunnel-rules = {
+      systemd.paths.go-choir-tunnel-peer = {
         description = "go-choir tunnel peer files";
         wantedBy = [ "multi-user.target" ];
         pathConfig = {
           PathChanged = [ peerKeyFile peerEndpointFile ];
-          Unit = "go-choir-tunnel-rules-reload.service";
+          Unit = "go-choir-tunnel-peer-reload.service";
         };
       };
-      systemd.services.go-choir-tunnel-rules-reload = {
+      systemd.services.go-choir-tunnel-peer-reload = {
         description = "go-choir tunnel peer files changed";
         serviceConfig = {
           Type = "oneshot";
-          ExecStart = "${pkgs.systemd}/bin/systemctl restart go-choir-tunnel-rules.service";
+          ExecStart = "${pkgs.systemd}/bin/systemctl reload go-choir-tunnel-peer.service";
         };
       };
     }
+
+    # The fence of an iptables host (Node B). Started before the interface,
+    # stopped after it; its stop leaves the tunnel CLOSED (a DROP for the
+    # interface that stays), never open. nix/site-tunnel-rules.sh says how
+    # each instant stays at least as closed as the final ruleset.
+    (lib.mkIf (!nft) {
+      systemd.services.go-choir-tunnel-fence = {
+        description = "go-choir tunnel fence";
+        wantedBy = [ "multi-user.target" ];
+        before = [ "wireguard-${ifName}.service" ];
+        after = [ "network-pre.target" ];
+        unitConfig.RequiresMountsFor = "/var/lib/go-choir";
+        serviceConfig = hardening // netAdmin // {
+          ExecStart = "${rules} fence-up";
+          ExecReload = "${rules} fence-up";
+          ExecStop = "${rules} fence-closed";
+        };
+      };
+    })
 
     # A site whose firewall is native nftables (Node A). The NixOS nft firewall
     # drops by policy in its own table, and an accept in another table does not
@@ -315,10 +351,23 @@ in
     # that firewall's own input rules, and the fence (what the tunnel may not
     # do) in a table of its own, where a drop is final.
     (lib.mkIf nft {
+      # The NixOS firewall, when it is enabled, drops by policy in its own
+      # table, and an accept in another table does not override it, so what the
+      # peer's UDP and the guests' relay ports need is declared in that
+      # firewall's own input rules (inert when it is disabled: then nothing
+      # else drops them either).
       networking.firewall.extraInputRules = ''
-        ip saddr ${toString cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept comment "go-choir tunnel peer"
+        ${lib.optionalString peerOk ''ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept comment "go-choir tunnel peer"''}
         iifname "vm-*" ip daddr 127.0.0.1 tcp dport { ${csv ports} } accept comment "guests reach the home relay"
       '';
+      # The module's own table governs what the module governs, whether or not
+      # the NixOS firewall is on: from the tunnel only replies come in and
+      # nothing is forwarded either way (a drop here is final), and the
+      # tunnel's UDP port is the peer's alone (every other source is dropped;
+      # with no valid peer address, everyone is). One table is one nft
+      # transaction when the host loads its rules (nft -f of the whole file,
+      # nftables.service start and reload): there is no instant with the table
+      # half there.
       networking.nftables.tables.choir-tunnel = {
         family = "inet";
         content = ''
@@ -326,6 +375,8 @@ in
             type filter hook input priority filter - 1; policy accept;
             iifname "${ifName}" ct state established,related accept
             iifname "${ifName}" drop
+            ${lib.optionalString peerOk ''ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept''}
+            udp dport ${toString cfg.listenPort} drop
           }
           chain forward {
             type filter hook forward priority filter - 1; policy accept;
@@ -341,10 +392,10 @@ in
       systemd.services.go-choir-home-ingress = {
         description = "go-choir home ingress (relayed calls from sites, over the tunnel)";
         wantedBy = [ "multi-user.target" ];
-        after = [ "wireguard-${ifName}.service" "go-choir-tunnel-rules.service" ] ++ cfg.ingress.after;
+        after = [ "wireguard-${ifName}.service" "go-choir-tunnel-peer.service" ] ++ cfg.ingress.after;
         # Without the interface and the rules there is nothing for it to
         # serve or fence: it waits for them, and keeps retrying (no start limit).
-        requires = [ "wireguard-${ifName}.service" "go-choir-tunnel-rules.service" ] ++ cfg.ingress.requires;
+        requires = [ "wireguard-${ifName}.service" "go-choir-tunnel-peer.service" ] ++ cfg.ingress.requires;
         startLimitIntervalSec = 0;
         serviceConfig = daemonHardening // {
           ExecStart = "${siterelay}/bin/siterelay ingress -bind ${localAddr} -subnet ${cfg.homeAddress}/30";
@@ -366,11 +417,11 @@ in
       systemd.services.go-choir-home-relay = {
         description = "go-choir home relay (the guests' five ports, forwarded to home over the tunnel)";
         wantedBy = [ "multi-user.target" ];
-        after = [ "go-choir-site-key.service" "go-choir-tunnel-rules.service" "network.target" ];
+        after = [ "go-choir-site-key.service" "go-choir-tunnel-peer.service" "network.target" ];
         requires = [ "go-choir-site-key.service" ];
         # Wanted, not required: a tunnel that cannot come up must leave the
         # relay answering its guests with the typed 502, not absent.
-        wants = [ "go-choir-tunnel-rules.service" ];
+        wants = [ "go-choir-tunnel-peer.service" ];
         startLimitIntervalSec = 0;
         serviceConfig = daemonHardening // {
           ExecStart = "${siterelay}/bin/siterelay relay -site-id ${toString site.siteId} -key-file %d/site-signing-key -home-ip ${cfg.homeAddress} -listen 127.0.0.1";
