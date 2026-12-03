@@ -269,6 +269,8 @@ run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
 # the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
 run bash scripts/test-node-b-host-alerts.sh
+# the stuck-move alert unit: a stuck cold move fails a oneshot so the sweep above mails it
+run bash scripts/test-node-b-cold-move-stuck.sh
 run bash scripts/selftest-drive-backup-sync
 # no host log entry outlives 30 days, with margin; the bound is computed from the settings (needs nix and python3)
 gate_tag serial
