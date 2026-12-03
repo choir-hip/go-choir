@@ -69,11 +69,31 @@ func TestSeamModuleHomeAddressIsTheAddressTheServicesTrustTheIngressFrom(t *test
 	if hm == nil {
 		t.Fatal("the module does not name a default homeAddress")
 	}
-	if hm[1] != guestident.DefaultIngressIP {
-		t.Errorf("module homeAddress %s, guestident.DefaultIngressIP %s", hm[1], guestident.DefaultIngressIP)
+	if hm[1] != guestident.ExampleIngressIP {
+		t.Errorf("module homeAddress %s, guestident.ExampleIngressIP %s", hm[1], guestident.ExampleIngressIP)
 	}
 	if ip := net.ParseIP(hm[1]); ip == nil || ip.IsLoopback() {
 		t.Errorf("the ingress's address %s must not be loopback", hm[1])
+	}
+}
+
+// The services' environment names the ingress's address from the same option
+// (homeAddress) the ingress binds to, on home only: one value, no copy to drift.
+func TestSeamModuleGivesTheServicesTheIngressAddressFromHomeAddress(t *testing.T) {
+	m := read(t, "nix/choir-site-seam.nix")
+	if !strings.Contains(m, "CHOIR_RELAY_INGRESS_IP") {
+		t.Fatal("the seam module does not set CHOIR_RELAY_INGRESS_IP")
+	}
+	for _, svc := range []string{"go-choir-corpusd", "go-choir-gateway", "go-choir-proxy", "go-choir-maild", "go-choir-vmctl"} {
+		if !strings.Contains(m, svc) {
+			t.Errorf("the seam module does not name %s", svc)
+		}
+	}
+	if !regexp.MustCompile(`CHOIR_RELAY_INGRESS_IP\s*=\s*cfg\.homeAddress`).MatchString(m) {
+		t.Error("CHOIR_RELAY_INGRESS_IP is not set from cfg.homeAddress")
+	}
+	if strings.Contains(read(t, "nix/node-b.nix"), "CHOIR_RELAY_INGRESS_IP") {
+		t.Error("node-b.nix names the ingress address itself: one option is the source")
 	}
 }
 

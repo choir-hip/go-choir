@@ -103,16 +103,9 @@ func TestABindingServesOnlyWhilePlacementIsAtItsEpochAndSite(t *testing.T) {
 	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); err != nil {
 		t.Fatalf("the target of a move: %v", err)
 	}
-	if _, err := s.CompleteMove(ctx, "computer-x", moving.Epoch, "site-a", "done"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); err != nil {
-		t.Fatalf("placed on the site at the same epoch: %v", err)
-	}
-	// A site claiming a computer that is placed elsewhere: site-b binds the
-	// address (a compromised site saying so) and is not served.
-	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-b", Address: "10.200.0.9", ComputerID: "computer-x", Epoch: moving.Epoch}); err != nil {
-		t.Fatal(err)
+	// A site claiming a computer that is placed elsewhere cannot even bind it.
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-b", Address: "10.200.0.9", ComputerID: "computer-x", Epoch: moving.Epoch}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a site binding a computer placed elsewhere: %v", err)
 	}
 	if _, err := s.ResolveRelayed(ctx, "site-b", "10.200.0.9"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a site claiming a computer placed elsewhere: %v", err)
@@ -178,5 +171,63 @@ func TestRemovingAComputerForgetsItsSiteGuests(t *testing.T) {
 	}
 	if err := s.Remove(ctx, "computer-gone"); err != nil { // idempotent
 		t.Fatal(err)
+	}
+}
+
+// The interface the mover calls (station R1): BindSiteGuest and its clearing.
+// The failure list, written before the code:
+//  1. a binding for a computer whose placement is at another epoch, or does not
+//     serve the site, is refused (ErrInvalid) and writes nothing;
+//  2. every placement write that bumps the epoch forgets the computer's older
+//     bindings, so a fenced boot's address binds nothing and is not even kept;
+func TestBindSiteGuestRefusesAPlacementThatDoesNotServeTheSiteAtTheEpoch(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	addSite(t, s, "site-b")
+	if _, _, err := s.Ensure(ctx, "computer-y", "site-a"); err != nil {
+		t.Fatal(err)
+	}
+	for name, g := range map[string]SiteGuest{
+		"another epoch": {SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-y", Epoch: 2},
+		"another site":  {SiteID: "site-b", Address: "10.200.0.2", ComputerID: "computer-y", Epoch: 1},
+		"no computer":   {SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-none", Epoch: 1},
+	} {
+		if err := s.BindSiteGuest(ctx, g); err == nil {
+			t.Errorf("%s: the binding was written", name)
+		}
+		if _, err := s.SiteGuestAt(ctx, g.SiteID, g.Address); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: a row exists: %v", name, err)
+		}
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-y", Epoch: 1}); err != nil {
+		t.Fatalf("the right site at the right epoch: %v", err)
+	}
+}
+
+func TestAPlacementWriteForgetsOlderBindings(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	if _, _, err := s.Ensure(ctx, "computer-z", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	moving, err := s.Move(ctx, "computer-z", 1, HomeSiteID, StateMoving, "site-a", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-z", Epoch: moving.Epoch}); err != nil {
+		t.Fatal(err)
+	}
+	// A write that does not bump the epoch (the mover's completion, which is
+	// not in this lane) must keep it: the binding is of the moving epoch.
+	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); err != nil {
+		t.Fatalf("the binding of the current epoch: %v", err)
+	}
+	if _, err := s.Move(ctx, "computer-z", moving.Epoch, "site-a", StatePlaced, "", "re-placed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a write that bumped the epoch kept the older binding: %v", err)
 	}
 }

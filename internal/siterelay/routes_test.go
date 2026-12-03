@@ -50,6 +50,9 @@ func TestEveryListedRouteIsRelayedWithItsMethods(t *testing.T) {
 		{8086, "GET", "/internal/platform/published/search?q=x"},
 		{8086, "GET", "/internal/platform/opeds"},
 		{8086, "GET", "/internal/platform/notices"},
+		{8086, "POST", "/internal/platform/search-leads"},
+		{8086, "POST", "/internal/platform/search-leads/by-capture"},
+		{8086, "POST", "/internal/platform/search-leads/tried"},
 		{8084, "POST", "/provider/v1/inference"},
 		{8084, "POST", "/provider/v1/judgments"},
 		{8084, "POST", "/provider/v1/search"},
@@ -58,7 +61,6 @@ func TestEveryListedRouteIsRelayedWithItsMethods(t *testing.T) {
 		{8084, "POST", "/provider/anthropic/v1/messages"},
 		{8083, "POST", "/internal/vmctl/computers/capsule-reservations"},
 		{8083, "GET", "/internal/vmctl/computer-version-routes/resolve?route_slot_id=s"},
-		{8082, "POST", "/internal/platform/texture/publications"},
 		{8087, "GET", "/api/email/messages/msg-1"},
 	} {
 		if !Allowed(c.service, c.method, c.route) {
@@ -107,6 +109,8 @@ func TestEveryKindTheTableLeavesOutIsRefusedAtTheDoor(t *testing.T) {
 		{"vmctl apply route projection", 8083, "POST", "/internal/vmctl/computer-version-routes/apply-self-development"},
 		// unlisted routes of a service whose others are open, and the methods
 		{"proxy object graph", 8082, "POST", "/internal/platform/captures"},
+		{"proxy publication (home cannot fetch from a site)", 8082, "POST", "/internal/platform/texture/publications"},
+		{"search leads with GET", 8086, "GET", "/internal/platform/search-leads"},
 		{"proxy anything else", 8082, "GET", "/api/anything"},
 		{"maild send", 8087, "POST", "/api/email/drafts"},
 		{"maild message mutate", 8087, "DELETE", "/api/email/messages/msg-1"},
@@ -207,5 +211,21 @@ func TestAGuestCannotRemoveOrReplaceTheRelayedPair(t *testing.T) {
 	}
 	if guests := got.Header.Values(HeaderRelayedGuest); len(guests) != 1 || guests[0] != "node-a/127.0.0.1" {
 		t.Errorf("guests = %v, want the one address the relay saw", guests)
+	}
+}
+
+// The proxy's publication route reads the document from the guest's own URL,
+// which home cannot dial on another site: it is closed at the door with a
+// typed refusal that says so, not a bare restriction.
+func TestThePublicationRouteIsClosedAtTheDoorWithATypedRefusal(t *testing.T) {
+	if Allowed(8082, "POST", "/internal/platform/texture/publications") {
+		t.Fatal("the publication route is relayed")
+	}
+	code, msg := RefusalFor(8082, "POST", "/internal/platform/texture/publications")
+	if code != "relayed_publication_unsupported" || !strings.Contains(msg, "another site") {
+		t.Fatalf("refusal = %q %q", code, msg)
+	}
+	if code, _ := RefusalFor(8086, "POST", "/internal/computers/credentials/issue"); code != "service_restricted" {
+		t.Fatalf("an ordinary closed route: %q", code)
 	}
 }

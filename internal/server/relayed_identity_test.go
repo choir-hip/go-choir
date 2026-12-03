@@ -37,10 +37,10 @@ func TestNewServerResolvesTheRelayedIdentityForEveryRoute(t *testing.T) {
 	if code := do("10.200.0.2:5000", pair); code != http.StatusForbidden {
 		t.Errorf("a home guest forging the pair: %d", code)
 	}
-	if code := do(guestident.DefaultIngressIP+":5000", pair); code != http.StatusNoContent || seen != (guestident.Identity{Site: "site-a", Address: "10.200.0.2"}) {
+	if code := do(guestident.ExampleIngressIP+":5000", pair); code != http.StatusNoContent || seen != (guestident.Identity{Site: "site-a", Address: "10.200.0.2"}) {
 		t.Errorf("the ingress's pair: %d %+v", code, seen)
 	}
-	if code := do(guestident.DefaultIngressIP+":5000", nil); code != http.StatusForbidden {
+	if code := do(guestident.ExampleIngressIP+":5000", nil); code != http.StatusForbidden {
 		t.Errorf("the ingress's address with no pair: %d", code)
 	}
 	if code := do("10.200.0.2:5000", nil); code != http.StatusNoContent || seen != (guestident.Identity{Address: "10.200.0.2"}) {

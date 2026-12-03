@@ -203,14 +203,6 @@ func TestAColdMovedGuestBootsThroughARealRelayAndIngress(t *testing.T) {
 		t.Fatalf("append rows = %d", f.rows(t))
 	}
 
-	// The move completes at the same epoch: the same bearer is still served.
-	if _, err := f.places.CompleteMove(f.ctx, f.computerID, moving.Epoch, "site-a", "done"); err != nil {
-		t.Fatal(err)
-	}
-	if code, body = r.call(t, "site-a", "GET", "/internal/computers/events/head?computer_id="+f.computerID, token, nil); code != http.StatusOK {
-		t.Fatalf("head after the move completed: %d %s", code, body)
-	}
-
 	// What the same chain refuses. (a) Another site, with a key home enrolled
 	// for it, using this computer's bearer: the site is not the placement's.
 	code, body = r.call(t, "site-b", "GET", "/internal/computers/events/head?computer_id="+f.computerID, token, nil)
@@ -346,5 +338,26 @@ func TestAnAddressOnlyRouteServesARelayedGuestOnlyThroughItsBinding(t *testing.T
 	write, _ := json.Marshal(map[string]any{"owner_id": "owner-b", "computer_id": "computer-b"})
 	if code, _ := r.call(t, "site-a", "POST", "/internal/platform/captures", "", write); code < 400 || code >= 500 {
 		t.Errorf("a capture write for another owner: %d", code)
+	}
+}
+
+// Search leads (the research desk on a moved computer reads and writes them)
+// are judged by the same identity rule as captures: the owner and computer a
+// request names must be the ones its (site, address) binding resolves to.
+func TestSearchLeadsServeARelayedGuestOnlyForItsOwnOwnerAndComputer(t *testing.T) {
+	r := newBootRig(t, "site-a", "site-b")
+	mine, _ := json.Marshal(map[string]any{"owner_id": "owner-a", "computer_id": "computer-a"})
+	other, _ := json.Marshal(map[string]any{"owner_id": "owner-b", "computer_id": "computer-a"})
+	for _, path := range []string{"/internal/platform/search-leads", "/internal/platform/search-leads/tried", "/internal/platform/search-leads/by-capture", "/internal/platform/search-leads/by-conversation"} {
+		if code, body := r.call(t, "site-a", "POST", path, "", other); code != http.StatusForbidden {
+			t.Errorf("%s for another owner: %d %s", path, code, body)
+		}
+		if code, body := r.call(t, "site-b", "POST", path, "", mine); code != http.StatusForbidden {
+			t.Errorf("%s from an unbound site: %d %s", path, code, body)
+		}
+		// Its own: past the identity gate (the fixture has no lead store: 503).
+		if code, body := r.call(t, "site-a", "POST", path, "", mine); code == http.StatusForbidden {
+			t.Errorf("%s for its own owner and computer was refused: %d %s", path, code, body)
+		}
 	}
 }

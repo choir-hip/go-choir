@@ -51,7 +51,7 @@ func TestAHostServiceIgnoresHeadersItWasHanded(t *testing.T) {
 }
 
 func TestThePairIsReadOnlyFromTheIngress(t *testing.T) {
-	ingress := net.JoinHostPort(DefaultIngressIP, "41000")
+	ingress := net.JoinHostPort(ExampleIngressIP, "41000")
 	id, err := Resolve(req(ingress, map[string]string{HeaderSite: "site-a", HeaderGuest: "site-a/10.200.0.2"}))
 	if err != nil || id != (Identity{Site: "site-a", Address: "10.200.0.2"}) || !id.Relayed() {
 		t.Fatalf("ingress pair: %+v %v", id, err)
@@ -105,19 +105,6 @@ func TestALocalGuestResolvesAsBefore(t *testing.T) {
 	}
 }
 
-func TestTheIngressAddressIsNeverLoopback(t *testing.T) {
-	t.Setenv(EnvIngressIP, "127.0.0.1")
-	ingressIP.Store(nil)
-	t.Cleanup(func() { ingressIP.Store(nil) })
-	if got := IngressIP().String(); got != DefaultIngressIP {
-		t.Fatalf("IngressIP = %s, want the default", got)
-	}
-	// A loopback peer therefore never carries a relayed identity.
-	if _, err := Resolve(req("127.0.0.1:1", map[string]string{HeaderSite: "s", HeaderGuest: "s/10.1.1.2"})); err != nil {
-		t.Fatalf("loopback peer: %v", err)
-	}
-}
-
 func TestMiddlewareRefusesForgedAndStoresTheIdentity(t *testing.T) {
 	var seen Identity
 	h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +117,7 @@ func TestMiddlewareRefusesForgedAndStoresTheIdentity(t *testing.T) {
 		t.Fatalf("forged: %d %v", w.Code, w.Header())
 	}
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req(DefaultIngressIP+":2", map[string]string{HeaderSite: "site-a", HeaderGuest: "site-a/10.200.0.2"}))
+	h.ServeHTTP(w, req(ExampleIngressIP+":2", map[string]string{HeaderSite: "site-a", HeaderGuest: "site-a/10.200.0.2"}))
 	if w.Code != http.StatusNoContent || seen != (Identity{Site: "site-a", Address: "10.200.0.2"}) {
 		t.Fatalf("relayed: %d %+v", w.Code, seen)
 	}

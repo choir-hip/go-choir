@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func relayedCall(h *Handler, rt fenceRoute, raw, site, addr string) *httptest.Re
 	req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(inferenceBody()))
 	req.Header.Set("Authorization", "Bearer "+raw)
 	req.Header.Set("Content-Type", "application/json")
-	req.RemoteAddr = guestident.DefaultIngressIP + ":45678"
+	req.RemoteAddr = guestident.ExampleIngressIP + ":45678"
 	req.Header.Set(guestident.HeaderSite, site)
 	req.Header.Set(guestident.HeaderGuest, site+"/"+addr)
 	w := httptest.NewRecorder()
@@ -182,7 +183,7 @@ func TestOnlyTheIngressMakesARelayedRuntimePeer(t *testing.T) {
 		}
 		return r
 	}
-	ingress := guestident.DefaultIngressIP + ":1"
+	ingress := guestident.ExampleIngressIP + ":1"
 	if !isAuthorizedRuntimePeer(mk(ingress, "site-a", "site-a/10.200.0.2")) {
 		t.Error("the ingress with a pair is not a runtime peer")
 	}
@@ -226,10 +227,41 @@ func TestTheSiteCheckDoesNotNeedTheWrapper(t *testing.T) {
 	rt := modelsRoute(h)
 	req := httptest.NewRequest(rt.method, rt.path, nil)
 	req.Header.Set("Authorization", "Bearer "+raw)
-	req.RemoteAddr = guestident.DefaultIngressIP + ":45678"
+	req.RemoteAddr = guestident.ExampleIngressIP + ":45678"
 	req.Header.Set(guestident.HeaderSite, "site-b")
 	req.Header.Set(guestident.HeaderGuest, "site-b/10.200.0.2")
 	w := httptest.NewRecorder()
 	rt.handler(w, req) // no guestident.Middleware
 	requireGatewaySiteMismatch(t, "no wrapper", w)
+}
+
+// Named residual (R1b): the Anthropic relay serves only an identity that is
+// already pinned and never writes the pin. The host cannot attest a relayed
+// guest's address, so the pin is taken at the first use of another route; until
+// then the relay answers the retry-shortly 429 (errPeerUnpinned), and after it
+// the same call is served. This pins the effect the change entry names.
+func TestTheAnthropicRelayWaitsForTheFirstUseOfAnotherRouteToPinARelayedGuest(t *testing.T) {
+	h, _, places := fencedHandler(t, 1)
+	h.SetBearerBinding(BindingEnforce)
+	places.set(fenceProduct, 2, "site-a", placement.StatePlaced)
+	if err := h.LoadPlacements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(2, "site-a")))
+	req := func() *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/provider/anthropic/v1/messages", nil)
+		r.RemoteAddr = guestident.ExampleIngressIP + ":45678"
+		r.Header.Set(guestident.HeaderSite, "site-a")
+		r.Header.Set(guestident.HeaderGuest, "site-a/10.200.0.2")
+		return r
+	}
+	if err := h.relayPeerCheck("vm-a", req()); !errors.Is(err, errPeerUnpinned) {
+		t.Fatalf("before any pin: %v, want errPeerUnpinned", err)
+	}
+	if w := relayedCall(h, modelsRoute(h), raw, "site-a", "10.200.0.2"); w.Code != http.StatusOK {
+		t.Fatalf("the first use of another route: %d %s", w.Code, w.Body.String())
+	}
+	if err := h.relayPeerCheck("vm-a", req()); err != nil {
+		t.Fatalf("after the pin: %v", err)
+	}
 }

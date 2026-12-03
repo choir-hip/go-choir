@@ -60,7 +60,7 @@ func newRelayedWorld(t *testing.T) *relayedWorld {
 // asRelayed is a request from the ingress's address with the pair it sets.
 func asRelayed(method, target, site, addr string) *http.Request {
 	r := httptest.NewRequest(method, target, nil)
-	r.RemoteAddr = guestident.DefaultIngressIP + ":43000"
+	r.RemoteAddr = guestident.ExampleIngressIP + ":43000"
 	r.Header.Set(guestident.HeaderSite, site)
 	r.Header.Set(guestident.HeaderGuest, site+"/"+addr)
 	return r

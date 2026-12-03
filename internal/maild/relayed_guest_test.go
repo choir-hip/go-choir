@@ -42,7 +42,7 @@ func (s *maildLookupSpy) server(t *testing.T, owners map[string]string) *httptes
 
 func relayedMailRequest(site, addr, owner string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "/api/email/messages/msg-1", nil)
-	r.RemoteAddr = guestident.DefaultIngressIP + ":43000"
+	r.RemoteAddr = guestident.ExampleIngressIP + ":43000"
 	r.Header.Set(guestident.HeaderSite, site)
 	r.Header.Set(guestident.HeaderGuest, site+"/"+addr)
 	r.Header.Set("X-Authenticated-User", owner)

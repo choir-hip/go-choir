@@ -50,7 +50,7 @@ func newLookupSpy(t *testing.T, by map[string]string) *lookupSpy {
 
 func relayedReq(method, target, site, addr string) *http.Request {
 	r := httptest.NewRequest(method, target, strings.NewReader(`{"doc_id":"d","revision_id":"r"}`))
-	r.RemoteAddr = guestident.DefaultIngressIP + ":43000"
+	r.RemoteAddr = guestident.ExampleIngressIP + ":43000"
 	r.Header.Set(guestident.HeaderSite, site)
 	r.Header.Set(guestident.HeaderGuest, site+"/"+addr)
 	return r
@@ -116,7 +116,10 @@ func TestAGuestOnAnotherSiteCannotPublishThroughTheHomeProxy(t *testing.T) {
 	h := &Handler{vmctlClient: vmctl.NewClient(spy.srv.URL), lifecycle: newLifecycleRecorder()}
 	w := httptest.NewRecorder()
 	h.HandleGuestTexturePublication(w, relayedReq("POST", "/internal/platform/texture/publications", "site-a", "10.200.0.2"))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("relayed publication = %d %s, want 403", w.Code, w.Body.String())
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "relayed_publication_unsupported") {
+		t.Fatalf("relayed publication = %d %s, want the typed 403 relayed_publication_unsupported", w.Code, w.Body.String())
+	}
+	if len(spy.got) != 0 {
+		t.Fatalf("vmctl was asked before the refusal: %v", spy.got)
 	}
 }

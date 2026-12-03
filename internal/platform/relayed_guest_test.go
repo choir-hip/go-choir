@@ -211,7 +211,7 @@ func ownedBy(user, computer string) *vmctl.GuestOwnership {
 
 func relayedRequest(method, target, site, addr string) *http.Request {
 	r := httptest.NewRequest(method, target, nil)
-	r.RemoteAddr = guestident.DefaultIngressIP + ":43000"
+	r.RemoteAddr = guestident.ExampleIngressIP + ":43000"
 	r.Header.Set(guestident.HeaderSite, site)
 	r.Header.Set(guestident.HeaderGuest, site+"/"+addr)
 	return r
@@ -274,7 +274,7 @@ func TestARelayedWriteIsBoundToTheOwnerAndComputerItNames(t *testing.T) {
 }
 
 func TestARelayedRequestIsNeverAHostInternalTransport(t *testing.T) {
-	for _, remote := range []string{"127.0.0.1:1", "[::1]:1", guestident.DefaultIngressIP + ":1", "192.0.2.1:1"} {
+	for _, remote := range []string{"127.0.0.1:1", "[::1]:1", guestident.ExampleIngressIP + ":1", "192.0.2.1:1"} {
 		r := relayedRequest("POST", "/internal/computers/credentials/issue", "site-a", "10.200.0.2")
 		r.RemoteAddr = remote
 		r.Header.Set("X-Internal-Caller", "true")

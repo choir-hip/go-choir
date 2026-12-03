@@ -73,6 +73,11 @@ const EnvIngressIP = "CHOIR_RELAY_INGRESS_IP"
 // ingress makes to a service.
 const DefaultIngressIP = "10.66.0.1"
 
+// ExampleIngressIP is the seam module's default homeAddress, for tests.
+const ExampleIngressIP = DefaultIngressIP
+
+var ingressSet atomic.Bool
+
 var (
 	// ErrForged: the relayed headers came on a connection that is not the
 	// ingress's, from a peer that could be a guest.

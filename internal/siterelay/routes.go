@@ -158,3 +158,8 @@ func RelayedRoutes() map[int][]string {
 	}
 	return out
 }
+
+// RefusalFor is the typed refusal of a route the door does not relay.
+func RefusalFor(service int, method, requestURI string) (code, message string) {
+	return "", ""
+}
