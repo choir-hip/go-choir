@@ -54,6 +54,20 @@ func guestBoots(t *testing.T, rig *platform.GuestRig, baseURL string, epoch int6
 	}
 	// An append whose receipt the guest verifies.
 	req := rig.NextAppend(*head)
+	// As the guest's appender does: pin the event, then compare-and-swap with the pin.
+	body, err := req.Event.CanonicalBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := client.PinEvent(ctx, id, body, req.Event.RequestCommitment)
+	if err != nil {
+		t.Fatalf("the guest's event pin (epoch %d on %s): %v", epoch, site, err)
+	}
+	pinBytes, err := pin.Receipt.CanonicalBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.EventArtifactDigest, req.EventPinReceiptDigest = pin.ArtifactDigest, computerevent.DigestBytes(pinBytes)
 	receipt, err := client.CompareAndSwap(ctx, req)
 	if err != nil {
 		t.Fatalf("the guest's append (epoch %d on %s): %v", epoch, site, err)

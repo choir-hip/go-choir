@@ -58,10 +58,48 @@ func (g *GuestRig) Envelope(epoch int64, site, realization string) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// NextAppend is the guest's next accepted event on top of head.
+// NextAppend is the guest's next event on top of head: the first is an accepted
+// effect (the shape of the existing fixtures), later ones are recorded messages,
+// since an accepted effect leaves a transition pending.
 func (g *GuestRig) NextAppend(head computerevent.Head) computerevent.CASRequest {
 	g.t.Helper()
-	return accepted(g.t, head, AuthorityPlatformUpdate, "", digestOf('c'), nil, digestOf('0'))
+	if head.PendingTransitionRef == "" && head.Sequence <= 1 {
+		return accepted(g.t, head, AuthorityPlatformUpdate, "", digestOf('c'), nil, digestOf('0'))
+	}
+	eventID, err := computerevent.NewEventID()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	event := computerevent.Event{
+		SchemaVersion: computerevent.SchemaVersionV1, EventID: eventID, ComputerID: head.ComputerID,
+		Sequence: head.Sequence + 1, PreviousHead: head.CanonicalEventHead, EventKind: computerevent.EventMessageRecorded,
+		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano), IdempotencyKey: "msg-" + eventID,
+		ActorProfile: "management", AuthorityRef: "agent:guest", PrivacyClass: "owner", PayloadCommitment: computerevent.ZeroHead,
+		ReducerVersion:           computerevent.ReducerVersionV1,
+		ExpectedDesiredEventHead: head.DesiredEventHead, ExpectedEffectiveEventHead: head.EffectiveEventHead,
+		ExpectedPendingTransitionRef:   head.PendingTransitionRef,
+		ExpectedDesiredStateCommitment: head.DesiredStateCommitment, ExpectedEffectiveStateCommitment: head.EffectiveStateCommitment,
+		RequireExpectedHead: true,
+	}
+	input := computerevent.TransitionInput{}
+	pinIntent, err := computerevent.ComputePinIntentCommitment(event, input)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	event.RequestCommitment, err = computerevent.ComputeRequestCommitment(event, input, pinIntent, nil)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	digest, err := event.Digest()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	next, err := computerevent.Reduce(&head, event, input)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return computerevent.CASRequest{Event: event, EventDigest: digest, EventArtifactDigest: digest, EventPinReceiptDigest: digestOf('9'),
+		PinIntentCommitment: pinIntent, Input: input, Next: next}
 }
 
 // AsHomeGuest makes the rig's front door the door of a guest ON HOME (a call that

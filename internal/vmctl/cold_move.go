@@ -884,6 +884,15 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 		}
 		img, err := r.src.QuiesceAndHold(ctx, r.c, p.Epoch, p.Epoch+1, r.req.AllowBusy)
 		if err != nil {
+			if errors.Is(err, ErrComputerBusy) && r.rc.Source != placement.HomeSiteID {
+				// Nothing was stopped: the guest still runs, so it is bound again at once
+				// (between the release and here its address-only calls were refused, which
+				// fails closed; the release cannot wait for the site's busy check, which
+				// happens on the site).
+				if berr := r.bindGuestAt(ctx, r.rc.Source, p.Epoch); berr != nil {
+					m.logf("<3>COLD-MOVE-STUCK computer=%s: the hold was refused as busy and the running guest could not be bound again: %v", r.c.ComputerID, berr)
+				}
+			}
 			if errors.Is(err, ErrComputerBusy) {
 				// Refused before anything changed: the intent goes, the refusal stands.
 				_ = m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, placement.StatePlaced, "")
