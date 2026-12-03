@@ -266,3 +266,65 @@ func TestAHeldMovesReleaseSurvivesAHomeDeployToo(t *testing.T) {
 		t.Fatalf("the hold does not record the release: %q", p.Reason)
 	}
 }
+
+func TestAHoldRecordsTheResolvedReleaseAndAResumeAfterAHomeDeployKeepsIt(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.HomeRelease = func() string { return "release-1" }
+	w.site.cfg.HasRelease = func(id string) bool { return id == "release-1" }
+	// The operator names no release: the hold must record home's, as resolved.
+	if _, err := w.mover.Prepare(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a", ExpectedEpoch: 1}); err != nil {
+		t.Fatal(err)
+	}
+	held := w.row()
+	if !strings.Contains(held.Reason, "release:release-1") || !strings.Contains(held.Reason, "relepoch:1") {
+		t.Fatalf("the hold's reason = %q, want the resolved release bound to epoch 1", held.Reason)
+	}
+	// Home deploys between the hold and the resume: the site still holds the first.
+	w.mover.HomeRelease = func() string { return "release-2" }
+	if _, err := w.mover.Resume(context.Background(), testComputer, held.Epoch, MoveRequest{ComputerID: testComputer, TargetSite: "node-a"}); err != nil {
+		t.Fatalf("a resume after a home deploy: %v", err)
+	}
+	if got := w.row(); got.SiteID != "node-a" || got.State != placement.StatePlaced {
+		t.Fatalf("row = %+v", got)
+	}
+}
+
+func TestARecordedReleaseIsBoundToThisMovesEpoch(t *testing.T) {
+	moving := placement.Placement{State: placement.StateMoving, Epoch: 3, Reason: "move:m head:h sha:s release:r1 relepoch:2"}
+	if got := recordedRelease(moving); got != "r1" {
+		t.Fatalf("moving row at epoch 3 from a move at epoch 2 = %q", got)
+	}
+	holding := placement.Placement{State: placement.StatePlaced, Epoch: 2, Reason: "move:m hold target:node-a release:r1 relepoch:2"}
+	if got := recordedRelease(holding); got != "r1" {
+		t.Fatalf("hold at epoch 2 = %q", got)
+	}
+	// A reason left by an earlier hold that was rolled back: the row's epoch moved on.
+	stale := placement.Placement{State: placement.StatePlaced, Epoch: 4, Reason: "move:m hold target:node-a release:r1 relepoch:2"}
+	if got := recordedRelease(stale); got != "" {
+		t.Fatalf("a stale hold's release was replayed: %q", got)
+	}
+	staleMoving := placement.Placement{State: placement.StateMoving, Epoch: 5, Reason: "move:m head:h sha:s release:r1 relepoch:2"}
+	if got := recordedRelease(staleMoving); got != "" {
+		t.Fatalf("a stale moving row's release was replayed: %q", got)
+	}
+}
+
+func TestASitesRedirectIsATypedFailureAndIsNeverFollowed(t *testing.T) {
+	var hits int
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer target.Close()
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	defer site.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	// Even a client the caller supplied, which would follow redirects, does not.
+	c := &SiteClient{Site: "node-a", BaseURL: site.URL, Signer: NewInstructionSigner(priv), HTTP: &http.Client{}}
+	_, err := c.Status(context.Background(), MoveComputer{ComputerID: "c", VMID: "v"}, 1)
+	if !errors.Is(err, ErrSiteRedirect) {
+		t.Fatalf("err = %v, want ErrSiteRedirect", err)
+	}
+	if hits != 0 {
+		t.Fatalf("the redirect was followed (%d hits)", hits)
+	}
+}

@@ -35,7 +35,7 @@ def ev(expr, raw=False):
 B = r'''
 let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; v = c.systemd.services.go-choir-vmctl; in {
   env = v.serviceConfig.Environment; cred = v.serviceConfig.LoadCredential; hidden = v.serviceConfig.InaccessiblePaths;
-  tun = v.environment.VMCTL_TUNNEL_NET or null;
+  tun = v.environment.VMCTL_TUNNEL_NET or null; homeip = v.environment.CHOIR_RELAY_INGRESS_IP or null;
   act = c.system.activationScripts.go-choir-instruction-key;
   peerStart = c.systemd.services.go-choir-tunnel-peer.serviceConfig.ExecStart;
   gated = builtins.filter (n: (c.systemd.services.${n}.unitConfig or {}) ? ConditionPathExists || (c.systemd.services.${n}.unitConfig or {}) ? AssertPathExists)
@@ -76,6 +76,7 @@ names = sorted(c.split(":")[0] for c in b["cred"])
 check("H2 vmctl's credentials", names == ["choir-instruction-key", "choir-internal-token", "choir-issuer-token", "choir-pg-password"], str(names))
 check("H2 the secrets directory stays hidden from vmctl", "-/var/lib/go-choir/secrets" in b["hidden"], str(b["hidden"]))
 check("H1 vmctl is told the tunnel network (the only network a site endpoint may be in)", b["tun"] == "10.66.0.1/30", str(b["tun"]))
+check("H1 vmctl's unit gets exactly what TunnelFromEnv reads: the net and home's address", b["tun"] == "10.66.0.1/30" and b["homeip"] == "10.66.0.1", str((b["tun"], b["homeip"])))
 check("H3 the key is generated at activation, root-only, from the host's openssl", "genpkey -algorithm ed25519" in b["act"] and "umask 077" in b["act"] and "home-instruction-key" in b["act"])
 check("H4 the peer unit is peer-up and nothing is gated on a file", b["peerStart"].endswith("peer-up") and b["gated"] == [], str(b["gated"]))
 
