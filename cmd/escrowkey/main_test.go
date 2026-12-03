@@ -81,9 +81,9 @@ func TestEscrowKeyToolRoundTrip(t *testing.T) {
 		t.Fatalf("unseal: %d %q %q", code, out, errOut)
 	}
 	noSecrets(out, errOut)
-	got, state, err := keyescrow.LoadPrivateKey(keyPath, keyescrow.SealConfig{Mode: keyescrow.SealOff})
-	if err != nil || got != priv || state != keyescrow.KeyFilePlaintext {
-		t.Fatalf("after unseal: %s %v", state, err)
+	insp, err := keyescrow.InspectKeyFile(keyPath, nil)
+	if err != nil || insp.State != keyescrow.KeyFilePlaintext || !insp.Opens || insp.PublicKeySHA256 != fp {
+		t.Fatalf("after unseal: %+v %v", insp, err)
 	}
 }
 
@@ -115,5 +115,61 @@ func TestEscrowKeyToolRefusals(t *testing.T) {
 	code, out, _ = runTool(t, nil, "check", "--key", missing)
 	if code == 0 || !strings.Contains(out, "state=missing") {
 		t.Fatalf("check --key: %d %q", code, out)
+	}
+}
+
+// Review 2026-12-02: after the migration there are two files. check reports
+// both and whether they agree; seal refuses to rewrite the rollback file
+// while the sealed sibling exists.
+func TestEscrowKeyToolCoversTheSealedSibling(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "key-escrow-key")
+	kekPath := filepath.Join(dir, "key-escrow-kek")
+	env := map[string]string{keyescrow.EnvKEKPath: kekPath, "CHOIR_KEY_ESCROW_KEY_PATH": keyPath}
+	priv, pub, _ := keyescrow.GenerateKeyPair()
+	fp := keyescrow.Fingerprint(pub)
+	if err := os.WriteFile(keyPath, []byte(base64.RawStdEncoding.EncodeToString(priv[:])+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, e := runTool(t, env, "kek-generate"); code != 0 {
+		t.Fatal(e)
+	}
+	kek, err := keyescrow.LoadKEK(kekPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedPath := keyescrow.SealedPathFor(keyPath)
+	rec, _ := keyescrow.SealPrivateKey(priv, kek)
+	if err := os.WriteFile(sealedPath, rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runTool(t, env, "check")
+	if code != 0 || !strings.Contains(out, "state=plaintext") || !strings.Contains(out, "sealed_state=sealed") ||
+		!strings.Contains(out, "sealed_opens=yes") || !strings.Contains(out, "agree=yes") || !strings.Contains(out, fp) {
+		t.Fatalf("check both: %d %q", code, out)
+	}
+	// seal refuses while the sibling exists, and changes nothing.
+	before, _ := os.ReadFile(keyPath)
+	if code, _, e := runTool(t, env, "seal"); code == 0 || !strings.Contains(e, sealedPath) {
+		t.Fatalf("seal beside a sealed sibling: %d %q", code, e)
+	}
+	if after, _ := os.ReadFile(keyPath); !bytes.Equal(before, after) {
+		t.Fatal("seal changed the rollback file")
+	}
+	// A divergent sealed sibling is reported and fails the check.
+	other, _, _ := keyescrow.GenerateKeyPair()
+	rec, _ = keyescrow.SealPrivateKey(other, kek)
+	if err := os.WriteFile(sealedPath, rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runTool(t, env, "check"); code == 0 || !strings.Contains(out, "agree=no") {
+		t.Fatalf("check divergent: %d %q", code, out)
+	}
+	// A sealed-only host (no plaintext) is checked by its sealed file.
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runTool(t, env, "check"); code != 0 || !strings.Contains(out, "state=missing") || !strings.Contains(out, "sealed_opens=yes") {
+		t.Fatalf("check sealed only: %d %q", code, out)
 	}
 }

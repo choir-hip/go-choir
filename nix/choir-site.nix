@@ -524,7 +524,8 @@ in
         "VM_STATE_DIR=/var/lib/go-choir/vm-state"
         "VM_HOST_BASE_PORT=9000"
         # Which site this is, when it is named.
-      ] ++ lib.optional (cfg.siteId != null) "VMCTL_SITE_ID=${cfg.siteId}"
+      ] ++ [ "VMCTL_ROLE=${if cfg.isHome then "home" else "site"}" ]
+      ++ lib.optional (cfg.siteId != null) "VMCTL_SITE_ID=${cfg.siteId}"
       ++ cfg.vmctl.environmentTail;
     };
   };

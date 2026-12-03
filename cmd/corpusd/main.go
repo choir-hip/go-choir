@@ -219,15 +219,27 @@ func main() {
 	if err := handler.ConfigureConsensusActuator(consensus); err != nil {
 		log.Fatalf("corpusd consensus poster routes: %v", err)
 	}
-	// CHOIR_KEY_ESCROW_SEAL unset is today's load-or-generate; permit and
-	// require read a sealed key under the KEK and never generate (FP9).
-	escrowPrivateKey, escrowKeyState, escrowSealMode, err := keyescrow.LoadConfiguredPrivateKey(cfg.KeyEscrowKeyPath, os.Getenv)
+	// The escrow key is sealed at rest and never made beside existing wraps
+	// (vaults design V2, internal/keyescrow/provision.go): a missing or
+	// unopenable key or KEK stops the start, because a new key would open
+	// none of the computers' wraps. A plaintext file from before is sealed
+	// beside itself and left in place for the previous release.
+	escrowPrivateKey, escrowKeyState, err := keyescrow.Provision{
+		KeyPath: cfg.KeyEscrowKeyPath,
+		KEKPath: os.Getenv(keyescrow.EnvKEKPath),
+		WrapsExist: func(ctx context.Context) (bool, error) {
+			return store.KeyEscrowsExist(ctx)
+		},
+	}.Open(context.Background())
 	if err != nil {
-		log.Fatalf("corpusd key escrow key: %v", err)
+		log.Fatalf("corpusd key escrow key: refusing to start: %v", err)
 	}
-	if escrowSealMode != keyescrow.SealOff {
-		log.Printf("corpusd key escrow key: %s (seal mode %s)", escrowKeyState, escrowSealMode)
+	// The fingerprint is the public key's hash, public by design.
+	escrowFingerprint, err := escrowPrivateKey.PublicKeySHA256()
+	if err != nil {
+		log.Fatalf("corpusd key escrow key: derive fingerprint: %v", err)
 	}
+	log.Printf("corpusd key escrow key: %s (sealed file %s) public_key_sha256=%s", escrowKeyState, keyescrow.SealedPathFor(cfg.KeyEscrowKeyPath), escrowFingerprint)
 	if err := handler.ConfigureKeyEscrow(escrowPrivateKey, cfg.KeyEscrowOperatorsRaw); err != nil {
 		log.Fatalf("corpusd key escrow routes: %v", err)
 	}

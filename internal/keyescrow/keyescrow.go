@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -63,51 +62,6 @@ func GenerateKeyPair() (PrivateKey, PublicKey, error) {
 	var out PublicKey
 	copy(out[:], pub)
 	return priv, out, nil
-}
-
-// LoadOrGeneratePrivateKey loads the host escrow private key from path,
-// creating and persisting it (mode 0600, fsync'd) on first use. The file
-// format is the base64 raw private key with optional trailing newline.
-func LoadOrGeneratePrivateKey(path string) (PrivateKey, error) {
-	if !strings.HasPrefix(path, "/") {
-		return PrivateKey{}, fmt.Errorf("keyescrow: private key path must be absolute")
-	}
-	raw, err := os.ReadFile(path)
-	if err == nil {
-		trimmed := strings.TrimSpace(string(raw))
-		decoded, decErr := base64.RawStdEncoding.DecodeString(trimmed)
-		if decErr != nil || len(decoded) != 32 {
-			return PrivateKey{}, fmt.Errorf("keyescrow: invalid escrow private key file")
-		}
-		var priv PrivateKey
-		copy(priv[:], decoded)
-		return priv, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return PrivateKey{}, fmt.Errorf("keyescrow: read escrow private key: %w", err)
-	}
-	priv, _, err := GenerateKeyPair()
-	if err != nil {
-		return PrivateKey{}, err
-	}
-	if err := os.MkdirAll(dirOf(path), 0o700); err != nil {
-		return PrivateKey{}, fmt.Errorf("keyescrow: create key dir: %w", err)
-	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return PrivateKey{}, fmt.Errorf("keyescrow: create escrow private key: %w", err)
-	}
-	if _, err = file.Write([]byte(base64.RawStdEncoding.EncodeToString(priv[:]) + "\n")); err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return PrivateKey{}, fmt.Errorf("keyescrow: write escrow private key: %w", err)
-	}
-	return priv, nil
 }
 
 // WrappedKey is the persisted custodian wrap record. JSON is the canonical
@@ -305,12 +259,4 @@ func ephPub(ephPriv []byte) []byte {
 		panic(fmt.Sprintf("keyescrow: derive ephemeral public: %v", err))
 	}
 	return pub
-}
-
-func dirOf(path string) string {
-	idx := strings.LastIndex(path, "/")
-	if idx <= 0 {
-		return "/"
-	}
-	return path[:idx]
 }

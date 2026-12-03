@@ -44,6 +44,18 @@ space itself.
   disk alarm's readings fell steadily from 75 GiB at 04:30 to 68 at 18:30
   before the night's deploys began.
 
+- Later the same night: free space returned to 64 GiB by 03:12 (the cause
+  was not established) and the refused deploy passed on a rerun. The host's
+  own retention jobs, run by hand, freed 10 GiB at 04:21. The escrow deploy
+  was refused at 60 GiB and passed on a rerun at 61. The epoch fence
+  (`ff7412d4e`) was refused twice at 06:00, with 55 GiB free: building a
+  host release on Node B before the check takes about 5 GiB, and a refused
+  deploy leaves that build in place, so each refusal makes the next one more
+  likely. Main is ahead of staging by the fence until space is found.
+- Guest releases hold 13 GiB in six directories (10 GiB on disk after
+  sharing); retention reports current and previous and deletes none of the
+  other four.
+
 ## Belief
 
 Nothing is leaking. The host is full of data the product keeps on purpose,

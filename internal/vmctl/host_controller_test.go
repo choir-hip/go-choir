@@ -208,8 +208,8 @@ func TestTheRoleChecksRefuseAHostThatIsNothingInParticular(t *testing.T) {
 	if _, _, err := ResolveRoleChecked("", "", false); err == nil {
 		t.Fatal("a host with no role, no site id and no control database started")
 	}
-	if role, id, err := ResolveRoleChecked("", "", true); err != nil || role != SiteRoleHome || id != placement.HomeSiteID {
-		t.Fatalf("Node B today = %s %s %v", role, id, err)
+	if role, id, err := ResolveRoleChecked("home", "", true); err != nil || role != SiteRoleHome || id != placement.HomeSiteID {
+		t.Fatalf("Node B (its unit sets VMCTL_ROLE=home) = %s %s %v", role, id, err)
 	}
 	if role, id, err := ResolveRoleChecked("", "node-a", false); err != nil || role != SiteRoleSite || id != "node-a" {
 		t.Fatalf("a named site = %s %s %v", role, id, err)

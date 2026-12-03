@@ -68,6 +68,7 @@ type SiteInstruction struct {
 type InstructionError struct {
 	Status int
 	Reason string
+	Code   string
 }
 
 func (e *InstructionError) Error() string { return e.Reason }
@@ -165,7 +166,8 @@ func (v *InstructionVerifier) Verify(r *http.Request, op string, body []byte) (S
 		return deny(http.StatusUnauthorized, "the instruction does not cover this request")
 	}
 	if !v.NotBefore.IsZero() && in.IssuedAt < v.NotBefore.Add(instructionSkew).Unix() {
-		return deny(http.StatusUnauthorized, "the instruction was issued before this site started; home signs a new one")
+		e := &InstructionError{Status: http.StatusUnauthorized, Reason: "the instruction was issued before this site started; home signs a new one", Code: CodeIssuedBeforeStart}
+		return SiteInstruction{}, e
 	}
 	if in.Op != op {
 		return deny(http.StatusForbidden, "the instruction is for another operation")
@@ -232,3 +234,12 @@ func LoadInstructionPublicKey(path string) (ed25519.PublicKey, error) {
 	}
 	return pub, nil
 }
+
+// Typed answer codes (vmctlErrorResponse.Code).
+const (
+	// CodeIssuedBeforeStart: the instruction predates this site's start plus the
+	// skew; home signs a new one.
+	CodeIssuedBeforeStart = "issued_before_start"
+	// CodeBusy: the guest refused its planned-restart marker (it is working).
+	CodeBusy = "busy"
+)

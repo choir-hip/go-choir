@@ -3,8 +3,6 @@ package keyescrow
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -117,31 +115,5 @@ func TestSealRejectsBadDEKSize(t *testing.T) {
 	}
 	if _, err := SealDEK(pub, "computer-a", make([]byte, 16)); err == nil {
 		t.Fatal("expected short DEK rejection")
-	}
-}
-
-func TestLoadOrGeneratePrivateKey(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "escrow", "key")
-	first, err := LoadOrGeneratePrivateKey(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("private key mode = %v, want 0600", info.Mode().Perm())
-	}
-	second, err := LoadOrGeneratePrivateKey(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first != second {
-		t.Fatal("reload produced a different key")
-	}
-	if _, err := LoadOrGeneratePrivateKey("relative/key"); err == nil {
-		t.Fatal("expected relative path rejection")
 	}
 }

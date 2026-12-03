@@ -176,8 +176,13 @@ gates_finish() {
   while [ "$i" -lt "$n" ]; do
     rc=$(cat "$gd/$i.rc" 2>/dev/null)
     case "$rc" in ''|*[!0-9]*) rc="" ;; esac
-    if [ -z "$rc" ] || [ "$rc" != 0 ] || [ "${wst[$i]:-0}" != 0 ]; then
+    # The verdict is the status the check wrote itself. The shell's own wait status is not
+    # used: under load a finished job's process id is reused before this wait, bash forgets
+    # the job, wait answers 127 and a passing check was marked failed
+    # (docs/problems/gates-fail-at-random-when-several-lanes-run-them-2026-12-02.md).
+    if [ -z "$rc" ] || [ "$rc" != 0 ]; then
       echo "FAIL: ${display[$i]}"
+      echo "(exit ${rc:-none}, wait ${wst[$i]:-none})"
       [ -n "$rc" ] || echo "(no result: the check's status file is missing or unreadable)"
       if [ "${GATES_VERBOSE:-}" = 1 ]; then cat "$gd/$i.out" 2>/dev/null; else tail -8 "$gd/$i.out" 2>/dev/null; fi
       f=1

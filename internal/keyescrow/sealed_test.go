@@ -2,6 +2,7 @@ package keyescrow
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -171,42 +172,6 @@ func TestSealedPrivateKeyOtherPurpose(t *testing.T) {
 	}
 }
 
-func TestParseSealMode(t *testing.T) {
-	for in, want := range map[string]SealMode{"": SealOff, "off": SealOff, "permit": SealPermit, "require": SealRequire, " require ": SealRequire} {
-		got, err := ParseSealMode(in)
-		if err != nil || got != want {
-			t.Fatalf("ParseSealMode(%q) = %q, %v; want %q", in, got, err, want)
-		}
-	}
-	for _, in := range []string{"on", "true", "REQUIRE", "yes"} {
-		if _, err := ParseSealMode(in); err == nil {
-			t.Fatalf("ParseSealMode(%q) accepted an unknown mode", in)
-		}
-	}
-}
-
-func TestSealConfigFromEnv(t *testing.T) {
-	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	cfg, err := SealConfigFromEnv(env(nil))
-	if err != nil || cfg.Mode != SealOff {
-		t.Fatalf("unset: %+v %v", cfg, err)
-	}
-	// Permit or require without a KEK path is a configuration error, not off.
-	if _, err := SealConfigFromEnv(env(map[string]string{EnvSealMode: "permit"})); err == nil {
-		t.Fatal("permit without a KEK path accepted")
-	}
-	if _, err := SealConfigFromEnv(env(map[string]string{EnvSealMode: "require", EnvKEKPath: "relative/kek"})); err == nil {
-		t.Fatal("relative KEK path accepted")
-	}
-	if _, err := SealConfigFromEnv(env(map[string]string{EnvSealMode: "bogus", EnvKEKPath: "/x"})); err == nil {
-		t.Fatal("unknown mode accepted")
-	}
-	cfg, err = SealConfigFromEnv(env(map[string]string{EnvSealMode: "require", EnvKEKPath: "/run/credentials/x/kek"}))
-	if err != nil || cfg.Mode != SealRequire || cfg.KEKPath != "/run/credentials/x/kek" {
-		t.Fatalf("require: %+v %v", cfg, err)
-	}
-}
-
 // E7: the KEK file must be owner-only, a regular file, never a link, and
 // exactly 32 bytes raw or as base64 text.
 func TestLoadKEK(t *testing.T) {
@@ -257,100 +222,6 @@ func TestLoadKEK(t *testing.T) {
 	}
 }
 
-// E9: off is exactly today: a plaintext file loads, an absent file is
-// generated (0600). A sealed file in off is refused with a reason, never
-// regenerated over.
-func TestLoadPrivateKeyOffIsToday(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "key-escrow-key")
-	priv := writePlainKey(t, path)
-	got, state, err := LoadPrivateKey(path, SealConfig{Mode: SealOff})
-	if err != nil || got != priv || state != KeyFilePlaintext {
-		t.Fatalf("off plaintext: state=%s err=%v", state, err)
-	}
-	absent := filepath.Join(dir, "gen", "key")
-	gen, state, err := LoadPrivateKey(absent, SealConfig{Mode: SealOff})
-	if err != nil || state != KeyFileGenerated {
-		t.Fatalf("off absent: state=%s err=%v", state, err)
-	}
-	again, _, err := LoadPrivateKey(absent, SealConfig{Mode: SealOff})
-	if err != nil || again != gen {
-		t.Fatal("off reload differs from the generated key")
-	}
-
-	kek := testKEK(t, 0x41)
-	sealedPath := filepath.Join(dir, "sealed")
-	sealed, _ := SealPrivateKey(priv, kek)
-	if err := os.WriteFile(sealedPath, sealed, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := LoadPrivateKey(sealedPath, SealConfig{Mode: SealOff}); err == nil || !strings.Contains(err.Error(), EnvSealMode) {
-		t.Fatalf("E2: sealed file in off: err = %v, want a refusal naming %s", err, EnvSealMode)
-	}
-	after, _ := os.ReadFile(sealedPath)
-	if !bytes.Equal(after, sealed) {
-		t.Fatal("E2: the sealed file was rewritten")
-	}
-}
-
-// E4: a missing file in permit or require is an error, never a new key.
-func TestLoadPrivateKeyNeverGeneratesWhenSealed(t *testing.T) {
-	kek := testKEK(t, 0x41)
-	for _, mode := range []SealMode{SealPermit, SealRequire} {
-		dir := t.TempDir()
-		kekPath := writeKEKFile(t, dir, kek, 0o400, false)
-		path := filepath.Join(dir, "key-escrow-key")
-		if _, _, err := LoadPrivateKey(path, SealConfig{Mode: mode, KEKPath: kekPath}); err == nil {
-			t.Fatalf("%s: missing key file accepted", mode)
-		}
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s: a key file was created", mode)
-		}
-	}
-}
-
-// E3 and permit: require refuses plaintext; permit accepts both and says
-// which one it read.
-func TestLoadPrivateKeyPermitAndRequire(t *testing.T) {
-	kek := testKEK(t, 0x41)
-	dir := t.TempDir()
-	kekPath := writeKEKFile(t, dir, kek, 0o400, false)
-	plainPath := filepath.Join(dir, "plain")
-	priv := writePlainKey(t, plainPath)
-	sealedPath := filepath.Join(dir, "sealed")
-	sealed, _ := SealPrivateKey(priv, kek)
-	if err := os.WriteFile(sealedPath, sealed, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	got, state, err := LoadPrivateKey(plainPath, SealConfig{Mode: SealPermit, KEKPath: kekPath})
-	if err != nil || got != priv || state != KeyFilePlaintext {
-		t.Fatalf("permit plaintext: state=%s err=%v", state, err)
-	}
-	got, state, err = LoadPrivateKey(sealedPath, SealConfig{Mode: SealPermit, KEKPath: kekPath})
-	if err != nil || got != priv || state != KeyFileSealed {
-		t.Fatalf("permit sealed: state=%s err=%v", state, err)
-	}
-	if _, _, err := LoadPrivateKey(plainPath, SealConfig{Mode: SealRequire, KEKPath: kekPath}); err == nil {
-		t.Fatal("E3: require accepted a plaintext key file")
-	}
-	got, state, err = LoadPrivateKey(sealedPath, SealConfig{Mode: SealRequire, KEKPath: kekPath})
-	if err != nil || got != priv || state != KeyFileSealed {
-		t.Fatalf("require sealed: state=%s err=%v", state, err)
-	}
-	// E1 through the loader: a different KEK refuses, and leaves the file.
-	otherDir := t.TempDir()
-	otherKEK := writeKEKFile(t, otherDir, testKEK(t, 0x42), 0o400, false)
-	if _, _, err := LoadPrivateKey(sealedPath, SealConfig{Mode: SealRequire, KEKPath: otherKEK}); err == nil {
-		t.Fatal("E1: wrong KEK opened the sealed key")
-	}
-	// E7 through the loader: a loose KEK refuses even for a plaintext file.
-	loose := writeKEKFile(t, t.TempDir(), kek, 0o644, false)
-	if _, _, err := LoadPrivateKey(plainPath, SealConfig{Mode: SealPermit, KEKPath: loose}); err == nil {
-		t.Fatal("E7: a world-readable KEK accepted")
-	}
-}
-
 // E8: seal replaces the file only after proving the same public key, and
 // unseal is the way back to the same key.
 func TestSealAndUnsealKeyFile(t *testing.T) {
@@ -389,9 +260,12 @@ func TestSealAndUnsealKeyFile(t *testing.T) {
 	if err != nil || fp != want {
 		t.Fatalf("unseal: fp=%s err=%v", fp, err)
 	}
-	got, state, err := LoadPrivateKey(path, SealConfig{Mode: SealOff})
-	if err != nil || got != priv || state != KeyFilePlaintext {
-		t.Fatalf("after unseal: state=%s err=%v", state, err)
+	insp, err = InspectKeyFile(path, nil)
+	if err != nil || insp.State != KeyFilePlaintext || !insp.Opens || insp.PublicKeySHA256 != want {
+		t.Fatalf("after unseal: %+v err=%v", insp, err)
+	}
+	if again, err := decodePlainKeyFile(path); err != nil || again != priv {
+		t.Fatalf("after unseal the key differs: %v", err)
 	}
 	// No temporary file is left beside the key.
 	entries, _ := os.ReadDir(dir)
@@ -474,24 +348,6 @@ func assertNoSecretInError(t *testing.T, err error, secrets ...[]byte) {
 	}
 }
 
-func TestLoaderErrorsCarryNoKeyMaterial(t *testing.T) {
-	kek := testKEK(t, 0x41)
-	dir := t.TempDir()
-	kekPath := writeKEKFile(t, dir, kek, 0o400, false)
-	path := filepath.Join(dir, "plain")
-	priv := writePlainKey(t, path)
-	_, _, err := LoadPrivateKey(path, SealConfig{Mode: SealRequire, KEKPath: kekPath})
-	assertNoSecretInError(t, err, priv[:], kek)
-	// A corrupt plaintext file reports no content.
-	if err := os.WriteFile(path, []byte("not-a-key-but-secret-looking\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = LoadPrivateKey(path, SealConfig{Mode: SealPermit, KEKPath: kekPath})
-	if err == nil || strings.Contains(err.Error(), "secret-looking") {
-		t.Fatalf("corrupt plaintext: err = %v", err)
-	}
-}
-
 // B3 (bunch 4b review): the backup excludes KEK files by name, so a KEK is
 // accepted, and generated, only under that name. A KEK at
 // /var/lib/go-choir/secrets/custom-kek would ride in the backup beside the
@@ -519,12 +375,6 @@ func TestKEKNameIsEnforced(t *testing.T) {
 		if _, err := LoadKEK(path); err != nil {
 			t.Fatalf("a KEK named %q was refused: %v", name, err)
 		}
-	}
-	// Under permit a misnamed KEK is a configuration error at start.
-	plain := filepath.Join(dir, "key-escrow-key")
-	writePlainKey(t, plain)
-	if _, _, err := LoadPrivateKey(plain, SealConfig{Mode: SealPermit, KEKPath: filepath.Join(dir, "custom-kek")}); err == nil {
-		t.Fatal("permit started with a misnamed KEK")
 	}
 }
 
@@ -570,8 +420,16 @@ func TestKeyFilesThatAreNotRegularAreRefusedWithoutBlocking(t *testing.T) {
 	run("LoadKEK", func() error { _, err := LoadKEK(kekFifo); return err })
 	run("InspectKeyFile", func() error { _, err := InspectKeyFile(keyFifo, nil); return err })
 	kek := writeKEKFile(t, t.TempDir(), testKEK(t, 0x41), 0o400, false)
-	run("LoadPrivateKey require", func() error {
-		_, _, err := LoadPrivateKey(keyFifo, SealConfig{Mode: SealRequire, KEKPath: kek})
+	run("Provision", func() error {
+		_, _, err := Provision{KeyPath: keyFifo, KEKPath: kek}.Open(context.Background())
 		return err
 	})
+}
+
+func decodePlainKeyFile(path string) (PrivateKey, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return PrivateKey{}, err
+	}
+	return decodePlainKey(raw)
 }

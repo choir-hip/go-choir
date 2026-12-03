@@ -62,7 +62,7 @@ func (c *SiteClient) do(ctx context.Context, op, method, path string, q url.Valu
 	deadline := time.Now().Add(instructionSkew + 10*time.Second)
 	for {
 		status, h, raw, err := c.doOnce(ctx, op, method, path, q, mc, epoch, body)
-		if err != nil || status != http.StatusUnauthorized || !strings.Contains(string(raw), "issued before this site started") || time.Now().After(deadline) {
+		if err != nil || status != http.StatusUnauthorized || answerCode(raw) != CodeIssuedBeforeStart || time.Now().After(deadline) {
 			return status, h, raw, err
 		}
 		select {
@@ -95,6 +95,13 @@ func (c *SiteClient) doOnce(ctx context.Context, op, method, path string, q url.
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, siteBodyLimit))
 	return resp.StatusCode, resp.Header, raw, err
+}
+
+// answerCode is the typed code of a site's error answer ("" when there is none).
+func answerCode(raw []byte) string {
+	var e vmctlErrorResponse
+	_ = json.Unmarshal(raw, &e)
+	return e.Code
 }
 
 func siteError(status int, raw []byte) error {
@@ -144,7 +151,7 @@ func (c *SiteClient) QuiesceAndHold(ctx context.Context, mc MoveComputer, epoch,
 	if err != nil {
 		return ImageInfo{}, err
 	}
-	if status == http.StatusConflict && strings.Contains(string(raw), "busy") {
+	if status == http.StatusConflict && answerCode(raw) == CodeBusy {
 		return ImageInfo{}, fmt.Errorf("%w: %s", ErrComputerBusy, siteError(status, raw))
 	}
 	if status != http.StatusOK {
