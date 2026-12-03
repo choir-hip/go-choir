@@ -21,7 +21,7 @@ written before the change:
   E2  the estimator walks /nix/store/.links (already deduplicated)
   E3  the estimator writes anything
   N7  the floor leaves no room for a guest store compaction (13.5 GiB peak)
-      or the paper's regrowth overlapping a deploy (review round 2, DS-2),
+      (the paper's regrowth term was removed 2026-12-03), (review round 2, DS-2),
       with no margin beyond the terms (round 2b, DS2b-3)
   E4  the estimator hashes files over its size cap (the guest images,
       through the shared page cache; S-F10)
@@ -84,16 +84,17 @@ class NixPolicy(unittest.TestCase):
         # A deploy that starts at the floor must end above min-free, so
         # nix's auto-GC never runs inside the build, even when the guest
         # store compaction (peak new allocation ~13.5 GiB) and the paper's
-        # regrowth (up to ~290 MiB/min over a 30 min deploy) overlap it.
+        # regrowth overlap it. The 10 GiB paper-regrowth term was removed on
+        # 2026-12-03 (owner ruling, a bridge): about 2.6 GiB a day, a deploy
+        # under an hour.
         footprint = 8 * GiB
         compaction = 14 * GiB
-        regrowth = 10 * GiB
         self.assertGreater(min_free, 0)
         self.assertGreater(max_free, min_free)
         margin = 4 * GiB
-        self.assertGreaterEqual(floor - footprint - compaction - regrowth - margin, min_free)
+        self.assertGreaterEqual(floor - footprint - compaction - margin, min_free)
         self.assertGreaterEqual(floor - footprint, max_free)
-        self.assertEqual(floor, 60 * GiB)
+        self.assertEqual(floor, 50 * GiB)
 
     def test_n4_one_generation_count(self):
         src = nix_src()
@@ -117,9 +118,10 @@ class NixPolicy(unittest.TestCase):
         self.assertIn('"HOST_DISK_ERR_UNALLOC_GIB=10"', svc)
         self.assertRegex(timer, r'OnCalendar\s*=\s*"\*:0/15";')
         self.assertRegex(timer, r"Persistent\s*=\s*false;")
-        # The free warning is the deploy floor: a warning means the next
-        # deploy is refused.
-        self.assertEqual(60 * GiB, preflight_floor_bytes())
+        # The free warning is an early warning line above the deploy floor
+        # (60 GiB against 50 GiB since 2026-12-03): it fires before a deploy
+        # would be refused.
+        self.assertGreater(60 * GiB, preflight_floor_bytes())
 
     def test_n6_retention_observe(self):
         src = nix_src()

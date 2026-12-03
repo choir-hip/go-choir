@@ -99,3 +99,7 @@ Belief: no deletion that is safe by inspection clears the floor. The levers
 that would are each a decision: lowering the floor, repacking the largest
 tape, trimming unused blocks inside the largest image, or moving a computer
 to Node A, which is the work the floor is blocking.
+
+## 2026-12-03: the floor was lowered to 50 GiB
+
+Owner ruling, verbatim: "Lower floor to 50gb". The deploy preflight's default is now 50 GiB, the guard is the live nix min-free plus 26 GiB (deploy 8, guest store compaction 14, margin 4), and the 10 GiB paper-regrowth term is dropped: regrowth is about 2.6 GiB a day and a deploy takes under an hour. The host disk alarm and forecast still warn at 60 GiB as an early line. This is a bridge until computers move to a second host. Condition for raising it back to 60: free space is above 100 GiB, or computers have moved off this host. Not proved on the host until the next deploy passes its preflight (docs/changes/2026-12-03-deploy-floor-50.md).

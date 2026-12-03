@@ -118,7 +118,7 @@ story published [4] (different denominators). One window (20:30 to 00:00Z):
    shards, then `deploy-impact` classifies the commit [1][8].
 2. `deploy-staging` runs `node-b-ci-gate deploy`, then
    `.github/scripts/node-b-ci-deploy` as root on Node B: the commit must
-   descend from the gate floor; disk preflight (60 GiB free by default);
+   descend from the gate floor; disk preflight (50 GiB free by default, lowered from 60 on 2026-12-03 as a bridge; the host disk alarm and forecast still warn at 60);
    build the NixOS closure and guest images; switch; install the frontend
    and host services; restart selected services [1].
 3. Deploy refresh: vmctl asks each active guest to write its own
