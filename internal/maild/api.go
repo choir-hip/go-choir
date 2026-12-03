@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 )
 
@@ -129,7 +130,7 @@ func (h *Handler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 // trust. Returns the verified ownerID, or "" with a 403 already written.
 func (h *Handler) s1aBindTapCallerToOwner(w http.ResponseWriter, r *http.Request, ownerID string) (string, bool) {
 	srcHost := maildRemoteAddrHost(r)
-	if srcHost == "" || isMaildLoopbackHost(srcHost) {
+	if (srcHost == "" || isMaildLoopbackHost(srcHost)) && !maildRelayed(r) {
 		// loopback: a host service, which must also hold the host-internal
 		// credential (docs/problems/loopback-is-a-credential-2026-10-14.md).
 		if !hostauth.Authorize(r) {
@@ -142,7 +143,15 @@ func (h *Handler) s1aBindTapCallerToOwner(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "guest caller binding unavailable"})
 		return "", false
 	}
-	bound, err := maildLookupGuestOwnership(r.Context(), h.cfg.VmctlURL, r.RemoteAddr)
+	// The guest is the pair (site, address): its tap address on this host, or
+	// the pair home's relay ingress verified (internal/guestident); vmctl binds
+	// a relayed one only to a computer placed on that site.
+	id, idErr := guestident.Resolve(r)
+	if idErr != nil || net.ParseIP(id.Address) == nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "guest caller not bound to a live computer"})
+		return "", false
+	}
+	bound, err := maildLookupGuestOwnership(r.Context(), h.cfg.VmctlURL, id)
 	if err != nil || bound == nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "guest caller not bound to a live computer"})
 		return "", false
@@ -161,6 +170,14 @@ func maildRemoteAddrHost(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
+// maildRelayed reports a call that came through home's relay ingress with a
+// verified (site, address): a guest on another site, never a host service,
+// whatever its peer address is.
+func maildRelayed(r *http.Request) bool {
+	id, err := guestident.Resolve(r)
+	return err == nil && id.Relayed()
+}
+
 func isMaildLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "::1" || host == "" || host == "@" ||
 		hostauth.TestNetworkAllowed(host) || strings.HasPrefix(host, "/")
@@ -172,8 +189,8 @@ type maildGuestOwnership struct {
 	ComputerID string `json:"computer_id"`
 }
 
-func maildLookupGuestOwnership(ctx context.Context, vmctlURL, remoteAddr string) (*maildGuestOwnership, error) {
-	body, _ := json.Marshal(map[string]string{"remote_addr": remoteAddr})
+func maildLookupGuestOwnership(ctx context.Context, vmctlURL string, id guestident.Identity) (*maildGuestOwnership, error) {
+	body, _ := json.Marshal(map[string]string{"remote_addr": id.Address, "site": id.Site})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		strings.TrimRight(strings.TrimSpace(vmctlURL), "/")+"/internal/vmctl/lookup-guest",
 		bytes.NewReader(body))
@@ -239,7 +256,7 @@ func (h *Handler) authenticateCaller(w http.ResponseWriter, r *http.Request) (ma
 	// (loopback / unix socket / TEST-NET-1 test harness) or a bound guest
 	// whose tap IP resolves to a live ownership for the asserted owner.
 	srcHost := maildRemoteAddrHost(r)
-	if isMaildLoopbackHost(srcHost) {
+	if isMaildLoopbackHost(srcHost) && !maildRelayed(r) {
 		if !strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Internal-Caller")), "true") {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "internal caller required"})
 			return maildCaller{}, false

@@ -99,7 +99,19 @@ CREATE TABLE IF NOT EXISTS placements (
   updated_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT placements_state_check CHECK (state IN ('placed','moving','recovering','removed'))
 );
-CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);`
+CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);
+CREATE TABLE IF NOT EXISTS site_guests (
+  site_id VARCHAR(64) NOT NULL REFERENCES sites(site_id),
+  address VARCHAR(64) NOT NULL,
+  computer_id VARCHAR(96) NOT NULL,
+  epoch BIGINT NOT NULL CHECK (epoch >= 1),
+  user_id VARCHAR(128) NOT NULL DEFAULT '',
+  desktop_id VARCHAR(128) NOT NULL DEFAULT '',
+  vm_id VARCHAR(128) NOT NULL DEFAULT '',
+  bound_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (site_id, address)
+);
+CREATE INDEX IF NOT EXISTS site_guests_computer ON site_guests (computer_id);`
 
 // Site is one row of `sites`.
 type Site struct {

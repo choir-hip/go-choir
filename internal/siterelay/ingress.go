@@ -10,7 +10,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -25,6 +24,11 @@ type IngressConfig struct {
 	// home's tunnel address. nil dials from the kernel's choice, which for
 	// 127.0.0.1 is loopback itself: only tests may leave it nil.
 	BindIP net.IP
+	// Allow decides which routes are relayed. nil is Allowed, the table of
+	// routes.go, and every binary leaves it nil: a test of the wire format
+	// (the signed target is the forwarded target, whatever its shape) sets it
+	// to admit any route, so it need not name a real one.
+	Allow func(service int, method, requestURI string) bool
 	// Nonces is the replay memory. nil gives each verified site its own
 	// (DefaultNonceCap, kept 2*Skew from local receipt).
 	Nonces *NonceCache
@@ -49,15 +53,6 @@ func ValidateIngressBind(bind, subnet string) error {
 	return nil
 }
 
-// VmctlPort is the one service whose routes act on the VM a source address
-// names; see the package comment.
-const VmctlPort = 8083
-
-// allowedAtVmctl is all the ingress relays to vmctl until station P2.
-func allowedAtVmctl(method, requestURI string) bool {
-	return method == http.MethodGet && (requestURI == "/health" || strings.HasPrefix(requestURI, "/health?"))
-}
-
 // NewIngressHandler returns the door for one service.
 func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 	if cfg.Backend == "" || cfg.Registry == nil || cfg.Service == 0 {
@@ -76,6 +71,10 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 		d.LocalAddr = &net.TCPAddr{IP: cfg.BindIP}
 	}
 	tr := &http.Transport{DialContext: d.DialContext, DisableCompression: true, MaxIdleConnsPerHost: 16, IdleConnTimeout: 60 * time.Second}
+	allow := cfg.Allow
+	if allow == nil {
+		allow = Allowed
+	}
 	perSite := &siteNonces{window: 2 * skew}
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
@@ -130,8 +129,8 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			writeError(w, http.StatusForbidden, "site_not_active", fmt.Sprintf("site %s is not active (state %q)", v.Site, site.State), false)
 			return
 		}
-		if cfg.Service == VmctlPort && !allowedAtVmctl(r.Method, r.RequestURI) {
-			writeError(w, http.StatusForbidden, "service_restricted", "only GET /health is relayed to vmctl until the epoch fence (station P2)", false)
+		if !allow(cfg.Service, r.Method, r.RequestURI) {
+			writeError(w, http.StatusForbidden, "service_restricted", "this route is not relayed to home", false)
 			return
 		}
 		// The site, its key and its state have passed: only now does the

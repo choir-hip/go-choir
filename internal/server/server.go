@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/buildinfo"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 )
 
@@ -175,7 +176,11 @@ func NewServer(serviceName, port string) *Server {
 	// any handler (and so any reverse proxy to a guest) sees it
 	// (docs/problems/loopback-is-a-credential-2026-10-14.md).
 	hostauth.LogStartup(serviceName)
-	s.handler = WithBuildIdentity(serviceName, hostauth.Middleware(mux))
+	// A relayed guest's identity (station R1): resolved once per request, a
+	// forged or malformed pair refused before any route runs, the identity
+	// stored for the checks that have only a context. One rule for every
+	// service built here (internal/guestident).
+	s.handler = WithBuildIdentity(serviceName, guestident.Middleware(hostauth.Middleware(mux)))
 	s.httpServer = &http.Server{
 		Addr:              addr,
 		Handler:           s.handler,

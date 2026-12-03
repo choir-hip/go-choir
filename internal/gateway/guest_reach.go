@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/hostfetch"
 	"github.com/yusefmosiah/go-choir/internal/server"
@@ -75,7 +76,39 @@ func (h *Handler) authenticateBearerIdentity(r *http.Request) (string, string, e
 	return computerID, productComputerID, nil
 }
 
+// peerKey is the key a bearer is pinned to: the caller's address for a guest on
+// this host, "<site>/<address>" for a relayed guest (guestident.Identity.Key).
+// Two sites hand out the same addresses; the site is part of the key, so a pin
+// taken at one site never matches the same address at another, nor at home.
+// "" is a caller with no usable identity (a forged or malformed relayed pair,
+// or no address).
+func peerKey(r *http.Request) string {
+	id, err := guestident.Resolve(r)
+	if err != nil {
+		return ""
+	}
+	if id.Relayed() {
+		return id.Key()
+	}
+	if ip := remoteIP(r); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+// isAuthorizedRuntimePeer: loopback or a Choir guest address on this host, or
+// a relayed guest: the call reached this port from home's relay ingress with a
+// (site, address) it verified (guestident), which is a runtime peer only while
+// its bearer is pinned to that pair and the computer's placement serves the
+// site (checkBearerBinding, checkPlacementFence).
 func isAuthorizedRuntimePeer(r *http.Request) bool {
+	id, err := guestident.Resolve(r)
+	if err != nil {
+		return false
+	}
+	if id.Relayed() {
+		return true
+	}
 	ip := remoteIP(r)
 	if ip == nil {
 		return false

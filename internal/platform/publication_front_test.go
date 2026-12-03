@@ -31,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -301,7 +302,7 @@ func TestPublishModeAndOwnerPersistAcrossVersions(t *testing.T) {
 
 type failingGuestLookup struct{ t *testing.T }
 
-func (g failingGuestLookup) LookupGuestContext(context.Context, string) (*vmctl.GuestOwnership, error) {
+func (g failingGuestLookup) LookupGuestContext(context.Context, guestident.Identity) (*vmctl.GuestOwnership, error) {
 	g.t.Fatalf("front list looked up a guest computer")
 	return nil, nil
 }
