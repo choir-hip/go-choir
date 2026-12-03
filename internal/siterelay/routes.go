@@ -1,0 +1,160 @@
+package siterelay
+
+import (
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+)
+
+// What the ingress relays, per home service (station R1). Default deny: a route
+// not on this list is refused at the door (403 service_restricted), whatever
+// the service would have done with it. The list is the table of
+// docs/reference/COLD-MOVE.md, "What home must accept from a relayed guest",
+// and nothing more; every route on it is one the home service judges by the
+// guest's (site, address) pair (internal/guestident) or by an epoch-bound
+// credential, and checks the relayed site against the computer's placement
+// (placement.ServesRelayed).
+//
+// Left closed on purpose, named so a reader does not take their absence for an
+// oversight (each is also refused inside the service for a request with a relay
+// header, placement.Relayed, where it is a mint, an import or an operator act):
+//
+//	corpusd  credentials/issue (the issuer's mint), lifecycle/control,
+//	         platform-updates/offer (operator mint), keys/unwrap-requests*
+//	         and keys/transparency-head, verifier-key/repin, checkpoints/verdict,
+//	         tape/bundle, host builds, packages, listings, every
+//	         /internal/platform route that is not a read in the list below
+//	         (publications/*, texture/*, podcasts, takes, account purge,
+//	         artifact-gc, vectors/import, search-leads), the operator routes;
+//	gateway  credentials/issue|ensure|forget, placement/fence (the epoch push),
+//	         spend, breakers, host/judgments, models, openai/*, search/health*;
+//	vmctl    everything but the two guest routes and /health: resolve, lookup,
+//	         lookup-guest, stop, remove, move, placements, sites, account/*,
+//	         refresh, every operator route;
+//	proxy    everything but the publication route (the object-graph routes a
+//	         guest reaches at the proxy, captures, verdicts, feeds);
+//	maild    everything but the message read.
+type route struct {
+	path    string // exact path, or a prefix when it ends in "/"
+	methods string // "GET POST": the methods the route answers for a guest
+}
+
+func (r route) matches(method, p string) bool {
+	if !strings.Contains(" "+r.methods+" ", " "+method+" ") {
+		return false
+	}
+	if strings.HasSuffix(r.path, "/") {
+		return strings.HasPrefix(p, r.path) && len(p) > len(r.path)
+	}
+	return p == r.path
+}
+
+func exact(p, methods string) route  { return route{path: p, methods: methods} }
+func prefix(p, methods string) route { return route{path: p + "/", methods: methods} }
+
+// relayedRoutes maps a service port to the routes a relayed guest may reach.
+var relayedRoutes = map[int][]route{
+	// proxy
+	8082: {
+		exact("/internal/platform/texture/publications", "POST"),
+	},
+	// vmctl
+	8083: {
+		exact("/internal/vmctl/computers/capsule-reservations", "POST"),
+		exact("/internal/vmctl/computer-version-routes/resolve", "GET"),
+	},
+	// gateway
+	8084: {
+		exact("/provider/v1/inference", "POST"),
+		exact("/provider/v1/judgments", "POST"),
+		exact("/provider/v1/search", "POST"),
+		exact("/provider/v1/source-api", "POST"),
+		exact("/provider/v1/fetch", "POST"),
+		prefix("/provider/anthropic", "GET POST"),
+	},
+	// corpusd
+	8086: {
+		// boot
+		exact("/internal/computers/credentials/exchange", "POST"),
+		exact("/internal/computers/credentials/consume", "POST"),
+		exact("/internal/computers/keys/realization-delivery", "POST"),
+		exact("/internal/computers/events/head", "GET"),
+		exact("/internal/computers/events/replay", "GET"),
+		exact("/internal/computers/events/payload", "GET"),
+		exact("/internal/computers/events/append", "POST"),
+		exact("/internal/computers/events/pin", "POST"),
+		// running
+		exact("/internal/computers/credentials/renew", "POST"),
+		exact("/internal/computers/keys/escrow", "GET POST"),
+		exact("/internal/computers/keys/escrow/status", "GET"),
+		exact("/internal/computers/keys/escrow-public-key", "GET"),
+		exact("/internal/computers/files/root", "GET POST PUT"),
+		exact("/internal/computers/files/roots", "GET"),
+		prefix("/internal/computers/files/chunks", "GET POST PUT"),
+		exact("/internal/computers/checkpoints", "GET POST"),
+		exact("/internal/computers/checkpoints/list", "GET"),
+		exact("/internal/computers/verifier-key/preflight", "POST"),
+		exact("/internal/computers/route-projection-certificates", "POST"),
+		prefix("/internal/computers/platform-updates/blob", "GET"),
+		exact("/internal/computers/self-development/mode", "GET POST"),
+		exact("/internal/computers/self-development/consensus", "GET POST"),
+		exact("/internal/computers/self-development/package-publish", "POST"),
+		// the platform read routes (a guest bound by (site, address))
+		exact("/internal/platform/captures", "GET POST"),
+		prefix("/internal/platform/captures", "GET POST PUT"),
+		exact("/internal/platform/objects", "GET"),
+		prefix("/internal/platform/published", "GET"),
+		exact("/internal/platform/opeds", "GET"),
+		exact("/internal/platform/notices", "GET"),
+		exact("/internal/platform/oped-verdicts", "GET POST"),
+		prefix("/internal/platform/publications/versions", "GET"),
+	},
+	// maild
+	8087: {
+		prefix("/api/email/messages", "GET"),
+	},
+}
+
+// Allowed reports whether the ingress relays method and requestURI to the
+// service. GET /health is relayed to every service. A path that is not
+// already clean (a dot segment, a doubled slash), a backslash, or an encoded
+// slash or backslash is refused: the service would route a different path
+// from the one that was matched here.
+func Allowed(service int, method, requestURI string) bool {
+	t, err := url.ParseRequestURI(requestURI)
+	if err != nil {
+		return false
+	}
+	p := t.Path
+	if p == "" || strings.Contains(p, "\\") || strings.Contains(p, "\x00") {
+		return false
+	}
+	if esc := strings.ToLower(t.EscapedPath()); strings.Contains(esc, "%2f") || strings.Contains(esc, "%5c") {
+		return false
+	}
+	if c := path.Clean(p); c != strings.TrimSuffix(p, "/") && c != p {
+		return false
+	}
+	if method == http.MethodGet && p == "/health" {
+		return true
+	}
+	for _, r := range relayedRoutes[service] {
+		if r.matches(method, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// RelayedRoutes lists the allowlist (service, method, path) for tests and
+// the change record.
+func RelayedRoutes() map[int][]string {
+	out := map[int][]string{}
+	for svc, rs := range relayedRoutes {
+		for _, r := range rs {
+			out[svc] = append(out[svc], r.methods+" "+r.path)
+		}
+	}
+	return out
+}

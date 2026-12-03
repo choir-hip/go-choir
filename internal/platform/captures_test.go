@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/sourcefetch"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
@@ -23,9 +24,10 @@ import (
 
 type fakeGuestLookup map[string]*vmctl.GuestOwnership
 
-func (f fakeGuestLookup) LookupGuestContext(_ context.Context, remoteAddr string) (*vmctl.GuestOwnership, error) {
-	host := strings.Split(remoteAddr, ":")[0]
-	if o, ok := f[host]; ok {
+func (f fakeGuestLookup) LookupGuestContext(_ context.Context, id guestident.Identity) (*vmctl.GuestOwnership, error) {
+	// Keyed by (site, address): a local guest by its bare address, a relayed
+	// one by "<site>/<address>" (guestident.Identity.Key).
+	if o, ok := f[id.Key()]; ok {
 		return o, nil
 	}
 	return &vmctl.GuestOwnership{Found: false}, nil

@@ -192,11 +192,10 @@ func (h *Handler) checkBearerBinding(computerID string, r *http.Request) error {
 	if mode == BindingOff {
 		return nil
 	}
-	ip := remoteIP(r)
-	if ip == nil {
+	peer := peerKey(r)
+	if peer == "" {
 		return errPeerUnbindable
 	}
-	peer := ip.String()
 	state, pin, err := h.registry.CheckPeer(computerID, peer, mode == BindingEnforce)
 	if err != nil {
 		if mode == BindingObserve {

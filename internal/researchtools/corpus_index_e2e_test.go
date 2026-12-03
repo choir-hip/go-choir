@@ -15,6 +15,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/server"
@@ -44,7 +45,7 @@ func (c internalCaller) RoundTrip(r *http.Request) (*http.Response, error) {
 	return c.next.RoundTrip(r)
 }
 
-func (g guestBinding) LookupGuestContext(context.Context, string) (*vmctl.GuestOwnership, error) {
+func (g guestBinding) LookupGuestContext(context.Context, guestident.Identity) (*vmctl.GuestOwnership, error) {
 	return &vmctl.GuestOwnership{Found: true, UserID: g.owner, ComputerID: g.computer}, nil
 }
 

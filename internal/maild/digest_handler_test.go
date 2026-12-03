@@ -164,7 +164,7 @@ func newDigestHarness(t *testing.T) *digestHarness {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/internal/vmctl/lookup-guest" && body["remote_addr"] == gateTestGuestAddr {
+		if r.URL.Path == "/internal/vmctl/lookup-guest" && body["remote_addr"] == gateTestGuestHost {
 			_, _ = w.Write([]byte(`{"found":true,"user_id":"` + gateTestOwner + `","computer_id":"computer-1"}`))
 			return
 		}

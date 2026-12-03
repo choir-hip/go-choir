@@ -2,6 +2,7 @@ package siterelay
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 )
 
 // Each fact below is asserted in the file that owns it (nix/choir-site-seam.nix,
@@ -53,6 +56,24 @@ func TestSeamModulePortsAndOffsetMatchTheGoConstants(t *testing.T) {
 	}
 	if n, _ := strconv.Atoi(om[1]); n != IngressPortOffset {
 		t.Errorf("module offset %d, Go %d", n, IngressPortOffset)
+	}
+}
+
+// The services believe the relayed pair only from home's tunnel address
+// (internal/guestident); the module sets the ingress's source address from
+// homeAddress. They must be one value, or no relayed call is believed (fail
+// closed, but a move to a site could never boot).
+func TestSeamModuleHomeAddressIsTheAddressTheServicesTrustTheIngressFrom(t *testing.T) {
+	m := read(t, "nix/choir-site-seam.nix")
+	hm := regexp.MustCompile(`homeAddress = lib\.mkOption \{\s+type = lib\.types\.str;\s+default = "([0-9.]+)";`).FindStringSubmatch(m)
+	if hm == nil {
+		t.Fatal("the module does not name a default homeAddress")
+	}
+	if hm[1] != guestident.DefaultIngressIP {
+		t.Errorf("module homeAddress %s, guestident.DefaultIngressIP %s", hm[1], guestident.DefaultIngressIP)
+	}
+	if ip := net.ParseIP(hm[1]); ip == nil || ip.IsLoopback() {
+		t.Errorf("the ingress's address %s must not be loopback", hm[1])
 	}
 }
 

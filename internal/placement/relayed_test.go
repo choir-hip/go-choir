@@ -1,0 +1,161 @@
+package placement
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+// Station R1: a relayed guest is the pair (site, address); the same address on
+// two sites is two computers, and a binding serves a call only while the
+// placement is at the epoch it was bound at and serves the site.
+
+func addSite(t *testing.T, s *Store, id string) {
+	t.Helper()
+	if _, err := s.db.ExecContext(context.Background(), `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES (?, 'server', 'site', 'active', 1, now()) ON CONFLICT DO NOTHING`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServesRelayedTable(t *testing.T) {
+	cases := []struct {
+		name string
+		p    Placement
+		site string
+		ok   bool
+	}{
+		{"placed here", Placement{State: StatePlaced, SiteID: "a"}, "a", true},
+		{"placed elsewhere", Placement{State: StatePlaced, SiteID: "b"}, "a", false},
+		{"moving, the target", Placement{State: StateMoving, SiteID: "home", TargetSiteID: "a"}, "a", true},
+		{"moving, the source", Placement{State: StateMoving, SiteID: "a", TargetSiteID: "b"}, "a", false},
+		{"moving with no target", Placement{State: StateMoving, SiteID: "a"}, "a", false},
+		{"recovering", Placement{State: StateRecovering, SiteID: "a"}, "a", false},
+		{"removed", Placement{State: StateRemoved, SiteID: "a"}, "a", false},
+		{"no site claimed", Placement{State: StatePlaced, SiteID: ""}, "", false},
+	}
+	for _, c := range cases {
+		err := ServesRelayed(c.p, c.site)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: err = %v, want ok=%v", c.name, err, c.ok)
+		}
+		if err != nil && RefusalWire(err).Code == "" {
+			t.Errorf("%s: the refusal is not typed: %v", c.name, err)
+		}
+	}
+}
+
+func TestTheSameAddressOnTwoSitesIsTwoComputers(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	addSite(t, s, "site-b")
+	for _, c := range []struct{ id, site string }{{"computer-a1", "site-a"}, {"computer-b1", "site-b"}} {
+		if _, _, err := s.Ensure(ctx, c.id, c.site); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: c.site, Address: "10.200.0.2", ComputerID: c.id, Epoch: 1, UserID: "u-" + c.id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2")
+	if err != nil || a.ComputerID != "computer-a1" || a.UserID != "u-computer-a1" {
+		t.Fatalf("site-a: %+v %v", a, err)
+	}
+	b, err := s.ResolveRelayed(ctx, "site-b", "10.200.0.2")
+	if err != nil || b.ComputerID != "computer-b1" {
+		t.Fatalf("site-b: %+v %v", b, err)
+	}
+	// Neither can act as the other: the other site's address binds nothing here.
+	if _, err := s.ResolveRelayed(ctx, "site-c", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an unbound site: %v", err)
+	}
+	// Re-binding one site's address does not touch the other's.
+	if _, _, err := s.Ensure(ctx, "computer-a2", "site-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-a2", Epoch: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.ResolveRelayed(ctx, "site-b", "10.200.0.2"); g.ComputerID != "computer-b1" {
+		t.Fatalf("site-b changed with site-a: %+v", g)
+	}
+	if g, _ := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); g.ComputerID != "computer-a2" {
+		t.Fatalf("site-a did not rebind: %+v", g)
+	}
+}
+
+func TestABindingServesOnlyWhilePlacementIsAtItsEpochAndSite(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	addSite(t, s, "site-b")
+	if _, _, err := s.Ensure(ctx, "computer-x", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	// Moving to site-a at epoch 2: the target is served, at the bound epoch.
+	moving, err := s.Move(ctx, "computer-x", 1, HomeSiteID, StateMoving, "site-a", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-x", Epoch: moving.Epoch}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); err != nil {
+		t.Fatalf("the target of a move: %v", err)
+	}
+	if _, err := s.CompleteMove(ctx, "computer-x", moving.Epoch, "site-a", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); err != nil {
+		t.Fatalf("placed on the site at the same epoch: %v", err)
+	}
+	// A site claiming a computer that is placed elsewhere: site-b binds the
+	// address (a compromised site saying so) and is not served.
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-b", Address: "10.200.0.9", ComputerID: "computer-x", Epoch: moving.Epoch}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveRelayed(ctx, "site-b", "10.200.0.9"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a site claiming a computer placed elsewhere: %v", err)
+	}
+	// The computer moves away from site-a: its old binding binds nothing.
+	cur, _ := s.Get(ctx, "computer-x")
+	if _, err := s.Move(ctx, "computer-x", cur.Epoch, HomeSiteID, StatePlaced, "", "back home"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a computer moved away from the site: %v", err)
+	}
+	// The same site again, at a higher epoch than the binding: the stale
+	// binding (an old boot's) binds nothing until it is rebound.
+	cur, _ = s.Get(ctx, "computer-x")
+	again, err := s.Move(ctx, "computer-x", cur.Epoch, "site-a", StatePlaced, "", "to site-a again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a binding from an earlier epoch: %v", err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-x", Epoch: again.Epoch}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); err != nil {
+		t.Fatalf("rebound at the current epoch: %v", err)
+	}
+}
+
+func TestBindSiteGuestRefusesWhatIsNotAnAddressOrASite(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	for _, g := range []SiteGuest{
+		{SiteID: "site-a", Address: "not-an-ip", ComputerID: "c", Epoch: 1},
+		{SiteID: "site-a", Address: "10.0.0.2", ComputerID: "", Epoch: 1},
+		{SiteID: "site-a", Address: "10.0.0.2", ComputerID: "c", Epoch: 0},
+		{SiteID: "", Address: "10.0.0.2", ComputerID: "c", Epoch: 1},
+		{SiteID: "no-such-site", Address: "10.0.0.2", ComputerID: "c", Epoch: 1},
+	} {
+		if err := s.BindSiteGuest(ctx, g); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v, want ErrInvalid", g, err)
+		}
+	}
+}

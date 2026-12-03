@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
@@ -69,6 +70,11 @@ var errPlacementUnavailable = placement.Unavailable(errors.New("the gateway has 
 type fenceEntry struct {
 	epoch int64
 	state string
+	// site and target are the placement's site and move target, for the relayed
+	// site check (station R1). A push from the mover carries neither: an entry
+	// with no site is refreshed from the database before a relayed call is
+	// served.
+	site, target string
 }
 
 // placementFenceState is the handler's fence; it is embedded so the Handler
@@ -153,7 +159,7 @@ func (h *Handler) LoadPlacements(ctx context.Context) error {
 		return placement.Unavailable(err)
 	}
 	for _, p := range rows {
-		h.mergeEntry(p.ComputerID, fenceEntry{epoch: p.Epoch, state: p.State})
+		h.mergeEntry(p.ComputerID, fenceEntry{epoch: p.Epoch, state: p.State, site: p.SiteID, target: p.TargetSiteID})
 	}
 	h.fenceMu.Lock()
 	h.fenceLoaded = true
@@ -195,6 +201,12 @@ func (h *Handler) RunPlacementFence(ctx context.Context) {
 // before epochs recorded none, which is epoch 1. It reads no database unless
 // the gateway has never heard of the computer.
 func (h *Handler) checkPlacementFence(ctx context.Context, productComputerID string, identityEpoch int64) error {
+	if id, ok := guestident.FromContext(ctx); ok && id.Relayed() && (!h.fenceActive() || productComputerID == "") {
+		// A relayed call is served only against a placement that says the
+		// site holds the computer: with no fence, or an identity that names no
+		// computer, there is nothing to say so (station R1).
+		return &placement.SiteMismatchError{ComputerID: productComputerID}
+	}
 	if !h.fenceActive() {
 		return nil
 	}
@@ -218,11 +230,44 @@ func (h *Handler) checkPlacementFence(ctx context.Context, productComputerID str
 		if err != nil {
 			return err
 		}
-		entry = fenceEntry{epoch: p.Epoch, state: p.State}
+		entry = fenceEntry{epoch: p.Epoch, state: p.State, site: p.SiteID, target: p.TargetSiteID}
 	}
 	if err := placement.CheckEpoch(placement.Placement{ComputerID: productComputerID, Epoch: entry.epoch, State: entry.state}, identityEpoch); err != nil {
 		h.fenceRefused.Add(1)
 		h.bindingLogf("stale-epoch/"+productComputerID, "gateway: placement fence: refused a bearer of %s: %v", productComputerID, err)
+		return err
+	}
+	return h.checkRelayedSite(ctx, productComputerID, identityEpoch, entry)
+}
+
+// checkRelayedSite is the site half of the fence for a relayed call (station
+// R1): the site home's ingress verified must be the site the computer's
+// placement serves at its current epoch (placement.ServesRelayed). The
+// in-memory entry answers a match; a mismatch or an entry that carries no
+// site (one the mover pushed) is checked once against the database row before
+// it is refused, so a site is not refused for the 30 s a reload lags. A call
+// that is not relayed is not asked. The identity is the one the request's
+// context carries (guestident.Middleware, installed by server.NewServer).
+func (h *Handler) checkRelayedSite(ctx context.Context, computerID string, identityEpoch int64, entry fenceEntry) error {
+	id, ok := guestident.FromContext(ctx)
+	if !ok || !id.Relayed() {
+		return nil
+	}
+	p := placement.Placement{ComputerID: computerID, Epoch: entry.epoch, State: entry.state, SiteID: entry.site, TargetSiteID: entry.target}
+	if entry.site != "" && placement.ServesRelayed(p, id.Site) == nil {
+		return nil
+	}
+	fresh, err := h.readPlacement(ctx, computerID)
+	if err != nil {
+		return err
+	}
+	if err := placement.CheckEpoch(fresh, identityEpoch); err != nil {
+		h.fenceRefused.Add(1)
+		return err
+	}
+	if err := placement.ServesRelayed(fresh, id.Site); err != nil {
+		h.fenceRefused.Add(1)
+		h.bindingLogf("relayed-site/"+computerID+"/"+id.Site, "gateway: placement fence: refused a relayed bearer of %s from site %s: %v", computerID, id.Site, err)
 		return err
 	}
 	return nil
@@ -248,7 +293,7 @@ func (h *Handler) readPlacement(ctx context.Context, computerID string) (placeme
 		h.bindingLogf("placement-unreadable/"+computerID, "gateway: placement fence: the placement of %s could not be read: %v", computerID, err)
 		return placement.Placement{}, placement.Unavailable(err)
 	}
-	h.mergeEntry(computerID, fenceEntry{epoch: p.Epoch, state: p.State})
+	h.mergeEntry(computerID, fenceEntry{epoch: p.Epoch, state: p.State, site: p.SiteID, target: p.TargetSiteID})
 	return p, nil
 }
 

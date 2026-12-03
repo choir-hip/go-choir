@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -234,6 +236,9 @@ func (s *SiteController) vmStatus(vmID string) EndpointStatus {
 			st.BootEpoch = vm.Epoch
 		}
 		st.StartedAtMove = started.PlacementEpoch
+		if u, err := url.Parse(strings.TrimSpace(vm.HostURL)); err == nil && net.ParseIP(u.Hostname()) != nil {
+			st.GuestAddress = u.Hostname()
+		}
 	}
 	return st
 }

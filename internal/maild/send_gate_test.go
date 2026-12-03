@@ -21,6 +21,9 @@ const (
 	gateTestOwnerMail = "owner@example.com"
 	gateTestAuthserv  = "mx.provider.test"
 	gateTestGuestAddr = "10.200.115.2:41000"
+	// gateTestGuestHost is what maild asks vmctl about: the guest identity's
+	// address (guestident), not the connection's host:port.
+	gateTestGuestHost = "10.200.115.2"
 )
 
 // gateResend records every provider call so a test can assert "nothing was
@@ -74,7 +77,7 @@ func newGateHandler(t *testing.T) (*Handler, *Store, *gateResend) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		w.Header().Set("Content-Type", "application/json")
-		if body["remote_addr"] != gateTestGuestAddr {
+		if body["remote_addr"] != gateTestGuestHost {
 			_, _ = w.Write([]byte(`{"found":false}`))
 			return
 		}

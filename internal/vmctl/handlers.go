@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 	"io"
 	"log"
@@ -309,14 +310,20 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleLookupGuestOwnership answers "which bound computer owns this guest
-// source IP?" for host-internal services that need to authenticate a
-// tap-sourced caller (maild, corpusd, proxy). It is a host-only endpoint:
-// isInternalCaller admits loopback/UDS only, and the response is keyed by
-// RemoteAddr, which a guest cannot forge under tap anti-spoofing. The
-// answer is the registry's one binding rule (GuestOwnershipForAddress):
-// the single live computer at that address, never a stale one.
-// POST /internal/vmctl/lookup-guest {"remote_addr":"10.200.0.2"} ->
+// HandleLookupGuestOwnership answers "which bound computer owns this guest?"
+// for host-internal services that need to authenticate a guest caller (maild,
+// corpusd, proxy). It is a host-only endpoint: isInternalCaller admits
+// loopback/UDS only, and a request that came through a relay is refused
+// whatever else it carries (placement.Relayed): the caller is a home service
+// that has already resolved the guest (internal/guestident). The guest is the
+// pair (site, address): `site` is "" for a guest on this host, keyed by its
+// RemoteAddr, which a guest cannot forge under tap anti-spoofing; otherwise the
+// relaying site, whose guest address pool collides with home's and with every
+// other site's. The answer is the one binding rule (guestOwnership): the
+// single live computer at that (site, address), never a stale one, and for a
+// relayed guest only one whose placement serves that site at the epoch it was
+// bound at.
+// POST /internal/vmctl/lookup-guest {"remote_addr":"10.200.0.2","site":""} ->
 //
 //	200 {"found":true,"user_id":...,"computer_url":...,"computer_id":...}
 //	200 {"found":false}
@@ -325,12 +332,13 @@ func (h *Handler) HandleLookupGuestOwnership(w http.ResponseWriter, r *http.Requ
 		writeVMCTLJSON(w, http.StatusMethodNotAllowed, vmctlErrorResponse{Error: "method not allowed"})
 		return
 	}
-	if !isInternalCaller(r) {
+	if !isInternalCaller(r) || placement.Relayed(r) {
 		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "vmctl control endpoints are not publicly accessible"})
 		return
 	}
 	var req struct {
 		RemoteAddr string `json:"remote_addr"`
+		Site       string `json:"site"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "invalid request body"})
@@ -345,7 +353,8 @@ func (h *Handler) HandleLookupGuestOwnership(w http.ResponseWriter, r *http.Requ
 		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "remote_addr is required"})
 		return
 	}
-	if own := h.registry.GuestOwnershipForAddress(wantHost); own != nil {
+	id := guestident.Identity{Site: strings.TrimSpace(req.Site), Address: wantHost}
+	if own := h.guestOwnership(r.Context(), id); own != nil {
 		writeVMCTLJSON(w, http.StatusOK, map[string]any{
 			"found":        true,
 			"user_id":      own.UserID,
@@ -1407,7 +1416,9 @@ func isInternalCaller(r *http.Request) bool {
 	// Transport first (so guest requests never reach the credential check),
 	// then the host-internal credential: loopback alone is not authority
 	// (docs/problems/loopback-is-a-credential-2026-10-14.md).
-	return internalTransport(r) && hostauth.Authorize(r)
+	// A request through a site's relay is never internal, whatever its peer
+	// address (station R1; internal/guestident).
+	return internalTransport(r) && !placement.Relayed(r) && hostauth.Authorize(r)
 }
 
 func internalTransport(r *http.Request) bool {

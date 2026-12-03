@@ -585,11 +585,10 @@ func (h *Handler) relayCaller(r *http.Request) (vmID, computerID string, err err
 // the caller's address. It reads the pin and never writes it; an unpinned
 // identity waits for the host's ensure.
 func (h *Handler) relayPeerCheck(computerID string, r *http.Request) error {
-	ip := remoteIP(r)
-	if ip == nil {
+	peer := peerKey(r)
+	if peer == "" {
 		return errPeerUnbindable
 	}
-	peer := ip.String()
 	state, pin, err := h.registry.CheckPeer(computerID, peer, false)
 	switch {
 	case err != nil:

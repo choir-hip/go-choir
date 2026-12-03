@@ -47,6 +47,9 @@ import (
 
 // ---- fakes ------------------------------------------------------------------
 
+// fakeSiteGuestAddress is the address the fake site gives its guest.
+const fakeSiteGuestAddress = "10.200.7.2"
+
 type fakeSiteHost struct {
 	mu       sync.Mutex
 	vms      map[string]*VMInstanceInfo
@@ -75,7 +78,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 		return nil, h.failBoot
 	}
 	h.boots = append(h.boots, cfg)
-	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch}
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: "http://" + fakeSiteGuestAddress + ":8085"}
 	return h.vms[cfg.VMID], nil
 }
 func (h *fakeSiteHost) StopVM(vmID string) error {
@@ -790,5 +793,33 @@ func TestStartRepeatedForTheSameAdmissionBootsOnce(t *testing.T) {
 	}
 	if w.siteH.bootCount() != 1 {
 		t.Fatalf("boots = %d, want 1", w.siteH.bootCount())
+	}
+}
+
+// Station R1: the site reports the guest's address and home binds
+// (site, address) to the computer at the epoch it was started under, so the
+// relayed guest's address-only routes resolve; moving away unbinds it.
+func TestTheMoveBindsTheGuestAddressOnTheTargetAndAMoveAwayUnbindsIt(t *testing.T) {
+	ctx := context.Background()
+	w := newMoveWorld(t)
+	if _, err := w.move(); err != nil {
+		t.Fatal(err)
+	}
+	g, err := w.store.ResolveRelayed(ctx, "node-a", fakeSiteGuestAddress)
+	if err != nil || g.ComputerID != testComputer || g.UserID != "owner-1" || g.DesktopID != "primary" || g.VMID != testVM || g.Epoch != 2 {
+		t.Fatalf("relayed guest after the move = %+v, %v", g, err)
+	}
+	// The same address on home's own side is not this guest: a relayed
+	// lookup is by site, so another site's key never matches it.
+	if _, err := w.store.ResolveRelayed(ctx, placement.HomeSiteID, fakeSiteGuestAddress); !errors.Is(err, placement.ErrNotFound) {
+		t.Fatalf("the same address under home's site id: %v", err)
+	}
+	// Back to home: the computer is placed on home at a higher epoch; the
+	// site's binding binds nothing.
+	if _, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.ResolveRelayed(ctx, "node-a", fakeSiteGuestAddress); !errors.Is(err, placement.ErrNotFound) {
+		t.Fatalf("a binding after the computer moved away from the site: %v", err)
 	}
 }

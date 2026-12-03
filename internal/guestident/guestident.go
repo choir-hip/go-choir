@@ -1,0 +1,242 @@
+// Package guestident is the one place that turns a request into a guest
+// identity (station R1 of docs/design/multi-host-2026-12-02.md, relayed guest
+// identity; docs/reference/COLD-MOVE.md "What home must accept from a relayed
+// guest").
+//
+// A guest is one of two things at a home service:
+//
+//   - local: a computer on home's own host. It is known by the source address
+//     of its connection, which the host's per-tap anti-spoof rule
+//     (internal/vmmanager/hostfirewall.go, tapInputDropSpec) makes
+//     unforgeable. Identity.Site is "".
+//   - relayed: a computer on another site, whose call reached home through that
+//     site's relay and home's ingress (internal/siterelay). It is known by the
+//     pair (site, address): the ingress sets X-Choir-Relayed-Site and
+//     X-Choir-Relayed-Guest after it has verified the site's signature, and
+//     the address is the one the site's relay saw. Two sites hand out the same
+//     address pools, so an address alone is never a key: every lookup of a
+//     guest is by (site, address) (Identity.Key).
+//
+// How a service knows the pair is the ingress's and not a caller's. The
+// ingress is the only process that dials the services from home's tunnel
+// address (BindIP in internal/siterelay/ingress.go); the services read the
+// pair only from a connection whose peer is that address (IngressIP). Who
+// could present that peer address, and why none can forge it:
+//
+//   - a guest on home: its packets are dropped at its tap unless their source
+//     is its own address (the anti-spoof rule above), so it cannot send from
+//     the tunnel address; it is refused here (ErrForged) if it sends the
+//     headers from its own;
+//   - a guest or host on a site: its packets enter home over the tunnel, where
+//     WireGuard accepts only the peer's own tunnel address as their source
+//     and the fence admits nothing but the five ingress ports, never a
+//     service's port, so a call from a site reaches a service only through the
+//     ingress, which signs and rewrites it;
+//   - a process on home: it can bind the tunnel address, but home's own
+//     processes already hold home's authority (they could read the host
+//     credential), and such a caller still has to name a (site, address) that
+//     binds to a computer placed on that site (the lookups check it);
+//   - the public internet: it reaches the proxy through the edge from loopback
+//     with the headers it chose; a loopback peer is not the ingress, so the
+//     headers are not believed (and the routes that refuse a relayed caller
+//     see them present and refuse too, placement.Relayed).
+//
+// The address is a compiled-in default (DefaultIngressIP, the tunnel module's
+// default home address); a test binary may set another with SetIngressIPForTest.
+// A service whose address is not the ingress's source refuses every relayed
+// call (fail closed): it never believes the headers from anyone else.
+package guestident
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// The headers the ingress sets (internal/siterelay aliases these).
+const (
+	HeaderSite  = "X-Choir-Relayed-Site"
+	HeaderGuest = "X-Choir-Relayed-Guest" // "<site>/<address>"
+)
+
+// EnvIngressIP overrides the default; it must name a non-loopback address.
+const EnvIngressIP = "CHOIR_RELAY_INGRESS_IP"
+
+// DefaultIngressIP is home's tunnel address in the tunnel module
+// (nix/choir-site-seam.nix, homeAddress): the source of every connection the
+// ingress makes to a service.
+const DefaultIngressIP = "10.66.0.1"
+
+var (
+	// ErrForged: the relayed headers came on a connection that is not the
+	// ingress's, from a peer that could be a guest.
+	ErrForged = errors.New("relayed identity headers on a connection that is not the relay ingress")
+	// ErrMalformed: the connection is the ingress's but the pair is absent,
+	// inconsistent or not an address.
+	ErrMalformed = errors.New("relayed identity is missing or malformed")
+)
+
+// Refusal is the code of a refusal in a response body.
+const RefusalCode = "relayed_identity_refused"
+
+// Identity is who a guest is to a home service.
+type Identity struct {
+	// Site is "" for a guest on home, else the relaying site's id.
+	Site string
+	// Address is the guest's address on its own site's network (a bare IP);
+	// "" for a caller that is not a guest on a tap (loopback, a socket).
+	Address string
+}
+
+// Relayed reports a guest on another site.
+func (i Identity) Relayed() bool { return i.Site != "" }
+
+// Key is the one string a guest is keyed by in a pin or a map: the bare
+// address for a local guest, "<site>/<address>" for a relayed one. A bare IP
+// never contains "/", so no two sites' guests and no local guest share a key.
+func (i Identity) Key() string {
+	if i.Site == "" {
+		return i.Address
+	}
+	return i.Site + "/" + i.Address
+}
+
+// LocalGuest reports a tap-sourced guest on home with an address.
+func (i Identity) LocalGuest() bool { return i.Site == "" && i.Address != "" }
+
+var ingressIP atomic.Pointer[net.IP]
+
+func configuredIngressIP() net.IP {
+	if p := ingressIP.Load(); p != nil {
+		return *p
+	}
+	raw := strings.TrimSpace(os.Getenv(EnvIngressIP))
+	if raw == "" {
+		raw = DefaultIngressIP
+	}
+	ip := net.ParseIP(raw)
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+		// Loopback is a credential on Node B
+		// (docs/problems/loopback-is-a-credential-2026-10-14.md): never the
+		// ingress's address. Fall back to the default.
+		ip = net.ParseIP(DefaultIngressIP)
+	}
+	ingressIP.Store(&ip)
+	return ip
+}
+
+// IngressIP is the source address the ingress connects from.
+func IngressIP() net.IP { return configuredIngressIP() }
+
+// SetIngressIPForTest sets the ingress address in a test binary only. A test
+// that runs a real ingress in-process on loopback sets it to loopback.
+func SetIngressIPForTest(ip net.IP) (restore func()) {
+	if !testing.Testing() {
+		panic("guestident: SetIngressIPForTest outside a test binary")
+	}
+	old := ingressIP.Load()
+	ingressIP.Store(&ip)
+	return func() { ingressIP.Store(old) }
+}
+
+// PeerHost is the host part of the connection's source address, "" for an
+// in-process call or a unix socket.
+func PeerHost(r *http.Request) string {
+	addr := strings.TrimSpace(r.RemoteAddr)
+	if addr == "" || addr == "@" || strings.HasPrefix(addr, "/") {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	return host
+}
+
+func fromIngress(r *http.Request) bool {
+	ip := net.ParseIP(PeerHost(r))
+	return ip != nil && ip.Equal(IngressIP())
+}
+
+func hasHeaders(r *http.Request) bool {
+	return len(r.Header.Values(HeaderSite)) > 0 || len(r.Header.Values(HeaderGuest)) > 0
+}
+
+// Resolve is the one rule. It never reads the headers of a connection that is
+// not the ingress's.
+//
+//   - peer is the ingress: the pair must be present, single-valued, the guest
+//     "<site>/<address>" with the same site and an IP address; else
+//     ErrMalformed. The identity is relayed.
+//   - peer is anything else, with the headers present: a loopback, socket or
+//     in-process peer is a host service that was handed a header it did not
+//     write (the public path forwards what a browser sent): the headers are
+//     ignored and the identity is local with no address. Any other peer is
+//     a guest, or something on a network, setting a header it must not:
+//     ErrForged.
+//   - no headers: local. Address is the peer's host unless it is loopback, a
+//     socket or in-process (then ""), as vmctl's guestRemoteAddrHost always
+//     answered.
+func Resolve(r *http.Request) (Identity, error) {
+	if r == nil {
+		return Identity{}, nil
+	}
+	peer := PeerHost(r)
+	if fromIngress(r) {
+		sites, guests := r.Header.Values(HeaderSite), r.Header.Values(HeaderGuest)
+		if len(sites) != 1 || len(guests) != 1 {
+			return Identity{}, ErrMalformed
+		}
+		site, guest := strings.TrimSpace(sites[0]), strings.TrimSpace(guests[0])
+		addr, ok := strings.CutPrefix(guest, site+"/")
+		if site == "" || !ok || len(site) > 64 || strings.Contains(site, "/") || net.ParseIP(addr) == nil {
+			return Identity{}, ErrMalformed
+		}
+		return Identity{Site: site, Address: addr}, nil
+	}
+	ip := net.ParseIP(peer)
+	if peer == "" || (ip != nil && ip.IsLoopback()) {
+		return Identity{}, nil
+	}
+	if hasHeaders(r) {
+		return Identity{}, ErrForged
+	}
+	return Identity{Address: peer}, nil
+}
+
+type ctxKey struct{}
+
+// WithIdentity stores the identity a request resolved to.
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, ctxKey{}, id)
+}
+
+// FromContext is the identity Middleware stored; ok is false when none was.
+func FromContext(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(ctxKey{}).(Identity)
+	return id, ok
+}
+
+// Middleware resolves every request once, refuses a forged or malformed pair
+// with a typed 403 before any route runs, and stores the identity in the
+// request context for the checks that have only a context (the epoch fence's
+// site check). internal/server.NewServer wraps every service in it.
+func Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, err := Resolve(r)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Choir-Refusal", RefusalCode)
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "relayed identity refused", "code": RefusalCode})
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
+	})
+}

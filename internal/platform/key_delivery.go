@@ -147,7 +147,7 @@ func (h *Handler) releaseKeyAtEpoch(ctx context.Context, input realizationKeyDel
 	if !found {
 		return nil, &placement.MissingError{ComputerID: input.ComputerID}
 	}
-	if err := placement.CheckEpoch(placed, presentedEpoch); err != nil {
+	if err := fenceEpochAndSite(ctx, placed, presentedEpoch); err != nil {
 		return nil, err
 	}
 	afterDeliveryFence()

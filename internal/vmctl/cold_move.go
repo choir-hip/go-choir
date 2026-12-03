@@ -107,6 +107,12 @@ type EndpointStatus struct {
 	StartedAtMove int64     `json:"started_at_placement_epoch"` // the placement epoch it was started under
 	Image         ImageInfo `json:"image"`
 	GuestRelease  string    `json:"guest_release,omitempty"`
+	// GuestAddress is the address the running guest has on the site's own
+	// network: what its relay sees as the source of the guest's calls. Home
+	// binds (site, address) to the computer from it (station R1,
+	// placement.SiteGuest), so a relayed guest is known by that pair and not by
+	// an address alone.
+	GuestAddress string `json:"guest_address,omitempty"`
 }
 
 // PreflightNeed is what a computer needs of a target.
@@ -736,6 +742,11 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 	end := m.now().Add(deadline)
 	for {
 		st, err := r.dst.Status(ctx, r.c, r.row.Epoch)
+		if err == nil && st.Running {
+			if berr := r.bindGuest(ctx, p, st); berr != nil {
+				return "", berr
+			}
+		}
 		if err == nil && st.Running && st.Healthy {
 			r.rc.TargetBootEpoch = st.BootEpoch
 			return fmt.Sprintf("healthy, boot epoch %d", st.BootEpoch), nil
@@ -747,6 +758,25 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 			return "", err
 		}
 	}
+}
+
+// bindGuest records the guest's address on the target site against the
+// computer and the epoch it was started under, as soon as the site reports it
+// (placement.SiteGuest). A relayed guest's address-only routes resolve through
+// it; a bearer's routes do not need it. A target that is home itself has no
+// relay and reports no address.
+func (r *moveRun) bindGuest(ctx context.Context, p placement.Placement, st EndpointStatus) error {
+	if st.GuestAddress == "" || p.TargetSiteID == "" {
+		return nil
+	}
+	err := r.m.Store.BindSiteGuest(ctx, placement.SiteGuest{
+		SiteID: p.TargetSiteID, Address: st.GuestAddress, ComputerID: p.ComputerID, Epoch: p.Epoch,
+		UserID: r.c.OwnerID, DesktopID: r.c.DesktopID, VMID: r.c.VMID,
+	})
+	if err != nil {
+		return fmt.Errorf("record the guest's address on %s: %w", p.TargetSiteID, err)
+	}
+	return nil
 }
 
 func (m *Mover) healthDeadline() time.Duration {
