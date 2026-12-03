@@ -244,10 +244,10 @@ func TestTheRoleFailsClosed(t *testing.T) {
 		dsn        bool
 		want, id   string
 	}{
-		{"", "", true, SiteRoleHome, "node-b"},         // Node B today: no site id in its unit, the control database present
+		{"home", "", true, SiteRoleHome, "node-b"},     // Node B: its unit sets the role (nix/choir-site.nix), never read from the database
 		{"", "node-b", false, SiteRoleHome, "node-b"},  // the home's own id
 		{"home", "", false, SiteRoleHome, "node-b"},    // the explicit marker, a development host
-		{"", "", false, SiteRoleSite, ""},              // unset and no control database: NOT home
+		{"", "", true, SiteRoleSite, ""},               // a database is not a role: NOT home
 		{"", "node-bb", true, SiteRoleSite, "node-bb"}, // a typo of the home's id
 		{"", "Node-B", true, SiteRoleSite, "Node-B"},
 		{"", "node-a", false, SiteRoleSite, "node-a"},

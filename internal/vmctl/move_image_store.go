@@ -77,7 +77,9 @@ func newImageStore(root string) *imageStore { return &imageStore{root: root} }
 // vmDir returns the directory of vmID, refusing a name that is not one path
 // element.
 func (s *imageStore) vmDir(vmID string) (string, error) {
-	vmID = strings.TrimSpace(vmID)
+	if strings.ContainsAny(vmID, " \t\r\n") {
+		return "", fmt.Errorf("invalid VM id %q", vmID)
+	}
 	if s.root == "" || vmID == "" || vmID == "." || vmID == ".." || filepath.Base(vmID) != vmID || strings.HasPrefix(vmID, ".") {
 		return "", fmt.Errorf("invalid VM id %q", vmID)
 	}
@@ -143,6 +145,10 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 		return ImageInfo{}, errAmbiguousAside
 	}
 	_, moved, live := resolveImage(dir)
+	beside := int64(0)
+	if live {
+		beside = highestAside(dir)
+	}
 	st, err := os.Stat(filepath.Join(dir, imageFile))
 	if !live || errors.Is(err, os.ErrNotExist) || (err == nil && !st.Mode().IsRegular()) {
 		// Absent, or the placeholder directory that holds the name while the image
@@ -158,7 +164,7 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 	if err != nil {
 		return ImageInfo{}, err
 	}
-	info := ImageInfo{Present: true, Size: st.Size(), Moved: moved}
+	info := ImageInfo{Present: true, Size: st.Size(), Moved: moved, AsideBeside: beside}
 	var v verifiedState
 	if readJSON(filepath.Join(dir, verifiedMeta), &v) == nil && v.Size == st.Size() {
 		info.Epoch, info.SHA256 = v.Epoch, v.SHA256
@@ -247,6 +253,9 @@ func (s *imageStore) Received(vmID string, epoch, size int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := s.recoverInstallLocked(dir); err != nil {
+		return 0, fmt.Errorf("the image install did not finish: %w", err)
+	}
 	var st incomingState
 	if err := readJSON(filepath.Join(dir, incomingMeta), &st); err != nil || st.Epoch != epoch || st.Size != size {
 		_ = os.Remove(filepath.Join(dir, incomingFile))
@@ -276,6 +285,9 @@ func (s *imageStore) WriteChunk(vmID string, epoch, size, off int64, data []byte
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
+	}
+	if err := s.recoverInstallLocked(dir); err != nil {
+		return fmt.Errorf("the image install did not finish: %w", err)
 	}
 	if !hole {
 		n = int64(len(data))
@@ -402,19 +414,29 @@ func installCrash(point string) error {
 	return nil
 }
 
-func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+func exists(path string) bool { ok, _ := existsChecked(path); return ok }
+
+// existsChecked separates "absent" (ENOENT: false, nil) from "cannot tell"
+// (EACCES, EIO, ENOTDIR: an error), so a caller that is about to rename never
+// reads an unreadable name as a free one.
+func existsChecked(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
 
 // installLocked runs the steps of an install that has its intent on disk, each
 // only if what it does is not already done.
 func (s *imageStore) installLocked(dir string, in installState) error {
 	live, incoming := filepath.Join(dir, imageFile), filepath.Join(dir, incomingFile)
-	if exists(incoming) {
-		// The marker of the image about to go aside is cleared BEFORE the rename: a
-		// crash between the two leaves the old image without a marker, never the
-		// new image under the old one's.
-		if err := os.Remove(filepath.Join(dir, supersededMeta)); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("clear the superseded marker: %w", err)
-		}
+	if ok, err := existsChecked(incoming); err != nil {
+		return err
+	} else if ok {
 		if fi, err := os.Lstat(live); err == nil && fi.IsDir() {
 			if err := os.Remove(live); err != nil { // the placeholder of an image that moved away
 				return err
@@ -425,13 +447,27 @@ func (s *imageStore) installLocked(dir string, in installState) error {
 		if err := supersedeLeftovers(dir); err != nil {
 			return err
 		}
-		if in.Old != "" && exists(live) {
+		liveThere, err := existsChecked(live)
+		if err != nil {
+			return err
+		}
+		if err := installCrash("before_aside"); err != nil {
+			return err
+		}
+		if in.Old != "" && liveThere {
 			if err := os.Rename(live, filepath.Join(dir, in.Old)); err != nil {
 				return err
 			}
 			if err := syncDir(dir); err != nil {
 				return err
 			}
+		}
+		// The old image's superseded marker goes AFTER the image is renamed aside
+		// and before the new one takes the name: a crash earlier leaves the old
+		// image with its marker (never startable as unmarked), a crash here leaves
+		// no image under the name.
+		if err := os.Remove(filepath.Join(dir, supersededMeta)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("clear the superseded marker: %w", err)
 		}
 		if err := installCrash("aside"); err != nil {
 			return err
@@ -482,7 +518,12 @@ func (s *imageStore) recoverInstallLocked(dir string) error {
 	if readJSON(filepath.Join(dir, installMeta), &in) != nil {
 		return nil
 	}
-	if exists(filepath.Join(dir, imageFile)) && exists(filepath.Join(dir, incomingFile)) {
+	liveThere, err1 := existsChecked(filepath.Join(dir, imageFile))
+	incThere, err2 := existsChecked(filepath.Join(dir, incomingFile))
+	if err1 != nil || err2 != nil {
+		return fmt.Errorf("the image names cannot be read: %v %v", err1, err2)
+	}
+	if liveThere && incThere {
 		return os.Remove(filepath.Join(dir, installMeta))
 	}
 	return s.installLocked(dir, in)
@@ -642,8 +683,24 @@ func (s *imageStore) MoveAside(vmID string, epoch int64) error {
 
 // holdName makes the name an empty directory, if nothing holds it.
 func holdName(dir, live string) error {
-	if _, err := os.Lstat(live); err == nil {
+	fi, err := os.Lstat(live)
+	switch {
+	case err == nil:
+		// Only the empty placeholder directory is a hold: anything else under the
+		// name (a file a start made, a directory with content) is not.
+		if !fi.IsDir() {
+			return fmt.Errorf("%s holds a file where the placeholder belongs", imageFile)
+		}
+		entries, rerr := os.ReadDir(live)
+		if rerr != nil {
+			return rerr
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("%s is a directory with content: not the placeholder", imageFile)
+		}
 		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return err
 	}
 	if err := os.Mkdir(live, 0o500); err != nil && !os.IsExist(err) {
 		return err
@@ -737,7 +794,10 @@ func (s *imageStore) RecoverMoved(vmID string, fate func(movedEpoch int64) strin
 	if err != nil {
 		return err
 	}
-	n := movedEpochIn(dir)
+	_, n, _, amb := resolveImageChecked(dir)
+	if amb {
+		return errAmbiguousAside
+	}
 	if n == 0 {
 		return nil
 	}
@@ -797,5 +857,32 @@ func supersedeLeftovers(dir string) error {
 	return syncDir(dir)
 }
 
-// existsChecked is a stub of the test commit.
-func existsChecked(path string) (bool, error) { return exists(path), nil }
+// highestAside is the highest epoch among the images aside in dir, or 0.
+func highestAside(dir string) int64 {
+	matches, _ := filepath.Glob(filepath.Join(dir, imageFile+".moved-*"))
+	var best int64
+	for _, m := range matches {
+		var n int64
+		if _, err := fmt.Sscanf(filepath.Base(m), imageFile+".moved-%d", &n); err == nil && n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+// holdEvidence is positive evidence that an image of vmID is held, aside or
+// mid-install: an install intent, or any image aside. It reads names only, and
+// says "" when it cannot tell (an unreadable directory is not evidence).
+func (s *imageStore) holdEvidence(vmID string) string {
+	dir, err := s.vmDir(vmID)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(dir, installMeta)); err == nil {
+		return "an image install is unfinished"
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, imageFile+".moved-*")); len(matches) > 0 {
+		return "an image is aside for a move"
+	}
+	return ""
+}

@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
+	"syscall"
 )
 
 // The one host-side implementation (station M5, rule 1 of
@@ -110,6 +112,14 @@ type HostController struct {
 
 func newHostController(cfg HostConfig) (*HostController, error) {
 	h := &HostController{cfg: cfg, images: newImageStore(cfg.StateDir), gates: map[string]*vmGate{}}
+	if sf := cfg.StateFile(); sf != "" {
+		// The state directory is made here, once. If it cannot be made the host
+		// still starts: the ordinary start never depends on it, and an instructed
+		// operation fails on its own save.
+		if err := os.MkdirAll(filepath.Dir(sf), 0o750); err != nil {
+			log.Printf("vmctl: host state directory %s cannot be created: %v", filepath.Dir(sf), err)
+		}
+	}
 	h.st = siteState{Epochs: map[string]int64{}, StopFloor: map[string]int64{}, VMs: map[string]*siteVMRecord{}, Bound: map[string]string{}}
 	if sf := cfg.StateFile(); sf != "" {
 		var saved siteState
@@ -126,7 +136,7 @@ func newHostController(cfg HostConfig) (*HostController, error) {
 			if saved.Bound != nil {
 				h.st.Bound = saved.Bound
 			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return nil, fmt.Errorf("host state %s: %w", sf, err)
 		}
 	}
@@ -215,24 +225,30 @@ func (h *HostController) BeginOrdinaryStart(vmID string, admit func() (computerI
 	if err := g.beginStart(); err != nil {
 		return nil, err
 	}
+	// A panic in the admission or the check must not leak the registered start:
+	// it would wedge every later exclusive lock of this VM.
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			g.endStart()
+		}
+	}()
 	computerID, epoch, err := admit()
 	if err != nil {
-		g.endStart()
 		return nil, err
 	}
 	if err := h.checkStartable(vmID, computerID, epoch, false, false); err != nil {
-		g.endStart()
 		return nil, err
 	}
 	// The start is an admission at this epoch: the high-water mark learns it, so a
 	// stop at an older epoch can never reach the copy it starts. (With no placement
 	// gate there is no epoch, and nothing to record.)
 	if epoch > 0 {
-		if err := h.raise(computerID, epoch); err != nil {
-			g.endStart()
+		if err := h.raiseOrdinary(computerID, epoch); err != nil {
 			return nil, err
 		}
 	}
+	handedOver = true
 	return g.endStart, nil
 }
 
@@ -251,7 +267,20 @@ func (h *HostController) checkStartable(vmID, computerID string, epoch int64, ex
 	}
 	img, err := h.images.Info(vmID)
 	if err != nil {
+		// On the ordinary path an unreadable image is refused only on positive
+		// evidence of a hold, an aside or an unfinished install; otherwise the
+		// start proceeds exactly as it did before this lane.
+		if !exact && !mustExist {
+			if why := h.images.holdEvidence(vmID); why != "" {
+				return fmt.Errorf("%s (%v)", why, err)
+			}
+			log.Printf("vmctl: the image of %s cannot be read (%v): the ordinary start proceeds", vmID, err)
+			return nil
+		}
 		return err
+	}
+	if img.AsideBeside > 0 {
+		return fmt.Errorf("an image is aside (epoch %d) beside a live data image: which is the computer's is an operator's decision", img.AsideBeside)
 	}
 	if img.Moved > 0 {
 		return fmt.Errorf("the image of the computer is aside for a move (epoch %d): nothing starts it", img.Moved)
@@ -332,6 +361,25 @@ func (h *HostController) bind(vmID, computerID string) error {
 // raise records that the host obeys an instruction at epoch, durably. An epoch
 // behind the high-water mark is refused, checked under the same lock as the
 // write; a write that cannot be made fails the operation.
+// raiseOrdinary is raise for an ordinary start: the high-water mark is raised in
+// memory whatever the disk says (a state file that cannot be written does not
+// refuse a start that never needed it), and a failed save is logged. A stale
+// epoch is still refused.
+func (h *HostController) raiseOrdinary(computerID string, epoch int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if epoch < h.st.Epochs[computerID] {
+		return hErr(http.StatusConflict, errStaleInstruct, "")
+	}
+	if epoch > h.st.Epochs[computerID] {
+		h.st.Epochs[computerID] = epoch
+		if err := h.saveLocked(); err != nil {
+			log.Printf("vmctl: the host's high-water mark for %s cannot be saved (%v): the start proceeds, the mark is in memory only", computerID, err)
+		}
+	}
+	return nil
+}
+
 func (h *HostController) raise(computerID string, epoch int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

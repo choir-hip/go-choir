@@ -181,7 +181,7 @@ func TestSiteClientWaitsOutTheBlackoutAfterASiteRestart(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n.Add(1) <= 2 {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"the instruction was issued before this site started; home signs a new one"}`))
+			_, _ = w.Write([]byte(`{"error":"the instruction was issued before this site started; home signs a new one","code":"issued_before_start"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"site":"node-a"}`))

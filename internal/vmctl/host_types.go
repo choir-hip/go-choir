@@ -38,6 +38,11 @@ type ImageInfo struct {
 	// Moved is the placement epoch of the move whose image is aside, or 0.
 	Moved             int64 `json:"moved,omitempty"`
 	SupersededAtEpoch int64 `json:"superseded_at_epoch,omitempty"`
+	// AsideBeside is the epoch of an image aside that sits beside a live regular
+	// file. Never a healthy shape: a blank image the manager made in the window
+	// between the rename aside and the placeholder cannot be told from a real one by
+	// its content, so the structure refuses.
+	AsideBeside int64 `json:"aside_beside_live,omitempty"`
 }
 
 // EndpointStatus is what a site says about a computer.

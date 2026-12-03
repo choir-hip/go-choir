@@ -67,8 +67,6 @@ func ResolveRole(roleEnv, siteEnv string, hasControlDSN bool) (role, siteID stri
 		return SiteRoleSite, siteEnv
 	case siteEnv == placement.HomeSiteID:
 		return SiteRoleHome, siteEnv
-	case siteEnv == "" && hasControlDSN:
-		return SiteRoleHome, placement.HomeSiteID
 	}
 	return SiteRoleSite, siteEnv
 }
@@ -193,7 +191,7 @@ func (s *SiteController) handle(op, method string, fn siteHandler) func(http.Res
 		in, ierr := s.cfg.Verifier.Verify(r, op, body)
 		if ierr != nil {
 			log.Printf("vmctl: site %s refused %s: %s", s.cfg.SiteID, op, ierr.Reason)
-			writeVMCTLJSON(w, ierr.Status, vmctlErrorResponse{Error: ierr.Reason})
+			writeVMCTLJSON(w, ierr.Status, vmctlErrorResponse{Error: ierr.Reason, Code: ierr.Code})
 			return
 		}
 		// An instruction behind what this site has obeyed for the computer is
@@ -210,11 +208,11 @@ func (s *SiteController) handle(op, method string, fn siteHandler) func(http.Res
 func reply(w http.ResponseWriter, err error) {
 	var he *hostError
 	if errors.As(err, &he) {
-		msg := he.Error()
+		code := ""
 		if errors.Is(he, ErrComputerBusy) {
-			msg = "busy: " + msg
+			code = CodeBusy
 		}
-		writeVMCTLJSON(w, he.Status, vmctlErrorResponse{Error: msg})
+		writeVMCTLJSON(w, he.Status, vmctlErrorResponse{Error: he.Error(), Code: code})
 		return
 	}
 	writeVMCTLJSON(w, http.StatusInternalServerError, vmctlErrorResponse{Error: err.Error()})
@@ -513,10 +511,10 @@ func RoleStartable(role string, hasControlDSN bool) error {
 // (it would serve /health and nothing else, silently): it is an error that says
 // to name the role.
 func ResolveRoleChecked(roleEnv, siteEnv string, hasControlDSN bool) (role, siteID string, err error) {
-	if strings.TrimSpace(roleEnv) == "" && strings.TrimSpace(siteEnv) == "" && !hasControlDSN {
-		return "", "", errors.New("this vmctl has no VMCTL_ROLE, no VMCTL_SITE_ID and no control database: set VMCTL_ROLE=home (with CHOIR_PG_CONTROL_DSN) or VMCTL_ROLE=site and VMCTL_SITE_ID")
-	}
 	role, siteID = ResolveRole(roleEnv, siteEnv, hasControlDSN)
+	if role == SiteRoleSite && siteID == "" {
+		return "", "", errors.New("this vmctl is neither home nor a named site: set VMCTL_ROLE=home (the home host, with CHOIR_PG_CONTROL_DSN), or VMCTL_SITE_ID=<site> (and VMCTL_ROLE=site); the database is never read to decide the role")
+	}
 	if err := RoleStartable(role, hasControlDSN); err != nil {
 		return "", "", err
 	}

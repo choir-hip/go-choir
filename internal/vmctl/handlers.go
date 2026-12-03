@@ -25,6 +25,8 @@ import (
 // errorResponse is a JSON error envelope.
 type vmctlErrorResponse struct {
 	Error string `json:"error"`
+	// Code is a typed reason a client branches on (never a substring of Error).
+	Code string `json:"code,omitempty"`
 	// Recovery refusal fields: reason, condition kind, retry hint, the frozen
 	// input witness. They are omitted for ordinary errors so existing clients
 	// decode `error` unchanged.
