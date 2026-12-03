@@ -572,6 +572,8 @@ type OwnershipRegistry struct {
 	// moveStarts names the starts the mover itself is making on this host as
 	// the target of a move (placement_gate.go): computer -> moving epoch.
 	moveStarts map[string]int64
+	// hostGuard is the host-side gate every spawn of an existing computer enters.
+	hostGuard func(vmID string, admit func() (computerID string, epoch int64, err error)) (end func(), err error)
 	// moveStartVerify is the image rule the gate holds a moving start to.
 	moveStartVerify func(computerID string, epoch int64) error
 

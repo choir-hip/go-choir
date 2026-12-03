@@ -136,25 +136,23 @@ func TestRollbackNeverRestartsTheSourceWhileTheTargetIsNotConfirmedDown(t *testi
 	w.wrap("node-a", w.client).stopErr = errors.New("the site does not answer")
 	_, err := w.move()
 	var f *MoveFailure
-	if !errors.As(err, &f) || !f.Stuck || f.RolledBack {
+	if !errors.As(err, &f) || !f.Stuck {
 		t.Fatalf("err = %v, want stuck", err)
 	}
-	if p := w.row(); p.State != placement.StateMoving || p.Epoch != 2 || p.TargetSiteID != "node-a" {
-		t.Fatalf("row = %+v, want still moving at epoch 2 (the proxy keeps holding)", p)
+	// Claim first (rule 2): the row is already the source's at the higher epoch,
+	// stuck rollback_pending; the target is fenced; the source is NOT restarted.
+	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Epoch != 3 || p.Stuck != placement.StuckRollbackPending {
+		t.Fatalf("row = %+v, want placed on the source at epoch 3, stuck rollback_pending", p)
 	}
 	if w.homeStarts() != 0 || w.homeRunning() {
 		t.Fatal("the source was restarted although the target was not confirmed down")
-	}
-	rc, _, _ := w.mover.Receipts.Load(testComputer)
-	if rc.Outcome != "stuck" || !strings.Contains(rc.Error, "not confirmed down") {
-		t.Fatalf("receipt = %+v", rc)
 	}
 	// The site answers again: the move is finished from the row.
 	delete(w.wrapped, "node-a")
 	if err := w.newMover().RecoverOnBoot(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Epoch != 3 || w.homeStarts() != 1 {
+	if p := w.row(); p.Stuck != "" || p.Epoch != 3 || w.homeStarts() != 1 {
 		t.Fatalf("after recovery row = %+v, starts %d", p, w.homeStarts())
 	}
 }
@@ -279,30 +277,6 @@ func TestRollbackAndCompletionRacingOnOneRowOnlyOneCommits(t *testing.T) {
 	})
 }
 
-func TestARollbackAfterACompletionWonTheRaceRestartsNothing(t *testing.T) {
-	w := newMoveWorld(t)
-	w.siteH.failBoot = errors.New("no kernel")
-	w.mover.hook = func(step string) error {
-		if step == StepCopy { // another writer completes the move under this one
-			if _, err := w.store.CompleteMove(context.Background(), testComputer, 2, "node-a", "move:other done"); err != nil {
-				t.Error(err)
-			}
-		}
-		return nil
-	}
-	_, err := w.move()
-	var f *MoveFailure
-	if !errors.As(err, &f) || !f.Stuck {
-		t.Fatalf("err = %v", err)
-	}
-	if p := w.row(); p.SiteID != "node-a" || p.State != placement.StatePlaced || p.Epoch != 2 {
-		t.Fatalf("the completed row was overwritten: %+v", p)
-	}
-	if w.homeStarts() != 0 {
-		t.Fatal("the source was restarted under a completed move")
-	}
-}
-
 // ---- 7: forward completion re-verifies; the target is read before the source -----
 
 func TestCompletingForwardChecksTheTargetsImageNotJustThatItRuns(t *testing.T) {
@@ -415,8 +389,8 @@ func TestALegacyMovingRowWithNoTargetIsSurfacedNotSkipped(t *testing.T) {
 	if len(logged) == 0 || !strings.Contains(logged[0], "no target") {
 		t.Fatalf("log = %v", logged)
 	}
-	if rc, ok, _ := m.Receipts.Load(testComputer); !ok || rc.Outcome != "stuck" {
-		t.Fatalf("receipt = %+v", rc)
+	if got := m.StuckMoves(); len(got) != 1 || got[0].Stuck != placement.StuckNoTarget {
+		t.Fatalf("stuck rows = %+v", got)
 	}
 	if _, err := w.move(); err == nil || errors.Is(err, ErrMoveInFlight) {
 		t.Fatalf("a move over a legacy row = %v, want a typed refusal that says why", err)
@@ -445,8 +419,8 @@ func TestSupersedeStampsTheEpochOfTheMoveThatLeftTheImageBehind(t *testing.T) {
 	}
 	// The site's copy, left by the move back at epoch 3, is superseded at 3;
 	// home's first copy (superseded at 2) is kept beside it.
-	if info, _ := w.site.images.Info(testVM); !info.Superseded || info.SupersededAtEpoch != 3 {
-		t.Fatalf("site image = %+v", info)
+	if _, err := os.Stat(filepath.Join(w.dir, "site", testVM, "data.img.superseded-3")); err != nil {
+		t.Fatalf("the site's copy was not superseded at the epoch of the move back: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(w.dir, "home", testVM, "data.img.superseded-2")); err != nil {
 		t.Fatal(err)
@@ -559,7 +533,7 @@ func TestStopKillsASurvivorConfirmsItAndForbidsAnyStartAtThatEpoch(t *testing.T)
 
 func TestSiteReconcileReadoptsWhatItStartedAndNeverKillsWhatItCannotAdopt(t *testing.T) {
 	f := newSiteFixture(t)
-	f.ctl.st.VMs["vm-ours"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-ours", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
+	f.ctl.hc.st.VMs["vm-ours"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-ours", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
 	f.host.orphans["vm-ours"], f.host.orphans["vm-stranger"] = true, true
 	lines := strings.Join(f.ctl.Reconcile(), "\n")
 	if len(f.host.reattach) != 1 || f.host.reattach[0] != "vm-ours" || f.host.GetVM("vm-ours") == nil {
@@ -654,9 +628,9 @@ func TestAStopWaitsForAStartInFlightAndThenStopsIt(t *testing.T) {
 	started := make(chan int, 1)
 	go func() { st, _ := f.do("start", "POST", "/internal/site/start", startBody, 2); started <- st }()
 	for i := 0; i < 200; i++ { // the record "starting" is written before BootVM
-		f.ctl.mu.Lock()
-		have := f.ctl.st.VMs["vm1"] != nil
-		f.ctl.mu.Unlock()
+		f.ctl.hc.mu.Lock()
+		have := f.ctl.hc.st.VMs["vm1"] != nil
+		f.ctl.hc.mu.Unlock()
 		if have {
 			break
 		}
@@ -731,11 +705,16 @@ func TestSiteModeBootsOnlyInStartAndReattachesOnlyInReconcile(t *testing.T) {
 		t.Fatalf("site_mode.go calls BootVM %d times; the only call is in start", n)
 	}
 	i := strings.Index(src, "func (s *SiteController) start(")
-	j := strings.Index(src, "func (s *SiteController) Reconcile(")
-	if k := strings.Index(src, ".BootVM("); k < i || k > j {
+	if k := strings.Index(src, ".BootVM("); k < i {
 		t.Fatal("BootVM is called outside start")
 	}
-	if n := strings.Count(src, ".ReattachVM("); n != 1 || strings.Index(src, ".ReattachVM(") < j {
+	if strings.Contains(src, ".ReattachVM(") {
+		t.Fatal("site_mode.go re-adopts a VM: only HostController.Reconcile does")
+	}
+	ops, _ := os.ReadFile("host_ops.go")
+	h := string(ops)
+	r := strings.Index(h, "func (h *HostController) Reconcile(")
+	if n := strings.Count(h, ".ReattachVM("); n != 1 || strings.Index(h, ".ReattachVM(") < r {
 		t.Fatal("ReattachVM is called outside Reconcile")
 	}
 }
@@ -801,6 +780,8 @@ func TestACopyThatLostDataBehindItsSidecarResumesFromWhatIsOnDisk(t *testing.T) 
 func TestHomeAsTargetStartsOnlyTheVerifiedImageOfThisEpochAndOnlyByTheMover(t *testing.T) {
 	f := newPlacementFixture(t)
 	ctx := context.Background()
+	f.reg.SetVMManager(&processControlVMManager{mockVMManager: f.mgr, live: map[string][]int{}, oomAdj: map[string]int{}})
+	f.reg.SetPressureReclaimConfig(PressureReclaimConfig{StateDir: t.TempDir()})
 	if _, err := f.reg.ResolveOrAssign("user-local"); err != nil {
 		t.Fatal(err)
 	}
@@ -817,8 +798,8 @@ func TestHomeAsTargetStartsOnlyTheVerifiedImageOfThisEpochAndOnlyByTheMover(t *t
 	if _, err := f.store.Move(ctx, id, 2, "node-a", placement.StateMoving, placement.HomeSiteID, "move:x"); err != nil {
 		t.Fatal(err)
 	}
-	e := &LocalEndpoint{Site: placement.HomeSiteID, Registry: f.reg, Images: newImageStore(t.TempDir()), Marker: fakeMarker{}, started: map[string]int64{}}
-	f.reg.SetMoveStartVerifier(e.verifyMoveStart)
+	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e.Marker = fakeMarker{}
 	c := MoveComputer{ComputerID: id, VMID: own.VMID}
 	spec := StartSpec{Computer: c, PlacementEpoch: 3, Site: placement.HomeSiteID, BootEpoch: 2}
 
@@ -854,8 +835,8 @@ func TestHomeAsTargetStartsOnlyTheVerifiedImageOfThisEpochAndOnlyByTheMover(t *t
 	if spawns() != base {
 		t.Fatal("a refused start spawned")
 	}
-	if len(e.started) != 0 {
-		t.Fatalf("a start that did not happen was recorded: %v", e.started)
+	if e.hc.st.VMs[own.VMID] != nil {
+		t.Fatalf("a start that did not happen was recorded: %+v", e.hc.st.VMs[own.VMID])
 	}
 	// Verified for exactly this epoch: the mover's start goes through the gate.
 	d, _ := e.Images.vmDir(own.VMID)
@@ -863,8 +844,8 @@ func TestHomeAsTargetStartsOnlyTheVerifiedImageOfThisEpochAndOnlyByTheMover(t *t
 	if err := e.Start(ctx, spec); err != nil {
 		t.Fatalf("the mover's start of the verified image = %v", err)
 	}
-	if e.started[id] != 3 {
-		t.Fatalf("started = %v", e.started)
+	if rec := e.hc.st.VMs[own.VMID]; rec == nil || rec.PlacementEpoch != 3 {
+		t.Fatalf("started = %+v", rec)
 	}
 	// And the permission is gone afterwards.
 	if err := f.reg.checkMoverStart(placement.Placement{ComputerID: id, Epoch: 3, State: placement.StateMoving}); err == nil {

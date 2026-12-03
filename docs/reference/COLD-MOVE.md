@@ -42,23 +42,34 @@ site id is `node-b`, or it has no site id and holds the control database (Node B
 today: `choirSite.siteId = null` and `CHOIR_PG_CONTROL_DSN` set), so Node B stays
 home with no host change and an unset or mistyped id on a site is a site.
 
-## Stuck, by kind: what shows, what retries it, what you do
+## Stuck is a column of the placement row
 
-A stuck move is loud: a log line at error priority (`<3>COLD-MOVE-STUCK
-computer=... kind=...`), `cold_move_stuck` (a count) in vmctl's `/health`, and
-the receipt (`GET .../move`: `outcome: stuck`, `stuck_kind`). It is retried: a
-resolver runs every minute, for every computer at once, and a stuck kind clears
-with no restart of vmctl as soon as its cause does. The host alert sweep
-(`scripts/node-b-host-alerts`) reads failed units, payments and the drive copy,
-not vmctl's journal or health: it does NOT see this yet (a follow-up: a
-oneshot that fails while `/health` reports `cold_move_stuck` above zero).
+A move that cannot finish or undo itself says so in the row (`stuck`), in the
+write that claims the rollback where it can. The resolver (every minute, every
+computer at once), vmctl's `/health` (`cold_move_stuck`, a count) and the error
+priority log lines (`<3>COLD-MOVE-STUCK computer=... kind=...`) read the rows
+and nothing else; a receipt file is a report and losing it loses nothing. The
+host alert sweep (`scripts/node-b-host-alerts`) reads failed units, payments and
+the drive copy, not vmctl's health: it does NOT see a stuck move yet (a
+follow-up: a oneshot that fails while `/health` reports `cold_move_stuck` above
+zero).
 
-| `stuck_kind` | The row | What it means | The resolver | You, if it does not clear |
+| `stuck` | The row | It means | The resolver | You, if it does not clear |
 | --- | --- | --- | --- | --- |
-| `target_unproven` | `moving` | the target cannot be read, cannot say, or is booting | asks again; forward if it runs healthily at the epoch, rollback if proven down | make the site answer (its vmctl, the tunnel); if its process table is unreadable, fix that; never edit the row |
+| `target_unproven` | `moving` | the target cannot be read, cannot say, or is booting; or the fence is not ready for the claim | asks again; forward if it runs healthily at the epoch, rollback if proven down | make the site answer (its vmctl, the tunnel); never edit the row |
 | `complete_pending` | `moving` | the target runs the computer and the completion cannot be written | retries the completion (the target is never stopped for this) | fix the control database or the gateway |
-| `ack_pending` | `placed` on the source | the rollback is written, the target is down, the gateway has not acknowledged the epoch | pushes the epoch again, then restarts the source | start the gateway; the source restarts by itself |
-| `source_down` | `placed` on the source | the source could not be restarted, or could not be proven not running | restarts it once the endpoint says it is not running | find the process the host cannot account for (`LiveFirecrackerVMs` unreadable, an untracked Firecracker): stop it by a signed stop instruction (site) or `/internal/vmctl/stop` (home), then it restarts |
+| `tape_ahead` | `moving`, or `placed` after the claim | the tape head moved since the quiesce: the target appended, so the source must not run | none: it needs a person | decide which copy is the computer: finish forward (the target is the copy; repeat the move request) or, knowing the target's appends are to be discarded, clear by hand |
+| `rollback_pending` | `placed` on the source | the claim is written; the target is not yet proven down, or the gateway has not acknowledged, or the image is not back, or the source is not yet running | does each remaining step again (target stopped and proven down, acknowledgement, image restored, source started) | find what blocks the step the log names (a process the host cannot account for, the gateway); the source starts by itself |
+| `no_target` | `moving` | a row from before targets were recorded | none | resolve by hand |
+
+The order of a rollback is fixed: the guarded row write first (placed on the
+source at the next epoch: it fences the target and makes a completion
+impossible), then the target is stopped and proven down, then the gateway
+acknowledges, then the source's image goes back under the name every start
+opens, then the source starts. While a move holds the image it is not at
+`data.img`: it is `data.img.moved-<move epoch>` and `data.img` is an empty
+directory (vmmanager creates a fresh image when the file is simply absent), so
+a start, however late, boots nothing.
 
 ## Before the first move (the lead, once)
 

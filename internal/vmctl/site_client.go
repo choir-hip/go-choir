@@ -54,6 +54,28 @@ func (c *SiteClient) client() *http.Client {
 
 // do sends one instructed request and returns the status and body.
 func (c *SiteClient) do(ctx context.Context, op, method, path string, q url.Values, mc MoveComputer, epoch int64, body []byte) (int, http.Header, []byte, error) {
+	// A site that just restarted refuses, for the clock skew, an instruction
+	// issued before it started: "home signs a new one". Each retry is signed
+	// again; the wait is bounded by the skew.
+	wait := c.RetryWait
+	if wait <= 0 {
+		wait = 2 * time.Second
+	}
+	deadline := time.Now().Add(instructionSkew + 10*time.Second)
+	for {
+		status, h, raw, err := c.doOnce(ctx, op, method, path, q, mc, epoch, body)
+		if err != nil || status != http.StatusUnauthorized || !strings.Contains(string(raw), "issued before this site started") || time.Now().After(deadline) {
+			return status, h, raw, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (c *SiteClient) doOnce(ctx context.Context, op, method, path string, q url.Values, mc MoveComputer, epoch int64, body []byte) (int, http.Header, []byte, error) {
 	u := strings.TrimRight(c.BaseURL, "/") + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -218,5 +240,10 @@ func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64
 	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }
 
-func (c *SiteClient) MoveAside(ctx context.Context, mc MoveComputer, epoch int64) error { return nil }
-func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch int64) error   { return nil }
+func (c *SiteClient) MoveAside(ctx context.Context, mc MoveComputer, epoch int64) error {
+	return c.json(ctx, "aside", http.MethodPost, "/internal/site/aside", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+}
+
+func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch int64) error {
+	return c.json(ctx, "restore", http.MethodPost, "/internal/site/restore", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+}

@@ -114,7 +114,8 @@ func writeJSONAtomic(path string, v any) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return nil
+	// The rename itself is durable only once its directory is.
+	return syncDir(filepath.Dir(path))
 }
 
 func readJSON(path string, v any) error {
@@ -137,14 +138,23 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 	if rerr != nil {
 		return ImageInfo{}, fmt.Errorf("the image install did not finish: %w", rerr)
 	}
+	moved := movedEpochIn(dir)
 	st, err := os.Stat(filepath.Join(dir, imageFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return ImageInfo{}, nil
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !st.Mode().IsRegular()) {
+		// Absent, or the placeholder directory that holds the name while the image
+		// is aside: no start finds a disk.
+		info := ImageInfo{Moved: moved}
+		if moved > 0 {
+			if fi, ferr := os.Stat(filepath.Join(dir, movedName(moved))); ferr == nil {
+				info.Size = fi.Size() // the size of the image that is aside
+			}
+		}
+		return info, nil
 	}
 	if err != nil {
 		return ImageInfo{}, err
 	}
-	info := ImageInfo{Present: true, Size: st.Size()}
+	info := ImageInfo{Present: true, Size: st.Size(), Moved: moved}
 	var v verifiedState
 	if readJSON(filepath.Join(dir, verifiedMeta), &v) == nil && v.Size == st.Size() {
 		info.Epoch, info.SHA256 = v.Epoch, v.SHA256
@@ -162,7 +172,7 @@ func (s *imageStore) Checksum(vmID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fileSHA256(filepath.Join(dir, imageFile))
+	return fileSHA256(readPathIn(dir))
 }
 
 func fileSHA256(path string) (string, error) {
@@ -185,7 +195,7 @@ func (s *imageStore) ReadChunk(vmID string, off int64, n int) (data []byte, hole
 	if err != nil {
 		return nil, false, 0, err
 	}
-	f, err := os.Open(filepath.Join(dir, imageFile))
+	f, err := os.Open(readPathIn(dir))
 	if err != nil {
 		return nil, false, 0, err
 	}
@@ -340,7 +350,7 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 	// it acts: a crash at any point is finished by recoverInstallLocked without
 	// ever renaming the new image over the preserved old one.
 	old := ""
-	if _, err := os.Stat(filepath.Join(dir, imageFile)); err == nil {
+	if fi, err := os.Stat(filepath.Join(dir, imageFile)); err == nil && fi.Mode().IsRegular() {
 		old = fmt.Sprintf("%s.superseded-%d", imageFile, epoch)
 		var sup supersededState
 		if readJSON(filepath.Join(dir, supersededMeta), &sup) == nil && sup.Epoch > 0 {
@@ -386,18 +396,32 @@ func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 func (s *imageStore) installLocked(dir string, in installState) error {
 	live, incoming := filepath.Join(dir, imageFile), filepath.Join(dir, incomingFile)
 	if exists(incoming) {
+		// The marker of the image about to go aside is cleared BEFORE the rename: a
+		// crash between the two leaves the old image without a marker, never the
+		// new image under the old one's.
+		if err := os.Remove(filepath.Join(dir, supersededMeta)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("clear the superseded marker: %w", err)
+		}
+		if fi, err := os.Lstat(live); err == nil && fi.IsDir() {
+			if err := os.Remove(live); err != nil { // the placeholder of an image that moved away
+				return err
+			}
+		}
 		if in.Old != "" && exists(live) {
 			if err := os.Rename(live, filepath.Join(dir, in.Old)); err != nil {
 				return err
 			}
-			if err := os.Remove(filepath.Join(dir, supersededMeta)); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("clear the superseded marker: %w", err)
+			if err := syncDir(dir); err != nil {
+				return err
 			}
 		}
 		if err := installCrash("aside"); err != nil {
 			return err
 		}
 		if err := os.Rename(incoming, live); err != nil {
+			return err
+		}
+		if err := syncDir(dir); err != nil {
 			return err
 		}
 	} else {
@@ -490,4 +514,194 @@ func freeBytes(path string) (uint64, error) {
 		return 0, err
 	}
 	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
+// ---- the image absent while it moves (rule 3) --------------------------------
+//
+// vmmanager opens <vm>/data.img and, if it is not there, CREATES a fresh one
+// (internal/vmmanager/manager.go, around line 1100), so "absent" alone would let
+// a late start boot an empty disk. While a move holds the image it is therefore
+// renamed to data.img.moved-<move epoch> and the name data.img is held by an
+// empty directory: every open of it fails, nothing creates a file over it.
+
+func movedName(epoch int64) string { return fmt.Sprintf("%s.moved-%d", imageFile, epoch) }
+
+// movedCrashHook is a crash point for tests: aside_before, aside_after,
+// restore_before, restore_after, supersede_before, supersede_after.
+var movedCrashHook func(point string) error
+
+func movedCrash(point string) error {
+	if movedCrashHook != nil {
+		return movedCrashHook(point)
+	}
+	return nil
+}
+
+// movedEpochIn is the epoch of the move whose image is aside in dir, or 0.
+func movedEpochIn(dir string) int64 {
+	matches, _ := filepath.Glob(filepath.Join(dir, imageFile+".moved-*"))
+	var best int64
+	for _, m := range matches {
+		var n int64
+		if _, err := fmt.Sscanf(filepath.Base(m), imageFile+".moved-%d", &n); err == nil && n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+// readPathIn is where the bytes of the image are: the moved name while it is
+// aside, the live name otherwise.
+func readPathIn(dir string) string {
+	if n := movedEpochIn(dir); n > 0 {
+		return filepath.Join(dir, movedName(n))
+	}
+	return filepath.Join(dir, imageFile)
+}
+
+// MoveAside takes the live image out of the name every start opens. The caller
+// has proven the VM down. Idempotent.
+func (s *imageStore) MoveAside(vmID string, epoch int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := s.vmDir(vmID)
+	if err != nil {
+		return err
+	}
+	if err := s.recoverInstallLocked(dir); err != nil {
+		return err
+	}
+	live, aside := filepath.Join(dir, imageFile), filepath.Join(dir, movedName(epoch))
+	if exists(aside) {
+		if fi, err := os.Lstat(live); err == nil && fi.Mode().IsRegular() {
+			return fmt.Errorf("the image is aside for epoch %d and a file holds its name again", epoch)
+		}
+		return holdName(dir, live)
+	}
+	if fi, err := os.Stat(live); err != nil || !fi.Mode().IsRegular() {
+		return fmt.Errorf("there is no image to move aside")
+	}
+	if err := movedCrash("aside_before"); err != nil {
+		return err
+	}
+	if err := os.Rename(live, aside); err != nil {
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	if err := movedCrash("aside_after"); err != nil {
+		return err
+	}
+	return holdName(dir, live)
+}
+
+// holdName makes the name an empty directory, if nothing holds it.
+func holdName(dir, live string) error {
+	if _, err := os.Lstat(live); err == nil {
+		return nil
+	}
+	if err := os.Mkdir(live, 0o500); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// Restore puts the moved image back under the live name. Idempotent. A file that
+// took the name meanwhile (a fresh image a stray start made) is kept aside, not
+// overwritten.
+func (s *imageStore) Restore(vmID string, epoch int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := s.vmDir(vmID)
+	if err != nil {
+		return err
+	}
+	live, aside := filepath.Join(dir, imageFile), filepath.Join(dir, movedName(epoch))
+	if !exists(aside) {
+		if fi, err := os.Stat(live); err == nil && fi.Mode().IsRegular() {
+			return nil // already back
+		}
+		return fmt.Errorf("there is no image aside for epoch %d", epoch)
+	}
+	if err := movedCrash("restore_before"); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(live); err == nil {
+		if fi.IsDir() {
+			if err := os.Remove(live); err != nil {
+				return err
+			}
+		} else if err := os.Rename(live, filepath.Join(dir, fmt.Sprintf("%s.stray-%d", imageFile, epoch))); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(aside, live); err != nil {
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	return movedCrash("restore_after")
+}
+
+// SupersedeMoved marks the moved image as left behind by the move that
+// completed: renamed to data.img.superseded-<epoch>, read-only, kept. The name
+// data.img stays held. Idempotent.
+func (s *imageStore) SupersedeMoved(vmID string, epoch int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := s.vmDir(vmID)
+	if err != nil {
+		return err
+	}
+	aside, done := filepath.Join(dir, movedName(epoch)), filepath.Join(dir, fmt.Sprintf("%s.superseded-%d", imageFile, epoch))
+	if !exists(aside) {
+		if exists(done) {
+			return nil
+		}
+		return fmt.Errorf("there is no moved image for epoch %d to supersede", epoch)
+	}
+	if err := movedCrash("supersede_before"); err != nil {
+		return err
+	}
+	if exists(done) {
+		return fmt.Errorf("the name %s is taken", filepath.Base(done))
+	}
+	if err := os.Rename(aside, done); err != nil {
+		return err
+	}
+	if err := os.Chmod(done, 0o400); err != nil {
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	if err := movedCrash("supersede_after"); err != nil {
+		return err
+	}
+	return holdName(dir, filepath.Join(dir, imageFile))
+}
+
+// RecoverMoved finishes what a crash left of a move's renames. fate is asked,
+// from the placement row, what became of the move whose image is aside: "restore"
+// (it never started, or was rolled back), "supersede" (it completed), or "keep"
+// (it is in flight). With no image aside it only makes sure the name is held if
+// the VM has none.
+func (s *imageStore) RecoverMoved(vmID string, fate func(movedEpoch int64) string) error {
+	dir, err := s.vmDir(vmID)
+	if err != nil {
+		return err
+	}
+	n := movedEpochIn(dir)
+	if n == 0 {
+		return nil
+	}
+	switch fate(n) {
+	case "restore":
+		return s.Restore(vmID, n)
+	case "supersede":
+		return s.SupersedeMoved(vmID, n)
+	}
+	return nil
 }

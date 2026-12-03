@@ -397,7 +397,9 @@ func TestABootFailureLeavesNoStartingRecordToPoisonTheEpoch(t *testing.T) {
 		t.Fatal("a failed boot answered 200")
 	}
 	f.host.failBoot = nil
-	if status, body := f.do("start", "POST", "/internal/site/start", startBody, 2); status != http.StatusOK {
+	// The manager spent boot epoch 1 on the failed boot, so the retry names 2.
+	retry := strings.Replace(startBody, `"boot_epoch":1`, `"boot_epoch":2`, 1)
+	if status, body := f.do("start", "POST", "/internal/site/start", retry, 2); status != http.StatusOK {
 		t.Fatalf("a retry at the same epoch after a transient boot failure = %d %s", status, body)
 	}
 }

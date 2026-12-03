@@ -186,12 +186,12 @@ func TestAStaleEpochIsRefusedAfterTheSiteObeyedANewerOne(t *testing.T) {
 	// The epoch survives a restart of the site's vmctl.
 	state := filepath.Join(t.TempDir(), "s.json")
 	a, _ := NewSiteController(SiteConfig{SiteID: "node-a", StateDir: t.TempDir(), StateFile: state, Host: f.host, Verifier: NewInstructionVerifier(f.pub, "node-a")})
-	if err := a.raise("c1", 7); err != nil {
+	if err := a.hc.raise("c1", 7); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := NewSiteController(SiteConfig{SiteID: "node-a", StateDir: t.TempDir(), StateFile: state, Host: f.host})
-	if b.st.Epochs["c1"] != 7 {
-		t.Fatalf("epochs after a restart = %v", b.st.Epochs)
+	if b.hc.st.Epochs["c1"] != 7 {
+		t.Fatalf("epochs after a restart = %v", b.hc.st.Epochs)
 	}
 }
 

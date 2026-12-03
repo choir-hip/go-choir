@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -274,6 +275,8 @@ type MoveFailure struct {
 
 func (e *MoveFailure) Error() string {
 	switch {
+	case e.Stuck && e.RolledBack:
+		return fmt.Sprintf("move failed at %s; the rollback is claimed (the row is placed on the source) and not finished: %v", e.Step, e.Err)
 	case e.Stuck:
 		return fmt.Sprintf("move failed at %s and could not be rolled back (the placement still reads moving): %v", e.Step, e.Err)
 	case e.RolledBack:
@@ -297,6 +300,9 @@ type Mover struct {
 	RouteLag time.Duration
 	// HealthDeadline bounds the wait for the target's guest to be healthy.
 	HealthDeadline time.Duration
+	// HomeSite is the site id of this host: the sweep at start looks for images a
+	// move left aside here.
+	HomeSite string
 	// RecoverDeadline bounds how long boot recovery waits for a target it
 	// cannot read or that is still booting; past it the move is `stuck`, never
 	// rolled back on a guess.
@@ -379,12 +385,30 @@ type moveRun struct {
 	rc       MoveReceipt
 	row      placement.Placement // the row as this run last wrote or read it
 	crashed  bool
+	// sourceStopped: this run stopped the source (the quiesce succeeded); aside
+	// is the move epoch its image was moved aside under (0: not aside).
+	sourceStopped bool
+	aside         int64
 }
 
 func newMoveID() string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// The row's reason carries what a decision about the move needs without any
+// receipt: "move:<id> head:<tape head before>" while moving; a rollback adds
+// " rolled back target:<site>".
+func movingReason(id, head string) string { return "move:" + id + " head:" + head }
+
+func reasonField(reason, key string) string {
+	for _, f := range strings.Fields(reason) {
+		if strings.HasPrefix(f, key+":") {
+			return strings.TrimPrefix(f, key+":")
+		}
+	}
+	return ""
 }
 
 func moveIDOf(reason string) string {
@@ -510,7 +534,7 @@ func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
 			return "", fmt.Errorf("source status: %w", err)
 		}
 		srcImage = st.Image
-		if !srcImage.Present {
+		if !srcImage.Present && srcImage.Moved != p.Epoch+1 {
 			return "", fmt.Errorf("%w: the source holds no data image", ErrPreflight)
 		}
 		res, err := r.dst.Preflight(ctx, r.c, p.Epoch, PreflightNeed{VMID: r.c.VMID, DiskBytes: srcImage.Size, MemMiB: r.c.MachineMemSizeMib, GuestRelease: r.req.GuestRelease})
@@ -531,7 +555,16 @@ func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
 		if err != nil {
 			return "", err
 		}
+		r.sourceStopped = true
 		r.rc.ImageBytes = img.Size
+		// Rule 3: once the source is proven down its image leaves the name every
+		// start opens, BEFORE the checksum, under a name carrying the move epoch (a
+		// move's write of the row bumps the epoch by exactly one). No start, however
+		// late, finds a disk; the copy is read from the moved name.
+		if err := r.src.MoveAside(ctx, r.c, p.Epoch+1); err != nil {
+			return "", fmt.Errorf("move the source image aside: %w", err)
+		}
+		r.aside = p.Epoch + 1
 		// Settle: two samples of the image checksum and the tape head, taken
 		// apart, must agree. A flush that lands after the guest was stopped, or
 		// an append still in flight, shows as a difference and is waited out,
@@ -565,7 +598,7 @@ func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
 
 	// c: mark moving (bumps the epoch, fences the source, the proxy holds).
 	if err := r.step(StepMarkMoving, func() (string, error) {
-		moving, err := BumpEpochFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, placement.StateMoving, r.req.TargetSite, "move:"+r.rc.MoveID)
+		moving, err := BumpEpochFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, placement.StateMoving, r.req.TargetSite, movingReason(r.rc.MoveID, r.rc.HeadBefore))
 		if err != nil && !errors.Is(err, ErrFenceNotAcknowledged) {
 			return "", err
 		}
@@ -628,13 +661,24 @@ func (m *Mover) receiptsLoad(computerID string) (MoveReceipt, bool, error) {
 func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	m := r.m
 	p := r.row
+	if p.State == placement.StatePlaced {
+		// finishing forward after a completion that committed: the facts of the
+		// move, not of the row it left behind
+		p.TargetSiteID, p.SiteID = r.rc.Target, r.rc.Source
+	}
 	size := r.rc.ImageBytes
 
 	// A target that already runs the computer healthily at this epoch has
 	// passed d to f (a resume after a crash between f and g). Its image is
 	// checked against what the source sent before the move is completed on its
 	// word: running and healthy is not the same as the right image.
-	if st, err := r.dst.Status(ctx, r.c, p.Epoch); err == nil && r.targetRunning(st, p) {
+	if cur, err := m.Store.Get(ctx, p.ComputerID); err == nil && cur.State == placement.StatePlaced && cur.SiteID == p.TargetSiteID && cur.Epoch == p.Epoch {
+		// The completion is already committed (a rollback that lost the race
+		// finishes forward here): nothing before it is done again.
+		if st, serr := r.dst.Status(ctx, r.c, p.Epoch); serr != nil || !r.targetRunning(st, p) {
+			r.rc.Warnings = append(r.rc.Warnings, "the move was completed and the target is not known to be running: it starts by request")
+		}
+	} else if st, err := r.dst.Status(ctx, r.c, p.Epoch); err == nil && r.targetRunning(st, p) {
 		if size == 0 {
 			size = st.Image.Size
 			r.rc.ImageBytes = size
@@ -703,7 +747,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		var pending *completePendingError
 		if errors.As(err, &pending) {
 			r.rc.Error = fmt.Sprintf("%s: %v", StepComplete, err)
-			r.markStuckKind("complete_pending", err)
+			r.stick(ctx, placement.StuckCompletePending, err)
 			return MoveReceipt{}, &MoveFailure{Step: StepComplete, Err: err, Stuck: true}
 		}
 		return r.fail(ctx, StepComplete, err, false)
@@ -917,26 +961,54 @@ func (m *Mover) healthDeadline() time.Duration {
 	return 3 * time.Minute
 }
 
-// fail ends a call that did not complete. A crash or a canceled context ends
-// it where it stands. Otherwise: before the row says moving, restart the
-// source if it was stopped; after, roll back.
+// THE CLAIM RULE (rule 2). Every destructive act of the mover follows a committed
+// compare-and-swap on the placement row that grants it. The audit, every Stop and
+// every Start in this file:
+//
+//	quiesce (src.Quiesce: stops the source)         granted by the operator's request and the
+//	                                                guest's own planned-restart marker; undone
+//	                                                by a restart under the unchanged row
+//	copyImage re-quiesce (src.Quiesce)              after the `moving` write
+//	startTarget (dst.Start)                         after the `moving` write; the row is read
+//	                                                again and CheckStart must admit the target
+//	rollback: dst.Stop, src.Restore, restartSource  after the guarded Store.Rollback write
+//	                                                (placed on the source at E+1)
+//	restartSource in fail (pre-moving)              under the unchanged `placed` row, which
+//	                                                names the source as the owner
+//	resolver: finishRollback, bringUpSource         under the `placed` row the rollback wrote
+//
+// A lost race changes nothing on any host: the claim returns ErrStale, the row is
+// read again and the move is reclassified (completed: finish forward).
+
+// errMoveCompleted: the completion committed before the rollback could claim.
+var errMoveCompleted = errors.New("the move completed: the target is the rightful copy")
+
+// tapeAheadError: the tape head moved since the quiesce (rule 5).
+type tapeAheadError struct{ before, now string }
+
+func (e *tapeAheadError) Error() string {
+	return fmt.Sprintf("the tape head moved since the quiesce (%.12s, now %.12s): the target appended; a rollback would lose its writes", e.before, e.now)
+}
+
+// fail ends a call that did not complete. A crash or a canceled context ends it
+// where it stands. Before the row says moving: put the source back (image
+// restored, restarted) if this run stopped it. After: roll back, claim first.
 func (r *moveRun) fail(ctx context.Context, step string, cause error, restartOnly bool) (MoveReceipt, error) {
 	if r.crashed || errors.Is(cause, errCrashed) || ctx.Err() != nil {
 		return MoveReceipt{}, cause
 	}
 	r.rc.Error = fmt.Sprintf("%s: %v", step, cause)
 	if r.row.State != placement.StateMoving {
-		// Nothing was written. The source may have been quiesced (stopped).
+		// Nothing was written to the row. The source may have been quiesced.
 		failure := &MoveFailure{Step: step, Err: cause}
-		if restartOnly && step != StepPreflight {
-			if err := r.restartSource(ctx, r.row); err != nil {
+		if restartOnly && step != StepPreflight && r.sourceStopped {
+			if err := r.bringUpSource(ctx, r.row); err != nil {
 				// The row is placed on the source and the source is down: a stuck
 				// state the resolver retries, not a refusal.
-				r.m.logf("<3>source of %s not restarted after the refused move: %v", r.c.ComputerID, err)
-				r.rc.Error += "; source restart: " + err.Error()
+				r.m.logf("<3>source of %s not brought back after the refused move: %v", r.c.ComputerID, err)
 				r.rc.EpochFinal = r.row.Epoch
-				r.markStuckKind("source_down", err)
-				return MoveReceipt{}, &MoveFailure{Step: step, Err: fmt.Errorf("%v; source restart: %w", cause, err), Stuck: true}
+				r.stick(ctx, placement.StuckRollbackPending, err)
+				return MoveReceipt{}, &MoveFailure{Step: step, Err: fmt.Errorf("%v; source: %w", cause, err), Stuck: true}
 			}
 		}
 		r.rc.FinishedAt = r.m.now()
@@ -949,6 +1021,9 @@ func (r *moveRun) fail(ctx context.Context, step string, cause error, restartOnl
 		return MoveReceipt{}, failure
 	}
 	rolled, err := r.rollback(ctx)
+	if errors.Is(err, errMoveCompleted) {
+		return r.forward(ctx)
+	}
 	failure := &MoveFailure{Step: step, Err: cause, RolledBack: rolled}
 	if err != nil {
 		failure.Stuck = true
@@ -957,88 +1032,17 @@ func (r *moveRun) fail(ctx context.Context, step string, cause error, restartOnl
 	return MoveReceipt{}, failure
 }
 
-// rollback abandons the move: the source runs again only when it is proven
-// safe to.
-//
-// The barrier, in order, and nothing after a step that fails:
-//  1. the target is stopped and the site CONFIRMS the computer is not running
-//     (and will start nothing at this epoch or below). The credential fence
-//     does not stop a VM from writing its local image, so "fenced" is not
-//     enough; an unreachable target, a start still in flight (the site's stop
-//     waits for it), or a process the site cannot account for leaves the move
-//     stuck, the row `moving` and the proxy holding;
-//  2. the row is written back by the GUARDED compare-and-swap (state moving,
-//     this epoch, this target; placement.Store.Rollback), which a racing
-//     completion defeats and which defeats it;
-//  3. the gateway acknowledges the new epoch (retried, bounded); without that
-//     the source is NOT restarted and the move is reported stuck;
-//  4. the source is restarted.
-func (r *moveRun) rollback(ctx context.Context) (bool, error) {
-	m := r.m
-	if err := r.dst.Stop(ctx, r.c, r.row.Epoch); err != nil {
-		err = fmt.Errorf("the target %s is not confirmed down: %w", r.dst.SiteID(), err)
-		r.markStuck(err)
-		return false, err
+// stick records, on the placement row, that the move cannot finish or undo
+// itself (rule 4), and says so loudly. The receipt is a report of the same; a
+// receipt that cannot be saved loses nothing.
+func (r *moveRun) stick(ctx context.Context, kind string, err error) {
+	row := r.row
+	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil {
+		row = cur
 	}
-	cur, err := m.Store.Get(ctx, r.c.ComputerID)
-	if err != nil {
-		r.markStuck(err)
-		return false, err
+	if serr := r.m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, row.State, kind); serr != nil {
+		r.m.logf("<3>COLD-MOVE-STUCK computer=%s kind=%s could NOT be written to the row (%v): %v", r.c.ComputerID, kind, serr, err)
 	}
-	reason := "move:" + r.rc.MoveID + " rolled back"
-	switch {
-	case cur.State == placement.StateMoving && cur.TargetSiteID == r.rc.Target && cur.SiteID == r.rc.Source:
-		back, err := RollbackEpochFenced(ctx, m.Store, m.Fence, cur.ComputerID, cur.Epoch, r.rc.Source, r.rc.Target, reason, "")
-		if errors.Is(err, placement.ErrStale) {
-			err = fmt.Errorf("the placement changed under the rollback (a completion won the race): %w", err)
-			r.markStuck(err)
-			return false, err
-		}
-		if errors.Is(err, ErrFenceNotAcknowledged) {
-			// Written; ask again, bounded, before the source may run.
-			for attempt := 0; attempt < 5 && err != nil; attempt++ {
-				if serr := m.sleep(ctx, time.Duration(attempt+1)*time.Second); serr != nil {
-					break
-				}
-				err = m.Fence.FenceAndAwaitAck(ctx, back)
-			}
-			if err != nil {
-				r.row = back
-				r.rc.EpochFinal = back.Epoch
-				err = fmt.Errorf("the row is placed on the source at epoch %d, the gateway has not acknowledged it, and the source is NOT restarted: %w", back.Epoch, err)
-				r.markStuckKind("ack_pending", err)
-				return true, err
-			}
-		} else if err != nil {
-			r.markStuck(err)
-			return false, err
-		}
-		r.row = back
-	case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Source && cur.Reason == reason:
-		r.row = cur // this rollback, already written
-	default:
-		err := fmt.Errorf("the placement is %s on %s at epoch %d: not this move's to roll back", cur.State, cur.SiteID, cur.Epoch)
-		r.markStuck(err)
-		return false, err
-	}
-	r.rc.EpochFinal = r.row.Epoch
-	if err := r.restartSource(ctx, r.row); err != nil {
-		// The row is placed on the source and the source is down (or cannot be
-		// proven not running): stuck, and the resolver retries the restart.
-		r.markStuckKind("source_down", err)
-		return true, err
-	}
-	r.rc.FinishedAt = m.now()
-	r.rc.StuckKind = ""
-	r.save("rolled_back")
-	return true, nil
-}
-
-func (r *moveRun) markStuck(err error) { r.markStuckKind("target_unproven", err) }
-
-// markStuckKind records a stuck move, loudly, with why (StuckKind) so the
-// resolver and the operator know what to do. The log line is at error priority.
-func (r *moveRun) markStuckKind(kind string, err error) {
 	r.rc.Error += "; " + kind + ": " + err.Error()
 	r.rc.StuckKind = kind
 	r.rc.FinishedAt = r.m.now()
@@ -1046,10 +1050,161 @@ func (r *moveRun) markStuckKind(kind string, err error) {
 	r.m.logf("<3>COLD-MOVE-STUCK computer=%s move=%s kind=%s: %v", r.c.ComputerID, r.rc.MoveID, kind, err)
 }
 
+// rollback abandons the move, claim first (rule 2):
+//
+//  1. reclassify from the row: moving and ours: go on; placed on the target at
+//     this epoch: the move completed, finish forward; already placed on the
+//     source by this rollback: go to step 5;
+//  2. the tape decides the direction (rule 5): a head that is not the one read
+//     before the move means the target appended; no claim, the move is stuck
+//     with the target as the copy;
+//  3. the CLAIM: the guarded Store.Rollback (state moving, this epoch, this
+//     target) writes placed-on-the-source at E+1 with stuck=rollback_pending in
+//     the same write. It fences the target and makes a completion impossible. A
+//     lost race (ErrStale) has touched nothing: read the row again, step 1;
+//  4. only now: finishRollback (stop the target and prove it down, the gateway's
+//     acknowledgement, the image back, the source restarted).
+func (r *moveRun) rollback(ctx context.Context) (bool, error) {
+	m := r.m
+	for attempt := 0; attempt < 3; attempt++ {
+		cur, err := m.Store.Get(ctx, r.c.ComputerID)
+		if err != nil {
+			r.stick(ctx, placement.StuckTargetUnproven, err)
+			return false, err
+		}
+		reason := rollbackReason(r.rc.MoveID, reasonField(cur.Reason, "head"), r.rc.Target)
+		switch {
+		case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Target && cur.Epoch == r.row.Epoch:
+			r.row = cur
+			return false, errMoveCompleted
+		case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Source && reasonField(cur.Reason, "rolled") == "back" && moveIDOf(cur.Reason) == r.rc.MoveID:
+			r.row = cur
+			return true, r.finishRollback(ctx)
+		case cur.State == placement.StateMoving && cur.TargetSiteID == r.rc.Target && cur.SiteID == r.rc.Source:
+			r.row = cur
+		default:
+			err := fmt.Errorf("the placement is %s on %s at epoch %d: not this move's to roll back", cur.State, cur.SiteID, cur.Epoch)
+			r.stick(ctx, placement.StuckTargetUnproven, err)
+			return false, err
+		}
+		// 2: the tape.
+		if want := reasonField(cur.Reason, "head"); want != "" {
+			head, herr := m.Tape.Head(ctx, r.c)
+			if herr != nil {
+				err := fmt.Errorf("the tape head cannot be read: %w", herr)
+				r.stick(ctx, placement.StuckTargetUnproven, err)
+				return false, err
+			}
+			if head != want {
+				err := &tapeAheadError{before: want, now: head}
+				r.stick(ctx, placement.StuckTapeAhead, err)
+				return false, err
+			}
+		}
+		// 3: the claim.
+		if err := m.Fence.Ready(ctx); err != nil {
+			r.stick(ctx, placement.StuckTargetUnproven, err)
+			return false, err
+		}
+		back, err := m.Store.Rollback(ctx, cur.ComputerID, cur.Epoch, r.rc.Source, r.rc.Target, reason, placement.StuckRollbackPending)
+		if errors.Is(err, placement.ErrStale) {
+			continue // nothing was touched: read the row again and reclassify
+		}
+		if err != nil {
+			r.stick(ctx, placement.StuckTargetUnproven, err)
+			return false, err
+		}
+		r.row = back
+		r.rc.EpochFinal = back.Epoch
+		return true, r.finishRollback(ctx)
+	}
+	err := errors.New("the placement kept changing under the rollback")
+	r.stick(ctx, placement.StuckTargetUnproven, err)
+	return false, err
+}
+
+func rollbackReason(moveID, head, target string) string {
+	return "move:" + moveID + " rolled:back head:" + head + " target:" + target
+}
+
+// finishRollback is everything after the claim, each step idempotent, run by
+// the rollback and again by the resolver from the row alone: stop the target and
+// prove it down (it was fenced by the claim; this ends the process that could
+// still write its own disk), the gateway's acknowledgement, the tape check
+// again (a head that moved before the claim fenced the target is the target's
+// copy: the source is not restarted), the image back, the source up. The row
+// keeps stuck=rollback_pending until the last step is done.
+func (r *moveRun) finishRollback(ctx context.Context) error {
+	m := r.m
+	row := r.row
+	if r.src == nil || r.dst == nil {
+		if err := r.endpoints(r.rc.Source, r.rc.Target); err != nil {
+			return err
+		}
+	}
+	fail := func(err error) error {
+		r.stick(ctx, placement.StuckRollbackPending, err)
+		return err
+	}
+	if err := r.dst.Stop(ctx, r.c, r.rc.EpochMoving); err != nil {
+		return fail(fmt.Errorf("the target %s is not confirmed down: %w", r.dst.SiteID(), err))
+	}
+	var ackErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		if ackErr = m.Fence.FenceAndAwaitAck(ctx, row); ackErr == nil {
+			break
+		}
+		if serr := m.sleep(ctx, time.Duration(attempt+1)*time.Second); serr != nil {
+			break
+		}
+	}
+	if ackErr != nil {
+		return fail(fmt.Errorf("the row is placed on the source at epoch %d, the gateway has not acknowledged it, and the source is NOT restarted: %w", row.Epoch, ackErr))
+	}
+	if want := reasonField(row.Reason, "head"); want != "" {
+		head, herr := m.Tape.Head(ctx, r.c)
+		if herr != nil {
+			return fail(fmt.Errorf("the tape head cannot be read: %w", herr))
+		}
+		if head != want {
+			err := &tapeAheadError{before: want, now: head}
+			r.stick(ctx, placement.StuckTapeAhead, err)
+			return err
+		}
+	}
+	if err := r.bringUpSource(ctx, row); err != nil {
+		return fail(err)
+	}
+	if serr := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, placement.StatePlaced, ""); serr != nil {
+		m.logf("<3>the stuck mark of %s could not be cleared: %v", r.c.ComputerID, serr)
+	}
+	r.rc.StuckKind = ""
+	r.rc.FinishedAt = m.now()
+	r.save("rolled_back")
+	return nil
+}
+
+// bringUpSource puts the source back: its image under the name every start
+// opens (if a move holds it aside), then the computer running under the row.
+func (r *moveRun) bringUpSource(ctx context.Context, row placement.Placement) error {
+	if st, err := r.src.Status(ctx, r.c, row.Epoch); err == nil && st.Image.Moved > 0 {
+		if err := r.src.Restore(ctx, r.c, st.Image.Moved); err != nil {
+			return fmt.Errorf("put the source image back: %w", err)
+		}
+	} else if err == nil && r.aside > 0 && !st.Image.Present {
+		if err := r.src.Restore(ctx, r.c, r.aside); err != nil {
+			return fmt.Errorf("put the source image back: %w", err)
+		}
+	}
+	return r.restartSource(ctx, row)
+}
+
 // restartSource starts the computer on the source under the row as it stands
-// (placed there), minting for that admission.
+// (placed there), minting for that admission. A source that runs under the
+// row's epoch is done; one that runs under another (a start that slipped before
+// the fence) is stopped and started again; one that cannot say gets nothing.
 func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) error {
-	st, err := r.src.Status(ctx, r.c, r.row.Epoch)
+	st, err := r.src.Status(ctx, r.c, row.Epoch)
 	if err != nil {
 		return err
 	}
@@ -1057,7 +1212,15 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 		return fmt.Errorf("the source %s cannot say whether it runs the computer: no restart", r.rc.Source)
 	}
 	if st.Running {
-		return nil
+		if st.StartedAtMove == row.Epoch {
+			return nil
+		}
+		if err := r.src.Stop(ctx, r.c, row.Epoch-1); err != nil {
+			return fmt.Errorf("the source runs under placement epoch %d, not %d, and could not be stopped: %w", st.StartedAtMove, row.Epoch, err)
+		}
+		if st, err = r.src.Status(ctx, r.c, row.Epoch); err != nil {
+			return err
+		}
 	}
 	boot := st.BootEpoch + 1
 	spec := StartSpec{Computer: r.c, PlacementEpoch: row.Epoch, Site: r.rc.Source, BootEpoch: boot, RealizationID: realizationIDFor(r.c.VMID, boot), Restart: true}
@@ -1076,52 +1239,173 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 	return nil
 }
 
-// RecoverOnBoot resolves every move the row says is in flight, deciding from
-// the row and the world alone (no marker; see the file comment):
-//   - the target runs the computer healthily at the move's epoch: forward;
-//   - the target is proven not running: rolled back, through the barrier;
-//   - the target cannot be read, is still booting, or cannot say: NOT grounds
-//     for a rollback. Boot recovery waits and asks again until its deadline and
-//     then leaves the move stuck (row moving, proxy holding): never a restart
-//     of the source on a guess.
-//
-// It is called once when home's vmctl starts.
+// ---- boot recovery and the resolver: per computer, rows only (rule 4) ---------
+
+// RecoverOnBoot is ResolveStuck with the boot deadline, plus the sweep for an
+// image a move left aside on this host. It starts one goroutine per computer and
+// waits for them (the caller runs it in the background; it never delays
+// vmctl's start).
 func (m *Mover) RecoverOnBoot(ctx context.Context) error {
+	m.sweepAside(ctx)
+	return m.resolve(ctx, m.recoverDeadline())
+}
+
+// sweepAside finds, from the rows, what became of every image aside on this
+// host: the move never wrote its row (restore and bring the source up), was
+// rolled back (the stuck row's resolver owns it), completed (supersede it), or
+// is in flight (leave it).
+func (m *Mover) sweepAside(ctx context.Context) {
+	if m.HomeSite == "" {
+		return
+	}
 	rows, err := m.Store.List(ctx)
 	if err != nil {
-		return err
+		return
 	}
-	var first error
 	for _, p := range rows {
-		if p.State != placement.StateMoving {
+		if p.SiteID != m.HomeSite && p.TargetSiteID != m.HomeSite {
+			if p.State != placement.StatePlaced {
+				continue
+			}
+		}
+		c, err := m.Computer(ctx, p.ComputerID)
+		if err != nil {
 			continue
 		}
-		if p.TargetSiteID == "" {
-			// A row from before the target was recorded: nothing here can finish
-			// or undo it. Said, and left as a visible stuck state.
-			err := fmt.Errorf("the placement of %s reads moving with no target: resolve it by hand", p.ComputerID)
-			m.logf("%v", err)
-			if m.Receipts != nil {
-				_ = m.Receipts.Save(MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: p.ComputerID, Source: p.SiteID, Outcome: "stuck", Error: err.Error(), EpochMoving: p.Epoch, StartedAt: m.now()})
-			}
-			if first == nil {
-				first = err
-			}
+		ep, err := m.Endpoints(m.HomeSite)
+		if err != nil {
+			continue
+		}
+		st, err := ep.Status(ctx, c, p.Epoch)
+		if err != nil || st.Image.Moved == 0 {
 			continue
 		}
 		if !m.begin(p.ComputerID) {
 			continue
 		}
-		err := m.resolveOne(ctx, p, m.recoverDeadline())
-		m.end(p.ComputerID)
-		if err != nil {
-			m.logf("move of %s not resolved at boot: %v", p.ComputerID, err)
-			if first == nil {
-				first = err
+		n := st.Image.Moved
+		switch {
+		case p.State == placement.StateMoving && p.Epoch == n:
+			// in flight: the resolver decides
+		case p.State == placement.StatePlaced && p.SiteID == m.HomeSite && p.Epoch == n-1:
+			// the move that put the image aside never wrote its row
+			run := &moveRun{m: m, c: c, row: p, rc: MoveReceipt{ComputerID: c.ComputerID, Source: m.HomeSite}, src: ep}
+			if err := run.bringUpSource(ctx, p); err != nil {
+				m.logf("<3>the image of %s was aside for a move that never started and could not be put back: %v", c.ComputerID, err)
+			}
+		case p.State == placement.StatePlaced && p.SiteID != m.HomeSite && p.Epoch == n:
+			if err := ep.Supersede(ctx, c, n); err != nil {
+				m.logf("<3>the image of %s left behind by a completed move could not be marked superseded: %v", c.ComputerID, err)
 			}
 		}
+		m.end(p.ComputerID)
 	}
+}
+
+func (m *Mover) resolveDeadline() time.Duration {
+	if m.ResolveDeadline > 0 {
+		return m.ResolveDeadline
+	}
+	if m.RecoverDeadline > 0 {
+		return m.RecoverDeadline
+	}
+	return 30 * time.Second
+}
+
+// StuckMoves lists the rows that say their move is stuck: the health count, the
+// resolver and the logs read the placement row and nothing else (a receipt is a
+// report).
+func (m *Mover) StuckMoves() []placement.Placement {
+	rows, err := m.Store.StuckRows(context.Background())
+	if err != nil {
+		m.logf("<3>the stuck moves cannot be read: %v", err)
+		return nil
+	}
+	return rows
+}
+
+// ResolveStuck makes one attempt, for every computer at once (one goroutine
+// each, so an unreachable target holds up its own computer and no other), to
+// finish what the rows say is unfinished: a `moving` row (forward if the target
+// runs, rolled back if it is proven down, left stuck otherwise) and a `placed`
+// row that says a rollback is pending (the target proven down, the gateway's
+// acknowledgement, the image back, the source up). It returns the first error.
+func (m *Mover) ResolveStuck(ctx context.Context) error { return m.resolve(ctx, m.resolveDeadline()) }
+
+func (m *Mover) resolve(ctx context.Context, wait time.Duration) error {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var first error
+	started := map[string]bool{}
+	run := func(id string, fn func() error) {
+		if started[id] || !m.begin(id) {
+			return
+		}
+		started[id] = true
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer m.end(id)
+			if err := fn(); err != nil {
+				mu.Lock()
+				if first == nil {
+					first = err
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	rows, err := m.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range rows {
+		p := p
+		switch {
+		case p.State == placement.StateMoving && p.TargetSiteID == "":
+			// A row from before the target was recorded: nothing can finish or undo
+			// it. Said, in the row, loudly.
+			if p.Stuck != placement.StuckNoTarget {
+				_ = m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, p.State, placement.StuckNoTarget)
+			}
+			m.logf("<3>COLD-MOVE-STUCK computer=%s kind=%s: the placement reads moving with no target: resolve it by hand", p.ComputerID, placement.StuckNoTarget)
+			mu.Lock()
+			if first == nil {
+				first = fmt.Errorf("the placement of %s reads moving with no target: resolve it by hand", p.ComputerID)
+			}
+			mu.Unlock()
+		case p.State == placement.StateMoving:
+			run(p.ComputerID, func() error { return m.resolveOne(ctx, p, wait) })
+		case p.State == placement.StatePlaced && p.Stuck == placement.StuckRollbackPending:
+			run(p.ComputerID, func() error { return m.resolvePlaced(ctx, p) })
+		case p.Stuck != "":
+			m.logf("<3>COLD-MOVE-STUCK computer=%s kind=%s state=%s epoch=%d: needs an operator", p.ComputerID, p.Stuck, p.State, p.Epoch)
+		}
+	}
+	wg.Wait()
 	return first
+}
+
+// resolvePlaced finishes a rollback whose claim is committed: the row says
+// placed on the source with stuck=rollback_pending, and its reason names the
+// move, the head and the target.
+func (m *Mover) resolvePlaced(ctx context.Context, p placement.Placement) error {
+	c, err := m.Computer(ctx, p.ComputerID)
+	if err != nil {
+		return err
+	}
+	run := &moveRun{m: m, c: c, row: p}
+	run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: reasonField(p.Reason, "target"),
+		EpochMoving: p.Epoch - 1, EpochFinal: p.Epoch, StartedAt: m.now()}
+	if prev, ok, _ := m.receiptsLoad(c.ComputerID); ok && prev.MoveID == run.rc.MoveID {
+		run.rc = prev
+	}
+	if run.rc.Target == "" {
+		err := errors.New("the row names no target for the rollback it is finishing")
+		m.logf("<3>%v", err)
+		return err
+	}
+	return run.finishRollback(ctx)
 }
 
 func (m *Mover) resolveOne(ctx context.Context, p placement.Placement, wait time.Duration) error {
@@ -1134,7 +1418,7 @@ func (m *Mover) resolveOne(ctx context.Context, p placement.Placement, wait time
 		return err
 	}
 	run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: p.TargetSiteID,
-		EpochBefore: p.Epoch - 1, EpochMoving: p.Epoch, StartedAt: m.now()}
+		EpochBefore: p.Epoch - 1, EpochMoving: p.Epoch, HeadBefore: reasonField(p.Reason, "head"), StartedAt: m.now()}
 	if prev, ok, _ := m.receiptsLoad(c.ComputerID); ok && prev.MoveID == run.rc.MoveID {
 		run.rc = prev
 	}
@@ -1151,6 +1435,9 @@ func (m *Mover) resolveOne(ctx context.Context, p placement.Placement, wait time
 		case err == nil && !st.Running && !st.Unknown:
 			m.logf("move %s of %s was interrupted before the target ran it: rolling back", run.rc.MoveID, c.ComputerID)
 			_, err := run.rollback(ctx)
+			if errors.Is(err, errMoveCompleted) {
+				_, err = run.forward(ctx)
+			}
 			return err
 		case err != nil:
 			last = "the target cannot be read: " + err.Error()
@@ -1164,125 +1451,13 @@ func (m *Mover) resolveOne(ctx context.Context, p placement.Placement, wait time
 		}
 		if m.now().After(deadline) {
 			err := fmt.Errorf("%s, after %s: the move stays stuck (row moving, proxy holding); not rolled back on a guess", last, wait)
-			run.markStuck(err)
+			run.stick(ctx, placement.StuckTargetUnproven, err)
 			return err
 		}
 		if err := m.sleep(ctx, 2*time.Second); err != nil {
 			return err
 		}
 	}
-}
-
-// ---- the resolver: stuck is loud, and it is retried --------------------------
-
-// StuckMoves lists the rows that say their move is stuck: the health count, the
-// resolver and the logs read the placement row and nothing else (a receipt is a
-// report).
-func (m *Mover) StuckMoves() []placement.Placement {
-	rows, err := m.Store.StuckRows(context.Background())
-	if err != nil {
-		m.logf("<3>the stuck moves cannot be read: %v", err)
-		return nil
-	}
-	return rows
-}
-
-func (m *Mover) resolveDeadline() time.Duration {
-	if m.ResolveDeadline > 0 {
-		return m.ResolveDeadline
-	}
-	if m.RecoverDeadline > 0 {
-		return m.RecoverDeadline
-	}
-	return 30 * time.Second
-}
-
-// ResolveStuck makes one attempt, for every computer at once (one goroutine
-// each, so an unreachable target holds up its own computer and no other), to
-// finish what is stuck: a `moving` row (forward if the target runs, rolled back
-// if it is proven down, left stuck otherwise), and a rollback whose row is
-// already placed on the source but whose gateway acknowledgement or restart is
-// missing. It returns the first error; a computer that resolves drops out of
-// StuckMoves. Every kind of stuck is handled here, so none needs a restart of
-// vmctl; see docs/reference/COLD-MOVE.md for what an operator does when it
-// still does not clear.
-func (m *Mover) ResolveStuck(ctx context.Context) error {
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var first error
-	note := func(err error) {
-		if err != nil {
-			mu.Lock()
-			if first == nil {
-				first = err
-			}
-			mu.Unlock()
-		}
-	}
-	started := map[string]bool{}
-	run := func(id string, fn func() error) {
-		if started[id] || !m.begin(id) {
-			return
-		}
-		started[id] = true
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer m.end(id)
-			note(fn())
-		}()
-	}
-	rows, err := m.Store.List(ctx)
-	if err != nil {
-		return err
-	}
-	for _, p := range rows {
-		p := p
-		if p.State == placement.StateMoving && p.TargetSiteID != "" {
-			run(p.ComputerID, func() error { return m.resolveOne(ctx, p, m.resolveDeadline()) })
-		}
-	}
-	for _, rc := range m.StuckMoves() {
-		rc := rc
-		_ = rc // stub: the row-based resolver comes with the restructuring
-	}
-	wg.Wait()
-	return first
-}
-
-// resolveSourceDown finishes a rollback whose row is already placed on the
-// source: the gateway acknowledges the epoch (ack_pending), then the source is
-// restarted, each only once the world says it is safe.
-func (m *Mover) resolveSourceDown(ctx context.Context, rc MoveReceipt) error {
-	c, err := m.Computer(ctx, rc.ComputerID)
-	if err != nil {
-		return err
-	}
-	cur, err := m.Store.Get(ctx, rc.ComputerID)
-	if err != nil {
-		return err
-	}
-	if cur.State != placement.StatePlaced || cur.SiteID != rc.Source || cur.Epoch != rc.EpochFinal {
-		return fmt.Errorf("the placement of %s is %s on %s at epoch %d, not the source's rollback at epoch %d: resolve by hand", rc.ComputerID, cur.State, cur.SiteID, cur.Epoch, rc.EpochFinal)
-	}
-	run := &moveRun{m: m, c: c, rc: rc, row: cur}
-	if err := run.endpoints(rc.Source, rc.Target); err != nil {
-		return err
-	}
-	if rc.StuckKind == "ack_pending" {
-		if err := m.Fence.FenceAndAwaitAck(ctx, cur); err != nil {
-			return fmt.Errorf("the gateway still has not acknowledged epoch %d: %w", cur.Epoch, err)
-		}
-	}
-	if err := run.restartSource(ctx, cur); err != nil {
-		run.markStuckKind("source_down", err)
-		return err
-	}
-	run.rc.StuckKind, run.rc.Error = "", run.rc.Error+"; resolved: the source was restarted"
-	run.rc.FinishedAt = m.now()
-	run.save("rolled_back")
-	m.logf("cold move %s of %s resolved: the source runs again at epoch %d", rc.MoveID, rc.ComputerID, cur.Epoch)
-	return nil
 }
 
 // RunResolver calls ResolveStuck every interval until ctx ends.

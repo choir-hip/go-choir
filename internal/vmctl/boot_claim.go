@@ -169,7 +169,19 @@ func (r *OwnershipRegistry) spawnClaimed(vmID, kind string, epoch int64, spawn f
 	// The placement gate (placement_gate.go): every boot, wake, recover,
 	// refresh and resume of an existing computer starts only if its placement
 	// names this site. Nothing is claimed or spawned on a refusal.
-	if err := r.admitPlacementFor(vmID); err != nil {
+	r.mu.RLock()
+	guard := r.hostGuard
+	r.mu.RUnlock()
+	if guard != nil {
+		// The host-side gate (host_ops.go): this start registers with the VM's
+		// gate for as long as it runs, so a stop waits for it, and it honours the
+		// stop floor and an image that is aside.
+		end, err := guard(vmID, func() (string, int64, error) { return r.admitPlacementEpochFor(vmID) })
+		if err != nil {
+			return nil, err
+		}
+		defer end()
+	} else if err := r.admitPlacementFor(vmID); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()

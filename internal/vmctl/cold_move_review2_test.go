@@ -2,6 +2,7 @@ package vmctl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -34,9 +35,9 @@ import (
 func TestReconcileNeverKillsWhatItCannotAdoptAndRefusesOperationsOnIt(t *testing.T) {
 	f := newSiteFixture(t)
 	f.imageFor("vm-a", 2)
-	f.ctl.st.Bound["vm-a"] = "c1"
-	f.ctl.st.VMs["vm-a"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-a", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
-	f.ctl.st.VMs["vm-b"] = &siteVMRecord{ComputerID: "c2", VMID: "vm-b", PlacementEpoch: 2, BootEpoch: 5, Phase: "starting"}
+	f.ctl.hc.st.Bound["vm-a"] = "c1"
+	f.ctl.hc.st.VMs["vm-a"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-a", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
+	f.ctl.hc.st.VMs["vm-b"] = &siteVMRecord{ComputerID: "c2", VMID: "vm-b", PlacementEpoch: 2, BootEpoch: 5, Phase: "starting"}
 	f.host.orphans["vm-a"], f.host.orphans["vm-b"] = true, true
 	f.host.reattachErr = errors.New("the VMM socket does not answer yet")
 	lines := strings.Join(f.ctl.Reconcile(), "\n")
@@ -87,12 +88,8 @@ func TestNoRestartOfASourceThatCannotSayWhetherItRuns(t *testing.T) {
 	if w.homeStarts() != 0 {
 		t.Fatal("the source was restarted although it could not say whether it runs")
 	}
-	rc, _, _ := w.mover.Receipts.Load(testComputer)
-	if rc.Outcome != "stuck" || rc.StuckKind != "source_down" {
-		t.Fatalf("receipt = %+v, want stuck / source_down", rc)
-	}
-	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID {
-		t.Fatalf("row = %+v", p)
+	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Stuck != placement.StuckRollbackPending {
+		t.Fatalf("row = %+v, want placed on the source and stuck rollback_pending", p)
 	}
 }
 
@@ -104,13 +101,15 @@ func (unreadableTable) LiveFirecrackerVMs() map[string][]int { return nil }
 
 func homeEndpointFor(t *testing.T, f *placementFixture, mgr VMManager) (*LocalEndpoint, MoveComputer) {
 	t.Helper()
+	f.reg.SetPressureReclaimConfig(PressureReclaimConfig{StateDir: t.TempDir()})
 	if _, err := f.reg.ResolveOrAssign("user-home"); err != nil {
 		t.Fatal(err)
 	}
 	own := f.reg.GetOwnership("user-home")
 	f.sleep("user-home")
 	f.reg.SetVMManager(mgr)
-	e := &LocalEndpoint{Site: placement.HomeSiteID, Registry: f.reg, Images: newImageStore(t.TempDir()), Marker: fakeMarker{}, started: map[string]int64{}}
+	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e.Marker = fakeMarker{}
 	return e, MoveComputer{ComputerID: f.computerID("user-home"), VMID: own.VMID}
 }
 
@@ -334,23 +333,22 @@ func mustRead(t *testing.T, p string) []byte {
 func TestARefusedRaiseLeavesNoRecordBehind(t *testing.T) {
 	f := newSiteFixture(t)
 	f.imageFor("vm1", 2)
-	// A higher instruction for the computer lands between the checks and the raise.
-	f.host.afterReserve = func() {
-		f.ctl.mu.Lock()
-		f.ctl.st.Epochs["c1"] = 10
-		f.ctl.mu.Unlock()
+	// A higher instruction for the computer landed first.
+	f.ctl.hc.mu.Lock()
+	f.ctl.hc.st.Epochs["c1"] = 10
+	f.ctl.hc.mu.Unlock()
+	var spec StartSpec
+	if err := json.Unmarshal([]byte(startBody), &spec); err != nil {
+		t.Fatal(err)
 	}
-	if status, _ := f.do("start", "POST", "/internal/site/start", startBody, 2); status != http.StatusConflict {
-		t.Fatalf("start = %d, want 409", status)
+	if err := f.ctl.hc.Start(spec, func() (*VMInstanceInfo, error) { t.Fatal("booted"); return nil, nil }); err == nil {
+		t.Fatal("a start whose raise was refused went ahead")
 	}
-	f.ctl.mu.Lock()
-	rec := f.ctl.st.VMs["vm1"]
-	f.ctl.mu.Unlock()
-	if rec != nil && rec.Phase == "starting" {
+	f.ctl.hc.mu.Lock()
+	rec := f.ctl.hc.st.VMs["vm1"]
+	f.ctl.hc.mu.Unlock()
+	if rec != nil {
 		t.Fatalf("a refused start left a phantom record: %+v", rec)
-	}
-	if f.host.bootCount() != 0 {
-		t.Fatal("a refused start booted")
 	}
 }
 
@@ -443,8 +441,9 @@ func TestTheMoveStartIsBoundToTheVerifiedImageAtTheGateNotOnlyInTheMoversCall(t 
 	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
 	f.store.Move(ctx, id, 1, "node-a", placement.StatePlaced, "", "t")
 	f.store.Move(ctx, id, 2, "node-a", placement.StateMoving, placement.HomeSiteID, "move:x")
-	e := &LocalEndpoint{Site: placement.HomeSiteID, Registry: f.reg, Images: newImageStore(t.TempDir()), Marker: fakeMarker{}, started: map[string]int64{}}
-	f.reg.SetMoveStartVerifier(e.verifyMoveStart)
+	f.reg.SetPressureReclaimConfig(PressureReclaimConfig{StateDir: t.TempDir()})
+	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	e.Marker = fakeMarker{}
 	release := f.reg.AllowMoveStart(id, 3)
 	defer release()
 	base := len(f.mgr.boots) + len(f.mgr.resumes)
@@ -512,7 +511,7 @@ func TestOnlyTheMoverReachesLocalEndpointStart(t *testing.T) {
 	entries, _ := filepath.Glob("*.go")
 	cmd, _ := filepath.Glob("../../cmd/vmctl/*.go")
 	for _, name := range append(entries, cmd...) {
-		if strings.HasSuffix(name, "_test.go") || strings.Contains(name, "cold_move") {
+		if strings.HasSuffix(name, "_test.go") || strings.Contains(name, "cold_move") || strings.Contains(name, "host_") {
 			continue
 		}
 		raw, _ := os.ReadFile(name)

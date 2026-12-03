@@ -253,7 +253,7 @@ func (h *fakeHomeHost) Stop(ctx context.Context, c MoveComputer, e int64) error 
 	return nil
 }
 func (h *fakeHomeHost) Supersede(ctx context.Context, c MoveComputer, e int64) error {
-	return h.images.Supersede(h.vmID, e)
+	return h.images.SupersedeMoved(h.vmID, e)
 }
 
 type fakeMarker struct{ outcome guestMarkOutcome }
@@ -407,6 +407,7 @@ func (w *moveWorld) newMover() *Mover {
 			return nil, fmt.Errorf("no such site %s", id)
 		},
 		Computer:       func(ctx context.Context, id string) (MoveComputer, error) { return w.comp, nil },
+		HomeSite:       placement.HomeSiteID,
 		RouteLag:       time.Second,
 		SettleInterval: time.Millisecond,
 		HealthDeadline: 5 * time.Second,
@@ -483,9 +484,9 @@ func TestColdMoveThereAndBackWithReceipts(t *testing.T) {
 	}
 	// The source's image is kept, read-only, marked.
 	img, _ := w.home.images.Info(testVM)
-	st, _ := os.Stat(filepath.Join(w.dir, "home", testVM, "data.img"))
-	if !img.Present || !img.Superseded || img.SupersededAtEpoch != 2 || st.Mode().Perm()&0o222 != 0 {
-		t.Fatalf("source image after the move = %+v mode %v", img, st.Mode())
+	st, serr := os.Stat(filepath.Join(w.dir, "home", testVM, "data.img.superseded-2"))
+	if img.Present || serr != nil || st.Mode().Perm()&0o222 != 0 {
+		t.Fatalf("source image after the move = %+v (superseded file %v)", img, serr)
 	}
 	// The receipt's parts.
 	if rc.Outcome != "moved" || rc.Source != "node-b" || rc.Target != "node-a" || rc.MoveID == "" ||
