@@ -118,3 +118,10 @@ host:internal/platform/guest_reach.go
 host:internal/vmmanager/hostfirewall.go
 host:internal/vmmanager/guest_egress.go
 host:internal/vmmanager/guest_reach.go
+# The one rule that turns a request into a guest identity, local or relayed
+# from a site (station R1): every service believes the relayed pair only through
+# it. The ingress's route table is what a relayed guest may reach at all, and
+# corpusd's fence is where the relayed site is checked against the placement.
+host:internal/guestident/
+host:internal/siterelay/routes.go
+host:internal/platform/placement_fence.go
