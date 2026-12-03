@@ -107,13 +107,21 @@ func TestNoOrdinaryStartIsAdmittedInAnyIntermediateStateOfAnAbandon(t *testing.T
 			// The exit: undo the fault, run it again at the row's new epoch.
 			tc.undo(w, tgt)
 			tc.undo(w, src)
-			var err error
 			if tc.loss {
-				_, err = w.mover.AbandonAcceptingLoss(context.Background(), testComputer, p.Epoch)
-			} else {
-				_, err = w.mover.Abandon(context.Background(), testComputer, p.Epoch)
+				// The target appended: there is no abandon that discards it. The row stays
+				// stuck, and the runbook says to stop and fetch the lead and the owner.
+				if _, err := w.mover.Abandon(context.Background(), testComputer, p.Epoch); !errors.Is(err, ErrNothingToDo) {
+					t.Fatalf("abandon of a moved tape = %v", err)
+				}
+				if _, err := w.mover.Resume(context.Background(), testComputer, p.Epoch, MoveRequest{}); !errors.Is(err, ErrNothingToDo) {
+					t.Fatalf("resume of a recovering tape_ahead row = %v", err)
+				}
+				if w.row() != p || w.admitHome() == nil {
+					t.Fatal("the stuck row changed or admits a start")
+				}
+				return
 			}
-			if err != nil {
+			if _, err := w.mover.Abandon(context.Background(), testComputer, p.Epoch); err != nil {
 				t.Fatal(err)
 			}
 			if q := w.row(); q.State != placement.StatePlaced || q.SiteID != placement.HomeSiteID || q.Stuck != "" || !w.homeRunning() {
@@ -424,19 +432,6 @@ func TestEveryStuckKindHasOneOperatorExit(t *testing.T) {
 			t.Fatalf("resume of tape_ahead: %v", err)
 		}
 		if q := w.row(); q.SiteID != "node-a" || q.Stuck != "" {
-			t.Fatalf("%+v", q)
-		}
-	})
-	t.Run("tape_ahead on a moving row abandons only by accepting the loss", func(t *testing.T) {
-		w := newMoveWorld(t)
-		row := w.stuckAtStart()
-		w.tape.head = "head-2"
-		_, _ = w.mover.Abandon(ctx, testComputer, row.Epoch)
-		p := w.row()
-		if _, err := w.mover.AbandonAcceptingLoss(ctx, testComputer, p.Epoch); err != nil {
-			t.Fatal(err)
-		}
-		if q := w.row(); q.State != placement.StatePlaced || q.SiteID != placement.HomeSiteID || q.Stuck != "" {
 			t.Fatalf("%+v", q)
 		}
 	})

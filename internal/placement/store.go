@@ -154,6 +154,12 @@ const (
 	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
 )
 
+// ErrMarkRefused (stub): a stuck write the current mark forbids.
+var ErrMarkRefused = errors.New("placement: stuck mark refused")
+
+// StuckRecovering marks a row put in recovering by the generic writer (stub).
+const StuckRecovering = "recovering"
+
 // StuckMark builds "<kind>@<step>".
 func StuckMark(kind, step string) string { return kind + "@" + step }
 
@@ -661,7 +667,6 @@ func (s *Store) EnsureAll(ctx context.Context, siteID string, computerIDs []stri
 	}
 	return wrote, nil
 }
-
 
 // BeginHold is the grant of the hold: the row placed on the site at exactly
 // `epoch` with NO stuck mark records the intent to hold the image

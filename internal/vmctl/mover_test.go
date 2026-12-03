@@ -50,6 +50,7 @@ type fakeHomeHost struct {
 	noRoom     bool
 	starts     int
 	holds      int
+	events     []string
 	restoreAt  []int64
 	stops      []int64
 	corruptOut bool // flip a byte of what is written to this host
@@ -140,6 +141,7 @@ func (h *fakeHomeHost) Start(ctx context.Context, spec StartSpec) error {
 func (h *fakeHomeHost) Stop(ctx context.Context, c MoveComputer, e int64) error {
 	h.mu.Lock()
 	h.stops = append(h.stops, e)
+	h.events = append(h.events, "stop")
 	h.running = false
 	h.mu.Unlock()
 	return nil
@@ -339,6 +341,7 @@ func (w *moveWorld) move() (MoveReceipt, error) {
 
 func (h *fakeHomeHost) Restore(ctx context.Context, c MoveComputer, epoch, moveEpoch int64) error {
 	h.restoreAt = append(h.restoreAt, epoch)
+	h.events = append(h.events, "restore")
 	return h.images.Restore(h.vmID, moveEpoch)
 }
 

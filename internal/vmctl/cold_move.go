@@ -74,6 +74,12 @@ var (
 	ErrMoveStuck = errors.New("the computer's last move is stuck or unfinished: resume or abandon it")
 	// ErrHomeDegraded: home's host controller cannot hold floors and holds.
 	ErrHomeDegraded = errors.New("home's host controller is degraded: no move, resume or abandon until it is healthy")
+	// ErrMoveBusy: another act (in this process or another) holds the computer.
+	ErrMoveBusy = errors.New("a move act is running for this computer")
+	// ErrLockLost: the act's lock connection died; the act stopped.
+	ErrLockLost = errors.New("the lock connection of the act was lost; the act stopped and wrote nothing more")
+	// ErrBadTarget: a resume names no target, or one that is not a site.
+	ErrBadTarget = errors.New("the target site is missing or unknown")
 	// ErrRowChanged: the row is not what the operator named or what the procedure
 	// last saw; nothing was done.
 	ErrRowChanged = errors.New("the placement row is not what was expected; nothing was done")
@@ -1242,3 +1248,6 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 	}
 	return nil
 }
+
+// lockPID is a stub of the test commit.
+func (m *Mover) lockPID(computerID string) int { return 0 }
