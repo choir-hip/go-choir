@@ -27,11 +27,12 @@
 #       wraps negative) or with a leading zero (read as octal) admits the
 #       deploy instead of failing closed (review round 3, R3-F1)
 #   P9  the guard keeps a fixed 10 GiB over the live min-free instead of the
-#       floor's terms (deploy 8 + compaction 14 + regrowth 10 + margin 4 =
-#       36 GiB), so for a live min-free from 24 GiB up the overlapping work
-#       no longer fits (review round 3, R3-F2)
+#       floor's terms (deploy 8 + compaction 14 + margin 4 = 26 GiB; the
+#       10 GiB paper-regrowth term was removed on 2026-12-03 by owner ruling,
+#       bridge floor 50 GiB), so for a live min-free from 24 GiB up the
+#       overlapping work no longer fits (review round 3, R3-F2)
 # The fail-closed floor (an unreadable min-free or floor setting) is the
-# old band's: 80 GiB min-free + 36 = 116 GiB.
+# old band's: 80 GiB min-free + 26 = 106 GiB.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 fail=0
@@ -88,31 +89,32 @@ new='auto-optimise-store = true
 min-free = 25769803776
 max-free = 42949672960'
 f56="DEPLOY_MIN_FREE_KIB=$((56 * GiB_KIB))"
+f40="DEPLOY_MIN_FREE_KIB=$((40 * GiB_KIB))"
 f60="DEPLOY_MIN_FREE_KIB=$((60 * GiB_KIB))"
-closed=$((116 * GiB_KIB))
+closed=$((106 * GiB_KIB))
 
 run_preflight 70 "$old" "$f56"
 check "P1 live min-free 80, floor 56: 70 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ]'
-check "P5 the guarded floor (80 + 36 = 116 GiB) is logged" 'grep -q "live_min_free_kib=83886080 min_required_kib=$closed" "$root/out"'
+check "P5 the guarded floor (80 + 26 = 106 GiB) is logged" 'grep -q "live_min_free_kib=83886080 min_required_kib=$closed" "$root/out"'
 run_preflight 100 "$old" "$f56"
 check "P1 live min-free 80: 100 GiB free is refused (P9)" '[ "$(cat "$root/rc")" = 1 ]'
-run_preflight 120 "$old" "$f56"
-check "P1 live min-free 80: 120 GiB free passes" '[ "$(cat "$root/rc")" = 0 ]'
+run_preflight 110 "$old" "$f56"
+check "P1 live min-free 80: 110 GiB free passes" '[ "$(cat "$root/rc")" = 0 ]'
 
-run_preflight 60 "$new" "$f56"
-check "P4 live min-free 24, hand-set floor 56: raised to 24 + 36 = 60 (P9), 60 GiB free passes" '[ "$(cat "$root/rc")" = 0 ] && grep -q "min_required_kib=$((60 * GiB_KIB))" "$root/out"'
-run_preflight 50 "$new" "$f56"
-check "P4 live min-free 24, floor 56: 50 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ]'
+run_preflight 50 "$new" "$f40"
+check "P4 live min-free 24, hand-set floor 40: raised to 24 + 26 = 50 (P9), 50 GiB free passes" '[ "$(cat "$root/rc")" = 0 ] && grep -q "min_required_kib=$((50 * GiB_KIB))" "$root/out"'
+run_preflight 49 "$new" "$f40"
+check "P4 live min-free 24, floor 40: 49 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ]'
 
 run_preflight 70 - "$f56"
-check "P2 no nix.conf: fails closed to 116 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "cannot read min-free" "$root/out" && grep -q "min_required_kib=$closed" "$root/out"'
+check "P2 no nix.conf: fails closed to 106 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "cannot read min-free" "$root/out" && grep -q "min_required_kib=$closed" "$root/out"'
 run_preflight 70 "max-free = 42949672960" "$f56"
-check "P2 nix.conf without min-free: fails closed to 116 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
+check "P2 nix.conf without min-free: fails closed to 106 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
 run_preflight 70 "min-free = lots" "$f56"
-check "P2 non-numeric min-free: fails closed to 116 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
+check "P2 non-numeric min-free: fails closed to 106 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
 
 run_preflight 40 "$old" DEPLOY_MIN_FREE_KIB=$((10 * GiB_KIB))
-check "P3 a hand-set 10 GiB floor stays guarded at 116 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
+check "P3 a hand-set 10 GiB floor stays guarded at 106 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
 
 # ---- P6 every free-space read fails closed ------------------------------------
 run_preflight 0 "$new" "$f60" FAKE_AVAIL_SEQ="garbage"
@@ -126,36 +128,38 @@ check "P6 a numeric reclaim to 70 GiB passes" '[ "$(cat "$root/rc")" = 0 ]'
 
 # ---- P7 the floor setting itself ------------------------------------------------
 run_preflight 70 "$new" DEPLOY_MIN_FREE_KIB=lots
-check "P7 non-numeric DEPLOY_MIN_FREE_KIB: 116 GiB and logged" '[ "$(cat "$root/rc")" = 1 ] && grep -q "DEPLOY_MIN_FREE_KIB" "$root/out" && grep -q "min_required_kib=$closed" "$root/out"'
+check "P7 non-numeric DEPLOY_MIN_FREE_KIB: 106 GiB and logged" '[ "$(cat "$root/rc")" = 1 ] && grep -q "DEPLOY_MIN_FREE_KIB" "$root/out" && grep -q "min_required_kib=$closed" "$root/out"'
 run_preflight 120 "$new" DEPLOY_MIN_FREE_KIB=lots
 check "P7 non-numeric DEPLOY_MIN_FREE_KIB: 120 GiB passes" '[ "$(cat "$root/rc")" = 0 ]'
 
 # ---- P8 numbers too long for the arithmetic, or octal-looking -----------------
 big=99999999999999999999
 run_preflight 70 "$new" DEPLOY_MIN_FREE_KIB=$big
-check "P8 a 20-digit DEPLOY_MIN_FREE_KIB: 116 GiB, 70 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
+check "P8 a 20-digit DEPLOY_MIN_FREE_KIB: 106 GiB, 70 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
 run_preflight 0 "$new" "$f60" FAKE_AVAIL_SEQ="$big"
 check "P8 a 20-digit free-space reading before the reclaim: refused" '[ "$(cat "$root/rc")" = 1 ] && grep -q "cannot read free space" "$root/out"'
 run_preflight 0 "$new" "$f60" FAKE_AVAIL_SEQ="$((10 * GiB_KIB)) $big"
 check "P8 a 20-digit free-space reading after the reclaim: refused" '[ "$(cat "$root/rc")" = 1 ] && grep -q "cannot read free space after the reclaim" "$root/out"'
 run_preflight 70 "min-free = 9223372036854775808" "$f60"
-check "P8 min-free 2^63 (wraps negative): fails closed to 116 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "cannot read min-free" "$root/out" && grep -q "min_required_kib=$closed" "$root/out"'
+check "P8 min-free 2^63 (wraps negative): fails closed to 106 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "cannot read min-free" "$root/out" && grep -q "min_required_kib=$closed" "$root/out"'
 run_preflight 70 "min-free = 99999999999999999999" "$f60"
-check "P8 a 20-digit min-free: fails closed to 116 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
-run_preflight 70 "min-free = 042949672960" "$f60"
-check "P8 min-free with a leading zero is decimal (40 GiB): floor 76 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "live_min_free_kib=41943040 min_required_kib=$((76 * GiB_KIB))" "$root/out"'
+check "P8 a 20-digit min-free: fails closed to 106 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "min_required_kib=$closed" "$root/out"'
+run_preflight 65 "min-free = 042949672960" "$f60"
+check "P8 min-free with a leading zero is decimal (40 GiB): floor 66 GiB" '[ "$(cat "$root/rc")" = 1 ] && grep -q "live_min_free_kib=41943040 min_required_kib=$((66 * GiB_KIB))" "$root/out"'
 run_preflight 70 "$new" DEPLOY_MIN_FREE_KIB=062914560
 check "P8 a floor with a leading zero is decimal (60 GiB): 70 GiB free passes" '[ "$(cat "$root/rc")" = 0 ] && grep -q "min_required_kib=62914560" "$root/out"'
 
 # ---- P9 the guard is the floor's terms over the live min-free ------------------
 run_preflight 65 "min-free = 42949672960" "$f60"
-check "P9 live min-free 40, floor 60: 65 GiB free is refused (floor 76)" '[ "$(cat "$root/rc")" = 1 ] && grep -q "live_min_free_kib=41943040 min_required_kib=$((76 * GiB_KIB))" "$root/out"'
-run_preflight 77 "min-free = 42949672960" "$f60"
-check "P9 live min-free 40: 77 GiB free passes" '[ "$(cat "$root/rc")" = 0 ]'
-run_preflight 61 "$new" "$f60"
-check "P9 live min-free 24: the floor stays 60 (24 + 36)" '[ "$(cat "$root/rc")" = 0 ] && grep -q "live_min_free_kib=25165824 min_required_kib=62914560" "$root/out"'
-run_preflight 59 "$new" "$f60"
-check "P9 live min-free 24: 59 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ]'
+check "P9 live min-free 40, floor 60: 65 GiB free is refused (floor 66)" '[ "$(cat "$root/rc")" = 1 ] && grep -q "live_min_free_kib=41943040 min_required_kib=$((66 * GiB_KIB))" "$root/out"'
+run_preflight 67 "min-free = 42949672960" "$f60"
+check "P9 live min-free 40: 67 GiB free passes" '[ "$(cat "$root/rc")" = 0 ]'
+run_preflight 51 "$new"
+check "P9 live min-free 24, default floor: 51 GiB free passes at floor 50 (24 + 26)" '[ "$(cat "$root/rc")" = 0 ] && grep -q "live_min_free_kib=25165824 min_required_kib=52428800" "$root/out"'
+run_preflight 49 "$new"
+check "P9 live min-free 24, default floor: 49 GiB free is refused" '[ "$(cat "$root/rc")" = 1 ] && grep -q "Low root disk headroom" "$root/out" && grep -q "min_required_kib=52428800" "$root/out"'
+run_preflight 0 "$new" FAKE_AVAIL_SEQ="$((49 * GiB_KIB)) $((51 * GiB_KIB))"
+check "P9 live min-free 24, default floor: 49 GiB rises to 51 after the reclaim and passes" '[ "$(cat "$root/rc")" = 0 ] && grep -q "Disk preflight ok after the reclaim" "$root/out"'
 
 echo "node-b-deploy-disk-preflight: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
