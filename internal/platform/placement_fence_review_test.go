@@ -189,7 +189,7 @@ func TestNoRouteLetsTheOldCopyObtainACredentialThatPassesTheFence(t *testing.T) 
 	head := f.seedHead(t, f.computerID)
 	f.place(t)
 	envelope, token := f.realize(t, "old")
-	pending, _, err := f.service.IssueComputerCredentialEnvelopeAdmitted(f.ctx, f.computerID, "pending", "issue-pending", 5*time.Minute, placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
+	pending, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "pending", "issue-pending", 5*time.Minute, placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,9 +214,9 @@ func TestNoRouteLetsTheOldCopyObtainACredentialThatPassesTheFence(t *testing.T) 
 	w := httptest.NewRecorder()
 	f.handler.HandleComputerCredentialRenew(w, r)
 	requireStaleRefusal(t, w, 1, 2)
-	// a host-side renewal is not a guest route and mints at the placement's own epoch
-	if _, err := f.service.RenewComputerCapability(f.ctx, f.computerID); err != nil {
-		t.Fatalf("host-side renewal: %v", err)
+	// there is no host-side renewal that reads the epoch from the placement
+	if _, err := f.service.RenewComputerCapabilityAt(f.ctx, f.computerID, 1); !isStale(err) {
+		t.Fatalf("a renewal at the old epoch: %v", err)
 	}
 	// issuance with the old admission
 	// (covered by TestIssueRouteBindsTheAdmittedEpochAndRefusesEveryMismatch)

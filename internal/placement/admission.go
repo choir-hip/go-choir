@@ -105,6 +105,28 @@ func AdmissionFromRequest(r *http.Request) (Admission, error) {
 	return Admission{Present: true, Epoch: n, Site: site}, nil
 }
 
+// CheckStart is THE predicate for "may a start on site S at this placement's
+// epoch be issued credentials": the placement is not removed, it names S, and
+// its state is placed (the owner) or moving (the source is still the owner
+// until the epoch swaps; a move never changes the source's epoch). A
+// recovering placement allows no start: it is being rebuilt, and credentials
+// are issued after it becomes placed. vmctl's gate (Admit), its credential
+// admission (admissionFor), home's mint check (CheckAdmission) and the
+// router's site-claim helpers all call it, so they cannot disagree. The
+// change entry has the table state x operation.
+func CheckStart(p Placement, site string) error {
+	if p.State == StateRemoved {
+		return &StaleEpochError{ComputerID: p.ComputerID, Presented: p.Epoch, Current: p.Epoch, Removed: true}
+	}
+	if p.SiteID != site {
+		return &SiteMismatchError{ComputerID: p.ComputerID}
+	}
+	if p.State != StatePlaced && p.State != StateMoving {
+		return &StartNotAllowedError{ComputerID: p.ComputerID, State: p.State}
+	}
+	return nil
+}
+
 // CheckAdmission is home's check before it mints. found is whether a placement
 // row exists. With an admission: the epoch must equal the placement's, the
 // site must be the placement's site, and the state must allow a start (placed,
@@ -127,13 +149,7 @@ func CheckAdmission(p Placement, found bool, adm Admission) error {
 	if adm.Epoch != p.Epoch {
 		return &StaleEpochError{ComputerID: p.ComputerID, Presented: adm.Epoch, Current: p.Epoch}
 	}
-	if adm.Site != p.SiteID {
-		return &SiteMismatchError{ComputerID: p.ComputerID}
-	}
-	if p.State != StatePlaced && p.State != StateMoving {
-		return &StartNotAllowedError{ComputerID: p.ComputerID, State: p.State}
-	}
-	return nil
+	return CheckStart(p, adm.Site)
 }
 
 // RefusalWire is the wire body of any refusal in this package, or the zero
@@ -170,4 +186,17 @@ func RefusalStatus(err error) int {
 		return http.StatusServiceUnavailable
 	}
 	return http.StatusForbidden
+}
+
+// Relayed reports a request that came through another site's relay (station
+// N2 sets X-Choir-Relayed-Site and -Guest on what it dials into home). The
+// routes that admit a credential, import one or move an epoch are for home's
+// own vmctl and refuse any such request, whatever else it carries.
+func Relayed(r *http.Request) bool {
+	for name := range r.Header {
+		if strings.HasPrefix(http.CanonicalHeaderKey(name), "X-Choir-Relay") {
+			return true
+		}
+	}
+	return false
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -278,5 +279,55 @@ func TestFenceAndAwaitAckErrors(t *testing.T) {
 	}
 	if !strings.Contains(ErrFenceNotAcknowledged.Error(), "must not continue") {
 		t.Fatal("the error does not tell the mover to stop")
+	}
+}
+
+// One predicate everywhere: the gate (every cold boot, deploy refresh,
+// recover and wake, through spawnClaimed), vmctl's credential admission and
+// home's mint check say the same thing for every state and site, and a
+// computer that is simply placed at epoch 1 on this host is never refused by
+// any of them (TestPlacementDeployRefreshChangesNoPlacement,
+// TestPlacementNamingAnotherSiteRefusesBootWakeAndRefresh and
+// TestPlacementEveryVMStartIsGatedOrPlacedFirst hold the operations).
+func TestStartPredicateIsTheSameForTheGateTheAdmissionAndHome(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
+	for i, tc := range []struct{ site, state string }{
+		{placement.HomeSiteID, placement.StatePlaced},
+		{placement.HomeSiteID, placement.StateMoving},
+		{placement.HomeSiteID, placement.StateRecovering},
+		{"node-a", placement.StatePlaced},
+		{"node-a", placement.StateMoving},
+		{"node-a", placement.StateRecovering},
+	} {
+		id := fmt.Sprintf("computer-pred-%d", i)
+		if _, _, err := f.store.Ensure(ctx, id, placement.HomeSiteID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id=$2, state=$3 WHERE computer_id=$1`, id, tc.site, tc.state); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := f.store.Get(ctx, id)
+		want := placement.CheckStart(p, placement.HomeSiteID)
+		_, gateErr := f.gate.Admit(ctx, id)
+		adm, admErr := f.reg.admissionFor(id)
+		if (want == nil) != (gateErr == nil) || (want == nil) != (admErr == nil) {
+			t.Fatalf("%s on %s: CheckStart=%v gate=%v admissionFor=%v", tc.state, tc.site, want, gateErr, admErr)
+		}
+		if want == nil {
+			if !adm.Present || adm.Epoch != p.Epoch || adm.Site != placement.HomeSiteID {
+				t.Fatalf("admission = %+v for %+v", adm, p)
+			}
+			if err := placement.CheckAdmission(p, true, adm); err != nil {
+				t.Fatalf("home refuses what vmctl admitted: %v", err)
+			}
+			// An old vmctl, with no admission, is served at epoch 1 when placed.
+			if tc.state == placement.StatePlaced {
+				if err := placement.CheckAdmission(p, true, placement.Admission{}); err != nil {
+					t.Fatalf("a placed epoch-1 computer refused with no admission: %v", err)
+				}
+			}
+		}
 	}
 }

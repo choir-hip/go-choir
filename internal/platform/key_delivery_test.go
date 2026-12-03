@@ -58,7 +58,7 @@ func TestRealizationKeyDelivery(t *testing.T) {
 
 	realize := func(id, realizationID string) (ComputerCredentialEnvelope, string) {
 		t.Helper()
-		envelope, _, err := service.MintComputerCredentialEnvelope(ctx, id, realizationID, "issue-"+realizationID, time.Now().UTC().Add(4*time.Minute))
+		envelope, _, err := testMint(ctx, service, id, realizationID, "issue-"+realizationID, time.Now().UTC().Add(4*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}

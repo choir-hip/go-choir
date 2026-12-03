@@ -25,6 +25,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/buildinfo"
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/owneract"
 	"github.com/yusefmosiah/go-choir/internal/routeledger"
 	"github.com/yusefmosiah/go-choir/internal/server"
@@ -66,6 +67,14 @@ var clientIdentityHeaders = []string{
 	"X-Choir-Platform-Operator",
 	"X-Choir-Lifecycle-Caller",
 	"X-Choir-Capsule",
+	// The epoch and site vmctl admitted for a credential (station P2): only
+	// home's own vmctl sets them, on loopback calls to the issuance routes.
+	// The public ingress carries none, and a relayed-site marker (station N2's
+	// ingress sets it on what it dials into home) is never the client's either.
+	placement.HeaderAdmittedEpoch,
+	placement.HeaderAdmittedSite,
+	"X-Choir-Relayed-Site",
+	"X-Choir-Relayed-Guest",
 }
 
 // proxyCarrierHeaders carry proxy-validated context from a handler to the

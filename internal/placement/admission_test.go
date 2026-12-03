@@ -120,3 +120,57 @@ func TestUnavailableAndMissingAreTypedAndDistinct(t *testing.T) {
 func CheckEpochForTest() error {
 	return CheckEpoch(Placement{ComputerID: "c", Epoch: 4, State: StatePlaced}, 2)
 }
+
+// CheckStart is the one predicate for "a start on site S at this epoch may be
+// issued credentials": placed and moving on the placement's own site, nothing
+// else.
+func TestCheckStartTable(t *testing.T) {
+	for _, tc := range []struct {
+		state, site string
+		want        string
+	}{
+		{StatePlaced, "node-b", ""},
+		{StateMoving, "node-b", ""},
+		{StateRecovering, "node-b", "state"},
+		{StateRemoved, "node-b", "stale"},
+		{StatePlaced, "node-a", "site"},
+		{StateMoving, "node-a", "site"},
+		{StateRecovering, "node-a", "site"},
+		{StateRemoved, "node-a", "stale"},
+	} {
+		p := Placement{ComputerID: "c", SiteID: "node-b", Epoch: 1, State: tc.state}
+		err := CheckStart(p, tc.site)
+		var stale *StaleEpochError
+		var site *SiteMismatchError
+		var state *StartNotAllowedError
+		got := ""
+		switch {
+		case err == nil:
+		case errors.As(err, &stale):
+			got = "stale"
+		case errors.As(err, &site):
+			got = "site"
+		case errors.As(err, &state):
+			got = "state"
+		}
+		if got != tc.want {
+			t.Errorf("%s on %s: %q, want %q", tc.state, tc.site, got, tc.want)
+		}
+		// Home's mint check agrees, for the admitted epoch and site.
+		adm := Admission{Present: true, Epoch: 1, Site: tc.site}
+		if (CheckAdmission(p, true, adm) == nil) != (tc.want == "") {
+			t.Errorf("CheckAdmission and CheckStart disagree for %s on %s", tc.state, tc.site)
+		}
+	}
+}
+
+func TestRelayedRequestsAreRecognised(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/x", nil)
+	if Relayed(r) {
+		t.Fatal("a plain request reads as relayed")
+	}
+	r.Header.Set("x-choir-relayed-site", "node-a")
+	if !Relayed(r) {
+		t.Fatal("a relayed request is not recognised")
+	}
+}

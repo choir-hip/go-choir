@@ -18,7 +18,7 @@ func TestArtifactGCLockDoesNotBlockCredentialIssuance(t *testing.T) {
 	defer service.artifactGCMu.Unlock()
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := service.MintComputerCredentialEnvelope(context.Background(), "computer-gcwindow", "realization-gc", "issue-gc", time.Now().UTC().Add(4*time.Minute))
+		_, _, err := testMint(context.Background(), service, "computer-gcwindow", "realization-gc", "issue-gc", time.Now().UTC().Add(4*time.Minute))
 		done <- err
 	}()
 	select {

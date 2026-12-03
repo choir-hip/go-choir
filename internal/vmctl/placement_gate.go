@@ -184,13 +184,19 @@ func (g *StorePlacementGate) Admit(ctx context.Context, computerID string) (plac
 	case err != nil:
 		return placement.Placement{}, fmt.Errorf("%w: %v", errPlacementUnavailable, err)
 	}
-	switch {
-	case p.State == placement.StateRemoved:
-		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement is removed (epoch %d)", p.Epoch)}
-	case p.SiteID != g.siteID:
-		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement names site %s at epoch %d; this host is %s", p.SiteID, p.Epoch, g.siteID)}
-	case p.State == placement.StateRecovering:
-		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement at epoch %d is recovering", p.Epoch)}
+	// The one predicate (placement.CheckStart), worded for this host.
+	if err := placement.CheckStart(p, g.siteID); err != nil {
+		var site *placement.SiteMismatchError
+		var start *placement.StartNotAllowedError
+		switch {
+		case p.State == placement.StateRemoved:
+			return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement is removed (epoch %d)", p.Epoch)}
+		case errors.As(err, &site):
+			return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement names site %s at epoch %d; this host is %s", p.SiteID, p.Epoch, g.siteID)}
+		case errors.As(err, &start):
+			return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: fmt.Sprintf("its placement at epoch %d is %s", p.Epoch, p.State)}
+		}
+		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: err.Error()}
 	}
 	return p, nil
 }

@@ -994,7 +994,12 @@ func isAuthorizedCredentialCaller(r *http.Request) bool {
 	// Loopback, marker, then the host-internal credential: the credential
 	// and operator routes mint and import gateway identities
 	// (docs/problems/loopback-is-a-credential-2026-10-14.md).
-	return isLocalhost(r) && strings.EqualFold(strings.TrimSpace(r.Header.Get(internalCallerHeader)), "true") && hostauth.Authorize(r)
+	//
+	// A request that came through another site's relay (station N2 marks what
+	// it dials into home) is refused here whatever else it carries: these
+	// routes, which include the admission an issue is bound to and the epoch
+	// push, are for home's own vmctl.
+	return isLocalhost(r) && !placement.Relayed(r) && strings.EqualFold(strings.TrimSpace(r.Header.Get(internalCallerHeader)), "true") && hostauth.Authorize(r)
 }
 
 // writeGatewayJSON writes a JSON response.

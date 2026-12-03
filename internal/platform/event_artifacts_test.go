@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -289,7 +290,7 @@ func TestPrivatePayloadAppendCompletesDirectedCommitmentGraph(t *testing.T) {
 		MaterializationReceiptDigest: platformTestDigest('1'), VerifierCertificateDigest: computerevent.DigestBytes(verifierJSON),
 		VerifierCertificate: verifierResponse, VerifierTrustBootstrap: true, ReducerVersion: head.ReducerVersion,
 		VMLocalContentWitness: platformTestWitness("choir"),
-		FrontendIdentity: selfdevprotocol.FrontendIdentity{Digest: platformTestDigest('c'), Derivation: selfdevprotocol.FrontendDerivationExplicit},
+		FrontendIdentity:      selfdevprotocol.FrontendIdentity{Digest: platformTestDigest('c'), Derivation: selfdevprotocol.FrontendDerivationExplicit},
 	}
 	checkpointBody, err := computerevent.CanonicalJSON(checkpointRequest)
 	if err != nil {
@@ -487,8 +488,8 @@ func TestCredentialEnvelopeExchangeSupportsPrepareRetryThenRefusesConsumedReplay
 	store, root := openTestPlatformStore(t)
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	envelope, _, err := service.MintComputerCredentialEnvelope(
-		context.Background(), "computer-replay", "realization-replay", "issue-replay", now.Add(4*time.Minute),
+	envelope, _, err := testMint(
+		context.Background(), service, "computer-replay", "realization-replay", "issue-replay", now.Add(4*time.Minute),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -551,8 +552,8 @@ func TestCredentialEnvelopeExchangeAcceptsCurrentSignerAfterComputerGenesis(t *t
 	); err != nil {
 		t.Fatal(err)
 	}
-	envelope, _, err := service.MintComputerCredentialEnvelope(
-		t.Context(), "computer-established", "realization-established", "issue-established", now.Add(4*time.Minute),
+	envelope, _, err := testMint(
+		t.Context(), service, "computer-established", "realization-established", "issue-established", now.Add(4*time.Minute),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -601,7 +602,10 @@ func TestBootstrapControlKeyResolverTrustsCurrentSignerAfterGenesis(t *testing.T
 func TestCapabilityRenewalReturnsCurrentAndPostRevocationPair(t *testing.T) {
 	store, root := openTestPlatformStore(t)
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
-	result, err := service.RenewComputerCapability(context.Background(), "computer-renew")
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew", placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.RenewComputerCapabilityAt(context.Background(), "computer-renew", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,6 +636,9 @@ func TestCapabilityRenewalReturnsCurrentAndPostRevocationPair(t *testing.T) {
 
 func TestCredentialRenewalRequiresAppendAuthority(t *testing.T) {
 	store, root := openTestPlatformStore(t)
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew-scope", placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	handler := NewHandler(service)
@@ -663,6 +670,9 @@ func TestCredentialRenewalRequiresAppendAuthority(t *testing.T) {
 
 func TestCredentialRenewalAcceptsRecentlyExpiredCapability(t *testing.T) {
 	store, root := openTestPlatformStore(t)
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew-grace", placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	handler := NewHandler(service)
