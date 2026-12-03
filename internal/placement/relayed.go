@@ -122,3 +122,13 @@ func (s *Store) ResolveRelayed(ctx context.Context, site, address string) (SiteG
 	}
 	return g, nil
 }
+
+// dropSiteGuests forgets the addresses bound to a removed computer: the rows
+// name an owner and a desktop, and a removed computer binds nothing anyway
+// (ResolveRelayed asks the placement).
+func (s *Store) dropSiteGuests(ctx context.Context, computerID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ?`, computerID); err != nil {
+		return fmt.Errorf("placement: forget the site guests of %s: %w", computerID, err)
+	}
+	return nil
+}

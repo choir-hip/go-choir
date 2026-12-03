@@ -411,12 +411,15 @@ func (s *Store) Remove(ctx context.Context, computerID string) error {
 	for attempt := 0; attempt < 5; attempt++ {
 		cur, err := s.Get(ctx, computerID)
 		if errors.Is(err, ErrNotFound) || (err == nil && cur.State == StateRemoved) {
-			return nil
+			return s.dropSiteGuests(ctx, computerID)
 		}
 		if err != nil {
 			return err
 		}
 		_, err = s.cas(ctx, computerID, cur.Epoch, cur.SiteID, StateRemoved, "", "removed")
+		if err == nil {
+			return s.dropSiteGuests(ctx, computerID)
+		}
 		if !errors.Is(err, ErrStale) {
 			return err
 		}

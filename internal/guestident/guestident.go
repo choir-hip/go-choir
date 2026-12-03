@@ -223,6 +223,22 @@ func FromContext(ctx context.Context) (Identity, bool) {
 	return id, ok
 }
 
+// RequestContext is r's context carrying its identity: the one Middleware
+// stored, else the one Resolve answers now. A check that has only a context
+// (the epoch fence's site check) takes it from here when it can reach the
+// request, so it does not depend on the wrapper having run; a request whose pair
+// does not resolve carries none (the wrapper refuses it, and a caller that
+// reached a handler without the wrapper gets no relayed standing).
+func RequestContext(r *http.Request) context.Context {
+	if _, ok := FromContext(r.Context()); ok {
+		return r.Context()
+	}
+	if id, err := Resolve(r); err == nil {
+		return WithIdentity(r.Context(), id)
+	}
+	return r.Context()
+}
+
 // Middleware resolves every request once, refuses a forged or malformed pair
 // with a typed 403 before any route runs, and stores the identity in the
 // request context for the checks that have only a context (the epoch fence's

@@ -3,6 +3,9 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/guestident"
@@ -51,5 +54,23 @@ func TestNewServerResolvesTheRelayedIdentityForEveryRoute(t *testing.T) {
 	s.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("a forged pair at /health: %d", w.Code)
+	}
+}
+
+// Every service that decides who a guest is is built on NewServer, which wraps
+// it in the resolver. A service that built its own http.Server would skip the
+// refusal of a forged pair and the identity the fence reads from the context.
+func TestEveryGuestFacingServiceIsBuiltOnNewServer(t *testing.T) {
+	for _, svc := range []string{"corpusd", "gateway", "vmctl", "proxy", "maild"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "cmd", svc, "main.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "server.NewServer(") {
+			t.Errorf("cmd/%s does not build its server with server.NewServer", svc)
+		}
+		if strings.Contains(string(b), "http.Server{") {
+			t.Errorf("cmd/%s builds an http.Server of its own", svc)
+		}
 	}
 }

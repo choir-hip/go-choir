@@ -137,6 +137,11 @@ var tapeKeptComputerTables = []string{
 	"computer_version_route_slots",
 	// vmctl's: the placement and its tombstone are never purged here.
 	"placements",
+	// vmctl's: the guest address a computer was bound to on a site (station
+	// R1). No content; vmctl deletes a computer's rows when it removes the
+	// computer (placement.Store.Remove), and a binding never outlives its
+	// placement's epoch.
+	"site_guests",
 }
 
 // TapeSweepClassCounts is the files, bytes and rows of one class: a tape

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/keyescrow"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
@@ -77,7 +78,7 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	ctx := r.Context()
+	ctx := guestident.RequestContext(r)
 	current, err := h.service.store.currentCredentialIssuance(ctx, input.ComputerID)
 	if err != nil {
 		writeFenceRefusal(w, placement.Unavailable(err))
