@@ -73,6 +73,11 @@ var (
 	ErrAlreadyPlaced = errors.New("the computer is already placed on the target site")
 	// ErrComputerBusy: the guest refused the planned restart (it is working).
 	ErrComputerBusy = errors.New("the computer is busy; the move waits for it to be idle")
+	// ErrMoveStuck: the computer's row says its last move is stuck; the resolver
+	// finishes it, a new move does not start over it.
+	ErrMoveStuck = errors.New("the computer's last move is stuck: it is finished first")
+	// errUnverifiable: nothing could be compared, so nothing is accepted.
+	errUnverifiable = errors.New("the image on the target cannot be compared with the source's")
 	// ErrPreflight: the target cannot take the computer.
 	ErrPreflight = errors.New("the target site cannot take the computer")
 )
@@ -400,7 +405,28 @@ func newMoveID() string {
 // The row's reason carries what a decision about the move needs without any
 // receipt: "move:<id> head:<tape head before>" while moving; a rollback adds
 // " rolled back target:<site>".
-func movingReason(id, head string) string { return "move:" + id + " head:" + head }
+func movingReason(id, head string) string { return "move:" + id + " head:" + encodeHead(head) }
+
+// An empty tape head is a head ("recorded and empty"), not the absence of one:
+// it is stored as "@empty", and a row with no head field at all has none.
+func encodeHead(h string) string {
+	if h == "" {
+		return "@empty"
+	}
+	return h
+}
+
+// reasonHead is the tape head a row's reason recorded, and whether it recorded one.
+func reasonHead(reason string) (string, bool) {
+	v := reasonField(reason, "head")
+	switch v {
+	case "":
+		return "", false
+	case "@empty":
+		return "", true
+	}
+	return v, true
+}
 
 func reasonField(reason, key string) string {
 	for _, f := range strings.Fields(reason) {
@@ -447,6 +473,9 @@ func (m *Mover) Move(ctx context.Context, req MoveRequest) (MoveReceipt, error) 
 		return MoveReceipt{}, fmt.Errorf("find computer: %w", err)
 	}
 	run := &moveRun{m: m, c: c, req: req, row: p}
+	if p.Stuck != "" {
+		return MoveReceipt{}, fmt.Errorf("%w (%s)", ErrMoveStuck, p.Stuck)
+	}
 	switch p.State {
 	case placement.StatePlaced:
 		if p.SiteID == req.TargetSite {
@@ -557,6 +586,11 @@ func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
 		}
 		r.sourceStopped = true
 		r.rc.ImageBytes = img.Size
+		// The intent is in the row BEFORE the image goes aside: whatever crashes
+		// after this, on whichever host, the resolver finds the aside from the row.
+		if err := m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, placement.StatePlaced, placement.StuckAsidePending); err != nil {
+			return "", fmt.Errorf("record the intent to move the image aside: %w", err)
+		}
 		// Rule 3: once the source is proven down its image leaves the name every
 		// start opens, BEFORE the checksum, under a name carrying the move epoch (a
 		// move's write of the row bumps the epoch by exactly one). No start, however
@@ -612,6 +646,11 @@ func (r *moveRun) fresh(ctx context.Context) (MoveReceipt, error) {
 		}
 		return "", nil
 	}); err != nil {
+		if errors.Is(err, placement.ErrStale) {
+			// Another vmctl wrote the row first (a deploy overlap): the winner owns
+			// the computer and its image; the loser touches nothing.
+			return MoveReceipt{}, fmt.Errorf("%w: another vmctl wrote the placement first", ErrMoveInFlight)
+		}
 		// A row that was not written is as it was: put the source back up.
 		return r.fail(ctx, StepMarkMoving, err, r.row.State != placement.StateMoving)
 	}
@@ -667,6 +706,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		p.TargetSiteID, p.SiteID = r.rc.Target, r.rc.Source
 	}
 	size := r.rc.ImageBytes
+	completed := false
 
 	// A target that already runs the computer healthily at this epoch has
 	// passed d to f (a resume after a crash between f and g). Its image is
@@ -675,6 +715,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	if cur, err := m.Store.Get(ctx, p.ComputerID); err == nil && cur.State == placement.StatePlaced && cur.SiteID == p.TargetSiteID && cur.Epoch == p.Epoch {
 		// The completion is already committed (a rollback that lost the race
 		// finishes forward here): nothing before it is done again.
+		completed = true
 		if st, serr := r.dst.Status(ctx, r.c, p.Epoch); serr != nil || !r.targetRunning(st, p) {
 			r.rc.Warnings = append(r.rc.Warnings, "the move was completed and the target is not known to be running: it starts by request")
 		}
@@ -682,9 +723,6 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		if size == 0 {
 			size = st.Image.Size
 			r.rc.ImageBytes = size
-		}
-		if err := r.verifyTargetImage(ctx, st, p, size); err != nil {
-			return r.fail(ctx, StepStart, err, false)
 		}
 		r.rc.TargetBootEpoch = st.BootEpoch
 	} else {
@@ -712,6 +750,27 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		}
 	}
 
+	// The target's image is compared with the source's on EVERY path, after the
+	// target's start and before the completion: running and healthy is not the
+	// right image, and an empty checksum matches nothing. A comparison that
+	// cannot be made leaves the move stuck (the target is left running); a
+	// difference is a failed start.
+	if !completed {
+		st, serr := r.dst.Status(ctx, r.c, p.Epoch)
+		if serr != nil {
+			err := fmt.Errorf("the target's image cannot be read before the completion: %w", serr)
+			r.stick(ctx, placement.StuckTargetUnproven, err)
+			return MoveReceipt{}, &MoveFailure{Step: StepComplete, Err: err, Stuck: true}
+		}
+		if verr := r.verifyTargetImage(ctx, st, p, size); verr != nil {
+			if errors.Is(verr, errUnverifiable) {
+				r.stick(ctx, placement.StuckTargetUnproven, verr)
+				return MoveReceipt{}, &MoveFailure{Step: StepComplete, Err: verr, Stuck: true}
+			}
+			return r.fail(ctx, StepStart, verr, false)
+		}
+	}
+
 	// g: complete (placed on the target at the same epoch), push to the gateway.
 	//
 	// THE RULE, stated once: a move is rolled back only while the target is
@@ -723,7 +782,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	if err := r.step(StepComplete, func() (string, error) {
 		var last error
 		for attempt := 0; attempt < 5; attempt++ {
-			done, last = m.Store.CompleteMove(ctx, p.ComputerID, p.Epoch, p.TargetSiteID, "move:"+r.rc.MoveID+" done source:"+r.rc.Source, "")
+			done, last = m.Store.CompleteMove(ctx, p.ComputerID, p.Epoch, p.TargetSiteID, "move:"+r.rc.MoveID+" done source:"+r.rc.Source, placement.StuckSupersedePending)
 			if last == nil {
 				r.row = done
 				r.rc.EpochFinal = done.Epoch
@@ -754,7 +813,16 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	}
 
 	// From here the move is done; the rest is bookkeeping and cannot undo it.
-	if err := r.step(StepSupersede, func() (string, error) { return "", r.src.Supersede(ctx, r.c, p.Epoch) }); err != nil {
+	if err := r.step(StepSupersede, func() (string, error) {
+		if err := r.src.Supersede(ctx, r.c, p.Epoch); err != nil {
+			return "", err
+		}
+		// Done: the row no longer says a supersede is pending.
+		if serr := m.Store.SetStuck(ctx, r.c.ComputerID, r.row.Epoch, placement.StatePlaced, ""); serr != nil {
+			m.logf("<3>the supersede mark of %s could not be cleared: %v", r.c.ComputerID, serr)
+		}
+		return "", nil
+	}); err != nil {
 		if r.crashed {
 			return MoveReceipt{}, err
 		}
@@ -819,12 +887,12 @@ func (r *moveRun) verifyTargetImage(ctx context.Context, st EndpointStatus, p pl
 	}
 	want := r.rc.ImageSHA256Source
 	if want == "" {
-		if sha, err := r.src.Checksum(ctx, r.c, p.Epoch); err == nil {
-			want, r.rc.ImageSHA256Source = sha, sha
-		} else {
-			r.rc.Warnings = append(r.rc.Warnings, "the source image could not be read to compare with the target's: "+err.Error())
-			return nil // the target's image was verified by checksum on arrival, for this epoch
+		sha, err := r.src.Checksum(ctx, r.c, p.Epoch)
+		if err != nil || sha == "" {
+			// Nothing to compare with: nothing is accepted.
+			return fmt.Errorf("%w: the source's checksum is not in the journal and cannot be read: %v", errUnverifiable, err)
 		}
+		want, r.rc.ImageSHA256Source = sha, sha
 	}
 	if img.SHA256 != want {
 		return fmt.Errorf("the image on the target (%s) is not the source's (%s)", img.SHA256, want)
@@ -835,11 +903,20 @@ func (r *moveRun) verifyTargetImage(ctx context.Context, st EndpointStatus, p pl
 // copyImage copies the image in chunks, from where the target says it is. The
 // chunk loop is the only place that moves bytes; it logs its progress.
 func (r *moveRun) copyImage(ctx context.Context, epoch, size int64) (string, error) {
+	// An empty checksum matches nothing: the source's, if the journal lost it, is
+	// read from the held image before the first byte is written.
+	if r.rc.ImageSHA256Source == "" {
+		sha, err := r.src.Checksum(ctx, r.c, r.row.Epoch)
+		if err != nil || sha == "" {
+			return "", fmt.Errorf("the source checksum is needed before the copy and cannot be read: %v", err)
+		}
+		r.rc.ImageSHA256Source = sha
+	}
 	have, err := r.dst.ImageReceived(ctx, r.c, epoch, size)
 	if err != nil {
 		return "", fmt.Errorf("target image state: %w", err)
 	}
-	if st, serr := r.dst.Status(ctx, r.c, r.row.Epoch); serr == nil && st.Image.Present && st.Image.Epoch == epoch && st.Image.SHA256 == r.rc.ImageSHA256Source && st.Image.Size == size {
+	if st, serr := r.dst.Status(ctx, r.c, r.row.Epoch); serr == nil && st.Image.Present && st.Image.Epoch == epoch && st.Image.SHA256 != "" && st.Image.SHA256 == r.rc.ImageSHA256Source && st.Image.Size == size {
 		return "image already verified on the target", nil // a resume after the copy
 	}
 	// The source must still be at rest and unchanged: between the quiesce and
@@ -850,7 +927,7 @@ func (r *moveRun) copyImage(ctx context.Context, epoch, size int64) (string, err
 	}
 	if now, err := r.src.Checksum(ctx, r.c, r.row.Epoch); err != nil {
 		return "", fmt.Errorf("checksum the source again: %w", err)
-	} else if r.rc.ImageSHA256Source != "" && now != r.rc.ImageSHA256Source {
+	} else if now != r.rc.ImageSHA256Source {
 		return "", fmt.Errorf("the source image changed after the quiesce")
 	}
 	resumed := have
@@ -1037,7 +1114,7 @@ func (r *moveRun) fail(ctx context.Context, step string, cause error, restartOnl
 // receipt that cannot be saved loses nothing.
 func (r *moveRun) stick(ctx context.Context, kind string, err error) {
 	row := r.row
-	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil {
+	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil && cur.Epoch >= row.Epoch {
 		row = cur
 	}
 	if serr := r.m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, row.State, kind); serr != nil {
@@ -1072,12 +1149,15 @@ func (r *moveRun) rollback(ctx context.Context) (bool, error) {
 			r.stick(ctx, placement.StuckTargetUnproven, err)
 			return false, err
 		}
-		reason := rollbackReason(r.rc.MoveID, reasonField(cur.Reason, "head"), r.rc.Target)
+		head, headRecorded := reasonHead(cur.Reason)
+		reason := rollbackReason(r.rc.MoveID, head, headRecorded, r.rc.Target)
 		switch {
 		case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Target && cur.Epoch == r.row.Epoch:
 			r.row = cur
 			return false, errMoveCompleted
-		case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Source && reasonField(cur.Reason, "rolled") == "back" && moveIDOf(cur.Reason) == r.rc.MoveID:
+		case cur.State == placement.StatePlaced && cur.SiteID == r.rc.Source && reasonField(cur.Reason, "rolled") == "back" && reasonField(cur.Reason, "target") == r.rc.Target && cur.Epoch == r.row.Epoch+1:
+			// The claim is already written (keyed on the row, not on a move id: a
+			// resumer with a lost receipt has none): go on from it.
 			r.row = cur
 			return true, r.finishRollback(ctx)
 		case cur.State == placement.StateMoving && cur.TargetSiteID == r.rc.Target && cur.SiteID == r.rc.Source:
@@ -1087,16 +1167,22 @@ func (r *moveRun) rollback(ctx context.Context) (bool, error) {
 			r.stick(ctx, placement.StuckTargetUnproven, err)
 			return false, err
 		}
-		// 2: the tape.
-		if want := reasonField(cur.Reason, "head"); want != "" {
-			head, herr := m.Tape.Head(ctx, r.c)
+		// 2: the tape. A rollback with no recorded head has nothing to compare and
+		// is refused, not allowed; a recorded EMPTY head is compared like any.
+		if !headRecorded {
+			err := errors.New("no tape head was recorded for this move: a rollback cannot tell whether the target appended")
+			r.stick(ctx, placement.StuckTapeAhead, err)
+			return false, err
+		}
+		{
+			now, herr := m.Tape.Head(ctx, r.c)
 			if herr != nil {
 				err := fmt.Errorf("the tape head cannot be read: %w", herr)
 				r.stick(ctx, placement.StuckTargetUnproven, err)
 				return false, err
 			}
-			if head != want {
-				err := &tapeAheadError{before: want, now: head}
+			if now != head {
+				err := &tapeAheadError{before: head, now: now}
 				r.stick(ctx, placement.StuckTapeAhead, err)
 				return false, err
 			}
@@ -1123,8 +1209,12 @@ func (r *moveRun) rollback(ctx context.Context) (bool, error) {
 	return false, err
 }
 
-func rollbackReason(moveID, head, target string) string {
-	return "move:" + moveID + " rolled:back head:" + head + " target:" + target
+func rollbackReason(moveID, head string, headRecorded bool, target string) string {
+	h := ""
+	if headRecorded {
+		h = " head:" + encodeHead(head)
+	}
+	return "move:" + moveID + " rolled:back" + h + " target:" + target
 }
 
 // finishRollback is everything after the claim, each step idempotent, run by
@@ -1161,7 +1251,15 @@ func (r *moveRun) finishRollback(ctx context.Context) error {
 	if ackErr != nil {
 		return fail(fmt.Errorf("the row is placed on the source at epoch %d, the gateway has not acknowledged it, and the source is NOT restarted: %w", row.Epoch, ackErr))
 	}
-	if want := reasonField(row.Reason, "head"); want != "" {
+	// The head that decides the direction is read HERE, after the target is
+	// proven down and fenced: nothing can append after it.
+	want, recorded := reasonHead(row.Reason)
+	if !recorded {
+		err := errors.New("no tape head was recorded for this move: the source is not restarted")
+		r.stick(ctx, placement.StuckTapeAhead, err)
+		return err
+	}
+	{
 		head, herr := m.Tape.Head(ctx, r.c)
 		if herr != nil {
 			return fail(fmt.Errorf("the tape head cannot be read: %w", herr))
@@ -1196,7 +1294,14 @@ func (r *moveRun) bringUpSource(ctx context.Context, row placement.Placement) er
 			return fmt.Errorf("put the source image back: %w", err)
 		}
 	}
-	return r.restartSource(ctx, row)
+	if err := r.restartSource(ctx, row); err != nil {
+		return err
+	}
+	// An intent that the image would go aside is over once the source runs again.
+	if cur, err := r.m.Store.Get(ctx, r.c.ComputerID); err == nil && cur.State == placement.StatePlaced && cur.Epoch == row.Epoch && cur.Stuck == placement.StuckAsidePending {
+		_ = r.m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, placement.StatePlaced, "")
+	}
+	return nil
 }
 
 // restartSource starts the computer on the source under the row as it stands
@@ -1241,65 +1346,11 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 
 // ---- boot recovery and the resolver: per computer, rows only (rule 4) ---------
 
-// RecoverOnBoot is ResolveStuck with the boot deadline, plus the sweep for an
-// image a move left aside on this host. It starts one goroutine per computer and
+// RecoverOnBoot is ResolveStuck with the boot deadline. It starts one goroutine per computer and
 // waits for them (the caller runs it in the background; it never delays
 // vmctl's start).
 func (m *Mover) RecoverOnBoot(ctx context.Context) error {
-	m.sweepAside(ctx)
 	return m.resolve(ctx, m.recoverDeadline())
-}
-
-// sweepAside finds, from the rows, what became of every image aside on this
-// host: the move never wrote its row (restore and bring the source up), was
-// rolled back (the stuck row's resolver owns it), completed (supersede it), or
-// is in flight (leave it).
-func (m *Mover) sweepAside(ctx context.Context) {
-	if m.HomeSite == "" {
-		return
-	}
-	rows, err := m.Store.List(ctx)
-	if err != nil {
-		return
-	}
-	for _, p := range rows {
-		if p.SiteID != m.HomeSite && p.TargetSiteID != m.HomeSite {
-			if p.State != placement.StatePlaced {
-				continue
-			}
-		}
-		c, err := m.Computer(ctx, p.ComputerID)
-		if err != nil {
-			continue
-		}
-		ep, err := m.Endpoints(m.HomeSite)
-		if err != nil {
-			continue
-		}
-		st, err := ep.Status(ctx, c, p.Epoch)
-		if err != nil || st.Image.Moved == 0 {
-			continue
-		}
-		if !m.begin(p.ComputerID) {
-			continue
-		}
-		n := st.Image.Moved
-		switch {
-		case p.State == placement.StateMoving && p.Epoch == n:
-			// in flight: the resolver decides
-		case p.State == placement.StatePlaced && p.SiteID == m.HomeSite && p.Epoch == n-1:
-			// the move that put the image aside never wrote its row
-			run := &moveRun{m: m, c: c, row: p, rc: MoveReceipt{ComputerID: c.ComputerID, Source: m.HomeSite}, src: ep}
-			if err := run.bringUpSource(ctx, p); err != nil {
-				m.logf("<3>the image of %s was aside for a move that never started and could not be put back: %v", c.ComputerID, err)
-			}
-		case p.State == placement.StatePlaced && p.SiteID != m.HomeSite && p.Epoch == n:
-			if err := ep.Supersede(ctx, c, n); err != nil {
-				m.logf("<3>the image of %s left behind by a completed move could not be marked superseded: %v", c.ComputerID, err)
-			}
-		}
-		m.end(p.ComputerID)
-	}
 }
 
 func (m *Mover) resolveDeadline() time.Duration {
@@ -1378,6 +1429,10 @@ func (m *Mover) resolve(ctx context.Context, wait time.Duration) error {
 			run(p.ComputerID, func() error { return m.resolveOne(ctx, p, wait) })
 		case p.State == placement.StatePlaced && p.Stuck == placement.StuckRollbackPending:
 			run(p.ComputerID, func() error { return m.resolvePlaced(ctx, p) })
+		case p.State == placement.StatePlaced && p.Stuck == placement.StuckAsidePending:
+			run(p.ComputerID, func() error { return m.resolveAside(ctx, p) })
+		case p.State == placement.StatePlaced && p.Stuck == placement.StuckSupersedePending:
+			run(p.ComputerID, func() error { return m.resolveSupersede(ctx, p) })
 		case p.Stuck != "":
 			m.logf("<3>COLD-MOVE-STUCK computer=%s kind=%s state=%s epoch=%d: needs an operator", p.ComputerID, p.Stuck, p.State, p.Epoch)
 		}
@@ -1418,7 +1473,7 @@ func (m *Mover) resolveOne(ctx context.Context, p placement.Placement, wait time
 		return err
 	}
 	run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: p.TargetSiteID,
-		EpochBefore: p.Epoch - 1, EpochMoving: p.Epoch, HeadBefore: reasonField(p.Reason, "head"), StartedAt: m.now()}
+		EpochBefore: p.Epoch - 1, EpochMoving: p.Epoch, HeadBefore: func() string { h, _ := reasonHead(p.Reason); return h }(), StartedAt: m.now()}
 	if prev, ok, _ := m.receiptsLoad(c.ComputerID); ok && prev.MoveID == run.rc.MoveID {
 		run.rc = prev
 	}
@@ -1474,4 +1529,48 @@ func (m *Mover) RunResolver(ctx context.Context, interval time.Duration) {
 			}
 		}
 	}
+}
+
+// resolveAside finishes a move that put the source's image aside and never wrote
+// its row (the intent is in the row, on whichever site holds the image): the
+// image goes back and the source runs.
+func (m *Mover) resolveAside(ctx context.Context, p placement.Placement) error {
+	c, err := m.Computer(ctx, p.ComputerID)
+	if err != nil {
+		return err
+	}
+	ep, err := m.Endpoints(p.SiteID)
+	if err != nil {
+		return err
+	}
+	run := &moveRun{m: m, c: c, row: p, src: ep, rc: MoveReceipt{ComputerID: c.ComputerID, Source: p.SiteID, StartedAt: m.now()}}
+	if err := run.bringUpSource(ctx, p); err != nil {
+		m.logf("<3>COLD-MOVE-STUCK computer=%s kind=%s: the image aside for a move that never started could not be put back: %v", c.ComputerID, p.Stuck, err)
+		return err
+	}
+	return nil
+}
+
+// resolveSupersede finishes a completed move whose source image was not marked
+// superseded: the source is named in the row's reason.
+func (m *Mover) resolveSupersede(ctx context.Context, p placement.Placement) error {
+	c, err := m.Computer(ctx, p.ComputerID)
+	if err != nil {
+		return err
+	}
+	source := reasonField(p.Reason, "source")
+	if source == "" {
+		err := errors.New("the row names no source for the supersede it is finishing")
+		m.logf("<3>%v", err)
+		return err
+	}
+	ep, err := m.Endpoints(source)
+	if err != nil {
+		return err
+	}
+	if err := ep.Supersede(ctx, c, p.Epoch); err != nil {
+		m.logf("<3>COLD-MOVE-STUCK computer=%s kind=%s: the image left behind on %s is still not marked superseded: %v", c.ComputerID, p.Stuck, source, err)
+		return err
+	}
+	return m.Store.SetStuck(ctx, c.ComputerID, p.Epoch, placement.StatePlaced, "")
 }

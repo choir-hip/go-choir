@@ -60,7 +60,12 @@ zero).
 | `complete_pending` | `moving` | the target runs the computer and the completion cannot be written | retries the completion (the target is never stopped for this) | fix the control database or the gateway |
 | `tape_ahead` | `moving`, or `placed` after the claim | the tape head moved since the quiesce: the target appended, so the source must not run | none: it needs a person | decide which copy is the computer: finish forward (the target is the copy; repeat the move request) or, knowing the target's appends are to be discarded, clear by hand |
 | `rollback_pending` | `placed` on the source | the claim is written; the target is not yet proven down, or the gateway has not acknowledged, or the image is not back, or the source is not yet running | does each remaining step again (target stopped and proven down, acknowledgement, image restored, source started) | find what blocks the step the log names (a process the host cannot account for, the gateway); the source starts by itself |
-| `no_target` | `moving` | a row from before targets were recorded | none | resolve by hand |
+| `no_target` | `moving` | a row from before targets were recorded (none exists today: every placement is `placed` at epoch 1) | none | resolve by hand |
+| `aside_pending` | `placed` | the move's intent to put the source image aside is recorded, and no move wrote its row (a crash in the preparation, on any site) | puts the image back and restarts the source | none needed |
+| `supersede_pending` | `placed` on the target | the move completed and the image it left on the source is not yet marked superseded (its name is `data.img.moved-<epoch>` until then) | marks it superseded, from the row (the source is named in its reason) | make the source's host answer |
+
+A new move is refused over any row that says stuck (`ErrMoveStuck`): the resolver
+finishes the old one first, and no one repeats a request to resume it.
 
 The order of a rollback is fixed: the guarded row write first (placed on the
 source at the next epoch: it fences the target and makes a completion

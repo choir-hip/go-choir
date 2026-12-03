@@ -310,27 +310,6 @@ func TestCompletingForwardChecksTheTargetsImageNotJustThatItRuns(t *testing.T) {
 	}
 }
 
-func TestAHealthyTargetIsNotUndoneBecauseTheSourceOrTheJournalIsLost(t *testing.T) {
-	w := newMoveWorld(t)
-	w.mover.hook = crashAt(StepStart)
-	if _, err := w.move(); !errors.Is(err, errCrashed) {
-		t.Fatal(err)
-	}
-	_ = os.RemoveAll(filepath.Join(w.dir, "receipts")) // the journal is lost
-	we := w.wrap(placement.HomeSiteID, w.home)
-	we.checksumErr, we.statusErr = errors.New("source unreachable"), errors.New("source unreachable")
-	rc, err := w.newMover().Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a"})
-	if err != nil {
-		t.Fatalf("resume with the source unreadable = %v", err)
-	}
-	if p := w.row(); p.SiteID != "node-a" || p.State != placement.StatePlaced || !w.siteRunning() {
-		t.Fatalf("row = %+v", p)
-	}
-	if len(rc.Warnings) == 0 || !strings.Contains(strings.Join(rc.Warnings, " "), "could not be read") {
-		t.Fatalf("the unread source is not in the receipt: %+v", rc.Warnings)
-	}
-}
-
 // ---- 8: settle -----------------------------------------------------------------
 
 func TestTheQuiesceSettlesOnTwoEqualSamplesOfTheTapeHead(t *testing.T) {

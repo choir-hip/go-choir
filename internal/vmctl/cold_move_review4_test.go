@@ -33,7 +33,14 @@ func TestAFailedSupersedeNeverLetsALaterMoveReadTheStaleImage(t *testing.T) {
 	if _, err := w.move(); err != nil { // out: the supersede fails, moved-2 is left on home
 		t.Fatal(err)
 	}
+	// Until the supersede succeeds, no move starts over the computer.
+	if _, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID}); !errors.Is(err, ErrMoveStuck) {
+		t.Fatalf("a move over a pending supersede = %v, want ErrMoveStuck", err)
+	}
 	delete(w.wrapped, placement.HomeSiteID)
+	if err := w.newMover().ResolveStuck(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID}); err != nil { // back
 		t.Fatal(err)
 	}
@@ -546,5 +553,68 @@ func TestEveryNameHeldByAMoveSurvivesTheCrashWindowOfMoveAside(t *testing.T) {
 	}
 	if fi, err := os.Lstat(filepath.Join(d, "data.img")); err != nil || !fi.IsDir() {
 		t.Fatalf("after start-up the name is not held (err %v)", err)
+	}
+}
+
+// The whole rollback, to a running source, through the registry's real gate
+// (spawnClaimed's guard, the placement gate, the image rule), with home's own
+// endpoint as the source and a site that cannot boot as the target.
+func TestARollbackBringsTheRealHomeSourceBackThroughTheRealGate(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	f.reg.SetVMManager(&processControlVMManager{mockVMManager: f.mgr, live: map[string][]int{}, oomAdj: map[string]int{}})
+	state := t.TempDir()
+	f.reg.SetPressureReclaimConfig(PressureReclaimConfig{StateDir: state})
+	if _, err := f.reg.ResolveOrAssign("user-gate"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-gate")
+	own := f.reg.GetOwnership("user-gate")
+	f.mgr.mu.Lock()
+	f.mgr.getVMs = map[string]*VMInstanceInfo{} // the registry reads it active; the manager tracks nothing
+	f.mgr.mu.Unlock()
+	writeTestImage(t, filepath.Join(state, own.VMID, "data.img"))
+	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
+
+	e, err := NewLocalEndpoint(placement.HomeSiteID, f.reg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Marker = fakeMarker{}
+	sf := newSiteFixture(t)
+	sf.host.failBoot = errors.New("no kernel")
+	client := &SiteClient{Site: "node-a", BaseURL: sf.srv.URL, Signer: sf.signer, RetryWait: time.Millisecond}
+	fence, _ := newFenceClient(t)
+	mover := &Mover{
+		HomeSite: placement.HomeSiteID, Store: f.store, Fence: fence, Tape: &fakeTape{head: "head-1"}, Minter: &recordingMinter{},
+		Receipts: FileReceipts{Dir: filepath.Join(t.TempDir(), "r")}, Computer: RegistryComputers(f.reg),
+		Endpoints: func(s string) (MoveEndpoint, error) {
+			if s == placement.HomeSiteID {
+				return e, nil
+			}
+			return client, nil
+		},
+		RouteLag: time.Millisecond, SettleInterval: time.Millisecond, HealthDeadline: 5 * time.Second,
+		Sleep: func(context.Context, time.Duration) error { return nil }, Logf: func(string, ...any) {},
+	}
+	boots := len(f.mgr.boots)
+	_, merr := mover.Move(ctx, MoveRequest{ComputerID: id, TargetSite: "node-a"})
+	var mf *MoveFailure
+	if !errors.As(merr, &mf) || !mf.RolledBack || mf.Stuck {
+		t.Fatalf("move = %v, want a clean rollback", merr)
+	}
+	p, _ := f.store.Get(ctx, id)
+	if p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Epoch != 3 || p.Stuck != "" {
+		t.Fatalf("row = %+v", p)
+	}
+	if cur := f.reg.GetOwnership("user-gate"); cur.State != VMStateActive {
+		t.Fatalf("the source is %s after the rollback, want active: the restored image must start through the real gate", cur.State)
+	}
+	if len(f.mgr.boots) <= boots {
+		t.Fatal("the manager was never asked to start the source")
+	}
+	img, _ := e.Images.Info(own.VMID)
+	if !img.Present || img.Superseded || img.Moved != 0 {
+		t.Fatalf("image after the rollback = %+v", img)
 	}
 }

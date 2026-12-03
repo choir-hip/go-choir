@@ -60,10 +60,17 @@ func (h *homeHost) LiveVMs() (map[string][]int, error) {
 	return live, nil
 }
 
+// StopVM stops by the registry's own stop of a (user, desktop). That is one
+// computer: the registry keys an ownership by (user, desktop) and an ownership
+// holds exactly one VM (ownershipKey and the ownerships map, ownership.go); the
+// check below refuses to stop through a desktop whose ownership is another VM.
 func (h *homeHost) StopVM(vmID string) error {
 	own := h.ownership(vmID)
 	if own == nil {
 		return fmt.Errorf("home holds no ownership of VM %s", vmID)
+	}
+	if cur := h.r.GetOwnershipForDesktop(own.UserID, own.DesktopID); cur == nil || cur.VMID != vmID {
+		return fmt.Errorf("the desktop of VM %s holds another VM: not stopped", vmID)
 	}
 	return h.r.StopVMForDesktop(own.UserID, own.DesktopID)
 }
@@ -80,8 +87,17 @@ func (h *homeHost) CheckHealth(vmID string) (bool, error) {
 	if m := h.manager(); m != nil && m.GetVM(vmID) != nil {
 		return m.CheckHealth(vmID)
 	}
+	// Not the manager's: the registry's reading counts only if the process table
+	// agrees (a live process nobody adopted is not "unhealthy", it is unknown).
+	if up, unknown := vmUpState(func(string) bool { return false }, h.LiveVMs, vmID); unknown || up {
+		own := h.ownership(vmID)
+		if own != nil && up && (own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded) {
+			return own.State == VMStateActive && own.IsReady(), nil
+		}
+		return false, fmt.Errorf("the VM %s runs or cannot be seen, and the manager does not track it: health is unknown", vmID)
+	}
 	if own := h.ownership(vmID); own != nil {
-		return own.State == VMStateActive && own.IsReady(), nil
+		return false, nil
 	}
 	return false, fmt.Errorf("home holds no ownership of VM %s", vmID)
 }

@@ -130,6 +130,12 @@ func newHostController(cfg HostConfig) (*HostController, error) {
 			return nil, fmt.Errorf("host state %s: %w", sf, err)
 		}
 	}
+	// A crash between the rename that put an image aside and the empty directory
+	// that holds its name leaves the name free (vmmanager would make a fresh
+	// image there): held again before this host starts or serves anything.
+	if err := h.images.HoldAll(); err != nil {
+		return nil, fmt.Errorf("host images: %w", err)
+	}
 	return h, nil
 }
 
@@ -214,18 +220,46 @@ func (h *HostController) BeginOrdinaryStart(vmID string, admit func() (computerI
 		g.endStart()
 		return nil, err
 	}
+	if err := h.checkStartable(vmID, computerID, epoch, false, false); err != nil {
+		g.endStart()
+		return nil, err
+	}
+	return g.endStart, nil
+}
+
+// checkStartable is the ONE check of whether a computer's image may be started at
+// a placement epoch, asked by the ordinary start (exact=false: an image verified
+// at or before the epoch, or none yet, which vmmanager makes) and by the
+// instructed start of a move (exact=true: the image verified for exactly this
+// epoch, and present). It reads the floor, whether the image is aside, and the
+// image as resolveImage reads it.
+func (h *HostController) checkStartable(vmID, computerID string, epoch int64, exact, mustExist bool) error {
 	h.mu.Lock()
 	floor := h.st.StopFloor[computerID]
 	h.mu.Unlock()
 	if epoch <= floor {
-		g.endStart()
-		return nil, fmt.Errorf("the computer was stopped at placement epoch %d: nothing starts at or below it", floor)
+		return fmt.Errorf("the computer was stopped at placement epoch %d: nothing starts at or below it", floor)
 	}
-	if dir, err := h.images.vmDir(vmID); err == nil && movedEpochIn(dir) > 0 {
-		g.endStart()
-		return nil, fmt.Errorf("the image of the computer is aside for a move (epoch %d): nothing starts it", movedEpochIn(dir))
+	img, err := h.images.Info(vmID)
+	if err != nil {
+		return err
 	}
-	return g.endStart, nil
+	if img.Moved > 0 {
+		return fmt.Errorf("the image of the computer is aside for a move (epoch %d): nothing starts it", img.Moved)
+	}
+	if !img.Present {
+		if mustExist {
+			return fmt.Errorf("this host holds no data image for the computer")
+		}
+		return nil
+	}
+	if img.Superseded {
+		return fmt.Errorf("the data image here is superseded: it was left behind by a move")
+	}
+	if (exact && img.Epoch != epoch) || (!exact && img.Epoch > epoch) {
+		return fmt.Errorf("the data image was verified for placement epoch %d, not %d", img.Epoch, epoch)
+	}
+	return nil
 }
 
 // Touch validates the VM id and binds it to the computer, without taking the
@@ -385,6 +419,11 @@ func (h *HostController) Status(vmID string) EndpointStatus {
 	up, unknown := h.liveState(vmID)
 	st.Running, st.Unknown = up, unknown
 	host := h.host()
+	if st.Running && host.GetVM(vmID) == nil {
+		// Running, and nothing here has adopted it: its health is not known, and
+		// "not healthy" would be a fabricated answer.
+		st.Unknown = true
+	}
 	if vm := host.GetVM(vmID); vm != nil {
 		st.Healthy = vm.Healthy
 		if ok, err := host.CheckHealth(vmID); err != nil {
@@ -609,12 +648,8 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 	}
 
 	h.mu.Lock()
-	floor := h.st.StopFloor[c.ComputerID]
 	rec := h.st.VMs[c.VMID]
 	h.mu.Unlock()
-	if spec.PlacementEpoch <= floor {
-		return hErr(http.StatusConflict, nil, "the computer was stopped at placement epoch %d: nothing starts at or below it", floor)
-	}
 	up, unknown := h.liveState(c.VMID)
 	if unknown {
 		return hErr(http.StatusConflict, errNotProvenDown, "")
@@ -628,15 +663,8 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 	if rec != nil && rec.PlacementEpoch == spec.PlacementEpoch && !spec.Restart {
 		return hErr(http.StatusConflict, nil, "the computer was already started at placement epoch %d and is down; a new epoch is needed", spec.PlacementEpoch)
 	}
-	img, err := h.images.Info(c.VMID)
-	if err != nil || !img.Present {
-		return hErr(http.StatusConflict, err, "this host holds no data image for the computer")
-	}
-	if img.Superseded {
-		return hErr(http.StatusConflict, nil, "the data image here is superseded: it was left behind by a move")
-	}
-	if (!spec.Restart && img.Epoch != spec.PlacementEpoch) || (spec.Restart && img.Epoch > spec.PlacementEpoch) {
-		return hErr(http.StatusConflict, nil, "the data image was verified for placement epoch %d, not %d", img.Epoch, spec.PlacementEpoch)
+	if err := h.checkStartable(c.VMID, c.ComputerID, spec.PlacementEpoch, !spec.Restart, true); err != nil {
+		return hErr(http.StatusConflict, nil, "%v", err)
 	}
 	// The epoch is raised BEFORE any record is written: a refusal leaves nothing.
 	if err := h.raise(c.ComputerID, spec.PlacementEpoch); err != nil {
@@ -645,7 +673,7 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 	h.mu.Lock()
 	prev := h.st.VMs[c.VMID]
 	h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, PlacementEpoch: spec.PlacementEpoch, BootEpoch: spec.BootEpoch, Phase: "starting"}
-	err = h.saveLocked()
+	err := h.saveLocked()
 	if err != nil {
 		h.restoreRecordLocked(c.VMID, prev)
 	}

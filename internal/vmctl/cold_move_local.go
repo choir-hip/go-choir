@@ -44,8 +44,10 @@ func NewLocalEndpoint(site string, r *OwnershipRegistry, stateFile string) (*Loc
 		Host:      func() SiteHost { return e.host },
 		Marker:    func() guestPlannedRestartMarker { return e.Marker },
 	})
-	if err != nil { // a state file that is unreadable: start empty, loudly
-		hc, _ = newHostController(HostConfig{Label: site, StateDir: r.DataImageStateDir(), StateFile: func() string { return "" }, Host: func() SiteHost { return e.host }, Marker: func() guestPlannedRestartMarker { return e.Marker }})
+	if err != nil {
+		// A state file that cannot be read would lose every stop floor: no
+		// endpoint, no guard, and the caller does not start the cold move.
+		return nil, fmt.Errorf("home's cold-move state: %w", err)
 	}
 	e.hc, e.Images = hc, hc.images
 	// Every ordinary start of a computer of this host enters the same gate and

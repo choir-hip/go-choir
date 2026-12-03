@@ -444,8 +444,11 @@ func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, st
 		return err
 	}
 	computerID = strings.TrimSpace(computerID)
-	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ? WHERE computer_id = ? AND epoch = ? AND state = ?`,
-		kind, s.now().UTC(), computerID, epoch, state)
+	// A pending rollback is never downgraded to another kind: only cleared, kept,
+	// or made a tape_ahead (the rollback found the target appended).
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND (stuck <> ? OR ? IN ('', ?, ?))`,
+		kind, s.now().UTC(), computerID, epoch, state, StuckRollbackPending, kind, StuckRollbackPending, StuckTapeAhead)
 	if err != nil {
 		return fmt.Errorf("placement: set stuck %s: %w", computerID, err)
 	}

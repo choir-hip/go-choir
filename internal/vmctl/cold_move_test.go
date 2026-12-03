@@ -579,6 +579,14 @@ func TestCrashAfterEveryStepThenResumeLeavesOneOwner(t *testing.T) {
 				before := w.row()
 				switch how {
 				case "move again":
+					if before.Stuck != "" {
+						// The row says why the move is not finished (an image aside, a
+						// supersede pending): the resolver finishes it, then a new move may start.
+						if err := w.mover.ResolveStuck(context.Background()); err != nil {
+							t.Fatalf("the resolver after a crash at %s: %v", crashAt, err)
+						}
+						before = w.row()
+					}
 					if before.State == placement.StatePlaced && before.SiteID == "node-a" {
 						if _, err := w.move(); !errors.Is(err, ErrAlreadyPlaced) {
 							t.Fatalf("resume of a move that completed: %v", err)

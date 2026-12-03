@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // The data image of a computer on one host, as the cold move handles it
@@ -138,9 +139,9 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 	if rerr != nil {
 		return ImageInfo{}, fmt.Errorf("the image install did not finish: %w", rerr)
 	}
-	moved := movedEpochIn(dir)
+	_, moved, live := resolveImage(dir)
 	st, err := os.Stat(filepath.Join(dir, imageFile))
-	if errors.Is(err, os.ErrNotExist) || (err == nil && !st.Mode().IsRegular()) {
+	if !live || errors.Is(err, os.ErrNotExist) || (err == nil && !st.Mode().IsRegular()) {
 		// Absent, or the placeholder directory that holds the name while the image
 		// is aside: no start finds a disk.
 		info := ImageInfo{Moved: moved}
@@ -303,6 +304,9 @@ func (s *imageStore) WriteChunk(vmID string, epoch, size, off int64, data []byte
 // matches, makes it the live image (an older live image is kept, superseded).
 // A mismatch discards the incoming image and returns ErrChecksumMismatch.
 func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
+	if sha == "" {
+		return fmt.Errorf("an image is never verified against an empty checksum")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir, err := s.vmDir(vmID)
@@ -407,6 +411,11 @@ func (s *imageStore) installLocked(dir string, in installState) error {
 				return err
 			}
 		}
+		// An image still aside (a supersede that failed) is left behind by this
+		// install: kept as superseded, so no reader can ever take it for the image.
+		if err := supersedeLeftovers(dir); err != nil {
+			return err
+		}
 		if in.Old != "" && exists(live) {
 			if err := os.Rename(live, filepath.Join(dir, in.Old)); err != nil {
 				return err
@@ -492,11 +501,13 @@ func (s *imageStore) Supersede(vmID string, epoch int64) error {
 		return err
 	}
 	live := filepath.Join(dir, imageFile)
-	if _, err := os.Stat(live); err != nil {
+	if fi, err := os.Stat(live); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("there is no image under the name to supersede (an image that is aside is superseded by SupersedeMoved)")
 	}
 	if err := writeJSONAtomic(filepath.Join(dir, supersededMeta), supersededState{Epoch: epoch}); err != nil {
 		return err
@@ -537,8 +548,16 @@ func movedCrash(point string) error {
 	return nil
 }
 
-// movedEpochIn is the epoch of the move whose image is aside in dir, or 0.
-func movedEpochIn(dir string) int64 {
+// resolveImage is THE function that decides which file is the computer's image
+// (rule 6): a live regular file always wins; only when there is none is the
+// highest data.img.moved-<epoch> the image, and it is then the image that is
+// aside. A leftover aside beside a live image (a supersede that failed) is never
+// read as the image. Info, Checksum, ReadChunk and the start guard all ask it.
+func resolveImage(dir string) (path string, aside int64, live bool) {
+	livePath := filepath.Join(dir, imageFile)
+	if fi, err := os.Stat(livePath); err == nil && fi.Mode().IsRegular() {
+		return livePath, 0, true
+	}
 	matches, _ := filepath.Glob(filepath.Join(dir, imageFile+".moved-*"))
 	var best int64
 	for _, m := range matches {
@@ -547,17 +566,18 @@ func movedEpochIn(dir string) int64 {
 			best = n
 		}
 	}
-	return best
+	if best > 0 {
+		return filepath.Join(dir, movedName(best)), best, false
+	}
+	return livePath, 0, false
 }
 
-// readPathIn is where the bytes of the image are: the moved name while it is
-// aside, the live name otherwise.
-func readPathIn(dir string) string {
-	if n := movedEpochIn(dir); n > 0 {
-		return filepath.Join(dir, movedName(n))
-	}
-	return filepath.Join(dir, imageFile)
-}
+// movedEpochIn is the epoch of the move whose image is aside in dir (and is the
+// image), or 0.
+func movedEpochIn(dir string) int64 { _, aside, _ := resolveImage(dir); return aside }
+
+// readPathIn is where the bytes of the image are.
+func readPathIn(dir string) string { p, _, _ := resolveImage(dir); return p }
 
 // MoveAside takes the live image out of the name every start opens. The caller
 // has proven the VM down. Idempotent.
@@ -708,4 +728,47 @@ func (s *imageStore) RecoverMoved(vmID string, fate func(movedEpoch int64) strin
 
 // HoldAll makes the name data.img an empty directory for every VM whose image is
 // aside and whose name is free (a crash between the rename and the placeholder).
-func (s *imageStore) HoldAll() error { return nil }
+func (s *imageStore) HoldAll() error {
+	entries, err := os.ReadDir(s.root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || s.root == "" {
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		dir := filepath.Join(s.root, e.Name())
+		if _, aside, live := resolveImage(dir); aside > 0 && !live {
+			if err := holdName(dir, filepath.Join(dir, imageFile)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// supersedeLeftovers renames every data.img.moved-<epoch> to
+// data.img.superseded-<epoch> (read-only), keeping it.
+func supersedeLeftovers(dir string) error {
+	matches, _ := filepath.Glob(filepath.Join(dir, imageFile+".moved-*"))
+	for _, m := range matches {
+		var n int64
+		if _, err := fmt.Sscanf(filepath.Base(m), imageFile+".moved-%d", &n); err != nil {
+			continue
+		}
+		to := filepath.Join(dir, fmt.Sprintf("%s.superseded-%d", imageFile, n))
+		if exists(to) {
+			to = filepath.Join(dir, fmt.Sprintf("%s.superseded-%d.%d", imageFile, n, time.Now().UnixNano()))
+		}
+		if err := os.Rename(m, to); err != nil {
+			return err
+		}
+		if err := os.Chmod(to, 0o400); err != nil {
+			return err
+		}
+	}
+	return syncDir(dir)
+}
