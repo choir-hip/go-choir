@@ -9,8 +9,7 @@
 # Re-run this script after changing scripts/drive-backup-sync.
 # Log: ~/Library/Logs/choir-drive-backup-sync.log.
 # macOS may refuse a background agent access to an external volume until bash
-# (and rsync) are allowed under Privacy & Security > Files and Folders /
-# Full Disk Access; the first log lines then say "Operation not permitted".
+# is allowed (add /bin/bash under Privacy & Security > Full Disk Access); the first log lines then say "Operation not permitted".
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LABEL=news.choir.drive-backup-sync
@@ -30,6 +29,9 @@ case "${1:-install}" in
     mv -f "$PLIST.new" "$PLIST"
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
-    echo "loaded $LABEL; log: $HOME/Library/Logs/choir-drive-backup-sync.log" ;;
+    echo "loaded $LABEL; log: $HOME/Library/Logs/choir-drive-backup-sync.log"
+    echo "If the log says \"Operation not permitted\" or the alert mail says the drive could not be written:"
+    echo "allow /bin/bash under System Settings > Privacy & Security > Full Disk Access, then run:"
+    echo "  launchctl kickstart -k gui/$(id -u)/$LABEL" ;;
   *) echo "usage: install-drive-backup-sync [--print|--uninstall]" >&2; exit 2 ;;
 esac
