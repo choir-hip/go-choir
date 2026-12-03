@@ -31,7 +31,7 @@ only a target proven not running is rolled back. If the gateway does not
 acknowledge the rollback's epoch the row is already `placed` on the source
 (there is no hold any more), the target is proven down, and the source is still
 not restarted by the mover: the receipt says so. To finish a stuck move: make
-the site answer, then restart home's vmctl or repeat the move request.
+the site answer, then the resolver (every minute) finishes it, or restart home's vmctl to run it at once. A request to move again is refused while the row says stuck.
 
 On a site, a vmctl restart does not lose what it started: it keeps a record
 (computer, VM id, placement epoch, boot epoch, host URL) in its state file,
@@ -58,7 +58,7 @@ zero).
 | --- | --- | --- | --- | --- |
 | `target_unproven` | `moving` | the target cannot be read, cannot say, or is booting; or the fence is not ready for the claim | asks again; forward if it runs healthily at the epoch, rollback if proven down | make the site answer (its vmctl, the tunnel); never edit the row |
 | `complete_pending` | `moving` | the target runs the computer and the completion cannot be written | retries the completion (the target is never stopped for this) | fix the control database or the gateway |
-| `tape_ahead` | `moving`, or `placed` after the claim | the tape head moved since the quiesce: the target appended, so the source must not run | none: it needs a person | decide which copy is the computer: finish forward (the target is the copy; repeat the move request) or, knowing the target's appends are to be discarded, clear by hand |
+| `tape_ahead` | `moving`, or `placed` after the claim | the tape head moved since the quiesce: the target appended, so the source must not run | none: it needs a person | decide which copy is the computer: finish forward (the target is the copy) or, knowing the target's appends are to be discarded, clear by hand |
 | `rollback_pending` | `placed` on the source | the claim is written; the target is not yet proven down, or the gateway has not acknowledged, or the image is not back, or the source is not yet running | does each remaining step again (target stopped and proven down, acknowledgement, image restored, source started) | find what blocks the step the log names (a process the host cannot account for, the gateway); the source starts by itself |
 | `no_target` | `moving` | a row from before targets were recorded (none exists today: every placement is `placed` at epoch 1) | none | resolve by hand |
 | `aside_pending` | `placed` | the move's intent to put the source image aside is recorded, and no move wrote its row (a crash in the preparation, on any site) | puts the image back and restarts the source | none needed |
@@ -167,7 +167,7 @@ superseded images (not done by this station).
 | `409` the target cannot take the computer | preflight: site not active, no disk or memory, release missing | fix the site; nothing changed |
 | `409` the placement fence is not active | a home service reports no fence | wait for the gateway to load; nothing changed |
 | `502` `rolled_back: true` | a step failed and the computer is back on the source at a higher epoch | read `receipt.error`; move again |
-| `502` `stuck: true` | the rollback could not be written (fence, database) | fix it; restart home's vmctl or repeat the request |
+| `502` `stuck: true` | the rollback could not be written (fence, database) | fix it; the resolver retries, or restart home's vmctl |
 | the proxy answers a typed 503 for the computer | the row reads `moving` longer than the hold | same as `stuck` |
 
 ## What a site host must provide (checked by the lead before the first VM starts there, read only)
