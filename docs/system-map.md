@@ -30,6 +30,12 @@ not released [6][CH].
   moves; corpusd and the gateway read them too and refuse a writer started
   under a lower epoch: its tape head, its key request and its model call
   (station P2, the epoch fence; `design/multi-host-2026-12-02.md`).
+  A computer is moved between sites by the operator route `POST
+  /internal/vmctl/computers/{id}/move` (station M5; `reference/COLD-MOVE.md`): the
+  placement row says `moving` (source fenced, epoch bumped), the image is copied,
+  the target boots it, the row says `placed` on the target at the same epoch. A
+  vmctl on a site other than `node-b` is in site mode and starts nothing without
+  home's signed instruction. Built and tested with fakes; no VM has run on a site.
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the

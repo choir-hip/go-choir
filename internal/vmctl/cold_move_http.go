@@ -1,0 +1,126 @@
+package vmctl
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+
+	"github.com/yusefmosiah/go-choir/internal/placement"
+)
+
+// The operator's routes of the cold move (station M5).
+//
+//	POST /internal/vmctl/computers/{computerID}/move  {target_site, allow_busy, guest_release}
+//	GET  /internal/vmctl/computers/{computerID}/move  the row, the receipt, whether a move runs
+//
+// Who may call them. Only an operator on home's host with the host-internal
+// credential: isInternalCaller (handlers.go) demands a loopback or unix-socket
+// transport AND hostauth's credential, a request that came through another
+// site's relay (placement.Relayed) is refused whatever it carries, and the
+// route is not among the public routes the proxy forwards. A guest reaches
+// vmctl's port only for the routes in guest_reach.go that bind a tap address
+// to a computer; this one does not, so a guest is refused at the transport
+// check. The move is for the drill computer only by the runbook
+// (docs/reference/COLD-MOVE.md), not by an allowlist in code.
+
+// SetMover gives the handler the home's mover.
+func (h *Handler) SetMover(m *Mover) { h.mover = m }
+
+type moveRequestBody struct {
+	TargetSite   string `json:"target_site"`
+	AllowBusy    bool   `json:"allow_busy,omitempty"`
+	GuestRelease string `json:"guest_release,omitempty"`
+}
+
+// HandleMove handles the move routes.
+func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
+	if !isInternalCaller(r) || placement.Relayed(r) {
+		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "vmctl control endpoints are not publicly accessible"})
+		return
+	}
+	if h.mover == nil || h.placements == nil {
+		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: "cold moves are unavailable: this vmctl is not the home or has no control database"})
+		return
+	}
+	self, err := h.placements.Site(r.Context(), h.placementSiteID)
+	if err != nil {
+		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: "this host's site row cannot be read: " + err.Error()})
+		return
+	}
+	if !self.HasRole(placement.RoleHome) {
+		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "only the home's vmctl moves computers; this host is " + self.ID})
+		return
+	}
+	id := r.PathValue("computerID")
+	switch r.Method {
+	case http.MethodGet:
+		p, perr := h.placements.Get(r.Context(), id)
+		if perr != nil {
+			writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: perr.Error()})
+			return
+		}
+		out := map[string]any{"placement": p, "in_flight": h.mover.InFlight(id)}
+		if h.mover.Receipts != nil {
+			if rc, ok, _ := h.mover.Receipts.Load(id); ok {
+				out["receipt"] = rc
+			}
+		}
+		writeVMCTLJSON(w, http.StatusOK, out)
+	case http.MethodPost:
+		var body moveRequestBody
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || body.TargetSite == "" {
+			writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "target_site is required"})
+			return
+		}
+		req := MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease}
+		if h.mover.InFlight(id) {
+			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: ErrMoveInFlight.Error()})
+			return
+		}
+		if r.URL.Query().Get("wait") == "1" {
+			rc, merr := h.mover.Move(r.Context(), req)
+			writeMoveResult(w, rc, merr)
+			return
+		}
+		// The move outlives the request: it runs on its own context and is
+		// read back with GET.
+		go func() {
+			rc, merr := h.mover.Move(context.Background(), req)
+			if merr != nil {
+				log.Printf("vmctl: cold move of %s to %s: %v", id, body.TargetSite, merr)
+			} else {
+				log.Printf("vmctl: cold move %s of %s to %s done (paused %dms)", rc.MoveID, id, body.TargetSite, rc.PausedMillis)
+			}
+		}()
+		writeVMCTLJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "computer_id": id, "target_site": body.TargetSite})
+	default:
+		writeVMCTLJSON(w, http.StatusMethodNotAllowed, vmctlErrorResponse{Error: "method not allowed"})
+	}
+}
+
+func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
+	var failure *MoveFailure
+	switch {
+	case err == nil:
+		writeVMCTLJSON(w, http.StatusOK, rc)
+	case errors.Is(err, ErrMoveInFlight):
+		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
+	case errors.Is(err, ErrAlreadyPlaced):
+		writeVMCTLJSON(w, http.StatusOK, map[string]string{"status": "already_placed"})
+	case errors.Is(err, ErrComputerBusy), errors.Is(err, ErrPreflight), errors.Is(err, ErrFenceNotReady):
+		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
+	case errors.As(err, &failure):
+		writeVMCTLJSON(w, http.StatusBadGateway, map[string]any{"error": failure.Error(), "rolled_back": failure.RolledBack, "stuck": failure.Stuck, "step": failure.Step})
+	default:
+		writeVMCTLJSON(w, http.StatusInternalServerError, vmctlErrorResponse{Error: err.Error()})
+	}
+}
+
+// InFlight reports whether a move of the computer runs in this process.
+func (m *Mover) InFlight(computerID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inflight[computerID]
+}

@@ -250,3 +250,37 @@ func TestEnsureNeverAnswersARemovedRowWithNoError(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Station M5: moving -> placed on the target at the SAME epoch, by
+// compare-and-swap, idempotent, and refused for any other row.
+func TestCompleteMoveKeepsTheMovingEpochAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site','active',1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Ensure(ctx, "computer-m5", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x"); !errors.Is(err, ErrStale) {
+		t.Fatalf("CompleteMove of a placed row = %v, want ErrStale", err)
+	}
+	m, err := s.Move(ctx, "computer-m5", 1, HomeSiteID, StateMoving, "node-a", "move:1")
+	if err != nil || m.Epoch != 2 {
+		t.Fatalf("Move = %+v %v", m, err)
+	}
+	if _, err := s.CompleteMove(ctx, "computer-m5", 2, "node-b", "x"); !errors.Is(err, ErrStale) {
+		t.Fatalf("CompleteMove to a site that is not the target = %v, want ErrStale", err)
+	}
+	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x"); !errors.Is(err, ErrStale) {
+		t.Fatalf("CompleteMove at another epoch = %v, want ErrStale", err)
+	}
+	p, err := s.CompleteMove(ctx, "computer-m5", 2, "node-a", "move:1 done")
+	if err != nil || p.Epoch != 2 || p.SiteID != "node-a" || p.State != StatePlaced || p.TargetSiteID != "" {
+		t.Fatalf("CompleteMove = %+v %v", p, err)
+	}
+	again, err := s.CompleteMove(ctx, "computer-m5", 2, "node-a", "move:1 done")
+	if err != nil || again.Epoch != 2 || again.SiteID != "node-a" {
+		t.Fatalf("second CompleteMove = %+v %v", again, err)
+	}
+}

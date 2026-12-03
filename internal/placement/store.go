@@ -379,6 +379,42 @@ func (s *Store) Move(ctx context.Context, computerID string, expectedEpoch int64
 	return s.cas(ctx, computerID, expectedEpoch, siteID, state, targetSiteID, reason)
 }
 
+// CompleteMove is the last step of a cold move (station M5): the row that says
+// `moving` from a source to a target becomes `placed` on the target, by
+// compare-and-swap on the epoch, WITHOUT bumping it. The epoch of the move is
+// the one `Move` wrote when it marked `moving`; it fenced the source then, and
+// the target was started under it, so a bump here would fence the target's own
+// credentials. It is idempotent: a row already placed on the target at that
+// epoch is returned as it is. A row that is anything else (another epoch,
+// another target, not moving) is ErrStale.
+func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64, targetSiteID, reason string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(targetSiteID)
+	if targetSiteID == "" {
+		return Placement{}, fmt.Errorf("%w: target site id is required", ErrInvalid)
+	}
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? RETURNING `+placementColumns,
+		StatePlaced, reason, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID))
+	if errors.Is(err, sql.ErrNoRows) {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return Placement{}, rerr
+		}
+		if cur.Epoch == epoch && cur.State == StatePlaced && cur.SiteID == targetSiteID {
+			return cur, nil
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: complete move of %s: %w", computerID, err)
+	}
+	return p, nil
+}
+
 // wrapFK reports a write that names a site that is not in `sites` as invalid.
 func wrapFK(err error) error {
 	var pgErr *pgconn.PgError

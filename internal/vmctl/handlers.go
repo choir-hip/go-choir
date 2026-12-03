@@ -210,7 +210,9 @@ type Handler struct {
 
 	// placements is the control database behind the placement routes, and
 	// placementSiteID this host's site id (placement_gate.go).
-	placements      *placement.Store
+	placements *placement.Store
+	// mover drives cold moves (cold_move.go); nil on a site.
+	mover           *Mover
 	placementSiteID string
 	// placementGet reads one placement for the resolve (placedElsewhere); a
 	// test replaces it. placementSkipUntil is the time (UnixNano) before

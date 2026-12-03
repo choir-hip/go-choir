@@ -28,6 +28,13 @@ import (
 )
 
 func main() {
+	// The role comes from the site id (VMCTL_SITE_ID, set by nix/choir-site.nix
+	// on a host that is not home): a vmctl whose site is not the home's holds no
+	// authority and takes no part in what follows (site_mode.go).
+	if siteID := vmctl.ResolveSiteID(os.Getenv("VMCTL_SITE_ID")); vmctl.SiteRoleFor(siteID) == vmctl.SiteRoleSite {
+		runSiteMode(siteID)
+		return
+	}
 	port := server.PortFromEnv("VMCTL_PORT", "8083")
 
 	// The autoputer URL base is where VM-backed autoputer runtimes are
@@ -295,6 +302,7 @@ func main() {
 		}
 		handler.SetRouteAuthority(authority)
 		handler.SetPlacements(placementStore, siteID)
+		setUpColdMove(handler, registry, placementStore, siteID)
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {
 		log.Printf("vmctl: ComputerVersion route authority unavailable (CHOIR_PG_CONTROL_DSN is not configured); no placement gate: computers start without a placement (development only; deployed hosts always have the control database)")
