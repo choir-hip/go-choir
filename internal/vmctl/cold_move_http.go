@@ -216,3 +216,8 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 	}
 	writeMoveResult(w, rc, err)
 }
+
+// HandleColdMovesStuck (stub of the test commit).
+func (h *Handler) HandleColdMovesStuck(w http.ResponseWriter, r *http.Request) {
+	writeVMCTLJSON(w, http.StatusOK, map[string]any{"stuck": []any{}})
+}

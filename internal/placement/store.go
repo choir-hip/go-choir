@@ -166,8 +166,10 @@ const (
 	// StuckAddressHeld: the mover's bind of the target's guest address was refused
 	// (another computer holds it). One exit: resume, once the holder is gone.
 	StuckAddressHeld = "address_held"
-	StuckAbandoning  = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
-	StuckTapeAhead   = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
+	// StuckAddressRefused (stub): the site reported an address that is not a guest address.
+	StuckAddressRefused = "address_refused"
+	StuckAbandoning     = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
+	StuckTapeAhead      = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
 )
 
 // ErrMoveInProgress: a generic writer met a moving, recovering or stuck row. Not a

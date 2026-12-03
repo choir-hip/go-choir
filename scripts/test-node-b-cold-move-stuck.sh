@@ -34,15 +34,15 @@ url="${!#}"
 case "$url" in
   */health)
     [ -n "${FAKE_HEALTH_FAIL:-}" ] && exit 7
+    [ -n "${FAKE_HEALTH_GARBAGE:-}" ] && { echo "<html>not json"; exit 0; }
     echo "{\"status\":\"ok\",\"cold_move_stuck\":${FAKE_STUCK:-0}}" ;;
-  */internal/vmctl/placements)
+  */internal/vmctl/cold-moves/stuck)
     [ -n "${FAKE_PLACEMENTS_FAIL:-}" ] && exit 7
     cat <<JSON
-{"placements":[
- {"computer_id":"computer-ok","site_id":"node-b","epoch":1,"state":"placed","stuck":""},
+{"stuck":[
  {"computer_id":"computer-held","site_id":"node-b","epoch":2,"state":"placed","stuck":"holding@hold"},
  {"computer_id":"computer-rec","site_id":"node-b","epoch":4,"state":"recovering","stuck":"abandoning@restore"},
- {"computer_id":"computer-mv","site_id":"node-b","epoch":3,"state":"moving","target_site_id":"node-a","stuck":""}
+ {"computer_id":"computer-dead","site_id":"node-b","epoch":3,"state":"moving","target_site_id":"node-a","stuck":""}
 ]}
 JSON
     ;;
@@ -50,7 +50,8 @@ JSON
 esac
 FAKECURL
 chmod +x "$root/bin/curl"
-run() { PATH="$root/bin:$PATH" bash "$script" 2>&1; }
+run() { PATH="$root/bin:$PATH" STATE_DIRECTORY="$root/state" bash "$script" 2>&1; }
+mkdir -p "$root/state"
 
 out="$(FAKE_STUCK=0 run)"; rc=$?
 check "S3 healthy host passes" "[ $rc -eq 0 ]"
@@ -59,16 +60,23 @@ check "S3 healthy host says nothing wrong" "! printf '%s' \"\$out\" | grep -q 'C
 out="$(FAKE_STUCK=3 run)"; rc=$?
 check "S1 a stuck move fails the unit" "[ $rc -ne 0 ]"
 check "S2 names the stuck computers and kinds" "printf '%s' \"\$out\" | grep -q 'computer=computer-held' && printf '%s' \"\$out\" | grep -q 'stuck=holding@hold' && printf '%s' \"\$out\" | grep -q 'computer=computer-rec' && printf '%s' \"\$out\" | grep -q 'stuck=abandoning@restore'"
-check "S2 names a moving row with no mark" "printf '%s' \"\$out\" | grep -q 'computer=computer-mv'"
-check "S2 does not name a healthy computer" "! printf '%s' \"\$out\" | grep -q 'computer=computer-ok'"
+check "S2 names a moving row whose process died" "printf '%s' \"\$out\" | grep -q 'computer=computer-dead'"
+check "S2 names only rows that need an operator (not a healthy move in flight)" "! printf '%s' \"\$out\" | grep -q 'computer=computer-mv' && ! printf '%s' \"\$out\" | grep -q 'computer=computer-ok'"
 check "S2 says how many" "printf '%s' \"\$out\" | grep -q '3 cold move'"
 
 out="$(FAKE_STUCK=0 run)"; rc=$?
 check "S4 recovers to success when the count returns to zero" "[ $rc -eq 0 ]"
 
 out="$(FAKE_HEALTH_FAIL=1 run)"; rc=$?
-check "S5 an unreadable health is not a failure of this unit" "[ $rc -eq 0 ]"
-check "S5 and it says so" "printf '%s' \"\$out\" | grep -qi 'cannot read'"
+check "S5 an unreachable vmctl after a good minute keeps the good result" "[ $rc -eq 0 ]"
+check "S5 and says vmctl's own unit is what the sweep reports" "printf '%s' \"\$out\" | grep -qi 'unreachable' && printf '%s' \"\$out\" | grep -qi 'own unit'"
+out="$(FAKE_STUCK=2 run)"; rc=$?
+out="$(FAKE_HEALTH_FAIL=1 run)"; rc=$?
+check "S5 an unreachable vmctl after a failed minute stays failed (no flapping across a restart)" "[ $rc -ne 0 ]"
+out="$(FAKE_HEALTH_GARBAGE=1 run)"; rc=$?
+check "S5 a 200 body that cannot be parsed FAILS the unit" "[ $rc -ne 0 ] && printf '%s' \"\$out\" | grep -qi 'cannot parse'"
+out="$(FAKE_STUCK=0 run)"; rc=$?
+check "S4 and the state returns to success" "[ $rc -eq 0 ]"
 
 out="$(FAKE_STUCK=2 FAKE_PLACEMENTS_FAIL=1 run)"; rc=$?
 check "S2 a count without the names still fails and says the names are unreadable" "[ $rc -ne 0 ] && printf '%s' \"\$out\" | grep -qi 'names cannot be read'"
@@ -78,6 +86,7 @@ check "S6 on a timer" "grep -q 'systemd.timers.go-choir-cold-move-stuck' '$nixfi
 check "S6 reads the checked-in script" "grep -q 'scripts/node-b-cold-move-stuck' '$nixfile'"
 unit="$(sed -n '/systemd.services.go-choir-cold-move-stuck/,/^  };/p' "$nixfile")"
 check "S6 oneshot" "printf '%s' \"\$unit\" | grep -q 'Type = \"oneshot\"'"
+check "S6 state directory" "printf '%s' \"\$unit\" | grep -q 'StateDirectory'"
 check "S6 credential" "printf '%s' \"\$unit\" | grep -q 'LoadCredential'"
 check "S6 timeout and idle priority" "printf '%s' \"\$unit\" | grep -q 'TimeoutStartSec' && printf '%s' \"\$unit\" | grep -q 'Nice = 19'"
 
