@@ -532,7 +532,14 @@ func (s *Service) admitMint(ctx context.Context, computerID string, adm placemen
 	if adm.Present {
 		return adm.Epoch, nil
 	}
-	return placed.Epoch, nil
+	// No admission (an issuer from before the fence): only a computer that
+	// has never moved, bound to epoch 1. Checked here as well as in
+	// CheckAdmission, so this function is safe without relying on its callee
+	// and a zero-value placement.Admission{} binds nothing at a moved epoch.
+	if placed.Epoch != placement.LegacyEpoch {
+		return 0, &placement.StaleEpochError{ComputerID: computerID, Presented: placement.LegacyEpoch, Current: placed.Epoch}
+	}
+	return placement.LegacyEpoch, nil
 }
 
 func (s *Service) bindEpochTo(ctx context.Context, computerID, nonce string, epoch int64, expiresAt time.Time) error {

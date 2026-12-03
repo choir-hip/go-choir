@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computertiers"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/purgeguard"
 	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
@@ -457,10 +458,33 @@ func (s *Service) purgeComputerRows(ctx context.Context, run *tapeSweepApplyRun,
 	if err != nil {
 		return nil, err
 	}
+	// The epoch bindings are deleted only for a computer whose placement is
+	// removed (or has no row), read here FOR SHARE so a recreation of the same
+	// id cannot take the row over until this transaction ends, and only up to
+	// the epoch read: a computer recreated at a higher epoch keeps the
+	// bindings of its new tokens, which a stale purge must not delete (they
+	// would read as epoch 1 and strand it).
+	var bindingsUpTo int64 = -1
+	var placedState string
+	var placedEpoch int64
+	switch err := tx.QueryRowContext(ctx, `SELECT epoch, state FROM placements WHERE computer_id=? FOR SHARE`, computerID).Scan(&placedEpoch, &placedState); {
+	case errors.Is(err, sql.ErrNoRows):
+		bindingsUpTo = 1 << 60
+	case err != nil:
+		return nil, fmt.Errorf("tape sweep: read placement of %s: %w", computerID, err)
+	case placedState == placement.StateRemoved:
+		bindingsUpTo = placedEpoch
+	}
 	affected := map[string]int64{}
 	var total int64
 	for _, t := range tapePurgeTables {
-		res, err := tx.ExecContext(ctx, `DELETE FROM `+t.name+` WHERE `+t.where, computerID)
+		var res sql.Result
+		var err error
+		if t.name == "computer_placement_bindings" {
+			res, err = tx.ExecContext(ctx, `DELETE FROM computer_placement_bindings WHERE computer_id=? AND placement_epoch<=?`, computerID, bindingsUpTo)
+		} else {
+			res, err = tx.ExecContext(ctx, `DELETE FROM `+t.name+` WHERE `+t.where, computerID)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("tape sweep: delete %s rows of %s: %w", t.name, computerID, err)
 		}

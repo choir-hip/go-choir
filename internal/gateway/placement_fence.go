@@ -278,7 +278,13 @@ func (h *Handler) issueEpochFor(ctx context.Context, productComputerID string, a
 	if adm.Present {
 		return adm.Epoch, nil
 	}
-	return p.Epoch, nil
+	// No admission: only a computer that has never moved, stamped epoch 1.
+	// Checked here too, so a zero-value Admission{} is safe without relying on
+	// CheckAdmission.
+	if p.Epoch != placement.LegacyEpoch {
+		return 0, &placement.StaleEpochError{ComputerID: productComputerID, Presented: placement.LegacyEpoch, Current: p.Epoch}
+	}
+	return placement.LegacyEpoch, nil
 }
 
 // HandlePlacementFence handles POST /provider/v1/placement/fence: the mover

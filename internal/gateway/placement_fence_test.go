@@ -757,3 +757,29 @@ func TestFenceCredentialRoutesRefuseGuestsRelayedRequestsAndForgedAdmissions(t *
 		}
 	}
 }
+
+// A zero-value admission stamps nothing at a moved epoch, on issue and import.
+func TestFenceAZeroValueAdmissionIsRefusedAtAMovedEpoch(t *testing.T) {
+	h, reg, places := fencedHandler(t, 1)
+	if epoch, err := h.issueEpochFor(context.Background(), fenceProduct, placement.Admission{}); err != nil || epoch != placement.LegacyEpoch {
+		t.Fatalf("zero admission at epoch 1 = %d, %v", epoch, err)
+	}
+	places.set(fenceProduct, 2, placement.HomeSiteID, placement.StatePlaced)
+	push(t, h, fenceProduct, 2, placement.StatePlaced)
+	if _, err := h.issueEpochFor(context.Background(), fenceProduct, placement.Admission{}); !errors.Is(err, placement.ErrStalePlacementEpoch) {
+		t.Fatalf("zero admission at epoch 2: %v", err)
+	}
+	n := reg.ActiveCount()
+	if w := issueVia(t, h, "vm-z", fenceProduct, placement.Admission{}); w.Code != http.StatusForbidden || reg.ActiveCount() != n {
+		t.Fatalf("issue with a zero admission at epoch 2: %d", w.Code)
+	}
+	b, _ := json.Marshal(map[string]string{"raw_token": "vm-lost:abc", "product_computer_id": fenceProduct})
+	req := httptest.NewRequest(http.MethodPost, "/provider/v1/credentials/ensure", bytes.NewReader(b))
+	req.RemoteAddr = "127.0.0.1:1"
+	req.Header.Set(internalCallerHeader, "true")
+	w := httptest.NewRecorder()
+	h.HandleEnsureCredential(w, req)
+	if w.Code != http.StatusForbidden || reg.KnownIdentity("vm-lost:abc") {
+		t.Fatalf("import with a zero admission at epoch 2: %d", w.Code)
+	}
+}
