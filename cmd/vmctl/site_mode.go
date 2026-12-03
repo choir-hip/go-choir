@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"log"
+	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -96,6 +98,28 @@ func runSiteMode(siteID string) {
 	}
 	s := server.NewServer("vmctl", port)
 	ctl.RegisterSiteRoutes(s)
+	// Bound to the tunnel address (or anywhere but loopback), /health is a bare
+	// liveness answer: no build, no address, no state.
+	if h := siteHealthHandler(server.BindHostFromEnv()); h != nil {
+		s.SetHealthHandler(h)
+	}
 	log.Printf("vmctl: SITE MODE for %s: no placements, no credentials, no registry; starts a VM only on home's signed instruction", siteID)
 	s.Start()
+}
+
+// siteHealthHandler is the /health a site serves when its listener is not
+// loopback (the tunnel address): {"status":"ok"} and nothing else. On loopback it
+// is nil and the server's own answer stands.
+func siteHealthHandler(bindHost string) http.HandlerFunc {
+	if ip, err := netip.ParseAddr(strings.TrimSpace(bindHost)); err == nil && ip.IsLoopback() || strings.TrimSpace(bindHost) == "" {
+		return nil
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+	}
 }

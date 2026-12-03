@@ -310,6 +310,15 @@ func main() {
 		}
 		handler.SetRouteAuthority(authority)
 		handler.SetPlacements(placementStore, siteID)
+		// The tunnel the seam module declares (VMCTL_TUNNEL_NET, home's address): the
+		// only network a site's endpoint may be in. With none, no site can be enrolled
+		// or moved to.
+		if tn := placement.TunnelFromEnv(os.Getenv); tn.Configured() {
+			placementStore.SetTunnel(tn)
+			log.Printf("vmctl: tunnel network %s (home %s): site endpoints must be inside it", tn.Net, tn.Home)
+		} else {
+			log.Printf("vmctl: no tunnel configured: no site can be enrolled or moved to")
+		}
 		// Only home gets a mover: a site never reaches this point (it returned above
 		// and serves none of the move routes).
 		hc := installHostGuard(registry)

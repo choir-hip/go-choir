@@ -15,6 +15,9 @@
 #   SEAM_VMCTL_PORT    a site only, when its vmctl is reached over the tunnel: the
 #                      one TCP port home's tunnel address may reach on this
 #                      host's tunnel address; empty (default) is no TCP at all
+#   SEAM_TUNNEL_NET    the tunnel network (CIDR). On an iptables host no guest packet may
+#                      enter it: dropped in raw PREROUTING (before routing and before
+#                      NAT, whatever order vmctl's own FORWARD jump takes) and in FORWARD
 #   SEAM_FIREWALL      iptables, or none on a host whose firewall is native
 #                      nftables (the module then declares the fence in nft
 #                      and loads it with the host's rules, one transaction;
@@ -87,6 +90,44 @@ remove_peers() {
 
 drop_chain() { ipt -F "$1" 2>/dev/null || true; ipt -X "$1" 2>/dev/null || true; }
 
+# The guests' packets to the tunnel: never forwarded into it and never masqueraded
+# into home's tunnel address (a guest must not arrive as the address the services
+# trust). The raw drop is the one that does not depend on rule order.
+guard_guests() {
+  [ -n "${SEAM_TUNNEL_NET:-}" ] || return 0
+  ipt -t raw -C PREROUTING -i vm+ -d "$SEAM_TUNNEL_NET" -m comment --comment "$comment" -j DROP 2>/dev/null ||
+    ipt -t raw -I PREROUTING 1 -i vm+ -d "$SEAM_TUNNEL_NET" -m comment --comment "$comment" -j DROP
+  ensure FORWARD -i vm+ -o "$SEAM_IF" -m comment --comment "$comment" -j DROP
+}
+unguard_guests() {
+  [ -n "${SEAM_TUNNEL_NET:-}" ] || return 0
+  while ipt -t raw -D PREROUTING -i vm+ -d "$SEAM_TUNNEL_NET" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
+  while ipt -D FORWARD -i vm+ -o "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
+}
+
+# A site's vmctl port: only the tunnel interface (and the host's own loopback) may
+# reach this host's tunnel address at it. A guest tap's packet, or any other
+# interface's, is dropped in INPUT by this chain, not left to the host firewall.
+vmctl_guard_chain="CHOIR-TUNNEL-VMCTL"
+vmctl_guard_jump() { ensure INPUT -m comment --comment "$comment" -d "$SEAM_LOCAL_ADDR/32" -p tcp -m tcp --dport "$SEAM_VMCTL_PORT" -j "$vmctl_guard_chain"; }
+vmctl_guard() {
+  [ -n "${SEAM_VMCTL_PORT:-}" ] || return 0
+  {
+    echo "*filter"
+    echo ":$vmctl_guard_chain - [0:0]"
+    echo "-A $vmctl_guard_chain -i lo -j RETURN"
+    echo "-A $vmctl_guard_chain -i $SEAM_IF -j RETURN"
+    echo "-A $vmctl_guard_chain -j DROP"
+    echo "COMMIT"
+  } | restore
+  vmctl_guard_jump                     # the chain is complete before any jump to it
+}
+vmctl_unguard() {
+  [ -n "${SEAM_VMCTL_PORT:-}" ] || return 0
+  while ipt -D INPUT -m comment --comment "$comment" -d "$SEAM_LOCAL_ADDR/32" -p tcp -m tcp --dport "$SEAM_VMCTL_PORT" -j "$vmctl_guard_chain" 2>/dev/null; do :; done
+  drop_chain "$vmctl_guard_chain"
+}
+
 jump_in()  { ensure INPUT -i "$SEAM_IF" -m comment --comment "$comment" -j "$chain"; }
 jump_udp() { ensure INPUT -p udp --dport "$SEAM_PORT" -m comment --comment "$comment" -j "$udp_chain"; }
 
@@ -134,6 +175,8 @@ case "${1:-}" in
       jump_in
       ensure FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP
       ensure FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP
+      guard_guests
+      vmctl_guard
     fi
     ;;
   fence-closed)
@@ -142,6 +185,8 @@ case "${1:-}" in
       jump_in
       ensure FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP
       ensure FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP
+      guard_guests
+      vmctl_guard
     fi
     ;;
   peer-up)
@@ -184,6 +229,8 @@ case "${1:-}" in
     remove_peers
     if [ "$fw" = iptables ]; then
       udp_close
+      vmctl_unguard
+      unguard_guests
       while ipt -D INPUT -i "$SEAM_IF" -m comment --comment "$comment" -j "$chain" 2>/dev/null; do :; done
       while ipt -D FORWARD -i "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done
       while ipt -D FORWARD -o "$SEAM_IF" -m comment --comment "$comment" -j DROP 2>/dev/null; do :; done

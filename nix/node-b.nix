@@ -2747,18 +2747,20 @@ in
   '';
 
   # The home's instruction key (multi-host; see instructionKeyFile above). Made
-  # once; the public half is re-derived whenever it is missing. Unlike the
-  # owner-act key, a key that cannot be made FAILS the activation (before any unit
-  # restarts): vmctl loads it as a credential, and a missing credential would stop
-  # vmctl itself. Rotate by deleting both files and redeploying, then give every
-  # site the new public key.
+  # once; the public half is re-derived whenever it is missing. Both are written
+  # through a temporary file in the same directory (mktemp), then renamed. Unlike
+  # the owner-act key, a key or a public half that cannot be made FAILS the
+  # activation, before any unit restarts: the key is a credential of vmctl, and a
+  # missing credential stops vmctl's own start; the public half is what an operator
+  # carries to a site. Rotate by deleting both files and redeploying, and give
+  # every site the new public half BEFORE the next move (a site holding the old
+  # one refuses every instruction); docs/reference/COLD-MOVE.md says how.
   system.activationScripts.go-choir-instruction-key = ''
     install -d -m 0700 -o root -g root /var/lib/go-choir/secrets
     if [ ! -s ${instructionKeyFile} ]; then
-      if ! ( umask 077
-             ${pkgs.openssl}/bin/openssl genpkey -algorithm ed25519 -out ${instructionKeyFile}.next \
-               && mv -f ${instructionKeyFile}.next ${instructionKeyFile} ); then
-        rm -f ${instructionKeyFile}.next
+      tmp=$(umask 077; ${pkgs.coreutils}/bin/mktemp ${instructionKeyFile}.XXXXXX) || tmp=
+      if [ -z "$tmp" ] || ! ( umask 077; ${pkgs.openssl}/bin/openssl genpkey -algorithm ed25519 -out "$tmp" ) || ! mv -f "$tmp" ${instructionKeyFile}; then
+        [ -z "$tmp" ] || rm -f "$tmp"
         echo "go-choir: FAILED to generate ${instructionKeyFile}; vmctl would not start without it"
         false
       fi
@@ -2766,11 +2768,14 @@ in
       echo "go-choir home instruction key generated"
     fi
     if [ ! -s ${instructionPublicKeyFile} ]; then
-      ( umask 077
-        ${pkgs.openssl}/bin/openssl pkey -in ${instructionKeyFile} -pubout -out ${instructionPublicKeyFile}.next \
-          && mv -f ${instructionPublicKeyFile}.next ${instructionPublicKeyFile} ) || rm -f ${instructionPublicKeyFile}.next
+      tmp=$(umask 077; ${pkgs.coreutils}/bin/mktemp ${instructionPublicKeyFile}.XXXXXX) || tmp=
+      if [ -z "$tmp" ] || ! ( umask 077; ${pkgs.openssl}/bin/openssl pkey -in ${instructionKeyFile} -pubout -out "$tmp" ) || ! mv -f "$tmp" ${instructionPublicKeyFile}; then
+        [ -z "$tmp" ] || rm -f "$tmp"
+        echo "go-choir: FAILED to write ${instructionPublicKeyFile}; the activation stops here"
+        false
+      fi
     fi
-    chmod 0600 ${instructionKeyFile} ${instructionPublicKeyFile} 2>/dev/null || true
+    chmod 0600 ${instructionKeyFile} ${instructionPublicKeyFile}
   '';
 
   # The env directory (unitEnvDir). Activation runs at boot before units

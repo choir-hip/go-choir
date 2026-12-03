@@ -153,15 +153,6 @@ func TestEnrollSiteRefusesBadFields(t *testing.T) {
 	}
 }
 
-func TestEnrollSiteAcceptsHTTPSToAName(t *testing.T) {
-	s := tunnelStore(t)
-	e := enrollment()
-	e.Endpoint = "https://site.example.org:8093"
-	if _, _, err := s.EnrollSite(context.Background(), e); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestWithNoTunnelNoEndpointIsValidAndEnrolmentIsRefusedTyped(t *testing.T) {
 	s := newStore(t) // no SetTunnel: no seam configured
 	_, _, err := s.EnrollSite(context.Background(), enrollment())

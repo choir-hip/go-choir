@@ -347,8 +347,29 @@ func newMoveID() string {
 // The row's reason carries what a decision needs without any receipt:
 // "move:<id> head:<tape head before>" while moving; an abandon adds
 // " rolled:back target:<site>"; a completed move says " done source:<site>".
-func movingReason(id, head, sha string) string {
-	return "move:" + id + " head:" + encodeHead(head) + " sha:" + sha
+func movingReason(id, head, sha, release string) string {
+	r := "move:" + id + " head:" + encodeHead(head) + " sha:" + sha
+	if release != "" {
+		r += " release:" + release
+	}
+	return r
+}
+
+func releaseField(rel string) string {
+	if rel == "" {
+		return ""
+	}
+	return " release:" + rel
+}
+
+// recordedRelease is the guest release a move named at its hold, kept in the row's
+// reason so that a resume after a deploy of home boots the same release: only a
+// holding or moving row's own reason counts, never a stale one.
+func recordedRelease(p placement.Placement) string {
+	if p.State == placement.StateMoving || strings.Contains(p.Reason, " hold target:") {
+		return reasonField(p.Reason, "release")
+	}
+	return ""
 }
 
 // An empty tape head is a head ("recorded and empty"), not the absence of one:
@@ -813,9 +834,14 @@ func (r *moveRun) ours(ctx context.Context) error {
 // the operator named, else home's own. A remote target is never left to pick its
 // current release silently, so with neither the move is refused. A target that
 // mints its own credentials (home's own host) needs none.
-func (r *moveRun) guestRelease() (string, error) {
+func (r *moveRun) guestRelease(row placement.Placement) (string, error) {
 	if r.dst != nil && r.dst.MintsOwnCredentials() {
 		return r.req.GuestRelease, nil
+	}
+	// The release the hold recorded wins over everything: a deploy of home, or an
+	// operator's later request, between the steps of one move does not change it.
+	if rel := recordedRelease(row); rel != "" {
+		return rel, nil
 	}
 	if rel := strings.TrimSpace(r.req.GuestRelease); rel != "" {
 		return rel, nil
@@ -863,7 +889,7 @@ func (r *moveRun) prepare(ctx context.Context) error {
 		if !srcImage.Present && srcImage.Moved != p.Epoch+1 {
 			return "", fmt.Errorf("%w: the source holds no data image", ErrPreflight)
 		}
-		rel, err := r.guestRelease()
+		rel, err := r.guestRelease(p)
 		if err != nil {
 			return "", err
 		}
@@ -886,7 +912,7 @@ func (r *moveRun) prepare(ctx context.Context) error {
 	if err := r.alive(); err != nil {
 		return err
 	}
-	if err := grant(ctx, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, fmt.Sprintf("move:%s hold target:%s", r.rc.MoveID, r.req.TargetSite)); err != nil {
+	if err := grant(ctx, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, fmt.Sprintf("move:%s hold target:%s%s", r.rc.MoveID, r.req.TargetSite, releaseField(r.req.GuestRelease))); err != nil {
 		if errors.Is(err, placement.ErrStale) {
 			return fmt.Errorf("%w: the hold was not granted: another request holds the computer or the row moved", ErrRowChanged)
 		}
@@ -975,7 +1001,7 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 	// mark moving: the guarded write that fences the source. Losing it touches
 	// nothing: another vmctl wrote the row first and owns the computer.
 	if err := r.step(StepMarkMoving, func() (string, error) {
-		moving, err := BeginMoveFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, movingReason(r.rc.MoveID, r.rc.HeadBefore, r.rc.ImageSHA256Source))
+		moving, err := BeginMoveFenced(ctx, m.Store, m.Fence, p.ComputerID, p.Epoch, p.SiteID, r.req.TargetSite, movingReason(r.rc.MoveID, r.rc.HeadBefore, r.rc.ImageSHA256Source, r.req.GuestRelease))
 		if err != nil && !errors.Is(err, ErrFenceNotAcknowledged) {
 			return "", err
 		}
@@ -1199,7 +1225,7 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 			boot = srcSt.BootEpoch
 		}
 		boot++
-		rel, err := r.guestRelease()
+		rel, err := r.guestRelease(p)
 		if err != nil {
 			return "", err
 		}
@@ -1627,6 +1653,10 @@ func NewSiteEndpoints(store *placement.Store, homeID string, local MoveEndpoint,
 		}
 		if site.Endpoint == "" {
 			return nil, fmt.Errorf("site %s has no endpoint: enrol it (POST /internal/vmctl/sites)", id)
+		}
+		// The same rule as at enrolment, again: a row written by hand is refused.
+		if err := store.CheckEndpoint(site.Endpoint); err != nil {
+			return nil, fmt.Errorf("site %s has an endpoint home will not send instructions to: %w", id, err)
 		}
 		return &SiteClient{Site: id, BaseURL: site.Endpoint, Signer: signer}, nil
 	}

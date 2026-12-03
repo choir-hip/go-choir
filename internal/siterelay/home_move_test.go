@@ -94,11 +94,12 @@ func TestASiteWithoutTheOptionHasNoGuardChain(t *testing.T) {
 func TestHomeDropsGuestPacketsToTheTunnelBeforeRoutingAndBeforeNAT(t *testing.T) {
 	r := newRulesRig(t, "18082,18083,18084,18086,18087", "iptables")
 	r.must("fence-up")
+	from := len(r.snapshots()) // the interface is never up before the first fence-up ends
 	r.must("fence-closed")
 	r.must("fence-up")
 	snaps := r.snapshots()
 	for i, sn := range snaps {
-		if i == 0 {
+		if i < from {
 			continue
 		}
 		if !has(sn.rules["raw/PREROUTING"], "-i vm+ -d 10.66.0.0/30 -m comment --comment go-choir-tunnel -j DROP") {
@@ -157,7 +158,7 @@ func TestSeamModuleCanBindASitesVmctlToTheTunnelAndFenceItToHome(t *testing.T) {
 			t.Errorf("choir-site-seam.nix lacks %q", want)
 		}
 	}
-	if strings.Contains(code, `else "8083"`) || strings.Contains(code, `removePrefix "VMCTL_PORT="`) {
+	if strings.Contains(code, `else "8083"`) || strings.Contains(code, `ps == [ ]`) {
 		t.Error("the port is parsed from environment strings or falls back to 8083")
 	}
 	if n := strings.Count(code, `ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept`); n < 2 {

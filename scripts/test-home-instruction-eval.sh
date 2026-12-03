@@ -35,6 +35,7 @@ def ev(expr, raw=False):
 B = r'''
 let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; v = c.systemd.services.go-choir-vmctl; in {
   env = v.serviceConfig.Environment; cred = v.serviceConfig.LoadCredential; hidden = v.serviceConfig.InaccessiblePaths;
+  tun = v.environment.VMCTL_TUNNEL_NET or null;
   act = c.system.activationScripts.go-choir-instruction-key;
   peerStart = c.systemd.services.go-choir-tunnel-peer.serviceConfig.ExecStart;
   gated = builtins.filter (n: (c.systemd.services.${n}.unitConfig or {}) ? ConditionPathExists || (c.systemd.services.${n}.unitConfig or {}) ? AssertPathExists)
@@ -50,16 +51,16 @@ let
       boot.loader.grub.devices = [ "nodev" ];
       fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
       system.stateVersion = "26.11";
-      choirSite = { isHome = false; siteId = "node-a"; vmctl.exec = "/bin/true"; vmctl.environmentTail = [ "VMCTL_PORT=8093" ]; };
-      choirSeam.vmctlOverTunnel = ON; choirSeam.peerPublicAddress = "192.0.2.9";
+      choirSite = { isHome = false; siteId = "node-a"; vmctl.exec = "/bin/true"; vmctl.environmentTail = @TAIL@; };
+      choirSeam.vmctlOverTunnel = @ON@; choirSeam.vmctlPort = @PORT@; choirSeam.peerPublicAddress = "192.0.2.9";
       networking.nftables.enable = true; networking.firewall.enable = true;
     }) ];
   };
   v = sys.config.systemd.services.go-choir-vmctl;
 in {
-  host = v.environment.SERVER_HOST or null; after = v.after; requires = v.requires;
+  host = v.environment.SERVER_HOST or null; port = v.environment.VMCTL_PORT or null; after = v.after; requires = v.requires;
   input = sys.config.networking.firewall.extraInputRules; table = sys.config.networking.nftables.tables.choir-tunnel.content;
-}'''.replace("ON", "true" if on else "false")
+}'''.replace("@ON@", "true" if on else "false").replace("@TAIL@", "[ ]" if on else '[ "VMCTL_PORT=8093" ]').replace("@PORT@", "8093" if on else "null")
 
 fail = []
 def check(name, ok, detail=""):
@@ -74,16 +75,20 @@ check("H1 no site endpoints or key path in vmctl's environment",
 names = sorted(c.split(":")[0] for c in b["cred"])
 check("H2 vmctl's credentials", names == ["choir-instruction-key", "choir-internal-token", "choir-issuer-token", "choir-pg-password"], str(names))
 check("H2 the secrets directory stays hidden from vmctl", "-/var/lib/go-choir/secrets" in b["hidden"], str(b["hidden"]))
+check("H1 vmctl is told the tunnel network (the only network a site endpoint may be in)", b["tun"] == "10.66.0.1/30", str(b["tun"]))
 check("H3 the key is generated at activation, root-only, from the host's openssl", "genpkey -algorithm ed25519" in b["act"] and "umask 077" in b["act"] and "home-instruction-key" in b["act"])
 check("H4 the peer unit is peer-up and nothing is gated on a file", b["peerStart"].endswith("peer-up") and b["gated"] == [], str(b["gated"]))
 
 off = ev(site(False)); on = ev(site(True))
 check("S1 off: vmctl binds loopback (no SERVER_HOST)", off["host"] is None, str(off["host"]))
 check("S1 off: no vmctl rule in the host firewall or the module's table", "10.66.0.2" not in off["input"] and "tcp dport 8093" not in off["table"])
+check("S2 on: VMCTL_PORT is the option's, set by the module", on["port"] == "8093", str(on["port"]))
 check("S2 on: SERVER_HOST is the site's tunnel address", on["host"] == "10.66.0.2", str(on["host"]))
 check("S2 on: vmctl requires and follows the interface", "wireguard-wg-choir.service" in on["after"] and "wireguard-wg-choir.service" in on["requires"])
 rule = "ip saddr 10.66.0.1 ip daddr 10.66.0.2 tcp dport 8093 accept"
 check("S3 on: both nft places admit home to vmctl's port", rule in on["input"] and rule in on["table"])
+drop = 'iifname != { "wg-choir", "lo" } ip daddr 10.66.0.2 tcp dport 8093 drop'
+check("S3 on: every other interface is dropped at the vmctl address, ahead of the host firewall", drop in on["table"] and on["table"].index(drop) < on["table"].index('iifname "wg-choir" ct state'), on["table"])
 check("S3 on: nothing else from the tunnel but replies", len([l for l in on["table"].splitlines() if 'iifname "wg-choir"' in l and l.rstrip().endswith("accept")]) == 2, on["table"])
 if fail:
     print("FAILED: " + ", ".join(fail)); sys.exit(1)

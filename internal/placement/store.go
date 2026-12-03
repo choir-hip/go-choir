@@ -19,6 +19,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -211,6 +212,9 @@ func (p Placement) ClaimsSite() bool { return p.State != StateRemoved }
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+
+	tunnelMu sync.RWMutex
+	tunnel   Tunnel
 }
 
 // NewStore returns a Store over the control database.

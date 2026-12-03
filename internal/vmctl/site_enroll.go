@@ -74,6 +74,8 @@ func (h *Handler) HandleSites(w http.ResponseWriter, r *http.Request) {
 		Class: req.Class, Arch: req.Arch, Backend: req.Backend, Capacity: req.Capacity,
 	})
 	switch {
+	case errors.Is(err, placement.ErrNoTunnel):
+		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, placement.ErrInvalid):
 		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, placement.ErrSiteInUse):
