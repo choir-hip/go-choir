@@ -148,6 +148,8 @@ var (
 			Key{Table: "proposal_delivery_records", Column: "target_id", By: "id", Where: "target_kind = 'user'", Proof: true},
 			Key{Table: "computer_key_unwrap_requests", Column: "requested_by", By: "id", Proof: true},
 			Key{Table: "computer_key_unwrap_approvals", Column: "approver", By: "id", Proof: true},
+			// A guest address bound on a site (station R1): the account ran a computer there.
+			Key{Table: "site_guests", Column: "user_id", By: "id", Proof: true},
 		)
 		// The control database encodes the owner in the route slot id "computer:<owner>:<computer>".
 		for _, t := range []string{"computer_version_route_slots", "computer_version_route_transition_receipts", "computer_version_route_authorization_evidence", "computer_version_route_authority_modes"} {
