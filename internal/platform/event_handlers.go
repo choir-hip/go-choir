@@ -13,6 +13,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 type computerEventPinRequest struct {
@@ -64,8 +65,19 @@ func (h *Handler) HandleComputerCredentialIssue(w http.ResponseWriter, r *http.R
 	request.ComputerID = strings.TrimSpace(request.ComputerID)
 	request.RealizationID = strings.TrimSpace(request.RealizationID)
 	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
-	envelope, receipt, err := h.service.IssueComputerCredentialEnvelope(r.Context(), request.ComputerID, request.RealizationID, request.IdempotencyKey, 10*time.Minute)
+	// The epoch and the site the issuer (home's vmctl, the placements' single
+	// writer) admitted. The credential is bound to them and to nothing home
+	// reads at mint time; home refuses a mismatch and mints nothing.
+	admission, admissionErr := placement.AdmissionFromRequest(r)
+	if admissionErr != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid credential issuance request"})
+		return
+	}
+	envelope, receipt, err := h.service.IssueComputerCredentialEnvelopeAdmitted(r.Context(), request.ComputerID, request.RealizationID, request.IdempotencyKey, 10*time.Minute, admission)
 	if err != nil {
+		if writeFenceRefusal(w, err) {
+			return
+		}
 		writeJSON(w, http.StatusConflict, apiError{Error: "credential issuance refused"})
 		return
 	}
@@ -93,23 +105,24 @@ func (h *Handler) HandleComputerCredentialRenew(w http.ResponseWriter, r *http.R
 	}
 	// A renewed token inherits the placement epoch of the token that asked,
 	// so a writer the placement has moved past cannot renew into the new epoch.
-	epoch := unfencedEpoch
-	if authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer); ok {
-		var authErr error
-		if epoch, authErr = authorizer.AuthorizeRenewalEpoch(r, request.ComputerID); authErr != nil {
-			if writeStalePlacementEpoch(w, authErr) {
-				return
-			}
-			writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
+	// An authorizer that cannot say which epoch it verified is refused: there
+	// is no unfenced default for a guest's token.
+	authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
+		return
+	}
+	epoch, authErr := authorizer.AuthorizeRenewalEpoch(r, request.ComputerID)
+	if authErr != nil {
+		if writeFenceRefusal(w, authErr) {
 			return
 		}
-	} else if h.eventAuth.AuthorizeRenewal(r, request.ComputerID) != nil {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
 		return
 	}
 	result, err := h.service.RenewComputerCapabilityAt(r.Context(), request.ComputerID, epoch)
 	if err != nil {
-		if writeStalePlacementEpoch(w, err) {
+		if writeFenceRefusal(w, err) {
 			return
 		}
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "credential renewal unavailable"})
@@ -134,7 +147,7 @@ func (h *Handler) HandleComputerCredentialExchange(w http.ResponseWriter, r *htt
 	}
 	result, err := h.service.exchangeComputerCredentialEnvelope(r.Context(), encoded)
 	if err != nil {
-		if writeStalePlacementEpoch(w, err) {
+		if writeFenceRefusal(w, err) {
 			return
 		}
 		writeJSON(w, http.StatusForbidden, apiError{Error: "credential envelope refused"})
@@ -277,7 +290,7 @@ func (h *Handler) HandleComputerEventAppend(w http.ResponseWriter, r *http.Reque
 	}
 	receipt, err := h.eventCAS.CompareAndSwapAtEpoch(r.Context(), request, epoch)
 	if err != nil {
-		if writeStalePlacementEpoch(w, err) {
+		if writeFenceRefusal(w, err) {
 			return
 		}
 		status, message := computerEventAppendError(err)
@@ -387,15 +400,14 @@ func (h *Handler) authorizeComputerEventEpoch(w http.ResponseWriter, r *http.Req
 	if scope == "event:read" && trustedInternalCaller(r) && strings.TrimSpace(r.Header.Get("X-Authenticated-User")) != "" {
 		return unfencedEpoch, true
 	}
-	epoch := unfencedEpoch
-	var err error
-	if authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer); ok {
-		epoch, err = authorizer.AuthorizeEpoch(r, computerID, scope)
-	} else {
-		err = h.eventAuth.Authorize(r, computerID, scope)
+	authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "computer event capability refused"})
+		return unfencedEpoch, false
 	}
+	epoch, err := authorizer.AuthorizeEpoch(r, computerID, scope)
 	if err != nil {
-		if writeStalePlacementEpoch(w, err) {
+		if writeFenceRefusal(w, err) {
 			return unfencedEpoch, false
 		}
 		writeJSON(w, http.StatusForbidden, apiError{Error: "computer event capability refused"})

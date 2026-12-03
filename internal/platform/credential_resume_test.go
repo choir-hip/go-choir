@@ -3,6 +3,7 @@ package platform
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -36,6 +37,9 @@ func TestResumeEnvelopeForSameRealizationIsIssuedExchangedAndConsumed(t *testing
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	handler.eventAuth = SignedCapabilityVerifier{Store: store, PublicKey: service.signingKey.Public}
 	const computerID = "computer-resume"
+	if _, _, err := placement.NewStore(store.db).Ensure(t.Context(), computerID, placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
 	const realizationID = "vm-resume-epoch-7"
 	digest := platformTestDigest('b')
 	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO computer_event_heads (

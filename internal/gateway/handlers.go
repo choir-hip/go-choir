@@ -16,6 +16,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/health"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 	"github.com/yusefmosiah/go-choir/internal/purgeguard"
 )
@@ -747,15 +748,23 @@ func (h *Handler) HandleIssueCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// A credential is for a computer: an empty id would be a bearer that no
+	// placement can fence, so it is refused here and never issued.
 	product := strings.TrimSpace(req.ProductComputerID)
-	if product != "" && !validProductComputerID(product) {
-		writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid product_computer_id"})
+	if !validProductComputerID(product) {
+		writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "a valid product_computer_id is required"})
+		return
+	}
+	admission, admissionErr := placement.AdmissionFromRequest(r)
+	if admissionErr != nil {
+		writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid admission"})
 		return
 	}
 
-	// The bearer is stamped with the placement epoch it is issued under; a
-	// removed computer is issued nothing (placement_fence.go).
-	epoch, err := h.issueEpochFor(r.Context(), product)
+	// The bearer is stamped with the epoch the controller admitted, after home
+	// checked it against the placement: epoch, site and state; a mismatch
+	// issues nothing (placement_fence.go).
+	epoch, err := h.issueEpochFor(r.Context(), product, admission)
 	if err != nil {
 		if !writeFenceRefusal(w, err) {
 			writeGatewayJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to issue credential"})
@@ -893,21 +902,37 @@ func (h *Handler) HandleEnsureCredential(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	if product := strings.TrimSpace(req.ProductComputerID); product != "" && !validProductComputerID(product) {
+	product := strings.TrimSpace(req.ProductComputerID)
+	if product != "" && !validProductComputerID(product) {
 		writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid product_computer_id"})
 		return
 	}
 
-	// An identity imported here is stamped with the placement epoch it is
-	// imported under; a known identity keeps the epoch it was issued with.
-	epoch, err := h.issueEpochFor(r.Context(), strings.TrimSpace(req.ProductComputerID))
-	if err != nil {
-		if !writeFenceRefusal(w, err) {
-			writeGatewayJSON(w, http.StatusConflict, ErrorResponse{Error: "credential could not be ensured"})
+	// A known identity keeps the epoch it was issued with: only a new bearer
+	// raises it. An identity imported here (the gateway lost it) is a new
+	// bearer for the gateway, so it needs a computer and is stamped with the
+	// epoch the controller admitted, checked against the placement as an issue
+	// is. An empty id is never imported.
+	var epoch int64
+	if !h.registry.KnownIdentity(req.RawToken) {
+		if product == "" {
+			writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "a valid product_computer_id is required to import a credential"})
+			return
 		}
-		return
+		admission, admissionErr := placement.AdmissionFromRequest(r)
+		if admissionErr != nil {
+			writeGatewayJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid admission"})
+			return
+		}
+		var err error
+		if epoch, err = h.issueEpochFor(r.Context(), product, admission); err != nil {
+			if !writeFenceRefusal(w, err) {
+				writeGatewayJSON(w, http.StatusConflict, ErrorResponse{Error: "credential could not be ensured"})
+			}
+			return
+		}
 	}
-	result, err := h.registry.EnsureCredentialForPlacement(req.RawToken, peer, req.ProductComputerID, epoch)
+	result, err := h.registry.EnsureCredentialForPlacement(req.RawToken, peer, product, epoch)
 	if err != nil {
 		writeGatewayJSON(w, http.StatusConflict, ErrorResponse{Error: "credential could not be ensured"})
 		return

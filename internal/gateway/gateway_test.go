@@ -626,7 +626,8 @@ func TestHandleEnsureCredentialImportsUnknownCredentialWithoutEchoingToken(t *te
 	h, reg := setupHandlerNoProvider(t)
 	rawToken := "autoputer-existing-vm:host-held-token"
 
-	body := `{"raw_token":"` + rawToken + `"}`
+	// An import is for a computer (station P2): the id is required.
+	body := `{"raw_token":"` + rawToken + `","product_computer_id":"computer-existing"}`
 	req := httptest.NewRequest(http.MethodPost, "/provider/v1/credentials/ensure", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Caller", "true")

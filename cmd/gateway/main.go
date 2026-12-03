@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbcred"
@@ -100,13 +99,20 @@ func main() {
 	log.Printf("gateway: bearer binding mode: %s", bindingMode)
 
 	// Station P2, the epoch fence: a bearer issued under a placement epoch the
-	// computer has moved past is refused. The placements are read from the
-	// control database vmctl writes. With no DSN (development) nothing is
-	// fenced and /health says so; with one, a database that does not answer
-	// refuses calls as a retriable 503 and is retried on the next call.
+	// computer has moved past is refused. The gateway holds each computer's
+	// epoch in memory (loaded from the control database vmctl writes, then
+	// pushed by the mover) and reads no database per call. Until its first load
+	// succeeds every computer route answers the typed, retriable 503. With no
+	// DSN (development) nothing is fenced and /health says so.
 	if dsn := strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")); dsn != "" {
-		handler.SetPlacementFence(&lazyPlacementReader{dsn: dsn})
-		log.Printf("gateway: placement fence active: a bearer issued under a stale placement epoch is refused")
+		handler.EnablePlacementFence()
+		fenceCtx, stopFence := context.WithCancel(context.Background())
+		defer stopFence()
+		go func() {
+			openPlacementSource(fenceCtx, handler, dsn)
+			handler.RunPlacementFence(fenceCtx)
+		}()
+		log.Printf("gateway: placement fence active: computer routes answer 503 until the placements are loaded")
 	} else {
 		log.Printf("gateway: placement fence NOT active (CHOIR_PG_CONTROL_DSN is not set): bearers are not checked against placements (development only; deployed hosts always have the control database)")
 	}
@@ -250,32 +256,44 @@ func loadProviderConfig() provider.ProviderConfig {
 	return cfg
 }
 
-// lazyPlacementReader opens the control database on the first read that finds
-// it reachable, and again after a failure that closes it, so a gateway that
-// starts before PostgreSQL answers neither crash-loops nor goes unfenced: its
-// reads fail, and the fence refuses, until the database is there.
-type lazyPlacementReader struct {
-	dsn   string
-	mu    sync.Mutex
-	store *placement.Store
+// openPlacementSource opens the control database in the background, retrying
+// with backoff, and gives it to the fence. No request path waits on it: until
+// it is open the fence has no source and answers the typed 503. It also makes
+// sure the placements tables exist (idempotent; vmctl owns their rows), so a
+// gateway that starts before vmctl never meets a missing relation.
+func openPlacementSource(ctx context.Context, handler *gateway.Handler, dsn string) {
+	delay := time.Second
+	for ctx.Err() == nil {
+		store, err := openPlacementStore(dsn)
+		if err == nil {
+			handler.SetPlacementSource(store)
+			return
+		}
+		log.Printf("gateway: placement fence: control database not open yet: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		if delay < 10*time.Second {
+			delay *= 2
+		}
+	}
 }
 
-func (l *lazyPlacementReader) Get(ctx context.Context, computerID string) (placement.Placement, error) {
-	l.mu.Lock()
-	if l.store == nil {
-		dsn, err := dbcred.ApplyPGDSN(l.dsn)
-		if err != nil {
-			l.mu.Unlock()
-			return placement.Placement{}, err
-		}
-		db, err := dbx.OpenPostgres(dsn, dbx.PGOptions{MaxOpenConns: 4, MaxIdleConns: 2})
-		if err != nil {
-			l.mu.Unlock()
-			return placement.Placement{}, err
-		}
-		l.store = placement.NewStore(db)
+func openPlacementStore(dsn string) (*placement.Store, error) {
+	dsn, err := dbcred.ApplyPGDSN(dsn)
+	if err != nil {
+		return nil, err
 	}
-	store := l.store
-	l.mu.Unlock()
-	return store.Get(ctx, computerID)
+	db, err := dbx.OpenPostgres(dsn, dbx.PGOptions{MaxOpenConns: 4, MaxIdleConns: 2})
+	if err != nil {
+		return nil, err
+	}
+	store := placement.NewStore(db)
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
 }

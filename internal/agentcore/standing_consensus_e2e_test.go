@@ -66,6 +66,16 @@ func (g guestCapability) AuthorizeRenewal(r *http.Request, computerID string) er
 	return g.Authorize(r, computerID, "")
 }
 
+// The epoch the verifier checked: corpusd refuses a verifier that cannot say
+// (platform.EpochCapabilityAuthorizer). This fixture has no placements, so
+// the epoch is the legacy one.
+func (g guestCapability) AuthorizeEpoch(r *http.Request, computerID, scope string) (int64, error) {
+	return 1, g.Authorize(r, computerID, scope)
+}
+func (g guestCapability) AuthorizeRenewalEpoch(r *http.Request, computerID string) (int64, error) {
+	return 1, g.AuthorizeRenewal(r, computerID)
+}
+
 type staticKey struct{ key ed25519.PublicKey }
 
 func (s staticKey) ResolveReceiptKey(string, string, string, uint64, time.Time) (ed25519.PublicKey, error) {

@@ -572,6 +572,34 @@ func (r *IdentityRegistry) ValidateCredentialPlacement(rawToken string) (string,
 	return computerID, identity.ProductComputerID, placement.EffectiveEpoch(identity.PlacementEpoch), nil
 }
 
+// KnownIdentity reports whether the registry holds an identity for the
+// computer id in rawToken (active or not).
+func (r *IdentityRegistry) KnownIdentity(rawToken string) bool {
+	computerID, _, ok := splitCredential(rawToken)
+	if !ok {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, known := r.identities[computerID]
+	return known
+}
+
+// UnboundLive counts the identities that are active and unexpired and name no
+// product computer: they predate the field and no placement can fence them.
+func (r *IdentityRegistry) UnboundLive() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	n := 0
+	for _, identity := range r.identities {
+		if identity != nil && identity.Active && now.Before(identity.ExpiresAt) && identity.ProductComputerID == "" {
+			n++
+		}
+	}
+	return n
+}
+
 // PeerState is the outcome of checking a call's source address against a
 // bearer's pin.
 type PeerState int

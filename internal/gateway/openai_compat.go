@@ -248,7 +248,7 @@ func (h *Handler) authorizeOpenAICompatibleRequest(w http.ResponseWriter, r *htt
 		if retry != "" {
 			w.Header().Set("Retry-After", retry)
 		}
-		writeGatewayJSON(w, status, openAIErrorResponse(message))
+		writeGatewayJSON(w, status, openAIAuthFailure(err, message))
 		return "", false
 	}
 	return computerID, true
@@ -664,6 +664,16 @@ func openAIFinishReason(stopReason string, hasToolCalls bool) string {
 
 func openAIErrorResponse(message string) openAIErrorEnvelope {
 	return openAIErrorEnvelope{Error: openAIError{Message: message, Type: "gateway_error"}}
+}
+
+// openAIAuthFailure is openAIErrorResponse for a failed authentication: a fence
+// refusal keeps its typed code as the envelope's type, so a client can tell a
+// fenced computer from a bad bearer.
+func openAIAuthFailure(err error, message string) openAIErrorEnvelope {
+	if _, _, body, ok := fenceFailure(err); ok {
+		return openAIErrorEnvelope{Error: openAIError{Message: body.Error, Type: body.Kind}}
+	}
+	return openAIErrorResponse(message)
 }
 
 func responseID(id string) string {

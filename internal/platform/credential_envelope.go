@@ -101,6 +101,28 @@ func (e ComputerCredentialEnvelope) VerifyBootstrap(computerID, realizationID st
 // mintComputerCredentialEnvelope issues (or replays) the envelope. A non-zero
 // issuedAt is the issue time to record for a fresh issuance; zero means now.
 func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID, realizationID, idempotencyKey string, issuedAt, expiresAt time.Time) (ComputerCredentialEnvelope, computerevent.Receipt, error) {
+	return s.mintAdmittedEnvelope(ctx, computerID, realizationID, idempotencyKey, issuedAt, expiresAt, mintAdmission{})
+}
+
+// mintAdmission says what a mint is checked against. enforce is true for the
+// issuance route: the placement must exist and match what the issuer admitted
+// (placement.CheckAdmission), and the token is bound to the ADMITTED epoch.
+// Without it (callers inside corpusd that predate the route, and tests) the
+// placement's own epoch is used and only a removed computer is refused.
+type mintAdmission struct {
+	enforce   bool
+	admission placement.Admission
+}
+
+// IssueComputerCredentialEnvelopeAdmitted is IssueComputerCredentialEnvelope
+// for the issuance route: the credential is bound to the epoch and site the
+// issuer admitted, which home checks against the placement first (a mismatch
+// is a typed refusal and nothing is minted, replays included).
+func (s *Service) IssueComputerCredentialEnvelopeAdmitted(ctx context.Context, computerID, realizationID, idempotencyKey string, ttl time.Duration, admission placement.Admission) (ComputerCredentialEnvelope, computerevent.Receipt, error) {
+	return s.issueEnvelope(ctx, computerID, realizationID, idempotencyKey, ttl, mintAdmission{enforce: true, admission: admission})
+}
+
+func (s *Service) mintAdmittedEnvelope(ctx context.Context, computerID, realizationID, idempotencyKey string, issuedAt, expiresAt time.Time, adm mintAdmission) (ComputerCredentialEnvelope, computerevent.Receipt, error) {
 	if s == nil || s.store == nil || s.signingKey == nil || computerID == "" || realizationID == "" || idempotencyKey == "" {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, fmt.Errorf("credential envelope: complete issuance input is required")
 	}
@@ -117,11 +139,11 @@ func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID
 	if err != nil {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
 	}
-	// A removed computer is issued nothing (station P2).
-	if placed, found, err := readPlacement(ctx, s.store.db, computerID, false); err != nil {
+	// The admission is checked before anything is read or written, replays
+	// included: an old host retrying an issuance after a move gets nothing.
+	bindEpoch, bindFound, err := s.admitMint(ctx, computerID, adm)
+	if err != nil {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
-	} else if found && placed.State == placement.StateRemoved {
-		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, placement.CheckEpoch(placed, placed.Epoch)
 	}
 	var epoch uint64
 	if head != nil {
@@ -144,8 +166,8 @@ func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
 	} else if found {
 		envelope, err := s.buildCredentialEnvelope(computerID, realizationID, idempotencyKey, requestCommitment, epoch, completedAt, expiresAt)
-		if err == nil {
-			err = s.bindIssuedEpoch(ctx, computerID, envelope.Nonce, expiresAt)
+		if err == nil && bindFound {
+			err = bindPlacementEpoch(ctx, s.store.db, envelope.Nonce, computerID, bindEpoch, expiresAt)
 		}
 		return envelope, existing, err
 	}
@@ -155,8 +177,10 @@ func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID
 	}
 	// The envelope's tokens are bound to the placement epoch they were issued
 	// under (placement_fence.go); the first binding of a nonce stands.
-	if err := s.bindIssuedEpoch(ctx, computerID, envelope.Nonce, expiresAt); err != nil {
-		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
+	if bindFound {
+		if err := bindPlacementEpoch(ctx, s.store.db, envelope.Nonce, computerID, bindEpoch, expiresAt); err != nil {
+			return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
+		}
 	}
 	receipt, err := computerevent.NewSignedReceipt("LifecycleReceipt", "corpusd", map[string]any{
 		"computer_id": computerID, "action": "credential_envelope_issued",
@@ -179,6 +203,10 @@ func (s *Service) mintComputerCredentialEnvelope(ctx context.Context, computerID
 // commitment matches instead of conflicting on the issuer's clock. vmctl
 // retries a timed-out issuance this way rather than failing the computer.
 func (s *Service) IssueComputerCredentialEnvelope(ctx context.Context, computerID, realizationID, idempotencyKey string, ttl time.Duration) (ComputerCredentialEnvelope, computerevent.Receipt, error) {
+	return s.issueEnvelope(ctx, computerID, realizationID, idempotencyKey, ttl, mintAdmission{})
+}
+
+func (s *Service) issueEnvelope(ctx context.Context, computerID, realizationID, idempotencyKey string, ttl time.Duration, adm mintAdmission) (ComputerCredentialEnvelope, computerevent.Receipt, error) {
 	if s == nil || s.store == nil {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, fmt.Errorf("credential envelope: service unavailable")
 	}
@@ -190,7 +218,7 @@ func (s *Service) IssueComputerCredentialEnvelope(ctx context.Context, computerI
 	case err != nil:
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err
 	}
-	return s.mintComputerCredentialEnvelope(ctx, computerID, realizationID, idempotencyKey, issuedAt, issuedAt.UTC().Add(ttl))
+	return s.mintAdmittedEnvelope(ctx, computerID, realizationID, idempotencyKey, issuedAt, issuedAt.UTC().Add(ttl), adm)
 }
 
 // MintComputerCredentialEnvelope issues the short-lived signed bootstrap
@@ -517,18 +545,33 @@ func (s *Service) insertCredentialLifecycleReceipt(ctx context.Context, computer
 	return nil
 }
 
-// bindIssuedEpoch binds an issued envelope's nonce to the computer's current
-// placement epoch. A computer with no placement is not fenced and gets no row
-// (a token with none is epoch 1, which is what a later row would be).
-func (s *Service) bindIssuedEpoch(ctx context.Context, computerID, nonce string, expiresAt time.Time) error {
+// admitMint decides what a mint binds. With an enforced admission the
+// placement must exist and match what the issuer admitted, and the token is
+// bound to the admitted epoch. Without one, the computer's own placement
+// supplies the epoch (none when it has no row), and a removed computer is
+// refused.
+func (s *Service) admitMint(ctx context.Context, computerID string, adm mintAdmission) (epoch int64, bind bool, err error) {
 	placed, found, err := readPlacement(ctx, s.store.db, computerID, false)
-	if err != nil || !found {
-		return err
+	if err != nil {
+		return 0, false, err
+	}
+	placed.ComputerID = computerID
+	if adm.enforce {
+		if err := placement.CheckAdmission(placed, found, adm.admission); err != nil {
+			return 0, false, err
+		}
+		if adm.admission.Present {
+			return adm.admission.Epoch, true, nil
+		}
+		return placed.Epoch, true, nil
+	}
+	if !found {
+		return 0, false, nil
 	}
 	if placed.State == placement.StateRemoved {
-		return placement.CheckEpoch(placed, placed.Epoch)
+		return 0, false, placement.CheckEpoch(placed, placed.Epoch)
 	}
-	return s.bindEpochTo(ctx, computerID, nonce, placed.Epoch, expiresAt)
+	return placed.Epoch, true, nil
 }
 
 func (s *Service) bindEpochTo(ctx context.Context, computerID, nonce string, epoch int64, expiresAt time.Time) error {

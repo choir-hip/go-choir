@@ -130,7 +130,10 @@ func (f *fenceFixture) rows(t *testing.T) int {
 	return n
 }
 
-func requireStaleRefusal(t *testing.T, w *httptest.ResponseRecorder, presented, current int64) {
+// requireStaleRefusal wants the typed 403. The epochs a caller held and the
+// placement's are not in the body (no oracle), so the arguments only document
+// the scenario.
+func requireStaleRefusal(t *testing.T, w *httptest.ResponseRecorder, _, _ int64) {
 	t.Helper()
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status = %d %s, want 403", w.Code, w.Body.String())
@@ -139,8 +142,11 @@ func requireStaleRefusal(t *testing.T, w *httptest.ResponseRecorder, presented, 
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("body %q: %v", w.Body.String(), err)
 	}
-	if body.Code != placement.RefusalCode || body.Error != "stale placement epoch" || body.PresentedEpoch != presented || body.CurrentEpoch != current {
-		t.Fatalf("refusal = %+v, want code %s presented %d current %d", body, placement.RefusalCode, presented, current)
+	if body.Code != placement.RefusalCode || body.Error != "stale placement epoch" || body.Reason != placement.ReasonCredentialBehind {
+		t.Fatalf("refusal = %+v, want the typed stale refusal with the re-issue reason", body)
+	}
+	if strings.Contains(w.Body.String(), "epoch\":") || strings.Contains(w.Body.String(), "computer") {
+		t.Fatalf("the refusal body names an epoch or a computer: %s", w.Body.String())
 	}
 }
 
@@ -303,7 +309,7 @@ func TestFenceIssuanceStampsTheEpochAndRefusesARemovedComputer(t *testing.T) {
 	}
 }
 
-func TestFenceNoPlacementIsNotFenced(t *testing.T) {
+func TestFenceTapeServesATokenForAComputerWithNoPlacementRow(t *testing.T) {
 	f := newFenceFixture(t)
 	head := f.seedHead(t, f.computerID)
 	// No placement row: a computer the table never named.
@@ -315,12 +321,14 @@ func TestFenceNoPlacementIsNotFenced(t *testing.T) {
 	if fields := receiptFields(t, w.Body.Bytes()); fields["placement_epoch"] != nil || fields["site"] != nil {
 		t.Fatalf("a receipt invented a placement: %v", fields)
 	}
-	// No placements table at all (corpusd ahead of vmctl): same.
+	// No placements table at all is an outage, not "no placement": the typed,
+	// retriable 503 and never a 403.
 	if _, err := f.store.db.Exec(`DROP TABLE placements`); err != nil {
 		t.Fatal(err)
 	}
-	if err := (SignedCapabilityVerifier{Store: f.store, PublicKey: f.service.signingKey.Public}).Authorize(authorizedRequest(token), f.computerID, "event:append"); err != nil {
-		t.Fatalf("authorize with no placements table: %v", err)
+	err := (SignedCapabilityVerifier{Store: f.store, PublicKey: f.service.signingKey.Public}).Authorize(authorizedRequest(token), f.computerID, "event:append")
+	if !errors.Is(err, placement.ErrUnavailable) {
+		t.Fatalf("authorize with no placements table = %v, want the unavailable refusal", err)
 	}
 }
 

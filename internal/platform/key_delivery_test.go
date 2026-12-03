@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,9 @@ func TestRealizationKeyDelivery(t *testing.T) {
 		}
 	}
 	seedHead(computerID)
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-delivery", placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
 	dek := bytes.Repeat([]byte{0x5a}, 32)
 	wrapped, err := keyescrow.SealDEK(escrowPublic, computerID, dek)
 	if err != nil {

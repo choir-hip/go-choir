@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/keyescrow"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 // Realization key delivery (station SH slice 3, operational invariant O21):
@@ -79,7 +80,7 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	current, err := h.service.store.currentCredentialIssuance(ctx, input.ComputerID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read credential issuance"})
+		writeFenceRefusal(w, placement.Unavailable(err))
 		return
 	}
 	if current != input.RequestCommitment {
@@ -88,7 +89,7 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 	}
 	head, err := readComputerEventHead(ctx, h.service.store.db, input.ComputerID, false)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read canonical head"})
+		writeFenceRefusal(w, placement.Unavailable(err))
 		return
 	}
 	if head == nil {
@@ -102,7 +103,7 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to get escrow record"})
+		writeFenceRefusal(w, placement.Unavailable(err))
 		return
 	}
 	record, err := keyescrow.ParseWrappedKey(wrappedJSON)
@@ -110,61 +111,77 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "invalid escrow record"})
 		return
 	}
-	// The fence once more, immediately before the key is released and the
-	// delivery recorded: a placement that moved while the record was read is
-	// refused here, and a refused delivery leaves no transparency entry.
-	placed, placedFound, err := fencePlacement(ctx, h.service.store.db, input.ComputerID, presentedEpoch, false)
-	if err != nil {
-		if writeStalePlacementEpoch(w, err) {
+	// The last epoch check, the delivery record and the release are ONE
+	// transaction that reads the placement FOR SHARE, as the tape head does: a
+	// placer that moves the computer waits for it (or it waits for the placer
+	// and then refuses), the transparency entry exists only for a delivery that
+	// happens, and the sealed key is not returned unless the transaction
+	// commits. A computer with no placement row is refused.
+	sealedJSON, refusal := h.releaseKeyAtEpoch(ctx, input, record, keyDigest, head.Sequence, recipient, presentedEpoch)
+	if refusal != nil {
+		if writeFenceRefusal(w, refusal) {
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read placement"})
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to deliver key"})
 		return
 	}
+	writeJSON(w, http.StatusOK, realizationKeyDeliveryResponse{WrappedKey: string(sealedJSON), KeyDigest: keyDigest})
+}
+
+// afterDeliveryFence is a test seam between the fence read and the release,
+// where a placer that moves the computer must wait.
+var afterDeliveryFence = func() {}
+
+// releaseKeyAtEpoch is the delivery transaction (see the caller).
+func (h *Handler) releaseKeyAtEpoch(ctx context.Context, input realizationKeyDeliveryRequest, record *keyescrow.WrappedKey, keyDigest string, headSequence uint64, recipient keyescrow.PublicKey, presentedEpoch int64) ([]byte, error) {
+	tx, err := h.service.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, placement.Unavailable(err)
+	}
+	defer tx.Rollback()
+	placed, found, err := readPlacement(ctx, tx, input.ComputerID, true)
+	if err != nil {
+		return nil, err
+	}
+	placed.ComputerID = input.ComputerID
+	if !found {
+		return nil, &placement.MissingError{ComputerID: input.ComputerID}
+	}
+	if err := placement.CheckEpoch(placed, presentedEpoch); err != nil {
+		return nil, err
+	}
+	afterDeliveryFence()
 	recipientDigest := sha256.Sum256(recipient[:])
-	deliveryRecord := map[string]any{
+	payload, err := json.Marshal(map[string]any{
 		"type": "realization_delivery", "computer_id": input.ComputerID,
 		"request_commitment": input.RequestCommitment, "key_digest": keyDigest,
 		"recipient_key_digest": fmt.Sprintf("%x", recipientDigest),
-		"head_sequence":        head.Sequence, "delivered_at": time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	if placedFound {
-		deliveryRecord["placement_epoch"] = placed.Epoch
-		deliveryRecord["site"] = placed.SiteID
-	}
-	payload, err := json.Marshal(deliveryRecord)
+		"head_sequence":        headSequence, "delivered_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"placement_epoch": placed.Epoch, "site": placed.SiteID,
+	})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record escrow transparency"})
-		return
+		return nil, err
 	}
-	if _, _, err := h.service.store.AppendKeyEscrowTransparency(ctx, payload); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record escrow transparency"})
-		return
-	}
-	if _, _, err := fencePlacement(ctx, h.service.store.db, input.ComputerID, presentedEpoch, false); err != nil {
-		if writeStalePlacementEpoch(w, err) {
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read placement"})
-		return
+	if _, _, err := appendKeyEscrowTransparencyTx(ctx, tx, payload); err != nil {
+		return nil, placement.Unavailable(err)
 	}
 	dek, err := keyescrow.OpenDEK(h.keyEscrow.privateKey, record, input.ComputerID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to open escrow record"})
-		return
+		return nil, fmt.Errorf("open escrow record: %w", err)
 	}
 	defer clear(dek)
 	sealed, err := keyescrow.SealDEK(recipient, input.ComputerID, dek)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to seal key"})
-		return
+		return nil, fmt.Errorf("seal key: %w", err)
 	}
 	sealedJSON, err := json.Marshal(sealed)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to seal key"})
-		return
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, realizationKeyDeliveryResponse{WrappedKey: string(sealedJSON), KeyDigest: keyDigest})
+	if err := tx.Commit(); err != nil {
+		return nil, placement.Unavailable(err)
+	}
+	return sealedJSON, nil
 }
 
 // presentedCapability decodes the bearer capability payload. Call only after

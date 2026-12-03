@@ -144,6 +144,8 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/provider/v1/credentials/issue", h.HandleIssueCredential)
 	s.HandleFunc("/provider/v1/credentials/ensure", h.HandleEnsureCredential)
 	s.HandleFunc("/provider/v1/credentials/forget", h.HandleForgetCredential)
+	// The mover tells the gateway a computer's epoch moved (placement_fence.go).
+	s.HandleFunc("/provider/v1/placement/fence", h.HandlePlacementFence)
 	s.HandleFunc("/provider/v1/spend", h.HandlePaidSpend)
 	s.HandleFunc("/provider/v1/breakers", h.HandleProviderBreakers)
 	s.HandleFunc("/provider/v1/breakers/reset", h.HandleProviderBreakerReset)

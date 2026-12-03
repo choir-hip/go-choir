@@ -355,17 +355,18 @@ func (h *Handler) authorizeKeyEscrowGuestEpoch(r *http.Request, computerID, requ
 	if h == nil || h.eventAuth == nil {
 		return unfencedEpoch, fmt.Errorf("key escrow: capability verifier unavailable")
 	}
-	if authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer); ok {
-		return authorizer.AuthorizeEpoch(r, computerID, requiredScope)
+	authorizer, ok := h.eventAuth.(EpochCapabilityAuthorizer)
+	if !ok {
+		return unfencedEpoch, fmt.Errorf("key escrow: the capability verifier does not report an epoch")
 	}
-	return unfencedEpoch, h.eventAuth.Authorize(r, computerID, requiredScope)
+	return authorizer.AuthorizeEpoch(r, computerID, requiredScope)
 }
 
 // refuseKeyEscrowGuest answers a failed guest authorization: the typed
 // stale-epoch 403 when the writer's placement epoch is behind, else the
 // handler's own 403.
 func refuseKeyEscrowGuest(w http.ResponseWriter, err error, message string) {
-	if writeStalePlacementEpoch(w, err) {
+	if writeFenceRefusal(w, err) {
 		return
 	}
 	writeJSON(w, http.StatusForbidden, apiError{Error: message})

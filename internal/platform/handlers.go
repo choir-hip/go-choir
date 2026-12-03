@@ -75,6 +75,11 @@ type healthResponse struct {
 	// path and the reader (docs/reports/tape-volume-forward-fix-and-surgery-2026-10-19.md
 	// section 4.5): files created per 1,000 pins without SSH.
 	Tape *TapeDiagnostics `json:"tape,omitempty"`
+	// PlacementFence is the epoch fence (placement_fence.go): active when the
+	// placements table answers. corpusd keeps no copy of any epoch: the tape
+	// head and the key release read the placement row FOR SHARE in their own
+	// transaction, so a mover has nothing to push here.
+	PlacementFence *PlacementFenceHealth `json:"placement_fence,omitempty"`
 	// Packages is the Library's base-parent store and its shallow flag
 	// (S2, docs/design/library-package-propagation-2026-10-26.md 3.2).
 	Packages *PackageBaseStatus `json:"packages,omitempty"`
@@ -150,6 +155,10 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	if h != nil && h.service != nil {
 		tape := h.service.TapeDiagnostics()
 		resp.Tape = &tape
+	}
+	if h != nil && h.service != nil && h.service.store != nil {
+		fence := h.service.store.placementFenceHealth(r.Context())
+		resp.PlacementFence = &fence
 	}
 	if h != nil && h.packageBaseStatus != nil {
 		status := *h.packageBaseStatus
