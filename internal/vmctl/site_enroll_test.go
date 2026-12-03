@@ -14,6 +14,10 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
+func tunnel() placement.Tunnel {
+	return placement.Tunnel{Net: netip.MustParsePrefix("10.66.0.0/30"), Home: netip.MustParseAddr("10.66.0.1")}
+}
+
 func enrollBody(over string) string {
 	b := `{"site_id":"node-a","host_key_id":"key-a","endpoint":"http://10.66.0.2:8093","arch":"x86_64","backend":"firecracker","capacity":"{\"guests\":8}"}`
 	if over != "" {
@@ -30,6 +34,7 @@ func sitesReq(method, body string) *http.Request {
 
 func TestSiteEnrolmentRouteUpsertsAndListsSites(t *testing.T) {
 	f, h := placementRoutesFixture(t)
+	f.store.SetTunnel(tunnel())
 	w := httptest.NewRecorder()
 	h.HandleSites(w, sitesReq(http.MethodPost, enrollBody("")))
 	if w.Code != http.StatusCreated {
@@ -60,6 +65,7 @@ func TestSiteEnrolmentRouteUpsertsAndListsSites(t *testing.T) {
 
 func TestSiteEnrolmentRouteRefusals(t *testing.T) {
 	f, h := placementRoutesFixture(t)
+	f.store.SetTunnel(tunnel())
 	post := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.HandleSites(w, sitesReq(http.MethodPost, body))
@@ -67,6 +73,9 @@ func TestSiteEnrolmentRouteRefusals(t *testing.T) {
 	}
 	if w := post(`{"site_id":"node-b","host_key_id":"k","endpoint":"http://10.66.0.2:1"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("enrolling the home row = %d %s, want 400", w.Code, w.Body)
+	}
+	if w := post(strings.Replace(enrollBody(""), "http://10.66.0.2:8093", "https://evil.example:443", 1)); w.Code != http.StatusBadRequest {
+		t.Fatalf("an endpoint outside the tunnel = %d %s, want 400", w.Code, w.Body)
 	}
 	if w := post(`{"site_id":"node-a"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("missing fields = %d, want 400", w.Code)
@@ -108,6 +117,7 @@ func TestSiteEnrolmentRouteRefusals(t *testing.T) {
 func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 	w := newMoveWorld(t)
 	ctx := context.Background()
+	w.store.SetTunnel(tunnel())
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	local := w.home
 	resolve := NewSiteEndpoints(w.store, placement.HomeSiteID, local, NewInstructionSigner(priv))
@@ -137,6 +147,24 @@ func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 	if ep.(*SiteClient).BaseURL != "http://10.66.0.2:8099" {
 		t.Fatalf("the resolver cached the endpoint: %#v", ep)
 	}
+	// A row written by hand, past the enrolment's checks, is refused at the move.
+	for _, bad := range []string{"https://evil.example:443", "http://127.0.0.1:8093", "http://10.66.0.1:8093", "http://10.200.0.2:8093", "http://10.66.0.2"} {
+		if _, err := w.db.ExecContext(ctx, `UPDATE sites SET endpoint = ? WHERE site_id = 'node-c'`, bad); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolve("node-c"); err == nil || !strings.Contains(err.Error(), "endpoint") {
+			t.Fatalf("hand-written endpoint %q resolved: %v", bad, err)
+		}
+	}
+	// With no tunnel configured no endpoint is valid at all.
+	w.store.SetTunnel(placement.Tunnel{})
+	if _, err := w.db.ExecContext(ctx, `UPDATE sites SET endpoint = 'http://10.66.0.2:8093' WHERE site_id = 'node-c'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve("node-c"); err == nil {
+		t.Fatal("a site resolved with no tunnel configured")
+	}
+	w.store.SetTunnel(tunnel())
 	// No instruction key: a site is refused with that reason, the home is not.
 	noKey := NewSiteEndpoints(w.store, placement.HomeSiteID, local, nil)
 	if _, err := noKey("node-c"); err == nil || !strings.Contains(err.Error(), "instruction key") {
@@ -196,5 +224,44 @@ func TestANamedReleaseOverridesTheHomesAndTheSiteMustHoldIt(t *testing.T) {
 	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a", ExpectedEpoch: 1, GuestRelease: "release-2"})
 	if !errors.Is(err, ErrPreflight) {
 		t.Fatalf("err = %v, want ErrPreflight", err)
+	}
+}
+
+// ---- the release a move names is recorded and reused ------------------------------
+
+func TestTheReleaseOfAMoveIsRecordedInTheRowAndAResumeReusesIt(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.HomeRelease = func() string { return "release-1" }
+	w.site.cfg.HasRelease = func(id string) bool { return id == "release-1" }
+	w.siteH.failBoot = errors.New("no kernel")
+	_, err := w.move()
+	w.failedAt(StepStart, err)
+	p := w.row()
+	if !strings.Contains(p.Reason, "release:release-1") {
+		t.Fatalf("the moving row does not record the release: %q", p.Reason)
+	}
+	// A deploy of home between the steps: it now says another release. The site
+	// still holds only the first.
+	w.mover.HomeRelease = func() string { return "release-2" }
+	w.siteH.failBoot = nil
+	if _, err := w.mover.Resume(context.Background(), testComputer, p.Epoch, MoveRequest{ComputerID: testComputer, TargetSite: "node-a"}); err != nil {
+		t.Fatalf("the resume did not reuse the recorded release: %v", err)
+	}
+	if got := w.row(); got.SiteID != "node-a" || got.State != placement.StatePlaced {
+		t.Fatalf("row = %+v", got)
+	}
+}
+
+func TestAHeldMovesReleaseSurvivesAHomeDeployToo(t *testing.T) {
+	w := newMoveWorld(t)
+	w.mover.HomeRelease = func() string { return "release-1" }
+	w.site.cfg.HasRelease = func(id string) bool { return id == "release-1" }
+	pm, err := w.mover.Prepare(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a", ExpectedEpoch: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pm
+	if p := w.row(); !strings.Contains(p.Reason, "release:release-1") {
+		t.Fatalf("the hold does not record the release: %q", p.Reason)
 	}
 }

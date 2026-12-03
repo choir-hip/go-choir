@@ -40,6 +40,82 @@ func TestASiteFenceAdmitsHomeToTheSitesVmctlPortAtNoOtherInstantAndNoOtherPort(t
 	}
 }
 
+// The guard: nothing but the tunnel interface (and the host's own loopback) reaches
+// the site's tunnel address at vmctl's port; a guest tap's packet is dropped in
+// INPUT by this module's own chain, whatever the host firewall does.
+func TestASitesFenceDropsEveryOtherInterfaceToTheVmctlPortAtEveryInstant(t *testing.T) {
+	r := newRulesRig(t, "", "iptables")
+	r.env = append(r.env, "SEAM_VMCTL_PORT=8093")
+	r.peerFiles("HOMEKEY=", "192.0.2.9:51871")
+	r.must("fence-up")
+	n := len(r.snapshots())
+	r.must("peer-up")
+	r.must("fence-closed")
+	r.must("fence-up")
+	snaps := r.snapshots()
+	const jump = "-d 10.66.0.2/32 -p tcp -m tcp --dport 8093 -j CHOIR-TUNNEL-VMCTL"
+	sawJump := false
+	for i, sn := range snaps {
+		if has(sn.rules["INPUT"], jump) {
+			sawJump = true
+			g := sn.rules["CHOIR-TUNNEL-VMCTL"]
+			if len(g) != 3 || g[0] != "-i lo -j RETURN" || g[1] != "-i wg-test -j RETURN" || g[2] != "-j DROP" {
+				t.Fatalf("instant %d (%s): the guard chain is %v", i, sn.label, g)
+			}
+		}
+	}
+	if !sawJump {
+		t.Fatal("no INPUT jump to the guard chain")
+	}
+	last := snaps[len(snaps)-1]
+	if !has(last.rules["INPUT"], jump) {
+		t.Fatalf("fence-up lost the guard jump: %v", last.rules["INPUT"])
+	}
+	_ = n
+	r.must("teardown")
+	last = r.snapshots()[len(r.snapshots())-1]
+	if has(last.rules["INPUT"], "CHOIR-TUNNEL-VMCTL") || last.chain["CHOIR-TUNNEL-VMCTL"] {
+		t.Fatalf("teardown left the guard: %v", last.rules["INPUT"])
+	}
+}
+
+func TestASiteWithoutTheOptionHasNoGuardChain(t *testing.T) {
+	r := newRulesRig(t, "", "iptables")
+	r.must("fence-up")
+	last := r.snapshots()[len(r.snapshots())-1]
+	if last.chain["CHOIR-TUNNEL-VMCTL"] || has(last.rules["INPUT"], "CHOIR-TUNNEL-VMCTL") {
+		t.Fatal("a site that did not ask for it has a guard chain")
+	}
+}
+
+// On home no guest packet may enter the tunnel, whatever the order of vmctl's own
+// FORWARD jump (it inserts at position 1 for every guest and so can sit ahead of
+// the fence's rules): the raw table drops it before routing and before NAT.
+func TestHomeDropsGuestPacketsToTheTunnelBeforeRoutingAndBeforeNAT(t *testing.T) {
+	r := newRulesRig(t, "18082,18083,18084,18086,18087", "iptables")
+	r.must("fence-up")
+	r.must("fence-closed")
+	r.must("fence-up")
+	snaps := r.snapshots()
+	for i, sn := range snaps {
+		if i == 0 {
+			continue
+		}
+		if !has(sn.rules["raw/PREROUTING"], "-i vm+ -d 10.66.0.0/30 -m comment --comment go-choir-tunnel -j DROP") {
+			t.Fatalf("instant %d (%s): no raw drop of guest traffic to the tunnel: %v", i, sn.label, sn.rules["raw/PREROUTING"])
+		}
+	}
+	last := snaps[len(snaps)-1]
+	if !has(last.rules["FORWARD"], "-i vm+ -o wg-test -m comment --comment go-choir-tunnel -j DROP") {
+		t.Fatalf("no FORWARD drop from a guest tap into the tunnel: %v", last.rules["FORWARD"])
+	}
+	r.must("teardown")
+	last = r.snapshots()[len(r.snapshots())-1]
+	if has(last.rules["raw/PREROUTING"], "go-choir-tunnel") {
+		t.Fatalf("teardown left the raw drop: %v", last.rules["raw/PREROUTING"])
+	}
+}
+
 func TestASiteWithoutTheOptionAcceptsNoTCPFromTheTunnel(t *testing.T) {
 	r := newRulesRig(t, "", "iptables")
 	r.peerFiles("HOMEKEY=", "192.0.2.9:51871")
@@ -60,19 +136,31 @@ func TestSeamModuleCanBindASitesVmctlToTheTunnelAndFenceItToHome(t *testing.T) {
 		`default = false;`,
 		// Home cannot ask for it: its vmctl is on loopback and stays there.
 		`assertion = !(isHome && cfg.vmctlOverTunnel);`,
+		// The port is an option, an integer, required when the option is on, and
+		// never a relay or ingress port; nothing else on the unit names it.
+		`vmctlPort = lib.mkOption`,
+		`type = lib.types.nullOr lib.types.port;`,
+		`assertion = !cfg.vmctlOverTunnel || (cfg.vmctlPort != null && !(lib.elem cfg.vmctlPort (ports ++ ingressPorts)));`,
+		`environment.VMCTL_PORT = toString cfg.vmctlPort;`,
+		// Nothing but the tunnel interface (and loopback) reaches the vmctl address.
+		`iifname != { "${ifName}", "lo" } ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} drop`,
+		`export SEAM_TUNNEL_NET=`,
 		// The bind, and the order: the address exists only once the interface is up.
 		`SERVER_HOST = siteAddress`,
 		`"wireguard-${ifName}.service"`,
 		// The iptables fence names the one port; the nft fence and the host's own
 		// firewall name home's address, the site's address and the one port.
 		`export SEAM_VMCTL_PORT=`,
-		`ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${vmctlPort} accept`,
+		`ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("choir-site-seam.nix lacks %q", want)
 		}
 	}
-	if n := strings.Count(code, `ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${vmctlPort} accept`); n < 2 {
+	if strings.Contains(code, `else "8083"`) || strings.Contains(code, `removePrefix "VMCTL_PORT="`) {
+		t.Error("the port is parsed from environment strings or falls back to 8083")
+	}
+	if n := strings.Count(code, `ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept`); n < 2 {
 		t.Errorf("the vmctl port is admitted in %d nft place(s); it needs the host firewall's input rules and the module's own table", n)
 	}
 	rules := read(t, "nix/site-tunnel-rules.sh")
@@ -83,6 +171,15 @@ func TestSeamModuleCanBindASitesVmctlToTheTunnelAndFenceItToHome(t *testing.T) {
 
 func TestHomeGeneratesItsInstructionKeyAndGivesVmctlOnlyTheCredential(t *testing.T) {
 	nb := stripNixComments(read(t, "nix/node-b.nix"))
+	if !strings.Contains(nb, "mktemp") || !strings.Contains(nb, "FAILED to write ${instructionPublicKeyFile}") {
+		t.Error("the key script writes through a fixed temporary name, or ignores a public half it cannot write")
+	}
+	seam := stripNixComments(read(t, "nix/choir-site-seam.nix"))
+	for _, want := range []string{`VMCTL_TUNNEL_NET = "${cfg.homeAddress}/30"`} {
+		if !strings.Contains(seam, want) {
+			t.Errorf("choir-site-seam.nix lacks %q: home's vmctl is not told its tunnel", want)
+		}
+	}
 	for _, want := range []string{
 		`instructionKeyFile = "/var/lib/go-choir/secrets/home-instruction-key";`,
 		`instructionPublicKeyFile = "${instructionKeyFile}.pub";`,
