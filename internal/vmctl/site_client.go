@@ -1,0 +1,247 @@
+package vmctl
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// How home trusts what a site answers (checksums, status, image bytes): the
+// instruction is signed, the response is not. The peer is authenticated by the
+// tunnel: station N2's WireGuard interface (`nix/choir-site-seam.nix`,
+// docs/changes/2026-12-02-site-tunnel-and-relay.md) carries one configured peer
+// whose public key is the other host's, admits UDP from that peer's address
+// only, and drops everything else, so a response on the site's URL comes from
+// the site's host. Bytes the site sends are also checked end to end: the image
+// is hashed by the target on arrival against the checksum the source gave, and
+// a lying source can at worst send a different image under a checksum of its
+// own, which is the source host's own data. SiteEndpoints must name the
+// tunnel address, never a public one.
+//
+// SiteClient is a site as the mover reaches it: home's vmctl calling the
+// site's vmctl over the tunnel, every request signed (site_instruction.go).
+// It implements MoveEndpoint.
+type SiteClient struct {
+	Site    string
+	BaseURL string
+	Signer  *InstructionSigner
+	HTTP    *http.Client
+	// RetryWait is the pause before a signed request is retried after the site
+	// said it started after the instruction was issued (default 2 s).
+	RetryWait time.Duration
+}
+
+func (c *SiteClient) SiteID() string            { return c.Site }
+func (c *SiteClient) MintsOwnCredentials() bool { return false }
+func (c *SiteClient) client() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	// No redirects: a signed instruction, with the credentials in its body, goes
+	// to the address configured for the site and nowhere else.
+	return &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// do sends one instructed request and returns the status and body.
+func (c *SiteClient) do(ctx context.Context, op, method, path string, q url.Values, mc MoveComputer, epoch int64, body []byte) (int, http.Header, []byte, error) {
+	// A site that just restarted refuses, for the clock skew, an instruction
+	// issued before it started: "home signs a new one". Each retry is signed
+	// again; the wait is bounded by the skew.
+	wait := c.RetryWait
+	if wait <= 0 {
+		wait = 2 * time.Second
+	}
+	deadline := time.Now().Add(instructionSkew + 10*time.Second)
+	for {
+		status, h, raw, err := c.doOnce(ctx, op, method, path, q, mc, epoch, body)
+		if err != nil || status != http.StatusUnauthorized || !strings.Contains(string(raw), "issued before this site started") || time.Now().After(deadline) {
+			return status, h, raw, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (c *SiteClient) doOnce(ctx context.Context, op, method, path string, q url.Values, mc MoveComputer, epoch int64, body []byte) (int, http.Header, []byte, error) {
+	u := strings.TrimRight(c.BaseURL, "/") + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if len(body) > 0 && method != http.MethodPut {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if err := c.Signer.Sign(req, op, mc.ComputerID, epoch, c.Site, body); err != nil {
+		return 0, nil, nil, err
+	}
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, siteBodyLimit))
+	return resp.StatusCode, resp.Header, raw, err
+}
+
+func siteError(status int, raw []byte) error {
+	var e vmctlErrorResponse
+	_ = json.Unmarshal(raw, &e)
+	if e.Error == "" {
+		e.Error = strings.TrimSpace(string(raw))
+	}
+	return fmt.Errorf("site answered %d: %s", status, e.Error)
+}
+
+func (c *SiteClient) json(ctx context.Context, op, method, path string, q url.Values, mc MoveComputer, epoch int64, in, out any) error {
+	var body []byte
+	if in != nil {
+		body, _ = json.Marshal(in)
+	}
+	status, _, raw, err := c.do(ctx, op, method, path, q, mc, epoch, body)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return siteError(status, raw)
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+func (c *SiteClient) Preflight(ctx context.Context, mc MoveComputer, epoch int64, need PreflightNeed) (PreflightResult, error) {
+	var res PreflightResult
+	err := c.json(ctx, "preflight", http.MethodPost, "/internal/site/preflight", nil, mc, epoch, need, &res)
+	return res, err
+}
+
+func (c *SiteClient) Status(ctx context.Context, mc MoveComputer, epoch int64) (EndpointStatus, error) {
+	var st EndpointStatus
+	err := c.json(ctx, "status", http.MethodGet, "/internal/site/status", url.Values{"vm_id": {mc.VMID}}, mc, epoch, nil, &st)
+	return st, err
+}
+
+func (c *SiteClient) Quiesce(ctx context.Context, mc MoveComputer, epoch int64, allowBusy bool) (ImageInfo, error) {
+	var info ImageInfo
+	status, _, raw, err := c.do(ctx, "quiesce", http.MethodPost, "/internal/site/quiesce", nil, mc, epoch, mustJSON(siteVMRequest{VMID: mc.VMID, AllowBusy: allowBusy}))
+	if err != nil {
+		return ImageInfo{}, err
+	}
+	if status == http.StatusConflict && strings.Contains(string(raw), "busy") {
+		return ImageInfo{}, fmt.Errorf("%w: %s", ErrComputerBusy, siteError(status, raw))
+	}
+	if status != http.StatusOK {
+		return ImageInfo{}, siteError(status, raw)
+	}
+	return info, json.Unmarshal(raw, &info)
+}
+
+func (c *SiteClient) Checksum(ctx context.Context, mc MoveComputer, epoch int64) (string, error) {
+	var out struct {
+		SHA256 string `json:"sha256"`
+	}
+	err := c.json(ctx, "checksum", http.MethodPost, "/internal/site/checksum", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, &out)
+	return out.SHA256, err
+}
+
+func (c *SiteClient) ReadChunk(ctx context.Context, mc MoveComputer, epoch, off int64, n int) ([]byte, bool, int, error) {
+	q := url.Values{"vm_id": {mc.VMID}, "offset": {strconv.FormatInt(off, 10)}, "length": {strconv.Itoa(n)}}
+	status, h, raw, err := c.do(ctx, "image_read", http.MethodGet, "/internal/site/image/read", q, mc, epoch, nil)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	if status != http.StatusOK {
+		return nil, false, 0, siteError(status, raw)
+	}
+	length, err := strconv.Atoi(h.Get("X-Chunk-Length"))
+	if err != nil {
+		return nil, false, 0, errors.New("site sent a chunk with no length")
+	}
+	if h.Get("X-Chunk-Hole") == "1" {
+		return nil, true, length, nil
+	}
+	if len(raw) != length {
+		return nil, false, 0, fmt.Errorf("site sent %d bytes, said %d", len(raw), length)
+	}
+	return raw, false, length, nil
+}
+
+func (c *SiteClient) ImageReceived(ctx context.Context, mc MoveComputer, epoch, size int64) (int64, error) {
+	var out struct {
+		Received int64 `json:"received"`
+	}
+	err := c.json(ctx, "image_received", http.MethodGet, "/internal/site/image/received", url.Values{"vm_id": {mc.VMID}, "size": {strconv.FormatInt(size, 10)}}, mc, epoch, nil, &out)
+	return out.Received, err
+}
+
+func (c *SiteClient) WriteChunk(ctx context.Context, mc MoveComputer, epoch, size, off int64, data []byte, hole bool, n int64) error {
+	q := url.Values{"vm_id": {mc.VMID}, "size": {strconv.FormatInt(size, 10)}, "offset": {strconv.FormatInt(off, 10)}}
+	if hole {
+		q.Set("hole", "1")
+		q.Set("length", strconv.FormatInt(n, 10))
+		data = nil
+	}
+	status, _, raw, err := c.do(ctx, "image_write", http.MethodPut, "/internal/site/image/write", q, mc, epoch, data)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return siteError(status, raw)
+	}
+	return nil
+}
+
+func (c *SiteClient) FinishImage(ctx context.Context, mc MoveComputer, epoch, size int64, sha string) error {
+	status, _, raw, err := c.do(ctx, "image_finish", http.MethodPost, "/internal/site/image/finish", nil, mc, epoch,
+		mustJSON(siteFinishRequest{VMID: mc.VMID, Size: size, SHA256: sha}))
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK:
+		return nil
+	case http.StatusUnprocessableEntity:
+		return ErrChecksumMismatch
+	}
+	return siteError(status, raw)
+}
+
+func mustJSON(v any) []byte {
+	raw, _ := json.Marshal(v)
+	return raw
+}
+
+func (c *SiteClient) Start(ctx context.Context, spec StartSpec) error {
+	return c.json(ctx, "start", http.MethodPost, "/internal/site/start", nil, spec.Computer, spec.PlacementEpoch, spec, nil)
+}
+
+func (c *SiteClient) Stop(ctx context.Context, mc MoveComputer, epoch int64) error {
+	return c.json(ctx, "stop", http.MethodPost, "/internal/site/stop", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+}
+
+func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64) error {
+	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+}
+
+func (c *SiteClient) MoveAside(ctx context.Context, mc MoveComputer, epoch int64) error {
+	return c.json(ctx, "aside", http.MethodPost, "/internal/site/aside", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+}
+
+func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch int64) error {
+	return c.json(ctx, "restore", http.MethodPost, "/internal/site/restore", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
+}

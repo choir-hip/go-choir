@@ -28,6 +28,21 @@ import (
 )
 
 func main() {
+	// The role fails closed (vmctl.ResolveRoleChecked): home only by an explicit
+	// marker (VMCTL_ROLE=home, the home's site id, or no site id on a host that
+	// holds the control database, which is Node B today); a named site, or
+	// VMCTL_ROLE=site, is a site, which holds no authority and takes no part in
+	// what follows (site_mode.go); a host that is nothing in particular does not
+	// start.
+	hasDSN := strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")) != ""
+	role, roleSiteID, rerr := vmctl.ResolveRoleChecked(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), hasDSN)
+	if rerr != nil {
+		log.Fatalf("vmctl: %v", rerr)
+	}
+	if role == vmctl.SiteRoleSite {
+		runSiteMode(roleSiteID)
+		return
+	}
 	port := server.PortFromEnv("VMCTL_PORT", "8083")
 
 	// The autoputer URL base is where VM-backed autoputer runtimes are
@@ -295,6 +310,7 @@ func main() {
 		}
 		handler.SetRouteAuthority(authority)
 		handler.SetPlacements(placementStore, siteID)
+		installHostGuard(registry)
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {
 		log.Printf("vmctl: ComputerVersion route authority unavailable (CHOIR_PG_CONTROL_DSN is not configured); no placement gate: computers start without a placement (development only; deployed hosts always have the control database)")
