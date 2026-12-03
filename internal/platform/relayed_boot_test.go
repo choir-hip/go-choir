@@ -153,19 +153,19 @@ func TestAColdMovedGuestBootsThroughARealRelayAndIngress(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The mover has written `moving` (target site-a) and minted the credentials
-	// for the epoch and site the row then names; the guest boots on site-a.
-	// (The mover's own admission of a moving target is its lane's: the
-	// envelope is minted at the placed epoch on site-a and the row is then set
-	// the way the mover leaves it, moving at the same epoch.)
+	// The mover has written `moving` (target site-a) through its own writer and mints
+	// the credentials for the epoch and site the row names; the gate admits the
+	// moving target (placement.CheckStart), so no raw write stands in for it.
 	f.addSites(t, "site-a", "site-b")
-	moving := f.moveSite(t, "site-a", placement.StatePlaced, "")
+	moving, err := f.places.BeginMove(f.ctx, f.computerID, 1, placement.HomeSiteID, "site-a", "move:t head:h sha:s")
+	if err != nil {
+		t.Fatal(err)
+	}
 	envelope, _, err := f.service.mintEnvelope(f.ctx, f.computerID, "boot-1", "issue-boot-1", time.Time{}, time.Now().UTC().Add(4*time.Minute),
 		placement.Admission{Present: true, Epoch: moving.Epoch, Site: "site-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.forceMoving(t, placement.HomeSiteID, "site-a")
 	raw, _ := computerevent.CanonicalJSON(envelope)
 
 	// 1. credential exchange: the envelope is the credential.
@@ -215,6 +215,9 @@ func TestAColdMovedGuestBootsThroughARealRelayAndIngress(t *testing.T) {
 		t.Fatalf("site-b with site-a's bearer: %d %s", code, body)
 	}
 	// (b) The placement moves on (epoch 3, still site-a): the old bearer is stale.
+	if _, err := f.places.CompleteMove(f.ctx, f.computerID, moving.Epoch, "site-a", "move:t done", ""); err != nil {
+		t.Fatal(err)
+	}
 	f.moveSite(t, "site-a", placement.StatePlaced, "")
 	code, body = r.call(t, "site-a", "GET", "/internal/computers/events/head?computer_id="+f.computerID, token, nil)
 	if code != http.StatusForbidden || json.Unmarshal(body, &refusal) != nil || refusal.Code != placement.RefusalCode {
