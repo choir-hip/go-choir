@@ -569,6 +569,9 @@ type OwnershipRegistry struct {
 	// placementReleasing holds the stable ids of removed computers whose
 	// placement tombstone is not written yet (placement_gate.go).
 	placementReleasing map[string]struct{}
+	// moveStarts names the starts the mover itself is making on this host as
+	// the target of a move (placement_gate.go): computer -> moving epoch.
+	moveStarts map[string]int64
 
 	// deployRefreshInFlight reports whether a deploy refresh of the computer is
 	// running (the handler's tracker; SetDeployRefreshInFlight). Hibernate

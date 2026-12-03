@@ -116,6 +116,10 @@ type InstructionVerifier struct {
 	pub    ed25519.PublicKey
 	siteID string
 	now    func() time.Time
+	// NotBefore refuses an instruction issued before this moment (the site's
+	// own start): the nonces seen are in memory, so a restart forgets them, and
+	// an instruction captured before it must not be replayable after it.
+	NotBefore time.Time
 
 	mu   sync.Mutex
 	seen map[string]time.Time
@@ -156,6 +160,9 @@ func (v *InstructionVerifier) Verify(r *http.Request, op string, body []byte) (S
 	sum := sha256.Sum256(body)
 	if in.BodySHA256 != hex.EncodeToString(sum[:]) || in.Method != r.Method || in.URI != r.URL.RequestURI() {
 		return deny(http.StatusUnauthorized, "the instruction does not cover this request")
+	}
+	if !v.NotBefore.IsZero() && in.IssuedAt < v.NotBefore.Unix() {
+		return deny(http.StatusUnauthorized, "the instruction was issued before this site started; home signs a new one")
 	}
 	if in.Op != op {
 		return deny(http.StatusForbidden, "the instruction is for another operation")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
@@ -83,7 +84,7 @@ func (e *LocalEndpoint) Status(ctx context.Context, c MoveComputer, epoch int64)
 		st.Image = info
 	}
 	st.BootEpoch = own.Epoch
-	st.Running = own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded
+	st.Running = own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded || e.managerTracks(own.VMID)
 	st.Healthy = own.State == VMStateActive && own.IsReady()
 	e.mu.Lock()
 	st.StartedAtMove = e.started[c.ComputerID]
@@ -113,12 +114,23 @@ func (e *LocalEndpoint) Quiesce(ctx context.Context, c MoveComputer, epoch int64
 	return e.Images.Info(own.VMID)
 }
 
+// managerTracks: the manager still holds a VM the registry reads as stopped.
+func (e *LocalEndpoint) managerTracks(vmID string) bool {
+	e.Registry.mu.RLock()
+	mgr := e.Registry.vmManager
+	e.Registry.mu.RUnlock()
+	return mgr != nil && mgr.GetVM(vmID) != nil
+}
+
 func (e *LocalEndpoint) stopped(c MoveComputer) (*VMOwnership, error) {
 	own, err := e.own(c)
 	if err != nil {
 		return nil, err
 	}
 	if own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded {
+		return nil, ErrImageBusy
+	}
+	if e.managerTracks(own.VMID) {
 		return nil, ErrImageBusy
 	}
 	return own, nil
@@ -159,31 +171,70 @@ func (e *LocalEndpoint) FinishImage(ctx context.Context, c MoveComputer, epoch, 
 }
 
 // Start boots the computer through the registry: its placement gate admits it
-// (placed here, or moving with this site as the target) and its own minting
-// binds the credentials to that admission.
+// (placed here, or moving with this site as the target and this start named as
+// the mover's) and its own minting binds the credentials to that admission.
+// The same rule as a site's: it boots only an image that is present, not
+// superseded, and verified for exactly this move's epoch (a restart of the
+// host's own image, a rollback, one verified at or before it).
 func (e *LocalEndpoint) Start(ctx context.Context, spec StartSpec) error {
 	own, err := e.own(spec.Computer)
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	e.started[spec.Computer.ComputerID] = spec.PlacementEpoch
-	if e.StateFile != "" {
-		_ = writeJSONAtomic(e.StateFile, e.started)
+	img, err := e.Images.Info(own.VMID)
+	if err != nil {
+		return err
 	}
-	e.mu.Unlock()
+	switch {
+	case !img.Present:
+		return fmt.Errorf("home holds no data image for the computer")
+	case img.Superseded:
+		return fmt.Errorf("the data image here is superseded: it was left behind by a move")
+	case !spec.Restart && img.Epoch != spec.PlacementEpoch:
+		return fmt.Errorf("the data image was verified for placement epoch %d, not %d", img.Epoch, spec.PlacementEpoch)
+	case spec.Restart && img.Epoch > spec.PlacementEpoch:
+		return fmt.Errorf("the data image was verified for placement epoch %d, above %d", img.Epoch, spec.PlacementEpoch)
+	}
+	release := e.Registry.AllowMoveStart(spec.Computer.ComputerID, spec.PlacementEpoch)
+	defer release()
 	if _, err := e.Registry.ResumeVMForDesktop(own.UserID, own.DesktopID); err != nil {
 		return err
+	}
+	// Recorded only for a start that happened: Status.StartedAtMove is what boot
+	// recovery trusts.
+	e.mu.Lock()
+	e.started[spec.Computer.ComputerID] = spec.PlacementEpoch
+	var werr error
+	if e.StateFile != "" {
+		werr = writeJSONAtomic(e.StateFile, e.started)
+	}
+	e.mu.Unlock()
+	if werr != nil {
+		return fmt.Errorf("the computer started but the record of its epoch was not saved: %w", werr)
 	}
 	return nil
 }
 
+// Stop stops the computer and returns nil only when neither the registry nor
+// the manager still has it running.
 func (e *LocalEndpoint) Stop(ctx context.Context, c MoveComputer, epoch int64) error {
 	own, err := e.own(c)
 	if err != nil {
 		return err
 	}
-	return e.Registry.StopVMForDesktop(own.UserID, own.DesktopID)
+	if err := e.Registry.StopVMForDesktop(own.UserID, own.DesktopID); err != nil {
+		return err
+	}
+	if cur := e.Registry.GetOwnershipByVMID(own.VMID); cur != nil && (cur.State == VMStateActive || cur.State == VMStateBooting || cur.State == VMStateDegraded) {
+		return fmt.Errorf("%w: the registry still reads %s", errNotProvenDown, cur.State)
+	}
+	e.Registry.mu.RLock()
+	mgr := e.Registry.vmManager
+	e.Registry.mu.RUnlock()
+	if mgr != nil && mgr.GetVM(own.VMID) != nil {
+		return fmt.Errorf("%w: the manager still tracks it", errNotProvenDown)
+	}
+	return nil
 }
 
 func (e *LocalEndpoint) Supersede(ctx context.Context, c MoveComputer, epoch int64) error {
@@ -254,6 +305,9 @@ func (f FileReceipts) Save(r MoveReceipt) error {
 	p, err := f.path(r.ComputerID)
 	if err != nil {
 		return err
+	}
+	if r.MoveID != "" && (filepath.Base(r.MoveID) != r.MoveID || r.MoveID[0] == '.' || strings.ContainsAny(r.MoveID, `/\`)) {
+		return fmt.Errorf("invalid move id %q", r.MoveID)
 	}
 	if err := os.MkdirAll(f.Dir, 0o750); err != nil {
 		return err

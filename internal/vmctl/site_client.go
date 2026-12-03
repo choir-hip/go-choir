@@ -14,6 +14,18 @@ import (
 	"time"
 )
 
+// How home trusts what a site answers (checksums, status, image bytes): the
+// instruction is signed, the response is not. The peer is authenticated by the
+// tunnel: station N2's WireGuard interface (`nix/choir-site-seam.nix`,
+// docs/changes/2026-12-02-site-tunnel-and-relay.md) carries one configured peer
+// whose public key is the other host's, admits UDP from that peer's address
+// only, and drops everything else, so a response on the site's URL comes from
+// the site's host. Bytes the site sends are also checked end to end: the image
+// is hashed by the target on arrival against the checksum the source gave, and
+// a lying source can at worst send a different image under a checksum of its
+// own, which is the source host's own data. SiteEndpoints must name the
+// tunnel address, never a public one.
+//
 // SiteClient is a site as the mover reaches it: home's vmctl calling the
 // site's vmctl over the tunnel, every request signed (site_instruction.go).
 // It implements MoveEndpoint.
@@ -32,7 +44,9 @@ func (c *SiteClient) client() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Timeout: 2 * time.Minute}
+	// No redirects: a signed instruction, with the credentials in its body, goes
+	// to the address configured for the site and nowhere else.
+	return &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // do sends one instructed request and returns the status and body.

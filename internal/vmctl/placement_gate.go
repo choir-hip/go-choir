@@ -250,7 +250,48 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 	if computerID == "" {
 		return &PlacementRefusal{ComputerID: vmID, Reason: "the VM has no computer in the ownership registry"}
 	}
-	return retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error { _, err := gate.Admit(ctx, computerID); return err })
+	return retryPlacement(context.Background(), r.hostStopping.Load, "admit "+computerID, func(ctx context.Context) error {
+		p, err := gate.Admit(ctx, computerID)
+		if err != nil {
+			return err
+		}
+		return r.checkMoverStart(p)
+	})
+}
+
+// A computer whose placement says moving, with this host as the target, is
+// started by the mover and by nothing else: the gate admits the target at the
+// moving epoch, and the mover (cold_move_local.go) names the start it makes
+// here, after it has checked the image is the one that arrived. A deploy
+// refresh, a resolve, a recovery or an idle wake that finds the same row is
+// refused, so none can boot the pre-move image under the move.
+func (r *OwnershipRegistry) AllowMoveStart(computerID string, epoch int64) (release func()) {
+	r.mu.Lock()
+	if r.moveStarts == nil {
+		r.moveStarts = make(map[string]int64)
+	}
+	r.moveStarts[computerID] = epoch
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		if r.moveStarts[computerID] == epoch {
+			delete(r.moveStarts, computerID)
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *OwnershipRegistry) checkMoverStart(p placement.Placement) error {
+	if p.State != placement.StateMoving {
+		return nil
+	}
+	r.mu.RLock()
+	allowed := r.moveStarts[p.ComputerID] == p.Epoch && p.Epoch > 0
+	r.mu.RUnlock()
+	if !allowed {
+		return &PlacementRefusal{ComputerID: p.ComputerID, Reason: fmt.Sprintf("its placement at epoch %d is moving to this host: only the move starts it here", p.Epoch)}
+	}
+	return nil
 }
 
 // admissionFor is what vmctl, the placements' single writer and home's issuer,
@@ -268,6 +309,9 @@ func (r *OwnershipRegistry) admissionFor(computerID string) (placement.Admission
 	var admitted placement.Placement
 	err := retryPlacement(context.Background(), r.hostStopping.Load, "admit credentials of "+computerID, func(ctx context.Context) error {
 		p, err := gate.Admit(ctx, computerID)
+		if err == nil {
+			err = r.checkMoverStart(p)
+		}
 		admitted = p
 		return err
 	})

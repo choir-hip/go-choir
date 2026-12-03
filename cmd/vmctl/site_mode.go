@@ -1,27 +1,52 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 	"github.com/yusefmosiah/go-choir/internal/vmmanager"
 )
 
+// siteHost is what the site's controller sees of the VM manager: the adapter,
+// plus the process table and the reaper. A process table that cannot be read
+// (the manager returns nil, never an empty map, for that) is an error, so a
+// site never takes "I could not look" for "nothing is running".
+type siteHost struct{ *vmManagerAdapter }
+
+func (h siteHost) LiveVMs() (map[string][]int, error) {
+	live := h.mgr.LiveFirecrackerVMs()
+	if live == nil {
+		return nil, errors.New("the host's process table cannot be read")
+	}
+	return live, nil
+}
+
+func (h siteHost) ReapVM(vmID string) error { return h.mgr.ReapUnmanagedVM(vmID) }
+
 // runSiteMode is vmctl on a host that is not the home (station M5; the role is
-// SiteRoleFor(VMCTL_SITE_ID)). It builds the VM manager and the site's
+// vmctl.ResolveRole). It builds the VM manager and the site's
 // controller and nothing else: no ownership registry, no control database, no
 // placement table or gate, no credential issuer, no route authority, no idle
 // sweeper, no deploy refresh, no reattach loop, no start at boot. Its only
 // routes are /health and the instructed operations of internal/vmctl/site_mode.go,
 // each of which needs a signed instruction from home's vmctl.
 //
-// Not built here, named in docs/changes/2026-12-03-cold-move.md: after a restart
-// of a site's vmctl a VM that survived is not re-adopted (the manager's own
-// process table is what stop and status see), and nothing on the site wakes a
-// computer on a request: a stopped computer on a site is started only by home.
+// What the manager does at Start (internal/vmmanager/manager.go, Start): it
+// reconciles firewall rules of vanished taps, loads snapshot reservations,
+// prepares the jailer host and starts its health and snapshot-sweep loops. It
+// adopts no VM and boots none; adoption is the separate ReattachVM call, which
+// only the registry (not built here) and SiteController.Reconcile make, the
+// latter only for a VM this site recorded as started under an instruction.
+// A VM that survived a restart is re-adopted or killed and confirmed by
+// Reconcile before the site serves; one the site has no record of is left alone
+// and every operation on it answers that it cannot be proven down. Nothing on a
+// site wakes a computer on a request: a stopped computer on a site is started
+// only by home.
 func runSiteMode(siteID string) {
 	port := server.PortFromEnv("VMCTL_PORT", "8083")
 	if !vmmanager.IsFirecrackerAvailable() {
@@ -40,6 +65,11 @@ func runSiteMode(siteID string) {
 		keyPath = "/etc/choir/home-instruction.pub"
 	}
 	verifier, err := vmctl.SiteVerifierFromFile(keyPath, siteID)
+	if verifier != nil {
+		// Nonces are remembered in memory only: an instruction issued before this
+		// start is refused, so a restart opens no replay window.
+		verifier.NotBefore = time.Now()
+	}
 	if err != nil {
 		// Not fatal: a site with no key refuses every instruction, so it starts
 		// nothing, and its health says what is missing.
@@ -50,7 +80,7 @@ func runSiteMode(siteID string) {
 		SiteID:   siteID,
 		StateDir: mgrCfg.StateDir,
 		Verifier: verifier,
-		Host:     &vmManagerAdapter{mgr: mgr},
+		Host:     siteHost{&vmManagerAdapter{mgr: mgr}},
 		HasRelease: func(id string) bool {
 			cur, _ := mgr.CurrentGuestReleaseInfo()
 			return cur != "" && cur == id
@@ -60,6 +90,9 @@ func runSiteMode(siteID string) {
 	})
 	if err != nil {
 		log.Fatalf("vmctl (site): %v", err)
+	}
+	for _, line := range ctl.Reconcile() {
+		log.Printf("vmctl (site %s): reconcile: %s", siteID, line)
 	}
 	s := server.NewServer("vmctl", port)
 	ctl.RegisterSiteRoutes(s)
