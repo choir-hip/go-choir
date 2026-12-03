@@ -236,7 +236,7 @@ func TestEveryPlacementStateAcrossExchangeRenewAndTape(t *testing.T) {
 			}
 			_ = pendingEnv
 			// The state changes with no epoch change.
-			if _, err := f.store.db.Exec(`UPDATE placements SET state=? WHERE computer_id=?`, state, f.computerID); err != nil {
+			if _, err := f.store.db.Exec(`UPDATE placements SET state=?, stuck=? WHERE computer_id=?`, state, map[bool]string{true: "recovering@placement"}[state == placement.StateRecovering], f.computerID); err != nil {
 				t.Fatal(err)
 			}
 			verifier := SignedCapabilityVerifier{Store: f.store, PublicKey: f.service.signingKey.Public}

@@ -163,6 +163,14 @@ func TestIssueRouteRefusesNoRowRemovedAndRecovering(t *testing.T) {
 	}
 	f.moveTo(t, "node-a", placement.StateRecovering)
 	requireCode(t, "recovering", f.issue(t, "r1", placement.Admission{Present: true, Epoch: 2, Site: "node-a"}), http.StatusForbidden, placement.RefusalCodeStart)
+	// A recovering row is never overwritten by the generic writers (Remove included):
+	// the test ends the recovery by hand, as an operator's act would.
+	if _, err := f.places.Move(f.ctx, f.computerID, 2, "node-a", placement.StatePlaced, "", "recovered"); err == nil {
+		t.Fatal("Move overwrote a recovering row")
+	}
+	if _, err := f.store.db.ExecContext(f.ctx, `UPDATE placements SET state='placed', stuck='' WHERE computer_id=?`, f.computerID); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.places.Remove(f.ctx, f.computerID); err != nil {
 		t.Fatal(err)
 	}
