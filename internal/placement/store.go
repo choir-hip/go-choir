@@ -217,8 +217,9 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			return fmt.Errorf("placement: ensure schema: %w", err)
 		}
 	}
+	// The table is resolved by one rule, the search path, exactly as the CREATE does.
 	var colType sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'placements' AND column_name = 'stuck'`).Scan(&colType)
+	err := s.db.QueryRowContext(ctx, `SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'placements'::regclass AND attname = 'stuck' AND NOT attisdropped`).Scan(&colType)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("placement: read the stuck column: %w", err)
 	}
@@ -891,4 +892,36 @@ func (s *Store) ddl(ctx context.Context, stmt string, tolerate ...string) error 
 		return fmt.Errorf("placement: %s: %w", stmt, err)
 	}
 	return nil
+}
+
+// StuckRowsNeedingOperator is StuckRows without the moves that are alive: a moving
+// row with no mark whose advisory lock some session holds. It reads pg_locks in the
+// same query and takes no lock itself, so a probe never makes an operator's act
+// busy.
+func (s *Store) StuckRowsNeedingOperator(ctx context.Context) ([]Placement, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements p
+		WHERE stuck <> '' OR state = 'recovering'
+		OR (state = 'moving' AND NOT EXISTS (
+			SELECT 1 FROM pg_locks l, (SELECT hashtextextended('cold-move:' || p.computer_id, 0) AS k) h
+			WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+			AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND l.classid::bigint = ((h.k >> 32) & 4294967295)
+			AND l.objid::bigint = (h.k & 4294967295)))
+		ORDER BY computer_id`)
+	if err != nil {
+		return nil, fmt.Errorf("placement: list stuck: %w", err)
+	}
+	defer rows.Close()
+	var out []Placement
+	for rows.Next() {
+		p, err := scanPlacement(rows)
+		if err != nil {
+			return nil, fmt.Errorf("placement: scan stuck: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }

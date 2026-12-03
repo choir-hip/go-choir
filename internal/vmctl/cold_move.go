@@ -652,27 +652,15 @@ func (m *Mover) ReportStuck(ctx context.Context) []placement.Placement {
 
 // StuckMoves lists the rows that need an operator: the health count reads it.
 func (m *Mover) StuckMoves(ctx context.Context) []placement.Placement {
-	rows, err := m.Store.StuckRows(ctx)
+	// One query, no lock taken: a moving row with no mark is a healthy move in
+	// flight while some session holds its advisory lock (read from pg_locks), and
+	// needs an operator only when none does (its process died).
+	rows, err := m.Store.StuckRowsNeedingOperator(ctx)
 	if err != nil {
 		m.logf("<3>the stuck moves cannot be read: %v", err)
 		return nil
 	}
-	// A moving row with no mark is a healthy move in flight while some process holds
-	// its lock; it needs an operator only when nothing does (its process died).
-	out := rows[:0]
-	for _, p := range rows {
-		if p.Stuck == "" && p.State == placement.StateMoving {
-			lk, lerr := m.Store.LockComputer(ctx, p.ComputerID)
-			if errors.Is(lerr, placement.ErrComputerLocked) {
-				continue
-			}
-			if lerr == nil {
-				lk.Unlock()
-			}
-		}
-		out = append(out, p)
-	}
-	return out
+	return rows
 }
 
 // ---- the forward procedure ---------------------------------------------------------
@@ -1345,7 +1333,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 						m.logf("<3>the tape_ahead mark of %s could not be written: %v", r.c.ComputerID, serr)
 					}
 					err := fmt.Errorf("the tape head moved before the target was fenced (%.12s, now %.12s): the target's writes are the copy; the source is NOT restarted (the lead and the owner decide)", want, head)
-					m.logf("<3>COLD-MOVE-STUCK computer=%s: %v", r.c.ComputerID, err)
+					m.logf("<3>COLD-MOVE-STUCK computer=%s mark=%s: DIVERGED after the fence: %v", r.c.ComputerID, placement.StuckMark(placement.StuckDiverged, "abandon"), err)
 					return MoveReceipt{}, &MoveFailure{Step: "abandon:tape", Err: err}
 				}
 			}
@@ -1356,9 +1344,6 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 		// Every path tells the gateway the new epoch (a reclaim has no target to fence,
 		// but it wrote the next epoch all the same).
 		if r.rc.Target == "" {
-			if err := r.expect(ctx, row); err != nil {
-				return MoveReceipt{}, err
-			}
 			if err := m.Fence.FenceAndAwaitAck(ctx, row); err != nil {
 				return fail("ack", fmt.Errorf("the gateway has not acknowledged epoch %d: %w", row.Epoch, err))
 			}
