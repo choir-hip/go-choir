@@ -572,6 +572,8 @@ type OwnershipRegistry struct {
 	// moveStarts names the starts the mover itself is making on this host as
 	// the target of a move (placement_gate.go): computer -> moving epoch.
 	moveStarts map[string]int64
+	// moveStartVerify is the image rule the gate holds a moving start to.
+	moveStartVerify func(computerID string, epoch int64) error
 
 	// deployRefreshInFlight reports whether a deploy refresh of the computer is
 	// running (the handler's tracker; SetDeployRefreshInFlight). Hibernate

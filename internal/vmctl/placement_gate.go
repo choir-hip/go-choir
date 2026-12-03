@@ -261,7 +261,7 @@ func (r *OwnershipRegistry) admitPlacementFor(vmID string) error {
 
 // A computer whose placement says moving, with this host as the target, is
 // started by the mover and by nothing else: the gate admits the target at the
-// moving epoch, and the mover (cold_move_local.go) names the start it makes
+// moving epoch, and the mover (the move) names the start it makes
 // here, after it has checked the image is the one that arrived. A deploy
 // refresh, a resolve, a recovery or an idle wake that finds the same row is
 // refused, so none can boot the pre-move image under the move.
@@ -287,11 +287,29 @@ func (r *OwnershipRegistry) checkMoverStart(p placement.Placement) error {
 	}
 	r.mu.RLock()
 	allowed := r.moveStarts[p.ComputerID] == p.Epoch && p.Epoch > 0
+	verify := r.moveStartVerify
 	r.mu.RUnlock()
 	if !allowed {
 		return &PlacementRefusal{ComputerID: p.ComputerID, Reason: fmt.Sprintf("its placement at epoch %d is moving to this host: only the move starts it here", p.Epoch)}
 	}
+	// The permission is the mover's window, not a caller's identity, so the
+	// image rule is held at the gate itself: whoever's start reaches it inside
+	// the window boots the verified image of this epoch or nothing.
+	if verify == nil {
+		return &PlacementRefusal{ComputerID: p.ComputerID, Reason: "this host has no check of a move's image"}
+	}
+	if err := verify(p.ComputerID, p.Epoch); err != nil {
+		return &PlacementRefusal{ComputerID: p.ComputerID, Reason: "the move's image is not ready: " + err.Error()}
+	}
 	return nil
+}
+
+// SetMoveStartVerifier installs the image rule of a start of a moving computer
+// (the home endpoint of a move installs it).
+func (r *OwnershipRegistry) SetMoveStartVerifier(f func(computerID string, epoch int64) error) {
+	r.mu.Lock()
+	r.moveStartVerify = f
+	r.mu.Unlock()
 }
 
 // admissionFor is what vmctl, the placements' single writer and home's issuer,

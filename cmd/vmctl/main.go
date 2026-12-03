@@ -33,7 +33,11 @@ func main() {
 	// holds the control database, which is Node B today); anything else is a
 	// site, which holds no authority and takes no part in what follows
 	// (site_mode.go).
-	role, roleSiteID := vmctl.ResolveRole(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")) != "")
+	hasDSN := strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")) != ""
+	role, roleSiteID := vmctl.ResolveRole(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), hasDSN)
+	if err := vmctl.RoleStartable(role, hasDSN); err != nil {
+		log.Fatalf("vmctl: %v", err)
+	}
 	if role == vmctl.SiteRoleSite {
 		runSiteMode(roleSiteID)
 		return

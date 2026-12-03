@@ -66,6 +66,8 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 		},
 	}
 	h.SetMover(mover)
+	// Stuck is retried, not only at start: every minute, for every computer at once.
+	go mover.RunResolver(context.Background(), time.Minute)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()

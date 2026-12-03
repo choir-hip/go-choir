@@ -339,21 +339,26 @@ func decodeBody(w http.ResponseWriter, body []byte, v any) bool {
 	return true
 }
 
-// liveState reports whether the VM is up, and whether the site can tell. A VM
-// is down only when the manager does not track it AND no Firecracker process of
-// that VM id exists; an unreadable process table is unknown.
-func (s *SiteController) liveState(vmID string) (up, unknown bool) {
-	if s.cfg.Host.GetVM(vmID) != nil {
+// vmUpState is the one proof, shared by a site and by home's own host, that a
+// VM is or is not running. A VM is down only when the manager does not track it
+// AND no Firecracker process of that VM id exists; a process table that cannot
+// be read is unknown, never down; a process the manager does not track is up.
+func vmUpState(tracked func(vmID string) bool, live func() (map[string][]int, error), vmID string) (up, unknown bool) {
+	if tracked(vmID) {
 		return true, false
 	}
-	live, err := s.cfg.Host.LiveVMs()
-	if err != nil {
+	table, err := live()
+	if err != nil || table == nil {
 		return false, true
 	}
-	if len(live[vmID]) > 0 {
+	if len(table[vmID]) > 0 {
 		return true, false // running, but not tracked: an orphan of a restart
 	}
 	return false, false
+}
+
+func (s *SiteController) liveState(vmID string) (up, unknown bool) {
+	return vmUpState(func(id string) bool { return s.cfg.Host.GetVM(id) != nil }, s.cfg.Host.LiveVMs, vmID)
 }
 
 // provenDown is nil only when the VM is proven down.
@@ -502,7 +507,10 @@ func (s *SiteController) quiesce(w http.ResponseWriter, r *http.Request, in Site
 			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 			return
 		}
-		s.markStopped(req.VMID, false, in.ComputerID, in.PlacementEpoch)
+		if err := s.markStopped(req.VMID, false, in.ComputerID, in.PlacementEpoch); err != nil {
+			writeVMCTLJSON(w, http.StatusInternalServerError, vmctlErrorResponse{Error: "the VM was stopped but the site's state cannot be saved: " + err.Error()})
+			return
+		}
 	}
 	info, err := s.images.Info(req.VMID)
 	if err != nil {
@@ -759,30 +767,48 @@ func (s *SiteController) start(w http.ResponseWriter, r *http.Request, in SiteIn
 		return
 	}
 	boot, err := s.cfg.Host.ReserveBootEpoch(c.VMID, spec.BootEpoch)
-	if err != nil || boot != spec.BootEpoch {
-		if err == nil {
-			s.mu.Lock()
-			if rec := s.st.VMs[c.VMID]; rec != nil && boot > rec.BootEpoch {
-				rec.BootEpoch = boot
-				_ = s.saveLocked()
-			}
-			s.mu.Unlock()
+	if err == nil && boot != spec.BootEpoch {
+		s.mu.Lock()
+		if rec := s.st.VMs[c.VMID]; rec != nil && boot > rec.BootEpoch {
+			rec.BootEpoch = boot
 		}
+		serr := s.saveLocked()
+		s.mu.Unlock()
+		if serr != nil {
+			refuse(http.StatusInternalServerError, "the site's state cannot be saved: %v", serr)
+			return
+		}
+	}
+	if err != nil || boot != spec.BootEpoch {
 		refuse(http.StatusConflict, "boot epoch %d cannot be used on this site (it holds %d)", spec.BootEpoch, boot)
+		return
+	}
+	// The epoch is raised BEFORE any record is written: a refusal (a higher
+	// instruction landed meanwhile) leaves nothing behind.
+	if err := s.raise(in.ComputerID, in.PlacementEpoch); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, errStaleInstruction) {
+			status = http.StatusConflict
+		}
+		refuse(status, "%v", err)
 		return
 	}
 	// Written before the boot, so a crash in the middle leaves evidence: a
 	// "starting" record the next start-up reconciles against the process table.
 	s.mu.Lock()
+	prev := s.st.VMs[c.VMID]
 	s.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, PlacementEpoch: in.PlacementEpoch, BootEpoch: boot, Phase: "starting"}
 	err = s.saveLocked()
+	if err != nil {
+		if prev != nil {
+			s.st.VMs[c.VMID] = prev
+		} else {
+			delete(s.st.VMs, c.VMID)
+		}
+	}
 	s.mu.Unlock()
 	if err != nil {
 		refuse(http.StatusInternalServerError, "the site's state cannot be saved: %v", err)
-		return
-	}
-	if err := s.raise(in.ComputerID, in.PlacementEpoch); err != nil {
-		refuse(http.StatusConflict, "%v", err)
 		return
 	}
 	dir, _ := s.images.vmDir(c.VMID)
@@ -808,18 +834,28 @@ func (s *SiteController) start(w http.ResponseWriter, r *http.Request, in SiteIn
 	err = s.saveLocked()
 	s.mu.Unlock()
 	if err != nil {
-		log.Printf("vmctl: site %s: the record of %s is not saved after its boot: %v", s.cfg.SiteID, c.ComputerID, err)
+		// A VM nothing on this site records cannot be found again after a
+		// restart: it is stopped, and the start fails.
+		if serr := s.stopVM(c.VMID); serr != nil {
+			refuse(http.StatusInternalServerError, "the VM booted, its record could not be saved (%v), and it could NOT be stopped (%v): it is unproven", err, serr)
+			return
+		}
+		refuse(http.StatusInternalServerError, "the VM booted but the site's state cannot be saved (%v); it was stopped", err)
+		return
 	}
 	log.Printf("vmctl: site %s started %s under placement epoch %d (boot epoch %d)", s.cfg.SiteID, c.ComputerID, in.PlacementEpoch, boot)
 	writeVMCTLJSON(w, http.StatusOK, s.vmStatus(c.VMID))
 }
 
 // Reconcile is run once when the site's vmctl starts, before it serves. It
-// starts nothing: for each VM the site recorded as started that is still a
-// live process, it re-adopts it (the manager can then stop it) or, failing
-// that, kills it and confirms; a live process the site has no record of is
-// left alone and reported, and every operation on it answers "cannot prove
-// down". It returns what it did, one line each, for the journal.
+// starts nothing and KILLS NOTHING: a surviving process may be the rightful
+// current copy, and killing it is a guess. For each VM the site recorded as
+// started that is still a live process it tries to re-adopt it (the manager can
+// then stop it); where it cannot, and for a live process it has no record of,
+// the VM is left running and unproven: every operation on it answers 409 until
+// a signed stop instruction (the only thing that kills) or a re-adoption. It
+// returns what it found, one line each, for the journal; the caller logs each
+// at error priority.
 func (s *SiteController) Reconcile() []string {
 	var out []string
 	live, err := s.cfg.Host.LiveVMs()
@@ -834,29 +870,18 @@ func (s *SiteController) Reconcile() []string {
 	s.mu.Unlock()
 	for vmID, pids := range live {
 		rec, known := recs[vmID]
-		if !known || rec.Phase == "stopped" {
+		switch {
+		case !known || rec.Phase == "stopped":
 			out = append(out, fmt.Sprintf("VM %s runs as pids %v and this site has no running record of it: left alone, unproven", vmID, pids))
-			continue
-		}
-		if rec.HostURL != "" {
-			if _, err := s.cfg.Host.ReattachVM(vmID, rec.HostURL, rec.BootEpoch); err == nil {
-				out = append(out, fmt.Sprintf("VM %s of %s re-adopted (placement epoch %d)", vmID, rec.ComputerID, rec.PlacementEpoch))
-				continue
+		case rec.HostURL == "":
+			out = append(out, fmt.Sprintf("VM %s of %s runs as pids %v and its record (%s) names no VMM address: it cannot be re-adopted; left alone, unproven", vmID, rec.ComputerID, pids, rec.Phase))
+		default:
+			if _, err := s.cfg.Host.ReattachVM(vmID, rec.HostURL, rec.BootEpoch); err != nil {
+				out = append(out, fmt.Sprintf("VM %s of %s runs as pids %v and could not be re-adopted (%v): left alone, unproven; a stop instruction from home ends it", vmID, rec.ComputerID, pids, err))
 			} else {
-				out = append(out, fmt.Sprintf("VM %s of %s could not be re-adopted (%v)", vmID, rec.ComputerID, err))
+				out = append(out, fmt.Sprintf("VM %s of %s re-adopted (placement epoch %d)", vmID, rec.ComputerID, rec.PlacementEpoch))
 			}
 		}
-		if err := s.cfg.Host.ReapVM(vmID); err != nil {
-			out = append(out, fmt.Sprintf("VM %s of %s is still running and could not be killed (%v): unproven", vmID, rec.ComputerID, err))
-			continue
-		}
-		s.mu.Lock()
-		if r := s.st.VMs[vmID]; r != nil {
-			r.Phase = "stopped"
-		}
-		_ = s.saveLocked()
-		s.mu.Unlock()
-		out = append(out, fmt.Sprintf("VM %s of %s killed and confirmed down", vmID, rec.ComputerID))
 	}
 	return out
 }
@@ -887,4 +912,15 @@ func hostAvailableMemMiB() (int, error) {
 		}
 	}
 	return 0, errors.New("MemAvailable not found")
+}
+
+// RoleStartable refuses to start a vmctl that is home but holds no control
+// database: that is the "no DSN means no gate" development path, in which
+// computers start with no placement. A host is home only with the database; a
+// site needs none.
+func RoleStartable(role string, hasControlDSN bool) error {
+	if role == SiteRoleHome && !hasControlDSN {
+		return errors.New("this vmctl is the home but CHOIR_PG_CONTROL_DSN is not set: with no control database there is no placement gate, and the home does not start")
+	}
+	return nil
 }
