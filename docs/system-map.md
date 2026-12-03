@@ -31,6 +31,16 @@ not released [6][CH].
   (`design/multi-host-2026-12-02.md`). corpusd and the gateway read them too
   and refuse a writer started under a lower epoch: its tape head, its key
   request and its model call (station P2, the epoch fence).
+- The home seam (station N2, built, not deployed): a WireGuard tunnel between
+  the hosts (`wg-choir`, 10.66.0.1 home, 10.66.0.2 site), the **ingress** on
+  Node B (the tunnel address, ports 18082, 18083, 18084, 18086, 18087) and
+  the **relay** a site runs (127.0.0.1 at 8082, 8083, 8084, 8086, 8087, where
+  the per-tap NAT already sends a guest's calls). The relay signs each call
+  with the site key; the ingress admits it only for an `active` site whose
+  enrolled key signed it, passes vmctl only `GET /health` until P2, and forwards from the tunnel
+  address, never from loopback. Node B's own guests are untouched. A relayed guest is not yet a
+  guest to the home services (they judge by source address): P2 teaches them
+  (`internal/siterelay`, `nix/choir-site-seam.nix`).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the
