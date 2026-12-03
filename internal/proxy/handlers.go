@@ -242,6 +242,12 @@ type Handler struct {
 	routeCacheMu  sync.Mutex
 	routeCache    map[string]routeCacheEntry
 
+	// router is the placement router (placement_route.go), built on first
+	// use from cfg and vmctlClient.
+	router     *placementRouter
+	wsGrace    time.Duration // websocket close grace; zero is the default
+	routerOnce sync.Once
+
 	// Story expansion requests (platform_expand.go): open to every signed-in
 	// user; expandPublic also opens the door to readers with no session.
 	expandPublic bool
@@ -299,6 +305,12 @@ func NewHandler(cfg *Config, pubKey ed25519.PublicKey) (*Handler, error) {
 				invalidator(resolved)
 			}
 		}
+		if ref := cutCause(req.Context()); ref != nil {
+			// The placement moved while this request was in flight: tell the
+			// client to retry, not that the upstream failed.
+			writeRouteRefusal(w, ref)
+			return
+		}
 		log.Printf("proxy: upstream transport error path=%s err=%v", req.URL.Path, err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
@@ -310,6 +322,9 @@ func NewHandler(cfg *Config, pubKey ed25519.PublicKey) (*Handler, error) {
 	// write to the client, which ensures SSE events arrive incrementally
 	// rather than being buffered (VAL-RUNTIME-005).
 	proxy.FlushInterval = -1
+	siteRT := &siteTransport{}
+	proxy.Transport = siteRT
+	proxy.ModifyResponse = modifyUpstreamResponse
 
 	// Customize the director to preserve the original request path and query
 	// without rewriting. The default NewSingleHostReverseProxy director
@@ -487,6 +502,7 @@ func NewHandler(cfg *Config, pubKey ed25519.PublicKey) (*Handler, error) {
 	if authStore != nil {
 		h.apiKeyValidator = authStore
 	}
+	siteRT.h = h
 	return h, nil
 }
 
@@ -810,7 +826,11 @@ func (h *Handler) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolveStarted := time.Now()
-	autoputerURL, err := h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	route, err := h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	autoputerURL := ""
+	if route != nil {
+		autoputerURL = route.URL
+	}
 	if err != nil {
 		log.Printf("proxy: failed to resolve autoputer for user %s desktop %s: %v", authResult.UserID, desktopID, err)
 		writeResolveError(w, err)
@@ -830,6 +850,14 @@ func (h *Handler) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 		h.setResolvedRouteContext(r, autoputerURL)
 		r.Header.Set("X-Resolved-Autoputer-URL", autoputerURL)
 	}
+
+	r, endRoute, ref := h.beginRoute(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("bootstrap.total", "route_refused", time.Since(started))
+		return
+	}
+	defer endRoute()
 
 	upstreamStarted := time.Now()
 	recorder := &lifecycleStatusRecorder{ResponseWriter: w}
@@ -915,6 +943,7 @@ func (h *Handler) HandleProtectedAPI(w http.ResponseWriter, r *http.Request) {
 	// realization and has no path to the wake, and its refusal is a 409.
 	neverWake := diagnosticReadNeverWakes(r, authResult)
 	var autoputerURL string
+	var route *computerRoute
 	if neverWake {
 		if computerTarget == nil {
 			err = errAPIKeyRealizationUnavailable
@@ -922,7 +951,10 @@ func (h *Handler) HandleProtectedAPI(w http.ResponseWriter, r *http.Request) {
 			autoputerURL, err = h.resolveActiveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
 		}
 	} else {
-		autoputerURL, err = h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+		route, err = h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+		if route != nil {
+			autoputerURL = route.URL
+		}
 	}
 	if errors.Is(err, errAPIKeyRealizationUnavailable) && neverWake {
 		writeJSON(w, http.StatusConflict, map[string]any{
@@ -950,6 +982,14 @@ func (h *Handler) HandleProtectedAPI(w http.ResponseWriter, r *http.Request) {
 		h.setResolvedRouteContext(r, autoputerURL)
 		r.Header.Set("X-Resolved-Autoputer-URL", autoputerURL)
 	}
+
+	r, endRoute, ref := h.beginRoute(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record(stagePrefix+".total", "route_refused", time.Since(started))
+		return
+	}
+	defer endRoute()
 
 	upstreamStarted := time.Now()
 	recorder := &lifecycleStatusRecorder{ResponseWriter: w}
@@ -1233,7 +1273,11 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolveStarted := time.Now()
-	autoputerURL, err := h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	route, err := h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	autoputerURL := ""
+	if route != nil {
+		autoputerURL = route.URL
+	}
 	if err != nil {
 		log.Printf("proxy WS: failed to resolve autoputer for user %s desktop %s: %v", authResult.UserID, desktopID, err)
 		writeResolveError(w, err)
@@ -1242,6 +1286,17 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.lifecycle.record("ws.resolve", "ok", time.Since(resolveStarted))
+
+	// Pin the connection to its placement: a move cuts it with a close code
+	// the client can act on, and a placement that moved since the resolve
+	// refuses it before the upgrade.
+	r, endRoute, ref := h.beginRoute(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("ws.total", "route_refused", time.Since(started))
+		return
+	}
+	defer endRoute()
 
 	// Step 3: Upgrade the client connection to WebSocket.
 	clientConn, err := h.upgrader.Upgrade(w, r, nil)
@@ -1273,13 +1328,29 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		autoputerHeader.Set("X-Authenticated-Scopes", strings.Join(authResult.Scopes, ","))
 	}
 
+	if route != nil && route.Site != nil {
+		rt := h.placementRouter()
+		wsPath, wsQuery := "/api/ws", r.URL.RawQuery
+		if u, perr := url.Parse(autoputerWSURL); perr == nil {
+			wsPath, wsQuery = u.EscapedPath(), u.RawQuery
+		}
+		signSiteRequest(rt.signKey, rt.keyID, route.Site, http.MethodGet, wsPath, wsQuery, autoputerHeader, time.Now(), rt.nonces())
+	}
+
 	dialStarted := time.Now()
-	autoputerConn, _, err := h.dialer.Dial(autoputerWSURL, autoputerHeader)
+	autoputerConn, dialResp, err := h.dialer.DialContext(r.Context(), autoputerWSURL, autoputerHeader)
 	if err != nil {
 		log.Printf("proxy WS: dial autoputer %s: %v", autoputerWSURL, err)
+		reason := "upstream unavailable"
+		if dialResp != nil && dialResp.Header.Get(siteStaleHeader) != "" {
+			// The far site says the computer is not placed on it at this
+			// epoch: read the placements again; the client reconnects.
+			h.placementRouter().view.forceRefresh()
+			reason = routeKindStale
+		}
 		// Close the client connection since we can't reach the autoputer.
 		_ = clientW.writeMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "upstream unavailable"))
+			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, reason))
 		h.lifecycle.record("ws.dial", "error", time.Since(dialStarted))
 		h.lifecycle.record("ws.total", "dial_error", time.Since(started))
 		return
@@ -1308,19 +1379,49 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		h.relayFrames(autoputerConn, clientW, "autoputer->client")
 	}()
 
-	// Wait for one direction to finish, then close both connections.
-	<-relayDone
+	// Wait for one direction to finish, or for the placement to cut the
+	// connection, then close both connections.
+	closeCode, closeText := websocket.CloseNormalClosure, ""
+	clientDone := false
+	select {
+	case <-relayDone:
+		clientDone = true
+	case <-r.Context().Done():
+		if ref := cutCause(r.Context()); ref != nil {
+			// 1012: service restart. The reason names the kind; the client
+			// reconnects (the proxy holds the new connection while moving).
+			closeCode, closeText = websocket.CloseServiceRestart, ref.Kind
+		}
+	}
 
-	// Send close messages to both sides to unblock the other relay goroutine.
-	// These writes are serialized against the still-running relay goroutine's
-	// writes via the per-connection wsWriter mutex.
-	_ = clientW.writeMessage(websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-	_ = autoputerW.writeMessage(websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	// Send close frames to both sides as control frames with a deadline. They
+	// do not take the wsWriter lock, which a relay stalled in a write to a peer
+	// that stopped reading holds, and a deadline bounds the frame itself.
+	deadline := time.Now().Add(h.wsCloseGrace())
+	_ = clientConn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, closeText), deadline)
+	_ = autoputerConn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), deadline)
 
-	// Wait briefly for the second goroutine to finish.
-	<-relayDone
+	// Wait for the other relay, but not for ever: a peer that never answers
+	// the close frame must not hold this goroutine and both sockets. After the
+	// grace both sockets are closed, which unblocks every read.
+	remaining := 2
+	if clientDone {
+		remaining = 1
+	}
+	grace := time.NewTimer(h.wsCloseGrace())
+	defer grace.Stop()
+	for remaining > 0 {
+		select {
+		case <-relayDone:
+			remaining--
+		case <-grace.C:
+			// The underlying sockets, not Conn.Close: closing the socket
+			// fails every stalled read and write at once.
+			_ = clientConn.UnderlyingConn().Close()
+			_ = autoputerConn.UnderlyingConn().Close()
+			grace.Reset(time.Hour)
+		}
+	}
 }
 
 // autoputerWSURLForTarget derives the WebSocket URL for a specific autoputer URL.
@@ -1363,6 +1464,39 @@ func (h *Handler) vmctlOpContext(parent context.Context) (context.Context, conte
 // vmctl for its current disposable realization. Missing route authority is a
 // product-visible refusal; there is no static autoputer fallback.
 func (h *Handler) resolveComputerURL(ctx context.Context, userID, desktopID string) (string, error) {
+	route, err := h.resolveComputerRoute(ctx, userID, desktopID)
+	if err != nil {
+		return "", err
+	}
+	return urlOnly(route)
+}
+
+// urlOnly is a route for a caller that cannot forward to another site yet: it
+// answers a typed refusal rather than ever sending to a wrong place.
+func urlOnly(route *computerRoute) (string, error) {
+	if route.Site != nil {
+		return "", &routeRefusal{Kind: routeKindOtherSite, Message: "This computer runs on another host, and this action is not available for it yet.", RetryAfterSeconds: 30}
+	}
+	return route.URL, nil
+}
+
+// resolveComputerRoute is resolveComputerURL with the placement: where the
+// request goes, and what it is pinned to.
+func (h *Handler) resolveComputerRoute(ctx context.Context, userID, desktopID string) (*computerRoute, error) {
+	if h.vmctlClient == nil {
+		if h.cfg != nil && h.cfg.AllowDirectAutoputerForTests {
+			return &computerRoute{URL: h.cfg.ComputerURL}, nil
+		}
+		return nil, fmt.Errorf("ComputerVersion route authority is not configured")
+	}
+	return h.routeThrough(ctx, userID, desktopID, "", func(ctx context.Context) (string, error) {
+		return h.resolveComputerURLLocal(ctx, userID, desktopID)
+	})
+}
+
+// resolveComputerURLLocal is the resolve as it was before placements: it runs
+// when the computer is served here.
+func (h *Handler) resolveComputerURLLocal(ctx context.Context, userID, desktopID string) (string, error) {
 	if h.vmctlClient == nil {
 		if h.cfg != nil && h.cfg.AllowDirectAutoputerForTests {
 			return h.cfg.ComputerURL, nil
@@ -1535,6 +1669,7 @@ func (h *Handler) resolveComputerURLOnce(ctx context.Context, userID, desktopID 
 		return "", err
 	}
 	h.routeCachePut(userID, desktopID, routeCacheEntry{computerURL: resp.ComputerURL, routeOK: true})
+	h.placementRouter().ids.put(userID, desktopID, resp.ComputerID)
 	return resp.ComputerURL, nil
 }
 
@@ -1546,6 +1681,10 @@ func isTransientVMCTLResolveError(err error) bool {
 	// inside the transient window is a request storm against blocked state.
 	var refusal *vmctl.RecoveryRefusalError
 	if errors.As(err, &refusal) {
+		return false
+	}
+	var elsewhere *vmctl.PlacedElsewhereError
+	if errors.As(err, &elsewhere) {
 		return false
 	}
 	text := strings.ToLower(err.Error())
@@ -1647,6 +1786,10 @@ func writeResolveError(w http.ResponseWriter, err error) {
 	if writeComputerWakeFailure(w, err) {
 		return
 	}
+	if ref := routeRefusalFromError(err); ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
 	if refusal := recoveryRefusalFromError(err); refusal != nil {
 		writeRecoveryRefusalResponse(w, refusal)
 		return
@@ -1663,6 +1806,10 @@ func writeResolveError(w http.ResponseWriter, err error) {
 // 503 with Retry-After; everything else keeps the caller's status and text.
 func writeAutoputerResolveFailure(w http.ResponseWriter, status int, message string, err error) {
 	if writeComputerWakeFailure(w, err) {
+		return
+	}
+	if ref := routeRefusalFromError(err); ref != nil {
+		writeRouteRefusal(w, ref)
 		return
 	}
 	if refusal := recoveryRefusalFromError(err); refusal != nil {
@@ -1895,4 +2042,13 @@ func (h *Handler) HandleVMctlDeny(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusForbidden, errorResponse{
 		Error: "vmctl control endpoints are not publicly accessible",
 	})
+}
+
+// routeRefusalFromError extracts a typed route refusal.
+func routeRefusalFromError(err error) *routeRefusal {
+	var ref *routeRefusal
+	if errors.As(err, &ref) {
+		return ref
+	}
+	return nil
 }

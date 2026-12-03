@@ -68,7 +68,11 @@ func (h *Handler) HandleComputerSurface(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	resolveStarted := time.Now()
-	autoputerURL, err := h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	route, err := h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	autoputerURL := ""
+	if route != nil {
+		autoputerURL = route.URL
+	}
 	if err != nil {
 		log.Printf("proxy: failed to resolve computer surface for owner %s desktop %s: %v", authResult.UserID, desktopID, err)
 		writeComputerSurfaceResolveError(w, r, err)
@@ -82,6 +86,14 @@ func (h *Handler) HandleComputerSurface(w http.ResponseWriter, r *http.Request) 
 		h.setResolvedRouteContext(r, autoputerURL)
 		r.Header.Set("X-Resolved-Autoputer-URL", autoputerURL)
 	}
+
+	r, endRoute, ref := h.beginRoute(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("surface.total", "route_refused", time.Since(started))
+		return
+	}
+	defer endRoute()
 
 	upstreamStarted := time.Now()
 	recorder := &lifecycleStatusRecorder{ResponseWriter: w}

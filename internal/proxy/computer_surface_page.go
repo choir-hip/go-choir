@@ -20,7 +20,11 @@ func writeComputerSurfaceResolveError(w http.ResponseWriter, r *http.Request, er
 	retry := 5
 	message := "Your computer is starting up."
 	detail := "This page will reload by itself."
-	if refusal := recoveryRefusalFromError(err); refusal != nil {
+	if ref := routeRefusalFromError(err); ref != nil {
+		retry = ref.RetryAfterSeconds
+		message = ref.Message
+		detail = "This page will reload by itself."
+	} else if refusal := recoveryRefusalFromError(err); refusal != nil {
 		retry = refusal.RetryAfterSeconds
 		switch refusal.Kind {
 		case "projection_base_missing", "recovery_tail_excess":

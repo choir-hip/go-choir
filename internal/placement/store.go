@@ -137,6 +137,12 @@ type Placement struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// ClaimsSite reports whether the row says where the computer is. A removed row
+// (a tombstone, kept for its epoch) does not: it is routed, and answered by
+// vmctl, as a computer with no placement. vmctl's resolve, the proxy's decision
+// and the proxy's reading of a vmctl answer all use this one predicate.
+func (p Placement) ClaimsSite() bool { return p.State != StateRemoved }
+
 // Store reads and writes the two tables.
 type Store struct {
 	db  *sql.DB

@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1105,6 +1106,233 @@ func TestPlacementNoStartPathBypassesTheRegistry(t *testing.T) {
 					return true
 				})
 			}
+		}
+	}
+}
+
+// Station P3: resolve answers where a computer is when it is not served here.
+
+func resolveBody(user string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/internal/vmctl/resolve", strings.NewReader(`{"user_id":"`+user+`"}`))
+	r.Header.Set("X-Internal-Caller", "true")
+	return r
+}
+
+func TestPlacementResolveAnswersPlacedElsewhereForAnotherSiteMovingAndRecovering(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-p3"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.computerID("user-p3")
+	if _, err := f.db.Exec(`INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site','active',1,now())`); err != nil {
+		t.Fatal(err)
+	}
+	// Placed here: the resolve is as before.
+	w := httptest.NewRecorder()
+	h.HandleResolve(w, resolveBody("user-p3"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("placed here = %d %s", w.Code, w.Body)
+	}
+	cur, _ := f.store.Get(context.Background(), id)
+	f.mgr.mu.Lock()
+	f.mgr.boots = nil
+	f.mgr.mu.Unlock()
+	for _, step := range []struct{ site, state, target string }{
+		{"node-b", placement.StateMoving, "node-a"},
+		{"node-a", placement.StatePlaced, ""},
+		{"node-a", placement.StateRecovering, ""},
+	} {
+		moved, err := f.store.Move(context.Background(), id, cur.Epoch, step.site, step.state, step.target, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur = moved
+		f.noSpawn()
+		w = httptest.NewRecorder()
+		h.HandleResolve(w, resolveBody("user-p3"))
+		var got struct {
+			Kind       string
+			ComputerID string `json:"computer_id"`
+			SiteID     string `json:"site_id"`
+			Epoch      int64  `json:"placement_epoch"`
+			State      string `json:"placement_state"`
+		}
+		if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &got) != nil ||
+			got.Kind != PlacedElsewhereKind || got.ComputerID != id || got.SiteID != step.site || got.Epoch != cur.Epoch || got.State != step.state {
+			t.Fatalf("%s/%s: resolve = %d %s", step.site, step.state, w.Code, w.Body)
+		}
+	}
+}
+
+func TestPlacementResolveGoesOnWhenThePlacementCannotBeRead(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-p3b"); err != nil {
+		t.Fatal(err)
+	}
+	// A broken read must not fail a resolve that succeeded before P3.
+	h.SetPlacements(placement.NewStore(closedDB(t)), placement.HomeSiteID)
+	w := httptest.NewRecorder()
+	h.HandleResolve(w, resolveBody("user-p3b"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("resolve with an unreadable placement = %d %s, want 200", w.Code, w.Body)
+	}
+}
+
+func TestPlacementClientDecodesPlacedElsewhere(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"x","kind":"placed_elsewhere","computer_id":"computer-1","site_id":"node-a","placement_epoch":4,"placement_state":"moving","target_site_id":"node-b"}`))
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL).ResolveDesktopContext(context.Background(), "u", "primary")
+	var pe *PlacedElsewhereError
+	if !errors.As(err, &pe) || pe.SiteID != "node-a" || pe.Epoch != 4 || pe.State != "moving" || pe.TargetSiteID != "node-b" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Review of station P3.
+
+func TestPlacementResolveIsNotAnsweredElsewhereWithoutASiteIdOrForARemovedRow(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-nosite"); err != nil {
+		t.Fatal(err)
+	}
+	// A handler with placements but no site id has nothing to compare with.
+	h.SetPlacements(f.store, "")
+	w := httptest.NewRecorder()
+	h.HandleResolve(w, resolveBody("user-nosite"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty site id = %d %s, want 200", w.Code, w.Body)
+	}
+	// No placements installed at all: as before.
+	bare := NewHandler(f.reg)
+	w = httptest.NewRecorder()
+	bare.HandleResolve(w, resolveBody("user-nosite"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("no placements = %d %s, want 200", w.Code, w.Body)
+	}
+	// A home-placed, owned desktop is a plain 200.
+	h.SetPlacements(f.store, placement.HomeSiteID)
+	w = httptest.NewRecorder()
+	h.HandleResolve(w, resolveBody("user-nosite"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("home placed = %d %s, want 200", w.Code, w.Body)
+	}
+	// A tombstone is not "elsewhere": the resolve goes on as before.
+	id := f.computerID("user-nosite")
+	cur, _ := f.store.Get(context.Background(), id)
+	if err := f.store.Remove(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := f.store.Get(context.Background(), id); now.State != placement.StateRemoved || now.Epoch <= cur.Epoch {
+		t.Fatalf("not removed: %+v", now)
+	}
+	if got := h.placedElsewhere(context.Background(), "user-nosite", PrimaryDesktopID); got != nil {
+		t.Fatalf("removed row answered elsewhere: %+v", got)
+	}
+}
+
+func TestPlacementResolveReadOfAStalledStoreCostsOnceNotEveryResolve(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-slow"); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int64
+	h.placementGet = func(ctx context.Context, id string) (placement.Placement, error) {
+		reads.Add(1)
+		<-ctx.Done() // a store that does not answer
+		return placement.Placement{}, ctx.Err()
+	}
+	timed := func() time.Duration {
+		start := time.Now()
+		w := httptest.NewRecorder()
+		h.HandleResolve(w, resolveBody("user-slow"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("resolve with a stalled store = %d %s, want 200", w.Code, w.Body)
+		}
+		return time.Since(start)
+	}
+	if d := timed(); d > placementResolveReadBound+400*time.Millisecond {
+		t.Fatalf("first resolve took %v, want about the %v read bound", d, placementResolveReadBound)
+	}
+	for i := 0; i < 20; i++ {
+		if d := timed(); d > 150*time.Millisecond {
+			t.Fatalf("resolve %d took %v during the cooldown, want none of the read", i, d)
+		}
+	}
+	if reads.Load() != 1 {
+		t.Fatalf("reads = %d, want 1: a stalled store must not be read by every resolve", reads.Load())
+	}
+}
+
+func TestPlacementClientRefusesAnOversizedPlacementsAnswer(t *testing.T) {
+	var written atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := make([]byte, 1<<20)
+		for i := 0; i < 64; i++ { // 64 MiB offered
+			n, err := w.Write(chunk)
+			written.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL).Placements(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "over") {
+		t.Fatalf("err = %v, want a refusal for size", err)
+	}
+	if written.Load() > 32<<20 {
+		t.Fatalf("the client drew %d bytes before refusing", written.Load())
+	}
+}
+
+func TestPlacementClientRefusesGarbageAndNon200Placements(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"garbage": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{not json")) },
+		"500":     func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) },
+	} {
+		srv := httptest.NewServer(h)
+		if _, err := NewClient(srv.URL).Placements(context.Background()); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+		srv.Close()
+	}
+}
+
+// A caller going away is not a failing store: it must not pause the reads for
+// everyone else.
+func TestPlacementResolveReadPauseIsNotTrippedByAClientDisconnect(t *testing.T) {
+	f, h := placementRoutesFixture(t)
+	if _, err := f.reg.ResolveOrAssign("user-gone"); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int64
+	h.placementGet = func(ctx context.Context, id string) (placement.Placement, error) {
+		reads.Add(1)
+		<-ctx.Done()
+		return placement.Placement{}, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the caller has gone
+	_ = h.placedElsewhere(ctx, "user-gone", PrimaryDesktopID)
+	_ = h.placedElsewhere(context.Background(), "user-gone", PrimaryDesktopID) // a real deadline: pauses
+	_ = h.placedElsewhere(context.Background(), "user-gone", PrimaryDesktopID) // paused
+	if reads.Load() != 2 {
+		t.Fatalf("reads = %d, want 2: the disconnect must not start the pause, the real timeout must", reads.Load())
+	}
+}
+
+// A removed row claims no site: vmctl, the router's decision and the fact path
+// read it the same way.
+func TestPlacementRemovedClaimsNoSite(t *testing.T) {
+	if (placement.Placement{State: placement.StateRemoved}).ClaimsSite() {
+		t.Fatal("a removed row claims a site")
+	}
+	for _, s := range []string{placement.StatePlaced, placement.StateMoving, placement.StateRecovering} {
+		if !(placement.Placement{State: s}).ClaimsSite() {
+			t.Fatalf("%s claims no site", s)
 		}
 	}
 }
