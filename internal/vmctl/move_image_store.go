@@ -796,3 +796,6 @@ func supersedeLeftovers(dir string) error {
 	}
 	return syncDir(dir)
 }
+
+// existsChecked is a stub of the test commit.
+func existsChecked(path string) (bool, error) { return exists(path), nil }
