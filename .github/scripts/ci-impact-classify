@@ -118,6 +118,12 @@ else
       nix/*|flake.nix|flake.lock|scripts/updater-prune-unit-nix-test.sh|.github/workflows/ci.yml)
         mark guest_unit "$path -> boot prune unit ordering test"
         ;;
+      # The home relay's package (nix/choir-site-seam.nix) is built from the Go
+      # module's own source and vendor hash: a change to what it compiles must
+      # build it here, or a stale hash fails Node B's switch at deploy time.
+      go.mod|go.sum|cmd/siterelay/*|internal/siterelay/*|internal/dbcred/*)
+        mark guest_unit "$path -> the home relay package builds"
+        ;;
     esac
 
     # The phone app's shared code (Exact contracts and TypeScript, mobile/AutoradioLab) has its own `bun test`; it also reads the native interface it is typed against.

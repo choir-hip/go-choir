@@ -597,7 +597,7 @@ in
 {
   # PostgreSQL for the host data system (additive; wired to services at the
   # cutover). Rollback: remove this line.
-  imports = [ ./postgresql.nix ./embedder.nix ./choir-site.nix ];
+  imports = [ ./postgresql.nix ./embedder.nix ./choir-site.nix ./choir-site-seam.nix ];
 
   # Boot
   boot.loader.efi.canTouchEfiVariables = true;
@@ -1454,6 +1454,20 @@ in
   };
 
 
+
+  # The home seam (station N2): the private tunnel to a site and the ingress
+  # that receives what a site's relay forwards. Additive: a new interface, new
+  # units and rules that match only the tunnel interface; no guest on this host
+  # reaches anything differently (nix/choir-site-seam.nix).
+  choirSeam = {
+    go = choirGo;
+    ingress = {
+      environment = pgControlEnv;
+      loadCredential = pgClientCredential;
+      after = pgClientAfter;
+      requires = [ "postgresql.service" ];
+    };
+  };
 
   # This host's side of the site module (nix/choir-site.nix): what makes it a
   # host that runs computers. Node B is also home, so it lays out its own
