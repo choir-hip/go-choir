@@ -12,6 +12,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
@@ -123,7 +124,7 @@ func (h *Handler) HandleComputerCredentialRenew(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusForbidden, apiError{Error: "credential renewal refused"})
 		return
 	}
-	result, err := h.service.RenewComputerCapabilityAt(r.Context(), request.ComputerID, epoch)
+	result, err := h.service.RenewComputerCapabilityAt(guestident.RequestContext(r), request.ComputerID, epoch)
 	if err != nil {
 		if writeFenceRefusal(w, err) {
 			return
@@ -148,7 +149,7 @@ func (h *Handler) HandleComputerCredentialExchange(w http.ResponseWriter, r *htt
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid credential envelope"})
 		return
 	}
-	result, err := h.service.exchangeComputerCredentialEnvelope(r.Context(), encoded)
+	result, err := h.service.exchangeComputerCredentialEnvelope(guestident.RequestContext(r), encoded)
 	if err != nil {
 		if writeFenceRefusal(w, err) {
 			return
@@ -291,7 +292,7 @@ func (h *Handler) HandleComputerEventAppend(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	receipt, err := h.eventCAS.CompareAndSwapAtEpoch(r.Context(), request, epoch)
+	receipt, err := h.eventCAS.CompareAndSwapAtEpoch(guestident.RequestContext(r), request, epoch)
 	if err != nil {
 		if writeFenceRefusal(w, err) {
 			return

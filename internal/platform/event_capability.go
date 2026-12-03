@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
@@ -143,7 +144,7 @@ func (v SignedCapabilityVerifier) authorize(r *http.Request, computerID, require
 	if !containsCapabilityScope(capability.Scopes, requiredScope) {
 		return 0, fmt.Errorf("computer capability: scope refused")
 	}
-	head, err := readComputerEventHead(r.Context(), v.Store.db, computerID, false)
+	head, err := readComputerEventHead(guestident.RequestContext(r), v.Store.db, computerID, false)
 	if err != nil {
 		return 0, placement.Unavailable(err)
 	}
@@ -154,11 +155,11 @@ func (v SignedCapabilityVerifier) authorize(r *http.Request, computerID, require
 		return 0, fmt.Errorf("computer capability: invalid pre-genesis epoch")
 	}
 	// The epoch fence: the token's placement epoch against the placement's.
-	epoch, err := boundPlacementEpoch(r.Context(), v.Store.db, computerID, capability.Nonce)
+	epoch, err := boundPlacementEpoch(guestident.RequestContext(r), v.Store.db, computerID, capability.Nonce)
 	if err != nil {
 		return 0, err
 	}
-	if _, _, err := fencePlacement(r.Context(), v.Store.db, computerID, epoch, false); err != nil {
+	if _, _, err := fencePlacement(guestident.RequestContext(r), v.Store.db, computerID, epoch, false); err != nil {
 		return 0, err
 	}
 	return epoch, nil

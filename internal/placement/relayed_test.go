@@ -159,3 +159,24 @@ func TestBindSiteGuestRefusesWhatIsNotAnAddressOrASite(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovingAComputerForgetsItsSiteGuests(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	if _, _, err := s.Ensure(ctx, "computer-gone", "site-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-gone", Epoch: 1, UserID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(ctx, "computer-gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the binding of a removed computer: %v", err)
+	}
+	if err := s.Remove(ctx, "computer-gone"); err != nil { // idempotent
+		t.Fatal(err)
+	}
+}

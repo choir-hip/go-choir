@@ -216,3 +216,20 @@ func TestOnlyTheIngressMakesARelayedRuntimePeer(t *testing.T) {
 		t.Fatalf("the epoch push through the ingress: %d", w.Code)
 	}
 }
+
+// The site check does not depend on the server wrapper having stored the
+// identity: the gateway resolves it from the request itself.
+func TestTheSiteCheckDoesNotNeedTheWrapper(t *testing.T) {
+	h, _, places := fencedHandler(t, 1)
+	places.set(fenceProduct, 2, "site-a", placement.StatePlaced)
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(2, "site-a")))
+	rt := modelsRoute(h)
+	req := httptest.NewRequest(rt.method, rt.path, nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	req.RemoteAddr = guestident.DefaultIngressIP + ":45678"
+	req.Header.Set(guestident.HeaderSite, "site-b")
+	req.Header.Set(guestident.HeaderGuest, "site-b/10.200.0.2")
+	w := httptest.NewRecorder()
+	rt.handler(w, req) // no guestident.Middleware
+	requireGatewaySiteMismatch(t, "no wrapper", w)
+}

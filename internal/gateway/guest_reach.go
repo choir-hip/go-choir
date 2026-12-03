@@ -70,7 +70,14 @@ func (h *Handler) authenticateBearerIdentity(r *http.Request) (string, string, e
 	}
 	// The epoch fence: a bearer issued under a placement epoch the computer
 	// has moved past is refused, typed, before any route reads its body.
-	if err := h.checkPlacementFence(r.Context(), productComputerID, placementEpoch); err != nil {
+	// The identity is resolved here from the request, not read from whatever
+	// context a caller built: the site check cannot be skipped by a handler
+	// that was reached without the server wrapper.
+	ctx := r.Context()
+	if id, err := guestident.Resolve(r); err == nil {
+		ctx = guestident.WithIdentity(ctx, id)
+	}
+	if err := h.checkPlacementFence(ctx, productComputerID, placementEpoch); err != nil {
 		return "", "", err
 	}
 	return computerID, productComputerID, nil
