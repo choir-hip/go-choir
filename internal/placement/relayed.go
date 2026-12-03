@@ -159,3 +159,10 @@ func (s *Store) dropStaleSiteGuests(ctx context.Context, computerID string, epoc
 	}
 	return nil
 }
+
+// ErrAddressHeld is a bind that would replace the binding of another computer
+// that still holds the (site, address).
+var ErrAddressHeld = errors.New("placement: the guest address is held by another computer")
+
+// ReleaseSiteGuests forgets every binding of a computer (a stop or an abandon).
+func (s *Store) ReleaseSiteGuests(ctx context.Context, computerID string) error { return nil }

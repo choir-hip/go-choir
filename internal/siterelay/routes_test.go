@@ -132,6 +132,9 @@ func TestEveryKindTheTableLeavesOutIsRefusedAtTheDoor(t *testing.T) {
 		{"encoded backslash", 8086, "GET", "/internal/platform/captures/a%5c..%5cx"},
 		{"backslash", 8086, "GET", "/internal/platform/captures/a\\b"},
 		{"no path", 8086, "GET", "*"},
+		{"absolute URI", 8086, "POST", "http://x/internal/computers/credentials/exchange"},
+		{"absolute URI https", 8084, "POST", "https://home/provider/v1/inference"},
+		{"scheme-relative", 8084, "POST", "//home/provider/v1/inference"},
 	}
 	for _, c := range closed {
 		if Allowed(c.service, c.method, c.route) {

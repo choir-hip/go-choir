@@ -268,3 +268,62 @@ func TestTheAnthropicRelayWaitsForTheFirstUseOfAnotherRouteToPinARelayedGuest(t 
 		t.Fatalf("after the pin: %v", err)
 	}
 }
+
+// R1c. The Anthropic relay's caller check is the same bearer authentication as
+// every other route: the placement fence, with the relayed-site check, runs in
+// it. A relayed bearer from a site the placement does not serve is refused,
+// typed, before the relay reads a grant or spends a key.
+func TestTheAnthropicRelayCallerIsSiteFenced(t *testing.T) {
+	h, _, places := fencedHandler(t, 1)
+	places.set(fenceProduct, 2, "site-a", placement.StatePlaced)
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(2, "site-a")))
+	mk := func(site string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/provider/anthropic/v1/messages", nil)
+		r.Header.Set("Authorization", "Bearer "+raw)
+		r.RemoteAddr = guestident.ExampleIngressIP + ":45678"
+		r.Header.Set(guestident.HeaderSite, site)
+		r.Header.Set(guestident.HeaderGuest, site+"/10.200.0.2")
+		return r
+	}
+	if _, _, err := h.relayCaller(mk("site-a")); err != nil {
+		t.Fatalf("the placed site: %v", err)
+	}
+	_, _, err := h.relayCaller(mk("site-b"))
+	var mismatch *placement.SiteMismatchError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("another site: %v, want the typed site mismatch", err)
+	}
+	// And through the route itself: refused, never served.
+	w := httptest.NewRecorder()
+	guestident.Middleware(http.HandlerFunc(h.HandleAnthropicRelay)).ServeHTTP(w, mk("site-b"))
+	if w.Code < 400 || w.Code >= 500 {
+		t.Fatalf("the relay route for another site: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// An in-memory entry answers a relayed-site question only when it carries the
+// site; one the mover pushed (epoch and state, no site) is read from the row.
+func TestAnEntryWithoutASiteIsReadFromTheRowBeforeItAnswersARelayedCall(t *testing.T) {
+	h, _, places := fencedHandler(t, 1)
+	places.set(fenceProduct, 2, "site-a", placement.StatePlaced)
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(2, "site-a")))
+	if w := push(t, h, fenceProduct, 2, placement.StatePlaced); w.Code != http.StatusOK {
+		t.Fatalf("push: %d", w.Code)
+	}
+	before := places.readCount()
+	if w := relayedCall(h, modelsRoute(h), raw, "site-a", "10.200.0.2"); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if places.readCount() == before {
+		t.Fatal("a relayed call was answered from an entry that carries no site")
+	}
+	// The row changes at the same epoch (a completion the gateway has not
+	// loaded): the entry now carries site-a, and a call from the row's site is
+	// still served only after the row says so.
+	places.set(fenceProduct, 2, "site-b", placement.StatePlaced)
+	push(t, h, fenceProduct, 2, placement.StatePlaced)
+	if w := relayedCall(h, modelsRoute(h), raw, "site-b", "10.200.0.2"); w.Code != http.StatusOK {
+		t.Fatalf("the row's new site: %d %s", w.Code, w.Body.String())
+	}
+	requireGatewaySiteMismatch(t, "the old site", relayedCall(h, modelsRoute(h), raw, "site-a", "10.200.0.2"))
+}

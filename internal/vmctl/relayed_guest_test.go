@@ -10,6 +10,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 	"github.com/yusefmosiah/go-choir/internal/guestident"
+	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
@@ -190,5 +191,33 @@ func TestARelayedRequestCannotCallLookupGuestAndIsNeverInternal(t *testing.T) {
 	}
 	if isInternalCaller(req) {
 		t.Fatal("a request with the relayed headers is an internal caller")
+	}
+}
+
+// R1c: a request that carries the relayed headers is never internal, even from
+// a host service (loopback) that holds the host credential.
+func TestARequestWithRelayedHeadersIsNeverInternalEvenWithTheCredential(t *testing.T) {
+	const token = "vmctl-relayed-test-token-0123456789abcdef012345"
+	restore := hostauth.SetForTesting(hostauth.ModeEnforce, token)
+	defer restore()
+	plain := func(r *http.Request) {}
+	relayed := func(r *http.Request) {
+		r.Header.Set(guestident.HeaderSite, "site-a")
+		r.Header.Set(guestident.HeaderGuest, "site-a/10.200.0.2")
+	}
+	got := func(mutate func(*http.Request)) bool {
+		var internal bool
+		req := httptest.NewRequest(http.MethodGet, "/internal/vmctl/list", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Header.Set(hostauth.Header, token)
+		mutate(req)
+		hostauth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { internal = isInternalCaller(r) })).ServeHTTP(httptest.NewRecorder(), req)
+		return internal
+	}
+	if !got(plain) {
+		t.Fatal("a host service with the credential is not internal (the baseline)")
+	}
+	if got(relayed) {
+		t.Fatal("a host service carrying relayed headers is internal")
 	}
 }

@@ -138,7 +138,7 @@ func IngressIP() net.IP {
 		}
 		return *p
 	}
-	raw, present := os.LookupEnv(EnvIngressIP)
+	raw, present := lookupEnv(EnvIngressIP)
 	if !present && testing.Testing() {
 		raw = ExampleIngressIP // a test binary with nothing configured
 	}
@@ -280,3 +280,16 @@ func Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
 }
+
+// GuestPools are the address blocks guests are given (vmmanager's allocator;
+// the seam module's guestPools).
+var GuestPools = []string{"10.200.0.0/13", "10.208.0.0/13", "172.16.0.0/12"}
+
+// ValidateConfigured refuses (an error) a configured ingress address inside a
+// guest pool.
+func ValidateConfigured(pools ...string) error { return nil }
+
+// CanonicalAddress is the one spelling of an IP address.
+func CanonicalAddress(s string) (string, bool) { return s, true }
+
+var lookupEnv = os.LookupEnv

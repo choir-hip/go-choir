@@ -97,6 +97,26 @@ func TestSeamModuleGivesTheServicesTheIngressAddressFromHomeAddress(t *testing.T
 	}
 }
 
+// The tunnel addresses are outside every guest pool and bare IPs: an assertion
+// in the module fails the evaluation otherwise (a pool address is a guest's).
+func TestSeamModuleAssertsTheTunnelAddressesAreBareAndOutsideTheGuestPools(t *testing.T) {
+	m := read(t, "nix/choir-site-seam.nix")
+	for _, want := range []string{"assertions", "homeAddress", "guestPools", "bare"} {
+		if !strings.Contains(m, want) {
+			t.Fatalf("the module does not mention %q", want)
+		}
+	}
+	if !regexp.MustCompile(`(?s)assertions\s*=.*guestPools`).MatchString(m) {
+		t.Error("no assertion mentions guestPools")
+	}
+	// Go's pools are the module's.
+	for _, pool := range guestident.GuestPools[:2] {
+		if !strings.Contains(m, pool) {
+			t.Errorf("the module's guestPools lack %s", pool)
+		}
+	}
+}
+
 func TestSeamModuleLeavesTheHostFirewallAlone(t *testing.T) {
 	// The tunnel's rules are the rules unit's alone (position 1 of INPUT and
 	// FORWARD, in chains it makes). Declaring anything in NixOS's firewall

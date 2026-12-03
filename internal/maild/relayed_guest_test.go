@@ -129,3 +129,63 @@ func TestAHomeGuestForgingThePairIsRefusedWithoutALookup(t *testing.T) {
 		t.Fatal("a loopback request with no credential was admitted")
 	}
 }
+
+// R1c: through the wrapper the route a relayed guest uses binds by (site,
+// address); a forged pair is refused before the handler; with no ingress
+// configured nothing relayed is believed and the host-service path is unchanged.
+func TestARelayedMessageReadBindsBySiteAndAddressThroughTheWrapper(t *testing.T) {
+	spy := &maildLookupSpy{}
+	srv := spy.server(t, map[string]string{"site-a/10.200.0.2": "owner-a"})
+	store, cfg := newTestStore(t)
+	cfg.VmctlURL = srv.URL
+	h := NewHandler(cfg, store)
+	wrapped := guestident.Middleware(http.HandlerFunc(h.HandleMessages))
+	call := func(r *http.Request) int {
+		w := httptest.NewRecorder()
+		wrapped.ServeHTTP(w, r)
+		return w.Code
+	}
+	if c := call(relayedMailRequest("site-a", "10.200.0.2", "owner-a")); c == http.StatusForbidden || c == http.StatusUnauthorized {
+		t.Fatalf("a bound relayed guest reading its mail: %d", c)
+	}
+	if c := call(relayedMailRequest("site-b", "10.200.0.2", "owner-a")); c != http.StatusForbidden {
+		t.Fatalf("an unbound site: %d", c)
+	}
+	forged := httptest.NewRequest(http.MethodGet, "/api/email/messages/msg-1", nil)
+	forged.RemoteAddr = "10.200.0.2:5000"
+	forged.Header.Set(guestident.HeaderSite, "site-a")
+	forged.Header.Set(guestident.HeaderGuest, "site-a/10.200.0.2")
+	forged.Header.Set("X-Authenticated-User", "owner-a")
+	if c := call(forged); c != http.StatusForbidden {
+		t.Fatalf("a forged pair: %d", c)
+	}
+}
+
+func TestWithNoIngressConfiguredTheLoopbackPathIsUnchanged(t *testing.T) {
+	restore := guestident.SetIngressIPForTest(nil)
+	defer restore()
+	store, cfg := newTestStore(t)
+	h := NewHandler(cfg, store)
+	wrapped := guestident.Middleware(http.HandlerFunc(h.HandleMessages))
+	// A host service on loopback without the credential: as before, refused.
+	r := httptest.NewRequest(http.MethodGet, "/api/email/messages", nil)
+	r.RemoteAddr = "127.0.0.1:5000"
+	setInternalOwner(r, "owner-x")
+	w := httptest.NewRecorder()
+	wrapped.ServeHTTP(w, r)
+	direct := httptest.NewRecorder()
+	r2 := httptest.NewRequest(http.MethodGet, "/api/email/messages", nil)
+	r2.RemoteAddr = "127.0.0.1:5000"
+	setInternalOwner(r2, "owner-x")
+	h.HandleMessages(direct, r2)
+	if w.Code != direct.Code {
+		t.Fatalf("the wrapper changed the host-service answer: %d vs %d", w.Code, direct.Code)
+	}
+	// The would-be ingress address with a pair is not believed: forged.
+	f := relayedMailRequest("site-a", "10.200.0.2", "owner-a")
+	w = httptest.NewRecorder()
+	wrapped.ServeHTTP(w, f)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("a pair with no ingress configured: %d", w.Code)
+	}
+}

@@ -348,3 +348,36 @@ func TestAPublishedReadAdmitsARelayedGuestOnlyThroughItsBinding(t *testing.T) {
 		t.Fatalf("a home guest at the same address binds no one here: %d", c)
 	}
 }
+
+// R1c: a relayed credential exchange is site-fenced like every other relayed
+// call: an envelope the placement does not serve to the relaying site at its
+// epoch is refused, typed, and no token is minted.
+func TestARelayedExchangeIsSiteFenced(t *testing.T) {
+	f := newFenceFixture(t)
+	f.seedHead(t, f.computerID)
+	f.place(t)
+	f.addSites(t, "site-a", "site-b")
+	moved := f.moveSite(t, "site-a", placement.StatePlaced, "")
+	mint := func(real string) []byte {
+		env, _, err := f.service.mintEnvelope(f.ctx, f.computerID, real, "issue-"+real, time.Time{}, time.Now().UTC().Add(4*time.Minute),
+			placement.Admission{Present: true, Epoch: moved.Epoch, Site: "site-a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := computerevent.CanonicalJSON(env)
+		return raw
+	}
+	exchange := func(site string, raw []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/internal/computers/credentials/exchange", strings.NewReader(string(raw)))
+		r.RemoteAddr = guestident.ExampleIngressIP + ":43000"
+		r.Header.Set(guestident.HeaderSite, site)
+		r.Header.Set(guestident.HeaderGuest, site+"/10.200.0.2")
+		w := httptest.NewRecorder()
+		f.handler.HandleComputerCredentialExchange(w, r) // no wrapper: the handler resolves the request itself
+		return w
+	}
+	requireSiteMismatch(t, exchange("site-b", mint("x-1")))
+	if w := exchange("site-a", mint("x-2")); w.Code != http.StatusCreated {
+		t.Fatalf("the placed site: %d %s", w.Code, w.Body.String())
+	}
+}

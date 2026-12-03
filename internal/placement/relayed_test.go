@@ -231,3 +231,62 @@ func TestAPlacementWriteForgetsOlderBindings(t *testing.T) {
 		t.Fatalf("a write that bumped the epoch kept the older binding: %v", err)
 	}
 }
+
+// R1c: addresses have one spelling in the table; a bind never silently
+// replaces a live sibling's; release frees the address.
+func TestSiteGuestsAreKeyedByTheCanonicalAddress(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	if _, _, err := s.Ensure(ctx, "computer-m", "site-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "::ffff:10.200.0.2", ComputerID: "computer-m", Epoch: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, spelling := range []string{"10.200.0.2", "::ffff:10.200.0.2", "0:0:0:0:0:ffff:10.200.0.2"} {
+		if g, err := s.ResolveRelayed(ctx, "site-a", spelling); err != nil || g.Address != "10.200.0.2" {
+			t.Errorf("%s: %+v %v", spelling, g, err)
+		}
+	}
+}
+
+func TestABindNeverReplacesALiveSiblingAndReleaseFreesTheAddress(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	for _, c := range []string{"computer-1", "computer-2"} {
+		if _, _, err := s.Ensure(ctx, c, "site-a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind := func(c string) error {
+		return s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: c, Epoch: 1})
+	}
+	if err := bind("computer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind("computer-1"); err != nil { // the same computer again
+		t.Fatalf("a rebind by the holder: %v", err)
+	}
+	if err := bind("computer-2"); !errors.Is(err, ErrAddressHeld) {
+		t.Fatalf("a live sibling's address was taken: %v", err)
+	}
+	if g, _ := s.ResolveRelayed(ctx, "site-a", "10.200.0.2"); g.ComputerID != "computer-1" {
+		t.Fatalf("the holder lost the address: %+v", g)
+	}
+	if err := s.ReleaseSiteGuests(ctx, "computer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind("computer-2"); err != nil {
+		t.Fatalf("after the release: %v", err)
+	}
+	// A holder whose placement moved on (its binding is stale) does not hold it.
+	cur, _ := s.Get(ctx, "computer-2")
+	if _, err := s.Move(ctx, "computer-2", cur.Epoch, "site-a", StatePlaced, "", "bump"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-1", Epoch: 1}); err != nil {
+		t.Fatalf("a stale holder (its row was dropped by the epoch bump): %v", err)
+	}
+}
