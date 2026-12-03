@@ -2,6 +2,7 @@ package platform
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -336,3 +337,62 @@ func TestIssueRouteRefusesARelayedRequest(t *testing.T) {
 func computerEnvelopeJSON(e ComputerCredentialEnvelope) ([]byte, error) {
 	return computerevent.CanonicalJSON(e)
 }
+
+// A zero-value admission binds nothing at a moved epoch, whatever its callee
+// does: admitMint itself requires epoch 1 and binds the legacy epoch.
+func TestAZeroValueAdmissionIsRefusedAtAMovedEpochAndBindsOneAtEpochOne(t *testing.T) {
+	f := newFenceFixture(t)
+	f.seedHead(t, f.computerID)
+	f.place(t)
+	if epoch, err := f.service.admitMint(f.ctx, f.computerID, placement.Admission{}); err != nil || epoch != placement.LegacyEpoch {
+		t.Fatalf("zero admission at epoch 1 = %d, %v, want the legacy epoch", epoch, err)
+	}
+	f.bump(t)
+	if _, err := f.service.admitMint(f.ctx, f.computerID, placement.Admission{}); !isStale(err) {
+		t.Fatalf("zero admission at epoch 2: %v, want the typed stale refusal", err)
+	}
+	_, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "r1", "k1", 4*60*1e9, placement.Admission{})
+	if !isStale(err) || f.bindingRows(t) != 0 || f.issuedRows(t) != 0 {
+		t.Fatalf("issue with a zero admission at epoch 2: %v, bindings %d, issued %d", err, f.bindingRows(t), f.issuedRows(t))
+	}
+}
+
+// A purge that read a computer destroyed must not delete the bindings of the
+// same id recreated at a higher epoch, whether the recreation lands between
+// its dry run and its delete or just before its transaction.
+func TestPurgeDoesNotDeleteTheBindingsOfARecreatedComputer(t *testing.T) {
+	f := newTapeFixture(t)
+	ctx := f.ctx
+	places := placement.NewStore(ctx2(f))
+	if _, _, err := places.Ensure(ctx, "dead-1", placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	f.fullComputer("dead-1", 2)
+	if _, err := f.store.db.Exec(`INSERT INTO computer_placement_bindings (nonce, computer_id, placement_epoch, expires_at) VALUES ('old', 'dead-1', 1, now() + interval '10 minutes')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := places.Remove(ctx, "dead-1"); err != nil {
+		t.Fatal(err)
+	}
+	dry := f.dryRun(destroyedReq(true))
+	// The computer is created again under the same id, at the next epoch, with
+	// new tokens, after the purge decided and before it deletes.
+	f.svc.tapeSweep.beforeRowsDelete = func(id string) error {
+		p, _, err := places.Ensure(ctx, id, placement.HomeSiteID)
+		if err != nil || p.Epoch != 3 || p.State != placement.StatePlaced {
+			t.Errorf("recreation = %+v, %v, want epoch 3 placed (the removal took 2)", p, err)
+		}
+		_, err = f.store.db.Exec(`INSERT INTO computer_placement_bindings (nonce, computer_id, placement_epoch, expires_at) VALUES ('new', ?, 3, now() + interval '10 minutes')`, id)
+		return err
+	}
+	_, _ = f.apply(dry, destroyedReq(true))
+	var n int
+	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM computer_placement_bindings WHERE nonce='new'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the recreated computer's binding was deleted by a stale purge (%d, %v)", n, err)
+	}
+	if got, err := boundPlacementEpoch(ctx, f.store.db, "dead-1", "new"); err != nil || got != 3 {
+		t.Fatalf("the recreated computer's token reads epoch %d (%v), want 3", got, err)
+	}
+}
+
+func ctx2(f *tapeFixture) *sql.DB { return f.store.db }
