@@ -3,6 +3,8 @@ package placement
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
 	"testing"
 )
 
@@ -291,5 +293,55 @@ func TestABindNeverReplacesALiveSiblingAndReleaseFreesTheAddress(t *testing.T) {
 	}
 	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-1", Epoch: 1}); err != nil {
 		t.Fatalf("a stale holder (its row was dropped by the epoch bump): %v", err)
+	}
+}
+
+// Two binds of different computers to one (site, address) at once, with no row
+// there yet: a lock on a row that does not exist locks nothing. Exactly one
+// wins, the other is refused ErrAddressHeld, the winner's row is intact.
+func TestTwoConcurrentBindsToOneAddressExactlyOneWins(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	addSite(t, s, "site-a")
+	for _, c := range []string{"computer-p", "computer-q"} {
+		if _, _, err := s.Ensure(ctx, c, "site-a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := 0; round < 50; round++ {
+		addr := "10.201." + strconv.Itoa(round/200) + "." + strconv.Itoa(round%200+2)
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		start := make(chan struct{})
+		for i, c := range []string{"computer-p", "computer-q"} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[i] = s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: addr, ComputerID: c, Epoch: 1, UserID: "u-" + c})
+			}()
+		}
+		close(start)
+		wg.Wait()
+		wins := 0
+		for _, e := range errs {
+			switch {
+			case e == nil:
+				wins++
+			case !errors.Is(e, ErrAddressHeld):
+				t.Fatalf("round %d: %v", round, e)
+			}
+		}
+		g, err := s.SiteGuestAt(ctx, "site-a", addr)
+		if wins != 1 || err != nil {
+			t.Fatalf("round %d: %d winners (%v, %v), row %+v %v", round, wins, errs[0], errs[1], g, err)
+		}
+		winner := "computer-p"
+		if errs[1] == nil {
+			winner = "computer-q"
+		}
+		if g.ComputerID != winner || g.UserID != "u-"+winner {
+			t.Fatalf("round %d: the winner %s lost its row: %+v", round, winner, g)
+		}
 	}
 }
