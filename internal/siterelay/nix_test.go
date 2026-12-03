@@ -2,6 +2,7 @@ package siterelay
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 )
 
 // Each fact below is asserted in the file that owns it (nix/choir-site-seam.nix,
@@ -53,6 +56,64 @@ func TestSeamModulePortsAndOffsetMatchTheGoConstants(t *testing.T) {
 	}
 	if n, _ := strconv.Atoi(om[1]); n != IngressPortOffset {
 		t.Errorf("module offset %d, Go %d", n, IngressPortOffset)
+	}
+}
+
+// The services believe the relayed pair only from home's tunnel address
+// (internal/guestident); the module sets the ingress's source address from
+// homeAddress. They must be one value, or no relayed call is believed (fail
+// closed, but a move to a site could never boot).
+func TestSeamModuleHomeAddressIsTheAddressTheServicesTrustTheIngressFrom(t *testing.T) {
+	m := read(t, "nix/choir-site-seam.nix")
+	hm := regexp.MustCompile(`homeAddress = lib\.mkOption \{\s+type = lib\.types\.str;\s+default = "([0-9.]+)";`).FindStringSubmatch(m)
+	if hm == nil {
+		t.Fatal("the module does not name a default homeAddress")
+	}
+	if hm[1] != guestident.ExampleIngressIP {
+		t.Errorf("module homeAddress %s, guestident.ExampleIngressIP %s", hm[1], guestident.ExampleIngressIP)
+	}
+	if ip := net.ParseIP(hm[1]); ip == nil || ip.IsLoopback() {
+		t.Errorf("the ingress's address %s must not be loopback", hm[1])
+	}
+}
+
+// The services' environment names the ingress's address from the same option
+// (homeAddress) the ingress binds to, on home only: one value, no copy to drift.
+func TestSeamModuleGivesTheServicesTheIngressAddressFromHomeAddress(t *testing.T) {
+	m := read(t, "nix/choir-site-seam.nix")
+	if !strings.Contains(m, "CHOIR_RELAY_INGRESS_IP") {
+		t.Fatal("the seam module does not set CHOIR_RELAY_INGRESS_IP")
+	}
+	for _, svc := range []string{"go-choir-corpusd", "go-choir-gateway", "go-choir-proxy", "go-choir-maild", "go-choir-vmctl"} {
+		if !strings.Contains(m, svc) {
+			t.Errorf("the seam module does not name %s", svc)
+		}
+	}
+	if !regexp.MustCompile(`CHOIR_RELAY_INGRESS_IP\s*=\s*cfg\.homeAddress`).MatchString(m) {
+		t.Error("CHOIR_RELAY_INGRESS_IP is not set from cfg.homeAddress")
+	}
+	if strings.Contains(read(t, "nix/node-b.nix"), "CHOIR_RELAY_INGRESS_IP") {
+		t.Error("node-b.nix names the ingress address itself: one option is the source")
+	}
+}
+
+// The tunnel addresses are outside every guest pool and bare IPs: an assertion
+// in the module fails the evaluation otherwise (a pool address is a guest's).
+func TestSeamModuleAssertsTheTunnelAddressesAreBareAndOutsideTheGuestPools(t *testing.T) {
+	m := read(t, "nix/choir-site-seam.nix")
+	for _, want := range []string{"assertions", "homeAddress", "guestPools", "bare"} {
+		if !strings.Contains(m, want) {
+			t.Fatalf("the module does not mention %q", want)
+		}
+	}
+	if !regexp.MustCompile(`(?s)assertions\s*=.*guestPools`).MatchString(m) {
+		t.Error("no assertion mentions guestPools")
+	}
+	// Go's pools are the module's.
+	for _, pool := range guestident.GuestPools[:2] {
+		if !strings.Contains(m, pool) {
+			t.Errorf("the module's guestPools lack %s", pool)
+		}
 	}
 }
 

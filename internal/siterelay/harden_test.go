@@ -290,11 +290,10 @@ func TestTheSignedTargetIsTheForwardedTarget(t *testing.T) {
 	}
 }
 
-func TestVmctlPortIsRefusedAtTheIngressExceptHealth(t *testing.T) {
-	// Home's vmctl identifies a guest by source address and acts on the VM
-	// that address holds (internal/vmctl/guest_reach.go); a relayed call
-	// never has a guest's address, but until station P2 teaches vmctl the
-	// verified site no vmctl route is relayed but its health.
+func TestVmctlPortIsRefusedAtTheIngressExceptHealthAndItsTwoGuestRoutes(t *testing.T) {
+	// Home's vmctl acts on the VM a guest identity names
+	// (internal/vmctl/guest_reach.go); of its routes the ingress relays its
+	// health and the two guest routes (routes.go), and nothing else.
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	reg := &fakeRegistry{sites: map[string]Site{"node-a": {ID: "node-a", KeyID: KeyID(pub), State: "active"}}}
 	var hits []string

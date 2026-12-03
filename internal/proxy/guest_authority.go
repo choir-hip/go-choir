@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
@@ -28,6 +30,9 @@ func trustedInternalProxyTransport(r *http.Request) bool {
 func trustedInternalProxyTransportFor(r *http.Request, inTestBinary bool) bool {
 	if r == nil {
 		return false
+	}
+	if placement.Relayed(r) {
+		return false // a relayed call is never a host-internal transport
 	}
 	remoteAddr := strings.TrimSpace(r.RemoteAddr)
 	if remoteAddr == "" || remoteAddr == "@" || strings.HasPrefix(remoteAddr, "/") {
@@ -56,7 +61,14 @@ func (h *Handler) boundProxyGuest(r *http.Request) (*vmctl.GuestOwnership, error
 	if h == nil || h.vmctlClient == nil {
 		return nil, fmt.Errorf("guest caller binding unavailable")
 	}
-	ownership, err := h.vmctlClient.LookupGuestContext(r.Context(), r.RemoteAddr)
+	// The guest is the pair (site, address): a local guest's tap address, or the
+	// relayed pair home's ingress verified (internal/guestident); vmctl binds a
+	// relayed one only to a computer placed on that site.
+	id, err := guestident.Resolve(r)
+	if err != nil || net.ParseIP(id.Address) == nil {
+		return nil, fmt.Errorf("guest caller is not bound to a live computer")
+	}
+	ownership, err := h.vmctlClient.LookupGuestContext(r.Context(), id)
 	if err != nil || ownership == nil || !ownership.Found || strings.TrimSpace(ownership.ComputerID) == "" {
 		return nil, fmt.Errorf("guest caller is not bound to a live computer")
 	}

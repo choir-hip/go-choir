@@ -19,43 +19,24 @@
 //     the tunnel address, never from loopback itself (loopback is a
 //     credential on Node B, docs/problems/loopback-is-a-credential-2026-10-14.md).
 //
-// A home service reads nothing new from this package's headers in N2: the
-// verified attribution is there for the epoch fence (station P2).
+// What a relayed call is at home (station R1, written 2026-12-03; N2 left every
+// service judging a caller by its source address, which for a relayed call is
+// the tunnel address, no guest and no computer). Now:
 //
-// What a relayed call is at home, service by service (read 2026-12-02). It
-// arrives from the tunnel address, which is not loopback, not a guest address
-// and not any computer's address, and every guest-callable route of every
-// home service decides who a caller is from that source address:
-//
-//   - vmctl, 8083: guestRemoteAddrHost (internal/vmctl/guest_reach.go:21-26)
-//     takes any non-loopback source and GuestOwnershipForAddress binds it to
-//     the live computer holding that address (guest_reach.go:35-48, 55-68,
-//     80-86; capsule_reservations.go:613-618); isInternalCaller needs
-//     loopback or a unix socket plus the host credential (handlers.go:1389-1414).
-//     No computer holds the tunnel address, so every bound route refuses.
-//     That is the design's intent (docs/design/multi-host-2026-12-02.md
-//     section 1.1: the home relay forwards all five ports to the home, whose
-//     vmctl is the placer), but because the routes act on the VM an address
-//     names, the ingress passes nothing but GET /health to vmctl until
-//     station P2 teaches vmctl to read the verified site: otherwise a future
-//     change to how vmctl binds an address could act on a home VM for a
-//     site's guest.
-//   - gateway, 8084: runtime peers are loopback or a guest-pool address
-//     (internal/gateway/guest_reach.go:85-90, 107-114); the bearer is bound to
-//     its computer's address.
-//   - proxy, 8082 (guest publish path): boundProxyGuest asks vmctl who holds
-//     RemoteAddr (internal/proxy/guest_authority.go:55-65); internal callers
-//     are loopback (:31-48).
-//   - corpusd, 8086: bindTapCaller asks vmctl who holds RemoteAddr, and
-//     internal callers are loopback plus the credential
-//     (internal/platform/authority.go:21-36, 49-63).
-//   - maild, 8087: maildLookupGuestOwnership asks vmctl who holds RemoteAddr
-//     (internal/maild/api.go:141-150).
-//
-// So a relayed guest is refused wherever the route needs a guest and served
-// only where the route is open (health). TestTunnelAddressIsNotAHostSourcedCallerAtHome
-// pins the shared host-caller test; the rest is cited, not tested here,
-// because those packages belong to other stations.
+//   - The ingress dials a service from its own tunnel address (BindIP) and sets
+//     X-Choir-Relayed-Site and X-Choir-Relayed-Guest after verifying the
+//     site's signature; StripRelayHeaders removes every header under the
+//     X-Choir-Relay prefix (the ones a guest or a site could have set) from
+//     the outgoing request first (ingress.go, the Rewrite function), so only
+//     the two the ingress itself writes arrive.
+//   - Each service (internal/server.NewServer, internal/guestident) believes
+//     the pair only from a connection whose source is that tunnel address, and
+//     refuses the same headers from any other guest. A relayed guest is the pair
+//     (site, address); vmctl binds it to a computer only while that computer's
+//     placement serves the site (placement.ServesRelayed), corpusd and the
+//     gateway check the site against the placement behind every credential.
+//   - The ingress relays only the routes of routes.go, per service, and refuses
+//     the rest at the door.
 //
 // Not relayed on purpose: CONNECT, TRACE, and any request that asks to
 // upgrade the connection. The five services' guest routes are plain HTTP
@@ -79,6 +60,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 )
 
 // Ports are the five home services a guest's kernel arguments name
@@ -107,14 +90,16 @@ const (
 // Headers the ingress sets on the request to a home service, after
 // verification. Nothing else with the prefix reaches a service.
 const (
-	HeaderRelayedSite = "X-Choir-Relayed-Site"
+	HeaderRelayedSite = guestident.HeaderSite
 	// HeaderRelayedGuest is "<site>/<address>": the address the site saw the
 	// guest at. Every site's guests come from the same pools as home's own, so
 	// a bare address would collide with a home guest's; the site prefix
 	// namespaces it. NO home service may treat it as a home guest address, or
-	// compare it with an address it holds for a home computer. Station P2
-	// consumes it, together with HeaderRelayedSite, as a (site, address) pair.
-	HeaderRelayedGuest = "X-Choir-Relayed-Guest"
+	// compare it with an address it holds for a home computer. Every service
+	// reads the two as a (site, address) pair, and only through
+	// internal/guestident, which believes them only from a connection whose
+	// peer is the ingress's source address (BindIP).
+	HeaderRelayedGuest = guestident.HeaderGuest
 )
 
 const headerPrefix = "X-Choir-Relay"

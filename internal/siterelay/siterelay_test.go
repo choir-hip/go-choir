@@ -77,7 +77,14 @@ type rig struct {
 	clock   *time.Time
 }
 
+// newRigWithRoutes is newRig with the real route table at the door.
+func newRigWithRoutes(t *testing.T) *rig { return newRigAllow(t, "active", nil) }
+
 func newRig(t *testing.T, state string) *rig {
+	return newRigAllow(t, state, func(int, string, string) bool { return true })
+}
+
+func newRigAllow(t *testing.T, state string, allow func(int, string, string) bool) *rig {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -100,6 +107,9 @@ func newRig(t *testing.T, state string) *rig {
 		Backend:  strings.TrimPrefix(r.backend.URL, "http://"),
 		Registry: r.reg,
 		Now:      func() time.Time { return *r.clock },
+		// The wire-format tests pass any route (newRig); routes_test.go
+		// uses the real table (Allow nil).
+		Allow: allow,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -509,6 +519,7 @@ func TestHomeReachesTheServiceFromTheTunnelAddressNotLoopback(t *testing.T) {
 	ing, err := NewIngressHandler(IngressConfig{
 		Service: 8084, Backend: strings.TrimPrefix(backend.URL, "http://"), Registry: reg,
 		BindIP: net.ParseIP("127.0.0.2"),
+		Allow:  func(int, string, string) bool { return true },
 	})
 	if err != nil {
 		t.Fatal(err)

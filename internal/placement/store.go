@@ -99,7 +99,19 @@ CREATE TABLE IF NOT EXISTS placements (
   updated_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT placements_state_check CHECK (state IN ('placed','moving','recovering','removed'))
 );
-CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);`
+CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);
+CREATE TABLE IF NOT EXISTS site_guests (
+  site_id VARCHAR(64) NOT NULL REFERENCES sites(site_id),
+  address VARCHAR(64) NOT NULL,
+  computer_id VARCHAR(96) NOT NULL,
+  epoch BIGINT NOT NULL CHECK (epoch >= 1),
+  user_id VARCHAR(128) NOT NULL DEFAULT '',
+  desktop_id VARCHAR(128) NOT NULL DEFAULT '',
+  vm_id VARCHAR(128) NOT NULL DEFAULT '',
+  bound_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (site_id, address)
+);
+CREATE INDEX IF NOT EXISTS site_guests_computer ON site_guests (computer_id);`
 
 // Site is one row of `sites`.
 type Site struct {
@@ -399,12 +411,15 @@ func (s *Store) Remove(ctx context.Context, computerID string) error {
 	for attempt := 0; attempt < 5; attempt++ {
 		cur, err := s.Get(ctx, computerID)
 		if errors.Is(err, ErrNotFound) || (err == nil && cur.State == StateRemoved) {
-			return nil
+			return s.dropSiteGuests(ctx, computerID)
 		}
 		if err != nil {
 			return err
 		}
 		_, err = s.cas(ctx, computerID, cur.Epoch, cur.SiteID, StateRemoved, "", "removed")
+		if err == nil {
+			return s.dropSiteGuests(ctx, computerID)
+		}
 		if !errors.Is(err, ErrStale) {
 			return err
 		}
@@ -417,12 +432,18 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	if siteID == "" {
 		return Placement{}, fmt.Errorf("%w: site id is required", ErrInvalid)
 	}
-	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: write %s: %w", computerID, err)
+	}
+	defer tx.Rollback()
+	p, err := scanPlacement(tx.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? RETURNING `+placementColumns,
 		siteID, state, strings.TrimSpace(target), reason, s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
+		_ = tx.Rollback()
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
 			return Placement{}, rerr
 		}
@@ -430,6 +451,17 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	}
 	if err != nil {
 		return Placement{}, wrapFK(fmt.Errorf("placement: write %s: %w", computerID, err))
+	}
+	// Every write bumps the epoch, and a guest address bound under an older one
+	// is of a boot that has been fenced: forget it, in the same transaction, so
+	// no reader sees the new epoch with the old bindings (station R1). A write
+	// that does not bump the epoch (the mover's completion) keeps the bindings
+	// of its epoch.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ? AND epoch <> ?`, computerID, p.Epoch); err != nil {
+		return Placement{}, fmt.Errorf("placement: forget the stale site guests of %s: %w", computerID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Placement{}, fmt.Errorf("placement: write %s: %w", computerID, err)
 	}
 	return p, nil
 }

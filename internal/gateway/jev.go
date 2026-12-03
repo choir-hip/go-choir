@@ -374,12 +374,12 @@ func (w *jevReceiptWriter) append(line []byte) (*os.File, error) {
 // refuses an unpinned bearer, so the Jev route cannot write the shared pin
 // strict exists to withhold (finding 13).
 func (h *Handler) jevPeerAllowed(computerID string, r *http.Request) bool {
-	peerIP := remoteIP(r)
-	if peerIP == nil {
+	peer := peerKey(r)
+	if peer == "" {
 		return false
 	}
 	bind := h.bearerBindingMode() != BindingStrict
-	state, _, err := h.registry.CheckPeer(computerID, peerIP.String(), bind)
+	state, _, err := h.registry.CheckPeer(computerID, peer, bind)
 	if err != nil {
 		return false
 	}
