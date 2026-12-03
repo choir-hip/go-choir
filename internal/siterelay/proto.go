@@ -20,10 +20,48 @@
 //     credential on Node B, docs/problems/loopback-is-a-credential-2026-10-14.md).
 //
 // A home service reads nothing new from this package's headers in N2: the
-// verified attribution is there for the epoch fence (station P2). A relayed
-// guest arrives with the tunnel address as its source, so the services'
-// source-address rules for guests (gateway runtime peers, the host-sourced
-// caller test) still refuse it: that is the fail-closed default, not a bug.
+// verified attribution is there for the epoch fence (station P2).
+//
+// What a relayed call is at home, service by service (read 2026-12-02). It
+// arrives from the tunnel address, which is not loopback, not a guest address
+// and not any computer's address, and every guest-callable route of every
+// home service decides who a caller is from that source address:
+//
+//   - vmctl, 8083: guestRemoteAddrHost (internal/vmctl/guest_reach.go:21-26)
+//     takes any non-loopback source and GuestOwnershipForAddress binds it to
+//     the live computer holding that address (guest_reach.go:35-48, 55-68,
+//     80-86; capsule_reservations.go:613-618); isInternalCaller needs
+//     loopback or a unix socket plus the host credential (handlers.go:1389-1414).
+//     No computer holds the tunnel address, so every bound route refuses.
+//     That is the design's intent (docs/design/multi-host-2026-12-02.md
+//     section 1.1: the home relay forwards all five ports to the home, whose
+//     vmctl is the placer), but because the routes act on the VM an address
+//     names, the ingress passes nothing but GET /health to vmctl until
+//     station P2 teaches vmctl to read the verified site: otherwise a future
+//     change to how vmctl binds an address could act on a home VM for a
+//     site's guest.
+//   - gateway, 8084: runtime peers are loopback or a guest-pool address
+//     (internal/gateway/guest_reach.go:85-90, 107-114); the bearer is bound to
+//     its computer's address.
+//   - proxy, 8082 (guest publish path): boundProxyGuest asks vmctl who holds
+//     RemoteAddr (internal/proxy/guest_authority.go:55-65); internal callers
+//     are loopback (:31-48).
+//   - corpusd, 8086: bindTapCaller asks vmctl who holds RemoteAddr, and
+//     internal callers are loopback plus the credential
+//     (internal/platform/authority.go:21-36, 49-63).
+//   - maild, 8087: maildLookupGuestOwnership asks vmctl who holds RemoteAddr
+//     (internal/maild/api.go:141-150).
+//
+// So a relayed guest is refused wherever the route needs a guest and served
+// only where the route is open (health). TestTunnelAddressIsNotAHostSourcedCallerAtHome
+// pins the shared host-caller test; the rest is cited, not tested here,
+// because those packages belong to other stations.
+//
+// Not relayed on purpose: CONNECT, TRACE, and any request that asks to
+// upgrade the connection. The five services' guest routes are plain HTTP
+// request and response (server-sent events are a streamed response); the
+// only WebSocket upgrader (internal/proxy/handlers.go:200) serves browsers on
+// the public path, which does not come through a relay.
 package siterelay
 
 import (
@@ -36,6 +74,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -68,7 +107,13 @@ const (
 // Headers the ingress sets on the request to a home service, after
 // verification. Nothing else with the prefix reaches a service.
 const (
-	HeaderRelayedSite  = "X-Choir-Relayed-Site"
+	HeaderRelayedSite = "X-Choir-Relayed-Site"
+	// HeaderRelayedGuest is "<site>/<address>": the address the site saw the
+	// guest at. Every site's guests come from the same pools as home's own, so
+	// a bare address would collide with a home guest's; the site prefix
+	// namespaces it. NO home service may treat it as a home guest address, or
+	// compare it with an address it holds for a home computer. Station P2
+	// consumes it, together with HeaderRelayedSite, as a (site, address) pair.
 	HeaderRelayedGuest = "X-Choir-Relayed-Guest"
 )
 
@@ -137,14 +182,30 @@ func KeyIDFromPublicPEM(b []byte) (string, error) {
 	return KeyID(pub), nil
 }
 
-// canonical is the signed text. The service is the home service's own port,
-// so a request signed for vmctl is useless at the gateway's door. The body is
-// not bound: the tunnel authenticates and encrypts the channel, and the
-// signature's job is to say which site's key stands behind the request.
+// canonical is the signed text: every field length-prefixed, so no value can
+// be shifted into a neighbouring field. The service is the home service's own
+// port, so a request signed for vmctl is useless at the gateway's door. What
+// home routes on is all here: method and target (path and query). Host is not
+// carried at all: the ingress sets it to the service's own address.
+//
+// The BODY is not covered. The signature says which site's key stands behind
+// a request, over a channel, the tunnel, that already authenticates and
+// encrypts every byte between the only two peers (WireGuard, two hosts, no
+// hub), so nothing between the relay and the ingress can alter a body, and a
+// site that signs a request is accountable for the body it sent. A topology
+// with a hub or an untrusted hop would need a body digest here; a test pins
+// this claim (TestBodyIsNotCoveredBySignatureAndThatIsTheStatedDesign).
+// Loopback on a site is a signing oracle for any process there that can reach
+// the relay's ports: one request, one signature, by design.
 func canonical(site, keyB64 string, service int, ts, nonce, guest, method, target string) []byte {
-	return []byte(strings.Join([]string{
-		"choir-home-relay-v1", site, keyB64, strconv.Itoa(service), ts, nonce, guest, method, target,
-	}, "\n"))
+	var b []byte
+	for _, f := range []string{"choir-home-relay-v2", site, keyB64, strconv.Itoa(service), ts, nonce, guest, method, target} {
+		b = append(b, strconv.Itoa(len(f))...)
+		b = append(b, ':')
+		b = append(b, f...)
+		b = append(b, '\n')
+	}
+	return b
 }
 
 // Signer signs requests with a site's key.
@@ -208,6 +269,10 @@ func VerifyHeaders(req *http.Request, service int, now time.Time, skew time.Dura
 	site, keyB64, ts, nonce, guest, sigB64 := h.Get(HeaderSite), h.Get(HeaderKey), h.Get(HeaderTime), h.Get(HeaderNonce), h.Get(HeaderGuest), h.Get(HeaderSignature)
 	if site == "" || keyB64 == "" || ts == "" || nonce == "" || sigB64 == "" {
 		return Verified{}, errMissing
+	}
+	// The guest is an address, nothing else: it ends up in a header at home.
+	if net.ParseIP(guest) == nil {
+		return Verified{}, errBad
 	}
 	secs, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil {

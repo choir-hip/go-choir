@@ -10,7 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strconv"
-	"sync"
+	"strings"
 	"time"
 )
 
@@ -25,43 +25,37 @@ type IngressConfig struct {
 	// home's tunnel address. nil dials from the kernel's choice, which for
 	// 127.0.0.1 is loopback itself: only tests may leave it nil.
 	BindIP net.IP
+	// Nonces is the replay memory. nil gives each verified site its own
+	// (DefaultNonceCap, kept 2*Skew from local receipt).
+	Nonces *NonceCache
 }
 
-type nonceCache struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
-}
-
-// firstSeen records nonce at t and reports whether it is new; entries older
-// than ttl are dropped as the cache grows.
-func (c *nonceCache) firstSeen(nonce string, t time.Time, ttl time.Duration) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.seen == nil {
-		c.seen = map[string]time.Time{}
+// ValidateIngressBind admits only an address inside the tunnel's subnet: a
+// misconfiguration cannot make the ingress listen on a LAN or public address.
+// The subnet must be a private /30 to /16 block, not a range that pins
+// nothing.
+func ValidateIngressBind(bind, subnet string) error {
+	ip := net.ParseIP(bind)
+	_, n, err := net.ParseCIDR(subnet)
+	if err != nil || ip == nil || ip.To4() == nil {
+		return fmt.Errorf("siterelay: ingress address %q or tunnel subnet %q is not valid", bind, subnet)
 	}
-	if len(c.seen) > 4096 {
-		for k, at := range c.seen {
-			if t.Sub(at) > ttl || at.Sub(t) > ttl {
-				delete(c.seen, k)
-			}
-		}
+	if ones, _ := n.Mask.Size(); ones < 16 || !n.IP.IsPrivate() {
+		return fmt.Errorf("siterelay: tunnel subnet %q must be a private block of /16 or smaller", subnet)
 	}
-	if at, ok := c.seen[nonce]; ok && (t.Sub(at) <= ttl && at.Sub(t) <= ttl) {
-		return false
-	}
-	c.seen[nonce] = t
-	return true
-}
-
-// ValidateIngressBind admits only an address that can be the home's tunnel
-// side: an IPv4 literal that is not loopback, unspecified or multicast.
-func ValidateIngressBind(s string) error {
-	ip := net.ParseIP(s)
-	if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
-		return fmt.Errorf("siterelay: ingress address %q must be the home's tunnel address (not loopback, not a wildcard)", s)
+	if !n.Contains(ip) || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
+		return fmt.Errorf("siterelay: ingress address %q is not a tunnel address inside %s", bind, subnet)
 	}
 	return nil
+}
+
+// VmctlPort is the one service whose routes act on the VM a source address
+// names; see the package comment.
+const VmctlPort = 8083
+
+// allowedAtVmctl is all the ingress relays to vmctl until station P2.
+func allowedAtVmctl(method, requestURI string) bool {
+	return method == http.MethodGet && (requestURI == "/health" || strings.HasPrefix(requestURI, "/health?"))
 }
 
 // NewIngressHandler returns the door for one service.
@@ -82,17 +76,20 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 		d.LocalAddr = &net.TCPAddr{IP: cfg.BindIP}
 	}
 	tr := &http.Transport{DialContext: d.DialContext, DisableCompression: true, MaxIdleConnsPerHost: 16, IdleConnTimeout: 60 * time.Second}
-	var nonces nonceCache
+	perSite := &siteNonces{window: 2 * skew}
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			v := pr.In.Context().Value(verifiedKey{}).(Verified)
-			pr.Out.URL = &url.URL{Scheme: "http", Host: cfg.Backend, Path: pr.In.URL.Path, RawPath: pr.In.URL.RawPath, RawQuery: pr.In.URL.RawQuery}
-			pr.Out.Host = pr.In.Host
+			// Forward exactly the target that was signed.
+			t, _ := url.ParseRequestURI(pr.In.RequestURI)
+			pr.Out.URL = &url.URL{Scheme: "http", Host: cfg.Backend, Path: t.Path, RawPath: t.RawPath, RawQuery: t.RawQuery, ForceQuery: t.ForceQuery}
+			// Host is the service's own address, never the guest's.
+			pr.Out.Host = cfg.Backend
 			StripRelayHeaders(pr.Out.Header)
 			pr.Out.Header.Set(HeaderRelayedSite, v.Site)
-			pr.Out.Header.Set(HeaderRelayedGuest, v.Guest)
+			pr.Out.Header.Set(HeaderRelayedGuest, v.Site+"/"+v.Guest)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("siterelay: ingress %d: service unreachable: %v", cfg.Service, err)
@@ -100,13 +97,16 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuseUnrelayed(w, r) {
+			return
+		}
+		if _, perr := url.ParseRequestURI(r.RequestURI); perr != nil {
+			writeError(w, http.StatusBadRequest, "bad_target", "the request target is not valid", false)
+			return
+		}
 		v, err := VerifyHeaders(r, cfg.Service, now(), skew)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "relay_unsigned", "the relayed call is not signed by a site: "+err.Error(), false)
-			return
-		}
-		if !nonces.firstSeen(v.Nonce, v.Time, skew) {
-			writeError(w, http.StatusUnauthorized, "relay_replay", "the relayed call was already seen", false)
 			return
 		}
 		site, err := cfg.Registry.Lookup(r.Context(), v.Site)
@@ -130,6 +130,29 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			writeError(w, http.StatusForbidden, "site_not_active", fmt.Sprintf("site %s is not active (state %q)", v.Site, site.State), false)
 			return
 		}
+		if cfg.Service == VmctlPort && !allowedAtVmctl(r.Method, r.RequestURI) {
+			writeError(w, http.StatusForbidden, "service_restricted", "only GET /health is relayed to vmctl until the epoch fence (station P2)", false)
+			return
+		}
+		// The site, its key and its state have passed: only now does the
+		// request cost replay memory, and only its own site's.
+		cache := cfg.Nonces
+		if cache == nil {
+			var ok bool
+			if cache, ok = perSite.forSite(v.Site); !ok {
+				writeError(w, http.StatusServiceUnavailable, "relay_busy", "too many sites hold replay memory; retry", true)
+				return
+			}
+		}
+		switch err := cache.Add(v.Nonce, now()); {
+		case errors.Is(err, ErrNonceReplay):
+			writeError(w, http.StatusUnauthorized, "relay_replay", "the relayed call was already seen", false)
+			return
+		case errors.Is(err, ErrNonceCacheFull):
+			log.Printf("siterelay: ingress %d: site %q has filled its replay memory; refusing", cfg.Service, v.Site)
+			writeError(w, http.StatusServiceUnavailable, "relay_busy", "this site has used its share of replay memory for the window; retry", true)
+			return
+		}
 		proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), verifiedKey{}, v)))
 	}), nil
 }
@@ -138,7 +161,8 @@ type verifiedKey struct{}
 
 // IngressAll is home's whole door.
 type IngressAll struct {
-	BindIP   string // the home's tunnel address; ValidateIngressBind
+	BindIP   string // the home's tunnel address
+	Subnet   string // the tunnel's subnet; BindIP must be inside it (ValidateIngressBind)
 	Backend  string // host of the services, normally 127.0.0.1
 	Registry Registry
 }
@@ -146,7 +170,7 @@ type IngressAll struct {
 // Serve listens at IngressPort(p) on BindIP for every service port and
 // forwards until ctx ends.
 func (a IngressAll) Serve(ctx context.Context) error {
-	if err := ValidateIngressBind(a.BindIP); err != nil {
+	if err := ValidateIngressBind(a.BindIP, a.Subnet); err != nil {
 		return err
 	}
 	ip := net.ParseIP(a.BindIP)
@@ -167,7 +191,7 @@ func (a IngressAll) Serve(ctx context.Context) error {
 			}
 			return fmt.Errorf("siterelay: listen %s:%d: %w", a.BindIP, IngressPort(p), err)
 		}
-		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 		servers = append(servers, srv)
 		go func() { errc <- srv.Serve(ln) }()
 	}

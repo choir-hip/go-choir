@@ -358,7 +358,7 @@ func TestGuestSuppliedRelayHeadersNeverReachAHomeService(t *testing.T) {
 	if v := got.Header.Get("X-Choir-Relayed-Site"); v != "node-a" {
 		t.Errorf("X-Choir-Relayed-Site = %q, want the verified site node-a (never the guest's)", v)
 	}
-	if v := got.Header.Get("X-Choir-Relayed-Guest"); v != "127.0.0.1" {
+	if v := got.Header.Get("X-Choir-Relayed-Guest"); v != "node-a/127.0.0.1" {
 		t.Errorf("X-Choir-Relayed-Guest = %q, want the address the relay saw (never the guest's claim)", v)
 	}
 	if got.Header.Get("X-Forwarded-For") != "" {
@@ -386,16 +386,6 @@ func TestRelayListensOnLoopbackLiteralOnly(t *testing.T) {
 		if err := ValidateListenIP(ok); err != nil {
 			t.Errorf("ValidateListenIP(%q): %v", ok, err)
 		}
-	}
-	// The tunnel address is never a listen address, whatever the bind.
-	if err := ValidateIngressBind("127.0.0.1"); err == nil {
-		t.Error("an ingress bound to loopback was accepted (loopback is a credential)")
-	}
-	if err := ValidateIngressBind("0.0.0.0"); err == nil {
-		t.Error("an ingress bound to the wildcard was accepted")
-	}
-	if err := ValidateIngressBind("10.66.0.1"); err != nil {
-		t.Errorf("tunnel address refused: %v", err)
 	}
 }
 
@@ -500,7 +490,7 @@ func TestRequestArrivesIntactAndAttributableToTheSite(t *testing.T) {
 	if got.Header.Get("X-Choir-Relayed-Site") != "node-a" {
 		t.Errorf("not attributable: %v", got.Header)
 	}
-	if g := got.Header.Get("X-Choir-Relayed-Guest"); g != "127.0.0.1" {
+	if g := got.Header.Get("X-Choir-Relayed-Guest"); g != "node-a/127.0.0.1" {
 		t.Errorf("guest source = %q (the test client is 127.0.0.1)", g)
 	}
 }

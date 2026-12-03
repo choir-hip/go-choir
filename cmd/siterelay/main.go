@@ -79,6 +79,7 @@ func runRelay(ctx context.Context, args []string) error {
 func runIngress(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("ingress", flag.ExitOnError)
 	bind := fs.String("bind", "", "home's tunnel address")
+	subnet := fs.String("subnet", "", "the tunnel's subnet; -bind must be inside it")
 	backend := fs.String("backend", "127.0.0.1", "host of the home services")
 	ttl := fs.Duration("registry-ttl", 5*time.Second, "how long a sites row is remembered")
 	_ = fs.Parse(args)
@@ -98,7 +99,7 @@ func runIngress(ctx context.Context, args []string) error {
 	db.SetMaxOpenConns(2)
 	db.SetConnMaxLifetime(30 * time.Minute)
 	reg := &siterelay.CachedRegistry{Inner: siterelay.SQLRegistry{DB: db}, TTL: *ttl}
-	return siterelay.IngressAll{BindIP: *bind, Backend: *backend, Registry: reg}.Serve(ctx)
+	return siterelay.IngressAll{BindIP: *bind, Subnet: *subnet, Backend: *backend, Registry: reg}.Serve(ctx)
 }
 
 func runKeyID(args []string) error {

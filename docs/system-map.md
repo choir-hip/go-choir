@@ -33,8 +33,8 @@ not released [6][CH].
   the **relay** a site runs (127.0.0.1 at 8082, 8083, 8084, 8086, 8087, where
   the per-tap NAT already sends a guest's calls). The relay signs each call
   with the site key; the ingress admits it only for an `active` site whose
-  enrolled key signed it, and forwards from the tunnel address, never from
-  loopback. Node B's own guests are untouched. A relayed guest is not yet a
+  enrolled key signed it, passes vmctl only `GET /health` until P2, and forwards from the tunnel
+  address, never from loopback. Node B's own guests are untouched. A relayed guest is not yet a
   guest to the home services (they judge by source address): P2 teaches them
   (`internal/siterelay`, `nix/choir-site-seam.nix`).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public

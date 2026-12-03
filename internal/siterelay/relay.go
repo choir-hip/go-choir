@@ -3,13 +3,16 @@ package siterelay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -23,6 +26,10 @@ type RelayConfig struct {
 	HomeAddr    string // the ingress for that service, host:port over the tunnel
 	Signer      Signer
 	DialTimeout time.Duration
+	// What one site's guests can cause here. Zero takes the default.
+	MaxConcurrent int           // requests in flight on this port (DefaultMaxConcurrent)
+	MaxBody       int64         // request body bytes (DefaultMaxBody)
+	BodyIdle      time.Duration // a body that sends nothing for this long is cut (DefaultBodyIdle)
 	// Dial replaces the network dial (tests).
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -34,6 +41,82 @@ func writeError(w http.ResponseWriter, status int, code, msg string, retry bool)
 	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
+}
+
+// Bounds on what a guest on a site can cause. A guest is a stranger: these
+// are bounds on strangers, not on our own calls. The body bound is the
+// gateway's own ceiling for a model body (576 MiB, internal/gateway) plus
+// room; a stalled body is cut after BodyIdle without a byte.
+const (
+	DefaultMaxConcurrent = 256
+	DefaultMaxBody       = 640 << 20
+	DefaultBodyIdle      = 60 * time.Second
+)
+
+type guestKey struct{}
+
+// signingTransport signs a request at the last moment, so the signed target
+// is exactly the one written to the wire (ReverseProxy drops query
+// parameters that contain semicolons after Rewrite has run, as Go's own
+// server does; such a parameter never reaches home).
+type signingTransport struct {
+	base    http.RoundTripper
+	signer  Signer
+	service int
+}
+
+func (t signingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	out := req.Clone(req.Context())
+	out.RequestURI = ""
+	guest, _ := req.Context().Value(guestKey{}).(string)
+	t.signer.Sign(out, t.service, guest)
+	return t.base.RoundTrip(out)
+}
+
+// idleBody resets the connection's read deadline before every read, so a
+// body that stalls is cut after idle however large it is declared.
+type idleBody struct {
+	r    io.ReadCloser
+	idle time.Duration
+	set  func(time.Time) error
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	_ = b.set(time.Now().Add(b.idle))
+	n, err := b.r.Read(p)
+	if err == io.EOF {
+		_ = b.set(time.Time{}) // the body is over: no deadline for the answer
+	}
+	// Any other error, a timeout included, leaves the deadline expired: the
+	// server then gives up on the rest of a body that has stalled.
+	return n, err
+}
+
+func (b *idleBody) Close() error { return b.r.Close() }
+
+// refuseUnrelayed answers 405 or 501 for what the relay and ingress never
+// carry: CONNECT and TRACE, any method the five services do not use, and any
+// request that asks to upgrade the connection.
+func refuseUnrelayed(w http.ResponseWriter, r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method_refused", "this method is not relayed to home", false)
+		return true
+	}
+	if r.Header.Get("Upgrade") != "" {
+		writeError(w, http.StatusNotImplemented, "upgrade_refused", "connection upgrades are not relayed to home", false)
+		return true
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
+				writeError(w, http.StatusNotImplemented, "upgrade_refused", "connection upgrades are not relayed to home", false)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // NewRelayHandler returns the handler for one guest-facing port.
@@ -50,7 +133,7 @@ func NewRelayHandler(cfg RelayConfig) (http.Handler, error) {
 		d := &net.Dialer{}
 		dial = d.DialContext
 	}
-	tr := &http.Transport{
+	base := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			ctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
@@ -61,28 +144,68 @@ func NewRelayHandler(cfg RelayConfig) (http.Handler, error) {
 		IdleConnTimeout:     60 * time.Second,
 		// No response timeout: inference answers run for minutes.
 	}
+	tr := signingTransport{base: base, signer: cfg.Signer, service: cfg.Service}
 	target := &url.URL{Scheme: "http", Host: cfg.HomeAddr}
-	return &httputil.ReverseProxy{
+	maxConc, maxBody, bodyIdle := cfg.MaxConcurrent, cfg.MaxBody, cfg.BodyIdle
+	if maxConc <= 0 {
+		maxConc = DefaultMaxConcurrent
+	}
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBody
+	}
+	if bodyIdle <= 0 {
+		bodyIdle = DefaultBodyIdle
+	}
+	slots := make(chan struct{}, maxConc)
+	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = target.Scheme
 			pr.Out.URL.Host = target.Host
-			pr.Out.Host = pr.In.Host
+			// Host at home is the ingress's own: a guest's Host is not carried.
+			pr.Out.Host = target.Host
 			guest, _, err := net.SplitHostPort(pr.In.RemoteAddr)
 			if err != nil {
 				guest = pr.In.RemoteAddr
 			}
-			// Out carries a copy of In's headers: the guest's relay headers
-			// and forwarding chain are dropped, then ours are set.
-			cfg.Signer.Sign(pr.Out, cfg.Service, guest)
+			// The request is signed in signingTransport, once its target is
+			// final: ReverseProxy cleans the query after Rewrite.
+			pr.Out = pr.Out.WithContext(context.WithValue(pr.Out.Context(), guestKey{}, guest))
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("the request body is over %d bytes", maxBody), false)
+				return
+			}
 			log.Printf("siterelay: relay %d: home unreachable through the tunnel: %v", cfg.Service, err)
 			writeError(w, http.StatusBadGateway, "home_unreachable",
 				fmt.Sprintf("the home is not reachable through the tunnel (service %d): %v", cfg.Service, err), true)
 		},
-	}, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuseUnrelayed(w, r) {
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			writeError(w, http.StatusServiceUnavailable, "relay_busy", fmt.Sprintf("the relay for %d is serving its limit of %d calls; retry", cfg.Service, maxConc), true)
+			return
+		}
+		if r.ContentLength > maxBody {
+			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("the request body is over %d bytes", maxBody), false)
+			return
+		}
+		if r.Body != nil && r.Body != http.NoBody {
+			rc := http.NewResponseController(w)
+			body := &idleBody{r: http.MaxBytesReader(w, r.Body, maxBody), idle: bodyIdle, set: rc.SetReadDeadline}
+			r.Body = body
+		}
+		proxy.ServeHTTP(w, r)
+	}), nil
 }
 
 // ValidateListenIP admits only the IPv4 loopback literal 127.0.0.1: the
@@ -132,7 +255,7 @@ func (a RelayAll) Serve(ctx context.Context) error {
 			}
 			return fmt.Errorf("siterelay: listen %s:%d: %w", a.ListenIP, p, err)
 		}
-		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 		servers = append(servers, srv)
 		go func() { errc <- srv.Serve(ln) }()
 	}

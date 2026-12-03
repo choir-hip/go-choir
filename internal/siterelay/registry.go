@@ -51,20 +51,28 @@ func (r SQLRegistry) Lookup(ctx context.Context, siteID string) (Site, error) {
 // CachedRegistry remembers an answer for TTL, so a door does not read the
 // database for every request. A state change reaches the door within TTL.
 // A failed read is never cached and never served from an earlier answer.
+// Known sites and unknown names have separate, bounded rooms: a sender that
+// varies the site name cannot push a real site's row out of the cache, and
+// when a room is full the answer is simply not remembered.
 type CachedRegistry struct {
 	Inner Registry
 	TTL   time.Duration
 	Now   func() time.Time
 
-	mu sync.Mutex
-	m  map[string]cached
+	mu      sync.Mutex
+	known   map[string]cached
+	unknown map[string]time.Time
 }
 
 type cached struct {
 	site Site
-	err  error
 	at   time.Time
 }
+
+const (
+	maxKnownCached   = 64
+	maxUnknownCached = 256
+)
 
 // Lookup implements Registry.
 func (c *CachedRegistry) Lookup(ctx context.Context, id string) (Site, error) {
@@ -73,9 +81,13 @@ func (c *CachedRegistry) Lookup(ctx context.Context, id string) (Site, error) {
 		now = c.Now
 	}
 	c.mu.Lock()
-	if e, ok := c.m[id]; ok && now().Sub(e.at) < c.TTL {
+	if e, ok := c.known[id]; ok && now().Sub(e.at) < c.TTL {
 		c.mu.Unlock()
-		return e.site, e.err
+		return e.site, nil
+	}
+	if at, ok := c.unknown[id]; ok && now().Sub(at) < c.TTL {
+		c.mu.Unlock()
+		return Site{}, ErrUnknownSite
 	}
 	c.mu.Unlock()
 	s, err := c.Inner.Lookup(ctx, id)
@@ -83,13 +95,24 @@ func (c *CachedRegistry) Lookup(ctx context.Context, id string) (Site, error) {
 		return Site{}, err
 	}
 	c.mu.Lock()
-	if c.m == nil {
-		c.m = map[string]cached{}
+	defer c.mu.Unlock()
+	t := now()
+	if err == nil {
+		delete(c.unknown, id)
+		if c.known == nil {
+			c.known = map[string]cached{}
+		}
+		if _, ok := c.known[id]; ok || len(c.known) < maxKnownCached {
+			c.known[id] = cached{site: s, at: t}
+		}
+		return s, nil
 	}
-	if len(c.m) > 1024 {
-		c.m = map[string]cached{}
+	delete(c.known, id)
+	if c.unknown == nil {
+		c.unknown = map[string]time.Time{}
 	}
-	c.m[id] = cached{site: s, err: err, at: now()}
-	c.mu.Unlock()
-	return s, err
+	if _, ok := c.unknown[id]; ok || len(c.unknown) < maxUnknownCached {
+		c.unknown[id] = t
+	}
+	return Site{}, err
 }

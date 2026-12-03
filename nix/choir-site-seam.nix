@@ -81,15 +81,21 @@ let
   };
 
   rules = pkgs.writeShellScript "go-choir-site-tunnel-rules" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils ]}:$PATH
+    # iptables and wg need root with CAP_NET_ADMIN: refuse to run as anyone else.
+    if [ "$(id -u)" != 0 ]; then
+      echo "go-choir-site-tunnel-rules: must run as root (uid $(id -u))" >&2
+      exit 1
+    fi
     export SEAM_IPTABLES=${pkgs.iptables}/bin/iptables
     export SEAM_WG=${pkgs.wireguard-tools}/bin/wg
     export SEAM_IF=${ifName}
     export SEAM_PORT=${toString cfg.listenPort}
     export SEAM_PEER_ADDR=${peerAddr}
+    export SEAM_LOCAL_ADDR=${localAddr}
     export SEAM_PEER_KEY_FILE=${peerKeyFile}
     export SEAM_PEER_ENDPOINT_FILE=${peerEndpointFile}
     export SEAM_INGRESS_PORTS=${if isHome then csv ingressPorts else ""}
-    export PATH=${lib.makeBinPath [ pkgs.coreutils ]}
     ${builtins.readFile ./site-tunnel-rules.sh}
   '';
 
@@ -175,6 +181,13 @@ in
 
       assertions = [
         {
+          # The rules unit speaks iptables; with a native nftables ruleset
+          # the host's firewall would sit on a different hook and the
+          # tunnel would be silently closed.
+          assertion = !config.networking.nftables.enable;
+          message = "choirSeam: the tunnel rules are iptables rules; networking.nftables.enable must be off on this host.";
+        }
+        {
           assertion = !(lib.hasPrefix "vm-" ifName);
           message = "choirSeam.interface must not begin with vm-: vmctl's firewall treats that prefix as a guest tap.";
         }
@@ -205,6 +218,10 @@ in
         serviceConfig = hardening // {
           Type = "oneshot";
           RemainAfterExit = true;
+          # The base hardening names no user and no address-family list;
+          # these say so outright, so a later change to it cannot make the
+          # key unreadable or the tool unable to run.
+          User = "root";
           ReadWritePaths = [ keyDir ];
         };
         script = ''
@@ -247,6 +264,11 @@ in
         serviceConfig = hardening // {
           Type = "oneshot";
           RemainAfterExit = true;
+          User = "root";
+          # wg (generic netlink) and iptables (netlink or the legacy sockets)
+          # need these families; the base hardening restricts none, and this
+          # names them so that stays true if it ever does.
+          RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
           ExecStart = "${rules} start";
           ExecStop = "${rules} stop";
           # iptables and wg need the netlink capability; ProtectSystem=strict
@@ -278,9 +300,12 @@ in
         description = "go-choir home ingress (relayed calls from sites, over the tunnel)";
         wantedBy = [ "multi-user.target" ];
         after = [ "wireguard-${ifName}.service" "go-choir-tunnel-rules.service" ] ++ cfg.ingress.after;
-        requires = cfg.ingress.requires;
+        # Without the interface and the rules there is nothing for it to
+        # serve or fence: it waits for them, and keeps retrying (no start limit).
+        requires = [ "wireguard-${ifName}.service" "go-choir-tunnel-rules.service" ] ++ cfg.ingress.requires;
+        startLimitIntervalSec = 0;
         serviceConfig = daemonHardening // {
-          ExecStart = "${siterelay}/bin/siterelay ingress -bind ${localAddr}";
+          ExecStart = "${siterelay}/bin/siterelay ingress -bind ${localAddr} -subnet ${cfg.homeAddress}/30";
           LoadCredential = cfg.ingress.loadCredential;
           Environment = cfg.ingress.environment;
           # Loopback (the services) and the tunnel's two addresses, nothing else.
@@ -301,6 +326,10 @@ in
         wantedBy = [ "multi-user.target" ];
         after = [ "go-choir-site-key.service" "go-choir-tunnel-rules.service" "network.target" ];
         requires = [ "go-choir-site-key.service" ];
+        # Wanted, not required: a tunnel that cannot come up must leave the
+        # relay answering its guests with the typed 502, not absent.
+        wants = [ "go-choir-tunnel-rules.service" ];
+        startLimitIntervalSec = 0;
         serviceConfig = daemonHardening // {
           ExecStart = "${siterelay}/bin/siterelay relay -site-id ${toString site.siteId} -key-file %d/site-signing-key -home-ip ${cfg.homeAddress} -listen 127.0.0.1";
           LoadCredential = [ "site-signing-key:/var/lib/go-choir/site/site-signing-key" ];
