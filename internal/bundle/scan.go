@@ -240,7 +240,7 @@ func checkRow(line []byte, computerID string, objs objects, trust *TrustSet) row
 		receipt.KindFields["request_commitment"] != row.RequestCommitment || receipt.KindFields["event_kind"] != row.EventKind {
 		return fail(unauthentic("head receipt %d does not bind its event", row.Sequence))
 	}
-	if err := receipt.RequireKindFields(headReceiptFields...); err != nil {
+	if err := computerevent.RequireEventHeadFields(receipt); err != nil {
 		return fail(fmt.Errorf("%w: head receipt %d: %w", ErrUnauthentic, row.Sequence, err))
 	}
 	if err := receipt.Verify(trust); err != nil {

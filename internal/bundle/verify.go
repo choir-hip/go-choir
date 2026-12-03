@@ -202,15 +202,6 @@ func checkPin(objs objects, digest, computerID, artifact string) (computerevent.
 	return receipt, nil
 }
 
-// headReceiptFields is the exact kind field set of an EventHeadReceipt
-// (internal/platform eventHeadReceiptFields).
-var headReceiptFields = []string{
-	"computer_id", "previous_head", "event_digest", "sequence", "event_kind",
-	"request_commitment", "pin_receipt_digests", "desired_event_head",
-	"effective_event_head", "pending_transition_ref", "desired_state_commitment",
-	"effective_state_commitment",
-}
-
 // seen is a set of tape objects: one bit a pack slot, or a map for a
 // layout without slots (format 1).
 type seen struct {
