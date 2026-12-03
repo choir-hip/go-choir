@@ -31,29 +31,42 @@ import (
 func (h *Handler) SetMover(m *Mover) { h.mover = m }
 
 type moveRequestBody struct {
-	ExpectedEpoch int64  `json:"expected_epoch,omitempty"`
-	TargetSite    string `json:"target_site"`
-	AllowBusy     bool   `json:"allow_busy,omitempty"`
-	GuestRelease  string `json:"guest_release,omitempty"`
+	ExpectedEpoch int64 `json:"expected_epoch,omitempty"`
+	// AcceptLoss (abandon only): the operator accepts that what the target
+	// appended is not carried back.
+	AcceptLoss   bool   `json:"accept_loss,omitempty"`
+	TargetSite   string `json:"target_site"`
+	AllowBusy    bool   `json:"allow_busy,omitempty"`
+	GuestRelease string `json:"guest_release,omitempty"`
 }
 
-// HandleMove handles the move routes.
-func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
+// moveAllowed is the checks every move route shares: an internal operator, never
+// a relayed request, only home's vmctl with its control database, and only a host
+// whose own site row has the home role. It writes the refusal and returns false.
+func (h *Handler) moveAllowed(w http.ResponseWriter, r *http.Request) bool {
 	if !isInternalCaller(r) || placement.Relayed(r) {
 		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "vmctl control endpoints are not publicly accessible"})
-		return
+		return false
 	}
 	if h.mover == nil || h.placements == nil {
 		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: "cold moves are unavailable: this vmctl is not the home or has no control database"})
-		return
+		return false
 	}
 	self, err := h.placements.Site(r.Context(), h.placementSiteID)
 	if err != nil {
 		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: "this host's site row cannot be read: " + err.Error()})
-		return
+		return false
 	}
 	if !self.HasRole(placement.RoleHome) {
 		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "only the home's vmctl moves computers; this host is " + self.ID})
+		return false
+	}
+	return true
+}
+
+// HandleMove handles the move routes.
+func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
+	if !h.moveAllowed(w, r) {
 		return
 	}
 	id := r.PathValue("computerID")
@@ -77,7 +90,11 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 			writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "target_site is required"})
 			return
 		}
-		req := MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease}
+		if body.ExpectedEpoch <= 0 {
+			writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "expected_epoch (the placement epoch of the row you read) is required"})
+			return
+		}
+		req := MoveRequest{ComputerID: id, TargetSite: body.TargetSite, ExpectedEpoch: body.ExpectedEpoch, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease}
 		if h.mover.InFlight(id) {
 			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: ErrMoveInFlight.Error()})
 			return
@@ -132,12 +149,11 @@ func (h *Handler) coldMoveStuck() int {
 // the computer and the epoch of the row the operator looked at; both run to the
 // end on the request (an operator waits for them).
 func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
-	if !isInternalCaller(r) || placement.Relayed(r) {
-		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "vmctl control endpoints are not publicly accessible"})
+	if !h.moveAllowed(w, r) {
 		return
 	}
-	if h.mover == nil || h.placements == nil {
-		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: "cold moves are unavailable: this vmctl is not the home or has no control database"})
+	if r.Method != http.MethodPost {
+		writeVMCTLJSON(w, http.StatusMethodNotAllowed, vmctlErrorResponse{Error: "method not allowed"})
 		return
 	}
 	var body moveRequestBody
@@ -152,7 +168,11 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 	case "resume":
 		rc, err = h.mover.Resume(r.Context(), id, body.ExpectedEpoch, MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease})
 	case "abandon":
-		rc, err = h.mover.Abandon(r.Context(), id, body.ExpectedEpoch)
+		if body.AcceptLoss {
+			rc, err = h.mover.AbandonAcceptingLoss(r.Context(), id, body.ExpectedEpoch)
+		} else {
+			rc, err = h.mover.Abandon(r.Context(), id, body.ExpectedEpoch)
+		}
 	default:
 		writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: "no such act"})
 		return

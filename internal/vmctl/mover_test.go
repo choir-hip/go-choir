@@ -332,7 +332,7 @@ func (w *moveWorld) oneOwner(msg string) {
 }
 
 func (w *moveWorld) move() (MoveReceipt, error) {
-	return w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a"})
+	return w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: "node-a", ExpectedEpoch: w.row().Epoch})
 }
 
 // ---- the move, there and back -----------------------------------------------

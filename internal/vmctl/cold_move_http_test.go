@@ -46,7 +46,7 @@ func TestMoveRouteIsOperatorOnly(t *testing.T) {
 	w := newMoveWorld(t)
 	h := moveHandler(t, w)
 	path := "/internal/vmctl/computers/" + testComputer + "/move"
-	const body = `{"target_site":"node-a"}`
+	const body = `{"target_site":"node-a","expected_epoch":1}`
 	token := func(r *http.Request) { r.Header.Set(hostauth.Header, opToken) }
 	if rec := serve(h, "POST", path, body, "127.0.0.1:5000", nil); rec.Code != http.StatusForbidden {
 		t.Errorf("loopback with no credential = %d, want 403", rec.Code)
@@ -79,7 +79,7 @@ func TestMoveRouteIsOperatorOnly(t *testing.T) {
 	w.mover.mu.Lock()
 	w.mover.inflight = map[string]bool{testComputer: true}
 	w.mover.mu.Unlock()
-	if rec := serve(h, "POST", path, `{"target_site":"node-b"}`, "127.0.0.1:5000", token); rec.Code != http.StatusConflict {
+	if rec := serve(h, "POST", path, `{"target_site":"node-b","expected_epoch":1}`, "127.0.0.1:5000", token); rec.Code != http.StatusConflict {
 		t.Fatalf("a move while one runs = %d, want 409", rec.Code)
 	}
 }
@@ -90,7 +90,7 @@ func TestMoveRouteRefusesAVmctlThatIsNotHome(t *testing.T) {
 	h := NewHandler(NewOwnershipRegistry("http://127.0.0.1:8085"))
 	h.SetPlacements(w.store, "node-a") // this host's site row lacks the home role
 	h.SetMover(w.mover)
-	rec := serve(h, "POST", "/internal/vmctl/computers/"+testComputer+"/move", `{"target_site":"node-a"}`, "127.0.0.1:5000",
+	rec := serve(h, "POST", "/internal/vmctl/computers/"+testComputer+"/move", `{"target_site":"node-a","expected_epoch":1}`, "127.0.0.1:5000",
 		func(r *http.Request) { r.Header.Set(hostauth.Header, opToken) })
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("a non-home vmctl moved a computer: %d %s", rec.Code, rec.Body)

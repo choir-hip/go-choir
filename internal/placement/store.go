@@ -507,16 +507,17 @@ func (s *Store) BeginMove(ctx context.Context, computerID string, epoch int64, s
 // Reclaim is the operator's abandon of a move that never wrote its row: the row
 // placed on the site at exactly `epoch` and stuck (holding or failed) goes to the
 // next epoch, which is above the floor the hold left, and says abandoning. The
-// image is then put back and the computer started under the new epoch.
+// image is then put back and the computer started under the new epoch. The row
+// is `recovering` (no start is admitted) until FinishAbandon.
 func (s *Store) Reclaim(ctx context.Context, computerID string, epoch int64, siteID, reason string) (Placement, error) {
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
-		SET reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
+		SET state = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck LIKE ? OR stuck LIKE ?) RETURNING `+placementColumns,
-		reason, StuckMark(StuckAbandoning, "restore"), s.now().UTC(), computerID, epoch, StatePlaced, siteID, StuckHolding+"@%", StuckFailed+"@%"))
+		StateRecovering, reason, StuckMark(StuckAbandoning, "restore"), s.now().UTC(), computerID, epoch, StatePlaced, siteID, StuckHolding+"@%", StuckFailed+"@%"))
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
 			return Placement{}, rerr
@@ -553,8 +554,10 @@ func (s *Store) StuckRows(ctx context.Context) ([]Placement, error) {
 
 // Rollback is the abandonment of a move (station M5): the row that says
 // `moving` from sourceSiteID to targetSiteID at exactly `epoch` becomes
-// `placed` on the source at the NEXT epoch, which fences whatever the target
-// started. Like CompleteMove it carries the state, the target and the epoch in
+// `recovering` on the source at the NEXT epoch, which fences whatever the target
+// started. `recovering` admits no start (CheckStart): the row becomes `placed`
+// again only through FinishAbandon, after the target is proven down, the gateway
+// has acknowledged, the tape is read and the image is back. Like CompleteMove it carries the state, the target and the epoch in
 // its guard, so of a rollback and a completion racing on one row exactly one
 // commits, in either order: a rollback after a completion finds `placed` and
 // writes nothing; a completion after a rollback finds a bumped epoch and
@@ -571,13 +574,13 @@ func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, so
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = '', reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
-		sourceSiteID, StatePlaced, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
+		sourceSiteID, StateRecovering, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
 		if rerr != nil {
 			return Placement{}, rerr
 		}
-		if cur.Epoch == epoch+1 && cur.State == StatePlaced && cur.SiteID == sourceSiteID && cur.Reason == reason {
+		if cur.Epoch == epoch+1 && (cur.State == StateRecovering || cur.State == StatePlaced) && cur.SiteID == sourceSiteID && cur.Reason == reason {
 			return cur, nil
 		}
 		return Placement{}, ErrStale
@@ -659,7 +662,71 @@ func (s *Store) EnsureAll(ctx context.Context, siteID string, computerIDs []stri
 	return wrote, nil
 }
 
-// BeginHold is a stub of the test commit.
+
+// BeginHold is the grant of the hold: the row placed on the site at exactly
+// `epoch` with NO stuck mark records the intent to hold the image
+// (holding@hold) in one compare-and-swap. Of two requests that read the same row
+// exactly one is granted; the other gets ErrStale and touches nothing.
 func (s *Store) BeginHold(ctx context.Context, computerID string, epoch int64, siteID string) error {
-	return s.SetStuck(ctx, computerID, epoch, StatePlaced, StuckMark(StuckHolding, "hold"))
+	return s.hold(ctx, computerID, epoch, siteID, false)
+}
+
+// ResumeHold is BeginHold for an operator's resume of a move that never wrote its
+// row: the row may already say holding or failed.
+func (s *Store) ResumeHold(ctx context.Context, computerID string, epoch int64, siteID string) error {
+	return s.hold(ctx, computerID, epoch, siteID, true)
+}
+
+func (s *Store) hold(ctx context.Context, computerID string, epoch int64, siteID string, resume bool) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	cond := "stuck = ''"
+	args := []any{StuckMark(StuckHolding, "hold"), s.now().UTC(), computerID, epoch, StatePlaced, siteID}
+	if resume {
+		cond = "(stuck = '' OR stuck LIKE ? OR stuck LIKE ?)"
+		args = append(args, StuckHolding+"@%", StuckFailed+"@%")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND `+cond, args...)
+	if err != nil {
+		return fmt.Errorf("placement: hold %s: %w", computerID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+			return rerr
+		}
+		return ErrStale
+	}
+	return nil
+}
+
+// FinishAbandon is the LAST step of an abandon before the source starts: the row
+// `recovering` on the site at exactly `epoch` becomes `placed` on it at the SAME
+// epoch (the claim already bumped it), marked abandoning@restart until the source
+// runs. Nothing before it admits a start. Idempotent.
+func (s *Store) FinishAbandon(ctx context.Context, computerID string, epoch int64, siteID string) (Placement, error) {
+	if err := s.check(); err != nil {
+		return Placement{}, err
+	}
+	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+		SET state = ?, stuck = ?, updated_at = ?
+		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND stuck LIKE ? RETURNING `+placementColumns,
+		StatePlaced, StuckMark(StuckAbandoning, "restart"), s.now().UTC(), computerID, epoch, StateRecovering, siteID, StuckAbandoning+"@%"))
+	if errors.Is(err, sql.ErrNoRows) {
+		cur, rerr := s.Get(ctx, computerID)
+		if rerr != nil {
+			return Placement{}, rerr
+		}
+		if cur.Epoch == epoch && cur.State == StatePlaced && cur.SiteID == siteID {
+			return cur, nil
+		}
+		return Placement{}, ErrStale
+	}
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: finish abandon %s: %w", computerID, err)
+	}
+	return p, nil
 }

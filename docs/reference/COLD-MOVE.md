@@ -66,7 +66,7 @@ Pick the drill account's computer id (`$C`). It must read `state: placed`,
 
 ```
 curl -s -X POST -H "X-Choir-Internal-Token: $TOKEN" \
-  -d '{"target_site":"<site>"}' \
+  -d '{"target_site":"<site>","expected_epoch":<the epoch you recorded>}' \
   http://127.0.0.1:8083/internal/vmctl/computers/$C/move
 ```
 
@@ -108,22 +108,28 @@ acts below are `POST .../computers/$C/move/resume` or `.../move/abandon` with
 `allow_busy`) when the row is still `placed`. A `409 the placement row is not what
 was expected` means the row changed under you: read it again.
 
-| stuck | state | what it means | check first | act |
+| stuck | row state | what it means | check first | the ONE exit |
 | --- | --- | --- | --- | --- |
-| `failed@preflight`, `failed@hold` or `holding@hold` | placed | the move never wrote `moving`; the source is stopped (or may be) with its image aside | on Node B: no VM process for the computer; the image is `data.img.moved-<epoch+1>` with `data.img` an empty directory | `resume` with the `target_site` (repeats the hold, no-op if done) or `abandon` (new epoch, image back, source started) |
-| `failed@checksum` | placed | the image or the tape head did not settle | the same | the same |
-| `failed@mark_moving` | placed | the write of `moving` failed or is unknown | `GET` the row: if it now says `moving` the write happened; read it again and use the moving rows below | as the row says |
-| `failed@route_lag`, `failed@copy`, `failed@start`, `failed@verify`, `failed@complete` | moving | the row is fenced against the source; the target may hold part or all of the image, and may be running | the target site: the image received so far, the VM (`GET .../move` shows the receipt's last step); the source stays down | `resume` goes on from that step; `abandon` only if the tape head still equals the one in the row's reason (`head:`): the abandon claims the row, stops the target and proves it down, waits for the gateway, restores the image and starts the source at the next epoch |
-| `failed@supersede` | placed on the target | the move is complete; the source image is not marked | the computer runs on the target | `resume` (finishes the supersede) |
-| `abandoning@<step>` (stop, ack, tape, restore, restart) | placed on the source | an abandon claimed the row and stopped part-way | the step named; the target proven down; the image back | run `abandon` again with the new epoch |
-| `tape_ahead@abandon` | moving | the tape head differs from the recorded one: the target appended; an abandon would lose its writes | read the heads; the source must stay down | `resume` only; if the move cannot finish, this is the owner's decision, the mover never rolls it back |
+| `holding@hold`, `failed@preflight`, `failed@hold`, `failed@checksum`, `failed@mark_moving` | placed on the source | the move never wrote `moving`; the source is stopped (or may be) with its image aside | on Node B: no VM process for the computer; the image is `data.img.moved-<epoch+1>` with `data.img` an empty directory | `resume` with `target_site` (repeats the hold, a no-op if done); to give up, `abandon` (the row goes `recovering`, the image goes back, then `placed`, then the source starts) |
+| `failed@route_lag`, `failed@copy`, `failed@start`, `failed@verify`, `failed@complete` | moving | the row is fenced against the source; the target may hold part or all of the image, and may be running | the target site: the image received so far, the VM; the source stays down | `resume` goes on from that step; `abandon` only if the tape head still equals the row's `head:` |
+| `failed@complete`, `failed@supersede` | placed on the target | the move is complete; the source image is not marked superseded | the computer runs on the target | `resume` (finishes the supersede) |
+| `abandoning@<step>` (stop, ack, tape, restore, finish, restart) | `recovering` (placed once the image is back) | an abandon claimed the row and stopped part-way | the step named; the target proven down; the image back | `abandon` again, naming the row's epoch now |
+| `tape_ahead@abandon` | moving, or `recovering` | the tape head differs from the recorded one: the target appended; the source is NOT restarted | read the heads | on a moving row `resume` (go forward); on either, `abandon` with `"accept_loss": true` is the owner's decision to leave the target's writes behind (they stay on the target's disk) |
 | `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
+
+`recovering` admits no start anywhere (`placement.CheckStart`): between the claim
+and the restore a wake, a refresh or a recovery is refused by the gate. What a wake
+does in each mark on a `placed` row: `holding@*`, `failed@preflight` .. `failed@mark_moving`
+leave the row `placed` on the source, so the row admits a wake; it is the HOST that
+refuses (the image is aside, `HostController.BeginOrdinaryStart`), and where the
+hold never happened there is nothing to protect. `failed@supersede` admits a wake
+on the target only.
 
 ## Back: the site to Node B
 
 ```
 curl -s -X POST -H "X-Choir-Internal-Token: $TOKEN" \
-  -d '{"target_site":"node-b"}' \
+  -d '{"target_site":"node-b","expected_epoch":<the epoch of the row now>}' \
   http://127.0.0.1:8083/internal/vmctl/computers/$C/move
 ```
 
