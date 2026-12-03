@@ -229,6 +229,39 @@ incident_body() { # state-file kind
   return 0
 }
 
+# drive_cause_class EVIDENCE: the class of the cause line in a drive report
+# (the causes are the fixed set in scripts/drive-backup-sync): write | write-denied |
+# read-drive | source | check | other. Only "check" is an integrity or safety refusal.
+drive_cause_class() {
+  local c
+  c="$(printf '%s\n' "$1" | sed -n 's/^cause=//p' | head -n 1)"
+  case "$c" in
+    "the drive copy is not writable"*) echo write-denied ;;
+    "the drive has too little free space"*|"cannot move aside "*) echo write ;;
+    "cannot list the drive copy"*) echo read-drive ;;
+    "cannot list "*) echo source ;;
+    *"do not match their content hash"*|"source looks wrong"*|"refused to remove"*) echo check ;;
+    *) echo other ;;
+  esac
+}
+drive_failed_head() {
+  local lead='The last run copying the backup repository to the external drive'
+  case "$(drive_cause_class "$1")" in
+    write|write-denied) printf '%s could not write to the external drive' "$lead" ;;
+    read-drive) printf '%s could not read the external drive' "$lead" ;;
+    source) printf '%s could not read the backup repository on Node A (it could not reach it or list it)' "$lead" ;;
+    check) printf '%s failed an integrity or safety check' "$lead" ;;
+    *) printf '%s failed' "$lead" ;;
+  esac
+}
+drive_failed_tail() {
+  case "$(drive_cause_class "$1")" in
+    write-denied) printf 'On the Mac, macOS has probably refused the background job access to the drive: allow /bin/bash under System Settings > Privacy & Security > Full Disk Access, then run it again. Nothing was deleted on the drive. The report below has the cause; the log is ~/Library/Logs/choir-drive-backup-sync.log and the runbook docs/reference/BACKUP-DRIVE.md.' ;;
+    check) printf 'Nothing was deleted on the drive. Read ~/Library/Logs/choir-drive-backup-sync.log on the Mac and the runbook in docs/reference/BACKUP-DRIVE.md.' ;;
+    *) printf 'The report below has the cause. Read ~/Library/Logs/choir-drive-backup-sync.log on the Mac and the runbook in docs/reference/BACKUP-DRIVE.md.' ;;
+  esac
+}
+
 drive_body() { # state-file kind
   local f="$1" kind="$2" first ev now_run r
   first="$(iso "$(field "$f" first)")"
@@ -244,7 +277,7 @@ drive_body() { # state-file kind
       case "$kind" in
         combined) printf 'The last run copying the backup repository to the external drive failed (first seen %s) and is already clear: %s. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" "$now_run" ;;
         recovered) printf 'The drive copy of the backups no longer reports a failure (first seen %s): %s.\n' "$first" "$now_run" ;;
-        *) printf 'The last run copying the backup repository to the external drive failed an integrity or safety check (first seen %s). Nothing was deleted on the drive. Read ~/Library/Logs/choir-drive-backup-sync.log on the Mac and the runbook in docs/reference/BACKUP-DRIVE.md.\n' "$first" ;;
+        *) printf '%s (first seen %s). %s\n' "$(drive_failed_head "$ev")" "$first" "$(drive_failed_tail "$ev")" ;;
       esac ;;
     *)
       case "$kind" in
@@ -254,6 +287,9 @@ drive_body() { # state-file kind
       esac ;;
   esac
   printf '\nLast report from the Mac when first seen (credentials redacted):\n\n%s\n' "$ev"
+  case "$kind" in recovered|combined)
+    printf '\nLatest report from the Mac (credentials redacted):\n\n%s\n' "$(redact <"$DRIVE_DIR/status" 2>/dev/null | tail -c "$TAIL_BYTES" | grep . || echo '<no report is readable now>')" ;;
+  esac
 }
 
 drop_incident() { rm -f "$1" "$(evidence_of "$1")"; }

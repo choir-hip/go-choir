@@ -402,6 +402,7 @@ func installPlacements(ctx context.Context, reg *OwnershipRegistry, gate Placeme
 func (h *Handler) SetPlacements(store *placement.Store, siteID string) {
 	h.placements = store
 	h.placementSiteID = siteID
+	h.placementGet = store.Get
 }
 
 // HandlePlacements handles GET /internal/vmctl/placements: every placement
@@ -486,5 +487,90 @@ func (h *Handler) HandleSiteState(w http.ResponseWriter, r *http.Request) {
 	default:
 		log.Printf("vmctl: site %s state set to %s (epoch %d)", site.ID, site.State, site.Epoch)
 		writeVMCTLJSON(w, http.StatusOK, site)
+	}
+}
+
+// PlacedElsewhereKind is the `kind` of the 409 that HandleResolve answers for a
+// computer that this host may not serve now (station P3).
+const PlacedElsewhereKind = "placed_elsewhere"
+
+// placementResolveReadBound bounds the one placement read a resolve makes. The
+// read is advisory here: an error or a timeout is logged and the resolve goes
+// on as before, because the gate at spawn (Admit) still refuses what this site
+// may not start. A resolve that succeeded before P3 cannot fail because of it.
+//
+// A read that fails or runs out of time also stops further reads for
+// placementResolveCooldown, so a stalled store costs one resolve at most the
+// bound, once per cooldown, not every resolve; the log line is limited the
+// same way.
+const (
+	placementResolveReadBound = 200 * time.Millisecond
+	placementResolveCooldown  = 5 * time.Second
+)
+
+// placedElsewhereResponse is the body of that 409.
+type placedElsewhereResponse struct {
+	Error         string `json:"error"`
+	Kind          string `json:"kind"`
+	ComputerID    string `json:"computer_id"`
+	SiteID        string `json:"site_id"`
+	Epoch         int64  `json:"placement_epoch"`
+	State         string `json:"placement_state"`
+	TargetSiteID  string `json:"target_site_id,omitempty"`
+	AnsweringSite string `json:"answering_site_id"`
+}
+
+// placedElsewhere reads the placement of an existing computer of (user,
+// desktop) and returns the answer when this host must not serve it: the row
+// names another site, or it is moving or recovering. It returns nil when the
+// computer is placed here, has no ownership here, has no row, or the read
+// failed.
+func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string) *placedElsewhereResponse {
+	// No site id (a handler built without placements, a dev vmctl with no
+	// control database) means there is nothing to compare a row with: not a
+	// computer placed elsewhere.
+	if h == nil || h.placements == nil || h.placementSiteID == "" || h.registry == nil {
+		return nil
+	}
+	own := h.registry.GetOwnershipForDesktop(userID, desktopID)
+	if own == nil {
+		return nil
+	}
+	id := ownershipComputerID(own)
+	now := time.Now()
+	if now.UnixNano() < h.placementSkipUntil.Load() {
+		return nil
+	}
+	get := h.placementGet
+	if get == nil {
+		get = h.placements.Get
+	}
+	readCtx, cancel := context.WithTimeout(ctx, placementResolveReadBound)
+	defer cancel()
+	p, err := get(readCtx, id)
+	if err != nil {
+		// Only a failing store pauses the reads: a missing row is an answer,
+		// and a caller that went away (its ctx canceled) says nothing about
+		// the store. A read that ran out of its own bound does.
+		if !errors.Is(err, placement.ErrNotFound) && ctx.Err() == nil {
+			h.placementSkipUntil.Store(now.Add(placementResolveCooldown).UnixNano())
+			if last := h.placementLogAt.Load(); now.UnixNano()-last > int64(30*time.Second) && h.placementLogAt.CompareAndSwap(last, now.UnixNano()) {
+				log.Printf("vmctl: resolve: placement of %s not read, resolving as before (reads paused %s; this line at most every 30s): %v", id, placementResolveCooldown, err)
+			}
+		}
+		return nil
+	}
+	if !p.ClaimsSite() || (p.SiteID == h.placementSiteID && p.State == placement.StatePlaced) {
+		return nil
+	}
+	return &placedElsewhereResponse{
+		Error:         "computer " + id + " is not served by this host now",
+		Kind:          PlacedElsewhereKind,
+		ComputerID:    id,
+		SiteID:        p.SiteID,
+		Epoch:         p.Epoch,
+		State:         p.State,
+		TargetSiteID:  p.TargetSiteID,
+		AnsweringSite: h.placementSiteID,
 	}
 }

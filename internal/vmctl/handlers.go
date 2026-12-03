@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerversion"
@@ -209,10 +210,17 @@ type Handler struct {
 
 	// placements is the control database behind the placement routes, and
 	// placementSiteID this host's site id (placement_gate.go).
-	placements        *placement.Store
-	placementSiteID   string
-	coldRecoveryMu    sync.Mutex
-	coldRecoveryState *coldRecoveryState
+	placements      *placement.Store
+	placementSiteID string
+	// placementGet reads one placement for the resolve (placedElsewhere); a
+	// test replaces it. placementSkipUntil is the time (UnixNano) before
+	// which resolve does not read at all after a read that failed or ran out
+	// of time; placementLogAt is the last such log line.
+	placementGet       func(context.Context, string) (placement.Placement, error)
+	placementSkipUntil atomic.Int64
+	placementLogAt     atomic.Int64
+	coldRecoveryMu     sync.Mutex
+	coldRecoveryState  *coldRecoveryState
 	// guestMarker asks a guest to write its planned-restart marker before a
 	// deploy refresh (nil: the HTTP client).
 	guestMarker guestPlannedRestartMarker
@@ -382,6 +390,13 @@ func (h *Handler) HandleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.DesktopID = normalizeDesktopID(req.DesktopID)
+	// Station P3: a computer whose placement names another site, or that is
+	// moving or recovering, is answered with where it is. Nothing is started
+	// here for it, and no crash history is touched.
+	if answer := h.placedElsewhere(r.Context(), req.UserID, req.DesktopID); answer != nil {
+		writeVMCTLJSON(w, http.StatusConflict, answer)
+		return
+	}
 	route, routeKnown, err := h.resolveComputerVersionRoute(r.Context(), req.UserID, req.DesktopID)
 	if err != nil {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})

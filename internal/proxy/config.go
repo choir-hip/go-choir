@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/ed25519"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
 // Config holds all runtime configuration for the proxy service, resolved from
@@ -81,6 +83,26 @@ type Config struct {
 	// this field; served routes otherwise fail closed without D-ROUTE authority.
 	AllowDirectAutoputerForTests bool
 
+	// SiteID is the site this proxy runs on (PROXY_SITE_ID; default node-b,
+	// the home). A computer placed on this site is served as it always was.
+	SiteID string
+
+	// SiteEndpoints maps another site's id to the base URL of its edge
+	// (PROXY_SITE_ENDPOINTS="site=https://host,..."). It is configuration
+	// only: no client, guest or database row supplies an address.
+	SiteEndpoints map[string]string
+
+	// SiteSigningKeyPath is a PKCS#8 PEM Ed25519 key the proxy signs
+	// forwarded requests with (PROXY_SITE_SIGNING_KEY_FILE); SiteSigningKeyID
+	// names it (PROXY_SITE_KEY_ID).
+	SiteSigningKeyPath string
+	SiteSigningKeyID   string
+
+	// PlacementSource is where the placement view reads the home's placements.
+	// Nil means vmctl's `GET /internal/vmctl/placements`; a test hands it a
+	// fake. It is a source, not a switch: there is always one.
+	PlacementSource func(context.Context) (*vmctl.PlacementSnapshot, error)
+
 	// ExpandPublic opens the door to readers with no owner session
 	// (PROXY_EXPAND_PUBLIC=on; default off). See platform_expand.go.
 	ExpandPublic bool
@@ -142,6 +164,15 @@ func LoadConfig() (*Config, error) {
 		ExpandPublic:              strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_EXPAND_PUBLIC")), "on"),
 		ObjectGraphInternalAuth:   objectGraphInternalAuthFromEnv(),
 	}
+
+	endpoints, err := parseSiteEndpoints(os.Getenv("PROXY_SITE_ENDPOINTS"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.SiteEndpoints = endpoints
+	cfg.SiteID = strings.TrimSpace(os.Getenv("PROXY_SITE_ID"))
+	cfg.SiteSigningKeyPath = strings.TrimSpace(os.Getenv("PROXY_SITE_SIGNING_KEY_FILE"))
+	cfg.SiteSigningKeyID = strings.TrimSpace(os.Getenv("PROXY_SITE_KEY_ID"))
 
 	if err := cfg.validate(); err != nil {
 		return nil, err
