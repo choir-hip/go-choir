@@ -86,6 +86,9 @@ type StartSpec struct {
 	// Restart is a rollback's start of the image the site already held, not
 	// the start of one that arrived for this epoch.
 	Restart bool `json:"restart,omitempty"`
+	// ImageSHA256 is the checksum of the image the move brought (the row's sha:):
+	// the start of a moving computer on home is held to exactly it.
+	ImageSHA256 string `json:"image_sha256,omitempty"`
 	// Minted by home for exactly this admission; empty for home's own host,
 	// which mints through its registry.
 	GatewayToken               string `json:"gateway_token,omitempty"`

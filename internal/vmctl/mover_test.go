@@ -620,7 +620,7 @@ func TestTheHealthCountOfStuckMovesIsTheRowsThatNeedAnOperator(t *testing.T) {
 	w.siteH.failBoot = errors.New("no kernel")
 	_, _ = w.move()
 	h := &Handler{mover: w.mover}
-	if n := h.coldMoveStuck(); n != 1 {
+	if n := h.coldMoveStuck(context.Background()); n != 1 {
 		t.Fatalf("health stuck count = %d", n)
 	}
 	// A move whose process is gone (a crash after marking moving) counts too.
@@ -632,7 +632,7 @@ func TestTheHealthCountOfStuckMovesIsTheRowsThatNeedAnOperator(t *testing.T) {
 		return nil
 	}
 	_, _ = w2.move()
-	if n := (&Handler{mover: w2.mover}).coldMoveStuck(); n != 1 {
+	if n := (&Handler{mover: w2.mover}).coldMoveStuck(context.Background()); n != 1 {
 		t.Fatalf("a crashed move is not counted: %d", n)
 	}
 }

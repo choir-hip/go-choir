@@ -214,8 +214,8 @@ func TestAnOrdinaryWakeInEachStuckKindOfAPlacedRow(t *testing.T) {
 	// home is refused by the row, a wake on the target is the right one.
 	w2 := newMoveWorld(t)
 	w2.wrapped[placement.HomeSiteID] = &supersedeFails{MoveEndpoint: w2.home}
-	if _, err := w2.move(); err != nil {
-		t.Fatal(err)
+	if _, err := w2.move(); !errors.Is(err, ErrSupersedePending) {
+		t.Fatalf("a move whose supersede failed = %v, want ErrSupersedePending", err)
 	}
 	p := w2.row()
 	if kind, step := placement.SplitStuck(p.Stuck); p.State != placement.StatePlaced || p.SiteID != "node-a" || kind != placement.StuckFailed || step != StepSupersede {
@@ -407,8 +407,8 @@ func TestEveryStuckKindHasOneOperatorExit(t *testing.T) {
 	t.Run("failed@supersede resumes", func(t *testing.T) {
 		w := newMoveWorld(t)
 		w.wrapped[placement.HomeSiteID] = &supersedeFails{MoveEndpoint: w.home}
-		if _, err := w.move(); err != nil {
-			t.Fatal(err)
+		if _, err := w.move(); !errors.Is(err, ErrSupersedePending) {
+			t.Fatalf("a move whose supersede failed = %v", err)
 		}
 		p := w.row()
 		delete(w.wrapped, placement.HomeSiteID)

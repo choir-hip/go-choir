@@ -74,6 +74,8 @@ var (
 	ErrMoveStuck = errors.New("the computer's last move is stuck or unfinished: resume or abandon it")
 	// ErrHomeDegraded: home's host controller cannot hold floors and holds.
 	ErrHomeDegraded = errors.New("home's host controller is degraded: no move, resume or abandon until it is healthy")
+	// ErrSupersedePending (stub): the move is done; marking the source image is not.
+	ErrSupersedePending = errors.New("the move is done but the source image is not marked superseded: resume finishes it")
 	// ErrMoveBusy: another act (in this process or another) holds the computer.
 	ErrMoveBusy = errors.New("a move act is running for this computer")
 	// ErrLockLost: the act's lock connection died; the act stopped.

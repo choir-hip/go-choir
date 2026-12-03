@@ -36,7 +36,9 @@ var _ MoveEndpoint = (*LocalEndpoint)(nil)
 // this host is held to the image the move brought.
 func NewLocalEndpoint(site string, r *OwnershipRegistry, hc *HostController) *LocalEndpoint {
 	e := &LocalEndpoint{Site: site, Registry: r, Marker: httpGuestMarker{}, host: &homeHost{r: r}, hc: hc, Images: hc.images}
-	r.SetMoveStartVerifier(func(computerID string, epoch int64) error { return e.host.verifyMoveStart(hc, computerID, epoch) })
+	r.SetMoveStartVerifier(func(computerID string, epoch int64, sha string) error {
+		return e.host.verifyMoveStart(hc, computerID, epoch, sha)
+	})
 	return e
 }
 

@@ -170,13 +170,13 @@ func TestTheGenericWritersNeverTouchARecoveringRowAndItAlwaysCarriesAMark(t *tes
 	if rows, _ := w2.store.StuckRows(ctx); len(rows) != 1 {
 		t.Fatalf("stuck rows = %d, want the recovering row", len(rows))
 	}
-	// A generic write into recovering carries a mark; a raw write without one is refused.
+	// The generic writers refuse to write recovering at all; only the mover's
+	// Rollback and Reclaim do, with an abandoning mark.
 	w3 := newMoveWorld(t)
-	moved, err := w3.store.Move(ctx, testComputer, 1, placement.HomeSiteID, placement.StateRecovering, "", "site lost")
-	if err != nil || moved.Stuck == "" {
-		t.Fatalf("a recovering row written by Move has mark %q, %v", moved.Stuck, err)
+	if _, err := w3.store.Move(ctx, testComputer, 1, placement.HomeSiteID, placement.StateRecovering, "", "site lost"); !errors.Is(err, placement.ErrInvalid) {
+		t.Fatalf("Move into recovering = %v, want ErrInvalid", err)
 	}
-	if _, err := w3.db.ExecContext(ctx, `UPDATE placements SET stuck = '' WHERE computer_id = ?`, testComputer); err == nil {
+	if _, err := w2.db.ExecContext(ctx, `UPDATE placements SET stuck = '' WHERE computer_id = ?`, testComputer); err == nil {
 		t.Fatal("a recovering row with an empty mark was accepted by the database")
 	}
 }

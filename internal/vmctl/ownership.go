@@ -571,11 +571,11 @@ type OwnershipRegistry struct {
 	placementReleasing map[string]struct{}
 	// moveStarts names the starts the mover itself is making on this host as
 	// the target of a move (placement_gate.go): computer -> moving epoch.
-	moveStarts map[string]int64
+	moveStarts map[string]moveWindow
 	// hostGuard is the host-side gate every spawn of an existing computer enters.
 	hostGuard func(vmID string, admit func() (computerID string, epoch int64, err error)) (end func(), err error)
 	// moveStartVerify is the image rule the gate holds a moving start to.
-	moveStartVerify func(computerID string, epoch int64) error
+	moveStartVerify func(computerID string, epoch int64, sha string) error
 
 	// deployRefreshInFlight reports whether a deploy refresh of the computer is
 	// running (the handler's tracker; SetDeployRefreshInFlight). Hibernate
@@ -4740,4 +4740,11 @@ func stableComputerID(userID, desktopID, existing string) string {
 
 func realizationIDFor(vmID string, epoch int64) string {
 	return fmt.Sprintf("%s-epoch-%d", strings.TrimSpace(vmID), epoch)
+}
+
+// moveWindow is the mover's permission to start one moving computer: the epoch and
+// the image checksum the start is held to.
+type moveWindow struct {
+	epoch int64
+	sha   string
 }

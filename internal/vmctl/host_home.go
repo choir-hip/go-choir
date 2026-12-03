@@ -125,7 +125,7 @@ func (h *homeHost) boot(spec StartSpec) func() (*VMInstanceInfo, error) {
 		if own == nil {
 			return nil, fmt.Errorf("home holds no ownership of computer %s", spec.Computer.ComputerID)
 		}
-		release := h.r.AllowMoveStart(spec.Computer.ComputerID, spec.PlacementEpoch)
+		release := h.r.AllowMoveStart(spec.Computer.ComputerID, spec.PlacementEpoch, spec.ImageSHA256)
 		defer release()
 		started, err := h.r.ResumeVMForDesktop(own.UserID, own.DesktopID)
 		if err != nil {
@@ -138,7 +138,7 @@ func (h *homeHost) boot(spec StartSpec) func() (*VMInstanceInfo, error) {
 // verifyMoveStart is the image rule of a start of this host as the TARGET of a
 // move, asked by the gate of whoever starts the computer while the row says
 // moving: present, not superseded, verified for exactly this epoch.
-func (h *homeHost) verifyMoveStart(hc *HostController, computerID string, epoch int64) error {
+func (h *homeHost) verifyMoveStart(hc *HostController, computerID string, epoch int64, sha string) error {
 	own := h.r.GetOwnershipByComputerID(computerID)
 	if own == nil {
 		return fmt.Errorf("home holds no ownership of computer %s", computerID)

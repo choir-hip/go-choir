@@ -140,7 +140,7 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 	}
 }
 
-func (h *Handler) coldMoveStuck() int {
+func (h *Handler) coldMoveStuck(ctx context.Context) int {
 	if h.mover == nil {
 		return 0
 	}

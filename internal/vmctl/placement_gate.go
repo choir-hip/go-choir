@@ -285,16 +285,16 @@ func (r *OwnershipRegistry) SetHostGuard(f func(vmID string, admit func() (compu
 // here, after it has checked the image is the one that arrived. A deploy
 // refresh, a resolve, a recovery or an idle wake that finds the same row is
 // refused, so none can boot the pre-move image under the move.
-func (r *OwnershipRegistry) AllowMoveStart(computerID string, epoch int64) (release func()) {
+func (r *OwnershipRegistry) AllowMoveStart(computerID string, epoch int64, sha string) (release func()) {
 	r.mu.Lock()
 	if r.moveStarts == nil {
-		r.moveStarts = make(map[string]int64)
+		r.moveStarts = make(map[string]moveWindow)
 	}
-	r.moveStarts[computerID] = epoch
+	r.moveStarts[computerID] = moveWindow{epoch: epoch, sha: sha}
 	r.mu.Unlock()
 	return func() {
 		r.mu.Lock()
-		if r.moveStarts[computerID] == epoch {
+		if r.moveStarts[computerID].epoch == epoch {
 			delete(r.moveStarts, computerID)
 		}
 		r.mu.Unlock()
@@ -306,7 +306,8 @@ func (r *OwnershipRegistry) checkMoverStart(p placement.Placement) error {
 		return nil
 	}
 	r.mu.RLock()
-	allowed := r.moveStarts[p.ComputerID] == p.Epoch && p.Epoch > 0
+	win := r.moveStarts[p.ComputerID]
+	allowed := win.epoch == p.Epoch && p.Epoch > 0
 	verify := r.moveStartVerify
 	r.mu.RUnlock()
 	if !allowed {
@@ -318,7 +319,7 @@ func (r *OwnershipRegistry) checkMoverStart(p placement.Placement) error {
 	if verify == nil {
 		return &PlacementRefusal{ComputerID: p.ComputerID, Reason: "this host has no check of a move's image"}
 	}
-	if err := verify(p.ComputerID, p.Epoch); err != nil {
+	if err := verify(p.ComputerID, p.Epoch, win.sha); err != nil {
 		return &PlacementRefusal{ComputerID: p.ComputerID, Reason: "the move's image is not ready: " + err.Error()}
 	}
 	return nil
@@ -326,7 +327,7 @@ func (r *OwnershipRegistry) checkMoverStart(p placement.Placement) error {
 
 // SetMoveStartVerifier installs the image rule of a start of a moving computer
 // (the home endpoint of a move installs it).
-func (r *OwnershipRegistry) SetMoveStartVerifier(f func(computerID string, epoch int64) error) {
+func (r *OwnershipRegistry) SetMoveStartVerifier(f func(computerID string, epoch int64, sha string) error) {
 	r.mu.Lock()
 	r.moveStartVerify = f
 	r.mu.Unlock()

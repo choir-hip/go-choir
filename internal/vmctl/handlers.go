@@ -209,6 +209,10 @@ type reclaimResponse struct {
 
 // Handler provides HTTP handlers for the vmctl service.
 type Handler struct {
+	// stuckNow, stuckMu, stuckAt, stuckN cache the health route's stuck count (stub).
+	stuckNow   func() time.Time
+	stuckCount func(ctx context.Context) int
+
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority
 	routeAuthorityRequired bool
@@ -311,7 +315,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		GuestReleaseCurrent: releaseCurrent,
 		GuestReleases:       releaseComputers,
 		Memory:              vmctlMemoryHealth{CacheReturn: h.registry.GuestCacheReturnSummary()},
-		ColdMoveStuck:       h.coldMoveStuck(),
+		ColdMoveStuck:       h.coldMoveStuck(r.Context()),
 	})
 }
 
