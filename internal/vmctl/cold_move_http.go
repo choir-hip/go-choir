@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
@@ -127,6 +128,10 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 		writeVMCTLJSON(w, http.StatusOK, rc)
 	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
+	case errors.Is(err, placement.ErrComputerLocked):
+		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: ErrMoveBusy.Error()})
+	case errors.Is(err, ErrSupersedePending):
+		writeVMCTLJSON(w, http.StatusMultiStatus, map[string]any{"result": "the move is done; marking the source image superseded failed (resume finishes it)", "receipt": rc})
 	case errors.Is(err, ErrBadTarget):
 		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, ErrAlreadyPlaced):
@@ -140,11 +145,32 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 	}
 }
 
+const stuckCacheTTL = 5 * time.Second
+
+// coldMoveStuck is the health route's count of rows that need an operator. The
+// route is reachable from guests, so the query is made at most once per TTL (one
+// cached answer for everyone), under the request's context and a short timeout.
 func (h *Handler) coldMoveStuck(ctx context.Context) int {
 	if h.mover == nil {
 		return 0
 	}
-	return len(h.mover.StuckMoves(context.Background()))
+	now := time.Now
+	if h.stuckNow != nil {
+		now = h.stuckNow
+	}
+	h.stuckMu.Lock()
+	defer h.stuckMu.Unlock()
+	if !h.stuckAt.IsZero() && now().Sub(h.stuckAt) < stuckCacheTTL {
+		return h.stuckN
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	count := h.stuckCount
+	if count == nil {
+		count = func(c context.Context) int { return len(h.mover.StuckMoves(c)) }
+	}
+	h.stuckN, h.stuckAt = count(qctx), now()
+	return h.stuckN
 }
 
 // HandleMoveAct handles the operator's two guarded acts on a stuck move. Both name

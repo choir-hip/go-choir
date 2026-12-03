@@ -151,6 +151,8 @@ func (h *homeHost) verifyMoveStart(hc *HostController, computerID string, epoch 
 		return fmt.Errorf("home holds no data image for the computer")
 	case img.Superseded:
 		return fmt.Errorf("the data image here is superseded")
+	case sha == "" || img.SHA256 != sha:
+		return fmt.Errorf("the data image is not the one the move brought (checksum %.12s, expected %.12s)", img.SHA256, sha)
 	case img.Epoch != epoch:
 		return fmt.Errorf("the data image was verified for placement epoch %d, not %d", img.Epoch, epoch)
 	}

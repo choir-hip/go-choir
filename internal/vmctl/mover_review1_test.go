@@ -531,7 +531,7 @@ func TestThereAndBackThroughTheRealGate(t *testing.T) {
 	if _, err := f.reg.ResumeVM(user); err == nil {
 		t.Fatal("an ordinary wake booted a computer that is mid-move")
 	}
-	spec := StartSpec{Computer: c, PlacementEpoch: moving.Epoch, Site: placement.HomeSiteID, BootEpoch: 5, RealizationID: realizationIDFor(c.VMID, 5)}
+	spec := StartSpec{Computer: c, PlacementEpoch: moving.Epoch, Site: placement.HomeSiteID, BootEpoch: 5, RealizationID: realizationIDFor(c.VMID, 5), ImageSHA256: sum4}
 	if err := e.Start(ctx, spec); err != nil {
 		t.Fatalf("the mover's own start on home was refused by the gate: %v", err)
 	}

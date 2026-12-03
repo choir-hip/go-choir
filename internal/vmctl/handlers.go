@@ -58,8 +58,9 @@ func writeVMCTLRecoveryRefusal(w http.ResponseWriter, refusal *RecoveryRefusal) 
 
 // vmctlHealthResponse is the JSON structure for GET /health.
 type vmctlHealthResponse struct {
-	// ColdMoveStuck counts cold moves whose latest receipt says stuck (a count,
-	// not their ids: the health route is reachable from guests).
+	// ColdMoveStuck counts the placement rows that need an operator (stuck, or
+	// moving or recovering: a count, not their ids, since the health route is
+	// reachable from guests). It is one cheap query at most every few seconds.
 	ColdMoveStuck   int                   `json:"cold_move_stuck,omitempty"`
 	Status          string                `json:"status"`
 	Service         string                `json:"service"`
@@ -212,6 +213,9 @@ type Handler struct {
 	// stuckNow, stuckMu, stuckAt, stuckN cache the health route's stuck count (stub).
 	stuckNow   func() time.Time
 	stuckCount func(ctx context.Context) int
+	stuckMu    sync.Mutex
+	stuckAt    time.Time
+	stuckN     int
 
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority

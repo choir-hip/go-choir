@@ -109,7 +109,8 @@ func TestMintsRefusedForRemovedRecoveringNoRowAndAnUnreadableDatabase(t *testing
 	if _, _, err := f.store.Ensure(ctx, "computer-rec", placement.HomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Move(ctx, "computer-rec", 1, placement.HomeSiteID, placement.StateRecovering, "", "t"); err != nil {
+	// Only the mover writes recovering (Rollback, Reclaim); the test makes the row by hand.
+	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET state='recovering', stuck='abandoning@test', epoch=epoch+1 WHERE computer_id='computer-rec'`); err != nil {
 		t.Fatal(err)
 	}
 	if token := f.reg.issueGatewayTokenForComputer("vm-x", "computer-rec"); token != "" {
@@ -305,7 +306,7 @@ func TestStartPredicateIsTheSameForTheGateTheAdmissionAndHome(t *testing.T) {
 		if _, _, err := f.store.Ensure(ctx, id, placement.HomeSiteID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id=$2, state=$3, stuck=$4 WHERE computer_id=$1`, id, tc.site, tc.state, map[bool]string{true: "recovering@placement"}[tc.state == placement.StateRecovering]); err != nil {
+		if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id=$2, state=$3, stuck=$4 WHERE computer_id=$1`, id, tc.site, tc.state, map[bool]string{true: "abandoning@test"}[tc.state == placement.StateRecovering]); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := f.store.Get(ctx, id)

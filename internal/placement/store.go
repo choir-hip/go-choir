@@ -16,6 +16,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -102,8 +103,6 @@ CREATE TABLE IF NOT EXISTS placements (
 );
 ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck TEXT NOT NULL DEFAULT '';
 ALTER TABLE placements ALTER COLUMN stuck TYPE TEXT;
-ALTER TABLE placements DROP CONSTRAINT IF EXISTS placements_recovering_marked;
-ALTER TABLE placements ADD CONSTRAINT placements_recovering_marked CHECK (state <> 'recovering' OR stuck <> '') NOT VALID;
 CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);`
 
 // Site is one row of `sites`.
@@ -156,9 +155,6 @@ const (
 	StuckFailed     = "failed"     // a step failed or was in doubt; nothing was undone
 	StuckAbandoning = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
 	StuckTapeAhead  = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded
-	// StuckRecovering marks a row the generic writer put in `recovering` (a site
-	// recovery, not an abandon): a recovering row always carries a mark.
-	StuckRecovering = "recovering"
 )
 
 // ErrMarkRefused: a stuck write the row's CURRENT mark forbids (an abandon under
@@ -205,6 +201,25 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	}
 	if _, err := s.db.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("placement: ensure schema: %w", err)
+	}
+	// A recovering row always carries a mark. Backfill first (expected to touch no
+	// row: nothing wrote `recovering` before the mover), then the constraint, then
+	// validate it. Idempotent.
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = 'abandoning@unknown' WHERE state = 'recovering' AND stuck = ''`)
+	if err != nil {
+		return fmt.Errorf("placement: backfill recovering marks: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		log.Printf("<3>placement: %d recovering row(s) had no mark and now say abandoning@unknown: stop and fetch the lead", n)
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE placements DROP CONSTRAINT IF EXISTS placements_recovering_marked`,
+		`ALTER TABLE placements ADD CONSTRAINT placements_recovering_marked CHECK (state <> 'recovering' OR stuck <> '') NOT VALID`,
+		`ALTER TABLE placements VALIDATE CONSTRAINT placements_recovering_marked`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("placement: recovering mark constraint: %w", err)
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites
 		(site_id, host_key_id, class, roles, arch, backend, capacity, state, epoch, updated_at)
@@ -402,23 +417,19 @@ func (s *Store) Ensure(ctx context.Context, computerID, siteID string) (p Placem
 	return Placement{}, false, ErrStale
 }
 
-// Move is the compare-and-swap of a placement, for every writer EXCEPT a cold
-// move: it refuses (ErrStale) a row that is moving or says it is stuck, so no
-// other writer can overwrite a move in progress or erase its stuck mark. The
-// mover writes its own row only through BeginMove, CompleteMove, Rollback and
-// Reclaim, each guarded by the state, epoch, target and stuck it expects.
-// Callers in the tree: Ensure's revival of a tombstone and Remove (both below),
-// and vmctl's BumpEpochFenced.
-//
-// Move is the compare-and-swap of a placement: it sets site, state, target and
-// reason and bumps the epoch, only if the row is still at expectedEpoch. Of
-// two writers that read the same epoch exactly one succeeds; the other gets
-// ErrStale.
+// Move is the compare-and-swap of a placement for every writer except the cold
+// move: it sets site, state, target and reason and bumps the epoch, only if the row
+// is still at expectedEpoch (of two writers that read the same epoch exactly one
+// succeeds; the other gets ErrStale). It refuses a row that is moving, recovering
+// or stuck, so no generic writer overwrites a move or erases a mark, and it
+// refuses to WRITE `recovering`, which only the mover's Rollback and Reclaim do,
+// always with an abandoning mark. The callers are Ensure's revival of a tombstone,
+// Remove, and vmctl's BumpEpochFenced.
 func (s *Store) Move(ctx context.Context, computerID string, expectedEpoch int64, siteID, state, targetSiteID, reason string) (Placement, error) {
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
-	if !placementStates[state] || state == StateRemoved {
+	if !placementStates[state] || state == StateRemoved || state == StateRecovering {
 		return Placement{}, fmt.Errorf("%w: placement state %q", ErrInvalid, state)
 	}
 	return s.cas(ctx, computerID, expectedEpoch, siteID, state, targetSiteID, reason)
@@ -476,6 +487,10 @@ func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, st
 		mark, s.now().UTC(), computerID, epoch, state,
 		StuckAbandoning+"@%", mark, mark, StuckAbandoning+"@%", mark, StuckTapeAhead+"@%")
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+			return fmt.Errorf("%w: %v", ErrMarkRefused, err)
+		}
 		return fmt.Errorf("placement: set stuck %s: %w", computerID, err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -650,7 +665,7 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND stuck = '' AND state NOT IN ('moving', 'recovering') RETURNING `+placementColumns,
-		siteID, state, strings.TrimSpace(target), reason, genericMark(state), s.now().UTC(), computerID, expectedEpoch))
+		siteID, state, strings.TrimSpace(target), reason, "", s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
@@ -746,15 +761,6 @@ func (s *Store) FinishAbandon(ctx context.Context, computerID string, epoch int6
 		return Placement{}, fmt.Errorf("placement: finish abandon %s: %w", computerID, err)
 	}
 	return p, nil
-}
-
-// genericMark is the stuck mark a generic write carries: none, except into
-// `recovering`, which never exists without one.
-func genericMark(state string) string {
-	if state == StateRecovering {
-		return StuckMark(StuckRecovering, "placement")
-	}
-	return ""
 }
 
 // ErrComputerLocked: another session holds the computer's move lock.

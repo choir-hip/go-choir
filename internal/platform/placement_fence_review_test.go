@@ -53,6 +53,18 @@ func (f *fenceFixture) moveTo(t *testing.T, site, state string) placement.Placem
 	if err != nil {
 		t.Fatal(err)
 	}
+	if state == placement.StateRecovering {
+		// Only the mover writes recovering; the test makes the row by hand.
+		next, err := f.places.Move(f.ctx, f.computerID, p.Epoch, site, placement.StatePlaced, "", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.db.ExecContext(f.ctx, `UPDATE placements SET state='recovering', stuck='abandoning@test' WHERE computer_id=?`, f.computerID); err != nil {
+			t.Fatal(err)
+		}
+		next.State = placement.StateRecovering
+		return next
+	}
 	next, err := f.places.Move(f.ctx, f.computerID, p.Epoch, site, state, "", "test")
 	if err != nil {
 		t.Fatal(err)

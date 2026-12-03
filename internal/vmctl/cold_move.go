@@ -74,7 +74,8 @@ var (
 	ErrMoveStuck = errors.New("the computer's last move is stuck or unfinished: resume or abandon it")
 	// ErrHomeDegraded: home's host controller cannot hold floors and holds.
 	ErrHomeDegraded = errors.New("home's host controller is degraded: no move, resume or abandon until it is healthy")
-	// ErrSupersedePending (stub): the move is done; marking the source image is not.
+	// ErrSupersedePending: the move is done; marking the source image is not (a
+	// result, not a failure of the move: resume finishes it).
 	ErrSupersedePending = errors.New("the move is done but the source image is not marked superseded: resume finishes it")
 	// ErrMoveBusy: another act (in this process or another) holds the computer.
 	ErrMoveBusy = errors.New("a move act is running for this computer")
@@ -494,6 +495,9 @@ func (m *Mover) Prepare(ctx context.Context, req MoveRequest) (*PreparedMove, er
 		return fail(fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, req.ExpectedEpoch))
 	}
 	if p.State == placement.StateMoving || p.State == placement.StateRecovering || p.Stuck != "" {
+		if kind, step := placement.SplitStuck(p.Stuck); kind == placement.StuckAbandoning {
+			return fail(fmt.Errorf("%w (%s, %s): an abandon is unfinished at %s: run abandon again", ErrMoveStuck, p.State, p.Stuck, step))
+		}
 		return fail(fmt.Errorf("%w (%s, %s)", ErrMoveStuck, p.State, p.Stuck))
 	}
 	if p.State != placement.StatePlaced {
@@ -541,6 +545,11 @@ func (m *Mover) Resume(ctx context.Context, computerID string, expectedEpoch int
 	case p.State == placement.StateMoving:
 		if err := run.openMoving(p); err != nil {
 			return MoveReceipt{}, err
+		}
+		// The fence of this epoch is pushed again before any later step: a move
+		// that stopped at mark_moving may never have told the gateway.
+		if err := m.Fence.FenceAndAwaitAck(ctx, p); err != nil {
+			return MoveReceipt{}, fmt.Errorf("the gateway has not acknowledged epoch %d: %w", p.Epoch, err)
 		}
 		return run.forward(ctx)
 	case p.State == placement.StatePlaced && kind == placement.StuckFailed && (step == StepSupersede || step == StepComplete) && reasonField(p.Reason, "source") != "":
@@ -741,6 +750,9 @@ func (r *moveRun) save(outcome string) {
 func (r *moveRun) stop(ctx context.Context, step string, err error) (MoveReceipt, error) {
 	if r.crashed || r.lost || errors.Is(err, errCrashed) || ctx.Err() != nil {
 		return MoveReceipt{}, err
+	}
+	if aerr := r.alive(); aerr != nil {
+		return MoveReceipt{}, aerr // the lock is gone: nothing more is written
 	}
 	r.rc.Error = fmt.Sprintf("%s: %v", step, err)
 	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil && cur.Epoch == r.row.Epoch && cur.State == r.row.State {
@@ -1001,8 +1013,11 @@ func (r *moveRun) finishBookkeeping(ctx context.Context) (MoveReceipt, error) {
 		}
 		r.rc.Warnings = append(r.rc.Warnings, "the source image is not marked superseded: "+err.Error())
 		m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s: the move is done; the image it left behind is not marked: %v", r.c.ComputerID, StepSupersede, err)
-		r.save("moved")
-		return r.rc, nil
+		r.rc.Outcome = "moved_supersede_pending"
+		if m.Receipts != nil {
+			_ = m.Receipts.Save(r.rc)
+		}
+		return r.rc, fmt.Errorf("%w: %v", ErrSupersedePending, err)
 	}
 	if err := r.step(StepReceipt, func() (string, error) {
 		if st, serr := r.dst.Status(ctx, r.c, epoch); serr == nil {
@@ -1107,7 +1122,7 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 		}
 		boot++
 		spec := StartSpec{Computer: r.c, PlacementEpoch: p.Epoch, Site: p.TargetSiteID, BootEpoch: boot,
-			RealizationID: realizationIDFor(r.c.VMID, boot), GuestRelease: r.req.GuestRelease}
+			RealizationID: realizationIDFor(r.c.VMID, boot), GuestRelease: r.req.GuestRelease, ImageSHA256: r.rc.ImageSHA256Source}
 		if !r.dst.MintsOwnCredentials() {
 			gw, env, err := m.Minter.Mint(ctx, r.c, boot, placement.Admission{Present: true, Epoch: p.Epoch, Site: p.TargetSiteID})
 			if err != nil {
@@ -1238,7 +1253,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 	r.rc.Source = row.SiteID
 	state := row.State
 	fail := func(step string, err error) (MoveReceipt, error) {
-		if r.lost {
+		if r.lost || r.alive() != nil {
 			return MoveReceipt{}, err
 		}
 		if serr := m.Store.SetStuck(ctx, r.c.ComputerID, row.Epoch, state, placement.StuckMark(placement.StuckAbandoning, step)); serr != nil && !errors.Is(serr, placement.ErrStale) {
@@ -1252,6 +1267,9 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 	}
 	// A tape_ahead mark (an abandon refused because the target appended) is left
 	// only by the operator who accepts the loss.
+	if _, step := placement.SplitStuck(row.Stuck); step == "unknown" {
+		return MoveReceipt{}, fmt.Errorf("%w: abandoning@unknown is a recovering row no move claimed: STOP, this needs the lead (COLD-MOVE.md)", ErrNothingToDo)
+	}
 	if kind, _ := placement.SplitStuck(row.Stuck); kind == placement.StuckTapeAhead {
 		return MoveReceipt{}, fmt.Errorf("%w: the target appended after it was fenced and the claim is made: there is no exit the mover offers. STOP: this needs the lead and the owner (collect the row, the receipt, the tape heads, the target's image status and the logs of both vmctls; COLD-MOVE.md)", ErrNothingToDo)
 	}
