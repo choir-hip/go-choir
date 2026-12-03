@@ -147,6 +147,11 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: %s/%s", ErrAddressHeld, g.SiteID, g.Address)
 	}
+	// One computer, one address: a reboot that came up elsewhere at the same epoch
+	// replaces the old binding of this computer.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ? AND NOT (site_id = ? AND address = ?)`, g.ComputerID, g.SiteID, g.Address); err != nil {
+		return fmt.Errorf("placement: bind site guest: %w", err)
+	}
 	return tx.Commit()
 }
 

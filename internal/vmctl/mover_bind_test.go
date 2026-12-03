@@ -92,10 +92,10 @@ func TestAnAddressHeldIsATypedStuckWithOneExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := w.move()
-	w.failedAt(StepBind, err)
+	w.failedAt(StepStart, err)
 	p := w.row()
-	if p.State != placement.StateMoving || p.Stuck != placement.StuckMark(placement.StuckAddressHeld, StepBind) {
-		t.Fatalf("row = %+v, want moving address_held@bind", p)
+	if p.State != placement.StateMoving || p.Stuck != placement.StuckMark(placement.StuckAddressHeld, StepStart) {
+		t.Fatalf("row = %+v, want moving address_held@start", p)
 	}
 	// The one exit: the address is freed, then resume binds and completes.
 	if err := w.store.ReleaseSiteGuests(ctx, "computer-other"); err != nil {

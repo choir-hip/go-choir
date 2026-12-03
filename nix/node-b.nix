@@ -2299,6 +2299,8 @@ in
       CPUWeight = 1;
       MemoryMax = "64M";
       TimeoutStartSec = "30s";
+      # the last result, so an unreachable vmctl does not flap the unit
+      StateDirectory = "go-choir-cold-move-stuck";
       LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
       ExecStart = pkgs.writeShellScript "go-choir-cold-move-stuck" ''
         export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.jq ]}:$PATH"

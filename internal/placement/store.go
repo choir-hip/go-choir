@@ -166,7 +166,9 @@ const (
 	// StuckAddressHeld: the mover's bind of the target's guest address was refused
 	// (another computer holds it). One exit: resume, once the holder is gone.
 	StuckAddressHeld = "address_held"
-	// StuckAddressRefused (stub): the site reported an address that is not a guest address.
+	// StuckAddressRefused: the site reported an address that is not a guest address
+	// (not canonical, loopback, unspecified, multicast, or outside the site's declared
+	// pools). One exit: resume, once the site reports a proper one.
 	StuckAddressRefused = "address_refused"
 	StuckAbandoning     = "abandoning" // the operator's abandon is under way (claimed): re-run abandon to finish it
 	StuckTapeAhead      = "tape_ahead" // an abandon was refused: the tape moved, or no head was recorded

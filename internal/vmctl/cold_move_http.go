@@ -217,7 +217,25 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 	writeMoveResult(w, rc, err)
 }
 
-// HandleColdMovesStuck (stub of the test commit).
+// HandleColdMovesStuck lists the rows that need an operator (a stuck mark, a
+// recovering row, a moving row whose process died; never a healthy move in flight):
+// the stuck-move alert names them. Internal callers only.
 func (h *Handler) HandleColdMovesStuck(w http.ResponseWriter, r *http.Request) {
-	writeVMCTLJSON(w, http.StatusOK, map[string]any{"stuck": []any{}})
+	if r.Method != http.MethodGet {
+		writeVMCTLJSON(w, http.StatusMethodNotAllowed, vmctlErrorResponse{Error: "method not allowed"})
+		return
+	}
+	if !isInternalCaller(r) || placement.Relayed(r) {
+		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "vmctl control endpoints are not publicly accessible"})
+		return
+	}
+	if h.mover == nil {
+		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: "cold moves are unavailable: this vmctl is not the home"})
+		return
+	}
+	rows := h.mover.StuckMoves(r.Context())
+	if rows == nil {
+		rows = []placement.Placement{}
+	}
+	writeVMCTLJSON(w, http.StatusOK, map[string]any{"stuck": rows, "count": len(rows)})
 }

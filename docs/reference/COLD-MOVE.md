@@ -96,6 +96,33 @@ Check (all of them):
 **If it stops.** The answer says which step; the row says `stuck`. Read it, then
 decide (next section). Nothing here undoes anything.
 
+## The relayed identity: bind, release, and the stuck-move alert
+
+A computer on a site reaches home as the pair (site, guest address); home knows the
+pair only because the mover binds it (`placement.Store.BindSiteGuest`).
+- **Bind.** The site's status reports `guest_address` once the guest runs. The mover
+  binds it the moment the target's start returns, before the guest is healthy (the
+  site allocates the address inside the start, so allocate, bind, boot cannot be
+  split without a guest release; the guest's boot retries anyway: its bootstrap has a
+  30 minute context and a transient failure restarts the boot). The `bind` step runs
+  again after the start is verified (idempotent for the same computer, epoch and
+  address; a different address at the same epoch replaces the old one) and before the
+  completion. A move to home binds nothing. The restarted source of an abandon on a
+  site is bound again after its start.
+- **Refused.** `address_held` (another computer that still serves the site holds the
+  address) and `address_refused` (see the table) are stuck kinds on the moving row;
+  the one exit of each is `resume`.
+- **Release.** A computer about to be stopped on a site is released from its address
+  FIRST, then stopped (a failed release leaves it running and unbound; resume retries
+  it). An abandon releases the target's binding once the target is proven down. Until
+  a release succeeds a successor's bind is refused (`address_held`), never merged.
+- **The alert.** `go-choir-cold-move-stuck.service` (a oneshot on a one-minute timer)
+  reads vmctl's `/health` `cold_move_stuck` and fails while it is above zero, naming
+  the computers and stuck kinds from `/internal/vmctl/cold-moves/stuck` in its log;
+  the host alert sweep mails a failed unit. An unreachable vmctl keeps the previous
+  result (state file under the unit's StateDirectory); a health answer that cannot be
+  parsed fails the unit. Read it with `journalctl -u go-choir-cold-move-stuck`.
+
 ## Stuck: read the row, then resume or abandon
 
 ```
@@ -118,7 +145,8 @@ was expected` means the row changed under you: read it again.
 | `failed@abandon-no-head` | moving | an abandon was refused because the move recorded no tape head (nothing is known to have appended) | the row's reason | `resume` (go forward) |
 | `diverged@abandon` | recovering | the target appended after it was fenced, after the claim; the source is NOT restarted | read the heads | none the mover offers. STOP: this needs the lead and the owner. Collect: `GET .../move` (the row and the receipt), the tape heads (the row's `head:` and corpusd's now), the target's image status (`/internal/site/status`) and the logs of both vmctls |
 | `abandoning@unknown` | recovering | a recovering row with no mark was found at start and backfilled (nothing but the mover writes `recovering`, so this is not expected) | the row, the receipts, the log line `recovering row(s) had no mark` | none the mover offers. STOP: fetch the lead |
-| `address_held@bind` | moving | the target site's guest address is bound to another computer that still holds it | `placement` site_guests (who holds the address on the target) | `resume` after the holder is stopped, moved or released (it binds and completes) |
+| `address_held@start` or `address_held@bind` | moving | the target site's guest address is bound to another computer that still holds it | `placement` site_guests (who holds the address on the target) | `resume` after the holder is stopped, moved or released (it binds and completes) |
+| `address_refused@start` or `address_refused@bind` | moving | the site reported a guest address home will not bind: not canonical, loopback, unspecified, multicast, link-local, or outside the guest pools the site row declares (`capacity` `{"guest_pools": [...]}`) | the site's `/internal/site/status` `guest_address` and the site row | `resume` once the site reports a proper address |
 | `abandoning@restart` | placed on the source | the image is back and the row is placed, but the source did not start (or the act died first) | the source's status | `abandon` again (a fresh `move` is refused with that instruction) |
 | `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
 

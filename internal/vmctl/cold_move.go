@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"log"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +82,8 @@ var (
 	// ErrSupersedePending: the move is done; marking the source image is not (a
 	// result, not a failure of the move: resume finishes it).
 	ErrSupersedePending = errors.New("the move is done but the source image is not marked superseded: resume finishes it")
+	// ErrAddressRefused: the site reported a guest address home will not bind.
+	ErrAddressRefused = errors.New("the guest address the site reports is not one home will bind")
 	// ErrMoveBusy: another act (in this process or another) holds the computer.
 	ErrMoveBusy = errors.New("a move act is running for this computer")
 	// ErrLockLost: the act's lock connection died; the act stopped.
@@ -868,6 +873,15 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 	// hold: the intent first (a crash after it leaves a row that says what to
 	// look for), then ONE host operation under the source's gate.
 	if err := r.step(StepHold, func() (string, error) {
+		// A computer about to be stopped on a site is released from its address FIRST:
+		// a release that fails leaves it running and unbound (fails closed), where a
+		// release after the stop could leave an address the site may hand to a
+		// successor still bound to a stopped computer.
+		if r.rc.Source != placement.HomeSiteID {
+			if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
+				return "", fmt.Errorf("release the guest address before the stop: %w", err)
+			}
+		}
 		img, err := r.src.QuiesceAndHold(ctx, r.c, p.Epoch, p.Epoch+1, r.req.AllowBusy)
 		if err != nil {
 			if errors.Is(err, ErrComputerBusy) {
@@ -878,13 +892,6 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 			return "", err
 		}
 		r.rc.ImageBytes = img.Size
-		// A computer stopped on a site with no placement change is no longer reachable
-		// by its address (R1): its bindings go with the stop.
-		if r.rc.Source != placement.HomeSiteID {
-			if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
-				return "", fmt.Errorf("release the guest address of the stopped computer: %w", err)
-			}
-		}
 		return "", nil
 	}); err != nil {
 		if errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrRowChanged) {
@@ -985,7 +992,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		return MoveReceipt{}, err
 	}
 	if err := r.step(StepStart, func() (string, error) { return r.startTarget(ctx, p) }); err != nil {
-		return r.stop(ctx, StepStart, err)
+		return r.stopBind(ctx, StepStart, err)
 	}
 	if err := r.ours(ctx); err != nil {
 		return MoveReceipt{}, err
@@ -997,10 +1004,7 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 		return MoveReceipt{}, err
 	}
 	if err := r.step(StepBind, func() (string, error) { return r.bindGuest(ctx, p) }); err != nil {
-		if errors.Is(err, placement.ErrAddressHeld) {
-			return r.stopKind(ctx, StepBind, err, placement.StuckAddressHeld)
-		}
-		return r.stop(ctx, StepBind, err)
+		return r.stopBind(ctx, StepBind, err)
 	}
 	if err := r.ours(ctx); err != nil {
 		return MoveReceipt{}, err
@@ -1170,6 +1174,15 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 			}
 			r.rc.Warnings = append(r.rc.Warnings, "the target started but its start record was not saved: "+err.Error())
 		}
+	}
+	// The guest is running and does not yet have a bound address: home binds it NOW,
+	// before the guest is healthy and before anything else, because the guest's
+	// address-only calls to home are refused until it does. (The site allocates the
+	// address inside the start, so allocate-bind-boot cannot be split without a guest
+	// release; the guest also retries: bootstrapCtx 30 minutes, autoputer/run.go:341,
+	// boot.retryf restarts the boot, boot_refusal.go:122.)
+	if _, err := r.bindGuest(ctx, p); err != nil {
+		return "", err
 	}
 	end := m.now().Add(m.healthDeadline())
 	for {
@@ -1472,6 +1485,42 @@ func (r *moveRun) bindGuest(ctx context.Context, p placement.Placement) (string,
 	return "", r.bindGuestAt(ctx, r.rc.Target, p.Epoch)
 }
 
+// stopBind is stop with the kind a refused bind carries: address_held (another
+// computer holds the address) and address_refused (not a guest address) each have
+// one exit, resume.
+func (r *moveRun) stopBind(ctx context.Context, step string, err error) (MoveReceipt, error) {
+	switch {
+	case errors.Is(err, placement.ErrAddressHeld):
+		return r.stopKind(ctx, step, err, placement.StuckAddressHeld)
+	case errors.Is(err, ErrAddressRefused):
+		return r.stopKind(ctx, step, err, placement.StuckAddressRefused)
+	}
+	return r.stop(ctx, step, err)
+}
+
+// checkGuestAddress is the hygiene of a reported address: canonical, an IP that a
+// guest can have (not loopback, unspecified, multicast or link-local), and inside the
+// site's declared guest pools when its row declares any (capacity {"guest_pools": [...]}).
+func checkGuestAddress(site placement.Site, addr string) (string, error) {
+	canon, ok := guestident.CanonicalAddress(addr)
+	ip := net.ParseIP(canon)
+	if !ok || ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+		return "", fmt.Errorf("%w: %q is not a guest address", ErrAddressRefused, addr)
+	}
+	var capacity struct {
+		GuestPools []string `json:"guest_pools"`
+	}
+	if strings.TrimSpace(site.Capacity) != "" && json.Unmarshal([]byte(site.Capacity), &capacity) == nil && len(capacity.GuestPools) > 0 {
+		for _, cidr := range capacity.GuestPools {
+			if _, n, err := net.ParseCIDR(cidr); err == nil && n.Contains(ip) {
+				return canon, nil
+			}
+		}
+		return "", fmt.Errorf("%w: %s is outside the guest pools of site %s", ErrAddressRefused, canon, site.ID)
+	}
+	return canon, nil
+}
+
 // bindGuestAt reads the guest address the site reports and binds it at epoch. A
 // source that is home binds nothing.
 func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) error {
@@ -1482,13 +1531,33 @@ func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) err
 	if site == r.rc.Source {
 		ep = r.src
 	}
-	st, err := ep.Status(ctx, r.c, epoch)
-	if err != nil {
-		return fmt.Errorf("the site's status cannot be read: %w", err)
+	// The guest may not have its address yet the instant its start returns: wait for
+	// it, bounded.
+	var st EndpointStatus
+	var err error
+	for i := 0; i < 120; i++ {
+		st, err = ep.Status(ctx, r.c, epoch)
+		if err != nil {
+			return fmt.Errorf("the site's status cannot be read: %w", err)
+		}
+		if st.Running && !st.Unknown && st.GuestAddress != "" {
+			break
+		}
+		if err := r.m.sleep(ctx, 250*time.Millisecond); err != nil {
+			return err
+		}
 	}
 	if st.Unknown || !st.Running || st.GuestAddress == "" {
 		return fmt.Errorf("the site %s reports no guest address for a running guest (running %v, unknown %v)", site, st.Running, st.Unknown)
 	}
-	return r.m.Store.BindSiteGuest(ctx, placement.SiteGuest{SiteID: site, Address: st.GuestAddress, ComputerID: r.c.ComputerID,
+	siteRow, err := r.m.Store.Site(ctx, site)
+	if err != nil {
+		return fmt.Errorf("read site %s: %w", site, err)
+	}
+	addr, err := checkGuestAddress(siteRow, st.GuestAddress)
+	if err != nil {
+		return err
+	}
+	return r.m.Store.BindSiteGuest(ctx, placement.SiteGuest{SiteID: site, Address: addr, ComputerID: r.c.ComputerID,
 		Epoch: epoch, UserID: r.c.OwnerID, DesktopID: r.c.DesktopID, VMID: r.c.VMID})
 }
