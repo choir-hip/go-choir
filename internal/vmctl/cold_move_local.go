@@ -30,7 +30,14 @@ type LocalEndpoint struct {
 
 	mu      sync.Mutex
 	started map[string]int64
+	// startMu holds one start of the mover at a time, across the permission, the
+	// image check and the resume.
+	startMu sync.Mutex
 }
+
+// ErrStartedNotRecorded: the computer started, and the record of the epoch it
+// started under could not be saved. The mover treats the target as running.
+var ErrStartedNotRecorded = errors.New("the computer started but the record of it was not saved")
 
 var _ MoveEndpoint = (*LocalEndpoint)(nil)
 
@@ -44,6 +51,8 @@ func NewLocalEndpoint(site string, r *OwnershipRegistry, stateFile string) *Loca
 			e.started = saved
 		}
 	}
+	// Whoever starts a moving computer here, the gate asks this for its image.
+	r.SetMoveStartVerifier(e.verifyMoveStart)
 	return e
 }
 
@@ -84,8 +93,11 @@ func (e *LocalEndpoint) Status(ctx context.Context, c MoveComputer, epoch int64)
 		st.Image = info
 	}
 	st.BootEpoch = own.Epoch
-	st.Running = own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded || e.managerTracks(own.VMID)
-	st.Healthy = own.State == VMStateActive && own.IsReady()
+	stateRunning := own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded
+	up, unknown := e.vmUp(own.VMID)
+	st.Running = stateRunning || up
+	st.Unknown = unknown && !st.Running
+	st.Healthy = own.State == VMStateActive && own.IsReady() && !st.Unknown
 	e.mu.Lock()
 	st.StartedAtMove = e.started[c.ComputerID]
 	e.mu.Unlock()
@@ -114,12 +126,25 @@ func (e *LocalEndpoint) Quiesce(ctx context.Context, c MoveComputer, epoch int64
 	return e.Images.Info(own.VMID)
 }
 
-// managerTracks: the manager still holds a VM the registry reads as stopped.
-func (e *LocalEndpoint) managerTracks(vmID string) bool {
+// vmUp is the same proof a site makes (vmUpState): the manager's table and the
+// host's process table together. A manager with no process table to consult
+// (only a test's) cannot prove anything: unknown.
+func (e *LocalEndpoint) vmUp(vmID string) (up, unknown bool) {
 	e.Registry.mu.RLock()
 	mgr := e.Registry.vmManager
 	e.Registry.mu.RUnlock()
-	return mgr != nil && mgr.GetVM(vmID) != nil
+	if mgr == nil {
+		return false, true
+	}
+	pc, ok := mgr.(vmProcessController)
+	return vmUpState(
+		func(id string) bool { return mgr.GetVM(id) != nil },
+		func() (map[string][]int, error) {
+			if !ok {
+				return nil, errors.New("the manager has no process table")
+			}
+			return pc.LiveFirecrackerVMs(), nil // nil: unreadable
+		}, vmID)
 }
 
 func (e *LocalEndpoint) stopped(c MoveComputer) (*VMOwnership, error) {
@@ -130,7 +155,7 @@ func (e *LocalEndpoint) stopped(c MoveComputer) (*VMOwnership, error) {
 	if own.State == VMStateActive || own.State == VMStateBooting || own.State == VMStateDegraded {
 		return nil, ErrImageBusy
 	}
-	if e.managerTracks(own.VMID) {
+	if up, unknown := e.vmUp(own.VMID); up || unknown {
 		return nil, ErrImageBusy
 	}
 	return own, nil
@@ -181,6 +206,8 @@ func (e *LocalEndpoint) Start(ctx context.Context, spec StartSpec) error {
 	if err != nil {
 		return err
 	}
+	e.startMu.Lock()
+	defer e.startMu.Unlock()
 	img, err := e.Images.Info(own.VMID)
 	if err != nil {
 		return err
@@ -201,7 +228,8 @@ func (e *LocalEndpoint) Start(ctx context.Context, spec StartSpec) error {
 		return err
 	}
 	// Recorded only for a start that happened: Status.StartedAtMove is what boot
-	// recovery trusts.
+	// recovery trusts. A record that cannot be saved is reported as that, and
+	// never as a failed start (the computer runs).
 	e.mu.Lock()
 	e.started[spec.Computer.ComputerID] = spec.PlacementEpoch
 	var werr error
@@ -210,13 +238,37 @@ func (e *LocalEndpoint) Start(ctx context.Context, spec StartSpec) error {
 	}
 	e.mu.Unlock()
 	if werr != nil {
-		return fmt.Errorf("the computer started but the record of its epoch was not saved: %w", werr)
+		return fmt.Errorf("%w: %v", ErrStartedNotRecorded, werr)
 	}
 	return nil
 }
 
-// Stop stops the computer and returns nil only when neither the registry nor
-// the manager still has it running.
+// verifyMoveStart is the image rule of a start of this host as the TARGET of a
+// move, asked by the gate (checkMoverStart) of whoever starts the computer
+// while the row says moving: present, not superseded, verified for exactly this
+// epoch.
+func (e *LocalEndpoint) verifyMoveStart(computerID string, epoch int64) error {
+	own := e.Registry.GetOwnershipByComputerID(computerID)
+	if own == nil {
+		return fmt.Errorf("home holds no ownership of computer %s", computerID)
+	}
+	img, err := e.Images.Info(own.VMID)
+	switch {
+	case err != nil:
+		return err
+	case !img.Present:
+		return fmt.Errorf("home holds no data image for the computer")
+	case img.Superseded:
+		return fmt.Errorf("the data image here is superseded")
+	case img.Epoch != epoch:
+		return fmt.Errorf("the data image was verified for placement epoch %d, not %d", img.Epoch, epoch)
+	}
+	return nil
+}
+
+// Stop stops the computer and returns nil only when the registry, the manager
+// AND the host's process table agree it is not running (the same proof as a
+// site's).
 func (e *LocalEndpoint) Stop(ctx context.Context, c MoveComputer, epoch int64) error {
 	own, err := e.own(c)
 	if err != nil {
@@ -228,11 +280,8 @@ func (e *LocalEndpoint) Stop(ctx context.Context, c MoveComputer, epoch int64) e
 	if cur := e.Registry.GetOwnershipByVMID(own.VMID); cur != nil && (cur.State == VMStateActive || cur.State == VMStateBooting || cur.State == VMStateDegraded) {
 		return fmt.Errorf("%w: the registry still reads %s", errNotProvenDown, cur.State)
 	}
-	e.Registry.mu.RLock()
-	mgr := e.Registry.vmManager
-	e.Registry.mu.RUnlock()
-	if mgr != nil && mgr.GetVM(own.VMID) != nil {
-		return fmt.Errorf("%w: the manager still tracks it", errNotProvenDown)
+	if up, unknown := e.vmUp(own.VMID); up || unknown {
+		return errNotProvenDown
 	}
 	return nil
 }
@@ -336,4 +385,29 @@ func (f FileReceipts) Load(computerID string) (MoveReceipt, bool, error) {
 		return MoveReceipt{}, false, err
 	}
 	return r, true, nil
+}
+
+// List reads the latest receipt of every computer (the <computer>.json files,
+// not the per-move archive <computer>.<move>.json).
+func (f FileReceipts) List() ([]MoveReceipt, error) {
+	entries, err := os.ReadDir(f.Dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []MoveReceipt
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.Count(name, ".") != 1 {
+			continue
+		}
+		var rc MoveReceipt
+		if err := readJSON(filepath.Join(f.Dir, name), &rc); err != nil {
+			return nil, fmt.Errorf("receipt %s: %w", name, err)
+		}
+		out = append(out, rc)
+	}
+	return out, nil
 }

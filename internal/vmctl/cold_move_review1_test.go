@@ -539,23 +539,19 @@ func TestStopKillsASurvivorConfirmsItAndForbidsAnyStartAtThatEpoch(t *testing.T)
 	}
 }
 
-func TestSiteReconcileReadoptsWhatItStartedKillsWhatItCannotAndLeavesStrangersAlone(t *testing.T) {
+func TestSiteReconcileReadoptsWhatItStartedAndNeverKillsWhatItCannotAdopt(t *testing.T) {
 	f := newSiteFixture(t)
 	f.ctl.st.VMs["vm-ours"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-ours", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
-	f.ctl.st.VMs["vm-nourl"] = &siteVMRecord{ComputerID: "c2", VMID: "vm-nourl", PlacementEpoch: 2, BootEpoch: 5, Phase: "starting"}
-	f.host.orphans["vm-ours"], f.host.orphans["vm-nourl"], f.host.orphans["vm-stranger"] = true, true, true
+	f.host.orphans["vm-ours"], f.host.orphans["vm-stranger"] = true, true
 	lines := strings.Join(f.ctl.Reconcile(), "\n")
 	if len(f.host.reattach) != 1 || f.host.reattach[0] != "vm-ours" || f.host.GetVM("vm-ours") == nil {
 		t.Fatalf("reattached %v:\n%s", f.host.reattach, lines)
 	}
-	if f.host.orphans["vm-nourl"] {
-		t.Fatalf("a survivor with no way back was not killed:\n%s", lines)
-	}
 	if !f.host.orphans["vm-stranger"] || !strings.Contains(lines, "vm-stranger") || !strings.Contains(lines, "unproven") {
 		t.Fatalf("a stranger was touched or not reported:\n%s", lines)
 	}
-	if f.host.bootCount() != 0 {
-		t.Fatal("reconcile booted a VM")
+	if len(f.host.reaped) != 0 || f.host.bootCount() != 0 {
+		t.Fatalf("reconcile killed %v or booted %d", f.host.reaped, f.host.bootCount())
 	}
 }
 
@@ -573,9 +569,9 @@ func TestAStateWriteThatFailsFailsTheOperation(t *testing.T) {
 
 func TestAnInstructionIssuedBeforeTheSiteStartedIsRefused(t *testing.T) {
 	f := newSiteFixture(t)
-	f.ctl.cfg.Verifier.NotBefore = time.Now()
+	f.ctl.cfg.Verifier.NotBefore = time.Now().Add(-time.Minute)
 	old := NewInstructionSigner(f.signer.key)
-	old.now = func() time.Time { return time.Now().Add(-5 * time.Second) }
+	old.now = func() time.Time { return time.Now().Add(-50 * time.Second) }
 	if status, _ := f.call("GET", "/internal/site/status?vm_id=vm1", "", func(r *http.Request) {
 		_ = old.Sign(r, "status", "c1", 2, "node-a", nil)
 	}); status != http.StatusUnauthorized {
@@ -731,7 +727,12 @@ func TestACrashBetweenTheTwoRenamesOfTheInstallIsFinishedNotLeftWithoutAnImage(t
 	}
 	new := []byte("wxyz")
 	s.WriteChunk("v", 2, 4, 0, new, false, 0)
-	installCrashHook = func(point string) error { return errCrashed }
+	installCrashHook = func(point string) error {
+		if point == "aside" {
+			return errCrashed
+		}
+		return nil
+	}
 	err := s.Finish("v", 2, 4, fileSumOf(new))
 	installCrashHook = nil
 	if !errors.Is(err, errCrashed) {
@@ -793,6 +794,7 @@ func TestHomeAsTargetStartsOnlyTheVerifiedImageOfThisEpochAndOnlyByTheMover(t *t
 		t.Fatal(err)
 	}
 	e := &LocalEndpoint{Site: placement.HomeSiteID, Registry: f.reg, Images: newImageStore(t.TempDir()), Marker: fakeMarker{}, started: map[string]int64{}}
+	f.reg.SetMoveStartVerifier(e.verifyMoveStart)
 	c := MoveComputer{ComputerID: id, VMID: own.VMID}
 	spec := StartSpec{Computer: c, PlacementEpoch: 3, Site: placement.HomeSiteID, BootEpoch: 2}
 

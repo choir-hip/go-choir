@@ -92,7 +92,7 @@ func runSiteMode(siteID string) {
 		log.Fatalf("vmctl (site): %v", err)
 	}
 	for _, line := range ctl.Reconcile() {
-		log.Printf("vmctl (site %s): reconcile: %s", siteID, line)
+		log.Printf("<3>vmctl (site %s): ERROR reconcile: %s", siteID, line)
 	}
 	s := server.NewServer("vmctl", port)
 	ctl.RegisterSiteRoutes(s)

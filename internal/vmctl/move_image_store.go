@@ -88,23 +88,33 @@ func writeJSONAtomic(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// A name of its own per write: two writers of one path (a live move and a
+	// retry, two processes) never share a temp file.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(raw); err != nil {
+	tmp := f.Name()
+	fail := func(err error) error {
 		f.Close()
+		_ = os.Remove(tmp)
 		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		return fail(err)
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
+		return fail(err)
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func readJSON(path string, v any) error {
@@ -122,8 +132,11 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 		return ImageInfo{}, err
 	}
 	s.mu.Lock()
-	s.recoverInstallLocked(dir)
+	rerr := s.recoverInstallLocked(dir)
 	s.mu.Unlock()
+	if rerr != nil {
+		return ImageInfo{}, fmt.Errorf("the image install did not finish: %w", rerr)
+	}
 	st, err := os.Stat(filepath.Join(dir, imageFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return ImageInfo{}, nil
@@ -286,7 +299,9 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 	if err != nil {
 		return err
 	}
-	s.recoverInstallLocked(dir)
+	if err := s.recoverInstallLocked(dir); err != nil {
+		return fmt.Errorf("the image install did not finish: %w", err)
+	}
 	var st incomingState
 	if err := readJSON(filepath.Join(dir, incomingMeta), &st); err != nil || st.Epoch != epoch || st.Size != size || st.Received != size {
 		// A finish that is repeated after it succeeded is a success.
@@ -320,10 +335,10 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	// The install is two renames (the live image aside, the verified one in),
-	// so the intent is written first with the verified marker's content: a
-	// crash between them is finished by recoverInstallLocked, never left as a
-	// directory with no live image.
+	// The install is two renames (the live image aside, the verified one in), so
+	// the intent is written first and every step looks at what is on disk before
+	// it acts: a crash at any point is finished by recoverInstallLocked without
+	// ever renaming the new image over the preserved old one.
 	old := ""
 	if _, err := os.Stat(filepath.Join(dir, imageFile)); err == nil {
 		old = fmt.Sprintf("%s.superseded-%d", imageFile, epoch)
@@ -331,12 +346,18 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 		if readJSON(filepath.Join(dir, supersededMeta), &sup) == nil && sup.Epoch > 0 {
 			old = fmt.Sprintf("%s.superseded-%d", imageFile, sup.Epoch)
 		}
+		if _, err := os.Stat(filepath.Join(dir, old)); err == nil {
+			return fmt.Errorf("the name %s for the previous image is taken", old)
+		}
 	}
 	in := installState{Epoch: epoch, Size: size, SHA256: sha, Old: old}
 	if err := writeJSONAtomic(filepath.Join(dir, installMeta), in); err != nil {
 		return err
 	}
-	return s.completeInstallLocked(dir, in)
+	if err := installCrash("intent"); err != nil {
+		return err
+	}
+	return s.installLocked(dir, in)
 }
 
 // installState is the intent of an install in progress.
@@ -347,65 +368,94 @@ type installState struct {
 	Old    string `json:"old,omitempty"` // where the previous live image goes
 }
 
-// installCrashHook is a crash point for tests (named "aside": after the live
-// image was moved away, before the verified one is moved in).
+// installCrashHook is a crash point for tests, called after each step of the
+// install with its name: intent, aside, installed, verified.
 var installCrashHook func(point string) error
 
-func (s *imageStore) completeInstallLocked(dir string, in installState) error {
-	live, incoming := filepath.Join(dir, imageFile), filepath.Join(dir, incomingFile)
-	if in.Old != "" {
-		if _, err := os.Stat(live); err == nil {
-			if err := os.Rename(live, filepath.Join(dir, in.Old)); err != nil {
-				return err
-			}
-			_ = os.Remove(filepath.Join(dir, supersededMeta))
-		}
-	}
+func installCrash(point string) error {
 	if installCrashHook != nil {
-		if err := installCrashHook("aside"); err != nil {
-			return err
-		}
+		return installCrashHook(point)
 	}
-	if _, err := os.Stat(incoming); err == nil {
-		if err := os.Rename(incoming, live); err != nil {
-			return err
-		}
-	}
-	_ = os.Remove(filepath.Join(dir, incomingMeta))
-	if err := writeJSONAtomic(filepath.Join(dir, verifiedMeta), verifiedState{Epoch: in.Epoch, Size: in.Size, SHA256: in.SHA256}); err != nil {
-		return err
-	}
-	_ = os.Remove(filepath.Join(dir, installMeta))
-	syncDir(dir)
 	return nil
 }
 
-// recoverInstallLocked finishes an install a crash cut short. With the intent
-// on disk and the verified image either still incoming or already live, the
-// install is completed; with the intent but nothing renamed yet, it is
-// dropped (Finish runs again from the incoming image).
-func (s *imageStore) recoverInstallLocked(dir string) {
-	var in installState
-	if readJSON(filepath.Join(dir, installMeta), &in) != nil {
-		return
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// installLocked runs the steps of an install that has its intent on disk, each
+// only if what it does is not already done.
+func (s *imageStore) installLocked(dir string, in installState) error {
+	live, incoming := filepath.Join(dir, imageFile), filepath.Join(dir, incomingFile)
+	if exists(incoming) {
+		if in.Old != "" && exists(live) {
+			if err := os.Rename(live, filepath.Join(dir, in.Old)); err != nil {
+				return err
+			}
+			if err := os.Remove(filepath.Join(dir, supersededMeta)); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("clear the superseded marker: %w", err)
+			}
+		}
+		if err := installCrash("aside"); err != nil {
+			return err
+		}
+		if err := os.Rename(incoming, live); err != nil {
+			return err
+		}
+	} else {
+		// Resumed after the rename: the live image must be the verified one.
+		if !exists(live) {
+			return fmt.Errorf("the install of epoch %d has neither an incoming nor a live image", in.Epoch)
+		}
+		got, err := fileSHA256(live)
+		if err != nil {
+			return err
+		}
+		if got != in.SHA256 {
+			return fmt.Errorf("the live image is not the verified image of epoch %d", in.Epoch)
+		}
 	}
-	_, liveErr := os.Stat(filepath.Join(dir, imageFile))
-	_, incErr := os.Stat(filepath.Join(dir, incomingFile))
-	switch {
-	case incErr == nil && liveErr != nil: // the live image was moved aside, the new one not yet in
-		_ = s.completeInstallLocked(dir, in)
-	case incErr != nil && liveErr == nil: // both renames done, the marker not written
-		_ = s.completeInstallLocked(dir, in)
-	default: // intent only: nothing moved yet
-		_ = os.Remove(filepath.Join(dir, installMeta))
+	if err := installCrash("installed"); err != nil {
+		return err
 	}
+	if err := os.Remove(filepath.Join(dir, incomingMeta)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := writeJSONAtomic(filepath.Join(dir, verifiedMeta), verifiedState{Epoch: in.Epoch, Size: in.Size, SHA256: in.SHA256}); err != nil {
+		return err
+	}
+	if err := installCrash("verified"); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, installMeta)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return syncDir(dir)
 }
 
-func syncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+// recoverInstallLocked finishes an install a crash cut short, and returns what
+// stopped it. With the intent on disk and both the live and the incoming image
+// present, nothing was moved: the intent is dropped and Finish runs again.
+// Otherwise the install continues from what is there.
+func (s *imageStore) recoverInstallLocked(dir string) error {
+	var in installState
+	if readJSON(filepath.Join(dir, installMeta), &in) != nil {
+		return nil
 	}
+	if exists(filepath.Join(dir, imageFile)) && exists(filepath.Join(dir, incomingFile)) {
+		return os.Remove(filepath.Join(dir, installMeta))
+	}
+	return s.installLocked(dir, in)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if err := d.Sync(); err != nil {
+		d.Close()
+		return err
+	}
+	return d.Close()
 }
 
 // Supersede marks the live image as left behind by the move of the given

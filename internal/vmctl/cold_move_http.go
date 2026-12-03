@@ -124,3 +124,10 @@ func (m *Mover) InFlight(computerID string) bool {
 	defer m.mu.Unlock()
 	return m.inflight[computerID]
 }
+
+func (h *Handler) coldMoveStuck() int {
+	if h.mover == nil {
+		return 0
+	}
+	return len(h.mover.StuckMoves())
+}

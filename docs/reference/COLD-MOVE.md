@@ -42,6 +42,24 @@ site id is `node-b`, or it has no site id and holds the control database (Node B
 today: `choirSite.siteId = null` and `CHOIR_PG_CONTROL_DSN` set), so Node B stays
 home with no host change and an unset or mistyped id on a site is a site.
 
+## Stuck, by kind: what shows, what retries it, what you do
+
+A stuck move is loud: a log line at error priority (`<3>COLD-MOVE-STUCK
+computer=... kind=...`), `cold_move_stuck` (a count) in vmctl's `/health`, and
+the receipt (`GET .../move`: `outcome: stuck`, `stuck_kind`). It is retried: a
+resolver runs every minute, for every computer at once, and a stuck kind clears
+with no restart of vmctl as soon as its cause does. The host alert sweep
+(`scripts/node-b-host-alerts`) reads failed units, payments and the drive copy,
+not vmctl's journal or health: it does NOT see this yet (a follow-up: a
+oneshot that fails while `/health` reports `cold_move_stuck` above zero).
+
+| `stuck_kind` | The row | What it means | The resolver | You, if it does not clear |
+| --- | --- | --- | --- | --- |
+| `target_unproven` | `moving` | the target cannot be read, cannot say, or is booting | asks again; forward if it runs healthily at the epoch, rollback if proven down | make the site answer (its vmctl, the tunnel); if its process table is unreadable, fix that; never edit the row |
+| `complete_pending` | `moving` | the target runs the computer and the completion cannot be written | retries the completion (the target is never stopped for this) | fix the control database or the gateway |
+| `ack_pending` | `placed` on the source | the rollback is written, the target is down, the gateway has not acknowledged the epoch | pushes the epoch again, then restarts the source | start the gateway; the source restarts by itself |
+| `source_down` | `placed` on the source | the source could not be restarted, or could not be proven not running | restarts it once the endpoint says it is not running | find the process the host cannot account for (`LiveFirecrackerVMs` unreadable, an untracked Firecracker): stop it by a signed stop instruction (site) or `/internal/vmctl/stop` (home), then it restarts |
+
 ## Before the first move (the lead, once)
 
 1. A site key pair. On home: `openssl genpkey -algorithm ed25519 -out home-instruction.key`
