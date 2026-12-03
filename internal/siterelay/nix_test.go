@@ -63,7 +63,13 @@ func TestSeamModuleLeavesTheHostFirewallAlone(t *testing.T) {
 	// would restart it on a switch and open ports for every interface.
 	m := read(t, "nix/choir-site-seam.nix")
 	code := stripNixComments(m)
-	for _, banned := range []string{"networking.firewall", "allowedUDPPorts", "allowedTCPPorts", "openFirewall", "trustedInterfaces", "allowedTCPPortRanges", "extraCommands"} {
+	// The one declaration it makes is for a host whose firewall is native
+	// nftables, where an accept in another table cannot open a port: the
+	// peer's UDP and the guests' relay ports, as extra input rules.
+	if n := strings.Count(code, "networking.firewall.extraInputRules"); n != 1 {
+		t.Errorf("networking.firewall.extraInputRules appears %d times, want the one nftables block", n)
+	}
+	for _, banned := range []string{"networking.firewall.interfaces", "networking.firewall.allowed", "networking.firewall.trusted", "networking.firewall.extraCommands", "networking.firewall.enable", "allowedUDPPorts", "allowedTCPPorts", "openFirewall", "trustedInterfaces", "allowedTCPPortRanges", "extraCommands"} {
 		if strings.Contains(code, banned) {
 			t.Errorf("choir-site-seam.nix sets %q: the host firewall is not this module's", banned)
 		}
@@ -395,7 +401,6 @@ func TestSeamUnitsStateTheirUserFamiliesAndOrdering(t *testing.T) {
 		`User = "root";`,
 		`RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];`,
 		`if [ "$(id -u)" != 0 ]`,
-		`assertion = !config.networking.nftables.enable;`,
 		`requires = [ "wireguard-${ifName}.service" "go-choir-tunnel-rules.service" ] ++ cfg.ingress.requires;`,
 		`wants = [ "go-choir-tunnel-rules.service" ];`,
 		`startLimitIntervalSec = 0;`,
@@ -417,6 +422,39 @@ func TestTunnelBlockIsOutsideTheGuestPools(t *testing.T) {
 			if !strings.Contains(code, a) || strings.Contains(a, pool) {
 				t.Errorf("tunnel default %s is not outside the guest pool %s", a, pool)
 			}
+		}
+	}
+}
+
+func TestTunnelRulesOnAnNftablesHostTouchOnlyThePeer(t *testing.T) {
+	dir := setupStubs(t)
+	os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("PEERKEY=\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "peer-endpoint"), []byte("192.0.2.1:51871\n"), 0o600)
+	env := map[string]string{"SEAM_FIREWALL": "none", "SEAM_INGRESS_PORTS": "", "SEAM_PEER_ADDR": "10.66.0.1", "SEAM_LOCAL_ADDR": "10.66.0.2"}
+	runRules(t, dir, env, "start")
+	runRules(t, dir, env, "stop")
+	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	if strings.Contains(string(calls), "iptables") {
+		t.Errorf("an nftables host's rules unit called iptables:\n%s", calls)
+	}
+	if !strings.Contains(string(calls), "wg set wg-test peer PEERKEY= allowed-ips 10.66.0.1/32 endpoint 192.0.2.1:51871") {
+		t.Errorf("the peer was not configured:\n%s", calls)
+	}
+}
+
+func TestNftablesBlockDeclaresTheFenceAndTheGuestPorts(t *testing.T) {
+	code := stripNixComments(read(t, "nix/choir-site-seam.nix"))
+	for _, want := range []string{
+		`ip saddr ${toString cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept`,
+		`iifname "vm-*" ip daddr 127.0.0.1 tcp dport { ${csv ports} } accept`,
+		`iifname "${ifName}" ct state established,related accept`,
+		`iifname "${ifName}" drop`,
+		`oifname "${ifName}" drop`,
+		`assertion = !(nft && isHome);`,
+		`SEAM_FIREWALL=${if nft then "none" else "iptables"}`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("the nftables block lacks %q", want)
 		}
 	}
 }

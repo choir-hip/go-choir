@@ -80,6 +80,8 @@ let
     doCheck = false; # tests run in CI (internal/siterelay)
   };
 
+  nft = config.networking.nftables.enable;
+
   rules = pkgs.writeShellScript "go-choir-site-tunnel-rules" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils ]}:$PATH
     # iptables and wg need root with CAP_NET_ADMIN: refuse to run as anyone else.
@@ -89,6 +91,7 @@ let
     fi
     export SEAM_IPTABLES=${pkgs.iptables}/bin/iptables
     export SEAM_WG=${pkgs.wireguard-tools}/bin/wg
+    export SEAM_FIREWALL=${if nft then "none" else "iptables"}
     export SEAM_IF=${ifName}
     export SEAM_PORT=${toString cfg.listenPort}
     export SEAM_PEER_ADDR=${peerAddr}
@@ -138,6 +141,17 @@ in
       default = "/etc/choir/tunnel";
       description = "Where the operator puts peer-public-key and peer-endpoint (data on the host, never in a repository).";
     };
+    peerPublicAddress = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        The other host's IPv4 address on the internet. Required on a host whose
+        firewall is native nftables (Node A): its tunnel UDP admission is a
+        static rule, so the address comes from that host's private repository.
+        On an iptables host (Node B) it is not used: the address is read from
+        the peer-endpoint file when the rules unit starts.
+      '';
+    };
     go = lib.mkOption {
       type = lib.types.package;
       default = pkgs.go;
@@ -181,11 +195,12 @@ in
 
       assertions = [
         {
-          # The rules unit speaks iptables; with a native nftables ruleset
-          # the host's firewall would sit on a different hook and the
-          # tunnel would be silently closed.
-          assertion = !config.networking.nftables.enable;
-          message = "choirSeam: the tunnel rules are iptables rules; networking.nftables.enable must be off on this host.";
+          assertion = !(nft && isHome);
+          message = "choirSeam: a home host on a native nftables firewall is not supported (home is Node B, on iptables).";
+        }
+        {
+          assertion = !nft || (cfg.peerPublicAddress != null && builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+" cfg.peerPublicAddress != null);
+          message = "choirSeam: on an nftables host choirSeam.peerPublicAddress (the other host's IPv4 address) must be set, from the host's private configuration.";
         }
         {
           assertion = !(lib.hasPrefix "vm-" ifName);
@@ -293,6 +308,33 @@ in
         };
       };
     }
+
+    # A site whose firewall is native nftables (Node A). The NixOS nft firewall
+    # drops by policy in its own table, and an accept in another table does not
+    # override it, so what the tunnel and the relay need open is declared in
+    # that firewall's own input rules, and the fence (what the tunnel may not
+    # do) in a table of its own, where a drop is final.
+    (lib.mkIf nft {
+      networking.firewall.extraInputRules = ''
+        ip saddr ${toString cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept comment "go-choir tunnel peer"
+        iifname "vm-*" ip daddr 127.0.0.1 tcp dport { ${csv ports} } accept comment "guests reach the home relay"
+      '';
+      networking.nftables.tables.choir-tunnel = {
+        family = "inet";
+        content = ''
+          chain input {
+            type filter hook input priority filter - 1; policy accept;
+            iifname "${ifName}" ct state established,related accept
+            iifname "${ifName}" drop
+          }
+          chain forward {
+            type filter hook forward priority filter - 1; policy accept;
+            iifname "${ifName}" drop
+            oifname "${ifName}" drop
+          }
+        '';
+      };
+    })
 
     # Home: the ingress.
     (lib.mkIf isHome {
