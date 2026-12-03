@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS sites (
   arch VARCHAR(32) NOT NULL DEFAULT '',
   backend VARCHAR(32) NOT NULL DEFAULT '',
   capacity TEXT NOT NULL DEFAULT '{}',
+  endpoint TEXT NOT NULL DEFAULT '',
   last_heartbeat TIMESTAMPTZ NULL,
   state VARCHAR(16) NOT NULL,
   epoch BIGINT NOT NULL CHECK (epoch >= 1),
@@ -117,13 +118,17 @@ CREATE INDEX IF NOT EXISTS site_guests_computer ON site_guests (computer_id);`
 
 // Site is one row of `sites`.
 type Site struct {
-	ID            string     `json:"site_id"`
-	HostKeyID     string     `json:"host_key_id"`
-	Class         string     `json:"class"`
-	Roles         []string   `json:"roles"`
-	Arch          string     `json:"arch"`
-	Backend       string     `json:"backend"`
-	Capacity      string     `json:"capacity"`
+	ID        string   `json:"site_id"`
+	HostKeyID string   `json:"host_key_id"`
+	Class     string   `json:"class"`
+	Roles     []string `json:"roles"`
+	Arch      string   `json:"arch"`
+	Backend   string   `json:"backend"`
+	Capacity  string   `json:"capacity"`
+	// Endpoint is where home's vmctl reaches this site's vmctl (over the tunnel):
+	// read at the time of every move. Empty for home itself and for a site not yet
+	// enrolled with one.
+	Endpoint      string     `json:"endpoint"`
 	LastHeartbeat *time.Time `json:"last_heartbeat,omitempty"`
 	State         string     `json:"state"`
 	Epoch         int64      `json:"epoch"`
@@ -236,6 +241,17 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			return fmt.Errorf("placement: ensure schema: %w", err)
 		}
 	}
+	// A sites table from before enrolment has no endpoint column: add it (one
+	// catalog read at steady state, no DDL).
+	var hasEndpoint bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'sites'::regclass AND attname = 'endpoint' AND NOT attisdropped)`).Scan(&hasEndpoint); err != nil {
+		return fmt.Errorf("placement: read the sites endpoint column: %w", err)
+	}
+	if !hasEndpoint {
+		if err := s.ddl(ctx, `ALTER TABLE sites ADD COLUMN IF NOT EXISTS endpoint TEXT NOT NULL DEFAULT ''`, "42701"); err != nil {
+			return err
+		}
+	}
 	// The table is resolved by one rule, the search path, exactly as the CREATE does.
 	var colType sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'placements'::regclass AND attname = 'stuck' AND NOT attisdropped`).Scan(&colType)
@@ -299,14 +315,14 @@ func splitRoles(s string) []string {
 	return strings.Split(s, ",")
 }
 
-const siteColumns = `site_id, host_key_id, class, roles, arch, backend, capacity, last_heartbeat, state, epoch, updated_at`
+const siteColumns = `site_id, host_key_id, class, roles, arch, backend, capacity, endpoint, last_heartbeat, state, epoch, updated_at`
 
 func scanSite(row interface{ Scan(...any) error }) (Site, error) {
 	var site Site
 	var roles string
 	var beat sql.NullTime
 	if err := row.Scan(&site.ID, &site.HostKeyID, &site.Class, &roles, &site.Arch, &site.Backend,
-		&site.Capacity, &beat, &site.State, &site.Epoch, &site.UpdatedAt); err != nil {
+		&site.Capacity, &site.Endpoint, &beat, &site.State, &site.Epoch, &site.UpdatedAt); err != nil {
 		return Site{}, err
 	}
 	site.Roles = splitRoles(roles)

@@ -12,6 +12,9 @@
 #   SEAM_LOCAL_ADDR    this host's address inside the tunnel
 #   SEAM_INGRESS_PORTS home only: the TCP ports a site may reach, comma
 #                      separated; empty on a site
+#   SEAM_VMCTL_PORT    a site only, when its vmctl is reached over the tunnel: the
+#                      one TCP port home's tunnel address may reach on this
+#                      host's tunnel address; empty (default) is no TCP at all
 #   SEAM_FIREWALL      iptables, or none on a host whose firewall is native
 #                      nftables (the module then declares the fence in nft
 #                      and loads it with the host's rules, one transaction;
@@ -58,6 +61,12 @@
 set -eu
 
 ipt() { "$SEAM_IPTABLES" -w 5 "$@"; }
+
+# A port that is not a number would put a stranger's text in a rule.
+if [ -n "${SEAM_VMCTL_PORT:-}" ] && ! [[ $SEAM_VMCTL_PORT =~ ^[0-9]{1,5}$ ]]; then
+  echo "site-tunnel-rules: SEAM_VMCTL_PORT '$SEAM_VMCTL_PORT' is not a port" >&2
+  exit 1
+fi
 comment="go-choir-tunnel"
 chain="CHOIR-TUNNEL-IN"
 udp_chain="CHOIR-TUNNEL-UDP"
@@ -91,6 +100,9 @@ chain_in() {
       echo "-A $chain -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
       if [ -n "${SEAM_INGRESS_PORTS:-}" ]; then
         echo "-A $chain -s $SEAM_PEER_ADDR/32 -d $SEAM_LOCAL_ADDR/32 -p tcp -m multiport --dports $SEAM_INGRESS_PORTS -j ACCEPT"
+      fi
+      if [ -n "${SEAM_VMCTL_PORT:-}" ]; then
+        echo "-A $chain -s $SEAM_PEER_ADDR/32 -d $SEAM_LOCAL_ADDR/32 -p tcp -m tcp --dport $SEAM_VMCTL_PORT -j ACCEPT"
       fi
     fi
     echo "-A $chain -j DROP"

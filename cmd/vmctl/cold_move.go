@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -18,11 +17,13 @@ import (
 // (the host controller has already re-made the image holds); it resumes,
 // abandons and resolves nothing.
 //
-//	VMCTL_INSTRUCTION_KEY_FILE   home's Ed25519 key (PKCS#8 PEM) that signs instructions
-//	VMCTL_SITE_ENDPOINTS         site=URL pairs, comma separated (the sites' vmctl over the tunnel)
+//	choir-instruction-key (a systemd credential), or VMCTL_INSTRUCTION_KEY_FILE
+//	             home's Ed25519 key (PKCS#8 PEM) that signs instructions
 //
-// With no key or no endpoint for a site, a move to or from that site is
-// refused with that reason; the home's own host needs neither.
+// A site's endpoint is its row in `sites` (POST /internal/vmctl/sites), read at
+// the time of every move. With no key, or no endpoint for a site, a move to or
+// from that site is refused with that reason; the home's own host needs neither,
+// and a home with no site enrolled behaves as it did before this existed.
 func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *placement.Store, siteID string, hc *vmctl.HostController) {
 	if hc == nil {
 		log.Printf("<3>vmctl: cold move: not started (home has no host controller: its state file could not be read)")
@@ -35,7 +36,7 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 	local := vmctl.NewLocalEndpoint(siteID, registry, hc)
 
 	var signer *vmctl.InstructionSigner
-	if keyPath := strings.TrimSpace(os.Getenv("VMCTL_INSTRUCTION_KEY_FILE")); keyPath != "" {
+	if keyPath := instructionKeyPath(os.Getenv); keyPath != "" {
 		key, err := vmctl.LoadInstructionPrivateKey(keyPath)
 		if err != nil {
 			log.Printf("vmctl: cold move: instruction key not loaded (moves to other sites are refused): %v", err)
@@ -43,33 +44,16 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 			signer = vmctl.NewInstructionSigner(key)
 		}
 	}
-	endpoints := map[string]string{}
-	for _, pair := range strings.Split(os.Getenv("VMCTL_SITE_ENDPOINTS"), ",") {
-		if site, url, ok := strings.Cut(strings.TrimSpace(pair), "="); ok && site != "" && url != "" {
-			endpoints[strings.TrimSpace(site)] = strings.TrimSpace(url)
-		}
-	}
 	mover := &vmctl.Mover{
-		Ready:    hc.Degraded,
-		Store:    store,
-		Fence:    &vmctl.FenceClient{GatewayURL: os.Getenv("VMCTL_GATEWAY_URL"), CorpusdURL: os.Getenv("VMCTL_CORPUSD_URL")},
-		Tape:     vmctl.HTTPMoveTape{Reader: vmctl.HTTPRecoveryHeadReader{BaseURL: os.Getenv("VMCTL_CORPUSD_URL")}},
-		Minter:   vmctl.RegistryMinter{Registry: registry},
-		Receipts: vmctl.FileReceipts{Dir: filepath.Join(stateDir, "cold-moves")},
-		Computer: vmctl.RegistryComputers(registry),
-		Endpoints: func(id string) (vmctl.MoveEndpoint, error) {
-			if id == siteID {
-				return local, nil
-			}
-			if signer == nil {
-				return nil, fmt.Errorf("home holds no instruction key (VMCTL_INSTRUCTION_KEY_FILE)")
-			}
-			url, ok := endpoints[id]
-			if !ok {
-				return nil, fmt.Errorf("no endpoint is configured for site %s (VMCTL_SITE_ENDPOINTS)", id)
-			}
-			return &vmctl.SiteClient{Site: id, BaseURL: url, Signer: signer}, nil
-		},
+		Ready:       hc.Degraded,
+		Store:       store,
+		Fence:       &vmctl.FenceClient{GatewayURL: os.Getenv("VMCTL_GATEWAY_URL"), CorpusdURL: os.Getenv("VMCTL_CORPUSD_URL")},
+		Tape:        vmctl.HTTPMoveTape{Reader: vmctl.HTTPRecoveryHeadReader{BaseURL: os.Getenv("VMCTL_CORPUSD_URL")}},
+		Minter:      vmctl.RegistryMinter{Registry: registry},
+		Receipts:    vmctl.FileReceipts{Dir: filepath.Join(stateDir, "cold-moves")},
+		Computer:    vmctl.RegistryComputers(registry),
+		Endpoints:   vmctl.NewSiteEndpoints(store, siteID, local, signer),
+		HomeRelease: func() string { return currentGuestRelease(registry) },
 	}
 	h.SetMover(mover)
 	go func() {
@@ -77,4 +61,33 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 		defer cancel()
 		mover.ReportStuck(ctx)
 	}()
+}
+
+// instructionKeyPath is where home's instruction key is: the environment's
+// VMCTL_INSTRUCTION_KEY_FILE, else the systemd credential choir-instruction-key
+// when the unit has one. "" is no key.
+func instructionKeyPath(getenv func(string) string) string {
+	if p := strings.TrimSpace(getenv("VMCTL_INSTRUCTION_KEY_FILE")); p != "" {
+		return p
+	}
+	if dir := strings.TrimSpace(getenv("CREDENTIALS_DIRECTORY")); dir != "" {
+		p := filepath.Join(dir, "choir-instruction-key")
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// currentGuestRelease is the id of the release home cold boots computers on
+// ("" when the manager cannot say).
+func currentGuestRelease(registry *vmctl.OwnershipRegistry) string {
+	type reader interface {
+		CurrentGuestReleaseInfo() (id, commit string)
+	}
+	if r, ok := registry.VMManagerHandle().(reader); ok {
+		id, _ := r.CurrentGuestReleaseInfo()
+		return id
+	}
+	return ""
 }

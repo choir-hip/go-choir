@@ -212,6 +212,13 @@ type Mover struct {
 	Receipts  ReceiptSink
 	Computer  func(ctx context.Context, computerID string) (MoveComputer, error)
 
+	// HomeRelease is the guest release id home runs a cold boot on ("" when it
+	// cannot say). A move to another site boots the computer there on exactly
+	// this release (or the one the operator names), and is refused, typed, before
+	// anything changes when the site does not hold it: a site never boots "its own
+	// current release" for a computer home recorded on another. Nil is "cannot say".
+	HomeRelease func() string
+
 	// Ready says whether home can act on a move at all: nil, or why not (its host
 	// controller is degraded). A move, a resume and an abandon are refused while it
 	// says why not; with no controller at all there is no Mover.
@@ -802,6 +809,25 @@ func (r *moveRun) ours(ctx context.Context) error {
 	return nil
 }
 
+// guestRelease is the release the computer boots on at a remote target: the one
+// the operator named, else home's own. A remote target is never left to pick its
+// current release silently, so with neither the move is refused. A target that
+// mints its own credentials (home's own host) needs none.
+func (r *moveRun) guestRelease() (string, error) {
+	if r.dst != nil && r.dst.MintsOwnCredentials() {
+		return r.req.GuestRelease, nil
+	}
+	if rel := strings.TrimSpace(r.req.GuestRelease); rel != "" {
+		return rel, nil
+	}
+	if r.m.HomeRelease != nil {
+		if rel := strings.TrimSpace(r.m.HomeRelease()); rel != "" {
+			return rel, nil
+		}
+	}
+	return "", fmt.Errorf("%w: home cannot say which guest release the computer runs on, so the site would boot a release of its own choosing; name guest_release in the request", ErrPreflight)
+}
+
 // prepare is the part of a move from `placed` that can refuse it: the endpoints, the
 // preflight, and the grant of the hold by compare-and-swap. Nothing destructive.
 func (r *moveRun) prepare(ctx context.Context) error {
@@ -837,7 +863,12 @@ func (r *moveRun) prepare(ctx context.Context) error {
 		if !srcImage.Present && srcImage.Moved != p.Epoch+1 {
 			return "", fmt.Errorf("%w: the source holds no data image", ErrPreflight)
 		}
-		res, err := r.dst.Preflight(ctx, r.c, p.Epoch, PreflightNeed{VMID: r.c.VMID, DiskBytes: srcImage.Size, MemMiB: r.c.MachineMemSizeMib, GuestRelease: r.req.GuestRelease})
+		rel, err := r.guestRelease()
+		if err != nil {
+			return "", err
+		}
+		r.req.GuestRelease = rel
+		res, err := r.dst.Preflight(ctx, r.c, p.Epoch, PreflightNeed{VMID: r.c.VMID, DiskBytes: srcImage.Size, MemMiB: r.c.MachineMemSizeMib, GuestRelease: rel})
 		if err != nil {
 			return "", fmt.Errorf("target preflight: %w", err)
 		}
@@ -1168,8 +1199,12 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 			boot = srcSt.BootEpoch
 		}
 		boot++
+		rel, err := r.guestRelease()
+		if err != nil {
+			return "", err
+		}
 		spec := StartSpec{Computer: r.c, PlacementEpoch: p.Epoch, Site: p.TargetSiteID, BootEpoch: boot,
-			RealizationID: realizationIDFor(r.c.VMID, boot), GuestRelease: r.req.GuestRelease, ImageSHA256: r.rc.ImageSHA256Source}
+			RealizationID: realizationIDFor(r.c.VMID, boot), GuestRelease: rel, ImageSHA256: r.rc.ImageSHA256Source}
 		if !r.dst.MintsOwnCredentials() {
 			gw, env, err := m.Minter.Mint(ctx, r.c, boot, placement.Admission{Present: true, Epoch: p.Epoch, Site: p.TargetSiteID})
 			if err != nil {
@@ -1569,4 +1604,30 @@ func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) err
 	}
 	return r.m.Store.BindSiteGuest(ctx, placement.SiteGuest{SiteID: site, Address: addr, ComputerID: r.c.ComputerID,
 		Epoch: epoch, UserID: r.c.OwnerID, DesktopID: r.c.DesktopID, VMID: r.c.VMID})
+}
+
+// NewSiteEndpoints is the Mover's Endpoints: home's own host is the local
+// endpoint; any other site is a SiteClient at the endpoint its row in `sites`
+// names, read at the time of the move (never cached), signed with home's
+// instruction key. With no key or no endpoint the site is refused with that
+// reason; the home's own host needs neither.
+func NewSiteEndpoints(store *placement.Store, homeID string, local MoveEndpoint, signer *InstructionSigner) func(siteID string) (MoveEndpoint, error) {
+	return func(id string) (MoveEndpoint, error) {
+		if id == homeID {
+			return local, nil
+		}
+		if signer == nil {
+			return nil, fmt.Errorf("home holds no instruction key (the choir-instruction-key credential, or VMCTL_INSTRUCTION_KEY_FILE)")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		site, err := store.Site(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("site %s is not enrolled: %w", id, err)
+		}
+		if site.Endpoint == "" {
+			return nil, fmt.Errorf("site %s has no endpoint: enrol it (POST /internal/vmctl/sites)", id)
+		}
+		return &SiteClient{Site: id, BaseURL: site.Endpoint, Signer: signer}, nil
+	}
 }

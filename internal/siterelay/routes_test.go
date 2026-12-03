@@ -104,6 +104,8 @@ func TestEveryKindTheTableLeavesOutIsRefusedAtTheDoor(t *testing.T) {
 		{"vmctl move", 8083, "POST", "/internal/vmctl/computers/c1/move"},
 		{"vmctl placements", 8083, "GET", "/internal/vmctl/placements"},
 		{"vmctl site state", 8083, "POST", "/internal/vmctl/sites/node-a/state"},
+		{"vmctl site enrolment", 8083, "POST", "/internal/vmctl/sites"},
+		{"vmctl site list", 8083, "GET", "/internal/vmctl/sites"},
 		{"vmctl remove", 8083, "POST", "/internal/vmctl/remove"},
 		{"vmctl inputs resolve", 8083, "POST", "/internal/vmctl/computer-version-inputs/resolve"},
 		{"vmctl apply route projection", 8083, "POST", "/internal/vmctl/computer-version-routes/apply-self-development"},

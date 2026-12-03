@@ -228,6 +228,15 @@ let
   escrowKekFile = "/var/lib/go-choir/secrets/key-escrow-kek";
   ownerActKeyFile = "/var/lib/go-choir/secrets/owner-act-signing-key";
   ownerActPublicKeyFile = "${ownerActKeyFile}.pub";
+  # Multi-host: the key home's vmctl signs its instructions to a site with
+  # (internal/vmctl/site_instruction.go). Ed25519, PKCS#8 PEM, generated once on
+  # this host, root 0600, never in the repository. vmctl gets it only as the
+  # credential choir-instruction-key (the secrets directory stays hidden from it).
+  # The public half is for the operator to carry to a site: the file is
+  # ${instructionPublicKeyFile} (docs/reference/COLD-MOVE.md, "Enrolling a site").
+  instructionKeyFile = "/var/lib/go-choir/secrets/home-instruction-key";
+  instructionPublicKeyFile = "${instructionKeyFile}.pub";
+  instructionKeyCredential = [ "choir-instruction-key:${instructionKeyFile}" ];
   # PostgreSQL clients (nix/postgresql.nix; internal/dbcred.ApplyPGDSN). The
   # DSNs carry no password: it reaches each service through LoadCredential as
   # choir-pg-password. Services order after the role/password unit and the
@@ -1498,7 +1507,7 @@ in
       homeUnits = [ "go-choir-corpusd.service" ];
       afterExtra = pgClientAfter;
       requires = [ "postgresql.service" ];
-      loadCredential = internalTokenCredential ++ issuerTokenCredential ++ pgClientCredential;
+      loadCredential = internalTokenCredential ++ issuerTokenCredential ++ pgClientCredential ++ instructionKeyCredential;
       inaccessiblePaths = hiddenSecretsExcept [ "systemdPrivate" "dbusSystemSocket" ];
       extraReadOnlyPaths = [ "/var/lib/go-choir/auth" ];
       environmentHead = [
@@ -2735,6 +2744,33 @@ in
           && mv -f ${ownerActPublicKeyFile}.next ${ownerActPublicKeyFile} ) || rm -f ${ownerActPublicKeyFile}.next
     fi
     chmod 0600 ${ownerActKeyFile} ${ownerActPublicKeyFile} 2>/dev/null || true
+  '';
+
+  # The home's instruction key (multi-host; see instructionKeyFile above). Made
+  # once; the public half is re-derived whenever it is missing. Unlike the
+  # owner-act key, a key that cannot be made FAILS the activation (before any unit
+  # restarts): vmctl loads it as a credential, and a missing credential would stop
+  # vmctl itself. Rotate by deleting both files and redeploying, then give every
+  # site the new public key.
+  system.activationScripts.go-choir-instruction-key = ''
+    install -d -m 0700 -o root -g root /var/lib/go-choir/secrets
+    if [ ! -s ${instructionKeyFile} ]; then
+      if ! ( umask 077
+             ${pkgs.openssl}/bin/openssl genpkey -algorithm ed25519 -out ${instructionKeyFile}.next \
+               && mv -f ${instructionKeyFile}.next ${instructionKeyFile} ); then
+        rm -f ${instructionKeyFile}.next
+        echo "go-choir: FAILED to generate ${instructionKeyFile}; vmctl would not start without it"
+        false
+      fi
+      rm -f ${instructionPublicKeyFile}
+      echo "go-choir home instruction key generated"
+    fi
+    if [ ! -s ${instructionPublicKeyFile} ]; then
+      ( umask 077
+        ${pkgs.openssl}/bin/openssl pkey -in ${instructionKeyFile} -pubout -out ${instructionPublicKeyFile}.next \
+          && mv -f ${instructionPublicKeyFile}.next ${instructionPublicKeyFile} ) || rm -f ${instructionPublicKeyFile}.next
+    fi
+    chmod 0600 ${instructionKeyFile} ${instructionPublicKeyFile} 2>/dev/null || true
   '';
 
   # The env directory (unitEnvDir). Activation runs at boot before units
