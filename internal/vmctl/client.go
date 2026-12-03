@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"io"
 	"net/http"
 	"net/url"
@@ -501,13 +502,14 @@ type GuestOwnership struct {
 	VMID        string `json:"vm_id"`
 }
 
-// LookupGuestContext resolves the ownership for a guest source RemoteAddr
-// without creating or modifying a VM.
-func (c *Client) LookupGuestContext(ctx context.Context, remoteAddr string) (*GuestOwnership, error) {
+// LookupGuestContext resolves the ownership for a guest, by (site, address),
+// without creating or modifying a VM. id is what guestident.Resolve answered:
+// a local guest's address or a relayed guest's site and address.
+func (c *Client) LookupGuestContext(ctx context.Context, id guestident.Identity) (*GuestOwnership, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	body, err := json.Marshal(map[string]string{"remote_addr": strings.TrimSpace(remoteAddr)})
+	body, err := json.Marshal(map[string]string{"remote_addr": strings.TrimSpace(id.Address), "site": id.Site})
 	if err != nil {
 		return nil, fmt.Errorf("vmctl client: marshal guest lookup request: %w", err)
 	}

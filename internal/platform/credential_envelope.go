@@ -359,7 +359,7 @@ func (s *Service) RenewComputerCapabilityAt(ctx context.Context, computerID stri
 		return CredentialExchangeResult{}, fmt.Errorf("computer capability renewal: no presented epoch")
 	}
 	boundEpoch := presentedEpoch
-	if err := placement.CheckEpoch(placed, boundEpoch); err != nil {
+	if err := fenceEpochAndSite(ctx, placed, boundEpoch); err != nil {
 		return CredentialExchangeResult{}, err
 	}
 	prunePlacementBindings(ctx, s.store.db, time.Now())

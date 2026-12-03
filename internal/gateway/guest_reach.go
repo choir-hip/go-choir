@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/hostfetch"
 	"github.com/yusefmosiah/go-choir/internal/server"
@@ -69,13 +70,52 @@ func (h *Handler) authenticateBearerIdentity(r *http.Request) (string, string, e
 	}
 	// The epoch fence: a bearer issued under a placement epoch the computer
 	// has moved past is refused, typed, before any route reads its body.
-	if err := h.checkPlacementFence(r.Context(), productComputerID, placementEpoch); err != nil {
+	// The identity is resolved here from the request, not read from whatever
+	// context a caller built: the site check cannot be skipped by a handler
+	// that was reached without the server wrapper.
+	ctx := r.Context()
+	if id, err := guestident.Resolve(r); err == nil {
+		ctx = guestident.WithIdentity(ctx, id)
+	}
+	if err := h.checkPlacementFence(ctx, productComputerID, placementEpoch); err != nil {
 		return "", "", err
 	}
 	return computerID, productComputerID, nil
 }
 
+// peerKey is the key a bearer is pinned to: the caller's address for a guest on
+// this host, "<site>/<address>" for a relayed guest (guestident.Identity.Key).
+// Two sites hand out the same addresses; the site is part of the key, so a pin
+// taken at one site never matches the same address at another, nor at home.
+// "" is a caller with no usable identity (a forged or malformed relayed pair,
+// or no address).
+func peerKey(r *http.Request) string {
+	id, err := guestident.Resolve(r)
+	if err != nil {
+		return ""
+	}
+	if id.Relayed() {
+		return id.Key()
+	}
+	if ip := remoteIP(r); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+// isAuthorizedRuntimePeer: loopback or a Choir guest address on this host, or
+// a relayed guest: the call reached this port from home's relay ingress with a
+// (site, address) it verified (guestident), which is a runtime peer only while
+// its bearer is pinned to that pair and the computer's placement serves the
+// site (checkBearerBinding, checkPlacementFence).
 func isAuthorizedRuntimePeer(r *http.Request) bool {
+	id, err := guestident.Resolve(r)
+	if err != nil {
+		return false
+	}
+	if id.Relayed() {
+		return true
+	}
 	ip := remoteIP(r)
 	if ip == nil {
 		return false

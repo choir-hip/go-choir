@@ -6,79 +6,118 @@
 package vmctl
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"net"
+	"log"
 	"net/http"
 	"strings"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/server"
 )
 
-// guestRemoteAddrHost returns the caller's source IP when the request
-// arrived over a guest tap (any non-loopback source), else "". The S1a
-// anti-spoof rule at the tap boundary makes this unforgeable from the
-// guest side, so it is a sound guest-identity discriminator.
-func guestRemoteAddrHost(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "127.0.0.1" && host != "::1" {
-		return host
+// callerGuest returns who a guest-scoped call is from: a guest on a home tap
+// (any non-loopback source, local: the S1a anti-spoof rule at the tap boundary
+// makes the address unforgeable from the guest side) or a guest on another site
+// whose call came through home's relay ingress (a (site, address) pair the
+// ingress verified; internal/guestident is the one rule). ok is false for a
+// loopback or socket caller, and for a request that carries a relayed pair it
+// may not (a forged or malformed one): such a caller is never a guest.
+func callerGuest(r *http.Request) (guestident.Identity, bool) {
+	id, err := guestident.Resolve(r)
+	if err != nil || id.Address == "" {
+		return guestident.Identity{}, false
 	}
-	return ""
+	return id, true
 }
 
-// bindRequestToGuestComputer checks that the caller's tap source IP binds,
-// by the registry's one rule (GuestOwnershipForAddress), to the computer
-// named by wantComputerID: the guest's computer_url host is its tap IP, and
-// remote_addr post-DNAT carries that IP verbatim (observed 2026-10-04, s1a
-// evidence). A stale ownership whose old address a newer computer now holds
-// never binds. Returns nil when the caller is bound, an error otherwise.
-// Loopback callers are rejected by the caller's loopback gate, not here.
+// guestOwnership is the ONE binding of a guest to its computer, by
+// (site, address): a local guest by the registry's rule over home's live
+// computers (GuestOwnershipForAddress), a relayed guest by the address the
+// site's computer was bound to when home started it there, and only while the
+// placement is at that epoch and serves that site (placement.ResolveRelayed).
+// The same address on two sites is two keys and binds two computers, or none.
+// nil is no live computer.
+func (h *Handler) guestOwnership(ctx context.Context, id guestident.Identity) *VMOwnership {
+	if h == nil || id.Address == "" {
+		return nil
+	}
+	if !id.Relayed() {
+		if h.registry == nil {
+			return nil
+		}
+		return h.registry.GuestOwnershipForAddress(id.Address)
+	}
+	if h.placements == nil {
+		return nil
+	}
+	g, err := h.placements.ResolveRelayed(ctx, id.Site, id.Address)
+	if err != nil {
+		if !errors.Is(err, placement.ErrNotFound) {
+			log.Printf("vmctl: relayed guest lookup (%s) failed: %v", id.Site, err)
+		}
+		return nil
+	}
+	return &VMOwnership{VMID: g.VMID, ComputerID: g.ComputerID, UserID: g.UserID, DesktopID: g.DesktopID}
+}
+
+// bindRequestToGuestComputer checks that the caller's guest identity binds,
+// by the one rule (guestOwnership), to the computer named by wantComputerID:
+// the guest's computer_url host is its tap IP, and remote_addr post-DNAT
+// carries that IP verbatim (observed 2026-10-04, s1a evidence); a relayed
+// guest is its (site, address). A stale ownership whose old address a newer
+// computer now holds never binds. Returns nil when the caller is bound, an
+// error otherwise. Loopback callers are rejected by the caller's loopback
+// gate, not here.
 func (h *Handler) bindRequestToGuestComputer(r *http.Request, wantComputerID string) error {
-	srcHost := guestRemoteAddrHost(r)
-	if srcHost == "" {
+	id, ok := callerGuest(r)
+	if !ok {
 		return fmt.Errorf("guest-scoped call requires a tap-sourced request (remote_addr=%s)", r.RemoteAddr)
 	}
-	own := h.registry.GuestOwnershipForAddress(srcHost)
+	own := h.guestOwnership(r.Context(), id)
 	if own == nil {
-		return fmt.Errorf("caller %s is not bound to a live computer", srcHost)
+		return fmt.Errorf("caller %s is not bound to a live computer", id.Key())
 	}
 	if strings.TrimSpace(own.ComputerID) != strings.TrimSpace(wantComputerID) {
-		return fmt.Errorf("caller %s is bound to computer %s, not %s", srcHost, own.ComputerID, wantComputerID)
+		return fmt.Errorf("caller %s is bound to computer %s, not %s", id.Key(), own.ComputerID, wantComputerID)
 	}
 	return nil
 }
 
-// bindRequestToRouteSlot checks that the caller's tap source IP binds, by
-// the registry's one rule, to the ownership named by a route slot's
-// owner:desktop pair. The ComputerVersion route slot ID is
-// computer:<owner>:<desktop> — its third segment is the desktop, not a
-// stable computer ID. Returns nil when the caller is bound.
+// bindRequestToRouteSlot checks that the caller's guest identity binds, by
+// the one rule, to the ownership named by a route slot's owner:desktop pair.
+// The ComputerVersion route slot ID is computer:<owner>:<desktop> — its third
+// segment is the desktop, not a stable computer ID. Returns nil when the
+// caller is bound.
 func (h *Handler) bindRequestToRouteSlot(r *http.Request, ownerID, desktopID string) error {
-	srcHost := guestRemoteAddrHost(r)
-	if srcHost == "" {
+	id, ok := callerGuest(r)
+	if !ok {
 		return fmt.Errorf("guest-scoped call requires a tap-sourced request (remote_addr=%s)", r.RemoteAddr)
 	}
-	own := h.registry.GuestOwnershipForAddress(srcHost)
+	own := h.guestOwnership(r.Context(), id)
 	if own == nil {
-		return fmt.Errorf("caller %s is not bound to a live computer", srcHost)
+		return fmt.Errorf("caller %s is not bound to a live computer", id.Key())
 	}
 	if strings.TrimSpace(own.UserID) != strings.TrimSpace(ownerID) || normalizeDesktopID(own.DesktopID) != normalizeDesktopID(desktopID) {
-		return fmt.Errorf("caller %s is not bound to route slot %s:%s", srcHost, ownerID, desktopID)
+		return fmt.Errorf("caller %s is not bound to route slot %s:%s", id.Key(), ownerID, desktopID)
 	}
 	return nil
 }
 
-// callerBoundToAnyOwnership reports whether the request came over a guest
-// tap AND its source IP binds to a live computer by the registry's one
-// rule. Used for guest-scoped endpoints whose payload names no computer
-// (the inputs-resolve POST): bound guest identity is enforced by the tap
-// anti-spoof rule + this check, and what they read is a public artifact
-// lookup, so any bound guest may call.
+// callerBoundToAnyOwnership reports whether the request came from a guest AND
+// its identity binds to a live computer by the one rule. Used for
+// guest-scoped endpoints whose payload names no computer (the inputs-resolve
+// POST): bound guest identity is enforced by the tap anti-spoof rule (or the
+// relay's verified pair) + this check, and what they read is a public
+// artifact lookup, so any bound guest may call.
 func (h *Handler) callerBoundToAnyOwnership(r *http.Request) bool {
-	srcHost := guestRemoteAddrHost(r)
-	if srcHost == "" || h.registry == nil {
+	id, ok := callerGuest(r)
+	if !ok {
 		return false
 	}
-	return h.registry.GuestOwnershipForAddress(srcHost) != nil
+	return h.guestOwnership(r.Context(), id) != nil
 }
 
 // RegisterRoutes registers all vmctl routes on the given server.
@@ -98,6 +137,9 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/vmctl/remove", attributedLifecycle(h.HandleRemove))
 	s.HandleFunc("/internal/vmctl/list", h.HandleList)
 	s.HandleFunc("/internal/vmctl/placements", h.HandlePlacements)
+	s.HandleFunc("/internal/vmctl/computers/{computerID}/move", attributedLifecycle(h.HandleMove))
+	s.HandleFunc("/internal/vmctl/cold-moves/stuck", h.HandleColdMovesStuck)
+	s.HandleFunc("POST /internal/vmctl/computers/{computerID}/move/{act}", attributedLifecycle(h.HandleMoveAct))
 	s.HandleFunc("/internal/vmctl/sites/{id}/state", attributedLifecycle(h.HandleSiteState))
 	s.HandleFunc("/internal/vmctl/account/computers", h.HandleAccountComputers)
 	s.HandleFunc("/internal/vmctl/account/stop", attributedLifecycle(h.HandleAccountStop))

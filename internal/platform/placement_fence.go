@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
@@ -64,12 +65,12 @@ type placementExecer interface {
 // lock the row is held FOR SHARE until the caller's transaction ends, so the
 // placer cannot move the computer between this check and the commit.
 func readPlacement(ctx context.Context, q placementQuerier, computerID string, lock bool) (placement.Placement, bool, error) {
-	query := `SELECT site_id, epoch, state FROM placements WHERE computer_id=?`
+	query := `SELECT site_id, epoch, state, target_site_id FROM placements WHERE computer_id=?`
 	if lock {
 		query += ` FOR SHARE`
 	}
 	p := placement.Placement{ComputerID: computerID}
-	err := q.QueryRowContext(ctx, query, computerID).Scan(&p.SiteID, &p.Epoch, &p.State)
+	err := q.QueryRowContext(ctx, query, computerID).Scan(&p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return placement.Placement{}, false, nil
 	}
@@ -114,10 +115,48 @@ func prunePlacementBindings(ctx context.Context, e placementExecer, now time.Tim
 // false when there is none to check).
 func fencePlacement(ctx context.Context, q placementQuerier, computerID string, presented int64, lock bool) (placement.Placement, bool, error) {
 	p, found, err := readPlacement(ctx, q, computerID, lock)
-	if err != nil || !found {
+	if err != nil {
 		return p, found, err
 	}
-	return p, true, placement.CheckEpoch(p, presented)
+	if !found {
+		return p, false, requirePlacementForRelayed(ctx, computerID)
+	}
+	if err := placement.CheckEpoch(p, presented); err != nil {
+		return p, true, err
+	}
+	return p, true, checkRelayedSite(ctx, p)
+}
+
+// checkRelayedSite is the site half of the fence for a relayed call (station
+// R1): the relayed site, which home's ingress verified, must be the site the
+// computer's placement serves at its current epoch (placement.ServesRelayed:
+// placed there, or moving with that site as the target). A computer moved away
+// from a site, or a site claiming a computer placed elsewhere, is refused with
+// the typed site mismatch (403, code placement_site_mismatch). A call that is
+// not relayed (a local guest, a host service) is not asked.
+func checkRelayedSite(ctx context.Context, p placement.Placement) error {
+	if id, ok := guestident.FromContext(ctx); ok && id.Relayed() {
+		return placement.ServesRelayed(p, id.Site)
+	}
+	return nil
+}
+
+// requirePlacementForRelayed: a computer with no placement row is served
+// unfenced for a local caller (nothing says it moved), but never to a relayed
+// one: with no row nothing says which site holds it.
+func requirePlacementForRelayed(ctx context.Context, computerID string) error {
+	if id, ok := guestident.FromContext(ctx); ok && id.Relayed() {
+		return &placement.MissingError{ComputerID: computerID}
+	}
+	return nil
+}
+
+// fenceEpochAndSite is CheckEpoch followed by the relayed site check.
+func fenceEpochAndSite(ctx context.Context, p placement.Placement, presented int64) error {
+	if err := placement.CheckEpoch(p, presented); err != nil {
+		return err
+	}
+	return checkRelayedSite(ctx, p)
 }
 
 // writeFenceRefusal answers a fence refusal with its typed body and reports

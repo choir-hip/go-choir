@@ -601,7 +601,7 @@ in
 {
   # PostgreSQL for the host data system (additive; wired to services at the
   # cutover). Rollback: remove this line.
-  imports = [ ./postgresql.nix ./embedder.nix ./choir-site.nix ];
+  imports = [ ./postgresql.nix ./embedder.nix ./choir-site.nix ./choir-site-seam.nix ];
 
   # Boot
   boot.loader.efi.canTouchEfiVariables = true;
@@ -1472,6 +1472,20 @@ in
   # host that runs computers. Node B is also home, so it lays out its own
   # state directories and secrets (above and below) and gives vmctl the home's
   # units, credentials and policy.
+  # The home seam (station N2): the private tunnel to a site and the ingress
+  # that receives what a site's relay forwards. Additive: a new interface, new
+  # units and rules that match only the tunnel interface; no guest on this host
+  # reaches anything differently (nix/choir-site-seam.nix).
+  choirSeam = {
+    go = choirGo;
+    ingress = {
+      environment = pgControlEnv;
+      loadCredential = pgClientCredential;
+      after = pgClientAfter;
+      requires = [ "postgresql.service" ];
+    };
+  };
+
   choirSite = {
     isHome = true;
     # Unnamed until the sites table (station P1) names it; naming it here
@@ -2267,6 +2281,43 @@ in
       InaccessiblePaths = hiddenSecretsExcept [ ];
       ExecStart = "${pkgs.writeShellScript "go-choir-host-alerts-test"
         (builtins.readFile ../scripts/node-b-host-alerts)} test";
+    };
+  };
+
+  # A stuck cold move pages through the same path as a failed unit: this oneshot
+  # reads vmctl's health every minute and FAILS while a move needs an operator,
+  # naming the computers and stuck kinds in its log; the host alert sweep above
+  # mails a failed unit and says recovered when it succeeds again. No mail code.
+  # scripts/node-b-cold-move-stuck; tests: scripts/test-node-b-cold-move-stuck.sh.
+  systemd.services.go-choir-cold-move-stuck = {
+    description = "go-choir stuck cold move check (fails while a move needs an operator)";
+    after = [ "go-choir-vmctl.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 1;
+      MemoryMax = "64M";
+      TimeoutStartSec = "30s";
+      # the last result, so an unreachable vmctl does not flap the unit
+      StateDirectory = "go-choir-cold-move-stuck";
+      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      ExecStart = pkgs.writeShellScript "go-choir-cold-move-stuck" ''
+        export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.jq ]}:$PATH"
+        ${builtins.readFile ../scripts/node-b-cold-move-stuck}
+      '';
+    };
+  };
+
+  systemd.timers.go-choir-cold-move-stuck = {
+    description = "go-choir stuck cold move check every minute";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "3min";
+      OnUnitActiveSec = "1min";
+      AccuracySec = "10s";
+      # a missed check is not replayed; the next one sees the same state
+      Persistent = false;
     };
   };
 

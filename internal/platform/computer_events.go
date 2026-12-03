@@ -13,7 +13,6 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
-	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 const computerEventSchemaDDL = `
@@ -284,9 +283,11 @@ func (c *ComputerEventCAS) compareAndSwapTx(ctx context.Context, request compute
 		if presented == unfencedEpoch {
 			presented = placed.Epoch
 		}
-		if err := placement.CheckEpoch(placed, presented); err != nil {
+		if err := fenceEpochAndSite(ctx, placed, presented); err != nil {
 			return computerevent.Receipt{}, err
 		}
+	} else if err := requirePlacementForRelayed(ctx, request.Event.ComputerID); err != nil {
+		return computerevent.Receipt{}, err
 	}
 	current, err := readComputerEventHead(ctx, tx, request.Event.ComputerID, true)
 	if err != nil {

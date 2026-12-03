@@ -22,6 +22,8 @@ type fakeSiteHost struct {
 	reaped       []string
 	afterReserve func()
 	afterBoot    func()
+	// addr is the guest address a boot reports (default 10.200.0.2).
+	addr string
 }
 
 func newFakeSiteHost() *fakeSiteHost {
@@ -47,7 +49,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 		return nil, h.failBoot
 	}
 	h.boots = append(h.boots, cfg)
-	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch}
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: "http://" + h.guestAddr() + ":8080"}
 	if h.afterBoot != nil {
 		h.afterBoot()
 	}
@@ -123,3 +125,10 @@ func (g *gateHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 }
 
 func (h *healthErrHost) CheckHealth(string) (bool, error) { return false, h.err }
+
+func (h *fakeSiteHost) guestAddr() string {
+	if h.addr != "" {
+		return h.addr
+	}
+	return "10.200.0.2"
+}

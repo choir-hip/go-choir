@@ -1142,7 +1142,19 @@ func TestPlacementResolveAnswersPlacedElsewhereForAnotherSiteMovingAndRecovering
 		{"node-a", placement.StatePlaced, ""},
 		{"node-a", placement.StateRecovering, ""},
 	} {
-		moved, err := f.store.Move(context.Background(), id, cur.Epoch, step.site, step.state, step.target, "test")
+		var moved placement.Placement
+		var err error
+		if cur.State == placement.StateMoving {
+			// A moving row is overwritten by nothing but the move's own completion.
+			moved, err = f.store.CompleteMove(context.Background(), id, cur.Epoch, step.site, "test", "")
+		} else if step.state == placement.StateRecovering {
+			// Only the mover writes recovering; the test makes the row by hand.
+			if _, err = f.db.ExecContext(context.Background(), `UPDATE placements SET state='recovering', stuck='abandoning@test', epoch=epoch+1 WHERE computer_id=?`, id); err == nil {
+				moved, err = f.store.Get(context.Background(), id)
+			}
+		} else {
+			moved, err = f.store.Move(context.Background(), id, cur.Epoch, step.site, step.state, step.target, "test")
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

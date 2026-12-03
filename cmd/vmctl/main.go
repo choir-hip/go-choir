@@ -29,8 +29,8 @@ import (
 
 func main() {
 	// The role fails closed (vmctl.ResolveRoleChecked): home only by an explicit
-	// marker (VMCTL_ROLE=home, the home's site id, or no site id on a host that
-	// holds the control database, which is Node B today); a named site, or
+	// marker (VMCTL_ROLE=home, which nix sets on the home host, or the home's own
+	// site id; never read from the database); a named site, or
 	// VMCTL_ROLE=site, is a site, which holds no authority and takes no part in
 	// what follows (site_mode.go); a host that is nothing in particular does not
 	// start.
@@ -310,7 +310,12 @@ func main() {
 		}
 		handler.SetRouteAuthority(authority)
 		handler.SetPlacements(placementStore, siteID)
-		installHostGuard(registry)
+		// Only home gets a mover: a site never reaches this point (it returned above
+		// and serves none of the move routes).
+		hc := installHostGuard(registry)
+		if role == vmctl.SiteRoleHome {
+			setUpColdMove(handler, registry, placementStore, siteID, hc)
+		}
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {
 		log.Printf("vmctl: ComputerVersion route authority unavailable (CHOIR_PG_CONTROL_DSN is not configured); no placement gate: computers start without a placement (development only; deployed hosts always have the control database)")

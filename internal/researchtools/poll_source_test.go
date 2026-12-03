@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/sourcefetch"
@@ -23,7 +24,7 @@ import (
 
 type paperGuest struct{}
 
-func (paperGuest) LookupGuestContext(context.Context, string) (*vmctl.GuestOwnership, error) {
+func (paperGuest) LookupGuestContext(context.Context, guestident.Identity) (*vmctl.GuestOwnership, error) {
 	return &vmctl.GuestOwnership{Found: true, UserID: "owner-1", ComputerID: "computer-1"}, nil
 }
 

@@ -236,7 +236,7 @@ func TestEveryPlacementStateAcrossExchangeRenewAndTape(t *testing.T) {
 			}
 			_ = pendingEnv
 			// The state changes with no epoch change.
-			if _, err := f.store.db.Exec(`UPDATE placements SET state=? WHERE computer_id=?`, state, f.computerID); err != nil {
+			if _, err := f.store.db.Exec(`UPDATE placements SET state=?, stuck=? WHERE computer_id=?`, state, map[bool]string{true: "abandoning@test"}[state == placement.StateRecovering], f.computerID); err != nil {
 				t.Fatal(err)
 			}
 			verifier := SignedCapabilityVerifier{Store: f.store, PublicKey: f.service.signingKey.Public}
@@ -255,7 +255,9 @@ func TestEveryPlacementStateAcrossExchangeRenewAndTape(t *testing.T) {
 			}
 			// Issuing a new credential is the narrower start predicate.
 			_, _, issueErr := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "r3", "issue-r3", 4*60*1e9, placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
-			startAllowed := state == placement.StatePlaced || state == placement.StateMoving
+			// A moving row with no target admits no start on its own site (station
+			// M5: only the move's target starts at the moving epoch).
+			startAllowed := state == placement.StatePlaced
 			if startAllowed != (issueErr == nil) {
 				t.Errorf("issue in %s: err = %v, want allowed=%v", state, issueErr, startAllowed)
 			}

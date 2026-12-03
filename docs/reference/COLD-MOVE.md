@@ -1,0 +1,286 @@
+# Cold move: runbook and requirements
+
+Station M5 of [the multi-host design](../design/multi-host-2026-12-02.md).
+What is built and what is not: [the change entry](../changes/2026-12-03-cold-move.md).
+**Only the drill computer is moved with this** (owner, 2026-12-02: the drill
+account, never the paper or the owner's computers). That is the rule of this
+page, not an allowlist in code. The route that moves a computer is operator-only:
+`isInternalCaller` (`internal/vmctl/handlers.go`) needs a loopback or unix-socket
+transport and the host-internal credential, `placement.Relayed` refuses a request
+that came through a relay, and the proxy does not forward `/internal/vmctl/`.
+
+Run everything from a shell on home (Node B). `$TOKEN` is the host-internal
+credential read from its file on the host; never paste it into a file or a log.
+
+## The mover is operator-stepped
+
+`move` runs forward only. Any failure or doubt at any step stops, writes
+`<kind>@<step>` into the placement row's `stuck` column and leaves everything as it
+is: the source is not restarted, the target is not stopped, the image stays aside,
+nothing is retried. A crash of home's vmctl leaves the row as it was; at boot vmctl
+only re-makes the image holds (the host controller does) and logs every row that
+needs an operator (`COLD-MOVE-STUCK`). `/health` reports `cold_move_stuck`, the
+count of rows that say stuck or are still `moving` with no process behind them.
+Nothing resumes, abandons or resolves by itself. Two operator acts, each naming the
+computer and the epoch of the row you read, each re-reading the row before every
+step and aborting if it changed:
+
+- `resume`: forward again from the recorded step (earlier steps are verified again);
+- `abandon`: the rollback.
+
+Kinds in `placements.stuck`: `failed@<step>` (a step failed or was in doubt),
+`holding@hold` (the intent to hold the image is written; the hold may or may not
+have happened), `abandoning@<step>` (an abandon is under way: run it again),
+`tape_ahead@abandon` (an abandon was refused because the tape moved).
+
+## Before the first move (the lead, once)
+
+1. A site key pair. On home: `openssl genpkey -algorithm ed25519 -out home-instruction.key`
+   and `openssl pkey -in home-instruction.key -pubout -out home-instruction.pub`.
+   The private key goes in a root-only file named by `VMCTL_INSTRUCTION_KEY_FILE`
+   in home's vmctl environment; the public key goes to the site as
+   `/etc/choir/home-instruction.pub` (or `VMCTL_HOME_INSTRUCTION_PUBKEY_FILE`).
+   Never in this repository.
+2. `VMCTL_SITE_ENDPOINTS=<site id>=<URL of the site's vmctl over the tunnel>` in
+   home's vmctl environment. The site's vmctl port must accept the tunnel from
+   home's address only.
+3. The site's row in `sites`, state `active` (it starts `joining`):
+   `POST /internal/vmctl/sites/<site>/state {"state":"active","expected_epoch":N}`.
+4. The site is ready: the checklist "What a site host must provide" below, the
+   site's vmctl in site mode (its journal says `SITE MODE`), the N2 relay
+   requirements met (below), the same guest release on both hosts.
+5. Home reports every fence active: `GET /health` of the gateway and of corpusd
+   show `placement_fence.active: true` (the move refuses otherwise, typed).
+6. Not between 02:30 and 03:00 UTC.
+
+## Find the drill computer and look before moving
+
+```
+curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/internal/vmctl/placements
+```
+
+Pick the drill account's computer id (`$C`). It must read `state: placed`,
+`site_id: node-b`. Record the epoch.
+
+## There: Node B to the site
+
+```
+curl -s -X POST -H "X-Choir-Internal-Token: $TOKEN" \
+  -d '{"target_site":"<site>","expected_epoch":<the epoch you recorded>}' \
+  http://127.0.0.1:8083/internal/vmctl/computers/$C/move
+```
+
+The answer is 202; the move runs in the background. Watch it:
+
+```
+curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/internal/vmctl/computers/$C/move
+```
+
+`in_flight` is true while it runs; `receipt.outcome` is `in_progress`, then
+`moved`, `abandoned` or `stuck`. A busy computer answers `409` busy: wait for
+it, or add `"allow_busy":true` only as the owner's explicit act.
+
+Check (all of them):
+
+- the placement reads `placed`, `site_id: <site>`, `epoch` = the moving epoch
+  (one above the epoch you recorded; the swap does not bump it again);
+- the receipt: `tape_head_before` and `tape_head_after`, `image_sha256_source`
+  equal to `image_sha256_target`, `epoch_before`, `epoch_moving`, `epoch_final`,
+  `steps` with a timing each, `paused_millis`;
+- through choir.news, as the drill account: a page loads, a turn runs, a model
+  call answers, the head advances with the new epoch in its receipt, no
+  obligation closed as "interrupted by a restart";
+- on the site the VM is running and on Node B it is not; Node B still holds the
+  image as `data.img.superseded.json` with the epoch (never deleted here).
+
+**If it stops.** The answer says which step; the row says `stuck`. Read it, then
+decide (next section). Nothing here undoes anything.
+
+## The relayed identity: bind, release, and the stuck-move alert
+
+A computer on a site reaches home as the pair (site, guest address); home knows the
+pair only because the mover binds it (`placement.Store.BindSiteGuest`).
+- **Bind.** The site's status reports `guest_address` once the guest runs. The mover
+  binds it the moment the target's start returns, before the guest is healthy (the
+  site allocates the address inside the start, so allocate, bind, boot cannot be
+  split without a guest release; the guest's boot retries anyway: its bootstrap has a
+  30 minute context and a transient failure restarts the boot). The `bind` step runs
+  again after the start is verified (idempotent for the same computer, epoch and
+  address; a different address at the same epoch replaces the old one) and before the
+  completion. A move to home binds nothing. The restarted source of an abandon on a
+  site is bound again after its start.
+- **Refused.** `address_held` (another computer that still serves the site holds the
+  address) and `address_refused` (see the table) are stuck kinds on the moving row;
+  the one exit of each is `resume`.
+- **Release.** A computer about to be stopped on a site is released from its address
+  FIRST, then stopped (a failed release leaves it running and unbound; resume retries
+  it). An abandon releases the target's binding once the target is proven down. Until
+  a release succeeds a successor's bind is refused (`address_held`), never merged.
+- **The alert.** `go-choir-cold-move-stuck.service` (a oneshot on a one-minute timer)
+  reads vmctl's `/health` `cold_move_stuck` and fails while it is above zero, naming
+  the computers and stuck kinds from `/internal/vmctl/cold-moves/stuck` in its log;
+  the host alert sweep mails a failed unit. An unreachable vmctl keeps the previous
+  result (state file under the unit's StateDirectory); a health answer that cannot be
+  parsed fails the unit. Read it with `journalctl -u go-choir-cold-move-stuck`.
+
+## Stuck: read the row, then resume or abandon
+
+```
+curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/internal/vmctl/computers/$C/move
+```
+
+Note `placement.state`, `placement.epoch`, `placement.stuck`. Then, per kind. Both
+acts below are `POST .../computers/$C/move/resume` or `.../move/abandon` with
+`{"expected_epoch": <the epoch you read>}`; `resume` also takes `target_site` (and
+`allow_busy`) when the row is still `placed`. A `409 the placement row is not what
+was expected` means the row changed under you: read it again.
+
+| stuck | row state | what it means | check first | the ONE exit |
+| --- | --- | --- | --- | --- |
+| `holding@hold`, `failed@preflight`, `failed@hold`, `failed@checksum`, `failed@mark_moving` | placed on the source | the move never wrote `moving`; the source is stopped (or may be) with its image aside | on Node B: no VM process for the computer; the image is `data.img.moved-<epoch+1>` with `data.img` an empty directory | `resume` with `target_site` (repeats the hold, a no-op if done); to give up, `abandon` (the row goes `recovering`, the image goes back, then `placed`, then the source starts) |
+| `failed@route_lag`, `failed@copy`, `failed@start`, `failed@verify`, `failed@complete` | moving | the row is fenced against the source; the target may hold part or all of the image, and may be running | the target site: the image received so far, the VM; the source stays down | `resume` goes on from that step; `abandon` only if the tape head still equals the row's `head:` |
+| `failed@complete`, `failed@supersede` | placed on the target (a `move` that ends here answers 207, not 200: the move is done, the source image is not marked) | the move is complete; the source image is not marked superseded | the computer runs on the target | `resume` (finishes the supersede) |
+| `abandoning@<step>` (stop, ack, tape, restore, finish, restart) | `recovering` (placed once the image is back) | an abandon claimed the row and stopped part-way | the step named; the target proven down; the image back | `abandon` again, naming the row's epoch now |
+| `tape_ahead@abandon` (moving rows only) | moving | an abandon was refused: the tape head differs from the recorded one, so the target appended and the target is the copy | read the heads | `resume` (go forward: the move completes on the target). There is no abandon that discards what the target appended |
+| `failed@abandon-no-head` | moving | an abandon was refused because the move recorded no tape head (nothing is known to have appended) | the row's reason | `resume` (go forward) |
+| `diverged@abandon` | recovering | the target appended after it was fenced, after the claim; the source is NOT restarted | read the heads | none the mover offers. STOP: this needs the lead and the owner. Collect: `GET .../move` (the row and the receipt), the tape heads (the row's `head:` and corpusd's now), the target's image status (`/internal/site/status`) and the logs of both vmctls |
+| `abandoning@unknown` | recovering | a recovering row with no mark was found at start and backfilled (nothing but the mover writes `recovering`, so this is not expected) | the row, the receipts, the log line `recovering row(s) had no mark` | none the mover offers. STOP: fetch the lead |
+| `address_held@start` or `address_held@bind` | moving | the target site's guest address is bound to another computer that still holds it | `placement` site_guests (who holds the address on the target) | `resume` after the holder is stopped, moved or released (it binds and completes) |
+| `address_refused@start` or `address_refused@bind` | moving | the site reported a guest address home will not bind: not canonical, loopback, unspecified, multicast, link-local, or outside the guest pools the site row declares (`capacity` `{"guest_pools": [...]}`) | the site's `/internal/site/status` `guest_address` and the site row | `resume` once the site reports a proper address |
+| `abandoning@restart` | placed on the source | the image is back and the row is placed, but the source did not start (or the act died first) | the source's status | `abandon` again (a fresh `move` is refused with that instruction) |
+| `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
+
+One act at a time, by construction: every `move`, `resume` and `abandon` takes a
+PostgreSQL session advisory lock on the computer (a dedicated connection, held for
+the whole act, try-lock). A second act, from any process, is `409 a move act is
+running for this computer`. The lock dies with the process or the connection, so a
+crash frees it; an act whose connection is lost stops at its next step and writes
+nothing more (check the row before acting again). A `move` answers 202 only after
+the lock and the hold's grant (`holding@hold`, which also records the target, so a
+`resume` needs no `target_site`; one that names an unknown site, or the source, is
+`400`).
+
+A wedged act (an HTTP call that never returns) holds the computer's lock until
+that vmctl restarts: the lock is a session lock, so a restart (or the death of its
+connection) frees it, and nothing else does. Every other act on the computer is
+`409` meanwhile; read the row, do not retry in a loop.
+
+`recovering` admits no start anywhere (`placement.CheckStart`): between the claim
+and the restore a wake, a refresh or a recovery is refused by the gate. What a wake
+does in each mark on a `placed` row: `holding@*`, `failed@preflight` .. `failed@mark_moving`
+leave the row `placed` on the source, so the row admits a wake; it is the HOST that
+refuses (the image is aside, `HostController.BeginOrdinaryStart`), and where the
+hold never happened there is nothing to protect. `failed@supersede` admits a wake
+on the target only.
+
+## Back: the site to Node B
+
+```
+curl -s -X POST -H "X-Choir-Internal-Token: $TOKEN" \
+  -d '{"target_site":"node-b","expected_epoch":<the epoch of the row now>}' \
+  http://127.0.0.1:8083/internal/vmctl/computers/$C/move
+```
+
+Same checks. Both receipts are kept on home beside the ownership state, in
+`cold-moves/<computer>.<move id>.json`; compare them: the image checksum of the
+move back equals the one of the move there (nothing changed the image while the
+computer slept), and each move's `tape_head_before` is the previous move's
+`tape_head_after` or later. Only then, by an explicit later act, remove the
+superseded images (not done by this station).
+
+## What can go wrong, and what you see
+
+| You see | It means | You do |
+| --- | --- | --- |
+| `409` busy | the guest refused its planned-restart marker | wait, or the owner's `allow_busy` |
+| `409` the target cannot take the computer | preflight: site not active, no disk or memory, release missing | fix the site; nothing changed |
+| `409` the placement fence is not active | a home service reports no fence | wait for the gateway to load; nothing changed |
+| `502` `stuck: true`, `step` | a step failed; nothing was undone | read the row and `receipt.error`, then resume or abandon (above) |
+| the proxy answers a typed 503 for the computer | the row reads `moving` longer than the hold | same as `stuck` |
+
+## What a site host must provide (checked by the lead before the first VM starts there, read only)
+
+From `internal/vmmanager` and `nix/choir-site.nix`. vmctl is iptables-only: it
+never calls `nft`, `tc`, `mount` or `cp`.
+
+- Binaries on vmctl's PATH or in `/run/current-system/sw/bin`: `ip`, `iptables`,
+  `ip6tables` (the nft shim is fine; none at all means no VM starts: a failure
+  of any rule in `ensureGuestEgress`, `ensureTap` or `ensureNAT`,
+  `internal/vmmanager/hostfirewall.go`, `guest_egress.go`, `manager.go:3862-3877`),
+  `mkfs.ext4`, `resize2fs`, `git`, `debugfs`, `firecracker` (a static build) and
+  `jailer`. `nix/choir-site.nix` does not add `iptables`, `ip6tables`,
+  `iproute2`, `git` or `debugfs` to the unit's PATH: confirm them.
+- Commands vmctl runs: `ip link show`, `ip tuntap add dev T mode tap user U group U`,
+  `ip link set T up`, `ip addr add <host>/30 dev T`, `ip link del T`;
+  `iptables` (`-S -N -X -F -C -A -I -D`) in filter, nat and mangle; `ip6tables
+  -t mangle` (a guest IPv6 drop; failure blocks the start); `jailer --id
+  --exec-file --uid --gid --chroot-base-dir --new-pid-ns --cgroup-version 2
+  [--parent-cgroup --cgroup ... --resource-limit no-file]`.
+- Kernel: `/dev/kvm` (0660 root:kvm), `/dev/net/tun`, modules or built-ins for
+  `ip_tables`, `xt_conntrack`, `xt_connlimit`, `xt_addrtype`, `xt_multiport`,
+  `xt_comment`, `xt_owner`, DNAT, MASQUERADE, `nf_conntrack`; cgroup v2 with the
+  cpu, io, memory and pids controllers; `/proc/sys` writable
+  (`ip_forward=1`, per tap `route_localnet=1` and `accept_local=1`: without
+  `route_localnet` the DNAT to loopback is dropped silently).
+- Paths: `VM_STATE_DIR` (`/var/lib/go-choir/vm-state`, root 0750) with
+  `<vm>/data.img` and `.jail`, on one reflink filesystem (btrfs or XFS) for
+  `.jail`, the state and the template directory; guest images under
+  `/var/lib/go-choir/guest*` read-only; the unit's `system-choirvms.slice` active
+  and empty, `.../vms` made by vmctl at 0755 and outside vmctl's own cgroup;
+  jailer uids 900000 to 904095 free.
+- Capabilities of the unit: `NET_ADMIN SYS_ADMIN MKNOD CHOWN SETUID SETGID
+  DAC_OVERRIDE FOWNER KILL SETPCAP`, `ProtectKernelTunables=false`,
+  `PrivateDevices=false`.
+- Firewall. vmctl installs per tap, in INPUT at position 1, an accept for
+  guest to `127.0.0.1` on **seven** ports (8082, 8083, 8084, 8086, 8087, 8088,
+  8089; `internal/vmctl/guest_reach.go` and `internal/vmmanager/hostfirewall.go`),
+  DNATed from the tap's host address. The design says five. A native nftables
+  ruleset that drops tap traffic to host services applies on top of vmctl's
+  rules, so it must allow `iifname "vm-*" ip daddr 127.0.0.1` to the relay's
+  ports, or no guest reaches its relay. On a site nothing but the relay listens
+  on them.
+- Environment (`nix/choir-site.nix`): `VM_KERNEL_IMAGE`, `VM_STATE_DIR` (required by
+  `Validate()`), `VM_FIRECRACKER_BIN`, `VM_JAILER_BIN`, `VM_JAILER_FIRECRACKER_BIN`,
+  `VMCTL_JAILER=on`, `VMCTL_JAILER_ONLY`, `VMCTL_JAILER_CGROUP_PARENT`,
+  `VMCTL_SITE_ID` (a site id that is not `node-b`: this is what puts vmctl in
+  site mode), plus `VMCTL_HOME_INSTRUCTION_PUBKEY_FILE`. If the jail slice is
+  missing VMs launch direct and unconfined and the log says `JAILER UNAVAILABLE`.
+- Data image: an image arriving by the move is written in place, not by reflink;
+  a site on a filesystem without reflink only loses the speed of the template
+  clone and of `capture-data-image`.
+
+## What home must accept from a relayed guest (requirement for station N2)
+
+The guest on the site calls the five home services by the same kernel-argument
+URLs. N2's ingress (`internal/siterelay/ingress.go`) passes `GET /health` to
+vmctl and forwards the other four ports with `X-Choir-Relayed-Site` and
+`X-Choir-Relayed-Guest` (`<site>/<address>`); no service reads those headers.
+For a cold boot and normal running, a guest on a site calls (host side:
+`internal/platform/guest_reach.go`, `internal/gateway/guest_reach.go`,
+`internal/vmctl/guest_reach.go`; guest side as named):
+
+| Service (port) | Routes | When | Needs today | Relayed today |
+| --- | --- | --- | --- | --- |
+| corpusd (8086) | `POST /internal/computers/credentials/exchange`, `.../consume` (guest: `internal/selfdev/credentials.go:109,203`, from `internal/autoputer/run.go:357`) | cold boot | the credential envelope in the body; bearer for consume | accepted (no source check) |
+| corpusd | `POST /internal/computers/keys/realization-delivery` (`internal/autoputer/key_delivery.go:48`, `run.go:416`): the disk key | cold boot | bearer issuance token at the admitted epoch; the key release reads the placement | accepted |
+| corpusd | `GET /internal/computers/events/head`, `GET .../events/replay`, `GET .../events/payload`, `POST .../events/append`, `POST .../events/pin` (`internal/computerevent/http_client.go:130,153,239,268,341`) | cold boot and running | bearer capability at the epoch | accepted |
+| corpusd | `.../keys/escrow*`, `.../files/root*`, `.../files/chunks/*`, `.../checkpoints*`, `.../credentials/renew`, `.../platform-updates/blob/*`, self-development routes | running | bearer | accepted |
+| corpusd | `/internal/platform/captures*`, `objects`, `published/*`, `opeds`, `notices` (`internal/researchtools/*`, `internal/agentcore/platform_feed.go:172-187`) | running | tap-bound guest by source address (`internal/platform/authority.go:49-100`) | **refused**: the tunnel address is not a guest |
+| gateway (8084) | `POST /provider/v1/inference`, `/judgments`, `/search`, `/source-api`, `/fetch`, `/provider/anthropic/*` (`internal/gatewayruntime/provider.go:361`, `jev.go:89`, `search/search.go:185`) | running | bearer pinned to the peer address (`bearer_binding.go:190`, `guest_reach.go:85-114`) | **refused** |
+| vmctl (8083) | `POST /internal/vmctl/computers/capsule-reservations`, `GET /internal/vmctl/computer-version-routes/resolve` (`internal/autoputer/capsule_host_memory.go:74`, `run.go:1101`) | running | tap address bound to a computer (`guest_reach.go:35-48`) | **refused**; ingress passes only `/health` |
+| proxy (8082) | `POST /internal/platform/texture/publications` (`internal/agentcore/story_publish.go:515`) | running | `boundProxyGuest` (`guest_authority.go:55`) | **refused** |
+| maild (8087) | `GET /api/email/messages/{ref}` (`internal/maildesk/http.go:38`) | running | tap-bound owner (`maild/api.go:126-150`) | **refused** |
+
+What home needs, for N2 (not built by M5): one resolver that reads the pair
+(`X-Choir-Relayed-Site`, `X-Choir-Relayed-Guest`) only when the connection comes
+from the tunnel address; lookups of a guest by (site, address) in vmctl's
+`lookup-guest`, corpusd's `bindTapCaller`, the gateway's bearer pin, the proxy's
+`boundProxyGuest` and maild's owner binding (guest pools of two sites collide);
+vmctl's ingress allowlist widened to the two guest routes only after that;
+the relayed site equal to the placement's site on every relayed call (the
+bearer's epoch is already checked); the issuer, fence-push and import routes
+left closed to relayed requests (`placement.Relayed`). The move itself needs
+only the first two rows' routes for the boot (credential exchange and key
+delivery, the head and replay) plus `/health`: with those the guest boots and
+reports healthy, which is what the mover waits for. The move to a site fails
+safely: it stops at its health wait, stuck, until they exist.

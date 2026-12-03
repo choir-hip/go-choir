@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Node B stuck-move alert. Every minute the go-choir-cold-move-stuck timer runs
+# this oneshot. It reads vmctl's /health, whose cold_move_stuck is the (cached)
+# count of placement rows that need an operator: a stuck mark, or a move whose
+# process died (never a healthy move in flight). Zero: it exits 0, which also
+# resets the unit if it had failed. Above zero: it names every such computer, its
+# state and its stuck kind in log lines (priority err), read from vmctl's own list
+# of rows that need an operator, and EXITS NONZERO, so the unit ends failed and the
+# host alert sweep (scripts/node-b-host-alerts) mails the owner through the path it
+# already has. No mail code lives here. The sweep decides when to remind (24 h) and
+# when to say recovered.
+#
+# Three answers are told apart, and the last result is kept in
+# $STATE_DIRECTORY/last (0 ok, 1 stuck) so that none of them flaps the unit:
+#   vmctl unreachable (no answer): the unit keeps its previous result and says so;
+#     a vmctl that is down is the sweep's report of vmctl's OWN unit, not of this one,
+#     and a restart during a deploy must neither mail nor clear an alert.
+#   a 200 answer that cannot be parsed: FAILS the unit (a vmctl that answers garbage
+#     is a defect to be seen, not a quiet pass).
+#   a count: zero is success, above zero is failure.
+# Tests: scripts/test-node-b-cold-move-stuck.sh
+set -u
+vmctl="${VMCTL_URL:-http://127.0.0.1:8083}"
+state_dir="${STATE_DIRECTORY:-/var/lib/go-choir/cold-move-stuck}"
+state="$state_dir/last"
+mkdir -p "$state_dir" 2>/dev/null
+auth=()
+if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/choir-internal-token.header" ]; then
+  auth=(-H "@${CREDENTIALS_DIRECTORY}/choir-internal-token.header")
+fi
+record() { printf '%s\n' "$1" >"$state" 2>/dev/null; }
+
+health="$(curl -fsS -m 10 "$vmctl/health" 2>/dev/null)" || {
+  prev="$(cat "$state" 2>/dev/null || echo 0)"
+  echo "<4>cold-move-stuck: vmctl is unreachable; this unit keeps its previous result ($prev). vmctl's own unit is what the sweep reports now"
+  [ "$prev" = "1" ] && exit 1
+  exit 0
+}
+count="$(printf '%s' "$health" | jq -r '.cold_move_stuck // 0' 2>/dev/null)" || count=""
+case "$count" in
+  ''|*[!0-9]*)
+    echo "<3>COLD-MOVE-STUCK: vmctl answered its health and the answer cannot parse as the stuck count; failing so this is seen"
+    record 1
+    exit 1 ;;
+esac
+if [ "$count" -eq 0 ]; then
+  record 0
+  exit 0
+fi
+
+record 1
+echo "<3>COLD-MOVE-STUCK: $count cold move(s) need an operator (docs/reference/COLD-MOVE.md: read the row, then resume or abandon)"
+rows="$(curl -fsS -m 10 -H 'X-Internal-Caller: true' "${auth[@]}" "$vmctl/internal/vmctl/cold-moves/stuck" 2>/dev/null \
+  | jq -r '.stuck[]? | "computer=\(.computer_id) state=\(.state) site=\(.site_id) target=\(.target_site_id // "") epoch=\(.epoch) stuck=\(.stuck // "")"' 2>/dev/null)" || rows=""
+if [ -z "$rows" ]; then
+  echo "<3>COLD-MOVE-STUCK: the names cannot be read (vmctl's stuck list did not answer); the count above stands"
+else
+  printf '%s\n' "$rows" | while IFS= read -r line; do echo "<3>COLD-MOVE-STUCK: $line"; done
+fi
+exit 1

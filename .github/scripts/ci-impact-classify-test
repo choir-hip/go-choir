@@ -103,6 +103,14 @@ assert_output chaos-script $'scripts/chaos/s2-corpusd-crash.sh\n' \
 assert_output chaos-readme-only $'scripts/chaos/README.md\n' \
   'docs_only=true' 'go=false' 'guest_unit=false'
 
+# The home relay package is built from Go source and a vendor hash: its source
+# and the module files select the nix job that builds it.
+assert_output home-relay-source $'internal/siterelay/ingress.go\n' \
+  'guest_unit=true' 'go=true'
+
+assert_output module-files-build-the-home-relay $'go.mod\ngo.sum\n' \
+  'guest_unit=true'
+
 assert_output nix-workflow-wiring $'.github/workflows/ci.yml\n' \
   'guest_unit=true'
 
