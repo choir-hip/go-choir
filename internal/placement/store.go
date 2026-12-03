@@ -432,12 +432,18 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	if siteID == "" {
 		return Placement{}, fmt.Errorf("%w: site id is required", ErrInvalid)
 	}
-	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Placement{}, fmt.Errorf("placement: write %s: %w", computerID, err)
+	}
+	defer tx.Rollback()
+	p, err := scanPlacement(tx.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? RETURNING `+placementColumns,
 		siteID, state, strings.TrimSpace(target), reason, s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
+		_ = tx.Rollback()
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
 			return Placement{}, rerr
 		}
@@ -446,12 +452,16 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	if err != nil {
 		return Placement{}, wrapFK(fmt.Errorf("placement: write %s: %w", computerID, err))
 	}
-	// Every write bumps the epoch, and a guest address bound under an older
-	// one is of a boot that has been fenced: forget it (station R1). A write
-	// that does not bump the epoch (CompleteMove) keeps the bindings of its
-	// epoch.
-	if err := s.dropStaleSiteGuests(ctx, computerID, p.Epoch); err != nil {
-		return Placement{}, err
+	// Every write bumps the epoch, and a guest address bound under an older one
+	// is of a boot that has been fenced: forget it, in the same transaction, so
+	// no reader sees the new epoch with the old bindings (station R1). A write
+	// that does not bump the epoch (the mover's completion) keeps the bindings
+	// of its epoch.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ? AND epoch <> ?`, computerID, p.Epoch); err != nil {
+		return Placement{}, fmt.Errorf("placement: forget the stale site guests of %s: %w", computerID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Placement{}, fmt.Errorf("placement: write %s: %w", computerID, err)
 	}
 	return p, nil
 }

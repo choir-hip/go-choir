@@ -127,8 +127,13 @@ var relayedRoutes = map[int][]route{
 // slash or backslash is refused: the service would route a different path
 // from the one that was matched here.
 func Allowed(service int, method, requestURI string) bool {
+	// Origin-form only: an absolute-URI target ("http://host/path", "//host/path")
+	// would be matched by its path here and routed by its host elsewhere.
+	if !strings.HasPrefix(requestURI, "/") || strings.HasPrefix(requestURI, "//") {
+		return false
+	}
 	t, err := url.ParseRequestURI(requestURI)
-	if err != nil {
+	if err != nil || t.Scheme != "" || t.Host != "" {
 		return false
 	}
 	p := t.Path

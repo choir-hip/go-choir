@@ -56,6 +56,15 @@ let
   ingressPorts = map (p: p + ingressOffset) ports;
   csv = xs: lib.concatStringsSep "," (map toString xs);
 
+  # A tunnel address is a bare dotted IPv4 and never a guest's: inside guestPools
+  # (and the legacy 172.16.0.0/12 the gateway still admits) it could be held by a
+  # guest, and the services trust the home address as the ingress's source
+  # (internal/guestident). Octets only: no CIDR block, no host name, no zone.
+  octets = a: builtins.match "([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})" a;
+  bareV4 = a: let m = octets a; in m != null && lib.all (o: (o == "0" || !(lib.hasPrefix "0" o)) && lib.toInt o <= 255) m;
+  inGuestPool = a: let o = map lib.toInt (octets a); a0 = builtins.elemAt o 0; a1 = builtins.elemAt o 1; in
+    (a0 == 10 && a1 >= 200 && a1 <= 215) || (a0 == 172 && a1 >= 16 && a1 <= 31);
+
   localAddr = if isHome then cfg.homeAddress else cfg.siteAddress;
   peerAddr = if isHome then cfg.siteAddress else cfg.homeAddress;
   ifName = cfg.interface;
@@ -218,6 +227,14 @@ in
         "choirSeam: choirSeam.peerPublicAddress is unset or is not an IPv4 address: the tunnel's UDP stays closed on this host until it is set (the switch is not refused).";
 
       assertions = [
+        {
+          assertion = bareV4 cfg.homeAddress && bareV4 cfg.siteAddress;
+          message = "choirSeam.homeAddress and siteAddress must each be a bare dotted IPv4 address (no prefix length, name or zone).";
+        }
+        {
+          assertion = !(bareV4 cfg.homeAddress && inGuestPool cfg.homeAddress) && !(bareV4 cfg.siteAddress && inGuestPool cfg.siteAddress);
+          message = "choirSeam: a tunnel address is inside a guest pool (the two guestPools blocks or the legacy 172.16-31 block): a guest could hold the address the home services trust as the relay ingress's.";
+        }
         {
           assertion = !(nft && isHome);
           message = "choirSeam: a home host on a native nftables firewall is not supported (home is Node B, on iptables).";

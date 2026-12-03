@@ -73,6 +73,9 @@ func TestTheSameAddressOnTwoSitesIsTwoComputers(t *testing.T) {
 	if _, _, err := s.Ensure(ctx, "computer-a2", "site-a"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.ReleaseSiteGuests(ctx, "computer-a1"); err != nil { // the old holder stopped
+		t.Fatal(err)
+	}
 	if err := s.BindSiteGuest(ctx, SiteGuest{SiteID: "site-a", Address: "10.200.0.2", ComputerID: "computer-a2", Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}

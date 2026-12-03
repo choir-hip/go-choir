@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"strings"
 )
 
@@ -75,16 +75,26 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	g.SiteID, g.Address, g.ComputerID = strings.TrimSpace(g.SiteID), strings.TrimSpace(g.Address), strings.TrimSpace(g.ComputerID)
-	if g.SiteID == "" || g.ComputerID == "" || g.Epoch < LegacyEpoch || net.ParseIP(g.Address) == nil {
+	addr, ok := guestident.CanonicalAddress(g.Address)
+	g.SiteID, g.ComputerID, g.Address = strings.TrimSpace(g.SiteID), strings.TrimSpace(g.ComputerID), addr
+	if g.SiteID == "" || g.ComputerID == "" || g.Epoch < LegacyEpoch || !ok {
 		return fmt.Errorf("%w: a site guest needs a site, an IP address, a computer and an epoch", ErrInvalid)
 	}
-	p, err := s.Get(ctx, g.ComputerID)
-	if errors.Is(err, ErrNotFound) {
+	// One transaction: the placement is read FOR SHARE (a placement write
+	// waits for the bind, or the bind sees its result), the holder of the
+	// address is read FOR UPDATE, and the row is written, so a bind cannot
+	// land on a placement that has just moved.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("placement: bind site guest: %w", err)
+	}
+	defer tx.Rollback()
+	p, err := scanPlacement(tx.QueryRowContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE computer_id = ? FOR SHARE`, g.ComputerID))
+	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: no placement for %s", ErrInvalid, g.ComputerID)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("placement: bind site guest: %w", err)
 	}
 	if p.Epoch != g.Epoch {
 		return fmt.Errorf("%w: the placement of %s is at epoch %d, not %d", ErrInvalid, g.ComputerID, p.Epoch, g.Epoch)
@@ -92,15 +102,33 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 	if err := ServesRelayed(p, g.SiteID); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO site_guests (site_id, address, computer_id, epoch, user_id, desktop_id, vm_id, bound_at)
+	var holder string
+	var holderEpoch int64
+	err = tx.QueryRowContext(ctx, `SELECT computer_id, epoch FROM site_guests WHERE site_id = ? AND address = ? FOR UPDATE`, g.SiteID, g.Address).Scan(&holder, &holderEpoch)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("placement: bind site guest: %w", err)
+	case holder != g.ComputerID:
+		// A holder that still serves the site at the epoch it was bound at is
+		// live: it keeps the address until it is released (a stop) or its
+		// placement moves (the bump forgets it).
+		hp, herr := scanPlacement(tx.QueryRowContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE computer_id = ?`, holder))
+		if herr == nil && hp.Epoch == holderEpoch && ServesRelayed(hp, g.SiteID) == nil {
+			return fmt.Errorf("%w: %s holds %s/%s", ErrAddressHeld, holder, g.SiteID, g.Address)
+		}
+		if herr != nil && !errors.Is(herr, sql.ErrNoRows) {
+			return fmt.Errorf("placement: bind site guest: %w", herr)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO site_guests (site_id, address, computer_id, epoch, user_id, desktop_id, vm_id, bound_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (site_id, address) DO UPDATE SET computer_id = EXCLUDED.computer_id, epoch = EXCLUDED.epoch,
 		  user_id = EXCLUDED.user_id, desktop_id = EXCLUDED.desktop_id, vm_id = EXCLUDED.vm_id, bound_at = EXCLUDED.bound_at`,
-		g.SiteID, g.Address, g.ComputerID, g.Epoch, g.UserID, g.DesktopID, g.VMID, s.now().UTC())
-	if err != nil {
+		g.SiteID, g.Address, g.ComputerID, g.Epoch, g.UserID, g.DesktopID, g.VMID, s.now().UTC()); err != nil {
 		return wrapFK(fmt.Errorf("placement: bind site guest: %w", err))
 	}
-	return nil
+	return tx.Commit()
 }
 
 // SiteGuestAt is the computer bound to (site, address), or ErrNotFound. It
@@ -110,6 +138,11 @@ func (s *Store) SiteGuestAt(ctx context.Context, site, address string) (SiteGues
 		return SiteGuest{}, err
 	}
 	var g SiteGuest
+	addr, ok := guestident.CanonicalAddress(address)
+	if !ok {
+		return SiteGuest{}, ErrNotFound
+	}
+	address = addr
 	err := s.db.QueryRowContext(ctx, `SELECT site_id, address, computer_id, epoch, user_id, desktop_id, vm_id FROM site_guests WHERE site_id = ? AND address = ?`,
 		strings.TrimSpace(site), strings.TrimSpace(address)).Scan(&g.SiteID, &g.Address, &g.ComputerID, &g.Epoch, &g.UserID, &g.DesktopID, &g.VMID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -151,18 +184,17 @@ func (s *Store) dropSiteGuests(ctx context.Context, computerID string) error {
 	return nil
 }
 
-// dropStaleSiteGuests forgets the bindings of a computer made under an epoch
-// other than the placement's current one.
-func (s *Store) dropStaleSiteGuests(ctx context.Context, computerID string, epoch int64) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM site_guests WHERE computer_id = ? AND epoch <> ?`, computerID, epoch); err != nil {
-		return fmt.Errorf("placement: forget the stale site guests of %s: %w", computerID, err)
-	}
-	return nil
-}
-
 // ErrAddressHeld is a bind that would replace the binding of another computer
 // that still holds the (site, address).
 var ErrAddressHeld = errors.New("placement: the guest address is held by another computer")
 
-// ReleaseSiteGuests forgets every binding of a computer (a stop or an abandon).
-func (s *Store) ReleaseSiteGuests(ctx context.Context, computerID string) error { return nil }
+// ReleaseSiteGuests forgets every binding of a computer. The mover calls it
+// when it stops the computer on a site or abandons a move, so the address can
+// be handed to another computer: until then a bind for it is refused
+// (ErrAddressHeld).
+func (s *Store) ReleaseSiteGuests(ctx context.Context, computerID string) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	return s.dropSiteGuests(ctx, strings.TrimSpace(computerID))
+}

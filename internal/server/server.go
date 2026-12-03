@@ -180,6 +180,11 @@ func NewServer(serviceName, port string) *Server {
 	// forged or malformed pair refused before any route runs, the identity
 	// stored for the checks that have only a context. One rule for every
 	// service built here (internal/guestident).
+	// The ingress's address must not be one a guest can hold: refuse to start
+	// (the module also fails its evaluation for such an address).
+	if err := guestident.ValidateConfigured(guestident.GuestPools...); err != nil {
+		log.Fatalf("%s: %v", serviceName, err)
+	}
 	s.handler = WithBuildIdentity(serviceName, guestident.Middleware(hostauth.Middleware(mux)))
 	s.httpServer = &http.Server{
 		Addr:              addr,

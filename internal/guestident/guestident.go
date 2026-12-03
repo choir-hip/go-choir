@@ -51,8 +51,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -130,13 +132,15 @@ func (i Identity) Key() string {
 // LocalGuest reports a tap-sourced guest on home with an address.
 func (i Identity) LocalGuest() bool { return i.Site == "" && i.Address != "" }
 
-// IngressIP is the configured source address of the ingress, or nil.
+// IngressIP is the configured source address of the ingress, or nil. The
+// answer, nil included, is taken once from the environment and kept: no lookup
+// per request.
 func IngressIP() net.IP {
-	if p := ingressIP.Load(); p != nil || ingressSet.Load() {
-		if p == nil {
-			return nil
+	if ingressSet.Load() {
+		if p := ingressIP.Load(); p != nil {
+			return *p
 		}
-		return *p
+		return nil
 	}
 	raw, present := lookupEnv(EnvIngressIP)
 	if !present && testing.Testing() {
@@ -148,7 +152,10 @@ func IngressIP() net.IP {
 	}
 	if ip != nil {
 		ingressIP.Store(&ip)
+	} else {
+		ingressIP.Store(nil)
 	}
+	ingressSet.Store(true)
 	return ip
 }
 
@@ -218,8 +225,9 @@ func Resolve(r *http.Request) (Identity, error) {
 			return Identity{}, ErrMalformed
 		}
 		site, guest := strings.TrimSpace(sites[0]), strings.TrimSpace(guests[0])
-		addr, ok := strings.CutPrefix(guest, site+"/")
-		if site == "" || !ok || len(site) > 64 || strings.Contains(site, "/") || net.ParseIP(addr) == nil {
+		raw, ok := strings.CutPrefix(guest, site+"/")
+		addr, valid := CanonicalAddress(raw)
+		if site == "" || !ok || len(site) > 64 || strings.Contains(site, "/") || !valid {
 			return Identity{}, ErrMalformed
 		}
 		return Identity{Site: site, Address: addr}, nil
@@ -230,6 +238,9 @@ func Resolve(r *http.Request) (Identity, error) {
 	}
 	if hasHeaders(r) {
 		return Identity{}, ErrForged
+	}
+	if addr, ok := CanonicalAddress(peer); ok {
+		peer = addr
 	}
 	return Identity{Address: peer}, nil
 }
@@ -282,14 +293,48 @@ func Middleware(next http.Handler) http.Handler {
 }
 
 // GuestPools are the address blocks guests are given (vmmanager's allocator;
-// the seam module's guestPools).
+// the seam module's guestPools). The ingress address is never inside one.
 var GuestPools = []string{"10.200.0.0/13", "10.208.0.0/13", "172.16.0.0/12"}
 
-// ValidateConfigured refuses (an error) a configured ingress address inside a
-// guest pool.
-func ValidateConfigured(pools ...string) error { return nil }
+// ValidateConfigured is the startup check: a configured ingress address inside
+// any pool is an error (a guest could then hold the address the services trust
+// as the ingress's), and so is a pool that is not a CIDR block. With no ingress
+// configured there is nothing to refuse.
+func ValidateConfigured(pools ...string) error {
+	var blocks []netip.Prefix
+	for _, p := range pools {
+		b, err := netip.ParsePrefix(p)
+		if err != nil {
+			return fmt.Errorf("guestident: guest pool %q is not a CIDR block: %w", p, err)
+		}
+		blocks = append(blocks, b.Masked())
+	}
+	ip := IngressIP()
+	if ip == nil {
+		return nil
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return fmt.Errorf("guestident: the ingress address %v is not usable", ip)
+	}
+	addr = addr.Unmap()
+	for _, b := range blocks {
+		if b.Contains(addr) {
+			return fmt.Errorf("guestident: the ingress address %s is inside the guest pool %s: a guest could hold it", addr, b)
+		}
+	}
+	return nil
+}
 
-// CanonicalAddress is the one spelling of an IP address.
-func CanonicalAddress(s string) (string, bool) { return s, true }
+// CanonicalAddress is the one spelling of an IP address: IPv4-mapped IPv6 is
+// IPv4, IPv6 is lower-case and compressed, and a zone, leading zeros, a prefix
+// length or anything that is not a bare address is refused.
+func CanonicalAddress(s string) (string, bool) {
+	a, err := netip.ParseAddr(strings.TrimSpace(s))
+	if err != nil || a.Zone() != "" {
+		return "", false
+	}
+	return a.Unmap().String(), true
+}
 
 var lookupEnv = os.LookupEnv
