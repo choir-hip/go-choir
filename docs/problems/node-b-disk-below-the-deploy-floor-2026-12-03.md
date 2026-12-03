@@ -1,0 +1,69 @@
+# Node B's free disk fell below the deploy floor and deploys stopped
+
+Standing: governing | kind: happened | settled-by: a deploy to staging succeeding with the floor unchanged, or the owner's ruling on the floor
+
+## Problem
+
+At 02:10 UTC on 2026-12-03 the deploy of `e004e1f34` (the proxy's routing by
+placement) was refused by the deploy's own disk preflight: Node B's root
+filesystem had 59,806,212 KiB available after the reclaim steps and the
+required headroom is 62,914,560 KiB (60 GiB). `origin/main` holds a commit
+staging does not serve; staging stays on `15c30e8f6`. Every later deploy is
+refused the same way until about 3 GiB more is free, and each deploy uses
+space itself.
+
+## Evidence
+
+- Deploy job of main run 47015601031: "Deploy disk preflight failed: root
+  filesystem still below required headroom (62914560 KiB)"; the nix
+  retention deleted 0 store paths and the journal trim freed 0 B.
+- Free space on `/` (btrfs, zstd): 64 GiB at 00:46 UTC (disk retention
+  sweep), 60 GiB at 01:27 (nix retention), 57 GiB at 02:11. Three deploys
+  ran in that time.
+- What is on the disk: platform artifacts 235 GiB (tape segments 131,
+  content store 53, capture bodies 50); computers' state 110 GiB (the
+  paper's data image 75, one owner computer 17 including an 8 GiB memory
+  snapshot written at 01:40, two computers created in July named
+  `candidate-fleet-*` 9 and 3); PostgreSQL 49 GiB (control 30, graph 19);
+  the nix store 37 GiB with two generations; guest releases 8 GiB (current
+  and previous, as retention intends); the journal 1.7 GiB.
+- Every retention unit ran tonight and ended clean. Nothing is held open
+  after deletion (the 7.6 GiB `lsof +L1` shows is PostgreSQL shared memory,
+  not disk).
+
+- The same refusal is on record five times before
+  (`docs/archive/problems/node-b-deploy-disk-headroom-2026-10-04.md`,
+  `docs/problems/node-b-deploy-refused-disk-headroom-2026-11-11.md`); the
+  floor was 90 GiB in October and is 60 now.
+- Growth, from the host's hourly growth meter, 02:00 UTC on 2026-12-02 to
+  02:00 on 2026-12-03: free space fell 15.1 GiB. The nix store grew 6.6
+  (three host deploys in the night; two generations are 21 GiB together and
+  every root together holds 32), the paper's data image 2.6, the tape
+  segments 2.0 (1.8 of it the paper's), the graph database 0.6, the control
+  database 0.1; guest releases fell 1.1. About 3 GiB is not attributed. The
+  disk alarm's readings fell steadily from 75 GiB at 04:30 to 68 at 18:30
+  before the night's deploys began.
+
+## Belief
+
+Nothing is leaking. The host is full of data the product keeps on purpose,
+and the margin above the floor was 4 GiB before tonight; a new guest
+release (3.3 GiB) and one hibernation snapshot (8 GiB) used it. The floor
+did its job. This is the condition the multi-host work exists to end: the
+other host has about 468 GiB free.
+
+## Remaining error
+
+- Ordinary growth without deploys is about 5 to 7 GiB a day, most of it the
+  paper. A floor lowered to 45 GiB would be reached again in two or three
+  days; only moving computers off the host, or removing data, changes the
+  slope. The other computers together hold about 30 GiB of disk here and
+  the paper's computer 75.
+- About 3 GiB of the day's fall is not attributed.
+- No reclaim was found that is both safe and not the owner's to decide.
+  Candidates, none taken: lowering the floor (weakens a guard); deleting
+  data of a computer (irreversible); moving cold platform artifacts to the
+  other host (needs code that reads them from there).
+- The lead named two computers "candidate machines" in reports on
+  2026-12-02 from their VM ids; they are ordinary owner computers created
+  in July, one of them always on.
