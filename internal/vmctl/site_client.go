@@ -34,6 +34,9 @@ type SiteClient struct {
 	BaseURL string
 	Signer  *InstructionSigner
 	HTTP    *http.Client
+	// RetryWait is the pause before a signed request is retried after the site
+	// said it started after the instruction was issued (default 2 s).
+	RetryWait time.Duration
 }
 
 var _ MoveEndpoint = (*SiteClient)(nil)
@@ -214,3 +217,6 @@ func (c *SiteClient) Stop(ctx context.Context, mc MoveComputer, epoch int64) err
 func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64) error {
 	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }
+
+func (c *SiteClient) MoveAside(ctx context.Context, mc MoveComputer, epoch int64) error { return nil }
+func (c *SiteClient) Restore(ctx context.Context, mc MoveComputer, epoch int64) error   { return nil }

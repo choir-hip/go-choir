@@ -158,11 +158,11 @@ func BumpEpochFenced(ctx context.Context, store *placement.Store, c *FenceClient
 // the guarded compare-and-swap (placement.Store.Rollback: state moving, this
 // epoch, this target), then the push and its acknowledgement. The row is
 // returned even with ErrFenceNotAcknowledged (it is written).
-func RollbackEpochFenced(ctx context.Context, store *placement.Store, c *FenceClient, computerID string, epoch int64, source, target, reason string) (placement.Placement, error) {
+func RollbackEpochFenced(ctx context.Context, store *placement.Store, c *FenceClient, computerID string, epoch int64, source, target, reason, stuck string) (placement.Placement, error) {
 	if err := c.Ready(ctx); err != nil {
 		return placement.Placement{}, err
 	}
-	p, err := store.Rollback(ctx, computerID, epoch, source, target, reason)
+	p, err := store.Rollback(ctx, computerID, epoch, source, target, reason, stuck)
 	if err != nil {
 		return placement.Placement{}, err
 	}

@@ -50,6 +50,11 @@ import (
 // wrapEndpoint injects faults into one endpoint.
 type wrapEndpoint struct {
 	MoveEndpoint
+	// onStop runs before a Stop is passed on; afterStart runs after a Start
+	// succeeded and may turn it into an error; stops counts the Stops.
+	onStop                                                  func()
+	afterStart                                              func() error
+	stops                                                   int
 	statusErr, stopErr, supersedeErr, writeErr, checksumErr error
 	statusFn                                                func(EndpointStatus) EndpointStatus
 }
@@ -64,7 +69,20 @@ func (w *wrapEndpoint) Status(ctx context.Context, c MoveComputer, e int64) (End
 	}
 	return st, err
 }
+func (w *wrapEndpoint) Start(ctx context.Context, spec StartSpec) error {
+	if err := w.MoveEndpoint.Start(ctx, spec); err != nil {
+		return err
+	}
+	if w.afterStart != nil {
+		return w.afterStart()
+	}
+	return nil
+}
 func (w *wrapEndpoint) Stop(ctx context.Context, c MoveComputer, e int64) error {
+	w.stops++
+	if w.onStop != nil {
+		w.onStop()
+	}
 	if w.stopErr != nil {
 		return w.stopErr
 	}
@@ -218,20 +236,20 @@ func TestRollbackAndCompletionRacingOnOneRowOnlyOneCommits(t *testing.T) {
 		if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back"); !errors.Is(err, placement.ErrStale) {
+		if _, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back", ""); !errors.Is(err, placement.ErrStale) {
 			t.Fatalf("a rollback after a committed completion = %v, want ErrStale", err)
 		}
 		if p := w.row(); p.SiteID != "node-a" || p.State != placement.StatePlaced || p.Epoch != 2 {
 			t.Fatalf("the completion was overwritten: %+v", p)
 		}
 		// The same through the fenced entry the mover uses.
-		if _, err := RollbackEpochFenced(ctx, w.store, w.fence, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back"); !errors.Is(err, placement.ErrStale) {
+		if _, err := RollbackEpochFenced(ctx, w.store, w.fence, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back", ""); !errors.Is(err, placement.ErrStale) {
 			t.Fatalf("fenced rollback after completion = %v", err)
 		}
 	})
 	t.Run("rollback first, then completion", func(t *testing.T) {
 		w := moving(t)
-		if _, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back"); err != nil {
+		if _, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back", ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.store.CompleteMove(ctx, testComputer, 2, "node-a", "done"); !errors.Is(err, placement.ErrStale) {
@@ -241,7 +259,7 @@ func TestRollbackAndCompletionRacingOnOneRowOnlyOneCommits(t *testing.T) {
 			t.Fatalf("row = %+v", p)
 		}
 		// Repeating the rollback is the same answer, not a second bump.
-		if p, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back"); err != nil || p.Epoch != 3 {
+		if p, err := w.store.Rollback(ctx, testComputer, 2, placement.HomeSiteID, "node-a", "move:x rolled back", ""); err != nil || p.Epoch != 3 {
 			t.Fatalf("repeated rollback = %+v %v", p, err)
 		}
 	})
@@ -251,7 +269,7 @@ func TestRollbackAndCompletionRacingOnOneRowOnlyOneCommits(t *testing.T) {
 			epoch  int64
 			target string
 		}{{1, "node-a"}, {3, "node-a"}, {2, "node-c"}} {
-			if _, err := w.store.Rollback(ctx, testComputer, tc.epoch, placement.HomeSiteID, tc.target, "r"); !errors.Is(err, placement.ErrStale) {
+			if _, err := w.store.Rollback(ctx, testComputer, tc.epoch, placement.HomeSiteID, tc.target, "r", ""); !errors.Is(err, placement.ErrStale) {
 				t.Errorf("rollback at %d to %s = %v, want ErrStale", tc.epoch, tc.target, err)
 			}
 		}
@@ -635,7 +653,13 @@ func TestAStopWaitsForAStartInFlightAndThenStopsIt(t *testing.T) {
 
 	started := make(chan int, 1)
 	go func() { st, _ := f.do("start", "POST", "/internal/site/start", startBody, 2); started <- st }()
-	for i := 0; i < 200 && f.ctl.st.VMs["vm1"] == nil; i++ { // the record "starting" is written before BootVM
+	for i := 0; i < 200; i++ { // the record "starting" is written before BootVM
+		f.ctl.mu.Lock()
+		have := f.ctl.st.VMs["vm1"] != nil
+		f.ctl.mu.Unlock()
+		if have {
+			break
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	stopped := make(chan int, 1)

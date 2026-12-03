@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS placements (
   updated_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT placements_state_check CHECK (state IN ('placed','moving','recovering','removed'))
 );
+ALTER TABLE placements ADD COLUMN IF NOT EXISTS stuck VARCHAR(32) NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS placements_site ON placements (site_id);`
 
 // Site is one row of `sites`.
@@ -134,8 +135,25 @@ type Placement struct {
 	State        string    `json:"state"`
 	TargetSiteID string    `json:"target_site_id,omitempty"`
 	Reason       string    `json:"reason,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	// Stuck is a fact of the row (station M5): a cold move that cannot finish
+	// or undo itself says so here, in the same write where it can, and the
+	// resolver, vmctl's health count and the logs read this column and nothing
+	// else. A receipt file is a report. "" means not stuck. Every write that
+	// changes the epoch or completes a move clears it.
+	Stuck     string    `json:"stuck,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// Stuck kinds.
+const (
+	// On a `moving` row.
+	StuckTargetUnproven  = "target_unproven"  // the target cannot be read, cannot say, or is booting
+	StuckCompletePending = "complete_pending" // the target runs the computer and the completion cannot be written
+	StuckTapeAhead       = "tape_ahead"       // the tape head moved since the quiesce: a rollback is refused
+	// On a `placed` row, after a rollback was claimed.
+	StuckRollbackPending = "rollback_pending" // the target is not yet proven down, or the gateway has not acknowledged, or the source is not yet running
+	StuckNoTarget        = "no_target"        // a `moving` row that names no target
+)
 
 // ClaimsSite reports whether the row says where the computer is. A removed row
 // (a tombstone, kept for its epoch) does not: it is routed, and answered by
@@ -272,11 +290,11 @@ func (s *Store) SetSiteState(ctx context.Context, id string, expectedEpoch int64
 	return site, nil
 }
 
-const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, updated_at`
+const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, stuck, updated_at`
 
 func scanPlacement(row interface{ Scan(...any) error }) (Placement, error) {
 	var p Placement
-	err := row.Scan(&p.ComputerID, &p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID, &p.Reason, &p.UpdatedAt)
+	err := row.Scan(&p.ComputerID, &p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID, &p.Reason, &p.Stuck, &p.UpdatedAt)
 	return p, err
 }
 
@@ -396,7 +414,7 @@ func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64
 		return Placement{}, fmt.Errorf("%w: target site id is required", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
-		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, updated_at = ?
+		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, stuck = '', updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? RETURNING `+placementColumns,
 		StatePlaced, reason, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -415,6 +433,49 @@ func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64
 	return p, nil
 }
 
+// SetStuck records (or, with kind "", clears) that a move on the row at exactly
+// `epoch` and `state` cannot finish or undo itself. It changes nothing else: not
+// the epoch, not the site, not the state. A row that has moved on is ErrStale.
+func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, state, kind string) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	computerID = strings.TrimSpace(computerID)
+	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ? WHERE computer_id = ? AND epoch = ? AND state = ?`,
+		kind, s.now().UTC(), computerID, epoch, state)
+	if err != nil {
+		return fmt.Errorf("placement: set stuck %s: %w", computerID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, rerr := s.Get(ctx, computerID); rerr != nil {
+			return rerr
+		}
+		return ErrStale
+	}
+	return nil
+}
+
+// StuckRows lists the rows whose move says it is stuck.
+func (s *Store) StuckRows(ctx context.Context) ([]Placement, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE stuck <> '' ORDER BY computer_id`)
+	if err != nil {
+		return nil, fmt.Errorf("placement: list stuck: %w", err)
+	}
+	defer rows.Close()
+	var out []Placement
+	for rows.Next() {
+		p, err := scanPlacement(rows)
+		if err != nil {
+			return nil, fmt.Errorf("placement: scan stuck: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // Rollback is the abandonment of a move (station M5): the row that says
 // `moving` from sourceSiteID to targetSiteID at exactly `epoch` becomes
 // `placed` on the source at the NEXT epoch, which fences whatever the target
@@ -424,7 +485,7 @@ func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64
 // writes nothing; a completion after a rollback finds a bumped epoch and
 // writes nothing. It is idempotent for the same reason (a row already placed
 // on the source at epoch+1 by this reason is returned).
-func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, sourceSiteID, targetSiteID, reason string) (Placement, error) {
+func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, sourceSiteID, targetSiteID, reason, stuck string) (Placement, error) {
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
@@ -433,9 +494,9 @@ func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, so
 		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
-		SET site_id = ?, state = ?, target_site_id = '', reason = ?, epoch = epoch + 1, updated_at = ?
+		SET site_id = ?, state = ?, target_site_id = '', reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
-		sourceSiteID, StatePlaced, reason, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
+		sourceSiteID, StatePlaced, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
 		if rerr != nil {
@@ -491,7 +552,7 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 		return Placement{}, fmt.Errorf("%w: site id is required", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
-		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, epoch = epoch + 1, updated_at = ?
+		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, stuck = '', epoch = epoch + 1, updated_at = ?
 		WHERE computer_id = ? AND epoch = ? RETURNING `+placementColumns,
 		siteID, state, strings.TrimSpace(target), reason, s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {

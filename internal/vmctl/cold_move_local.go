@@ -411,3 +411,6 @@ func (f FileReceipts) List() ([]MoveReceipt, error) {
 	}
 	return out, nil
 }
+
+func (e *LocalEndpoint) MoveAside(ctx context.Context, c MoveComputer, epoch int64) error { return nil }
+func (e *LocalEndpoint) Restore(ctx context.Context, c MoveComputer, epoch int64) error   { return nil }

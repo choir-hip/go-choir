@@ -868,3 +868,13 @@ func TestStartRepeatedForTheSameAdmissionBootsOnce(t *testing.T) {
 		t.Fatalf("boots = %d, want 1", w.siteH.bootCount())
 	}
 }
+
+func (h *fakeHomeHost) MoveAside(ctx context.Context, c MoveComputer, epoch int64) error {
+	if err := h.atRest(); err != nil {
+		return err
+	}
+	return h.images.MoveAside(h.vmID, epoch)
+}
+func (h *fakeHomeHost) Restore(ctx context.Context, c MoveComputer, epoch int64) error {
+	return h.images.Restore(h.vmID, epoch)
+}

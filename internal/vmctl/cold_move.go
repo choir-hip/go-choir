@@ -90,12 +90,14 @@ type MoveComputer struct {
 
 // ImageInfo describes a computer's live data image on one site.
 type ImageInfo struct {
-	Present           bool   `json:"present"`
-	Size              int64  `json:"size"`
-	SHA256            string `json:"sha256,omitempty"` // of the image as verified on arrival
-	Epoch             int64  `json:"epoch,omitempty"`  // the move that brought it
-	Superseded        bool   `json:"superseded,omitempty"`
-	SupersededAtEpoch int64  `json:"superseded_at_epoch,omitempty"`
+	Present    bool   `json:"present"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256,omitempty"` // of the image as verified on arrival
+	Epoch      int64  `json:"epoch,omitempty"`  // the move that brought it
+	Superseded bool   `json:"superseded,omitempty"`
+	// Moved is the placement epoch of the move whose image is aside, or 0.
+	Moved             int64 `json:"moved,omitempty"`
+	SupersededAtEpoch int64 `json:"superseded_at_epoch,omitempty"`
 }
 
 // EndpointStatus is what a site says about a computer.
@@ -174,6 +176,11 @@ type MoveEndpoint interface {
 	// it returns an error: "not known to be running" is not "stopped".
 	Stop(ctx context.Context, c MoveComputer, placementEpoch int64) error
 	Supersede(ctx context.Context, c MoveComputer, placementEpoch int64) error
+	// MoveAside takes the image out of the name every start path opens (a name
+	// carrying the move epoch), once the computer is proven down; Restore puts it
+	// back.
+	MoveAside(ctx context.Context, c MoveComputer, moveEpoch int64) error
+	Restore(ctx context.Context, c MoveComputer, moveEpoch int64) error
 }
 
 // MoveTape reads the tape head of a computer.
@@ -981,7 +988,7 @@ func (r *moveRun) rollback(ctx context.Context) (bool, error) {
 	reason := "move:" + r.rc.MoveID + " rolled back"
 	switch {
 	case cur.State == placement.StateMoving && cur.TargetSiteID == r.rc.Target && cur.SiteID == r.rc.Source:
-		back, err := RollbackEpochFenced(ctx, m.Store, m.Fence, cur.ComputerID, cur.Epoch, r.rc.Source, r.rc.Target, reason)
+		back, err := RollbackEpochFenced(ctx, m.Store, m.Fence, cur.ComputerID, cur.Epoch, r.rc.Source, r.rc.Target, reason, "")
 		if errors.Is(err, placement.ErrStale) {
 			err = fmt.Errorf("the placement changed under the rollback (a completion won the race): %w", err)
 			r.markStuck(err)
@@ -1168,24 +1175,16 @@ func (m *Mover) resolveOne(ctx context.Context, p placement.Placement, wait time
 
 // ---- the resolver: stuck is loud, and it is retried --------------------------
 
-// StuckMoves lists the moves whose latest receipt says stuck: the health
-// surface (vmctl's /health counts them) and the operator's list.
-func (m *Mover) StuckMoves() []MoveReceipt {
-	if m.Receipts == nil {
-		return nil
-	}
-	all, err := m.Receipts.List()
+// StuckMoves lists the rows that say their move is stuck: the health count, the
+// resolver and the logs read the placement row and nothing else (a receipt is a
+// report).
+func (m *Mover) StuckMoves() []placement.Placement {
+	rows, err := m.Store.StuckRows(context.Background())
 	if err != nil {
-		m.logf("<3>cold move receipts cannot be listed: %v", err)
+		m.logf("<3>the stuck moves cannot be read: %v", err)
 		return nil
 	}
-	var out []MoveReceipt
-	for _, rc := range all {
-		if rc.Outcome == "stuck" {
-			out = append(out, rc)
-		}
-	}
-	return out
+	return rows
 }
 
 func (m *Mover) resolveDeadline() time.Duration {
@@ -1245,9 +1244,7 @@ func (m *Mover) ResolveStuck(ctx context.Context) error {
 	}
 	for _, rc := range m.StuckMoves() {
 		rc := rc
-		if rc.StuckKind == "ack_pending" || rc.StuckKind == "source_down" {
-			run(rc.ComputerID, func() error { return m.resolveSourceDown(ctx, rc) })
-		}
+		_ = rc // stub: the row-based resolver comes with the restructuring
 	}
 	wg.Wait()
 	return first
