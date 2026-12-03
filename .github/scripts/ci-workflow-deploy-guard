@@ -21,9 +21,12 @@ MAIN = "github.ref == 'refs/heads/main'"
 # job: (the jobs it must need, the other top-level && terms its `if:` must carry)
 MAIN_ONLY = {
     "deploy-impact": ({"plan"}, {"(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"}),
-    "prebuild-staging": ({"plan", "deploy-impact"}, {"needs.deploy-impact.outputs.deploy_needed == 'true'"}),
+    # deploy-impact's own result is pinned beside its output: a job that set deploy_needed and then failed must not allow a deploy
+    "prebuild-staging": ({"plan", "deploy-impact"},
+                         {"needs.deploy-impact.outputs.deploy_needed == 'true'", "needs.deploy-impact.result == 'success'"}),
     "deploy-staging": ({"check", "build-frontend", "deploy-impact"},
-                       {"needs.deploy-impact.outputs.deploy_needed == 'true'", "needs.check.result == 'success'"}),
+                       {"needs.deploy-impact.outputs.deploy_needed == 'true'", "needs.deploy-impact.result == 'success'",
+                        "needs.check.result == 'success'"}),
     "sbom-candidate": ({"plan"}, set()),
     "sbom": ({"check", "sbom-candidate"}, {"needs.check.result == 'success'", "needs.sbom-candidate.result == 'success'"}),
     "flakehub-publish": ({"check"}, {"needs.check.result == 'success'"}),
@@ -263,6 +266,47 @@ def check_workflow_level():
     check_permissions("the workflow", doc.get("permissions"), required=True)
 
 
+DEPLOY_SCRIPT_TESTS = [".github/scripts/" + n for n in (
+    "deploy-impact-classify-test", "deploy-workflow-contract-test", "deploy-base-select-test", "deploy-receipt-merge-test",
+    "node-b-sync-service-pointers-test", "node-b-ci-gate-test", "node-b-ci-gate-epoch-test")]
+
+
+def run_text(job):
+    return "\n".join(str(s.get("run", "")) for s in (job.get("steps") or []) if isinstance(s, dict))
+
+
+def check_deploy_script_tests():
+    """The seven secret-free script tests deploy-impact runs on main must also run on every run, in a job that is not main-only,
+    has no environment and is named by the required-jobs table, so a change that breaks one is red on its lane and candidate runs."""
+    jobs = doc.get("jobs") or {}
+    job = jobs.get("deploy-script-tests")
+    if not isinstance(job, dict):
+        fail("job deploy-script-tests is missing: the deploy script tests would run only on main")
+        return
+    terms = conjuncts(str(job.get("if"))) if "if" in job else None
+    if terms is None or "needs.plan.outputs.deploy_scripts == 'true'" not in terms:
+        fail("job deploy-script-tests: `if:` must be a conjunction with needs.plan.outputs.deploy_scripts == 'true': %r" % job.get("if"))
+    elif any(re.search(r"github\.(ref|event_name|ref_name)", t) for t in terms):
+        fail("job deploy-script-tests: `if:` is gated by the ref or the event, so it would not run on lanes and candidates: %r" % job.get("if"))
+    needs = job.get("needs") or []
+    if "plan" not in ({needs} if isinstance(needs, str) else set(needs)):
+        fail("job deploy-script-tests does not need plan")
+    if "environment" in job:
+        fail("job deploy-script-tests has an environment; it must run without one")
+    text = run_text(job)
+    impact = run_text(jobs.get("deploy-impact") or {})
+    for t in DEPLOY_SCRIPT_TESTS:
+        if t not in text:
+            fail("job deploy-script-tests does not run %s" % t)
+        if t not in impact:
+            fail("job deploy-impact no longer runs %s (its own run stays)" % t)
+    check_needs = (jobs.get("check") or {}).get("needs") or []
+    if "deploy-script-tests" not in check_needs:
+        fail("the aggregate check does not need deploy-script-tests")
+    if "Deploy Script Tests" not in table_job_heads():
+        fail("the required-jobs table has no row for 'Deploy Script Tests'")
+
+
 check_triggers()
 check_concurrency()
 check_workflow_level()
@@ -270,6 +314,7 @@ check_jobs()
 check_masking()
 check_job_needs()
 check_reuse_step()
+check_deploy_script_tests()
 
 if problems:
     print("ci-workflow-deploy-guard: a landing candidate or a lane could reach a deploy, a secret or a write:", file=sys.stderr)

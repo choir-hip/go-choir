@@ -63,6 +63,8 @@ ci=false
 receipts_swap=false
 guest_unit=false
 mobile=false
+lander=false
+deploy_scripts=false
 
 # is_docs_like_path: docs, skill text and developer-side scripts need no CI
 # lane (owner, 2026-11-12); they ship with the next push that does run.
@@ -91,6 +93,8 @@ if [[ "${CI_FORCE_ALL:-false}" == "true" ]]; then
   receipts_swap=true
   guest_unit=true
   mobile=true
+  lander=true
+  deploy_scripts=true
   explanations+=("manual/recovery run -> all CI lanes")
 else
   for path in "${changed[@]}"; do
@@ -126,6 +130,25 @@ else
     case "$path" in
       mobile/AutoradioLab/*|mobile/fixtures/*|mobile/layouts/*|mobile/themes/*|mobile/exact-package/exact.json|mobile/exact-package/interface/*|mobile/scripts/gen-exact-interface.py|mobile/scripts/*.sh|mobile/docs/typography.md|internal/autoradioqueue/queue.go|internal/texturedoc/golden/*|.github/workflows/ci.yml|.github/scripts/ci-impact-classify)
         mark mobile "$path -> the phone app's shared-code tests"
+        ;;
+    esac
+
+    # The landing scripts have tests (scripts/land.test.sh, scripts/land-queue.test.sh) that no other lane runs: a broken lander
+    # reached main with green checks (2026-12-02). The files the tests exercise, the program and the table the lander verifies by,
+    # and the workflow that wires the job select the lane.
+    case "$path" in
+      scripts/land|scripts/land-queue|scripts/land-stage.sh|scripts/land-timing.sh|scripts/land-timings|scripts/land.test.sh|scripts/land-queue.test.sh|scripts/ci-required-jobs|.github/ci-required-jobs|.github/workflows/ci.yml)
+        mark lander "$path -> the landing scripts' own tests"
+        ;;
+    esac
+
+    # The seven script tests the main-only deploy-impact job runs (deploy classifier, deploy workflow contract, base selection, receipt
+    # merge, service pointers, the Node B gate and its epoch) need no secret. A nix refactor passed its lane and candidate runs and
+    # turned main red in one of them (2026-12-02), so they run on every run as "Deploy Script Tests" whenever nix, the flake, the
+    # workflow tooling or the scripts they read change.
+    case "$path" in
+      nix/*|flake.nix|flake.lock|.github/*|scripts/node-b-*|scripts/node_b_*|scripts/guest-*|scripts/check-guest-*|scripts/selftest-guest-*|scripts/test-guest-*|scripts/test-node-b-*)
+        mark deploy_scripts "$path -> the deploy script tests"
         ;;
     esac
 
@@ -242,6 +265,8 @@ ci=${ci}
 receipts_swap=${receipts_swap}
 guest_unit=${guest_unit}
 mobile=${mobile}
+lander=${lander}
+deploy_scripts=${deploy_scripts}
 sampled_race=${sampled_race}
 sample_bucket=${sample_bucket}
 EOF

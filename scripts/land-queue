@@ -221,22 +221,22 @@ run_state() {
 # no relevant run)|error (gh failed); CI_DESC is "<status> <conclusion>" of the run
 # that decided. Relevant runs are those for the target or a commit that holds it;
 # the newest relevant run that was not cancelled decides.
-CI_STATE=""; CI_DESC=""; CI_RUNSHA=""
+CI_STATE=""; CI_DESC=""; CI_RUNSHA=""; CI_RUNID=""
 ci_decide() {
-  local target=$1 out grc sha st concl state saw=0
-  CI_STATE=none; CI_DESC=""; CI_RUNSHA=""
+  local target=$1 out grc id sha st concl state saw=0
+  CI_STATE=none; CI_DESC=""; CI_RUNSHA=""; CI_RUNID=""
   git fetch -q origin main 2>/dev/null || true
-  out=$(gh run list --branch main --workflow CI --limit 30 --json headSha,status,conclusion \
-          -q '.[]|.headSha+" "+.status+" "+.conclusion' 2>/dev/null); grc=$?
+  out=$(gh run list --branch main --workflow CI --limit 30 --json databaseId,headSha,status,conclusion \
+          -q '.[]|(.databaseId|tostring)+" "+.headSha+" "+.status+" "+.conclusion' 2>/dev/null); grc=$?
   if [ "$grc" != 0 ]; then CI_STATE=error; return 0; fi
-  while read -r sha st concl; do
+  while read -r id sha st concl; do
     [ -n "$sha" ] || continue
     if [ "$sha" != "$target" ]; then
       git cat-file -e "$sha^{commit}" 2>/dev/null && git merge-base --is-ancestor "$target" "$sha" 2>/dev/null || continue
     fi
     state=$(run_state "$st $concl")
     if [ "$state" = superseded ]; then saw=1; CI_DESC="$st $concl"; continue; fi
-    CI_STATE=$state; CI_DESC="$st $concl"; CI_RUNSHA=$sha; return 0
+    CI_STATE=$state; CI_DESC="$st $concl"; CI_RUNSHA=$sha; CI_RUNID=$id; return 0
   done <<EOF
 $out
 EOF
@@ -260,7 +260,29 @@ docs_only_range() {
   )
 }
 
-CI_SECS=0; DOCS_ONLY=0
+# deploy_decision <run id>: "none" when that finished CI run shows that no deploy was needed, "wait" otherwise (a deploy ran or
+# may still arrive, or the jobs could not be read). The signal is the run's own job list, which `gh run view --json jobs`
+# gives (job outputs are not in the API): in .github/workflows/ci.yml the "Deploy to Staging (Node B)" job runs only when
+# "Detect Staging Deploy Impact" succeeded with deploy_needed true, so in a run that is green (ci_decide) a deploy job
+# that was *skipped* while the impact job succeeded (deploy_needed was not true: a tests-only or tooling change) or was
+# itself skipped (the plan found only docs-like paths) means nothing will ever be deployed for it. A failed or running
+# impact job, a deploy job that is absent, running, cancelled or failed, and an unreadable job list all keep the wait.
+deploy_decision() {
+  local id=$1 jobs impact="" deploy="" name concl
+  [ -n "$id" ] || { echo wait; return 0; }
+  jobs=$(gh run view "$id" --json jobs -q '.jobs[]|.name+"\t"+(.conclusion // "")' 2>/dev/null) || { echo wait; return 0; }
+  while IFS="$(printf '\t')" read -r name concl; do
+    case "$name" in
+      "Detect Staging Deploy Impact") impact=$concl ;;
+      "Deploy to Staging (Node B)") deploy=$concl ;;
+    esac
+  done <<EOF
+$jobs
+EOF
+  if [ "$deploy" = skipped ] && { [ "$impact" = success ] || [ "$impact" = skipped ]; }; then echo none; else echo wait; fi
+}
+
+CI_SECS=0; DOCS_ONLY=0; NO_DEPLOY=0
 # wait_green <sha> [staging 1|0] [base]: records "ci" (until CI passed, or until no
 # CI run was expected) and "staging" (until staging served the sha) as steps of one
 # wait line. Returns 0 green or docs-only, 1 red, 2 unknown. A base (origin/main
@@ -274,7 +296,7 @@ wait_green() {
 }
 wait_green_run() { # sha [staging 1|0] [base]
   local sha=$1 base=${3:-} t0 c d appear=${LAND_QUEUE_CI_APPEAR:-300} limit=${LAND_QUEUE_TIMEOUT:-3600} poll=${LAND_QUEUE_POLL:-30}
-  t0=$(date +%s); DOCS_ONLY=0
+  t0=$(date +%s); DOCS_ONLY=0; NO_DEPLOY=0
   while :; do
     ci_decide "$sha"
     case "$CI_STATE" in
@@ -302,6 +324,9 @@ wait_green_run() { # sha [staging 1|0] [base]
   done
   CI_SECS=$(( $(date +%s) - t0 ))
   [ "${2:-1}" = 1 ] || { say "CI for ${sha:0:9} passed${CI_RUNSHA:+ (run on ${CI_RUNSHA:0:9})}"; return 0; }
+  if [ "$(deploy_decision "$CI_RUNID")" = none ]; then
+    NO_DEPLOY=1; say "CI for ${sha:0:9} passed${CI_RUNSHA:+ (run on ${CI_RUNSHA:0:9})}; no deploy needed for ${sha:0:9}: the run's \"Deploy to Staging (Node B)\" job was skipped, so CI deploys nothing for it"; return 0
+  fi
   say "CI for ${sha:0:9} passed; waiting for staging to serve it"
   lt_step staging
   t0=$(date +%s)
@@ -658,6 +683,7 @@ if [ -n "$LAST_PUSHED" ]; then
   if [ "$CI_RC" = 1 ]; then CI_NOTE="RED (${CI_DESC:-not success})"
   elif [ "$CI_RC" != 0 ]; then CI_NOTE="UNKNOWN for ${TARGET:0:9} (gh failed, no run covered it, or it never finished)"
   elif [ "$DOCS_ONLY" = 1 ] && [ -z "${LAND_QUEUE_GREEN:-}" ]; then CI_NOTE="no CI run: docs-only push"
+  elif [ "$WAIT_STAGING" = 1 ] && [ "$NO_DEPLOY" = 1 ] && [ -z "${LAND_QUEUE_GREEN:-}" ]; then CI_NOTE="green, no deploy needed"
   elif [ "$WAIT_STAGING" = 1 ]; then CI_NOTE="green, and staging serves it"
   else CI_NOTE="green"; fi
 fi

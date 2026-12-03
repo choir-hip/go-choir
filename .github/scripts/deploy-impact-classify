@@ -195,7 +195,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
-    scripts/check-*.sh|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
+    scripts/check-*.sh|scripts/land|scripts/land-queue|scripts/land-stage.sh|scripts/land-timing.sh|scripts/land-timings|scripts/land.test.sh|scripts/land-queue.test.sh|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;

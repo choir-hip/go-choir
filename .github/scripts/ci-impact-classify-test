@@ -106,7 +106,7 @@ assert_output chaos-readme-only $'scripts/chaos/README.md\n' \
 assert_output nix-workflow-wiring $'.github/workflows/ci.yml\n' \
   'guest_unit=true'
 
-assert_output nix-docs-and-dev-scripts-do-not-select-it $'docs/problems/x.md\nscripts/land\nskills/throughline/SKILL.md\n' \
+assert_output nix-docs-and-dev-scripts-do-not-select-it $'docs/problems/x.md\nscripts/system_briefing.py\nskills/throughline/SKILL.md\n' \
   'docs_only=true' 'guest_unit=false'
 
 # The phone app's shared code (mobile/AutoradioLab: Exact contracts and TypeScript, with its own `bun test`) has a lane of its own: it must run when that code, the
@@ -135,6 +135,25 @@ assert_output mobile-workflow-wiring $'.github/workflows/ci.yml\n' 'mobile=true'
 assert_output mobile-swift-only-does-not-select-it $'mobile/AutoradioKit/Sources/AutoradioKit/Choir/ChoirSignIn.swift\n' 'mobile=false' 'go=false'
 assert_output mobile-docs-and-go-do-not-select-it $'docs/reference/exact/auth-session.md\ninternal/auth/device_login.go\n' 'mobile=false'
 
+# The landing scripts (2026-12-02): a broken lander reached main with green checks because scripts/land* were docs-like and nothing ran
+# their tests. Each file the tests exercise selects the `lander` lane (which runs scripts/land.test.sh and scripts/land-queue.test.sh)
+# and counts as non-docs; the lane is off for everything else, so the docs-only filter is not weakened for other scripts.
+for f in scripts/land scripts/land-queue scripts/land-stage.sh scripts/land-timing.sh scripts/land-timings scripts/land.test.sh scripts/land-queue.test.sh \
+         scripts/ci-required-jobs .github/ci-required-jobs .github/workflows/ci.yml; do
+  assert_output "lander-${f//\//_}" "$f"$'\n' 'lander=true'
+done
+for f in scripts/land scripts/land-queue scripts/land-stage.sh scripts/land-timing.sh scripts/land-timings scripts/land.test.sh scripts/land-queue.test.sh; do
+  assert_output "lander-non-docs-${f//\//_}" "$f"$'\n' 'docs_only=false' 'non_docs=true' 'go=false' 'lander=true'
+done
+assert_output lander-off-for-docs $'docs/x.md\nscripts/system_briefing.py\n' 'lander=false' 'docs_only=true'
+assert_output lander-off-for-go $'internal/auth/service.go\n' 'lander=false'
+
+# The deploy script tests run off main too (2026-12-02): nix, the flake, .github and the scripts those tests read select them.
+for f in nix/node-b.nix nix/autoputer-vm.nix flake.nix flake.lock .github/scripts/node-b-sync-service-pointers-test .github/workflows/ci.yml scripts/node-b-ci-gate scripts/guest-content-digest scripts/test-node-b-host-alerts.sh; do
+  assert_output "deploy-scripts-${f//\//_}" "$f"$'\n' 'deploy_scripts=true'
+done
+assert_output deploy-scripts-off-for-go $'internal/auth/service.go\ndocs/x.md\nscripts/land\n' 'deploy_scripts=false'
+
 # Docs-like paths (owner, 2026-11-12): skill text and developer-side scripts.
 assert_output skills-text-only $'skills/throughline/SKILL.md\nskills/throughline/references/format.md\nskills/agentic-consensus/agentic-consensus-runner.sh\n' \
   'docs_only=true' 'non_docs=false' 'go=false' 'sbom=false' 'flakehub=false' 'frontend=false'
@@ -142,7 +161,7 @@ assert_output skills-text-only $'skills/throughline/SKILL.md\nskills/throughline
 assert_output skills-go-file $'skills/throughline/check/main.go\n' \
   'docs_only=false' 'go=true' 'flakehub=true'
 
-assert_output dev-scripts-only $'scripts/land\nscripts/system_briefing.py\nscripts/probes/x.sh\nscripts/prove-autoradio-turns\n' \
+assert_output dev-scripts-only $'scripts/system_briefing.py\nscripts/probes/x.sh\nscripts/prove-autoradio-turns\n' \
   'docs_only=true' 'non_docs=false' 'go=false' 'flakehub=false'
 
 # The program that decides which CI jobs a run must have run is CI tooling: the plan job's tests run for it.
@@ -156,7 +175,7 @@ assert_output go-run-script $'scripts/spend-report\n' \
 assert_output mixed-skill-and-code $'skills/throughline/SKILL.md\ninternal/auth/service.go\n' \
   'docs_only=false' 'go=true' 'sbom=true' 'flakehub=true'
 
-assert_output mixed-script-and-docs $'scripts/land\ndocs/x.md\n' \
+assert_output mixed-script-and-docs $'scripts/system_briefing.py\ndocs/x.md\n' \
   'docs_only=true'
 
 assert_output ci-gate-script $'scripts/check-guest-security-epoch\n' \
@@ -254,7 +273,7 @@ grep -qxF 'sampled_race=true' "$sample_output"
 
 force_output="$tmpdir/force.out"
 printf '' | CI_FORCE_ALL=true "$classifier" --sha 1111111111111111111111111111111111111111 "$force_output" >/dev/null
-for expected in go=true frontend=true sbom=true flakehub=true high_risk_race=true ci=true guest_unit=true mobile=true; do
+for expected in go=true frontend=true sbom=true flakehub=true high_risk_race=true ci=true guest_unit=true mobile=true lander=true deploy_scripts=true; do
   grep -qxF "$expected" "$force_output"
 done
 

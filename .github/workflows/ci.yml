@@ -65,6 +65,8 @@ jobs:
       receipts_swap: ${{ steps.classify.outputs.receipts_swap }}
       guest_unit: ${{ steps.classify.outputs.guest_unit }}
       mobile: ${{ steps.classify.outputs.mobile }}
+      lander: ${{ steps.classify.outputs.lander }}
+      deploy_scripts: ${{ steps.classify.outputs.deploy_scripts }}
       flakehub: ${{ steps.classify.outputs.flakehub }}
       high_risk_race: ${{ steps.classify.outputs.high_risk_race }}
       ci: ${{ steps.classify.outputs.ci }}
@@ -221,6 +223,7 @@ jobs:
           .github/scripts/ci-workflow-contract-test
           .github/scripts/ci-workflow-deploy-guard-test
           .github/scripts/ci-required-jobs-test
+          .github/scripts/ci-entries-base-test
           .github/scripts/deploy-impact-classify-test
           .github/scripts/deploy-workflow-contract-test
           .github/scripts/deploy-base-select-test
@@ -861,10 +864,100 @@ jobs:
         shell: bash
         run: scripts/receipts-index-swap-test
 
+  # The landing scripts (scripts/land, land-queue, land-stage.sh, land-timing.sh) are docs-like developer tools to every other lane, and a
+  # broken lander reached main with green checks (2026-12-02). Their two self-tests run here whenever any of them, the required-jobs
+  # program or its table changes (ci-impact-classify `lander`, on main, lane and candidate runs alike); the required-jobs table
+  # names this job under that lane, so a landing of a lander change is not verified without it. The tests build throwaway git
+  # repositories with fake gates, gh and curl and need bash, git, go (the lander reads the import graph with `go list`) and python3.
+  lander-tests:
+    name: Lander Scripts Self-Tests
+    runs-on: ubuntu-latest
+    needs: plan
+    if: needs.plan.outputs.lander == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: scripts/land self-test
+        shell: bash
+        run: scripts/land.test.sh
+
+      - name: scripts/land-queue self-test
+        shell: bash
+        run: scripts/land-queue.test.sh
+
+  # The seven script tests deploy-impact runs on main (it needs the production environment for its other steps) need no secret. They run
+  # here on every run, main, lane and candidate, when nix, the flake, .github or the scripts they read change
+  # (ci-impact-classify `deploy_scripts`); the required-jobs table names this job, and deploy-impact keeps its own run.
+  # A nix refactor once passed its lane and candidate runs and turned main red in one of them (2026-12-02).
+  # ci-workflow-deploy-guard pins that the job is not main-only, needs no environment and runs all seven.
+  deploy-script-tests:
+    name: Deploy Script Tests
+    runs-on: ubuntu-latest
+    needs: plan
+    if: needs.plan.outputs.deploy_scripts == 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+
+      - name: Set up Go for the guest content digest
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Deploy script tests
+        shell: bash
+        run: |
+          .github/scripts/deploy-impact-classify-test
+          .github/scripts/deploy-workflow-contract-test
+          .github/scripts/deploy-base-select-test
+          .github/scripts/deploy-receipt-merge-test
+          .github/scripts/node-b-sync-service-pointers-test
+          .github/scripts/node-b-ci-gate-test
+          .github/scripts/node-b-ci-gate-epoch-test
+
+  # Change entries (docs/changes/*.md) and calibration claims (docs/calibration/claims/*.md) were checked only by the lander's local
+  # gates, so a lane run was green with an entry that had no front matter. Every run checks them, against the commit
+  # .github/scripts/ci-entries-base names for the run (main: the push's before-commit; lane or candidate: the merge-base with main;
+  # pull request: the merge-base with its base). With no base (a new branch, a manual run) the entries are still read in full.
+  entries:
+    name: Change Entries and Claims
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Check change entries and claims
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$(.github/scripts/ci-entries-base)"
+          if [[ -n "$base" ]]; then
+            echo "Comparing claims against $base"
+            python3 -I scripts/check-entries --base "$base"
+          else
+            echo "No base to compare against; checking every entry and claim as it stands"
+            python3 -I scripts/check-entries
+          fi
+
   check:
     name: Go Vet + Test + Build
     runs-on: ubuntu-latest
-    needs: [plan, go-vet-build, go-test, go-test-runtime, go-test-scale, doccheck, heresy-detector, v1-inventory, guest-floor-commit-free, receipts-index-swap, boot-prune-unit, autoradio-shared-tests, build-frontend, package-modularity, desk-protocol, base-packages-listed]
+    needs: [plan, go-vet-build, go-test, go-test-runtime, go-test-scale, doccheck, heresy-detector, v1-inventory, guest-floor-commit-free, receipts-index-swap, boot-prune-unit, autoradio-shared-tests, lander-tests, deploy-script-tests, entries, build-frontend, package-modularity, desk-protocol, base-packages-listed]
     if: always()
     steps:
       - name: Confirm selected CI gates passed
@@ -930,6 +1023,12 @@ jobs:
           require_success "${{ needs.plan.outputs.receipts_swap }}" receipts-index-swap "${{ needs.receipts-index-swap.result }}"
           require_success "${{ needs.plan.outputs.guest_unit }}" boot-prune-unit "${{ needs.boot-prune-unit.result }}"
           require_success "${{ needs.plan.outputs.mobile }}" autoradio-shared-tests "${{ needs.autoradio-shared-tests.result }}"
+          require_success "${{ needs.plan.outputs.lander }}" lander-tests "${{ needs.lander-tests.result }}"
+          require_success "${{ needs.plan.outputs.deploy_scripts }}" deploy-script-tests "${{ needs.deploy-script-tests.result }}"
+          [[ "${{ needs.entries.result }}" == "success" ]] || {
+            echo "entries result: ${{ needs.entries.result }}" >&2
+            exit 1
+          }
           require_if_run build-frontend "${{ needs.build-frontend.result }}"
           require_if_run base-packages-listed "${{ needs.base-packages-listed.result }}"
           require_success "${{ needs.plan.outputs.frontend }}" package-modularity "${{ needs.package-modularity.result }}"
@@ -1540,7 +1639,7 @@ jobs:
       group: staging-prebuild-node-b
       cancel-in-progress: true
     needs: [plan, deploy-impact]
-    if: always() && github.ref == 'refs/heads/main' && needs.deploy-impact.outputs.deploy_needed == 'true'
+    if: always() && github.ref == 'refs/heads/main' && needs.deploy-impact.outputs.deploy_needed == 'true' && needs.deploy-impact.result == 'success'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -1594,7 +1693,7 @@ jobs:
       group: staging-deploy-node-b
       cancel-in-progress: false
     needs: [check, build-frontend, deploy-impact]
-    if: always() && github.ref == 'refs/heads/main' && needs.deploy-impact.outputs.deploy_needed == 'true' && needs.check.result == 'success' && (needs.deploy-impact.outputs.deploy_frontend != 'true' || needs.build-frontend.result == 'success')
+    if: always() && github.ref == 'refs/heads/main' && needs.deploy-impact.outputs.deploy_needed == 'true' && needs.check.result == 'success' && needs.deploy-impact.result == 'success' && (needs.deploy-impact.outputs.deploy_frontend != 'true' || needs.build-frontend.result == 'success')
     timeout-minutes: 60
     permissions:
       contents: read

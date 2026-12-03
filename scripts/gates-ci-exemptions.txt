@@ -19,6 +19,9 @@ scripts/go-test-non-runtime-shards CI's shard runner for the Go suites; the land
 scripts/go-test-integration CI's integration-tagged Go smoke; a Go suite, which the land script owns
 scripts/ci-prune-go-cache CI build-cache housekeeping before the cache save; no gate
 scripts/ci-find-green-pr-run CI planning: finds a green pull-request run of the same commit; no gate
+scripts/land.test.sh runs the lander itself against throwaway repositories (2.5 to 4 min); CI's Lander Scripts Self-Tests job runs it whenever a landing script changes, and the lander is the thing running scripts/gates
+scripts/land-queue.test.sh the queue's selftest, 4 min or more; CI's Lander Scripts Self-Tests job runs it whenever a landing script changes
+.github/scripts/ci-entries-base picks the base CI's Change Entries and Claims job passes to scripts/check-entries, which scripts/gates runs itself with the lander's base; its -test runs in the land script on .github/ changes
 .github/scripts/ci-impact-classify CI planning: decides which jobs run; its -test runs in the land script on .github/ changes
 .github/scripts/deploy-base-select picks the deploy base on Node B; its -test runs in the land script on .github/ changes
 .github/scripts/deploy-impact-classify classifies what a deploy needs; its -test runs in the land script on .github/ changes

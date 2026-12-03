@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# ci-entries-base: prints the commit scripts/check-entries compares claims against on this run, or nothing when there is none
+# (the check then still reads every entry and claim; it just cannot say a recorded claim was rewritten). Always exit 0.
+#   main push           the push's before-commit: a claim on main before this push is fixed
+#   lane / candidate    the merge-base with origin/main: what main held when the lane left it
+#   pull request        the merge-base with the PR's base commit
+#   anything else       nothing
+# Reads EVENT_NAME, GITHUB_REF, PUSH_BEFORE, PR_BASE and AFTER from the environment (the plan job's names), in a checkout
+# that has the history (fetch-depth: 0). Test: .github/scripts/ci-entries-base-test.
+set -uo pipefail
+event=${EVENT_NAME:-}; ref=${GITHUB_REF:-}; before=${PUSH_BEFORE:-}; prbase=${PR_BASE:-}; after=${AFTER:-HEAD}
+have() { [ -n "$1" ] && [[ ! "$1" =~ ^0+$ ]] && git cat-file -e "$1^{commit}" 2>/dev/null; }
+case "$event" in
+  pull_request)
+    have "$prbase" && git merge-base "$prbase" "$after" 2>/dev/null ;;
+  push)
+    case "$ref" in
+      refs/heads/main) have "$before" && git rev-parse "$before^{commit}" ;;
+      refs/heads/lane/*|refs/heads/land-verify/*)
+        have "origin/main" && git merge-base origin/main "$after" 2>/dev/null ;;
+    esac ;;
+esac
+exit 0

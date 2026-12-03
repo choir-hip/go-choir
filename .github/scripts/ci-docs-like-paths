@@ -74,6 +74,9 @@ ci_deploy_script_path() {
     scripts/e1) return 0 ;;
     # Run (the installer: read) by scripts/selftest-drive-backup-sync, which scripts/gates runs.
     scripts/drive-backup-sync|scripts/install-drive-backup-sync) return 0 ;;
+    # The landing scripts and their two tests: the `lander` lane (ci-impact-classify) runs the tests in CI, so a change to any of
+    # them must run CI. (A lander change reached main with green checks while these were docs-like, 2026-12-02.)
+    scripts/land|scripts/land-queue|scripts/land-stage.sh|scripts/land-timing.sh|scripts/land-timings|scripts/land.test.sh|scripts/land-queue.test.sh) return 0 ;;
     # CI runs it (the boot prune's ordering test).
     scripts/updater-prune-unit-nix-test.sh) return 0 ;;
     # Read by a gate CI runs (check-jev-entry).

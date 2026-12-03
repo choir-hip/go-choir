@@ -4,12 +4,13 @@
 #
 # lane <TAB> match <TAB> count <TAB> job name
 #   lane   always, or one of ci-impact-classify's outputs (non_docs go frontend mobile receipts_swap
-#          guest_unit sbom): the row applies when the commit's change makes that output true
+#          guest_unit sbom lander deploy_scripts): the row applies when the commit's change makes that output true
 #   match  exact (the job name) or prefix (the start of the name; `count` distinct names)
 # The Go test shard names are the -race ones: a candidate or lane run is always planned under -race.
 always	exact	1	Plan CI Lanes
 always	exact	1	Docs Truth Check
 always	exact	1	Go Vet + Test + Build
+always	exact	1	Change Entries and Claims
 non_docs	exact	1	Heresy Detector
 non_docs	exact	1	Vocabulary Gates
 go	exact	1	Go Vet + Build
@@ -23,3 +24,5 @@ mobile	exact	1	Autoradio Shared-Code Tests
 receipts_swap	exact	1	Receipts Index Swap Script
 guest_unit	exact	1	Boot Prune Unit Ordering
 sbom	exact	1	Guest Floor Digest Is Commit-Free
+lander	exact	1	Lander Scripts Self-Tests
+deploy_scripts	exact	1	Deploy Script Tests

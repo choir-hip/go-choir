@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Contract test for .github/scripts/ci-entries-base: the commit scripts/check-entries compares claims against on each kind of run.
+# Failure list (written before the script): a main push compares against its own before-commit (never origin/main itself, which
+# is the commit under test); a lane or a landing candidate against its merge-base with main (a lane behind main must not see
+# main's newer claims as deleted); a pull request against its merge-base with the PR base; a new branch (all-zero before), an
+# unknown before-commit, a dispatch and an unknown event name no base, printed as nothing, exit 0; the output is one full sha.
+set -euo pipefail
+script="$(cd "$(dirname "$0")" && pwd)/ci-entries-base"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+G() { git -c user.name=t -c user.email=t@example.com "$@"; }
+O=$T/origin.git; git init -q --bare -b main "$O"
+W=$T/w; git init -q -b main "$W"; cd "$W"; git remote add origin "$O"
+echo 1 >f; G add -A; G commit -q -m c1; c1=$(git rev-parse HEAD)
+echo 2 >f; G add -A; G commit -q -m c2; c2=$(git rev-parse HEAD)
+git push -q origin main
+git checkout -q -b lane/x "$c1"; echo l >g; G add -A; G commit -q -m lane; lane=$(git rev-parse HEAD)
+git checkout -q main; echo 3 >f; G add -A; G commit -q -m c3; c3=$(git rev-parse HEAD); git push -q origin main
+git fetch -q origin
+zero=0000000000000000000000000000000000000000
+
+base() { # event ref before pr_base after
+  EVENT_NAME=$1 GITHUB_REF=$2 PUSH_BEFORE=$3 PR_BASE=$4 AFTER=$5 "$script"
+}
+expect() { if [ "$2" != "$3" ]; then echo "FAIL $1: want '$2' got '$3'" >&2; exit 1; fi; echo "  ok   $1"; }
+
+expect "main push: its before-commit" "$c2" "$(base push refs/heads/main "$c2" "" "$c3")"
+expect "main push: a new branch (all-zero before) has no base" "" "$(base push refs/heads/main "$zero" "" "$c3")"
+expect "main push: an unknown before has no base" "" "$(base push refs/heads/main "$(printf 'b%.0s' $(seq 40))" "" "$c3")"
+expect "main push: an empty before has no base" "" "$(base push refs/heads/main "" "" "$c3")"
+expect "lane push: the merge-base with main, not main" "$c1" "$(base push refs/heads/lane/x "$zero" "" "$lane")"
+expect "lane push, a before that exists: still the merge-base" "$c1" "$(base push refs/heads/lane/x "$c2" "" "$lane")"
+expect "landing candidate: the merge-base with main" "$c1" "$(base push refs/heads/land-verify/x "$zero" "" "$lane")"
+git checkout -q -b land-verify/y main; echo y >h; G add -A; G commit -q -m cand; cand=$(git rev-parse HEAD)
+expect "a candidate on top of main: main's tip" "$c3" "$(base push refs/heads/land-verify/y "$zero" "" "$cand")"
+expect "pull request: the merge-base with the PR base" "$c1" "$(base pull_request refs/pull/1/merge "" "$c3" "$lane")"
+expect "pull request with an unknown base has no base" "" "$(base pull_request refs/pull/1/merge "" "$(printf 'c%.0s' $(seq 40))" "$lane")"
+expect "workflow_dispatch has no base" "" "$(base workflow_dispatch refs/heads/main "" "" "$c3")"
+expect "an unknown event has no base" "" "$(base schedule refs/heads/main "$c2" "" "$c3")"
+expect "a lane with no main to compare to has no base" "" "$(cd "$T" && rm -rf nomain && git init -q nomain && cd nomain && echo a >a && G add -A && G commit -q -m a && EVENT_NAME=push GITHUB_REF=refs/heads/lane/z PUSH_BEFORE=$zero PR_BASE= AFTER=$(git rev-parse HEAD) "$script")"
+echo "ci-entries-base: all tests passed"

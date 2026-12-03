@@ -12,7 +12,8 @@ def jobs(skip=(), drop=(), red=()):
     names = ["Plan CI Lanes", "Docs Truth Check", "Go Vet + Test + Build", "Heresy Detector", "Vocabulary Gates",
              "Go Vet + Build", "Go Test (scale, isolated load-sensitive tests)", "Desk Protocol Lock",
              "Package Modularity", "Build Frontend", "Autoradio Shared-Code Tests",
-             "Receipts Index Swap Script", "Boot Prune Unit Ordering", "Guest Floor Digest Is Commit-Free"]
+             "Receipts Index Swap Script", "Boot Prune Unit Ordering", "Guest Floor Digest Is Commit-Free",
+             "Lander Scripts Self-Tests", "Change Entries and Claims", "Deploy Script Tests"]
     names += ["Go Test (race, non-runtime shard %d)" % i for i in range(8)]
     names += ["Go Test (race, agentcore/textureowner shard %d)" % i for i in range(8)]
     out = []
@@ -55,13 +56,33 @@ rc, out = run(["docs/a.md"], jobs(skip=("Docs Truth Check",))); assert rc == 1, 
 # mobile, receipts and guest lanes
 rc, out = run(["mobile/AutoradioLab/x.ts"], jobs(skip=("Autoradio",))); assert rc == 1, out
 rc, out = run(["scripts/receipts-index-swap"], jobs(skip=("Receipts",))); assert rc == 1, out
+# the landing scripts' own tests: a change to the lander or its table is not green without them (2026-12-02: a broken lander
+# reached main with green checks), and a change elsewhere does not need them
+for f in ("scripts/land", "scripts/land-queue", "scripts/land-stage.sh", "scripts/land-timing.sh", "scripts/land.test.sh",
+          "scripts/land-queue.test.sh", "scripts/ci-required-jobs", ".github/ci-required-jobs"):
+    rc, out = run([f], jobs(skip=("Lander",))); assert rc == 1 and "Lander Scripts" in out and "skipped" in out, (f, out)
+    rc, out = run([f], jobs(drop=("Lander",))); assert rc == 1 and "Lander Scripts" in out, (f, out)
+    rc, out = run([f], jobs(red=("Lander",))); assert rc == 1, (f, out)
+rc, out = run(GO, jobs(skip=("Lander",))); assert rc == 0, out
+rc, out = run(["docs/a.md"], jobs(skip=("Lander",))); assert rc == 0, out
+# the deploy script tests (seven, secret-free): a change under nix/, .github/ or the scripts they read is not green without them
+for f in ("nix/node-b.nix", "flake.nix", ".github/scripts/node-b-ci-gate-test", "scripts/node-b-ci-gate", "scripts/guest-content-digest"):
+    rc, out = run([f], jobs(skip=("Deploy Script",))); assert rc == 1 and "Deploy Script Tests" in out and "skipped" in out, (f, out)
+    rc, out = run([f], jobs(drop=("Deploy Script",))); assert rc == 1, (f, out)
+    rc, out = run([f], jobs(red=("Deploy Script",))); assert rc == 1, (f, out)
+rc, out = run(GO, jobs(skip=("Deploy Script",))); assert rc == 0, out
+# change entries and claims are checked on every run
+for files in (GO, FE, ["docs/a.md"], ["scripts/land"]):
+    rc, out = run(files, jobs(skip=("Change Entries",))); assert rc == 1 and "Change Entries and Claims" in out, (files, out)
+    rc, out = run(files, jobs(drop=("Change Entries",))); assert rc == 1, (files, out)
+    rc, out = run(files, jobs(red=("Change Entries",))); assert rc == 1, (files, out)
 # a change to the table or the workflow forces every lane the classifier names for CI changes
 rc, out = run([".github/workflows/ci.yml"], jobs(skip=("Go Test",))); assert rc == 1, out
 rc, out = run([".github/workflows/ci.yml"], jobs(skip=("Guest Floor",))); assert rc == 1 and "sbom" in out, out
 rc, out = run(["scripts/ci-required-jobs"], jobs(skip=("Go Test", "Go Vet + Build", "Desk"))); assert rc == 0, out   # the program is CI tooling: the plan job's tests run it
 # a classifier that answers anything but true or false for a lane is undecided, never false
 with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sh") as f:
-    f.write("#!/bin/sh\ncat >/dev/null\nfor l in non_docs go frontend mobile receipts_swap guest_unit sbom; do echo $l=maybe; done\n"); weird = f.name
+    f.write("#!/bin/sh\ncat >/dev/null\nfor l in non_docs go frontend mobile receipts_swap guest_unit sbom lander deploy_scripts; do echo $l=maybe; done\n"); weird = f.name
 os.chmod(weird, 0o755)
 rc, out = run(GO, jobs(), classifier=weird); assert rc == 2 and "not true or false" in out, out
 with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sh") as f:

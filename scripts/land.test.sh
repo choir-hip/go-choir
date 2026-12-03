@@ -47,6 +47,8 @@ LAND=$here/land
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-selftest.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export LAND_TIMING_LOG=$T/timings.tsv   # the landings below log their step timings here, not to the real log
+# the scripts under test cherry-pick and commit: a runner with no git identity (CI's ubuntu) must not fail them
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 pass=0; failn=0
 ok() { pass=$((pass+1)); echo "  ok   $1"; }
 bad() { failn=$((failn+1)); echo "  FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | sed 's/^/       /'; }

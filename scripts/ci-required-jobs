@@ -21,7 +21,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TABLE = os.path.join(HERE, "..", ".github", "ci-required-jobs")
-LANES = ("always", "non_docs", "go", "frontend", "mobile", "receipts_swap", "guest_unit", "sbom")
+LANES = ("always", "non_docs", "go", "frontend", "mobile", "receipts_swap", "guest_unit", "sbom", "lander", "deploy_scripts")
 
 
 class Undecided(Exception):

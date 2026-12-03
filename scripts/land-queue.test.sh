@@ -41,6 +41,9 @@
 #   review round 4 (each case was run and seen to fail on b03dd8402 before the fix):
 #   a lane that existed before this run        "a lane that already has the name": refused, untouched
 #   a caller-set stage directory removed        "a stage directory that is not ours": both scripts refuse, nothing removed
+#   2026-12-02: a tests-only landing waited 3600 s     "a landing that needs no deploy": the green run's deploy job was skipped (impact job
+#     for staging and exited 4                         succeeded or skipped): exit 0 and "no deploy needed for <sha>"; a failed, absent,
+#                                                      running or cancelled job, or unreadable jobs, still wait and fail
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 QUEUE=$here/land-queue
@@ -50,6 +53,8 @@ export T
 # every script runs under the Mac's own bash (3.2), the oldest we support
 mkdir -p "$T/bin3"; ln -s /bin/bash "$T/bin3/bash"; export PATH="$T/bin3:$PATH"
 export LAND_TIMING_LOG=$T/timings.tsv
+# the scripts under test cherry-pick and commit: a runner with no git identity (CI's ubuntu) must not fail them
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 pass=0; failn=0
 ok() { pass=$((pass+1)); echo "  ok   $1"; }
 bad() { failn=$((failn+1)); echo "  FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | sed 's/^/       /'; }
@@ -85,15 +90,18 @@ printf '%s\n' '#!/usr/bin/env bash' \
 # fake gh: lists the runs of the last twelve commits on main, newest first: success, unless the commit
 # subject says LATERED (pending until a NORUN commit is on main, then failure), CIRED (failure), CANCELLED (cancelled) or NORUN (no run); flags: $T/gh.fail (gh errors),
 # $T/gh.pend (N polls of "in_progress"), $T/gh.skip (every run skipped), $T/noci (no runs). A -q that selects
-# one headSha gets only that sha's runs as "status conclusion"; any other -q gets "sha status conclusion".
+# one headSha gets only that sha's runs as "status conclusion"; any other -q gets "id sha status conclusion". `run view`
+# answers the job list "name<TAB>conclusion" from $T/gh.jobs (default: the deploy impact job and the deploy job both
+# succeeded, so a deploy happened), and fails with $T/gh.jobs.fail.
 mkdir -p "$T/bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gh $*" >>"$T/gh.calls"' \
   'for a; do q=$a; done' \
   'filter=$(printf "%s" "$q" | sed -n "s/.*headSha==\"\([0-9a-f]*\)\".*/\1/p")' \
   '[ ! -e "$T/gh.fail" ] || { echo "gh: auth failed" >&2; exit 1; }' \
+  'if [ "$1 $2" = "run view" ]; then [ ! -e "$T/gh.jobs.fail" ] || { echo "gh: jobs unreadable" >&2; exit 1; }; if [ -e "$T/gh.jobs" ]; then cat "$T/gh.jobs"; else printf "Detect Staging Deploy Impact\tsuccess\nDeploy to Staging (Node B)\tsuccess\n"; fi; exit 0; fi' \
   'pend=0; if [ -e "$T/gh.pend" ]; then n=$(cat "$T/gh.pend"); if [ "$n" -gt 0 ]; then echo $((n-1)) >"$T/gh.pend"; pend=1; fi; fi' \
   '[ ! -e "$T/noci" ] || exit 0' \
-  'emit() { if [ -n "$filter" ]; then [ "$1" = "$filter" ] && echo "$2 $3"; else echo "$1 $2 $3"; fi; return 0; }' \
+  'emit() { if [ -n "$filter" ]; then [ "$1" = "$filter" ] && echo "$2 $3"; else echo "9000 $1 $2 $3"; fi; return 0; }' \
   'git --git-dir="$O" log --format="%H %s" -n 12 main | while read -r sha subj; do' \
   '  case "$subj" in *NORUN*) continue ;; esac' \
   '  if [ "$pend" = 1 ]; then emit "$sha" in_progress ""; continue; fi' \
@@ -102,6 +110,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "gh $*" >>"$T/gh.calls"' \
   'done' >"$T/bin/gh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "curl $*" >>"$T/curl.calls"' \
   'if [ -e "$T/staging.child" ]; then rm -f "$T/staging.child"; rm -rf "$T/sc"; git clone -q "$O" "$T/sc"; (cd "$T/sc"; echo c >child.txt; git add -A; git -c user.name=t -c user.email=t@example.com commit -q -m child; git push -q origin HEAD:main); fi' \
+  'if [ -e "$T/staging.stale" ]; then case "$*" in *health*) echo "{\"status\":\"ok\"}" ;; *) echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main~1)" ;; esac; exit 0; fi' \
   'if [ -e "$T/staging.partial" ]; then case "$*" in *health*) echo "{\"status\":\"ok\",\"platform\":{\"deployed_commit\":\"$(git --git-dir="$O" rev-parse main)\",\"source\":\"receipt.deployed_commit\"}}" ;; *) echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main~1)" ;; esac; exit 0; fi' \
   'echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main)"' >"$T/bin/curl"
 chmod +x "$T/gate.sh" "$T/bin/gh" "$T/bin/curl"
@@ -226,6 +235,72 @@ out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_QUEUE_TIMEOUT=8 LAND_QUEUE_POLL=1 LAND
 rm -f "$T/staging.partial"
 expect "partial deploy: exit 0" 0 $rc
 has "partial deploy: the deployed commit on /health counts" "staging has deployed" "$out"
+
+echo "--wait-staging, a landing that needs no deploy (a tests-only change, 2026-12-02)"
+# CI never deploys such a change, so the wait for staging ran its full hour and the queue exited 4 after a good landing. The
+# signal is the CI run's own job list: the run is green and the "Deploy to Staging (Node B)" job was skipped while
+# "Detect Staging Deploy Impact" ran (deploy_needed was not true) or was skipped (a docs-only plan).
+nd() { # name...: lands one lane with --wait-staging against the fake staging that never serves it
+  touch "$T/staging.stale"
+  out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_QUEUE_TIMEOUT=${ND_TIMEOUT:-3} LAND_QUEUE_POLL=1 LAND_QUEUE_LOGS=$T/logs-nd bash "$QUEUE" --local --wait-staging "$@" 2>&1); rc=$?
+  rm -f "$T/staging.stale" "$T/gh.jobs" "$T/gh.jobs.fail"
+}
+lane ndp1 x/ndp1.txt 1
+printf 'Plan CI Lanes\tsuccess\nDetect Staging Deploy Impact\tsuccess\nDeploy to Staging (Node B)\tskipped\n' >"$T/gh.jobs"
+nd ndp1
+nd_sha=$(git --git-dir="$O" rev-parse main)
+expect "no deploy needed: exit 0" 0 $rc
+has "no deploy needed: the line names the commit" "no deploy needed for ${nd_sha:0:9}" "$out"
+hasnt "no deploy needed: it did not wait for staging" "did not serve" "$out"
+has "no deploy needed: the report is green, not 'staging serves it'" "CI on the last push ${nd_sha:0:9}: green" "$out"
+hasnt "no deploy needed: the report does not claim staging serves it" "and staging serves it" "$out"
+has "no deploy needed: gh was asked for the run's jobs" "run view 9000" "$(cat "$T/gh.calls")"
+
+lane ndp2 x/ndp2.txt 2
+printf 'Plan CI Lanes\tsuccess\nDetect Staging Deploy Impact\tskipped\nDeploy to Staging (Node B)\tskipped\n' >"$T/gh.jobs"
+nd ndp2
+expect "deploy-impact skipped (a docs-only plan), deploy skipped: exit 0" 0 $rc
+has "... and says no deploy needed" "no deploy needed for" "$out"
+
+lane ndp3 x/ndp3.txt 3
+nd ndp3
+expect "a deploy that ran, staging never serving it: exit 4 after the wait" 4 $rc
+has "... says staging did not serve it" "staging did not serve" "$out"
+hasnt "... never says no deploy needed" "no deploy needed" "$out"
+
+lane ndp4 x/ndp4.txt 4
+printf 'Detect Staging Deploy Impact\tfailure\nDeploy to Staging (Node B)\tskipped\n' >"$T/gh.jobs"
+nd ndp4
+expect "deploy-impact failed, deploy skipped: that is not 'no deploy needed': exit 4" 4 $rc
+hasnt "... no such line" "no deploy needed" "$out"
+
+lane ndp5 x/ndp5.txt 5
+printf 'Plan CI Lanes\tsuccess\n' >"$T/gh.jobs"
+nd ndp5
+expect "the deploy job is absent from the run: unknown, not 'no deploy needed': exit 4" 4 $rc
+hasnt "... no such line" "no deploy needed" "$out"
+
+lane ndp6 x/ndp6.txt 6
+printf 'Detect Staging Deploy Impact\tsuccess\nDeploy to Staging (Node B)\tin_progress\n' >"$T/gh.jobs"
+nd ndp6
+expect "the deploy job still running: not 'no deploy needed': exit 4" 4 $rc
+hasnt "... no such line" "no deploy needed" "$out"
+
+lane ndp7 x/ndp7.txt 7
+: >"$T/gh.jobs.fail"
+nd ndp7
+expect "gh cannot read the jobs: the wait goes on as before: exit 4" 4 $rc
+hasnt "... no such line" "no deploy needed" "$out"
+
+lane ndp8 x/ndp8.txt 8
+printf 'Detect Staging Deploy Impact\tsuccess\nDeploy to Staging (Node B)\tcancelled\n' >"$T/gh.jobs"
+nd ndp8
+expect "a cancelled deploy job: not 'no deploy needed': exit 4" 4 $rc
+
+echo "--wait-green --no-staging does not read the jobs"
+lane ndp9 x/ndp9.txt 9
+queue ndp9
+hasnt "no staging wait: gh was not asked for jobs" "run view" "$(cat "$T/gh.calls")"
 
 echo "--serial"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$1" >>"$T/green.calls"' 'exit 0' >"$T/green.sh"

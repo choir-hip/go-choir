@@ -20,6 +20,7 @@ def in_job(job, old, new):
     return f
 
 J = "needs.deploy-impact.outputs.deploy_needed == 'true'"
+R = "needs.deploy-impact.result == 'success'"   # a deploy-impact job that set its output and then failed must not allow a deploy
 M = "github.ref == 'refs/heads/main'"
 # (name, old, new, reason the guard must give)
 cases = [
@@ -34,11 +35,16 @@ cases = [
  ("deploy-staging if gains a top-level ||", "if: always() && %s && %s && needs.check" % (M, J), "if: github.event_name == 'push' || always() && %s && %s && needs.check" % (M, J), "deploy-staging: `if:` is missing, has a top-level ||"),
  ("deploy-staging if names main only in a comment", "if: always() && %s && %s && needs.check" % (M, J), "if: always() && %s && needs.check" % J + " # " + M + " && x\n    #", "deploy-staging"),
  ("deploy-staging if names main only in a string", "if: always() && %s && %s && needs.check" % (M, J), "if: always() && 'github.ref == refs/heads/main' != '' && %s && needs.check" % J, "deploy-staging: `if:` has no top-level conjunct"),
- ("deploy-staging loses the check result", " && needs.check.result == 'success' && (needs.deploy-impact.outputs.deploy_frontend", " && (needs.deploy-impact.outputs.deploy_frontend", "needs.check.result == 'success'"),
+ ("deploy-staging loses the check result", " && needs.check.result == 'success' && %s && (needs.deploy-impact.outputs.deploy_frontend" % R, " && %s && (needs.deploy-impact.outputs.deploy_frontend" % R, "needs.check.result == 'success'"),
+ ("deploy-staging loses the deploy-impact result", " && %s && (needs.deploy-impact.outputs.deploy_frontend" % R, " && (needs.deploy-impact.outputs.deploy_frontend", "deploy-staging: `if:` has no top-level conjunct \"needs.deploy-impact.result == 'success'\""),
+ ("deploy-staging takes the deploy-impact result only inside an ||", " && %s && (needs.deploy-impact.outputs.deploy_frontend" % R, " && (%s || needs.deploy-impact.outputs.deploy_frontend" % R, "deploy-staging: `if:` has no top-level conjunct \"needs.deploy-impact.result == 'success'\""),
+ ("deploy-staging compares the deploy-impact result to another value", "needs.deploy-impact.result == 'success' && (needs.deploy-impact.outputs.deploy_frontend", "needs.deploy-impact.result != 'failure' && (needs.deploy-impact.outputs.deploy_frontend", "deploy-staging: `if:` has no top-level conjunct \"needs.deploy-impact.result == 'success'\""),
+ ("prebuild loses the deploy-impact result", "&& %s && %s\n    steps" % (J, R), "&& %s\n    steps" % J, "prebuild-staging: `if:` has no top-level conjunct \"needs.deploy-impact.result == 'success'\""),
+ ("prebuild loses deploy_needed", "&& %s && %s\n    steps" % (J, R), "&& %s\n    steps" % R, "prebuild-staging: `if:` has no top-level conjunct \"needs.deploy-impact.outputs.deploy_needed"),
  ("deploy-staging stops needing check", "needs: [check, build-frontend, deploy-impact]", "needs: [build-frontend, deploy-impact]", "deploy-staging: needs"),
  ("deploy-staging loses deploy-impact", "needs: [check, build-frontend, deploy-impact]", "needs: [check, build-frontend]", "deploy-staging: needs"),
- ("deploy-staging loses deploy_needed", "&& %s && needs.check.result == 'success' && (" % J, "&& needs.check.result == 'success' && (", "deploy_needed"),
- ("prebuild loses the main ref", "if: always() && %s && needs.deploy-impact.outputs.deploy_needed == 'true'\n    steps" % M, "if: always() && needs.deploy-impact.outputs.deploy_needed == 'true'\n    steps", "prebuild-staging: `if:` has no top-level conjunct"),
+ ("deploy-staging loses deploy_needed", "&& %s && needs.check.result == 'success' && " % J, "&& needs.check.result == 'success' && ", "deploy_needed"),
+ ("prebuild loses the main ref", "if: always() && %s && %s && %s\n    steps" % (M, J, R), "if: always() && %s && %s\n    steps" % (J, R), "prebuild-staging: `if:` has no top-level conjunct"),
  ("prebuild stops needing deploy-impact", "needs: [plan, deploy-impact]\n    if: always() && %s" % M, "needs: [plan]\n    if: always() && %s" % M, "prebuild-staging: needs"),
  ("deploy-impact loses the main ref", "if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && %s &&" % M, "if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&", "deploy-impact: `if:` has no top-level conjunct"),
  ("flakehub gains an ||", "&& needs.plan.outputs.flakehub == 'true' && needs.check.result == 'success'", "&& needs.plan.outputs.flakehub == 'true' && needs.check.result == 'success' || github.event_name == 'push'", "flakehub-publish: `if:` is missing, has a top-level ||"),
@@ -91,6 +97,20 @@ cases = [
  ("a candidate job gets a container", "  doccheck:\n", "  doccheck:\n    container: alpine\n", "does not recognise"),
  ("a candidate job gets services", "  doccheck:\n", "  doccheck:\n    services:\n      db:\n        image: postgres\n", "does not recognise"),
  ("the plan job loses actions: read", "      contents: read\n      actions: read\n", "      contents: read\n", "job plan needs permissions"),
+ # the seven secret-free deploy script tests must also run off main
+ ("deploy-script-tests job removed", "  deploy-script-tests:\n", "  deploy-script-testsx:\n", "job deploy-script-tests is missing"),
+ ("deploy-script-tests gated to main", "if: needs.plan.outputs.deploy_scripts == 'true'\n", "if: needs.plan.outputs.deploy_scripts == 'true' && github.ref == 'refs/heads/main'\n", "gated by the ref or the event"),
+ ("deploy-script-tests gated to push", "if: needs.plan.outputs.deploy_scripts == 'true'\n", "if: needs.plan.outputs.deploy_scripts == 'true' && github.event_name == 'push'\n", "gated by the ref or the event"),
+ ("deploy-script-tests selected by an ||", "if: needs.plan.outputs.deploy_scripts == 'true'\n", "if: needs.plan.outputs.deploy_scripts == 'true' || github.ref == 'refs/heads/main'\n", "deploy-script-tests: `if:` must be a conjunction"),
+ ("deploy-script-tests loses its selector", "if: needs.plan.outputs.deploy_scripts == 'true'\n", "if: needs.plan.outputs.go == 'true'\n", "must be a conjunction with needs.plan.outputs.deploy_scripts"),
+ ("deploy-script-tests loses its if", "    if: needs.plan.outputs.deploy_scripts == 'true'\n", "", "must be a conjunction with needs.plan.outputs.deploy_scripts"),
+ ("deploy-script-tests stops needing plan", "  deploy-script-tests:\n    name: Deploy Script Tests\n    runs-on: ubuntu-latest\n    needs: plan\n", "  deploy-script-tests:\n    name: Deploy Script Tests\n    runs-on: ubuntu-latest\n    needs: []\n", "does not need plan"),
+ ("deploy-script-tests gets an environment", "  deploy-script-tests:\n", "  deploy-script-tests:\n    environment: production\n", "does not recognise"),
+ ("deploy-script-tests drops the service pointers test", in_job("deploy-script-tests", "          .github/scripts/node-b-sync-service-pointers-test\n", ""), None, "does not run .github/scripts/node-b-sync-service-pointers-test"),
+ ("deploy-script-tests drops the gate epoch test", in_job("deploy-script-tests", "          .github/scripts/node-b-ci-gate-epoch-test\n", ""), None, "does not run .github/scripts/node-b-ci-gate-epoch-test"),
+ ("deploy-script-tests drops the classifier test", in_job("deploy-script-tests", "          .github/scripts/deploy-impact-classify-test\n", ""), None, "does not run .github/scripts/deploy-impact-classify-test"),
+ ("deploy-impact stops running a test", in_job("deploy-impact", "          .github/scripts/node-b-sync-service-pointers-test\n", ""), None, "deploy-impact no longer runs .github/scripts/node-b-sync-service-pointers-test"),
+ ("the aggregate check stops needing deploy-script-tests", "lander-tests, deploy-script-tests, entries,", "lander-tests, entries,", "does not need deploy-script-tests"),
  ("the word inherit in prose is not a finding", "Plan CI Lanes", "Plan CI Lanes inherit", None),
 ]
 fails = 0
@@ -126,6 +146,13 @@ for name, old, new, why in cases:
         print("NOT REFUSED: " + name); fails += 1
     elif why not in r.stderr:
         print("REFUSED FOR ANOTHER REASON: %s\n  wanted %r\n  got %s" % (name, why, r.stderr.strip())); fails += 1
+# the required-jobs table must name the deploy script tests, or the lander would not require them
+with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:
+    f.write("".join(l for l in open(TABLE).read().splitlines(True) if "Deploy Script Tests" not in l)); tpath = f.name
+r = subprocess.run([guard, ci, tpath], capture_output=True, text=True); os.unlink(tpath)
+if r.returncode != 1 or "no row for 'Deploy Script Tests'" not in r.stderr:
+    print("NOT REFUSED: the table without the Deploy Script Tests row\n" + r.stderr); fails += 1
+cases.append(("the table loses the deploy script tests row", 0, 0, "x"))
 if fails:
     sys.exit(1)
 # `on:` that is not a mapping is refused cleanly (no traceback)
