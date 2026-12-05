@@ -73,6 +73,10 @@ type siteVMRecord struct {
 	BootEpoch      int64  `json:"boot_epoch"`
 	HostURL        string `json:"host_url,omitempty"`
 	Phase          string `json:"phase"` // starting | running | stopped
+	// GuestRelease is the release the boot at BootEpoch was launched from. The
+	// manager forgets it for a guest it re-adopts after this controller
+	// restarts; the record keeps it so the status can still say it.
+	GuestRelease string `json:"guest_release,omitempty"`
 }
 
 type siteState struct {
@@ -533,6 +537,12 @@ func (h *HostController) Status(vmID string) EndpointStatus {
 		st.Healthy = vm.Healthy
 		if st.Running {
 			st.GuestAddress = guestAddressOf(vm.HostURL)
+			st.RunningRelease = vm.GuestRelease
+			if st.RunningRelease == "" && rec != nil && rec.Phase == "running" && rec.BootEpoch == vm.Epoch {
+				// A re-adopted guest: the manager no longer knows its release,
+				// this host's record of that same boot does.
+				st.RunningRelease = rec.GuestRelease
+			}
 		}
 		if ok, err := host.CheckHealth(vmID); err != nil {
 			// A probe that errors says nothing: not the last value, not healthy.
@@ -649,6 +659,78 @@ func (h *HostController) Stop(vmID, computerID string, epoch int64) error {
 	}
 	if err := h.markStopped(vmID, true, computerID, epoch); err != nil {
 		return hErr(http.StatusInternalServerError, err, "the host's state cannot be saved")
+	}
+	return nil
+}
+
+// StopForRestart is the planned stop of a computer that is to be started
+// again here, under the same placement: the guest writes its planned-restart
+// marker (a busy guest is refused unless allowBusy), the VM is stopped and
+// proven down, and NO stop floor is left, so a start at this placement epoch
+// is accepted afterwards. It is the stop of a refresh in place: nothing
+// moves, the image stays where it is. A VM that is already down is left as
+// it is. Stop (with its floor) is the stop of a computer that is leaving.
+//
+// bootEpoch names the one boot the stop is for: a VM that runs under any
+// other boot epoch is not stopped. A placement epoch does not change across
+// a restart in place, so without this a delayed or repeated instruction
+// would stop the computer the restart had just started.
+func (h *HostController) StopForRestart(ctx context.Context, vmID, computerID string, epoch, bootEpoch int64, target string, allowBusy bool) error {
+	if bootEpoch <= 0 {
+		return hErr(http.StatusBadRequest, nil, "a stop for a restart names the boot epoch it stops")
+	}
+	release, err := h.op(vmID, computerID, epoch, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	h.mu.Lock()
+	var recEpoch int64
+	var recPhase string
+	if rec := h.st.VMs[vmID]; rec != nil {
+		recEpoch, recPhase = rec.PlacementEpoch, rec.Phase
+	}
+	h.mu.Unlock()
+	if recEpoch > epoch && recPhase != "stopped" {
+		return hErr(http.StatusConflict, errStaleInstruct, "a copy admitted at placement epoch %d runs here; a stop at %d does not reach it", recEpoch, epoch)
+	}
+	up, unknown := h.liveState(vmID)
+	if unknown {
+		return hErr(http.StatusConflict, errNotProvenDown, "")
+	}
+	if !up {
+		return nil
+	}
+	vm := h.trackedUp(vmID)
+	if vm == nil {
+		return hErr(http.StatusConflict, errNotProvenDown, "a process the host's manager does not track runs it")
+	}
+	if vm.Epoch != bootEpoch {
+		return hErr(http.StatusConflict, errStaleInstruct, "the computer runs under boot epoch %d; a stop for a restart of boot epoch %d does not reach it", vm.Epoch, bootEpoch)
+	}
+	marker := h.cfg.Marker()
+	if marker == nil {
+		marker = httpGuestMarker{}
+	}
+	own := VMOwnership{VMID: vmID, ComputerURL: vm.HostURL}
+	switch outcome, detail := marker.mark(ctx, own, target, allowBusy); outcome {
+	case guestMarkWritten:
+	case guestMarkBusy:
+		return hErr(http.StatusConflict, ErrComputerBusy, "%s", detail)
+	default:
+		return hErr(http.StatusBadGateway, nil, "the guest could not write its planned-restart marker (%s): %s", outcome, detail)
+	}
+	if err := h.stopVM(vmID); err != nil {
+		// It still runs: a marker left behind would let a later crash resume
+		// as if it had been planned (the deploy's refresh clears it the same way).
+		marker.clear(ctx, own)
+		return err
+	}
+	if err := h.provenDown(vmID); err != nil {
+		return err
+	}
+	if err := h.markStopped(vmID, false, computerID, epoch); err != nil {
+		return hErr(http.StatusInternalServerError, err, "the VM was stopped but the host's state cannot be saved")
 	}
 	return nil
 }
@@ -858,6 +940,7 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 		r.Phase = "running"
 		if info != nil {
 			r.HostURL = info.HostURL
+			r.GuestRelease = info.GuestRelease
 		}
 	}
 	err = h.saveLocked()

@@ -364,8 +364,33 @@ for a marked or moving row, when the site does not answer or cannot say, or
 for a computer the site was told to stop (the site reports its stop floor).
 After three restarts of one computer in an hour it stops for that computer
 and logs `SITE-COMPUTER-DOWN` each minute; the operator's call above still
-works. No deploy calls it: a release still reaches a running computer on a
-site only through a move.
+works.
+
+## A new release for a computer that runs on a site: refresh it in place
+
+A site boots the release it holds now, so a restart there delivers it. The
+act is a planned stop on the site (the guest writes its planned-restart
+marker; the site leaves no stop floor) and a start in place:
+
+```
+curl -X POST -H "X-Choir-Internal-Token: $T" -d '{"expected_epoch":N}' \
+  http://127.0.0.1:8083/internal/vmctl/computers/$C/move/refresh
+```
+
+`refreshed`, or `already current`. It refuses, with nothing stopped, when
+the site does not boot home's release yet (re-pin the site first), when the
+guest is busy (`"allow_busy":true` overrides), or when the computer does
+not run there. A refusal leaves the guest running and reachable. The stop
+names the one boot it is for, so a repeated instruction does not stop the
+computer the restart started. If the start fails after the stop, the computer is down with
+no floor and the restart in place (or the watcher) starts it.
+
+Home's watcher calls it too, with no override: an idle computer that runs
+an older release than home's, on a site that boots home's release, is
+refreshed, once for each release. A computer started before 2026-12-05
+has no release in the site's record; the watcher leaves it and the
+operator's call refreshes it. Nothing gives the site itself a new release:
+that is still a re-pin by hand.
 
 **If it answers `already running` and the computer does not answer:** the
 site still counts a dead guest as running. That was the case for a guest

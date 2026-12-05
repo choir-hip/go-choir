@@ -99,6 +99,15 @@ var (
 	// ErrSiteNotDown: a restart in place was asked for a computer its site does
 	// not prove down (it cannot say, or it runs it under another epoch).
 	ErrSiteNotDown = errors.New("the site does not say the computer is down; nothing was started")
+	// ErrSiteNotRunning: a refresh in place was asked for a computer its site
+	// does not run under this placement (it is down, or the site cannot say).
+	ErrSiteNotRunning = errors.New("the site does not run the computer under this placement; nothing was stopped")
+	// ErrHomeReleaseUnknown: home cannot say which guest release it is on, so
+	// there is nothing to deliver.
+	ErrHomeReleaseUnknown = errors.New("home cannot say which guest release it is on; nothing was stopped")
+	// ErrSiteLacksRelease: the site does not boot the release home is on, so a
+	// restart there would not deliver it.
+	ErrSiteLacksRelease = errors.New("the site does not boot home's guest release; nothing was stopped")
 	// errUnverifiable: nothing could be compared, so nothing is accepted.
 	errUnverifiable = errors.New("the image on the target cannot be compared with the source's")
 )
@@ -346,6 +355,9 @@ type moveRun struct {
 	resuming bool // a resume of a move that never wrote its row
 	lock     *placement.ComputerLock
 	lost     bool // the lock connection is gone: nothing more is written
+	// startRelease, on a refresh in place, is the release the restart names
+	// (the site refuses a start for a release it does not hold).
+	startRelease string
 }
 
 func newMoveID() string {
@@ -767,6 +779,115 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 		return MoveReceipt{}, fmt.Errorf("the computer runs on %s but its address could not be bound again (run the restart again to bind it): %w", p.SiteID, err)
 	}
 	run.rc.Outcome = "restarted"
+	run.rc.FinishedAt = m.now()
+	return run.rc, nil
+}
+
+// restartStopper is an endpoint that can stop a computer for a restart in
+// place: a planned stop (the guest's marker first) that leaves no stop floor.
+// A site's client has it; home does not need it (its deploy refreshes its own
+// computers).
+type restartStopper interface {
+	StopForRestart(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64, target string, allowBusy bool) error
+}
+
+// RefreshInPlace gives a computer that runs on a site the guest release home
+// is on, without moving it: a planned stop there (the guest writes its
+// planned-restart marker; a busy guest is refused unless allowBusy) and a
+// start in place, which boots the release the site boots now. The placement
+// does not change: same site, same epoch.
+//
+// It acts only when that would deliver something: the site must boot home's
+// release (ErrSiteLacksRelease otherwise: the site has not taken it yet), and
+// a computer already running it is left alone ("already current"). It is for
+// a computer simply placed on a site that runs it under this placement.
+//
+// If the start fails after the stop, the computer is down with no stop floor
+// and no mark: a restart in place (the operator's, or the site watcher's)
+// starts it. The error says so.
+func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedEpoch int64, allowBusy bool) (MoveReceipt, error) {
+	p, c, lk, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	defer done()
+	if p.Epoch != expectedEpoch {
+		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+	}
+	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == placement.HomeSiteID {
+		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a refresh in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
+	}
+	target := ""
+	if m.HomeRelease != nil {
+		target = strings.TrimSpace(m.HomeRelease())
+	}
+	if target == "" {
+		return MoveReceipt{}, ErrHomeReleaseUnknown
+	}
+	ep, err := m.Endpoints(p.SiteID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	stopper, ok := ep.(restartStopper)
+	if !ok {
+		return MoveReceipt{}, fmt.Errorf("%w: the site %s has no stop for a restart", ErrNothingToDo, p.SiteID)
+	}
+	run := &moveRun{m: m, c: c, row: p, lock: lk, src: ep, startRelease: target}
+	run.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
+	st, err := ep.Status(ctx, c, p.Epoch)
+	if err != nil {
+		return MoveReceipt{}, fmt.Errorf("the site's status cannot be read: %w", err)
+	}
+	if st.Unknown || !st.Running || st.StartedAtMove != p.Epoch {
+		return MoveReceipt{}, fmt.Errorf("%w (running %v, unknown %v, started under placement epoch %d, row at %d)", ErrSiteNotRunning, st.Running, st.Unknown, st.StartedAtMove, p.Epoch)
+	}
+	if st.GuestRelease != target {
+		return MoveReceipt{}, fmt.Errorf("%w: %s boots %q, home is on %q", ErrSiteLacksRelease, p.SiteID, st.GuestRelease, target)
+	}
+	if st.RunningRelease == target {
+		run.rc.Outcome = "already current"
+		run.rc.FinishedAt = m.now()
+		return run.rc, nil
+	}
+	if err := run.alive(); err != nil {
+		return MoveReceipt{}, err
+	}
+	if cur, err := m.Store.Get(ctx, computerID); err != nil {
+		return MoveReceipt{}, err
+	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
+		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
+	}
+	m.logf("refresh in place of %s on %s at placement epoch %d: from release %q to %q", c.ComputerID, p.SiteID, p.Epoch, st.RunningRelease, target)
+	// The stop first, the address after it. A refusal (a busy guest, a boot
+	// that is no longer the one seen) leaves the guest running and bound,
+	// untouched. A move releases the address BEFORE its stop because its
+	// computer is leaving the site; this one stays, and a computer down on its
+	// site with its address still bound is the state a restart in place
+	// already starts from.
+	if err := stopper.StopForRestart(ctx, c, p.Epoch, st.BootEpoch, target, allowBusy); err != nil {
+		if errors.Is(err, ErrComputerBusy) {
+			return MoveReceipt{}, err
+		}
+		return MoveReceipt{}, fmt.Errorf("the planned stop on %s (if it left the computer down, a restart in place starts it): %w", p.SiteID, err)
+	}
+	const downNote = "the computer was stopped on %s for a refresh and %s (a restart in place starts it and binds its address): %w"
+	if err := run.alive(); err != nil {
+		return MoveReceipt{}, fmt.Errorf(downNote, p.SiteID, "this act lost the computer's lock", err)
+	}
+	if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
+		return MoveReceipt{}, fmt.Errorf(downNote, p.SiteID, "its address could not be released", err)
+	}
+	if err := run.restartSource(ctx, p); err != nil {
+		return MoveReceipt{}, fmt.Errorf(downNote, p.SiteID, "its start failed", err)
+	}
+	const upNote = "the computer runs on %s on the new release but its address is not bound (run the restart in place to bind it): %w"
+	if err := run.alive(); err != nil {
+		return MoveReceipt{}, fmt.Errorf(upNote, p.SiteID, err)
+	}
+	if err := run.bindGuestAt(ctx, p.SiteID, p.Epoch); err != nil {
+		return MoveReceipt{}, fmt.Errorf(upNote, p.SiteID, err)
+	}
+	run.rc.Outcome = "refreshed"
 	run.rc.FinishedAt = m.now()
 	return run.rc, nil
 }
@@ -1664,7 +1785,7 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 		}
 		boot = reserved
 	}
-	spec := StartSpec{Computer: r.c, PlacementEpoch: row.Epoch, Site: r.rc.Source, BootEpoch: boot, RealizationID: realizationIDFor(r.c.VMID, boot), Restart: true}
+	spec := StartSpec{Computer: r.c, PlacementEpoch: row.Epoch, Site: r.rc.Source, BootEpoch: boot, RealizationID: realizationIDFor(r.c.VMID, boot), Restart: true, GuestRelease: r.startRelease}
 	if !r.src.MintsOwnCredentials() {
 		gw, env, err := r.m.Minter.Mint(ctx, r.c, boot, placement.Admission{Present: true, Epoch: row.Epoch, Site: r.rc.Source})
 		if err != nil {

@@ -3,6 +3,7 @@ package vmctl
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,15 @@ import (
 // What it leaves alone: a row a move marked or is moving (that move's to
 // finish), a site that cannot be reached or cannot say, a computer that runs.
 // It never moves a computer and never writes a placement.
+//
+// It also delivers a release: a computer that runs on a site an older guest
+// release than home's, once the site boots home's release, is given a planned
+// restart in place (Mover.RefreshInPlace), as a deploy does for a computer at
+// home. Only an idle computer: a busy one is asked again each tick (the ask
+// touches nothing when it is refused). One try for each computer and release
+// in the life of this process, so a refresh that does not take is not
+// repeated; a restart of home's vmctl allows one more, which a deploy also
+// costs a computer at home.
 //
 // A computer the site was told to stop is not revived and is not an alarm:
 // every instructed stop leaves a stop floor on the site, the site's status
@@ -42,6 +52,8 @@ type SiteWatcher struct {
 	seenDown map[string]int64       // computer -> placement epoch it was proven down at on the last tick
 	restarts map[string][]time.Time // computer -> when the watcher restarted it
 	stopped  map[string]int64       // computer -> placement epoch it was last reported stopped by instruction at
+	tried    map[string]string      // computer -> the release a refresh in place was last tried for (done, or failed past a retry)
+	waiting  map[string]string      // computer -> the release its refresh was last logged as waiting for (busy)
 }
 
 // SiteWatchAct is what one tick did about one computer.
@@ -49,7 +61,7 @@ type SiteWatchAct struct {
 	ComputerID string
 	Site       string
 	Epoch      int64
-	Act        string // "seen down", "stopped by instruction", "restarted", "already running", "not restarted", "restart failed", "gave up"
+	Act        string // "seen down", "stopped by instruction", "restarted", "already running", "not restarted", "restart failed", "gave up", "refreshed", "already current", "refresh waits", "refresh failed"
 	Err        error
 }
 
@@ -103,6 +115,7 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	defer w.mu.Unlock()
 	if w.seenDown == nil {
 		w.seenDown, w.restarts, w.stopped = map[string]int64{}, map[string][]time.Time{}, map[string]int64{}
+		w.tried, w.waiting = map[string]string{}, map[string]string{}
 	}
 	if m.Ready != nil && m.Ready() != nil {
 		// Home cannot act on a placement now; what was seen before is stale.
@@ -156,6 +169,9 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		}
 		if st.Unknown || st.Running {
 			delete(w.seenDown, p.ComputerID)
+			if a, ok := w.refresh(ctx, p, st, actTimeout); ok {
+				acts = append(acts, a)
+			}
 			continue
 		}
 		act := SiteWatchAct{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch}
@@ -228,6 +244,16 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			delete(w.seenDown, id)
 		}
 	}
+	for id := range w.tried {
+		if !watched[id] {
+			delete(w.tried, id)
+		}
+	}
+	for id := range w.waiting {
+		if !watched[id] {
+			delete(w.waiting, id)
+		}
+	}
 	for id := range w.stopped {
 		if !watched[id] {
 			delete(w.stopped, id)
@@ -239,4 +265,44 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		}
 	}
 	return acts
+}
+
+// refresh gives a running computer home's release when that would deliver
+// something (see the type's comment). ok is false when there was nothing to do.
+func (w *SiteWatcher) refresh(ctx context.Context, p placement.Placement, st EndpointStatus, actTimeout time.Duration) (SiteWatchAct, bool) {
+	m := w.Mover
+	act := SiteWatchAct{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch}
+	if st.Unknown || !st.Running || st.StartedAtMove != p.Epoch || m.HomeRelease == nil {
+		return act, false
+	}
+	target := strings.TrimSpace(m.HomeRelease())
+	// A site that does not boot home's release yet has nothing to deliver; a
+	// guest whose release the site cannot name is left to the operator.
+	if target == "" || st.GuestRelease != target || st.RunningRelease == "" || st.RunningRelease == target || w.tried[p.ComputerID] == target {
+		return act, false
+	}
+	actx, cancel := context.WithTimeout(ctx, actTimeout)
+	rc, err := m.RefreshInPlace(actx, p.ComputerID, p.Epoch, false)
+	cancel()
+	switch {
+	case err == nil:
+		w.tried[p.ComputerID] = target
+		delete(w.waiting, p.ComputerID)
+		act.Act = rc.Outcome
+		m.logf("site watch: %s on %s: %s (release %s)", p.ComputerID, p.SiteID, rc.Outcome, target)
+	case errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrHomeDegraded) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrHomeReleaseUnknown):
+		// Refused before anything was stopped: asked again next tick, said once.
+		act.Act, act.Err = "refresh waits", err
+		if w.waiting[p.ComputerID] != target {
+			w.waiting[p.ComputerID] = target
+			m.logf("site watch: the refresh of %s on %s to release %s waits: %v", p.ComputerID, p.SiteID, target, err)
+		}
+	default:
+		// Something was tried and failed: not tried again for this release. If
+		// the computer was left down, the watch above restarts it.
+		w.tried[p.ComputerID] = target
+		act.Act, act.Err = "refresh failed", err
+		m.logf("<3>site watch: the refresh in place of %s on %s to release %s failed: %v", p.ComputerID, p.SiteID, target, err)
+	}
+	return act, true
 }

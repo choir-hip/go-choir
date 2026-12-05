@@ -93,7 +93,13 @@ Home now calls the restart by itself (the site watcher, once a minute, on
 the second look that finds a computer down; three restarts an hour at most
 for one computer). Drilled at 21:30 UTC with `90894ba82` on both hosts:
 killed with no call made, the drill computer answered again 90 seconds
-later. What is still not built: any way to give a running
+later.
+
+Release delivery was then built as a refresh in place: a planned stop on
+the site with no stop floor, and a start in place on the release the site
+boots, called by the operator or by the watcher for an idle computer. What
+this does not do: give the site itself the release (a re-pin by hand), or
+refresh a computer that is always busy. Before that, what was not built: any way to give a running
 computer on a site a new release short of a move.
 
 ## Related

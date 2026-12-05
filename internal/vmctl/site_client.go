@@ -286,6 +286,24 @@ func (c *SiteClient) Stop(ctx context.Context, mc MoveComputer, epoch int64) err
 	return c.json(ctx, "stop", http.MethodPost, "/internal/site/stop", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }
 
+// StopForRestart is the planned stop of a refresh in place, of the one boot
+// named: the site leaves no stop floor, so a start at this placement epoch
+// follows. A busy guest is
+// ErrComputerBusy unless allowBusy.
+func (c *SiteClient) StopForRestart(ctx context.Context, mc MoveComputer, epoch, bootEpoch int64, target string, allowBusy bool) error {
+	status, _, raw, err := c.do(ctx, "stop_for_restart", http.MethodPost, "/internal/site/stop-for-restart", nil, mc, epoch, mustJSON(siteVMRequest{VMID: mc.VMID, AllowBusy: allowBusy, Target: target, BootEpoch: bootEpoch}))
+	if err != nil {
+		return err
+	}
+	if status == http.StatusConflict && answerCode(raw) == CodeBusy {
+		return fmt.Errorf("%w: %s", ErrComputerBusy, siteError(status, raw))
+	}
+	if status != http.StatusOK {
+		return siteError(status, raw)
+	}
+	return nil
+}
+
 func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64) error {
 	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }

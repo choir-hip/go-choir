@@ -210,11 +210,15 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 		// A computer placed on a site whose process is gone there: started
 		// again in place (RestartInPlace). Not an act on a stuck move.
 		rc, err = h.mover.RestartInPlace(r.Context(), id, body.ExpectedEpoch)
+	case "refresh":
+		// A computer that runs on a site, given the release home is on by a
+		// planned restart in place (RefreshInPlace).
+		rc, err = h.mover.RefreshInPlace(r.Context(), id, body.ExpectedEpoch, body.AllowBusy)
 	default:
 		writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: "no such act"})
 		return
 	}
-	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrSiteNotDown) || errors.Is(err, placement.ErrAddressHeld) {
+	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrSiteNotDown) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrHomeReleaseUnknown) || errors.Is(err, ErrComputerBusy) || errors.Is(err, placement.ErrAddressHeld) {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 		return
 	}

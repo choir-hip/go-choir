@@ -284,7 +284,8 @@ func newMoveWorld(t *testing.T) *moveWorld {
 	w.siteH = newFakeSiteHost()
 	site, err := NewSiteController(SiteConfig{SiteID: "node-a", StateDir: filepath.Join(w.dir, "site"), Verifier: NewInstructionVerifier(pub, "node-a"), Host: w.siteH,
 		FreeDisk: func(string) (uint64, error) { return 1 << 40, nil }, FreeMemMiB: func() (int, error) { return 1 << 20, nil },
-		Marker: fakeMarker{}, HasRelease: func(string) bool { return true }, StateFile: filepath.Join(w.dir, "site-state.json")})
+		Marker: fakeMarker{}, HasRelease: func(string) bool { return true }, StateFile: filepath.Join(w.dir, "site-state.json"),
+		CurrentRelease: func() string { w.siteH.mu.Lock(); defer w.siteH.mu.Unlock(); return w.siteH.release }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,9 @@ type fakeSiteHost struct {
 	reaped       []string
 	afterReserve func()
 	afterBoot    func()
+	// release is the guest release this site boots now ("" as before this
+	// field: no release named); a boot records it on the VM.
+	release string
 	// addr is the guest address a boot reports (default 10.200.0.2).
 	addr string
 	// hostURL, when set, is the whole URL a boot reports (a test guest).
@@ -53,7 +56,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 	}
 	h.boots = append(h.boots, cfg)
 	delete(h.gone, cfg.VMID) // a new boot has its process
-	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: h.bootURL()}
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: h.bootURL(), GuestRelease: h.release}
 	if h.afterBoot != nil {
 		h.afterBoot()
 	}

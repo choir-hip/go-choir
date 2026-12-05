@@ -171,6 +171,7 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/image/finish", s.handle("image_finish", http.MethodPost, s.imageFinish))
 	mux.HandleFunc("/internal/site/start", s.handle("start", http.MethodPost, s.start))
 	mux.HandleFunc("/internal/site/stop", s.handle("stop", http.MethodPost, s.stop))
+	mux.HandleFunc("/internal/site/stop-for-restart", s.handle("stop_for_restart", http.MethodPost, s.stopForRestart))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
 	// Not an instruction: the signed forward of a browser's request for a
@@ -285,6 +286,11 @@ type siteVMRequest struct {
 	// MoveEpoch, on a quiesce, is the epoch of the move that holds the image: the
 	// stop and the hold are one operation.
 	MoveEpoch int64 `json:"move_epoch,omitempty"`
+	// Target, on a stop for a restart, is what the guest's planned-restart
+	// marker names (the release it will be started on).
+	Target string `json:"target,omitempty"`
+	// BootEpoch, on a stop for a restart, is the one boot it stops.
+	BootEpoch int64 `json:"boot_epoch,omitempty"`
 }
 
 func (s *SiteController) quiesce(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
@@ -306,6 +312,22 @@ func (s *SiteController) stop(w http.ResponseWriter, r *http.Request, in SiteIns
 		return
 	}
 	if err := s.hc.Stop(req.VMID, in.ComputerID, in.PlacementEpoch); err != nil {
+		reply(w, err)
+		return
+	}
+	st := s.hc.Status(req.VMID)
+	st.Site = s.cfg.SiteID
+	writeVMCTLJSON(w, http.StatusOK, st)
+}
+
+// stopForRestart is the planned stop of a refresh in place: marker, stop, no
+// floor (HostController.StopForRestart).
+func (s *SiteController) stopForRestart(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
+	var req siteVMRequest
+	if !decodeBody(w, body, &req) {
+		return
+	}
+	if err := s.hc.StopForRestart(r.Context(), req.VMID, in.ComputerID, in.PlacementEpoch, req.BootEpoch, req.Target, req.AllowBusy); err != nil {
 		reply(w, err)
 		return
 	}
