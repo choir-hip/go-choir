@@ -441,9 +441,35 @@ func vmUpState(tracked func(vmID string) bool, live func() (map[string][]int, er
 	return false, false
 }
 
+// managerSaysDown is true for the two states in which the manager holds a VM it
+// has itself killed: its StopVM and its hibernate keep the instance in the table
+// (marked stopped or hibernated) and do not remove it. Every other state, an
+// unknown one included, counts as tracked and therefore up.
+func managerSaysDown(vm *VMInstanceInfo) bool {
+	return vm != nil && (vm.State == "stopped" || vm.State == "hibernated")
+}
+
+// liveState: a VM the manager tracks is up, EXCEPT one the manager itself marks
+// stopped or hibernated; that one is not taken as down on the manager's word
+// either, it falls through to the process table, which alone proves down. (Until
+// 2026-12-05 "in the manager's table" meant up, so no computer that was running
+// could ever be held: the stop left it in the table and the proof refused.)
+// trackedUp is the manager's VM when the manager tracks it as up, else nil: a
+// stopped or hibernated entry is not a VM anyone can mark, ask for an address or
+// call "already started" (reviews of 2026-12-05).
+func (h *HostController) trackedUp(vmID string) *VMInstanceInfo {
+	if vm := h.host().GetVM(vmID); vm != nil && !managerSaysDown(vm) {
+		return vm
+	}
+	return nil
+}
+
 func (h *HostController) liveState(vmID string) (up, unknown bool) {
 	host := h.host()
-	return vmUpState(func(id string) bool { return host.GetVM(id) != nil }, host.LiveVMs, vmID)
+	return vmUpState(func(id string) bool {
+		vm := host.GetVM(id)
+		return vm != nil && !managerSaysDown(vm)
+	}, host.LiveVMs, vmID)
 }
 
 func (h *HostController) provenDown(vmID string) error {
@@ -492,12 +518,12 @@ func (h *HostController) Status(vmID string) EndpointStatus {
 	up, unknown := h.liveState(vmID)
 	st.Running, st.Unknown = up, unknown
 	host := h.host()
-	if st.Running && host.GetVM(vmID) == nil {
+	if st.Running && h.trackedUp(vmID) == nil {
 		// Running, and nothing here has adopted it: its health is not known, and
 		// "not healthy" would be a fabricated answer.
 		st.Unknown = true
 	}
-	if vm := host.GetVM(vmID); vm != nil {
+	if vm := h.trackedUp(vmID); vm != nil {
 		st.Healthy = vm.Healthy
 		if st.Running {
 			st.GuestAddress = guestAddressOf(vm.HostURL)
@@ -548,7 +574,7 @@ func (h *HostController) QuiesceAndHold(ctx context.Context, vmID, computerID st
 		return ImageInfo{}, hErr(http.StatusConflict, errNotProvenDown, "")
 	}
 	if up {
-		vm := h.host().GetVM(vmID)
+		vm := h.trackedUp(vmID)
 		if vm == nil {
 			return ImageInfo{}, hErr(http.StatusConflict, errNotProvenDown, "a process the host's manager does not track runs it")
 		}
@@ -754,7 +780,7 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 		return hErr(http.StatusConflict, errNotProvenDown, "")
 	}
 	if up {
-		if rec != nil && rec.PlacementEpoch == spec.PlacementEpoch && h.host().GetVM(c.VMID) != nil {
+		if rec != nil && rec.PlacementEpoch == spec.PlacementEpoch && h.trackedUp(c.VMID) != nil {
 			return nil // already started for this admission
 		}
 		return hErr(http.StatusConflict, nil, "the computer runs here under another placement epoch (or untracked); stop it first")

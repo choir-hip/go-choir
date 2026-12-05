@@ -60,7 +60,7 @@ func TestStoppingAndHoldingTheImageIsOneOperationUnderTheGate(t *testing.T) {
 	if info.Present || info.Moved != 3 {
 		t.Fatalf("after one operation the image is %+v: it must be aside under the move's epoch", info)
 	}
-	if f.host.GetVM("vm1") != nil {
+	if vm := f.host.GetVM("vm1"); vm != nil && vm.State != "stopped" {
 		t.Fatal("the VM runs after the quiesce")
 	}
 	f.ctl.hc.mu.Lock()
@@ -302,5 +302,67 @@ func TestHomeHealthChecksTheProcessTable(t *testing.T) {
 	pc.live[c.VMID] = []int{4242}
 	if ok, err := h.CheckHealth(c.VMID); err == nil || ok {
 		t.Fatalf("CheckHealth = %v, %v: a live untracked process is neither healthy nor unhealthy", ok, err)
+	}
+}
+
+// The real manager keeps a VM it stopped in its table, marked stopped. That is
+// not "up": the hold of a computer that was running must go through (it refused
+// every such hold on the first real move, 2026-12-05), and a status must not
+// say running. A stopped entry is still not proof of down: a process for it in
+// the process table means up.
+func TestAVMTheManagerHoldsAsStoppedIsNotUpButAProcessStillIs(t *testing.T) {
+	up, unknown := vmUpState(func(string) bool { return false }, func() (map[string][]int, error) { return map[string][]int{}, nil }, "vm1")
+	if up || unknown {
+		t.Fatalf("untracked with an empty process table: up=%v unknown=%v", up, unknown)
+	}
+	if !managerSaysDown(&VMInstanceInfo{State: "stopped"}) || !managerSaysDown(&VMInstanceInfo{State: "hibernated"}) {
+		t.Fatal("stopped and hibernated are the manager's down states")
+	}
+	for _, st := range []string{"running", "failed", "pending", "", "something-new"} {
+		if managerSaysDown(&VMInstanceInfo{State: st}) {
+			t.Fatalf("state %q must count as tracked (up)", st)
+		}
+	}
+	if managerSaysDown(nil) {
+		t.Fatal("nil is not a stopped VM")
+	}
+
+	host := newFakeSiteHost()
+	host.vms["vm1"] = &VMInstanceInfo{State: "stopped"}
+	hc, err := newHostController(HostConfig{Label: "t", StateDir: t.TempDir(), StateFile: func() string { return "" }, Host: func() SiteHost { return host }, Marker: func() guestPlannedRestartMarker { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up, unknown := hc.liveState("vm1"); up || unknown {
+		t.Fatalf("a VM held as stopped with no process: up=%v unknown=%v", up, unknown)
+	}
+	if err := hc.provenDown("vm1"); err != nil {
+		t.Fatalf("provenDown of a stopped VM with no process: %v", err)
+	}
+	// The manager says stopped but a process is there: up, never proven down.
+	host.mu.Lock()
+	host.orphans["vm1"] = true
+	host.mu.Unlock()
+	if up, _ := hc.liveState("vm1"); !up {
+		t.Fatal("a process in the table is up whatever the manager's entry says")
+	}
+	if err := hc.provenDown("vm1"); err == nil {
+		t.Fatal("provenDown accepted a VM with a live process")
+	}
+	// ...and it is nobody's tracked VM: a hold refuses it as untracked (it does not
+	// mark a stale address), and a status calls it running and unknown, no address.
+	if hc.trackedUp("vm1") != nil {
+		t.Fatal("a stopped entry is not a tracked running VM")
+	}
+	if st := hc.Status("vm1"); !st.Running || !st.Unknown || st.GuestAddress != "" {
+		t.Fatalf("status of a stray process behind a stopped entry = %+v", st)
+	}
+	// A process table that cannot be read is unknown, not down.
+	host.mu.Lock()
+	delete(host.orphans, "vm1")
+	host.liveErr = errors.New("cannot read")
+	host.mu.Unlock()
+	if _, unknown := hc.liveState("vm1"); !unknown {
+		t.Fatal("an unreadable process table must be unknown")
 	}
 }

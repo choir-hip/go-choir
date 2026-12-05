@@ -248,7 +248,7 @@ func TestAStopWaitsForAStartInFlightAndThenStopsIt(t *testing.T) {
 	if st := <-stopped; st != http.StatusOK {
 		t.Fatalf("stop = %d", st)
 	}
-	if f.host.GetVM("vm1") != nil {
+	if vm := f.host.GetVM("vm1"); vm != nil && vm.State != "stopped" {
 		t.Fatal("the VM the start booted is still running after the stop")
 	}
 }

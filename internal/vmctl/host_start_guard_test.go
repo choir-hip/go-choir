@@ -71,7 +71,7 @@ func TestAStartWhoseRecordCannotBeSavedAfterTheBootDoesNotLeaveARunningVMBehind(
 	if status == http.StatusOK {
 		t.Fatal("a start answered 200 although its record was not saved")
 	}
-	if f.host.GetVM("vm1") != nil {
+	if vm := f.host.GetVM("vm1"); vm != nil && vm.State != "stopped" {
 		t.Fatal("the VM it booted still runs although the start failed")
 	}
 }

@@ -58,7 +58,14 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 func (h *fakeSiteHost) StopVM(vmID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.vms, vmID)
+	// As the real manager does (vmmanager.Manager.StopVM): the process is killed
+	// and the instance STAYS in the table, marked stopped. A fake that forgot the
+	// VM here hid a refusal of every hold of a running computer (2026-12-05).
+	if vm := h.vms[vmID]; vm != nil {
+		stopped := *vm
+		stopped.State, stopped.Healthy = "stopped", false
+		h.vms[vmID] = &stopped
+	}
 	return nil
 }
 func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
@@ -68,7 +75,10 @@ func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
 		return nil, h.liveErr
 	}
 	out := map[string][]int{}
-	for id := range h.vms {
+	for id, vm := range h.vms {
+		if vm.State == "stopped" || vm.State == "hibernated" {
+			continue // no process
+		}
 		out[id] = []int{100}
 	}
 	for id := range h.orphans {
