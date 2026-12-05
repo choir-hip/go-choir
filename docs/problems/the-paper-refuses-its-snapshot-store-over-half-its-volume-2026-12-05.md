@@ -32,10 +32,31 @@ copy has the same shape. Not yet read from the code: whether another path
 can snapshot a store this size, and what a restore loses without a recent
 snapshot.
 
+## Findings of the read-only investigation (2026-12-05)
+
+Full report: docs/evidence/node-b-disk-relief-options-2026-12-05.md.
+
+- The paper's last completed snapshot is 2026-11-26 16:41 UTC, at event
+  14,492,539 (the control database's `computer_snapshot_roots`). The tape
+  head is 16,143,792. The tail is 1.65 million events; the recovery bound
+  is 720,000 (`MaxRecoveryTailEvents`).
+- So a rebuild of the paper onto an empty disk is refused today, and has
+  been since about 2026-11-30. Ordinary boots, refreshes and deploys resume
+  from the store itself and are not affected.
+- The paper's only current off-host protection is the nightly backup, which
+  copies its data image.
+- No code on main can snapshot a store larger than half its volume: every
+  capture copies (`internal/agentcore/snapshot_producer.go`). The one-pass
+  capture is on the unmerged branch `lane/snapshot-capture-s3`.
+- Enlarging the image is not a fix on Node B: the scratch copy would be
+  written on the host's disk.
+- The store is 74.6 GiB and grows about 3 GiB a day; nothing in it is ever
+  superseded or deleted.
+
 ## Remaining error
 
-- When the last snapshot completed is not established.
-- What depends on a recent snapshot (a restore's base, a checkpoint) is not
-  established.
-- Nothing was changed. A read-only investigation is running; its findings
-  will be added here.
+- The date the refusals began is an estimate (2026-11-26 to 11-28).
+- What the store is made of today is not known; the last reading by kind is
+  from 2026-11-23.
+- Nothing was changed for the paper. Landing the one-pass capture, or moving
+  the paper to the larger host, is the owner's decision.
