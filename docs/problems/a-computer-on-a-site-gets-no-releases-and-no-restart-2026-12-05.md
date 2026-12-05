@@ -102,7 +102,9 @@ its first use showed: the drill computer was refreshed twice. It is in the
 layered ring, so it boots a release whose id is not the site's current one,
 and "behind" was judged by comparing its release with home's. The watcher's
 one try for each release stopped it there. The site now says which release
-a boot of each computer would use, and "behind" is judged against that. What
+a boot of each computer would use, and "behind" is judged against that
+(seen at 23:07 UTC: four computers, one restart each, none again). Every
+computer on Node A boots the layered release, not only the drill one. What
 this does not do: give the site itself the release (a re-pin by hand), or
 refresh a computer that is always busy. Before that, what was not built: any way to give a running
 computer on a site a new release short of a move.
