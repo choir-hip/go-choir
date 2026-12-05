@@ -251,3 +251,81 @@ func TestSchemaAddsTheEndpointColumnToAnOlderSitesTable(t *testing.T) {
 		t.Fatalf("home after the column was re-added = %+v %v", home, err)
 	}
 }
+
+// A control database made before the site guests existed has sites and
+// placements and no site_guests table. The schema step must add it: on Node B it
+// did not (2026-12-05), because the step ran its CREATEs only when one of the
+// first three objects was missing, and every act that forgets or binds a site
+// guest (a move's abandon first) failed with "relation site_guests does not exist".
+func TestSchemaAddsTheSiteGuestsTableToAnOlderDatabase(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if _, err := s.db.ExecContext(ctx, `DROP TABLE site_guests`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureSchema(ctx); err != nil {
+		t.Fatalf("EnsureSchema on a database without site_guests: %v", err)
+	}
+	var table, index bool
+	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('site_guests') IS NOT NULL, to_regclass('site_guests_computer') IS NOT NULL`).Scan(&table, &index); err != nil {
+		t.Fatal(err)
+	}
+	if !table || !index {
+		t.Fatalf("after EnsureSchema: site_guests table %v, its index %v", table, index)
+	}
+	// The index alone missing is repaired too, and a second run changes nothing.
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX site_guests_computer`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := s.EnsureSchema(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('site_guests_computer') IS NOT NULL`).Scan(&index); err != nil || !index {
+		t.Fatalf("the index was not restored: %v %v", index, err)
+	}
+	// The home row and an enrolled site survive the repair.
+	if _, err := s.Site(ctx, HomeSiteID); err != nil {
+		t.Fatalf("home's row after the repair: %v", err)
+	}
+}
+
+// Several services run the schema step at their start. On a database that lacks
+// the site guests table they all see it missing at once: none may fail (a
+// service that fails here does not start), and the table and the rows that were
+// there survive.
+func TestManyStartersRepairingTheSchemaAtOnceAllSucceed(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if _, _, err := s.Ensure(ctx, "computer-kept", HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 5; round++ {
+		if _, err := s.db.ExecContext(ctx, `DROP TABLE site_guests`); err != nil {
+			t.Fatal(err)
+		}
+		const starters = 12
+		start := make(chan struct{})
+		errs := make(chan error, starters)
+		for i := 0; i < starters; i++ {
+			go func() {
+				<-start
+				errs <- NewStore(s.db).EnsureSchema(ctx)
+			}()
+		}
+		close(start)
+		for i := 0; i < starters; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: a starter failed: %v", round, err)
+			}
+		}
+		var cols int
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_attribute WHERE attrelid = 'site_guests'::regclass AND attnum > 0 AND NOT attisdropped`).Scan(&cols); err != nil || cols != 8 {
+			t.Fatalf("round %d: site_guests has %d columns (%v), want 8", round, cols, err)
+		}
+	}
+	if p, err := s.Get(ctx, "computer-kept"); err != nil || p.SiteID != HomeSiteID {
+		t.Fatalf("the placement that was there = %+v %v", p, err)
+	}
+}

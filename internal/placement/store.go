@@ -236,13 +236,17 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	}
 	// At steady state this step executes no DDL: every statement is guarded by a
 	// read of the catalog, and nothing is ever dropped and added again.
+	// EVERY object the schema text creates is named in this read. One left out is
+	// never created on a database that already has the others: site_guests was,
+	// and Node B's control database went without it (2026-12-05).
 	var tablesReady bool
-	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('sites') IS NOT NULL AND to_regclass('placements') IS NOT NULL AND to_regclass('placements_site') IS NOT NULL`).Scan(&tablesReady); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('sites') IS NOT NULL AND to_regclass('placements') IS NOT NULL AND to_regclass('placements_site') IS NOT NULL
+		AND to_regclass('site_guests') IS NOT NULL AND to_regclass('site_guests_computer') IS NOT NULL`).Scan(&tablesReady); err != nil {
 		return fmt.Errorf("placement: read the catalog: %w", err)
 	}
 	if !tablesReady {
-		if _, err := s.db.ExecContext(ctx, schema); err != nil {
-			return fmt.Errorf("placement: ensure schema: %w", err)
+		if err := s.createSchema(ctx); err != nil {
+			return err
 		}
 	}
 	// A sites table from before enrolment has no endpoint column: add it (one
@@ -302,6 +306,31 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 		ON CONFLICT (site_id) DO NOTHING`,
 		HomeSiteID, joinRoles([]string{RoleHome, RoleSite, RoleEdge}), SiteActive, s.now().UTC()); err != nil {
 		return fmt.Errorf("placement: seed %s: %w", HomeSiteID, err)
+	}
+	return nil
+}
+
+// createSchema runs the schema text with one creator at a time. CREATE ... IF NOT
+// EXISTS is not safe between sessions (two that both miss the object both try to
+// create it, and the loser fails on the catalog's unique index, or the two
+// deadlock on the lock of sites), and several services run this step at their
+// start. A transaction-level advisory lock serialises them: the second waits,
+// then finds every object and creates nothing. The lock is taken before any DDL
+// and freed by the commit or the rollback.
+func (s *Store) createSchema(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("placement: ensure schema: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('go-choir placement schema', 0))`); err != nil {
+		return fmt.Errorf("placement: ensure schema: take the schema lock: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return fmt.Errorf("placement: ensure schema: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("placement: ensure schema: %w", err)
 	}
 	return nil
 }
