@@ -72,8 +72,11 @@ the window is opened and not where the floor is used.
 
 ## Remaining error
 
-- Whether the move back completes after the fix is not known until it runs;
-  claim `20261205T1105Z-the-move-back-completes-after-the-admission-fix`.
+- Settled: the move back completed on the first run after the fix deployed
+  (move 4f225d48c75e, 14 minutes, equal hashes, home booted at an epoch above
+  the site's; claim `20261205T1105Z-the-move-back-completes-after-the-admission-fix`,
+  true). With the morning's move out, a computer has now gone from Node B to
+  Node A and back, and a browser reached it on Node A in between.
 - The move back was not precommitted as its own claim before it ran. It should
   have been.
 - The copy of the image that reached home for epoch 4 stays on Node B until
