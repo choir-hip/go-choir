@@ -50,6 +50,14 @@ func (e *repinProxyEnv) record(call string) {
 	e.calls = append(e.calls, call)
 }
 
+// setGuest sets what the guest stub answers, under the lock its handler
+// goroutine reads them with.
+func (e *repinProxyEnv) setGuest(computer string, status int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.guestComputer, e.guestStatus = computer, status
+}
+
 func (e *repinProxyEnv) joined() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -67,14 +75,17 @@ func newRepinProxyEnv(t *testing.T, presented, pinned string, presentedPublic st
 			_, _ = w.Write([]byte(`{"computer_id":"computer-a","event_digest":"e"}`))
 			return
 		}
-		if env.guestStatus != 0 {
-			w.WriteHeader(env.guestStatus)
+		env.mu.Lock()
+		guestStatus, guestComputer := env.guestStatus, env.guestComputer
+		env.mu.Unlock()
+		if guestStatus != 0 {
+			w.WriteHeader(guestStatus)
 			_, _ = w.Write([]byte(`{"error":"not found"}`))
 			return
 		}
 		answered := "computer-a"
-		if env.guestComputer != "" {
-			answered = env.guestComputer
+		if guestComputer != "" {
+			answered = guestComputer
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"computer_id": answered, "key_id": presented, "public_key": presentedPublic})
 	}))
@@ -87,7 +98,10 @@ func newRepinProxyEnv(t *testing.T, presented, pinned string, presentedPublic st
 		case "/internal/computers/verifier-key/preflight":
 			var request selfdevprotocol.VerifierKeyPreflightRequest
 			_ = json.Unmarshal(body, &request)
-			_ = json.NewEncoder(w).Encode(selfdevprotocol.VerifierKeyPin{ComputerID: request.ComputerID, State: env.state, PresentedKeyID: request.KeyID, PinnedKeyID: pinned})
+			env.mu.Lock()
+			state := env.state
+			env.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(selfdevprotocol.VerifierKeyPin{ComputerID: request.ComputerID, State: state, PresentedKeyID: request.KeyID, PinnedKeyID: pinned})
 		case "/internal/computers/verifier-key/repin":
 			env.mu.Lock()
 			env.receipt = r.Header.Get(owneract.Header)
@@ -221,11 +235,11 @@ func TestVerifierRepinRefusesAnotherComputersAnswerAndExplainsAnOldRelease(t *te
 	env := newRepinProxyEnv(t, selfdevprotocol.VerifierKeyIDFor(public), "verifier-control-22033e8312994d59", base64.RawStdEncoding.EncodeToString(public))
 	owner := env.secret(t, "computer:lifecycle", OwnerActsScope)
 	body := `{"reason":"lost disk"}`
-	env.guestComputer = "computer-b"
+	env.setGuest("computer-b", 0)
 	if rec := env.send(t, body, owner); rec.Code != http.StatusBadGateway || strings.Contains(env.joined(), "corpusd") {
 		t.Fatalf("another computer's answer = %d %s, calls %v", rec.Code, rec.Body.String(), env.joined())
 	}
-	env.guestComputer, env.guestStatus = "", http.StatusNotFound
+	env.setGuest("", http.StatusNotFound)
 	rec := env.send(t, body, owner)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "predates the verifier re-pin") || !strings.Contains(rec.Body.String(), "self-dev abandon") || strings.Contains(env.joined(), "corpusd") {
 		t.Fatalf("old release = %d %s, calls %v", rec.Code, rec.Body.String(), env.joined())
