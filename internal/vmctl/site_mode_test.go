@@ -272,7 +272,7 @@ func TestTheRoleFailsClosed(t *testing.T) {
 
 func TestSiteHasNoPlacementOrCredentialRoutes(t *testing.T) {
 	f := newSiteFixture(t)
-	for _, p := range []string{"/internal/vmctl/placements", "/internal/vmctl/resolve", "/internal/vmctl/computers/c1/move", "/internal/vmctl/sites/node-a/state", "/provider/v1/credentials/issue"} {
+	for _, p := range []string{"/internal/vmctl/placements", "/internal/vmctl/resolve", "/internal/vmctl/computers/c1/move", "/internal/vmctl/sites/node-a/state", "/internal/vmctl/sites", "/provider/v1/credentials/issue"} {
 		if status, _ := f.call("POST", p, `{}`, f.signed("start", "c1", 2, "node-a", `{}`)); status != http.StatusNotFound {
 			t.Errorf("%s on a site = %d, want 404", p, status)
 		}

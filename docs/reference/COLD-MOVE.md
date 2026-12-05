@@ -33,25 +33,146 @@ Kinds in `placements.stuck`: `failed@<step>` (a step failed or was in doubt),
 have happened), `abandoning@<step>` (an abandon is under way: run it again),
 `tape_ahead@abandon` (an abandon was refused because the tape moved).
 
-## Before the first move (the lead, once)
+## Enrolling a site (the lead, once per site)
 
-1. A site key pair. On home: `openssl genpkey -algorithm ed25519 -out home-instruction.key`
-   and `openssl pkey -in home-instruction.key -pubout -out home-instruction.pub`.
-   The private key goes in a root-only file named by `VMCTL_INSTRUCTION_KEY_FILE`
-   in home's vmctl environment; the public key goes to the site as
-   `/etc/choir/home-instruction.pub` (or `VMCTL_HOME_INSTRUCTION_PUBKEY_FILE`).
-   Never in this repository.
-2. `VMCTL_SITE_ENDPOINTS=<site id>=<URL of the site's vmctl over the tunnel>` in
-   home's vmctl environment. The site's vmctl port must accept the tunnel from
-   home's address only.
-3. The site's row in `sites`, state `active` (it starts `joining`):
+Home's vmctl moves a computer to a site only with (1) an instruction key it holds,
+(2) the site's row in `sites` with its endpoint and its relay's key id, and (3) a
+site that holds home's public key and listens for home over the tunnel. No
+environment variable names a site: a site's endpoint is read from its row at the
+time of every move, and a home with no site enrolled behaves as it always did.
+
+Placeholders: `<site>` the site id (for example `node-a`, never `node-b`);
+`<site-tunnel-addr>` the site's address in the tunnel (default `10.66.0.2`);
+`<vmctl-port>` the port the site's vmctl listens on (its `VMCTL_PORT`, not 8083).
+`$TOKEN` is read from its file on home and never pasted anywhere.
+
+1. **Home's key (nothing to make).** Home's activation generates the instruction
+   key at its first boot of this change: private half
+   `/var/lib/go-choir/secrets/home-instruction-key` (root 0600, loaded into vmctl
+   as the credential `choir-instruction-key`; vmctl cannot read the directory), public
+   half **`/var/lib/go-choir/secrets/home-instruction-key.pub` on Node B**; read it as
+   root: `cat /var/lib/go-choir/secrets/home-instruction-key.pub`. Never in this repository.
+   **Rotation:** a site holding the old public half refuses every instruction, so
+   give every site the new public half first: make the new pair elsewhere
+   (`openssl genpkey -algorithm ed25519`), put its public half on each site and restart
+   its vmctl, and only then replace `home-instruction-key` on Node B (delete both
+   files and redeploy). Do not move a computer in between.
+2. **The site holds home's public half.** On the site (Node A), as root, create
+   `/etc/choir/home-instruction.pub` with the text printed above (or name another
+   file with `VMCTL_HOME_INSTRUCTION_PUBKEY_FILE`), then restart the site's vmctl.
+   Its journal says `SITE MODE` and no longer says `no home instruction key`.
+3. **The site's vmctl on the tunnel.** In the site's own configuration set
+   `choirSeam.vmctlOverTunnel = true;` and `choirSeam.vmctlPort = <vmctl-port>;` (an
+   integer that is none of the relay's ports 8082, 8083, 8084, 8086, 8087 or the
+   ingress's +10000; `choirSite.vmctl.environmentHead` and `environmentTail` must NOT
+   set `VMCTL_PORT` or `SERVER_HOST`: the module sets both and the evaluation fails
+   if they do). The site's vmctl then binds the tunnel address `<site-tunnel-addr>`
+   only, after the interface, and: the fence admits TCP to that one port from home's
+   tunnel address; and the module's own chain drops that address and port for every
+   interface but the tunnel and loopback (iptables: chain `CHOIR-TUNNEL-VMCTL`;
+   nftables: a drop at the top of the module's input chain), so a guest tap's packet
+   never depends on the host firewall. Because the server has one listener, vmctl no
+   longer answers on `127.0.0.1` on that site: nothing in `nix/` calls a site's vmctl
+   on loopback (the relay's loopback port 8083 is the relay's, not vmctl's); an
+   operator on the site reaches it at `<site-tunnel-addr>:<vmctl-port>`. On the
+   tunnel address `/health` is a bare `{"status":"ok"}`. The tunnel itself needs the
+   two peer files on each host (`/etc/choir/tunnel/peer-public-key` and
+   `peer-endpoint`; see `nix/choir-site-seam.nix`): with none, every seam unit is
+   up, closed and inert, and no unit fails.
+4. **The site's relay key id**, on the site: `siterelay key-id
+   /var/lib/go-choir/site/site-signing-key.pub` (the binary is `system.build.siterelay`
+   of the site's configuration) prints `<key-id>`; keep it.
+5. **Enrol it on home** (the row starts `joining`). Set `EP` in the shell first to
+   the site's endpoint (`http://` then the site's tunnel address, a colon, its vmctl
+   port):
+   ```
+   curl -s -X POST -H "X-Choir-Internal-Token: $TOKEN" \
+     -d '{"site_id":"<site>","host_key_id":"<key-id>","endpoint":"'"$EP"'","arch":"x86_64","backend":"firecracker","capacity":"{\"guests\":8}"}' \
+     http://127.0.0.1:8083/internal/vmctl/sites
+   curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/internal/vmctl/sites
+   ```
+   `201` is a new row, `200` the same fields again (nothing changed), `400` a bad
+   field (the answer says which), `409` the site holds a computer or a move is
+   headed there and the fields differ, or home has no tunnel configured (no seam: no
+   endpoint is valid). The home's row is never changed by this route, and a change to
+   an existing site bumps its epoch. An endpoint is exactly
+   `http://<IPv4 address>:<port>`: the address inside home's tunnel network
+   (`VMCTL_TUNNEL_NET`, from the seam module), not home's own, not the network or
+   broadcast address, not loopback, not in a guest pool; no host name, no https, a
+   numeric port. The same rule is applied again when a move reads the row, so a row
+   written by hand is refused too.
+6. **Make it active** with the epoch the list shows:
    `POST /internal/vmctl/sites/<site>/state {"state":"active","expected_epoch":N}`.
-4. The site is ready: the checklist "What a site host must provide" below, the
-   site's vmctl in site mode (its journal says `SITE MODE`), the N2 relay
-   requirements met (below), the same guest release on both hosts.
-5. Home reports every fence active: `GET /health` of the gateway and of corpusd
+7. **The same guest release on both hosts** (below).
+8. Home reports every fence active: `GET /health` of the gateway and of corpusd
    show `placement_fence.active: true` (the move refuses otherwise, typed).
-6. Not between 02:30 and 03:00 UTC.
+9. Not between 02:30 and 03:00 UTC.
+
+### What verifies what (the site's signing key is not on the site row)
+
+Home signs every instruction to a site with the instruction key, and the site
+verifies it with the public half it holds. What the site sends back to home (status,
+preflight, the checksum, image bytes) is not signed: home trusts it because it came
+over the tunnel from the one peer WireGuard authenticates (the peer key) and the
+fence admits, to the one endpoint the row names. The site's own signing key
+(`/var/lib/go-choir/site/site-signing-key`) is the relay's, for calls from its guests
+to home's ingress; the row holds only its id (`host_key_id`) for that. No site public
+key is needed for a move.
+
+### Routes a site's vmctl serves on the tunnel address
+
+Each is `file:line` of this lane. `internal/vmctl/site_mode.go:160-171`: the twelve
+`/internal/site/*` routes, each wrapped by `handle` (`site_mode.go:180-196`), which
+runs the signed-instruction verifier before any work (method, then
+`Verifier.Verify`); with no home key installed every one refuses.
+`internal/server/server.go:169`: `/health`, reduced on a non-loopback listener to
+`{"status":"ok"}` by `cmd/vmctl/site_mode.go` (`siteHealthHandler`).
+`internal/server/server.go:174` and `server/debug_pprof.go:38`: `/debug/pprof/`,
+which needs a host-sourced caller (loopback, a unix socket or the guest gateway:
+none is the tunnel's home address) and `hostauth.Authorize`, so it is refused from
+the tunnel. `hostauth.Authorize` (`internal/hostauth/hostauth.go:282-314`) accepts
+only a request whose `X-Choir-Internal-Token` the middleware verified against the
+loaded credential (`verdictValid` and a loaded token); a bare header or a loopback
+source is not enough, and with no credential loaded in enforce mode it refuses. No
+other route is registered on a site.
+
+### The guest release is the same on both hosts, or the move is refused
+
+A cold move boots the computer on the site on a release the move names: the
+request's `guest_release` if given, else the release home cold boots on (home's
+current release). The site must hold exactly that id as its current release or its
+preflight refuses (typed `409`: `guest release <id> is not available on this
+site`) before the hold, the fence or anything else is touched; a home that cannot
+say its release refuses too (`name guest_release`). A site never boots a release of
+its own choosing for a computer home recorded on another. Check equality before a
+move, on each host:
+
+```
+curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/health | jq -r .guest_release_current   # on home: the id a move names
+readlink -f /var/lib/go-choir/guest                                                                         # on each host: the same store path
+```
+The two store paths must be equal (the same commit deployed to both). A mismatch is
+safe to find by trying: the move's preflight refuses and changes nothing, and its
+reasons name the id the site lacks. To boot a release other than home's current,
+name it with `"guest_release":"<id>"` in the move request; the site must hold it.
+
+### Named residual: ports 8088 and 8089 are not relayed
+
+The Go module proxy (`cmd/goproxy`, 8088) and the package mirror (`cmd/pkgmirror`,
+8089) are host services on home that engineering capsules use through the guest's
+tap DNAT (`internal/vmmanager/guest_reach.go`); they are not in the guest's kernel
+arguments and a guest does not need them to boot, run or reach home's five
+services. The relay forwards only the five ports of the kernel arguments, so on a
+site nothing listens on 8088 and 8089 and a guest's capsule that fetches Go modules
+or npm, PyPI, crates or git mirrors through them gets connection refused. The user-visible
+effect: a computer placed on a site cannot run self-development or package work
+that needs those mirrors until they are relayed. They are unauthenticated GET
+mirrors keyed by nothing, but a relay for them is more than a small change: each
+fetches from the internet on home's behalf (an egress path a relayed guest could
+drive, which needs its own bounds), the kernel arguments and the ingress route
+table and port offset all name five ports, and `internal/vmmanager/guest_reach.go`
+is on the guest-security surface. Not done here; the cold move itself does not
+need them.
 
 ## Find the drill computer and look before moving
 

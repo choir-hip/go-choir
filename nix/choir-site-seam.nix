@@ -65,6 +65,11 @@ let
   inGuestPool = a: let o = map lib.toInt (octets a); a0 = builtins.elemAt o 0; a1 = builtins.elemAt o 1; in
     (a0 == 10 && a1 >= 200 && a1 <= 215) || (a0 == 172 && a1 >= 16 && a1 <= 31);
 
+  siteAddress = cfg.siteAddress;
+  # A site whose vmctl home reaches over the tunnel (cfg.vmctlOverTunnel): its one
+  # port is cfg.vmctlPort, an option, never read back out of environment strings.
+  vmctlOn = !isHome && cfg.vmctlOverTunnel;
+
   localAddr = if isHome then cfg.homeAddress else cfg.siteAddress;
   peerAddr = if isHome then cfg.siteAddress else cfg.homeAddress;
   ifName = cfg.interface;
@@ -114,7 +119,8 @@ let
     export SEAM_IF=${ifName}
     export SEAM_PORT=${toString cfg.listenPort}
     export SEAM_PEER_ADDR=${peerAddr}
-    export SEAM_LOCAL_ADDR=${localAddr}
+    export SEAM_TUNNEL_NET=${cfg.homeAddress}/30
+    export SEAM_LOCAL_ADDR=${localAddr}${lib.optionalString vmctlOn "\n    export SEAM_VMCTL_PORT=${toString cfg.vmctlPort}"}
     export SEAM_PEER_KEY_FILE=${peerKeyFile}
     export SEAM_PEER_ENDPOINT_FILE=${peerEndpointFile}
     export SEAM_INGRESS_PORTS=${if isHome then csv ingressPorts else ""}
@@ -182,6 +188,29 @@ in
         the peer-endpoint file when the rules unit starts.
       '';
     };
+    vmctlOverTunnel = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        A site only: bind this host's vmctl (at its VMCTL_PORT) to the site's tunnel
+        address, so home's vmctl can send it signed instructions over the tunnel,
+        and admit TCP to that one port from home's tunnel address and from nothing
+        else (the iptables fence, and on an nftables host both the host firewall's
+        input rules and this module's own table). The unit then requires the tunnel
+        interface, which owns the address. Off: vmctl stays on loopback and the
+        fence admits no TCP from the tunnel. Home cannot set it.
+      '';
+    };
+    vmctlPort = lib.mkOption {
+      type = lib.types.nullOr lib.types.port;
+      default = null;
+      description = ''
+        A site only, required with vmctlOverTunnel: the TCP port the site's vmctl
+        listens on at the tunnel address. Never one of the relay's or the ingress's
+        ports (8083 is the relay's on this host). The module sets VMCTL_PORT from it:
+        the site's own environment lists must not.
+      '';
+    };
     go = lib.mkOption {
       type = lib.types.package;
       default = pkgs.go;
@@ -240,6 +269,18 @@ in
           message = "choirSeam: a home host on a native nftables firewall is not supported (home is Node B, on iptables).";
         }
         {
+          assertion = !(isHome && cfg.vmctlOverTunnel);
+          message = "choirSeam.vmctlOverTunnel is for a site; home's vmctl stays on loopback.";
+        }
+        {
+          assertion = !cfg.vmctlOverTunnel || (cfg.vmctlPort != null && !(lib.elem cfg.vmctlPort (ports ++ ingressPorts)));
+          message = "choirSeam.vmctlOverTunnel needs choirSeam.vmctlPort, a port that is none of the relay's (${csv ports}) or the ingress's (${csv ingressPorts}).";
+        }
+        {
+          assertion = !cfg.vmctlOverTunnel || !(lib.any (e: lib.hasPrefix "VMCTL_PORT=" e || lib.hasPrefix "SERVER_HOST=" e) (site.vmctl.environmentHead ++ site.vmctl.environmentTail));
+          message = "choirSeam.vmctlOverTunnel sets VMCTL_PORT and SERVER_HOST itself: choirSite.vmctl.environmentHead and environmentTail must not.";
+        }
+        {
           assertion = !(lib.hasPrefix "vm-" ifName);
           message = "choirSeam.interface must not begin with vm-: vmctl's firewall treats that prefix as a guest tap.";
         }
@@ -247,7 +288,7 @@ in
           # Another host's relay (a site) takes 127.0.0.1:8083 for the guests'
           # vmctl calls; its own vmctl must listen elsewhere. vmctl defaults
           # to 8083, so a site must name another port outright.
-          assertion = isHome || (
+          assertion = isHome || cfg.vmctlOverTunnel || (
             let
               all = site.vmctl.environmentHead ++ site.vmctl.environmentTail;
               ports' = map (e: lib.removePrefix "VMCTL_PORT=" e) (lib.filter (e: lib.hasPrefix "VMCTL_PORT=" e) all);
@@ -376,6 +417,7 @@ in
       networking.firewall.extraInputRules = ''
         ${lib.optionalString peerOk ''ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept comment "go-choir tunnel peer"''}
         iifname "vm-*" ip daddr 127.0.0.1 tcp dport { ${csv ports} } accept comment "guests reach the home relay"
+        ${lib.optionalString vmctlOn ''iifname "${ifName}" ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept comment "home's vmctl reaches this site's vmctl"''}
       '';
       # The module's own table governs what the module governs, whether or not
       # the NixOS firewall is on: from the tunnel only replies come in and
@@ -390,7 +432,9 @@ in
         content = ''
           chain input {
             type filter hook input priority filter - 1; policy accept;
+            ${lib.optionalString vmctlOn ''iifname != { "${ifName}", "lo" } ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} drop''}
             iifname "${ifName}" ct state established,related accept
+            ${lib.optionalString vmctlOn ''iifname "${ifName}" ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept''}
             iifname "${ifName}" drop
             ${lib.optionalString peerOk ''ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept''}
             udp dport ${toString cfg.listenPort} drop
@@ -415,6 +459,14 @@ in
         (_: { environment.CHOIR_RELAY_INGRESS_IP = cfg.homeAddress; });
     })
 
+    # Home's vmctl learns its tunnel network: the only network a site's endpoint may
+    # be in (internal/placement/enroll.go). The same option the interface and the
+    # ingress take their address from; with no seam this is unset and no site
+    # endpoint is valid.
+    (lib.mkIf isHome {
+      systemd.services.go-choir-vmctl.environment.VMCTL_TUNNEL_NET = "${cfg.homeAddress}/30";
+    })
+
     # Home: the ingress.
     (lib.mkIf isHome {
       systemd.services.go-choir-home-ingress = {
@@ -433,6 +485,18 @@ in
           IPAddressDeny = "any";
           IPAddressAllow = [ "127.0.0.0/8" "${cfg.homeAddress}/30" ];
         };
+      };
+    })
+
+    # A site whose vmctl home reaches over the tunnel: bound to the site's tunnel
+    # address (vmctl's server reads SERVER_HOST), after the interface that owns it.
+    # The fence above is the only thing that lets a packet reach it.
+    (lib.mkIf vmctlOn {
+      systemd.services.go-choir-vmctl = {
+        environment.SERVER_HOST = siteAddress;
+        environment.VMCTL_PORT = toString cfg.vmctlPort;
+        after = [ "wireguard-${ifName}.service" ];
+        requires = [ "wireguard-${ifName}.service" ];
       };
     })
 

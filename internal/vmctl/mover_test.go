@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -237,6 +238,7 @@ func newMoveWorld(t *testing.T) *moveWorld {
 	db := dbxtest.Postgres(t)
 	w.db = db
 	w.store = placement.NewStore(db)
+	w.store.SetTunnel(placement.Tunnel{Net: netip.MustParsePrefix("10.66.0.0/30"), Home: netip.MustParseAddr("10.66.0.1")})
 	if err := w.store.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +293,7 @@ func (w *moveWorld) newMover() *Mover {
 			return nil, fmt.Errorf("no such site %s", id)
 		},
 		Computer:       func(ctx context.Context, id string) (MoveComputer, error) { return w.comp, nil },
+		HomeRelease:    func() string { return "release-test" },
 		RouteLag:       time.Second,
 		SettleInterval: time.Millisecond,
 		HealthDeadline: 5 * time.Second,

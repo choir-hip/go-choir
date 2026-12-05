@@ -39,11 +39,17 @@ type SiteClient struct {
 	RetryWait time.Duration
 }
 
+// ErrSiteRedirect is a site that answered with a redirect: refused, never followed.
+var ErrSiteRedirect = errors.New("the site answered with a redirect")
+
 func (c *SiteClient) SiteID() string            { return c.Site }
 func (c *SiteClient) MintsOwnCredentials() bool { return false }
 func (c *SiteClient) client() *http.Client {
 	if c.HTTP != nil {
-		return c.HTTP
+		// A client the caller supplied never follows a redirect either.
+		hc := *c.HTTP
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &hc
 	}
 	// No redirects: a signed instruction, with the credentials in its body, goes
 	// to the address configured for the site and nowhere else.
@@ -93,6 +99,10 @@ func (c *SiteClient) doOnce(ctx context.Context, op, method, path string, q url.
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// Never followed: a signed instruction goes to the configured address only.
+		return resp.StatusCode, resp.Header, nil, fmt.Errorf("%w: %d from %s", ErrSiteRedirect, resp.StatusCode, c.Site)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, siteBodyLimit))
 	return resp.StatusCode, resp.Header, raw, err
 }

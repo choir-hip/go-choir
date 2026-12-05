@@ -30,7 +30,9 @@ set -u
 db="$STUB_DIR/rules"; touch "$db"
 echo "iptables $*" >> "$STUB_DIR/calls"
 [ "${1:-}" = "-w" ] && shift 2
-op=$1; chain=$2; shift 2
+tbl=""
+if [ "${1:-}" = "-t" ]; then tbl="$2/"; shift 2; fi
+op=$1; chain=$tbl$2; shift 2
 has_chain() { grep -qx "chain $chain" "$db"; }
 rc=0
 case "$op" in
@@ -104,7 +106,7 @@ func newRulesRig(t *testing.T, ingress string, fwMode string) *rig2 {
 	}
 	return &rig2{t: t, dir: dir, env: append(os.Environ(), "STUB_DIR="+dir,
 		"SEAM_IPTABLES="+filepath.Join(dir, "iptables"), "SEAM_IPTABLES_RESTORE="+filepath.Join(dir, "iptables-restore"), "SEAM_WG="+filepath.Join(dir, "wg"),
-		"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_PEER_ADDR="+peerAddr, "SEAM_LOCAL_ADDR="+localAddr,
+		"SEAM_IF=wg-test", "SEAM_PORT=51871", "SEAM_TUNNEL_NET=10.66.0.0/30", "SEAM_PEER_ADDR="+peerAddr, "SEAM_LOCAL_ADDR="+localAddr,
 		"SEAM_INGRESS_PORTS="+ingress, "SEAM_FIREWALL="+fwMode,
 		"SEAM_PEER_KEY_FILE="+filepath.Join(dir, "peer-public-key"), "SEAM_PEER_ENDPOINT_FILE="+filepath.Join(dir, "peer-endpoint"))}
 }

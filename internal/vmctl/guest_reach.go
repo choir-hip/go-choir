@@ -141,6 +141,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/vmctl/cold-moves/stuck", h.HandleColdMovesStuck)
 	s.HandleFunc("POST /internal/vmctl/computers/{computerID}/move/{act}", attributedLifecycle(h.HandleMoveAct))
 	s.HandleFunc("/internal/vmctl/sites/{id}/state", attributedLifecycle(h.HandleSiteState))
+	s.HandleFunc("/internal/vmctl/sites", attributedLifecycle(h.HandleSites))
 	s.HandleFunc("/internal/vmctl/account/computers", h.HandleAccountComputers)
 	s.HandleFunc("/internal/vmctl/account/stop", attributedLifecycle(h.HandleAccountStop))
 	s.HandleFunc("/internal/vmctl/account/preflight", h.HandleAccountPreflight)
