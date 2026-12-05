@@ -24,6 +24,8 @@ type fakeSiteHost struct {
 	afterBoot    func()
 	// addr is the guest address a boot reports (default 10.200.0.2).
 	addr string
+	// hostURL, when set, is the whole URL a boot reports (a test guest).
+	hostURL string
 }
 
 func newFakeSiteHost() *fakeSiteHost {
@@ -49,7 +51,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 		return nil, h.failBoot
 	}
 	h.boots = append(h.boots, cfg)
-	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: "http://" + h.guestAddr() + ":8080"}
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: h.bootURL()}
 	if h.afterBoot != nil {
 		h.afterBoot()
 	}
@@ -141,4 +143,11 @@ func (h *fakeSiteHost) guestAddr() string {
 		return h.addr
 	}
 	return "10.200.0.2"
+}
+
+func (h *fakeSiteHost) bootURL() string {
+	if h.hostURL != "" {
+		return h.hostURL
+	}
+	return "http://" + h.guestAddr() + ":8080"
 }

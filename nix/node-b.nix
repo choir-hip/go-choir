@@ -237,6 +237,17 @@ let
   instructionKeyFile = "/var/lib/go-choir/secrets/home-instruction-key";
   instructionPublicKeyFile = "${instructionKeyFile}.pub";
   instructionKeyCredential = [ "choir-instruction-key:${instructionKeyFile}" ];
+  # Multi-host: the key the proxy signs the forwards of a browser's requests with
+  # (internal/siteforward), for a computer that runs on a site. A DIFFERENT key
+  # from the instruction key: that one starts and stops computers and the proxy
+  # never holds it; this one only reaches a computer a site already runs, at the
+  # epoch the request names. Same shape (Ed25519, PKCS#8 PEM, generated once on
+  # this host, root 0600, never in the repository) and the same step for the
+  # operator: copy ${forwardPublicKeyFile} to a site's /etc/choir/home-forward.pub.
+  # The proxy gets the private half only as the credential choir-site-forward-key.
+  forwardKeyFile = "/var/lib/go-choir/secrets/home-forward-key";
+  forwardPublicKeyFile = "${forwardKeyFile}.pub";
+  forwardKeyCredential = [ "choir-site-forward-key:${forwardKeyFile}" ];
   # PostgreSQL clients (nix/postgresql.nix; internal/dbcred.ApplyPGDSN). The
   # DSNs carry no password: it reaches each service through LoadCredential as
   # choir-pg-password. Services order after the role/password unit and the
@@ -1049,7 +1060,7 @@ in
       Restart = "on-failure";
       RestartSec = 3;
       EnvironmentFile = unitEnvFile "deploy.env";
-      LoadCredential = internalTokenCredential ++ [ "choir-owner-act-key:${ownerActKeyFile}" ];
+      LoadCredential = internalTokenCredential ++ [ "choir-owner-act-key:${ownerActKeyFile}" ] ++ forwardKeyCredential;
       # Proxy reads only the public key (PROXY_AUTH_PUBLIC_KEY_PATH) and the
       # auth DB (SQLite needs write access for its -wal/-shm). It never
       # writes auth-signing/ and never reads the private key.
@@ -2776,6 +2787,36 @@ in
       fi
     fi
     chmod 0600 ${instructionKeyFile} ${instructionPublicKeyFile}
+  '';
+
+  # The home's forwarding key (multi-host; see forwardKeyFile above), made and
+  # kept exactly as the instruction key is: once, the public half re-derived when
+  # missing, a failure to make either FAILS the activation before any unit
+  # restarts (the key is a credential of the proxy, and a missing credential stops
+  # the proxy's own start). Rotate by deleting both files and redeploying, and give
+  # every site the new public half first (a site holding the old one refuses every
+  # forwarded request until it has the new one); docs/reference/COLD-MOVE.md.
+  system.activationScripts.go-choir-forward-key = ''
+    install -d -m 0700 -o root -g root /var/lib/go-choir/secrets
+    if [ ! -s ${forwardKeyFile} ]; then
+      tmp=$(umask 077; ${pkgs.coreutils}/bin/mktemp ${forwardKeyFile}.XXXXXX) || tmp=
+      if [ -z "$tmp" ] || ! ( umask 077; ${pkgs.openssl}/bin/openssl genpkey -algorithm ed25519 -out "$tmp" ) || ! mv -f "$tmp" ${forwardKeyFile}; then
+        [ -z "$tmp" ] || rm -f "$tmp"
+        echo "go-choir: FAILED to generate ${forwardKeyFile}; the proxy would not start without it"
+        false
+      fi
+      rm -f ${forwardPublicKeyFile}
+      echo "go-choir home forwarding key generated"
+    fi
+    if [ ! -s ${forwardPublicKeyFile} ]; then
+      tmp=$(umask 077; ${pkgs.coreutils}/bin/mktemp ${forwardPublicKeyFile}.XXXXXX) || tmp=
+      if [ -z "$tmp" ] || ! ( umask 077; ${pkgs.openssl}/bin/openssl pkey -in ${forwardKeyFile} -pubout -out "$tmp" ) || ! mv -f "$tmp" ${forwardPublicKeyFile}; then
+        [ -z "$tmp" ] || rm -f "$tmp"
+        echo "go-choir: FAILED to write ${forwardPublicKeyFile}; the activation stops here"
+        false
+      fi
+    fi
+    chmod 0600 ${forwardKeyFile} ${forwardPublicKeyFile}
   '';
 
   # The env directory (unitEnvDir). Activation runs at boot before units

@@ -285,17 +285,17 @@ func (v *placementView) lookup(computerID string) (placement.Placement, placemen
 	return p, v.sites[p.SiteID], true
 }
 
-// siteState returns a site's state from a fresh view ("" when unknown).
-func (v *placementView) siteState(id string) string {
+// site returns a site's row from a fresh view (the zero Site when unknown).
+func (v *placementView) site(id string) placement.Site {
 	if v == nil {
-		return ""
+		return placement.Site{}
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.freshLocked() {
-		return ""
+		return placement.Site{}
 	}
-	return v.sites[id].State
+	return v.sites[id]
 }
 
 // register pins a request to want. It refuses, with the cause, when a fresh

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/siteforward"
 )
 
 // Site mode (station M5; the role is read from configuration, see
@@ -96,7 +97,10 @@ type SiteConfig struct {
 	SiteID   string
 	StateDir string // VM_STATE_DIR: <StateDir>/<vmID>/data.img
 	Verifier *InstructionVerifier
-	Host     SiteHost
+	// Forward verifies the proxy's signed forwards of browsers' requests
+	// (internal/siteforward). Nil: every forward is refused.
+	Forward *siteforward.Verifier
+	Host    SiteHost
 	// FreeDisk, FreeMemMiB and Release default to the real host's.
 	FreeDisk       func(path string) (uint64, error)
 	FreeMemMiB     func() (int, error)
@@ -169,6 +173,9 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/stop", s.handle("stop", http.MethodPost, s.stop))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
+	// Not an instruction: the signed forward of a browser's request for a
+	// computer that runs here (site_forward.go).
+	mux.HandleFunc(siteforward.Prefix+"/", s.forward)
 }
 
 type siteHandler func(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte)

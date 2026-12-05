@@ -462,9 +462,12 @@ in
     # Home's vmctl learns its tunnel network: the only network a site's endpoint may
     # be in (internal/placement/enroll.go). The same option the interface and the
     # ingress take their address from; with no seam this is unset and no site
-    # endpoint is valid.
+    # endpoint is valid. Home's proxy learns the same network and applies the same
+    # rule to the endpoint of the site's row before it sends a browser's request
+    # there (internal/proxy placement_route.go); with no seam no site is reachable.
     (lib.mkIf isHome {
       systemd.services.go-choir-vmctl.environment.VMCTL_TUNNEL_NET = "${cfg.homeAddress}/30";
+      systemd.services.go-choir-proxy.environment.VMCTL_TUNNEL_NET = "${cfg.homeAddress}/30";
     })
 
     # Home: the ingress.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/siteforward"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 	"github.com/yusefmosiah/go-choir/internal/vmmanager"
 )
@@ -78,10 +79,19 @@ func runSiteMode(siteID string) {
 		log.Printf("vmctl (site %s): WARNING: no home instruction key (%v): this site starts nothing until one is installed", siteID, err)
 		verifier = nil
 	}
+	// The key the home's proxy signs the forwards of a browser's requests with
+	// (internal/siteforward). It is a different key from the instruction key, and
+	// its public half is a different file. A site without it still starts and
+	// stops what home instructs; it refuses every forward.
+	forward, err := siteForwardVerifier(os.Getenv, siteID, time.Now())
+	if err != nil {
+		log.Printf("vmctl (site %s): WARNING: no home forwarding key (%v): this site refuses every request forwarded for a computer on it until one is installed", siteID, err)
+	}
 	ctl, err := vmctl.NewSiteController(vmctl.SiteConfig{
 		SiteID:   siteID,
 		StateDir: mgrCfg.StateDir,
 		Verifier: verifier,
+		Forward:  forward,
 		Host:     siteHost{&vmManagerAdapter{mgr: mgr}},
 		HasRelease: func(id string) bool {
 			cur, _ := mgr.CurrentGuestReleaseInfo()
@@ -105,6 +115,23 @@ func runSiteMode(siteID string) {
 	}
 	log.Printf("vmctl: SITE MODE for %s: no placements, no credentials, no registry; starts a VM only on home's signed instruction", siteID)
 	s.Start()
+}
+
+// siteForwardVerifier reads the public half of home's forwarding key from
+// VMCTL_HOME_FORWARD_PUBKEY_FILE (default /etc/choir/home-forward.pub). Its nonces
+// are in memory only, so a forward signed before start is refused (NotBefore).
+func siteForwardVerifier(getenv func(string) string, siteID string, started time.Time) (*siteforward.Verifier, error) {
+	path := strings.TrimSpace(getenv("VMCTL_HOME_FORWARD_PUBKEY_FILE"))
+	if path == "" {
+		path = "/etc/choir/home-forward.pub"
+	}
+	pub, err := vmctl.LoadInstructionPublicKey(path)
+	if err != nil {
+		return nil, err
+	}
+	v := siteforward.NewVerifier(pub, siteID)
+	v.NotBefore = started
+	return v, nil
 }
 
 // siteHealthHandler is the /health a site serves when its listener is not

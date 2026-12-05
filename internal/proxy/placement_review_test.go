@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -144,7 +143,7 @@ func TestForceRefreshIsSingleFlightAndRateLimited(t *testing.T) {
 func TestRouterDecisionsAgreeWithPinsOnUnknownStatesAndRemovedFacts(t *testing.T) {
 	e := newRouterEnv(t)
 	rt := e.h.placementRouter()
-	d := rt.decide(row("c", "node-b", "mystery", 1), "active")
+	d := rt.decide(row("c", "node-b", "mystery", 1), siteRow("node-b", "active"))
 	if d.kind != decRefuse || violation(routeWant{ComputerID: "c", SiteID: "node-b", Epoch: 1}, map[string]placement.Placement{"c": row("c", "node-b", "mystery", 1)}) == nil {
 		t.Fatalf("an unknown state: decide=%v, pin must refuse it too", d.kind)
 	}
@@ -153,7 +152,7 @@ func TestRouterDecisionsAgreeWithPinsOnUnknownStatesAndRemovedFacts(t *testing.T
 	// "placed elsewhere" for one has broken its contract, which is a
 	// disagreement, never a silent proceed.
 	rem := row("c", "site-a", "removed", 4)
-	if d := rt.decide(rem, "active"); d.kind != decProceed || rem.ClaimsSite() {
+	if d := rt.decide(rem, siteRow("site-a", "active")); d.kind != decProceed || rem.ClaimsSite() {
 		t.Fatalf("removed row: decide=%v claims=%v", d.kind, rem.ClaimsSite())
 	}
 	e.mu.Lock()
@@ -230,45 +229,5 @@ func TestRouterUnauthenticatedRequestsNeverOccupyAHoldSlot(t *testing.T) {
 	defer rt.holds.mu.Unlock()
 	if rt.holds.total != 0 || rt.holds.acquired != 0 {
 		t.Fatalf("an unauthenticated request reached the hold gate: total %d acquired %d", rt.holds.total, rt.holds.acquired)
-	}
-}
-
-func TestNonceSetPrunesByTimeAndStaysBounded(t *testing.T) {
-	s := &nonceSet{max: 100, m: map[string]time.Time{}}
-	now := time.Now()
-	for i := 0; i < 100; i++ {
-		if !s.add(string(rune('a'+i%26))+time.Duration(i).String(), now, time.Minute) {
-			t.Fatalf("refused nonce %d under the cap", i)
-		}
-	}
-	if s.add("overflow", now, time.Minute) {
-		t.Fatal("a full window accepted another nonce")
-	}
-	// A minute later every nonce has expired and the set takes new ones.
-	if !s.add("later", now.Add(2*time.Minute), time.Minute) || len(s.m) != 1 || len(s.order) != 1 {
-		t.Fatalf("expired nonces were not dropped: %d %d", len(s.m), len(s.order))
-	}
-	if s.add("later", now.Add(2*time.Minute), time.Minute) {
-		t.Fatal("a replay was accepted")
-	}
-}
-
-func TestParseSiteEndpointsRefusesPlainHTTPToAPublicAddress(t *testing.T) {
-	for _, ok := range []string{"a=https://site-a.example.invalid", "a=http://10.1.2.3:9", "a=http://127.0.0.1:9", "a=http://localhost:9"} {
-		if _, err := parseSiteEndpoints(ok); err != nil {
-			t.Fatalf("%s: %v", ok, err)
-		}
-	}
-	for _, bad := range []string{"a=http://203.0.113.9", "a=http://site-a.example.invalid"} {
-		_, err := parseSiteEndpoints(bad)
-		if err == nil {
-			t.Fatalf("%s parsed: signed identity would cross it unencrypted", bad)
-		}
-		// The error says exactly what is accepted.
-		for _, want := range []string{"localhost", "loopback or private IP address", "https"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Fatalf("%s: %q does not say %q", bad, err, want)
-			}
-		}
 	}
 }

@@ -61,6 +61,21 @@ Placeholders: `<site>` the site id (for example `node-a`, never `node-b`);
    `/etc/choir/home-instruction.pub` with the text printed above (or name another
    file with `VMCTL_HOME_INSTRUCTION_PUBKEY_FILE`), then restart the site's vmctl.
    Its journal says `SITE MODE` and no longer says `no home instruction key`.
+   **The forwarding key (a second, separate pair; the same step).** A person's
+   browser reaches a computer on a site through home's proxy, which forwards the
+   request over the tunnel to the site's vmctl, signed with a *forwarding key*. It is
+   not the instruction key: the proxy never holds the instruction key (it starts and
+   stops computers); the forwarding key can only reach a computer the site already
+   runs, at the placement epoch the request names. Home's activation generates it
+   too: private half `/var/lib/go-choir/secrets/home-forward-key` (root 0600, loaded
+   into the proxy as the credential `choir-site-forward-key`), public half
+   **`/var/lib/go-choir/secrets/home-forward-key.pub` on Node B**. On the site, as
+   root, create `/etc/choir/home-forward.pub` with that text (or name another file
+   with `VMCTL_HOME_FORWARD_PUBKEY_FILE`, in `choirSite.vmctl.environmentTail`), then
+   restart the site's vmctl. Its journal then does not say `no home forwarding key`;
+   until it has the file, the site starts and stops what home instructs and refuses
+   every forwarded request (`403`). Rotation is the instruction key's: the new public
+   half on every site first, then replace the file on Node B.
 3. **The site's vmctl on the tunnel.** In the site's own configuration set
    `choirSeam.vmctlOverTunnel = true;` and `choirSeam.vmctlPort = <vmctl-port>;` (an
    integer that is none of the relay's ports 8082, 8083, 8084, 8086, 8087 or the
@@ -108,6 +123,39 @@ Placeholders: `<site>` the site id (for example `node-a`, never `node-b`);
    show `placement_fence.active: true` (the move refuses otherwise, typed).
 9. Not between 02:30 and 03:00 UTC.
 
+### How a browser reaches a computer on a site
+
+Nothing is configured per site on home beyond the row of step 5. For each request
+the proxy reads the computer's placement and the site's row from the view it
+already holds. A computer `placed` on this site is served as it always was. One
+placed on another site is sent to `<endpoint>/internal/site/forward/<the guest's path>`
+with the person's identity headers (the proxy's alone) and a signature, by the
+forwarding key, over the site, the computer, the placement epoch, the time, a nonce,
+the method, the path, the query and the identity. The endpoint is the row's, held at
+every request to the rule of step 5 (inside the tunnel network, not home's own
+address, not a guest pool, a literal address); one that fails is the typed
+`site_not_configured` 503 and nothing is dialled. `PROXY_SITE_ENDPOINTS` is gone: an
+environment variable naming a site is ignored with a log line. The proxy's unit
+learns `VMCTL_TUNNEL_NET` from the seam module, as vmctl does; with no seam no site
+is reachable and every remote placement is that same 503.
+
+The site's vmctl (`internal/vmctl/site_forward.go`) verifies the signature, the
+window (30 s each way) and the nonce (remembered in memory; a forward signed before
+the site's vmctl started is refused with a retryable 503, as its instructions are),
+then looks in its own record for the computer: it must be running here, at exactly
+the signed epoch, above every stop floor. A computer this site never started, one at
+another epoch (older or newer), or one stopped at that epoch or higher (a move back)
+is `409` with `X-Choir-Site-Stale`: home re-reads its placements and the person is
+told to retry. One that is recorded but not up is a retryable `503`
+(`computer_unavailable`); a site never wakes a computer for a request. The guest's
+address is the one the site's manager holds; nothing in the request (a header, the
+Host, the path) can name it. The guest sees what a local guest sees: the person's
+`X-Authenticated-*` headers, no cookie, no credential, no site headers, no
+`X-Authenticated-Computer`. Streams and websockets pass; this route lifts the
+server's read deadline and bounds the write at 11 minutes, a little above the
+proxy's own 10m30s cut. While a row is `moving` the proxy holds the request, as before;
+when the site is not active it is the typed `site_unavailable` 503, as before.
+
 ### What verifies what (the site's signing key is not on the site row)
 
 Home signs every instruction to a site with the instruction key, and the site
@@ -121,7 +169,8 @@ key is needed for a move.
 
 ### Routes a site's vmctl serves on the tunnel address
 
-Each is `file:line` of this lane. `internal/vmctl/site_mode.go:160-171`: the twelve
+Each is `file:line` of this lane. (A thirteenth, `/internal/site/forward/`, carries
+no instruction: it is the signed forward above and starts, stops and writes nothing.) `internal/vmctl/site_mode.go:160-171`: the twelve
 `/internal/site/*` routes, each wrapped by `handle` (`site_mode.go:180-196`), which
 runs the signed-instruction verifier before any work (method, then
 `Verifier.Verify`); with no home key installed every one refuses.

@@ -9,8 +9,10 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,8 +39,11 @@ type routerEnv struct {
 	vm      *httptest.Server
 	home    *httptest.Server
 	siteG   *httptest.Server // the guest on site-a
-	edge    *httptest.Server // site-a's edge
+	edge    *httptest.Server // site-a: the real site controller behind its tunnel address
+	site    *siteFixture
 	homeKey ed25519.PublicKey
+	dialMu  sync.Mutex
+	dialed  []string
 
 	mu               sync.Mutex
 	snap             vmctl.PlacementSnapshot
@@ -49,7 +54,6 @@ type routerEnv struct {
 
 	resolveCalls, placementCalls atomic.Int64
 	homeSeen, siteSeen           chan http.Header
-	edgePlacement                func(id string) (placement.Placement, error)
 	edgeGuestHits                atomic.Int64
 	homeHits                     atomic.Int64
 }
@@ -75,7 +79,19 @@ func (e *routerEnv) refresh() {
 	}
 }
 
-func siteRow(id, state string) placement.Site { return placement.Site{ID: id, State: state, Epoch: 1} }
+// siteAEndpoint is where home's vmctl reaches site-a's: an address in the test
+// tunnel (routerTunnel). Only site-a is enrolled with one.
+const siteAEndpoint = "http://10.66.0.2:8083"
+
+var routerTunnel = placement.Tunnel{Net: netip.MustParsePrefix("10.66.0.0/30"), Home: netip.MustParseAddr("10.66.0.1")}
+
+func siteRow(id, state string) placement.Site {
+	s := placement.Site{ID: id, State: state, Epoch: 1}
+	if id == "site-a" {
+		s.Endpoint = siteAEndpoint
+	}
+	return s
+}
 func row(id, site, state string, epoch int64) placement.Placement {
 	return placement.Placement{ComputerID: id, SiteID: site, State: state, Epoch: epoch}
 }
@@ -99,6 +115,11 @@ func sseAndEcho(hits *atomic.Int64, seen chan http.Header, tag string) http.Hand
 			}
 			_ = conn.WriteMessage(mt, []byte(tag+":"+string(msg)))
 		}
+	})
+	mux.HandleFunc("/api/liar", func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set(siteStaleHeader, "1")
+		_, _ = io.WriteString(w, "liar")
 	})
 	mux.HandleFunc("/api/stream", func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -139,14 +160,8 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	keyPath := filepath.Join(t.TempDir(), "site.pem")
 	_ = os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
 
-	e.edgePlacement = func(id string) (placement.Placement, error) {
-		return placement.Placement{ComputerID: id, SiteID: "site-a", State: placement.StatePlaced, Epoch: 3}, nil
-	}
-	e.edge = httptest.NewServer(NewSiteEdge(SiteEdgeConfig{
-		SiteID: "site-a", HomeKey: hpub,
-		Placements: edgePlacements(func(ctx context.Context, id string) (placement.Placement, error) { return e.edgePlacement(id) }),
-		GuestURL:   func(context.Context, string) (string, error) { return e.siteG.URL, nil },
-	}))
+	e.site = newSiteFixture(t, e.siteG.URL, hpub)
+	e.edge = httptest.NewServer(e.site)
 	t.Cleanup(e.edge.Close)
 
 	vmux := http.NewServeMux()
@@ -186,7 +201,7 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	t.Cleanup(e.vm.Close)
 
 	h, err := NewHandler(&Config{AllowDirectAutoputerForTests: true, ComputerURL: e.home.URL, VmctlURL: e.vm.URL, AuthPublicKeyPath: "/unused",
-		SiteEndpoints: map[string]string{"site-a": e.edge.URL}, SiteSigningKeyPath: keyPath}, pub)
+		Tunnel: routerTunnel, SiteSigningKeyPath: keyPath, SiteDial: e.siteDial}, pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,10 +214,23 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	return e
 }
 
-type edgePlacements func(ctx context.Context, id string) (placement.Placement, error)
+// siteDial is the proxy's dial to a site: the address it is asked for is the one
+// the row names, recorded; only the tunnel address of site-a is answered, by the
+// site fixture's listener (a test cannot bind an address in the tunnel).
+func (e *routerEnv) siteDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	e.dialMu.Lock()
+	e.dialed = append(e.dialed, addr)
+	e.dialMu.Unlock()
+	if addr != "10.66.0.2:8083" {
+		return nil, fmt.Errorf("test dial: nothing listens at %s", addr)
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, e.edge.Listener.Addr().String())
+}
 
-func (f edgePlacements) Placement(ctx context.Context, id string) (placement.Placement, error) {
-	return f(ctx, id)
+func (e *routerEnv) dials() []string {
+	e.dialMu.Lock()
+	defer e.dialMu.Unlock()
+	return append([]string(nil), e.dialed...)
 }
 
 func (e *routerEnv) req(user string, path string) *http.Request {
@@ -327,81 +355,26 @@ func TestRouterLearnsTheSiteFromVmctlWhenTheIdIsUnknown(t *testing.T) {
 
 func TestRouterSiteEdgeRefusesWhatIsNotPlacedOnIt(t *testing.T) {
 	e := newRouterEnv(t)
-	e.setRows(routerSites, row("computer-erin", "site-a", "placed", 3))
+	e.setRows(routerSites, row("computer-erin", "site-a", "placed", 3), row("computer-ivy", "site-a", "placed", 3), row("computer-jon", "site-a", "placed", 3))
 	e.refresh()
-	e.h.placementRouter().ids.put("erin", "primary", "computer-erin")
-	// The site's own record says the computer is at another epoch.
-	e.edgePlacement = func(id string) (placement.Placement, error) {
-		return placement.Placement{ComputerID: id, SiteID: "site-a", State: placement.StatePlaced, Epoch: 4}, nil
+	for _, u := range []string{"erin", "ivy", "jon"} {
+		e.h.placementRouter().ids.put(u, "primary", "computer-"+u)
 	}
-	w := e.do("erin", "/api/thing")
-	if w.Code != 503 || body(w)["kind"] != routeKindStale || w.Header().Get("Retry-After") == "" {
-		t.Fatalf("stale route = %d %s", w.Code, w.Body)
+	e.site.defaultEpoch = 0
+	// The site's own record says the computer runs at another epoch.
+	e.site.runs("computer-erin", 4)
+	// The site never started it.
+	// The site stopped it for a move back, at a newer epoch.
+	e.site.runs("computer-jon", 3)
+	e.site.stops("computer-jon", 5)
+	for _, u := range []string{"erin", "ivy", "jon"} {
+		w := e.do(u, "/api/thing")
+		if w.Code != 503 || body(w)["kind"] != routeKindStale || w.Header().Get("Retry-After") == "" {
+			t.Fatalf("%s: stale route = %d %s", u, w.Code, w.Body)
+		}
 	}
 	if e.edgeGuestHits.Load() != 0 {
 		t.Fatal("a guest was reached for a computer not placed on the site")
-	}
-	// Placed elsewhere / moving on the site's record: also refused.
-	for _, p := range []placement.Placement{
-		{SiteID: "node-b", State: placement.StatePlaced, Epoch: 3},
-		{SiteID: "site-a", State: placement.StateMoving, Epoch: 3},
-	} {
-		p := p
-		e.edgePlacement = func(id string) (placement.Placement, error) { p.ComputerID = id; return p, nil }
-		if w := e.do("erin", "/api/thing"); w.Code != 503 {
-			t.Fatalf("%+v = %d", p, w.Code)
-		}
-	}
-	if e.edgeGuestHits.Load() != 0 {
-		t.Fatal("a guest was reached")
-	}
-}
-
-func TestSiteEdgeRefusesUnsignedForgedAndReplayedRequests(t *testing.T) {
-	e := newRouterEnv(t)
-	do := func(mod func(*http.Request)) int {
-		r, _ := http.NewRequest(http.MethodGet, e.edge.URL+"/api/thing", nil)
-		mod(r)
-		resp, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		return resp.StatusCode
-	}
-	if c := do(func(r *http.Request) { r.Header.Set("X-Authenticated-User", "root") }); c != 403 {
-		t.Fatalf("unsigned = %d", c)
-	}
-	rt := e.h.placementRouter()
-	signed := func(site string, epoch int64, now time.Time, nonce string, user string) func(*http.Request) {
-		return func(r *http.Request) {
-			r.Header.Set("X-Authenticated-User", user)
-			signSiteRequest(rt.signKey, "", &siteRoute{SiteID: site, ComputerID: "computer-x", Epoch: epoch}, r.Method, r.URL.EscapedPath(), r.URL.RawQuery, r.Header, now, nonce)
-		}
-	}
-	if c := do(signed("site-a", 3, time.Now(), "n1", "u")); c != 200 {
-		t.Fatalf("signed = %d", c)
-	}
-	if c := do(signed("site-a", 3, time.Now(), "n1", "u")); c != 403 {
-		t.Fatalf("replayed nonce = %d", c)
-	}
-	if c := do(signed("site-b", 3, time.Now(), "n2", "u")); c != 403 {
-		t.Fatalf("signed for another site = %d", c)
-	}
-	if c := do(signed("site-a", 3, time.Now().Add(-5*time.Minute), "n3", "u")); c != 403 {
-		t.Fatalf("old = %d", c)
-	}
-	if c := do(func(r *http.Request) {
-		signed("site-a", 3, time.Now(), "n4", "u")(r)
-		r.Header.Set("X-Authenticated-User", "root") // identity changed after signing
-	}); c != 403 {
-		t.Fatalf("tampered identity = %d", c)
-	}
-	if c := do(func(r *http.Request) {
-		signed("site-a", 3, time.Now(), "n5", "u")(r)
-		r.URL.Path = "/api/other" // path changed after signing
-	}); c != 403 {
-		t.Fatalf("tampered path = %d", c)
 	}
 }
 
@@ -575,9 +548,7 @@ func TestRouterEpochMovesBetweenResolveAndDial(t *testing.T) {
 		t.Fatal("the old site received traffic after the epoch moved")
 	}
 	// The retry goes to the new site.
-	e.edgePlacement = func(id string) (placement.Placement, error) {
-		return placement.Placement{ComputerID: id, SiteID: "site-a", State: placement.StatePlaced, Epoch: 2}, nil
-	}
+	e.site.runs("computer-mo", 2)
 	e.mu.Lock()
 	e.onResolve = nil
 	e.mu.Unlock()
@@ -683,48 +654,6 @@ func TestRouterWebSocketAcrossAMove(t *testing.T) {
 	defer c2.Close()
 	if got := echo(t, c2, "two"); got != "site-a:two" {
 		t.Fatalf("relayed ws = %q", got)
-	}
-}
-
-// --- the wire contract ---
-
-func TestSiteForwardSignatureCoversWhatTheEdgeTrusts(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	now := time.Now()
-	h := http.Header{"X-Authenticated-User": {"u"}}
-	signSiteRequest(priv, "k", &siteRoute{SiteID: "site-a", ComputerID: "c", Epoch: 7}, "GET", "/a%2Fb", "x=1", h, now, "n")
-	mk := func() *http.Request {
-		r := httptest.NewRequest("GET", "/a%2Fb?x=1", nil)
-		r.Header = h.Clone()
-		return r
-	}
-	if _, err := VerifySiteForward(pub, "site-a", mk(), now); err != nil {
-		t.Fatal(err)
-	}
-	for name, mod := range map[string]func(*http.Request){
-		"epoch":  func(r *http.Request) { r.Header.Set(siteHdrEpoch, "8") },
-		"comp":   func(r *http.Request) { r.Header.Set(siteHdrComputer, "d") },
-		"user":   func(r *http.Request) { r.Header.Set("X-Authenticated-User", "v") },
-		"scopes": func(r *http.Request) { r.Header.Set("X-Authenticated-Scopes", "admin") },
-		"query":  func(r *http.Request) { r.URL.RawQuery = "x=2" },
-		"method": func(r *http.Request) { r.Method = "POST" },
-	} {
-		r := mk()
-		mod(r)
-		if _, err := VerifySiteForward(pub, "site-a", r, now); err == nil {
-			t.Fatalf("a changed %s verified", name)
-		}
-	}
-}
-
-func TestParseSiteEndpointsRefusesCredentialsAndOtherSchemes(t *testing.T) {
-	if m, err := parseSiteEndpoints("a=https://site-a.example.invalid/, b=http://10.0.0.2:9"); err != nil || m["a"] != "https://site-a.example.invalid" || len(m) != 2 {
-		t.Fatalf("%v %v", m, err)
-	}
-	for _, bad := range []string{"a", "a=ftp://x", "a=https://u:p@x", "=https://x"} {
-		if _, err := parseSiteEndpoints(bad); err == nil {
-			t.Fatalf("%q parsed", bad)
-		}
 	}
 }
 

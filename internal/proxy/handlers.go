@@ -1328,21 +1328,35 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		autoputerHeader.Set("X-Authenticated-Scopes", strings.Join(authResult.Scopes, ","))
 	}
 
+	dialer := h.dialer
 	if route != nil && route.Site != nil {
+		// To a site: the guest path is what is signed; the site's vmctl receives it
+		// under its forward prefix, at the endpoint the router validated, dialled
+		// over the tunnel and through no proxy.
 		rt := h.placementRouter()
-		wsPath, wsQuery := "/api/ws", r.URL.RawQuery
-		if u, perr := url.Parse(autoputerWSURL); perr == nil {
-			wsPath, wsQuery = u.EscapedPath(), u.RawQuery
+		dialURL, guestPath, err := rt.siteWSTarget(route.Site, autoputerWSURL)
+		if err != nil {
+			log.Printf("proxy WS: site dial refused: %v", err)
+			_ = clientW.writeMessage(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, routeKindSiteUnset))
+			h.lifecycle.record("ws.total", "route_refused", time.Since(started))
+			return
 		}
-		signSiteRequest(rt.signKey, rt.keyID, route.Site, http.MethodGet, wsPath, wsQuery, autoputerHeader, time.Now(), rt.nonces())
+		// What the guest must never receive from a person's browser stays at home.
+		for _, k := range []string{"Cookie", "Authorization", "Proxy-Authorization"} {
+			autoputerHeader.Del(k)
+		}
+		signSiteRequest(rt.signKey, rt.keyID, route.Site, http.MethodGet, guestPath, r.URL.RawQuery, autoputerHeader, time.Now(), rt.nonces())
+		autoputerWSURL = dialURL
+		dialer = rt.siteWS
 	}
 
 	dialStarted := time.Now()
-	autoputerConn, dialResp, err := h.dialer.DialContext(r.Context(), autoputerWSURL, autoputerHeader)
+	autoputerConn, dialResp, err := dialer.DialContext(r.Context(), autoputerWSURL, autoputerHeader)
 	if err != nil {
 		log.Printf("proxy WS: dial autoputer %s: %v", autoputerWSURL, err)
 		reason := "upstream unavailable"
-		if dialResp != nil && dialResp.Header.Get(siteStaleHeader) != "" {
+		if dialResp != nil && dialResp.StatusCode == http.StatusConflict && dialResp.Header.Get(siteStaleHeader) != "" {
 			// The far site says the computer is not placed on it at this
 			// epoch: read the placements again; the client reconnects.
 			h.placementRouter().view.forceRefresh()

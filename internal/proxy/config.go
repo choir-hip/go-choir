@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -87,16 +89,25 @@ type Config struct {
 	// the home). A computer placed on this site is served as it always was.
 	SiteID string
 
-	// SiteEndpoints maps another site's id to the base URL of its edge
-	// (PROXY_SITE_ENDPOINTS="site=https://host,..."). It is configuration
-	// only: no client, guest or database row supplies an address.
-	SiteEndpoints map[string]string
+	// Tunnel is home's private network to its sites (VMCTL_TUNNEL_NET and
+	// CHOIR_RELAY_INGRESS_IP, set by the seam module for this unit as for vmctl).
+	// A site's endpoint is read from its `sites` row at the time of a request and
+	// used only if it is inside this network (placement.Tunnel.CheckEndpoint);
+	// with none configured no site is reachable. No environment variable names a
+	// site.
+	Tunnel placement.Tunnel
 
-	// SiteSigningKeyPath is a PKCS#8 PEM Ed25519 key the proxy signs
-	// forwarded requests with (PROXY_SITE_SIGNING_KEY_FILE); SiteSigningKeyID
-	// names it (PROXY_SITE_KEY_ID).
+	// SiteSigningKeyPath is a PKCS#8 PEM Ed25519 key the proxy signs forwarded
+	// requests with: PROXY_SITE_SIGNING_KEY_FILE, else the systemd credential
+	// choir-site-forward-key. It is not the key home's vmctl signs instructions
+	// with, which the proxy never holds. SiteSigningKeyID names it
+	// (PROXY_SITE_KEY_ID), optionally.
 	SiteSigningKeyPath string
 	SiteSigningKeyID   string
+
+	// SiteDial, when set, opens the connection to a site's tunnel address (a
+	// test hands it a dial to a listener it controls; production leaves it nil).
+	SiteDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// PlacementSource is where the placement view reads the home's placements.
 	// Nil means vmctl's `GET /internal/vmctl/placements`; a test hands it a
@@ -165,13 +176,12 @@ func LoadConfig() (*Config, error) {
 		ObjectGraphInternalAuth:   objectGraphInternalAuthFromEnv(),
 	}
 
-	endpoints, err := parseSiteEndpoints(os.Getenv("PROXY_SITE_ENDPOINTS"))
-	if err != nil {
-		return nil, err
+	if os.Getenv("PROXY_SITE_ENDPOINTS") != "" {
+		log.Printf("proxy: PROXY_SITE_ENDPOINTS is ignored: a site's endpoint is read from its row in the sites table")
 	}
-	cfg.SiteEndpoints = endpoints
+	cfg.Tunnel = placement.TunnelFromEnv(os.Getenv)
 	cfg.SiteID = strings.TrimSpace(os.Getenv("PROXY_SITE_ID"))
-	cfg.SiteSigningKeyPath = strings.TrimSpace(os.Getenv("PROXY_SITE_SIGNING_KEY_FILE"))
+	cfg.SiteSigningKeyPath = siteSigningKeyPath(os.Getenv)
 	cfg.SiteSigningKeyID = strings.TrimSpace(os.Getenv("PROXY_SITE_KEY_ID"))
 
 	if err := cfg.validate(); err != nil {
@@ -305,4 +315,20 @@ func durationEnvOr(key string, fallback time.Duration) time.Duration {
 		}
 	}
 	return fallback
+}
+
+// siteSigningKeyPath is where the forwarding key is: PROXY_SITE_SIGNING_KEY_FILE,
+// else the systemd credential choir-site-forward-key when the unit has one; "" is
+// no key (every remote placement is then refused, site_not_configured).
+func siteSigningKeyPath(getenv func(string) string) string {
+	if p := strings.TrimSpace(getenv("PROXY_SITE_SIGNING_KEY_FILE")); p != "" {
+		return p
+	}
+	if dir := strings.TrimSpace(getenv("CREDENTIALS_DIRECTORY")); dir != "" {
+		p := filepath.Join(dir, "choir-site-forward-key")
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
 }

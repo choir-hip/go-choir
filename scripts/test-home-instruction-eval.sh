@@ -10,6 +10,11 @@
 #   H2 vmctl's credentials are the three it had plus choir-instruction-key, and the
 #      host secrets directory is still hidden from it
 #   H3 a unit generates the key at activation (root, never in the store)
+#   H5 the proxy gets the forwarding key (choir-site-forward-key) as a credential and
+#      NOT the instruction key; its environment names no site endpoint, learns the
+#      same tunnel network as vmctl, and the secrets directory stays hidden from it
+#   H6 a unit generates the forwarding key at activation, in its own file, apart from
+#      the instruction key (root, never in the store)
 #   H4 the seam units are inert until the operator enrols a peer: the peer unit is the
 #      rules script's peer-up, no unit is gated on a file that could fail it
 # A site (choir-site.nix and the seam, built here by hand), vmctlOverTunnel on and off:
@@ -37,6 +42,10 @@ let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; v
   env = v.serviceConfig.Environment; cred = v.serviceConfig.LoadCredential; hidden = v.serviceConfig.InaccessiblePaths;
   tun = v.environment.VMCTL_TUNNEL_NET or null; homeip = v.environment.CHOIR_RELAY_INGRESS_IP or null;
   act = c.system.activationScripts.go-choir-instruction-key;
+  pcred = c.systemd.services.go-choir-proxy.serviceConfig.LoadCredential; penv = c.systemd.services.go-choir-proxy.serviceConfig.Environment;
+  phidden = c.systemd.services.go-choir-proxy.serviceConfig.InaccessiblePaths;
+  ptun = c.systemd.services.go-choir-proxy.environment.VMCTL_TUNNEL_NET or null;
+  pact = c.system.activationScripts.go-choir-forward-key;
   peerStart = c.systemd.services.go-choir-tunnel-peer.serviceConfig.ExecStart;
   gated = builtins.filter (n: (c.systemd.services.${n}.unitConfig or {}) ? ConditionPathExists || (c.systemd.services.${n}.unitConfig or {}) ? AssertPathExists)
     [ "go-choir-tunnel-peer" "go-choir-tunnel-fence" "go-choir-tunnel-key" "go-choir-home-ingress" "wireguard-wg-choir" ];
@@ -78,6 +87,12 @@ check("H2 the secrets directory stays hidden from vmctl", "-/var/lib/go-choir/se
 check("H1 vmctl is told the tunnel network (the only network a site endpoint may be in)", b["tun"] == "10.66.0.1/30", str(b["tun"]))
 check("H1 vmctl's unit gets exactly what TunnelFromEnv reads: the net and home's address", b["tun"] == "10.66.0.1/30" and b["homeip"] == "10.66.0.1", str((b["tun"], b["homeip"])))
 check("H3 the key is generated at activation, root-only, from the host's openssl", "genpkey -algorithm ed25519" in b["act"] and "umask 077" in b["act"] and "home-instruction-key" in b["act"])
+pnames = sorted(c.split(":")[0] for c in b["pcred"])
+check("H5 the proxy holds the forwarding key and not the instruction key", "choir-site-forward-key" in pnames and "choir-instruction-key" not in pnames, str(pnames))
+check("H5 the proxy's environment names no site endpoint", not any(e.startswith("PROXY_SITE_ENDPOINTS") for e in b["penv"]), str([e for e in b["penv"] if "SITE" in e]))
+check("H5 the proxy learns the tunnel network vmctl learns", b["ptun"] == b["tun"] == "10.66.0.1/30", str((b["ptun"], b["tun"])))
+check("H5 the secrets directory stays hidden from the proxy", "-/var/lib/go-choir/secrets" in b["phidden"], str(b["phidden"]))
+check("H6 the forwarding key is generated at activation in its own file", "genpkey -algorithm ed25519" in b["pact"] and "umask 077" in b["pact"] and "home-forward-key" in b["pact"] and "home-instruction-key" not in b["pact"])
 check("H4 the peer unit is peer-up and nothing is gated on a file", b["peerStart"].endswith("peer-up") and b["gated"] == [], str(b["gated"]))
 
 off = ev(site(False)); on = ev(site(True))

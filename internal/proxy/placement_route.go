@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +19,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/siteforward"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -30,10 +30,15 @@ import (
 //
 //   - Placed on this site: the request goes the way it always went. Nothing in
 //     the dial changes; the router only reads memory (placement_view.go).
-//   - Placed on another site: the request is forwarded to that site's edge
-//     endpoint, taken from PROXY_SITE_ENDPOINTS (never from a client, a guest
-//     or a database row), with a signature over the identity the proxy alone
-//     sets (site_forward.go). The far side checks the placement again.
+//   - Placed on another site: the request is forwarded over the tunnel to that
+//     site's vmctl (/internal/site/forward/, internal/siteforward) at the
+//     endpoint of the site's row, read from the view at the time of the request
+//     and held to the rule the mover holds it to (placement.Tunnel.CheckEndpoint:
+//     inside the tunnel network, not home's own address, not a guest pool). No
+//     client, guest or environment variable names a site. The request carries a
+//     signature over the identity the proxy alone sets (site_forward.go), made
+//     with the forwarding key, never the instruction key. The site checks its
+//     own record of the computer again.
 //   - Moving: the request is held, up to the hold bound, in a bounded gate.
 
 // holdBound is how long a request waits for a move to finish (design: 60 s).
@@ -62,9 +67,15 @@ type computerRoute struct {
 
 type placementRouter struct {
 	localSite string
-	endpoints map[string]string
+	tunnel    placement.Tunnel
 	signKey   ed25519.PrivateKey
 	keyID     string
+	// dial reaches a site's tunnel address; siteHTTP and siteWS use it and no
+	// proxy from the environment.
+	dial     func(ctx context.Context, network, addr string) (net.Conn, error)
+	siteHTTP *http.Transport
+	siteWS   *websocket.Dialer
+	badSites sync.Map // "site endpoint" already logged as refused
 
 	view *placementView
 	ids  idMemo
@@ -78,7 +89,7 @@ type placementRouter struct {
 func newPlacementRouter(cfg *Config, fetch func(context.Context) (*vmctl.PlacementSnapshot, error)) *placementRouter {
 	rt := &placementRouter{
 		localSite: strings.TrimSpace(cfg.SiteID),
-		endpoints: map[string]string{},
+		tunnel:    cfg.Tunnel,
 		view:      newPlacementView(fetch),
 		holdBound: defaultHoldBound,
 		holds:     holdGate{maxTotal: defaultHoldMaxTotal, maxPerCompu: defaultHoldMaxPer},
@@ -87,10 +98,16 @@ func newPlacementRouter(cfg *Config, fetch func(context.Context) (*vmctl.Placeme
 	if rt.localSite == "" {
 		rt.localSite = placement.HomeSiteID
 	}
-	for k, v := range cfg.SiteEndpoints {
-		rt.endpoints[k] = v
-	}
 	rt.keyID = cfg.SiteSigningKeyID
+	rt.dial = cfg.SiteDial
+	if rt.dial == nil {
+		rt.dial = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	rt.siteHTTP = &http.Transport{
+		Proxy: nil, DialContext: rt.dial, ForceAttemptHTTP2: false,
+		MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second, ResponseHeaderTimeout: 0,
+	}
+	rt.siteWS = &websocket.Dialer{Proxy: nil, NetDialContext: rt.dial, HandshakeTimeout: 45 * time.Second}
 	if p := strings.TrimSpace(cfg.SiteSigningKeyPath); p != "" {
 		key, err := loadSiteSigningKey(p)
 		if err != nil {
@@ -116,19 +133,7 @@ func loadSiteSigningKey(path string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, _ := pem.Decode(data)
-	if block == nil || block.Type != "PRIVATE KEY" {
-		return nil, errors.New("not a PEM PKCS#8 private key")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	key, ok := parsed.(ed25519.PrivateKey)
-	if !ok {
-		return nil, errors.New("not an Ed25519 key")
-	}
-	return key, nil
+	return siteforward.LoadSigningKey(data)
 }
 
 type decisionKind int
@@ -155,7 +160,7 @@ func (rt *placementRouter) warnLocalMissing() {
 	}
 }
 
-func (rt *placementRouter) decide(p placement.Placement, siteState string) routeDecision {
+func (rt *placementRouter) decide(p placement.Placement, site placement.Site) routeDecision {
 	switch p.State {
 	case placement.StateMoving:
 		return routeDecision{kind: decHold}
@@ -172,10 +177,10 @@ func (rt *placementRouter) decide(p placement.Placement, siteState string) route
 	if p.SiteID == rt.localSite {
 		return routeDecision{kind: decProceed, want: &routeWant{ComputerID: p.ComputerID, SiteID: p.SiteID, Epoch: p.Epoch}}
 	}
-	if siteState != "" && siteState != placement.SiteActive && siteState != placement.SiteDraining {
+	if siteState := site.State; siteState != "" && siteState != placement.SiteActive && siteState != placement.SiteDraining {
 		return routeDecision{kind: decRefuse, refusal: &routeRefusal{Kind: routeKindSiteDown, Message: "The host this computer runs on is not answering. Please try again later.", RetryAfterSeconds: 30}}
 	}
-	endpoint := rt.endpoints[p.SiteID]
+	endpoint := rt.siteEndpoint(site)
 	if endpoint == "" || len(rt.signKey) == 0 {
 		return routeDecision{kind: decRefuse, refusal: &routeRefusal{Kind: routeKindSiteUnset, Message: "The host this computer runs on cannot be reached from here.", RetryAfterSeconds: 30}}
 	}
@@ -184,6 +189,19 @@ func (rt *placementRouter) decide(p placement.Placement, siteState string) route
 		site: &siteRoute{SiteID: p.SiteID, Epoch: p.Epoch, ComputerID: p.ComputerID, Endpoint: endpoint},
 		want: &routeWant{ComputerID: p.ComputerID, SiteID: p.SiteID, Epoch: p.Epoch},
 	}
+}
+
+// siteEndpoint is the endpoint of the site's row if it is one home may send a
+// signed identity to, else "": the mover's rule, applied here at every use, so a
+// row written by hand or changed since is refused as it would be at a move.
+func (rt *placementRouter) siteEndpoint(site placement.Site) string {
+	if err := rt.tunnel.CheckEndpoint(site.Endpoint); err != nil {
+		if _, seen := rt.badSites.LoadOrStore(site.ID+" "+site.Endpoint, true); !seen {
+			log.Printf("proxy: site %q cannot be reached from here, its endpoint is refused: %v", site.ID, err)
+		}
+		return ""
+	}
+	return strings.TrimRight(site.Endpoint, "/")
 }
 
 // known decides from memory alone: the remembered id and a fresh view.
@@ -202,7 +220,7 @@ func (rt *placementRouter) known(userID, desktopID, computerID string) (routeDec
 		rt.warnLocalMissing()
 		return routeDecision{}, false
 	}
-	return rt.decide(p, site.State), true
+	return rt.decide(p, site), true
 }
 
 // routeThrough is the one loop every computer resolve goes through. proceed is
@@ -238,7 +256,17 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 			return nil, &routeRefusal{Kind: routeKindPlacementError, Message: "This computer's placement is not consistent. Please try again shortly.", RetryAfterSeconds: 5}
 		}
 		if fact != nil {
-			dec, haveDec = rt.decide(*fact, rt.view.siteState(fact.SiteID)), true
+			site := rt.view.site(fact.SiteID)
+			if site.ID == "" && fact.SiteID != rt.localSite {
+				// vmctl says the computer is placed on another site and the view
+				// has not read that site's row yet (the first request after the
+				// reader was idle): the endpoint is the row's, so read it once.
+				rctx, cancel := context.WithTimeout(ctx, placementViewReadTime)
+				_ = rt.view.refresh(rctx)
+				cancel()
+				site = rt.view.site(fact.SiteID)
+			}
+			dec, haveDec = rt.decide(*fact, site), true
 		} else {
 			dec, haveDec = rt.known(userID, desktopID, knownID)
 		}
@@ -411,12 +439,61 @@ func cutCause(ctx context.Context) *routeRefusal {
 }
 
 // The reverse proxy's transport: the plain default transport, and, for a
-// request routed to another site, the signed site headers.
+// request routed to another site, the signed site headers over the tunnel.
 type siteTransport struct {
 	h *Handler
 }
 
 func (t *siteTransport) base() http.RoundTripper { return http.DefaultTransport }
+
+// siteRequest is req as the site's vmctl receives it: the guest path under the
+// site's forward prefix, signed as the guest path. The host dialled is the one
+// the router validated for this request.
+func (rt *placementRouter) siteRequest(req *http.Request, route *siteRoute) (*http.Request, error) {
+	if err := rt.tunnel.CheckEndpoint(route.Endpoint); err != nil {
+		return nil, fmt.Errorf("site endpoint refused: %w", err)
+	}
+	if u, err := url.Parse(route.Endpoint); err != nil || u.Host != req.URL.Host {
+		return nil, errors.New("site endpoint is not the one routed to")
+	}
+	scrubSiteHeaders(req.Header)
+	// The person's session stays at home: the site's controller never sees it,
+	// and the guest is given none on the local path either.
+	for _, k := range []string{"Cookie", "Authorization", "Proxy-Authorization"} {
+		req.Header.Del(k)
+	}
+	signSiteRequest(rt.signKey, rt.keyID, route, req.Method, req.URL.EscapedPath(), req.URL.RawQuery, req.Header, time.Now(), rt.nonces())
+	out := req.Clone(req.Context())
+	out.URL.Path = siteforward.Prefix + req.URL.Path
+	if req.URL.RawPath != "" {
+		out.URL.RawPath = siteforward.Prefix + req.URL.RawPath
+	}
+	return out, nil
+}
+
+// siteWSTarget is the URL a websocket to a site is dialled at and the guest path
+// that is signed for it. The path signed is the path dialled (under the forward
+// prefix), and the host dialled is exactly the endpoint that passed the tunnel
+// rule: any other host, port or credential is refused, never dialled.
+func (rt *placementRouter) siteWSTarget(route *siteRoute, wsURL string) (dial, guestPath string, err error) {
+	if err := rt.tunnel.CheckEndpoint(route.Endpoint); err != nil {
+		return "", "", fmt.Errorf("site endpoint refused: %w", err)
+	}
+	ep, err := url.Parse(route.Endpoint)
+	if err != nil {
+		return "", "", err
+	}
+	u, err := url.Parse(wsURL)
+	if err != nil || u.User != nil || u.Host != ep.Host {
+		return "", "", errors.New("site dial host is not the endpoint that was checked")
+	}
+	guestPath = u.EscapedPath()
+	u.Path = siteforward.Prefix + u.Path
+	if u.RawPath != "" {
+		u.RawPath = siteforward.Prefix + u.RawPath
+	}
+	return u.String(), guestPath, nil
+}
 
 func (t *siteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	route, _ := req.Context().Value(siteRouteCtxKey{}).(*siteRoute)
@@ -424,10 +501,12 @@ func (t *siteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.base().RoundTrip(req)
 	}
 	rt := t.h.placementRouter()
-	scrubSiteHeaders(req.Header)
-	signSiteRequest(rt.signKey, rt.keyID, route, req.Method, req.URL.EscapedPath(), req.URL.RawQuery, req.Header, time.Now(), rt.nonces())
-	resp, err := t.base().RoundTrip(req)
-	if err == nil && resp.Header.Get(siteStaleHeader) != "" {
+	out, err := rt.siteRequest(req, route)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := rt.siteHTTP.RoundTrip(out)
+	if err == nil && resp.StatusCode == http.StatusConflict && resp.Header.Get(siteStaleHeader) != "" {
 		// The far site says the computer is not placed on it at this epoch:
 		// read the placements again and tell the client to retry.
 		rt.view.forceRefresh()
@@ -500,31 +579,6 @@ func modifyUpstreamResponse(resp *http.Response) error {
 	return nil
 }
 
-// parseSiteEndpoints parses "site=https://host,site2=https://host2".
-func parseSiteEndpoints(raw string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, part := range strings.Split(raw, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		id, ep, ok := strings.Cut(part, "=")
-		id, ep = strings.TrimSpace(id), strings.TrimSpace(ep)
-		if !ok || id == "" || ep == "" {
-			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is not site=url", part)
-		}
-		u, err := url.Parse(ep)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is not an http(s) URL without credentials", id)
-		}
-		if u.Scheme == "http" && !privateHost(u.Hostname()) {
-			return nil, fmt.Errorf("PROXY_SITE_ENDPOINTS: %q is plain http to %q, and the signed identity would cross it unencrypted. Plain http is accepted only for localhost or a literal loopback or private IP address (for example http://10.0.0.2:8443); name any other host with https", id, u.Hostname())
-		}
-		out[id] = strings.TrimRight(ep, "/")
-	}
-	return out, nil
-}
-
 // defaultWSCloseGrace is how long a closing websocket waits for the far side
 // to answer the close frame before both sockets are closed under it.
 const defaultWSCloseGrace = 2 * time.Second
@@ -534,16 +588,6 @@ func (h *Handler) wsCloseGrace() time.Duration {
 		return h.wsGrace
 	}
 	return defaultWSCloseGrace
-}
-
-// privateHost reports whether host is localhost or a loopback or private
-// address: the tunnel between hosts carries plain http only on those.
-func privateHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
 // StartPlacementView lets the placement reader run. cmd/proxy calls it once
