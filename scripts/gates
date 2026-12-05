@@ -266,6 +266,8 @@ run .github/scripts/ci-impact-classify-test
 run bash scripts/test-check-guest-app-layer.sh
 run bash scripts/test-guest-tool-exec-wrapper.sh
 run bash scripts/test-node-b-deploy-disk-preflight.sh
+# the deploy program's refresh loop, pointer installs and incomplete record, cut out of its real text (fake curl; about 3 s)
+run bash scripts/test-node-b-ci-deploy-refresh.sh
 run bash scripts/test-node-b-disk-forecast.sh
 # the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
 run bash scripts/test-node-b-host-alerts.sh
