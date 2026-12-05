@@ -23,7 +23,9 @@
   receipt_artifacts='{}'
   record_incomplete_deploy() {
     local status="$1"
-    [ "$BASHPID" = "$deploy_shell_pid" ] || return 0
+    # Only the main shell writes the record. An unset pid cannot happen (it is
+    # assigned before the trap is set) and would then be the main shell.
+    [ -z "${deploy_shell_pid:-}" ] || [ "$BASHPID" = "$deploy_shell_pid" ] || return 0
     [ "$deploy_completed" = "true" ] && return 0
     local failed_at
     local failure_dir=/var/lib/go-choir/deploy-failures
@@ -45,7 +47,7 @@
       --arg refresh_refusal "${refresh_refusal:-}" \
       --arg refresh_done "${refresh_done_list:-}" \
       --arg refresh_not_asked "${refresh_not_asked_list:-}" \
-      '{schema_version: 1, status: "incomplete", target_commit: $target_commit, failed_at: $failed_at, github: {run_id: $run_id, run_attempt: $run_attempt}, exit_status: $exit_status, observed_artifacts: $artifacts, refresh: {stopped_at: $refresh_stopped_at, refusal: $refresh_refusal, refreshed: ($refresh_done | split("\n") | map(select(length > 0))), not_asked: ($refresh_not_asked | split("\n") | map(select(length > 0)))}, rollback: {previous_receipt: "/var/lib/go-choir/deploy-receipt-previous.json", frontend: "/var/www/go-choir/frontend-previous", service_pattern: "/var/lib/go-choir/services/<service>-previous", nixos_profile: "/nix/var/nix/profiles/system"}}' \
+      '{schema_version: 1, status: "incomplete", target_commit: $target_commit, failed_at: $failed_at, github: {run_id: $run_id, run_attempt: $run_attempt}, exit_status: $exit_status, observed_artifacts: $artifacts, refresh: {stopped_at: $refresh_stopped_at, refusal: (($refresh_refusal | fromjson?) // null), refreshed: ($refresh_done | split("\n") | map(select(length > 0))), not_asked: ($refresh_not_asked | split("\n") | map(select(length > 0)))}, rollback: {previous_receipt: "/var/lib/go-choir/deploy-receipt-previous.json", frontend: "/var/www/go-choir/frontend-previous", service_pattern: "/var/lib/go-choir/services/<service>-previous", nixos_profile: "/nix/var/nix/profiles/system"}}' \
       > "$failure_tmp" 2>/dev/null || return 0
     mv "$failure_tmp" "$failure_path" || return 0
     chmod 0644 "$failure_path" || true
@@ -57,7 +59,8 @@
     record_incomplete_deploy "$status"
     # The refresh stage's temp files go with any exit, after the record is
     # written, so an unexpected abort leaves nothing behind.
-    if [ "$BASHPID" = "$deploy_shell_pid" ] && [ -n "${refresh_outcomes_dir:-}" ]; then
+    # Fail closed: with no pid to compare, nothing is removed.
+    if [ -n "${deploy_shell_pid:-}" ] && [ "$BASHPID" = "$deploy_shell_pid" ] && [ -n "${refresh_outcomes_dir:-}" ]; then
       rm -rf "$refresh_outcomes_dir" "${refresh_outcomes_dir}.refusal" || true
     fi
     exit "$status"
@@ -378,15 +381,41 @@
       /nix/store/?*) printf '%s' "$resolved" ;;
     esac
   }
-  # True only when the installed pointer carries a readable marker naming
-  # exactly this identity. No identity, no marker, an unreadable marker or any
-  # other content is "not installed": the caller installs and moves current to
-  # previous as it always did.
+  # The install marker is a sibling file of the pointer directory
+  # (<pointer>.installed-from): line 1 the release identity, line 2 the inode
+  # of the directory it was written for, so a directory swapped by hand
+  # no longer matches. It is never inside the installed directory.
+  # True only when that marker is readable and matches both. No identity, no
+  # marker, an unreadable marker or any other content is "not installed": the
+  # caller installs and moves current to previous as it always did.
   release_already_installed() {
-    local marker="$1/.choir-installed-from" held
+    local marker="$1.installed-from" held_id held_inode
     [ -n "$2" ] && [ -f "$marker" ] && [ -r "$marker" ] || return 1
-    held=$(cat "$marker" 2>/dev/null) || return 1
-    [ "$held" = "$2" ]
+    { IFS= read -r held_id && IFS= read -r held_inode; } < "$marker" 2>/dev/null || return 1
+    [ "$held_id" = "$2" ] && [ "$held_inode" = "$(ls -di "$1" 2>/dev/null | awk '{print $1}')" ]
+  }
+  # Written only after the directory is in place, through a temp file and mv;
+  # when the write fails no marker is left, so the next run installs.
+  record_release_marker() {
+    local marker="$1.installed-from" tmp="$1.installed-from.tmp"
+    rm -f "$marker" 2>/dev/null || true
+    [ -n "$2" ] || return 0
+    if { printf '%s\n%s\n' "$2" "$(ls -di "$1" | awk '{print $1}')" > "$tmp" && mv "$tmp" "$marker"; } 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$tmp" "$marker" 2>/dev/null || true
+    return 0
+  }
+  # current becomes previous, and its marker goes with it
+  move_current_to_previous() {
+    rm -rf "$2" "$2.installed-from"
+    if [ -e "$1" ]; then
+      mv "$1" "$2"
+      if [ -e "$1.installed-from" ]; then
+        mv "$1.installed-from" "$2.installed-from" || rm -f "$1.installed-from" "$2.installed-from"
+      fi
+    fi
+    rm -f "$1.installed-from"
   }
 
   install_frontend_pointer() {
@@ -413,14 +442,9 @@
       echo "    Frontend already holds this release; frontend-previous kept"
       rm -rf "$next"
     else
-      rm -rf "$previous"
-      if [ -e "$current" ]; then
-        mv "$current" "$previous"
-      fi
-      if [ -n "$identity" ]; then
-        { chmod u+w "$next" && printf '%s\n' "$identity" > "$next/.choir-installed-from"; } 2>/dev/null || true
-      fi
+      move_current_to_previous "$current" "$previous"
       mv "$next" "$current"
+      record_release_marker "$current" "$identity"
     fi
     echo "    Frontend directory now contains $(find "$current/assets" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ') assets"
   }
@@ -465,14 +489,9 @@
       echo "    Host service pointer already holds this release: $service; ${service}-previous kept"
       rm -rf "$next"
     else
-      rm -rf "$previous"
-      if [ -e "$current" ]; then
-        mv "$current" "$previous"
-      fi
-      if [ -n "$identity" ]; then
-        { chmod u+w "$next" && printf '%s\n' "$identity" > "$next/.choir-installed-from"; } 2>/dev/null || true
-      fi
+      move_current_to_previous "$current" "$previous"
       mv "$next" "$current"
+      record_release_marker "$current" "$identity"
     fi
     echo "    Host service pointer updated: $service -> $current"
   }
@@ -679,28 +698,38 @@
     refresh_refusal=""
     refresh_done_list=""
     refresh_not_asked_list=""
-    # The refusal text of vmctl's answer is selected, never copied: only
-    # the fields vmctl designs to be shown, each cut short. The deploy-refresh
-    # answer (deployRefreshResponse in internal/vmctl/deploy_refresh.go) and
-    # the error envelope (vmctlErrorResponse in internal/vmctl/handlers.go) are
-    # read for outcome, reason_code, code, kind, reason and error, and for
-    # nothing else: not the raw body, not the unparsed guest refusal, not the
-    # witness, no header. None of those fields is filled from the request's
-    # headers or payload; they carry vmctl's own error text.
-    refresh_refusal_from_body() {
-      local text=""
-      if [ -r "$1" ]; then
-        text=$(jq -r '[ (["outcome","reason_code","code","kind"][] as $k | if (.[$k] | type) == "string" and .[$k] != "" then "\($k)=\(.[$k] | .[0:60])" else empty end),
-            (["reason","error"][] as $k | if (.[$k] | type) == "string" and .[$k] != "" then "\($k)=\(.[$k] | .[0:300])" else empty end) ]
-          | join(" ") | gsub("[\u0000-\u001f]"; " ") | .[0:400]' "$1" 2>/dev/null || true)
+    # The record carries no free text from the controller. vmctl's answer
+    # (deployRefreshResponse in internal/vmctl/deploy_refresh.go, the error
+    # envelope vmctlErrorResponse in internal/vmctl/handlers.go) has free
+    # text in reason and error, which can hold a guest's response body and
+    # guest URLs; those two are never read here. They still reach the CI log
+    # on stderr, as before. Only outcome, reason_code, code and kind are
+    # taken, and note_refresh_refusal keeps each only if it is a short token.
+    refresh_note_from_body() { # <vm> <body file> <http status>
+      local outcome="" reason_code="" code="" kind=""
+      if [ -r "$2" ]; then
+        outcome=$(jq -r '.outcome | strings' "$2" 2>/dev/null || true)
+        reason_code=$(jq -r '.reason_code | strings' "$2" 2>/dev/null || true)
+        code=$(jq -r '.code | strings' "$2" 2>/dev/null || true)
+        kind=$(jq -r '.kind | strings' "$2" 2>/dev/null || true)
       fi
-      if [ -z "$text" ]; then text="the response had none of the fields shown (or no body)"; fi
-      printf '%s' "$text"
+      note_refresh_refusal "$1" "$3" "$outcome" "$reason_code" "$code" "$kind" ""
     }
-    # Called inside a refresh subshell on every refusal or failure: the
-    # computer and what to say about it, one line each.
-    note_refresh_refusal() {
-      { printf '%s\n' "$1"; printf '%s' "${2:0:400}" | tr '\n' ' '; printf '\n'; } > "${refresh_outcomes_dir}.refusal" || true
+    # The one sink of the refusal, called inside a refresh subshell. It takes
+    # typed values, never a sentence: the computer, the http status, four
+    # tokens from the controller, a fixed message name chosen by this script
+    # and commit ids. Each is kept only if it matches its pattern; the file
+    # holds the computer on line 1 and a JSON object on line 2.
+    note_refresh_refusal() { # <vm> <http status> <outcome> <reason_code> <code> <kind> <message name> [commit...]
+      local object
+      object=$(jq -nc --arg status "$2" --arg outcome "$3" --arg reason_code "$4" --arg code "$5" --arg kind "$6" --arg message "$7" '
+        def tok: if test("\\A[A-Za-z0-9_.:-]{1,60}\\z") then . else null end;
+        {http_status: (if ($status | test("\\A[0-9]{3}\\z")) then ($status | tonumber) else null end),
+         outcome: ($outcome | tok), reason_code: ($reason_code | tok), code: ($code | tok), kind: ($kind | tok),
+         message: (if ($message | test("\\A[a-z_]{1,40}\\z")) then $message else null end),
+         commits: [$ARGS.positional[] | select(test("\\A[0-9a-f]{7,64}\\z"))]}' --args "${@:8}" 2>/dev/null || true)
+      [ -n "$object" ] || object='{"message":"no_refusal_captured"}'
+      { printf '%s\n' "$1"; printf '%s\n' "$object"; } > "${refresh_outcomes_dir}.refusal" || true
     }
     # Expedite (docs/design/ring-ordered-deploys-2026-11-03.md "Expedite"):
     # a `Ring-Expedite: <reason>` trailer on any commit since the deployed
@@ -880,8 +909,7 @@
               if [ -s "$refresh_body" ]; then
                 sed 's/^/      response: /' "$refresh_body" >&2
               fi
-              refresh_refusal_text=$(refresh_refusal_from_body "$refresh_body")
-              note_refresh_refusal "$refresh_vm_id" "forced refresh http ${refresh_http_status}: ${refresh_refusal_text}"
+              refresh_note_from_body "$refresh_vm_id" "$refresh_body" "$refresh_http_status"
               exit 1
             fi
             echo "    Force-refreshed ${refresh_vm_id}"
@@ -890,8 +918,7 @@
             if [ -s "$refresh_body" ]; then
               sed 's/^/      response: /' "$refresh_body" >&2
             fi
-            refresh_refusal_text=$(refresh_refusal_from_body "$refresh_body")
-            note_refresh_refusal "$refresh_vm_id" "http ${refresh_http_status}: ${refresh_refusal_text}"
+            refresh_note_from_body "$refresh_vm_id" "$refresh_body" "$refresh_http_status"
             exit 1
           fi
           refreshed_computer_url=$(jq -r '.computer_url // empty' "$refresh_body" 2>/dev/null || true)
@@ -923,13 +950,13 @@
             done
             if [ "$rescue_verified" != "true" ]; then
               echo "Rescued ${refresh_vm_id} did not serve autoputer commit ${autoputer_runtime_commit} (observed ${rescued_commit:-no answer}, layered=${rescued_layered:-unknown})" >&2
-              note_refresh_refusal "$refresh_vm_id" "rescued computer did not serve ${autoputer_runtime_commit} (observed ${rescued_commit:-no answer}, layered=${rescued_layered:-unknown})"
+              note_refresh_refusal "$refresh_vm_id" "" "" "" "" "" rescued_commit_mismatch "${rescued_commit:-}" "$autoputer_runtime_commit"
               exit 1
             fi
             echo "    Verified rescued ${refresh_vm_id} serves autoputer commit ${rescued_commit} (target ${autoputer_runtime_commit}, layered=${rescued_layered})"
           else
             wait_for_autoputer_commit "$refresh_computer_url" "$refresh_vm_id" "$refresh_expected_commit" "$autoputer_runtime_commit" || {
-              note_refresh_refusal "$refresh_vm_id" "refreshed computer did not serve the expected commit (expected ${refresh_expected_commit} or ${autoputer_runtime_commit})"
+              note_refresh_refusal "$refresh_vm_id" "" "" "" "" "" served_commit_mismatch "$refresh_expected_commit" "$autoputer_runtime_commit"
               exit 1
             }
           fi
@@ -960,7 +987,7 @@
         # The loop knows which computer it was waiting for, so the id is
         # recorded even when the subshell left no text.
         refresh_stopped_at="$refresh_failed_vm"
-        refresh_refusal="no refusal text was captured"
+        refresh_refusal='{"message":"no_refusal_captured"}'
         if [ -s "${refresh_outcomes_dir}.refusal" ]; then
           if [ -z "$refresh_stopped_at" ]; then refresh_stopped_at=$(sed -n 1p "${refresh_outcomes_dir}.refusal" || true); fi
           if [ "$(sed -n 1p "${refresh_outcomes_dir}.refusal" || true)" = "$refresh_stopped_at" ]; then

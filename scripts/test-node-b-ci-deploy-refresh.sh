@@ -69,6 +69,8 @@ awk '/^  install_frontend_pointer\(\) \{/ {p=1} p {print} p && /^  \}$/ {exit}' 
 awk '/^  install_service_pointer_from_src\(\) \{/ {p=1} p {print} p && /^  \}$/ {exit}' "$prog" >"$root/service-fn.sh"
 awk '/^  release_identity\(\) \{/ {p=1} p {print} p && /^  \}$/ {exit}' "$prog" >"$root/identity-fn.sh"
 awk '/^  release_already_installed\(\) \{/ {p=1} p {print} p && /^  \}$/ {exit}' "$prog" >"$root/installed-fn.sh"
+awk '/^  record_release_marker\(\) \{/ {p=1} p {print} p && /^  \}$/ {exit}' "$prog" >"$root/marker-fn.sh"
+awk '/^  move_current_to_previous\(\) \{/ {p=1} p {print} p && /^  \}$/ {exit}' "$prog" >"$root/move-fn.sh"
 for f in refresh-region record frontend-fn service-fn; do
   if [ ! -s "$root/$f.sh" ]; then
     echo "FAIL could not cut $f out of the deploy program" >&2
@@ -309,7 +311,7 @@ pointers() { # pointers <dir> <step>...: run the cut-out installs
   shift
   {
     echo 'set -euo pipefail'
-    for f in identity-fn installed-fn frontend-fn service-fn; do
+    for f in identity-fn installed-fn marker-fn move-fn frontend-fn service-fn; do
       sed -e "s#/var/www/go-choir#$d/www#g" -e "s#/var/lib/go-choir/services#$d/services#g" -e "s#/nix/store#$d/nix/store#g" "$root/$f.sh"
     done
     printf '%s\n' "$@"
