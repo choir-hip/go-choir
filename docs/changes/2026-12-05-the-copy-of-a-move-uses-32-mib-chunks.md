@@ -1,0 +1,11 @@
+---
+date: 2026-12-05
+title: the copy of a move uses 32 MiB chunks
+class: red
+---
+What: the unit of a cold move's copy is 32 MiB, up from 4 MiB.
+Why: each chunk costs the target about 40 ms beyond its bytes (two syncs and a request), even an empty one, so a 32 GiB image holding 4 GiB took 345 s and one holding 24 GiB took about 700 s. The paper's image is 128 GiB holding 82. Record: docs/problems/the-mover-defects-of-the-first-real-moves-cluster-2026-12-05.md.
+Proof: the suite at the new size. Not proved on staging until the drill computer's copy is timed (claim 20261205T1730Z-the-drills-copy-is-under-400-seconds-at-32-mib-chunks).
+Cost: an empty stretch is skipped only when a whole chunk is empty, so an image whose data is scattered sends more bytes and keeps less of its sparseness on the target than at 4 MiB (a reviewer's point; not measured). Each end holds a few copies of a chunk in memory.
+Replaced: 4 MiB chunks.
+Undo: revert; both hosts must run the same size before a move.

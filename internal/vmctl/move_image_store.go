@@ -32,8 +32,12 @@ import (
 // Zero chunks are holes: the image is sparse (a 32 GiB image holds a few GiB),
 // so a run of zeros is sent as "hole" and skipped on both sides' disks.
 
-// MoveChunkSize is the unit of a copy.
-const MoveChunkSize = 4 << 20
+// MoveChunkSize is the unit of a copy. Each chunk costs the target a fixed
+// 40 ms or so beyond its bytes (two syncs and a request, measured 2026-12-05:
+// a 32 GiB image holding 4 GiB took 345 s at 4 MiB chunks, most of it on
+// empty chunks), so the unit is large: at 32 MiB a 128 GiB image is 4,096
+// chunks, not 32,768. Both ends hold a chunk in memory, a few copies of it.
+const MoveChunkSize = 32 << 20
 
 const (
 	imageFile      = "data.img"

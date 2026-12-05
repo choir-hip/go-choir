@@ -235,8 +235,9 @@ const (
 
 func writeTestImage(t *testing.T, path string) {
 	t.Helper()
-	// 9 MiB + 123: data, a hole of zeros, data, a partial tail.
-	buf := make([]byte, 9<<20+123)
+	// Two chunks, a quarter and 123 bytes: data, a hole of zeros, data, a
+	// partial tail.
+	buf := make([]byte, 2*MoveChunkSize+MoveChunkSize/4+123)
 	for i := 0; i < MoveChunkSize; i++ {
 		buf[i] = byte(i*7 + 3)
 	}
