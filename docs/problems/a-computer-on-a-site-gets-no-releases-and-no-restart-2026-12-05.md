@@ -122,9 +122,15 @@ Seen at 23:25 UTC and not explained: the drill account's computer has had
 an engineering run in state running since 22:38:59 with no update since
 (a rebase of its applied self-development change onto the new platform
 base), and reports one self-development operation and one live capsule.
-The refresh is deferred for it, which is the rule. Whether that run is
-working or stuck was not looked into; it started ten minutes after the
-22:28 refresh, so the refresh did not interrupt it.
+The refresh is deferred for it, which is the rule. It started ten
+minutes after the 22:28 refresh, so the refresh did not interrupt it. Its
+event list (78 events, read at 23:26 UTC) shows steady work to 22:44:43,
+then a park on a capsule job that ended as a timeout at 23:04:42 after
+twenty minutes, one model call at 23:04:47, and nothing in the twenty-one
+minutes after. So nothing in the move touched it; whether the silence after
+the timed-out job is a long model call or a stall is not known, and it is a
+question for the self-development path, not for this record. While it
+lasts, that computer stays on the previous release.
 
 ## Related
 
