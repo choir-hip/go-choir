@@ -62,6 +62,26 @@ is now reported down when the process table shows no process (the manager's
 calls it without an operator, and any way to give a running computer on a
 site a new release short of a move.
 
+## The drill (2026-12-05, 19:30 UTC)
+
+The drill account's computer was killed on Node A. Two restart calls
+answered `already running`: the site reported the dead guest as running.
+After a restart of the site's controller the third call restarted it in 41
+seconds at the same placement epoch, and it answered through the public
+address. So the act works, with one operator step before it.
+
+Cause, read from the code: the controller had re-adopted that guest after
+its own restart earlier in the day. The VM manager holds no handle on a
+re-adopted process, never marks it failed, and its boot returns the entry it
+has when that entry says running, without booting. A fix was started and
+set aside the same evening: marking the entry failed from the site's view
+alone would make the restart fail a different way (the boot would return
+the stale entry), and a first version of the check would have called a
+computer that is still booting at home "down". The fix belongs in the
+manager: learn, under the VM's operation lock and from the process table
+(not from a PID, which can be reused), that a running entry has no process,
+and let the boot replace it. Not built.
+
 ## Related
 
 - [The mover's defects on its first real moves](the-mover-defects-of-the-first-real-moves-cluster-2026-12-05.md)

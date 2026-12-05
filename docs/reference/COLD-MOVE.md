@@ -359,6 +359,14 @@ reserved at home; the address is bound again. It does not stop a running
 computer, so it does not deliver a release to one: that still takes a move.
 Nothing calls this by itself yet; no watcher, no deploy.
 
+**If it answers `already running` and the computer does not answer:** the
+site's controller re-adopted that guest after its own restart, and it does
+not learn that a re-adopted process has exited. Check the site has no
+Firecracker process for the VM, restart the site's controller
+(`systemctl restart go-choir-vmctl` on the site; it re-adopts the guests
+that run and forgets the dead one), and call the restart again. Drilled on
+2026-12-05: 41 seconds from the call to a running computer.
+
 ## Back: the site to Node B
 
 ```
