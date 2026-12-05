@@ -16,7 +16,8 @@ import (
 // setUpColdMove gives the home's vmctl its mover (station M5). The mover is
 // operator-stepped: at start it only REPORTS the moves that need an operator
 // (the host controller has already re-made the image holds); it resumes,
-// abandons and resolves nothing.
+// abandons and resolves nothing. The one thing home does by itself is restart
+// in place a computer that died on the site it is placed on.
 //
 //	choir-instruction-key (a systemd credential), or VMCTL_INSTRUCTION_KEY_FILE
 //	             home's Ed25519 key (PKCS#8 PEM) that signs instructions
@@ -62,6 +63,10 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 		defer cancel()
 		mover.ReportStuck(ctx)
 	}()
+	// The watch over computers placed on other sites: one that dies there is
+	// restarted in place (vmctl.SiteWatcher). It runs for the life of this
+	// process and does nothing while no computer is placed on a site.
+	go (&vmctl.SiteWatcher{Mover: mover}).Run(context.Background())
 }
 
 // instructionKeyPath is where home's instruction key is: the environment's

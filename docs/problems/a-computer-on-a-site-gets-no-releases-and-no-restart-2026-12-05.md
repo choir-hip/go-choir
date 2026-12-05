@@ -89,9 +89,10 @@ says down. Home's view is not changed. The drill was repeated at 20:31 UTC with
 `a53430f2f` on both hosts: a re-adopted guest, killed, was running again 19
 seconds later from the first call, with no restart of the controller.
 
-What is still not built: anything that calls the restart without an
-operator, and any way to give a running computer on a site a new release
-short of a move.
+Home now calls the restart by itself (the site watcher, once a minute, on
+the second look that finds a computer down; three restarts an hour at most
+for one computer). What is still not built: any way to give a running
+computer on a site a new release short of a move.
 
 ## Related
 

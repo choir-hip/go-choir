@@ -61,6 +61,10 @@ type EndpointStatus struct {
 	// GuestAddress is the guest's own address on the site, once it runs (station R1:
 	// home binds it for the relayed identity).
 	GuestAddress string `json:"guest_address,omitempty"`
+	// StoppedAt is the site's stop floor for the computer: the placement epoch
+	// at or below which it was told to stop and will start nothing (0: never
+	// told). A computer down at or below it is down by instruction, not dead.
+	StoppedAt int64 `json:"stopped_at_placement_epoch,omitempty"`
 }
 
 // PreflightNeed is what a computer needs of a target.

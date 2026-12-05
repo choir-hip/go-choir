@@ -547,6 +547,14 @@ func (h *HostController) Status(vmID string) EndpointStatus {
 	return st
 }
 
+// StopFloorOf is the placement epoch at or below which the computer was told
+// to stop here (0: never told).
+func (h *HostController) StopFloorOf(computerID string) int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.st.StopFloor[computerID]
+}
+
 func (h *HostController) markStopped(vmID string, floor bool, computerID string, epoch int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -357,7 +357,15 @@ say the computer is down (a guest that runs is left alone and the answer is
 `already running`). The placement does not change; the boot epoch is new and
 reserved at home; the address is bound again. It does not stop a running
 computer, so it does not deliver a release to one: that still takes a move.
-Nothing calls this by itself yet; no watcher, no deploy.
+Home also does this by itself: once a minute it asks each site about every
+computer simply placed there, and one the site proves down on two looks in a
+row is restarted in place (`internal/vmctl/site_watch.go`). It does nothing
+for a marked or moving row, when the site does not answer or cannot say, or
+for a computer the site was told to stop (the site reports its stop floor).
+After three restarts of one computer in an hour it stops for that computer
+and logs `SITE-COMPUTER-DOWN` each minute; the operator's call above still
+works. No deploy calls it: a release still reaches a running computer on a
+site only through a move.
 
 **If it answers `already running` and the computer does not answer:** the
 site still counts a dead guest as running. That was the case for a guest

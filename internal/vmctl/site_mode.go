@@ -243,6 +243,7 @@ func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteI
 	}
 	st := s.hc.Status(vmID)
 	st.Site = s.cfg.SiteID
+	st.StoppedAt = s.hc.StopFloorOf(in.ComputerID)
 	if s.cfg.CurrentRelease != nil {
 		st.GuestRelease = s.cfg.CurrentRelease()
 	}
