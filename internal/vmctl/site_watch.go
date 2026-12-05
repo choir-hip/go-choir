@@ -278,7 +278,16 @@ func (w *SiteWatcher) refresh(ctx context.Context, p placement.Placement, st End
 	target := strings.TrimSpace(m.HomeRelease())
 	// A site that does not boot home's release yet has nothing to deliver; a
 	// guest whose release the site cannot name is left to the operator.
-	if target == "" || st.GuestRelease != target || st.RunningRelease == "" || st.RunningRelease == target || w.tried[p.ComputerID] == target {
+	// Behind means: not on the release a boot of this computer would use now
+	// (EndpointStatus.LaunchRelease), which for a layered-ring or held
+	// computer is not the site's current release.
+	if target == "" || st.GuestRelease != target || st.RunningRelease == "" || st.LaunchRelease == "" || st.RunningRelease == st.LaunchRelease {
+		return act, false
+	}
+	// One try for each release this computer would boot, under each release
+	// of home's.
+	key := target + " -> " + st.LaunchRelease
+	if w.tried[p.ComputerID] == key {
 		return act, false
 	}
 	actx, cancel := context.WithTimeout(ctx, actTimeout)
@@ -286,21 +295,21 @@ func (w *SiteWatcher) refresh(ctx context.Context, p placement.Placement, st End
 	cancel()
 	switch {
 	case err == nil:
-		w.tried[p.ComputerID] = target
+		w.tried[p.ComputerID] = key
 		delete(w.waiting, p.ComputerID)
 		act.Act = rc.Outcome
-		m.logf("site watch: %s on %s: %s (release %s)", p.ComputerID, p.SiteID, rc.Outcome, target)
+		m.logf("site watch: %s on %s: %s (release %s; home is on %s)", p.ComputerID, p.SiteID, rc.Outcome, st.LaunchRelease, target)
 	case errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrHomeDegraded) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrHomeReleaseUnknown):
 		// Refused before anything was stopped: asked again next tick, said once.
 		act.Act, act.Err = "refresh waits", err
-		if w.waiting[p.ComputerID] != target {
-			w.waiting[p.ComputerID] = target
+		if w.waiting[p.ComputerID] != key {
+			w.waiting[p.ComputerID] = key
 			m.logf("site watch: the refresh of %s on %s to release %s waits: %v", p.ComputerID, p.SiteID, target, err)
 		}
 	default:
 		// Something was tried and failed: not tried again for this release. If
 		// the computer was left down, the watch above restarts it.
-		w.tried[p.ComputerID] = target
+		w.tried[p.ComputerID] = key
 		act.Act, act.Err = "refresh failed", err
 		m.logf("<3>site watch: the refresh in place of %s on %s to release %s failed: %v", p.ComputerID, p.SiteID, target, err)
 	}

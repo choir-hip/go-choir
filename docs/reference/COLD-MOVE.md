@@ -377,7 +377,9 @@ curl -X POST -H "X-Choir-Internal-Token: $T" -d '{"expected_epoch":N}' \
   http://127.0.0.1:8083/internal/vmctl/computers/$C/move/refresh
 ```
 
-`refreshed`, or `already current`. It refuses, with nothing stopped, when
+`refreshed`, or `already current` (the guest already runs the release a
+boot of that computer would use on the site, which for a computer in the
+layered ring is not the site's current release id). It refuses, with nothing stopped, when
 the site does not boot home's release yet (re-pin the site first), when the
 guest is busy (`"allow_busy":true` overrides), or when the computer does
 not run there. A refusal leaves the guest running and reachable. The stop

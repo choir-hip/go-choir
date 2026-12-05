@@ -115,6 +115,7 @@ func runSiteMode(siteID string) {
 			return cur != "" && cur == id
 		},
 		CurrentRelease: func() string { cur, _ := mgr.CurrentGuestReleaseInfo(); return cur },
+		LaunchRelease:  mgr.LaunchReleaseID,
 		StateFile:      mgrCfg.StateDir + "/.site-instructions.json",
 	})
 	if err != nil {

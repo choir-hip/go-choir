@@ -106,6 +106,9 @@ type SiteConfig struct {
 	FreeMemMiB     func() (int, error)
 	HasRelease     func(id string) bool // is this guest release on this site
 	CurrentRelease func() string
+	// LaunchRelease is the release a boot of the computer would use now
+	// (vmmanager.Manager.LaunchReleaseID); nil when the site cannot say.
+	LaunchRelease func(computerID string) string
 	// Marker asks a running guest for its planned-restart marker before the
 	// site stops it (default: the HTTP call home's own vmctl makes).
 	Marker guestPlannedRestartMarker
@@ -245,6 +248,9 @@ func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteI
 	st := s.hc.Status(vmID)
 	st.Site = s.cfg.SiteID
 	st.StoppedAt = s.hc.StopFloorOf(in.ComputerID)
+	if s.cfg.LaunchRelease != nil {
+		st.LaunchRelease = s.cfg.LaunchRelease(in.ComputerID)
+	}
 	if s.cfg.CurrentRelease != nil {
 		st.GuestRelease = s.cfg.CurrentRelease()
 	}

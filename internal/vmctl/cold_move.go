@@ -844,7 +844,14 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	if st.GuestRelease != target {
 		return MoveReceipt{}, fmt.Errorf("%w: %s boots %q, home is on %q", ErrSiteLacksRelease, p.SiteID, st.GuestRelease, target)
 	}
-	if st.RunningRelease == target {
+	// What a restart there would boot for THIS computer: not always the
+	// site's current release (the layered ring, the ring walk's hold). A site
+	// that cannot say is asked nothing: without it, "behind" is a guess, and
+	// the guess restarted a layered-ring computer twice (2026-12-05).
+	if st.LaunchRelease == "" {
+		return MoveReceipt{}, fmt.Errorf("%w: %s does not say which release it would boot for this computer", ErrSiteLacksRelease, p.SiteID)
+	}
+	if st.RunningRelease == st.LaunchRelease {
 		run.rc.Outcome = "already current"
 		run.rc.FinishedAt = m.now()
 		return run.rc, nil
@@ -857,7 +864,7 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
 		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
 	}
-	m.logf("refresh in place of %s on %s at placement epoch %d: from release %q to %q", c.ComputerID, p.SiteID, p.Epoch, st.RunningRelease, target)
+	m.logf("refresh in place of %s on %s at placement epoch %d: from release %q to %q (home is on %q)", c.ComputerID, p.SiteID, p.Epoch, st.RunningRelease, st.LaunchRelease, target)
 	// The stop first, the address after it. A refusal (a busy guest, a boot
 	// that is no longer the one seen) leaves the guest running and bound,
 	// untouched. A move releases the address BEFORE its stop because its

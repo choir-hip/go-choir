@@ -26,6 +26,9 @@ type fakeSiteHost struct {
 	// release is the guest release this site boots now ("" as before this
 	// field: no release named); a boot records it on the VM.
 	release string
+	// launch, when set, is the release a boot of any computer here uses
+	// instead of release (a layered-ring computer); a boot records it.
+	launch string
 	// addr is the guest address a boot reports (default 10.200.0.2).
 	addr string
 	// hostURL, when set, is the whole URL a boot reports (a test guest).
@@ -56,7 +59,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 	}
 	h.boots = append(h.boots, cfg)
 	delete(h.gone, cfg.VMID) // a new boot has its process
-	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: h.bootURL(), GuestRelease: h.release}
+	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: h.bootURL(), GuestRelease: h.launchLocked()}
 	if h.afterBoot != nil {
 		h.afterBoot()
 	}
@@ -164,4 +167,11 @@ func (h *fakeSiteHost) bootURL() string {
 		return h.hostURL
 	}
 	return "http://" + h.guestAddr() + ":8080"
+}
+
+func (h *fakeSiteHost) launchLocked() string {
+	if h.launch != "" {
+		return h.launch
+	}
+	return h.release
 }

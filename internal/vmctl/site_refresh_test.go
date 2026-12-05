@@ -433,3 +433,57 @@ func TestTheWatcherLeavesAnUnnamedReleaseAndFollowsTheNextOne(t *testing.T) {
 		t.Fatalf("after: %+v", st)
 	}
 }
+
+// A computer in the layered ring boots a release whose id is not the site's
+// current one. It is behind only when it does not run the release a boot of
+// it would use: one refresh delivers that, and neither the operator's act nor
+// the watcher restarts it again (on 2026-12-05 the drill computer, a layered
+// one, was refreshed twice because "behind" compared it with home's release).
+func TestAComputerThatBootsAnotherReleaseThanTheSitesCurrentIsRefreshedOnce(t *testing.T) {
+	w := refreshWorld(t)
+	ctx := context.Background()
+	w.siteH.mu.Lock()
+	w.siteH.launch = "layered-of-release-test"
+	w.siteH.mu.Unlock()
+	p := w.row()
+	boots := w.siteH.bootCount()
+	if rc, err := w.mover.RefreshInPlace(ctx, testComputer, p.Epoch, false); err != nil || rc.Outcome != "refreshed" {
+		t.Fatalf("refresh = %q, %v", rc.Outcome, err)
+	}
+	if st := w.siteStatus(); st.RunningRelease != "layered-of-release-test" || st.LaunchRelease != "layered-of-release-test" || st.GuestRelease != "release-test" {
+		t.Fatalf("after: %+v", st)
+	}
+	if rc, err := w.mover.RefreshInPlace(ctx, testComputer, p.Epoch, false); err != nil || rc.Outcome != "already current" {
+		t.Fatalf("second refresh = %q, %v", rc.Outcome, err)
+	}
+	sw := &SiteWatcher{Mover: w.mover} // a new watcher: nothing remembered
+	for i := 0; i < 3; i++ {
+		if got := actsOf(sw.Tick(ctx)); got != "" {
+			t.Fatalf("the watcher, tick %d: %q", i, got)
+		}
+	}
+	if w.siteH.bootCount() != boots+1 {
+		t.Fatalf("%d boots, want 1", w.siteH.bootCount()-boots)
+	}
+}
+
+// A site that does not say which release it would boot for the computer is
+// not asked to stop anything.
+func TestNoRefreshWhenTheSiteDoesNotSayWhatItWouldBoot(t *testing.T) {
+	w := refreshWorld(t)
+	ctx := context.Background()
+	w.site.cfg.LaunchRelease = nil
+	boots := w.siteH.bootCount()
+	if _, err := w.mover.RefreshInPlace(ctx, testComputer, w.row().Epoch, false); !errors.Is(err, ErrSiteLacksRelease) {
+		t.Fatalf("the operator's act: %v", err)
+	}
+	sw := &SiteWatcher{Mover: w.mover}
+	for i := 0; i < 2; i++ {
+		if got := actsOf(sw.Tick(ctx)); got != "" {
+			t.Fatalf("the watcher, tick %d: %q", i, got)
+		}
+	}
+	if st := w.siteStatus(); !st.Running || st.RunningRelease != "old" || w.siteH.bootCount() != boots {
+		t.Fatalf("the computer was touched: %+v", st)
+	}
+}

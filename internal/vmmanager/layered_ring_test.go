@@ -231,3 +231,23 @@ func TestLayeredRingStarSelectsEveryComputer(t *testing.T) {
 		t.Fatal("* selected a computer with no layered link configured")
 	}
 }
+
+// LaunchReleaseID names the release a boot of a computer would use now, by
+// the same choice the boot makes: the layered release for a ring computer,
+// the single image for another, and the single image again when the layered
+// release is not available.
+func TestLaunchReleaseIDIsTheReleaseABootWouldUse(t *testing.T) {
+	r := newRingFixture(t, []string{ringComputer})
+	for _, id := range []string{ringComputer, "computer-x", ""} {
+		if got, want := r.mgr.LaunchReleaseID(id), bindFor(r.mgr, id).GuestRelease; got != want || got == "" {
+			t.Fatalf("computer %q: LaunchReleaseID = %q, a boot uses %q", id, got, want)
+		}
+	}
+	if r.mgr.LaunchReleaseID(ringComputer) != relR2 || r.mgr.LaunchReleaseID("computer-x") != relR1 {
+		t.Fatalf("ring %q, other %q; want %s and %s", r.mgr.LaunchReleaseID(ringComputer), r.mgr.LaunchReleaseID("computer-x"), relR2, relR1)
+	}
+	_ = os.Remove(r.mgr.cfg.GuestLayeredLink)
+	if got := r.mgr.LaunchReleaseID(ringComputer); got != relR1 || got != bindFor(r.mgr, ringComputer).GuestRelease {
+		t.Fatalf("with no layered release: %q, want the single image %s", got, relR1)
+	}
+}

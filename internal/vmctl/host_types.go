@@ -66,6 +66,12 @@ type EndpointStatus struct {
 	// the release the site boots now; the two differ after the site took a
 	// new release and until the computer is restarted.
 	RunningRelease string `json:"running_release,omitempty"`
+	// LaunchRelease is the release a boot of THIS computer on this site would
+	// use now ("" when the site cannot say). It is not always GuestRelease: a
+	// computer in the layered ring boots the layered release, and one the
+	// ring walk holds boots an earlier one. A running guest is behind exactly
+	// when RunningRelease differs from it.
+	LaunchRelease string `json:"launch_release,omitempty"`
 	// StoppedAt is the site's stop floor for the computer: the placement epoch
 	// at or below which it was told to stop and will start nothing (0: never
 	// told). A computer down at or below it is down by instruction, not dead.

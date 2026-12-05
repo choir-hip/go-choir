@@ -265,25 +265,55 @@ func (m *Manager) bindCurrentRelease(cfg *VMConfig) {
 	if !m.releaseRetainOn() || cfg.GuestRelease != "" || cfg.KernelImagePath != "" || cfg.StoreDiskPath != "" || cfg.BaseDiskPath != "" || len(cfg.ToolDisks) > 0 {
 		return
 	}
-	// The ring walk holds this computer on an earlier release (release_pin.go).
-	if rel, ok := m.pinnedRelease(cfg.ComputerID); ok {
-		m.setLaunchRelease(cfg, rel)
-		logToolProfile(*cfg)
-		return
-	}
-	if m.layeredSelected(cfg.ComputerID) {
-		if rel, ok := m.layeredCurrentRelease(); ok {
-			m.setLaunchRelease(cfg, rel)
-			logToolProfile(*cfg)
-			return
-		}
+	rel, ok, special, layeredMissing := m.launchRelease(cfg.ComputerID)
+	if layeredMissing {
 		// The ring computer's layered release or base is missing: the single
 		// image launches instead of a failed boot (layered_ring.go).
 		log.Printf("vmmanager: computer %s (VM %s) is in the layered ring but the layered release is unavailable; cold boot falls back to the single image", cfg.ComputerID, cfg.VMID)
 	}
-	if rel, ok := m.currentRelease(); ok {
-		m.setLaunchRelease(cfg, rel)
+	if !ok {
+		return
 	}
+	m.setLaunchRelease(cfg, rel)
+	if special {
+		logToolProfile(*cfg)
+	}
+}
+
+// launchRelease is the ONE choice of the release a cold boot of a computer is
+// launched from now: the release the ring walk holds it on (release_pin.go),
+// else the layered release when the computer is in the layered ring and that
+// release is there, else the current release. special says it is one of the
+// first two; layeredMissing that the computer is in the layered ring and its
+// layered release was not available. ok=false is a legacy launch.
+func (m *Manager) launchRelease(computerID string) (rel guestRelease, ok, special, layeredMissing bool) {
+	if rel, ok := m.pinnedRelease(computerID); ok {
+		return rel, true, true, false
+	}
+	if m.layeredSelected(computerID) {
+		if rel, ok := m.layeredCurrentRelease(); ok {
+			return rel, true, true, false
+		}
+		layeredMissing = true
+	}
+	rel, ok = m.currentRelease()
+	return rel, ok, false, layeredMissing
+}
+
+// LaunchReleaseID is the id of the release a cold boot of computerID would be
+// launched from now ("" for a legacy launch, or with release retention off).
+// It is not always the current release: a computer in the layered ring boots
+// the layered release, and one the ring walk holds boots an earlier one. A
+// running guest is behind exactly when its release differs from this.
+func (m *Manager) LaunchReleaseID(computerID string) string {
+	if !m.releaseRetainOn() {
+		return ""
+	}
+	rel, ok, _, _ := m.launchRelease(computerID)
+	if !ok {
+		return ""
+	}
+	return rel.ID
 }
 
 // refreshLaunchArtifacts re-chooses the boot artifacts and kernel parameters of
