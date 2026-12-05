@@ -55,6 +55,11 @@
     local status=$?
     trap - EXIT
     record_incomplete_deploy "$status"
+    # The refresh stage's temp files go with any exit, after the record is
+    # written, so an unexpected abort leaves nothing behind.
+    if [ "$BASHPID" = "$deploy_shell_pid" ] && [ -n "${refresh_outcomes_dir:-}" ]; then
+      rm -rf "$refresh_outcomes_dir" "${refresh_outcomes_dir}.refusal" || true
+    fi
     exit "$status"
   }
   trap on_deploy_exit EXIT
@@ -363,6 +368,27 @@
   fi
   note_phase "nixos switch"
 
+  # What identifies a release: the Nix store path it was built to, which is
+  # content-addressed, so the same path is the same release. Empty (no
+  # identity) when the source does not resolve into the store.
+  release_identity() {
+    local resolved
+    resolved=$(readlink -f "$1" 2>/dev/null || true)
+    case "$resolved" in
+      /nix/store/?*) printf '%s' "$resolved" ;;
+    esac
+  }
+  # True only when the installed pointer carries a readable marker naming
+  # exactly this identity. No identity, no marker, an unreadable marker or any
+  # other content is "not installed": the caller installs and moves current to
+  # previous as it always did.
+  release_already_installed() {
+    local marker="$1/.choir-installed-from" held
+    [ -n "$2" ] && [ -f "$marker" ] && [ -r "$marker" ] || return 1
+    held=$(cat "$marker" 2>/dev/null) || return 1
+    [ "$held" = "$2" ]
+  }
+
   install_frontend_pointer() {
     local src="$1"
     local root="/var/www/go-choir"
@@ -374,19 +400,25 @@
       echo "Frontend bundle missing index.html at $src" >&2
       exit 1
     fi
+    local identity
+    identity=$(release_identity "$src")
     rm -rf "$next"
     mkdir -p "$next"
     cp -a "$src/." "$next/"
     # A re-run of the same release must not overwrite the way back
     # (docs/problems/a-failed-host-deploy-is-never-rolled-back-2026-12-05.md):
-    # when current already holds this bundle, previous stays as it is.
-    if [ -e "$current" ] && diff -rq "$next" "$current" >/dev/null 2>&1; then
+    # when current already holds this release (same store path, by its
+    # marker), previous stays as it is.
+    if [ -e "$current" ] && release_already_installed "$current" "$identity"; then
       echo "    Frontend already holds this release; frontend-previous kept"
       rm -rf "$next"
     else
       rm -rf "$previous"
       if [ -e "$current" ]; then
         mv "$current" "$previous"
+      fi
+      if [ -n "$identity" ]; then
+        { chmod u+w "$next" && printf '%s\n' "$identity" > "$next/.choir-installed-from"; } 2>/dev/null || true
       fi
       mv "$next" "$current"
     fi
@@ -423,17 +455,22 @@
       exit 1
     fi
     install -d -m 0755 "$root"
+    local identity
+    identity=$(release_identity "$src")
     rm -rf "$next"
     mkdir -p "$next"
     cp -a "$src/." "$next/"
     # A re-run of the same release keeps the way back (see the frontend).
-    if [ -e "$current" ] && diff -rq "$next" "$current" >/dev/null 2>&1; then
+    if [ -e "$current" ] && release_already_installed "$current" "$identity"; then
       echo "    Host service pointer already holds this release: $service; ${service}-previous kept"
       rm -rf "$next"
     else
       rm -rf "$previous"
       if [ -e "$current" ]; then
         mv "$current" "$previous"
+      fi
+      if [ -n "$identity" ]; then
+        { chmod u+w "$next" && printf '%s\n' "$identity" > "$next/.choir-installed-from"; } 2>/dev/null || true
       fi
       mv "$next" "$current"
     fi
@@ -642,20 +679,28 @@
     refresh_refusal=""
     refresh_done_list=""
     refresh_not_asked_list=""
-    # The refusal text is vmctl's own answer, which can carry ids and error
-    # text. It is cut to one line of at most 300 characters, and anything
-    # shaped like a credential (a name such as token or authorization with
-    # its value, or a 40-character run of key characters) is blanked first.
-    refresh_refusal_clean() {
-      jq -Rrs 'gsub("[\u0000-\u001f]"; " ")
-        | gsub("(?<k>authorization|bearer|token|secret|passw(or)?d|api[_-]?key|cookie)(?<s>[\"=: ]+)(bearer +)?[^ ,;\"}]+"; "\(.k)\(.s)[redacted]"; "i")
-        | gsub("[A-Za-z0-9_+/=-]{40,}"; "[redacted]")
-        | .[0:300]'
+    # The refusal text of vmctl's answer is selected, never copied: only
+    # the fields vmctl designs to be shown, each cut short. The deploy-refresh
+    # answer (deployRefreshResponse in internal/vmctl/deploy_refresh.go) and
+    # the error envelope (vmctlErrorResponse in internal/vmctl/handlers.go) are
+    # read for outcome, reason_code, code, kind, reason and error, and for
+    # nothing else: not the raw body, not the unparsed guest refusal, not the
+    # witness, no header. None of those fields is filled from the request's
+    # headers or payload; they carry vmctl's own error text.
+    refresh_refusal_from_body() {
+      local text=""
+      if [ -r "$1" ]; then
+        text=$(jq -r '[ (["outcome","reason_code","code","kind"][] as $k | if (.[$k] | type) == "string" and .[$k] != "" then "\($k)=\(.[$k] | .[0:60])" else empty end),
+            (["reason","error"][] as $k | if (.[$k] | type) == "string" and .[$k] != "" then "\($k)=\(.[$k] | .[0:300])" else empty end) ]
+          | join(" ") | gsub("[\u0000-\u001f]"; " ") | .[0:400]' "$1" 2>/dev/null || true)
+      fi
+      if [ -z "$text" ]; then text="the response had none of the fields shown (or no body)"; fi
+      printf '%s' "$text"
     }
     # Called inside a refresh subshell on every refusal or failure: the
     # computer and what to say about it, one line each.
     note_refresh_refusal() {
-      { printf '%s\n' "$1"; printf '%s' "$2" | refresh_refusal_clean | tr '\n' ' '; printf '\n'; } > "${refresh_outcomes_dir}.refusal" || true
+      { printf '%s\n' "$1"; printf '%s' "${2:0:400}" | tr '\n' ' '; printf '\n'; } > "${refresh_outcomes_dir}.refusal" || true
     }
     # Expedite (docs/design/ring-ordered-deploys-2026-11-03.md "Expedite"):
     # a `Ring-Expedite: <reason>` trailer on any commit since the deployed
@@ -742,6 +787,7 @@
       refresh_pids=()
       refresh_status=0
       refresh_index=0
+      refresh_failed_vm=""
       max_parallel_refresh=1
       rm -f "${refresh_outcomes_dir}.refusal"
       for record in "${active_interactive[@]}"; do
@@ -834,7 +880,8 @@
               if [ -s "$refresh_body" ]; then
                 sed 's/^/      response: /' "$refresh_body" >&2
               fi
-              note_refresh_refusal "$refresh_vm_id" "forced refresh http ${refresh_http_status}: $(jq -r '.reason // .error // empty' "$refresh_body" 2>/dev/null || head -c 600 "$refresh_body" 2>/dev/null)"
+              refresh_refusal_text=$(refresh_refusal_from_body "$refresh_body")
+              note_refresh_refusal "$refresh_vm_id" "forced refresh http ${refresh_http_status}: ${refresh_refusal_text}"
               exit 1
             fi
             echo "    Force-refreshed ${refresh_vm_id}"
@@ -843,9 +890,8 @@
             if [ -s "$refresh_body" ]; then
               sed 's/^/      response: /' "$refresh_body" >&2
             fi
-            refresh_refusal_text=$(jq -r '.reason // .error // empty' "$refresh_body" 2>/dev/null || true)
-            if [ -z "$refresh_refusal_text" ]; then refresh_refusal_text=$(head -c 600 "$refresh_body" 2>/dev/null || true); fi
-            note_refresh_refusal "$refresh_vm_id" "outcome ${refresh_outcome:-none} http ${refresh_http_status}: ${refresh_refusal_text}"
+            refresh_refusal_text=$(refresh_refusal_from_body "$refresh_body")
+            note_refresh_refusal "$refresh_vm_id" "http ${refresh_http_status}: ${refresh_refusal_text}"
             exit 1
           fi
           refreshed_computer_url=$(jq -r '.computer_url // empty' "$refresh_body" 2>/dev/null || true)
@@ -902,6 +948,7 @@
           # the one that failed is the only one that started.
           if [ "$refresh_status" -ne 0 ]; then
             echo "    Refresh of ${refresh_vm_id} was refused or failed; not asking the computers after it" >&2
+            refresh_failed_vm="$refresh_vm_id"
             break
           fi
         fi
@@ -910,13 +957,23 @@
         wait "$refresh_pid" || refresh_status=$?
       done
       if [ "$refresh_status" -ne 0 ]; then
+        # The loop knows which computer it was waiting for, so the id is
+        # recorded even when the subshell left no text.
+        refresh_stopped_at="$refresh_failed_vm"
+        refresh_refusal="no refusal text was captured"
         if [ -s "${refresh_outcomes_dir}.refusal" ]; then
-          refresh_stopped_at=$(sed -n 1p "${refresh_outcomes_dir}.refusal")
-          refresh_refusal=$(sed -n 2p "${refresh_outcomes_dir}.refusal")
-        else
-          refresh_refusal="no refusal text was captured"
+          if [ -z "$refresh_stopped_at" ]; then refresh_stopped_at=$(sed -n 1p "${refresh_outcomes_dir}.refusal" || true); fi
+          if [ "$(sed -n 1p "${refresh_outcomes_dir}.refusal" || true)" = "$refresh_stopped_at" ]; then
+            refresh_refusal=$(sed -n 2p "${refresh_outcomes_dir}.refusal" || true)
+          fi
         fi
-        refresh_done_list=$({ grep -lx 'refreshed' "${refresh_outcomes_dir}"/* 2>/dev/null || true; } | xargs -r -n1 basename)
+        refresh_done_list=""
+        for refresh_outcome_file in "${refresh_outcomes_dir}"/*; do
+          [ -f "$refresh_outcome_file" ] || continue
+          if [ "$(cat "$refresh_outcome_file" 2>/dev/null || true)" = "refreshed" ]; then
+            refresh_done_list+="${refresh_outcome_file##*/}"$'\n'
+          fi
+        done
         refresh_not_asked_list=""
         for record in "${active_interactive[@]:refresh_index}"; do
           IFS=$'\t' read -r _ _ _ not_asked_vm _ <<< "$record"
@@ -925,7 +982,6 @@
         echo "    Refresh stopped at ${refresh_stopped_at:-unknown}: ${refresh_refusal}" >&2
         echo "    Refreshed: ${refresh_done_list//$'\n'/ }" >&2
         echo "    Not asked: ${refresh_not_asked_list//$'\n'/ }" >&2
-        rm -rf "$refresh_outcomes_dir" "${refresh_outcomes_dir}.refusal"
         dump_deploy_service_diagnostics "active computer refresh or identity verification failed"
         exit "$refresh_status"
       fi
