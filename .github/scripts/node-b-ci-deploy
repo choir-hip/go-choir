@@ -41,7 +41,11 @@
       --arg run_attempt "$DEPLOY_RUN_ATTEMPT" \
       --arg exit_status "$status" \
       --argjson artifacts "$artifacts_json" \
-      '{schema_version: 1, status: "incomplete", target_commit: $target_commit, failed_at: $failed_at, github: {run_id: $run_id, run_attempt: $run_attempt}, exit_status: $exit_status, observed_artifacts: $artifacts, rollback: {previous_receipt: "/var/lib/go-choir/deploy-receipt-previous.json", frontend: "/var/www/go-choir/frontend-previous", service_pattern: "/var/lib/go-choir/services/<service>-previous", nixos_profile: "/nix/var/nix/profiles/system"}}' \
+      --arg refresh_stopped_at "${refresh_stopped_at:-}" \
+      --arg refresh_refusal "${refresh_refusal:-}" \
+      --arg refresh_done "${refresh_done_list:-}" \
+      --arg refresh_not_asked "${refresh_not_asked_list:-}" \
+      '{schema_version: 1, status: "incomplete", target_commit: $target_commit, failed_at: $failed_at, github: {run_id: $run_id, run_attempt: $run_attempt}, exit_status: $exit_status, observed_artifacts: $artifacts, refresh: {stopped_at: $refresh_stopped_at, refusal: $refresh_refusal, refreshed: ($refresh_done | split("\n") | map(select(length > 0))), not_asked: ($refresh_not_asked | split("\n") | map(select(length > 0)))}, rollback: {previous_receipt: "/var/lib/go-choir/deploy-receipt-previous.json", frontend: "/var/www/go-choir/frontend-previous", service_pattern: "/var/lib/go-choir/services/<service>-previous", nixos_profile: "/nix/var/nix/profiles/system"}}' \
       > "$failure_tmp" 2>/dev/null || return 0
     mv "$failure_tmp" "$failure_path" || return 0
     chmod 0644 "$failure_path" || true
@@ -373,11 +377,19 @@
     rm -rf "$next"
     mkdir -p "$next"
     cp -a "$src/." "$next/"
-    rm -rf "$previous"
-    if [ -e "$current" ]; then
-      mv "$current" "$previous"
+    # A re-run of the same release must not overwrite the way back
+    # (docs/problems/a-failed-host-deploy-is-never-rolled-back-2026-12-05.md):
+    # when current already holds this bundle, previous stays as it is.
+    if [ -e "$current" ] && diff -rq "$next" "$current" >/dev/null 2>&1; then
+      echo "    Frontend already holds this release; frontend-previous kept"
+      rm -rf "$next"
+    else
+      rm -rf "$previous"
+      if [ -e "$current" ]; then
+        mv "$current" "$previous"
+      fi
+      mv "$next" "$current"
     fi
-    mv "$next" "$current"
     echo "    Frontend directory now contains $(find "$current/assets" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ') assets"
   }
 
@@ -414,11 +426,17 @@
     rm -rf "$next"
     mkdir -p "$next"
     cp -a "$src/." "$next/"
-    rm -rf "$previous"
-    if [ -e "$current" ]; then
-      mv "$current" "$previous"
+    # A re-run of the same release keeps the way back (see the frontend).
+    if [ -e "$current" ] && diff -rq "$next" "$current" >/dev/null 2>&1; then
+      echo "    Host service pointer already holds this release: $service; ${service}-previous kept"
+      rm -rf "$next"
+    else
+      rm -rf "$previous"
+      if [ -e "$current" ]; then
+        mv "$current" "$previous"
+      fi
+      mv "$next" "$current"
     fi
-    mv "$next" "$current"
     echo "    Host service pointer updated: $service -> $current"
   }
 
@@ -618,6 +636,27 @@
     # refresh_active_computers=true additionally force-restarts the
     # deferred ones through the operator refresh (crash boot).
     echo "==> Refreshing active interactive computers onto deployed VM boot contract (planned restart)"
+    # What the incomplete record says when a refresh stops the loop
+    # (record_incomplete_deploy reads these four).
+    refresh_stopped_at=""
+    refresh_refusal=""
+    refresh_done_list=""
+    refresh_not_asked_list=""
+    # The refusal text is vmctl's own answer, which can carry ids and error
+    # text. It is cut to one line of at most 300 characters, and anything
+    # shaped like a credential (a name such as token or authorization with
+    # its value, or a 40-character run of key characters) is blanked first.
+    refresh_refusal_clean() {
+      jq -Rrs 'gsub("[\u0000-\u001f]"; " ")
+        | gsub("(?<k>authorization|bearer|token|secret|passw(or)?d|api[_-]?key|cookie)(?<s>[\"=: ]+)(bearer +)?[^ ,;\"}]+"; "\(.k)\(.s)[redacted]"; "i")
+        | gsub("[A-Za-z0-9_+/=-]{40,}"; "[redacted]")
+        | .[0:300]'
+    }
+    # Called inside a refresh subshell on every refusal or failure: the
+    # computer and what to say about it, one line each.
+    note_refresh_refusal() {
+      { printf '%s\n' "$1"; printf '%s' "$2" | refresh_refusal_clean | tr '\n' ' '; printf '\n'; } > "${refresh_outcomes_dir}.refusal" || true
+    }
     # Expedite (docs/design/ring-ordered-deploys-2026-11-03.md "Expedite"):
     # a `Ring-Expedite: <reason>` trailer on any commit since the deployed
     # commit opens every ring of this release's walk at once. The refreshes
@@ -702,8 +741,11 @@
       fi
       refresh_pids=()
       refresh_status=0
+      refresh_index=0
       max_parallel_refresh=1
+      rm -f "${refresh_outcomes_dir}.refusal"
       for record in "${active_interactive[@]}"; do
+        refresh_index=$((refresh_index + 1))
         IFS=$'\t' read -r refresh_rescue refresh_user_id refresh_desktop_id refresh_vm_id refresh_computer_url refresh_snapshot_kind refresh_warmness refresh_ring_commit <<< "$record"
         if [ "$refresh_computer_url" = "-" ]; then refresh_computer_url=""; fi
         if [ "$refresh_snapshot_kind" = "-" ]; then refresh_snapshot_kind=""; fi
@@ -792,6 +834,7 @@
               if [ -s "$refresh_body" ]; then
                 sed 's/^/      response: /' "$refresh_body" >&2
               fi
+              note_refresh_refusal "$refresh_vm_id" "forced refresh http ${refresh_http_status}: $(jq -r '.reason // .error // empty' "$refresh_body" 2>/dev/null || head -c 600 "$refresh_body" 2>/dev/null)"
               exit 1
             fi
             echo "    Force-refreshed ${refresh_vm_id}"
@@ -800,6 +843,9 @@
             if [ -s "$refresh_body" ]; then
               sed 's/^/      response: /' "$refresh_body" >&2
             fi
+            refresh_refusal_text=$(jq -r '.reason // .error // empty' "$refresh_body" 2>/dev/null || true)
+            if [ -z "$refresh_refusal_text" ]; then refresh_refusal_text=$(head -c 600 "$refresh_body" 2>/dev/null || true); fi
+            note_refresh_refusal "$refresh_vm_id" "outcome ${refresh_outcome:-none} http ${refresh_http_status}: ${refresh_refusal_text}"
             exit 1
           fi
           refreshed_computer_url=$(jq -r '.computer_url // empty' "$refresh_body" 2>/dev/null || true)
@@ -831,11 +877,15 @@
             done
             if [ "$rescue_verified" != "true" ]; then
               echo "Rescued ${refresh_vm_id} did not serve autoputer commit ${autoputer_runtime_commit} (observed ${rescued_commit:-no answer}, layered=${rescued_layered:-unknown})" >&2
+              note_refresh_refusal "$refresh_vm_id" "rescued computer did not serve ${autoputer_runtime_commit} (observed ${rescued_commit:-no answer}, layered=${rescued_layered:-unknown})"
               exit 1
             fi
             echo "    Verified rescued ${refresh_vm_id} serves autoputer commit ${rescued_commit} (target ${autoputer_runtime_commit}, layered=${rescued_layered})"
           else
-            wait_for_autoputer_commit "$refresh_computer_url" "$refresh_vm_id" "$refresh_expected_commit" "$autoputer_runtime_commit"
+            wait_for_autoputer_commit "$refresh_computer_url" "$refresh_vm_id" "$refresh_expected_commit" "$autoputer_runtime_commit" || {
+              note_refresh_refusal "$refresh_vm_id" "refreshed computer did not serve the expected commit (expected ${refresh_expected_commit} or ${autoputer_runtime_commit})"
+              exit 1
+            }
           fi
           echo "refreshed" > "${refresh_outcomes_dir}/${refresh_vm_id}"
         ) &
@@ -845,12 +895,37 @@
             wait "$refresh_pid" || refresh_status=$?
           done
           refresh_pids=()
+          # A refusal or failure ends the loop: no later computer is asked
+          # (2026-12-03: the paper was asked to restart after another
+          # computer's refresh had been refused). A deferral exits 0 in the
+          # subshell and never lands here. Refreshes run one at a time, so
+          # the one that failed is the only one that started.
+          if [ "$refresh_status" -ne 0 ]; then
+            echo "    Refresh of ${refresh_vm_id} was refused or failed; not asking the computers after it" >&2
+            break
+          fi
         fi
       done
       for refresh_pid in "${refresh_pids[@]}"; do
         wait "$refresh_pid" || refresh_status=$?
       done
       if [ "$refresh_status" -ne 0 ]; then
+        if [ -s "${refresh_outcomes_dir}.refusal" ]; then
+          refresh_stopped_at=$(sed -n 1p "${refresh_outcomes_dir}.refusal")
+          refresh_refusal=$(sed -n 2p "${refresh_outcomes_dir}.refusal")
+        else
+          refresh_refusal="no refusal text was captured"
+        fi
+        refresh_done_list=$({ grep -lx 'refreshed' "${refresh_outcomes_dir}"/* 2>/dev/null || true; } | xargs -r -n1 basename)
+        refresh_not_asked_list=""
+        for record in "${active_interactive[@]:refresh_index}"; do
+          IFS=$'\t' read -r _ _ _ not_asked_vm _ <<< "$record"
+          refresh_not_asked_list+="${not_asked_vm}"$'\n'
+        done
+        echo "    Refresh stopped at ${refresh_stopped_at:-unknown}: ${refresh_refusal}" >&2
+        echo "    Refreshed: ${refresh_done_list//$'\n'/ }" >&2
+        echo "    Not asked: ${refresh_not_asked_list//$'\n'/ }" >&2
+        rm -rf "$refresh_outcomes_dir" "${refresh_outcomes_dir}.refusal"
         dump_deploy_service_diagnostics "active computer refresh or identity verification failed"
         exit "$refresh_status"
       fi
