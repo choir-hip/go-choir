@@ -1,0 +1,57 @@
+# A computer on a site gets no new release and no restart (2026-12-05)
+
+Standing: governing | kind: exists | settled-by: a path by which home instructs a site to restart a placed computer at a named release, proven on the drill account's computer
+
+## Problem
+
+A computer placed on Node A runs the guest release it was started with at
+the move, until it is moved again. A deploy to home does not reach it. And
+if its process dies, or Node A reboots, nothing starts it again.
+
+## Evidence
+
+- **Releases, measured.** On 2026-12-05 at about 18:30 UTC home's current
+  guest image was the same on both hosts, yet of the five computers on
+  Node A three ran the release they were moved with that morning, one the
+  release of its move at 15:30, and one (moved at 18:10) the current one.
+  Each host's `guest-release.json` per VM says so. The paper, on Node B,
+  was refreshed by every deploy that day.
+- **Restart, from the code, not from a drill.** A site controller acts only
+  on home's signed instructions (`internal/vmctl/site_mode.go`: status,
+  preflight, quiesce, stop, checksum, the image calls, supersede, restore,
+  start). Its start refuses a computer already started at the placement
+  epoch and now down ("a new epoch is needed") unless the instruction says
+  restart, and the only caller that says restart is the abandon of a move
+  (`cold_move.go`). Home's deploy refresh and crash recovery work on
+  computers home runs; no code sends either to a site. A restart of the
+  site's controller re-adopts guests that are running; it starts none.
+- **Not drilled.** Killing the drill computer on Node A would prove it, and
+  the only way back today is a move to Node B, which would take Node B
+  under its free-space floor. So this half rests on reading.
+
+## Belief
+
+The cold move was built and proven; the life of a computer after it lands on
+a site was not built. The design names a site's death (the owner declares it
+lost) but not the death of one guest or a release.
+
+## What it means now
+
+- The owner's primary computer and four others live on Node A with no
+  automatic restart and no releases. To give one a release today, move it
+  to Node B and back (about 25 minutes down, and Node B has no room to
+  spare). To bring one back after a crash, move it to Node B.
+- The paper should not move to Node A until this is built: it is the one
+  computer that must restart itself and must take every release.
+
+## Remaining error
+
+Whether Node A's host unit ordering would restart guests at boot was not
+checked beyond the controller's own code. The fix is not designed: the
+smallest form is one home instruction, "restart at release R", used by the
+deploy for every computer placed on a site and by a watcher when a site
+reports a placed computer down.
+
+## Related
+
+- [The mover's defects on its first real moves](the-mover-defects-of-the-first-real-moves-cluster-2026-12-05.md)
