@@ -225,5 +225,11 @@ case "$(rfield cause)" in *"cannot be read"*|*"cannot list the drive"*) ok ;; *)
 [ "$(rfield last_good_epoch)" = 0 ] && ok || bad "S14 last good moved"
 rm "$root/rsync-mode"
 
+# S15 the backup server's leftover from an interrupted upload (NAME.rest-server-tempNNN)
+# is not a repository file: never copied, never hashed, never a failure
+fresh; : >"$SRC/nodeb/daily/data/$(ls "$SRC/nodeb/daily/data" | head -n 1)/abc.rest-server-temp123"
+run; expect "S15 rc" 0 $rc; expect "S15 result" ok "$(rfield result)"
+[ -z "$(find "$DRIVE" -name '*.rest-server-temp*')" ] && ok || bad "S15 the leftover was copied"
+
 echo "drive-backup-sync: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

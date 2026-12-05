@@ -141,12 +141,14 @@ finish() {
 
 # ---- listings ------------------------------------------------------------
 # "path size" per file, sorted, run on the source (over ssh) or on the drive.
+# NAME.rest-server-tempNNN is what the backup server leaves when an upload is
+# cut off (seen 2026-12-03, a 507): not a repository file, so never listed.
 # pipefail: a find (or wc) that fails partway fails the listing, so a truncated
 # listing is never taken for the source or the drive.
 list_script() {
   cat <<'EOS'
 set -o pipefail
-cd "$1" && find nodeb -type f ! -path '*/locks/*' ! -name '.*' -exec wc -c {} + | awk '$2 != "total" { print $2, $1 }' | LC_ALL=C sort
+cd "$1" && find nodeb -type f ! -path '*/locks/*' ! -name '.*' ! -name '*.rest-server-temp*' -exec wc -c {} + | awk '$2 != "total" { print $2, $1 }' | LC_ALL=C sort
 EOS
 }
 list_src() { list_script | $SSH_CMD "$SRC_HOST" bash -s -- "$SRC_PATH"; }
