@@ -31,6 +31,23 @@ func (h siteHost) LiveVMs() (map[string][]int, error) {
 
 func (h siteHost) ReapVM(vmID string) error { return h.mgr.ReapUnmanagedVM(vmID) }
 
+// GetVM is the manager's entry, except that a running entry the manager
+// itself finds stale (vmmanager.RunningEntryIsStale: its PID is gone and the
+// process table shows no Firecracker for it) is reported failed, so the
+// site's status proves it down from the process table and a restart in place
+// can start it; the manager's boot replaces the entry by the same rule. This
+// is the site's view only. Home's GetVM also says "running" for a computer
+// the registry is still booting, which has no process yet.
+func (h siteHost) GetVM(vmID string) *vmctl.VMInstanceInfo {
+	vm := h.vmManagerAdapter.GetVM(vmID)
+	if vm == nil || vm.State != "running" || !h.mgr.RunningEntryIsStale(vmID) {
+		return vm
+	}
+	failed := *vm
+	failed.State, failed.Healthy = "failed", false
+	return &failed
+}
+
 // runSiteMode is vmctl on a host that is not the home (station M5; the role is
 // vmctl.ResolveRole). It builds the VM manager and the site's
 // controller and nothing else: no ownership registry, no control database, no

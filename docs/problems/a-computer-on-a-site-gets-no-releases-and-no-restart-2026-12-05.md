@@ -80,7 +80,13 @@ the stale entry), and a first version of the check would have called a
 computer that is still booting at home "down". The fix belongs in the
 manager: learn, under the VM's operation lock and from the process table
 (not from a PID, which can be reused), that a running entry has no process,
-and let the boot replace it. Not built.
+and let the boot replace it.
+
+Built the same night: the manager's boot replaces an entry it calls running
+when a readable process table shows no process for the VM and the entry's
+own PID is dead, and a site reports such an entry as failed, so its status
+says down. Home's view is not changed. Proof is the drill, repeated without
+the restart of the site's controller.
 
 ## Related
 

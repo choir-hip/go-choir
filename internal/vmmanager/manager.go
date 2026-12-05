@@ -533,9 +533,11 @@ type Manager struct {
 	// releasePinner is vmctl's ring walk (release_pin.go).
 	releasePinner atomic.Pointer[releasePinnerBox]
 	vms           map[string]*VMInstance // vmID → instance
-	nextPort      int                    // next host port to assign
-	opMu          sync.Mutex
-	vmOps         map[string]*sync.Mutex // serializes lifecycle operations per VM identity
+	// liveVMsForTest replaces the process table in a test (liveTable).
+	liveVMsForTest func() map[string][]int
+	nextPort       int // next host port to assign
+	opMu           sync.Mutex
+	vmOps          map[string]*sync.Mutex // serializes lifecycle operations per VM identity
 
 	healthCancel chan struct{}
 	sweepState   snapshotSweepState
@@ -1016,7 +1018,19 @@ func (m *Manager) bootVM(cfg VMConfig) (*VMInstance, error) {
 	// Check if the VM already exists.
 	if inst, ok := m.vms[cfg.VMID]; ok {
 		if inst.State == StateRunning {
-			return inst, nil
+			if !runningEntryHasNoProcess(inst, cfg.VMID, m.liveTable, processGone) {
+				return inst, nil
+			}
+			// The entry says running, its PID is gone and the process table
+			// shows no Firecracker for the VM: a guest this manager
+			// re-adopted after its own restart and then lost (it holds no
+			// handle on a re-adopted process, so nothing marked the entry).
+			// Mark it and boot over it. The PID is zeroed so the cleanup
+			// below cannot signal a process that later took the number.
+			log.Printf("vmmanager: VM %s is tracked as running but no process was found for it (pid %d gone, none in the process table): booting over the stale entry", cfg.VMID, inst.PID)
+			inst.State = StateFailed
+			inst.Healthy = false
+			inst.PID = 0
 		}
 		// VM exists but is not running; clean up before relaunching.
 		m.forceCleanup(cfg.VMID, "boot-replace-tracked")
@@ -2761,6 +2775,69 @@ func (m *Manager) loadPID(vmID string) (int, error) {
 		return 0, fmt.Errorf("invalid firecracker pid for VM %s", vmID)
 	}
 	return pid, nil
+}
+
+// runningEntryHasNoProcess says a tracked entry in state running is stale:
+// it has a PID, that PID is gone, and the process table could be read and
+// shows no Firecracker for the VM. All three must hold. A table that cannot
+// be read (nil) proves nothing; an entry with no PID cannot be judged; a PID
+// that is there (even one reused by another process, or one this process may
+// not signal) keeps the entry as it is. The cost of a wrong "stale" is a
+// second Firecracker on one disk image, so every doubt answers "not stale".
+//
+// The PID is asked first and the table is read only when the PID is gone, so
+// a VM that runs costs one signal and no scan of the process table.
+func runningEntryHasNoProcess(inst *VMInstance, vmID string, liveTable func() map[string][]int, pidGone func(int) bool) bool {
+	if inst == nil || inst.State != StateRunning || inst.PID <= 0 {
+		return false
+	}
+	if !pidGone(inst.PID) {
+		return false
+	}
+	live := liveTable()
+	return live != nil && len(live[vmID]) == 0
+}
+
+// processGone is true only when the kernel says there is no such process.
+// Any other answer, a permission error included, is "not gone".
+func processGone(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	err = proc.Signal(syscall.Signal(0))
+	return errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone)
+}
+
+// liveTable is the process table the stale-entry rule reads (a test supplies
+// its own).
+func (m *Manager) liveTable() map[string][]int {
+	if m.liveVMsForTest != nil {
+		return m.liveVMsForTest()
+	}
+	return m.LiveFirecrackerVMs()
+}
+
+// RunningEntryIsStale says the manager tracks vmID as running and
+// runningEntryHasNoProcess holds for it: the guest is gone and nothing told
+// the manager (it holds no handle on a guest it re-adopted after its own
+// restart). It takes no operation lock, so it answers during a boot; it
+// changes nothing. The boot is what replaces a stale entry.
+func (m *Manager) RunningEntryIsStale(vmID string) bool {
+	m.mu.Lock()
+	inst, ok := m.vms[vmID]
+	var snapshot VMInstance
+	if ok {
+		snapshot = VMInstance{State: inst.State, PID: inst.PID}
+	}
+	m.mu.Unlock()
+	if !ok {
+		return false
+	}
+	return runningEntryHasNoProcess(&snapshot, vmID, m.liveTable, processGone)
 }
 
 func processExists(pid int) bool {

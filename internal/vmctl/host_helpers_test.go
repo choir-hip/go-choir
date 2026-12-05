@@ -10,6 +10,7 @@ type fakeSiteHost struct {
 	mu       sync.Mutex
 	vms      map[string]*VMInstanceInfo
 	orphans  map[string]bool // processes the manager does not track (a restart's survivors)
+	gone     map[string]bool // tracked VMs whose process exited without the manager knowing
 	epochs   map[string]int64
 	boots    []VMManagerConfig
 	failBoot error
@@ -51,6 +52,7 @@ func (h *fakeSiteHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 		return nil, h.failBoot
 	}
 	h.boots = append(h.boots, cfg)
+	delete(h.gone, cfg.VMID) // a new boot has its process
 	h.vms[cfg.VMID] = &VMInstanceInfo{State: "running", Healthy: true, Epoch: cfg.Epoch, HostURL: h.bootURL()}
 	if h.afterBoot != nil {
 		h.afterBoot()
@@ -78,7 +80,7 @@ func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
 	}
 	out := map[string][]int{}
 	for id, vm := range h.vms {
-		if vm.State == "stopped" || vm.State == "hibernated" || vm.State == "failed" {
+		if vm.State == "stopped" || vm.State == "hibernated" || vm.State == "failed" || h.gone[id] {
 			continue // no process
 		}
 		out[id] = []int{100}
@@ -114,8 +116,17 @@ func (h *fakeSiteHost) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstanc
 }
 func (h *fakeSiteHost) GetVM(vmID string) *VMInstanceInfo {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.vms[vmID]
+	vm := h.vms[vmID]
+	gone := h.gone[vmID]
+	h.mu.Unlock()
+	// As the site's real host does (cmd/vmctl siteHost.GetVM): a running entry
+	// whose process is gone is reported failed.
+	if vm != nil && vm.State == "running" && gone {
+		failed := *vm
+		failed.State, failed.Healthy = "failed", false
+		return &failed
+	}
+	return vm
 }
 func (h *fakeSiteHost) CheckHealth(vmID string) (bool, error) { return h.GetVM(vmID) != nil, nil }
 func (h *fakeSiteHost) bootCount() int                        { h.mu.Lock(); defer h.mu.Unlock(); return len(h.boots) }

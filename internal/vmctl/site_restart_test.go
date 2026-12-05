@@ -326,3 +326,39 @@ func TestARestartInPlaceDoesNotReviveAComputerTheSiteWasToldToStop(t *testing.T)
 		t.Fatalf("after the refused restart: running %v, %v", st.Running, err)
 	}
 }
+
+// vanish is the guest process gone while the manager still calls the VM
+// running: what happens to a guest the controller re-adopted after its own
+// restart (it holds no handle on the process, so it never learns of the exit).
+func (h *fakeSiteHost) vanish(vmID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.gone == nil {
+		h.gone = map[string]bool{}
+	}
+	h.gone[vmID] = true
+}
+
+// On a site a VM the manager calls running is up only while the process
+// table shows its process: with the table readable and no process there it
+// is down, and a restart in place starts it (the drill of 2026-12-05
+// answered "already running" for a dead re-adopted guest).
+func TestOnASiteAGuestCalledRunningWithNoProcessIsDownAndRestarts(t *testing.T) {
+	w := newMoveWorld(t)
+	ctx := context.Background()
+	w.tape.head = "h"
+	if _, err := w.move(); err != nil {
+		t.Fatal(err)
+	}
+	p := w.row()
+	w.siteH.vanish(testVM)
+	st, err := w.client.Status(ctx, w.comp, p.Epoch)
+	if err != nil || st.Running || st.Unknown {
+		t.Fatalf("status = running %v unknown %v, %v: want proven down", st.Running, st.Unknown, err)
+	}
+	boots := w.siteH.bootCount()
+	rc, err := w.mover.RestartInPlace(ctx, testComputer, p.Epoch)
+	if err != nil || rc.Outcome != "restarted" || w.siteH.bootCount() != boots+1 {
+		t.Fatalf("restart in place = %q, %v (boots %d, was %d)", rc.Outcome, err, w.siteH.bootCount(), boots)
+	}
+}
