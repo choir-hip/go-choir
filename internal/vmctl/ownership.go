@@ -1682,7 +1682,26 @@ func (r *OwnershipRegistry) reserveFreshVMConfig(own *VMOwnership, gatewayToken 
 	// bootWarmnessClass refreshes the test tier for an account minted since
 	// the sweep.
 	warmness := r.bootWarmnessClass(own)
-	epoch, err := mgr.ReserveBootEpoch(own.VMID, own.Epoch+1)
+	// A computer whose placement does not admit a start here is refused with
+	// the typed refusal (deferred, not "credential unavailable") before any
+	// credential is requested for it, and before an epoch is reserved, so a
+	// refused start leaves no durable trace (a mover's floor included).
+	r.mu.RLock()
+	corpusdConfigured := strings.TrimSpace(r.corpusdURL) != ""
+	r.mu.RUnlock()
+	if corpusdConfigured {
+		if err := r.admitPlacementFor(own.VMID); err != nil {
+			return VMManagerConfig{}, err
+		}
+	}
+	// Inside the mover's window the reservation starts at the boot epoch the
+	// mover named (above every epoch the other host used for this VM). The
+	// ownership's own epoch is not touched until the boot answers.
+	minimum := own.Epoch + 1
+	if floor := r.moveBootFloor(ownershipComputerID(own)); floor > minimum {
+		minimum = floor
+	}
+	epoch, err := mgr.ReserveBootEpoch(own.VMID, minimum)
 	if err != nil {
 		return VMManagerConfig{}, err
 	}
@@ -1699,14 +1718,6 @@ func (r *OwnershipRegistry) reserveFreshVMConfig(own *VMOwnership, gatewayToken 
 	cfg.RealizationID = realizationIDFor(own.VMID, epoch)
 	corpusdURL := r.corpusdURL
 	r.mu.Unlock()
-	// A computer whose placement does not admit a start here is refused with
-	// the typed refusal (deferred, not "credential unavailable") before any
-	// credential is requested for it.
-	if strings.TrimSpace(corpusdURL) != "" {
-		if err := r.admitPlacementFor(own.VMID); err != nil {
-			return VMManagerConfig{}, err
-		}
-	}
 
 	cfg.WarmnessClass = string(warmness)
 	cfg.ComputerCredentialEnvelope = r.issueComputerCredentialEnvelope(cfg.ComputerID, cfg.RealizationID, cfg.Epoch)
@@ -1851,6 +1862,11 @@ func bootTracked(mgr VMManager, vmID string, cfg VMManagerConfig, refresh bool) 
 // must start the computer the ordinary way (fresh epoch, cold boot).
 func (r *OwnershipRegistry) resumeFromSnapshot(own *VMOwnership, mgr VMManager) (*VMInstanceInfo, bool) {
 	if own == nil || own.State != VMStateHibernated || own.IsHeld() {
+		return nil, false
+	}
+	// A start the mover makes is a new realization of the image the move
+	// brought: a memory snapshot kept here is of the computer before it left.
+	if r.moveBootFloor(ownershipComputerID(own)) > 0 {
 		return nil, false
 	}
 	resumer, ok := mgr.(snapshotResumer)
@@ -4747,4 +4763,10 @@ func realizationIDFor(vmID string, epoch int64) string {
 type moveWindow struct {
 	epoch int64
 	sha   string
+	// boot is the lowest boot epoch the mover's start may reserve (0: none).
+	boot int64
 }
+
+// moveBootFloorBound refuses a boot epoch no host could have counted to, so a
+// wrong number cannot push a VM's durable epoch toward overflow.
+const moveBootFloorBound = int64(1) << 40

@@ -125,7 +125,13 @@ func (h *homeHost) boot(spec StartSpec) func() (*VMInstanceInfo, error) {
 		if own == nil {
 			return nil, fmt.Errorf("home holds no ownership of computer %s", spec.Computer.ComputerID)
 		}
-		release := h.r.AllowMoveStart(spec.Computer.ComputerID, spec.PlacementEpoch, spec.ImageSHA256)
+		// The mover names the boot epoch (one above the higher of the two hosts').
+		// Home's registry counts only its own boots, so without it the next
+		// number could be one the site already used for this VM.
+		if spec.BootEpoch < 1 || spec.BootEpoch >= moveBootFloorBound {
+			return nil, fmt.Errorf("the move names boot epoch %d for %s: not a boot epoch", spec.BootEpoch, spec.Computer.VMID)
+		}
+		release := h.r.AllowMoveStart(spec.Computer.ComputerID, spec.PlacementEpoch, spec.ImageSHA256, spec.BootEpoch)
 		defer release()
 		started, err := h.r.ResumeVMForDesktop(own.UserID, own.DesktopID)
 		if err != nil {

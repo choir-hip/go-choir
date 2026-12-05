@@ -146,9 +146,9 @@ func CheckStart(p Placement, site string) error {
 }
 
 // CheckAdmission is home's check before it mints. found is whether a placement
-// row exists. With an admission: the epoch must equal the placement's, the
-// site must be the placement's site, and the state must allow a start (placed,
-// or moving, whose source is still the owner). Without one, only a computer
+// row exists. With an admission: the epoch must equal the placement's, and
+// the admission's site, which is the site the start happens on, must be one
+// CheckStart allows: the placement's site when placed, its target when moving. Without one, only a computer
 // that has never moved (epoch 1) is served, so an issuer that predates the
 // fence still works during a deploy and none can mint for a moved computer.
 func CheckAdmission(p Placement, found bool, adm Admission) error {

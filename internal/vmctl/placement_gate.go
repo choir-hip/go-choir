@@ -285,12 +285,17 @@ func (r *OwnershipRegistry) SetHostGuard(f func(vmID string, admit func() (compu
 // here, after it has checked the image is the one that arrived. A deploy
 // refresh, a resolve, a recovery or an idle wake that finds the same row is
 // refused, so none can boot the pre-move image under the move.
-func (r *OwnershipRegistry) AllowMoveStart(computerID string, epoch int64, sha string) (release func()) {
+//
+// bootEpoch is the boot epoch the mover computed for this start, one above the
+// higher of the two hosts' last. A start made inside the window reserves at
+// least that, so the realization id and the credential idempotency key made
+// from it cannot repeat ones the other host used. Zero means none.
+func (r *OwnershipRegistry) AllowMoveStart(computerID string, epoch int64, sha string, bootEpoch int64) (release func()) {
 	r.mu.Lock()
 	if r.moveStarts == nil {
 		r.moveStarts = make(map[string]moveWindow)
 	}
-	r.moveStarts[computerID] = moveWindow{epoch: epoch, sha: sha}
+	r.moveStarts[computerID] = moveWindow{epoch: epoch, sha: sha, boot: bootEpoch}
 	r.mu.Unlock()
 	return func() {
 		r.mu.Lock()
@@ -325,6 +330,14 @@ func (r *OwnershipRegistry) checkMoverStart(p placement.Placement) error {
 	return nil
 }
 
+// moveBootFloor is the boot epoch floor of the mover's open window for
+// computerID, or zero when no window is open.
+func (r *OwnershipRegistry) moveBootFloor(computerID string) int64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.moveStarts[computerID].boot
+}
+
 // SetMoveStartVerifier installs the image rule of a start of a moving computer
 // (the home endpoint of a move installs it).
 func (r *OwnershipRegistry) SetMoveStartVerifier(f func(computerID string, epoch int64, sha string) error) {
@@ -334,8 +347,9 @@ func (r *OwnershipRegistry) SetMoveStartVerifier(f func(computerID string, epoch
 }
 
 // admissionFor is what vmctl, the placements' single writer and home's issuer,
-// admits for a start of computerID on this host: the epoch and the site of its
-// placement, read by the same gate that guards spawnClaimed. Every credential
+// admits for a start of computerID on this host: the epoch of its placement and
+// the site the start happens on (this host: the row's site when placed, its
+// target when moving), read by the same gate that guards spawnClaimed. Every credential
 // minted for the start (the tape capability envelope, the gateway bearer) is
 // bound to them and to nothing home reads at mint time, and home refuses a
 // mismatch. With no gate (development) nothing is admitted and nothing is
@@ -357,7 +371,17 @@ func (r *OwnershipRegistry) admissionFor(computerID string) (placement.Admission
 	if err != nil {
 		return placement.Admission{}, err
 	}
-	return placement.Admission{Present: true, Epoch: admitted.Epoch, Site: admitted.SiteID}, nil
+	// The admission names the site the START happens on. For a placed row that
+	// is the row's site. For a moving row it is the target: site_id still names
+	// the host the computer leaves, and the issuers check an admission with the
+	// same predicate the gate used (placement.CheckAdmission -> CheckStart),
+	// which refuses the source's name. Admit only passed a moving row whose
+	// target is this host, inside the mover's window.
+	site := admitted.SiteID
+	if admitted.State == placement.StateMoving {
+		site = admitted.TargetSiteID
+	}
+	return placement.Admission{Present: true, Epoch: admitted.Epoch, Site: site}, nil
 }
 
 // ensurePlacementFor places a computer that is about to boot for the first

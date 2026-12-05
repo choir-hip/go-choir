@@ -332,3 +332,78 @@ func TestStartPredicateIsTheSameForTheGateTheAdmissionAndHome(t *testing.T) {
 		}
 	}
 }
+
+// The way back of a move: the row still names the site the computer leaves
+// (site_id), says moving, and names home as the target. Home's start inside the
+// mover's window is admitted, and the admission it sends to the gateway and to
+// corpusd must name HOME, the site the start happens on: they check it with the
+// same predicate (CheckAdmission), which refuses the source's name. It named
+// the source on the first real move back (2026-12-05) and both refused, so home
+// could not start a computer that had come home.
+func TestTheAdmissionOfAStartOfAComputerMovingHomeNamesHome(t *testing.T) {
+	f := newPlacementFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	const id = "computer-coming-home"
+	if _, _, err := f.store.Ensure(ctx, id, placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id='node-a', state='moving', target_site_id=$2, epoch=4 WHERE computer_id=$1`, id, placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := placement.CheckStart(p, placement.HomeSiteID); err != nil {
+		t.Fatalf("the predicate itself refuses a start on the target: %v", err)
+	}
+	// Outside the mover's window nothing starts it here, with the image rule
+	// installed (so the refusal is the window's) ...
+	f.reg.SetMoveStartVerifier(func(string, int64, string) error { return nil })
+	if _, err := f.reg.admissionFor(id); err == nil || !strings.Contains(err.Error(), "only the move starts it here") {
+		t.Fatalf("outside the mover's window: %v", err)
+	}
+	// ... and a window for another epoch is not this move's.
+	stale := f.reg.AllowMoveStart(id, 3, "sha", 0)
+	if _, err := f.reg.admissionFor(id); err == nil {
+		t.Fatal("a window for epoch 3 admitted a start at epoch 4")
+	}
+	stale()
+	release := f.reg.AllowMoveStart(id, 4, "sha", 0)
+	defer func() {
+		release()
+		if _, err := f.reg.admissionFor(id); err == nil {
+			t.Fatal("the start is still admitted after the window closed")
+		}
+	}()
+	adm, err := f.reg.admissionFor(id)
+	if err != nil {
+		t.Fatalf("admissionFor inside the mover's window: %v", err)
+	}
+	if !adm.Present || adm.Epoch != 4 || adm.Site != placement.HomeSiteID {
+		t.Fatalf("admission = %+v, want epoch 4 on %s (the row: site %s, target %s)", adm, placement.HomeSiteID, p.SiteID, p.TargetSiteID)
+	}
+	if err := placement.CheckAdmission(p, true, adm); err != nil {
+		t.Fatalf("home's issuers refuse what vmctl admitted: %v", err)
+	}
+	// The issuers still refuse the source's name for the same row, and home
+	// admits nothing for a computer moving away from it.
+	if err := placement.CheckAdmission(p, true, placement.Admission{Present: true, Epoch: 4, Site: "node-a"}); err == nil {
+		t.Fatal("the issuers accept an admission naming the source of a moving row")
+	}
+	const away = "computer-going-away"
+	if _, _, err := f.store.Ensure(ctx, away, placement.HomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET state='moving', target_site_id='node-a', epoch=2 WHERE computer_id=$1`, away); err != nil {
+		t.Fatal(err)
+	}
+	leave := f.reg.AllowMoveStart(away, 2, "sha", 0)
+	defer leave()
+	if adm, err := f.reg.admissionFor(away); err == nil {
+		t.Fatalf("home admitted a start of a computer moving away from it: %+v", adm)
+	}
+}

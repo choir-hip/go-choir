@@ -366,3 +366,139 @@ func TestAVMTheManagerHoldsAsStoppedIsNotUpButAProcessStillIs(t *testing.T) {
 		t.Fatal("an unreadable process table must be unknown")
 	}
 }
+
+// A computer that comes home was booted on the site at boot epochs home never
+// counted (the mover takes the higher of the two hosts' and adds one). Home's
+// start for the move reserves the epoch the mover names: the realization id and
+// the credential's idempotency key are made from it, and a number the site
+// already used would replay the site's credential or be refused. On the first
+// real move back home's own counter gave exactly the site's number (2026-12-05).
+// The ownership's own epoch moves only when a boot answers, and a start outside
+// the mover's window is not affected.
+func TestHomesStartForAMoveBootsAtTheEpochTheMoverNames(t *testing.T) {
+	f, _, c, user, _ := homeHostFixture(t)
+	h := &homeHost{r: f.reg}
+	before := f.reg.GetOwnership(user).Epoch
+	want := before + 7 // as if the site had booted it six times since
+	spec := StartSpec{Computer: c, PlacementEpoch: 1, Site: placement.HomeSiteID, BootEpoch: want}
+	lastBoot := func() (VMManagerConfig, int) {
+		f.mgr.mu.Lock()
+		defer f.mgr.mu.Unlock()
+		if len(f.mgr.boots) == 0 {
+			return VMManagerConfig{}, 0
+		}
+		return f.mgr.boots[len(f.mgr.boots)-1], len(f.mgr.boots)
+	}
+
+	// Not a boot epoch: nothing is reserved, nothing boots, nothing changes.
+	_, n0 := lastBoot()
+	for _, bad := range []int64{0, -3, moveBootFloorBound, moveBootFloorBound + 1} {
+		s := spec
+		s.BootEpoch = bad
+		if _, err := h.boot(s)(); err == nil {
+			t.Fatalf("a start naming boot epoch %d was accepted", bad)
+		}
+	}
+	if _, n := lastBoot(); n != n0 {
+		t.Fatal("a refused start booted something")
+	}
+	if got := f.reg.GetOwnership(user).Epoch; got != before {
+		t.Fatalf("a refused start moved the ownership's epoch from %d to %d", before, got)
+	}
+
+	// A boot that fails leaves the ownership's epoch where it was.
+	f.mgr.mu.Lock()
+	f.mgr.bootError = errors.New("the boot failed")
+	f.mgr.mu.Unlock()
+	if _, err := h.boot(spec)(); err == nil {
+		t.Fatal("a failed boot was reported as a start")
+	}
+	if got := f.reg.GetOwnership(user).Epoch; got != before {
+		t.Fatalf("a failed boot moved the ownership's epoch from %d to %d", before, got)
+	}
+	if f.reg.moveBootFloor(c.ComputerID) != 0 {
+		t.Fatal("the mover's window stayed open after its start returned")
+	}
+	f.mgr.mu.Lock()
+	f.mgr.bootError = nil
+	f.mgr.mu.Unlock()
+
+	// The start asks the manager for the mover's epoch or above (the failed
+	// attempt reserved `want`, so this one is above it), with its realization id.
+	if _, err := h.boot(spec)(); err != nil {
+		t.Fatalf("home's start for the move: %v", err)
+	}
+	cfg, _ := lastBoot()
+	if cfg.VMID != c.VMID || cfg.Epoch <= want {
+		t.Fatalf("home booted %s at epoch %d; the mover named %d and one attempt had used it (home's own last was %d)", cfg.VMID, cfg.Epoch, want, before)
+	}
+	if cfg.RealizationID != realizationIDFor(c.VMID, cfg.Epoch) {
+		t.Fatalf("realization id %q is not the one of epoch %d", cfg.RealizationID, cfg.Epoch)
+	}
+}
+
+// The floor belongs to the mover's window: a reservation after the window
+// closed, with nothing reserved inside it, starts from the ownership's own epoch.
+func TestTheBootFloorAppliesOnlyInsideTheMoversWindow(t *testing.T) {
+	f, _, c, user, _ := homeHostFixture(t)
+	own := *f.reg.GetOwnership(user)
+	// Opened and closed with no reservation: no floor is left behind.
+	release := f.reg.AllowMoveStart(c.ComputerID, 1, "sha", own.Epoch+50)
+	release()
+	out, err := f.reg.reserveFreshVMConfig(&own, "", f.reg.vmManager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Epoch >= own.Epoch+50 {
+		t.Fatalf("after the window closed the reservation is %d: the floor %d outlived its window", out.Epoch, own.Epoch+50)
+	}
+	// Inside a window the reservation is the floor.
+	release = f.reg.AllowMoveStart(c.ComputerID, 1, "sha", out.Epoch+50)
+	in, err := f.reg.reserveFreshVMConfig(&own, "", f.reg.vmManager)
+	release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Epoch != out.Epoch+50 {
+		t.Fatalf("inside the window the reservation is %d, want %d", in.Epoch, out.Epoch+50)
+	}
+	// A floor below the ownership's own next epoch lowers nothing.
+	own.Epoch = in.Epoch + 10
+	release = f.reg.AllowMoveStart(c.ComputerID, 1, "sha", 2)
+	defer release()
+	low, err := f.reg.reserveFreshVMConfig(&own, "", f.reg.vmManager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if low.Epoch != own.Epoch+1 {
+		t.Fatalf("a low floor gave %d, want %d", low.Epoch, own.Epoch+1)
+	}
+}
+
+// A start the gate refuses reserves nothing: no boot epoch, and so no floor.
+func TestAStartThePlacementGateRefusesReservesNoBootEpoch(t *testing.T) {
+	f, _, c, user, _ := homeHostFixture(t)
+	f.reg.SetCorpusdURL("http://127.0.0.1:1")
+	own := *f.reg.GetOwnership(user)
+	ctx := context.Background()
+	if _, err := f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id='node-a' WHERE computer_id=$1`, c.ComputerID); err != nil {
+		t.Fatal(err)
+	}
+	f.mgr.mu.Lock()
+	before := f.mgr.reservedEpochs[own.VMID]
+	f.mgr.mu.Unlock()
+	release := f.reg.AllowMoveStart(c.ComputerID, 9, "sha", own.Epoch+50)
+	defer release()
+	if _, err := f.reg.reserveFreshVMConfig(&own, "", f.reg.vmManager); err == nil {
+		t.Fatal("a start of a computer placed on another site was given a boot epoch")
+	}
+	f.mgr.mu.Lock()
+	after := f.mgr.reservedEpochs[own.VMID]
+	f.mgr.mu.Unlock()
+	if after != before {
+		t.Fatalf("the refused start moved the manager's boot epoch from %d to %d", before, after)
+	}
+}
