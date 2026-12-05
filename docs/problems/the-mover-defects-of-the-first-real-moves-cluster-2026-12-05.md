@@ -41,10 +41,15 @@ four were first run by a computer that mattered.
   needs, so an adapter cannot lack it. The same rule for the next method.
 - **Read for size before the paper:** every bound in the mover was read
   against a 128 GiB image for this record. The one that failed is fixed here.
-  What remains is time, not correctness: the paper would be down about 35 to
-  45 minutes (two source hashes of about six minutes each, the copy, the
-  target's hash). A sparse-aware hash and copy would cut that and is not
-  built.
+  What remains is time, not correctness. The copy skips empty chunks, so
+  its time follows the data in the image, not its size: 345 s for an image
+  holding 4 GiB, 673 s and 735 s for one holding 24 GiB (about 35 MB/s of
+  real data). The paper's image holds 82 GiB, so its copy is about 40
+  minutes, and with two source hashes and the target's hash (about six
+  minutes each) the paper would be down about an hour. An earlier estimate
+  in this record of 35 to 45 minutes compared two different computers. A
+  faster copy (larger chunks, or a stream) and a sparse-aware hash would cut
+  that; neither is built.
 - **The two open members** stay open by choice: neither can lose data, both
   have a known way out, and the paper boots in 30 s (so a hung start is
   unlikely). They are fixed before a warm move is attempted.
