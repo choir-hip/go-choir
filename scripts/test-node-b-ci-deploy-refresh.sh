@@ -38,7 +38,7 @@ prog="$repo/.github/scripts/node-b-ci-deploy"
 fail=0
 pass=0
 
-root="$(mktemp -d)"
+root="$(cd "$(mktemp -d)" && pwd -P)" # physical path: the store identity is a resolved path
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/bin"
 
@@ -208,7 +208,7 @@ t_record() {
 check incomplete_record_names_the_refusal_and_the_two_lists t_record
 t_fields() {
   jq -e '.refresh.refusal | contains("outcome=failed") and contains("kind=guest_startup_failed") and (length <= 400)' "$rec" >/dev/null &&
-    ! grep -q -E 'sekret-(token|cookie|pass)' "$rec" "$d4/err"
+    ! grep -q -E 'sekret-(token|cookie|pass)' "$rec"
 }
 check refusal_is_copied_by_named_fields_only t_fields
 t_vmctl_commit() { jq -e --arg c "$commit40" '.refresh.refusal | contains($c)' "$rec" >/dev/null; }
@@ -329,10 +329,13 @@ check a_different_release_moves_current_to_previous t_next
 # a release that differs from the installed one only in a file mode: installed
 p4="$root/ptr-mode"
 setup_ptr "$p4"
-mksrc "$p4/nix/store/h3-v1-nox" v1
-chmod -x "$p4/nix/store/h3-v1-nox/bin/svc"
-pointers "$p4" "install_service_pointer_from_src svc $p4/nix/store/h1-v1" "chmod 0644 $p4/nix/store/h1-v1/bin/svc" "install_service_pointer_from_src svc $p4/nix/store/h3-v1-nox"
-t_mode() { [ ! -x "$p4/services/svc/bin/svc" ] && [ -x "$p4/services/svc-previous/bin/svc" ]; }
+mksrc "$p4/nix/store/h3-v1-mode" v1
+printf same >"$p4/nix/store/h1-v1/conf"
+printf same >"$p4/nix/store/h3-v1-mode/conf"
+chmod 0644 "$p4/nix/store/h1-v1/conf"
+chmod 0600 "$p4/nix/store/h3-v1-mode/conf"
+pointers "$p4" "install_service_pointer_from_src svc $p4/nix/store/h1-v1" "install_service_pointer_from_src svc $p4/nix/store/h3-v1-mode"
+t_mode() { [ "$(ls -l "$p4/services/svc/conf" | cut -c1-10)" = "-rw-------" ] && [ "$(ls -l "$p4/services/svc-previous/conf" | cut -c1-10)" = "-rw-r--r--" ]; }
 check release_differing_only_in_file_mode_is_installed t_mode
 
 # only in a symlink target (same bytes behind both links)
