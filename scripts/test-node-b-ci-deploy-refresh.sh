@@ -31,6 +31,11 @@
 #       commit ids were blanked out of the text a reader needs
 #   no_body_file_still_records_the_computer, an_aborted_subshell_still_records_the_computer
 #   exit_trap_removes_the_refresh_temp_files
+# Review round 2, written before the third change: the record carries no free
+# text from the controller (typed fields, http status, fixed message names and
+# commit ids only); the install marker is a sibling file of the pointer, never
+# inside the installed directory; the exit trap is safe before the refresh
+# stage and when the shell pid is unset.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
@@ -110,7 +115,10 @@ case "$url" in
     [ -n "$out" ] && [ -f "$STUB/forced-body-$user" ] && cp "$STUB/forced-body-$user" "$out"
     [ -n "$fmt" ] && printf '%s' "$(cat "$STUB/forced-code-$user" 2>/dev/null || echo 200)"
     exit 0 ;;
-  */health) exit 22 ;;
+  */health)
+    u=${url%/health}; u=${u##*/}
+    if [ -f "$STUB/health-$u" ]; then printf '{"build":{"commit":"%s"}}' "$(cat "$STUB/health-$u")"; exit 0; fi
+    exit 22 ;;
   *) [ -n "$out" ] && : >"$out"; [ -n "$fmt" ] && printf '404'; exit 0 ;;
 esac
 FAKE_EOF
@@ -188,33 +196,34 @@ t_ok() {
 check all_success_path_is_unchanged t_ok
 
 # --- the incomplete record -------------------------------------------------
-# a long reason (bounded), and credentials planted in fields that are not
-# named for display, in headers-shaped text and after a semicolon
+# The record carries no free text from the controller: only outcome,
+# reason_code, code and kind that match ^[A-Za-z0-9_.:-]{1,60}$, the http
+# status as a number, and for the script's own messages a fixed message name
+# plus commit ids. Here the free-text fields hold a bearer token, a signed
+# url and user:pass@host, and "code" holds a space and a quote.
 long=$(printf 'x%.0s' $(seq 1 1500))
 commit40=89abcdef0123456789abcdef0123456789abcdef
 d4="$root/record"
 new_case "$d4"
 add_computer "$d4" ua 200 "$ok_body"
-add_computer "$d4" ub 409 "{\"outcome\":\"failed\",\"reason\":\"guest_startup_failed: kind field count mismatch at $commit40 $long\",\"kind\":\"guest_startup_failed\",\"refusal\":{\"authorization\":\"Bearer sekret-token-123\",\"cookie\":\"a=1; session=sekret-cookie-456\"},\"witness\":\"user:sekret-pass-789@host\"}"
+add_computer "$d4" ub 409 "{\"outcome\":\"failed\",\"reason_code\":\"ok_code\",\"code\":\"bad code\\\"x\",\"kind\":\"guest_startup_failed\",\"reason\":\"mismatch at $commit40 Authorization: Bearer sekret-token-123 https://h.example/x?sig=sekret-sig-999&Expires=1 $long\",\"error\":\"dial user:sekret-pass-789@10.0.0.9 cookie a=1; session=sekret-cookie-456\",\"refusal\":{\"authorization\":\"Bearer sekret-token-124\"},\"witness\":\"sekret-witness-5\"}"
 add_computer "$d4" uc 200 "$ok_body"
 finish_plan "$d4"
 run_refresh "$d4"
 rec="$d4/failures/7-1.json"
 t_record() {
-  [ -f "$rec" ] &&
-    jq -e '.status == "incomplete" and .refresh.stopped_at == "vm-ub" and (.refresh.refreshed == ["vm-ua"]) and (.refresh.not_asked == ["vm-uc"]) and (.refresh.refusal | contains("kind field count mismatch")) and (.refresh.refusal | length <= 400)' "$rec" >/dev/null &&
-    ! grep -q -E 'sekret-(token|cookie|pass)' "$rec"
+  [ -f "$rec" ] && jq -e . "$rec" >/dev/null &&
+    jq -e '.status == "incomplete" and .refresh.stopped_at == "vm-ub" and (.refresh.refreshed == ["vm-ua"]) and (.refresh.not_asked == ["vm-uc"])' "$rec" >/dev/null
 }
 check incomplete_record_names_the_refusal_and_the_two_lists t_record
 t_fields() {
-  jq -e '.refresh.refusal | contains("outcome=failed") and contains("kind=guest_startup_failed") and (length <= 400)' "$rec" >/dev/null &&
-    ! grep -q -E 'sekret-(token|cookie|pass)' "$rec"
+  jq -e '.refresh.refusal == {http_status: 409, outcome: "failed", reason_code: "ok_code", code: null, kind: "guest_startup_failed", message: null, commits: []}' "$rec" >/dev/null
 }
-check refusal_is_copied_by_named_fields_only t_fields
-t_vmctl_commit() { jq -e --arg c "$commit40" '.refresh.refusal | contains($c)' "$rec" >/dev/null; }
-check commit_ids_survive_in_vmctl_reason t_vmctl_commit
+check refusal_is_selected_and_a_bad_code_is_dropped t_fields
+t_notrace() { ! grep -q -E 'sekret|Bearer|Expires|10\.0\.0\.9|xxxxxxxx|'"$commit40" "$rec"; }
+check free_text_from_vmctl_never_reaches_the_record t_notrace
 
-# the script's own mismatch message is written as is, with the commit ids
+# the script's own mismatch: a fixed message name and the two commit ids
 d5="$root/mismatch"
 new_case "$d5"
 add_computer "$d5" ua 200 "$ok_body"
@@ -222,12 +231,13 @@ add_computer "$d5" ub 200 "$ok_body"
 add_computer "$d5" uc 200 "$ok_body"
 finish_plan "$d5"
 echo fail >"$d5/wait-vm-ub"
+printf '%s' fedcba9876543210fedcba9876543210fedcba98 >"$d5/health-ub"
 run_refresh "$d5"
 t_mismatch() {
   [ "$(cat "$d5/status")" != 0 ] &&
-    jq -e '.refresh.stopped_at == "vm-ub" and (.refresh.refusal | contains("0123456789abcdef0123456789abcdef01234567")) and (.refresh.not_asked == ["vm-uc"]) and (.refresh.refreshed == ["vm-ua"])' "$d5/failures/7-1.json" >/dev/null
+    jq -e '.refresh.stopped_at == "vm-ub" and .refresh.refusal.message == "served_commit_mismatch" and (.refresh.refusal.commits | sort) == ["0123456789abcdef0123456789abcdef01234567","fedcba9876543210fedcba9876543210fedcba98"] and (.refresh.not_asked == ["vm-uc"]) and (.refresh.refreshed == ["vm-ua"])' "$d5/failures/7-1.json" >/dev/null
 }
-check commit_ids_survive_in_a_mismatch_message t_mismatch
+check commit_ids_of_a_mismatch_reach_the_record t_mismatch
 
 # a forced refresh (manual dispatch) that fails with no body at all
 d6="$root/nobody"
@@ -239,7 +249,7 @@ printf 500 >"$d6/forced-code-ua"
 run_refresh "$d6" true
 t_nobody() {
   [ "$(cat "$d6/status")" != 0 ] && [ "$(tr '\n' ' ' <"$d6/asked")" = "ua forced-ua " ] &&
-    jq -e '.refresh.stopped_at == "vm-ua" and (.refresh.refusal | length > 0) and (.refresh.not_asked == ["vm-ub"])' "$d6/failures/7-1.json" >/dev/null
+    jq -e '.refresh.stopped_at == "vm-ua" and .refresh.refusal.http_status == 500 and (.refresh.not_asked == ["vm-ub"])' "$d6/failures/7-1.json" >/dev/null
 }
 check no_body_file_still_records_the_computer t_nobody
 
@@ -253,7 +263,7 @@ echo abort >"$d7/wait-vm-ua"
 run_refresh "$d7"
 t_abort() {
   [ "$(cat "$d7/status")" != 0 ] && [ "$(tr '\n' ' ' <"$d7/asked")" = "ua " ] &&
-    jq -e '.refresh.stopped_at == "vm-ua" and (.refresh.refusal | contains("no refusal text")) and (.refresh.not_asked == ["vm-ub"])' "$d7/failures/7-1.json" >/dev/null
+    jq -e '.refresh.stopped_at == "vm-ua" and .refresh.refusal.message == "no_refusal_captured" and (.refresh.not_asked == ["vm-ub"])' "$d7/failures/7-1.json" >/dev/null
 }
 check an_aborted_subshell_still_records_the_computer t_abort
 
@@ -264,6 +274,32 @@ t_trap() {
     grep -q 'go-choir-deploy-refresh' "$d7/at-diagnostics" && ! ls "$d7/tmp" | grep -q 'go-choir-deploy-refresh'
 }
 check exit_trap_removes_the_refresh_temp_files t_trap
+
+# --- an exit before the refresh stage ----------------------------------------
+early() { # early <dir> <with-pid:yes|no>
+  local d="$1"
+  new_case "$d"
+  : >"$d/tmp/go-choir-deploy-refresh.keep"
+  {
+    echo 'set -euo pipefail'
+    echo "DEPLOY_COMMIT=cafe1234 DEPLOY_RUN_ID=7 DEPLOY_RUN_ATTEMPT=1 receipt_artifacts={} deploy_completed=false"
+    [ "$2" = yes ] && echo 'deploy_shell_pid=$BASHPID'
+    sed -e "s#/var/lib/go-choir/deploy-failures#$d/failures#g" "$root/record.sh"
+    echo 'exit 5'
+  } >"$d/harness.sh"
+  bash "$d/harness.sh" >"$d/out" 2>"$d/err"
+  echo $? >"$d/status"
+}
+early "$root/early1" yes
+early "$root/early2" no
+t_early() {
+  local d
+  for d in "$root/early1" "$root/early2"; do
+    [ "$(cat "$d/status")" = 5 ] && ! grep -q -i 'unbound' "$d/err" &&
+      [ -f "$d/failures/7-1.json" ] && [ -f "$d/tmp/go-choir-deploy-refresh.keep" ] || return 1
+  done
+}
+check exit_before_the_refresh_stage_is_safe t_early
 
 # --- pointer installs ------------------------------------------------------
 # Releases live under a fake Nix store inside the test directory, so the
@@ -302,6 +338,12 @@ both() { # both <src>: the two installs of one release
 fe() { cat "$1/www/$2/index.html"; }
 sv() { grep -o 'v[0-9]' "$1/services/$2/bin/svc"; }
 
+same_layout() { # same_layout <src> <installed>: file list and every mode equal
+  [ "$(cd "$1" && find . | sort | while read -r f; do printf '%s %s\n' "$f" "$(ls -ld "$f" | cut -c1-10)"; done)" = \
+    "$(cd "$2" && find . | sort | while read -r f; do printf '%s %s\n' "$f" "$(ls -ld "$f" | cut -c1-10)"; done)" ]
+}
+inode() { ls -di "$1" | awk '{print $1}'; }
+
 p1="$root/ptr-first"
 setup_ptr "$p1"
 pointers "$p1" "$(both "$p1/nix/store/h1-v1")"
@@ -310,15 +352,22 @@ t_first() {
     [ "$(sv "$p1" svc)" = v1 ] && [ "$(sv "$p1" svc-previous)" = v0 ]
 }
 check first_install_still_moves_current_to_previous t_first
+t_layout() {
+  same_layout "$p1/nix/store/h1-v1" "$p1/www/frontend-current" && same_layout "$p1/nix/store/h1-v1" "$p1/services/svc" &&
+    [ -f "$p1/www/frontend-current.installed-from" ] && [ -f "$p1/services/svc.installed-from" ]
+}
+check installed_directory_equals_the_source_and_the_marker_is_a_sibling t_layout
 
 p2="$root/ptr-rerun"
 setup_ptr "$p2"
-pointers "$p2" "$(both "$p2/nix/store/h1-v1")" "$(both "$p2/nix/store/h1-v1")"
+pointers "$p2" "$(both "$p2/nix/store/h1-v1")" "$(both "$p2/nix/store/h2-v2")" "$(both "$p2/nix/store/h2-v2")"
 t_rerun() {
-  [ "$(fe "$p2" frontend-current)" = v1 ] && [ "$(fe "$p2" frontend-previous)" = v0 ] &&
-    [ "$(sv "$p2" svc)" = v1 ] && [ "$(sv "$p2" svc-previous)" = v0 ]
+  [ "$(fe "$p2" frontend-current)" = v2 ] && [ "$(fe "$p2" frontend-previous)" = v1 ] &&
+    [ "$(sv "$p2" svc)" = v2 ] && [ "$(sv "$p2" svc-previous)" = v1 ] &&
+    grep -q 'h1-v1' "$p2/services/svc-previous.installed-from" && grep -q 'h2-v2' "$p2/services/svc.installed-from" &&
+    grep -q 'h1-v1' "$p2/www/frontend-previous.installed-from"
 }
-check rerun_keeps_the_previous_pointers t_rerun
+check rerun_keeps_the_previous_pointers_and_their_marker t_rerun
 
 p3="$root/ptr-next"
 setup_ptr "$p3"
@@ -326,7 +375,7 @@ pointers "$p3" "$(both "$p3/nix/store/h1-v1")" "$(both "$p3/nix/store/h2-v2")"
 t_next() { [ "$(fe "$p3" frontend-previous)" = v1 ] && [ "$(sv "$p3" svc-previous)" = v1 ] && [ "$(sv "$p3" svc)" = v2 ]; }
 check a_different_release_moves_current_to_previous t_next
 
-# a release that differs from the installed one only in a file mode: installed
+# only a file mode differs: a different store path, installed
 p4="$root/ptr-mode"
 setup_ptr "$p4"
 mksrc "$p4/nix/store/h3-v1-mode" v1
@@ -338,36 +387,58 @@ pointers "$p4" "install_service_pointer_from_src svc $p4/nix/store/h1-v1" "insta
 t_mode() { [ "$(ls -l "$p4/services/svc/conf" | cut -c1-10)" = "-rw-------" ] && [ "$(ls -l "$p4/services/svc-previous/conf" | cut -c1-10)" = "-rw-r--r--" ]; }
 check release_differing_only_in_file_mode_is_installed t_mode
 
-# only in a symlink target (same bytes behind both links)
+# only a symlink target differs
 p5="$root/ptr-link"
 setup_ptr "$p5"
 for r in h1-v1 h4-link; do
   mksrc "$p5/nix/store/$r" v1
+  printf same >"$p5/nix/store/$r/ta"
+  printf same >"$p5/nix/store/$r/tb"
 done
-printf same >"$p5/nix/store/h1-v1/ta"
-printf same >"$p5/nix/store/h1-v1/tb"
-printf same >"$p5/nix/store/h4-link/ta"
-printf same >"$p5/nix/store/h4-link/tb"
 ln -s ta "$p5/nix/store/h1-v1/assets/link"
 ln -s tb "$p5/nix/store/h4-link/assets/link"
 pointers "$p5" "install_frontend_pointer $p5/nix/store/h1-v1" "install_frontend_pointer $p5/nix/store/h4-link"
 t_link() { [ "$(readlink "$p5/www/frontend-current/assets/link")" = tb ] && [ "$(readlink "$p5/www/frontend-previous/assets/link")" = ta ]; }
 check release_differing_only_in_symlink_target_is_installed t_link
 
-# no marker, an unreadable one, or one naming another release: install
+# doubt installs: no marker, an unreadable one, one naming another path, one
+# whose directory was swapped by hand, one planted inside the source
+reinstall_previous_is_v1() { [ "$(fe "$1" frontend-previous)" = v1 ] && [ "$(sv "$1" svc-previous)" = v1 ]; }
+doubt() { # doubt <dir> <setup step>: v1 installed, a v2-marked prior state, then v1 again
+  setup_ptr "$1"
+  pointers "$1" "$(both "$1/nix/store/h1-v1")" "$2" "printf old >$1/www/frontend-previous/index.html; printf '#!/bin/sh\n# old\n' >$1/services/svc-previous/bin/svc" "$(both "$1/nix/store/h1-v1")"
+}
 p6="$root/ptr-nomarker"
-setup_ptr "$p6"
-pointers "$p6" "$(both "$p6/nix/store/h1-v1")" "rm -f $p6/www/frontend-current/.choir-installed-from $p6/services/svc/.choir-installed-from" "echo MARK-GONE" "printf old >$p6/www/frontend-previous/index.html" "$(both "$p6/nix/store/h1-v1")"
-t_nomarker() { [ "$(fe "$p6" frontend-previous)" = v1 ] && [ "$(sv "$p6" svc-previous)" = v1 ]; }
-check missing_marker_installs t_nomarker
+doubt "$p6" "rm -f $p6/www/frontend-current.installed-from $p6/services/svc.installed-from"
+check missing_marker_installs reinstall_previous_is_v1 "$p6"
 
 p7="$root/ptr-badmarker"
-setup_ptr "$p7"
-pointers "$p7" "$(both "$p7/nix/store/h1-v1")" "rm -f $p7/www/frontend-current/.choir-installed-from $p7/services/svc/.choir-installed-from" "mkdir $p7/www/frontend-current/.choir-installed-from $p7/services/svc/.choir-installed-from" "$(both "$p7/nix/store/h1-v1")"
-t_badmarker() { [ "$(fe "$p7" frontend-previous)" = v1 ] && [ "$(sv "$p7" svc-previous)" = v1 ]; }
-check unreadable_marker_installs t_badmarker
+doubt "$p7" "rm -f $p7/www/frontend-current.installed-from $p7/services/svc.installed-from; mkdir $p7/www/frontend-current.installed-from $p7/services/svc.installed-from"
+check unreadable_marker_installs reinstall_previous_is_v1 "$p7"
 
-# a source that does not resolve into the store has no identity: install
+p9="$root/ptr-stale"
+doubt "$p9" "printf '/nix/store/other\n1\n' >$p9/www/frontend-current.installed-from; printf '/nix/store/other\n1\n' >$p9/services/svc.installed-from"
+check a_stale_marker_naming_another_path_installs reinstall_previous_is_v1 "$p9"
+
+p10="$root/ptr-swapped"
+doubt "$p10" "cp -a $p10/www/frontend-current $p10/www/swap && rm -rf $p10/www/frontend-current && mv $p10/www/swap $p10/www/frontend-current; cp -a $p10/services/svc $p10/services/swap && rm -rf $p10/services/svc && mv $p10/services/swap $p10/services/svc"
+check a_directory_swapped_by_hand_installs reinstall_previous_is_v1 "$p10"
+
+p11="$root/ptr-planted"
+setup_ptr "$p11"
+printf '%s\n' "$p11/nix/store/h1-v1" >"$p11/www/frontend-current/.choir-installed-from"
+printf '%s\n' "$p11/nix/store/h1-v1" >"$p11/services/svc/.choir-installed-from"
+pointers "$p11" "$(both "$p11/nix/store/h1-v1")"
+t_planted() { [ "$(fe "$p11" frontend-previous)" = v0 ] && [ "$(sv "$p11" svc-previous)" = v0 ]; }
+check a_marker_planted_inside_the_directory_is_ignored t_planted
+
+# a marker that cannot be written leaves none behind, so the next run installs
+p12="$root/ptr-nowrite"
+setup_ptr "$p12"
+pointers "$p12" "$(both "$p12/nix/store/h1-v1")" "mkdir $p12/www/frontend-current.installed-from.tmp $p12/services/svc.installed-from.tmp" "$(both "$p12/nix/store/h2-v2")"
+t_nowrite() { [ ! -e "$p12/www/frontend-current.installed-from" ] && [ ! -e "$p12/services/svc.installed-from" ] && [ "$(sv "$p12" svc)" = v2 ]; }
+check a_failed_marker_write_removes_the_stale_marker t_nowrite
+
 p8="$root/ptr-nostore"
 setup_ptr "$p8"
 mksrc "$p8/loose" v1
