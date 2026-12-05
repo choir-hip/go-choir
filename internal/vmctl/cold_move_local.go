@@ -55,6 +55,28 @@ func (e *LocalEndpoint) Status(ctx context.Context, c MoveComputer, epoch int64)
 	if own := e.host.ownership(c.VMID); own != nil && own.Epoch > st.BootEpoch {
 		st.BootEpoch = own.Epoch
 	}
+	// The mover adds one to the highest boot epoch either host reports. Home
+	// reserves an epoch for every start it tries, and a start that is refused
+	// after the reservation (a held computer the always-on policy tries) leaves
+	// it behind with a credential already issued for it, so the last BOOTED
+	// epoch is not enough: report the highest ever reserved. A manager that
+	// cannot say makes the status an error; a guess could repeat a number.
+	e.Registry.mu.RLock()
+	mgr := e.Registry.vmManager
+	e.Registry.mu.RUnlock()
+	if mgr != nil {
+		reader, ok := mgr.(storedBootEpochReader)
+		if !ok {
+			return st, fmt.Errorf("this host's VM manager cannot say which boot epochs it reserved for %s", c.VMID)
+		}
+		stored, err := reader.StoredBootEpoch(c.VMID)
+		if err != nil {
+			return st, fmt.Errorf("the boot epochs reserved for %s cannot be read: %w", c.VMID, err)
+		}
+		if stored > st.BootEpoch {
+			st.BootEpoch = stored
+		}
+	}
 	return st, nil
 }
 
@@ -111,9 +133,32 @@ func RegistryComputers(r *OwnershipRegistry) func(ctx context.Context, computerI
 	}
 }
 
+// storedBootEpochReader is a manager that can say the highest boot epoch it has
+// durably reserved for a VM (zero when none).
+type storedBootEpochReader interface {
+	StoredBootEpoch(vmID string) (int64, error)
+}
+
 // RegistryMinter mints, for a remote start, with the registry's gateway and
 // corpusd, for the admission the mover names (not the registry's own site).
 type RegistryMinter struct{ Registry *OwnershipRegistry }
+
+// ReserveBoot durably reserves, in home's VM manager, a boot epoch of at least
+// minimum for a start the mover makes on another host, and answers the epoch
+// reserved. Home's own starts reserve through the same manager, so none can
+// take the number between the mover's reading and its mint, and the credential
+// key made from it is new.
+func (m RegistryMinter) ReserveBoot(ctx context.Context, c MoveComputer, minimum int64) (int64, error) {
+	m.Registry.mu.RLock()
+	mgr := m.Registry.vmManager
+	m.Registry.mu.RUnlock()
+	if mgr == nil {
+		return 0, errors.New("home has no VM manager: no boot epoch can be reserved")
+	}
+	return mgr.ReserveBootEpoch(c.VMID, minimum)
+}
+
+var _ bootReserver = RegistryMinter{}
 
 func (m RegistryMinter) Mint(ctx context.Context, c MoveComputer, bootEpoch int64, adm placement.Admission) (string, string, error) {
 	r := m.Registry
@@ -128,7 +173,12 @@ func (m RegistryMinter) Mint(ctx context.Context, c MoveComputer, bootEpoch int6
 	if gw == "" {
 		return "", "", errors.New("the gateway issued no bearer for the admission")
 	}
-	env := issueComputerCredentialEnvelopeAdmitted(corpusdURL, c.ComputerID, realization, fmt.Sprintf("guest-credential:%s:%d", realization, bootEpoch), adm)
+	// The issuer replays a same-key request with the envelope it first issued,
+	// whatever admission the replayed request names. The key carries the
+	// placement epoch so a start under this epoch can never be handed an
+	// envelope issued under another (it was, on 2026-12-05).
+	key := fmt.Sprintf("guest-credential:%s:%d:placement-%d", realization, bootEpoch, adm.Epoch)
+	env := issueComputerCredentialEnvelopeAdmitted(corpusdURL, c.ComputerID, realization, key, adm)
 	if env == "" {
 		return "", "", errors.New("corpusd issued no credential envelope for the admission")
 	}

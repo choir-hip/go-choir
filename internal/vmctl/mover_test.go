@@ -152,9 +152,28 @@ func (h *fakeHomeHost) Supersede(ctx context.Context, c MoveComputer, e int64) e
 }
 
 type recordingMinter struct {
-	mu   sync.Mutex
-	adms []placement.Admission
-	fail error
+	mu    sync.Mutex
+	adms  []placement.Admission
+	boots []int64
+	fail  error
+}
+
+// reservingMinter is a minter that reserves at home, as RegistryMinter does:
+// taken is the highest epoch home already reserved.
+type reservingMinter struct {
+	recordingMinter
+	taken int64
+}
+
+func (m *reservingMinter) ReserveBoot(ctx context.Context, c MoveComputer, minimum int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.taken + 1
+	if next < minimum {
+		next = minimum
+	}
+	m.taken = next
+	return next, nil
 }
 
 func (m *recordingMinter) Mint(ctx context.Context, c MoveComputer, boot int64, adm placement.Admission) (string, string, error) {
@@ -164,6 +183,7 @@ func (m *recordingMinter) Mint(ctx context.Context, c MoveComputer, boot int64, 
 		return "", "", m.fail
 	}
 	m.adms = append(m.adms, adm)
+	m.boots = append(m.boots, boot)
 	return fmt.Sprintf("gw-%d", adm.Epoch), fmt.Sprintf("env-%d", adm.Epoch), nil
 }
 

@@ -56,7 +56,15 @@ start, and it needed a computer in real use to show.
 
 ## Remaining error
 
-- The fix for 1 is in review; 2 and 3 are recorded and not yet fixed. Until
+- The fix for 1: home's status reports the highest boot epoch ever reserved
+  (read without the boot lock; the epoch file is now replaced by a synced
+  rename), the mover reserves its boot epoch in home's manager before it
+  mints, and the mover's credential key carries the placement epoch. Three
+  review readings. Left open by the reviewers, not blocking: a minter that is
+  not home's own would skip the reservation (the production one is pinned at
+  compile time); home's own start key does not carry the placement epoch; the
+  reservation does not honour cancellation.
+- 2 and 3 are recorded and not yet fixed. Until
   3 is fixed the operator's exit from a start that hangs on a site is to
   restart the site's controller (it re-adopts healthy guests), then abandon.
 - No always-on computer moves again until the fix for 1 is deployed.

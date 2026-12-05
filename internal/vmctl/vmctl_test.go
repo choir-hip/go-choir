@@ -2029,6 +2029,12 @@ func (m *mockVMManager) ReserveBootEpoch(vmID string, minimum int64) (int64, err
 	return next, nil
 }
 
+func (m *mockVMManager) StoredBootEpoch(vmID string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reservedEpochs[vmID], nil
+}
+
 func (m *mockVMManager) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
 	m.mu.Lock()
 	m.boots = append(m.boots, cfg)

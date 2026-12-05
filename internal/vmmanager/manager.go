@@ -954,6 +954,24 @@ func (m *Manager) ReserveBootEpoch(vmID string, minimum int64) (int64, error) {
 	return next, nil
 }
 
+// StoredBootEpoch is the highest boot epoch durably reserved for a VM, zero
+// when none was. It reserves nothing and takes no lock (a boot holds the VM's
+// operation lock for as long as it runs): the epoch file is replaced by a
+// rename (saveEpoch), so a read sees the old number or the new one.
+func (m *Manager) StoredBootEpoch(vmID string) (int64, error) {
+	if strings.TrimSpace(vmID) == "" {
+		return 0, fmt.Errorf("vmmanager: VM ID is required to read its boot epoch")
+	}
+	stored, err := m.loadEpoch(vmID)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("vmmanager: load boot epoch for %s: %w", vmID, err)
+	}
+	return stored, nil
+}
+
 func (m *Manager) consumeBootEpoch(vmID string, supplied int64) (int64, error) {
 	stored, err := m.loadEpoch(vmID)
 	switch {
@@ -3166,7 +3184,47 @@ func (m *Manager) saveEpoch(vmID string, epoch int64) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(fmt.Sprintf("%d", epoch)), 0o644)
+	// Written beside the file and renamed over it: a reader that takes no lock
+	// (StoredBootEpoch) never sees an empty or half-written number.
+	tmp, err := os.CreateTemp(dir, "epoch.*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err := tmp.WriteString(fmt.Sprintf("%d", epoch)); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	// Synced before the rename and the directory after it: a reservation that
+	// was answered (a credential is then minted for it) survives a power loss,
+	// and the file is never left empty.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		syncErr := d.Sync()
+		d.Close()
+		if syncErr != nil {
+			return syncErr
+		}
+	}
+	return nil
 }
 
 // copyFile copies a file from src to dst. It creates the destination

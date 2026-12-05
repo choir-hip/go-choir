@@ -136,6 +136,12 @@ type CredentialMinter interface {
 	Mint(ctx context.Context, c MoveComputer, bootEpoch int64, adm placement.Admission) (gatewayToken, envelope string, err error)
 }
 
+// bootReserver is a minter that also reserves, at home, the boot epoch of the
+// start it mints for (home's RegistryMinter does).
+type bootReserver interface {
+	ReserveBoot(ctx context.Context, c MoveComputer, minimum int64) (int64, error)
+}
+
 // MoveRequest is an operator's request to move.
 type MoveRequest struct {
 	ComputerID string
@@ -1250,6 +1256,20 @@ func (r *moveRun) startTarget(ctx context.Context, p placement.Placement) (strin
 		rel, err := r.guestRelease(p)
 		if err != nil {
 			return "", err
+		}
+		// For a start on another host the number is reserved at home first:
+		// home's own starts reserve from the same counter, so the realization
+		// id and the credential key made from it cannot repeat one home used
+		// or takes while this start is made.
+		if rs, ok := m.Minter.(bootReserver); ok && !r.dst.MintsOwnCredentials() {
+			reserved, err := rs.ReserveBoot(ctx, r.c, boot)
+			if err != nil {
+				return "", fmt.Errorf("reserve boot epoch %d at home: %w", boot, err)
+			}
+			if reserved < boot {
+				return "", fmt.Errorf("home reserved boot epoch %d, below the %d asked for", reserved, boot)
+			}
+			boot = reserved
 		}
 		spec := StartSpec{Computer: r.c, PlacementEpoch: p.Epoch, Site: p.TargetSiteID, BootEpoch: boot,
 			RealizationID: realizationIDFor(r.c.VMID, boot), GuestRelease: rel, ImageSHA256: r.rc.ImageSHA256Source}
