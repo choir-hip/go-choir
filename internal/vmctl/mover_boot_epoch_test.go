@@ -129,19 +129,6 @@ func TestTheMoverReservesItsBootEpochAtHome(t *testing.T) {
 	}
 }
 
-// A manager that cannot say what it reserved makes home's status an error: a
-// guess could repeat a number.
-type noEpochReader struct{ VMManager }
-
-func TestHomesStatusIsAnErrorWhenTheReservedEpochsCannotBeRead(t *testing.T) {
-	f, hc, c, _, pc := homeHostFixture(t)
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc)
-	f.reg.SetVMManager(noEpochReader{pc})
-	if st, err := e.Status(context.Background(), c, 1); err == nil {
-		t.Fatalf("status = %+v with a manager that cannot report reserved boot epochs", st)
-	}
-}
-
 type failingEpochReader struct {
 	VMManager
 	err error

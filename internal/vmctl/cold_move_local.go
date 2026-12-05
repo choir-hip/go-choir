@@ -65,11 +65,7 @@ func (e *LocalEndpoint) Status(ctx context.Context, c MoveComputer, epoch int64)
 	mgr := e.Registry.vmManager
 	e.Registry.mu.RUnlock()
 	if mgr != nil {
-		reader, ok := mgr.(storedBootEpochReader)
-		if !ok {
-			return st, fmt.Errorf("this host's VM manager cannot say which boot epochs it reserved for %s", c.VMID)
-		}
-		stored, err := reader.StoredBootEpoch(c.VMID)
+		stored, err := mgr.StoredBootEpoch(c.VMID)
 		if err != nil {
 			return st, fmt.Errorf("the boot epochs reserved for %s cannot be read: %w", c.VMID, err)
 		}
@@ -131,12 +127,6 @@ func RegistryComputers(r *OwnershipRegistry) func(ctx context.Context, computerI
 		return MoveComputer{ComputerID: ownershipComputerID(own), VMID: own.VMID, OwnerID: own.UserID, DesktopID: own.DesktopID,
 			ComputerKind: computerKindForOwnership(own), MachineCPUCount: cpu, MachineMemSizeMib: mem}, nil
 	}
-}
-
-// storedBootEpochReader is a manager that can say the highest boot epoch it has
-// durably reserved for a VM (zero when none).
-type storedBootEpochReader interface {
-	StoredBootEpoch(vmID string) (int64, error)
 }
 
 // RegistryMinter mints, for a remote start, with the registry's gateway and

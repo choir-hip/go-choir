@@ -64,7 +64,15 @@ start, and it needed a computer in real use to show.
   not home's own would skip the reservation (the production one is pinned at
   compile time); home's own start key does not carry the placement epoch; the
   reservation does not honour cancellation.
-- 2 and 3 are recorded and not yet fixed. Until
+- 2 and 3 are recorded and not yet fixed.
+- The fix for 1 stopped every move when it deployed: home's controller reaches
+  its VM manager through an adapter, the adapter did not forward the new read
+  of reserved boot epochs, and the status, which now refuses to guess, was an
+  error ("cannot say which boot epochs it reserved"). The retry of the owner's
+  computer was refused at the first step and nothing changed. One reviewer
+  had named this risk as not blocking, and the tests used a manager that had
+  the method. The read is now a method of the manager interface, so an
+  adapter that lacks it does not compile. Until
   3 is fixed the operator's exit from a start that hangs on a site is to
   restart the site's controller (it re-adopts healthy guests), then abandon.
 - No always-on computer moves again until the fix for 1 is deployed.

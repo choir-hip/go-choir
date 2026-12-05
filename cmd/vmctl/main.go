@@ -434,6 +434,10 @@ type vmManagerAdapter struct {
 	mgr *vmmanager.Manager
 }
 
+func (a *vmManagerAdapter) StoredBootEpoch(vmID string) (int64, error) {
+	return a.mgr.StoredBootEpoch(vmID)
+}
+
 func (a *vmManagerAdapter) ReserveBootEpoch(vmID string, minimum int64) (int64, error) {
 	return a.mgr.ReserveBootEpoch(vmID, minimum)
 }

@@ -361,6 +361,12 @@ type VMManager interface {
 	// ReserveBootEpoch durably allocates the realization epoch before vmctl
 	// mints any credential bound to that boot attempt.
 	ReserveBootEpoch(vmID string, minimum int64) (int64, error)
+	// StoredBootEpoch is the highest boot epoch durably reserved for the VM
+	// (zero when none), reserving nothing. It is part of the interface, not
+	// an optional extra: the mover reads it before it starts a computer on
+	// another host, and an adapter that did not forward it stopped every
+	// move on the day it was added (2026-12-05).
+	StoredBootEpoch(vmID string) (int64, error)
 
 	// BootVM launches a new Firecracker VM and returns its instance info.
 	BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error)
