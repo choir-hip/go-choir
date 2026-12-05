@@ -37,6 +37,11 @@ type SiteClient struct {
 	// RetryWait is the pause before a signed request is retried after the site
 	// said it started after the instruction was issued (default 2 s).
 	RetryWait time.Duration
+	// Timeout bounds an ordinary call (default 2 minutes); HashTimeout bounds
+	// the calls in which the site hashes a whole image (default
+	// siteHashTimeout). See timeoutFor.
+	Timeout     time.Duration
+	HashTimeout time.Duration
 }
 
 // ErrSiteRedirect is a site that answered with a redirect: refused, never followed.
@@ -48,12 +53,38 @@ func (c *SiteClient) client() *http.Client {
 	if c.HTTP != nil {
 		// A client the caller supplied never follows a redirect either.
 		hc := *c.HTTP
+		hc.Timeout = 0 // each call carries its own bound (timeoutFor)
 		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		return &hc
 	}
 	// No redirects: a signed instruction, with the credentials in its body, goes
 	// to the address configured for the site and nowhere else.
-	return &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// No client-wide timeout: each call carries its own bound (timeoutFor).
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// siteHashTimeout bounds the two calls in which a site hashes a whole image
+// before it answers: the checksum, and the finish of a copy. It is a deadline
+// for a dead site, sized so that no real image meets it: 128 GiB (the paper's
+// image, the largest) at 64 MiB/s is 34 minutes. Under the 2 minutes every
+// other call has, any image a host hashes in more than 2 minutes (about
+// 40 GiB on these hosts, measured 92 s for 32 GiB on 2026-12-05) could not
+// be moved at all.
+const siteHashTimeout = 90 * time.Minute
+
+// timeoutFor is how long one call of op may take.
+func (c *SiteClient) timeoutFor(op string) time.Duration {
+	switch op {
+	case "checksum", "image_finish":
+		if c.HashTimeout > 0 {
+			return c.HashTimeout
+		}
+		return siteHashTimeout
+	}
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return 2 * time.Minute
 }
 
 // do sends one instructed request and returns the status and body.
@@ -84,6 +115,8 @@ func (c *SiteClient) doOnce(ctx context.Context, op, method, path string, q url.
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeoutFor(op))
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, nil, err
