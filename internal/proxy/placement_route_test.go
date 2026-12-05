@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -185,8 +186,22 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	e.vm = httptest.NewServer(vmux)
 	t.Cleanup(e.vm.Close)
 
+	// The placement reader outlives the test (it exits only after the view's
+	// idle time), and e.vm is closed at cleanup: a read after that dials a
+	// port another test's server may by then hold (CI failed expand tests
+	// with "unexpected paper call GET /internal/vmctl/placements"). The
+	// source reads vmctl as the default source does, and stops reading once
+	// the test is over.
+	var over atomic.Bool
+	t.Cleanup(func() { over.Store(true) })
 	h, err := NewHandler(&Config{AllowDirectAutoputerForTests: true, ComputerURL: e.home.URL, VmctlURL: e.vm.URL, AuthPublicKeyPath: "/unused",
-		SiteEndpoints: map[string]string{"site-a": e.edge.URL}, SiteSigningKeyPath: keyPath}, pub)
+		SiteEndpoints: map[string]string{"site-a": e.edge.URL}, SiteSigningKeyPath: keyPath,
+		PlacementSource: func(ctx context.Context) (*vmctl.PlacementSnapshot, error) {
+			if over.Load() {
+				return nil, errors.New("test over")
+			}
+			return e.h.vmctlClient.Placements(ctx)
+		}}, pub)
 	if err != nil {
 		t.Fatal(err)
 	}
