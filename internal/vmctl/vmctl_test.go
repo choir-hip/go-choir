@@ -3143,3 +3143,5 @@ func TestIssueGatewayToken_NoGatewayURL(t *testing.T) {
 }
 
 func allowLifecycleRoute(context.Context, string, string) error { return nil }
+
+func (*blockingBootVMManager) StoredBootEpoch(string) (int64, error) { return 0, nil }

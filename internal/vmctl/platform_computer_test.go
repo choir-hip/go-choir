@@ -345,3 +345,5 @@ func waitForPlatformWaiter(t *testing.T, reg *OwnershipRegistry, key string, wan
 		}
 	}
 }
+
+func (*blockingPlatformRecoverManager) StoredBootEpoch(string) (int64, error) { return 0, nil }
