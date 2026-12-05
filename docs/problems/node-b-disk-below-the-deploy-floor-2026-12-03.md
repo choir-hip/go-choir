@@ -103,3 +103,25 @@ to Node A, which is the work the floor is blocking.
 ## 2026-12-03: the floor was lowered to 50 GiB
 
 Owner ruling, verbatim: "Lower floor to 50gb". The deploy preflight's default is now 50 GiB, the guard is the live nix min-free plus 26 GiB (deploy 8, guest store compaction 14, margin 4), and the 10 GiB paper-regrowth term is dropped: regrowth is about 2.6 GiB a day and a deploy takes under an hour. The host disk alarm and forecast still warn at 60 GiB as an early line. This is a bridge until computers move to a second host. Condition for raising it back to 60: free space is above 100 GiB, or computers have moved off this host. Not proved on the host until the next deploy passes its preflight (docs/changes/2026-12-03-deploy-floor-50.md).
+
+## 2026-12-05 06:40 UTC: under the 50 GiB floor
+
+Free space is 46.0 GiB (`btrfs filesystem usage`: 2.3 GiB unallocated, data
+90% used). The floor is 50 and a deploy's build takes about 5 before the
+check, so a deploy needs about 55: 9 GiB short, and the host loses about
+6 GiB a day (the paper's data image 2.8, its tape 1.9, capture bodies 1.0,
+from the host's forecast). The home wiring that lets a computer move to
+Node A is reviewed and waits in `lane/mh-stack-c2`; it cannot deploy.
+
+Checked and ruled out today: the four hibernated computers' images hold no
+freed blocks to return (each holds on the host no more than its filesystem
+uses; `dumpe2fs -h` against `du`); the 21 small tape folders together are
+0.6 GiB; the nix collector finds nothing dead; guest releases are at three;
+the journal is 0.6 GiB. The nightly off-host backup stages about 27 GiB on
+this disk at 02:40 UTC, so in about three days the backup will not fit
+either.
+
+The paper also refuses its own snapshot for lack of room inside its volume
+(the-paper-refuses-its-snapshot-store-over-half-its-volume-2026-12-05.md).
+No option found that needs neither a deploy, nor a deletion, nor a lower
+guard. The lead did not lower the floor: the owner's ruling was 50.
