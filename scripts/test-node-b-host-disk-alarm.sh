@@ -68,7 +68,7 @@ check() {
 }
 
 run_alarm 139 38
-check "A5 healthy: one info line with the numbers" '[ "$(wc -l <"$root/out")" = 1 ] && grep -q "^<6>host disk ok: free 139 GiB, btrfs unallocated 38 GiB, metadata 84% of 18.6 GiB" "$root/out"'
+check "A5 healthy: one info line with the numbers" '[ "$(wc -l <"$root/out" | tr -d " ")" = 1 ] && grep -q "^<6>host disk ok: free 139 GiB, btrfs unallocated 38 GiB, metadata 84% of 18.6 GiB" "$root/out"'
 check "A6 healthy exits 0" '[ "$(cat "$root/rc")" = 0 ]'
 
 run_alarm 60 20
