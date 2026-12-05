@@ -1,6 +1,6 @@
 # Proposal: close the host-deploy rollback gap (2026-12-05)
 
-Standing: proposal | kind: proposed | settled-by: the owner choosing a design, or a landing that builds one
+Standing: undecided | kind: wanted | settled-by: the owner choosing a design, or a landing that builds one
 
 Companion to `docs/problems/a-failed-host-deploy-is-never-rolled-back-2026-12-05.md` (read it first for the evidence). Marks: "code" is read from the lane tree (`.github/scripts/node-b-ci-deploy` unless another path is given), "log" from run 47134944583, "inferred" is mine. Nothing here was built, run or changed.
 
