@@ -284,15 +284,9 @@ func NewHandler(cfg *Config, pubKey ed25519.PublicKey) (*Handler, error) {
 
 	proxy := httputil.NewSingleHostReverseProxy(autoputerURL)
 
-	// Context keys used to carry the resolved upstream URL and its invalidator
-	// from the request handler into the reverse-proxy ErrorHandler (the Director
-	// strips the header before the upstream request is issued).
-	type proxyContextKey string
-
-	const (
-		resolvedAutoputerURLContextKey proxyContextKey = "resolved_autoputer_url"
-		routeInvalidatorContextKey     proxyContextKey = "route_invalidator"
-	)
+	// The ErrorHandler below reads the package-level context keys that
+	// setResolvedRouteContext writes. They were once declared again here as
+	// locals: a second type, so the read never matched and no entry was dropped.
 
 	// A transport failure against a cached route means the cached URL may
 	// point at a moved or dead VM — drop it so the next request re-resolves
