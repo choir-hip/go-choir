@@ -96,6 +96,9 @@ var (
 	ErrRowChanged = errors.New("the placement row is not what was expected; nothing was done")
 	// ErrNothingToDo: the row is in no state this act applies to.
 	ErrNothingToDo = errors.New("the placement row is in no state this act applies to")
+	// ErrSiteNotDown: a restart in place was asked for a computer its site does
+	// not prove down (it cannot say, or it runs it under another epoch).
+	ErrSiteNotDown = errors.New("the site does not say the computer is down; nothing was started")
 	// errUnverifiable: nothing could be compared, so nothing is accepted.
 	errUnverifiable = errors.New("the image on the target cannot be compared with the source's")
 )
@@ -688,6 +691,84 @@ func (m *Mover) abandon(ctx context.Context, computerID string, expectedEpoch in
 		return run.finishAbandon(ctx, back)
 	}
 	return MoveReceipt{}, fmt.Errorf("%w (%s, %s)", ErrNothingToDo, p.State, p.Stuck)
+}
+
+// RestartInPlace starts again, on the site it is placed on, a computer whose
+// process is gone there (a crash of the guest, a reboot of the site). The
+// placement does not change: same site, same epoch. The site was never told
+// to stop it, so it left no stop floor, and its start accepts the restart of
+// an image it already verified. The boot epoch is new and reserved at home,
+// and the credential is minted for the placement as it stands.
+//
+// It is for a computer simply placed on a site. Home restarts its own
+// computers; a row a move marked is that move's to resume or abandon. A
+// computer that runs is left alone.
+func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedEpoch int64) (MoveReceipt, error) {
+	p, c, lk, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	defer done()
+	if p.Epoch != expectedEpoch {
+		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+	}
+	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == placement.HomeSiteID {
+		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a restart in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
+	}
+	ep, err := m.Endpoints(p.SiteID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	run := &moveRun{m: m, c: c, row: p, lock: lk, src: ep}
+	run.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
+	st, err := ep.Status(ctx, c, p.Epoch)
+	if err != nil {
+		return MoveReceipt{}, fmt.Errorf("the site's status cannot be read: %w", err)
+	}
+	if st.Unknown {
+		return MoveReceipt{}, fmt.Errorf("%w: the site %s cannot say whether it runs the computer", ErrSiteNotDown, p.SiteID)
+	}
+	if st.Running {
+		if st.StartedAtMove != p.Epoch {
+			return MoveReceipt{}, fmt.Errorf("%w: the site %s runs the computer under placement epoch %d, not %d", ErrSiteNotDown, p.SiteID, st.StartedAtMove, p.Epoch)
+		}
+		// It runs under this placement: nothing is started. Its address is
+		// bound all the same (the bind is idempotent): an earlier restart
+		// whose bind failed left a running guest nobody can reach, and this
+		// is how the retry finishes it.
+		if err := run.alive(); err != nil {
+			return MoveReceipt{}, err
+		}
+		if err := run.bindGuestAt(ctx, p.SiteID, p.Epoch); err != nil {
+			return MoveReceipt{}, fmt.Errorf("the computer runs on %s but its address could not be bound: %w", p.SiteID, err)
+		}
+		run.rc.Outcome = "already running"
+		run.rc.FinishedAt = m.now()
+		return run.rc, nil
+	}
+	// Still ours, and still the row that was read: the lock is held, and the
+	// row is read again after the site's answer.
+	if err := run.alive(); err != nil {
+		return MoveReceipt{}, err
+	}
+	if cur, err := m.Store.Get(ctx, computerID); err != nil {
+		return MoveReceipt{}, err
+	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
+		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
+	}
+	m.logf("restart in place of %s on %s at placement epoch %d", c.ComputerID, p.SiteID, p.Epoch)
+	if err := run.restartSource(ctx, p); err != nil {
+		return MoveReceipt{}, fmt.Errorf("restart on %s: %w", p.SiteID, err)
+	}
+	if err := run.alive(); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := run.bindGuestAt(ctx, p.SiteID, p.Epoch); err != nil {
+		return MoveReceipt{}, fmt.Errorf("the computer runs on %s but its address could not be bound again (run the restart again to bind it): %w", p.SiteID, err)
+	}
+	run.rc.Outcome = "restarted"
+	run.rc.FinishedAt = m.now()
+	return run.rc, nil
 }
 
 // ReportStuck is what vmctl does at start: it reports, loudly, every row that
@@ -1567,6 +1648,22 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 		return fmt.Errorf("the source %s already runs the computer (under placement epoch %d): it is not stopped or started again by an abandon", r.rc.Source, st.StartedAtMove)
 	}
 	boot := st.BootEpoch + 1
+	if !r.src.MintsOwnCredentials() {
+		// As for a move's start on a site: the number is reserved at home, so
+		// it is one home never used and never will.
+		rs, ok := r.m.Minter.(bootReserver)
+		if !ok {
+			return fmt.Errorf("the minter cannot reserve a boot epoch at home: no start on %s", r.rc.Source)
+		}
+		reserved, err := rs.ReserveBoot(ctx, r.c, boot)
+		if err != nil {
+			return fmt.Errorf("reserve boot epoch %d at home: %w", boot, err)
+		}
+		if reserved < boot {
+			return fmt.Errorf("home reserved boot epoch %d, below the %d asked for", reserved, boot)
+		}
+		boot = reserved
+	}
 	spec := StartSpec{Computer: r.c, PlacementEpoch: row.Epoch, Site: r.rc.Source, BootEpoch: boot, RealizationID: realizationIDFor(r.c.VMID, boot), Restart: true}
 	if !r.src.MintsOwnCredentials() {
 		gw, env, err := r.m.Minter.Mint(ctx, r.c, boot, placement.Admission{Present: true, Epoch: row.Epoch, Site: r.rc.Source})

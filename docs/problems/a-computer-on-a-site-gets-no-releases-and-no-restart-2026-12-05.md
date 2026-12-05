@@ -52,6 +52,16 @@ smallest form is one home instruction, "restart at release R", used by the
 deploy for every computer placed on a site and by a watcher when a site
 reports a placed computer down.
 
+## What is built (same day)
+
+One half of one half: an operator's act, `move/restart`, starts a computer
+again in place on its site when the site says it is down
+(`Mover.RestartInPlace`), and a guest that crashed under a living controller
+is now reported down when the process table shows no process (the manager's
+"failed" state used to count as running). Still not built: anything that
+calls it without an operator, and any way to give a running computer on a
+site a new release short of a move.
+
 ## Related
 
 - [The mover's defects on its first real moves](the-mover-defects-of-the-first-real-moves-cluster-2026-12-05.md)

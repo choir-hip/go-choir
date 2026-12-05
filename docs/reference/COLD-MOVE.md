@@ -343,6 +343,22 @@ refuses (the image is aside, `HostController.BeginOrdinaryStart`), and where the
 hold never happened there is nothing to protect. `failed@supersede` admits a wake
 on the target only.
 
+## A computer that died on a site: restart it in place
+
+A site acts only on home's instructions, so nothing starts a computer again
+there when its process dies or the site reboots. The operator does:
+
+```
+POST .../computers/$C/move/restart   {"expected_epoch": <the row's epoch>}
+```
+
+The row must be simply placed on a site, with no move's mark. The site must
+say the computer is down (a guest that runs is left alone and the answer is
+`already running`). The placement does not change; the boot epoch is new and
+reserved at home; the address is bound again. It does not stop a running
+computer, so it does not deliver a release to one: that still takes a move.
+Nothing calls this by itself yet; no watcher, no deploy.
+
 ## Back: the site to Node B
 
 ```

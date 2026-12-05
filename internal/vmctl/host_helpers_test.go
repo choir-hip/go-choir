@@ -78,7 +78,7 @@ func (h *fakeSiteHost) LiveVMs() (map[string][]int, error) {
 	}
 	out := map[string][]int{}
 	for id, vm := range h.vms {
-		if vm.State == "stopped" || vm.State == "hibernated" {
+		if vm.State == "stopped" || vm.State == "hibernated" || vm.State == "failed" {
 			continue // no process
 		}
 		out[id] = []int{100}

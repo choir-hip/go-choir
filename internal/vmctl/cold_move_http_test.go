@@ -31,6 +31,7 @@ const opToken = "operator-token-0123456789abcdef0123456789abcdef"
 func serve(h *Handler, method, path, body, remote string, mutate func(*http.Request)) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/vmctl/computers/{computerID}/move", h.HandleMove)
+	mux.HandleFunc("/internal/vmctl/computers/{computerID}/move/{act}", h.HandleMoveAct)
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.RemoteAddr = remote
 	if mutate != nil {

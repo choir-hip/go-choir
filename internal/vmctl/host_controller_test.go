@@ -315,10 +315,15 @@ func TestAVMTheManagerHoldsAsStoppedIsNotUpButAProcessStillIs(t *testing.T) {
 	if up || unknown {
 		t.Fatalf("untracked with an empty process table: up=%v unknown=%v", up, unknown)
 	}
-	if !managerSaysDown(&VMInstanceInfo{State: "stopped"}) || !managerSaysDown(&VMInstanceInfo{State: "hibernated"}) {
-		t.Fatal("stopped and hibernated are the manager's down states")
+	// "failed" joined them on 2026-12-05: a guest that crashed on a site was
+	// reported running for ever. None of the three is believed without the
+	// process table (below, and the crash test in site_restart_test.go).
+	for _, st := range []string{"stopped", "hibernated", "failed"} {
+		if !managerSaysDown(&VMInstanceInfo{State: st}) {
+			t.Fatalf("state %q is one of the manager's down states", st)
+		}
 	}
-	for _, st := range []string{"running", "failed", "pending", "", "something-new"} {
+	for _, st := range []string{"running", "pending", "", "something-new"} {
 		if managerSaysDown(&VMInstanceInfo{State: st}) {
 			t.Fatalf("state %q must count as tracked (up)", st)
 		}

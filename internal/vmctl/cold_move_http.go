@@ -206,11 +206,15 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 		rc, err = h.mover.Resume(r.Context(), id, body.ExpectedEpoch, MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease})
 	case "abandon":
 		rc, err = h.mover.Abandon(r.Context(), id, body.ExpectedEpoch)
+	case "restart":
+		// A computer placed on a site whose process is gone there: started
+		// again in place (RestartInPlace). Not an act on a stuck move.
+		rc, err = h.mover.RestartInPlace(r.Context(), id, body.ExpectedEpoch)
 	default:
 		writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: "no such act"})
 		return
 	}
-	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) {
+	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrSiteNotDown) || errors.Is(err, placement.ErrAddressHeld) {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 		return
 	}

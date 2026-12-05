@@ -445,17 +445,23 @@ func vmUpState(tracked func(vmID string) bool, live func() (map[string][]int, er
 // has itself killed: its StopVM and its hibernate keep the instance in the table
 // (marked stopped or hibernated) and do not remove it. Every other state, an
 // unknown one included, counts as tracked and therefore up.
+//
+// "failed" is the third: the manager marks a VM failed when its process exits
+// under it (a crash of the guest) or its boot does not become ready. Like the
+// other two it is not believed: the process table decides. Without it a
+// computer that crashed on a site was reported running for ever, and could
+// not be started again (2026-12-05).
 func managerSaysDown(vm *VMInstanceInfo) bool {
-	return vm != nil && (vm.State == "stopped" || vm.State == "hibernated")
+	return vm != nil && (vm.State == "stopped" || vm.State == "hibernated" || vm.State == "failed")
 }
 
 // liveState: a VM the manager tracks is up, EXCEPT one the manager itself marks
-// stopped or hibernated; that one is not taken as down on the manager's word
+// stopped, hibernated or failed; that one is not taken as down on the manager's word
 // either, it falls through to the process table, which alone proves down. (Until
 // 2026-12-05 "in the manager's table" meant up, so no computer that was running
 // could ever be held: the stop left it in the table and the proof refused.)
 // trackedUp is the manager's VM when the manager tracks it as up, else nil: a
-// stopped or hibernated entry is not a VM anyone can mark, ask for an address or
+// stopped, hibernated or failed entry is not a VM anyone can mark, ask for an address or
 // call "already started" (reviews of 2026-12-05).
 func (h *HostController) trackedUp(vmID string) *VMInstanceInfo {
 	if vm := h.host().GetVM(vmID); vm != nil && !managerSaysDown(vm) {

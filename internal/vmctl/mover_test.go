@@ -158,6 +158,12 @@ type recordingMinter struct {
 	fail  error
 }
 
+// ReserveBoot: the production minter reserves at home; this one has reserved
+// nothing, so the number asked for is the number given.
+func (m *recordingMinter) ReserveBoot(ctx context.Context, c MoveComputer, minimum int64) (int64, error) {
+	return minimum, nil
+}
+
 // reservingMinter is a minter that reserves at home, as RegistryMinter does:
 // taken is the highest epoch home already reserved.
 type reservingMinter struct {
