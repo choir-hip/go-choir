@@ -360,12 +360,15 @@ computer, so it does not deliver a release to one: that still takes a move.
 Nothing calls this by itself yet; no watcher, no deploy.
 
 **If it answers `already running` and the computer does not answer:** the
-site's controller re-adopted that guest after its own restart, and it does
-not learn that a re-adopted process has exited. Check the site has no
-Firecracker process for the VM, restart the site's controller
-(`systemctl restart go-choir-vmctl` on the site; it re-adopts the guests
-that run and forgets the dead one), and call the restart again. Drilled on
-2026-12-05: 41 seconds from the call to a running computer.
+site still counts a dead guest as running. That was the case for a guest
+the site's controller had re-adopted, until `a53430f2f` (2026-12-05); it
+can still happen if the dead guest's PID was taken by another process.
+Check the site has no Firecracker process for the VM, restart the site's
+controller (`systemctl restart go-choir-vmctl` on the site; it re-adopts
+the guests that run and forgets the dead one), and call the restart again.
+
+Drilled on 2026-12-05 after that fix: a re-adopted guest killed on Node A
+was running again 19 seconds later from one call.
 
 ## Back: the site to Node B
 

@@ -85,8 +85,13 @@ and let the boot replace it.
 Built the same night: the manager's boot replaces an entry it calls running
 when a readable process table shows no process for the VM and the entry's
 own PID is dead, and a site reports such an entry as failed, so its status
-says down. Home's view is not changed. Proof is the drill, repeated without
-the restart of the site's controller.
+says down. Home's view is not changed. The drill was repeated at 20:31 UTC with
+`a53430f2f` on both hosts: a re-adopted guest, killed, was running again 19
+seconds later from the first call, with no restart of the controller.
+
+What is still not built: anything that calls the restart without an
+operator, and any way to give a running computer on a site a new release
+short of a move.
 
 ## Related
 
