@@ -391,8 +391,9 @@ Home's watcher calls it too, with no override: an idle computer that runs
 an older release than home's, on a site that boots home's release, is
 refreshed, once for each release. A computer started before 2026-12-05
 has no release in the site's record; the watcher leaves it and the
-operator's call refreshes it. Nothing gives the site itself a new release:
-that is still a re-pin by hand.
+operator's call refreshes it. The site itself takes a new release by one
+command run on it after each deploy to home (`node-a/follow-home.sh` in
+the site's private configuration); nothing runs that by itself.
 
 **If it answers `already running` and the computer does not answer:** the
 site still counts a dead guest as running. That was the case for a guest

@@ -109,6 +109,23 @@ this does not do: give the site itself the release (a re-pin by hand), or
 refresh a computer that is always busy. Before that, what was not built: any way to give a running
 computer on a site a new release short of a move.
 
+## What is still by hand, and one thing seen and not explained
+
+Node A takes a release by one command run on it after each deploy to home
+(`node-a/follow-home.sh` in its private configuration: it reads home's
+deployed commit, builds this host on it, switches only when the build
+differs, and restarts the controller). Run once at 23:24 UTC it found the
+running system already was that build. Nothing runs it by itself: a timer
+that switches a host unattended is the owner's to allow.
+
+Seen at 23:25 UTC and not explained: the drill account's computer has had
+an engineering run in state running since 22:38:59 with no update since
+(a rebase of its applied self-development change onto the new platform
+base), and reports one self-development operation and one live capsule.
+The refresh is deferred for it, which is the rule. Whether that run is
+working or stuck was not looked into; it started ten minutes after the
+22:28 refresh, so the refresh did not interrupt it.
+
 ## Related
 
 - [The mover's defects on its first real moves](the-mover-defects-of-the-first-real-moves-cluster-2026-12-05.md)
