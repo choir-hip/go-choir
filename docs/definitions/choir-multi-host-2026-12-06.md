@@ -297,7 +297,7 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: H5 landed (31b0b16ee). In motion: state shipping (lane state-ship, sent back once, real test tier being run on Node B); the planned switch as a cold procedure (docs/design/planned-home-switch-2026-12-06.md, to review); the service VM kind (docs/design/service-vm-build-plan-2026-12-06.md, revision 3; lanes svc-contract, svc-digest; a plain guest booted under the jailer on Node A, U1F pass); the transcription worker as a host unit (lane podcast-service, sent back once); lane checks (third form).
+  slice: 'H5 landed (31b0b16ee). In motion - state shipping (lane state-ship, sent back once, real test tier being run on Node B); the planned switch as a cold procedure (docs/design/planned-home-switch-2026-12-06.md, to review); the service VM kind (docs/design/service-vm-build-plan-2026-12-06.md, revision 3; lanes svc-contract, svc-digest; a plain guest booted under the jailer on Node A, U1F pass); the transcription worker as a host unit (lane podcast-service, sent back once); lane checks (third form).'
   source_ref: origin/main 31b0b16ee
   deploy_identity: home and site on 31b0b16ee
   candidate:
