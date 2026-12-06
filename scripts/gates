@@ -285,6 +285,15 @@ run bash scripts/updater-prune-unit-nix-test.sh
 # environment, a site's vmctl over the tunnel) on the evaluated systems; needs nix and python3
 gate_tag serial
 run python3 -I scripts/test-home-instruction-eval.sh
+# state shipping (nix/choir-state-ship.nix): role none adds nothing, a source and a replica have exactly the
+# keys, sudo rules, units and timers the specification names, incoherent settings are refused;
+# needs nix and python3
+gate_tag serial
+run python3 -I scripts/test-state-ship-eval.sh
+# the real tier of state shipping (real btrfs and PostgreSQL in a loop-mounted scratch directory): runs only
+# where STATESHIP_REAL_SCRATCH is set, on Linux, as root; otherwise it prints SKIPPED and exits 0
+gate_tag serial
+run bash scripts/test-state-ship-real.sh --if-configured
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).
