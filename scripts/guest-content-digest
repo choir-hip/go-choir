@@ -14,7 +14,7 @@
 #     files, testdata excluded;
 #   - go.mod, go.sum, flake.nix, flake.lock;
 #   - frontend/ (the guest surface embeds the bundle) minus test output, skills/;
-#   - nix/ minus the host-only files (nix/guest-release-policy.json is in, so a
+#   - nix/ minus the host-only files and nix/services/ (nix/guest-release-policy.json is in, so a
 #     security_epoch, guest_abi or guest_abi_min change moves the digest);
 #   - the guest signer scripts.
 # Contents come from git objects of REV, so the digest is a function of the
@@ -62,8 +62,16 @@ fixed="go.mod go.sum flake.nix flake.lock frontend skills nix scripts/guest-sign
 # classifier calls these host OS only).
 excluded='(_test\.go$|(^|/)testdata/|^frontend/(tests|playwright-report|test-results|node_modules)/|^nix/(node-b\.nix|choir-home\.nix|choir-home-paths\.nix|hardware\.nix|disks\.nix|node-a-choir-backup-target\.nix|postgresql\.nix|embedder\.nix|snapshot-vault\.nix|deploy-mail-creds\.sh|deploy-provider-creds\.sh|guest-release-policy\.md|guest-security-surfaces\.txt)$)'
 
+# The Autoputer service VM definitions and the host-only site modules (nix/choir-site*.nix,
+# the same glob the classifier uses; scripts/deploy-impact-classify-test binds the two): the
+# service images are built from the pins in flake.lock by nix/service-images.nix, never
+# by a guest, and a site's modules (nix/choir-site*.nix and its tunnel rules) are
+# imported by Node A's and Node B's host systems only. scripts/test-guest-digest-closure-eval.sh
+# proves by evaluation that no guest closure reads any excluded path.
+excluded_services='^nix/(services/.+|service-guest\.nix|service-images\.nix|choir-site[^/]*\.nix|site-tunnel-rules\.sh)$'
+
 # shellcheck disable=SC2086
-lines=$(git ls-tree -r "$rev" -- $dirs $fixed | EXCLUDED="$excluded" awk -F'\t' '$2 ~ ENVIRON["EXCLUDED"] { next } { print }' | LC_ALL=C sort -t$'\t' -k2)
+lines=$(git ls-tree -r "$rev" -- $dirs $fixed | EXCLUDED="$excluded|$excluded_services" awk -F'\t' '$2 ~ ENVIRON["EXCLUDED"] { next } { print }' | LC_ALL=C sort -t$'\t' -k2)
 if [ -z "$lines" ]; then
 	echo "guest-content-digest: no guest paths found at $rev" >&2
 	exit 1

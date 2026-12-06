@@ -290,6 +290,13 @@ run python3 -I scripts/test-home-instruction-eval.sh
 # skips) without them
 gate_tag serial
 run python3 -I scripts/test-home-role-eval.py
+# nothing the guest content digest leaves out (service VM definitions, the host-only site
+# modules, node-b's own files) is read by a guest closure: the guest drvPaths hold with every
+# excluded file poisoned, and the test fails when a guest-imported path is excluded; needs nix
+gate_tag serial
+run python3 -I scripts/test-guest-digest-closure-eval.sh
+gate_tag serial
+run python3 -I scripts/test-guest-digest-closure-eval.sh --selftest
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).

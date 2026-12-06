@@ -195,7 +195,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
-    scripts/check-*.sh|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
+    scripts/check-*.sh|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
@@ -417,6 +417,20 @@ for path in "${changed[@]}"; do
       mark_host_os
       mark_guest_boot_contract
       add_explanation "$path -> guest floor list (the floor_digest source fileset of the guest image): host OS + canonical guest image"
+      ;;
+    nix/services/*|nix/service-guest.nix|nix/service-images.nix|nix/choir-site*.nix|nix/site-tunnel-rules.sh)
+      # Service VM definitions and the host-only site modules: read by a host
+      # system, by no guest closure (scripts/test-guest-digest-closure-eval.sh
+      # proves it by evaluation; scripts/guest-content-digest leaves them out).
+      # Host OS and a vmctl restart; never a computer's refresh, even when the
+      # digest could not be computed.
+      # NOT a refresh path for a service VM: a service's image change reaches a
+      # running service only through the service supervisor (the site's ceiling
+      # names its current image, home's supervisor restarts the service onto it;
+      # plan I0.6/I0.7, S5a2). Neither the supervisor nor any service VM exists
+      # yet, so this rule marks nothing for a service and nothing may rely on it.
+      mark_host_os_only
+      add_explanation "$path -> host OS only (service VM definition or host-only site module; no guest closure reads it)"
       ;;
     nix/*)
       mark_host_os

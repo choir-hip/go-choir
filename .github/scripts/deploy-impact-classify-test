@@ -481,4 +481,110 @@ assert_contains "$real_epoch" "security epoch raised 1->2"
 real_frontend="$(real_gate frontend frontend/src/a.js)"
 assert_contains "$real_frontend" "deploy_active_vm_refresh=true"
 
+# Service VM definitions and the host-only site modules (station S0 of the service VM
+# plan): a change only to them never refreshes a computer, with the digest unchanged,
+# moved or not computable; a change to a guest-imported file still does; a mix does.
+(
+  cd "$digest_repo"
+  git checkout -q hostonly
+  mkdir -p nix/services
+  echo 'probe' >nix/services/probe.nix
+  echo 'images' >nix/service-images.nix
+  echo 'guest' >nix/service-guest.nix
+  echo 'site' >nix/choir-site.nix
+  echo 'seam' >nix/choir-site-seam.nix
+  echo 'pins' >nix/choir-site-pins.nix
+  echo 'rules' >nix/site-tunnel-rules.sh
+  git add -A
+  git_t commit -q -m services-only
+  git tag svconly
+  echo 'probe2' >nix/services/probe.nix
+  git add -A
+  git_t commit -q -m services-only-2
+  git tag svconly2
+  echo 'guest module' >nix/autoputer-vm.nix
+  git add -A
+  git_t commit -q -m guest-nix
+  git tag guestnix
+  git checkout -q svconly2
+  echo 'package store // both' >internal/store/s.go
+  echo 'probe3' >nix/services/probe.nix
+  git add -A
+  git_t commit -q -m both
+  git tag both
+)
+test "$(real_digest hostonly)" = "$(real_digest svconly)" || { echo "guest digest moved when service definitions and site modules were added" >&2; exit 1; }
+test "$(real_digest svconly)" = "$(real_digest svconly2)" || { echo "guest digest moved when a service definition changed" >&2; exit 1; }
+test "$(real_digest svconly2)" != "$(real_digest guestnix)" || { echo "guest digest held still on a guest-imported nix file" >&2; exit 1; }
+test "$(real_digest svconly2)" != "$(real_digest both)" || { echo "guest digest held still on a service plus guest file change" >&2; exit 1; }
+svc_paths=(nix/services/probe.nix nix/service-guest.nix nix/service-images.nix nix/choir-site.nix nix/choir-site-seam.nix nix/choir-site-pins.nix nix/site-tunnel-rules.sh)
+# digest equal (the real script): no refresh, host OS and a vmctl restart only
+svc_only="$(real_gate svconly "${svc_paths[@]}")"
+assert_contains "$svc_only" "deploy_active_vm_refresh=false"
+assert_contains "$svc_only" "deploy_host_os=true"
+assert_contains "$svc_only" "deploy_vmctl_restart=true"
+assert_contains "$svc_only" "deploy_frontend=false"
+assert_contains "$svc_only" "nix/services/probe.nix -> host OS only (service VM definition or host-only site module; no guest closure reads it)"
+assert_not_contains "$svc_only" "conservative Nix impact"
+svc_only_2="$(real_gate svconly2 nix/services/probe.nix)"
+assert_contains "$svc_only_2" "deploy_active_vm_refresh=false"
+# digest NOT computable (the conservative path): the classifier alone still marks no refresh
+svc_unknown="$(printf '%s\n' "${svc_paths[@]}" | GUEST_DIGEST_CMD=/bin/false DEPLOY_IMPACT_BASE=base DEPLOY_IMPACT_HEAD=svconly "$CLASSIFIER")"
+assert_contains "$svc_unknown" "deploy_active_vm_refresh=false"
+assert_contains "$svc_unknown" "deploy_host_os=true"
+# digest moved (stub): a services-only change list still marks no refresh
+svc_moved="$(printf '%s\n' "${svc_paths[@]}" | GUEST_DIGEST_CMD="$digest_repo/scripts/guest-content-digest" GUEST_DIGEST_DIRS=internal/store DEPLOY_IMPACT_BASE=base DEPLOY_IMPACT_HEAD=both "$CLASSIFIER")"
+assert_contains "$svc_moved" "deploy_active_vm_refresh=false"
+# a guest-imported nix file: the existing behavior, unchanged
+svc_guest_nix="$(real_gate guestnix nix/autoputer-vm.nix)"
+assert_contains "$svc_guest_nix" "deploy_active_vm_refresh=true"
+assert_contains "$svc_guest_nix" "nix/autoputer-vm.nix -> canonical guest image"
+# both: the guest file marks the refresh
+svc_both="$(real_gate both nix/services/probe.nix internal/store/s.go)"
+assert_contains "$svc_both" "deploy_active_vm_refresh=true"
+
+# The digest's exclusion and the classifier's host-only rule cannot drift: every pattern of
+# the classifier rule (a path, or a glob made concrete) is absent from the digest's list, and
+# every alternative of the digest's service/site regex is classified host-only. The check
+# reads both from the real files.
+python3 -I - "$ROOT" "$CLASSIFIER" <<'PY'
+import os, re, subprocess, sys, tempfile
+root, classifier = sys.argv[1], sys.argv[2]
+cls = open(classifier).read()
+m = re.search(r"^    (nix/services/\*\|[^\n]*?)\)\n", cls, re.M)
+assert m, "the classifier's host-only rule was not found"
+patterns = m.group(1).split("|")
+digest = open(os.path.join(root, "scripts/guest-content-digest")).read()
+rx = re.search(r"^excluded_services='\^nix/\((.*)\)\$'$", digest, re.M)
+assert rx, "the digest's excluded_services was not found"
+alts = rx.group(1).split("|")
+def concrete(a):
+    return "nix/" + a.replace("\\.", ".").replace(".+", "x/y.nix").replace("[^/]*", "-x")
+from_digest = [concrete(a) for a in alts]
+from_cls = [p.replace("/*", "/x/y.nix").replace("*", "-x") for p in patterns]
+tmp = tempfile.mkdtemp()
+def g(*a): return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=tmp, text=True, stderr=subprocess.DEVNULL)
+os.makedirs(tmp + "/scripts")
+subprocess.check_call(["cp", os.path.join(root, "scripts/guest-content-digest"), tmp + "/scripts/"])
+for f in from_cls + from_digest + ["nix/autoputer-vm.nix", "nix/services-old/x.nix"]:
+    os.makedirs(os.path.dirname(f"{tmp}/{f}"), exist_ok=True); open(f"{tmp}/{f}", "w").write("x\n")
+for f in ("go.mod", "go.sum", "flake.nix", "flake.lock"): open(f"{tmp}/{f}", "w").write("x\n")
+g("init", "-q"); g("add", "-A"); g("commit", "-q", "-m", "t")
+listed = subprocess.check_output(["scripts/guest-content-digest", "--list", "HEAD"], cwd=tmp, env=dict(os.environ, GUEST_DIGEST_DIRS="go.mod"), text=True)
+inc = {l.split("\t", 1)[1] for l in listed.split("\n") if "\t" in l}
+bad = [f for f in from_cls if f in inc]
+assert not bad, f"classifier host-only but counted in the guest digest: {bad}"
+assert "nix/autoputer-vm.nix" in inc and "nix/services-old/x.nix" in inc, "near-miss paths must stay in the digest"
+for f in from_digest + from_cls:
+    out = subprocess.run([classifier], input=f + "\n", capture_output=True, text=True, env=dict(os.environ, GUEST_DIGEST_CMD="/bin/false")).stdout
+    assert "-> host OS only" in out and "deploy_active_vm_refresh=false" in out, f"{f} is not classified host-only: {out}"
+for f in ("nix/services-old/x.nix", "nix/service-guest.nixos", "foo/nix/services/x.nix"):
+    out = subprocess.run([classifier], input=f + "\n", capture_output=True, text=True, env=dict(os.environ, GUEST_DIGEST_CMD="/bin/false")).stdout
+    assert "host OS only" not in out, f"near miss {f} is classified host-only"
+print("digest and classifier host-only lists agree:", len(from_cls), "classifier patterns,", len(from_digest), "digest alternatives")
+PY
+tooling_output="$(run_classifier scripts/test-guest-digest-closure-eval.sh)"
+assert_contains "$tooling_output" "deploy_needed=false"
+assert_contains "$tooling_output" "scripts/test-guest-digest-closure-eval.sh -> ignored (CI/local/operator tooling"
+
 printf 'deploy-impact-classify-test: ok\n'
