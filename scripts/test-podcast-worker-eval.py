@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+# FAILURE LIST (written before nix/podcast-worker.nix; each fails on origin/main,
+# where the module, the unit and the options do not exist; the second round,
+# after review, added A1-A3, P2b, P9-P11 and tightened P1, P4, P5, P7). Evaluation only;
+# nothing is built or started, and the worker and parakeet-cli are NOT compiled
+# here (no Linux builder).
+#
+#   scripts/test-podcast-worker-eval.py            (BASE=<ref> to compare against another base)
+#
+# THE SPLIT (third round, after two send-backs for the same fault: the native
+# decoders ran in the process that held the operator key). Failure list for the
+# evaluated units, written before the module was rewritten; each fails on the
+# one-process module of the previous round:
+#   S1 the feeds unit (go-choir-podcast-worker) and the decode unit
+#      (go-choir-podcast-decode) each have exactly the expected serviceConfig
+#   S2 decode can read no key by any path: no LoadCredential, no key path or
+#      CREDENTIALS_DIRECTORY in its script, PrivateNetwork, a deny list for every
+#      socket family (no AF_INET, no AF_UNIX), the feeds unit's state and the host
+#      secrets unreachable, another fixed user that shares only the spool group
+#   S3 the feeds unit starts no decoder: its script names no ffmpeg, parakeet or
+#      model, it execs podcast-feeds, it needs a mounted spool and the fence's flag
+#   S4 the decode unit waits for the models by SHA-256, refuses a CPU without AVX2
+#      with status 78, and execs podcast-decode on the spool
+#   S5 nothing in the environment can fail a deploy's switch: feeds and decode are
+#      Type=simple with no pre-start, post-start or condition command; the spool and
+#      fence oneshots end in `exit 0` whatever happened and the models unit is a
+#      retry loop
+#   S6 the fence's rules are exactly the expected default-deny for the feeds user,
+#      written only when the table loaded, with a timer that stops the feeds unit
+#      when the table is gone, and the module refuses a host whose nftables manager is on
+#   S7 the spool is a fixed-size loop image mounted noexec, nosuid, nodev, group-writable
+#   S8 the key reaches the feeds unit only; a missing key skips the start
+#   The fourth round (third send-back; the rule: a boundary is a property that systemd
+#   or the filesystem enforces for the life of the process, never a check made once):
+#   R1 feeds BindsTo, PartOf and After the fence and the spool, decode BindsTo and
+#      PartOf the spool: a stop or restart of either stops the process that needs it;
+#      the watch is the second line (stops feeds whenever the table is absent, whatever
+#      the flag says, every 5 s with 1 s accuracy) and heals a transient failure of the
+#      spool or fence oneshot without a human (and starts feeds again when it is inactive)
+#   R2 in/ is the feeds user's (mode 2750: decode reads, cannot create, rename or delete),
+#      out/ and work/ are decode's (2750 and 2700); the spool is preallocated with
+#      fallocate, never sparse, and refused when the backing filesystem would be left
+#      under the floor
+#   R3 /tmp and /var/tmp are capped tmpfs mounts on both units (no PrivateTmp, no
+#      unbounded host tmp); the deny string also names AF_VSOCK, AF_BLUETOOTH, AF_ALG,
+#      AF_KEY; files are group-readable only (UMask 0027)
+#   R4 the models are fetched by an unprivileged fixed user, the owner of a directory
+#      decode can only read; re-verified every 15 minutes, a damaged file is fetched
+#      again (the generated script is RUN here against fakes); decode's wait for them is
+#      bounded and visible
+#   R5 (fourth send-back) /dev/shm and SysV IPC are private to each unit (PrivateIPC), a
+#      unit over its memory limit is killed rather than swapped (MemorySwapMax=0); the
+#      spool creation cleans up its half-made image, asks for no copy-on-write and
+#      compares in MiB; the module is host-only and says so
+# On Node B and elsewhere, as before:
+#   P5 Node B's other units are unchanged: the unit names differ by exactly the new
+#      units, and every pre-existing unit's text (or, where it has none, its
+#      derivation) is the same as on this tree without the change; every etc entry's
+#      content and every user's fields too (the new users aside); every assertion of
+#      go-choir-b holds and its system derivation evaluates
+#   P6 a minimal NixOS configuration gets the same units; P7 apiKeyFile is checked
+#      (store path refused by the assertion that names it, none fails evaluation)
+#   P8 go-choir-autoputer-vm's derivation is identical with and without the nix
+#      change, its guest content digest is unchanged, and it has neither option nor units
+#   P9 vendorHashFrom (none, two, moved, comment-only) and a vendorHash passed in
+#   P10 the x86 instruction flags are on x86_64 only
+#   P11 every external package a service command imports is imported by the worker's
+#      source set (the three commands and internal/), so the vendor tree is the same
+import json, os, re, shlex, shutil, subprocess, sys, tempfile
+
+repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+os.chdir(repo)
+if shutil.which("nix") is None:
+    # The same as scripts/test-home-instruction-eval.sh and the other nix
+    # gates: a visible skip with status 0 (scripts/gates names them "needs nix").
+    print("SKIP: nix is not installed; the podcast worker evaluation test did NOT run", file=sys.stderr); sys.exit(0)
+base_ref = os.environ.get("BASE", "origin/main")
+tmp = tempfile.mkdtemp(prefix="podcast-worker-eval-")
+fails = []
+
+def check(name, ok, detail=""):
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else ("  " + str(detail)[:600])))
+    if not ok: fails.append(name)
+
+def nix(args, expect_ok=True):
+    out = subprocess.run(["nix"] + args, capture_output=True, text=True)
+    if expect_ok and out.returncode != 0:
+        print(out.stderr[-3000:]); sys.exit(2)
+    return out
+
+def ev(root, expr, raw=False):
+    out = nix(["eval", "--impure", "--raw" if raw else "--json", "--expr", expr.replace("ROOT", root)])
+    return out.stdout if raw else json.loads(out.stdout)
+
+# git-free copies: the working tree (tracked and untracked, not ignored) and the base
+head = os.path.join(tmp, "head"); base = os.path.join(tmp, "base")
+os.makedirs(head); os.makedirs(base)
+files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+files = b"\0".join(f for f in files.split(b"\0") if f and os.path.lexists(f.decode()))
+subprocess.run(["tar", "--null", "-T", "-", "-cf", os.path.join(tmp, "head.tar")], input=files, check=True)
+subprocess.run(["tar", "-xf", os.path.join(tmp, "head.tar"), "-C", head], check=True)
+arc = subprocess.run(["git", "archive", base_ref], capture_output=True, check=True).stdout
+subprocess.run(["tar", "-x", "-C", base], input=arc, check=True)
+# "without": this tree with the change's nix removed (node-b.nix as on the base, the
+# three new files gone). Go source changes of the same commit alter every Go-built
+# unit and the guest image's derivation (the services build from all of internal/),
+# so the nix change is compared against the SAME tree without it, not against the base.
+without = os.path.join(tmp, "without")
+shutil.copytree(head, without)
+for f in ("podcast-worker.nix", "podcast-worker-packages.nix", "podcast-worker-build.nix"):
+    os.remove(os.path.join(without, "nix", f))
+shutil.copy(os.path.join(base, "nix", "node-b.nix"), os.path.join(without, "nix", "node-b.nix"))
+
+FEEDS = "go-choir-podcast-worker"
+DECODE = "go-choir-podcast-decode"
+SPOOLG = "go-choir-podcast-spool"
+STATE = "/var/lib/go-choir-podcast-worker"
+SPOOL = "/var/lib/go-choir-podcast-spool"
+MODELS = "/var/lib/go-choir-podcast-models"
+KEY = "/var/lib/go-choir/secrets/podcast-worker-api-key"
+FLAG = "/run/go-choir-podcast-fence.ok"
+UNITS_EXPR = r"""
+let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; s = c.systemd.services;
+  one = n: let v = s.${n}; in {
+    sc = builtins.removeAttrs v.serviceConfig [ "ExecStart" "ExecStop" ];
+    exec = v.serviceConfig.ExecStart; stop = v.serviceConfig.ExecStop or null;
+    script = if builtins.isAttrs v.serviceConfig.ExecStart && v.serviceConfig.ExecStart ? text then v.serviceConfig.ExecStart.text else null;
+    cond = v.unitConfig; wb = v.wantedBy; after = v.after; wants = v.wants; sl = v.unitConfig.StartLimitIntervalSec or null; path = map toString v.path;
+  };
+in {
+  feeds = one "go-choir-podcast-worker"; decode = one "go-choir-podcast-decode"; spool = one "go-choir-podcast-spool";
+  fence = one "go-choir-podcast-worker-fence"; watch = one "go-choir-podcast-worker-fence-watch"; models = one "go-choir-podcast-models";
+  timer = c.systemd.timers.go-choir-podcast-worker-fence-watch.timerConfig; timerWb = c.systemd.timers.go-choir-podcast-worker-fence-watch.wantedBy;
+  pathUnit = { w = c.systemd.paths.go-choir-podcast-worker.wantedBy; p = c.systemd.paths.go-choir-podcast-worker.pathConfig; };
+  rules = c.choirPodcastWorker.fenceRules; ec = c.choirPodcastWorker;
+  users = { feeds = c.users.users.go-choir-podcast-worker; decode = c.users.users.go-choir-podcast-decode; models = c.users.users.go-choir-podcast-models; };
+}"""
+raw = ev(head, UNITS_EXPR)
+for k in ("feeds", "decode", "models"):
+    u = raw["users"][k]
+    raw["users"][k] = {x: u[x] for x in ("group", "extraGroups", "isSystemUser")}
+U = raw
+
+def script_of(name):
+    # the start scripts are derivations: read their text through a second evaluation
+    e = 'let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; in c.systemd.services.%s.serviceConfig.ExecStart.text' % name
+    return ev(head, e)
+
+common = {
+    "Type": "simple", "ProtectSystem": "strict", "ProtectHome": True, "PrivateIPC": True, "MemorySwapMax": "0", "PrivateDevices": True, "NoNewPrivileges": True,
+    "ProtectKernelModules": True, "ProtectKernelTunables": True, "ProtectKernelLogs": True, "ProtectControlGroups": True,
+    "ProtectClock": True, "ProtectHostname": True, "ProtectProc": "invisible", "LockPersonality": True, "MemoryDenyWriteExecute": True,
+    "RestrictNamespaces": True, "RestrictRealtime": True, "RestrictSUIDSGID": True, "RemoveIPC": True, "UMask": "0027",
+    "CapabilityBoundingSet": "", "AmbientCapabilities": "", "SystemCallArchitectures": "native",
+    "SystemCallFilter": ["@system-service", "~@privileged", "~@mount", "~@debug"], "SystemCallErrorNumber": "EPERM",
+    "Restart": "on-failure", "RestartSec": 300, "RestartPreventExitStatus": 78, "TimeoutStopSec": 30,
+    "TemporaryFileSystem": ["/tmp:size=64M,mode=1777,nosuid,nodev,noexec", "/var/tmp:size=64M,mode=1777,nosuid,nodev,noexec"],
+    "Nice": 19, "IOSchedulingClass": "idle", "CPUWeight": 1, "IOWeight": 1, "OOMScoreAdjust": 500, "LimitFSIZE": "1G", "TasksMax": 512,
+    "InaccessiblePaths": ["-/var/lib/go-choir/secrets", "-/var/lib/go-choir/unit-env"],
+}
+DENY = ["localhost", "link-local", "multicast", "0.0.0.0/8", "::/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
+want_feeds = dict(common, User=FEEDS, Group=FEEDS, SupplementaryGroups=[SPOOLG], StateDirectory=FEEDS, StateDirectoryMode="0700",
+                  WorkingDirectory=STATE, ReadWritePaths=["-" + SPOOL], LoadCredential="podcast-api-key:" + KEY,
+                  MemoryHigh="800M", MemoryMax="1G", ProcSubset="pid", RestrictAddressFamilies=["AF_INET", "AF_INET6"],
+                  IPAddressDeny=DENY, IPAddressAllow=[])
+want_decode = dict(common, User=DECODE, Group=DECODE, SupplementaryGroups=[SPOOLG], ReadWritePaths=["-" + SPOOL],
+                   MemoryHigh="1700M", MemoryMax="2G", PrivateNetwork=True,
+                   RestrictAddressFamilies="~AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_VSOCK AF_BLUETOOTH AF_ALG AF_KEY",
+                   InaccessiblePaths=common["InaccessiblePaths"] + ["-" + STATE, "-/run/credentials"])
+def diff(a, b): return {k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)}
+check("S1 the feeds unit's whole serviceConfig is the expected one", U["feeds"]["sc"] == want_feeds, diff(U["feeds"]["sc"], want_feeds))
+check("S1 the decode unit's whole serviceConfig is the expected one", U["decode"]["sc"] == want_decode, diff(U["decode"]["sc"], want_decode))
+
+fs, ds = script_of(FEEDS), script_of(DECODE)
+dec_all = json.dumps([U["decode"], ds])
+check("S2 decode has no credential, no key path, no CREDENTIALS_DIRECTORY", "LoadCredential" not in U["decode"]["sc"] and "podcast-api-key" not in dec_all and "CREDENTIALS_DIRECTORY" not in dec_all and KEY not in dec_all, "")
+check("S2 decode has no network and no socket family", U["decode"]["sc"]["PrivateNetwork"] is True and U["decode"]["sc"]["RestrictAddressFamilies"].startswith("~") and all(x in U["decode"]["sc"]["RestrictAddressFamilies"] for x in ("AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK", "AF_PACKET", "AF_VSOCK")), U["decode"]["sc"]["RestrictAddressFamilies"])
+check("S2 decode cannot reach the feeds unit's state or the host secrets", "-" + STATE in U["decode"]["sc"]["InaccessiblePaths"] and "-/var/lib/go-choir/secrets" in U["decode"]["sc"]["InaccessiblePaths"] and U["decode"]["sc"]["ProtectProc"] == "invisible", U["decode"]["sc"]["InaccessiblePaths"])
+check("S2 two different fixed users that share only the spool group",
+      U["users"]["feeds"] == {"group": FEEDS, "extraGroups": [SPOOLG], "isSystemUser": True} and U["users"]["decode"] == {"group": DECODE, "extraGroups": [SPOOLG], "isSystemUser": True} and U["users"]["models"]["extraGroups"] == [], U["users"])
+
+check("S3 the feeds script execs podcast-feeds with the key from the credential, the spool and the state",
+      re.search(r'^exec /nix/store/[^ ]+/bin/podcast-feeds --server https://choir\.news --api-key-file "\$CREDENTIALS_DIRECTORY/podcast-api-key" --feeds /nix/store/[^ ]+podcast-feeds\.json --spool-dir ' + SPOOL + ' --state-dir ' + STATE + r'$', fs, re.M) is not None, fs[-500:])
+check("S3 the feeds unit names no decoder, no model, no ffmpeg", not re.search(r"ffmpeg|parakeet|\.gguf|podcast-decode|podcast-worker serve", fs) and not any("ffmpeg" in p for p in U["feeds"]["path"]), fs)
+check("S3 the feeds script needs the spool mounted and the fence's flag", "mountpoint -q " + SPOOL in fs and "[ -f " + FLAG + " ]" in fs and fs.count("exit 1") == 2, fs)
+
+m1, m2 = "614feee3a990cf0e672b0314f4da0c80ae8da9094507f5ccb7c42e43b5fc5a12", "8160489282352accc0e95925c2f6bf3d76fb8f7bccdce5c7e46808cb15e8443c"
+check("S4 decode waits for both models by SHA-256 and has the models directory read from the models unit's",
+      all(x in ds for x in [m1, m2, MODELS + "/tdt_ctc-110m-q8_0.gguf", MODELS + "/silero-vad-f16.gguf", "until verify"]), ds)
+check("S4 decode refuses a CPU without AVX2 with 78", all(x in ds for x in ["for flag in avx2 fma f16c bmi2", "exit 78", "this CPU lacks"]), ds[:700])
+check("S4 decode execs podcast-decode on the spool with ffmpeg and parakeet-cli by flag",
+      re.search(r"exec /nix/store/[^ ]+/bin/podcast-decode \\\n\s+--spool-dir " + SPOOL + r" \\\n\s+--ffmpeg /nix/store/[^ ]+-bin/bin/ffmpeg \\\n\s+--parakeet /nix/store/[^ ]+/bin/parakeet-cli \\\n\s+--model " + MODELS + r"/tdt_ctc-110m-q8_0\.gguf \\\n\s+--vad-model " + MODELS + r"/silero-vad-f16\.gguf \\\n\s+--threads 4", ds) is not None, ds[-600:])
+
+forbidden = {"ExecStartPre", "ExecStartPost", "ExecCondition", "TimeoutStartSec", "TimeoutSec", "WatchdogSec"}
+check("S5 feeds and decode are Type=simple with no pre-start, post-start or condition command or start timeout",
+      all(not (forbidden & set(U[k]["sc"])) and U[k]["sc"]["Type"] == "simple" for k in ("feeds", "decode")), "")
+check("S5 no start limit on feeds, decode or models", all(str(U[k]["sl"]) == "0" for k in ("feeds", "decode", "models")), [U[k]["sl"] for k in ("feeds", "decode", "models")])
+sp, fe = script_of("go-choir-podcast-spool"), script_of("go-choir-podcast-worker-fence")
+check("S5 the spool and fence oneshots end in exit 0 whatever happened (no exit 1 anywhere in them)", sp.rstrip().endswith("exit 0") and fe.rstrip().endswith("exit 0") and "set -e" not in sp and "set -e" not in fe and "exit 1" not in sp and "exit 1" not in fe, (sp[-200:], fe[-200:]))
+check("R2 the spool unit runs the mount script and nothing else can fail it", re.search(r"if ! /nix/store/[^ ]+-go-choir-podcast-spool-mount; then", sp) is not None, sp)
+check("S5 the models unit is a retry loop, not a one-shot fetch", U["models"]["sc"]["Type"] == "simple" and "while ! verify" in script_of("go-choir-podcast-models") and "sleep 300" in script_of("go-choir-podcast-models"), "")
+ms = script_of("go-choir-podcast-models")
+check("S4 the models unit has curl limits, a mismatch removed, and both hashes",
+      all(x in ms for x in ["--connect-timeout 30", "--speed-limit 10240", "--speed-time 60", "--max-time 3600", "sha256 mismatch", m1, m2, "07a08a3a405d20c5434b9a1442f6e6cf571f57ad"]) and "trap 'rm -f " + MODELS + "/*.part' EXIT" in ms, ms[:300])
+
+want_models = {"Type": "simple", "RemainAfterExit": True, "User": "go-choir-podcast-models", "Group": "go-choir-podcast-models",
+               "StateDirectory": "go-choir-podcast-models", "StateDirectoryMode": "0755", "UMask": "0022", "Restart": "on-failure", "RestartSec": 300,
+               "Nice": 19, "IOSchedulingClass": "idle", "CPUWeight": 1, "IOWeight": 1, "ProtectSystem": "strict", "ProtectHome": True,
+               "TemporaryFileSystem": ["/tmp:size=64M,mode=1777,nosuid,nodev,noexec", "/var/tmp:size=64M,mode=1777,nosuid,nodev,noexec"],
+               "PrivateDevices": True, "PrivateIPC": True, "NoNewPrivileges": True, "ProtectKernelModules": True, "ProtectKernelTunables": True,
+               "ProtectControlGroups": True, "CapabilityBoundingSet": "", "RestrictAddressFamilies": ["AF_INET", "AF_INET6"], "RestrictNamespaces": True,
+               "LockPersonality": True, "MemoryDenyWriteExecute": True, "SystemCallFilter": ["@system-service", "~@privileged", "~@mount"],
+               "IPAddressDeny": DENY, "IPAddressAllow": [], "InaccessiblePaths": ["-/var/lib/go-choir/secrets", "-/var/lib/go-choir/unit-env"]}
+check("R4 the models unit's whole serviceConfig is the expected one (unprivileged, capped tmp, no root)", U["models"]["sc"] == want_models, diff(U["models"]["sc"], want_models))
+check("R4 decode's wait for the models is bounded and visible", all(x in ds for x in ["if [ \"$waited\" -ge 3600 ]", "exit 1", "waiting for the models", "$waited s so far"]), ds)
+
+# R4: RUN the models script against fakes: a damaged model is fetched again at the next verify
+import tempfile as _tf, hashlib as _hl, stat as _st
+def run_models_script():
+    work = _tf.mkdtemp(prefix="models-test-")
+    fx = {m1: b"model-one", m2: b"model-two"}
+    # fixtures: the script's two real hashes are replaced by the hashes of two small files
+    h = {k: _hl.sha256(v).hexdigest() for k, v in fx.items()}
+    text = ms
+    for k in (m1, m2):
+        text = text.replace(k, h[k])
+    mdir = os.path.join(work, "models"); os.makedirs(mdir)
+    text = text.replace(MODELS, mdir)
+    text = re.sub(r"^export PATH=.*$", "", text, flags=re.M)
+    text = re.sub(r"^#!.*$", "", text, count=1, flags=re.M)
+    bindir = os.path.join(work, "bin"); os.makedirs(bindir)
+    files = {"tdt_ctc-110m-q8_0.gguf": fx[m1], "silero-vad-f16.gguf": fx[m2]}
+    for name, data in files.items():
+        open(os.path.join(work, "fixture-" + name), "wb").write(data)
+    def tool(n, body):
+        p = os.path.join(bindir, n); open(p, "w").write("#!/bin/bash\n" + body + "\n"); os.chmod(p, 0o755)
+    tool("sha256sum", 'shasum -a 256 "$@"')
+    # a fake curl: copies the fixture named by the URL to --output, and counts
+    tool("curl", 'out=; url=; while [ $# -gt 0 ]; do case "$1" in --output) out=$2; shift 2;; http*) url=$1; shift;; *) shift;; esac; done; echo "$url" >> "%s/curl.log"; cp "%s/fixture-$(basename "$url")" "$out"' % (work, work))
+    # a fake sleep: the first call (after the first verification) damages one model, the
+    # second ends the script (kill its parent: the script's own shell)
+    tool("sleep", 'n=$(cat "%s/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "%s/n"; if [ $n = 1 ]; then echo damaged > "%s/silero-vad-f16.gguf"; elif [ $n -ge 2 ]; then kill -9 $PPID; fi' % (work, work, mdir))
+    open(os.path.join(work, "script.sh"), "w").write("#!/bin/bash\n" + text)
+    env = dict(os.environ, PATH=bindir + ":" + os.environ["PATH"])
+    subprocess.run(["bash", os.path.join(work, "script.sh")], env=env, capture_output=True, timeout=60)
+    log = open(os.path.join(work, "curl.log")).read().split() if os.path.exists(os.path.join(work, "curl.log")) else []
+    ok_files = all(open(os.path.join(mdir, n), "rb").read() == d for n, d in files.items())
+    sleeps = int(open(os.path.join(work, "n")).read()) if os.path.exists(os.path.join(work, "n")) else 0
+    shutil.rmtree(work, ignore_errors=True)
+    return log, ok_files, sleeps
+mlog, mok, msleeps = run_models_script()
+check("R4 the models script fetches both files, then after one is damaged fetches that one again (ran it against fakes)", len(mlog) == 3 and mlog.count(mlog[-1]) == 2 and msleeps == 2, (mlog, mok, msleeps))
+
+exp_rules = """table inet choir-podcast-worker
+delete table inet choir-podcast-worker
+table inet choir-podcast-worker {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    
+    meta skuid "go-choir-podcast-worker" oifname "lo" tcp dport { 443 } accept
+    meta skuid "go-choir-podcast-worker" oifname "lo" reject
+    meta skuid "go-choir-podcast-worker" tcp dport { 80, 443 } accept
+    meta skuid "go-choir-podcast-worker" meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid "go-choir-podcast-worker" reject
+  }
+}
+"""
+check("S6 the fence's rules are exactly the expected default-deny for the feeds user, with no address", U["rules"] == exp_rules, U["rules"])
+check("S6 the flag is written only after the ruleset loaded, and removed first", re.search(r"rm -f " + re.escape(FLAG) + r"\nif nft -f /nix/store/[^ ]+\.nft; then\n\s+touch " + re.escape(FLAG), fe) is not None, fe)
+ws = script_of("go-choir-podcast-worker-fence-watch")
+check("R1 the watch stops feeds whenever the table is absent, whatever the flag says",
+      "systemctl is-active --quiet go-choir-podcast-worker.service" in ws and "nft list table inet choir-podcast-worker" in ws
+      and "systemctl stop go-choir-podcast-worker.service" in ws and "[ -f " + FLAG + " ] || exit 0" not in ws, ws)
+check("R1 the watch heals a transient failure of the spool or the fence, and starts feeds only when it is inactive",
+      all(x in ws for x in ["systemctl restart go-choir-podcast-spool.service", "systemctl restart go-choir-podcast-worker-fence.service", "systemctl start go-choir-podcast-worker.service", '"$(systemctl is-active go-choir-podcast-worker.service)" = inactive', "[ -e " + KEY + " ]"]), ws)
+check("R1 the watch runs every 5 s with 1 s accuracy (the gap is a few seconds)", U["timer"] == {"OnBootSec": "10s", "OnUnitActiveSec": "5s", "AccuracySec": "1s"} and U["timerWb"] == ["timers.target"], U["timer"])
+def unitset(u, k): return set(u["cond"].get(k, "").split())
+FENCEU, SPOOLU = FEEDS + "-fence.service", "go-choir-podcast-spool.service"
+check("R1 feeds BindsTo, PartOf and After the fence and the spool (a stop or restart of either stops it)",
+      unitset(U["feeds"], "BindsTo") >= {FENCEU, SPOOLU} and unitset(U["feeds"], "PartOf") >= {FENCEU, SPOOLU} and unitset(U["feeds"], "After") >= {FENCEU, SPOOLU}, U["feeds"]["cond"])
+check("R1 decode BindsTo, PartOf and After the spool", SPOOLU in unitset(U["decode"], "BindsTo") and SPOOLU in unitset(U["decode"], "PartOf") and SPOOLU in unitset(U["decode"], "After"), U["decode"]["cond"])
+check("R1 the fence ExecStop removes the flag before the table (feeds is already stopped by BindsTo)", isinstance(U["fence"]["stop"], list) and U["fence"]["stop"][0].endswith("rm -f " + FLAG) and U["fence"]["stop"][1].endswith("nft delete table inet choir-podcast-worker"), U["fence"]["stop"])
+
+spu = U["ec"]["spoolScript"]
+check("S7 the spool is a loop image mounted noexec nosuid nodev, group-writable by the two users only",
+      all(x in spu for x in ["mkfs.ext4", "mount -o loop,nodev,nosuid,noexec", "chmod 2750 " + SPOOL]), spu)
+check("R2 the spool is preallocated (fallocate), never sparse, and refused when the backing filesystem would fall under the floor",
+      "fallocate -l 8G" in spu and "truncate" not in spu and "df --output=avail" in spu and "floor" in spu, spu)
+check("R2 in/ is feeds' (2750), out/ and work/ are decode's (2750, 2700): decode cannot touch feeds' files",
+      all(x in spu for x in ["chown " + FEEDS + ":" + SPOOLG + " " + SPOOL + "/in", "chmod 2750 " + SPOOL + "/in", "chown " + DECODE + ":" + SPOOLG + " " + SPOOL + "/out", "chmod 2750 " + SPOOL + "/out", "chmod 2700 " + SPOOL + "/work"]), spu)
+check("R4 the models are fetched by an unprivileged fixed user, not root",
+      U["models"]["sc"].get("User") == "go-choir-podcast-models" and U["models"]["sc"].get("Group") == "go-choir-podcast-models" and U["users"]["models"]["isSystemUser"] is True, U["models"]["sc"].get("User"))
+
+check("S8 the key reaches the feeds unit only; a missing key skips its start and a path unit starts it",
+      U["feeds"]["cond"].get("ConditionPathExists") == KEY and U["pathUnit"] == {"w": ["multi-user.target"], "p": {"PathExists": KEY}}
+      and all("LoadCredential" not in U[k]["sc"] for k in ("decode", "spool", "fence", "watch", "models")) and U["ec"]["apiKeyFile"] == KEY, (U["feeds"]["cond"], U["pathUnit"]))
+check("S8 feeds and decode are wanted by multi-user.target", U["feeds"]["wb"] == ["multi-user.target"] and U["decode"]["wb"] == ["multi-user.target"], "")
+
+# P5: Node B's other units, etc, users, assertions
+UNITS = r"""
+let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; in {
+  units = builtins.mapAttrs (n: x: if x.text != null then x.text else x.unit.drvPath) c.systemd.units;
+  etc = builtins.mapAttrs (n: x: if x.text != null then x.text else builtins.unsafeDiscardStringContext (toString x.source)) c.environment.etc;
+  users = builtins.mapAttrs (n: x: { inherit (x) uid group isSystemUser home extraGroups description; shell = toString x.shell; }) c.users.users;
+  assertions = map (x: x.assertion) c.assertions;
+  packages = (builtins.getFlake "path:ROOT").inputs.nixpkgs.lib.unique (map (p: p.drvPath or "") c.environment.systemPackages);
+  toplevel = c.system.build.toplevel.drvPath;
+}"""
+hu, bu = ev(head, UNITS), ev(without, UNITS)
+added = sorted(set(hu["units"]) - set(bu["units"])); removed = sorted(set(bu["units"]) - set(hu["units"]))
+changed = sorted(n for n in set(bu["units"]) & set(hu["units"]) if bu["units"][n] != hu["units"][n])
+expected_units = sorted(["go-choir-podcast-decode.service", "go-choir-podcast-models.service", "go-choir-podcast-spool.service", FEEDS + "-fence.service", FEEDS + "-fence-watch.service", FEEDS + "-fence-watch.timer", FEEDS + ".path", FEEDS + ".service"])
+check("P5 unit names differ by exactly the new units", added == expected_units and not removed, (added, removed))
+# Adding a user makes NixOS list its `shadow` package once more in environment.systemPackages: the same
+# derivation twice, which changes the text of system.path and so of what is built from it (dbus-broker.service
+# and the etc entries dbus-1, systemd/user and terminfo). Those four are accepted only while the set of
+# system packages is the same set.
+FROM_PATH = {"dbus-broker.service", "dbus-1", "systemd/user", "terminfo"}
+same_pkgs = sorted(hu["packages"]) == sorted(bu["packages"])
+check("P5 the set of system packages is the same (a duplicate entry aside)", same_pkgs, set(hu["packages"]) ^ set(bu["packages"]))
+changed = [n for n in changed if not (same_pkgs and n in FROM_PATH)]
+check("P5 no pre-existing unit changed", not changed, changed)
+# systemd/system is the directory of every unit file: it differs by the new units and nothing else (the unit comparison above)
+etc_changed = sorted(n for n in set(hu["etc"]) | set(bu["etc"]) if n != "systemd/system" and not (same_pkgs and n in FROM_PATH) and hu["etc"].get(n) != bu["etc"].get(n))
+check("P5 every other etc entry's content is the same", not etc_changed and "systemd/system" in hu["etc"], etc_changed)
+users_changed = sorted(n for n in set(hu["users"]) | set(bu["users"]) if hu["users"].get(n) != bu["users"].get(n))
+check("P5 users differ by exactly the three new system users", users_changed == sorted([FEEDS, DECODE, "go-choir-podcast-models"]) and FEEDS not in bu["users"], users_changed)
+check("P5 every assertion of go-choir-b holds and its system derivation evaluates", all(hu["assertions"]) and hu["toplevel"].endswith(".drv") and hu["toplevel"] != bu["toplevel"], (hu["assertions"], hu["toplevel"]))
+
+# P6, P7: a minimal NixOS configuration of its own
+MIN = r"""
+let f = builtins.getFlake "path:ROOT"; nixpkgs = f.inputs.nixpkgs;
+  mk = extra: nixpkgs.lib.nixosSystem { system = "x86_64-linux";
+    specialArgs = { choirGo = f.packages.x86_64-linux.choir-go; };
+    modules = [ ROOT_MODULE { boot.loader.grub.enable = false; fileSystems."/" = { device = "x"; fsType = "ext4"; }; system.stateVersion = "25.05"; } extra ]; };
+in EXPR"""
+def minimal(expr, root=head):
+    return MIN.replace("ROOT_MODULE", root + "/nix/podcast-worker.nix").replace("EXPR", expr)
+mexpr = 'let c = (mk { choirPodcastWorker.apiKeyFile = "/etc/choir/key"; choirPodcastWorker.dnsAddresses = [ "10.1.2.3/32" ]; }).config; in { sc = builtins.removeAttrs c.systemd.services.go-choir-podcast-worker.serviceConfig [ "ExecStart" ]; cond = c.systemd.services.go-choir-podcast-worker.unitConfig; }'
+m = ev(head, minimal(mexpr))
+exp = dict(want_feeds)
+exp["LoadCredential"] = "podcast-api-key:/etc/choir/key"; exp["IPAddressAllow"] = ["10.1.2.3/32"]; pass
+check("P6 a minimal configuration gets the same feeds unit (whole serviceConfig, its own key path and resolver)", m["sc"] == exp and m["cond"]["ConditionPathExists"] == "/etc/choir/key",
+      {k: (m["sc"].get(k), exp.get(k)) for k in set(m["sc"]) | set(exp) if m["sc"].get(k) != exp.get(k)})
+mr = ev(head, minimal('(mk { choirPodcastWorker.apiKeyFile = "/etc/choir/key"; choirPodcastWorker.dnsAddresses = [ "10.1.2.3/32" "fe80::1" ]; }).config.choirPodcastWorker.fenceRules'))
+check("S6 a listed resolver is accepted for port 53 only, ahead of the first reject, and a loopback one needs it",
+      mr.index('ip daddr 10.1.2.3/32 meta l4proto { tcp, udp } th dport 53 accept') < mr.index("reject") and 'ip6 daddr fe80::1 meta l4proto { tcp, udp } th dport 53 accept' in mr, mr)
+rows = ev(head, minimal('map (x: x.message) (builtins.filter (x: !x.assertion) (mk { choirPodcastWorker.apiKeyFile = "/k"; networking.nftables.enable = true; }).config.assertions)'))
+check("S6 a host whose nftables manager is on is refused, by our assertion only", len(rows) == 1 and "nftables manager" in rows[0], rows)
+ASSERT = 'map (x: x.message) (builtins.filter (x: !x.assertion) (mk { choirPodcastWorker.apiKeyFile = "KEY"; }).config.assertions)'
+for key, expect in [("/nix/store/aaaa-key", 1), ("/etc/choir/key", 0)]:
+    rows = ev(head, minimal(ASSERT.replace("KEY", key)))
+    check("P7 apiKeyFile %s: %d failing assertion(s), and it names apiKeyFile" % (key, expect), len(rows) == expect and (len(rows) == 0 or all("apiKeyFile" in r for r in rows)) and (expect == 0 or len(rows) > 0), rows)
+none = nix(["eval", "--impure", "--raw", "--expr", minimal('(mk { }).config.systemd.services.go-choir-podcast-worker.serviceConfig.LoadCredential').replace("ROOT", head)], expect_ok=False)
+check("P7 no apiKeyFile fails evaluation naming the option", none.returncode != 0 and "apiKeyFile" in none.stderr, none.stderr[-300:])
+
+# P8: the guest is identical
+GUEST = 'path:%s#nixosConfigurations.go-choir-autoputer-vm.config.system.build.toplevel.drvPath'
+gh = nix(["eval", "--raw", GUEST % head]).stdout
+gb = nix(["eval", "--raw", GUEST % without]).stdout
+check("P8 guest system derivation identical with and without the nix change", gh == gb, (gh, gb))
+dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
+if dirty:
+    print("NOTE P8 digest: the tree is not committed, the guest content digest was not compared")
+else:
+    dg = lambda rev: subprocess.run(["scripts/guest-content-digest", rev], capture_output=True, text=True, env=dict(os.environ, GOFLAGS="-mod=mod"))
+    d1, d0 = dg("HEAD"), dg(base_ref)
+    check("P8 the guest content digest of HEAD equals the base's (no computer is refreshed)", d1.returncode == 0 and d1.stdout == d0.stdout, (d1.stdout, d0.stdout, d1.stderr[-200:]))
+absent = ev(head, 'let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-autoputer-vm; in { opt = c.options ? choirPodcastWorker; unit = c.config.systemd.services ? go-choir-podcast-worker; }')
+check("P8 the guest has neither the option nor the unit", absent == {"opt": False, "unit": False}, absent)
+
+# P9: vendorHashFrom
+PK = head + "/nix/podcast-worker-packages.nix"
+def vh(text):
+    out = nix(["eval", "--impure", "--raw", "--expr", 'let p = import %s { pkgs = (builtins.getFlake "path:%s").inputs.nixpkgs.legacyPackages.x86_64-linux; choirGo = null; }; in p.vendorHashFrom (builtins.readFile %s)' % (PK, head, text)], expect_ok=False)
+    return out
+good = 'commonGoArgs = {\n        vendorHash = "sha256-%s";\n        x = 1;\n      };\n' % ("A" * 43 + "=")
+tmpf = os.path.join(tmp, "case.nix")
+def case(text):
+    open(tmpf, "w").write(text); return vh(tmpf)
+r = case("# the vendorHash is computed\n" + good + "# Go's vendorHash).\n")
+check("P9 one assignment after commonGoArgs yields the hash (a comment mentioning the word is not one)", r.returncode == 0 and r.stdout == "sha256-" + "A" * 43 + "=", r.stderr[-300:])
+r = case("# was: vendorHash = \"sha256-" + "C" * 43 + "=\";\n" + good)
+check("P9 a comment that holds a whole assignment counts as a second one and stops evaluation, loudly", r.returncode != 0 and "found 2" in r.stderr, r.stderr[-300:])
+r = case("a = 1;\n")
+check("P9 none: a message", r.returncode != 0 and "exactly one vendorHash assignment, found 0" in r.stderr, r.stderr[-300:])
+r = case(good + good)
+check("P9 two: a message", r.returncode != 0 and "found 2" in r.stderr, r.stderr[-300:])
+r = case('commonGoArgs = {\n nativeBuildInputs = [];\n vendorHash = "sha256-%s";\n};\n' % ("B" * 43 + "="))
+check("P9 not first in commonGoArgs: a message", r.returncode != 0 and "no longer the first attribute" in r.stderr, r.stderr[-300:])
+r = nix(["eval", "--impure", "--raw", "--expr", 'let p = import %s { pkgs = (builtins.getFlake "path:%s").inputs.nixpkgs.legacyPackages.x86_64-linux; choirGo = null; }; in p.vendorHash' % (PK, head)], expect_ok=False)
+flake_hash = re.search(r'commonGoArgs = \{\s*vendorHash = "(sha256-[^"]+)"', open(os.path.join(head, "flake.nix")).read()).group(1)
+check("P9 the real flake.nix yields the hash it holds", r.returncode == 0 and r.stdout == flake_hash, r.stderr[-300:])
+
+r = nix(["eval", "--impure", "--raw", "--expr", 'let p = import %s { pkgs = (builtins.getFlake "path:%s").inputs.nixpkgs.legacyPackages.x86_64-linux; choirGo = null; vendorHash = "sha256-passedin"; }; in p.vendorHash' % (PK, head)], expect_ok=False)
+check("P9 a vendorHash passed in is used, and flake.nix is not read", r.returncode == 0 and r.stdout == "sha256-passedin", r.stderr[-300:])
+
+# P10: the x86 flags
+FL = 'let f = builtins.getFlake "path:ROOT"; mk = system: (import ROOT/nix/podcast-worker-packages.nix { pkgs = f.inputs.nixpkgs.legacyPackages.${system}; choirGo = null; repoRoot = ROOT; }).parakeet.cmakeFlags; in { x = mk "x86_64-linux"; a = mk "aarch64-linux"; }'
+fl = ev(head, FL)
+check("P10 AVX2 on x86_64 only, native off on both", "-DGGML_AVX2=ON" in fl["x"] and "-DGGML_AVX512=OFF" in fl["x"] and "-DGGML_NATIVE=OFF" in fl["x"]
+      and not any("AVX" in x or "FMA" in x or "BMI2" in x or "F16C" in x or "SSE42" in x for x in fl["a"]) and "-DGGML_NATIVE=OFF" in fl["a"], fl)
+
+# P11: the worker's source set covers the services' external imports
+gocheck = shutil.which("go")
+if gocheck is None:
+    check("P11 go is available", False, "go is not on PATH (run in the dev shell)")
+else:
+    flake = open(os.path.join(head, "flake.nix")).read()
+    block = re.search(r"goServiceSubPackages = \[(.*?)\];", flake, re.S).group(1)
+    subs = re.findall(r'"(cmd/[A-Za-z0-9._-]+)"', block)
+    env = dict(os.environ, GOOS="linux", CGO_ENABLED="0", GOFLAGS="-mod=mod", GOWORK="off")
+    fmt = '{{if not .Standard}}{{if .Module}}{{if not .Module.Main}}{{.ImportPath}}{{end}}{{end}}{{end}}'
+    def ext(pats):
+        out = subprocess.run([gocheck, "list", "-deps", "-f", fmt] + pats, capture_output=True, text=True, cwd=head, env=env)
+        if out.returncode != 0:
+            print(out.stderr[-1500:]); return None
+        return set(x for x in out.stdout.split() if x)
+    svc = ext(["./" + x for x in subs]); wk = ext(["./cmd/podcast-worker", "./cmd/podcast-feeds", "./cmd/podcast-decode", "./cmd/podcast-spoolcheck", "./internal/..."])
+    check("P11 the worker's source set imports every external package the services do (%d service commands)" % len(subs),
+          svc is not None and wk is not None and len(subs) > 10 and svc <= wk, sorted((svc or set()) - (wk or set()))[:10])
+    check("P11 and imports none the services do not (the vendor tree is the same)", svc is not None and wk is not None and wk <= svc, sorted((wk or set()) - (svc or set()))[:10])
+
+shutil.rmtree(tmp, ignore_errors=True)
+if fails:
+    print("FAILED: " + ", ".join(fails)); sys.exit(1)
+print("test-podcast-worker-eval: ok")

@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -41,7 +40,10 @@ const (
 
 // Span is a stretch of an episode's file, in whole seconds from its start.
 // {0, 0} is the whole file.
-type Span struct{ T0, T1 float64 }
+type Span struct {
+	T0 float64 `json:"t0"`
+	T1 float64 `json:"t1"`
+}
 
 // SpanAudio is a transcribed span: words with times in file seconds, and the
 // fingerprint track of the span (frame 0 at T0).
@@ -410,6 +412,12 @@ func (t *Transcriber) Windows(ctx context.Context, enclosureURL string, spans []
 	if head, err := readHead(src, 512); err == nil && looksLikePlaylist(head) {
 		return podcastfp.FileInfo{}, nil, errors.New("the download is a playlist, not audio: refused")
 	}
+	return t.CutSpans(ctx, src, dir, spans)
+}
+
+// CutSpans is the decoder half of Windows: for each span of the downloaded
+// file src it cuts the audio in dir, transcribes it and builds its track.
+func (t *Transcriber) CutSpans(ctx context.Context, src, dir string, spans []Span) (podcastfp.FileInfo, []SpanAudio, error) {
 	file, _ := podcastfp.AnalyzeMP3(src)
 	file.Seconds = probeSeconds(ctx, t.FFmpeg, src)
 	var out []SpanAudio
@@ -420,8 +428,8 @@ func (t *Transcriber) Windows(ctx context.Context, enclosureURL string, spans []
 			args = append(args, "-t", fmt.Sprint(sp.T1-sp.T0))
 		}
 		args = append(args, "-i", src, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav)
-		if o, err := exec.CommandContext(ctx, t.FFmpeg, args...).CombinedOutput(); err != nil {
-			return file, nil, fmt.Errorf("ffmpeg: %v: %s", err, tail(o))
+		if so, se, err := runDecoder(ctx, t.FFmpeg, args...); err != nil {
+			return file, nil, fmt.Errorf("ffmpeg: %v: %s", err, tail(append(so, se...)))
 		}
 		track := wavTrack(wav)
 		if track == nil {
