@@ -281,7 +281,7 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: H5 in review (lane home-role); the design of H2 (the standby) and of the planned switch, to go through both seats before any builder; lane checks on GitHub Actions (lane ci-lane-checks)
+  slice: H5 landing (lane home-role); H2 as the standby with no switch, after a design review that sent the switch back (docs/design/multi-host-2026-12-02.md, last section); lane checks on GitHub Actions (lane ci-lane-checks)
   source_ref: origin/main 8ea0b3302
   deploy_identity: home and site on 6b8320444
   candidate:
@@ -312,7 +312,7 @@ now:
     main_uncertainty: 'whether the tape and the file store can be copied continuously with a lag small enough to promise "no acknowledged write lost", or whether an append must wait for the standby'
     next_observation: 'how the tape is written (one appender, fsync points) and how large its lag would be under the paper''s write rate'
   blocker_or_risk: 'a standby on Node A shares a machine with Node B''s only backup (D3)'
-  next_action: write the one-page design of H2 and the planned switch (what is copied and how, the order of the switch, what the deploy does to a host in its site form) and send it to both seats
+  next_action: build the standby (database stream, the copy of every state tree, key check, lag alerts) and prove it by a restore rehearsal on Node A; the planned switch gets its own design round after
 ---
 
 # Multi-host: either machine can be lost

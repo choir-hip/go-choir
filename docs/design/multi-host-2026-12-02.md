@@ -1046,3 +1046,73 @@ platform places need the service-VM kind
 ([design](service-vm-kind-2026-11-28.md)), of which nothing is built. They
 follow the switch; until then Node B can serve as Node A's remote builder,
 the mirror of today's arrangement.
+
+## The standby, and why the switch is not designed yet (2026-12-06)
+
+A first design of station H2 (a standby on Node A and a drill that switched
+home there and back in one window) went to both review seats before any
+build. Both said change first. What they found decides the shape, so the
+result is recorded here in place of that draft.
+
+**What the review settled.**
+
+1. The return cannot run as designed. `adopt-home` refuses while the old
+   home holds computers; after a forward switch Node A holds all six. A
+   return needs either that guard changed for a home that keeps its
+   computers, or the computers moved first. So "there and back in one
+   window" is not a drill of today's code.
+2. Stopping home's services by name is not a fence. Timers, sockets, a
+   unit that requires the database, or a reboot bring a writer or the old
+   primary back. The host that stops being home needs a built form that
+   says so, which is the problem already recorded for the site form.
+3. Promotion is the point of no return, not the step after it, and the
+   order was wrong: the primary is stopped first, its final position read
+   from the stopped cluster, and the standby must have received at least
+   that before it is promoted. Every check that can refuse comes before.
+4. Forwarding the public address from Node B to Node A over the tunnel
+   breaks what the services trust: a loopback peer is host-internal, and
+   the two refused prefixes are refused by the edge. The hop needs its own
+   credential and its own refusals.
+5. More state lives outside the database and the file store than the
+   draft copied: sign-in and session files, the mail queue and its keys,
+   the registry of computers, the gateway's files. Each needs an inventory,
+   a continuous copy, and a last pass with writers stopped.
+6. A pull that never deletes leaves repacked tape segments beside their
+   replacements; a reader of the copy would see records twice. The copy of
+   the tape tree must delete, guarded so that an absent source cannot empty
+   it.
+7. A replication slot with no cap lets a stalled standby fill home's disk.
+   The cap is set before the slot exists (the tunnel change already sets
+   `max_slot_wal_keep_size`), and the slot's state is alerted on.
+
+**What is built now: the standby, with no switch.** This is the part that
+makes a loss of Node B survivable, and none of the findings above stand in
+its way.
+
+- The database streams to Node A through a capped, named slot; the base
+  backup goes through the fence once, watched (the first load of those
+  rules on a host).
+- Every tree of home's state is copied to Node A on a timer by one unit
+  that holds a lock: the inventory first (read from the units' state
+  directories and the code, not from memory), then a pull as a user that
+  can only read, with deletes for the tape tree behind a sentinel check,
+  never in place, with owners mapped.
+- Home's keys are copied once, host to host, and a check compares every
+  file's content, owner and mode.
+- Node A reads its lags (bytes of WAL behind and whether the slot is
+  active; the age of the last complete pass of each tree) and alerts
+  through the host alerts.
+- The proof is a restore rehearsal on Node A that touches nothing live: a
+  second PostgreSQL started from a snapshot of the standby's data on
+  another port, promoted there, and home's services' own readers run
+  against it and the copied trees (the tape's record count against home's,
+  a sign-in file, a mail key). That is the count that says the copy is
+  usable, without a switch.
+
+**What waits for its own design round.** The planned switch needs, first:
+the guard of `adopt-home` for a home that keeps its computers; a built
+not-home form for Node B and the deploy that respects it (the recorded
+problem); the credentialed edge hop or the address moved; the corrected
+order above. Until then, losing Node B means a restore on Node A from the
+standby by hand, with up to the lag lost, and that is already far better
+than the restore from backups it replaces.
