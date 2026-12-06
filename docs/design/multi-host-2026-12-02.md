@@ -1140,41 +1140,76 @@ writes.
 
 About 297 GiB in all; about 8 GB of files and 9 GB of WAL change a day.
 
-**One pass of the copy unit** (a timer on Node A, every fifteen minutes,
-one at a time under a lock):
+**The copy, after a second review (same day).** A first form (a snapshot
+of the whole root subvolume, pulled tree by tree with rsync, the database
+streamed beside it and rewound to the files' position at a restore) went
+to both seats and was sent back. A streaming standby cannot be rewound;
+"the database no later than the files" is right for creates and wrong for
+deletes; one mutable mirror has no last complete version; a snapshot of
+the root pins and exposes far more than state; and owner, mode, link and
+delete semantics over rsync each needed their own rule. One change of
+frame answers all of them:
 
-1. Ask Node B, through one forced command over the tunnel, for a
-   read-only snapshot of `@`. The helper on Node B is root, takes no
-   argument, checks free space, records the database's write position just
-   before, keeps at most one snapshot and removes the last one first.
-2. Pull from the snapshot as a user that can only read it (rsync's
-   restricted server), never in place, owners mapped by number, in the
-   order of the table. A delete pass runs only when the source's marker
-   file is present and the tree is not empty.
-3. Write a completion record: the snapshot's time, the recorded write
-   position, and a time per tree. Ask Node B to drop the snapshot.
-4. Compare the keys' checksums, owners and modes (Node B prints the list;
-   no key content crosses in a pass).
+**Home's durable state lives in one btrfs subvolume, and the standby is
+that subvolume's snapshots, shipped.**
 
-A snapshot is crash-consistent, which these writers are built to survive:
-the tape cuts a torn tail, blobs are renamed into place, SQLite replays
-its log. It pins rewritten blocks only for the length of a pass; Node B
-has 88 GiB free, and the first pass (about 245 GiB, some hours) is the one
-that matters: the helper refuses below the disk floor and the pass then
-fails loudly, not home.
+- On Node B a subvolume `state` holds PostgreSQL's data directory and the
+  state trees of the table (the file store, sign-in, mail, the gateway's
+  files, front-importance, and a small directory the controller's five
+  small files are mirrored into). The old paths are bind mounts of it.
+  Images, the jail, releases, caches, logs, the tunnel key and `secrets/`
+  stay outside.
+- A read-only snapshot of `state` is one instant of everything: the
+  database as after a power cut, which it recovers from by design, and
+  exactly the files that existed at that instant. There is no pairing to
+  compute and nothing to rewind.
+- Each pass, Node A asks for a snapshot and receives it with
+  `btrfs send` (incremental against the last one both hosts hold) into
+  `btrfs receive`. The result on Node A is a read-only snapshot, complete
+  or absent, with owners, modes, links, sparseness and deletions exactly
+  as on home, and no walk over a million files. Node A keeps the last
+  several (hourly for a day, daily for a week): a bad deploy or a dropped
+  table on home does not destroy the copy.
+- The database is not streamed in this build. The loss at an unplanned
+  failure is the pass interval (fifteen minutes) plus the send; a planned
+  switch later ends with one last send with writers stopped, which loses
+  nothing. Streaming can be added for a smaller loss; the tunnel change
+  already carries it.
 
-Lag readings on Node A, alerted over fifteen minutes behind twice running:
-bytes of WAL not yet replayed and whether the slot is active (read on
-Node B); the age of the last complete pass.
+**What protects home.**
 
-**A restore pairs the database at a position no later than the files.**
-Files are written before the rows that name them, so the rehearsal
-recovers the copied database to the position recorded with the last
-complete pass, not to the newest it has, and then checks that every tape
-segment and object the rows name is present.
+- The send is one forced command for one key, admitted from Node A's
+  tunnel address only, with no argument; the stream is read by root on
+  Node A into a directory only root reads. A second forced command prints
+  the list of snapshots. Nothing on Node A can name a path on home.
+- Node B keeps one snapshot (the parent of the next send). It pins only
+  what `state` rewrote since. A reaper on Node B drops it when free space
+  nears the floor or it is a day old, whatever Node A is doing; the next
+  pass is then a full send, and that is alerted.
+- The stream is rate-limited below the uplink the public site needs, and
+  the unit has a time limit and keepalives.
+- Keys: `secrets/`, `auth-signing/` and the env files are copied once by
+  hand, host to host, and a manifest of name, checksum, owner and mode
+  (printed by a third forced command; no content) is compared every pass.
+  A mismatch fails the pass.
 
-**Changes to Node B** (red, each watched): its database becomes a
-replication primary on the tunnel address (one restart of PostgreSQL, the
-first load of the fence rules); the snapshot helper and the read-only
-user. Node A's side lives in its private configuration, written against
-options of a public module so the tests can evaluate both ends.
+**The one-time move on Node B** (red, a window of about fifteen minutes
+with home down, on the owner's word): stop home's services and
+PostgreSQL; create the subvolume; copy each tree into it by reflink (no
+second copy of the data); compare names, sizes and counts; put the bind
+mounts in place by the same deploy; start; the old directories are
+removed only after a day. The way back is to remove the mounts and start
+on the old directories, which nothing has touched.
+
+**What proves the copy** (on Node A, touching nothing live, after each
+day's last pass and on demand): a writable snapshot of the newest
+received one; PostgreSQL started on it on another port in a network
+namespace with no route out; it must recover and pass `pg_amcheck`; every
+SQLite file must pass its integrity check; every tape segment and object
+the rows name must be present with its recorded size; the count of
+missing things is the result, and zero is the pass. Services are not
+started in the rehearsal.
+
+**Lag readings on Node A**, alerted when over forty-five minutes: the age
+of the newest complete received snapshot; the key manifest's last result;
+the rehearsal's last result and age.
