@@ -150,6 +150,36 @@ func TestSiteReconcileReadoptsWhatItStartedAndNeverKillsWhatItCannotAdopt(t *tes
 	}
 }
 
+// A service whose reattach is refused is recorded, its process stays running,
+// and the pass goes on to adopt the computers: a service never blocks one.
+func TestSiteReconcileContinuesPastAServiceWhoseReattachFails(t *testing.T) {
+	f := newSiteFixture(t)
+	for _, id := range []string{"vm-a", "vm-b", "vm-c"} {
+		f.ctl.hc.st.VMs[id] = &siteVMRecord{ComputerID: "c-" + id, VMID: id, PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
+		f.host.orphans[id] = true
+	}
+	f.ctl.hc.st.VMs["service-probe"] = &siteVMRecord{ComputerID: "service:probe", Kind: "service", VMID: "service-probe", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"} // a consistent service record, as the site fence requires
+	f.host.orphans["service-probe"] = true
+	f.host.reattachFail = map[string]error{"service-probe": errors.New("pid is not the witnessed process")}
+	lines := strings.Join(f.ctl.Reconcile(), "\n")
+	for _, id := range []string{"vm-a", "vm-b", "vm-c"} {
+		if f.host.GetVM(id) == nil {
+			t.Errorf("computer %s was not adopted:\n%s", id, lines)
+		}
+	}
+	if f.host.GetVM("service-probe") != nil {
+		t.Error("the refused service was adopted")
+	}
+	if !f.host.orphans["service-probe"] || len(f.host.reaped) != 0 {
+		t.Fatalf("the service's process was touched (reaped %v)", f.host.reaped)
+	}
+	// Since the site fence a service is left alone before ReattachVM is asked
+	// (S2b adopts it); either way the refusal is recorded and the pass goes on.
+	if !strings.Contains(lines, "service-probe") || !strings.Contains(lines, "left alone, unproven") {
+		t.Fatalf("the refusal was not recorded:\n%s", lines)
+	}
+}
+
 func TestAStateWriteThatFailsFailsTheOperation(t *testing.T) {
 	f := newSiteFixture(t)
 	f.imageFor("vm1", 2)

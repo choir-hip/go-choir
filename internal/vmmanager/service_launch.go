@@ -109,25 +109,6 @@ func (m *Manager) tapPolicyFor(vmID string) tapPolicy {
 	return tapPolicyComputer
 }
 
-// serviceTapNames are the tap names of every state directory that is a
-// service by either witness. vmctl's start skips them when it seeds an egress
-// ACCEPT for every live tap (hostNet.seedSkip, N7). A tap whose state
-// directory is gone cannot be named from its hash and is seeded as before: the
-// directory is the only record a service ever leaves.
-func (m *Manager) serviceTapNames() map[string]bool {
-	entries, err := os.ReadDir(m.cfg.StateDir)
-	if err != nil {
-		return nil
-	}
-	names := map[string]bool{}
-	for _, e := range entries {
-		if e.IsDir() && m.vmIsService(e.Name()) {
-			names[tapNameForVMID(e.Name())] = true
-		}
-	}
-	return names
-}
-
 // --- the launch record -----------------------------------------------------------
 
 // readLaunchRecordRaw reads <state>/<vm>/guest-release.json at any epoch. An
@@ -677,9 +658,13 @@ func (m *Manager) serviceProcessTable() (map[string][]int, error) {
 		if err != nil || pid <= 0 || !e.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(root, e.Name(), "cmdline"))
+		readFile := m.procReadFile
+		if readFile == nil {
+			readFile = os.ReadFile
+		}
+		data, err := readFile(filepath.Join(root, e.Name(), "cmdline"))
 		if err != nil {
-			if os.IsNotExist(err) {
+			if processGoneErr(err) {
 				continue // exited while we looked
 			}
 			return nil, fmt.Errorf("read the command line of pid %d: %w", pid, err)
@@ -689,6 +674,12 @@ func (m *Manager) serviceProcessTable() (map[string][]int, error) {
 		}
 	}
 	return out, nil
+}
+
+// processGoneErr: a /proc read that says the process is gone. A process that
+// exits mid-read gives ESRCH from the cmdline read, ENOENT once it is gone.
+func processGoneErr(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ESRCH)
 }
 
 // vmmProcessID is the --id of a Firecracker or jailer command line, "" for
@@ -1128,42 +1119,58 @@ func (m *Manager) prepareServiceNetwork(vmID string, hostPort, tapOwner int) err
 	return m.applyServiceTapPolicy(tapName, guestIP, hostIP, rec)
 }
 
-// applyServiceTapPolicy installs a service tap's rules from its launch record.
-// S3a: default-nothing, and it installs NOTHING: no egress ACCEPT, no INPUT
-// accept, no DNAT, no DNS. The guest's forward traffic meets the base chain's
-// default-deny and the global egress chain, which only RETURN or DROP.
-//
-// S3B PLUGS IN HERE (and nowhere else): the per-tap chain CHOIR-SVC-<tap>, the
-// anti-spoof INPUT drop and the INPUT side that makes "nothing" explicit. Every
-// caller (launch, reconcileServiceTapIsolation) reaches it only with a valid
-// record, so it needs no kind logic of its own.
+// applyServiceTapPolicy installs a service tap's rules from its launch record
+// (hostNet.applyServiceTapPolicy, service_tap.go): every caller (launch,
+// reconcileServiceTapIsolation) reaches it only with a valid record, and
+// vmctl's start reaches the same function through tapClaims.
 func (m *Manager) applyServiceTapPolicy(tapName, guestIP, hostIP string, rec ServiceLaunchRecord) error {
-	if !rec.Reach.IsZero() {
-		return sc.Refuse(sc.CodeReachNotSupported, "service %s records a reach: not supported in slice 1", rec.Name)
-	}
-	_ = tapName
-	_ = guestIP
-	_ = hostIP
-	return nil
+	return m.net().applyServiceTapPolicy(tapName, guestIP, rec)
 }
 
 // reconcileServiceTapIsolation is reconcileTapIsolation for a service: the
-// record decides. A service with a missing or invalid record gets no rule.
-func (m *Manager) reconcileServiceTapIsolation(vmID, hostURL string) {
-	rec, ok := m.serviceRecordFor(vmID)
-	if !ok {
-		log.Printf("vmmanager: service %s has no valid launch record: no tap rule installed (never a computer's)", vmID)
-		return
+// record decides. A service with a missing or invalid record gets the closed rules (the total close when no address can be derived), never a computer's.
+func (m *Manager) reconcileServiceTapIsolation(vmID, hostURL string) error {
+	rec, haveRecord := m.serviceRecordFor(vmID)
+	tap := tapNameForVMID(vmID)
+	h := m.net()
+	// Whatever fails below, the tap is closed totally before the error is
+	// returned, by the close that needs no gate and no address.
+	failClosed := func(err error) error {
+		if cerr := h.totalCloseServiceTap(tap); cerr != nil {
+			return errors.Join(err, fmt.Errorf("and the total close of %s failed: %w", tap, cerr))
+		}
+		return err
+	}
+	// An interface of the pre-name-rule form of this service's tap is deleted
+	// (the service is not running under this build's rules), or this fails
+	// closed; it is never left as a computer's.
+	if err := h.removeLegacyTapIfPresent(computerFormTapName(vmID)); err != nil {
+		return failClosed(fmt.Errorf("old-form tap of %s: %w", vmID, err))
 	}
 	hostPort, ok := m.hostPortFromHostURL(hostURL)
 	if !ok {
-		log.Printf("vmmanager: warning: cannot derive guest subnet for service %s from %q; tap policy not reconciled", vmID, hostURL)
-		return
+		// No guest address to bind rules to: close the tap altogether (every
+		// packet in or forwarded either way), which needs none.
+		log.Printf("vmmanager: cannot derive the guest subnet of service %s from %q: its tap is closed totally", vmID, hostURL)
+		if err := h.totalCloseServiceTap(tap); err != nil {
+			return fmt.Errorf("total close of the tap of %s: %w", vmID, err)
+		}
+		return nil
 	}
 	guestIP, hostIP := m.guestAndHostIP(hostPort)
-	if err := m.applyServiceTapPolicy(tapNameForVMID(vmID), guestIP, hostIP, rec); err != nil {
-		log.Printf("vmmanager: warning: service tap policy for %s: %v", vmID, err)
+	if !haveRecord {
+		// Closed: no valid record never means a computer's rules, and not
+		// merely none: the guest's packets to the host are dropped.
+		log.Printf("vmmanager: service %s has no valid launch record: its tap is closed (never a computer's rules)", vmID)
+		if err := h.ensureServiceTap(tap, guestIP, 0); err != nil {
+			return failClosed(fmt.Errorf("close of the tap of %s: %w", vmID, err))
+		}
+		return nil
 	}
+	if err := m.applyServiceTapPolicy(tap, guestIP, hostIP, rec); err != nil {
+		return failClosed(fmt.Errorf("tap policy of %s: %w", vmID, err))
+	}
+	return nil
 }
 
 // --- reattach -------------------------------------------------------------------------------

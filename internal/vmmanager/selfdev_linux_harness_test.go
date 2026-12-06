@@ -59,7 +59,9 @@ func TestSelfDevelopmentEffectsOffGuestHarness(t *testing.T) {
 
 	envelope := issueHarnessCredential(t, computerID, realizationID)
 	manager := NewManager(cfg)
-	manager.Start()
+	if err := manager.Start(); err != nil {
+		t.Fatalf("manager.Start: %v", err)
+	}
 	t.Cleanup(func() {
 		_ = manager.StopVM(vmID)
 		manager.Stop()

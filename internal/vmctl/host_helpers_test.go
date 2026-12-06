@@ -20,6 +20,7 @@ type fakeSiteHost struct {
 	// reattachErr makes ReattachVM fail; reaped records every ReapVM call;
 	// afterReserve runs inside ReserveBootEpoch; afterBoot after a boot.
 	reattachErr  error
+	reattachFail map[string]error // per VM id: a service whose reattach is refused
 	reaped       []string
 	afterReserve func()
 	afterBoot    func()
@@ -109,6 +110,10 @@ func (h *fakeSiteHost) ReapVM(vmID string) error {
 func (h *fakeSiteHost) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstanceInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := h.reattachFail[vmID]; err != nil {
+		h.reattach = append(h.reattach, vmID+" (refused)")
+		return nil, err
+	}
 	if h.reattachErr != nil {
 		return nil, h.reattachErr
 	}

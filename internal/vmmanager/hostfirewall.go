@@ -2,6 +2,7 @@ package vmmanager
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"log"
 	"math/bits"
@@ -75,10 +76,17 @@ var (
 	currentTapNamePattern = regexp.MustCompile(`^vm-[a-z2-7]{12}$`)
 	// The scheme before 1c9ba54b1: "vm-" + up to 8 bytes of the VM ID + "-tap".
 	legacyTapNamePattern = regexp.MustCompile(`^vm-[A-Za-z0-9_.-]{1,8}-tap$`)
+	// A service's tap (tapNameForVMID): "vm-0" + 11 base32 characters. The
+	// computer pattern's twelve characters never include 0, so the two
+	// patterns are disjoint: an interface's NAME says whether it is a service's.
+	serviceTapNamePattern = regexp.MustCompile(`^vm-0[a-z2-7]{11}$`)
 )
 
+// serviceTapNamePrefix: the interface-name prefix only a service's tap has.
+const serviceTapNamePrefix = "vm-0"
+
 func isOwnedTapName(name string) bool {
-	return currentTapNamePattern.MatchString(name) || legacyTapNamePattern.MatchString(name)
+	return currentTapNamePattern.MatchString(name) || legacyTapNamePattern.MatchString(name) || serviceTapNamePattern.MatchString(name)
 }
 
 func tapComment(tap string) string { return tapCommentPrefix + tap }
@@ -248,7 +256,7 @@ func ruleOptions(spec []string) (opts map[string]string, extra []string) {
 			continue
 		}
 		switch tok {
-		case "-s", "-d", "-i", "-o", "-p", "--dport", "--comment", "-j", "--to-destination", "--ctstate":
+		case "-s", "-d", "-i", "-o", "-p", "--dport", "--sport", "--comment", "-j", "--to-destination", "--ctstate":
 			if i+1 >= len(spec) {
 				extra = append(extra, tok)
 				continue
@@ -336,9 +344,18 @@ type hostNet struct {
 	// egress is the guest egress policy (guest_egress.go). Nil in tests that
 	// fake the command runners, so they never touch the host's netfilter.
 	egress *guestEgressInstaller
-	// seedSkip names taps reconcileAtStart never seeds an egress ACCEPT for:
-	// the service taps (Manager.Start sets it from the state directory).
-	seedSkip map[string]bool
+	// claims says, at vmctl start, which state directory claims each live tap
+	// (Manager.Start sets it; nil in tests that call reconcileAtStart bare,
+	// which then seeds every tap as before). See reconcileAtStart.
+	claims *tapClaims
+}
+
+// tapClaims: the services the manager's state directories prove, by tap name.
+// There is no claim for a computer: a live tap that is not a service's keeps
+// the start-up seeding it always had (service_tap.go, the rule).
+type tapClaims struct {
+	stateDir string                  // the state directory the claims were read from (for error text)
+	service  map[string]serviceClaim // a service's tap: its record's port (0: closed) and reach
 }
 
 func newSystemHostNet() *hostNet {
@@ -616,15 +633,29 @@ func (h *hostNet) ensureNAT(tap, hostIP, guestIP string, hostPort, guestPort int
 	return firstErr
 }
 
-// removeTap deletes every rule owned by the tap in the managed chains.
-func (h *hostNet) removeTap(tap string) {
+// removeTap deletes every rule owned by the tap in the managed chains. The
+// mangle FORWARD drops of a service are removed from the kernel's listing; a
+// failure there is retried once and then RETURNED (the drops stay, fail
+// closed, and a VM that later hashes to the same tap would inherit them).
+func (h *hostNet) removeTap(tap string) error {
 	if !isOwnedTapName(tap) {
 		log.Printf("vmmanager: not removing firewall rules for %q: not a guest tap name", tap)
-		return
+		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.deleteOwnedLocked(func(owner string) bool { return owner == tap })
+	if h.egress == nil {
+		return nil
+	}
+	err := h.egress.removeServiceForward(tap)
+	if err != nil {
+		err = h.egress.removeServiceForward(tap)
+	}
+	if err != nil {
+		return fmt.Errorf("remove the mangle forward drops of %s: %w", tap, err)
+	}
+	return nil
 }
 
 func (h *hostNet) deleteOwnedLocked(match func(owner string) bool) int {
@@ -667,24 +698,152 @@ func (h *hostNet) sweepOrphans(live map[string]bool) int {
 // sweep rules of vanished taps, seed the egress ACCEPT of every live tap from
 // its address, then install the base. Seeding first keeps guests that
 // outlived the previous vmctl online across the switch to default-deny.
-func (h *hostNet) reconcileAtStart() {
+func (h *hostNet) reconcileAtStart() error {
+	// The services are the live interfaces whose NAME says so (vm-0...): no
+	// directory, record or process is needed or consulted to know that. Every
+	// other interface is treated exactly as before services existed.
+	var liveLinks map[string]bool // nil: the links could not be listed (or none exist)
+	var linksErr, sweepErr error
 	if links, err := h.ip("-o", "link", "show"); err != nil {
 		log.Printf("vmmanager: firewall sweep skipped: cannot list links: %v", err)
+		linksErr = err
 	} else if live := parseLinkNames(links); len(live) > 0 {
+		liveLinks = live
 		if n := h.sweepOrphans(live); n > 0 {
 			log.Printf("vmmanager: removed %d firewall rule(s) of vanished guest taps", n)
 		}
+		sweepErr = h.sweepServiceForward(live)
 	}
+	serviceTaps := map[string]bool{}
+	for name := range liveLinks {
+		if serviceTapNamePattern.MatchString(name) {
+			serviceTaps[name] = true
+		}
+	}
+	if linksErr != nil && h.claims != nil {
+		// The links cannot be listed: the services the launch records name are
+		// the ones that can still be closed.
+		for tap := range h.claims.service {
+			serviceTaps[tap] = true
+		}
+	}
+	// A service launched by code that predates the name rule has a tap named
+	// like a computer's, which start would seed with a computer's egress. For
+	// every service record, an interface of that old name is deleted; if it
+	// cannot be, it is closed totally, left unseeded, and Start fails.
+	stuckLegacy := map[string]bool{}
+	var legacyErrs []error
+	if h.claims != nil {
+		for _, cl := range h.claims.service {
+			old := computerFormTapName(cl.name)
+			if err := h.removeLegacyTapIfPresent(old); err != nil {
+				stuckLegacy[old] = true
+				legacyErrs = append(legacyErrs, err)
+			}
+		}
+	}
+	// serviceTaps also gains the service taps the address listing shows: a
+	// service tap seen by EITHER listing is a service tap.
+	service, errs := h.reconcileComputersAtStart(serviceTaps, stuckLegacy)
+	errs = append(errs, legacyErrs...)
+	for old := range stuckLegacy {
+		if err := h.totalCloseServiceTap(old); err != nil {
+			errs = append(errs, fmt.Errorf("total close of the old-form service tap %s: %w", old, err))
+		}
+	}
+	if sweepErr != nil {
+		log.Printf("vmmanager: warning: %v", sweepErr)
+		if len(serviceTaps) > 0 {
+			errs = append(errs, h.claimedErr(len(serviceTaps), "mangle forward sweep", sweepErr))
+		}
+	}
+	if linksErr != nil && len(serviceTaps) > 0 {
+		// Start fails only when a service tap may exist and cannot be proven
+		// closed: a service state directory exists (its tap is assumed), or the
+		// address listing shows a service-named tap. With neither, a failed link
+		// listing is main's warning (logged above) and computers start as on main.
+		errs = append(errs, h.claimedErr(len(serviceTaps), "cannot list the host's links", linksErr))
+	}
+	// A service tap whose policy cannot be installed is an error, never a
+	// warning, and is closed totally before the error returns: the close goes
+	// through no gate that may have failed. (A computer's failures stay
+	// warnings as they always were: a computer that is on stays on.)
+	for _, p := range service {
+		var err error
+		if p.rec == nil {
+			// No readable valid record says what it may carry: nothing.
+			log.Printf("vmmanager: live service tap %s has no valid launch record: closed totally", p.tap)
+			err = h.totalCloseServiceTap(p.tap)
+		} else {
+			// The same function, so the same refusals, as launch and reattach.
+			err = h.applyServiceTapPolicy(p.tap, p.guestIP, *p.rec)
+		}
+		if err != nil {
+			errs = append(errs, h.claimedErr(len(serviceTaps), "service tap "+p.tap, err))
+			if cerr := h.totalCloseServiceTap(p.tap); cerr != nil {
+				errs = append(errs, h.claimedErr(len(serviceTaps), "close of service tap "+p.tap, cerr))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// reconcileComputersAtStart is the locked part of the start-up reconcile:
+// seeding of every live tap that is not a service's, the base and the egress
+// policy. Every failure on the path that would have filtered a service tap is
+// returned when one is live; only a computer's own seeding failure, and a
+// floor failure with no service live, stay warnings.
+func (h *hostNet) reconcileComputersAtStart(serviceTaps, stuckLegacy map[string]bool) ([]pendingServiceTap, []error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if addrs, err := h.ip("-o", "-4", "addr", "show"); err != nil {
+	var service []pendingServiceTap
+	var errs []error
+	addrs, err := h.ip("-o", "-4", "addr", "show")
+	if err != nil {
 		log.Printf("vmmanager: warning: cannot list tap addresses to seed guest egress: %v", err)
+		if len(serviceTaps) > 0 {
+			errs = append(errs, h.claimedErr(len(serviceTaps), "cannot list tap addresses", err))
+			return nil, append(errs, h.closeServiceTapsLocked(serviceTaps)...)
+		}
 	} else if err := h.ensureChainLocked(guestTapsChain); err != nil {
 		log.Printf("vmmanager: warning: %v", err)
+		if len(serviceTaps) > 0 {
+			errs = append(errs, h.claimedErr(len(serviceTaps), "guest taps chain", err))
+			return nil, append(errs, h.closeServiceTapsLocked(serviceTaps)...)
+		}
 	} else {
-		for tap, guestIP := range parseTapGuestIPs(addrs, h.pool) {
-			if h.seedSkip[tap] {
-				continue // a service tap is never seeded with a computer's egress
+		addressed := parseTapGuestIPs(addrs, h.pool)
+		for tap := range addressed {
+			if serviceTapNamePattern.MatchString(tap) {
+				serviceTaps[tap] = true // seen by the address listing
+			}
+		}
+		// A live service tap that has no address in the guest pool cannot be
+		// given a policy: an error, never a silent skip, and closed totally.
+		for tap := range serviceTaps {
+			if addressed[tap] == "" {
+				errs = append(errs, h.claimedErr(len(serviceTaps), "service tap "+tap+" is live but has no address in the guest pool: it cannot be filtered", nil))
+				if err := h.ensureServiceTapLocked(tap, "", 0); err != nil {
+					errs = append(errs, fmt.Errorf("total close of %s: %w", tap, err))
+				}
+			}
+		}
+		for tap, guestIP := range addressed {
+			if serviceTapNamePattern.MatchString(tap) {
+				// Its policy comes from its launch record, after the base
+				// below, so its drops stand above the base's jumps. A service
+				// tap is never seeded with a computer's egress.
+				var rec *ServiceLaunchRecord
+				if h.claims != nil {
+					if cl, ok := h.claims.service[tap]; ok {
+						rec = cl.rec
+					}
+				}
+				service = append(service, pendingServiceTap{tap, guestIP, rec})
+				continue
+			}
+			if stuckLegacy[tap] {
+				continue // a service's old-form tap that could not be deleted: never a computer's seed
 			}
 			if err := h.reconcileTapChainLocked("filter", guestTapsChain, tap, []desiredRule{{spec: tapForwardAcceptSpec(tap, guestIP)}}); err != nil {
 				log.Printf("vmmanager: warning: seed egress for live tap %s: %v", tap, err)
@@ -693,10 +852,51 @@ func (h *hostNet) reconcileAtStart() {
 	}
 	if err := h.ensureBaseLocked(); err != nil {
 		log.Printf("vmmanager: WARNING: guest forward default-deny not installed (no VM starts until it is): %v", err)
+		if len(serviceTaps) > 0 {
+			errs = append(errs, h.claimedErr(len(serviceTaps), "guest forward default-deny", err))
+		}
 	}
 	if err := h.ensureGuestEgress(); err != nil {
 		log.Printf("vmmanager: WARNING: guest egress policy not installed (no VM starts until it is): %v", err)
+		if len(serviceTaps) > 0 {
+			errs = append(errs, h.claimedErr(len(serviceTaps), "guest egress policy", err))
+		}
 	}
+	return service, errs
+}
+
+// closeServiceTapsLocked totally closes every given service tap, and still
+// tries the IPv6 floor (the total close is IPv4 only; the floor is one rule
+// for every tap): the path that would have given them their policy failed, and
+// a total close needs no address and no gate. Called with h.mu held.
+func (h *hostNet) closeServiceTapsLocked(serviceTaps map[string]bool) []error {
+	var errs []error
+	for tap := range serviceTaps {
+		if err := h.ensureServiceTapLocked(tap, "", 0); err != nil {
+			errs = append(errs, fmt.Errorf("total close of service tap %s: %w", tap, err))
+		}
+	}
+	if err := h.ensureGuestEgress(); err != nil {
+		errs = append(errs, fmt.Errorf("guest egress policy (IPv6 floor): %w", err))
+	}
+	return errs
+}
+
+// claimedErr is an error raised because service taps are known (a service
+// state directory, or seen by a listing): it says how many.
+func (h *hostNet) claimedErr(n int, what string, err error) error {
+	if err == nil {
+		return fmt.Errorf("%s (%d service tap(s) known)", what, n)
+	}
+	return fmt.Errorf("%s (%d service tap(s) known): %w", what, n, err)
+}
+
+// pendingServiceTap is a live service tap start-up gives its policy once the
+// base is in place: from its valid launch record, or, with none, the total
+// close.
+type pendingServiceTap struct {
+	tap, guestIP string
+	rec          *ServiceLaunchRecord
 }
 
 // deleteMatching deletes rules of one chain whose listed text contains match.

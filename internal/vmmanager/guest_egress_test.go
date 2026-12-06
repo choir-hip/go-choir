@@ -59,6 +59,7 @@ func newFakeNetfilter() *fakeNetfilter {
 	return &fakeNetfilter{chains: map[string][]string{
 		"iptables/mangle/PREROUTING":  {"-i eth0 -j MARK --set-mark 7"},
 		"ip6tables/mangle/PREROUTING": {},
+		"iptables/mangle/FORWARD":     {},
 	}, missing: map[string]bool{}}
 }
 
