@@ -25,9 +25,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// HomeSiteID is the one site that exists before any second host: Node B,
-// which is home, site and edge.
-const HomeSiteID = "node-b"
+// DefaultHomeSiteID is "node-b", the id the home host has always had. Which
+// site is home is the sites table's to say (Store.HomeSite); this name is the
+// default of VMCTL_SITE_ID, the seed of the test constructor NewStore, and
+// nothing else (TestDefaultHomeSiteIDIsUsedOnlyWhereItIsAllowed).
+const DefaultHomeSiteID = "node-b"
 
 // Site roles (design, section 1).
 const (
@@ -63,6 +65,15 @@ var (
 	ErrNotFound = errors.New("placement: not found")
 	// ErrInvalid is a value the tables do not admit.
 	ErrInvalid = errors.New("placement: invalid value")
+	// ErrHomeMismatch: the database says a different site is home than the
+	// one this vmctl is. Permanent: the process must not start.
+	ErrHomeMismatch = errors.New("placement: this site is not the database's home")
+	// ErrNoHome: no site holds the home role (a fresh database), or the only
+	// holder is retired (a retired site is never home). Nothing guesses.
+	ErrNoHome = errors.New("placement: no site holds the home role")
+	// ErrManyHomes: more than one row holds the home role (the unique index
+	// makes this impossible on a current database).
+	ErrManyHomes = errors.New("placement: more than one site holds the home role")
 )
 
 var siteStates = map[string]bool{
@@ -212,13 +223,97 @@ func (p Placement) ClaimsSite() bool { return p.State != StateRemoved }
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+	// seedDefault: EnsureSchema seeds node-b as home when no row holds the role,
+	// as it always did. Only NewStore (tests) sets it; a production store
+	// (NewControlStore) never creates a home row: only a home vmctl does, with
+	// its own id (SeedHome).
+	seedDefault bool
+
+	homeMu sync.Mutex
+	homeID string // the home read once, kept for the life of the process
 
 	tunnelMu sync.RWMutex
 	tunnel   Tunnel
 }
 
-// NewStore returns a Store over the control database.
-func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
+// NewStore returns a Store over the control database for TESTS: its
+// EnsureSchema seeds node-b as home on a database with no home row. A process
+// uses NewControlStore.
+func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now, seedDefault: true} }
+
+// NewControlStore returns the Store a process runs on. Its EnsureSchema makes
+// the tables and never a home row.
+func NewControlStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
+
+// HomeSite is the id of the one site that holds the home role, whatever its
+// state: read from the table once, then kept for the life of the process (home
+// changes only with every service stopped, AdoptHome). No row is ErrNoHome; two
+// rows is ErrManyHomes. Nothing guesses.
+func (s *Store) HomeSite(ctx context.Context) (string, error) {
+	if err := s.check(); err != nil {
+		return "", err
+	}
+	s.homeMu.Lock()
+	defer s.homeMu.Unlock()
+	if s.homeID != "" {
+		return s.homeID, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT site_id FROM sites WHERE `+holdsHomeSQL+` ORDER BY site_id`)
+	if err != nil {
+		return "", fmt.Errorf("placement: read the home site: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return "", fmt.Errorf("placement: read the home site: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("placement: read the home site: %w", err)
+	}
+	switch {
+	case len(ids) == 0:
+		return "", fmt.Errorf("%w: the sites table has no home row (a home vmctl seeds its own on a fresh database)", ErrNoHome)
+	case len(ids) > 1:
+		return "", fmt.Errorf("%w: %s", ErrManyHomes, strings.Join(ids, ", "))
+	}
+	// Home is the role, not admission: a draining home is still home (the
+	// placements endpoint, the mover that moves computers off it and the
+	// watcher all need it to be).
+	s.homeID = ids[0]
+	return s.homeID, nil
+}
+
+// holdsHomeSQL is the ONE rule for who is home: the row that holds the home role
+// in the comma-separated roles column, whatever its state (a draining home is
+// still home) EXCEPT retired (a retired site is never home). The unique index
+// sites_one_home is over the same predicate, so at most one row can; HomeSite,
+// SeedHome and AdoptHome apply the same rule in code (isHomeRow).
+const holdsHomeSQL = `position(',home,' in ',' || roles || ',') > 0 AND state <> 'retired'`
+
+// isHomeRow is holdsHomeSQL for a row read into memory.
+func isHomeRow(roles []string, state string) bool {
+	if state == SiteRetired {
+		return false
+	}
+	for _, r := range roles {
+		if r == RoleHome {
+			return true
+		}
+	}
+	return false
+}
+
+// adoptLockTimeout is how long AdoptHome waits for a lock before it refuses:
+// with every service stopped nothing holds one.
+var adoptLockTimeout = 10 * time.Second
+
+// homeLockSQL serialises every act that settles who is home: a seed and an
+// adoption.
+const homeLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('go-choir placement home', 0))`
 
 func (s *Store) check() error {
 	if s == nil || s.db == nil {
@@ -300,14 +395,340 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites
+	// The mark AdoptHome leaves on the old home, in a column of its own that no
+	// enrolment rewrites (one catalog read at steady state).
+	var hasFormer bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'sites'::regclass AND attname = 'former_home' AND NOT attisdropped)`).Scan(&hasFormer); err != nil {
+		return fmt.Errorf("placement: read the sites former_home column: %w", err)
+	}
+	if !hasFormer {
+		if err := s.ddl(ctx, `ALTER TABLE sites ADD COLUMN IF NOT EXISTS former_home BOOLEAN NOT NULL DEFAULT false`, "42701"); err != nil {
+			return err
+		}
+	}
+	if err := s.ensureHomeIndex(ctx); err != nil {
+		return err
+	}
+	if s.seedDefault {
+		// The test constructor's old behaviour: node-b is home on a database that
+		// has no home. A database whose home is another site is left alone.
+		if err := s.SeedHome(ctx, DefaultHomeSiteID); err != nil && !errors.Is(err, ErrHomeMismatch) {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureHomeIndex makes the database itself refuse a second home: a unique
+// index over the rows that hold the home role. On today's database, which has
+// exactly one such row, it is created in place; with two it fails loudly. One
+// catalog read at steady state.
+func (s *Store) ensureHomeIndex(ctx context.Context) error {
+	var have bool
+	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('sites_one_home') IS NOT NULL`).Scan(&have); err != nil {
+		return fmt.Errorf("placement: read the catalog: %w", err)
+	}
+	if have {
+		// Whatever is named sites_one_home must be a unique index: a plain one
+		// of the same name would let a second home in and pass for the guard.
+		var unique bool
+		if err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT indisunique FROM pg_index WHERE indexrelid = to_regclass('sites_one_home')), false)`).Scan(&unique); err != nil {
+			return fmt.Errorf("placement: read the home index: %w", err)
+		}
+		if !unique {
+			return errors.New("placement: sites_one_home exists but is not a unique index: drop it and start again, so that the database can refuse a second home")
+		}
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("placement: home index: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('go-choir placement schema', 0))`); err != nil {
+		return fmt.Errorf("placement: home index: take the schema lock: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS sites_one_home ON sites ((true)) WHERE `+holdsHomeSQL); err != nil {
+		return fmt.Errorf("placement: home index (two rows hold the home role?): %w", err)
+	}
+	return tx.Commit()
+}
+
+type rowQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// readSites reads every site's roles: the ids that hold the home role, and
+// each site's roles.
+func readSites(ctx context.Context, q rowQuerier) (holders []string, roles map[string][]string, states map[string]string, err error) {
+	rows, err := q.QueryContext(ctx, `SELECT site_id, roles, state FROM sites ORDER BY site_id`)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("placement: read the sites: %w", err)
+	}
+	defer rows.Close()
+	roles, states = map[string][]string{}, map[string]string{}
+	for rows.Next() {
+		var id, r, st string
+		if err := rows.Scan(&id, &r, &st); err != nil {
+			return nil, nil, nil, fmt.Errorf("placement: read the sites: %w", err)
+		}
+		roles[id], states[id] = splitRoles(r), st
+		if isHomeRow(roles[id], st) {
+			holders = append(holders, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("placement: read the sites: %w", err)
+	}
+	return holders, roles, states, nil
+}
+
+// SeedHome is the one way a home row comes to exist, and only a vmctl in the
+// home role calls it, with its own site id. In one transaction under the home
+// lock: if no row holds the home role (a fresh database) the row for id is
+// inserted with the home roles; then the table is read again inside the lock,
+// and the answer must be exactly id. A different holder is ErrHomeMismatch
+// naming both ids: the database is the authority, a start never changes it
+// (`vmctl adopt-home` does). Two vmctls seeding at once with different ids
+// leave one home row and refuse the loser.
+func (s *Store) SeedHome(ctx context.Context, id string) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	id = strings.TrimSpace(id)
+	if !ValidSiteID(id) {
+		return fmt.Errorf("%w: %q is not a site id", ErrInvalid, id)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("placement: seed home: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, homeLockSQL); err != nil {
+		return fmt.Errorf("placement: seed home: take the home lock: %w", err)
+	}
+	holders, _, _, err := readSites(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if len(holders) == 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sites
 		(site_id, host_key_id, class, roles, arch, backend, capacity, state, epoch, updated_at)
 		VALUES (?, '', 'server', ?, 'x86_64', 'firecracker', '{}', ?, 1, ?)
 		ON CONFLICT (site_id) DO NOTHING`,
-		HomeSiteID, joinRoles([]string{RoleHome, RoleSite, RoleEdge}), SiteActive, s.now().UTC()); err != nil {
-		return fmt.Errorf("placement: seed %s: %w", HomeSiteID, err)
+			id, joinRoles([]string{RoleHome, RoleSite, RoleEdge}), SiteActive, s.now().UTC()); err != nil {
+			return fmt.Errorf("placement: seed %s: %w", id, err)
+		}
+		if holders, _, _, err = readSites(ctx, tx); err != nil {
+			return err
+		}
 	}
-	return nil
+	switch {
+	case len(holders) == 1 && holders[0] == id:
+		return tx.Commit()
+	case len(holders) == 0:
+		return fmt.Errorf("%w: this vmctl's site is %s, whose row exists without the home role, and no site holds the home role (only manual edits make this state). Nothing was promoted: remove that row, or grant the role to the right site by hand, in the control database; `vmctl adopt-home` cannot help when no site is home", ErrHomeMismatch, id)
+	}
+	return fmt.Errorf("%w: this vmctl's site is %s but the sites table's home is %s. A home vmctl starts only on the site the database names; change home with `vmctl adopt-home <old-home> <new-home>` (services stopped)", ErrHomeMismatch, id, strings.Join(holders, ", "))
+}
+
+// AdoptResult says what AdoptHome did and what the old home still lacks.
+type AdoptResult struct {
+	Changed     bool // the roles moved
+	AlreadyDone bool // the exact pair was adopted before: nothing written
+	// FromHostKeyID and FromEndpoint are the old home's site row's: a home is
+	// seeded with neither, and a site needs both to be placed on or moved to.
+	FromHostKeyID string
+	FromEndpoint  string
+}
+
+// AdoptHome makes `to` home in place of `from` in one transaction: the home
+// and edge roles move from `from` (which keeps `site` and is marked as a former
+// home, in a column of its own) to `to`. It is the operator's act (`vmctl
+// adopt-home`), and is called from nowhere else.
+//
+// The contract is that EVERY SERVICE IS STOPPED. The checks are a snapshot, not
+// a guard against writers: under the home lock, with both site rows locked and
+// the placements table share-locked for the transaction, it refuses unless
+// `from` alone holds the home role (a retired site never does) and `to` exists
+// and is active; and it refuses while any placement that is not `removed` names
+// `from` as its site or target (a home is adopted away only when it holds no
+// computers), or while any placement is moving or recovering or carries a stuck
+// mark. A lock it cannot get within adoptLockTimeout is a refusal that says to
+// stop the services. It is quiet only for the exact pair already adopted: `to`
+// holds home and `from` is the former home; reversed arguments, or a site that
+// never was home, are an error that says nothing changed.
+//
+// It does not refuse a `from` that has no host key or endpoint (a home row is
+// seeded with neither): enrolling the old home as a site, so that computers can
+// be placed on it again, is a separate, later act; with no computers on it,
+// nothing needs it before then.
+func (s *Store) AdoptHome(ctx context.Context, from, to string) (AdoptResult, error) {
+	var res AdoptResult
+	if err := s.check(); err != nil {
+		return res, err
+	}
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	if !ValidSiteID(from) || !ValidSiteID(to) {
+		return res, fmt.Errorf("%w: adopt home needs two site ids, got %q and %q", ErrInvalid, from, to)
+	}
+	if from == to {
+		return res, fmt.Errorf("%w: adopt home from and to are both %s", ErrInvalid, from)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return res, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// A lock that cannot be had is a refusal, not a wait: with every service
+	// stopped nothing holds one.
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, adoptLockTimeout.Milliseconds())); err != nil {
+		return res, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, homeLockSQL); err != nil {
+		return res, adoptLockErr("take the home lock", err)
+	}
+	lock, err := tx.QueryContext(ctx, `SELECT site_id FROM sites WHERE site_id IN (?, ?) ORDER BY site_id FOR UPDATE`, from, to)
+	if err != nil {
+		return res, adoptLockErr("lock the sites", err)
+	}
+	for lock.Next() {
+	}
+	lockErr := lock.Err()
+	lock.Close()
+	if lockErr != nil {
+		return res, adoptLockErr("lock the sites", lockErr)
+	}
+	// The placement checks below read the table as it is now; the share lock
+	// holds writers off until the transaction ends, so what they saw is what
+	// stands. The contract is still "every service stopped": the checks are a
+	// snapshot, and a service that starts after this transaction is not held.
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE placements IN SHARE MODE`); err != nil {
+		return res, adoptLockErr("lock the placements", err)
+	}
+	holders, roles, states, err := readSites(ctx, tx)
+	if err != nil {
+		return res, err
+	}
+	fromRoles, haveFrom := roles[from]
+	_, haveTo := roles[to]
+	if states[from] == SiteRetired || states[to] == SiteRetired {
+		return res, fmt.Errorf("%w: adopt home: a retired site is never home (from %s is %q, to %s is %q)", ErrInvalid, from, states[from], to, states[to])
+	}
+	var fromFormerHome bool
+	if haveFrom {
+		if err := tx.QueryRowContext(ctx, `SELECT host_key_id, endpoint, former_home FROM sites WHERE site_id = ?`, from).Scan(&res.FromHostKeyID, &res.FromEndpoint, &fromFormerHome); err != nil {
+			return res, fmt.Errorf("placement: adopt home: %w", err)
+		}
+	}
+	has := func(rs []string, r string) bool {
+		for _, x := range rs {
+			if x == r {
+				return true
+			}
+		}
+		return false
+	}
+	if len(holders) == 1 && holders[0] == to {
+		// Quiet only when the caller cannot be mistaken: `from` is the site an
+		// earlier adoption took the role from (it carries the mark written
+		// below). Reversed arguments, or a plain site that never was home, are
+		// errors that say nothing changed.
+		if haveFrom && !has(fromRoles, RoleHome) && !has(fromRoles, RoleEdge) && has(fromRoles, RoleSite) && fromFormerHome {
+			res.AlreadyDone = true
+			return res, nil
+		}
+		return res, fmt.Errorf("%w: adopt home: %s is already home and %s never was; nothing changed", ErrInvalid, to, from)
+	}
+	if len(holders) != 1 || holders[0] != from {
+		return res, fmt.Errorf("%w: adopt home from %s: the home role is held by %v, not by %s alone", ErrInvalid, from, holders, from)
+	}
+	if !haveTo {
+		return res, fmt.Errorf("%w: adopt home to %s: no such site (enrol it first)", ErrNotFound, to)
+	}
+	var toState string
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM sites WHERE site_id = ?`, to).Scan(&toState); err != nil {
+		return res, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	if toState != SiteActive {
+		return res, fmt.Errorf("%w: adopt home to %s: the site is %s, not active", ErrInvalid, to, toState)
+	}
+	for _, c := range []struct {
+		what, query string
+		args        []any
+	}{
+		{"computers still placed on or moving to " + from + " (move them off first)", `SELECT computer_id FROM placements WHERE state <> 'removed' AND (site_id = ? OR target_site_id = ?) ORDER BY computer_id LIMIT 5`, []any{from, from}},
+		{"placements that are moving or recovering, or carry a stuck mark (finish or abandon them first)", `SELECT computer_id FROM placements WHERE state IN ('moving', 'recovering') OR stuck <> '' ORDER BY computer_id LIMIT 5`, nil},
+	} {
+		ids, err := readIDs(ctx, tx, c.query, c.args...)
+		if err != nil {
+			return res, err
+		}
+		if len(ids) > 0 {
+			return res, fmt.Errorf("%w: adopt home: %s: %s", ErrInvalid, c.what, strings.Join(ids, ", "))
+		}
+	}
+	without := func(rs []string, drop ...string) []string {
+		var out []string
+		for _, r := range rs {
+			keep := true
+			for _, d := range drop {
+				keep = keep && r != d
+			}
+			if keep {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	with := func(rs []string, add ...string) []string { return append(without(rs, add...), add...) }
+	now := s.now().UTC()
+	if _, err := tx.ExecContext(ctx, `UPDATE sites SET roles = ?, former_home = true, updated_at = ? WHERE site_id = ?`,
+		joinRoles(with(without(fromRoles, RoleHome, RoleEdge), RoleSite)), now, from); err != nil {
+		return res, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sites SET roles = ?, updated_at = ? WHERE site_id = ?`,
+		joinRoles(with(roles[to], RoleHome, RoleEdge, RoleSite)), now, to); err != nil {
+		return res, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return res, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	s.homeMu.Lock()
+	s.homeID = ""
+	s.homeMu.Unlock()
+	res.Changed = true
+	return res, nil
+}
+
+// adoptLockErr turns a lock that could not be had in time into the refusal it is.
+func adoptLockErr(what string, err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return fmt.Errorf("%w: adopt home: could not %s in time: something is writing placements or sites; stop every service on both hosts and run it again", ErrInvalid, what)
+	}
+	return fmt.Errorf("placement: adopt home: %s: %w", what, err)
+}
+
+// readIDs reads one column of ids and the error of the cursor.
+func readIDs(ctx context.Context, q rowQuerier, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("placement: adopt home: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("placement: adopt home: %w", err)
+	}
+	return ids, nil
 }
 
 // createSchema runs the schema text with one creator at a time. CREATE ... IF NOT
@@ -338,7 +759,13 @@ func (s *Store) createSchema(ctx context.Context) error {
 func joinRoles(roles []string) string {
 	out := append([]string(nil), roles...)
 	sort.Strings(out)
-	return strings.Join(out, ",")
+	uniq := out[:0]
+	for i, r := range out {
+		if i == 0 || r != out[i-1] {
+			uniq = append(uniq, r)
+		}
+	}
+	return strings.Join(uniq, ",")
 }
 
 func splitRoles(s string) []string {

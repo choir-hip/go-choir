@@ -271,6 +271,12 @@ type Mover struct {
 	locks    map[string]*placement.ComputerLock
 }
 
+// home is home's site id, as the sites table says it (the store reads it once
+// and keeps it): nothing here is told it and nothing defaults. The site whose
+// rows are "on home" needs no bind, no watch and no restart in place. An error
+// (no home row, none active) stops the act: nothing guesses.
+func (m *Mover) home(ctx context.Context) (string, error) { return m.Store.HomeSite(ctx) }
+
 func (m *Mover) logf(format string, args ...any) {
 	if m.Logf != nil {
 		m.Logf(format, args...)
@@ -738,7 +744,11 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 	if p.Epoch != expectedEpoch {
 		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
 	}
-	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == placement.HomeSiteID {
+	home, err := m.home(ctx)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == home {
 		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a restart in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
 	}
 	ep, err := m.Endpoints(p.SiteID)
@@ -828,7 +838,11 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	if p.Epoch != expectedEpoch {
 		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
 	}
-	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == placement.HomeSiteID {
+	home, err := m.home(ctx)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == home {
 		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a refresh in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
 	}
 	target := ""
@@ -1189,14 +1203,18 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 		// a release that fails leaves it running and unbound (fails closed), where a
 		// release after the stop could leave an address the site may hand to a
 		// successor still bound to a stopped computer.
-		if r.rc.Source != placement.HomeSiteID {
+		home, err := m.home(ctx)
+		if err != nil {
+			return "", err
+		}
+		if r.rc.Source != home {
 			if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
 				return "", fmt.Errorf("release the guest address before the stop: %w", err)
 			}
 		}
 		img, err := r.src.QuiesceAndHold(ctx, r.c, p.Epoch, p.Epoch+1, r.req.AllowBusy)
 		if err != nil {
-			if errors.Is(err, ErrComputerBusy) && r.rc.Source != placement.HomeSiteID {
+			if errors.Is(err, ErrComputerBusy) && r.rc.Source != home {
 				// Nothing was stopped: the guest still runs, so it is bound again at once
 				// (between the release and here its address-only calls were refused, which
 				// fails closed; the release cannot wait for the site's busy check, which
@@ -1907,7 +1925,11 @@ func (r *moveRun) restartSource(ctx context.Context, row placement.Placement) er
 // epoch, after the start is verified and before the completion (station R1). A
 // target that is home binds nothing: home's guests are identified by their tap.
 func (r *moveRun) bindGuest(ctx context.Context, p placement.Placement) (string, error) {
-	if r.rc.Target == placement.HomeSiteID {
+	home, err := r.m.home(ctx)
+	if err != nil {
+		return "", err
+	}
+	if r.rc.Target == home {
 		return "home: nothing to bind", nil
 	}
 	return "", r.bindGuestAt(ctx, r.rc.Target, p.Epoch)
@@ -1952,7 +1974,11 @@ func checkGuestAddress(site placement.Site, addr string) (string, error) {
 // bindGuestAt reads the guest address the site reports and binds it at epoch. A
 // source that is home binds nothing.
 func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) error {
-	if site == placement.HomeSiteID {
+	home, err := r.m.home(ctx)
+	if err != nil {
+		return err
+	}
+	if site == home {
 		return nil
 	}
 	ep := r.dst
@@ -1962,7 +1988,6 @@ func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) err
 	// The guest may not have its address yet the instant its start returns: wait for
 	// it, bounded.
 	var st EndpointStatus
-	var err error
 	for i := 0; i < 120; i++ {
 		st, err = ep.Status(ctx, r.c, epoch)
 		if err != nil {

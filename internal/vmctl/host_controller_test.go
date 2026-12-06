@@ -108,7 +108,7 @@ func TestAStopNeverHitsACopyAdmittedAtANewerEpoch(t *testing.T) {
 	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
 	// The placement is at epoch 3 when an ordinary start admits the computer.
 	f.store.Move(ctx, c.ComputerID, 1, "node-a", placement.StatePlaced, "", "t")
-	f.store.Move(ctx, c.ComputerID, 2, placement.HomeSiteID, placement.StatePlaced, "", "t")
+	f.store.Move(ctx, c.ComputerID, 2, placement.DefaultHomeSiteID, placement.StatePlaced, "", "t")
 	if _, err := f.reg.ResumeVM(user); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestTheRoleChecksRefuseAHostThatIsNothingInParticular(t *testing.T) {
 	if _, _, err := ResolveRoleChecked("", "", false); err == nil {
 		t.Fatal("a host with no role, no site id and no control database started")
 	}
-	if role, id, err := ResolveRoleChecked("home", "", true); err != nil || role != SiteRoleHome || id != placement.HomeSiteID {
+	if role, id, err := ResolveRoleChecked("home", "", true); err != nil || role != SiteRoleHome || id != placement.DefaultHomeSiteID {
 		t.Fatalf("Node B (its unit sets VMCTL_ROLE=home) = %s %s %v", role, id, err)
 	}
 	if role, id, err := ResolveRoleChecked("", "node-a", false); err != nil || role != SiteRoleSite || id != "node-a" {
@@ -385,7 +385,7 @@ func TestHomesStartForAMoveBootsAtTheEpochTheMoverNames(t *testing.T) {
 	h := &homeHost{r: f.reg}
 	before := f.reg.GetOwnership(user).Epoch
 	want := before + 7 // as if the site had booted it six times since
-	spec := StartSpec{Computer: c, PlacementEpoch: 1, Site: placement.HomeSiteID, BootEpoch: want}
+	spec := StartSpec{Computer: c, PlacementEpoch: 1, Site: placement.DefaultHomeSiteID, BootEpoch: want}
 	lastBoot := func() (VMManagerConfig, int) {
 		f.mgr.mu.Lock()
 		defer f.mgr.mu.Unlock()

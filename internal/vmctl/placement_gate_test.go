@@ -43,7 +43,7 @@ func newPlacementFixture(t *testing.T) *placementFixture {
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	f := &placementFixture{t: t, db: db, store: store, gate: NewStorePlacementGate(store, placement.HomeSiteID)}
+	f := &placementFixture{t: t, db: db, store: store, gate: NewStorePlacementGate(store, placement.DefaultHomeSiteID)}
 	f.mgr = &mockVMManager{getVMs: map[string]*VMInstanceInfo{}}
 	f.reg = f.newRegistry()
 	return f
@@ -98,7 +98,7 @@ func TestPlacementNewComputerIsPlacedInTheStepThatCreatesIt(t *testing.T) {
 	if _, err := f.reg.ResolveOrAssign("user-new"); err != nil {
 		t.Fatal(err)
 	}
-	if atBoot.SiteID != placement.HomeSiteID || atBoot.Epoch != 1 || atBoot.State != placement.StatePlaced {
+	if atBoot.SiteID != placement.DefaultHomeSiteID || atBoot.Epoch != 1 || atBoot.State != placement.StatePlaced {
 		t.Fatalf("placement at boot = %+v", atBoot)
 	}
 }
@@ -241,14 +241,14 @@ func TestPlacementBackfillIsIdempotentAndNeverBumpsAnEpoch(t *testing.T) {
 	for _, u := range []string{"u1", "u2", "u3"} {
 		reg.ownerships[ownershipKey(u, PrimaryDesktopID)] = &VMOwnership{VMID: "vm-" + u, UserID: u, DesktopID: PrimaryDesktopID, State: VMStateStopped}
 	}
-	reg.SetPlacementGate(NewStorePlacementGate(store, placement.HomeSiteID))
+	reg.SetPlacementGate(NewStorePlacementGate(store, placement.DefaultHomeSiteID))
 	n, err := reg.BackfillPlacements(ctx)
 	if err != nil || n != 3 {
 		t.Fatalf("first backfill wrote %d: %v", n, err)
 	}
 	rows, _ := store.List(ctx)
 	// One computer was moved on by the placer before the next start.
-	if _, err := store.Move(ctx, rows[0].ComputerID, 1, placement.HomeSiteID, placement.StatePlaced, "", "test"); err != nil {
+	if _, err := store.Move(ctx, rows[0].ComputerID, 1, placement.DefaultHomeSiteID, placement.StatePlaced, "", "test"); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = store.List(ctx)
@@ -312,7 +312,7 @@ func TestPlacementInitFailsLoudlyWhenTheDatabaseOrTheSiteIsWrong(t *testing.T) {
 	// so the caller keeps retrying and vmctl never serves.
 	db := dbxtest.Postgres(t)
 	_ = db.Close()
-	if _, err := InitPlacements(ctx, reg, db, placement.HomeSiteID); err == nil {
+	if _, err := InitPlacements(ctx, reg, db, placement.DefaultHomeSiteID); err == nil {
 		t.Fatal("InitPlacements succeeded on a closed database")
 	}
 	if reg.placementGateHandle() != nil {
@@ -320,6 +320,11 @@ func TestPlacementInitFailsLoudlyWhenTheDatabaseOrTheSiteIsWrong(t *testing.T) {
 	}
 	// A configured site id that has no row is a configuration error.
 	db2 := dbxtest.Postgres(t)
+	// Today's database: node-b is home. (On a FRESH database a home vmctl seeds
+	// its own id, so a typo there is seeded, not refused: see home_site_id_test.)
+	if err := placement.NewStore(db2).EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := InitPlacements(ctx, reg, db2, "node-typo"); err == nil || !strings.Contains(err.Error(), "node-typo") {
 		t.Fatalf("unknown site: %v", err)
 	}
@@ -328,7 +333,7 @@ func TestPlacementInitFailsLoudlyWhenTheDatabaseOrTheSiteIsWrong(t *testing.T) {
 	}
 	// The good case installs the gate and backfills.
 	reg.ownerships[ownershipKey("u", PrimaryDesktopID)] = &VMOwnership{VMID: "vm-u", UserID: "u", DesktopID: PrimaryDesktopID, State: VMStateStopped}
-	store, err := InitPlacements(ctx, reg, db2, placement.HomeSiteID)
+	store, err := InitPlacements(ctx, reg, db2, placement.DefaultHomeSiteID)
 	if err != nil || reg.placementGateHandle() == nil {
 		t.Fatalf("init: %v", err)
 	}
@@ -340,7 +345,7 @@ func TestPlacementInitFailsLoudlyWhenTheDatabaseOrTheSiteIsWrong(t *testing.T) {
 func placementRoutesFixture(t *testing.T) (*placementFixture, *Handler) {
 	f := newPlacementFixture(t)
 	h := NewHandler(f.reg)
-	h.SetPlacements(f.store, placement.HomeSiteID)
+	h.SetPlacements(f.store, placement.DefaultHomeSiteID)
 	return f, h
 }
 
@@ -533,7 +538,7 @@ func TestPlacementPlatformComputerIsPlacedAndWakesThroughTheGate(t *testing.T) {
 	// A failed placement at first boot (the database is unreachable).
 	setPlacementRetryWindow(t, 100*time.Millisecond) // a closed handle fails at once; restored below for the retry
 	good := f.gate
-	f.reg.SetPlacementGate(NewStorePlacementGate(placement.NewStore(closedDB(t)), placement.HomeSiteID))
+	f.reg.SetPlacementGate(NewStorePlacementGate(placement.NewStore(closedDB(t)), placement.DefaultHomeSiteID))
 	if err := f.reg.EnsureUniversalWirePlatformComputer(ctx); err == nil {
 		t.Fatal("platform computer booted with no placement")
 	}
@@ -554,7 +559,7 @@ func TestPlacementPlatformComputerIsPlacedAndWakesThroughTheGate(t *testing.T) {
 		t.Fatal("no platform ownership")
 	}
 	id := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
-	if p, err := f.store.Get(ctx, id); err != nil || p.SiteID != placement.HomeSiteID || p.Epoch != 1 {
+	if p, err := f.store.Get(ctx, id); err != nil || p.SiteID != placement.DefaultHomeSiteID || p.Epoch != 1 {
 		t.Fatalf("platform placement = %+v %v", p, err)
 	}
 	// Stopped, it wakes (the warm path spawns through the gate) ...
@@ -702,7 +707,7 @@ func TestPlacementBackfillRunsBeforeTheGateIsInstalled(t *testing.T) {
 	}
 	reg := NewOwnershipRegistry("")
 	reg.ownerships[ownershipKey("u", PrimaryDesktopID)] = &VMOwnership{VMID: "vm-u", UserID: "u", DesktopID: PrimaryDesktopID, State: VMStateStopped}
-	hg := &hookGate{PlacementGate: NewStorePlacementGate(store, placement.HomeSiteID)}
+	hg := &hookGate{PlacementGate: NewStorePlacementGate(store, placement.DefaultHomeSiteID)}
 	var gateDuringFirst, gateDuringSecond bool
 	hg.onEnsureAll = func([]string) {
 		if hg.ensureAlls == 1 {
@@ -725,8 +730,8 @@ func TestPlacementBackfillRunsBeforeTheGateIsInstalled(t *testing.T) {
 }
 
 func TestPlacementSiteIDIsResolvedOnce(t *testing.T) {
-	if DefaultSiteID != placement.HomeSiteID {
-		t.Fatalf("DefaultSiteID %q is not the seeded site %q", DefaultSiteID, placement.HomeSiteID)
+	if DefaultSiteID != placement.DefaultHomeSiteID {
+		t.Fatalf("DefaultSiteID %q is not the seeded site %q", DefaultSiteID, placement.DefaultHomeSiteID)
 	}
 	if ResolveSiteID("  ") != DefaultSiteID || ResolveSiteID(" node-a ") != "node-a" {
 		t.Fatal("ResolveSiteID does not default and trim")
@@ -794,7 +799,7 @@ func TestPlacementTombstoneIsWrittenOutsideTheRegistryLock(t *testing.T) {
 	if err := store.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	hg := &hookGate{PlacementGate: NewStorePlacementGate(store, placement.HomeSiteID)}
+	hg := &hookGate{PlacementGate: NewStorePlacementGate(store, placement.DefaultHomeSiteID)}
 	var lockedDuringRemove bool
 	hg.onRemove = func(string) {
 		if !e.reg.mu.TryLock() {
@@ -1064,7 +1069,7 @@ func TestPlacementLegacyCandidateNamedVMIsPlacedAndGated(t *testing.T) {
 		t.Fatalf("backfill = %d %v", n, err)
 	}
 	id := ownershipComputerID(own)
-	if p, err := f.store.Get(ctx, id); err != nil || p.Epoch != 1 || p.SiteID != placement.HomeSiteID {
+	if p, err := f.store.Get(ctx, id); err != nil || p.Epoch != 1 || p.SiteID != placement.DefaultHomeSiteID {
 		t.Fatalf("placement = %+v %v", p, err)
 	}
 	if _, err := f.reg.ResumeVM("user-cand"); err != nil {
@@ -1182,7 +1187,7 @@ func TestPlacementResolveGoesOnWhenThePlacementCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A broken read must not fail a resolve that succeeded before P3.
-	h.SetPlacements(placement.NewStore(closedDB(t)), placement.HomeSiteID)
+	h.SetPlacements(placement.NewStore(closedDB(t)), placement.DefaultHomeSiteID)
 	w := httptest.NewRecorder()
 	h.HandleResolve(w, resolveBody("user-p3b"))
 	if w.Code != http.StatusOK {
@@ -1225,7 +1230,7 @@ func TestPlacementResolveIsNotAnsweredElsewhereWithoutASiteIdOrForARemovedRow(t 
 		t.Fatalf("no placements = %d %s, want 200", w.Code, w.Body)
 	}
 	// A home-placed, owned desktop is a plain 200.
-	h.SetPlacements(f.store, placement.HomeSiteID)
+	h.SetPlacements(f.store, placement.DefaultHomeSiteID)
 	w = httptest.NewRecorder()
 	h.HandleResolve(w, resolveBody("user-nosite"))
 	if w.Code != http.StatusOK {

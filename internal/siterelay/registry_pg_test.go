@@ -37,7 +37,7 @@ func TestSQLRegistryReadsThePlacementSitesTable(t *testing.T) {
 		t.Fatalf("missing row: %v", err)
 	}
 	// home itself: seeded active, no key on record, so no relay is admitted as it.
-	if s, err := reg.Lookup(ctx, placement.HomeSiteID); err != nil || s.State != placement.SiteActive || s.KeyID != "" {
+	if s, err := reg.Lookup(ctx, placement.DefaultHomeSiteID); err != nil || s.State != placement.SiteActive || s.KeyID != "" {
 		t.Fatalf("home row = %+v, %v", s, err)
 	}
 	// An operator's state change reaches the door within the TTL.

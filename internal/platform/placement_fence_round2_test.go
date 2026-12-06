@@ -166,13 +166,13 @@ func TestPurgeOfOneComputerKeepsEveryOtherComputersBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"dead-1", "live-1", "live-2"} {
-		if _, _, err := places.Ensure(ctx, id, placement.HomeSiteID); err != nil {
+		if _, _, err := places.Ensure(ctx, id, placement.DefaultHomeSiteID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// live-1 has moved: its tokens are bound to epoch 2; without the binding
 	// they would read as epoch 1 and be refused.
-	if _, err := places.Move(ctx, "live-1", 1, placement.HomeSiteID, placement.StatePlaced, "", "t"); err != nil {
+	if _, err := places.Move(ctx, "live-1", 1, placement.DefaultHomeSiteID, placement.StatePlaced, "", "t"); err != nil {
 		t.Fatal(err)
 	}
 	f.live("live-1")
@@ -230,7 +230,7 @@ func TestEveryPlacementStateAcrossExchangeRenewAndTape(t *testing.T) {
 			f.seedHead(t, f.computerID)
 			f.place(t)
 			pendingEnv, token := f.realize(t, "r1")
-			pending, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "r2", "issue-r2", 4*60*1e9, placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
+			pending, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "r2", "issue-r2", 4*60*1e9, placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -254,7 +254,7 @@ func TestEveryPlacementStateAcrossExchangeRenewAndTape(t *testing.T) {
 				}
 			}
 			// Issuing a new credential is the narrower start predicate.
-			_, _, issueErr := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "r3", "issue-r3", 4*60*1e9, placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
+			_, _, issueErr := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "r3", "issue-r3", 4*60*1e9, placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID})
 			// A moving row with no target admits no start on its own site (station
 			// M5: only the move's target starts at the moving epoch).
 			startAllowed := state == placement.StatePlaced
@@ -271,7 +271,7 @@ func TestNoRouteMintsATokenForAComputerWithoutARow(t *testing.T) {
 	f := newFenceFixture(t)
 	f.seedHead(t, f.computerID)
 	// issuance, with and without an admission
-	requireCode(t, "issue", f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}), http.StatusForbidden, placement.RefusalCodeMissing)
+	requireCode(t, "issue", f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}), http.StatusForbidden, placement.RefusalCodeMissing)
 	requireCode(t, "issue without an admission", f.issue(t, "r2", placement.Admission{}), http.StatusForbidden, placement.RefusalCodeMissing)
 	// renewal
 	if _, err := f.service.RenewComputerCapabilityAt(f.ctx, f.computerID, 1); err == nil || placement.RefusalWire(err).Code != placement.RefusalCodeMissing {
@@ -303,7 +303,7 @@ func TestIssueDatabaseFailureIsRetriable(t *testing.T) {
 	f.seedHead(t, f.computerID)
 	f.place(t)
 	_ = f.store.db.Close()
-	w := f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
+	w := f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID})
 	requireCode(t, "issue with the database down", w, http.StatusServiceUnavailable, placement.RefusalCodeUnavailable)
 	if w.Header().Get("Retry-After") == "" {
 		t.Fatal("a retriable 503 carries Retry-After")
@@ -323,7 +323,7 @@ func TestIssueRouteRefusesARelayedRequest(t *testing.T) {
 		r.Header.Set("X-Internal-Caller", "true")
 		r.Header.Set(hostauth.Header, internalToken)
 		r.Header.Set(hostauth.IssuerHeader, issuerToken)
-		placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}.Mark(r)
+		placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}.Mark(r)
 		r.Header.Set(header, "node-a")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -366,7 +366,7 @@ func TestPurgeDoesNotDeleteTheBindingsOfARecreatedComputer(t *testing.T) {
 	f := newTapeFixture(t)
 	ctx := f.ctx
 	places := placement.NewStore(ctx2(f))
-	if _, _, err := places.Ensure(ctx, "dead-1", placement.HomeSiteID); err != nil {
+	if _, _, err := places.Ensure(ctx, "dead-1", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	f.fullComputer("dead-1", 2)
@@ -380,7 +380,7 @@ func TestPurgeDoesNotDeleteTheBindingsOfARecreatedComputer(t *testing.T) {
 	// The computer is created again under the same id, at the next epoch, with
 	// new tokens, after the purge decided and before it deletes.
 	f.svc.tapeSweep.beforeRowsDelete = func(id string) error {
-		p, _, err := places.Ensure(ctx, id, placement.HomeSiteID)
+		p, _, err := places.Ensure(ctx, id, placement.DefaultHomeSiteID)
 		if err != nil || p.Epoch != 3 || p.State != placement.StatePlaced {
 			t.Errorf("recreation = %+v, %v, want epoch 3 placed (the removal took 2)", p, err)
 		}

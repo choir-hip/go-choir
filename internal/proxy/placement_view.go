@@ -103,6 +103,7 @@ type placementView struct {
 	idleExit time.Duration
 
 	mu        sync.Mutex
+	home      string // the site_id of the last snapshot: home's vmctl's own id
 	rows      map[string]placement.Placement
 	sites     map[string]placement.Site
 	fetchedAt time.Time
@@ -225,6 +226,11 @@ func (v *placementView) apply(seq uint64, snap *vmctl.PlacementSnapshot) {
 	}
 	v.applied = seq
 	v.rows, v.sites, v.fetchedAt = rows, sites, v.now()
+	// site_id is the serving vmctl's own id, and only home's vmctl serves this
+	// route. A body without one leaves what was known: unknown stays unknown.
+	if snap.SiteID != "" && placement.ValidSiteID(snap.SiteID) {
+		v.home = snap.SiteID
+	}
 	for pin := range v.pins {
 		if ref := violation(pin.want, rows); ref != nil {
 			cuts = append(cuts, cutting{pin, ref})
@@ -369,6 +375,16 @@ func (v *placementView) forceRefresh() {
 		defer cancel()
 		_ = v.refresh(ctx)
 	}()
+}
+
+// homeSite is the site_id the snapshots named: false until one did.
+func (v *placementView) homeSite() (string, bool) {
+	if v == nil {
+		return "", false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.home, v.home != ""
 }
 
 // hasSite reports whether a fresh view knows the site.

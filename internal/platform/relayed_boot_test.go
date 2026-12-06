@@ -157,7 +157,7 @@ func TestAColdMovedGuestBootsThroughARealRelayAndIngress(t *testing.T) {
 	// the credentials for the epoch and site the row names; the gate admits the
 	// moving target (placement.CheckStart), so no raw write stands in for it.
 	f.addSites(t, "site-a", "site-b")
-	moving, err := f.places.BeginMove(f.ctx, f.computerID, 1, placement.HomeSiteID, "site-a", "move:t head:h sha:s")
+	moving, err := f.places.BeginMove(f.ctx, f.computerID, 1, placement.DefaultHomeSiteID, "site-a", "move:t head:h sha:s")
 	if err != nil {
 		t.Fatal(err)
 	}

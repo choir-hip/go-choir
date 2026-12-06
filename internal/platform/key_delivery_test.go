@@ -43,7 +43,7 @@ func TestRealizationKeyDelivery(t *testing.T) {
 		}
 	}
 	seedHead(computerID)
-	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-delivery", placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-delivery", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	dek := bytes.Repeat([]byte{0x5a}, 32)

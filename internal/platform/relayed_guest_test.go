@@ -116,7 +116,7 @@ func TestRelayedCallIsServedOnlyForTheSiteThePlacementServes(t *testing.T) {
 	// A site claiming a computer placed elsewhere.
 	requireSiteMismatch(t, f.head(token, "site-b"))
 	// The home's own site id is no relaying site either.
-	requireSiteMismatch(t, f.head(token, placement.HomeSiteID))
+	requireSiteMismatch(t, f.head(token, placement.DefaultHomeSiteID))
 	// A local caller is served as before, for the same bearer.
 	if w := f.head(token, ""); w.Code != http.StatusOK {
 		t.Fatalf("local caller: %d %s", w.Code, w.Body.String())
@@ -147,7 +147,7 @@ func TestAComputerMovedAwayFromASiteIsNotServedToIt(t *testing.T) {
 	// A current-epoch bearer (site-b's) presented by site-a: refused by site.
 	requireSiteMismatch(t, f.head(f.tokenFor(t, "r-b"), "site-a"))
 	// Home again: nothing relayed is served for a computer placed on home.
-	f.moveSite(t, placement.HomeSiteID, placement.StatePlaced, "")
+	f.moveSite(t, placement.DefaultHomeSiteID, placement.StatePlaced, "")
 	tok := f.tokenFor(t, "r-home")
 	requireSiteMismatch(t, f.head(tok, "site-a"))
 	requireSiteMismatch(t, f.head(tok, "site-b"))
@@ -305,7 +305,7 @@ func TestTheIssuerRouteRefusesARelayedRequestWithEveryCredential(t *testing.T) {
 	f := newFenceFixture(t)
 	f.seedHead(t, f.computerID)
 	f.place(t)
-	adm := placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}
+	adm := placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}
 	if w := f.issue(t, "r-plain", adm); w.Code != http.StatusCreated {
 		t.Fatalf("the issuer route without the relay headers: %d %s", w.Code, w.Body.String())
 	}

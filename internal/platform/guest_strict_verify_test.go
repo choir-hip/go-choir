@@ -86,11 +86,11 @@ func TestAGuestVerifiesWhatTheHostReturnsUnderAPlacementRowAtEveryEpoch(t *testi
 
 	// Placed on home at epoch 1: the state of every production computer.
 	restore := rig.AsHomeGuest()
-	guestBoots(t, rig, rig.HomeURL(), 1, placement.HomeSiteID, "boot-1")
+	guestBoots(t, rig, rig.HomeURL(), 1, placement.DefaultHomeSiteID, "boot-1")
 	restore()
 
 	// Moved to a site: the guest reaches home through the relay and the ingress.
-	moving, err := store.BeginMove(ctx, id, 1, placement.HomeSiteID, "site-a", "move:t head:h sha:s")
+	moving, err := store.BeginMove(ctx, id, 1, placement.DefaultHomeSiteID, "site-a", "move:t head:h sha:s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +100,11 @@ func TestAGuestVerifiesWhatTheHostReturnsUnderAPlacementRowAtEveryEpoch(t *testi
 	}
 
 	// Moved back to home.
-	back, err := store.BeginMove(ctx, id, moving.Epoch, "site-a", placement.HomeSiteID, "move:u head:h sha:s")
+	back, err := store.BeginMove(ctx, id, moving.Epoch, "site-a", placement.DefaultHomeSiteID, "move:u head:h sha:s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	restore = rig.AsHomeGuest()
 	defer restore()
-	guestBoots(t, rig, rig.HomeURL(), back.Epoch, placement.HomeSiteID, "boot-3")
+	guestBoots(t, rig, rig.HomeURL(), back.Epoch, placement.DefaultHomeSiteID, "boot-3")
 }

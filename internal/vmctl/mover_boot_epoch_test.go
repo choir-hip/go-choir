@@ -25,7 +25,7 @@ import (
 // the move.
 func TestHomesStatusReportsTheHighestBootEpochEverReserved(t *testing.T) {
 	f, hc, c, user, _ := homeHostFixture(t)
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc)
+	e := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc)
 	own := f.reg.GetOwnership(user)
 	st, err := e.Status(context.Background(), c, 1)
 	if err != nil {
@@ -138,7 +138,7 @@ func (f failingEpochReader) StoredBootEpoch(string) (int64, error) { return 0, f
 
 func TestHomesStatusIsAnErrorWhenTheReservedEpochReadFails(t *testing.T) {
 	f, hc, c, _, pc := homeHostFixture(t)
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc)
+	e := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc)
 	f.reg.SetVMManager(failingEpochReader{VMManager: pc, err: errors.New("the disk said no")})
 	if st, err := e.Status(context.Background(), c, 1); err == nil || !strings.Contains(err.Error(), "the disk said no") {
 		t.Fatalf("status = %+v, %v: a failed read of the reserved epochs must be the error", st, err)
@@ -157,7 +157,7 @@ func TestRegistryMinterReservesInHomesManager(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st, err := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc).Status(context.Background(), c, 1)
+	st, err := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc).Status(context.Background(), c, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

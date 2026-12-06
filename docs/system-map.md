@@ -23,7 +23,8 @@ not released [6][CH].
 - One host, Node B. Caddy takes 80/443 and sends `/auth/*` to auth (:8081),
   `/api/*` and the rest to proxy (:8082), `/health/*` to gateway (:8084)
   [1]. It refuses `/provider/*` and `/internal/*` [7].
-- vmctl keeps `sites` (one row, `node-b`) and `placements` (every computer on
+- vmctl keeps `sites` (the row holding the `home` role is home: `node-b` today;
+  nothing else says which site is home) and `placements` (every computer on
   `node-b` at epoch 1) in `control` and starts a computer only if its
   placement names this host. The proxy reads them (station P3) to route a
   request to the placed site and to hold requests while a computer moves;

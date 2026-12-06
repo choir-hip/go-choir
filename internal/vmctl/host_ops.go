@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -108,6 +109,7 @@ type vmGate struct {
 type HostController struct {
 	cfg    HostConfig
 	images *imageStore
+	label  atomic.Pointer[string] // SetLabel; see siteLabel
 
 	mu    sync.Mutex
 	st    siteState
@@ -1021,7 +1023,7 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 		}
 		return hErr(http.StatusInternalServerError, err, "the VM booted but the host's state cannot be saved; it was stopped")
 	}
-	log.Printf("vmctl: host %s started %s under placement epoch %d (boot epoch %d)", h.cfg.Label, c.ComputerID, spec.PlacementEpoch, spec.BootEpoch)
+	log.Printf("vmctl: host %s started %s under placement epoch %d (boot epoch %d)", h.siteLabel(), c.ComputerID, spec.PlacementEpoch, spec.BootEpoch)
 	return nil
 }
 

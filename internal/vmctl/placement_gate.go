@@ -26,9 +26,11 @@ import (
 // Refusals are correctness refusals, not a switch: with no row there is no
 // proof that no other site runs the computer, so nothing starts.
 
-// DefaultSiteID is this host's site id when none is configured: node-b,
-// which is home, site and edge, so production behaves as before.
-const DefaultSiteID = placement.HomeSiteID
+// DefaultSiteID is this host's site id when VMCTL_SITE_ID is unset: node-b, as
+// it has always been. It names no home: which site is home is the sites
+// table's to say (placement.Store.HomeSite), and a home vmctl whose own id is
+// not the table's refuses to start (InitPlacements).
+const DefaultSiteID = placement.DefaultHomeSiteID
 
 // PlacementRefusal is a start refused because the computer's placement does
 // not allow this site to run it. It is permanent until the placement changes.
@@ -457,29 +459,33 @@ func (r *OwnershipRegistry) backfillWith(ctx context.Context, gate PlacementGate
 	return gate.EnsureAll(ctx, ids)
 }
 
-// InitPlacements is vmctl's start-up step for the placement tables: create
-// them (and node-b) in the control database, check that this host's site id
-// is a site in them, backfill, install the gate, and backfill once more. On any
-// error the gate is not installed and the caller must not serve: it retries
-// with backoff, so vmctl's health stays down and the deploy's health guard
-// rolls a bad release back, instead of vmctl starting with every computer
-// unbootable. siteID is the result of ResolveSiteID.
+// InitPlacements is vmctl's start-up step for the placement tables, in the home
+// role only: create them, seed this host's site as home if (and only if) the
+// database has no home yet (a fresh database; placement.Store.SeedHome, under
+// the home lock), check that the database's home is this host's site id,
+// backfill, install the gate, and backfill once more. A home vmctl whose site
+// id is not the database's home refuses with placement.ErrHomeMismatch (the
+// caller must exit; waiting does not change it). On any other error the gate is
+// not installed and the caller must not serve: it retries with backoff, so
+// vmctl's health stays down and the deploy's health guard rolls a bad release
+// back, instead of vmctl starting with every computer unbootable. siteID is the
+// result of ResolveSiteID.
 func InitPlacements(ctx context.Context, reg *OwnershipRegistry, db *sql.DB, siteID string) (*placement.Store, error) {
 	siteID = ResolveSiteID(siteID)
-	store := placement.NewStore(db)
+	store := placement.NewControlStore(db)
 	if err := store.EnsureSchema(ctx); err != nil {
 		return nil, err
 	}
+	if err := store.SeedHome(ctx, siteID); err != nil {
+		return nil, err
+	}
 	if _, err := store.Site(ctx, siteID); err != nil {
-		if errors.Is(err, placement.ErrNotFound) {
-			return nil, fmt.Errorf("VMCTL_SITE_ID %q is not a site: the sites table has no such row (only %s is seeded; a second host must be enrolled before its vmctl starts)", siteID, placement.HomeSiteID)
-		}
 		return nil, fmt.Errorf("read this host's site %q: %w", siteID, err)
 	}
 	if err := installPlacements(ctx, reg, NewStorePlacementGate(store, siteID)); err != nil {
 		return nil, err
 	}
-	log.Printf("vmctl: placements ready: site=%s", siteID)
+	log.Printf("vmctl: placements ready: site=%s (home)", siteID)
 	return store, nil
 }
 
@@ -534,8 +540,17 @@ func (h *Handler) HandlePlacements(w http.ResponseWriter, r *http.Request) {
 			if rows == nil {
 				rows = []placement.Placement{}
 			}
+			// site_id is home's id, read from the sites table (the store keeps it
+			// once read): the proxy's own site when PROXY_SITE_ID is unset. It is
+			// this vmctl's own id too, since a home vmctl starts only on the
+			// table's home; reading the table keeps it true after an adoption.
+			home, herr := h.placements.HomeSite(r.Context())
+			if herr != nil {
+				writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: herr.Error()})
+				return
+			}
 			writeVMCTLJSON(w, http.StatusOK, map[string]any{
-				"site_id": h.placementSiteID, "sites": sites, "placements": rows, "count": len(rows),
+				"site_id": home, "sites": sites, "placements": rows, "count": len(rows),
 			})
 			return
 		}

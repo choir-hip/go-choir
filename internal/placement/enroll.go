@@ -34,6 +34,10 @@ type SiteEnrollment struct {
 
 var siteIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
+// ValidSiteID is the one rule a site id obeys: for an enrolled site, for
+// home's seed and for an adoption.
+func ValidSiteID(id string) bool { return siteIDPattern.MatchString(id) }
+
 // ErrNoTunnel is an endpoint check on a vmctl that was told no tunnel: with no seam
 // configured on this host no site endpoint is valid and no site can be enrolled.
 var ErrNoTunnel = errors.New("placement: this host has no tunnel configured (VMCTL_TUNNEL_NET and CHOIR_RELAY_INGRESS_IP come from the seam module); no site endpoint is valid")
@@ -134,7 +138,7 @@ func (s *Store) CheckEndpoint(e string) error {
 func (e SiteEnrollment) normalized() (SiteEnrollment, error) {
 	e.ID, e.HostKeyID = strings.TrimSpace(e.ID), strings.TrimSpace(e.HostKeyID)
 	e.Endpoint = strings.TrimRight(strings.TrimSpace(e.Endpoint), "/")
-	if !siteIDPattern.MatchString(e.ID) {
+	if !ValidSiteID(e.ID) {
 		return e, fmt.Errorf("%w: site id %q (lower case letters, digits, . _ -)", ErrInvalid, e.ID)
 	}
 	if e.HostKeyID == "" || len(e.HostKeyID) > 128 || strings.ContainsAny(e.HostKeyID, " \t\r\n") {

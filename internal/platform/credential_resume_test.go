@@ -37,7 +37,7 @@ func TestResumeEnvelopeForSameRealizationIsIssuedExchangedAndConsumed(t *testing
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	handler.eventAuth = SignedCapabilityVerifier{Store: store, PublicKey: service.signingKey.Public}
 	const computerID = "computer-resume"
-	if _, _, err := placement.NewStore(store.db).Ensure(t.Context(), computerID, placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(t.Context(), computerID, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	const realizationID = "vm-resume-epoch-7"

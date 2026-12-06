@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 )
 
@@ -66,7 +65,11 @@ func ResolveRole(roleEnv, siteEnv string, hasControlDSN bool) (role, siteID stri
 		return SiteRoleHome, ResolveSiteID(siteEnv)
 	case roleEnv == SiteRoleSite:
 		return SiteRoleSite, siteEnv
-	case siteEnv == placement.HomeSiteID:
+	case siteEnv == DefaultSiteID:
+		// The legacy implicit marker: a host whose site id is node-b and that
+		// names no role is home, as it always was. A home that is not node-b
+		// names VMCTL_ROLE=home; its site id must then be the database's home
+		// (InitPlacements refuses it otherwise).
 		return SiteRoleHome, siteEnv
 	}
 	return SiteRoleSite, siteEnv
@@ -129,8 +132,11 @@ type SiteController struct {
 
 // NewSiteController returns the controller of a site.
 func NewSiteController(cfg SiteConfig) (*SiteController, error) {
-	if cfg.SiteID == "" || cfg.SiteID == placement.HomeSiteID {
-		return nil, errors.New("a site's controller needs a site id that is not the home's")
+	// A site has no database and is told no home: whether this id is home's is
+	// decided where the database is (home's vmctl refuses to start unless its
+	// own id is the table's home), not here.
+	if cfg.SiteID == "" {
+		return nil, errors.New("a site's controller needs a site id")
 	}
 	if cfg.StateDir == "" {
 		return nil, errors.New("a site's controller needs a state directory")

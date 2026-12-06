@@ -94,11 +94,11 @@ func TestABindingServesOnlyWhilePlacementIsAtItsEpochAndSite(t *testing.T) {
 	s := newStore(t)
 	addSite(t, s, "site-a")
 	addSite(t, s, "site-b")
-	if _, _, err := s.Ensure(ctx, "computer-x", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-x", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	// Moving to site-a at epoch 2: the target is served, at the bound epoch.
-	moving, err := s.Move(ctx, "computer-x", 1, HomeSiteID, StateMoving, "site-a", "test")
+	moving, err := s.Move(ctx, "computer-x", 1, DefaultHomeSiteID, StateMoving, "site-a", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,11 +117,11 @@ func TestABindingServesOnlyWhilePlacementIsAtItsEpochAndSite(t *testing.T) {
 	}
 	// The computer moves away from site-a: its old binding binds nothing.
 	cur, _ := s.Get(ctx, "computer-x")
-	rolled, err := s.Rollback(ctx, "computer-x", cur.Epoch, HomeSiteID, "site-a", "move:x rolled", StuckMark(StuckAbandoning, "stop"))
+	rolled, err := s.Rollback(ctx, "computer-x", cur.Epoch, DefaultHomeSiteID, "site-a", "move:x rolled", StuckMark(StuckAbandoning, "stop"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.FinishAbandon(ctx, "computer-x", rolled.Epoch, HomeSiteID); err != nil {
+	if _, err := s.FinishAbandon(ctx, "computer-x", rolled.Epoch, DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetStuck(ctx, "computer-x", rolled.Epoch, StatePlaced, ""); err != nil {
@@ -221,10 +221,10 @@ func TestAPlacementWriteForgetsOlderBindings(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	addSite(t, s, "site-a")
-	if _, _, err := s.Ensure(ctx, "computer-z", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-z", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	moving, err := s.Move(ctx, "computer-z", 1, HomeSiteID, StateMoving, "site-a", "test")
+	moving, err := s.Move(ctx, "computer-z", 1, DefaultHomeSiteID, StateMoving, "site-a", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestAPlacementWriteForgetsOlderBindings(t *testing.T) {
 	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); err != nil {
 		t.Fatalf("the binding of the current epoch: %v", err)
 	}
-	if _, err := s.Rollback(ctx, "computer-z", moving.Epoch, HomeSiteID, "site-a", "move:z rolled", StuckMark(StuckAbandoning, "stop")); err != nil {
+	if _, err := s.Rollback(ctx, "computer-z", moving.Epoch, DefaultHomeSiteID, "site-a", "move:z rolled", StuckMark(StuckAbandoning, "stop")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SiteGuestAt(ctx, "site-a", "10.200.0.2"); !errors.Is(err, ErrNotFound) {
@@ -377,20 +377,20 @@ func TestTheMoversWritersForgetOlderBindingsAndItsCompletionKeepsTheNewOne(t *te
 		t.Fatal(err)
 	}
 	bind("c-begin", 1, "site-a")
-	if _, err := s.BeginMove(ctx, "c-begin", 1, "site-a", HomeSiteID, "move:b head:h sha:s"); err != nil {
+	if _, err := s.BeginMove(ctx, "c-begin", 1, "site-a", DefaultHomeSiteID, "move:b head:h sha:s"); err != nil {
 		t.Fatal(err)
 	}
 	gone("BeginMove")
 	// Rollback.
-	if _, _, err := s.Ensure(ctx, "c-roll", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "c-roll", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	mv, err := s.BeginMove(ctx, "c-roll", 1, HomeSiteID, "site-a", "move:r head:h sha:s")
+	mv, err := s.BeginMove(ctx, "c-roll", 1, DefaultHomeSiteID, "site-a", "move:r head:h sha:s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bind("c-roll", mv.Epoch, "site-a")
-	if _, err := s.Rollback(ctx, "c-roll", mv.Epoch, HomeSiteID, "site-a", "move:r rolled", StuckMark(StuckAbandoning, "stop")); err != nil {
+	if _, err := s.Rollback(ctx, "c-roll", mv.Epoch, DefaultHomeSiteID, "site-a", "move:r rolled", StuckMark(StuckAbandoning, "stop")); err != nil {
 		t.Fatal(err)
 	}
 	gone("Rollback")
@@ -407,10 +407,10 @@ func TestTheMoversWritersForgetOlderBindingsAndItsCompletionKeepsTheNewOne(t *te
 	}
 	gone("Reclaim")
 	// CompleteMove keeps the binding of its own epoch.
-	if _, _, err := s.Ensure(ctx, "c-done", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "c-done", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	mv, err = s.BeginMove(ctx, "c-done", 1, HomeSiteID, "site-a", "move:d head:h sha:s")
+	mv, err = s.BeginMove(ctx, "c-done", 1, DefaultHomeSiteID, "site-a", "move:d head:h sha:s")
 	if err != nil {
 		t.Fatal(err)
 	}

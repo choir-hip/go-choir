@@ -53,6 +53,7 @@ type SiteWatcher struct {
 	restarts map[string][]time.Time // computer -> when the watcher restarted it
 	stopped  map[string]int64       // computer -> placement epoch it was last reported stopped by instruction at
 	tried    map[string]string      // computer -> the release a refresh in place was last tried for (done, or failed past a retry)
+	homeErr  string                 // the last error reading home, logged once
 	waiting  map[string]string      // computer -> the release its refresh was last logged as waiting for (busy)
 }
 
@@ -130,11 +131,23 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		m.logf("site watch: the placements cannot be read: %v", err)
 		return nil
 	}
+	home, err := m.home(ctx)
+	if err != nil {
+		// Skip the tick and keep what the watcher has seen: it learned nothing
+		// about the computers, so it forgets nothing. Say it once per state of
+		// error, not once a minute.
+		if msg := err.Error(); w.homeErr != msg {
+			w.homeErr = msg
+			m.logf("site watch: home's site is not known, skipping ticks until it is: %v", err)
+		}
+		return nil
+	}
+	w.homeErr = ""
 	var acts []SiteWatchAct
 	silent := map[string]bool{} // sites that did not answer this tick
 	watched := map[string]bool{}
 	for _, p := range rows {
-		if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == placement.HomeSiteID || p.SiteID == "" {
+		if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == home || p.SiteID == "" {
 			continue
 		}
 		watched[p.ComputerID] = true

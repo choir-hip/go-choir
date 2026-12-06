@@ -18,6 +18,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 	"github.com/yusefmosiah/go-choir/internal/persistentdisk"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/sourcecontract"
 )
 
@@ -49,6 +50,11 @@ func openTestPlatformStore(t *testing.T) (*Store, string) {
 	s := NewStore(control, graph)
 	if err := s.Bootstrap(context.Background()); err != nil {
 		t.Fatalf("bootstrap: %v", err)
+	}
+	// The platform bootstrap creates no home row (a home vmctl seeds its own);
+	// these tests place computers on node-b, as today's database is.
+	if err := placement.NewStore(control).EnsureSchema(context.Background()); err != nil {
+		t.Fatalf("seed today's home: %v", err)
 	}
 	// Production runs these beside the listener; tests run them first so
 	// every store test reads through the retrieval indexes.

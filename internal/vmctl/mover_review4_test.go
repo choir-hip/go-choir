@@ -51,16 +51,16 @@ func TestAAnAbandonRestartsTheSourceThroughTheRealGateOnHome(t *testing.T) {
 	if _, err := hc.QuiesceAndHold(ctx, c.VMID, c.ComputerID, 1, 2, true); err != nil {
 		t.Fatal(err)
 	}
-	moving, err := f.store.BeginMove(ctx, c.ComputerID, 1, placement.HomeSiteID, "node-a", "move:x head:h sha:"+sum4)
+	moving, err := f.store.BeginMove(ctx, c.ComputerID, 1, placement.DefaultHomeSiteID, "node-a", "move:x head:h sha:"+sum4)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fence, _ := newFenceClient(t)
-	local := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc)
+	local := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc)
 	m := &Mover{Store: f.store, Fence: fence, Tape: &fakeTape{head: "h"}, Minter: &recordingMinter{},
 		Computer: func(context.Context, string) (MoveComputer, error) { return c, nil },
 		Endpoints: func(id string) (MoveEndpoint, error) {
-			if id == placement.HomeSiteID {
+			if id == placement.DefaultHomeSiteID {
 				return local, nil
 			}
 			return stubTarget{}, nil
@@ -70,7 +70,7 @@ func TestAAnAbandonRestartsTheSourceThroughTheRealGateOnHome(t *testing.T) {
 	if _, err := m.Abandon(ctx, c.ComputerID, moving.Epoch); err != nil {
 		t.Fatalf("an abandon through the real gate on home: %v", err)
 	}
-	if p, _ := f.store.Get(ctx, c.ComputerID); p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID != placement.HomeSiteID {
+	if p, _ := f.store.Get(ctx, c.ComputerID); p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID != placement.DefaultHomeSiteID {
 		t.Fatalf("row = %+v", p)
 	}
 	if len(f.mgr.boots)+len(f.mgr.resumes) <= before {
@@ -85,7 +85,7 @@ func TestAAnAbandonRestartsTheSourceOnARealSiteController(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.home.startErr = errors.New("home cannot start")
-	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	w.failedAt(StepStart, err)
 	row := w.row()
 	if _, err := w.mover.Abandon(context.Background(), testComputer, row.Epoch); err != nil {
@@ -142,7 +142,7 @@ func TestCTapeAheadIsOnlyEverOnAMovingRowAndAMissingHeadIsNotTapeAhead(t *testin
 	if _, err := w4.store.Move(ctx, testComputer, 1, "node-a", placement.StatePlaced, "", "x"); err != nil {
 		t.Fatal(err)
 	}
-	moving, err := w4.store.BeginMove(ctx, testComputer, 2, "node-a", placement.HomeSiteID, "move:nohead")
+	moving, err := w4.store.BeginMove(ctx, testComputer, 2, "node-a", placement.DefaultHomeSiteID, "move:nohead")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func (r *runningSource) Status(ctx context.Context, c MoveComputer, e int64) (En
 func TestFTheTargetIsNotStartedWhileTheSourceRuns(t *testing.T) {
 	w := newMoveWorld(t)
 	on := false
-	w.wrapped[placement.HomeSiteID] = &runningSource{MoveEndpoint: w.home, on: &on}
+	w.wrapped[placement.DefaultHomeSiteID] = &runningSource{MoveEndpoint: w.home, on: &on}
 	w.mover.hook = func(s string) error {
 		if s == StepCopy {
 			on = true
@@ -336,7 +336,7 @@ func TestGAnActThatMeetsARefusedMarkIs409AndATargetEqualToTheSourceIsRefused(t *
 		t.Fatalf("ErrMarkRefused = %d, want 409", rec.Code)
 	}
 	w := newMoveWorld(t)
-	if _, err := w.mover.Prepare(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: 1}); !errors.Is(err, ErrAlreadyPlaced) {
+	if _, err := w.mover.Prepare(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: 1}); !errors.Is(err, ErrAlreadyPlaced) {
 		t.Fatalf("a move to the source = %v", err)
 	}
 }

@@ -19,7 +19,7 @@ import (
 func moveHandler(t *testing.T, w *moveWorld) *Handler {
 	t.Helper()
 	h := NewHandler(NewOwnershipRegistry("http://127.0.0.1:8085"))
-	h.SetPlacements(w.store, placement.HomeSiteID)
+	h.SetPlacements(w.store, placement.DefaultHomeSiteID)
 	h.SetMover(w.mover)
 	return h
 }
@@ -104,10 +104,10 @@ func TestMoveRouteRefusesAVmctlThatIsNotHome(t *testing.T) {
 func TestTheGateReadsAMovingRowAsTheSourceRefusedAndTheTargetAdmitted(t *testing.T) {
 	w := newMoveWorld(t)
 	ctx := context.Background()
-	if _, err := w.store.Move(ctx, testComputer, 1, placement.HomeSiteID, placement.StateMoving, "node-a", "move:x"); err != nil {
+	if _, err := w.store.Move(ctx, testComputer, 1, placement.DefaultHomeSiteID, placement.StateMoving, "node-a", "move:x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewStorePlacementGate(w.store, placement.HomeSiteID).Admit(ctx, testComputer); err == nil {
+	if _, err := NewStorePlacementGate(w.store, placement.DefaultHomeSiteID).Admit(ctx, testComputer); err == nil {
 		t.Fatal("the source's gate admits a start while the row says moving")
 	}
 	p, err := NewStorePlacementGate(w.store, "node-a").Admit(ctx, testComputer)

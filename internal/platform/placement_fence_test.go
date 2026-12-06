@@ -72,7 +72,7 @@ func newFenceFixture(t *testing.T) *fenceFixture {
 
 func (f *fenceFixture) place(t *testing.T) {
 	t.Helper()
-	if _, _, err := f.places.Ensure(f.ctx, f.computerID, placement.HomeSiteID); err != nil {
+	if _, _, err := f.places.Ensure(f.ctx, f.computerID, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -84,7 +84,7 @@ func (f *fenceFixture) bump(t *testing.T) placement.Placement {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := f.places.Move(f.ctx, f.computerID, p.Epoch, placement.HomeSiteID, placement.StatePlaced, "", "test")
+	next, err := f.places.Move(f.ctx, f.computerID, p.Epoch, placement.DefaultHomeSiteID, placement.StatePlaced, "", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestFenceIssuanceStampsTheEpochAndRefusesARemovedComputer(t *testing.T) {
 	if err := f.places.Remove(f.ctx, f.computerID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "realization-2", "issue-2", 4*time.Minute, placement.Admission{Present: true, Epoch: 2, Site: placement.HomeSiteID})
+	_, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "realization-2", "issue-2", 4*time.Minute, placement.Admission{Present: true, Epoch: 2, Site: placement.DefaultHomeSiteID})
 	if !errors.Is(err, placement.ErrStalePlacementEpoch) {
 		t.Fatalf("issuance for a removed computer = %v, want the stale-epoch refusal", err)
 	}
@@ -566,7 +566,7 @@ func testMint(ctx context.Context, s *Service, computerID, realizationID, key st
 	store := placement.NewStore(s.store.db)
 	p, err := store.Get(ctx, computerID)
 	if errors.Is(err, placement.ErrNotFound) {
-		p, _, err = store.Ensure(ctx, computerID, placement.HomeSiteID)
+		p, _, err = store.Ensure(ctx, computerID, placement.DefaultHomeSiteID)
 	}
 	if err != nil {
 		return ComputerCredentialEnvelope{}, computerevent.Receipt{}, err

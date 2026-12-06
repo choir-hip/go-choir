@@ -263,8 +263,11 @@ func TestTheRoleFailsClosed(t *testing.T) {
 	if _, err := NewSiteController(SiteConfig{SiteID: "", StateDir: t.TempDir(), Host: newFakeSiteHost()}); err == nil {
 		t.Fatal("a site controller was built with no site id")
 	}
-	if _, err := NewSiteController(SiteConfig{SiteID: placement.HomeSiteID, StateDir: t.TempDir(), Host: newFakeSiteHost()}); err == nil {
-		t.Fatal("a site controller was built with the home's site id")
+	// A site is told no home and has no database: it cannot tell that its own
+	// id is home's, so it does not try (home's vmctl refuses to start on a site
+	// the database does not name: TestInitPlacements...).
+	if _, err := NewSiteController(SiteConfig{SiteID: placement.DefaultHomeSiteID, StateDir: t.TempDir(), Host: newFakeSiteHost()}); err != nil {
+		t.Fatalf("a site controller needs no home id: %v", err)
 	}
 }
 

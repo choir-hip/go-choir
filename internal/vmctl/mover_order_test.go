@@ -104,7 +104,7 @@ func TestAnAbandonsRebindFailureIsTypedAndRerunningItFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.home.startErr = errors.New("home cannot start")
-	_, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+	_, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	w.failedAt(StepStart, err)
 	// Another computer, placed on node-a, takes the address the restarted source will have.
 	row := w.row()
@@ -211,7 +211,7 @@ func TestAStoppedGuestsBindingIsReleasedBeforeTheStopNotAfter(t *testing.T) {
 	}
 	probe := &holdProbe{MoveEndpoint: w.client, w: w}
 	w.wrapped["node-a"] = probe
-	_, _ = w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+	_, _ = w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	if probe.boundAtHold {
 		t.Fatal("the binding was still live when the guest was stopped: a failed release after the stop would leave an address a successor may reuse bound to a stopped computer")
 	}

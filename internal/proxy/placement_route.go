@@ -65,6 +65,15 @@ type computerRoute struct {
 	Want *routeWant // non-nil: pin the request to this placement
 }
 
+// local is this proxy's own site: PROXY_SITE_ID when set (a proxy on a site),
+// else the home the last snapshot named (home's own proxy). false: not known.
+func (rt *placementRouter) local() (string, bool) {
+	if rt.localSite != "" {
+		return rt.localSite, true
+	}
+	return rt.view.homeSite()
+}
+
 type placementRouter struct {
 	localSite string
 	tunnel    placement.Tunnel
@@ -94,9 +103,6 @@ func newPlacementRouter(cfg *Config, fetch func(context.Context) (*vmctl.Placeme
 		holdBound: defaultHoldBound,
 		holds:     holdGate{maxTotal: defaultHoldMaxTotal, maxPerCompu: defaultHoldMaxPer},
 		nonces:    randomNonce,
-	}
-	if rt.localSite == "" {
-		rt.localSite = placement.HomeSiteID
 	}
 	rt.keyID = cfg.SiteSigningKeyID
 	rt.dial = cfg.SiteDial
@@ -156,7 +162,8 @@ type routeDecision struct {
 // row's site when known ("" when the view cannot say).
 func (rt *placementRouter) warnLocalMissing() {
 	if rt.warned.CompareAndSwap(false, true) {
-		log.Printf("proxy: site %q (PROXY_SITE_ID) is not in the home's sites table: placements are ignored until it is", rt.localSite)
+		id, _ := rt.local()
+		log.Printf("proxy: site %q is not in the home's sites table (PROXY_SITE_ID, or the home the snapshot names): placements are ignored until it is", id)
 	}
 }
 
@@ -174,7 +181,7 @@ func (rt *placementRouter) decide(p placement.Placement, site placement.Site) ro
 		// answer a pin gives it (violation), so one predicate decides both.
 		return routeDecision{kind: decRefuse, refusal: &routeRefusal{Kind: routeKindStale, Message: "This computer's placement is changing. Please retry.", RetryAfterSeconds: 5}}
 	}
-	if p.SiteID == rt.localSite {
+	if id, ok := rt.local(); ok && p.SiteID == id {
 		return routeDecision{kind: decProceed, want: &routeWant{ComputerID: p.ComputerID, SiteID: p.SiteID, Epoch: p.Epoch}}
 	}
 	if siteState := site.State; siteState != "" && siteState != placement.SiteActive && siteState != placement.SiteDraining {
@@ -213,7 +220,16 @@ func (rt *placementRouter) known(userID, desktopID, computerID string) (routeDec
 	if !ok {
 		return routeDecision{}, false
 	}
-	if !rt.view.hasSite(rt.localSite) {
+	local, ok := rt.local()
+	if !ok {
+		// This proxy does not know its own site yet: no snapshot has landed. The
+		// view cannot be read against it, so it is not used and the request goes
+		// to vmctl's resolve, which is the authority and refuses a computer that
+		// is not placed on its site (409 placed_elsewhere): the way it went
+		// before placements. Nothing is guessed.
+		return routeDecision{}, false
+	}
+	if !rt.view.hasSite(local) {
 		// This proxy's own site is not in the home's table (a mismatched
 		// PROXY_SITE_ID): the view cannot be read against it, so it is not
 		// used, and every request goes the way it went before placements.
@@ -256,8 +272,21 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 			return nil, &routeRefusal{Kind: routeKindPlacementError, Message: "This computer's placement is not consistent. Please try again shortly.", RetryAfterSeconds: 5}
 		}
 		if fact != nil {
+			local, known := rt.local()
+			if !known {
+				// vmctl answered "elsewhere" but this proxy has not read its own
+				// site yet: read once, and if it is still not known say so rather
+				// than take the another-site branch on a guess (a fact read against
+				// an unknown local site would send home's own computers to a site).
+				rctx, cancel := context.WithTimeout(ctx, placementViewReadTime)
+				_ = rt.view.refresh(rctx)
+				cancel()
+				if local, known = rt.local(); !known {
+					return nil, &routeRefusal{Kind: routeKindStale, Message: "This computer's placement is being read. Please retry.", RetryAfterSeconds: 2}
+				}
+			}
 			site := rt.view.site(fact.SiteID)
-			if site.ID == "" && fact.SiteID != rt.localSite {
+			if site.ID == "" && fact.SiteID != local {
 				// vmctl says the computer is placed on another site and the view
 				// has not read that site's row yet (the first request after the
 				// reader was idle): the endpoint is the row's, so read it once.

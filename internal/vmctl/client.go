@@ -712,6 +712,10 @@ const maxPlacementsBody = 8 << 20
 
 // PlacementSnapshot is the body of GET /internal/vmctl/placements.
 type PlacementSnapshot struct {
+	// SiteID is the id of the vmctl that serves this snapshot. Only home's vmctl
+	// serves the endpoint (a site's has no placements route), so it is home's
+	// id: the proxy's own site when PROXY_SITE_ID is unset. Every vmctl that
+	// has served this endpoint sends it.
 	SiteID     string                `json:"site_id"`
 	Sites      []placement.Site      `json:"sites"`
 	Placements []placement.Placement `json:"placements"`

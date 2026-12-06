@@ -45,10 +45,10 @@ func TestNoCallerWritesRecoveringExceptTheMover(t *testing.T) {
 		t.Fatal("a generic recovering mark still exists")
 	}
 	w := newMoveWorld(t)
-	if _, _, err := w.store.Ensure(context.Background(), "computer-x", placement.HomeSiteID); err != nil {
+	if _, _, err := w.store.Ensure(context.Background(), "computer-x", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.store.Move(context.Background(), "computer-x", 1, placement.HomeSiteID, placement.StateRecovering, "", "x"); !errors.Is(err, placement.ErrInvalid) {
+	if _, err := w.store.Move(context.Background(), "computer-x", 1, placement.DefaultHomeSiteID, placement.StateRecovering, "", "x"); !errors.Is(err, placement.ErrInvalid) {
 		t.Fatalf("Move into recovering = %v, want ErrInvalid", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestALockHeldElsewhereIsTheTyped409OnAllThreeRoutes(t *testing.T) {
 func TestAPlacedRowThatSaysAbandoningRestartIsFinishedByAbandonAndRefusesAMove(t *testing.T) {
 	w := newMoveWorld(t)
 	row := w.stuckAtStart()
-	w.wrapped[placement.HomeSiteID] = &startFails{MoveEndpoint: w.home}
+	w.wrapped[placement.DefaultHomeSiteID] = &startFails{MoveEndpoint: w.home}
 	if _, err := w.mover.Abandon(context.Background(), testComputer, row.Epoch); err == nil {
 		t.Fatal("abandon through a source that cannot start")
 	}
@@ -140,7 +140,7 @@ func TestAPlacedRowThatSaysAbandoningRestartIsFinishedByAbandonAndRefusesAMove(t
 	if !errors.Is(err, ErrMoveStuck) || errors.Is(err, placement.ErrStale) || !strings.Contains(err.Error(), "abandon again") {
 		t.Fatalf("a move over placed+abandoning@restart = %v, want a typed stuck that says to run abandon again", err)
 	}
-	delete(w.wrapped, placement.HomeSiteID)
+	delete(w.wrapped, placement.DefaultHomeSiteID)
 	if _, err := w.mover.Abandon(context.Background(), testComputer, p.Epoch); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestTheMoveWindowIsReleasedOnEveryFailureAndHoldsTheChecksum(t *testing.T) 
 	if _, err := f.store.Move(ctx, c.ComputerID, 1, "node-a", placement.StatePlaced, "", "there"); err != nil {
 		t.Fatal(err)
 	}
-	moving, err := f.store.BeginMove(ctx, c.ComputerID, 2, "node-a", placement.HomeSiteID, "move:x head:h sha:s")
+	moving, err := f.store.BeginMove(ctx, c.ComputerID, 2, "node-a", placement.DefaultHomeSiteID, "move:x head:h sha:s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,8 +218,8 @@ func TestTheMoveWindowIsReleasedOnEveryFailureAndHoldsTheChecksum(t *testing.T) 
 	if err := hc.images.Finish(c.VMID, moving.Epoch, 4, sum4); err != nil {
 		t.Fatal(err)
 	}
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc)
-	spec := StartSpec{Computer: c, PlacementEpoch: moving.Epoch, Site: placement.HomeSiteID, BootEpoch: 5, RealizationID: realizationIDFor(c.VMID, 5)}
+	e := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc)
+	spec := StartSpec{Computer: c, PlacementEpoch: moving.Epoch, Site: placement.DefaultHomeSiteID, BootEpoch: 5, RealizationID: realizationIDFor(c.VMID, 5)}
 	// The wrong checksum, and none, are refused at the gate (not merely present).
 	for name, sha := range map[string]string{"wrong": "deadbeef", "none": ""} {
 		spec.ImageSHA256 = sha
@@ -259,7 +259,7 @@ func TestStopAndFailCheckTheLockBeforeTheyWrite(t *testing.T) {
 	row := w2.stuckAtStart()
 	var m2 *Mover
 	m2 = w2.newMover()
-	w2.wrapped[placement.HomeSiteID] = &killLockOnRestore{MoveEndpoint: w2.home, kill: func() {
+	w2.wrapped[placement.DefaultHomeSiteID] = &killLockOnRestore{MoveEndpoint: w2.home, kill: func() {
 		_, _ = w2.db.ExecContext(context.Background(), `SELECT pg_terminate_backend(?)`, m2.lockPID(testComputer))
 	}}
 	_, _ = m2.Abandon(context.Background(), testComputer, row.Epoch)
@@ -320,7 +320,7 @@ func TestAResumeAfterFailedMarkMovingPushesTheFenceAgainFirst(t *testing.T) {
 func TestAFailedSupersedeIsNotAPlain200(t *testing.T) {
 	defer hostauth.SetForTesting(hostauth.ModeEnforce, opToken)()
 	w := newMoveWorld(t)
-	w.wrapped[placement.HomeSiteID] = &supersedeFails{MoveEndpoint: w.home}
+	w.wrapped[placement.DefaultHomeSiteID] = &supersedeFails{MoveEndpoint: w.home}
 	h := moveHandler(t, w)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/vmctl/computers/{computerID}/move", h.HandleMove)

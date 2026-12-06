@@ -82,7 +82,7 @@ func TestARefusedBusyHoldLeavesTheRunningGuestBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.wrapped["node-a"] = busyHold{MoveEndpoint: w.client}
-	_, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+	_, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	if !errors.Is(err, ErrComputerBusy) {
 		t.Fatalf("move = %v, want ErrComputerBusy", err)
 	}

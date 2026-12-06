@@ -28,6 +28,12 @@ import (
 )
 
 func main() {
+	// `vmctl adopt-home <from> <to>` is the operator's act that changes which
+	// site is home (placement.Store.AdoptHome). It runs against the control
+	// database directly, with the services stopped, and starts no service.
+	if len(os.Args) > 1 && os.Args[1] == "adopt-home" {
+		os.Exit(runAdoptHome(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	// The role fails closed (vmctl.ResolveRoleChecked): home only by an explicit
 	// marker (VMCTL_ROLE=home, which nix sets on the home host, or the home's own
 	// site id; never read from the database); a named site, or
@@ -38,6 +44,19 @@ func main() {
 	role, roleSiteID, rerr := vmctl.ResolveRoleChecked(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), hasDSN)
 	if rerr != nil {
 		log.Fatalf("vmctl: %v", rerr)
+	}
+	if role == vmctl.SiteRoleSite && hasDSN {
+		// A site takes no part in the control database, and a host's
+		// configuration may still give it the address, so this is not refused
+		// outright. But a home host started with VMCTL_ROLE=site (a pasted unit,
+		// the adopt-home steps applied to the wrong host) would serve as a site
+		// and resolve nothing: so, when the address is there, ask the database
+		// whose home it is. If it is this site's, refuse; if the database cannot
+		// be read, start, and say so.
+		log.Printf("<3>vmctl: starting as a SITE (VMCTL_ROLE=%q, site %q) although CHOIR_PG_CONTROL_DSN is set: if this host is the home, its VMCTL_ROLE is wrong", os.Getenv("VMCTL_ROLE"), roleSiteID)
+		if err := refuseSiteThatIsHome(os.Getenv("CHOIR_PG_CONTROL_DSN"), roleSiteID); err != nil {
+			log.Fatalf("vmctl: %v", err)
+		}
 	}
 	if role == vmctl.SiteRoleSite {
 		runSiteMode(roleSiteID)
@@ -319,6 +338,9 @@ func main() {
 		// Only home gets a mover: a site never reaches this point (it returned above
 		// and serves none of the move routes).
 		hc := installHostGuard(registry)
+		if hc != nil {
+			hc.SetLabel(siteID) // the database's home: InitPlacements refused any other
+		}
 		if role == vmctl.SiteRoleHome {
 			setUpColdMove(handler, registry, placementStore, siteID, hc)
 		}

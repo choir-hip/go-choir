@@ -602,7 +602,7 @@ func TestBootstrapControlKeyResolverTrustsCurrentSignerAfterGenesis(t *testing.T
 func TestCapabilityRenewalReturnsCurrentAndPostRevocationPair(t *testing.T) {
 	store, root := openTestPlatformStore(t)
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
-	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew", placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	result, err := service.RenewComputerCapabilityAt(context.Background(), "computer-renew", 1)
@@ -636,7 +636,7 @@ func TestCapabilityRenewalReturnsCurrentAndPostRevocationPair(t *testing.T) {
 
 func TestCredentialRenewalRequiresAppendAuthority(t *testing.T) {
 	store, root := openTestPlatformStore(t)
-	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew-scope", placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew-scope", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
@@ -670,7 +670,7 @@ func TestCredentialRenewalRequiresAppendAuthority(t *testing.T) {
 
 func TestCredentialRenewalAcceptsRecentlyExpiredCapability(t *testing.T) {
 	store, root := openTestPlatformStore(t)
-	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew-grace", placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-renew-grace", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))

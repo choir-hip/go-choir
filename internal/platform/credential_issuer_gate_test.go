@@ -22,7 +22,7 @@ func TestCredentialIssueNeedsIssuerCredential(t *testing.T) {
 	const issuerToken = "fedcba9876543210fedcba9876543210fedcba9876543210"
 	store, root := openTestPlatformStore(t)
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
-	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-issuer-gate", placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-issuer-gate", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	handler := hostauth.Middleware(http.HandlerFunc(NewHandler(service).HandleComputerCredentialIssue))

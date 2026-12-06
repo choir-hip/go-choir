@@ -107,7 +107,7 @@ func fencedHandler(t *testing.T, epoch int64) (*Handler, *IdentityRegistry, *fak
 	h, reg, _ := setupHandler(t)
 	h.SetBearerBinding(BindingOff)
 	places := &fakePlacements{}
-	places.set(fenceProduct, epoch, placement.HomeSiteID, placement.StatePlaced)
+	places.set(fenceProduct, epoch, placement.DefaultHomeSiteID, placement.StatePlaced)
 	if err := h.SetPlacementFence(places); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func callRoute(rt fenceRoute, raw string) *httptest.ResponseRecorder {
 
 func TestFenceRefusesAStaleBearerOnEveryRouteAfterThePush(t *testing.T) {
 	h, _, places := fencedHandler(t, 1)
-	stale := rawTokenOf(t, issueVia(t, h, "vm-old", fenceProduct, admitted(1, placement.HomeSiteID)))
+	stale := rawTokenOf(t, issueVia(t, h, "vm-old", fenceProduct, admitted(1, placement.DefaultHomeSiteID)))
 	// The placer bumps the row and the mover pushes it, and waits for the ack.
 	places.set(fenceProduct, 2, "node-a", placement.StatePlaced)
 	if w := push(t, h, fenceProduct, 2, placement.StatePlaced); w.Code != http.StatusOK {
@@ -229,8 +229,8 @@ func TestFenceRefusesAStaleBearerOnEveryRouteAfterThePush(t *testing.T) {
 // and a database outage does not touch a healthy computer's model calls.
 func TestFenceReadsNoDatabasePerCallAndAnOutageDoesNotTouchHealthyComputers(t *testing.T) {
 	h, _, places := fencedHandler(t, 1)
-	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.HomeSiteID)))
-	other := rawTokenOf(t, issueVia(t, h, "vm-b", fenceProduct, admitted(1, placement.HomeSiteID)))
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.DefaultHomeSiteID)))
+	other := rawTokenOf(t, issueVia(t, h, "vm-b", fenceProduct, admitted(1, placement.DefaultHomeSiteID)))
 	places.mu.Lock()
 	places.down = true
 	places.mu.Unlock()
@@ -252,7 +252,7 @@ func TestFenceColdStartAnswersTheTyped503UntilTheFirstLoad(t *testing.T) {
 	h, reg, _ := setupHandler(t)
 	h.SetBearerBinding(BindingOff)
 	places := &fakePlacements{down: true}
-	places.set(fenceProduct, 1, placement.HomeSiteID, placement.StatePlaced)
+	places.set(fenceProduct, 1, placement.DefaultHomeSiteID, placement.StatePlaced)
 	h.EnablePlacementFence()
 	h.SetPlacementSource(places)
 	if err := h.LoadPlacements(context.Background()); !errors.Is(err, placement.ErrUnavailable) {
@@ -288,7 +288,7 @@ func TestFenceColdStartAnswersTheTyped503UntilTheFirstLoad(t *testing.T) {
 // The periodic reload is the net under a missed push: it only raises epochs.
 func TestFenceReloadCatchesAMissedPushAndNeverLowersAnEpoch(t *testing.T) {
 	h, _, places := fencedHandler(t, 1)
-	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.HomeSiteID)))
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.DefaultHomeSiteID)))
 	places.set(fenceProduct, 2, "node-a", placement.StatePlaced) // moved; the push was lost
 	if code := inferFrom(h, raw, peerA); code != http.StatusOK {
 		t.Fatalf("before any push or reload the gateway holds epoch 1: %d", code)
@@ -299,7 +299,7 @@ func TestFenceReloadCatchesAMissedPushAndNeverLowersAnEpoch(t *testing.T) {
 	if code := inferFrom(h, raw, peerA); code != http.StatusForbidden {
 		t.Fatalf("after the reload: %d, want 403", code)
 	}
-	places.set(fenceProduct, 1, placement.HomeSiteID, placement.StatePlaced) // a stale read
+	places.set(fenceProduct, 1, placement.DefaultHomeSiteID, placement.StatePlaced) // a stale read
 	_ = h.LoadPlacements(context.Background())
 	if w := push(t, h, fenceProduct, 1, placement.StatePlaced); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"epoch":2`) {
 		t.Fatalf("a lower push must acknowledge the epoch the gateway holds: %d %s", w.Code, w.Body.String())
@@ -347,7 +347,7 @@ func TestFencePushIsHostOnlyAndValidated(t *testing.T) {
 func TestFenceIssueChecksTheAdmissionAgainstThePlacement(t *testing.T) {
 	h, _, places := fencedHandler(t, 1)
 	// Home's own site at epoch 1.
-	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.HomeSiteID)))
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.DefaultHomeSiteID)))
 	if _, _, epoch, err := h.registry.ValidateCredentialPlacement(raw); err != nil || epoch != 1 {
 		t.Fatalf("stamped epoch = %d, %v", epoch, err)
 	}
@@ -359,8 +359,8 @@ func TestFenceIssueChecksTheAdmissionAgainstThePlacement(t *testing.T) {
 		adm  placement.Admission
 		code string
 	}{
-		"the old host, epoch 1 on node-b":   {admitted(1, placement.HomeSiteID), placement.RefusalCode},
-		"the new epoch claimed from node-b": {admitted(2, placement.HomeSiteID), placement.RefusalCodeSite},
+		"the old host, epoch 1 on node-b":   {admitted(1, placement.DefaultHomeSiteID), placement.RefusalCode},
+		"the new epoch claimed from node-b": {admitted(2, placement.DefaultHomeSiteID), placement.RefusalCodeSite},
 		"the new site at the old epoch":     {admitted(1, "node-a"), placement.RefusalCode},
 		"an epoch that has not happened":    {admitted(3, "node-a"), placement.RefusalCode},
 		"no admission after a move":         {placement.Admission{}, placement.RefusalCode},
@@ -380,14 +380,14 @@ func TestFenceIssueChecksTheAdmissionAgainstThePlacement(t *testing.T) {
 		t.Fatalf("a bearer for the admitted epoch 2 was stamped %d", epoch)
 	}
 	// An issuer from before the fence sends no admission: served only at epoch 1.
-	places.set("computer-never-moved", 1, placement.HomeSiteID, placement.StatePlaced)
+	places.set("computer-never-moved", 1, placement.DefaultHomeSiteID, placement.StatePlaced)
 	_ = h.LoadPlacements(context.Background())
 	if w := issueVia(t, h, "vm-c", "computer-never-moved", placement.Admission{}); w.Code != http.StatusCreated {
 		t.Fatalf("no admission at epoch 1: %d %s", w.Code, w.Body.String())
 	}
 	// Removed, recovering, no row, an empty id, a database that does not answer.
-	places.set("computer-removed", 2, placement.HomeSiteID, placement.StateRemoved)
-	places.set("computer-recovering", 2, placement.HomeSiteID, placement.StateRecovering)
+	places.set("computer-removed", 2, placement.DefaultHomeSiteID, placement.StateRemoved)
+	places.set("computer-recovering", 2, placement.DefaultHomeSiteID, placement.StateRecovering)
 	for name, tc := range map[string]struct {
 		product string
 		code    string
@@ -397,7 +397,7 @@ func TestFenceIssueChecksTheAdmissionAgainstThePlacement(t *testing.T) {
 		"recovering": {"computer-recovering", placement.RefusalCodeStart, 403},
 		"no row":     {"computer-nowhere", placement.RefusalCodeMissing, 403},
 	} {
-		adm := admitted(2, placement.HomeSiteID)
+		adm := admitted(2, placement.DefaultHomeSiteID)
 		w := issueVia(t, h, "vm-x", tc.product, adm)
 		var body ErrorResponse
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
@@ -405,7 +405,7 @@ func TestFenceIssueChecksTheAdmissionAgainstThePlacement(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
 		}
 	}
-	if w := issueVia(t, h, "vm-x", "", admitted(1, placement.HomeSiteID)); w.Code != http.StatusBadRequest {
+	if w := issueVia(t, h, "vm-x", "", admitted(1, placement.DefaultHomeSiteID)); w.Code != http.StatusBadRequest {
 		t.Fatalf("an empty product computer id: %d, want 400", w.Code)
 	}
 	places.mu.Lock()
@@ -419,7 +419,7 @@ func TestFenceIssueChecksTheAdmissionAgainstThePlacement(t *testing.T) {
 
 func TestFenceEnsureKeepsAKnownEpochAndNeedsAComputerToImport(t *testing.T) {
 	h, reg, places := fencedHandler(t, 1)
-	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.HomeSiteID)))
+	raw := rawTokenOf(t, issueVia(t, h, "vm-a", fenceProduct, admitted(1, placement.DefaultHomeSiteID)))
 	places.set(fenceProduct, 2, "node-a", placement.StatePlaced)
 	push(t, h, fenceProduct, 2, placement.StatePlaced)
 	ensure := func(raw, product string, adm placement.Admission) *httptest.ResponseRecorder {
@@ -452,7 +452,7 @@ func TestFenceEnsureKeepsAKnownEpochAndNeedsAComputerToImport(t *testing.T) {
 	if w := ensure(lost.RawToken, "", admitted(2, "node-a")); w.Code != http.StatusBadRequest {
 		t.Fatalf("an import with no computer id: %d, want 400", w.Code)
 	}
-	if w := ensure(lost.RawToken, fenceProduct, admitted(1, placement.HomeSiteID)); w.Code != http.StatusForbidden {
+	if w := ensure(lost.RawToken, fenceProduct, admitted(1, placement.DefaultHomeSiteID)); w.Code != http.StatusForbidden {
 		t.Fatalf("an import under the old host's admission: %d %s", w.Code, w.Body.String())
 	}
 	if reg.KnownIdentity(lost.RawToken) {
@@ -476,7 +476,7 @@ func TestFenceUnboundIdentitiesAreCountedAndCannotBeCreated(t *testing.T) {
 		t.Fatalf("unbound identities = %d, want 1", hl.UnboundIdentities)
 	}
 	// It cannot be created again: neither route makes one.
-	if w := issueVia(t, h, "vm-new", "", admitted(1, placement.HomeSiteID)); w.Code != http.StatusBadRequest {
+	if w := issueVia(t, h, "vm-new", "", admitted(1, placement.DefaultHomeSiteID)); w.Code != http.StatusBadRequest {
 		t.Fatalf("issue with no computer: %d", w.Code)
 	}
 	b, _ := json.Marshal(map[string]string{"raw_token": "vm-ghost:abc"})
@@ -497,10 +497,10 @@ func TestFenceAgainstTheRealPlacementStore(t *testing.T) {
 	if err := store.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.Ensure(ctx, "computer-live", placement.HomeSiteID); err != nil {
+	if _, _, err := store.Ensure(ctx, "computer-live", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.Ensure(ctx, "computer-gone", placement.HomeSiteID); err != nil {
+	if _, _, err := store.Ensure(ctx, "computer-gone", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	h, reg, _ := setupHandler(t)
@@ -515,7 +515,7 @@ func TestFenceAgainstTheRealPlacementStore(t *testing.T) {
 		t.Fatalf("a placed computer: %d", code)
 	}
 	// A computer placed after the load is found by one read, not refused.
-	if _, _, err := store.Ensure(ctx, "computer-late", placement.HomeSiteID); err != nil {
+	if _, _, err := store.Ensure(ctx, "computer-late", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	late, _ := reg.IssueCredentialForPlacement("vm-late", "computer-late", 1)
@@ -538,14 +538,14 @@ func TestFenceAgainstTheRealPlacementStore(t *testing.T) {
 	requireStaleReason(gone.RawToken, placement.ReasonRemoved)
 	requireStaleReason(nowhere.RawToken, placement.RefusalCodeMissing)
 	// The real store's refusals on the issue route too.
-	if w := issueVia(t, h, "vm-g2", "computer-gone", admitted(1, placement.HomeSiteID)); w.Code != http.StatusForbidden {
+	if w := issueVia(t, h, "vm-g2", "computer-gone", admitted(1, placement.DefaultHomeSiteID)); w.Code != http.StatusForbidden {
 		t.Fatalf("issue for a removed computer: %d %s", w.Code, w.Body.String())
 	}
-	if w := issueVia(t, h, "vm-n2", "computer-nowhere", admitted(1, placement.HomeSiteID)); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), placement.RefusalCodeMissing) {
+	if w := issueVia(t, h, "vm-n2", "computer-nowhere", admitted(1, placement.DefaultHomeSiteID)); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), placement.RefusalCodeMissing) {
 		t.Fatalf("issue with no row: %d %s", w.Code, w.Body.String())
 	}
 	// A move, the push and the reload through the real store.
-	if _, err := store.Move(ctx, "computer-live", 1, placement.HomeSiteID, placement.StatePlaced, "", "t"); err != nil {
+	if _, err := store.Move(ctx, "computer-live", 1, placement.DefaultHomeSiteID, placement.StatePlaced, "", "t"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.LoadPlacements(ctx); err != nil {
@@ -578,7 +578,7 @@ func TestFenceLegacyIdentityIsEpochOneAndIsWrittenForward(t *testing.T) {
 	}
 	h := NewHandlerWithRateLimit(loaded, &mockProvider{name: "bedrock", real: true, response: nil}, nil)
 	places := &fakePlacements{}
-	places.set(fenceProduct, 1, placement.HomeSiteID, placement.StatePlaced)
+	places.set(fenceProduct, 1, placement.DefaultHomeSiteID, placement.StatePlaced)
 	if err := h.SetPlacementFence(places); err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +672,7 @@ func TestFenceRunLoadsAfterTheDatabaseComesUpAndKeepsServingWhenItGoesAway(t *te
 	h, reg, _ := setupHandler(t)
 	h.SetBearerBinding(BindingOff)
 	places := &fakePlacements{down: true}
-	places.set(fenceProduct, 1, placement.HomeSiteID, placement.StatePlaced)
+	places.set(fenceProduct, 1, placement.DefaultHomeSiteID, placement.StatePlaced)
 	h.EnablePlacementFence()
 	h.SetPlacementSource(places)
 	cred, _ := reg.IssueCredentialForPlacement("vm-a", fenceProduct, 1)
@@ -735,7 +735,7 @@ func TestFenceCredentialRoutesRefuseGuestsRelayedRequestsAndForgedAdmissions(t *
 			req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(rt.body))
 			req.RemoteAddr = "127.0.0.1:1234"
 			req.Header.Set(internalCallerHeader, "true")
-			admitted(1, placement.HomeSiteID).Mark(req)
+			admitted(1, placement.DefaultHomeSiteID).Mark(req)
 			mutate(req)
 			w := httptest.NewRecorder()
 			rt.handler(w, req)
@@ -764,7 +764,7 @@ func TestFenceAZeroValueAdmissionIsRefusedAtAMovedEpoch(t *testing.T) {
 	if epoch, err := h.issueEpochFor(context.Background(), fenceProduct, placement.Admission{}); err != nil || epoch != placement.LegacyEpoch {
 		t.Fatalf("zero admission at epoch 1 = %d, %v", epoch, err)
 	}
-	places.set(fenceProduct, 2, placement.HomeSiteID, placement.StatePlaced)
+	places.set(fenceProduct, 2, placement.DefaultHomeSiteID, placement.StatePlaced)
 	push(t, h, fenceProduct, 2, placement.StatePlaced)
 	if _, err := h.issueEpochFor(context.Background(), fenceProduct, placement.Admission{}); !errors.Is(err, placement.ErrStalePlacementEpoch) {
 		t.Fatalf("zero admission at epoch 2: %v", err)

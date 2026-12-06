@@ -52,7 +52,7 @@ func TestMintedCredentialsCarryTheAdmittedEpochAndSite(t *testing.T) {
 	f := newPlacementFixture(t)
 	ctx := context.Background()
 	const computerID = "computer-mint-a"
-	if _, _, err := f.store.Ensure(ctx, computerID, placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, computerID, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	gw, corpusd := &mintRecorder{}, &mintRecorder{}
@@ -70,7 +70,7 @@ func TestMintedCredentialsCarryTheAdmittedEpochAndSite(t *testing.T) {
 		t.Fatal("no envelope for an admitted computer")
 	}
 	for name, h := range map[string]http.Header{"gateway": gw.last(), "corpusd": corpusd.last()} {
-		if h.Get(placement.HeaderAdmittedEpoch) != "1" || h.Get(placement.HeaderAdmittedSite) != placement.HomeSiteID {
+		if h.Get(placement.HeaderAdmittedEpoch) != "1" || h.Get(placement.HeaderAdmittedSite) != placement.DefaultHomeSiteID {
 			t.Fatalf("%s request admission = %q %q, want 1 node-b", name, h.Get(placement.HeaderAdmittedEpoch), h.Get(placement.HeaderAdmittedSite))
 		}
 	}
@@ -106,7 +106,7 @@ func TestMintsRefusedForRemovedRecoveringNoRowAndAnUnreadableDatabase(t *testing
 	if token := f.reg.issueGatewayTokenForComputer("vm-x", "computer-no-row"); token != "" {
 		t.Fatalf("minted for a computer with no placement row")
 	}
-	if _, _, err := f.store.Ensure(ctx, "computer-rec", placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, "computer-rec", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	// Only the mover writes recovering (Rollback, Reclaim); the test makes the row by hand.
@@ -116,7 +116,7 @@ func TestMintsRefusedForRemovedRecoveringNoRowAndAnUnreadableDatabase(t *testing
 	if token := f.reg.issueGatewayTokenForComputer("vm-x", "computer-rec"); token != "" {
 		t.Fatal("minted for a recovering placement")
 	}
-	if _, _, err := f.store.Ensure(ctx, "computer-gone", placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, "computer-gone", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.Remove(ctx, "computer-gone"); err != nil {
@@ -209,7 +209,7 @@ func TestBumpEpochFencedBumpsPushesAndWaitsForTheAck(t *testing.T) {
 	f := newPlacementFixture(t)
 	ctx := context.Background()
 	client, home := newFenceClient(t)
-	if _, _, err := f.store.Ensure(ctx, "computer-m", placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, "computer-m", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
@@ -225,7 +225,7 @@ func TestBumpEpochFencedBumpsPushesAndWaitsForTheAck(t *testing.T) {
 func TestBumpEpochFencedRefusesWhileAnyHomeServiceIsNotFenced(t *testing.T) {
 	f := newPlacementFixture(t)
 	ctx := context.Background()
-	if _, _, err := f.store.Ensure(ctx, "computer-m", placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, "computer-m", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*fakeHome){
@@ -235,7 +235,7 @@ func TestBumpEpochFencedRefusesWhileAnyHomeServiceIsNotFenced(t *testing.T) {
 	} {
 		client, home := newFenceClient(t)
 		mutate(home)
-		_, err := BumpEpochFenced(ctx, f.store, client, "computer-m", 1, placement.HomeSiteID, placement.StateMoving, "", "t")
+		_, err := BumpEpochFenced(ctx, f.store, client, "computer-m", 1, placement.DefaultHomeSiteID, placement.StateMoving, "", "t")
 		if !errors.Is(err, ErrFenceNotReady) {
 			t.Fatalf("%s: %v, want ErrFenceNotReady", name, err)
 		}
@@ -248,7 +248,7 @@ func TestBumpEpochFencedRefusesWhileAnyHomeServiceIsNotFenced(t *testing.T) {
 	}
 	// An unreachable service is not ready either.
 	client := &FenceClient{GatewayURL: "http://127.0.0.1:1", CorpusdURL: "http://127.0.0.1:1"}
-	if _, err := BumpEpochFenced(ctx, f.store, client, "computer-m", 1, placement.HomeSiteID, placement.StateMoving, "", "t"); !errors.Is(err, ErrFenceNotReady) {
+	if _, err := BumpEpochFenced(ctx, f.store, client, "computer-m", 1, placement.DefaultHomeSiteID, placement.StateMoving, "", "t"); !errors.Is(err, ErrFenceNotReady) {
 		t.Fatalf("unreachable: %v", err)
 	}
 }
@@ -295,29 +295,29 @@ func TestStartPredicateIsTheSameForTheGateTheAdmissionAndHome(t *testing.T) {
 	ctx := context.Background()
 	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
 	for i, tc := range []struct{ site, state string }{
-		{placement.HomeSiteID, placement.StatePlaced},
-		{placement.HomeSiteID, placement.StateMoving},
-		{placement.HomeSiteID, placement.StateRecovering},
+		{placement.DefaultHomeSiteID, placement.StatePlaced},
+		{placement.DefaultHomeSiteID, placement.StateMoving},
+		{placement.DefaultHomeSiteID, placement.StateRecovering},
 		{"node-a", placement.StatePlaced},
 		{"node-a", placement.StateMoving},
 		{"node-a", placement.StateRecovering},
 	} {
 		id := fmt.Sprintf("computer-pred-%d", i)
-		if _, _, err := f.store.Ensure(ctx, id, placement.HomeSiteID); err != nil {
+		if _, _, err := f.store.Ensure(ctx, id, placement.DefaultHomeSiteID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id=$2, state=$3, stuck=$4 WHERE computer_id=$1`, id, tc.site, tc.state, map[bool]string{true: "abandoning@test"}[tc.state == placement.StateRecovering]); err != nil {
 			t.Fatal(err)
 		}
 		p, _ := f.store.Get(ctx, id)
-		want := placement.CheckStart(p, placement.HomeSiteID)
+		want := placement.CheckStart(p, placement.DefaultHomeSiteID)
 		_, gateErr := f.gate.Admit(ctx, id)
 		adm, admErr := f.reg.admissionFor(id)
 		if (want == nil) != (gateErr == nil) || (want == nil) != (admErr == nil) {
 			t.Fatalf("%s on %s: CheckStart=%v gate=%v admissionFor=%v", tc.state, tc.site, want, gateErr, admErr)
 		}
 		if want == nil {
-			if !adm.Present || adm.Epoch != p.Epoch || adm.Site != placement.HomeSiteID {
+			if !adm.Present || adm.Epoch != p.Epoch || adm.Site != placement.DefaultHomeSiteID {
 				t.Fatalf("admission = %+v for %+v", adm, p)
 			}
 			if err := placement.CheckAdmission(p, true, adm); err != nil {
@@ -347,17 +347,17 @@ func TestTheAdmissionOfAStartOfAComputerMovingHomeNamesHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "computer-coming-home"
-	if _, _, err := f.store.Ensure(ctx, id, placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, id, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id='node-a', state='moving', target_site_id=$2, epoch=4 WHERE computer_id=$1`, id, placement.HomeSiteID); err != nil {
+	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET site_id='node-a', state='moving', target_site_id=$2, epoch=4 WHERE computer_id=$1`, id, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	p, err := f.store.Get(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := placement.CheckStart(p, placement.HomeSiteID); err != nil {
+	if err := placement.CheckStart(p, placement.DefaultHomeSiteID); err != nil {
 		t.Fatalf("the predicate itself refuses a start on the target: %v", err)
 	}
 	// Outside the mover's window nothing starts it here, with the image rule
@@ -383,8 +383,8 @@ func TestTheAdmissionOfAStartOfAComputerMovingHomeNamesHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admissionFor inside the mover's window: %v", err)
 	}
-	if !adm.Present || adm.Epoch != 4 || adm.Site != placement.HomeSiteID {
-		t.Fatalf("admission = %+v, want epoch 4 on %s (the row: site %s, target %s)", adm, placement.HomeSiteID, p.SiteID, p.TargetSiteID)
+	if !adm.Present || adm.Epoch != 4 || adm.Site != placement.DefaultHomeSiteID {
+		t.Fatalf("admission = %+v, want epoch 4 on %s (the row: site %s, target %s)", adm, placement.DefaultHomeSiteID, p.SiteID, p.TargetSiteID)
 	}
 	if err := placement.CheckAdmission(p, true, adm); err != nil {
 		t.Fatalf("home's issuers refuse what vmctl admitted: %v", err)
@@ -395,7 +395,7 @@ func TestTheAdmissionOfAStartOfAComputerMovingHomeNamesHome(t *testing.T) {
 		t.Fatal("the issuers accept an admission naming the source of a moving row")
 	}
 	const away = "computer-going-away"
-	if _, _, err := f.store.Ensure(ctx, away, placement.HomeSiteID); err != nil {
+	if _, _, err := f.store.Ensure(ctx, away, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.ExecContext(ctx, `UPDATE placements SET state='moving', target_site_id='node-a', epoch=2 WHERE computer_id=$1`, away); err != nil {

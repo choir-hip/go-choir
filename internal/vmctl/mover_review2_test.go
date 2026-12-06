@@ -173,7 +173,7 @@ func TestTheGenericWritersNeverTouchARecoveringRowAndItAlwaysCarriesAMark(t *tes
 	// The generic writers refuse to write recovering at all; only the mover's
 	// Rollback and Reclaim do, with an abandoning mark.
 	w3 := newMoveWorld(t)
-	if _, err := w3.store.Move(ctx, testComputer, 1, placement.HomeSiteID, placement.StateRecovering, "", "site lost"); !errors.Is(err, placement.ErrInvalid) {
+	if _, err := w3.store.Move(ctx, testComputer, 1, placement.DefaultHomeSiteID, placement.StateRecovering, "", "site lost"); !errors.Is(err, placement.ErrInvalid) {
 		t.Fatalf("Move into recovering = %v, want ErrInvalid", err)
 	}
 	if _, err := w2.db.ExecContext(ctx, `UPDATE placements SET stuck = '' WHERE computer_id = ?`, testComputer); err == nil {
@@ -254,7 +254,7 @@ func (r *racingStart) Start(ctx context.Context, spec StartSpec) error {
 func TestAWakeRacingTheFinalRestartIsSuccessNotAStuckState(t *testing.T) {
 	w := newMoveWorld(t)
 	row := w.stuckAtStart()
-	w.wrapped[placement.HomeSiteID] = &racingStart{MoveEndpoint: w.home}
+	w.wrapped[placement.DefaultHomeSiteID] = &racingStart{MoveEndpoint: w.home}
 	if _, err := w.mover.Abandon(context.Background(), testComputer, row.Epoch); err != nil {
 		t.Fatalf("an abandon whose restart lost the race to a wake: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestResumeValidatesItsTargetAndTakesItFromTheRow(t *testing.T) {
 	if _, err := w.mover.Resume(ctx, testComputer, p.Epoch, MoveRequest{TargetSite: "no-such-site"}); !errors.Is(err, ErrBadTarget) {
 		t.Fatalf("resume to an unknown site = %v", err)
 	}
-	if _, err := w.mover.Resume(ctx, testComputer, p.Epoch, MoveRequest{TargetSite: placement.HomeSiteID}); !errors.Is(err, ErrBadTarget) {
+	if _, err := w.mover.Resume(ctx, testComputer, p.Epoch, MoveRequest{TargetSite: placement.DefaultHomeSiteID}); !errors.Is(err, ErrBadTarget) {
 		t.Fatalf("resume to the source = %v", err)
 	}
 	// The target was recorded where the hold was granted: no target_site needed.

@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 // retryPolicy bounds each attempt and spaces attempts with capped exponential
@@ -55,6 +58,10 @@ func retryWithBackoff(ctx context.Context, p retryPolicy, what string, attempt f
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		// A home that disagrees with the database does not heal by waiting.
+		if errors.Is(err, placement.ErrHomeMismatch) {
+			return err
 		}
 		log.Printf("vmctl: %s not ready (attempt %d): %v; retrying in %s", what, n, err, delay)
 		if !sleep(ctx, delay) {

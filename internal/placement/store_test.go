@@ -25,7 +25,7 @@ func newStore(t *testing.T) *Store {
 func TestSchemaSeedsNodeBAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	site, err := s.Site(ctx, HomeSiteID)
+	site, err := s.Site(ctx, DefaultHomeSiteID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,13 +33,13 @@ func TestSchemaSeedsNodeBAndIsIdempotent(t *testing.T) {
 		t.Fatalf("node-b = %+v", site)
 	}
 	// An operator's change survives a second EnsureSchema (a vmctl restart).
-	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, SiteDraining); err != nil {
+	if _, err := s.SetSiteState(ctx, DefaultHomeSiteID, 1, SiteDraining); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	site, _ = s.Site(ctx, HomeSiteID)
+	site, _ = s.Site(ctx, DefaultHomeSiteID)
 	if site.State != SiteDraining || site.Epoch != 2 {
 		t.Fatalf("EnsureSchema rewrote the site row: %+v", site)
 	}
@@ -48,21 +48,21 @@ func TestSchemaSeedsNodeBAndIsIdempotent(t *testing.T) {
 func TestEnsureIsIdempotentAndNeverBumpsEpoch(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	p, created, err := s.Ensure(ctx, "computer-a", HomeSiteID)
-	if err != nil || !created || p.Epoch != 1 || p.SiteID != HomeSiteID || p.State != StatePlaced {
+	p, created, err := s.Ensure(ctx, "computer-a", DefaultHomeSiteID)
+	if err != nil || !created || p.Epoch != 1 || p.SiteID != DefaultHomeSiteID || p.State != StatePlaced {
 		t.Fatalf("first Ensure = %+v created=%v err=%v", p, created, err)
 	}
 	for i := 0; i < 3; i++ {
-		again, created, err := s.Ensure(ctx, "computer-a", HomeSiteID)
+		again, created, err := s.Ensure(ctx, "computer-a", DefaultHomeSiteID)
 		if err != nil || created || again != p {
 			t.Fatalf("Ensure #%d = %+v created=%v err=%v, want %+v untouched", i, again, created, err, p)
 		}
 	}
 	// An Ensure at another site does not move a placed computer either.
-	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, SiteActive); err != nil {
+	if _, err := s.SetSiteState(ctx, DefaultHomeSiteID, 1, SiteActive); err != nil {
 		t.Fatal(err)
 	}
-	n, err := s.EnsureAll(ctx, HomeSiteID, []string{"computer-a", "computer-b"})
+	n, err := s.EnsureAll(ctx, DefaultHomeSiteID, []string{"computer-a", "computer-b"})
 	if err != nil || n != 1 {
 		t.Fatalf("EnsureAll wrote %d (%v), want 1", n, err)
 	}
@@ -74,14 +74,14 @@ func TestTwoWritersAtOneEpochExactlyOneSucceeds(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site,edge','active',1,now())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Ensure(ctx, "computer-race", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-race", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	for round := 0; round < 20; round++ {
 		cur, _ := s.Get(ctx, "computer-race")
 		var wins, stale int32
 		var wg sync.WaitGroup
-		for _, to := range []string{"node-a", HomeSiteID} {
+		for _, to := range []string{"node-a", DefaultHomeSiteID} {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -117,10 +117,10 @@ func TestTwoWritersAtOneEpochExactlyOneSucceeds(t *testing.T) {
 func TestSiteStateIsCompareAndSwap(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, err := s.SetSiteState(ctx, HomeSiteID, 7, SiteDraining); !errors.Is(err, ErrStale) {
+	if _, err := s.SetSiteState(ctx, DefaultHomeSiteID, 7, SiteDraining); !errors.Is(err, ErrStale) {
 		t.Fatalf("stale site write: %v", err)
 	}
-	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, "bogus"); !errors.Is(err, ErrInvalid) {
+	if _, err := s.SetSiteState(ctx, DefaultHomeSiteID, 1, "bogus"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bogus state: %v", err)
 	}
 	if _, err := s.SetSiteState(ctx, "node-z", 1, SiteActive); !errors.Is(err, ErrNotFound) {
@@ -131,7 +131,7 @@ func TestSiteStateIsCompareAndSwap(t *testing.T) {
 func TestRemoveTombstonesAndRecreationTakesTheNextEpoch(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, _, err := s.Ensure(ctx, "computer-r", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-r", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Remove(ctx, "computer-r"); err != nil {
@@ -147,7 +147,7 @@ func TestRemoveTombstonesAndRecreationTakesTheNextEpoch(t *testing.T) {
 	if p.State != StateRemoved || p.Epoch != 2 {
 		t.Fatalf("tombstone = %+v", p)
 	}
-	p, created, err := s.Ensure(ctx, "computer-r", HomeSiteID)
+	p, created, err := s.Ensure(ctx, "computer-r", DefaultHomeSiteID)
 	if err != nil || !created || p.State != StatePlaced || p.Epoch != 3 {
 		t.Fatalf("recreated = %+v created=%v err=%v", p, created, err)
 	}
@@ -156,14 +156,14 @@ func TestRemoveTombstonesAndRecreationTakesTheNextEpoch(t *testing.T) {
 func TestDatabaseErrorsAreNotReportedAsStale(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, _, err := s.Ensure(ctx, "computer-e", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-e", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.db.Close()
-	if _, err := s.Move(ctx, "computer-e", 1, HomeSiteID, StatePlaced, "", ""); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
+	if _, err := s.Move(ctx, "computer-e", 1, DefaultHomeSiteID, StatePlaced, "", ""); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
 		t.Fatalf("Move on a dead database = %v, want a real error", err)
 	}
-	if _, err := s.SetSiteState(ctx, HomeSiteID, 1, SiteActive); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
+	if _, err := s.SetSiteState(ctx, DefaultHomeSiteID, 1, SiteActive); err == nil || errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
 		t.Fatalf("SetSiteState on a dead database = %v, want a real error", err)
 	}
 }
@@ -171,13 +171,13 @@ func TestDatabaseErrorsAreNotReportedAsStale(t *testing.T) {
 func TestMoveToAnUnknownSiteIsInvalidNotStale(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, _, err := s.Ensure(ctx, "computer-f", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-f", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Move(ctx, "computer-f", 1, "node-nowhere", StatePlaced, "", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Move to an unknown site = %v, want ErrInvalid", err)
 	}
-	if p, _ := s.Get(ctx, "computer-f"); p.Epoch != 1 || p.SiteID != HomeSiteID {
+	if p, _ := s.Get(ctx, "computer-f"); p.Epoch != 1 || p.SiteID != DefaultHomeSiteID {
 		t.Fatalf("a refused move changed the row: %+v", p)
 	}
 }
@@ -185,10 +185,10 @@ func TestMoveToAnUnknownSiteIsInvalidNotStale(t *testing.T) {
 func TestMoveReturnsTheRowItWroteEvenUnderContention(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, _, err := s.Ensure(ctx, "computer-g", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-g", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Move(ctx, "computer-g", 1, HomeSiteID, StateMoving, HomeSiteID, "mine")
+	p, err := s.Move(ctx, "computer-g", 1, DefaultHomeSiteID, StateMoving, DefaultHomeSiteID, "mine")
 	if err != nil || p.Epoch != 2 || p.Reason != "mine" || p.State != StateMoving {
 		t.Fatalf("Move = %+v %v", p, err)
 	}
@@ -197,14 +197,14 @@ func TestMoveReturnsTheRowItWroteEvenUnderContention(t *testing.T) {
 func TestIdsAreTrimmedEverywhere(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, _, err := s.Ensure(ctx, "  computer-h ", " "+HomeSiteID+" "); err != nil {
+	if _, _, err := s.Ensure(ctx, "  computer-h ", " "+DefaultHomeSiteID+" "); err != nil {
 		t.Fatal(err)
 	}
 	p, err := s.Get(ctx, " computer-h")
-	if err != nil || p.ComputerID != "computer-h" || p.SiteID != HomeSiteID {
+	if err != nil || p.ComputerID != "computer-h" || p.SiteID != DefaultHomeSiteID {
 		t.Fatalf("Get = %+v %v", p, err)
 	}
-	if _, err := s.Move(ctx, " computer-h ", 1, " "+HomeSiteID, StatePlaced, "", ""); err != nil {
+	if _, err := s.Move(ctx, " computer-h ", 1, " "+DefaultHomeSiteID, StatePlaced, "", ""); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 	if err := s.Remove(ctx, " computer-h "); err != nil {
@@ -221,7 +221,7 @@ func TestIdsAreTrimmedEverywhere(t *testing.T) {
 func TestEnsureNeverAnswersARemovedRowWithNoError(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	if _, _, err := s.Ensure(ctx, "computer-i", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-i", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -238,7 +238,7 @@ func TestEnsureNeverAnswersARemovedRowWithNoError(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 30; i++ {
-				p, _, err := s.Ensure(ctx, "computer-i", HomeSiteID)
+				p, _, err := s.Ensure(ctx, "computer-i", DefaultHomeSiteID)
 				if err == nil && p.State == StateRemoved {
 					t.Errorf("Ensure answered a removed row with no error: %+v", p)
 				}
@@ -259,13 +259,13 @@ func TestCompleteMoveKeepsTheMovingEpochAndIsIdempotent(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','server','site','active',1,now())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Ensure(ctx, "computer-m5", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-m5", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CompleteMove(ctx, "computer-m5", 1, "node-a", "x", ""); !errors.Is(err, ErrStale) {
 		t.Fatalf("CompleteMove of a placed row = %v, want ErrStale", err)
 	}
-	m, err := s.Move(ctx, "computer-m5", 1, HomeSiteID, StateMoving, "node-a", "move:1")
+	m, err := s.Move(ctx, "computer-m5", 1, DefaultHomeSiteID, StateMoving, "node-a", "move:1")
 	if err != nil || m.Epoch != 2 {
 		t.Fatalf("Move = %+v %v", m, err)
 	}

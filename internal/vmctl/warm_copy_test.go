@@ -546,7 +546,7 @@ func (t *warmTarget) FinishImage(ctx context.Context, c MoveComputer, e, size in
 func (w *moveWorld) warmWorld() (*warmHome, *warmTarget) {
 	wh := &warmHome{fakeHomeHost: w.home}
 	wt := &warmTarget{SiteClient: w.client, w: w}
-	w.wrapped[placement.HomeSiteID] = wh
+	w.wrapped[placement.DefaultHomeSiteID] = wh
 	w.wrapped["node-a"] = wt
 	return wh, wt
 }
@@ -919,7 +919,7 @@ func mustSize(t *testing.T, path string) int64 {
 func TestAResumeFinishesAPartialWarmFileWithADeltaPass(t *testing.T) {
 	w := newMoveWorld(t)
 	before := w.halfWrittenByAnEarlierAct()
-	wh := w.wrapped[placement.HomeSiteID].(*warmHome)
+	wh := w.wrapped[placement.DefaultHomeSiteID].(*warmHome)
 	reads := wh.liveReads.Load()
 	rc, err := w.mover.Resume(context.Background(), testComputer, before.Epoch, MoveRequest{ComputerID: testComputer, TargetSite: "node-a"})
 	if err != nil {

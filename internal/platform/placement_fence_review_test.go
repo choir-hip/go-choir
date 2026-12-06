@@ -121,7 +121,7 @@ func TestIssueRouteBindsTheAdmittedEpochAndRefusesEveryMismatch(t *testing.T) {
 	f.place(t)
 
 	// Home's own site at epoch 1, as vmctl admitted it.
-	if w := f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}); w.Code != http.StatusCreated {
+	if w := f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}); w.Code != http.StatusCreated {
 		t.Fatalf("admitted issuance: %d %s", w.Code, w.Body.String())
 	}
 	// The placer moves it to node-a at epoch 2. Every way the old host or the
@@ -129,8 +129,8 @@ func TestIssueRouteBindsTheAdmittedEpochAndRefusesEveryMismatch(t *testing.T) {
 	f.moveTo(t, "node-a", placement.StatePlaced)
 	issued, bound := f.issuedRows(t), f.bindingRows(t)
 	for name, adm := range map[string]placement.Admission{
-		"the old host's admission, epoch 1 on node-b": {Present: true, Epoch: 1, Site: placement.HomeSiteID},
-		"the new epoch claimed from the old site":     {Present: true, Epoch: 2, Site: placement.HomeSiteID},
+		"the old host's admission, epoch 1 on node-b": {Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID},
+		"the new epoch claimed from the old site":     {Present: true, Epoch: 2, Site: placement.DefaultHomeSiteID},
 		"the new site at the old epoch":               {Present: true, Epoch: 1, Site: "node-a"},
 		"an epoch that has not happened":              {Present: true, Epoch: 3, Site: "node-a"},
 		"no admission at all":                         {},
@@ -140,11 +140,11 @@ func TestIssueRouteBindsTheAdmittedEpochAndRefusesEveryMismatch(t *testing.T) {
 			t.Fatalf("%s: %d %s, want a typed 403", name, w.Code, w.Body.String())
 		}
 	}
-	requireCode(t, "old epoch", f.issue(t, "r-x1", placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}), http.StatusForbidden, placement.RefusalCode)
-	requireCode(t, "wrong site", f.issue(t, "r-x2", placement.Admission{Present: true, Epoch: 2, Site: placement.HomeSiteID}), http.StatusForbidden, placement.RefusalCodeSite)
+	requireCode(t, "old epoch", f.issue(t, "r-x1", placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}), http.StatusForbidden, placement.RefusalCode)
+	requireCode(t, "wrong site", f.issue(t, "r-x2", placement.Admission{Present: true, Epoch: 2, Site: placement.DefaultHomeSiteID}), http.StatusForbidden, placement.RefusalCodeSite)
 	// A replay of the very issuance the old host made before the move is also
 	// refused: the admission is checked on every call.
-	requireCode(t, "replay by the old host", f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}), http.StatusForbidden, placement.RefusalCode)
+	requireCode(t, "replay by the old host", f.issue(t, "r1", placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}), http.StatusForbidden, placement.RefusalCode)
 	if f.issuedRows(t) != issued || f.bindingRows(t) != bound {
 		t.Fatalf("a refused issuance minted: receipts %d->%d, bindings %d->%d", issued, f.issuedRows(t), bound, f.bindingRows(t))
 	}
@@ -165,7 +165,7 @@ func TestIssueRouteRefusesNoRowRemovedAndRecovering(t *testing.T) {
 	defer hostauth.SetIssuerForTesting(hostauth.ModeEnforce, issuerToken)()
 	f := newFenceFixture(t)
 	f.seedHead(t, f.computerID)
-	adm := placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID}
+	adm := placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID}
 	requireCode(t, "no row", f.issue(t, "r0", adm), http.StatusForbidden, placement.RefusalCodeMissing)
 	f.place(t)
 	// An issuer from before the fence sends no admission: served only while the
@@ -209,7 +209,7 @@ func TestNoRouteLetsTheOldCopyObtainACredentialThatPassesTheFence(t *testing.T) 
 	head := f.seedHead(t, f.computerID)
 	f.place(t)
 	envelope, token := f.realize(t, "old")
-	pending, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "pending", "issue-pending", 5*time.Minute, placement.Admission{Present: true, Epoch: 1, Site: placement.HomeSiteID})
+	pending, _, err := f.service.IssueComputerCredentialEnvelope(f.ctx, f.computerID, "pending", "issue-pending", 5*time.Minute, placement.Admission{Present: true, Epoch: 1, Site: placement.DefaultHomeSiteID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func TestKeyDeliveryIsOneTransactionWithTheMoverOnBothSides(t *testing.T) {
 	moved := make(chan struct{})
 	go func() {
 		p, _ := f2.places.Get(f2.ctx, f2.computerID)
-		_, _ = f2.places.Move(f2.ctx, f2.computerID, p.Epoch, placement.HomeSiteID, placement.StatePlaced, "", "test")
+		_, _ = f2.places.Move(f2.ctx, f2.computerID, p.Epoch, placement.DefaultHomeSiteID, placement.StatePlaced, "", "test")
 		close(moved)
 	}()
 	select {

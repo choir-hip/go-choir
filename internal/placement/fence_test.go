@@ -17,7 +17,7 @@ import (
 //  5. the refusal names the computer and both epochs and nothing else.
 func TestCheckEpoch(t *testing.T) {
 	placed := func(epoch int64) Placement {
-		return Placement{ComputerID: "computer-a", SiteID: HomeSiteID, Epoch: epoch, State: StatePlaced}
+		return Placement{ComputerID: "computer-a", SiteID: DefaultHomeSiteID, Epoch: epoch, State: StatePlaced}
 	}
 	cases := []struct {
 		name      string
@@ -32,9 +32,9 @@ func TestCheckEpoch(t *testing.T) {
 		{"legacy zero at epoch 1", placed(1), 0, false},
 		{"legacy zero after a move", placed(2), 0, true},
 		{"negative is legacy", placed(1), -4, false},
-		{"moving keeps the source's epoch", Placement{ComputerID: "computer-a", SiteID: HomeSiteID, Epoch: 2, State: StateMoving, TargetSiteID: "node-a"}, 2, false},
+		{"moving keeps the source's epoch", Placement{ComputerID: "computer-a", SiteID: DefaultHomeSiteID, Epoch: 2, State: StateMoving, TargetSiteID: "node-a"}, 2, false},
 		{"recovering at the current epoch", Placement{ComputerID: "computer-a", SiteID: "node-a", Epoch: 3, State: StateRecovering}, 3, false},
-		{"removed at the same epoch", Placement{ComputerID: "computer-a", SiteID: HomeSiteID, Epoch: 2, State: StateRemoved}, 2, true},
+		{"removed at the same epoch", Placement{ComputerID: "computer-a", SiteID: DefaultHomeSiteID, Epoch: 2, State: StateRemoved}, 2, true},
 	}
 	for _, tc := range cases {
 		err := CheckEpoch(tc.p, tc.presented)

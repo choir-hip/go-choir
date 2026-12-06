@@ -67,7 +67,7 @@ func TestRelayedBearerIsServedOnlyFromThePlacedSiteAtItsEpoch(t *testing.T) {
 	}
 	// Another site claiming the computer.
 	requireGatewaySiteMismatch(t, "site-b", relayedCall(h, rt, raw, "site-b", "10.200.0.2"))
-	requireGatewaySiteMismatch(t, "home's own site id", relayedCall(h, rt, raw, placement.HomeSiteID, "10.200.0.2"))
+	requireGatewaySiteMismatch(t, "home's own site id", relayedCall(h, rt, raw, placement.DefaultHomeSiteID, "10.200.0.2"))
 	// A local guest's call with the same bearer is as before.
 	if w := callRoute(rt, raw); w.Code != http.StatusOK {
 		t.Fatalf("local guest: %d %s", w.Code, w.Body.String())

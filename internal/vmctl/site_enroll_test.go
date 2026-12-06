@@ -121,9 +121,9 @@ func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 	w.store.SetTunnel(tunnel())
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	local := w.home
-	resolve := NewSiteEndpoints(w.store, placement.HomeSiteID, local, NewInstructionSigner(priv))
+	resolve := NewSiteEndpoints(w.store, placement.DefaultHomeSiteID, local, NewInstructionSigner(priv))
 
-	if ep, err := resolve(placement.HomeSiteID); err != nil || ep != MoveEndpoint(local) {
+	if ep, err := resolve(placement.DefaultHomeSiteID); err != nil || ep != MoveEndpoint(local) {
 		t.Fatalf("home = %v %v", ep, err)
 	}
 	if _, err := resolve("node-a"); err == nil || !strings.Contains(err.Error(), "no endpoint") {
@@ -167,11 +167,11 @@ func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 	}
 	w.store.SetTunnel(tunnel())
 	// No instruction key: a site is refused with that reason, the home is not.
-	noKey := NewSiteEndpoints(w.store, placement.HomeSiteID, local, nil)
+	noKey := NewSiteEndpoints(w.store, placement.DefaultHomeSiteID, local, nil)
 	if _, err := noKey("node-c"); err == nil || !strings.Contains(err.Error(), "instruction key") {
 		t.Fatalf("no key = %v", err)
 	}
-	if _, err := noKey(placement.HomeSiteID); err != nil {
+	if _, err := noKey(placement.DefaultHomeSiteID); err != nil {
 		t.Fatalf("home with no key = %v", err)
 	}
 }
@@ -187,7 +187,7 @@ func TestAMoveToASiteWithoutTheHomesGuestReleaseIsRefusedBeforeAnythingChanges(t
 	if !errors.Is(err, ErrPreflight) || !strings.Contains(err.Error(), "release-home") {
 		t.Fatalf("err = %v, want a typed preflight refusal naming release-home", err)
 	}
-	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Epoch != 1 {
+	if p := w.row(); p.State != placement.StatePlaced || p.SiteID != placement.DefaultHomeSiteID || p.Epoch != 1 {
 		t.Fatalf("a refused preflight changed the row: %+v", p)
 	}
 	if w.siteRunning() || !w.homeRunning() {

@@ -23,7 +23,7 @@ import (
 func TestCredentialIssueReplaysSameKeyRetry(t *testing.T) {
 	store, root := openTestPlatformStore(t)
 	service := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "platform-signing.key"))
-	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-retry", placement.HomeSiteID); err != nil {
+	if _, _, err := placement.NewStore(store.db).Ensure(context.Background(), "computer-retry", placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	handler := NewHandler(service)

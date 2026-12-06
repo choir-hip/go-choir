@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-
-	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
 // The registry-facing half of home's host (rule 1): what the one host-side
@@ -178,20 +176,21 @@ func (h *homeHost) preflight(root string, need PreflightNeed) PreflightResult {
 	return res
 }
 
-var _ = placement.HomeSiteID
-
 // NewHomeHostController builds home's HostController over the registry and
 // installs it as the gate every ordinary start of a computer of this host enters
 // (SetHostGuard). A state file that cannot be read is an error: it would lose
 // every stop floor, so no controller and no guard. It is the ONE controller of
 // home: the cold move's LocalEndpoint is an adapter over this same value.
+//
+// Its log label is "home" until the caller, who has read home's id from the
+// sites table, gives it (SetLabel).
 func NewHomeHostController(r *OwnershipRegistry, stateFile string, marker func() guestPlannedRestartMarker) (*HostController, error) {
 	host := &homeHost{r: r}
 	if marker == nil {
 		marker = func() guestPlannedRestartMarker { return httpGuestMarker{} }
 	}
 	hc, err := newHostController(HostConfig{
-		Label:     placement.HomeSiteID,
+		Label:     "home",
 		StateDir:  r.DataImageStateDir(),
 		StateFile: func() string { return stateFile },
 		Host:      func() SiteHost { return host },
@@ -202,4 +201,21 @@ func NewHomeHostController(r *OwnershipRegistry, stateFile string, marker func()
 	}
 	r.SetHostGuard(hc.BeginOrdinaryStart)
 	return hc, nil
+}
+
+// SetLabel sets the site id this controller's log lines carry. It is called
+// once, at start, before the controller serves.
+//
+// The label is read only to write a log line when an ordinary start has begun;
+// it is stored atomically so that a start that races the call (none can: the
+// caller runs before the server, the sweepers and the reattach) would at worst
+// log the earlier label.
+func (h *HostController) SetLabel(label string) { h.label.Store(&label) }
+
+// siteLabel is the label to log: the one set, else the config's.
+func (h *HostController) siteLabel() string {
+	if p := h.label.Load(); p != nil {
+		return *p
+	}
+	return h.cfg.Label
 }

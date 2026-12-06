@@ -54,7 +54,7 @@ func (f *faultEndpoint) Restore(ctx context.Context, c MoveComputer, e, m int64)
 }
 
 func (w *moveWorld) admitHome() error {
-	_, err := NewStorePlacementGate(w.store, placement.HomeSiteID).Admit(context.Background(), testComputer)
+	_, err := NewStorePlacementGate(w.store, placement.DefaultHomeSiteID).Admit(context.Background(), testComputer)
 	return err
 }
 
@@ -86,7 +86,7 @@ func TestNoOrdinaryStartIsAdmittedInAnyIntermediateStateOfAnAbandon(t *testing.T
 			tgt := &faultEndpoint{MoveEndpoint: w.client}
 			w.wrapped["node-a"] = tgt
 			src := &faultEndpoint{MoveEndpoint: w.home}
-			w.wrapped[placement.HomeSiteID] = src
+			w.wrapped[placement.DefaultHomeSiteID] = src
 			tc.inject(w, tgt)
 			if tc.name == "the image cannot be put back" {
 				tc.inject(w, src)
@@ -95,7 +95,7 @@ func TestNoOrdinaryStartIsAdmittedInAnyIntermediateStateOfAnAbandon(t *testing.T
 				t.Fatal("the abandon succeeded through a fault")
 			}
 			p := w.row()
-			if p.State == placement.StatePlaced && p.SiteID == placement.HomeSiteID {
+			if p.State == placement.StatePlaced && p.SiteID == placement.DefaultHomeSiteID {
 				t.Fatalf("the row advertises a startable source (%+v) while the abandon is unfinished", p)
 			}
 			if err := w.admitHome(); err == nil {
@@ -124,7 +124,7 @@ func TestNoOrdinaryStartIsAdmittedInAnyIntermediateStateOfAnAbandon(t *testing.T
 			if _, err := w.mover.Abandon(context.Background(), testComputer, p.Epoch); err != nil {
 				t.Fatal(err)
 			}
-			if q := w.row(); q.State != placement.StatePlaced || q.SiteID != placement.HomeSiteID || q.Stuck != "" || !w.homeRunning() {
+			if q := w.row(); q.State != placement.StatePlaced || q.SiteID != placement.DefaultHomeSiteID || q.Stuck != "" || !w.homeRunning() {
 				t.Fatalf("after the exit: %+v, home running %v", q, w.homeRunning())
 			}
 			if err := w.admitHome(); err != nil {
@@ -144,7 +144,7 @@ func TestAWakeBetweenAbandonStepsFindsTheHomeGuardAndTheGateClosed(t *testing.T)
 	}
 	wake := func() error {
 		end, err := hc.BeginOrdinaryStart(testVM, func() (string, int64, error) {
-			p, err := NewStorePlacementGate(w.store, placement.HomeSiteID).Admit(context.Background(), testComputer)
+			p, err := NewStorePlacementGate(w.store, placement.DefaultHomeSiteID).Admit(context.Background(), testComputer)
 			return testComputer, p.Epoch, err
 		})
 		if err == nil {
@@ -213,7 +213,7 @@ func TestAnOrdinaryWakeInEachStuckKindOfAPlacedRow(t *testing.T) {
 	// failed@supersede: the move is complete; the target is the owner; a wake on
 	// home is refused by the row, a wake on the target is the right one.
 	w2 := newMoveWorld(t)
-	w2.wrapped[placement.HomeSiteID] = &supersedeFails{MoveEndpoint: w2.home}
+	w2.wrapped[placement.DefaultHomeSiteID] = &supersedeFails{MoveEndpoint: w2.home}
 	if _, err := w2.move(); !errors.Is(err, ErrSupersedePending) {
 		t.Fatalf("a move whose supersede failed = %v, want ErrSupersedePending", err)
 	}
@@ -238,10 +238,10 @@ func (s *supersedeFails) Supersede(ctx context.Context, c MoveComputer, e int64)
 func TestTheHoldIsGrantedByACompareAndSwapOnTheRowsEpoch(t *testing.T) {
 	w := newMoveWorld(t)
 	ctx := context.Background()
-	if err := w.store.BeginHold(ctx, testComputer, 1, placement.HomeSiteID, "node-a", "hold"); err != nil {
+	if err := w.store.BeginHold(ctx, testComputer, 1, placement.DefaultHomeSiteID, "node-a", "hold"); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.BeginHold(ctx, testComputer, 1, placement.HomeSiteID, "node-a", "hold"); !errors.Is(err, placement.ErrStale) {
+	if err := w.store.BeginHold(ctx, testComputer, 1, placement.DefaultHomeSiteID, "node-a", "hold"); !errors.Is(err, placement.ErrStale) {
 		t.Fatalf("a second grant of the hold at the same epoch = %v: only one request may hold", err)
 	}
 	// Move names the epoch it read; a different one does nothing.
@@ -354,7 +354,7 @@ func TestEveryStuckKindHasOneOperatorExit(t *testing.T) {
 		if _, err := w.mover.Abandon(ctx, testComputer, p.Epoch); err != nil {
 			t.Fatal(err)
 		}
-		if q := w.row(); q.State != placement.StatePlaced || q.SiteID != placement.HomeSiteID || q.Stuck != "" || !w.homeRunning() {
+		if q := w.row(); q.State != placement.StatePlaced || q.SiteID != placement.DefaultHomeSiteID || q.Stuck != "" || !w.homeRunning() {
 			t.Fatalf("%+v home running %v", q, w.homeRunning())
 		}
 		if img, _ := w.home.images.Info(testVM); !img.Present || img.Moved != 0 {
@@ -374,7 +374,7 @@ func TestEveryStuckKindHasOneOperatorExit(t *testing.T) {
 			}
 			return nil
 		}
-		_, _ = w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+		_, _ = w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 		w.mover.hook = nil
 		p := w.row()
 		if !strings.HasPrefix(p.Stuck, placement.StuckHolding) {
@@ -406,12 +406,12 @@ func TestEveryStuckKindHasOneOperatorExit(t *testing.T) {
 	})
 	t.Run("failed@supersede resumes", func(t *testing.T) {
 		w := newMoveWorld(t)
-		w.wrapped[placement.HomeSiteID] = &supersedeFails{MoveEndpoint: w.home}
+		w.wrapped[placement.DefaultHomeSiteID] = &supersedeFails{MoveEndpoint: w.home}
 		if _, err := w.move(); !errors.Is(err, ErrSupersedePending) {
 			t.Fatalf("a move whose supersede failed = %v", err)
 		}
 		p := w.row()
-		delete(w.wrapped, placement.HomeSiteID)
+		delete(w.wrapped, placement.DefaultHomeSiteID)
 		if _, err := w.mover.Resume(ctx, testComputer, p.Epoch, MoveRequest{}); err != nil {
 			t.Fatal(err)
 		}
@@ -494,7 +494,7 @@ func TestAfterAReclaimNothingWakesTheSourceUntilTheImageIsBack(t *testing.T) {
 	_, _ = w.move()
 	w.mover.hook = nil
 	p := w.row()
-	w.wrapped[placement.HomeSiteID] = &faultEndpoint{MoveEndpoint: w.home, restoreErr: errors.New("disk")}
+	w.wrapped[placement.DefaultHomeSiteID] = &faultEndpoint{MoveEndpoint: w.home, restoreErr: errors.New("disk")}
 	if _, err := w.mover.Abandon(context.Background(), testComputer, p.Epoch); err == nil {
 		t.Fatal("abandon through a failing restore")
 	}
@@ -515,7 +515,7 @@ func TestThereAndBackThroughTheRealGate(t *testing.T) {
 	if _, err := f.store.Move(ctx, c.ComputerID, 1, "node-a", placement.StatePlaced, "", "there"); err != nil {
 		t.Fatal(err)
 	}
-	moving, err := f.store.BeginMove(ctx, c.ComputerID, 2, "node-a", placement.HomeSiteID, "move:back head:h sha:x")
+	moving, err := f.store.BeginMove(ctx, c.ComputerID, 2, "node-a", placement.DefaultHomeSiteID, "move:back head:h sha:x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,12 +526,12 @@ func TestThereAndBackThroughTheRealGate(t *testing.T) {
 	if err := hc.images.Finish(c.VMID, moving.Epoch, 4, sum4); err != nil {
 		t.Fatal(err)
 	}
-	e := NewLocalEndpoint(placement.HomeSiteID, f.reg, hc)
+	e := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc)
 	// An ordinary wake of a computer whose row says moving to home is refused.
 	if _, err := f.reg.ResumeVM(user); err == nil {
 		t.Fatal("an ordinary wake booted a computer that is mid-move")
 	}
-	spec := StartSpec{Computer: c, PlacementEpoch: moving.Epoch, Site: placement.HomeSiteID, BootEpoch: 5, RealizationID: realizationIDFor(c.VMID, 5), ImageSHA256: sum4}
+	spec := StartSpec{Computer: c, PlacementEpoch: moving.Epoch, Site: placement.DefaultHomeSiteID, BootEpoch: 5, RealizationID: realizationIDFor(c.VMID, 5), ImageSHA256: sum4}
 	if err := e.Start(ctx, spec); err != nil {
 		t.Fatalf("the mover's own start on home was refused by the gate: %v", err)
 	}

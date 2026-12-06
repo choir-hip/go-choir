@@ -272,12 +272,12 @@ func newMoveWorld(t *testing.T) *moveWorld {
 	if _, err := db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := w.store.Ensure(ctx, testComputer, placement.HomeSiteID); err != nil {
+	if _, _, err := w.store.Ensure(ctx, testComputer, placement.DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	homeDir := filepath.Join(w.dir, "home")
 	writeTestImage(t, filepath.Join(homeDir, testVM, "data.img"))
-	w.home = &fakeHomeHost{site: placement.HomeSiteID, store: w.store, images: newImageStore(homeDir), vmID: testVM, running: true, boot: 4}
+	w.home = &fakeHomeHost{site: placement.DefaultHomeSiteID, store: w.store, images: newImageStore(homeDir), vmID: testVM, running: true, boot: 4}
 
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	w.pub, w.signer = pub, NewInstructionSigner(priv)
@@ -314,7 +314,7 @@ func (w *moveWorld) newMover() *Mover {
 				return e, nil
 			}
 			switch id {
-			case placement.HomeSiteID:
+			case placement.DefaultHomeSiteID:
 				return w.home, nil
 			case "node-a":
 				return w.client, nil
@@ -356,7 +356,7 @@ func (w *moveWorld) oneOwner(msg string) {
 	}
 	p := w.row()
 	if p.State == placement.StatePlaced {
-		if h && p.SiteID != placement.HomeSiteID || s && p.SiteID != "node-a" {
+		if h && p.SiteID != placement.DefaultHomeSiteID || s && p.SiteID != "node-a" {
 			w.t.Fatalf("%s: runs on a site the row (%+v) does not name", msg, p)
 		}
 	}
@@ -530,7 +530,7 @@ func TestAbandonRestoresTheImageAndRestartsTheSourceAtANewEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := w.row()
-	if p.State != placement.StatePlaced || p.SiteID != placement.HomeSiteID || p.Epoch != row.Epoch+1 || p.Stuck != "" {
+	if p.State != placement.StatePlaced || p.SiteID != placement.DefaultHomeSiteID || p.Epoch != row.Epoch+1 || p.Stuck != "" {
 		t.Fatalf("row = %+v", p)
 	}
 	w.home.mu.Lock()
@@ -639,7 +639,7 @@ func TestTheStoreRefusesToOverwriteAMovingOrStuckRowExceptByTheMoversOwnGuards(t
 		t.Fatalf("Move over a stuck row = %v", err)
 	}
 	// An abandon's claim, a CompleteMove and the mover's BeginMove are the guarded paths.
-	if _, err := w2.store.BeginMove(ctx, testComputer, 1, placement.HomeSiteID, "node-a", "move:x head:h"); err != nil {
+	if _, err := w2.store.BeginMove(ctx, testComputer, 1, placement.DefaultHomeSiteID, "node-a", "move:x head:h"); err != nil {
 		t.Fatal(err)
 	}
 }

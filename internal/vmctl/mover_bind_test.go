@@ -71,7 +71,7 @@ func TestAMoveToHomeBindsNothing(t *testing.T) {
 	if _, err := w.move(); err != nil {
 		t.Fatal(err)
 	}
-	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestAnAbandonAfterTheBindForgetsItAndAHoldOnASiteReleasesIt(t *testing.T) {
 		}
 		return nil
 	}
-	_, _ = w2.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w2.row().Epoch})
+	_, _ = w2.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w2.row().Epoch})
 	w2.mover.hook = nil
 	if w2.resolves() {
 		t.Fatal("a computer stopped on a site (row still placed there) is still reachable by its address")
@@ -175,7 +175,7 @@ func TestAnAbandonThatRestartsTheSourceOnASiteBindsItAgainAtTheNewEpoch(t *testi
 		t.Fatal(err)
 	}
 	w.home.startErr = errors.New("home cannot start")
-	_, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.HomeSiteID, ExpectedEpoch: w.row().Epoch})
+	_, err := w.mover.Move(ctx, MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	w.failedAt(StepStart, err)
 	if _, err := w.mover.Abandon(ctx, testComputer, w.row().Epoch); err != nil {
 		t.Fatal(err)

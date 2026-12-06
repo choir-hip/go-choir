@@ -290,7 +290,7 @@ func openPlacementStore(dsn string) (*placement.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := placement.NewStore(db)
+	store := placement.NewControlStore(db)
 	ensureCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := store.EnsureSchema(ensureCtx); err != nil {

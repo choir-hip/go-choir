@@ -102,11 +102,11 @@ func TestEnrollSiteNeverTouchesTheHomeRow(t *testing.T) {
 	ctx := context.Background()
 	s := tunnelStore(t)
 	e := enrollment()
-	e.ID = HomeSiteID
+	e.ID = DefaultHomeSiteID
 	if _, _, err := s.EnrollSite(ctx, e); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("enrolling the home = %v, want ErrInvalid", err)
 	}
-	home, _ := s.Site(ctx, HomeSiteID)
+	home, _ := s.Site(ctx, DefaultHomeSiteID)
 	if home.Endpoint != "" || home.HostKeyID != "" || home.Epoch != 1 {
 		t.Fatalf("the home row changed: %+v", home)
 	}
@@ -246,7 +246,7 @@ func TestSchemaAddsTheEndpointColumnToAnOlderSitesTable(t *testing.T) {
 	if err := s.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	home, err := s.Site(ctx, HomeSiteID)
+	home, err := s.Site(ctx, DefaultHomeSiteID)
 	if err != nil || home.Endpoint != "" {
 		t.Fatalf("home after the column was re-added = %+v %v", home, err)
 	}
@@ -286,7 +286,7 @@ func TestSchemaAddsTheSiteGuestsTableToAnOlderDatabase(t *testing.T) {
 		t.Fatalf("the index was not restored: %v %v", index, err)
 	}
 	// The home row and an enrolled site survive the repair.
-	if _, err := s.Site(ctx, HomeSiteID); err != nil {
+	if _, err := s.Site(ctx, DefaultHomeSiteID); err != nil {
 		t.Fatalf("home's row after the repair: %v", err)
 	}
 }
@@ -298,7 +298,7 @@ func TestSchemaAddsTheSiteGuestsTableToAnOlderDatabase(t *testing.T) {
 func TestManyStartersRepairingTheSchemaAtOnceAllSucceed(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
-	if _, _, err := s.Ensure(ctx, "computer-kept", HomeSiteID); err != nil {
+	if _, _, err := s.Ensure(ctx, "computer-kept", DefaultHomeSiteID); err != nil {
 		t.Fatal(err)
 	}
 	for round := 0; round < 5; round++ {
@@ -325,7 +325,7 @@ func TestManyStartersRepairingTheSchemaAtOnceAllSucceed(t *testing.T) {
 			t.Fatalf("round %d: site_guests has %d columns (%v), want 8", round, cols, err)
 		}
 	}
-	if p, err := s.Get(ctx, "computer-kept"); err != nil || p.SiteID != HomeSiteID {
+	if p, err := s.Get(ctx, "computer-kept"); err != nil || p.SiteID != DefaultHomeSiteID {
 		t.Fatalf("the placement that was there = %+v %v", p, err)
 	}
 }

@@ -259,7 +259,9 @@ func (s *Store) Bootstrap(ctx context.Context) error {
 	// only writer). Created here too, idempotently and without touching a row,
 	// so a corpusd that starts before vmctl finds the table and a missing
 	// relation afterwards is an outage, not "no placement".
-	if err := placement.NewStore(s.db).EnsureSchema(ctx); err != nil {
+	// Only the tables: a platform process never creates a home row and has no
+	// need to know which site is home (only a home vmctl seeds it).
+	if err := placement.NewControlStore(s.db).EnsureSchema(ctx); err != nil {
 		return fmt.Errorf("platform store: bootstrap placements schema: %w", err)
 	}
 	if err := s.ensureFreshReceiptIndex(ctx); err != nil {
