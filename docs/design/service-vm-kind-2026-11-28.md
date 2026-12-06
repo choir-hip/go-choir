@@ -407,5 +407,12 @@ wiped only by an operator act; the probe has no egress.
    abstracted** so they attach later ("The frame", "The limit case").
 3. May any service get wider egress than its stated dependencies?
    **Answered: no** (the default, accepted 2026-12-01: strict reach).
-4. Is the design accepted (station I4's owner reading)? Open. Default:
-   nothing in I5 starts until it is.
+4. Is the design accepted (station I4's owner reading)? **Answered
+   2026-12-06:** "We just need to accelerate running arbitrary VMs in the
+   Choir platform on Node A and Node B. I don't want a special case. We
+   just need to build the general case." Said when the lead proposed
+   running the transcription worker as a host service on Node B; read as
+   the go for this kind, on both hosts, with transcription as a tenant and
+   no one-off for it. The design is being re-grounded in the two-host code
+   before builders start; where that changes this page, this page is
+   edited.
