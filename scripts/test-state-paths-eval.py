@@ -95,6 +95,16 @@ want = {
 for u in ("go-choir-offhost-backup", "go-choir-offhost-backup-verify", "go-choir-offhost-backup-prune", "go-choir-offhost-backup-freshness"):
     want[u] = backup
 
+# Station S4 (service images) adds, on purpose, the service-releases directory: its tmpfiles
+# rule, and vmctl's read-only path for it. Both are removed from the head before comparing,
+# and only those two exact values (scripts/test-service-image-eval.py lists the host's changes).
+S4_RULE = "d /var/lib/go-choir/service-releases 0755 root root -"
+S4_PATH = "-/var/lib/go-choir/service-releases"
+h["tmpfiles"] = [r for r in h["tmpfiles"] if r != S4_RULE]
+_ro = h["services"]["go-choir-vmctl"]["serviceConfig"].get("ReadOnlyPaths")
+if isinstance(_ro, list):
+    h["services"]["go-choir-vmctl"]["serviceConfig"]["ReadOnlyPaths"] = [x for x in _ro if x != S4_PATH]
+
 check("S4 no unit appears or goes", sorted(b["services"]) == sorted(h["services"]), set(b["services"]) ^ set(h["services"]))
 bad = []
 for n, bs in b["services"].items():

@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Service image retention (station S4 of docs/design/service-vm-build-plan-
+# 2026-12-06.md, failure F12). Decides which image directories under
+# /var/lib/go-choir/service-releases stay. Runs as root from the
+# go-choir-service-release-retention timer on every host that has the
+# directory. It is not the computer guest-release retention
+# (scripts/node-b-guest-release-retention): a service image kept in
+# guest-releases would displace a computer's rollback target, so the two
+# directories and their rules are separate, and a service directory changes
+# nothing that script prints or deletes.
+#
+# Keep:
+#   - every id this site's own ceiling file names (services.<name>.image): the
+#     image the site considers current, which home's instruction must name;
+#   - the id in the launch record of every service VM (vm-state/service-*/
+#     guest-release.json, service.image_id): what a running service was
+#     launched with, or restarts into;
+#   - the previous ceiling id per service: the newest other image of the same
+#     service (named by its service.json) by first_current_at, so a rollback
+#     of the declaration finds the old bytes;
+#   - an image under 2 hours old (a deploy that has just materialized it,
+#     before the ceiling file or a record names it);
+#   - an image whose service.json cannot be read (it is never classified, so
+#     never deleted).
+# Delete every other real directory named like a release id. Symlinks, odd
+# names and .tmp-* trees are never touched. Fails closed: a missing, unreadable
+# or invalid ceiling file, a launch record that exists but does not parse, or a
+# materialize in progress (a .tmp-* tree younger than an hour) deletes nothing.
+#
+# What this reads must match what the VM manager and the materialize script
+# write; the Go tests read the same shapes (internal/vmmanager/
+# service_launch_test.go TestNixRenderedImageIsAcceptedByTheManager):
+#   - the state directory name: sc.ServiceVMPrefix + name, "service-<name>"
+#     (internal/vmmanager/service_launch.go vmIDOfService), directly under the
+#     vm-state directory;
+#   - the launch record: <state>/<vm id>/guest-release.json
+#     (internal/vmmanager/guest_launch_record.go launchRecordPath), JSON of
+#     launchRecord{ Kind "service", Service *ServiceLaunchRecord } with the
+#     image at .service.image_id (`json:"image_id"`, service_contract.go);
+#   - the release directory: <service-releases>/<32-character id>/ with
+#     installed.json {"store_path","first_current_at"} and service.json
+#     {"schema":1,"name"} (scripts/node-b-guest-release-materialize), and a tree
+#     under construction named .tmp-<id> beside it, the materialize script's
+#     temporary prefix.
+#
+# Env: GO_CHOIR_SERVICE_RELEASES_DIR, GO_CHOIR_SERVICE_CEILING
+# (/etc/choir/service-ceiling.json), GO_CHOIR_VM_STATE_DIR
+# (/var/lib/go-choir/vm-state), GO_CHOIR_SERVICE_RELEASE_YOUNG_HOURS (2),
+# GO_CHOIR_NOW_EPOCH (tests).
+set -u
+
+rel_dir="${GO_CHOIR_SERVICE_RELEASES_DIR:-/var/lib/go-choir/service-releases}"
+ceiling="${GO_CHOIR_SERVICE_CEILING:-/etc/choir/service-ceiling.json}"
+state_dir="${GO_CHOIR_VM_STATE_DIR:-/var/lib/go-choir/vm-state}"
+young_h="${GO_CHOIR_SERVICE_RELEASE_YOUNG_HOURS:-2}"
+now="${GO_CHOIR_NOW_EPOCH:-$(date +%s)}"
+id_re='^[0-9a-df-np-sv-z]{32}$'
+
+log() { echo "go-choir service release retention: $*"; }
+die() { log "$*; deleting nothing"; exit 1; }
+case "$young_h" in '' | *[!0-9]*) log "young hours is not a number; using 2"; young_h=2 ;; esac
+name_re='^[a-z][a-z0-9-]{1,30}$'
+# jq's regex (Oniguruma) reads ^ and $ as line anchors: \A and \z are the whole string
+id_jq='\A[0-9a-df-np-sv-z]{32}\z'
+name_jq='\A[a-z][a-z0-9-]{1,30}\z'
+
+if [ ! -d "$rel_dir" ]; then
+	# only a path that does not exist is "no directory yet"; a file or a dangling link there is a misconfiguration
+	{ [ -e "$rel_dir" ] || [ -L "$rel_dir" ]; } && die "$rel_dir exists and is not a directory"
+	log "no service releases directory at $rel_dir; nothing to do"
+	exit 0
+fi
+
+# --- what the site's own ceiling names -------------------------------------------
+# One check of the whole shape first: every service is an object with a string
+# image that is a release id, under a key that is a service name.
+[ -f "$ceiling" ] || die "the ceiling file $ceiling is missing"
+jq -e --arg idre "$id_jq" --arg namere "$name_jq" '.schema == 1 and (.services | type == "object")
+	and ([.services | to_entries[] | (.key | test($namere)) and (.value | type == "object") and (.value.image | type == "string" and test($idre))] | all)' "$ceiling" >/dev/null 2>&1 \
+	|| die "the ceiling file $ceiling is invalid"
+pairs="$(jq -r '.services | to_entries[] | [.key, .value.image] | @tsv' "$ceiling")" || die "the ceiling file $ceiling could not be read"
+declare -A cur_of # service name -> its ceiling image id
+keep=""
+# an empty services object (the file a site gets before any service is declared)
+# has no entries and no loop to run
+if [ -n "$pairs" ]; then
+	while IFS=$'\t' read -r name image; do
+		[[ $name =~ $name_re && $image =~ $id_re ]] || die "the ceiling file $ceiling has a bad service entry"
+		cur_of[$name]="$image"
+		keep="$keep
+$image"
+	done <<<"$pairs"
+fi
+
+# --- what the launch records name ---------------------------------------------------
+if [ -e "$state_dir" ] || [ -L "$state_dir" ]; then
+	[ -d "$state_dir" ] && [ -r "$state_dir" ] && [ -x "$state_dir" ] || die "the state directory $state_dir is not a readable directory"
+	for vmd in "$state_dir"/service-*; do
+		[ -e "$vmd" ] || [ -L "$vmd" ] || continue # the glob matched nothing
+		[ -L "$vmd" ] && die "service state entry $vmd is a symlink"
+		[ -d "$vmd" ] || die "service state entry $vmd is not a directory"
+		[ -r "$vmd" ] && [ -x "$vmd" ] || die "service state entry $vmd cannot be searched"
+		rec="$vmd/guest-release.json"
+		[ -L "$rec" ] && die "launch record $rec is a symlink"
+		[ -e "$rec" ] || continue # no record yet: nothing names an image
+		[ -f "$rec" ] && [ -r "$rec" ] || die "launch record $rec is not a readable regular file"
+		# the whole value must be a release id (jq's \A and \z, not line anchors)
+		r="$(jq -er --arg idre "$id_jq" 'if (.service | type == "object") and (.service.image_id | type == "string") and (.service.image_id | test($idre)) then .service.image_id else error("no image id") end' "$rec" 2>/dev/null)" \
+			|| die "launch record $rec does not name an image id"
+		[[ $r =~ $id_re ]] || die "launch record $rec names no release id"
+		keep="$keep
+$r"
+	done
+fi
+
+tmp_found="$(find "$rel_dir" -maxdepth 1 -name '.tmp-*' -mmin -60)" || die "the service releases directory could not be scanned"
+if [ -n "$tmp_found" ]; then
+	log "an image is being materialized; deleting nothing"
+	exit 0
+fi
+
+# --- the images -------------------------------------------------------------------
+in_list() { printf '%s\n' "$2" | grep -qx "$1"; }
+declare -A first_at name_of
+ids=()
+for d in "$rel_dir"/*; do
+	[ -d "$d" ] && [ ! -L "$d" ] || continue
+	id="$(basename "$d")"
+	[[ $id =~ $id_re ]] || continue
+	ids+=("$id")
+	# an image whose installed.json or service.json cannot be read, or holds
+	# an odd value, is never classified and so never deleted
+	t=""
+	[ -f "$d/installed.json" ] && t="$(jq -er '.first_current_at | fromdateiso8601' "$d/installed.json" 2>/dev/null)"
+	case "$t" in '' | *[!0-9]*) keep="$keep
+$id"; first_at[$id]="$now"; name_of[$id]=""; continue ;; esac
+	first_at[$id]="$t"
+	n=""
+	[ -f "$d/service.json" ] && n="$(jq -er --arg namere "$name_jq" '.name | strings | select(test($namere))' "$d/service.json" 2>/dev/null)"
+	if [[ $n =~ $name_re ]]; then name_of[$id]="$n"; else name_of[$id]=""; keep="$keep
+$id"; fi
+done
+
+# previous: per service, the newest image that is not the ceiling's
+declare -A prev_of prev_at
+for id in "${ids[@]}"; do
+	n="${name_of[$id]}"
+	[ -n "$n" ] || continue
+	[ "${cur_of[$n]:-}" = "$id" ] && continue
+	if [ "${first_at[$id]}" -gt "${prev_at[$n]:--1}" ]; then prev_at[$n]="${first_at[$id]}"; prev_of[$n]="$id"; fi
+done
+for n in "${!prev_of[@]}"; do keep="$keep
+${prev_of[$n]}"; done
+
+young_s=$((young_h * 3600))
+deleted=0
+for id in "${ids[@]}"; do
+	in_list "$id" "$keep" && continue
+	[ $((now - first_at[$id])) -lt "$young_s" ] && continue
+	d="$rel_dir/$id"
+	if [ -d "$d" ] && [ ! -L "$d" ]; then
+		chmod -R u+w "$d" 2>/dev/null
+		rm -rf "$d" && { log "deleted service image $id"; deleted=$((deleted + 1)); }
+	fi
+done
+log "images=${#ids[@]} deleted=$deleted"
+exit 0

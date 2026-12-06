@@ -625,6 +625,8 @@ jobs:
           scripts/check-guest-floor-paths
           scripts/selftest-guest-floor-paths
           bash scripts/test-node-b-guest-release-retention.sh
+          bash scripts/test-node-b-service-release-retention.sh
+          bash scripts/test-service-health-handler.sh
 
       # The security-epoch check (docs/design/density-d2-snapshots-survive-
       # deploys-2026-10-26.md 6.6, S1c): a change to a named guest security

@@ -69,6 +69,25 @@ assert_contains "$node_b_disk_policy_output" "scripts/node-b-growth-meter -> hos
 assert_contains "$node_b_disk_policy_output" "scripts/test-node-b-nix-retention.sh -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
 assert_not_contains "$node_b_disk_policy_output" "unknown deployed path"
 
+# station S4: the service retention script is a host unit script, its tests and the fixtures
+# the Go tests read are tooling, and none of them is an unknown deployed path
+service_tooling_output="$(
+  run_classifier \
+    "scripts/node-b-service-release-retention" \
+    "scripts/test-node-b-service-release-retention.sh" \
+    "scripts/test-service-health-handler.sh" \
+    "scripts/test-service-image-eval.py" \
+    "scripts/render-service-fixtures" \
+    "scripts/fixtures/service-nix/release/service.json" \
+    "scripts/fixtures/service-nix/catalog-ceiling/service-catalog.json"
+)"
+assert_contains "$service_tooling_output" "scripts/node-b-service-release-retention -> host OS activation (a host unit script read into the system closure)"
+for tool in scripts/test-node-b-service-release-retention.sh scripts/test-service-health-handler.sh scripts/test-service-image-eval.py scripts/render-service-fixtures scripts/fixtures/service-nix/release/service.json scripts/fixtures/service-nix/catalog-ceiling/service-catalog.json; do
+  assert_contains "$service_tooling_output" "$tool -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
+done
+assert_not_contains "$service_tooling_output" "unknown deployed path"
+assert_not_contains "$service_tooling_output" "deploy_active_vm_refresh=true"
+
 doccheck_tooling_output="$(
   run_classifier \
     ".gitignore" \

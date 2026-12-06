@@ -62,6 +62,57 @@ let
       ${builtins.readFile ../scripts/node-b-guest-release-materialize}
     '';
 
+  # Service VMs (station S4, docs/design/service-vm-build-plan-2026-12-06.md).
+  # The images are built from the revisions flake.lock pins (nix/service-images.nix),
+  # never from this host's nixpkgs, so every host computes one release id per
+  # image. The set is forced only when a service is declared.
+  serviceImages = import ./service-images.nix { };
+  declared = cfg.services;
+  # The services this host runs: the ones whose site is this site.
+  onThisSite = lib.filterAttrs (_: s: cfg.siteId != null && s.site == cfg.siteId) declared;
+  imageId = name: serviceImages.${name}.id;
+  maxOf = v: m: if m == null then v else m;
+  # The site's own ceiling file (VMCTL_SERVICE_CEILING, default
+  # /etc/choir/service-ceiling.json; internal/servicecontract.ServiceCeilingFile),
+  # rendered from the option set home's catalog is rendered from.
+  ceilingFile = builtins.toJSON {
+    schema = 1;
+    budget = {
+      mem_mib = cfg.serviceBudget.memMiB;
+      disk_gib = cfg.serviceBudget.diskGiB;
+      min_free_disk_gib = cfg.serviceBudget.minFreeDiskGiB;
+      min_free_mem_mib = cfg.serviceBudget.minFreeMemMiB;
+    };
+    services = lib.mapAttrs (name: s: {
+      image = imageId name;
+      max_vcpu = maxOf s.vcpu s.maxVcpu;
+      max_mem_mib = maxOf s.memMiB s.maxMemMiB;
+      max_disk_gib = maxOf s.diskGiB s.maxDiskGiB;
+    }) onThisSite;
+  };
+  # Home's catalog (internal/servicecontract.CatalogFile): every field is
+  # required in every row.
+  catalogFile = builtins.toJSON {
+    schema = 1;
+    services = lib.mapAttrsToList (name: s: {
+      inherit name;
+      image = imageId name;
+      inherit (s) site;
+      vcpu = s.vcpu;
+      mem_mib = s.memMiB;
+      disk_gib = s.diskGiB;
+      guest_port = s.guestPort;
+      persistence = "cache";
+      reach = { };
+      desired = "running";
+    }) declared;
+  };
+  serviceReleaseRetention = pkgs.writeShellScript "go-choir-service-release-retention"
+    ''
+      export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.jq pkgs.findutils ]}:$PATH"
+      ${builtins.readFile ../scripts/node-b-service-release-retention}
+    '';
+
   # Common systemd service hardening, shared with node-b.nix's other units
   # through cfg.serviceHardening.
   serviceHardening = {
@@ -110,6 +161,9 @@ let
       "d /var/lib/go-choir/guest-releases 0755 root root -"
       "d /var/lib/go-choir/guest-bases 0755 root root -"
       "d /var/lib/go-choir/guest-tools 0755 root root -"
+      # Service VM images (station S4): beside, never inside, guest-releases, on
+      # the same filesystem (the materialize script copies by reflink).
+      "d /var/lib/go-choir/service-releases 0755 root root -"
     ];
     # KSM off (SEC-09; review N4): merged pages across guests are a
     # cross-tenant side channel. 2 stops ksmd and unmerges what it merged.
@@ -149,6 +203,36 @@ in
         host writes /etc/choir/site-id, and a site signing key is generated
         on the host at first boot (never in the repository or the store).
       '';
+    };
+    services = lib.mkOption {
+      default = { };
+      description = ''
+        The service VMs this cloud declares (station S4). One declaration
+        renders both home's catalog (/etc/choir/service-catalog.json, on home)
+        and the ceiling file of the site that runs the service (/etc/choir/
+        service-ceiling.json, with the id of the image this commit builds for
+        it), so the two cannot disagree. A service declared is a service run:
+        home places it on its site and starts it. The attribute name must be
+        a file nix/services/<name>.nix, which defines the image.
+      '';
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          site = lib.mkOption { type = lib.types.strMatching ".+"; description = "The id of the site that runs it (choirSite.siteId there)."; };
+          vcpu = lib.mkOption { type = lib.types.ints.between 1 8; default = 1; };
+          memMiB = lib.mkOption { type = lib.types.ints.between 128 8192; default = 256; };
+          diskGiB = lib.mkOption { type = lib.types.ints.between 1 256; default = 1; };
+          guestPort = lib.mkOption { type = lib.types.ints.between 1024 65535; default = 8085; };
+          maxVcpu = lib.mkOption { type = lib.types.nullOr (lib.types.ints.between 1 8); default = null; description = "The site's ceiling; null is vcpu."; };
+          maxMemMiB = lib.mkOption { type = lib.types.nullOr (lib.types.ints.between 128 8192); default = null; description = "The site's ceiling; null is memMiB."; };
+          maxDiskGiB = lib.mkOption { type = lib.types.nullOr (lib.types.ints.between 1 256); default = null; description = "The site's ceiling; null is diskGiB."; };
+        };
+      });
+    };
+    serviceBudget = {
+      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 4096; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
+      diskGiB = lib.mkOption { type = lib.types.ints.positive; default = 64; description = "The sum of the virtual data disks."; };
+      minFreeDiskGiB = lib.mkOption { type = lib.types.ints.unsigned; default = 20; description = "Free space the state filesystem keeps after a start."; };
+      minFreeMemMiB = lib.mkOption { type = lib.types.ints.unsigned; default = 4096; description = "MemAvailable kept after a start."; };
     };
     snapshotReleaseRetain = lib.mkOption {
       type = lib.types.bool;
@@ -428,7 +512,7 @@ in
       # vmctl route, before anything irreversible) pauses the purge with the
       # account whole and cancellable. Do not widen this to ReadWritePaths:
       # vmctl runs the VMs.
-      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "${guestLinkOptional}/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
+      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "${guestLinkOptional}/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/service-releases" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
       LoadCredential = cfg.vmctl.loadCredential ++ siteCredential;
       # Computer tiers (paid accounts, platform computers) are not host
       # configuration: they live in internal/computertiers/computer-tiers.json,
@@ -768,6 +852,68 @@ in
           fi
           chmod 0600 "$key" "$key.pub"
         '';
+      };
+    })
+
+    (lib.mkIf (declared != { }) {
+      assertions = lib.mapAttrsToList (name: _: {
+        assertion = builtins.match "[a-z][a-z0-9-]{1,30}" name != null;
+        message = "choirSite.services.${name}: a service name is 2 to 31 characters of a-z, 0-9 and hyphen, starting with a letter (internal/servicecontract ServiceNameRE).";
+      }) declared ++ lib.mapAttrsToList (name: s: {
+        assertion = !(cfg.isHome && cfg.siteId != null && s.site == cfg.siteId);
+        message = "choirSite.services.${name}: this host is home and its own site id is ${toString cfg.siteId}, so it would only be in the catalog, never run (no ceiling file, no image, no retention): a service on a home host arrives with a later station (S5b); name another site.";
+      }) declared ++ lib.mapAttrsToList (name: s: {
+        assertion = s.vcpu <= maxOf s.vcpu s.maxVcpu && s.memMiB <= maxOf s.memMiB s.maxMemMiB && s.diskGiB <= maxOf s.diskGiB s.maxDiskGiB;
+        message = "choirSite.services.${name}: vcpu, memMiB and diskGiB must each be at most the matching max (the site's ceiling).";
+      }) declared ++ lib.mapAttrsToList (name: _: {
+        assertion = serviceImages ? ${name};
+        message = "choirSite.services.${name}: there is no nix/services/${name}.nix, so there is no image to run.";
+      }) declared;
+    })
+
+    # Home renders the catalog; it runs no service itself in slice 1.
+    (lib.mkIf cfg.isHome {
+      environment.etc."choir/service-catalog.json".text = catalogFile + "\n";
+    })
+
+    # A site renders its own ceiling file (always, empty when it declares
+    # none: a missing file means no service may start), materializes the
+    # images it runs and prunes the directory.
+    (lib.mkIf (!cfg.isHome) {
+      environment.etc."choir/service-ceiling.json".text = ceilingFile + "\n";
+
+      # Before vmctl restarts into the new ceiling, and like the computer
+      # release it cannot fail the switch (the script exits 0 on any failure).
+      system.activationScripts.go-choir-service-release = lib.mkIf (onThisSite != { }) (
+        lib.concatStringsSep "\n" (lib.mapAttrsToList (name: _: ''
+          ${guestReleaseMaterialize} "${serviceImages.${name}.image}" /var/lib/go-choir/service-releases || true
+        '') onThisSite));
+
+      systemd.services.go-choir-service-release-retention = {
+        description = "go-choir service image retention";
+        # The file's serviceHardening, whole: the script reads /etc/choir and
+        # the vm-state directory (read-only under ProtectSystem=strict) and
+        # removes only below service-releases, which is the one writable path.
+        # rm of root-owned read-only trees needs only the owner's rights (the
+        # script chmods u+w first), so the empty capability set stays. Not run
+        # under systemd on this machine: the first run on a site is the proof.
+        serviceConfig = serviceHardening // {
+          Type = "oneshot";
+          Nice = 19;
+          IOSchedulingClass = "idle";
+          CPUWeight = 1;
+          ReadWritePaths = [ "-/var/lib/go-choir/service-releases" ];
+          ExecStart = serviceReleaseRetention;
+        };
+      };
+      systemd.timers.go-choir-service-release-retention = {
+        description = "go-choir service image retention every 30 minutes";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "*:0/30";
+          RandomizedDelaySec = "2m";
+          Persistent = true;
+        };
       };
     })
   ];
