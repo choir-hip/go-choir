@@ -241,6 +241,10 @@ owner_rulings:
   said: "yes, do the paper move. everything is a go"
   read_as: 'the move of the paper now, on the estimate, with no rehearsal at size. The lead also read it as covering the busy override after the first move stopped at the hold: a deploy already restarts the paper while busy by standing policy. Not read as leave to delete anything.'
 - on: 2026-12-06
+  decision: the window on Node B for the move of home's state, and the paper's old image
+  said: "Yes I pre-approve. And delete paper old image."
+  read_as: 'the lead may take home down for about fifteen minutes to move its state into one subvolume when the change is reviewed and rehearsed, outside 02:30 to 03:00 UTC, without asking again. The paper''s superseded image on Node B (128 GiB apparent, both links) was deleted the same hour: Node B free 91 to 218 GiB.'
+- on: 2026-12-06
   decision: faster landings
   said: "yes, do changes 1-4"
   read_as: 'a design through both seats before a builder starts; the gates run while the reviewers read; seat 2 gets its long limit from the start; lane branches are checked on GitHub Actions (lane ci-lane-checks)'

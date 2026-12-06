@@ -24,7 +24,9 @@ the programme it plugs into is
   but returns no clip times; it is not the clipper.
 - Hit rate, six episodes from six shows: 8 of 25 stories had a strong matching
   passage.
-- Transcription: Parakeet 110M through parakeet.cpp, 8-bit, about 25 times
+- Transcription (the whole benchmark, fourteen candidates:
+  [evidence/asr-x86-bench-2026-11-10.md](../evidence/asr-x86-bench-2026-11-10.md)):
+  Parakeet 110M through parakeet.cpp, 8-bit, about 25 times
   real time on four cores, 0.7 GB, word timestamps, 5.3% word error against
   the largest Parakeet on one news episode. Output (`parakeet-cli transcribe
   --timestamps --json`): `{"text", "frame_sec", "words":[{"w","start","end","conf"}]}`,
