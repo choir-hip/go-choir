@@ -76,6 +76,22 @@ type EndpointStatus struct {
 	// at or below which it was told to stop and will start nothing (0: never
 	// told). A computer down at or below it is down by instruction, not dead.
 	StoppedAt int64 `json:"stopped_at_placement_epoch,omitempty"`
+
+	// The four fields below are the service VM contract (build plan I0.5). They
+	// are for BOTH kinds, omitempty, and nothing sets them until station S2a:
+	// today's JSON is byte for byte unchanged.
+	//
+	// Kind is "computer" or "service".
+	Kind string `json:"kind,omitempty"`
+	// ObeyedEpoch is the highest placement epoch this host has obeyed for the id
+	// (HostController.st.Epochs).
+	ObeyedEpoch int64 `json:"obeyed_epoch,omitempty"`
+	// RunningImage is the release id the running VM was launched from ("" if not
+	// running).
+	RunningImage string `json:"running_image,omitempty"`
+	// LaunchDigest is a service's Launch.Digest() at its running boot ("" for a
+	// computer).
+	LaunchDigest string `json:"launch_digest,omitempty"`
 }
 
 // PreflightNeed is what a computer needs of a target.

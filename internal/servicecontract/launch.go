@@ -1,0 +1,311 @@
+package servicecontract
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	MinServiceVCPU, MaxServiceVCPU       = 1, 8
+	MinServiceMemMiB, MaxServiceMemMiB   = 128, 8192
+	MinServiceDiskGiB, MaxServiceDiskGiB = 1, 256
+	MinServiceGuestPort                  = 1024 // unprivileged; default 8085
+	MaxServiceGuestPort                  = 65535
+	DefaultServiceGuestPort              = 8085
+	ServiceVMMOverheadMiB                = 64 // charged to the budget beside MemMiB
+)
+
+// ServiceLaunch is what home asks a host to run. It is the catalog entry as
+// home resolved it for one placement and is the body of a service start. It
+// carries NO VM id (derived), NO path, NO secret, NO credential, NO site (the
+// verified instruction names the site) and NO class of reach in slice 1.
+type ServiceLaunch struct {
+	Name      string       `json:"name"`       // ServiceNameRE; the VM id and directory derive from it
+	ImageID   string       `json:"image_id"`   // ReleaseIDRE; the site must hold it AND it must be built for Name
+	VCPU      int          `json:"vcpu"`       // MinServiceVCPU..MaxServiceVCPU, and <= the site's ceiling
+	MemMiB    int          `json:"mem_mib"`    // bounds above, and <= the site's ceiling
+	DiskGiB   int          `json:"disk_gib"`   // bounds above, <= ceiling, and EQUAL to an existing image's size (disk_shrink: slice 1 neither shrinks nor grows)
+	GuestPort int          `json:"guest_port"` // MinServiceGuestPort..MaxServiceGuestPort; /health answers here
+	Reach     ServiceReach `json:"reach"`      // slice 1: must be the zero value
+}
+
+// ServiceReach names destination classes a service may reach. Slice 1: only
+// the zero value is accepted anywhere (home's catalog validation, the site's
+// StartService, the manager); a non-zero value is reach_not_supported. S7
+// lifts that refusal and adds HostPorts (additive) after U5.
+type ServiceReach struct {
+	DNS       bool  `json:"dns,omitempty"`        // S7: resolver on the tap host address, UDP and TCP 53
+	PublicTCP []int `json:"public_tcp,omitempty"` // S7: ports 1..65535 except 25, 465, 587 and 53; sorted, unique
+	PublicUDP []int `json:"public_udp,omitempty"` // S7: ports except 53; sorted, unique
+}
+
+// IsZero reports the zero reach: nothing. An empty non-nil list is zero.
+func (r ServiceReach) IsZero() bool {
+	return !r.DNS && len(r.PublicTCP) == 0 && len(r.PublicUDP) == 0
+}
+
+// Validate checks every field (name, image, bounds, then reach, in that
+// order) and returns a typed refusal (invalid_launch, reach_not_supported).
+// It never touches the filesystem.
+func (l ServiceLaunch) Validate() error {
+	if err := checkName(l.Name); err != nil {
+		return err
+	}
+	if !ReleaseIDRE.MatchString(l.ImageID) {
+		return Refuse(CodeInvalidLaunch, "image_id %q is not a 32-character release id", clip(l.ImageID))
+	}
+	for _, b := range []struct {
+		what      string
+		v, lo, hi int
+	}{
+		{"vcpu", l.VCPU, MinServiceVCPU, MaxServiceVCPU},
+		{"mem_mib", l.MemMiB, MinServiceMemMiB, MaxServiceMemMiB},
+		{"disk_gib", l.DiskGiB, MinServiceDiskGiB, MaxServiceDiskGiB},
+		{"guest_port", l.GuestPort, MinServiceGuestPort, MaxServiceGuestPort},
+	} {
+		if b.v < b.lo || b.v > b.hi {
+			return Refuse(CodeInvalidLaunch, "%s %d is outside %d..%d", b.what, b.v, b.lo, b.hi)
+		}
+	}
+	if !l.Reach.IsZero() {
+		return Refuse(CodeReachNotSupported, "reach is not supported yet: it must be empty")
+	}
+	return nil
+}
+
+// digestVersion is the first line of the canonical encoding: a change of the
+// encoding is a change of this string, never a silent re-hash.
+const digestVersion = "choir-service-launch-v1\n"
+
+// Digest is the lowercase hex SHA-256 of the canonical encoding of the
+// launch: digestVersion, then the JSON of the fields in declared order with
+// the reach lists sorted and nil and empty lists alike omitted. The canonical
+// bytes come from this typed struct, never from a request's bytes, so key
+// order and unknown fields in a request cannot reach it (the strict decoder
+// refuses the latter). HostController.StartService records it; a start at
+// the same epochs with another digest is a typed 409 launch_digest_mismatch.
+//
+// Any new field of ServiceLaunch or ServiceReach without omitempty changes
+// every digest: bump digestVersion in the same change. TestDigestGolden pins
+// two digests so that this is checked, not remembered. A list is sorted but
+// not de-duplicated here: Validate (S7) must refuse duplicates before a
+// non-zero reach is accepted.
+func (l ServiceLaunch) Digest() string {
+	c := l
+	c.Reach = ServiceReach{
+		DNS:       l.Reach.DNS,
+		PublicTCP: sortedCopy(l.Reach.PublicTCP),
+		PublicUDP: sortedCopy(l.Reach.PublicUDP),
+	}
+	raw, err := json.Marshal(c) // a struct of strings and ints cannot fail
+	if err != nil {
+		panic("servicecontract: marshal launch: " + err.Error())
+	}
+	sum := sha256.Sum256(append([]byte(digestVersion), raw...))
+	return hex.EncodeToString(sum[:])
+}
+
+func sortedCopy(in []int) []int {
+	if len(in) == 0 {
+		return nil
+	}
+	out := append([]int(nil), in...)
+	sort.Ints(out)
+	return out
+}
+
+// ServiceStartSpec is the body of POST /internal/site/service/start. The
+// instruction's ComputerID MUST be ServiceID(Launch.Name); its PlacementEpoch
+// is THE placement epoch of the request (the body carries none: one
+// authority, the signed instruction).
+type ServiceStartSpec struct {
+	Launch    ServiceLaunch `json:"launch"`
+	BootEpoch int64         `json:"boot_epoch"` // > 0; the site reserves it; another held value is boot_epoch_held
+	// Restart: the start half of a planned restart or of a recovery. Valid only
+	// when the site's own record shows a boot at this placement epoch that is
+	// proven down with no stop floor in force (the state machine, I0.14).
+	Restart bool `json:"restart,omitempty"`
+	// ReplacesBootEpoch is the boot being replaced: required (> 0) exactly when
+	// Restart is true, and must equal the record's BootEpoch.
+	ReplacesBootEpoch int64 `json:"replaces_boot_epoch,omitempty"`
+}
+
+// Validate checks the launch, BootEpoch > 0, and ReplacesBootEpoch > 0 iff
+// Restart (and below BootEpoch: the replacing boot is a later one).
+func (s ServiceStartSpec) Validate() error {
+	if err := s.Launch.Validate(); err != nil {
+		return err
+	}
+	if s.BootEpoch < 1 {
+		return Refuse(CodeInvalidLaunch, "boot_epoch %d must be at least 1", s.BootEpoch)
+	}
+	if s.Restart != (s.ReplacesBootEpoch > 0) || s.ReplacesBootEpoch < 0 {
+		return Refuse(CodeInvalidLaunch, "replaces_boot_epoch is required (> 0) exactly when restart is true")
+	}
+	if s.Restart && s.ReplacesBootEpoch >= s.BootEpoch {
+		return Refuse(CodeInvalidLaunch, "replaces_boot_epoch %d must be below boot_epoch %d", s.ReplacesBootEpoch, s.BootEpoch)
+	}
+	return nil
+}
+
+// CheckInstruction compares the spec with the verified instruction's id,
+// before anything in the spec is read. Not a service id: wrong_kind. A service
+// id that is not this launch's: principal_vm_mismatch.
+func (s ServiceStartSpec) CheckInstruction(computerID string) error {
+	return checkBodyName(computerID, s.Launch.Name)
+}
+
+func checkBodyName(computerID, name string) error {
+	if !IsServiceID(computerID) {
+		return Refuse(CodeWrongKind, "a service call needs a service id")
+	}
+	want, err := ServiceID(name)
+	if err != nil || computerID != want {
+		return Refuse(CodePrincipalVMMismatch, "the instruction's id %q is not the body's service", clip(computerID))
+	}
+	return nil
+}
+
+// ServiceStopRequest is the body of POST /internal/site/service/stop. The
+// instruction carries the id and the placement epoch; the body repeats the
+// NAME and the site refuses any mismatch, so a body cannot name another service.
+type ServiceStopRequest struct {
+	Name string `json:"name"`
+}
+
+func (r ServiceStopRequest) Validate() error { return checkName(r.Name) }
+
+func (r ServiceStopRequest) CheckInstruction(computerID string) error {
+	return checkBodyName(computerID, r.Name)
+}
+
+// ServiceRestartRequest is the body of POST /internal/site/service/restart.
+type ServiceRestartRequest struct {
+	Name      string `json:"name"`
+	BootEpoch int64  `json:"boot_epoch"` // the one boot the stop is for, as StopForRestart's bootEpoch
+}
+
+func (r ServiceRestartRequest) Validate() error {
+	if err := checkName(r.Name); err != nil {
+		return err
+	}
+	if r.BootEpoch < 1 {
+		return Refuse(CodeInvalidLaunch, "boot_epoch %d must be at least 1", r.BootEpoch)
+	}
+	return nil
+}
+
+func (r ServiceRestartRequest) CheckInstruction(computerID string) error {
+	return checkBodyName(computerID, r.Name)
+}
+
+// ServiceStatusQuery is the query of GET /internal/site/service/status?name=<name>.
+// THE RULE: the signed instruction's id is the ONLY source of the service a status
+// reads; the handler derives the name from the id (ServiceName) and a `name=`
+// that disagrees with it is principal_vm_mismatch (never "the query wins").
+// The query exists so the signed URI covers a name; it is checked, not obeyed.
+// Retained text:
+// the request has no body. The VM id is never a parameter of any service route.
+// It returns the name, or a typed refusal.
+func ServiceStatusQuery(rawQuery string) (string, error) {
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil || len(vals) != 1 || len(vals["name"]) != 1 {
+		return "", Refuse(CodeInvalidLaunch, "service/status takes exactly one query parameter, name")
+	}
+	name := vals.Get("name")
+	if err := checkName(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// DecodeStrict decodes one JSON object into v: unknown fields, a duplicate
+// key anywhere, trailing data, and a top level that is not an object are all
+// refused (invalid_launch). Every body this contract defines is read with it.
+func DecodeStrict(data []byte, v any) error {
+	bad := func(format string, args ...any) error { return Refuse(CodeInvalidLaunch, format, args...) }
+	if err := noDuplicateKeys(data); err != nil {
+		return bad("%v", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return bad("decode: %v", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return bad("trailing data after the object")
+	}
+	return nil
+}
+
+// noDuplicateKeys walks the tokens of one JSON value that must be an object
+// and refuses a repeated key at any depth.
+func noDuplicateKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return errors.New("empty or malformed JSON")
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return errors.New("the top level is not an object")
+	}
+	return walkObject(dec)
+}
+
+// walkObject reads to the matching '}' of an object whose '{' was consumed.
+func walkObject(dec *json.Decoder) error {
+	var seen []string
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		// encoding/json matches keys by strings.EqualFold (simple Unicode folding:
+		// "Name", "NAME", and a Kelvin sign for "k" are one key), so a repeat is
+		// found the same way.
+		key, _ := kt.(string)
+		for _, prev := range seen {
+			if strings.EqualFold(prev, key) {
+				return errors.New("duplicate key " + strconv.Quote(key))
+			}
+		}
+		seen = append(seen, key)
+		if err := walkValue(dec); err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token() // '}'
+	return err
+}
+
+func walkValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		return walkObject(dec)
+	case '[':
+		for dec.More() {
+			if err := walkValue(dec); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token() // ']'
+		return err
+	}
+	return nil
+}
