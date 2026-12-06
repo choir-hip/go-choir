@@ -1,6 +1,6 @@
 # The paper's disk changes faster than explained (2026-12-05)
 
-Standing: open | kind: exists | settled-by: a reading of what writes inside the paper's computer (which files, which process) that accounts for the changed blocks, or a second sample that does not repeat the first
+Standing: governing | kind: exists | settled-by: a reading of what writes inside the paper's computer (which files, which process) that accounts for the changed blocks, or a second sample that does not repeat the first
 
 ## Problem
 
