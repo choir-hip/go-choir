@@ -749,6 +749,32 @@ jobs:
           fi
           scripts/check-jev-entry --base "$base"
 
+  # A lane's own run of the landing gates (docs/changes/2026-12-06-a-green-lane-run-stands-for-the-landing-gates.md).
+  # One step, nothing but the one command: scripts/gates is the single list of checks, and --ci runs the ones that
+  # can run on this runner; it refuses unless the lane contains origin/main, so its range is the landing's. A landing
+  # that finds this step green for exactly its commit (the lane-run-green check) runs only the local-only checks.
+  # Lane pushes only: it is skipped on main, so it can never gate a deploy, and no other job needs it.
+  landing-gates:
+    name: Landing Gates
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/')
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.10'
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+
+      - name: Run scripts/gates --ci
+        shell: bash
+        run: scripts/gates --ci
+
   # The guest floor digest must not move on a commit-only change (D2 S1; review
   # 318 Low): pure Nix evaluation of the guest under two commit stamps. Runs when
   # the flake, go.mod or Go code changed (the sbom lane's inputs).

@@ -574,21 +574,22 @@ run_suites_actions() {
     case "$rc" in 0) return 0 ;; 1) return 1 ;; *) unknown "run $1 finished but the required jobs could not be decided: $JOBS_WHY" ;; esac
   }
   if [ "$DIRECT" = 1 ]; then
+    # The lane's own push run of this exact sha: scripts/lane-run-green is the one decision (green, in progress,
+    # not green, stale or unknown), the same one scripts/gates --covered-by-lane-run asks. In progress is waited
+    # for; anything not green means a candidate run below.
     lt_step "suites: actions lane run"
-    out=$("$gh" run list --workflow ci.yml --event push --commit "$sha" --limit 30 --json databaseId,headBranch,status,conclusion -q '.[]|select((.headBranch // "")|(startswith("lane/") and (startswith("lane/land-")|not)))|(.databaseId|tostring)+" "+.status+" "+(.conclusion // "")' 2>/dev/null) \
-      || unknown "gh could not read the runs of $short (not installed, not logged in, or GitHub is unreachable)"
-    rid=$(printf '%s\n' "$out" | awk 'BEGIN{b=0} $2!="completed" || $3=="success" {if ($1+0>b) b=$1+0} END{if(b)print b}')
-    if [ -n "$rid" ]; then
-      say "lane push run $rid already covers $short; no candidate"
-      wait_run "$rid"
-      if [ "$concl" = success ] && verify_jobs "$rid"; then
-        RESULT_TMP=$(mktemp "${TMPDIR:-/tmp}/land-result.XXXXXX"); echo "STEP actions lane run $rid $url" >"$RESULT_TMP"
-        say "CI run $rid (the lane's own push) succeeded, required jobs ran: $url"; return 0
-      fi
-      if [ "$concl" = success ]; then say "the lane's own run $rid succeeded but is not green for landing: $JOBS_WHY"
-      else say "the lane's own run $rid concluded '$concl'"; fi
-      say "trying a candidate run"
-    fi
+    t0=$(date +%s)
+    while :; do
+      lrg_out=$("$SELF_DIR/lane-run-green" "$sha" 2>&1); lrg_rc=$?
+      case "$lrg_rc" in
+        0) RESULT_TMP=$(mktemp "${TMPDIR:-/tmp}/land-result.XXXXXX"); echo "STEP actions lane run $lrg_out" >"$RESULT_TMP"
+           say "the lane's own run covers $short, no candidate: $(printf '%s' "$lrg_out" | tail -n1)"; return 0 ;;
+        2) [ $(( $(date +%s) - t0 )) -lt "$wait" ] || unknown "the lane's own run of $short did not finish within ${wait}s"
+           say "the lane's own run of $short is not finished: $(printf '%s' "$lrg_out" | tail -n1 | cut -c1-160)"; sleep "$POLL" ;;
+        5) unknown "the lane's own run of $short is undecidable: $(printf '%s' "$lrg_out" | tail -n1 | cut -c1-200)" ;;
+        *) say "the lane's own run is not green for landing ($(printf '%s' "$lrg_out" | tail -n1 | cut -c1-200)); trying a candidate run"; break ;;
+      esac
+    done
   fi
   maxid=$("$gh" run list --workflow ci.yml --branch "$br" --event push --limit 50 --json databaseId -q 'map(.databaseId)|max // 0' 2>/dev/null) \
     || unknown "gh could not read the workflow runs (not installed, not logged in, or GitHub is unreachable)"
@@ -660,8 +661,13 @@ verify() { # $1 = run suites (1/0)
       lt_step vet; say "go vet (changed packages)"; go vet $PKGS_CHANGED >"$out" 2>&1 || fail_step "go vet" "$out"
     fi
   fi
-  lt_step gates; say "gates ($GATES)"
-  $GATES >"$out" 2>&1 || fail_step "gates (a missing reviewer trailer is reported by check-guest-security-epoch; land never adds one)" "$out"
+  # scripts/gates --covered-by-lane-run asks scripts/lane-run-green itself (GitHub's answer for exactly HEAD: the
+  # "Landing Gates" job's step green on a first attempt) and, with none, or for a commit that edits what decides the
+  # verdict, runs every gate and says why. Only a single lane that is the train unchanged, and not docs-only, asks.
+  gates_args=""
+  if [ "$DIRECT" = 1 ] && [ "$DOCS" = 0 ] && [ "$VERIFY" = actions ]; then gates_args="--covered-by-lane-run"; fi
+  lt_step gates; say "gates ($GATES${gates_args:+ $gates_args})"
+  $GATES $gates_args >"$out" 2>&1 || fail_step "gates (a missing reviewer trailer is reported by check-guest-security-epoch; land never adds one)" "$out"
   tail -n1 "$out"
   if [ "$NIX" = 1 ]; then
     if command -v nix >/dev/null 2>&1; then

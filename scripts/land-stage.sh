@@ -3,6 +3,8 @@
 # Both scripts run from a copy in a temporary directory, because checking out other commits replaces the files
 # in the tree. A "flat stage" holds, side by side:
 #   land land-queue gates check-app-compiles check-shared-code-tests land-timing.sh land-stage.sh
+#   lane-run-green          the one decision "is the lane's own run green", used by scripts/land and by scripts/gates
+#   gates-self-certifying.txt  the paths whose change forbids narrowing the gates (read from the stage, never from the landed tree)
 #   ci-required-jobs        the program that decides whether a CI run ran the jobs a change requires
 #   ci-required-jobs.tsv    its table (.github/ci-required-jobs in the repository)
 #   ci/ci-impact-classify   the plan job's classifier, and ci/ci-docs-like-paths which it sources
@@ -16,7 +18,7 @@
 # needs are checked by the script that needs them, at its start (scripts/land, land_need_ci_files).
 land_stage_copy() { # <from-dir> <to-dir>
   local s=$1 d=$2 f
-  for f in gates check-app-compiles check-shared-code-tests land-timing.sh land-stage.sh ci-required-jobs; do
+  for f in gates check-app-compiles check-shared-code-tests land-timing.sh land-stage.sh ci-required-jobs lane-run-green gates-self-certifying.txt; do
     cp "$s/$f" "$d/$f" 2>/dev/null || true
   done
   mkdir -p "$d/ci" 2>/dev/null || true

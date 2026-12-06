@@ -342,6 +342,13 @@ case "$1 $2" in
     [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1
     case "$*" in *" --commit "*)
       c=""; prev=""; for a in "$@"; do [ "$prev" = --commit ] && c=$a; prev=$a; done
+      # scripts/lane-run-green asks for JSON (no -q): FAKE_LANE_RUN as one push run on lane/x; an in-progress run
+      # turns into a finished green one after FAKE_INPROG polls
+      case "$*" in *" -q "*) ;; *)
+        [ -n "${FAKE_LANE_RUN:-}" ] || { echo "[]"; exit 0; }
+        set -- $FAKE_LANE_RUN; stt=$1; con=${2:-}
+        if [ "$stt" = in_progress ]; then n=$(cat "$T/gh.inprog" 2>/dev/null || echo 0); if [ "$n" -lt "${FAKE_INPROG:-0}" ]; then echo $((n+1)) >"$T/gh.inprog"; else stt=completed; con=success; fi; fi
+        echo "[{\"databaseId\":4300,\"headBranch\":\"lane/x\",\"headSha\":\"$c\",\"status\":\"$stt\",\"conclusion\":\"$con\",\"event\":\"push\",\"attempt\":1,\"url\":\"https://example/runs/4300\"}]"; exit 0 ;; esac
       [ -n "${FAKE_LANE_RUN:-}" ] || exit 0
       echo "$c" >"$T/cand.sha"; echo "4300 $FAKE_LANE_RUN"; exit 0 ;; esac
     case "$*" in *"max // 0"*) echo "${FAKE_MAXID:-0}"; exit 0 ;; esac
@@ -369,6 +376,19 @@ case "$1 $2" in
     n=$(cat "$T/gh.inprog" 2>/dev/null || echo 0)
     if [ "$n" -lt "${FAKE_INPROG:-0}" ]; then echo $((n+1)) >"$T/gh.inprog"; printf 'in_progress\t\thttps://example/runs/4242\t%s\n' "$sha"; exit 0; fi
     printf '%s\t%s\thttps://example/runs/4242\t%s\n' "${FAKE_STATUS:-completed}" "${FAKE_CONCL-success}" "$sha" ;;
+  "api --paginate")
+    # the paginated jobs API (scripts/lane-run-green): every job any lane can require, each success unless its name
+    # starts with a prefix in FAKE_JOBS_SKIP (| separated)
+    [ "${FAKE_JOBS_FAIL:-0}" = 1 ] && exit 1
+    names=("Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates" "Go Vet + Build" "Go Test (scale, isolated load-sensitive tests)" "Desk Protocol Lock" "Package Modularity" "Build Frontend" "Autoradio Shared-Code Tests" "Receipts Index Swap Script" "Boot Prune Unit Ordering" "Guest Floor Digest Is Commit-Free")
+    for i in 0 1 2 3 4 5 6 7; do names+=("Go Test (race, non-runtime shard $i)" "Go Test (race, agentcore/textureowner shard $i)"); done
+    docs=()
+    for n in "${names[@]}"; do
+      c=success; IFS='|' read -ra sk <<<"${FAKE_JOBS_SKIP:-}"
+      for p in "${sk[@]}"; do [ -n "$p" ] && case "$n" in "$p"*) c=skipped ;; esac; done
+      docs+=("{\"name\":\"$n\",\"conclusion\":\"$c\"}")
+    done
+    printf '{"total_count":%s,"jobs":[%s]}\n' "${#docs[@]}" "$(IFS=,; echo "${docs[*]}")" ;;
   *) exit 2 ;;
 esac
 FAKE
@@ -498,7 +518,7 @@ git --git-dir="$O" for-each-ref --format='%(refname)' 'refs/heads/land-verify/*'
 # the direct shortcut: a lane run that is success with the Go jobs skipped is not taken; the candidate is tried, and it is judged the same
 FAKE_LANE_RUN="completed success" FAKE_JOBS_SKIP="Go Test|Go Vet + Build" act laneGo1
 expect "required jobs: a lane run with the Go jobs skipped does not stand for the lane (exit 1 after the candidate)" 1 $rc
-case "$out" in *"lane's own run 4300 succeeded but is not green for landing"*"pushing candidate"*) ok "required jobs: the lane run was refused, then a candidate was pushed";; *) bad "lane run refused" "$out";; esac
+case "$out" in *"the lane's own run is not green for landing"*"trying a candidate run"*"pushing candidate"*) ok "required jobs: the lane run was refused, then a candidate was pushed";; *) bad "lane run refused" "$out";; esac
 expect "required jobs: the lane's sha is not on main" "$cur" "$(git --git-dir="$O" rev-parse main)"
 FAKE_LANE_RUN="completed success" act laneGo1
 expect "required jobs: a lane run whose Go jobs ran lands the lane as it is" 0 $rc
@@ -598,6 +618,9 @@ expect "direct: a green lane run lands the lane as it is" 0 $rc
 expect "direct: main is the lane's own sha, not a new one" "$lanesha" "$(git --git-dir="$O" rev-parse main)"
 expect "direct: no candidate branch was pushed" "" "$(cand_branches)"
 case "$out" in *"landing its 1 commit(s) unchanged"*"no candidate"*) ok "direct: says so";; *) bad "direct message" "$out";; esac
+# scripts/gates is told to look for the lane's own green run (and decides itself: scripts/selftest-gates-covered);
+# a train that is not the lane's own commits, and a docs-only change, never ask
+case "$out" in *"gates (true --covered-by-lane-run)"*) ok "direct: the gates are asked to lean on the lane run";; *) bad "direct: gates flag" "$out";; esac
 git fetch -q origin main; base=$(git rev-parse origin/main)
 lane laneDir2 c/c.go 'package c
 func C() int { return 92 }'; lanesha=$(git rev-parse laneDir2); git checkout -q --detach "$base"
@@ -619,6 +642,7 @@ case "$out" in *"pushing candidate land-verify/"*) ok "direct: no lane run means
 git checkout -q -B laneOld "$base~1" 2>/dev/null; mkdir -p c; printf 'package c\nvar Old = 1\n' >c/old.go; G add -A; G commit -q -m "lane laneOld"; oldsha=$(git rev-parse laneOld); git checkout -q --detach "$base"
 FAKE_LANE_RUN="completed success" act laneOld
 expect "direct: a lane behind main lands through a candidate" 0 $rc
+case "$out" in *"gates (true)"*) ok "a cherry-picked train runs every gate";; *) bad "a cherry-picked train must not narrow the gates" "$out";; esac
 case "$out" in *"landing its"*"unchanged"*) bad "a lane behind main was landed unchanged" "$out";; *) ok "direct: a lane behind main is not landed unchanged";; esac
 # two lanes are a train: no shortcut
 git fetch -q origin main

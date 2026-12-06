@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Selftest for scripts/gates --ci and --covered-by-lane-run, end to end through a STAGED gates (the layout the lander
+# runs: gates, lane-run-green, the required-jobs table and classifier, the self-certification list, a .stage-owner),
+# in a throwaway repo whose gh is a fake. The only authority for "the lane's run made the portable checks" is the
+# fake gh's answer about exactly HEAD; there is no file or flag that stands in for it.
+#
+# Failure list (written before the code), and the case that covers each:
+#   narrowing without a green run for HEAD   "gh fails", "run in progress", "run failed", "no run for HEAD", "stale"
+#                                            (main moved) -> every check runs and the reason is printed
+#   narrowing on a run whose gates step did  "step skipped", "step failed", "step absent", "job absent",
+#     not succeed                            "attempt 2" -> every check runs
+#   narrowing a commit that changes what     "self-certifying: scripts/land-*", "self-certifying: scripts/gates-*" -> every check runs
+#     decides the verdict
+#   narrowing with a changed base            "GATES_BASE" -> every check runs
+#   the success path                         "green": only the local-only checks run, the portable ones are counted
+#   a portable check that skips under --ci  "a portable check that SKIPS": a `skip:` line in --ci is a failure
+#   --ci running local-only checks, or       "--ci" runs only portable; refuses when HEAD lacks origin/main, when
+#     a range other than origin/main..HEAD   origin cannot be fetched, on a shallow clone, with GATES_BASE
+#   a flag that stands in for the run        "--lane-evidence" and any other flag are usage errors (exit 2)
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P); root=$(cd "$here/.." && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/gates-covered.XXXXXX"); trap 'rm -rf "$T"' EXIT
+pass=0; failn=0
+ok() { pass=$((pass+1)); echo "  ok   $1"; }
+bad() { failn=$((failn+1)); echo "  FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | sed 's/^/       /'; }
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want: $2" "got:  $3"; fi; }
+G() { git -c user.name=t -c user.email=t@example.com "$@"; }
+# shellcheck source=/dev/null
+. "$root/scripts/land-stage.sh"
+
+# the stage: the real helpers, a fixture gates (the real runner up to the setup call, then fixture checks)
+S=$T/stage; mkdir -p "$S"; land_stage_copy "$root/scripts" "$S"; echo $$ >"$S/.stage-owner"
+land_stage_copy "$root/scripts" "$S"   # again, now as the lander does: the flat names, the ci/ files
+awk '{print} /^gates_setup$/{exit}' "$root/scripts/gates" >"$S/gates"
+cat >>"$S/gates" <<'GATES'
+run scripts/check-portable-a
+gate_tag local
+run scripts/check-local-a
+run scripts/check-portable-b
+run scripts/check-skipping
+gate_tag local
+run scripts/check-local-b
+gates_finish
+GATES
+cp "$root/scripts/land-timing.sh" "$S/"
+[ -s "$S/lane-run-green" ] && [ -s "$S/ci/ci-impact-classify" ] && [ -s "$S/ci-required-jobs.tsv" ] && [ -s "$S/gates-self-certifying.txt" ] && ok "the stage holds gates, lane-run-green, the classifier, the table and the self-certification list" || bad "stage layout" "$(ls -R "$S" | head -20)"
+
+O=$T/origin.git; R=$T/r
+git init -q --bare -b main "$O" 2>/dev/null || git init -q --bare "$O"
+git clone -q "$O" "$R" 2>/dev/null; cd "$R" || exit 2
+G checkout -q -b main 2>/dev/null
+mkdir -p scripts
+printf '#!/usr/bin/env bash\n[ -z "${FIXTURE_SKIP:-}" ] || echo "skip: a tool is not installed"\necho skipping >>"$LOG"\nexit 0\n' >scripts/check-skipping; chmod +x scripts/check-skipping
+for n in portable-a local-a portable-b local-b; do printf '#!/usr/bin/env bash\necho %s >>"$LOG"\nexit 0\n' "$n" >scripts/check-$n; chmod +x scripts/check-$n; done
+echo base >README.txt; G add -A; G commit -q -m base; G push -q origin main
+G checkout -q -b lane; mkdir -p misc; echo lane >misc/lane.txt; G add -A; G commit -q -m lane
+export LAND_ACTIONS_GH=$T/fakegh
+# FAKE_RUNS: the answer to `run list` (JSON). The jobs API answers the five jobs a non-go change requires and the
+# "Landing Gates" job whose step `Run scripts/gates --ci` concluded FAKE_GSTEP (none: the step is absent;
+# FAKE_GJOB=none: the job is absent).
+cat >"$T/fakegh" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  run) [ "${FAKE_LISTFAIL:-0}" = 1 ] && { echo "HTTP 502 from the fake" >&2; exit 1; }; echo "${FAKE_RUNS:-[]}" ;;
+  api) sha=$(git rev-parse HEAD)
+       docs=()
+       for n in "Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates"; do docs+=("{\"name\":\"$n\",\"head_sha\":\"$sha\",\"conclusion\":\"success\"}"); done
+       if [ "${FAKE_GJOB:-}" != none ]; then
+         st=""; [ "${FAKE_GSTEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Set up job\",\"conclusion\":\"success\"},{\"name\":\"Run scripts/gates --ci\",\"conclusion\":\"${FAKE_GSTEP:-success}\"}]"
+         docs+=("{\"name\":\"Landing Gates\",\"head_sha\":\"$sha\",\"conclusion\":\"${FAKE_GCONCL:-success}\"$st}")
+       fi
+       printf '{"total_count":%s,"jobs":[%s]}\n' "${#docs[@]}" "$(IFS=,; echo "${docs[*]}")" ;;
+  *) exit 2 ;;
+esac
+FAKE
+chmod +x "$T/fakegh"
+runs() { # status conclusion [attempt]
+  printf '[{"databaseId":9,"headBranch":"lane/x","headSha":"%s","status":"%s","conclusion":"%s","event":"push","attempt":%s,"url":"https://example/runs/9"}]' "$(cd "$R" && git rev-parse HEAD)" "$1" "$2" "${3:-1}"; }
+gates() { # args: the staged gates in the repo; output in $out, the checks that ran in $ran
+  LOG=$T/ran; : >"$LOG"; export LOG
+  out=$(cd "$R" && GATES_JOBS=2 bash "$S/gates" "$@" 2>&1); rc=$?
+  ran=$(sort "$LOG" | tr '\n' ' ')
+}
+ALL="local-a local-b portable-a portable-b skipping "
+reason() { case "$out" in *"not narrowed: "*"$1"*) ok "$2: the reason is printed";; *) bad "$2: reason" "$out";; esac; }
+
+export FAKE_RUNS; FAKE_RUNS=$(runs completed success)
+gates; expect "no flag: every check runs" "$ALL" "$ran"; expect "no flag: exit 0" 0 $rc
+
+gates --covered-by-lane-run
+expect "green: only the local-only checks run" "local-a local-b " "$ran"; expect "green: exit 0" 0 $rc
+case "$out" in *"3 portable checks not repeated"*) ok "green: the count is printed";; *) bad "green count" "$out";; esac
+
+FAKE_LISTFAIL=1 gates --covered-by-lane-run; expect "gh fails: every check runs" "$ALL" "$ran"; reason "HTTP 502" "gh fails"
+FAKE_RUNS=$(runs in_progress "") gates --covered-by-lane-run; expect "run in progress: every check runs" "$ALL" "$ran"; reason "is in_progress" "in progress"
+FAKE_RUNS=$(runs completed failure) gates --covered-by-lane-run; expect "run failed: every check runs" "$ALL" "$ran"; reason "failure" "run failed"
+FAKE_RUNS="[]" gates --covered-by-lane-run; expect "no run for HEAD: every check runs" "$ALL" "$ran"; reason "no push run" "no run"
+FAKE_GSTEP=skipped gates --covered-by-lane-run; expect "step skipped: every check runs" "$ALL" "$ran"; reason "skipped" "step skipped"
+FAKE_GSTEP=failure gates --covered-by-lane-run; expect "step failed: every check runs" "$ALL" "$ran"; reason "failure" "step failed"
+FAKE_GSTEP=none gates --covered-by-lane-run; expect "step absent: every check runs" "$ALL" "$ran"; reason "absent" "step absent"
+FAKE_GJOB=none gates --covered-by-lane-run; expect "job absent: every check runs" "$ALL" "$ran"; reason "absent" "job absent"
+FAKE_RUNS=$(runs completed success 2) gates --covered-by-lane-run; expect "attempt 2: every check runs" "$ALL" "$ran"; reason "attempt 2" "attempt 2"
+GATES_BASE=HEAD gates --covered-by-lane-run; expect "GATES_BASE: every check runs" "$ALL" "$ran"; reason "GATES_BASE" "GATES_BASE"
+
+# a commit that changes what decides the verdict is never judged by the run
+echo x >scripts/land-extra; G add -A; G commit -q -m "land edit"; FAKE_RUNS=$(runs completed success)
+gates --covered-by-lane-run; expect "self-certifying: scripts/land-*: every check runs" "$ALL" "$ran"; reason "scripts/land-extra" "land-*"
+G reset -q --hard HEAD~1; echo y >scripts/gates-extra; G add -A; G commit -q -m "gates-extra"; FAKE_RUNS=$(runs completed success)
+gates --covered-by-lane-run; expect "self-certifying: scripts/gates-*: every check runs" "$ALL" "$ran"; reason "scripts/gates-extra" "gates-*"
+G reset -q --hard HEAD~1; FAKE_RUNS=$(runs completed success)
+gates --covered-by-lane-run; expect "after dropping those commits: green again" "local-a local-b " "$ran"
+
+# main moves: stale, every check runs
+G checkout -q -b mv origin/main; mkdir -p misc; echo m >misc/mover; G add -A; G commit -q -m mover; G push -q origin mv:main; G checkout -q lane
+gates --covered-by-lane-run; expect "stale (main moved): every check runs" "$ALL" "$ran"; reason "stale" "stale"
+
+# --ci: only the portable checks, and only when HEAD contains origin/main after a fetch
+gates --ci; expect "--ci on a lane that lacks main's new commit: refuses" 1 $rc; expect "--ci refusing runs nothing" "" "$ran"
+case "$out" in *"--ci refuses: HEAD does not contain origin/main"*) ok "--ci names the reason";; *) bad "--ci reason" "$out";; esac
+G rebase -q origin/main; FAKE_RUNS=$(runs completed success)
+gates --ci; expect "--ci on a rebased lane: only the portable checks run" "portable-a portable-b skipping " "$ran"; expect "--ci: exit 0" 0 $rc
+case "$out" in *"--ci did not run 2 local-only checks"*) ok "--ci says what it left";; *) bad "--ci count" "$out";; esac
+# a portable check that SKIPS checked nothing: under --ci that is a failure, elsewhere it is not
+FIXTURE_SKIP=1 gates --ci; expect "--ci: a portable check that skips fails the run" 1 $rc
+case "$out" in *"FAIL: scripts/check-skipping"*"skipped under --ci"*) ok "--ci names the skipping check";; *) bad "--ci skip message" "$out";; esac
+FIXTURE_SKIP=1 gates; expect "no flag: a skip is not a failure" 0 $rc
+FIXTURE_SKIP=1 gates --covered-by-lane-run; expect "covered: the skip line does not matter" 0 $rc
+GATES_BASE=HEAD gates --ci; expect "--ci with GATES_BASE refuses" 1 $rc; expect "--ci with GATES_BASE runs nothing" "" "$ran"
+mv "$O" "$O.gone"; gates --ci; expect "--ci with origin unreachable refuses" 1 $rc; expect "--ci unreachable runs nothing" "" "$ran"
+case "$out" in *"cannot fetch origin main"*) ok "--ci prints the fetch error";; *) bad "--ci fetch error" "$out";; esac
+mv "$O.gone" "$O"
+SH=$T/shallow; git clone -q --depth 1 "file://$O" "$SH" 2>/dev/null; mkdir -p "$SH/scripts"; cp "$R"/scripts/check-* "$SH/scripts/"
+LOG=$T/ran; : >"$LOG"; export LOG; out=$(cd "$SH" && bash "$S/gates" --ci 2>&1); rc=$?
+expect "--ci on a shallow clone refuses" 1 $rc; case "$out" in *"shallow"*) ok "--ci names the shallow clone";; *) bad "shallow reason" "$out";; esac
+
+# no flag stands in for the run
+gates --lane-evidence "$T/x"; expect "--lane-evidence is gone: usage, exit 2" 2 $rc
+gates --nonsense; expect "an unknown flag: exit 2" 2 $rc
+gates --ci --covered-by-lane-run; expect "two modes: exit 2" 2 $rc
+
+echo "selftest-gates-covered: $pass passed, $failn failed"
+[ "$failn" = 0 ]
