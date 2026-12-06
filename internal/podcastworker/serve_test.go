@@ -428,3 +428,89 @@ func TestD4_TheWorkDirIsBoundedAndSweptAndOnlyTheWorkersOwnIsTouched(t *testing.
 		t.Fatalf("D4: free space line = %q", line)
 	}
 }
+
+// The unit is killed from outside (the kernel's out-of-memory kill at the
+// unit's memory ceiling, a power loss): the process dies without running
+// anything, and the in-memory skip table dies with it, so the same episode is
+// the first one tried again, and is killed again, at every restart. Written
+// first (2026-12-06):
+//
+//	S6. a marker left by a run that died mid-episode makes the next start skip
+//	    that episode for a growing time, and the others go on;
+//	S7. the skip grows with the number of kills in a row, and the marker of the
+//	    retry carries the count;
+//	S8. a finished episode, an ordinary failure and a graceful stop (SIGTERM)
+//	    leave no marker, so they are not counted as kills.
+func writeMarker(t *testing.T, path, id string, kills int) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"episode_id":%q,"kills":%d}`, id, kills)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestS6_AnEpisodeThatKilledTheLastRunIsSkippedAndTheRestGoOn(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "in-flight.json")
+	writeMarker(t, marker, "a", 0)
+	b := &fakeBackend{pending: []PendingEpisode{ep("a"), ep("b")}}
+	e := &fakeEngine{}
+	_, logs := runServe(t, b, e, 1, ServeConfig{KillMarkerPath: marker, FailBackoff: time.Hour})
+	if strings.Join(e.order, ",") != "u-b" || strings.Join(b.put, ",") != "b" {
+		t.Fatalf("S6: tried %v stored %v", e.order, b.put)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "died while transcribing episode a") {
+		t.Fatalf("S6: the log does not say it: %v", logs)
+	}
+}
+
+func TestS7_TheSkipGrowsWithKillsInARowAndTheRetryCarriesTheCount(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "in-flight.json")
+	writeMarker(t, marker, "a", 1) // killed once before; this start is the second
+	b := &fakeBackend{pending: []PendingEpisode{ep("a")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clk := &clock{t: time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)}
+	start := clk.now()
+	var inFlight string
+	var triedAfter time.Duration
+	e := &fakeEngine{onRun: func(string) {
+		raw, _ := os.ReadFile(marker)
+		inFlight = string(raw)
+		triedAfter = clk.now().Sub(start)
+		cancel()
+	}}
+	cfg := ServeConfig{KillMarkerPath: marker, FailBackoff: time.Hour, MinIdle: time.Hour, MaxIdle: time.Hour, Now: clk.now,
+		Logf:  func(string, ...any) {},
+		Sleep: func(_ context.Context, d time.Duration) { clk.advance(d) }}
+	_ = Serve(ctx, b, e, cfg)
+	// the second kill in a row skips for FailBackoff<<1 = 2 h
+	if triedAfter < 2*time.Hour {
+		t.Fatalf("S7: retried after %v, inside the 2 h skip", triedAfter)
+	}
+	if !strings.Contains(inFlight, `"episode_id":"a"`) || !strings.Contains(inFlight, `"kills":2`) {
+		t.Fatalf("S7: the marker during the retry is %q", inFlight)
+	}
+}
+
+func TestS8_OnlyADeathLeavesAMarker(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "in-flight.json")
+	b := &fakeBackend{pending: []PendingEpisode{ep("a"), ep("bad")}}
+	e := &fakeEngine{fail: map[string]error{"u-bad": errors.New("403")}}
+	runServe(t, b, e, 1, ServeConfig{KillMarkerPath: marker})
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("S8: a finished episode and an ordinary failure left a marker (%v)", err)
+	}
+	// a graceful stop in the middle of an episode
+	b2 := &fakeBackend{pending: []PendingEpisode{ep("c")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	e2 := &fakeEngine{onRun: func(string) {
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("S8: no marker while the episode runs: %v", err)
+		}
+		cancel()
+	}}
+	_ = Serve(ctx, b2, e2, ServeConfig{KillMarkerPath: marker, Sleep: func(context.Context, time.Duration) {}, Logf: func(string, ...any) {}})
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("S8: a graceful stop left a marker (%v)", err)
+	}
+}

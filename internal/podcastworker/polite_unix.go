@@ -3,9 +3,9 @@
 package podcastworker
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"syscall"
 )
 
@@ -22,12 +22,12 @@ func BeAPoliteNeighbour() []error {
 	if err := syscall.Setpriority(syscall.PRIO_PROCESS, 0, 19); err != nil {
 		problems = append(problems, fmt.Errorf("nice 19: %w", err))
 	}
-	if path, err := exec.LookPath("ionice"); err == nil {
-		if out, err := exec.Command(path, "-c", "3", "-p", fmt.Sprint(os.Getpid())).CombinedOutput(); err != nil {
-			problems = append(problems, fmt.Errorf("ionice idle class: %v: %s", err, tail(out)))
+	// ionice is a decoder-side tool: a process that cannot run one (the feeds
+	// process) leaves the I/O class to its unit (IOSchedulingClass=idle).
+	if ExecRun != nil {
+		if _, se, err := runDecoder(context.Background(), "ionice", "-c", "3", "-p", fmt.Sprint(os.Getpid())); err != nil {
+			problems = append(problems, fmt.Errorf("ionice idle class: %v: %s", err, tail(se)))
 		}
-	} else {
-		problems = append(problems, fmt.Errorf("ionice not found; the I/O class stays as it was"))
 	}
 	return problems
 }
