@@ -159,7 +159,7 @@ A commit subject ends with its class and rollback, for example
   and review. Builders work in their own worktrees; a push to a `lane/<name>`
   branch runs CI on GitHub Actions with no deploy, and that is where a
   builder's full suite runs (owner, 2026-12-01: "I don't want GitHub actions
-  behind a flag"). The build VM (`ssh choir-agents`) is a fallback. Never `pkill`; kill only your own PIDs.
+  behind a flag"). The build VM was removed on 2026-12-06 (owner); builders compile on the Mac in their lanes. Never `pkill`; kill only your own PIDs.
 - Panels for decisions:
   [skills/agentic-consensus](skills/agentic-consensus/SKILL.md). While
   blocked on CI or a deploy, use the time for a big-picture review.
