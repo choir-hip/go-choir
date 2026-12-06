@@ -1085,29 +1085,11 @@ result is recorded here in place of that draft.
    The cap is set before the slot exists (the tunnel change already sets
    `max_slot_wal_keep_size`), and the slot's state is alerted on.
 
-**What is built now: the standby, with no switch.** This is the part that
-makes a loss of Node B survivable, and none of the findings above stand in
-its way.
-
-- The database streams to Node A through a capped, named slot; the base
-  backup goes through the fence once, watched (the first load of those
-  rules on a host).
-- Every tree of home's state is copied to Node A on a timer by one unit
-  that holds a lock: the inventory first (read from the units' state
-  directories and the code, not from memory), then a pull as a user that
-  can only read, with deletes for the tape tree behind a sentinel check,
-  never in place, with owners mapped.
-- Home's keys are copied once, host to host, and a check compares every
-  file's content, owner and mode.
-- Node A reads its lags (bytes of WAL behind and whether the slot is
-  active; the age of the last complete pass of each tree) and alerts
-  through the host alerts.
-- The proof is a restore rehearsal on Node A that touches nothing live: a
-  second PostgreSQL started from a snapshot of the standby's data on
-  another port, promoted there, and home's services' own readers run
-  against it and the copied trees (the tape's record count against home's,
-  a sign-in file, a mail key). That is the count that says the copy is
-  usable, without a switch.
+**What is built now: the standby, with no switch.** Home's durable state
+moves into one btrfs subvolume and the standby is that subvolume's
+snapshots, shipped to Node A. The specification is the next section. It
+makes a loss of Node B survivable with at most one pass lost, and none of
+the findings above stand in its way.
 
 **What waits for its own design round.** The planned switch needs, first:
 the guard of `adopt-home` for a home that keeps its computers; a built
@@ -1117,99 +1099,121 @@ order above. Until then, losing Node B means a restore on Node A from the
 standby by hand, with up to the lag lost, and that is already far better
 than the restore from backups it replaces.
 
-### The standby's copy, from an inventory of home's state (2026-12-06)
+### The standby: one state subvolume, shipped as snapshots (2026-12-06)
 
-Measured on Node B and read in the code the same day. Everything is under
-`/var/lib/go-choir` on one btrfs subvolume (`@`, which is also `/`).
+Three design rounds went to both review seats before any build. The first
+two forms (a switch drill; then an rsync pull beside a streamed database)
+were sent back: a streaming standby cannot be rewound to the files, a
+mutable mirror has no last complete version, and a snapshot of the root
+pins and exposes far more than state. The third frame was accepted as the
+right shape with the conditions written in below.
 
-| What | Size | How it is written | How it is copied |
-| --- | --- | --- | --- |
-| PostgreSQL, one cluster (`control`, `graph`), no unlogged tables, no archiving | 53 GiB, about 9 GB of WAL a day | | streaming replication through a capped slot |
-| `platform-artifacts/tape-seg` | 137 GiB | append with fsync; sealed segments immutable; repack and purge delete; `*.compact-*` temporaries | with delete, behind a sentinel |
-| `platform-artifacts/sha256/{file-cas-chunks,file-cas-roots,og,platform-update}` and the legacy loose tape files | 49 GiB | immutable, temp then rename (`*.tmp-*`); a collector deletes | with delete, behind a sentinel |
-| `platform-artifacts/capture-bodies` and the other immutable trees (flat text files, sweep archive, computer inputs, checkpoints, the collector's log) | 55 GiB | immutable, temp then rename (`.body-*`) | no delete |
-| `platform-artifacts/capture-fts` | 1.4 GiB | SQLite rewritten in place | not copied: corpusd rebuilds it |
-| `auth/auth.db`, `mail/mail.db`, `mail/users/*/mail.db`, the account-deletion ledger | 30 MiB | SQLite in WAL mode | from the snapshot, database with its WAL; the ledger after the database |
-| mail attachments; the gateway's receipts, identities and two spend files; front-importance scores and call records; the registry of computers (`vm-state/ownerships.json`), move receipts, the destructive-act log, the stop floors and recovery conditions | 1.1 GiB | append, or temp then rename | plain copy, temporaries excluded |
-| keys and credentials: `secrets/` (26 files), `auth-signing/`, `unit-env/` and the env files beside it, the three key files inside `platform-artifacts` | kilobytes | written once; eleven are generated if missing | once, host to host, by hand; then a check of content, owner and mode at every pass. Never generated on the standby |
+**The frame.** A read-only snapshot of one subvolume that holds the
+database's data directory and every state tree is one instant of all of
+it: the database as after a power cut, which it recovers from, and exactly
+the files that existed then. Nothing is paired or rewound. The database is
+not streamed in this build, no slot is created, and the tunnel's database
+option stays unset.
 
-Not copied: the computers' images and jail, the tunnel key, the backup's
-keys and cache, the machine id, the web server's certificate store, deploy
-output, guest releases, caches and logs, and the legacy trees no unit
-writes.
+**What `state` holds** (measured on Node B, 2026-12-06; about 297 GiB,
+about 17 GB a day rewritten):
 
-About 297 GiB in all; about 8 GB of files and 9 GB of WAL change a day.
+| Tree | Size | Note |
+| --- | --- | --- |
+| PostgreSQL's data directory, one cluster (`control`, `graph`) | 53 GiB | no unlogged tables; `full_page_writes` and `fsync` on |
+| the file store (`platform-artifacts`: tape segments 137, objects 52, capture bodies 52) | 244 GiB | its full-text index and three key files move out of it (below) |
+| sign-in (`auth`), mail, the gateway's receipts, identities and spend files, front-importance | 1.1 GiB | SQLite in WAL mode among them |
+| the controller's registry of computers, move receipts, destructive-act log, stop floors, recovery conditions | megabytes | the controller writes them in `state` directly; no mirror step |
 
-**The copy, after a second review (same day).** A first form (a snapshot
-of the whole root subvolume, pulled tree by tree with rsync, the database
-streamed beside it and rewound to the files' position at a restore) went
-to both seats and was sent back. A streaming standby cannot be rewound;
-"the database no later than the files" is right for creates and wrong for
-deletes; one mutable mirror has no last complete version; a snapshot of
-the root pins and exposes far more than state; and owner, mode, link and
-delete semantics over rsync each needed their own rule. One change of
-frame answers all of them:
+Outside `state`, and never sent: the computers' images and jail, guest
+releases, deploy output, caches, logs, the full-text index (rebuilt by
+corpusd), the tunnel key, the backup's keys, the machine id, the web
+server's certificates, and every key and credential (`secrets/`,
+`auth-signing/`, `unit-env/` and the env files, and the three key files
+now inside the file store, which move beside the other keys).
 
-**Home's durable state lives in one btrfs subvolume, and the standby is
-that subvolume's snapshots, shipped.**
+**Layout on Node B.** `state` is mounted at one path of its own and each
+service is pointed at its directory there; no per-tree bind mounts, so a
+temporary file and its target are always on one mount. Every unit, timer
+and socket that reads or writes state requires that mount, and a missing
+mount is a failed start, never an empty directory.
 
-- On Node B a subvolume `state` holds PostgreSQL's data directory and the
-  state trees of the table (the file store, sign-in, mail, the gateway's
-  files, front-importance, and a small directory the controller's five
-  small files are mirrored into). The old paths are bind mounts of it.
-  Images, the jail, releases, caches, logs, the tunnel key and `secrets/`
-  stay outside.
-- A read-only snapshot of `state` is one instant of everything: the
-  database as after a power cut, which it recovers from by design, and
-  exactly the files that existed at that instant. There is no pairing to
-  compute and nothing to rewind.
-- Each pass, Node A asks for a snapshot and receives it with
-  `btrfs send` (incremental against the last one both hosts hold) into
-  `btrfs receive`. The result on Node A is a read-only snapshot, complete
-  or absent, with owners, modes, links, sparseness and deletions exactly
-  as on home, and no walk over a million files. Node A keeps the last
-  several (hourly for a day, daily for a week): a bad deploy or a dropped
-  table on home does not destroy the copy.
-- The database is not streamed in this build. The loss at an unplanned
-  failure is the pass interval (fifteen minutes) plus the send; a planned
-  switch later ends with one last send with writers stopped, which loses
-  nothing. Streaming can be added for a smaller loss; the tunnel change
-  already carries it.
+**Standing conditions, asserted before every snapshot** (each is true
+today; each would break the frame silently): no file or directory under
+`state` has copy-on-write turned off; `state` contains no nested
+subvolume and no mount; the filesystem has no automatic defragmentation
+and no quota groups; no defragment or balance job is scheduled. A failed
+assertion fails the pass and alerts.
 
-**What protects home.**
+**One pass** (a timer on Node A every fifteen minutes; one at a time):
 
-- The send is one forced command for one key, admitted from Node A's
-  tunnel address only, with no argument; the stream is read by root on
-  Node A into a directory only root reads. A second forced command prints
-  the list of snapshots. Nothing on Node A can name a path on home.
-- Node B keeps one snapshot (the parent of the next send). It pins only
-  what `state` rewrote since. A reaper on Node B drops it when free space
-  nears the floor or it is a day old, whatever Node A is doing; the next
-  pass is then a full send, and that is alerted.
-- The stream is rate-limited below the uplink the public site needs, and
-  the unit has a time limit and keepalives.
-- Keys: `secrets/`, `auth-signing/` and the env files are copied once by
-  hand, host to host, and a manifest of name, checksum, owner and mode
-  (printed by a third forced command; no content) is compared every pass.
-  A mismatch fails the pass.
+1. Node A sweeps its staging directory of any incomplete receive, checks
+   its own free space against the size of a full send, and reads the
+   identifier of its newest complete snapshot.
+2. Node A calls Node B's send command with that identifier. Node B, under
+   a lock the reaper also takes, checks the conditions and its free space,
+   takes a new read-only snapshot, and sends it incrementally against the
+   named parent if it still holds it, else in full. It sends compressed
+   extents as they are, rate-limited, with no time limit on the unit and a
+   stall detector in its place.
+3. Node A receives into staging. The snapshot joins the complete set only
+   when the receive exits zero, the subvolume is read-only and carries the
+   sender's identifier.
+4. Node A confirms. Only then does Node B drop its older snapshot. Node B
+   never holds more than two: the last confirmed and the one in flight.
+5. Node A compares the key manifest and prunes its own set (six
+   four-hourly and three daily; the budget is state, one full send in
+   staging, the kept changes and one rehearsal, inside what Node A has
+   free with its computers' growth counted).
 
-**The one-time move on Node B** (red, a window of about fifteen minutes
-with home down, on the owner's word): stop home's services and
-PostgreSQL; create the subvolume; copy each tree into it by reflink (no
-second copy of the data); compare names, sizes and counts; put the bind
-mounts in place by the same deploy; start; the old directories are
-removed only after a day. The way back is to remove the mounts and start
-on the old directories, which nothing has touched.
+**The commands on Node B.** Three keys, each `restrict`ed, admitted from
+Node A's tunnel address only, each bound to one program that is not a
+shell: send (one argument, checked as a snapshot identifier Node B itself
+issued), confirm (the same), and the key manifest (none; names,
+checksums, owners and modes, no content, symlinks refused). No argument
+names a path. The reaper on Node B drops a confirmed snapshot when free
+space nears the floor, never the one in flight; a day without a confirmed
+pass is alerted, and the next pass is then a full send.
 
-**What proves the copy** (on Node A, touching nothing live, after each
-day's last pass and on demand): a writable snapshot of the newest
-received one; PostgreSQL started on it on another port in a network
-namespace with no route out; it must recover and pass `pg_amcheck`; every
-SQLite file must pass its integrity check; every tape segment and object
-the rows name must be present with its recorded size; the count of
-missing things is the result, and zero is the pass. Services are not
-started in the rehearsal.
+**User and group numbers** of every owner in `state` are pinned to the
+same values on both hosts, and the manifest compares numbers, not names.
 
-**Lag readings on Node A**, alerted when over forty-five minutes: the age
-of the newest complete received snapshot; the key manifest's last result;
-the rehearsal's last result and age.
+**The one-time move on Node B** (red; a window with home down, on the
+owner's word, rehearsed first on a copy). Before the window: assert the
+standing conditions, that every tree is on the one filesystem, that no
+hard link crosses the boundary, and compute the metadata the reflink copy
+needs against free space. In the window: stop and mask every home
+service, timer and socket and PostgreSQL; create `state`; copy each tree
+into it by reflink, which fails loudly and is never replaced by a plain
+copy; compare a full manifest (names, sizes, modes, owners, link counts);
+deploy the configuration that points services at `state`; start. The way
+back, until the old directories are removed, is the previous
+configuration generation, which reads the old directories; anything
+written to `state` since is then lost, so the window ends with a check
+and the old directories are kept only until the first confirmed pass and
+rehearsal.
+
+**What proves the copy** (on Node A, touching nothing live, daily and on
+demand): a writable snapshot of the newest complete one; the leftover
+process file removed; PostgreSQL started on it on another port in a
+network namespace with no route out, with the keys mounted read-only; it
+must recover; a time-boxed structure check of the database; every SQLite
+file's integrity check; every tape segment and object the rows name
+present with its recorded size, and no segment present that no row
+names; corpusd's own reader run over a sample of the tape. The result
+names the snapshot's identifier. Zero missing is the pass. No service is
+started, and nothing in the rehearsal can create a key.
+
+**Readings on Node A**: whether a send is in progress and since when,
+and its bytes (alert on no progress, not on age, since a full send takes
+hours); the age of the newest complete snapshot when none is in progress
+(alert over forty-five minutes); the manifest's and the rehearsal's last
+results.
+
+**Not claimed.** The kept snapshots on Node A protect the copy from a bad
+change on home; there is no command yet that sends one back. A restore of
+home from Node A is a runbook to be written with the first rehearsal, and
+it includes the half outside `state` (keys, configuration, the deployed
+code's version). If streaming is added later, the data directory stays in
+`state`: a snapshot is the base and the stream is the log, and the slot
+must exist before that base.
