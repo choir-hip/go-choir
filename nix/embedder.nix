@@ -183,6 +183,9 @@ let
     };
 in
 {
+  # Only a home runs it (choirSite.isHome, nix/choir-site.nix): importing this file
+  # on a host in its site form defines nothing.
+  config = lib.mkIf config.choirSite.isHome {
   # Bulk: documents (the worker, the import). Guests win: a low weight and a
   # low priority under CPU contention. Four threads: a size, not a limit.
   systemd.services.go-choir-embedder = mkEmbedderUnit {
@@ -252,5 +255,6 @@ in
     # downloaded again every few seconds.
     oomScoreAdjust = 300;
     restartSec = 30;
+  };
   };
 }

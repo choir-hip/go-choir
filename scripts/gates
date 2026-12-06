@@ -285,6 +285,11 @@ run bash scripts/updater-prune-unit-nix-test.sh
 # environment, a site's vmctl over the tunnel) on the evaluated systems; needs nix and python3
 gate_tag serial
 run python3 -I scripts/test-home-instruction-eval.sh
+# what home's module does on a host that is not home, what a home must say, and the edge table
+# against the real Caddy text, on the evaluated systems; needs nix and python3, and fails (not
+# skips) without them
+gate_tag serial
+run python3 -I scripts/test-home-role-eval.py
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).

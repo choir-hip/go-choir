@@ -388,7 +388,13 @@ in
         }
         {
           assertion = db.role == "none" || config.services.postgresql.enable;
-          message = "choirSeam.databasePeer.role is set but PostgreSQL is not enabled on this host (import nix/postgresql.nix).";
+          message = "choirSeam.databasePeer.role is set but PostgreSQL is not enabled on this host (import nix/postgresql.nix; the seam turns the database on for a standby site by itself).";
+        }
+        {
+          # onSite is the seam's to set, from the role. Setting it by hand on a
+          # site with no standby role would run a database with no peer.
+          assertion = isHome || !config.choirPostgres.onSite || db.role == "standby";
+          message = "choirPostgres.onSite is true on a host that is not home, but choirSeam.databasePeer.role is \"${db.role}\": only a standby site runs a database, and the seam sets onSite from the role; do not set it by hand.";
         }
         {
           assertion = !(isHome && cfg.vmctlOverTunnel);
@@ -635,6 +641,12 @@ in
     # Both roles carry the replication settings: a standby must have settings at
     # least those of its primary, and a promoted standby is a primary with no
     # rebuild. Only a primary listens on the tunnel and admits the peer.
+    # A site runs nix/postgresql.nix's cluster exactly when it is the standby:
+    # the seam derives the flag from the role so that nobody has to remember it.
+    # mkDefault, so a hand-set value reaches the assertion above, not a conflict.
+    {
+      choirPostgres.onSite = lib.mkDefault (!isHome && db.role == "standby");
+    }
     (lib.mkIf (db.role != "none") {
       services.postgresql.settings = {
         wal_level = "replica";

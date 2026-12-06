@@ -7,6 +7,19 @@
 { lib, ... }:
 {
   options.choirPostgres = {
+    onSite = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether this host runs the PostgreSQL cluster of nix/postgresql.nix
+        although it is not home: a standby of home's database on a site.
+        A home always runs it; a host that is not home and merely imports the
+        home module does not. The seam (nix/choir-site-seam.nix) sets this from
+        the role: true exactly when choirSeam.databasePeer.role is "standby" on
+        a host that is not home. Do not set it by hand: an assertion refuses a
+        non-home host that has it true without that role.
+      '';
+    };
     extraListenAddresses = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

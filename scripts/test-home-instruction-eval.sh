@@ -144,7 +144,7 @@ drop = 'iifname != { "wg-choir", "lo" } ip daddr 10.66.0.2 tcp dport 8093 drop'
 check("S3 on: every other interface is dropped at the vmctl address, ahead of the host firewall", drop in on["table"] and on["table"].index(drop) < on["table"].index('iifname "wg-choir" ct state'), on["table"])
 check("S3 on: nothing else from the tunnel but replies", len([l for l in on["table"].splitlines() if 'iifname "wg-choir"' in l and l.rstrip().endswith("accept")]) == 2, on["table"])
 # ---- the second half: home on either firewall, and the database for a peer ----
-def host(home, nft, role="none", pw=True, pg=True):
+def host(home, nft, role="none", pw=True, pg=True, force_onsite=False):
     return r"""
 let
   flake = builtins.getFlake "path:ROOT";
@@ -158,6 +158,7 @@ let
       choirSeam.peerPublicAddress = "192.0.2.9";
       choirSeam.databasePeer = { role = "@ROLE@"; replicationPasswordFile = @PW@; };
       networking.nftables.enable = @NFT@; networking.firewall.enable = true;
+      @FORCE@
     }) ];
   };
   c = sys.config;
@@ -172,7 +173,10 @@ in {
   listen = c.services.postgresql.settings.listen_addresses or null;
   settings = c.services.postgresql.settings;
   hba = c.services.postgresql.authentication;
-  rolesScript = c.systemd.services.go-choir-postgresql-roles.script or "";
+  pgEnable = c.services.postgresql.enable;
+  hasRoles = c.systemd.services ? go-choir-postgresql-roles;
+  hasPgUnit = c.systemd.services ? postgresql;
+  rolesScript = (c.systemd.services.go-choir-postgresql-roles or { }).script or "";
   pgAfter = (c.systemd.services.postgresql or { }).after or [ ];
   wgRequires = c.systemd.services."wireguard-wg-choir".requires;
   dbFence = if c.systemd.services ? go-choir-tunnel-db-fence then (let u = c.systemd.services.go-choir-tunnel-db-fence; in {
@@ -184,7 +188,7 @@ in {
 }""".replace("@HOME@", "true" if home else "false").replace("@SITEID@", "null" if home else '"node-a"') \
     .replace("@TAIL@", "[ ]" if home else '[ "VMCTL_PORT=8093" ]').replace("@ROLE@", role) \
     .replace("@PW@", '"/run/secrets/replication-pw"' if pw else "null").replace("@NFT@", "true" if nft else "false") \
-    .replace("@PGMOD@", "ROOT/nix/postgresql.nix" if pg else "")
+    .replace("@PGMOD@", "ROOT/nix/postgresql.nix" if pg else "").replace("@FORCE@", "choirPostgres.onSite = true;" if force_onsite else "")
 
 ING = "{ 18082,18083,18084,18086,18087 }"
 ING_DB = "{ 18082,18083,18084,18086,18087,5432 }"
@@ -197,6 +201,13 @@ def nodb(h, name):
     check(name + ": PostgreSQL listens on loopback only, no replication line, settings or guard",
           h["listen"] == "127.0.0.1" and "replicat" not in h["hba"] and not any(k in h["settings"] for k in SETS)
           and "pg_is_in_recovery" not in h["rolesScript"] and "replicator" not in h["rolesScript"], str((h["listen"], h["hba"])))
+
+def nodb_site(h, name):
+    # A site with no standby role has no database at all, though it imports nix/postgresql.nix.
+    check(name + ": PostgreSQL is not enabled, no server unit, no roles unit", h["pgEnable"] is False and h["hasPgUnit"] is False and h["hasRoles"] is False, str((h["pgEnable"], h["hasPgUnit"], h["hasRoles"])))
+    check(name + ": no 5432 in any rule, no listen address, no replication line or setting, no guard",
+          "5432" not in h["input"] + h["table"] + h["fwExtra"] and "5432" not in h["ports"] and h["listen"] is None
+          and "replicat" not in h["hba"] and not any(k in h["settings"] for k in SETS) and h["rolesScript"] == "", str((h["listen"], h["hba"])))
 
 # F1 home on nftables, role none
 hn = ev(host(True, True))
@@ -215,12 +226,12 @@ nodb(hn, "F3 home nft none")
 # a site on nftables, no database peer: no prerouting chain, no home rule
 sn = ev(host(False, True))
 check("F3 site nft none: no ingress rule, no prerouting chain (what it was)", sn["failed"] == [] and "prerouting" not in sn["table"] and "18082" not in sn["input"] + sn["table"] and sn["ports"] == "", str(sn["failed"]))
-nodb(sn, "F3 site nft none")
+nodb_site(sn, "F3 site nft none")
 # F2 / F3 on iptables
 si = ev(host(False, False))
 check("F2 a site on iptables evaluates", si["failed"] == [], str(si["failed"]))
 check("F2 site iptables: no nft table, no extra firewall command, nothing for the peer to reach", si["hasTable"] is False and "go-choir-tunnel" not in si["fwExtra"] and si["ports"] == "", str((si["hasTable"], si["ports"])))
-nodb(si, "F3 site iptables none")
+nodb_site(si, "F3 site iptables none")
 hi = ev(host(True, False))
 check("F3 home iptables none: ingress ports for the rules unit, no extra firewall command, no table",
       hi["failed"] == [] and hi["ports"] == "18082,18083,18084,18086,18087" and "go-choir-tunnel" not in hi["fwExtra"] and hi["hasTable"] is False, str(hi["ports"]))
@@ -265,6 +276,7 @@ check("F6 standby nft evaluates (no password file needed)", sb["failed"] == [], 
 check("F6 standby nft: no listen address, no hba line, no 5432 in any rule", sb["listen"] == "127.0.0.1" and "replicat" not in sb["hba"] and "5432" not in sb["input"] + sb["table"] + sb["ports"], str((sb["listen"], sb["hba"])))
 check("F6 standby: the replication settings and the guard are there, the replication role is not made",
       sb["settings"].get("wal_level") == "replica" and sb["settings"].get("hot_standby") == "on" and "pg_is_in_recovery" in sb["rolesScript"] and "replicator" not in sb["rolesScript"], str(sb["settings"]))
+check("F6 standby: the seam turned the database on by itself (nothing set onSite): enabled, server and roles units exist", sb["pgEnable"] is True and sb["hasPgUnit"] is True and sb["hasRoles"] is True, str((sb["pgEnable"], sb["hasRoles"])))
 check("F6 standby: the server does not wait for the tunnel", "wireguard-wg-choir.service" not in sb["pgAfter"])
 # F5 primary on iptables (home, as Node B is today), F6 standby on iptables
 pi = ev(host(True, False, "primary"))
@@ -309,6 +321,7 @@ check("F5 primary iptables: no nft table", pi["hasTable"] is False)
 sbi = ev(host(False, False, "standby", pw=False))
 check("F6 standby iptables: no listen address, no hba line, no rule, no firewall command",
       sbi["listen"] == "127.0.0.1" and "replicat" not in sbi["hba"] and sbi["ports"] == "" and "go-choir-tunnel" not in sbi["fwExtra"] and "5432" not in sbi["fwExtra"] and sbi["hasTable"] is False, str((sbi["listen"], sbi["hba"], sbi["ports"])))
+check("F6 standby iptables: enabled by the seam, the roles unit exists", sbi["pgEnable"] is True and sbi["hasRoles"] is True)
 check("F6 standby iptables: the replication settings and the guard are there", sbi["settings"].get("hot_standby") == "on" and "pg_is_in_recovery" in sbi["rolesScript"])
 check("F3/F6 no database fence unit unless this host is a primary on iptables", not any(h["dbFence"]["up"] for h in (hn, sn, si, hi, sb, sbi, pn)))
 check("F8 no check unit on a standby or with no peer database", not any(h["listenCheck"]["up"] or h["listenCheck"]["timer"] for h in (hn, sn, si, hi, sb, sbi)))
@@ -321,6 +334,11 @@ check("F10 a home with role standby is refused", any("coherent" in m for m in hs
 sp = ev(host(False, True, "primary"))
 check("F10 a site with role primary is refused", any("coherent" in m for m in sp["failed"]), str(sp["failed"]))
 check("F10 home primary and site standby are coherent", pn["failed"] == [] and sb["failed"] == [])
+fo = ev(host(False, True, "none", force_onsite=True))
+check("F11 a site with no standby role and onSite set by hand is refused, with the pinned message",
+      any(m.startswith('choirPostgres.onSite is true on a host that is not home, but choirSeam.databasePeer.role is "none": only a standby site runs a database') for m in fo["failed"]), str(fo["failed"]))
+fh = ev(host(True, True, "none", force_onsite=True))
+check("F11 onSite on a home is harmless (a home runs the database anyway)", fh["failed"] == [], str(fh["failed"]))
 check("F7 a primary with no password file is refused", any("replicationPasswordFile" in m for m in np_["failed"]), str(np_["failed"]))
 
 
