@@ -1,0 +1,269 @@
+---
+definition_version: 7
+readiness: drafted
+authority: 'the owner, 2026-12-06 UTC: "we should think about running services on node a, db replication, and how to have more resilient and efficient infra that can survive either machine going down"; "I want to get the infra to a solid state before returning to the app"; "Yes, we should add multihost mission to the campaign". Earlier, 2026-12-02: "Yes multihost goes before app work"; 2026-12-05: "once we get the move from node b to a and back valid, we should be running from node-a, and we should figure out the load balancing config correctly".'
+review:
+  reviewer: none (drafted; it is reviewed before it authorises red work beyond the stations the owner's own words already cover)
+  frozen_ref: none
+  verdict: none
+  evidence_ref: none
+start:
+  captured_at: 2026-12-06T02:10Z
+  source:
+    canonical_ref: origin/main d9bf7f3b2
+    deploy_identity: home (Node B) and the site (Node A) both on 6b8320444; d9bf7f3b2 changed only the workflow and was not deployed
+  what_is_true_now:
+  - 'Node A is enrolled as site node-a and runs five computers (the owner''s primary, two accounts of 2026-11-25, the drill account''s and the second test account''s). The paper and every home service (sign-in, the proxy, the tape, PostgreSQL, the model gateway, mail) are on Node B.'
+  - 'Built and proved on staging on 2026-12-05 and 2026-12-06: the cold move in both directions; restart in place; home''s watcher restarting a computer that died on the site; a new release delivered in place to an idle computer; the image checksum on several cores (24 to 29 s for 32 GiB, was 158 to 209 s). The copy step is now the long one: 297 and 355 s for 32 GiB.'
+  - 'Landed and not yet proved: the deploy job''s last step, by which Node A follows a deploy to home (claim 20261206T0020Z). The service it starts was run by hand once and switched Node A in about 95 s.'
+  - 'If Node B is lost, everything is down, the computers on Node A included: they cannot append to the tape, call a model or check a session. If Node A is lost, its computers are down until the owner declares it lost; the rebuild on Node B from the tape and the file store is designed and has never been drilled.'
+  - 'Sessions and mail are files on Node B, not rows in PostgreSQL (docs/design/multi-host-2026-12-02.md, station H1). Node B''s own computers reach home''s services directly, not through the relay Node A''s use (station H0).'
+  - 'The paper''s image: 128 GiB, about 82 GiB allocated. Two samples on 2026-12-05 found about 6 percent of its non-empty 64 KiB blocks changed in ten minutes, and two thirds of its 32 MiB pieces; what writes is not explained (docs/problems/the-papers-disk-changes-faster-than-explained-2026-12-05.md).'
+  - 'Disk, read 2026-12-06: Node B 102 GiB free after the owner approved deleting the moved computers'' old images. Node A 329 GiB free of 952 after a nix collection freed 119; it holds 193 GiB of Node B''s backups, 149 GiB of the agents and runner VMs, 28 guest releases (61 GiB) with no retention job, and about 83 GiB of old images of the two test computers.'
+  - 'Nothing fails over by itself and nothing can: two hosts cannot tell a dead peer from a cut link (design, section 2.4).'
+  - 'The OVH load balancer does no useful work; the owner accepted the recommendation to cancel it, and cancelling is the owner''s act.'
+  worktrees:
+  - path: the primary checkout
+    status: clean
+    class: user_wip
+    owner: the owner
+    touch: forbidden
+    recovery: leave in place
+  - path: .lane/trees/inbox-notes
+    status: clean
+    class: goal_candidate
+    owner: the lead of this session
+    touch: goal_owned
+    recovery: reset to origin/main
+  - path: 'the lead''s unlanded lanes from earlier work (deploy-stop-keep, proxy-invalidate, night-flaky, ci-closes-gaps, snapshot-s3-rebase, drive-alert-wording, deploy-floor-50, mh-p1-flake, mh-p3-placement-router)'
+    status: unknown
+    class: goal_candidate
+    owner: the lead of this session
+    touch: read_only
+    recovery: each is landed or dropped by its own decision, not by this mission
+  - path: 'the private clone of Node A''s configuration in the session scratchpad, branch choir-site-move'
+    status: clean
+    class: goal_candidate
+    owner: the lead of this session
+    touch: goal_owned
+    recovery: pushed to its private remote; re-clone
+finish:
+  deliver: Either machine can be lost and Choir comes back by a rehearsed act, the paper moves between them with minutes of pause and not an hour, and a deploy no longer interrupts every computer.
+  artifact: 'on main and deployed: a move that copies the image while the computer runs; sessions and mail in PostgreSQL; one relay address for home that both hosts'' computers use; a standby of home on Node A (database replica, tape and file store copies) with a switchover command; the deploy run as a two-host sequence; a site that prunes its own releases; and a drill report for each loss.'
+  acceptance:
+  - action: move the drill account's computer, grown to the paper's image size, from Node B to Node A with the warm move, then the paper itself on the owner's word
+    proves: the paper can change host with a pause of minutes
+    evidence_class: deployed proof on staging - the move receipts and the measured pause
+  - action: switch home by plan from Node B to the standby on Node A and back
+    proves: Choir runs with home on either machine, and no acknowledged write or session is lost in a planned switch
+    evidence_class: deployed proof on staging - claim 20261206T0210Z, with a rerunnable drill script
+  - action: with home on Node B, stop Node A's controller and network to home, declare the site lost, and read the drill account's computer rebuilt on Node B
+    proves: losing Node A costs its computers at most the file writes since the last sync
+    evidence_class: deployed proof on staging, on the drill account only
+  - action: with the standby current, cut Node B off and promote the standby by the owner's act; read sign-in, the drill computer and the tape head
+    proves: losing Node B is survived by a manual act in minutes, and what was lost is stated
+    evidence_class: deployed proof on staging, in a window the owner agrees, with the paper's pause counted
+  - action: land a change that deploys, and read the paper's and the drill computer's availability across it
+    proves: a deploy no longer interrupts every computer at once
+    evidence_class: the CI run and a probe log across the deploy
+  rollback: each station is its own landing and reverts alone. The standby is additive until a switch; a switch is undone by switching back. Until station H2's drill passes, home stays on Node B and nothing depends on the standby.
+  landing:
+    required: true
+    environment: staging
+    required_receipts: [pushed_commit, ci, deploy, deployed_acceptance]
+value:
+  better_means: 'what stops when one machine is lost, and for how long, goes down: today losing Node B stops everything with no way back but a restore from backup, and a deploy or a move of the paper interrupts it for minutes to an hour'
+  goodharting_would_be: 'a replica nobody has promoted; a switchover drill that moves an empty test database; a "warm" move measured on a small idle computer and then called ready for the paper; a failover that is automatic and so can run two homes at once; a standby that lags by hours and is called current'
+homotopy:
+  realism_axis: 'the size and the liveness of what is moved or switched: the drill computer before the paper, a planned switch before an unplanned one, one home service (the database) before all of them, with the same seam (the relay address, the placement row, the signed instruction) at every step'
+boundaries:
+  mutation_class: red throughout (vmctl, auth and session, tape and evidence, deploy routing); black for deleting any image, backup or database, and for any change at the DNS or the load balancer, each of which is the owner's act
+  authority_sources:
+  - the owner's words in authority and in owner_rulings
+  - docs/design/multi-host-2026-12-02.md and the owner's rulings in it
+  - docs/computer-ontology.md, read before any change to VM, candidate or persistent-state behaviour
+  - docs/reference/COLD-MOVE.md, the runbook the warm move extends
+  - CLAUDE.md, Restarts, Delivery, Review and Safety and hygiene
+  must_preserve:
+  - a site acts only on home's signed instructions; exactly one host may run a computer at a placement epoch, and the three fences stay
+  - nothing fails over by itself while there are two votes
+  - a move or a switch never loses an acknowledged tape append
+  - 'a crash restart never resumes work, and a planned restart resumes once with a marker'
+  - no secret, token, host address or owner address in this repository or in output
+  - the paper moves only on the owner's word, and adversarial drills run only on the drill account
+  - no deploy to home during a move or a switch
+  excluded:
+  - automatic failover and the third vote (a later decision that spends money)
+  - the Mac as a site (station A1 of the design; it goes with computer use)
+  - backups in a third place (station I2 of the infrastructure mission)
+  - a second public edge and the load balancer
+  - any change to the phone app
+  protected_surfaces:
+  - vmctl, the mover and the image store
+  - auth and session
+  - the tape and its head
+  - PostgreSQL control and graph
+  - deploy routing and the deploy job
+stations:
+- id: W1
+  name: the warm move
+  scope: 'the mover copies the image while the computer runs, in passes that compare small blocks (64 KiB class, per the samples), then holds the computer and copies only what changed since; the receipt records the pause. The cold move stays as the fallback and as the last pass.'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: 'first piece landed: 6b8320444 (the checksum on several cores). The copy passes: none yet.'
+  status: working
+- id: W2
+  name: the paper moves
+  scope: 'a rehearsal of W1 on the drill account''s computer grown to the paper''s size and written to at the paper''s rate, then the paper, on the owner''s word, in a window the owner picks'
+  class: red, and the owner's act for the paper
+  review: none beyond W1's; the rehearsal is the proof
+  depends_on: [W1]
+  carrier: none yet
+  status: pending
+- id: N1
+  name: a site keeps itself clean
+  scope: 'release retention on a site (Node A holds 28 releases and prunes none); the old images a move leaves behind listed by an operator command, and removed only by an explicit act'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: none yet
+  status: pending
+- id: N2
+  name: Node A follows a deploy, proved
+  scope: 'the deploy job''s last step seen green on a real deploy, and its failure seen by someone: a failed follow raises the same alert a failed deploy does'
+  class: red
+  review: two seats for the alert
+  depends_on: []
+  carrier: 'd9bf7f3b2 (the step, landed); claim 20261206T0020Z'
+  status: landed
+- id: L1
+  name: the loss of Node A, drilled
+  scope: 'the owner''s "declare lost" act for a site and the cold recover of its computers on another host from home''s state, drilled on the drill account; what is lost is measured and written down'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: none yet
+  status: pending
+- id: H1
+  name: sessions and mail into PostgreSQL
+  scope: 'the session store and the mail store move from files on Node B into the control database, so that replicating the database carries them'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: none yet
+  status: pending
+- id: H0
+  name: one address for home
+  scope: 'Node B''s own computers reach home''s services through the relay that Node A''s use, so home is one address that can point at either machine'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: none yet
+  status: pending
+- id: H2
+  name: the standby home and the switchover drill
+  scope: 'PostgreSQL streaming replication to Node A; the tape and the file store copied continuously; a measured lag that is alerted on; one switchover command with its refusals; the planned switch there and back, then the unplanned promotion, drilled'
+  class: red
+  review: two seats, and the owner for the drill window
+  depends_on: [H1, H0]
+  carrier: none yet
+  status: pending
+- id: R1
+  name: the deploy as a two-host sequence
+  scope: 'the deploy refreshes one host''s computers while the other serves, and home''s services restart without every computer refusing at once (design, section 9.1)'
+  class: red
+  review: two seats
+  depends_on: [H2]
+  carrier: none yet
+  status: pending
+decisions_for_the_owner:
+- id: D1
+  question: When does the paper move to Node A?
+  why: It is the last computer on Node B and the one whose pause readers see.
+  options: after the warm move is rehearsed at its size; now, cold, with about an hour down; not until the standby exists
+  default: after W2's rehearsal, on the owner's word
+- id: D2
+  question: May the old images of the two test computers on Node A (about 83 GiB) be deleted?
+  why: They are what a move away leaves behind; the owner's approval of 2026-12-05 was for Node B.
+  options: delete; keep
+  default: keep
+- id: D3
+  question: Once the standby is drilled, which machine is home?
+  why: The owner said "we should be running from node-a"; Node A also holds Node B's backups, so home on Node A puts home and its only backup on one machine until backups have a third place.
+  options: home moves to Node A after backups have a third place; home moves to Node A at once; home stays on Node B with Node A as standby
+  default: home stays on Node B until the third place exists, then the owner decides
+- id: D4
+  question: Is a third vote bought, so that failover can be automatic?
+  why: With two machines a switch must be a person's act; a small witness would remove that and costs money.
+  options: no, manual switchover; a small rented witness; a third full server
+  default: no third vote; switchover is manual
+- id: D5
+  question: What window may the unplanned-loss drill of Node B use?
+  why: It takes the paper and sign-in down for the minutes the promotion takes.
+  options: a named night; never on the live system, only on a copy
+  default: not run until the owner names a window
+owner_rulings:
+- on: 2026-12-05
+  decision: the old images on Node B
+  said: "Delete them"
+  read_as: the nine superseded images of the five moved computers on Node B, done the same hour; not the images on Node A (D2)
+- on: 2026-12-05
+  decision: zero downtime for the paper
+  said: "Some downtime in the short term is acceptable if we build this long term capability for the paper"
+  read_as: build the warm move (W1) rather than move the paper cold now
+- on: 2026-12-06
+  decision: the lead's recommendations on the warm move, Node A's deploys and the load balancer
+  said: "I accept your recommendations"
+  read_as: 'the warm move is built with the paper as its first real use; Node A is deployed by push from GitHub Actions; the load balancer is cancelled by the owner'
+- on: 2026-12-06
+  decision: this mission
+  said: "Yes, we should add multihost mission to the campaign"
+now:
+  status: working
+  slice: W1 (the copy passes of the warm move); N2 waits for the next deploy
+  source_ref: origin/main d9bf7f3b2
+  deploy_identity: home and site on 6b8320444
+  candidate:
+    id: none
+    state: none
+    ref: none
+    base: none
+    digest: none
+    scope: []
+  conjecture:
+    id: MH-1
+    calibration_claim: 20261206T0210Z-a-planned-switch-of-home-to-node-a-and-back-loses-nothing
+    claim: 'a standby built from stock parts (PostgreSQL streaming replication, a copied tape and file store, sessions in the database, one relay address) is enough for a planned switch that loses nothing, with no new consensus machinery'
+    test: the switchover drill of H2, there and back, with the tape head, a live session and the drill computer read before and after
+    edge: missing_oracle
+    delta_o: 'a write probe that appends to the drill account''s tape once a second across the switch and is read back from the new home: it turns "nothing seemed lost" into a count'
+    scope_if_supported: planned switches of home between the two present hosts; says nothing about an unplanned loss, which the fourth acceptance item tests
+    status: proposed
+    evidence_refs: []
+  decision:
+    what: 'warm move first, then the standby; no automatic failover with two votes'
+    kind: architecture
+    status: proposal
+    evidence_ref: docs/design/multi-host-2026-12-02.md, sections 2.4 and 7.3
+    owner_ratification_ref: 'the owner''s rulings of 2026-12-02 in that design, and "I accept your recommendations" of 2026-12-06 for the warm move; the order of H1, H0, H2 is the lead''s and unratified'
+  belief:
+    believed_state: 'computers move and are looked after on a site; home is one machine with no standby'
+    main_uncertainty: 'whether the tape and the file store can be copied continuously with a lag small enough to promise "no acknowledged write lost", or whether an append must wait for the standby'
+    next_observation: 'how the tape is written (one appender, fsync points) and how large its lag would be under the paper''s write rate'
+  blocker_or_risk: 'a standby on Node A shares a machine with Node B''s only backup (D3)'
+  next_action: build the first copy pass of W1 in a lane and measure it on the second test account's computer
+---
+
+# Multi-host: either machine can be lost
+
+The design is [multi-host-2026-12-02](../design/multi-host-2026-12-02.md);
+this file is the mission that builds its later stations, with two additions
+the first week on Node A showed were missing (N1, L1) and the warm move the
+paper needs.
+
+The order is the owner's, 2026-12-06: infrastructure solid before the app.
+Within it the lead's order is: the warm move and the paper (W1, W2), the
+site's housekeeping and the loss drill for Node A (N1, N2, L1), which need
+nothing else, then the standby (H1, H0, H2), then the two-host deploy (R1).
+W1, N1, L1, H1 and H0 do not depend on each other and run in parallel lanes.

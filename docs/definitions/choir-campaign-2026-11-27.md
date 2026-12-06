@@ -34,6 +34,12 @@ metamission:
     status: working
     depends_on: []
     note: 'Node A as a Choir host, a service kind of VM, and the builder, the lander and Mike as its tenants. The owner, 2026-11-28, put it after the move to Exact and before Autoradio''s fixes and features. Worked now on the owner''s word of 2026-12-01 ("we can do the infrastructure work now while other stuff is blocking on decisions"). Both hosts read (I0); the backup proved to restore as far as both databases loading (I1); the service kind designed and waiting on its four questions (I4).'
+  - id: K5
+    path: docs/definitions/choir-multi-host-2026-12-06.md
+    readiness: drafted
+    status: working
+    depends_on: []
+    note: 'multi-host: either machine can be lost. The warm move and the paper; a site that keeps itself clean and follows deploys; the loss of Node A drilled; sessions and mail into PostgreSQL, one address for home, the standby home on Node A with a switchover drill; the deploy as a two-host sequence. The owner, 2026-12-06: "I want to get the infra to a solid state before returning to the app"; "Yes, we should add multihost mission to the campaign". It takes over the row "1.6" of the table below. The first week on Node A (computers moved, restarted, refreshed, the site following deploys) is its start receipt.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
