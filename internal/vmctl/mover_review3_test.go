@@ -211,7 +211,7 @@ func TestTheMoveWindowIsReleasedOnEveryFailureAndHoldsTheChecksum(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	const sum4 = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+	const sum4 = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 	if err := hc.images.WriteChunk(c.VMID, moving.Epoch, 4, 0, []byte("abcd"), false, 0); err != nil {
 		t.Fatal(err)
 	}

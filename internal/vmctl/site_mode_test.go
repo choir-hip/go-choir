@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -205,7 +203,7 @@ func TestAStartNeedsAVerifiedImageForItsEpochAndTheRelease(t *testing.T) {
 	if err := f.ctl.images.WriteChunk("vm1", 1, 4, 0, []byte("abcd"), false, 0); err != nil {
 		t.Fatal(err)
 	}
-	sum := "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589" // sha256("abcd")
+	sum := "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8" // the image checksum of "abcd"
 	if err := f.ctl.images.Finish("vm1", 1, 4, sum); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +313,7 @@ func TestImageStoreResumesSkipsHolesAndKeepsSupersededImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.WriteChunk("v", 5, 4, 0, []byte("abcd"), false, 0)
-	if err := s.Finish("v", 5, 4, "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"); err != nil {
+	if err := s.Finish("v", 5, 4, "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"); err != nil {
 		t.Fatal(err)
 	}
 	if info, _ := s.Info("v"); info.Epoch != 5 || info.Superseded || info.Size != 4 {
@@ -327,6 +325,9 @@ func TestImageStoreResumesSkipsHolesAndKeepsSupersededImages(t *testing.T) {
 }
 
 func fileSumOf(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	sum, err := imageChecksumOf(bytes.NewReader(b), int64(len(b)), 2)
+	if err != nil {
+		panic(err)
+	}
+	return sum
 }

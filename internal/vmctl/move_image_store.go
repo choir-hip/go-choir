@@ -2,8 +2,6 @@ package vmctl
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,7 +178,8 @@ func (s *imageStore) Info(vmID string) (ImageInfo, error) {
 	return info, nil
 }
 
-// Checksum is the SHA-256 of the live image's logical content.
+// Checksum is the checksum of the live image's logical content
+// (image_checksum.go: SHA-256 over the digests of its pieces).
 func (s *imageStore) Checksum(vmID string) (string, error) {
 	dir, err := s.vmDir(vmID)
 	if err != nil {
@@ -189,20 +188,7 @@ func (s *imageStore) Checksum(vmID string) (string, error) {
 	if _, _, _, amb := resolveImageChecked(dir); amb {
 		return "", errAmbiguousAside
 	}
-	return fileSHA256(readPathIn(dir))
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.CopyBuffer(h, f, make([]byte, MoveChunkSize)); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return imageChecksum(readPathIn(dir))
 }
 
 // ReadChunk reads up to n bytes at off from the live image. A chunk that is
@@ -345,8 +331,27 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 	if err := readJSON(filepath.Join(dir, incomingMeta), &st); err != nil || st.Epoch != epoch || st.Size != size || st.Received != size {
 		// A finish that is repeated after it succeeded is a success.
 		var v verifiedState
-		if readJSON(filepath.Join(dir, verifiedMeta), &v) == nil && v.Epoch == epoch && v.Size == size && v.SHA256 == sha {
-			return nil
+		if readJSON(filepath.Join(dir, verifiedMeta), &v) == nil && v.Epoch == epoch && v.Size == size {
+			if v.SHA256 == sha {
+				return nil
+			}
+			// The record is in the other form of checksum (an install the old
+			// version began and this one resumed). The two values cannot be
+			// compared, so the live image itself is checked against the
+			// caller's checksum; only if it is that image is the record
+			// rewritten in the caller's form, which the move then compares.
+			if !sameChecksumForm(v.SHA256, sha) {
+				if _, _, _, amb := resolveImageChecked(dir); amb {
+					return errAmbiguousAside
+				}
+				same, err := imageMatches(readPathIn(dir), sha)
+				if err != nil {
+					return err
+				}
+				if same {
+					return writeJSONAtomic(filepath.Join(dir, verifiedMeta), verifiedState{Epoch: epoch, Size: size, SHA256: sha})
+				}
+			}
 		}
 		return fmt.Errorf("the incoming image is not complete (epoch %d, size %d)", epoch, size)
 	}
@@ -354,11 +359,12 @@ func (s *imageStore) Finish(vmID string, epoch, size int64, sha string) error {
 	if err := os.Truncate(incoming, size); err != nil {
 		return err
 	}
-	got, err := fileSHA256(incoming)
+	// Checked in the form the checksum was sent in (imageMatches).
+	same, err := imageMatches(incoming, sha)
 	if err != nil {
 		return err
 	}
-	if got != sha {
+	if !same {
 		_ = os.Remove(incoming)
 		_ = os.Remove(filepath.Join(dir, incomingMeta))
 		return ErrChecksumMismatch
@@ -487,11 +493,13 @@ func (s *imageStore) installLocked(dir string, in installState) error {
 		if !exists(live) {
 			return fmt.Errorf("the install of epoch %d has neither an incoming nor a live image", in.Epoch)
 		}
-		got, err := fileSHA256(live)
+		// In the form the intent recorded: an install interrupted before the
+		// checksum changed form still resumes.
+		same, err := imageMatches(live, in.SHA256)
 		if err != nil {
 			return err
 		}
-		if got != in.SHA256 {
+		if !same {
 			return fmt.Errorf("the live image is not the verified image of epoch %d", in.Epoch)
 		}
 	}

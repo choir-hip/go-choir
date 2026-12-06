@@ -34,7 +34,7 @@ func TestEachRenameOfTheMovedImageSurvivesACrashOnEachSide(t *testing.T) {
 	setup := func(t *testing.T) (*imageStore, string) {
 		s := newImageStore(t.TempDir())
 		s.WriteChunk("v", 1, 4, 0, []byte(content), false, 0)
-		if err := s.Finish("v", 1, 4, "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"); err != nil {
+		if err := s.Finish("v", 1, 4, "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"); err != nil {
 			t.Fatal(err)
 		}
 		d, _ := s.vmDir("v")
@@ -118,7 +118,7 @@ func TestEachRenameOfTheMovedImageSurvivesACrashOnEachSide(t *testing.T) {
 
 func TestAStaleSupersededMarkerDoesNotSurviveAReReceive(t *testing.T) {
 	s := newImageStore(t.TempDir())
-	const sum = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+	const sum = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 	s.WriteChunk("v", 1, 4, 0, []byte("abcd"), false, 0)
 	s.Finish("v", 1, 4, sum)
 	s.Supersede("v", 1) // left behind by a move away
