@@ -460,6 +460,19 @@ git_t() { git -c user.name=t -c user.email=t@t "$@"; }
   git add -A
   git_t commit -q -m epoch
   git tag epoch
+  # the podcast worker's nix files are read by no guest closure (host service
+  # and a future service VM): adding or changing them must not move the digest
+  git checkout -q hostonly
+  echo 'worker' >nix/podcast-worker.nix
+  echo 'packages' >nix/podcast-worker-packages.nix
+  echo 'build' >nix/podcast-worker-build.nix
+  git add -A
+  git_t commit -q -m podcast-worker-nix
+  git tag podcastnix
+  echo 'worker2' >nix/podcast-worker.nix
+  git add -A
+  git_t commit -q -m podcast-worker-nix-2
+  git tag podcastnix2
 )
 real_digest() { (cd "$digest_repo" && GUEST_DIGEST_DIRS="internal/store" scripts/guest-content-digest "$1"); }
 test "$(real_digest base)" = "$(real_digest hostonly)" || { echo "guest digest moved on a host-only commit" >&2; exit 1; }
@@ -478,6 +491,10 @@ assert_contains "$real_guest_file" "deploy_active_vm_refresh=true"
 real_epoch="$(real_gate epoch nix/guest-release-policy.json)"
 assert_contains "$real_epoch" "deploy_active_vm_refresh=true"
 assert_contains "$real_epoch" "security epoch raised 1->2"
+test "$(real_digest hostonly)" = "$(real_digest podcastnix)" || { echo "guest digest moved when the podcast worker's nix files were added" >&2; exit 1; }
+test "$(real_digest podcastnix)" = "$(real_digest podcastnix2)" || { echo "guest digest moved when the podcast worker's module changed" >&2; exit 1; }
+real_podcast="$(real_gate podcastnix2 nix/podcast-worker.nix nix/podcast-worker-packages.nix nix/podcast-worker-build.nix nix/node-b.nix)"
+assert_contains "$real_podcast" "deploy_active_vm_refresh=false"
 real_frontend="$(real_gate frontend frontend/src/a.js)"
 assert_contains "$real_frontend" "deploy_active_vm_refresh=true"
 

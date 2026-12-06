@@ -29,6 +29,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -158,6 +159,7 @@ func main() {
 			Repair: func(ctx context.Context) error { _, err := repairer.Run(ctx); return err },
 			Stored: func(ep podcastworker.PendingEpisode, res podcastworker.Result) { keepTrack(tracks, ep.EpisodeID, res) },
 			Since:  time.Duration(*sinceHours) * time.Hour, ListLimit: *maxEpisodes, IntakeEvery: *intakeEvery,
+			KillMarkerPath: filepath.Join(filepath.Dir(*matchState), "in-flight.json"),
 			Intake: func(ctx context.Context) error {
 				// Free space is logged at each intake, so a filling disk is seen.
 				log.Print(podcastworker.DescribeFreeSpace(*workDir))

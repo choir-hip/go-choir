@@ -258,7 +258,18 @@ let
   '';
 in
 {
-  imports = [ ./choir-home.nix ];
+  imports = [ ./choir-home.nix ./podcast-worker.nix ];
+
+  # The podcast worker (nix/podcast-worker.nix) is one of the machine's own
+  # services, whichever role the machine has: it transcribes episodes for the
+  # paper's clips through the public site, with no reach to home's services.
+  # The key file is placed by the owner (root, 0600); it lives in the host
+  # secrets directory, which every unit but the worker's credential hides.
+  choirPodcastWorker.apiKeyFile = "/var/lib/go-choir/secrets/podcast-worker-api-key";
+  # The uplink (eno1, as the cake unit below): the worker's traffic may use it
+  # and nothing else, so it cannot reach the machine's own addresses, the
+  # guests' taps or the tunnel (they are reached over lo or their own links).
+  choirPodcastWorker.networkInterfaces = [ "eno1" ];
 
   # Boot
   boot.loader.efi.canTouchEfiVariables = true;
