@@ -9,8 +9,12 @@ brackets are the map each fact comes from, [1] to [8]; [CL] is CLAUDE.md,
 
 The product is the automatic computer: one persistent computer per owner
 that is meant to change its own software under supervision [CL]. What runs
-in production is one host (Node B, choir.news) with four owner computers
-(3 active, 1 hibernated) [1], and the one that matters is "the paper": a
+in production is two hosts since 2026-12-05: Node B is home (choir.news:
+the web edge, the database, the stores, the gateway) and Node A is a site
+that runs the computers on home's signed instructions, six of them, the
+paper among them since 2026-12-06 (`docs/current-architecture.md`, sites
+and placements; the count of four in [1] is of 2026-11-22). The one that
+matters is "the paper": a
 computer that polls about 250 sources and publishes cited English news
 stories with no human in the loop [4]. The phone app (Autoradio) reads that
 paper aloud; it is on one phone as a second, side-by-side install and is

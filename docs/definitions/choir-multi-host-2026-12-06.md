@@ -11,7 +11,7 @@ start:
   captured_at: 2026-12-06T02:10Z
   source:
     canonical_ref: origin/main d9bf7f3b2
-    deploy_identity: home and site on b1db6e58f
+    deploy_identity: home and site on 8ea0b3302
   what_is_true_now:
   - 'Node A is enrolled as site node-a and runs five computers (the owner''s primary, two accounts of 2026-11-25, the drill account''s and the second test account''s). The paper and every home service (sign-in, the proxy, the tape, PostgreSQL, the model gateway, mail) are on Node B.'
   - 'Built and proved on staging on 2026-12-05 and 2026-12-06: the cold move in both directions; restart in place; home''s watcher restarting a computer that died on the site; a new release delivered in place to an idle computer; the image checksum on several cores (24 to 29 s for 32 GiB, was 158 to 209 s). The copy step is now the long one: 297 and 355 s for 32 GiB.'
@@ -119,8 +119,8 @@ stations:
   class: red, and the owner's act for the paper
   review: none beyond W1's; the rehearsal is the proof
   depends_on: [W1]
-  carrier: none yet
-  status: pending
+  carrier: 'no rehearsal at size (Node B had no room to receive a test image of 128 GiB; the owner said to go). Move 2e60b3353c5b copied the image for 32 minutes and stopped at the hold because the paper was busy; it never paused (docs/problems/a-move-learns-the-computer-is-busy-only-after-the-copy-2026-12-06.md). Move 28b49bc9282f, with the busy override, reused that copy: placed on node-a at epoch 2 at 06:39 UTC, equal checksums, down 384 seconds (checksum 136, copy and delta after the hold 207, start 31)'
+  status: proved
 - id: N1
   name: a site keeps itself clean
   scope: 'release retention on a site (Node A holds 28 releases and prunes none); the old images a move leaves behind listed by an operator command, and removed only by an explicit act'
@@ -175,8 +175,8 @@ stations:
   class: red
   review: two seats
   depends_on: []
-  carrier: none yet
-  status: pending
+  carrier: '5aac89f3c, deployed 05:28 UTC: which site is home is the one home-role row of the sites table; staging shows node-b holding it under the index sites_one_home, both controllers started, Node A followed'
+  status: proved
 - id: H4
   name: home's services in a shared module
   scope: 'the services of home leave nix/node-b.nix for a shared module, as the site module left it, with Node B''s built system unchanged as the proof'
@@ -191,16 +191,16 @@ stations:
   class: red
   review: two seats
   depends_on: [H4]
-  carrier: none yet
-  status: pending
+  carrier: 'lane home-role, in its fourth review: the module applies only on a home and takes the host''s facts as options. The site form of Node B and the switch plan are a draft on branch home-role-site-form, held by docs/problems/a-host-in-its-site-form-is-flipped-back-by-the-next-deploy-2026-12-06.md (the role stays fixed at build; each host is to carry both forms)'
+  status: working
 - id: H6
   name: the tunnel carries home either way
   scope: 'the tunnel module lets a host on nftables be home (it refuses that today), and opens the database port to the peer''s tunnel address only'
   class: red
   review: two seats
   depends_on: []
-  carrier: none yet
-  status: pending
+  carrier: '8ea0b3302, deployed 05:57 UTC with no host setting the option (both systems the same derivation); the firewall rules and the database listener are first loaded on a host at H2'
+  status: landed
 - id: R1
   name: the deploy as a two-host sequence
   scope: 'the deploy refreshes one host''s computers while the other serves, and home''s services restart without every computer refusing at once (design, section 9.1)'
@@ -236,6 +236,14 @@ decisions_for_the_owner:
   options: a named night; never on the live system, only on a copy
   default: not run until the owner names a window
 owner_rulings:
+- on: 2026-12-06
+  decision: the paper moves to Node A
+  said: "yes, do the paper move. everything is a go"
+  read_as: 'the move of the paper now, on the estimate, with no rehearsal at size. The lead also read it as covering the busy override after the first move stopped at the hold: a deploy already restarts the paper while busy by standing policy. Not read as leave to delete anything.'
+- on: 2026-12-06
+  decision: faster landings
+  said: "yes, do changes 1-4"
+  read_as: 'a design through both seats before a builder starts; the gates run while the reviewers read; seat 2 gets its long limit from the start; lane branches are checked on GitHub Actions (lane ci-lane-checks)'
 - on: 2026-12-05
   decision: the old images on Node B
   said: "Delete them"
@@ -273,8 +281,8 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: W2 (the rehearsal at the paper's size) for the paper; H3 (home named by the database) in its fourth review and H6 (the tunnel) in its third; H5 (the role as data, and the module's Node B facts as options) is next
-  source_ref: origin/main b1db6e58f
+  slice: H5 in review (lane home-role); the design of H2 (the standby) and of the planned switch, to go through both seats before any builder; lane checks on GitHub Actions (lane ci-lane-checks)
+  source_ref: origin/main 8ea0b3302
   deploy_identity: home and site on 6b8320444
   candidate:
     id: none
@@ -300,11 +308,11 @@ now:
     evidence_ref: docs/design/multi-host-2026-12-02.md, sections 2.4 and 7.3
     owner_ratification_ref: 'the owner''s rulings of 2026-12-02 in that design, and "I accept your recommendations" of 2026-12-06 for the warm move; the order of H1, H0, H2 is the lead''s and unratified'
   belief:
-    believed_state: 'computers move and are looked after on a site; home is one machine with no standby'
+    believed_state: 'six computers run on Node A, the paper among them since 2026-12-06 06:39 UTC; home is one machine (Node B) with no standby, and now runs no computer that matters'
     main_uncertainty: 'whether the tape and the file store can be copied continuously with a lag small enough to promise "no acknowledged write lost", or whether an append must wait for the standby'
     next_observation: 'how the tape is written (one appender, fsync points) and how large its lag would be under the paper''s write rate'
   blocker_or_risk: 'a standby on Node A shares a machine with Node B''s only backup (D3)'
-  next_action: build the first copy pass of W1 in a lane and measure it on the second test account's computer
+  next_action: write the one-page design of H2 and the planned switch (what is copied and how, the order of the switch, what the deploy does to a host in its site form) and send it to both seats
 ---
 
 # Multi-host: either machine can be lost
