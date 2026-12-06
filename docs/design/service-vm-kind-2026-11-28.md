@@ -414,5 +414,6 @@ wiped only by an operator act; the probe has no egress.
    running the transcription worker as a host service on Node B; read as
    the go for this kind, on both hosts, with transcription as a tenant and
    no one-off for it. The design is being re-grounded in the two-host code
-   before builders start; where that changes this page, this page is
-   edited.
+   before builders start: [the build plan](service-vm-build-plan-2026-12-06.md),
+   which recommends one record kind (a placement with a kind and a launch
+   spec) over the second registry of section 2, and is under review.
