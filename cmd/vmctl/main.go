@@ -362,6 +362,7 @@ func main() {
 		}
 		if role == vmctl.SiteRoleHome {
 			setUpColdMove(handler, registry, placementStore, siteID, hc)
+			_ = setUpServiceHome(placementStore, siteID) // reads and logs the catalog; the supervisor that uses it is S5a2
 		}
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {

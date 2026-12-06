@@ -371,8 +371,9 @@ func TestFakeServiceStore(t *testing.T) {
 		t.Errorf("alarm fields not cleared by the append: %+v", st)
 	}
 	// A tombstone and a re-add keep the state: it is keyed by name.
-	if _, err := s.RemoveService(ctx, "probe", 1); err != nil {
-		t.Fatal(err)
+	// (the row is at epoch 2 here: the revive above)
+	if ch, err := s.RemoveService(ctx, "probe", 2); err != nil || !ch {
+		t.Fatal(ch, err)
 	}
 	if _, _, err := s.EnsureService(ctx, "probe", "node-a"); err != nil {
 		t.Fatal(err)
