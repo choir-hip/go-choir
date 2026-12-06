@@ -11,7 +11,7 @@ start:
   captured_at: 2026-12-06T02:10Z
   source:
     canonical_ref: origin/main d9bf7f3b2
-    deploy_identity: home (Node B) and the site (Node A) both on 6b8320444; d9bf7f3b2 changed only the workflow and was not deployed
+    deploy_identity: home and site on d4effca48
   what_is_true_now:
   - 'Node A is enrolled as site node-a and runs five computers (the owner''s primary, two accounts of 2026-11-25, the drill account''s and the second test account''s). The paper and every home service (sign-in, the proxy, the tape, PostgreSQL, the model gateway, mail) are on Node B.'
   - 'Built and proved on staging on 2026-12-05 and 2026-12-06: the cold move in both directions; restart in place; home''s watcher restarting a computer that died on the site; a new release delivered in place to an idle computer; the image checksum on several cores (24 to 29 s for 32 GiB, was 158 to 209 s). The copy step is now the long one: 297 and 355 s for 32 GiB.'
@@ -111,8 +111,8 @@ stations:
   class: red
   review: two seats
   depends_on: []
-  carrier: 'first piece landed: 6b8320444 (the checksum on several cores). The copy passes: none yet.'
-  status: working
+  carrier: '6b8320444 (the checksum on several cores) and d4effca48 (the warm copy); a 32 GiB computer is down 86 to 88 seconds in a move, was 344 to 406'
+  status: proved
 - id: W2
   name: the paper moves
   scope: 'a rehearsal of W1 on the drill account''s computer grown to the paper''s size and written to at the paper''s rate, then the paper, on the owner''s word, in a window the owner picks'
@@ -135,7 +135,7 @@ stations:
   class: red
   review: two seats for the alert
   depends_on: []
-  carrier: 'd9bf7f3b2 (the step, landed); claim 20261206T0020Z'
+  carrier: 'd9bf7f3b2 (the step); seen green on the deploy of d4effca48 (claim 20261206T0020Z, true). The alert on a failed follow is not built'
   status: landed
 - id: L1
   name: the loss of Node A, drilled
@@ -273,8 +273,8 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: W1 (the copy passes are built and with the two review seats); N2 waits for the next deploy; H3 to H6 are next and run in parallel
-  source_ref: origin/main d9bf7f3b2
+  slice: W2 (the rehearsal at the paper's size) is next for the paper; H4 (home's services as a module) is reviewed and landing; H3 (home named by the database) and H6 (the tunnel) are in review
+  source_ref: origin/main d4effca48
   deploy_identity: home and site on 6b8320444
   candidate:
     id: none
