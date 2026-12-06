@@ -218,7 +218,9 @@ func main() {
 			log.Fatalf("vmctl: Firecracker config validation failed: %v", err)
 		}
 		mgr = vmmanager.NewManager(mgrCfg)
-		mgr.Start()
+		if err := mgr.Start(); err != nil {
+			log.Fatalf("vmctl: the VM manager cannot start (the error says whether a rule was read or changed): %v", err)
+		}
 		// Guests outlive vmctl by default: a vmctl exit must not take every
 		// computer with it (vmctl 360 review Phase 0 step 7).
 		stopManagedOnExit := envBool("VMCTL_STOP_MANAGED_ON_EXIT", false)

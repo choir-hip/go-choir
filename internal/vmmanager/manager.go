@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 	"io"
 	"log"
 	"net"
@@ -613,6 +614,8 @@ type Manager struct {
 	ioMaxDevs    []string
 	// procRoot is /proc unless a test replaces it (snapshot_diff.go).
 	procRoot string
+	// procReadFile reads a /proc file (os.ReadFile unless a test replaces it).
+	procReadFile func(string) ([]byte, error)
 	// chownFn and fileOwnerFn are chown(2) and the owner lookup; tests that
 	// cannot change owners replace them.
 	chownFn     func(path string, uid, gid int) error
@@ -827,16 +830,16 @@ func (m *Manager) interfaceHasCarrier(iface string) bool {
 }
 
 // Start begins the manager's background health checking loop.
-func (m *Manager) Start() {
-	m.mu.Lock()
-	m.healthCancel = make(chan struct{})
-	m.healthDone = make(chan struct{})
-	m.mu.Unlock()
-
+func (m *Manager) Start() error {
+	// The launch records of the services, by tap name: they say which address
+	// and health port a service tap may carry. Which interface IS a service tap
+	// is decided by its name alone (service_tap.go), never by anything read here.
+	m.net().claims = m.tapClaimsFromState()
 	// Before any VM is reattached: drop rules of vanished taps and install
 	// the guest forward default-deny (hostfirewall.go).
-	m.net().seedSkip = m.serviceTapNames()
-	m.net().reconcileAtStart()
+	if err := m.net().reconcileAtStart(); err != nil {
+		return err // a claimed service could not be filtered: not starting
+	}
 	m.loadSnapshotReservations()
 	if m.cfg.Jailer.Enabled {
 		err := m.prepareJailerHost()
@@ -855,9 +858,16 @@ func (m *Manager) Start() {
 		// lock so the first creation after a deploy finds it ready.
 		go m.warmDataImageTemplate()
 	}
+	// The loops' channels exist only once Start can no longer fail: an error
+	// return above leaves none for a later Stop to wait on.
+	m.mu.Lock()
+	m.healthCancel = make(chan struct{})
+	m.healthDone = make(chan struct{})
+	m.mu.Unlock()
 	go m.healthCheckLoop()
 	go m.snapshotSweepLoop(m.healthCancel)
 	log.Printf("vmmanager: started with state_dir=%s base_port=%d hibernate_mode=%s jailer=%t", m.cfg.StateDir, m.cfg.HostBasePort, m.hibernateMode(), m.cfg.Jailer.Enabled)
+	return nil
 }
 
 // Stop shuts down all managed VMs and stops the health checker.
@@ -1629,7 +1639,9 @@ func (m *Manager) ReattachVMWithConfig(vmID, hostURL string, epoch int64, overri
 		// not killed, and its tap gets what is known of it: the policy its
 		// record allows, the closed rules when the record is not valid, the
 		// total close when no guest address can be derived.
-		m.reconcileServiceTapIsolation(vmID, hostURL)
+		if closeErr := m.reconcileServiceTapIsolation(vmID, hostURL); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("and its tap could not be closed: %w", closeErr))
+		}
 	}
 	return inst, err
 }
@@ -1671,6 +1683,11 @@ func (m *Manager) reattachVM(vmID, hostURL string, epoch int64, overrides VMConf
 		// service that cannot be ranked is left alone, not adopted, as boot
 		// refuses to leave one running.
 		if err := m.verifyServiceForAdoption(vmID, pid); err != nil {
+			return nil, err
+		}
+		// Its policy goes in BEFORE it is tracked: a service whose rules
+		// cannot be installed is an error, not adopted, the process left alone.
+		if err := m.reconcileServiceTapIsolation(vmID, hostURL); err != nil {
 			return nil, err
 		}
 	} else if !firecrackerCmdlineMatchesVM(pid, vmID) {
@@ -1723,7 +1740,20 @@ func (m *Manager) reattachVM(vmID, hostURL string, epoch int64, overrides VMConf
 	m.reserveHostURLLocked(hostURL)
 	m.mu.Unlock()
 
-	m.reconcileTapIsolation(vmID, hostURL)
+	if serviceCfg == nil {
+		// A service's policy was installed before it was tracked. This is the
+		// ONLY caller of reconcileTapIsolation; if it ever reaches a service
+		// (the two kind tests disagreeing), that is an error and the instance
+		// is not kept.
+		if err := m.reconcileTapIsolation(vmID, hostURL); err != nil {
+			m.mu.Lock()
+			if m.vms[vmID] == inst {
+				delete(m.vms, vmID)
+			}
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	m.ensureGuestEgressPolicy()
 	m.adoptConsole(vmID, pid, inst.confinement.jailed())
 	m.recoverCapturePause(vmID)
@@ -3967,12 +3997,21 @@ func (m *Manager) createTapDevice(name string, owner int) error {
 // here: stop, kill, crash exit, failed launch, orphan and stale-tap cleanup.
 func (m *Manager) deleteTapDevice(name string) {
 	h := m.net()
-	h.removeTap(name)
+	if err := h.removeTap(name); err != nil {
+		log.Printf("vmmanager: warning: %v", err)
+	}
 	if _, err := h.ip("link", "show", name); err != nil {
 		return // already gone
 	}
 	if _, err := h.ip("link", "del", name); err != nil {
 		log.Printf("vmmanager: warning: could not delete tap device %s: %v", name, err)
+		if serviceTapNamePattern.MatchString(name) {
+			// A service's tap that is still there is never left open: its rules
+			// were just removed, so it is closed totally (by its name alone).
+			if cerr := h.totalCloseServiceTap(name); cerr != nil {
+				log.Printf("vmmanager: warning: total close of the remaining tap %s: %v", name, cerr)
+			}
+		}
 	}
 }
 
@@ -4103,17 +4142,16 @@ func (m *Manager) setupHostNetworking(tapName, hostIP string, hostPort int, gues
 // a fresh boot, removing the tap's older rule shapes (per-tap FORWARD DROPs
 // and untagged ACCEPTs, service ACCEPTs without a source match) once the new
 // rules are in. Called from ReattachVMWithConfig.
-func (m *Manager) reconcileTapIsolation(vmID, hostURL string) {
+func (m *Manager) reconcileTapIsolation(vmID, hostURL string) error {
 	// The tap decision (service_launch.go): a service's rules come from its
 	// launch record and are never a computer's.
 	if m.tapPolicyFor(vmID) != tapPolicyComputer {
-		m.reconcileServiceTapIsolation(vmID, hostURL)
-		return
+		return m.reconcileServiceTapIsolation(vmID, hostURL)
 	}
 	hostPort, ok := m.hostPortFromHostURL(hostURL)
 	if !ok {
 		log.Printf("vmmanager: warning: cannot derive guest subnet for VM %s from %q; tap firewall not reconciled", vmID, hostURL)
-		return
+		return nil // a computer's stays a warning, as it always was
 	}
 	guestIP, _ := m.guestAndHostIP(hostPort)
 	tapName := tapNameForVMID(vmID)
@@ -4128,17 +4166,35 @@ func (m *Manager) reconcileTapIsolation(vmID, hostURL string) {
 	comment := tapComment(tapName)
 	h.deleteMatching("nat", "PREROUTING", fmt.Sprintf("--dport 8085 -m comment --comment %s ", comment))
 	h.deleteMatching("nat", "PREROUTING", fmt.Sprintf("--dport 8085 -m comment --comment %q", comment))
+	return nil
 }
 
 func tapNameForVMID(vmID string) string {
+	if strings.HasPrefix(vmID, sc.ServiceVMPrefix) {
+		// A service's tap is "vm-0" + 11 characters: the digit 0 is not in
+		// the base32 alphabet (A-Z, 2-7), so no computer's tap, whose twelve
+		// characters all come from it, can have this name. The name IS the
+		// kind of the interface; it still matches the vm-+ wildcards.
+		return serviceTapNamePrefix + strings.ToLower(tapDigest(vmID)[:11])
+	}
+	return computerFormTapName(vmID)
+}
+
+// computerFormTapName is the name tapNameForVMID gave EVERY id before service
+// taps had their own form: "vm-" + 12 characters. A service launched by code
+// that predates the name rule has a tap of this form.
+func computerFormTapName(vmID string) string {
 	// Linux interface names are limited to 15 visible bytes. Human-readable
 	// prefixes collapse every long constructed ID (for example,
 	// "candidate-control" and "candidate-fleet") onto the same TAP. Bind the
 	// full stable VM identity into 60 bits while retaining the vm- namespace
 	// used by stale-subnet reclamation and firewall cleanup.
+	return "vm-" + strings.ToLower(tapDigest(vmID)[:12])
+}
+
+func tapDigest(vmID string) string {
 	digest := sha256.Sum256([]byte(vmID))
-	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:])
-	return "vm-" + strings.ToLower(encoded[:12])
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:])
 }
 
 // findBinary locates a binary by name, falling back to common NixOS paths.

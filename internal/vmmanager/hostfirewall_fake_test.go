@@ -126,7 +126,7 @@ func normalizeFakeSpec(spec []string) ([]string, bool) {
 		val string
 		set bool
 	}
-	var s, d, in, out, proto, dport, ctstate, uidOwner, comment, target, toDest, connAbove, connMask opt
+	var s, d, in, out, proto, dport, sport, ctstate, uidOwner, comment, target, toDest, connAbove, connMask opt
 	connSaddr := false
 	neg := false
 	for i := 0; i < len(spec); i++ {
@@ -157,6 +157,8 @@ func normalizeFakeSpec(spec []string) ([]string, bool) {
 			dst = &proto
 		case "--dport":
 			dst = &dport
+		case "--sport":
+			dst = &sport
 		case "--comment":
 			dst = &comment
 		case "--uid-owner":
@@ -203,12 +205,13 @@ func normalizeFakeSpec(spec []string) ([]string, bool) {
 	add(in, "-i")
 	add(out, "-o")
 	add(proto, "-p")
-	if dport.set {
+	if dport.set || sport.set {
 		module := "tcp"
 		if proto.val == "udp" {
 			module = "udp"
 		}
 		outFields = append(outFields, "-m", module)
+		add(sport, "--sport")
 		add(dport, "--dport")
 	}
 	if ctstate.set {
@@ -484,6 +487,7 @@ type fakePacket struct {
 	src, dst string
 	proto    string
 	dport    string
+	sport    string
 	// state is the conntrack state; "" is NEW.
 	state string
 }
@@ -558,6 +562,8 @@ func fakeMatches(fields []string, p fakePacket) bool {
 			ok = p.proto == val
 		case "--dport":
 			ok = p.dport == val
+		case "--sport":
+			ok = p.sport == val
 		case "--connlimit-above":
 			// The fake opens no flows, so no source is ever over a bound.
 			ok = false

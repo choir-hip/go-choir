@@ -50,6 +50,7 @@ type svcFixture struct {
 	chown    *chownRecorder
 	ipt      *fakeIPTables
 	ip       *fakeIP
+	nf       *fakeNetfilter
 	state    string
 	releases string
 	mkfsLog  string
@@ -100,8 +101,8 @@ func newSvcFixture(t *testing.T) *svcFixture {
 	mgr, rec := jailedManager(t, state)
 	f := &svcFixture{t: t, mgr: mgr, chown: rec, state: state, spawn: true}
 	f.ipt, f.ip = newFakeIPTables(t), newFakeIP(nil)
-	mgr.hostNet = newFakeHostNet(t, f.ipt, f.ip)
-	f.releases = filepath.Join(state, "service-releases")
+	mgr.hostNet, f.nf = newFakeHostNetWithEgress(t, f.ipt, f.ip)
+	f.releases = filepath.Join(t.TempDir(), "service-releases") // never inside the state directory: a service- entry there is a service
 	mgr.cfg.ServiceReleasesDir = f.releases
 	mgr.cfg.BootReadyTimeout = 3 * time.Second
 	// Computer defaults a service must never inherit.
@@ -846,39 +847,6 @@ func TestServiceRecordPrecedesTheTap(t *testing.T) {
 	}
 }
 
-func TestServiceTapPolicyInstallsNothingPermissive(t *testing.T) {
-	f := newSvcFixture(t)
-	f.mustBoot(f.cfg)
-	tap := tapNameForVMID("service-probe")
-	if !f.ip.has(tap) {
-		t.Fatal("the service has no tap")
-	}
-	for _, table := range []string{"filter", "nat"} {
-		for chain := range f.ipt.tables[table].chains {
-			for _, rule := range f.ipt.rules(table, chain) {
-				if strings.Contains(rule, tap) || strings.Contains(rule, "go-choir-vm-"+tap) {
-					t.Errorf("S3a installed a rule for the service tap in %s/%s: %s (the per-tap chain is S3b)", table, chain, rule)
-				}
-			}
-		}
-	}
-	// And nothing is reachable: no verdict ACCEPTs a packet from the guest.
-	guestIP, _ := f.mgr.guestAndHostIP(f.hostPortOf(t))
-	if v := f.ipt.verdict("FORWARD", fakePacket{in: tap, src: guestIP, dst: "93.184.216.34", proto: "tcp", dport: "443"}); v == "ACCEPT" {
-		t.Fatalf("a service packet to a public address is %s", v)
-	}
-	if v := f.ipt.verdict("FORWARD", fakePacket{in: tap, src: guestIP, dst: "10.201.0.2", proto: "tcp", dport: "8085"}); v == "ACCEPT" {
-		t.Fatalf("a service packet to another guest is %s", v)
-	}
-	// Stop removes the tap.
-	if err := f.mgr.StopVM("service-probe"); err != nil {
-		t.Fatal(err)
-	}
-	if f.ip.has(tap) {
-		t.Fatal("the tap survived a stop")
-	}
-}
-
 // A service with no valid record never gets a computer's tap rules at launch.
 func TestServiceNetworkRefusedWithoutRecord(t *testing.T) {
 	f := newSvcFixture(t)
@@ -965,71 +933,6 @@ func TestTapPolicyDecision(t *testing.T) {
 		if _, ok := m.serviceRecordFor(vm); ok {
 			t.Errorf("serviceRecordFor(%s) accepted an invalid record", vm)
 		}
-	}
-}
-
-// Reattach (and every rebuild through reconcileTapIsolation) installs the
-// service policy, which is nothing; a service with no record gets nothing.
-func TestReconcileTapIsolationOfAService(t *testing.T) {
-	f := newSvcFixture(t)
-	f.mustBoot(f.cfg)
-	before := f.ipt.dump()
-	hostURL := f.mgr.GetVM("service-probe").HostURL
-	f.mgr.reconcileTapIsolation("service-probe", hostURL)
-	if after := f.ipt.dump(); after != before {
-		t.Fatalf("reconcileTapIsolation changed the rules of a service tap:\n%s\n---\n%s", before, after)
-	}
-	// Record gone: still nothing, never the computer's rules.
-	if err := os.Remove(f.mgr.launchRecordPath("service-probe")); err != nil {
-		t.Fatal(err)
-	}
-	f.mgr.reconcileTapIsolation("service-probe", hostURL)
-	if after := f.ipt.dump(); after != before {
-		t.Fatalf("a service with no record got rules:\n%s", after)
-	}
-	// A computer is unchanged: its tap gets the rules.
-	f.mgr.reconcileTapIsolation("vm-0123abcd", hostURL)
-	if !strings.Contains(f.ipt.dump(), tapNameForVMID("vm-0123abcd")) {
-		t.Fatal("the computer path no longer installs its tap rules")
-	}
-}
-
-// N7: vmctl's start seeds an egress ACCEPT for every live tap; never a service's.
-func TestServiceTapNeverSeededAtStart(t *testing.T) {
-	f := newSvcFixture(t)
-	m := f.mgr
-	rec := f.cfg.Service.Record()
-	if err := m.storeLaunchRecord("service-probe", launchRecord{Kind: RecordKindService, Service: &rec, Epoch: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(m.vmStateDir("service-orphan"), 0o755); err != nil { // no record at all
-		t.Fatal(err)
-	}
-	if err := m.storeLaunchRecord("vm-0123abcd", launchRecord{Epoch: 1}); err != nil {
-		t.Fatal(err)
-	}
-	svcTap, orphanTap, compTap := tapNameForVMID("service-probe"), tapNameForVMID("service-orphan"), tapNameForVMID("vm-0123abcd")
-	f.ip.links[svcTap], f.ip.links[orphanTap], f.ip.links[compTap] = "10.200.7.1/30", "10.200.8.1/30", "10.200.9.1/30"
-
-	m.hostNet.seedSkip = m.serviceTapNames()
-	m.hostNet.reconcileAtStart()
-	dump := f.ipt.dump()
-	if strings.Contains(dump, svcTap) || strings.Contains(dump, orphanTap) {
-		t.Fatalf("reconcileAtStart seeded a service tap:\n%s", dump)
-	}
-	if !strings.Contains(dump, compTap) {
-		t.Fatalf("reconcileAtStart no longer seeds a computer tap:\n%s", dump)
-	}
-	// Start wires it: the real Start path computes the skip set itself.
-	f2 := newSvcFixture(t)
-	if err := f2.mgr.storeLaunchRecord("service-probe", launchRecord{Kind: RecordKindService, Service: &rec, Epoch: 1}); err != nil {
-		t.Fatal(err)
-	}
-	f2.ip.links[svcTap] = "10.200.7.1/30"
-	f2.mgr.Start()
-	t.Cleanup(f2.mgr.StopHealthChecks)
-	if strings.Contains(f2.ipt.dump(), svcTap) {
-		t.Fatalf("Manager.Start seeded a service tap:\n%s", f2.ipt.dump())
 	}
 }
 
@@ -1155,9 +1058,12 @@ func TestReattachLiveService(t *testing.T) {
 		t.Fatal("reattach killed the live service")
 	}
 	for _, rule := range strings.Split(ipt2.dump(), "\n") {
-		if strings.Contains(rule, tapNameForVMID(vm)) {
-			t.Fatalf("reattach installed a rule for the service tap: %s", rule)
+		if strings.Contains(rule, tapNameForVMID(vm)) && strings.Contains(rule, "ACCEPT") {
+			t.Fatalf("reattach installed a permissive rule for the service tap: %s", rule)
 		}
+	}
+	if !strings.Contains(ipt2.dump(), "-i "+tapNameForVMID(vm)) {
+		t.Fatal("reattach did not install the service tap policy from the record")
 	}
 	f.mu.Lock()
 	last := f.oom[len(f.oom)-1]

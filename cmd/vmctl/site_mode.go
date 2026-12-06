@@ -78,7 +78,9 @@ func runSiteMode(siteID string) {
 		log.Fatalf("vmctl (site): Firecracker config validation failed: %v", err)
 	}
 	mgr := vmmanager.NewManager(mgrCfg)
-	mgr.Start()
+	if err := mgr.Start(); err != nil {
+		log.Fatalf("vmctl (site): the VM manager cannot start (the error says whether a rule was read or changed): %v", err)
+	}
 	defer mgr.StopHealthChecks() // guests outlive vmctl, as on the home
 
 	keyPath := strings.TrimSpace(os.Getenv("VMCTL_HOME_INSTRUCTION_PUBKEY_FILE"))
