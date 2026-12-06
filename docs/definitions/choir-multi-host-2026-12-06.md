@@ -11,7 +11,7 @@ start:
   captured_at: 2026-12-06T02:10Z
   source:
     canonical_ref: origin/main d9bf7f3b2
-    deploy_identity: home and site on d4effca48
+    deploy_identity: home and site on b1db6e58f
   what_is_true_now:
   - 'Node A is enrolled as site node-a and runs five computers (the owner''s primary, two accounts of 2026-11-25, the drill account''s and the second test account''s). The paper and every home service (sign-in, the proxy, the tape, PostgreSQL, the model gateway, mail) are on Node B.'
   - 'Built and proved on staging on 2026-12-05 and 2026-12-06: the cold move in both directions; restart in place; home''s watcher restarting a computer that died on the site; a new release delivered in place to an idle computer; the image checksum on several cores (24 to 29 s for 32 GiB, was 158 to 209 s). The copy step is now the long one: 297 and 355 s for 32 GiB.'
@@ -183,8 +183,8 @@ stations:
   class: red
   review: two seats
   depends_on: []
-  carrier: none yet
-  status: pending
+  carrier: 'b1db6e58f: nix/choir-home.nix, imported by nix/node-b.nix; both systems evaluate to the same derivation as before. The module still carries Node B''s public names and lists (its header and the change entry name them): parameterising those is part of H5'
+  status: proved
 - id: H5
   name: the role is data on the host
   scope: 'which role a host plays (home or site) is read from a file on the host at start, not fixed when its system is built; home''s services start only where the file says home; the database''s setup units do nothing on a standby'
@@ -273,8 +273,8 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: W2 (the rehearsal at the paper's size) is next for the paper; H4 (home's services as a module) is reviewed and landing; H3 (home named by the database) and H6 (the tunnel) are in review
-  source_ref: origin/main d4effca48
+  slice: W2 (the rehearsal at the paper's size) for the paper; H3 (home named by the database) in its fourth review and H6 (the tunnel) in its third; H5 (the role as data, and the module's Node B facts as options) is next
+  source_ref: origin/main b1db6e58f
   deploy_identity: home and site on 6b8320444
   candidate:
     id: none
