@@ -391,6 +391,9 @@ gate_tag serial
 # local-only: it evaluates the guest closures with nix (minutes), which the Landing Gates runner does not install
 gate_tag local
 run python3 -I scripts/test-guest-digest-closure-eval.sh --selftest
+# the one-time state move's check and rehearsal modes: tier A and B anywhere, tier C (a loop-mounted
+# btrfs image) only on Linux as root, with one SKIPPED line otherwise
+run bash scripts/test-home-state-move.sh
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).

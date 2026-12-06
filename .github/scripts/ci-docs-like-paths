@@ -76,6 +76,8 @@ ci_deploy_script_path() {
     scripts/drive-backup-sync|scripts/install-drive-backup-sync) return 0 ;;
     # CI runs it (the boot prune's ordering test).
     scripts/updater-prune-unit-nix-test.sh) return 0 ;;
+    # Run by scripts/test-home-state-move.sh, which scripts/gates runs.
+    scripts/home-state-move) return 0 ;;
     # Read by a gate CI runs (check-jev-entry).
     scripts/jev-entry-baseline.txt) return 0 ;;
     # Read by a gate scripts/gates runs (check-autoradio-native-boundary).
