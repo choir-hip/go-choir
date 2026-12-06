@@ -217,6 +217,10 @@ owner_rulings:
   said: "I accept your recommendations"
   read_as: 'the warm move is built with the paper as its first real use; Node A is deployed by push from GitHub Actions; the load balancer is cancelled by the owner'
 - on: 2026-12-06
+  decision: D2
+  said: "Yes, delete the removable stuff"
+  read_as: 'the two things the lead had listed as removable on Node A with the owner''s word: the old images of the two test computers and the unused guest releases. Done the same hour (docs/changes/2026-12-06-node-a-disk-cleared-of-what-it-did-not-need.md).'
+- on: 2026-12-06
   decision: this mission
   said: "Yes, we should add multihost mission to the campaign"
 now:
