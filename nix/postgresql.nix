@@ -10,8 +10,17 @@
 #
 # Rollback: remove the import line in node-b.nix and deploy. The data
 # directory (/var/lib/postgresql) is left in place.
+#
+# The database for a peer host (streaming replication over the tunnel) is
+# declared in nix/choir-site-seam.nix, which owns the tunnel's addresses,
+# interface and fences (choirSeam.databasePeer). This file only offers it
+# the four places that were fixed here: the listen addresses, the
+# authentication lines, the replication role's password file and the
+# run-time standby guard. With nothing set they add nothing, and the
+# evaluated unit and configuration are byte for byte what they were.
 { config, lib, pkgs, ... }:
 let
+  cfg = config.choirPostgres;
   pg = pkgs.postgresql_17;
   appUser = "choir";
   databases = [ "control" "graph" ];
@@ -23,6 +32,9 @@ let
   passwordFile = "${secretsDir}/pg-app-password";
 in
 {
+  imports = [ ./choir-postgres-options.nix ];
+
+  config = {
   services.postgresql = {
     enable = true;
     package = pg;
@@ -30,7 +42,7 @@ in
     # for local maintenance as the postgres OS user.
     enableTCPIP = true;
     settings = {
-      listen_addresses = lib.mkForce "127.0.0.1";
+      listen_addresses = lib.mkForce (lib.concatStringsSep "," ([ "127.0.0.1" ] ++ cfg.extraListenAddresses));
       port = 5432;
       unix_socket_directories = "/run/postgresql";
       max_connections = 200;
@@ -43,13 +55,13 @@ in
       synchronous_commit = "on";
       password_encryption = "scram-sha-256";
     };
-    authentication = lib.mkForce ''
+    authentication = lib.mkForce (''
       # TYPE  DATABASE  USER      ADDRESS        METHOD
       local   all       postgres                 peer
       local   all       all                      peer
       host    all       ${appUser}  127.0.0.1/32 scram-sha-256
       host    all       ${appUser}  ::1/128      scram-sha-256
-    '';
+    '' + cfg.extraAuthentication);
     # pgvector for corpusd's vectors (docs/reference/EMBEDDINGGEMMA.md,
     # "The server"). The package change restarts PostgreSQL once on the
     # deploy that adds it.
@@ -78,7 +90,21 @@ in
       User = "root";
     };
     script = ''
-      set -euo pipefail
+      set -euo pipefail${lib.optionalString cfg.guardRecovery ''
+
+      # A standby is read-only: the password, the role and the databases were
+      # replicated from the primary, and every statement below would fail the
+      # unit. The server's own answer decides, never a file: the query is a
+      # statement of its own, so under set -e any failure of runuser or psql
+      # fails the unit with its message (it is not read as "in recovery"). A
+      # promoted server answers f, so the unit then behaves as on a primary; it
+      # does not run by itself on promotion, the operator restarts it.
+      state="$(runuser -u postgres -- psql -X -At -h /run/postgresql -d postgres -c 'SELECT pg_is_in_recovery()')"
+      case "$state" in
+        t) echo "go-choir-postgresql-roles: this server is in recovery (a standby): nothing to do"; exit 0 ;;
+        f) ;;
+        *) echo "go-choir-postgresql-roles: pg_is_in_recovery() answered '$state', not t or f" >&2; exit 1 ;;
+      esac''}
       install -d -m 0700 -o root -g root ${secretsDir}
       if [ ! -s ${passwordFile} ]; then
         ( umask 077
@@ -104,8 +130,23 @@ in
       if ! runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -h /run/postgresql -d ${db} -c 'CREATE EXTENSION IF NOT EXISTS vector' >/dev/null; then
         echo "go-choir-postgresql-roles: CREATE EXTENSION vector FAILED in ${db}: vectors stay off until it succeeds (is pgvector in the running server's package?)" >&2
       fi
-      '') vectorDatabases}
+      '') vectorDatabases}${lib.optionalString (cfg.replicationPasswordFile != null) ("\n" + ''
+      # The one role the peer's standby connects as; hba admits it to the
+      # replication pseudo-database only, from the peer's tunnel address only.
+      rpw_file=${lib.escapeShellArg cfg.replicationPasswordFile}
+      if [ ! -s "$rpw_file" ]; then
+        echo "go-choir-postgresql-roles: $rpw_file is missing or empty: the replication role is not made" >&2
+        exit 1
+      fi
+      rpw="$(cat "$rpw_file")"
+      case "$rpw" in ""|*[!A-Za-z0-9]*) echo "go-choir-postgresql-roles: the replication password is empty or not alphanumeric" >&2; exit 1 ;; esac
+      runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -h /run/postgresql -d postgres <<EOF >/dev/null
+      SELECT 'CREATE ROLE replicator LOGIN REPLICATION' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'replicator') \gexec
+      ALTER ROLE replicator WITH LOGIN REPLICATION PASSWORD '$rpw';
+      EOF
+      '')}
       echo "go-choir PostgreSQL role ${appUser} and databases ${lib.concatStringsSep ", " databases} ensured"
     '';
+  };
   };
 }

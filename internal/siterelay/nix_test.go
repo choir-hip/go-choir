@@ -308,11 +308,33 @@ func TestNftablesBlockDeclaresTheFenceAndTheGuestPorts(t *testing.T) {
 		`iifname "${ifName}" ct state established,related accept`,
 		`iifname "${ifName}" drop`,
 		`oifname "${ifName}" drop`,
-		`assertion = !(nft && isHome);`,
 		`SEAM_FIREWALL=${if nft then "none" else "iptables"}`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("the nftables block lacks %q", want)
+		}
+	}
+}
+
+// Home may run on either firewall (the owner's ruling of 2026-12-06 that Node A
+// becomes home and Node B a site): the module no longer refuses it, and writes
+// home's ingress opening, the fence that keeps every other interface away from
+// it and the guest drop for the nftables form too.
+func TestHomeOnNftablesIsNotRefusedAndHasItsRules(t *testing.T) {
+	code := stripNixComments(read(t, "nix/choir-site-seam.nix"))
+	if strings.Contains(code, "!(nft && isHome)") {
+		t.Error("the module still refuses a home on nftables")
+	}
+	for _, want := range []string{
+		`peerTcpPorts = (lib.optionals isHome ingressPorts) ++ dbPorts;`,
+		`iifname != { "${ifName}", "lo" } ip daddr ${localAddr} tcp dport ${peerTcpSet} drop`,
+		`iifname "${ifName}" ip saddr ${peerAddr} ip daddr ${localAddr} tcp dport ${peerTcpSet} accept`,
+		`type filter hook prerouting priority raw; policy accept;`,
+		`iifname "vm-*" ip daddr { ${cfg.homeAddress}, ${cfg.siteAddress} } drop`,
+		`export SEAM_INGRESS_PORTS=${csv peerTcpPorts}`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("the module lacks %q", want)
 		}
 	}
 }

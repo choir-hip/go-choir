@@ -3,16 +3,22 @@
 # runs so its guests reach the home's services at the five ports their kernel
 # arguments name, and the ingress home runs to receive what a relay sends.
 #
-# Imported by node-b.nix (home: tunnel and ingress) and by Node A's own
-# configuration (a site that is not home: tunnel and relay). It is not a
-# switch: importing it is the whole of enabling it; what a host needs to be
-# told (the peer) is data on the host, not an option here.
+# Imported by every host that has the tunnel: home (tunnel and ingress) and a
+# site that is not home (tunnel and relay). Which host is home is
+# choirSite.isHome, and the module writes the firewall of whichever form the
+# host has (iptables or native nftables) for whichever role it has: home or
+# site, on either firewall (the owner's ruling of 2026-12-06 that Node A
+# becomes home and Node B a site needs home on nftables and a site on
+# iptables). It is not a switch: importing it is the whole of enabling it; what
+# a host needs to be told (the peer) is data on the host, not an option here.
 #
 # What a host gets:
 #   both     a WireGuard interface (wg-choir) at a private address, its key
 #            generated on the host (never in the repository or the store), and
 #            the fence (iptables host: a unit that starts before the interface;
-#            nftables host: a table loaded with the host's rules) and the peer
+#            nftables host: a table loaded with the host's rules, and the host
+#            firewall's own input rules, which an accept in another table does
+#            not replace) and the peer
 #            unit: only the peer, only its UDP port from the peer's internet
 #            address, nothing forwarded, nothing else reachable from the tunnel,
 #            and at no instant more open than that (nix/site-tunnel-rules.sh
@@ -21,11 +27,26 @@
 #            five ports + 10000, verifies each relayed call (signature, the
 #            site's enrolled key, the site's state in the sites table) and
 #            forwards it to the service from the tunnel address, never from
-#            loopback.
+#            loopback. The firewall admits those ports from the site's tunnel
+#            address only (iptables: the fence chain; nftables: the host
+#            firewall's input rules and this module's table), drops them from
+#            every other interface, and drops a guest's packet to the tunnel
+#            network before routing (iptables: raw PREROUTING; nftables: a
+#            prerouting chain of this module's table).
 #   a site   choir-home-relay: listens on 127.0.0.1 at the five ports (the
 #            host's per-tap NAT sends <tap host address>:<port> there; the
 #            guest's kernel arguments do not change) and forwards over the
 #            tunnel, signed with the site key (go-choir-site-key.service).
+#
+# The database for a peer (choirSeam.databasePeer): a host that has a peer
+# holding a copy of its database says which side it is. On the primary
+# PostgreSQL also listens on this host's tunnel address, pg_hba admits the one
+# role "replicator" to the replication pseudo-database from the peer's tunnel
+# address only, and the firewall admits TCP 5432 from that address on the
+# tunnel interface only and drops it from every other interface (both firewall
+# forms). On a standby none of that is opened: it connects out. Making the
+# base backup and promoting are an operator's acts, not this module's
+# (docs/reference/COLD-MOVE.md, "The database over the tunnel").
 #
 # The peer is enrolled by two files on each host, written by the operator:
 #   /etc/choir/tunnel/peer-public-key   the other host's WireGuard public key
@@ -98,12 +119,38 @@ let
   };
 
   nft = config.networking.nftables.enable;
+
+  # The database for a peer. PostgreSQL's port is the server's own setting (nix/postgresql.nix sets 5432).
+  # Everything here is IPv4: the tunnel's addresses and the database's listeners on it are IPv4
+  # only (bareV4 above; an assertion refuses an IPv6 listen address), so every fence below is
+  # an IPv4 fence and none is written for IPv6.
+  db = cfg.databasePeer;
+  dbPrimary = db.role == "primary";
+  dbPort = config.services.postgresql.settings.port or 5432;
+  dbPorts = lib.optional dbPrimary dbPort;
+  # The TCP ports a peer may reach on this host's tunnel address, and that no
+  # other interface may: home's ingress ports, and the database on a primary.
+  # On a host with neither the list is empty and nothing below is written.
+  peerTcpPorts = (lib.optionals isHome ingressPorts) ++ dbPorts;
+  peerTcpSet = "{ ${csv peerTcpPorts} }";
+  # A guest's packet to the tunnel network is dropped before routing wherever
+  # this host has a service on the tunnel address (home's ingress, a primary's
+  # database), so no guest is ever masqueraded into the address the services
+  # trust.
+  guardGuests = isHome || dbPrimary;
   # The other host's address, as the nft rules need it: a valid dotted quad or
   # nothing. A bad or absent value leaves the tunnel closed (no admission rule
   # is written) and the host's switch succeeding, with a warning.
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   peerOk = cfg.peerPublicAddress != null
     && builtins.match "${octet}\\.${octet}\\.${octet}\\.${octet}" cfg.peerPublicAddress != null;
+
+  # The database's explicit fence on an iptables host (the unit that runs it is below).
+  # iptables takes one -i per rule, so "from no interface but lo and the tunnel" is a
+  # chain of its own, as the rules script writes its vmctl guard: RETURN for lo, RETURN
+  # for the tunnel, DROP for the rest, with one jump to it from INPUT.
+  dbChain = "go-choir-tunnel-db";
+  dbJump = "-d ${localAddr}/32 -p tcp -m tcp --dport ${toString dbPort} -m comment --comment go-choir-tunnel-db -j ${dbChain}";
 
   rules = pkgs.writeShellScript "go-choir-site-tunnel-rules" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils ]}:$PATH
@@ -123,7 +170,7 @@ let
     export SEAM_LOCAL_ADDR=${localAddr}${lib.optionalString vmctlOn "\n    export SEAM_VMCTL_PORT=${toString cfg.vmctlPort}"}
     export SEAM_PEER_KEY_FILE=${peerKeyFile}
     export SEAM_PEER_ENDPOINT_FILE=${peerEndpointFile}
-    export SEAM_INGRESS_PORTS=${if isHome then csv ingressPorts else ""}
+    export SEAM_INGRESS_PORTS=${csv peerTcpPorts}
     ${builtins.readFile ./site-tunnel-rules.sh}
   '';
 
@@ -151,6 +198,8 @@ let
   };
 in
 {
+  imports = [ ./choir-postgres-options.nix ];
+
   options.choirSeam = {
     interface = lib.mkOption {
       type = lib.types.str;
@@ -222,6 +271,58 @@ in
       default = "sha256-T3uFl2Vz3lMzzZ+f6vI5Q5An9n1Dv+0del+qIMMsumU=";
       description = "buildGoModule's vendor hash for cmd/siterelay's dependencies.";
     };
+    databasePeer = {
+      role = lib.mkOption {
+        type = lib.types.enum [ "none" "primary" "standby" ];
+        default = "none";
+        description = ''
+          This host's part in streaming replication of its database to the
+          other host over the tunnel. "none" is the default because a host with
+          no peer database has nothing to open: that is a fact about the host,
+          not a feature switch, and with it nothing below is added to the
+          system. "primary": the database listens on this host's tunnel
+          address, admits the role "replicator" to the replication pseudo-
+          database from the peer's tunnel address, and the firewall admits TCP
+          5432 from that address on the tunnel interface only. "standby": the
+          peer holds the primary; nothing is opened here, and the roles unit
+          does nothing while the server is in recovery. A standby that is
+          promoted is changed to "primary" in the next rebuild; its roles unit
+          already behaves as a primary's the moment it leaves recovery.
+        '';
+      };
+      replicationPasswordFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          A primary only, required: the file holding the replication role's
+          password (alphanumeric, readable by root; written by the operator
+          before the switch, never in the repository). The standby is given the
+          same password in its own connection settings by the operator.
+        '';
+      };
+      walKeepSize = lib.mkOption {
+        type = lib.types.str;
+        default = "8GB";
+        description = ''
+          wal_keep_size: WAL kept for a standby that is away. The number is a
+          judgement, not a measurement: it covers a tunnel outage or a standby
+          restart of several hours without a new base backup of the 51 GiB
+          databases, and costs 8 GB of the primary's disk. A standby that
+          falls further behind than this (and than the slot's bound) needs a
+          new base backup.
+        '';
+      };
+      maxSlotWalKeepSize = lib.mkOption {
+        type = lib.types.str;
+        default = "32GB";
+        description = ''
+          max_slot_wal_keep_size: the most WAL a replication slot may hold
+          back. Without a bound a stopped standby's slot fills the primary's
+          disk; with it the slot is invalidated instead, and the standby is
+          rebuilt from a base backup.
+        '';
+      };
+    };
     ingress = {
       environment = lib.mkOption {
         type = lib.types.listOf lib.types.str;
@@ -251,6 +352,10 @@ in
       # The relay's package, for `nix build` of it alone (the reviewer's
       # check that the vendor hash is right for this host's Go).
       system.build.siterelay = siterelay;
+      # The TCP ports the peer may reach on this host's tunnel address, as the
+      # rules unit and the nftables rules take them (empty on a site with no
+      # database peer): readable without building the unit, for the eval tests.
+      system.build.choirSeamPeerTcpPorts = csv peerTcpPorts;
 
       warnings = lib.optional (nft && !peerOk)
         "choirSeam: choirSeam.peerPublicAddress is unset or is not an IPv4 address: the tunnel's UDP stays closed on this host until it is set (the switch is not refused).";
@@ -265,8 +370,25 @@ in
           message = "choirSeam: a tunnel address is inside a guest pool (the two guestPools blocks or the legacy 172.16-31 block): a guest could hold the address the home services trust as the relay ingress's.";
         }
         {
-          assertion = !(nft && isHome);
-          message = "choirSeam: a home host on a native nftables firewall is not supported (home is Node B, on iptables).";
+          assertion = !dbPrimary || (db.replicationPasswordFile != null && lib.hasPrefix "/" db.replicationPasswordFile);
+          message = "choirSeam.databasePeer.role = \"primary\" needs choirSeam.databasePeer.replicationPasswordFile, an absolute path to the replication role's password.";
+        }
+        {
+          # Coherent: home holds the primary and a site holds the standby. The
+          # switch flips a host's isHome and its role in one rebuild, so no host
+          # evaluates a mixed pair on purpose; a mixed pair is a slip (a site
+          # that opens the database to home, or a home whose database is a copy
+          # that its own roles unit and ingress cannot write to).
+          assertion = (!isHome || db.role != "standby") && (isHome || db.role != "primary");
+          message = "choirSeam.databasePeer: only a home may be the primary and only a site the standby (a coherent pair); change choirSite.isHome and the role together.";
+        }
+        {
+          assertion = lib.all bareV4 config.choirPostgres.extraListenAddresses;
+          message = "choirSeam: PostgreSQL's extra listen addresses are IPv4 only (the tunnel and its fences are IPv4).";
+        }
+        {
+          assertion = db.role == "none" || config.services.postgresql.enable;
+          message = "choirSeam.databasePeer.role is set but PostgreSQL is not enabled on this host (import nix/postgresql.nix).";
         }
         {
           assertion = !(isHome && cfg.vmctlOverTunnel);
@@ -403,11 +525,14 @@ in
       };
     })
 
-    # A site whose firewall is native nftables (Node A). The NixOS nft firewall
-    # drops by policy in its own table, and an accept in another table does not
-    # override it, so what the tunnel and the relay need open is declared in
-    # that firewall's own input rules, and the fence (what the tunnel may not
-    # do) in a table of its own, where a drop is final.
+    # A host whose firewall is native nftables (Node A today, home or a site).
+    # The NixOS nft firewall drops by policy in its own table, and an accept in
+    # another table does not override it, so what the tunnel, the relay and home's
+    # ingress need open is declared in that firewall's own input rules, and the
+    # fence (what the tunnel may not do, and what no other interface may reach on
+    # the tunnel address) in a table of its own, where a drop is final. What home
+    # and a database primary add to each is appended to the line it extends, so a
+    # site with no database peer evaluates to the text it always did.
     (lib.mkIf nft {
       # The NixOS firewall, when it is enabled, drops by policy in its own
       # table, and an accept in another table does not override it, so what the
@@ -417,7 +542,8 @@ in
       networking.firewall.extraInputRules = ''
         ${lib.optionalString peerOk ''ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept comment "go-choir tunnel peer"''}
         iifname "vm-*" ip daddr 127.0.0.1 tcp dport { ${csv ports} } accept comment "guests reach the home relay"
-        ${lib.optionalString vmctlOn ''iifname "${ifName}" ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept comment "home's vmctl reaches this site's vmctl"''}
+        ${lib.optionalString vmctlOn ''iifname "${ifName}" ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept comment "home's vmctl reaches this site's vmctl"''
+          + lib.optionalString (peerTcpPorts != [ ]) ("\n" + ''iifname "${ifName}" ip saddr ${peerAddr} ip daddr ${localAddr} tcp dport ${peerTcpSet} accept comment "the peer reaches home's ingress and the database"'')}
       '';
       # The module's own table governs what the module governs, whether or not
       # the NixOS firewall is on: from the tunnel only replies come in and
@@ -432,9 +558,11 @@ in
         content = ''
           chain input {
             type filter hook input priority filter - 1; policy accept;
-            ${lib.optionalString vmctlOn ''iifname != { "${ifName}", "lo" } ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} drop''}
+            ${lib.optionalString vmctlOn ''iifname != { "${ifName}", "lo" } ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} drop''
+              + lib.optionalString (peerTcpPorts != [ ]) ("\n" + ''iifname != { "${ifName}", "lo" } ip daddr ${localAddr} tcp dport ${peerTcpSet} drop'')}
             iifname "${ifName}" ct state established,related accept
-            ${lib.optionalString vmctlOn ''iifname "${ifName}" ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept''}
+            ${lib.optionalString vmctlOn ''iifname "${ifName}" ip saddr ${cfg.homeAddress} ip daddr ${cfg.siteAddress} tcp dport ${toString cfg.vmctlPort} accept''
+              + lib.optionalString (peerTcpPorts != [ ]) ("\n" + ''iifname "${ifName}" ip saddr ${peerAddr} ip daddr ${localAddr} tcp dport ${peerTcpSet} accept'')}
             iifname "${ifName}" drop
             ${lib.optionalString peerOk ''ip saddr ${cfg.peerPublicAddress} udp dport ${toString cfg.listenPort} accept''}
             udp dport ${toString cfg.listenPort} drop
@@ -444,7 +572,121 @@ in
             iifname "${ifName}" drop
             oifname "${ifName}" drop
           }
+        # The guest drop names the two addresses services listen on rather than the
+        # /30 the iptables form uses: this module has no network-address
+        # arithmetic, and a host address with a prefix is not a network address.
+        '' + lib.optionalString guardGuests ''
+          chain prerouting {
+            type filter hook prerouting priority raw; policy accept;
+            iifname "vm-*" ip daddr { ${cfg.homeAddress}, ${cfg.siteAddress} } drop
+          }
         '';
+      };
+    })
+
+    # The database on an iptables host that is a primary. The fence unit's chain
+    # (nix/site-tunnel-rules.sh) already admits from the tunnel only what
+    # SEAM_INGRESS_PORTS lists (the database's port is added to it above) and
+    # drops the rest, and the raw-table drop keeps every guest out of the tunnel
+    # network. This is the explicit fence for every other interface: TCP 5432 to
+    # the tunnel address from anywhere but the tunnel and the host itself (the
+    # public interface, a guest's tap) is dropped at position 1 of INPUT, before
+    # the host firewall, so that no later rule or a changed default can admit it.
+    # It is a unit of its own, not the host firewall's extra commands (the host
+    # firewall is not this module's) and not an edit of the rules script (that
+    # script is read into the store path of every host's rules unit). It starts
+    # before the database and the interface; its stop removes the rule.
+    (lib.mkIf (!nft && dbPrimary) {
+      # Oneshot and remaining after exit (netAdmin): the rule is in when the unit
+      # is active, and only its stop (preStop) removes it.
+      systemd.services.go-choir-tunnel-db-fence = {
+        description = "go-choir tunnel database fence";
+        wantedBy = [ "multi-user.target" ];
+        before = [ "postgresql.service" "wireguard-${ifName}.service" ];
+        after = [ "network-pre.target" ];
+        path = [ pkgs.iptables ];
+        script = ''
+          # The chain is complete (one transaction) before the jump to it exists.
+          {
+            echo "*filter"
+            echo ":${dbChain} - [0:0]"
+            echo "-A ${dbChain} -i lo -j RETURN"
+            echo "-A ${dbChain} -i ${ifName} -j RETURN"
+            echo "-A ${dbChain} -j DROP"
+            echo "COMMIT"
+          } | iptables-restore --noflush -w 5
+          iptables -w 5 -C INPUT ${dbJump} 2>/dev/null || iptables -w 5 -I INPUT 1 ${dbJump}
+        '';
+        preStop = ''
+          while iptables -w 5 -D INPUT ${dbJump} 2>/dev/null; do :; done
+          iptables -w 5 -F ${dbChain} 2>/dev/null || true
+          iptables -w 5 -X ${dbChain} 2>/dev/null || true
+        '';
+        serviceConfig = hardening // netAdmin;
+      };
+      # The interface never comes up without the database's fence either.
+      systemd.services."wireguard-${ifName}" = {
+        after = [ "go-choir-tunnel-db-fence.service" ];
+        requires = [ "go-choir-tunnel-db-fence.service" ];
+      };
+    })
+
+    # The database for a peer (nix/postgresql.nix offers the four places).
+    # Both roles carry the replication settings: a standby must have settings at
+    # least those of its primary, and a promoted standby is a primary with no
+    # rebuild. Only a primary listens on the tunnel and admits the peer.
+    (lib.mkIf (db.role != "none") {
+      services.postgresql.settings = {
+        wal_level = "replica";
+        max_wal_senders = 4;          # the standby, a base backup, a failback, one spare
+        max_replication_slots = 2;    # one standby's slot and one spare
+        wal_keep_size = db.walKeepSize;
+        max_slot_wal_keep_size = db.maxSlotWalKeepSize;
+        hot_standby = "on";
+      };
+      choirPostgres.guardRecovery = true;
+    })
+    (lib.mkIf dbPrimary {
+      choirPostgres.extraListenAddresses = [ localAddr ];
+      choirPostgres.extraAuthentication = ''
+        host    replication  replicator  ${peerAddr}/32  scram-sha-256
+      '';
+      choirPostgres.replicationPasswordFile = db.replicationPasswordFile;
+      # Bound to the tunnel address, which the interface owns: the server starts
+      # after it, and does not require it: home's database must never fail to start
+      # because the tunnel is down. When one of several listen_addresses cannot be
+      # bound (the interface is not up yet) PostgreSQL logs a WARNING for that
+      # address and starts on the others, failing only if it could bind none
+      # (postmaster.c, the listen loop of PostmasterMain; "could not bind IPv4
+      # address ...: Cannot assign requested address"). It does not retry: the
+      # tunnel address stays unbound until the server is restarted. The module
+      # does not restart home's database by itself; the check unit below fails
+      # loudly, naming the cause, and the operator restarts PostgreSQL in a window.
+      systemd.services.postgresql.after = [ "wireguard-${ifName}.service" ];
+      systemd.services.go-choir-tunnel-db-listen-check = {
+        description = "go-choir tunnel database listener check (fails when nothing listens on the tunnel address)";
+        after = [ "postgresql.service" "wireguard-${ifName}.service" ];
+        path = [ pkgs.iproute2 ];
+        script = ''
+          if [ -z "$(ss -Hltn src ${localAddr}:${toString dbPort})" ]; then
+            echo "go-choir-tunnel-db-listen-check: nothing listens on ${localAddr}:${toString dbPort}: PostgreSQL started before the tunnel address existed (or the tunnel is down); the standby cannot connect. Bring the tunnel up, then restart postgresql.service in a window." >&2
+            exit 1
+          fi
+          echo "go-choir-tunnel-db-listen-check: PostgreSQL listens on ${localAddr}:${toString dbPort}"
+        '';
+        # ss -Hltn reads the kernel's socket table through sock_diag, which needs no
+        # capability: an unprivileged transient user and an empty bounding set.
+        serviceConfig = hardening // {
+          Type = "oneshot";
+          DynamicUser = true;
+          CapabilityBoundingSet = "";
+          RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_NETLINK" ];
+        };
+      };
+      systemd.timers.go-choir-tunnel-db-listen-check = {
+        description = "go-choir tunnel database listener check";
+        wantedBy = [ "timers.target" ];
+        timerConfig = { OnBootSec = "2min"; OnUnitInactiveSec = "1min"; };
       };
     })
 

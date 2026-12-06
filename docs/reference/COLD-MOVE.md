@@ -490,6 +490,115 @@ superseded images (not done by this station).
 | `502` `stuck: true`, `step` | a step failed; nothing was undone | read the row and `receipt.error`, then resume or abandon (above) |
 | the proxy answers a typed 503 for the computer | the row reads `moving` longer than the hold | same as `stuck` |
 
+## The tunnel carries home either way, and the database for a peer
+
+`nix/choir-site-seam.nix` writes home's rules and a site's rules for both
+firewall forms. Home on nftables (Node A once it is home) gets: the
+site's tunnel address admitted to home's ingress ports (the five plus 10000),
+at home's tunnel address only, in the host firewall's own input rules and in
+the module's own table; every other interface but loopback dropped at those
+ports on that address, ahead of everything; a guest's packet to the tunnel
+network dropped in a prerouting chain at raw priority (the form of the iptables
+raw drop); nothing forwarded. A site on iptables (Node B once it is a site) has
+all it needs in the rules unit: only the nftables form was ever missing for
+home. The iptables form of home is unchanged.
+
+`choirSeam.databasePeer.role` says this host's part in streaming replication
+of its database over the tunnel: `none` (the default: a host with no peer
+database has nothing to open; with it nothing is added and the evaluated
+system is what it was), `primary` or `standby`.
+
+| | primary | standby |
+| --- | --- | --- |
+| PostgreSQL listens on | loopback and this host's tunnel address | loopback only |
+| `pg_hba` | one line: database `replication`, role `replicator`, the peer's tunnel address /32, scram-sha-256 | none added |
+| firewall, iptables | the rules unit admits TCP 5432 from the peer's address on the tunnel interface (the chain that admits home's ingress ports); a unit `go-choir-tunnel-db-fence` drops 5432 to the tunnel address from every interface but loopback and the tunnel, before the database and the interface | nothing |
+| firewall, nftables | host input rule and table rule for interface, source, destination and port; the table drops 5432 to the tunnel address from every other interface but loopback | nothing |
+| settings | `wal_level = replica`, `max_wal_senders = 4`, `max_replication_slots = 2`, `wal_keep_size = 8GB`, `max_slot_wal_keep_size = 32GB`, `hot_standby = on` | the same (a standby must have at least its primary's, and a promoted one is a primary) |
+| the roles unit | makes the `replicator` role from `replicationPasswordFile` | does nothing while the server answers `t` to `pg_is_in_recovery()` |
+| a check unit and timer | `go-choir-tunnel-db-listen-check` fails (and says why in the journal) when nothing listens on the tunnel address at the database port | none |
+
+Coherent pairs only: home is the primary and a site is the standby. A home with
+role `standby`, or a site with role `primary`, is refused by an assertion: the
+switch changes a host's `isHome` and its role in the same rebuild, so no host
+needs to evaluate a mixed pair. Every fence here is IPv4, because the tunnel and
+the database's listeners on it are IPv4 only (an assertion refuses an IPv6
+listen address).
+
+The iptables database fence is a oneshot unit that stays active. iptables takes one
+`-i` per rule, so it makes a chain `go-choir-tunnel-db` in one `iptables-restore`
+transaction (RETURN for `lo`, RETURN for the tunnel, DROP) and then inserts, if
+absent, one jump to it at position 1 of `INPUT` (tunnel address /32, the database
+port), before the database and the interface start. Its stop deletes every jump,
+then flushes and deletes the chain.
+The NixOS iptables firewall (`firewall-iptables.nix`, `startScript` lines 60-70
+and `reloadScript` lines 261-283 in the pinned nixpkgs) only flushes and deletes
+its own chains (`nixos-fw*`, `nixos-drop`) and its own jump, which it appends
+(line 242); it never flushes `INPUT`. So a firewall start, reload or restart
+leaves this rule, and the seam's existing fence (position 1 of `INPUT`, its own
+chain), exactly where they are; neither has that hole.
+
+The public interface and a guest's tap cannot reach 5432 on either form: the
+public interface by the fence above, a guest by the raw drop of its packets to
+the tunnel network, and PostgreSQL does not listen on any other address. The
+8 GB and 32 GB are judgements, not measurements (the WAL rate is not known): 8 GB
+rides out a tunnel outage or a standby restart of some hours without a new
+base backup of the 51 GiB databases, and 32 GB bounds what a stopped standby's
+slot can hold on the primary's disk before the slot is invalidated.
+
+The unit that sets the application role (`go-choir-postgresql-roles`) runs
+`ALTER ROLE`, `CREATE DATABASE` and `CREATE EXTENSION`, which a standby cannot
+take. On a host with a peer database it first asks the server `pg_is_in_recovery()` as a statement of its own (a failed query fails the unit), does nothing on `t`, continues on `f` and fails on anything else; a promoted standby answers `f`, so the unit then behaves as on a primary with no rebuild (once the operator restarts it, step 4). NixOS's own `postgresql-setup` unit
+already skips on `standby.signal` (nixpkgs `postgresql.nix`, the `script` of
+`postgresql-setup`), so `ensureDatabases` and `ensureUsers` do not fail a
+standby's start.
+
+What the module does not do: the base backup, creating the standby's
+`standby.signal` and `primary_conninfo`, giving the standby the replication
+password, and promotion are the operator's acts. The operator's order:
+
+1. Home is the primary. Write the replication password (alphanumeric, one
+   line, mode 0600, root) to a file on home, for example under the secrets
+   directory, and set `choirSeam.databasePeer = { role = "primary"; replicationPasswordFile = "<that path>"; }`
+   on home. Deploy. The roles unit makes the `replicator` role; check
+   `\du replicator`, and that 5432 answers at home's tunnel address from the
+   peer and from nowhere else.
+2. Take the base backup on the other host over the tunnel as `replicator`
+   (`pg_basebackup -R -X stream` into an empty data directory, with the
+   password in `PGPASSWORD` or a password file), which writes `standby.signal`
+   and `primary_conninfo`.
+3. On that host set `choirSeam.databasePeer.role = "standby"` and deploy; the
+   server starts in recovery and the roles unit does nothing.
+4. To switch: stop every writer, let the standby catch up, promote it
+   (`pg_ctl promote`), then in one rebuild set `isHome` and `primary` (with a
+   password file) on the new home and `standby` on the old one, and rebuild the
+   old primary from a base backup of the new one. A promotion does not start the
+   roles unit by itself (it exited 0 while the server was a standby and stays
+   active): after the promotion run `systemctl restart go-choir-postgresql-roles`
+   on the new home before anything on that host expects the application password
+   file (`pg-app-password`): the unit makes the `replicator` role and sets the
+   application role's password from that host's own file as on a primary, so the
+   file must be the one the services there will use.
+5. After a deploy or a reboot of the primary, if the check unit is failed
+   (`systemctl status go-choir-tunnel-db-listen-check`), the database started
+   before the tunnel address existed. PostgreSQL 17 logs a WARNING for a
+   listen address it cannot bind and starts on the others; it fails only if it
+   binds none (the listen loop in `PostmasterMain`, `postmaster.c`; quoted from
+   memory, the source was not in the store), and it never retries. The module
+   deliberately does not restart home's database by itself, and does not make it
+   require the tunnel (home's database must not fail to start because a tunnel is
+   down). The operator brings the tunnel up and restarts `postgresql.service` in
+   a window. Chosen over `net.ipv4.ip_nonlocal_bind` (a host-wide kernel change
+   for every service) and over `systemd-socket-proxyd` on the tunnel address
+   (the database would see the peer as loopback, so `pg_hba` could no longer
+   name the peer's address and would have to admit loopback replication).
+
+Not verified without a real host: that the nftables rules load and their
+order against the host's other tables, that the PostgreSQL socket binds the
+tunnel address after the interface comes up (the server starts after the
+interface unit, and a bind that fails leaves the server on loopback), and a
+real replication stream.
+
 ## What a site host must provide (checked by the lead before the first VM starts there, read only)
 
 From `internal/vmmanager` and `nix/choir-site.nix`. vmctl is iptables-only: it
