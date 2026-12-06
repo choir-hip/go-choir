@@ -1,623 +1,610 @@
-# The planned switch of home: a cold procedure on shipped snapshots
+# The planned switch of home: a cold procedure on shipped snapshots (revision 4)
 
-Standing: undecided | kind: wanted | settled-by: two review seats, then the
-rehearsals of section 5 and the switch itself on staging | note: one agent's
-reading of origin/main cd3122887 (scratch export), the lane trees `home-role`
-(commit 31b0b16ee, which landed on main while this was read) and
-`state-ship` (d280530cf plus uncommitted edits), on 2026-12-06. Nothing was
-run on a host. Node A's private configuration was not read.
+Standing: undecided | kind: wanted | settled-by: review of this revision, then
+the rehearsals of section 9 and the first real switch | note: one agent's
+reading of origin/main 2dc3a1ec0 (it contains the home-role change 31b0b16ee)
+and of the lane tree `state-ship`, on 2026-12-06. Nothing was run on a host.
+Node A's private configuration was not read.
 
 Nothing here is built unless a line says so and names the file.
 
-## 0. The frame, and what it replaces
+## Changes in revision 4
 
-The owner ruled on 2026-12-06 that up to 20 minutes of downtime is acceptable
-for a major feature upgrade, and pre-approved a window of about fifteen
-minutes with home down on Node B for the state move
-(`docs/definitions/choir-multi-host-2026-12-06.md:247-250`). Two earlier
-rounds of the switch were sent back (`docs/design/multi-host-2026-12-02.md:1050-1100`).
-Their seven findings, and what answers each here:
+1. **A structural assessment opens the document.** Four invariants follow
+   from it (I1-I4, section 2). Section 6 checks every step and every exit
+   against them in one table.
+2. **Write order (I1).**
+   - A copy leaves service by its fence written first.
+   - A copy enters service by its claim written last.
+   - W9 is reordered: `adopt-home`, then the service pointer sync, then a
+     check that each binary comes from the new system, then the restarts,
+     then claim `home`, then vmctl (seat 2 MUST 2).
+   - W6 writes the left marker before setting read-only.
+   - The abort writes Node A's left marker before deleting Node A's copy.
+3. **Resume from facts (I2).** The program's next action is a function of
+   the hosts' facts, written as a table that includes the half-done
+   boundaries (section 5). Unreachable combinations: refuse and print.
+   - Correction: right after W7 the new `@state` is not missing its claim. It
+     carries Node B's claim, `{node-b, e, quiesced}`, because the claim lives
+     inside the snapshot (seat 2 MUST 7).
+4. **One exit per region (I3).**
+   - **The point of no return is now one write**: Node A's boot profile
+     pointing at the new home system (W8).
+   - **Before it: one abort to Node B.** `unfence-old` is folded into this
+     abort.
+   - **After it: fix forward only.**
+   - **`discard-new` is deleted** (seat 2 MUST 1 and 3).
+   - **Node A unreachable after the point of no return**: the platform stays
+     down until Node A is reachable. This is the owner's default under D8
+     (MUST 6).
+5. **The freeze is a lock (I4)**: a freeze file on each host. Every program
+   that could change a host's system or ship state refuses while it exists:
+   the deploy gate, the follow command and the shipping timers. Re-enabling a
+   workflow cannot undo it.
+   - After both activations, old main's CI has no channel left on either
+     host: the deploy user exists only on a home, the follow user only on a
+     site (MUST 4).
+   - A refused push, because main moved, has its own written branch (MUST 5).
+6. **The fence lands tested as the exact unit**: run as a transient unit
+   with PostgreSQL's user and sandboxing. It also gains
+   `RequiresMountsFor`, and file modes the PostgreSQL user can read
+   (SHOULD 1).
+7. **Shipping refuses during the freeze, and `S_final` is pinned on both
+   hosts.** The pins are taken when `S_final` is created on Node B and when
+   it is received on Node A. This replaces revision 3's runtime mask, which
+   a reboot cleared (SHOULD 2).
+8. **A required real-closure rehearsal (R6).** Node A's real home system, in
+   its VM form, is given a copy-on-write copy of a real snapshot. The VM
+   boots the site generation, switches to the home system, and runs W8 and
+   W9, including a power cut and the dirty `adopt-home` (SHOULD 3 and 5). It
+   runs on Node A, not the Mac.
+9. **The no-op deploy is proved before CI is re-enabled**: both hosts build
+   S from main after the push and get the activated paths (SHOULD 4).
+10. **Cut**:
+    - B7: crash boots are accepted.
+    - The optional staging certificate test.
+    - The GitHub Actions option for the two-VM test, which now runs on
+      Node B only.
+    - B5a and B5b, merged into one B5.
+    - B9, folded into B6 as the program's own test.
+11. **The build list**: 7 open stations plus the switch commit (section 10).
+12. Review of revision 3: section 13.
 
-| Finding (design doc lines 1059-1086) | Answer in this design |
-| --- | --- |
-| 1. The return cannot run: `adopt-home` refuses while the old home holds computers | The forward switch is legal today (Node B holds no computer). The return needs station T2 (section 6): the guard becomes "no live realization and nothing moving", with every computer held across the switch (section 3, step W1) |
-| 2. Stopping services by name is not a fence; timers, sockets, a reboot bring a writer back | The home role is carried by the writable state subvolume itself plus a claim file inside it; every home unit requires a gate that checks the claim; the old home's subvolume is made read-only and a "left" marker is written before the new home's copy is made writable (section 2) |
-| 3. Promotion is the point of no return; stop first, read the final position from the stopped cluster, check before promoting | There is no streaming and no `pg_promote()`. The final snapshot is taken after a clean stop, carries a quiesce claim, and is verified (claim epoch, `pg_controldata` "shut down") before it is made writable; the point of no return is the first PostgreSQL start on the new home (step W8) |
-| 4. Forwarding the public address over the tunnel breaks what services trust | The forward is TCP pass-through (layer 4) with a PROXY v2 header: TLS ends on the new home's edge, which keeps its refusals and its loopback hop; nothing on the old home sees plaintext or is trusted (section 3, W10) |
-| 5. More state lives outside the database than copied | All of it is in the one subvolume except keys; keys are copied once and compared every pass by the shipping manifest; the files the services rewrite while running are copied again inside the window (section 3, W4) |
-| 6. A non-deleting pull leaves repacked segments | Snapshots, not file copies: a received snapshot is exactly one instant |
-| 7. An uncapped slot fills home's disk | No slot, no streaming (`docs/design/multi-host-2026-12-02.md:1111-1116`) |
+## Structural assessment
 
-And the problem record
-(`docs/problems/a-host-in-its-site-form-is-flipped-back-by-the-next-deploy-2026-12-06.md:25-45`):
-a host put in its other form by hand is switched back by the next deploy,
-which builds and switches the default form. This design has no second form:
-both hosts carry both roles' units in one system, and a role is a fact on
-the host that the deploy does not touch (section 2).
+| Round | What the defects were about | Example |
+| --- | --- | --- |
+| 1 | **Scope**: things the design left out | no abort that could run; a reverse full send that cannot fit; a forwarder nobody needed; Node A's configuration out of view |
+| 2 | **The mechanism for the role**: rules for reading state that every boot and every landing had to get right | the probe's mis-resolution; shadow-then-flip on the live home; the site-id file; unfenced activation |
+| 3 | **Order of writes, and the exits**: what is on disk between two writes, and which way out is still open | a fence written after the units stop; the claim `home` before the binaries are in place; resume keyed on step numbers; an exit that skipped a reservation; a freeze that could be undone |
 
-The reframe the brief proposes holds: with 20 minutes allowed, the switch is
-a cold procedure on the snapshot shipping already being built. The standby is
-the replica plus a host whose system can take the home role.
+Round 2's class was removed by changing the frame. Round 3's class is not
+about any one mechanism. It is about not stating, for each write, what a
+crash immediately before or after it leaves, and not deriving the next
+action from that state. **The rule that would have prevented it**: every
+step is a durable write placed by a stated invariant, and the program's next
+action is computed from durable facts alone. Then each half-done state is
+one row of a table, not a scenario a reviewer has to find. Revision 4 states
+the invariants (section 2) and the facts (section 3), and gives the
+function's table (section 5) and the check of every step against every
+invariant (section 6).
 
-## 1. Preconditions
+## 1. The frame (unchanged from revision 3)
 
-Each is a check the switch program (station B6) runs, refusing on a miss.
-"Built" names the file; everything else is a build item of section 6.
+**The role is a commit.**
+- `nix/home.nix` names the home site, and both hosts set `choirSite.isHome`
+  from it.
+- A host carries only its role's units, as today (`nix/choir-home.nix:674`).
+- The switch commit S flips that one line and swaps the hosts in the two
+  `ci.yml` steps. It is reviewed on a branch, and its two systems (`S_A`
+  home, `S_B` site) are built on their hosts and GC-rooted ahead of time.
+- In the window each host runs `switch-to-configuration switch` to its built
+  system. S is pushed fast-forward afterwards, so the next deploy builds
+  those same systems.
+- One small fence guards PostgreSQL and home's vmctl. Seat 2 agreed with the
+  frame and with its deletions.
 
-| # | Precondition | How it is checked | Status |
-| --- | --- | --- | --- |
-| P1 | Home's state is one btrfs subvolume (`@state`, mounted at one path, called `<STATE>` here) on both hosts' root filesystems, at the same path | `btrfs subvolume show <STATE>` on the home; on the site, the replica root and `<STATE>`'s parent are the same filesystem (`stat -f`) | not built: the one-time move on Node B (design doc 1181-1194) is station B2 |
-| P2 | Every file in `<STATE>` is owned by a numeric owner equal on both hosts | `find <STATE> \! -uid 0 \! -uid 71` and the same for groups is empty on the home; `id -u postgres` is 71 on both | see below; holds by construction if P1's layout is as specified |
-| P3 | The same PostgreSQL package (major 17, pgvector) and the same glibc on both hosts | the store path of `config.services.postgresql.finalPackage` is equal on both evaluated systems | requires Node A's private flake to follow this repository's nixpkgs (section 4.4) |
-| P4 | Shipping is current | the replica's newest complete snapshot is under 20 minutes old, no pass in progress, the last 24 hours of incremental passes have a 95th-percentile duration under 2 minutes | built in lane `state-ship` (status file, `nix/choir-state-ship.nix:345-359`), never run on a host |
-| P5 | A rehearsal passed on a snapshot under 6 hours old | `status.json` `rehearsal.checks` (`docs/reference/STATE-SHIP.md:65-90`) | built in lane `state-ship` |
-| P6 | The key manifest is equal | the replica's last pass compared it (`internal/stateship/manifest.go` `BuildManifest`) | built; needs the exclusions of B1 |
-| P7 | Both hosts run the same go-choir commit | each host's deploy receipt and `nixos-version --json` revision | Node A follows by `ci.yml:1679-1731` |
-| P8 | No move, recovery or stuck placement | `SELECT ... FROM placements WHERE state IN ('moving','recovering') OR stuck <> ''` is empty (the same query `AdoptHome` refuses on, `internal/placement/store.go:656-670`) | built |
-| P9 | Node B holds no placement | `placements` rows with `site_id = 'node-b'` and state not `removed` are none | true since 2026-12-06 06:39 UTC (mission file line 122) |
-| P10 | Node A can carry home's services beside its six computers | Node A's `MemAvailable` minus the peak resident memory of home's units on Node B over 24 hours (systemd `MemoryPeak` per unit) is at least `choirHome.pressure.minMemoryAvailableMiB` (4096 on Node B, `nix/node-b.nix:755-758` in the lane) plus 2 GiB | not measured. On 2026-12-06 Node A had 18 of 31 GiB free with five computers (design doc 1035-1036); the paper has moved there since |
-| P11 | Disk: Node A free space at least 100 GiB after the state is received; Node B can receive incremental passes | `df` | the replica's free-space rule refuses every pass below a full send's room (below); fix in B1 |
-| P12 | The certificate for the public name has at least 30 days left and is copied into Node A's web server storage | `openssl s_client` against Node A's edge in the dress rehearsal | hand work |
-| P13 | The reverse incremental send was proved on the two real hosts | rehearsal R0 (section 5) | not run |
-| P14 | Outside 02:25-03:05 UTC (backup, follow quiet window, `ci.yml:1725-1726`), 04:30 UTC (rehearsal timer, `nix/choir-state-ship.nix:232`) and 12:00-13:00 UTC (the digest slots, `nix/choir-home.nix:1873-1885`) | clock | |
-| P15 | Land freeze: no push to main | the lead holds the land queue; the switch marker makes both deploy gates refuse (B4) | |
+The reasons and the costs are as revision 3 gave them:
+- **The reasons**: it deletes the role machinery; it matches the code as it
+  is (`nix/choir-site-seam.nix:378-383`); the next deploy is S itself; the
+  review is of a diff.
+- **The costs**: the switch is not a command for any day; a return switch is
+  another commit and another window; Node A's first activation of its home
+  system happens in the window, which R6 now rehearses; main is frozen from
+  the final build to the push.
 
-**Owners of files in the state subvolume.** From the units that write the
-trees the specification puts in `state` (design doc 1118-1126):
+## 2. Invariants
 
-- root (0): auth (`StateDirectory = "go-choir/auth"`, `nix/choir-home.nix:926`),
-  maild (`:1063`), corpusd's file store (`:1134`), front importance (`:1315`),
-  the controller's registry and receipts (vmctl runs as root,
-  `nix/choir-site.nix:344-353` lists its capabilities), the gateway's files.
-  Every go-choir unit runs as root with no capability
-  (`nix/choir-site.nix:97-101`).
-- postgres (71, group 71): the data directory. 71 is NixOS's static id
-  (`nixos/modules/misc/ids.nix`, `postgres = 71` for both uid and gid, read
-  from a local nixpkgs source; the locked revision was not checked, but the
-  static table does not change between releases), assigned by the
-  PostgreSQL module (`nixos/modules/services/databases/postgresql.nix`,
-  `uid = config.ids.uids.postgres`).
-- Not in `state`: the DynamicUser units (goproxy and pkgmirror,
-  `nix/choir-home.nix:2527,2576`; the embedder, `nix/embedder.nix:139`), whose
-  numbers differ per host by design, and Caddy (static 239, but its data is
-  kept outside `state` as a key, below).
+- **I1 Fence before act; claim last.**
+  - A step that takes a copy out of service first writes the fact that
+    fences it. Fsync, rename and read back come before anything else is
+    stopped or changed.
+  - A step that puts a copy into service writes its claim last: everything
+    the claim's phase permits must already be in place.
+- **I2 Resume from facts.** The next action is a pure function of the
+  durable facts in section 3, never of a step number or a receipt.
+  - A rename is atomic, so a half-done write shows its old value.
+  - Read-only checks are always re-run on resume; only writes are skipped,
+    and only when their fact shows them done.
+  - An unreachable combination: refuse and print.
+- **I3 One exit per region.**
+  - Before the point of no return: abort to Node B. Node B's copy is
+    unchanged from `S_final` apart from its claim and fence.
+  - After the point of no return: fix forward only.
+  - The point of no return is one atomic write.
+- **I4 Nothing outside the procedure changes a host's system or ships state
+  during the freeze.** The lock is on the hosts, not on GitHub.
 
-So the pin is two numbers that NixOS already fixes. The check is still run,
-because a hand-made file of another owner would break PostgreSQL's
-"data directory has wrong ownership" start check or a service's read.
+## 3. Facts, the fence and the freeze
 
-**The replica's free-space rule (a defect to fix before anything runs).**
-`Pull` refuses unless free space is at least a full send plus the floor on
-every pass, incremental or not (`internal/stateship/replica.go:254`; defaults
-320 + 60 GiB, `nix/choir-state-ship.nix:198-199`). Node A, after receiving
-297 GiB, and Node B after the switch (476 GiB disk, holding its frozen old
-state) would both refuse every incremental pass. B1 requires the full-send
-room only when the pass is a full send (`parent == "none"`).
+### 3.1 The facts the program reads
 
-## 2. The role is data
+| Fact | Where | Values in a switch from epoch e |
+| --- | --- | --- |
+| `cB` | Node B's claim `<STATE>/.choir-home.json` `{site_id, epoch, phase}` | `node-b e home` → `node-b e quiesced`; after an abort `node-b e+2 home` |
+| `lB`, `roB` | Node B's left marker `/var/lib/choir-role/left.json` `{epoch, snapshot}`; whether Node B's `@state` is read-only | none / `e`; rw / ro |
+| `heads` | `/var/lib/choir-role/heads.json` on Node B: each computer's head and Node B's boot id when they were read | written at W2 |
+| `S_final` | the newest snapshot received on Node A, with its pin on both hosts | valid only if taken after `heads` and after Node B's last boot |
+| `@stateA`, `cA` | Node A's `@state` (exists or not; its parent uuid), and the claim inside it | absent; present with Node B's claim (copied by the snapshot); `node-a e+1 promoting`; `node-a e+1 home` |
+| `lA` | Node A's left marker | none / `e+1` (abort only) |
+| `bootA`, `curA`; `bootB`, `curB` | each host's boot profile (`/nix/var/nix/profiles/system`) and its running system (`/run/current-system`) | `G_A0`/`S_A`; `G_B0`/`S_B` |
+| `sites` | who holds home in the database that is running | `node-b` / `node-a` (with `node-b` the former home) |
+| `bins` | whether each home unit's binary on Node A resolves into `S_A` | derived |
+| `freeze` | `/var/lib/choir-role/freeze` on each host; main's head; the workflow's state | present from T-3 h until after the push |
 
-### 2.1 Forms weighed
+Every write: write a temporary file, fsync it, rename, fsync the directory,
+read it back. **Modes**: the claim `0644 root:root`; `<STATE>` traversable
+by the PostgreSQL user (at least `0711`, set by B2); `/var/lib/choir-role`
+`0755`, its files `0644`. Nothing in them is secret. **Epochs**: a new epoch
+is one above the highest epoch in any claim or marker on either host.
 
-| Form | Time in the window | The next deploy | A reboot | Split brain | How CI finds home |
-| --- | --- | --- | --- | --- | --- |
-| F1. Home named in a repository file; the switch is a commit and a deploy | a deploy is 6.8 minutes at the median and up to 25 for push-to-serving (`docs/big-picture.md:408-410`); two hosts rebuild inside the window, and a failed build strands it | consistent | consistent | during the deploy both hosts may build home; order decides | from the file |
-| F2. Two prebuilt forms per host (NixOS specialisations), activated by hand (the rejected draft) | seconds | switches the host back to its default form (problem record item 1) unless the deploy learns the form | boots the default boot entry unless the default is changed (problem record, remaining error 1) | two forms can both be home if a person activates both | must read the active form |
-| F3a. Both roles' units in one system; a role file on the host (`/etc/choir/role`) written by hand decides which target starts | seconds | same closure on both hosts; the role is untouched | the role unit reads the file | both files can say home: the fence is a person | the gate reports the file |
-| **F3b. As F3a, but the role is carried by the state itself**: a host is home exactly when it holds the writable `<STATE>` and the claim file inside it names this host's site id at the current epoch, and no "left" marker of that epoch exists | seconds | same closure; the gate decides | the role unit re-reads the claim | made impossible in a planned switch (the old copy is read-only before the new one is writable) and refused by the gate; harmless-made by the peer check (2.3) | the gate reports the claim |
-| F4. The database's `sites` home row decides | needs PostgreSQL started to read it, which is a home unit: circular | | | | |
+### 3.2 The fence (B2b)
 
-**Chosen: F3b.** It is also the mission's own scope for station H5: "which
-role a host plays (home or site) is read from a file on the host at start,
-not fixed when its system is built" (mission file lines 189-195); the problem
-record's belief that the role "is correctly a build-time fact" (line 49) is
-what the record's own item 1 then defeats. F4 is kept as the second check:
-a home vmctl whose site id is not the database's home refuses to start
-(`internal/vmctl/placement_gate.go:473-481`, `SeedHome`; the test
-`TestInitPlacementsSeedsItsOwnIDOnAFreshDatabaseAndRefusesAnotherSite`,
-`internal/vmctl/home_site_id_test.go:50`).
+`choir-state-fence` runs as `ExecCondition=` on `postgresql.service`, and on
+vmctl when `VMCTL_ROLE=home`. Both units gain `RequiresMountsFor=<STATE>`.
+It admits only if all of these hold:
+- `<STATE>` is a read-write mountpoint.
+- The claim parses and names this host.
+- The phase is `home` or `promoting` for PostgreSQL, and `home` for vmctl.
+- No left marker is at the claim's epoch or above.
 
-### 2.2 The mechanism (station B3)
+Anything else exits 1, and systemd records "condition failed": the unit
+does not run, and the run is not counted as a failure.
 
-- **One system per host carries both roles.** Both hosts import
-  `nix/choir-home.nix`, `nix/choir-site.nix`, `nix/choir-site-seam.nix` and
-  `nix/choir-state-ship.nix` with the home module's facts set
-  (`nix/choir-home.nix:28-68` lists them; Node B's are at
-  `nix/node-b.nix:744-760` in the lane). `choirSite.isHome` stops being a
-  build-time role: it becomes "this host can be home" (true on both).
-  `choirSite.siteId` is set on both (`node-b`, `node-a`); Node B's is `null`
-  today (`nix/node-b.nix:725-730` in the lane) and must change.
-- **Two targets.** `choir-home.target` and `choir-site.target`, each
-  `Conflicts=` the other. Every home unit (the list: section 2.4) is
-  `WantedBy=` and `PartOf=` the home target, and `Requires=`/`After=`
-  `choir-home-gate.service`. Timers are wanted by the home target, so they
-  are inactive on a site. Site units (the relay, `go-choir-home-relay`;
-  vmctl in its site form; the shipping pull, rehearsal and check timers)
-  belong to the site target. Neither target is wanted by `multi-user.target`.
-- **`choir-role.service`** (oneshot, at boot and on demand) reads the claim
-  and starts exactly one target. It writes `/run/choir/role` (`home`, `site`,
-  `quiesced`).
-- **`choir-home-gate.service`** (oneshot, `RemainAfterExit`, `PartOf` the home
-  target) succeeds only if all hold: `<STATE>` is mounted read-write and is a
-  subvolume; `<STATE>/.choir-home.json` parses as
-  `{site_id, epoch, phase: "home", from_snapshot, at}`; `site_id` equals
-  `/etc/choir/site-id`; no `/var/lib/choir-role/left.json` names an epoch at
-  or above it; every home key file named in the manifest exists (no key is
-  ever made here, below); and the peer check (2.3) did not find the peer
-  claiming a higher epoch. Otherwise it fails, loudly, and with it every unit
-  that requires it, whatever started that unit (a deploy's switch, a timer, a
-  person, a reboot).
-- **The state mount** is declared `noauto,nofail` on both hosts and pulled in
-  by `RequiresMountsFor=<STATE>` of the home units and the gate. A missing
-  subvolume is a failed start, never an empty directory
-  (design doc 1135-1139). PostgreSQL's setup unit would otherwise `initdb` an
-  empty directory.
-- **vmctl in two unit forms** sharing one binary: `go-choir-vmctl.service`
-  (home environment from `nix/choir-home.nix`, `VMCTL_ROLE=home`,
-  `VMCTL_SITE_ID=<own>`) and `go-choir-vmctl-site.service` (site environment,
-  `VMCTL_ROLE=site`, its tunnel port), `Conflicts=` each other. The role is
-  explicit in both, so the legacy rule "a site id equal to `node-b` is home"
-  (`internal/vmctl/site_mode.go:61-76`) never applies. A vmctl restart leaves
-  VMs running (`docs/system-map.md` section 2), but no VM survives into a role
-  change here: every computer is held first (section 3, W1).
-- **Tunnel addresses become per host, not per role.** Today each host's
-  tunnel address is chosen by role (`localAddr = if isHome then homeAddress
-  else siteAddress`, `nix/choir-site-seam.nix:94-95`), so a role swap would
-  swap addresses. Each host keeps one address; the ingress listens on its
-  own, the relay forwards to the peer's, and every home service's
-  `CHOIR_RELAY_INGRESS_IP` (`internal/guestident/guestident.go:69-77`) is the
-  host's own address. Both hosts open the ingress ports from the peer's
-  address only; only the home's ingress listens.
-- **Keys are never made by activation.** Today the home module's activation
-  makes any key it does not find (`nix/choir-home.nix:83-100`, the HAZARD
-  note), and `go-choir-postgresql-roles` makes the database password if it is
-  missing (`nix/postgresql.nix:111-118`). With home's units on Node A while it
-  is a site, the first switch would make fresh home keys there. In B3 a home
-  key that is missing makes the gate fail; keys are made only by an explicit
-  "new cloud" act.
-- **The edge follows the role.** On Node B the Caddy unit is a home unit. On
-  Node A, whose ports 80 and 443 belong to the other project's Caddy
-  (design doc 1030-1032; `docs/problems/the-mike-site-certificate-expired-behind-the-proxy-2026-12-05.md:13-35`),
-  the role unit writes the public name's site block into a file that host's
-  Caddy imports by glob and reloads it; on a site the file is absent. A site
-  must never route the public name to `127.0.0.1:8082-8087`: on a site those
-  are the relay's ports, and the relay signs and forwards any request it
-  receives, attributing it to the source address (`internal/siterelay/relay.go:252-276`).
-  Whether Node A's Caddy is the NixOS module and accepts an import glob that
-  matches nothing at build time is not verified: the dress rehearsal (R3)
-  proves it, and owner decision D1 has the fallbacks.
-- **Machine units that only make sense on home** join the home target: the
-  off-host backup and its freshness check (`nix/node-b.nix:600-712` in the
-  lane; problem record item 5), and the disk sweep's call to vmctl reclaim
-  (`nix/node-b.nix:76`).
-- **Shipping follows the role** (B1): both hosts carry the source and the
-  replica machinery with one configuration; `send`, `confirm`, `manifest` and
-  `reap` run only while the claim names this host (phase `home` or
-  `quiesced`); `pull`, `rehearse` and `check` only on a site. The peer address
-  is per host, not derived from `isHome` as today
-  (`nix/choir-state-ship.nix:164-169`).
+- **Ordering**: `ExecCondition` runs before `ExecStartPre` and the NixOS
+  module's pre-start script, so the module's first-time `initdb` is behind
+  the fence too. `postgresql-setup` and `go-choir-postgresql-roles` run
+  after PostgreSQL (`nix/postgresql.nix:48`) and issue SQL only; with
+  PostgreSQL skipped they fail to connect and write nothing.
+- **The site id when Node B's `siteId` is null**: the fence takes vmctl's
+  default, `node-b` (`internal/vmctl/placement_gate.go:33,149-153`), so B2b
+  does not wait for B3.
+- **What the fence does not cover**: other home units also write under the
+  state, such as the gateway's token files and the file store. The fence
+  guards only the two writers whose start on an abandoned copy makes it
+  diverge: the database, and the placement authority. The other writers are
+  handled by order, not by the fence: they are stopped at W2; a reboot of
+  Node B before W6 forces a new final pass (row 5 of section 5); and Node B
+  is read-only from W6.
+- **First landing, tested as the exact unit.**
+  1. On Node B, run the fence as a transient unit carrying PostgreSQL's own
+     properties: `systemd-run --wait --pipe -p User=postgres` plus each
+     sandboxing property read from `systemctl show postgresql`
+     (`ProtectSystem`, `ProtectHome`, `ReadWritePaths`, `PrivateTmp` and
+     the rest), with `-p RequiresMountsFor=<STATE>`. It must exit 0.
+  2. Run it the same way against a claim copied with a wrong phase. It must
+     exit 1.
+  3. Land it as one commit after B2's move.
+  4. If it still refuses on the live home, PostgreSQL stays stopped after
+     that deploy and the deploy's health guards fail. Rollback: revert.
 
-### 2.3 Split brain
+### 3.3 The freeze (I4)
 
-- **Planned switch: impossible by order.** The old home's subvolume is set
-  read-only and unmounted, and its left marker written and read back by the
-  switch program over ssh, before the new home's writable copy exists
-  (section 3, W6 before W7). PostgreSQL cannot write a read-only subvolume, and
-  the old home's gate refuses on the marker.
-- **A person skipping a step:** the switch program refuses to promote unless
-  it has read the peer's left marker for this epoch. The only override is the
-  unplanned case (Node B unreachable), which is not this design: it needs
-  the owner to fence the lost host out of band (power it off at the provider)
-  first, and is the mission's fourth acceptance item.
-- **Both hosts claiming anyway** (a restored backup of the old subvolume made
-  writable by hand): the gate asks the peer over the tunnel for its claim
-  (a forced ssh command like the shipping keys) and refuses if the peer
-  claims an equal or higher epoch; an unreachable peer does not block, so
-  this is a second line, not the fence.
-- **What a second home would do if all of that failed:** it has no computers
-  (placements name the new home), the public name points at the new home or
-  forwards to it, but its timers would act (the digest mail, Jev calls of
-  front importance). That is why the fence is in the gate and the data, not in
-  the target that happens to be active.
+- **The lock**: the freeze file on each host, written by the lead at T-3 h.
+  Three programs refuse while it exists:
+  - Node B's deploy gate (`scripts/node-b-ci-gate`).
+  - The follow command. It is in Node A's private configuration today; B3
+    moves it into `nix/choir-host.nix`, and it must be in `G_A0` before the
+    window (P7).
+  - Both shipping timers (B1). The switch's own pull passes an explicit
+    override.
+- **Second layer**: `gh workflow disable ci.yml`. `ci.yml` is the only
+  workflow that holds the deploy keys.
+- **After both activations, old main's CI has no channel at all.**
+  - The deploy user and gate exist only when `isHome`, so `S_B` has none.
+  - The follow user and command exist only when not `isHome`, so `S_A` has
+    none.
+  - How NixOS removes them: activation's user update deletes a user that an
+    earlier generation declared and the new one does not, even with
+    `users.mutableUsers` true. Keys declared through
+    `users.users.<name>.openssh.authorizedKeys` live under
+    `/etc/ssh/authorized_keys.d/`, which activation regenerates from the
+    store.
+  - Not verified on these hosts. R6 checks it in the VM, and W6b and W8
+    check it on the hosts: `getent passwd` is empty for the removed user and
+    no key file remains. A key in a home directory is not store-managed. If
+    one exists, the forced command still fails, because the program it names
+    is no longer in the new system.
+- **Checks**: the switch program reads main's head, the freeze files and the
+  workflow state before W6 and before W8. A difference before W8 aborts.
 
-### 2.4 Home's units (from the module, not by hand)
+## 4. The procedure
 
-From `systemd.services`/`timers` defined under the home condition in
-`nix/choir-home.nix`, `nix/postgresql.nix`, `nix/embedder.nix` and the seam:
-caddy (Node B), go-choir-auth, -proxy, -corpusd, -gateway, -maild, -vmctl
-(home form), -checkpointd, -front-importance, -digest, -host-alerts (but see
-B8), -cold-move-stuck, -paper-liveness-probe, -growth-meter, -disk-forecast,
--memory-meter, -embedder, -embedder-query, -goproxy, -pkgmirror,
--postgresql-roles, -home-ingress, -tunnel-db-fence and -tunnel-db-listen-check,
-postgresql, searx, searx-init, and their timers. B3's evaluation test derives
-this list from the evaluated system (every unit whose definition comes from a
-home-conditioned block) and fails if one lacks the gate. The draft's hand
-list was finding 3's complaint.
-
-## 3. The procedure
-
-Names: `e` is the current home epoch (the claim's `epoch`); `S_final` is the
-final snapshot's identifier, issued by Node B's shipping program
-(`internal/stateship/ids.go:13-16`). Times are minutes from the first
-user-visible effect. Every step is run by the switch program `scripts/home-switch`
-(B6), which prints each check's result and its elapsed time, and has a
-`--dry-run` that runs every check that mutates nothing.
-
-### 3.1 Before the window (no downtime)
+### 4.1 Before the window
 
 | When | Act | Check |
 | --- | --- | --- |
-| T-24 h | owner lowers the TTL of the public name's and the redirect name's A (and AAAA, if any; not verified) records to 60 s | `dig` shows the TTL from two resolvers |
-| T-days | keys copied host to host by the lead, once (4.3); Node A's web server storage gets the certificate; `/var/www/go-choir/frontend-current` and `/opt/go-choir` at the same commit copied to Node A (or installed by B4's site deploy); Node A's site vmctl restarted once so it reads the copied internal token | the shipping manifest is equal on the next pass; R3 passed |
-| T-6 h | rehearsal on a fresh snapshot (`systemctl start stateship-rehearse` on Node A) | P5 |
-| T-60 min | `home-switch preflight`: P1 to P15 | all green, printed |
-| T-10 min | land freeze; switch marker `/var/lib/choir-role/switching` on both hosts (deploy gates refuse, B4); read and record each computer's tape head (sequence, digest) and the cluster's system identifier on Node B | recorded in the run's receipt |
-| T-5 min | warm-up pass: `systemctl start stateship-pull` on Node A and wait | complete, under 2 min |
+| days | B1, B2, B2b, B3, B5, B6 landed; R0-R6 passed; keys and certificates copied; S on branch `switch/node-a-home`, reviewed by two seats; `S_A` and `S_B` built and GC-rooted; `dry-activate` of each read | P1-P15 |
+| T-24 h | the owner lowers the two names' TTL to 60 s | two public resolvers |
+| T-3 h | no CI run in progress or queued; freeze files on both hosts; workflow disabled; main's head recorded; S rebased onto it and rebuilt on both hosts; the toplevels recorded | read back |
+| T-2 h | on Node A, S's frontend bundle installed at `/var/www/go-choir/frontend-current` (as `.github/scripts/node-b-ci-deploy:362-391` does) | `index.html` present |
+| T-60 min | `home-switch preflight` | P1-P15 |
+| T-5 min | warm-up pass (with the override) | complete |
 
-### 3.2 The window
+### 4.2 Preconditions
 
-| Step | Time | Act (command class) | Check that it worked | Abort path | What the world sees |
-| --- | --- | --- | --- | --- | --- |
-| W1 hold computers | 0:00-2:00 | home on Node B instructs Node A's site, for each of the six computers, a planned stop with marker (the site's `stop-for-restart`, `internal/vmctl/site_mode.go:185,338-345`), and records a stop floor so home's watcher does not restart it (B5); busy computers stopped busy as a deploy does for the protected classes | Node A's site reports no live Firecracker process for any of them (`LiveVMs`, `site_mode.go:91-102`); each guest wrote its marker | start them again (the restart-in-place path); trivially safe | computers answer the proxy's "not running" page; signed-out pages and sign-in still work |
-| W2 stop home on Node B | 2:00-3:00 | `systemctl stop choir-home.target` (Caddy, services, timers, PostgreSQL by `PartOf`) | no home unit active (`systemctl list-units` over the derived list); no process holds a file under `<STATE>` (`fuser -m <STATE>` empty); before PostgreSQL stops, the last heads read again equal T-10 min's | `systemctl start choir-home.target`; trivially safe | the public name refuses connections |
-| W3 quiesce claim | 3:00-3:15 | write `{site_id: node-b, epoch: e, phase: quiesced, at}` into `<STATE>/.choir-home.json`, `sync` | read back | rewrite phase `home` and start the target | same |
-| W4 final pass | 3:15-6:15 | on Node A: `stateship pull` (incremental against the warm-up snapshot); Node B snapshots and sends `S_final`; Node A receives into staging, checks read-only and the received identifier (`replica.go:196-300`), confirms. In parallel the lead copies the files the services rewrite while running (the gateway's provider token file, which rotates; any key file the state move left outside `state`) and re-runs the manifest | exit 0; `S_final`'s time is after W3; manifest equal | Node B: phase `home`, start the target. Node A: the extra snapshot is harmless | same |
-| W5 verify | 6:15-6:45 | on Node A, read-only: `S_final/.choir-home.json` says `quiesced` at epoch `e`; `pg_controldata S_final/<pg dir>` says "shut down"; the identifier equals the one Node B issued | all three | as W4 | same |
-| W6 fence Node B | 6:45-7:15 | `btrfs property set <STATE> ro true`; unmount; write `/var/lib/choir-role/left.json` `{epoch: e, snapshot: S_final}`; `choir-role` on Node B now resolves `site` but starts nothing yet | the switch program reads the marker back; Node B's gate run by hand refuses | remove the marker, set `ro false`, mount, phase `home`, start: still trivial, Node A has written nothing | same |
-| W7 promote on Node A | 7:15-7:45 | `btrfs subvolume snapshot <replica>/complete/S_final <top>/@state` (writable, no copy); write the claim `{site_id: node-a, epoch: e+1, phase: home, from_snapshot: S_final}`; mount `<STATE>` | `btrfs subvolume show` gives parent uuid = `S_final`'s; the claim reads back; the gate run by hand passes | unmount, delete `@state` on Node A, undo W6 | same |
-| **Go/no-go** | | every check above green, read from the receipt | | | |
-| W8 database on Node A (**point of no return**) | 7:45-9:00 | `choir-role` stops the site target (relay, site vmctl, pull timers) and starts the gate and PostgreSQL only; then `vmctl adopt-home node-b node-a` as a oneshot with vmctl's database credential (B6) | `pg_is_in_recovery()` false; system identifier equals the recorded one; `pg_replication_slots` empty; every computer's head equals T-10 min's; `adopt-home` prints "done" (`cmd/vmctl/adopt_home.go:75`) | from here, abort is the reverse switch (3.4) | same |
-| W9 home on Node A | 9:00-11:00 | start `choir-home.target`; the role unit writes the edge file and reloads Node A's Caddy | every home unit active; vmctl logs `placements ready: site=node-a (home)` (`placement_gate.go:488`); `/health` answers through Node A's address with the public name resolved locally (`curl --resolve`) | reverse switch | same, for clients still resolving Node B |
-| W10 forwarder on Node B | 11:00-11:30 | start the site-role forwarder on Node B: TCP 80 and 443 passed to Node A with a PROXY v2 header (B7) | a request through Node B's address returns Node A's build header and 200 | stop it (clients wait for DNS) | **service is back** for every client |
-| W11 computers | 11:00-14:30 | home on Node A starts each held computer locally: placement epoch bumped, boot epoch above every epoch Node A's site controller used (B5) | each computer ready; its first append's receipt carries the new epoch; one model call answers | a computer that does not start is a normal start failure on home, worked like any other | computers back; a marker written at W1 is 9 to 13 minutes old at boot, under the 15-minute window, so each resumes once |
-| W12 settle | 14:30-15:30 | a signed-in session (the lead's own) still valid; the front page served; tape heads advance; remove the switch markers | all | | normal |
+| # | Precondition |
+| --- | --- |
+| P1 | `@state` is one btrfs subvolume at `<STATE>` with no nested subvolume |
+| P2 | every file in `<STATE>` owned by uid/gid 0 or 71; `postgres` is 71 on both; the modes of 3.1 |
+| P3 | each host's GC root is its recorded toplevel; the PostgreSQL package path is identical in both closures; the selecting facts of both systems at S, read with `nix eval`, print the expected table; the diff of `ci.yml`'s two steps was read |
+| P4 | shipping current; 95th percentile of a day's passes under 2 min |
+| P5 | the replica's rehearsal passed on a snapshot under 6 h old |
+| P6 | key manifest equal; every path `S_A`'s activation would generate (R6's list) present on Node A |
+| P7 | freeze files present on both; workflow disabled; main's head as recorded; `G_A0` carries B3's follow command |
+| P8 | no placement moving, recovering or stuck (`internal/placement/store.go:656-670`) |
+| P9 | Node B holds no placement |
+| P10 | Node A's memory: `MemAvailable` minus the day's peak of home's units ≥ 6 GiB |
+| P11 | the byte model (8.2) |
+| P12 | both names' certificates in Node A's Caddy storage, ≥ 35 days left |
+| P13 | R0 passed (reverse incremental) |
+| P14 | outside 02:25-03:05, 04:30 and 12:00-13:00 UTC |
+| P15 | no `@state` on Node A; no left marker on Node B at the current epoch |
 
-**Budget.** 15.5 minutes for everything, 4.5 minutes of margin to 20. The
-public name is down from W2 to W10: about 9 minutes. Computers are down from
-W1 to W11: 11 to 14 minutes. The two slow steps are W4 (bounded by the churn
-since the warm-up pass: about 17 GB a day of rewrite, design doc 1118-1119,
-so a few hundred megabytes; the 64 MiB/s send rate, `nix/choir-state-ship.nix:179`,
-moves that in seconds, and the rest is btrfs walking changed metadata,
-which P4 measures) and W11 (the paper's boot is about 38 s plus readiness,
-with stalls of 1 min 45 s seen, design doc 754). If a marker passes 15
-minutes the boot is a crash boot and open work closes as interrupted, which
-is safe (CLAUDE.md, Restarts).
+### 4.3 The window
 
-### 3.3 What happens to the parts
+The point of no return is W8's first write.
 
-- **Computers.** All six are on Node A and talk to home through the relay
-  (`docs/system-map.md:46-57`). While home is unreachable a site keeps its VMs
-  running and their calls fail (no lease ends them; nothing in
-  `internal/vmctl/site_*.go` acts on an unreachable home). They are held
-  instead (W1) because after the switch they could not continue as they are:
-  a running guest's identity to home's services was a relayed pair
-  (site, address) believed only from the ingress (`guestident.go:64-77`); on
-  home it becomes a local guest by tap address, which home's controller must
-  have assigned; its gateway bearer and tape credentials were minted for the
-  site's admission. Home's reaper of unowned VM processes would treat a
-  surviving site-started VM as unowned. A held computer restarted by home
-  avoids all of that and costs nothing extra, since home is down anyway.
-  The kernel arguments name the tap's host address, not home's
-  (`internal/vmmanager/manager.go:2149-2167`, cited in design doc 163-167), and
-  the per-tap NAT sends those ports to `127.0.0.1` where the relay listened and
-  home's services now listen, so no guest image or argument changes. Ports
-  8088 and 8089, never relayed (`docs/reference/COLD-MOVE.md:210-222`), become
-  reachable again; Node A's nftables input rules must admit every tap-reachable
-  port in the home form (4.4). A guest on a home host cannot reach its own
-  host's 80/443 (`internal/vmmanager/guest_egress.go:17-27,49-53`): the public
-  name will resolve to Node A, which is local to the guests there. Guests lived
-  under that rule on Node B until 2026-12-05, so nothing core depends on the
-  public address; anything added since that does would break (not verified).
-  Publishing from a computer on another site is refused today
-  (`guestident.go` `PublicationRefusalMessage`); with home local to the paper
-  that refusal no longer applies (whether the paper's publishing currently
-  goes another way was not read).
-- **`adopt-home` and its guard.** It refuses while computers are placed on or
-  moving to the old home, or any placement is moving, recovering or stuck
-  (`internal/placement/store.go:656-670`); Node B holds none (P9), so it passes.
-  It moves the home and edge roles, marks the old row `former_home`, and leaves
-  the old home's row without host key or endpoint (`adopt_home.go:76-78`):
-  Node B is enrolled as a site after the window (4.1) and before any computer is
-  placed on it.
-- **PostgreSQL.** Stopped cleanly in W2 (SIGINT, a fast shutdown with a
-  checkpoint); `S_final` is checked "shut down" in W5, so the new home starts
-  with no recovery. The same cluster keeps its system identifier; no slot or
-  archive exists (`nix/postgresql.nix:41-74` sets neither; the seam's database
-  peer stays unset, design doc 1114-1116), so nothing is neutralised.
-  Sequences, indexes and extensions are the same files.
-- **The file store, sessions, mail, the gateway's files, the controller's
-  registry and receipts**: inside `state`, so in `S_final`. SQLite files with a
-  leftover `-wal` are consistent with their database in one snapshot.
-- **The full-text index** is outside `state` (design doc 1128-1133). corpusd
-  opens an empty index and fills it by its catch-up
-  (`internal/platform/capture_fulltext.go:158-170` and the catch-up above it);
-  search is incomplete until then. The dress rehearsal measures how long; if
-  over an hour, Node A seeds an index from the rehearsal before the window.
-- **Keys outside `state`**: section 4.3.
-- **TLS.** Caddy on Node B obtains its certificates by automatic HTTPS with no
-  `tls` directive (`nix/choir-home.nix:726-815`). The certificate and the ACME
-  account for both names are copied from Node B's Caddy storage into Node A's
-  before the window (P12), so Node A serves at once and no issuance happens in
-  the window. If Node A's Caddy does not recognise the copied storage and tries
-  to issue, the forwarder (W10) delivers the challenge, and one issuance is far
-  inside the certificate authority's limits; the dress rehearsal shows which
-  happens. Renewal later happens on Node A by itself.
-- **DNS.** The public name resolves straight to Node B with no proxy vendor or
-  balancer (`docs/evidence/load-balancer-options-2026-12-05.md:17-18`). Changing
-  it is the owner's act (mission file line 80). Because Node B forwards from
-  W10, the change is outside the downtime and has no deadline; the owner
-  changes the records after W12.
-- **Mail.** maild has no SMTP listener: inbound mail reaches it as the
-  provider's webhook at an HTTPS path of the public name
-  (`internal/proxy/handlers.go:1162`; Caddy route, `nix/choir-home.nix:774-776`),
-  and outbound goes to the provider's HTTPS API (`internal/maild/config.go:19,86-89`).
-  So MX, SPF and DKIM are the provider's records and do not change, the
-  sending address's reverse DNS is not ours, and Node A's address reputation
-  does not arise; guests cannot send SMTP at all
-  (`guest_egress.go:25`). A webhook that fails during the window is
-  retried by the provider (its retry schedule not verified). The provider key
-  and webhook secret live in `maild.env`, outside `state`, and are copied
-  (4.3).
-- **Scheduled work.** Home's timers are stopped with the target and start with
-  it on Node A; checkpointd and front importance run on their interval from
-  start (`nix/choir-home.nix:1282-1336`), the digest replays no missed fire
-  (`:1873-1885`). The paper's source schedules are standing intents and
-  survive; their in-flight occurrence resumes once with the marker or closes
-  as interrupted (CLAUDE.md, Restarts). Home restarts, not computers, is the
-  CLAUDE.md case of a planned restart only for the computers held in W1.
-
-### 3.4 Aborting after the point of no return
-
-It is the same procedure with the hosts exchanged, run as soon as the
-problem is seen: hold whatever started on Node A, stop home there, quiesce
-claim at `e+1`, a final send from Node A to Node B **incremental against
-`S_final`** (4.2), verify, fence Node A, promote on Node B, adopt-home back
-(legal: Node A's placements must first be held and the return guard of T2
-must be built, or the computers are left placed on node-a and started by
-Node B's instruction once Node A is a site). Node A's writes since W8 are
-kept. The other way back, restarting Node B on its frozen subvolume and
-discarding Node A's writes, is a loss of acknowledged data and the owner's
-act only.
-
-Because of this, no forward switch runs until R0 (section 5) has proved the
-reverse incremental send on the two hosts.
-
-## 4. After the switch
-
-### 4.1 Node B as a site
-
-- It runs no computer. Its `choir-site.target` runs the site vmctl, the relay
-  (idle), the shipping pull, rehearsal and check, and the forwarder.
-- Enrol it: its site signing key (made because `siteId` is set,
-  `nix/choir-site.nix:739-772`), its row's host key id and endpoint
-  (`POST /internal/vmctl/sites`, as `adopt_home.go:77` says), state active.
-- "Functionally equivalent" is proved only by the return switch, which
-  needs T2 (section 6). Until then Node B is the replica and a host whose
-  system can take the role.
-
-### 4.2 Shipping in the other direction, incrementally
-
-At the moment of W8 both hosts hold `S_final`: Node B as its own read-only
-snapshot (in its source snapshot directory, last confirmed, kept by
-`prepareSend`'s rule of two, `internal/stateship/source.go:387-402`), Node A as
-the received copy that its live state was snapshotted from. A btrfs send from
-Node A with `S_final` as parent names the parent by its received identifier
-(the kernel uses a parent's received uuid when it has one), and a receive on
-Node B looks the parent up by received uuid and then by uuid, finding its
-original. That is standard btrfs behaviour, believed and not verified on
-these kernels and this btrfs-progs: R0 proves it. Today's code cannot do it:
-
-- the replica accepts a parent only if its received uuid equals the recorded
-  uuid (`replica.go:267`), which Node B's original `S_final` has not;
-- the source sends only against a parent in its own record
-  (`source.go:376-386`), and Node A's `S_final` is in its replica set.
-
-B1 adds `stateship seed-source <id>` (Node A: move `complete/<id>` into the
-snapshot directory by rename, which keeps both uuids, and record it confirmed)
-and `stateship seed-replica <id>` (Node B: move its snapshot into
-`complete/` by rename and record it as seeded, accepted as a parent when its
-own uuid matches). Both directories must be on the one filesystem with
-`<STATE>` (P1). The first reverse pass is then the churn since the switch.
-If it falls back to a full send, that is about 80 minutes at 64 MiB/s, during
-which Node B's newest copy is `S_final` itself: a known gap, not a loss.
-
-Node A's older received snapshots (the six four-hourly and three daily of
-Node B's state, `nix/choir-state-ship.nix:200-201`) stay until D6.
-
-### 4.3 Keys and secrets outside the subvolume
-
-From `hostSecretPaths` (`nix/choir-home.nix:407-437`), the home module's list
-of what a machine taking over an existing home must already hold
-(`:59-68`), and the HAZARD list (`:83-100`):
-
-| What | Copied | Notes |
-| --- | --- | --- |
-| `secrets/`: internal service token and header, issuer token, owner-act pair, home instruction pair, forwarding pair, escrow KEK, database password, the delegate token | once, before | the internal token collides with the one Node A's site made (`nix/choir-site.nix:715-736`): the copy wins and the site vmctl is restarted once |
-| `auth-signing/`: sign-in key, email-code key, `demo/` | once, before | existing access tokens stay valid |
-| the platform signing key and the sealed escrow key (moved out of the file store by the state move, design doc 1132-1133) | once, before | the escrow script refuses a fresh KEK beside a sealed key (`:83-100`); the dress rehearsal proves corpusd opens it |
-| `gateway-provider.env`, `maild.env`, `searxng.env`, `unit-env/` | once, before | |
-| the gateway's provider token file and its identities file (`hostSecretPaths` `codexAuth`, `gatewayIdentities`), if the state move leaves them outside `state` | before **and again in W4** | the gateway rewrites them by rename while running; a refresh token used after the first copy invalidates it |
-| Caddy's storage for both names | once, before | P12 |
-| never copied | | each host's tunnel key, site signing key, shipping keys, Node B's backup keys, machine id |
-
-The copy is the lead's: a pipe from one host's `tar` to the other's over
-ssh, never written off the hosts, never through a repository, CI or a chat.
-The comparison is the shipping manifest (name, sha256, numeric owner, mode,
-never content; `internal/stateship/manifest.go`), which the replica compares
-every pass. It walks each key directory whole, so B1 must let a label exclude
-per-host subdirectories (`secrets/tunnel`, `secrets/stateship`,
-`secrets/offhost-backup`) or the layout must separate them.
-
-### 4.4 What Node A's private configuration must contain
-
-It cannot be read from here; the switch program's preflight checks what it
-can from the running host.
-
-1. The go-choir input at home's commit (as the follow already does,
-   `ci.yml:1679-1690`) and nixpkgs that follows go-choir's, so that
-   PostgreSQL, glibc, the kernel and Firecracker are the same store paths (P3).
-2. Imports of `choir-site.nix`, `choir-home.nix`, `choir-site-seam.nix`,
-   `choir-state-ship.nix` and B3's role module, B4's deploy channel, B7's
-   forwarder; the kernel and Firecracker pins it has today.
-3. `choirSite.siteId = "node-a"`; every `choirHome.*` fact with Node A's
-   numbers (`nix/choir-home.nix:37-47`); a guest resolver unit and port; log
-   retention and the log-age job (asserted by the home module, `:48-55`).
-4. The `<STATE>` mount (`subvol=@state`, `noauto,nofail`, compression as on
-   Node B), the replica root on the same filesystem, btrfs-progs 5.18 or
-   newer (`docs/reference/STATE-SHIP.md:25-27`).
-5. Shipping options with the same key labels as Node B, PostgreSQL uid/gid
-   71, the SQLite directories, an alert service (B8), Node B's three public
-   keys.
-6. The public names' site block imported into its Caddy from the role's file
-   (B3), and Node B's public address admitted to send PROXY headers on 80/443
-   (B7).
-7. nftables: guest taps to `127.0.0.1` at every tap-reachable port, not only
-   the relay's five (`docs/reference/COLD-MOVE.md:638-642` names the relay's).
-8. The CI deploy account with the gate as its forced command, and the
-   program that builds Node A's own system for a given commit, callable by
-   the deploy program (B4).
-9. No other user at uid or gid 71.
-
-## 5. Rehearsal before the switch, without downtime
-
-| # | What | Proves | Not proved |
+| Step | Time (min:s) | Writes, in order | Check |
 | --- | --- | --- | --- |
-| R0 | On scratch subvolumes: make one on Node B, send it full to Node A, snapshot it writable there, change it, snapshot read-only, send that back to Node B with the first as parent, through the real `stateship` seed commands | the reverse incremental of 4.2 on these kernels and tools | the size |
-| R1 | The shipping rehearsal (`docs/reference/STATE-SHIP.md:65-90`) on a snapshot under 6 h old | the copy recovers, the rows' references are present | the services |
-| R2 | `home-switch --dry-run`, timed: every check of P1-P15 and W1-W12 that mutates nothing (manifest, heads, `pg_controldata` on the newest received snapshot, `btrfs subvolume snapshot` of it to a scratch name and delete, the forwarder's config test, `dig`) | the program and its timings | the mutations |
-| R3 | **Dress rehearsal on Node A**: a writable snapshot of the newest received one, mounted at `<STATE>` inside a private mount namespace, in the rehearsal's no-route network namespace (`nix/choir-state-ship.nix:220`), keys bind-mounted read-only; run PostgreSQL, corpusd, auth, the gateway, maild and the proxy as transient units built from the evaluated home units' command lines and environments, and Node A's Caddy with the public name's block on a test port. Never vmctl: a home vmctl would try to reattach, start or reap VMs on the host and could kill Node A's running computers | the copied keys open the sealed escrow key and sign; every service starts on Node A's configuration and files; their memory on Node A (P10); corpusd's index catch-up time; the certificate is served from the copied storage | the controller; the network paths; the edge file's reload |
+| W1 stop computers | 0:00-2:00 | home's vmctl stops every computer for a planned restart and leaves it down (B5; the planned stop at `internal/vmctl/host_ops.go:668-740`); D3's busy policy | each reports stopped |
+| W2 take Node B out of service | 2:00-3:00 | **claim → `quiesced` e first**; stop every home unit except PostgreSQL; check Node A has no Firecracker process and no tap for any VM id; `CHECKPOINT`, then read the heads in one read-only transaction; write `heads` with Node B's boot id; stop PostgreSQL | no home unit active; `fuser -m <STATE>` empty |
+| W3 final pass | 3:00-6:00 | `stateship pull` with the override; `S_final` pinned at the source on creation and at the replica on receipt | received read-only with the announced identifier |
+| W4 verify | 6:00-6:30 | none: the claim in `S_final` is `node-b e quiesced`; `pg_controldata` says "shut down"; system identifier equal | all |
+| W5 scratch `adopt-home` | 6:30-8:00 | only on a scratch snapshot, in a mount namespace with `/` read-only (tmpfs on `/run/postgresql` and `/tmp`) and a loopback-only network namespace: PostgreSQL started, `vmctl adopt-home node-b node-a`, heads compared, stopped, scratch deleted | "done"; heads equal (`cmd/vmctl/adopt_home.go:35-63` touches only its DSN) |
+| W6 fence Node B | 8:00-8:30 | **left marker e, `S_final` first**; `ro true`; unmount; read back | the fence run as in 3.2 says "refuse" |
+| W6b Node B to site | 8:30-10:00, in parallel | profile → `S_B`; `switch-to-configuration switch` | no home unit; no listener on 443; `getent passwd choir-deploy` empty |
+| W7 make Node A's copy | 8:30-9:00 | `btrfs subvolume snapshot <replica>/complete/S_final <top>/@state` (it carries Node B's claim); check the parent uuid; **claim → `node-a e+1 promoting` last** | claim read back |
+| W8 point of no return | 9:00-11:00 | re-check P7; **profile → `S_A`** (the point of no return, one symlink rename); `switch-to-configuration switch`. `@state` is mounted; the fence admits PostgreSQL and skips vmctl | PostgreSQL up; system identifier; `getent passwd choir-follow` empty |
+| W9 put Node A into service | 11:00-12:00 | `vmctl adopt-home node-b node-a`; `scripts/node-b-sync-service-pointers auth gateway maild corpusd proxy vmctl checkpointd`; check each unit's binary resolves into `S_A`; restart the home units except vmctl; heads compared; **claim → `home` e+1 last**; start vmctl, whose first start on a former site reserves boot numbers above the site's state file and clears stale relayed rows before it serves (B5) | `sites` names `node-a` home; vmctl `placements ready: site=node-a (home)` (`internal/vmctl/placement_gate.go:488`); `/health` |
+| W10 DNS | 12:00-14:00 | the owner changes the A (and AAAA) records | TLS to Node A with each name: 200; two resolvers return Node A |
+| W11 computers | 12:00-15:00 | drill computer first, then the other five | each ready; an append; a model call |
+| W12 settle | 15:00-16:00 | none beyond the seeds: `stateship seed-source S_final` on Node A and `seed-replica S_final` on Node B (pins kept) | session valid; heads advance |
 
-**Claims to enter in the calibration ledger before the window** (the lead
-enters them; outcomes are outside the author's hand):
+**Budget**: 16:00 against the owner's 20 minutes; margin 4:00.
+- **Public names down**: about 11 minutes, plus each client's DNS cache. A
+  client with a stale record gets connection refused from Node B; its own
+  retries do not help, and a request in flight at W2 is lost.
+- **Computers down**: 10 to 15 minutes. A boot whose marker is past 15
+  minutes is a crash boot: open work is closed "interrupted by a restart",
+  and nothing durable is lost (`internal/agentcore/planned_restart.go:28`).
+  B7 is cut.
+- **Activation**: W8 is budgeted at 2 minutes; R6 measures it.
 
-- R0 succeeds as an incremental (not full) receive on the first attempt:
-  p = 0.75, settled by its log, by the day B1 lands.
-- R3 brings every listed service to healthy: p = 0.55, settled by its
-  receipt.
-- The switch: the public name is down for at most 15 minutes (first refused
-  probe to first 200 from an outside probe every 5 s), every computer is back
-  within 20 minutes of W1, every computer's tape head after W8 equals the one
-  recorded at T-10 min, and no abort: p = 0.5 (the mover showed four defects on
-  real hosts in one day, `docs/problems/home-could-not-start-a-computer-that-came-back-2026-12-05.md`),
-  settled by the probe log and the receipt the day of the window.
+### 4.4 After the window
 
-## 6. The build list
+1. Push S fast-forward.
+2. On each host, build S from main. The result must be that host's activated
+   path: the no-op deploy, proved before CI runs.
+3. Delete the freeze files; enable the workflow; dispatch it on main.
+4. Confirm `readlink /run/current-system` did not change on either host.
 
-| # | Station | Scope (files) | Class | Needs | Status |
+**If the push is refused, because main moved.**
+- CI stays disabled and the freeze files stay.
+- Main moving during a freeze means someone landed anyway. Read their
+  commits.
+- Rebase S onto the new main as S'. Build `S'_A` and `S'_B` on their hosts
+  and activate each, as a deploy would: on Node A, the pointer sync and the
+  restarts.
+- Push S' fast-forward, then take steps 2 to 4.
+- **CI is never enabled while main lacks S.** Even if it were, old main's
+  jobs would find no deploy channel on Node B and no follow channel on Node A
+  (3.3).
+
+## 5. The resume function (I2)
+
+`home-switch resume` reads the facts of 3.1 from both hosts and acts on the
+first matching row. "Done" in a row means its write's fact is present.
+
+| # | Facts | Region | Next action |
+| --- | --- | --- | --- |
+| 1 | `cB = e home`, `lB` none, no `@stateA`, `bootA = G_A0` | before W2 | W1 (idempotent: stopping a stopped computer is a no-op), then W2 |
+| 2 | `cB = e quiesced`, `heads` absent | W2 cut before the heads | abort, B side (rows 13-14) |
+| 3 | `cB = e quiesced`, `heads` present, a home unit active on Node B (Node B rebooted) | W2 to W5 | stop home's units again, then row 4 |
+| 4 | `cB = e quiesced`, `lB` none, no valid `S_final` (none, or taken before the boot id in `heads` or before Node B's last boot) | W3 | W3 |
+| 5 | `cB = e quiesced`, `lB` none, `S_final` valid | W4 to W6 | W4, W5 (re-run), then W6 |
+| 6 | `lB = e`, `roB` rw, or still mounted | W6 cut | finish W6: `ro true`, unmount |
+| 7 | `lB = e`, `roB` ro, `curB = G_B0` | W6b | W6b (in parallel with what follows) |
+| 8 | `lB = e`, no `@stateA` | W7 | W7 |
+| 9 | `@stateA` with Node B's claim (`node-b e quiesced`) | W7 cut before its claim | parent uuid is `S_final`'s? then write `cA = node-a e+1 promoting`; otherwise delete `@stateA` and go to row 8 |
+| 10 | `cA = node-a e+1 promoting`, `bootA = G_A0` | before the point of no return | re-check P7; W8 |
+| 11 | `bootA = S_A`, `curA ≠ S_A` | W8 cut between profile and switch | `switch-to-configuration switch` of `S_A` |
+| 12a | `cA = promoting`, `curA = S_A`, PostgreSQL not running | W8 after a power cut | start PostgreSQL (the fence admits); wait out its crash recovery |
+| 12b | `cA = promoting`, `sites = node-b` | W9 | `adopt-home` (idempotent for the same pair, `internal/placement/store.go:631-641`) |
+| 12c | `cA = promoting`, `sites = node-a` | W9 after `adopt-home` | pointer sync, binaries check, restart except vmctl, heads compared, then `cA = home` |
+| 12d | `cA = home`, vmctl not active | W9 cut before vmctl | start vmctl (B5's first-start rule) |
+| 12e | `cA = home`, vmctl active | W10 to W12 | W10 is the owner's; W11 starts the computers not yet started, read from the placements; W12's seeds are idempotent |
+| 13 | **abort, Node A side**: `bootA = G_A0` and the abort chosen, or `lA = e+1` | before the point of no return | **`lA = e+1` first**, then delete `@stateA` if present |
+| 14 | **abort, Node B side**: `lA = e+1` or no `@stateA`, `cB = e quiesced` | before the point of no return | if `curB = S_B`: profile → `G_B0` and switch; `ro false`; **`cB = node-b e+2 home` last**; start home. Home restarts the computers in place on Node A |
+| 15 | `cB = e+2 home` | abort done | start home (idempotent); then fix the cause before another attempt |
+| ✗ | `cA = home` and `sites = node-b`; `@stateA` with a `node-a` claim and `lB` none; `cB = home` and `lB` at its epoch; `bootA = S_A` with `cA` absent or naming `node-b`; `lA = e+1` with `bootA = S_A`; any epoch outside e..e+2 | unreachable | **refuse and print the facts** |
+
+**When Node A cannot be reached.**
+- **Before W7** (Node A holds no `@state`, and the program has written
+  nothing on Node A beyond its replica directory): rows 13 and 14 run on
+  Node B alone. The operator's own log of the run is the record that W7 was
+  not issued. That log is the one input that is not a host fact, and the
+  program prints that it is relying on it.
+- **From W7 on**: the program waits for Node A. It cannot read `bootA`
+  without Node A, and `bootA` is what says whether the point of no return
+  was passed.
+
+## 6. Invariant check, every step and every exit
+
+| Step or exit | I1: fence before act, claim last | I2: the fact that shows it done | I3: region and exit | I4: freeze holds |
+| --- | --- | --- | --- | --- |
+| Freeze (T-3 h) | n/a | freeze files; workflow state | before | sets it |
+| W1 stop computers | n/a: B stays home; a stopped computer is restarted by home in an abort | each placement's VM down (kernel view) | abort: home restarts them | yes |
+| W2 | **`cB quiesced` before any unit stops** | `cB`, `heads` with boot id | abort (rows 2, 13-14) | yes |
+| W3 | n/a (reads Node B, writes only Node A's replica); pins | valid `S_final` | abort | timers refuse; the override is explicit |
+| W4, W5 | read-only for every real path (W5 in namespaces) | always re-run | abort | yes |
+| W6 | **`lB` before `ro` and unmount** | `lB`, `roB` | abort | yes |
+| W6b | after `lB` and `ro` | `curB` | abort (row 14 rolls back) | the deploy user is gone with `S_B` |
+| W7 | **the claim last**, after the snapshot and parent check | `@stateA`, `cA` | abort | yes |
+| W8 | the profile write after the claim `promoting` is in place | `bootA`, `curA` | **point of no return** | P7 re-checked first; the follow user is gone with `S_A` |
+| W9 | **`cA home` after `adopt-home`, the pointers, the binaries check and the restarts**; vmctl after the claim | `sites`, `bins`, `cA` | fix forward | yes |
+| W10, W11 | n/a | DNS by resolvers; placement epochs | fix forward | yes |
+| W12 | n/a | seed records | fix forward | timers stay off until the freeze is lifted |
+| Push, unfreeze | the freeze lifted only after the no-op build is proved | main's head; toplevels | after | lifted last |
+| Refused push | n/a | main's head | after | stays until S' is pushed |
+| Abort, Node A side | **`lA` before deleting `@stateA`** | `lA`, `@stateA` | before only (`bootA = G_A0`) | yes |
+| Abort, Node B side | rollback, `ro false`, then **`cB e+2 home` last** | `curB`, `roB`, `cB` | before only | yes; unfreeze after the cause is fixed |
+| Node A unreachable after W8 | n/a | `bootA` unknown | fix forward: **the platform stays down until Node A is reachable** (D8) | yes |
+
+## 7. Exits (I3)
+
+- **Before the point of no return: abort to Node B** (rows 13-15). Node B's
+  copy is `S_final` unchanged apart from its claim and its fence, so nothing
+  is lost. The computers restart in place under Node B's home.
+  - The cost: the time spent, plus a rollback of Node B's system if W6b ran.
+  - The two-VM test (B6) forces every cell.
+- **After it: fix forward only.**
+  - A fault in `S_A` is fixed by a new commit on the branch, built on Node A
+    and activated there. CI stays frozen.
+  - **Re-promote**: before W10, if a crash damaged Node A's `@state`, delete
+    it, snapshot `S_final` again and write the claim last. `S_final` is
+    pinned and read-only, and no client was directed to Node A before DNS
+    moved.
+- **Node A unreachable after the point of no return: the platform stays
+  down until Node A is reachable or repaired.**
+  - This is the owner's default under D8. The computers live on Node A, so
+    bringing Node B back would restore only the front door, and would lose
+    Node A's writes since W8.
+  - Promoting Node B without Node A is the unplanned case. It needs the
+    manual fence of D9 and is not an exit of this procedure.
+- **Deleted**: `discard-new`, and the separate `unfence-old`.
+
+## 8. Parts, space, module, certificates
+
+### 8.1 What happens to the parts
+
+As revision 3, with these changes:
+- **Computers**: nothing can start one between W2 and W9. A site starts
+  nothing without home's signed instruction (`internal/vmctl/site_mode.go:26-31`),
+  and its startup step starts nothing and kills nothing
+  (`internal/vmctl/host_ops.go:1037-1044`). No home runs anywhere in that
+  span.
+  - Planned-restart markers live in each guest's own disk image
+    (`internal/agentcore/planned_restart.go:127-133`), so they survive a host
+    reboot.
+  - The computers' images stay in place: both forms of vmctl use the same
+    state directory (`nix/choir-site.nix:524`).
+- **Binaries**: home's units run the copied binary if one is present and the
+  store's otherwise (`nix/choir-home.nix:353-363`). W9 syncs the copies and
+  checks every binary before the claim becomes `home`.
+- **The edge**: Node A's home form uses `choirHome.edge = "external"`
+  (`nix/choir-home.nix:542-551`). Node A's own Caddy serves the names through
+  blocks in `nix/choir-host.nix` under `isHome`. Node B's site form has no
+  Caddy.
+- **Shipping**: refuses during the freeze (B1). Its role follows `isHome` at
+  evaluation. `S_final` is pinned on both hosts until the first reverse pass
+  is confirmed.
+- **Tunnel addresses** follow the role and swap once both hosts have
+  activated. Nothing uses the tunnel in between.
+
+### 8.2 Byte model
+
+Unchanged from revision 3, and it closes as printed. Node A at its fullest:
+Sd + H + K + floor ≤ 258 + 51 + 5 + 60 = 374 GiB, against about 505 free.
+That free figure is 587 GiB after the agents and runner VMs were removed
+(`docs/changes/2026-12-06-the-agents-and-runner-vms-on-node-a-are-removed.md:6`),
+less about 82 for the paper's image. Node B after the switch: reverse
+incremental needs 111 of 218; a full reverse send does not fit unless
+Sd ≤ 158 (D7).
+
+- **R6's copy** is a writable snapshot of a received copy. It shares every
+  extent, and its writes are bounded like K. The budget is 10 GiB, deleted
+  after the run.
+- **Every value is measured again before the window.**
+
+### 8.3 Node A's side in this repository (B3)
+
+As revision 3 (4.3): `nix/home.nix`; `nix/choir-host.nix` with each host's
+facts, Node A's edge blocks, the deploy channel when `isHome`, the follow
+channel when not, and the host's own system reference for the deploy
+program. Added in revision 4:
+- **Both channels' forced commands refuse while the freeze file exists.**
+- **Node A's private configuration uses B3's follow command** before the
+  window (P7).
+- **The keys**: copied once, host to host, and compared by the manifest.
+  R6 lists every path `S_A`'s activation would generate; P6 requires each
+  to exist on Node A.
+
+### 8.4 Certificates
+
+- Node A's Caddy, which already renews the other project's names with its
+  own account, renews Choir's.
+- P12 requires at least 35 days left on each certificate at the switch.
+- At the switch the lead writes each `notAfter` into `docs/ACTIVE.md`, with
+  a check 25 days before it. On that date the lead confirms the served
+  certificate has a new `notAfter`; if not, the lead reads Caddy's log and
+  renews by hand, with the owner if an account is needed.
+- The optional staging test is cut.
+
+## 9. Rehearsals
+
+| # | What | Where | Proves | Leaves unproved |
+| --- | --- | --- | --- | --- |
+| R0 | Scratch subvolumes sent full Node B → Node A, changed, sent back incrementally through the real seed commands; bytes recorded | both | reverse incremental | Sd at scale |
+| R1 | the replica's rehearsal on a fresh snapshot | Node A | the copy recovers | |
+| R1b | PostgreSQL started and stopped on a writable copy; sent with `-p`; bytes counted | Node A | W3's size (no window if over 2 min) | |
+| R2 | `home-switch --dry-run`, timed | both | the program's reads | |
+| R3 | PostgreSQL, corpusd and auth from `S_A`'s units, on a writable copy, in W5's namespaces; Node A's Caddy configuration of `S_A` as a test instance with the copied certificates | Node A | services on Node A's files; certificates load; P10 | subsumed by R6 where R6 runs |
+| R4 | B5's first-start rule in integration tests with a copy of Node A's real site state file | anywhere | the boot-number rule | real VMs |
+| R5 | `dry-activate` of `S_A` and `S_B` on their hosts; a no-op switch, timed | both | what W6b and W8 would start and stop | |
+| **R6** | **The real-closure rehearsal, required.** Build the VM form of Node A's real configuration at main (`G_A0`) and at S (`S_A`), through `virtualisation.vmVariant` with a `<STATE>` share. Give it a writable btrfs snapshot of the newest received copy (instant, copy-on-write), and the copied keys read-only. qemu user networking with `restrict=on`, so no route out: the gateway cannot reach a provider and nothing reaches the public. Boot `G_A0`; run W7, W8 (`switch-to-configuration switch` to `S_A`'s VM form) and W9 for real. Then: cut power after the claim `promoting` and again after `adopt-home`, and resume with `home-switch resume` (rows 11-12e). Run the dirty `adopt-home`: home units writing during W8, power cut, PostgreSQL's recovery, `adopt-home`. List every path activation generated. Check the follow user and its key are gone | **Node A** (it holds the received copies, the keys and the disk; 505 GiB free). Not the Mac: the closure is x86_64, and the state copy and keys must not leave the hosts. Node B could run it on a snapshot of the live state at the cost of the live home's memory; Node A is the default. It touches no production path: a copy-on-write copy, read-only keys, no route out. It does share Node A's CPU, memory and disk with the six computers, so it runs at a quiet hour after P10's memory check | unit ordering, mounts, users and their removal, tmpfiles, the fence in its real unit, PostgreSQL on real data, `adopt-home` on a dirty database, the pointer sync, the binaries check, home's vmctl first start against a copy of the site state file, Caddy loading its configuration, activation time | the real hardware's file systems and bootloader; real network interfaces and firewall; Firecracker computers (no nested KVM assumed); DNS; the public edge |
+| B6's test | The program's own two-VM NixOS test: btrfs, PostgreSQL, shipping, the fence, `adopt-home`, a seeded database; every row of section 5 forced, every rename boundary cut, both abort sides, the refused-push branch, the "refuse and print" rows | **Node B** only (where the state-ship lane's real test tier runs) | the function, the order of writes, the exits | the real closures (R6), computers |
+
+**Unproved until the real switch**: the real hardware's activation of
+`S_A`, the same-host takeover of six real computers, DNS and resolver
+caches, and timing at full size. The drill computer is started first. A
+start failure is a computer down, not data lost.
+
+Claims for the ledger (the lead enters them):
+
+- R0 receives incrementally on the first attempt, under 1 GiB: p = 0.75.
+- R6 completes W8 and W9 on `S_A`'s VM form on its first run: p = 0.35.
+- The switch: no fix forward needed after W8; public names down at most 15
+  minutes by an off-host probe; every computer back within 20 minutes: p =
+  0.5.
+
+## 10. Build list
+
+| # | Station | Scope | Class | Needs | Status / can start |
 | --- | --- | --- | --- | --- | --- |
-| B0 | Home's module applies only on a home; facts are options | `nix/choir-home.nix`, `nix/node-b.nix`, `nix/postgresql.nix`, `nix/choir-site-seam.nix` | red | | **built**: 31b0b16ee, landed on main during this reading |
-| B1 | Shipping, finished | `internal/stateship/` (free-space rule only for full sends; manifest exclusions; role read at run time; `seed-source`, `seed-replica`; a `verify-final <id> <epoch>` reading the quiesce claim and `pg_controldata`), `nix/choir-state-ship.nix` (one configuration with both machineries; per-host peer address; rehearsal PostgreSQL = home's package) | red | | **in lane `state-ship`**, WIP, never run on a host |
-| B2 | The state move on Node B | the host's mount, every unit's paths into `<STATE>`, the three key files out of the file store; Node A's mount layout | red | B1's paths | not built; window pre-approved |
-| B3 | The role is data | a role module (`choir-role`, the gate, the two targets, the claim and left marker), `nix/choir-home.nix` (units into the target, keys never made by activation, edge file), `nix/choir-site.nix` (vmctl's two forms), `nix/choir-site-seam.nix` (per-host addresses), `nix/node-b.nix` (`siteId`, machine units bound to home), an evaluation test that every home unit requires the gate | red, two seats | B0 | not built |
-| B4 | The deploy finds home | `.github/workflows/ci.yml` (ask both hosts' gates for their role; exactly one `home`, else refuse; deploy home, then the other runs the same program, which on a site only switches its system and installs home's artifacts: service pointers, frontend), `.github/scripts/node-b-ci-deploy` (build the host's own system through a host hook instead of `.#nixosConfigurations.go-choir-b`, line 309; refuse while a switch marker exists), `scripts/node-b-ci-gate` (receipt carries the role) | red | B3 | not built |
-| B5 | Holding and taking over computers | `internal/vmctl/` (a home act that holds every placed computer: `stop-for-restart` plus a stop floor the watcher honours; home's first start on a host whose site controller ran them: boot epoch above the site's state file, placement epoch bumped, stale relayed-guest rows cleared) | red, two seats | | not built; the boot-epoch rule mirrors the fix in `home-could-not-start-a-computer-that-came-back-2026-12-05.md` |
-| B6 | The switch program | `scripts/home-switch` (steps of section 3 with checks, receipts, `--dry-run`), an `adopt-home` oneshot unit with vmctl's database credential | red | B1, B3, B5, B7 | not built |
-| B7 | The forwarder | a site-role unit on a host whose 80/443 are not shared: TCP pass-through to home's public address with a PROXY v2 header (HAProxy in TCP mode is in nixpkgs) | red | B3 | not built |
-| B8 | Alerts from the non-home host | home's alert sweep reads the peer's failed units through a forced ssh command and mails them (the replica requires an alert service, `nix/choir-state-ship.nix:221-231`; a site has no mail of its own) | orange | B3 | not built |
-| B9 | Dress rehearsal script | `scripts/home-rehearse` (R3) | yellow | B2 | not built |
-| T2 | The return | `adopt-home`'s guard becomes "no live realization, nothing moving" with every computer held; a site's first start after being home takes boot epochs above home's registry | red, two seats | B5 | not built; needed before the return switch, not before the forward one |
+| B0 | Home module only on a home | | red | | **landed** 31b0b16ee |
+| B1 | Shipping, finished | free-space rule only for full sends; manifest exclusions; seeds with pins; `S_final` pinned on creation and receipt; refuse while the freeze file exists, except the explicit override; no automatic full send without confirmed history | red | | **in lane `state-ship`**: three additions to give it |
+| B2 | State into `@state` on Node B | as before; the claim gains `epoch`; the modes of 3.1 | red | B1's paths | **builder on it** |
+| B2b | The fence | 3.2, tested as the exact unit | red, two seats | B2's move | script now; landing after B2 |
+| B3 | Host module and the home fact | 8.3; both forced commands refuse on the freeze; the follow command in this repository and in Node A's configuration | red | | **can start now** (the lead supplies Node A's facts) |
+| B5 | vmctl for the switch | stop every computer for a planned restart and leave it down; home's first start on a former site (boot numbers above the site's state file, stale relayed rows) | red, two seats | | **can start now** |
+| B6 | The switch program and its two-VM test | `scripts/home-switch`: the resume function of section 5 as its only control flow, preflight, W5's namespaces, the abort; the two-VM test on Node B, written first as the failure list | red | B1, B2b's format, B5 | **can start now**: the failure list and the test first |
+| B8 | The real-closure rehearsal | R6's harness: the VM forms, the copy-on-write share, the no-route network, the power-cut driver | yellow | B3 for `S_A`; the harness can start on `G_A0` | **can start now** on `G_A0` |
+| S | The switch commit | `nix/home.nix` → `node-a`; `ci.yml`'s two steps swapped | red, two seats | all | last |
 
-**Parallel:** B1, B3, B5, B7 and B8 touch different files and run in
-parallel lanes; B2 after B1's paths are fixed; B4 after B3; B6 last; T2 after
-B5. **The lead's hand work:** Node A's private configuration (4.4); the key
-copy and Caddy storage copy; measurements P10 and P11; R0 to R3; the window.
-**The owner's:** the TTL a day before, the DNS records after.
+- **Deleted since revision 3**:
+  - B7: crash boots are accepted.
+  - B9: it is now B6's own test.
+  - `discard-new` and `unfence-old`.
+  - The runtime shipping mask: replaced by the freeze file.
+  - The staging certificate test.
+  - B5a and B5b: merged into B5.
+- **Count**: 7 open stations plus S. Revision 3 had 8 plus S, and
+  revision 2 had 11.
+- **Can start today, beside B1 and B2**: B2b's script, B3, B5, B6 (failure
+  list and test first), B8 on `G_A0`.
 
-**Size:** B1 a day; B3 two days (the largest); B2, B4, B5 a day each; B6, B7,
-B8 half a day each. With parallel lanes, three to five days to the window.
+## 11. What could make this unsound, hardest first
 
-## 7. What could make this unsound, hardest first
+1. **Node A's real activation of `S_A` fails on something R6's VM form
+   differs in**: file systems, network, firewall. Fix forward only.
+2. **The same-host takeover of computers**: B5, R4, and the drill computer
+   started first.
+3. **The reverse increment fails** with no room for a full send (D7).
+4. **Node A is lost after the point of no return**: the platform is down
+   until it is back (D8).
+5. **The fence's first landing refuses on the live home**: tested as the
+   exact unit first; a revert repairs it.
+6. **A user or key survives activation**: checked in R6, at W6b and at W8.
+   The forced command's program is gone either way, and the freeze file is
+   the other layer.
+7. **Main moves during the freeze**: the S' branch (4.4).
 
-1. **Split brain.** Answered by order and data (2.3): the old copy is
-   read-only and marked left before the new one is writable; the gate refuses
-   on the marker and on a peer claiming a higher epoch; vmctl refuses a site id
-   that is not the database's home. Residual: a person who makes the frozen
-   subvolume writable and removes the marker by hand. Not answered beyond the
-   peer check.
-2. **The takeover of running computers.** A boot epoch reused by home after the
-   site used it repeats a credential idempotency key (the 2026-12-05 defect).
-   B5 takes the epoch above the site's record and W1 makes sure no site VM
-   survives (W1's check), so home's reaper has nothing to kill.
-3. **The reverse send falls back to full or is refused.** Answered by R0 before
-   any window; the fallback is 80 minutes with no loss (4.2).
-4. **A partial final send.** The replica moves a snapshot into its complete set
-   only after the receive and the sender exit zero and the subvolume is
-   read-only with the announced identifier (`replica.go:196-300`); W5 reads the
-   quiesce claim inside it.
-5. **Promotion from the wrong snapshot.** W5 requires the quiesce claim at epoch
-   `e` inside the snapshot, a time after W3, the identifier Node B issued, and a
-   cleanly shut down cluster. An earlier snapshot has phase `home`.
-6. **Node A cannot carry home** (memory, P10; disk, P11). Measured before;
-   the free-space defect is fixed in B1.
-7. **A key made fresh on Node A.** Today's activation would make one (the
-   HAZARD); B3 removes generation from activation and the gate refuses a missing
-   key; the manifest compares every pass; R3 opens the sealed key.
-8. **PostgreSQL refuses its data directory or reads it wrongly**: owner (P2:
-   uid 71 static), version or glibc collation (P3: same store paths; a different
-   glibc can silently reorder text indexes). P3 is the reason Node A must follow
-   this repository's nixpkgs.
-9. **A deploy landing mid-switch.** The land freeze, plus the switch marker that
-   makes both gates refuse (B4). Today nothing on the hosts refuses: until B4
-   lands, the freeze is the only guard, and a push would be refused by nothing.
-10. **DNS and certificates.** The forwarder takes the DNS change out of the
-    window; the copied certificate avoids issuance; a fallback issuance is one
-    certificate. If Node A's Caddy cannot import the role's file, D1's
-    fallbacks apply.
-11. **Tokens and routes pinned to the old home.** Guests name the tap's host
-    address, not home's; bearer and tape credentials are minted per boot; the
-    proxy routes by placement. The relay's ingress address becomes per host
-    (B3). Nothing in a guest names Node B.
-12. **The return blocked by the guard.** Yes, today. T2, or the computers left
-    placed and started by instruction; the forward switch does not wait for it.
-13. **Node A's private configuration drifting from this repository.** The
-    preflight compares the evaluated store paths of PostgreSQL, the kernel,
-    Firecracker and every home unit's command line (from `systemctl show`) on
-    both hosts, and refuses on a difference other than the host facts.
-14. **The search index.** Rebuilt by catch-up on Node A; measured in R3.
+## 12. Decisions for the owner
 
-## 8. Decisions for the owner
+- **D1 Edge on Node A**: **default: Node A's own Caddy.**
+- **D2 DNS**: **default: the owner changes it by hand at W10**, with the TTL
+  lowered a day before.
+- **D3 Busy computers and crash boots**: **default: stopped busy, as a
+  deploy does; a boot past 15 minutes is a crash boot, accepted** (B7 cut).
+- **D4 Window time**: **default: the lead picks it after R0-R6 pass.**
+- **D5 Off-host backup**: **default: stops with the role; its repository is
+  kept.**
+- **D6 Frozen copies**: **default: kept until the first reverse pass, a
+  rehearsal on Node B, and seven days.**
+- **D7 Reverse increment fails**: **default: retry for 24 hours, then the
+  owner chooses.**
+- **D8 After the point of no return**: **default: fix forward only. If
+  Node A cannot be reached, the platform stays down until Node A is repaired.
+  The owner may instead order the unplanned procedure of D9.**
+- **D9 Unplanned promotion**: **default: not done unless the lost host is
+  fenced by hand first.**
+- **D10 Return switch**: **default: a later commit and window.**
+- **D11 Freeze**: **default: freeze files and the workflow disabled from
+  T-3 h until the no-op build is proved after the push.**
 
-Each has the default the work proceeds on.
+## 13. Review, 2026-12-06
 
-- **D1. The edge on Node A.** Its 80/443 belong to the other project's Caddy.
-  Options: that one Caddy also serves the public names from the role's file
-  (no cost); a second public address on Node A for Choir's own Caddy (money);
-  an inner Caddy of Choir's behind the other one (more parts). **Default: the
-  one Caddy**, proved by R3.
-- **D2. DNS.** Options: the owner changes the records by hand after W12; the
-  lead does it with the owner's provider credential. **Default: the owner by
-  hand**, TTL lowered to 60 s a day before. A movable provider address instead
-  of DNS costs money; **default: no**.
-- **D3. The forwarder's life.** Options: permanent while Node B is a site; 48
-  hours. **Default: permanent** (it makes Node B's address a second door to
-  home at no cost). On the return switch Node A's 80/443 are shared, so a
-  forwarder there needs name-based TCP routing; **default: the return relies on
-  the 60 s TTL**.
-- **D4. The window.** **Default: the lead picks a time outside P14 once R0 to R3
-  pass, under the ruling of 2026-12-06, and announces it; no second ask.**
-- **D5. The nightly off-host backup.** It backs up home to Node A, which will
-  be home. Options: stop it with the role and rely on the replica's history
-  (six four-hourly, three daily snapshots on Node B) and the owner's external
-  disk; build a home-side backup to Node B. **Default: stop it with the role;
-  keep its repository on Node A untouched** (deleting it is the owner's act,
-  owner ruling of 2026-12-06, mission file line 277-278).
-- **D6. Node B's frozen subvolume and Node A's received history.** **Default:
-  keep both until the first reverse pass is confirmed, a rehearsal passes on
-  Node B, and seven days pass; delete only on the owner's word.**
-- **D7. The return switch.** **Default: after T2, in a window under the same
-  ruling, within a week of the forward switch**; that drill is the proof of
-  "functionally equivalent".
-- **D8. The provider token file the gateway rotates.** Options: copy it in the
-  window (W4); move it into `state`. **Default: copy in W4**; B2 may move it.
+### 13.1 Seat 2 on revision 3
+
+| # | Finding | Verdict |
+| --- | --- | --- |
+| M1 | The fence's first landing was tested only by hand | **Adopted**: tested as a transient unit with PostgreSQL's user and sandboxing; `RequiresMountsFor`; modes (3.2) |
+| MUST 1 | `discard-new` wrote its fence too late; Node B could be claimed with Node A unfenced | **Adopted by deletion**; the abort before the point of no return writes `lA` first (I1) |
+| MUST 2 | W9 claimed `home` before the pointers were synced | **Adopted**: reordered; claim last; vmctl after it (W9) |
+| MUST 3 | Discard after W9 drops B5's boot-number reservation | **Adopted by deletion**: no exit after the point of no return |
+| MUST 4 | The follow channel may survive on Node A | **Adopted**: the follow user exists only on a site, and NixOS's removal of an undeclared user is stated and checked (R6, W8). The forced command's program is gone with `S_A`, and the freeze file is the lock |
+| MUST 5 | The freeze is not a lock; a refused push has no branch | **Adopted**: freeze files on the hosts; the S' branch; CI never enabled while main lacks S (4.4). Branch protection was not chosen: an administrator can undo it as easily as a workflow |
+| MUST 6 | Node A unreachable after W8 | **Adopted**: the platform stays down until Node A is repaired, the owner's default (D8). Bringing Node B back would restore only the front door: the computers live on Node A |
+| MUST 7 | The W7 resume was wrong; rename boundaries missing | **Adopted, with a correction**: after W7 the claim is not absent, because the snapshot carries Node B's claim. Resume is the function of section 5 with every boundary |
+| SHOULD 1 | Fence modes, ordering, `postgresql-setup`, tmpfiles | **Adopted** (3.2). The fence does not need B3's `siteId`: it takes vmctl's default `node-b` (`placement_gate.go:33,149-153`). tmpfiles creates only missing paths; on Node B any write before W6 forces a new pass (row 3-4), and after W6 it is read-only |
+| SHOULD 2 | Unfenced writers; the runtime mask lost on reboot; pins | **Adopted**: the freeze file stops shipping persistently; `S_final` pinned at creation and receipt; unfenced writers handled by order |
+| SHOULD 3 | Rehearse the real closure | **Adopted** as R6, required, on Node A |
+| SHOULD 4 | Prove the no-op before enabling CI | **Adopted** (4.4) |
+| SHOULD 5 | A dirty `adopt-home` test | **Adopted** in R6 |
+| SHOULD 6 | Heads read while PostgreSQL accepts connections | **Adopted**: `CHECKPOINT` and one read-only transaction, with every other unit stopped |
+| SHOULD 7 | Cuts | **Adopted**: B7, the staging test, and the GitHub Actions option cut; re-promote is a paragraph (section 7) |
+| M3 (rev 2) | `adopt-home` idempotence | The code fact stands (`store.go:631-641`); the dirty case is in R6 |
+
+### 13.2 Earlier rounds
+
+- **Round 1**: its findings stand answered:
+  - the byte model and the pinned parent;
+  - the forwarder cut;
+  - the rotating gateway files moved into `state`;
+  - the certificates for the two names only;
+  - no peer check.
+- **Round 2**: its findings were removed with the role machinery.
+- **Code corrections that stand**:
+  - The site's `LiveVMs` reads the process table
+    (`internal/vmctl/host_home.go:49-59`).
+  - The checkpoint is bounded by `shared_buffers`
+    (`nix/postgresql.nix:55`).
+  - Snapshot identifiers are a time plus random bits
+    (`internal/stateship/ids.go:13-37`).
+  - T2 needs a new image-adoption trust path
+    (`internal/vmctl/site_mode.go:32-33`).
 
 ## Not verified
 
-- Node A's private configuration: its web server form, firewall, flake inputs,
-  free memory and disk now, and the follow program's interface.
-- btrfs's reverse parent lookup on these kernels (R0).
-- Whether NixOS's Caddy validation accepts an import glob that matches nothing,
-  and whether Node A's Caddy loads storage copied from Node B (R3).
-- Whether a `-wal` file is left by any service at stop (harmless either way).
-- The webhook provider's retry schedule; whether the public names have AAAA
-  records.
-- The duration of corpusd's index catch-up and of an incremental pass on the
-  real state (R3, P4).
+- **Node A's private configuration**: how its follow builds, whether its
+  Caddy is NixOS's, whether its users are declared through
+  `users.users.*.openssh.authorizedKeys`.
+- **NixOS behaviour on these hosts**: the removal of an undeclared user
+  (R6 checks it).
+- **`virtualisation.vmVariant` on Node A's configuration**: whether it
+  builds, given its other project's services, and the share for `<STATE>`.
+- **Measurements**: the time of `S_A`'s activation; Sd, FA and FB now;
+  Node A's memory; resolver TTL floors; AAAA records.
+- **Home's vmctl and stopped computers**: whether it boots a stopped
+  always-on computer without a request.
