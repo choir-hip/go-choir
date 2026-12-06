@@ -189,6 +189,11 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 			withAfter(start(p, 2, 2, ""), &CaseStatus{Name: "probe", Running: true, BootEpoch: 2, ObeyedEpoch: 2, StoppedAt: 1, RunningImage: caseImageProbe, StatusEpoch: 2})}},
 		{Name: "a new placement epoch must still raise the boot epoch", Steps: []CaseStep{
 			start(p, 1, 5, ""), {Do: "stop", Epoch: 1}, start(p, 2, 3, sc.CodeBootEpochHeld)}},
+		{Name: "a running repeat at a newer epoch is already_running and raises nothing: a mutating instruction between is accepted", Steps: []CaseStep{
+			start(p, 1, 1, ""), start(p, 3, 1, sc.CodeAlreadyRunning),
+			withAfter(CaseStep{Do: "status", Epoch: 1}, up),
+			withAfter(CaseStep{Do: "stop", Epoch: 2}, &CaseStatus{Name: "probe", BootEpoch: 1, ObeyedEpoch: 2, StoppedAt: 2, StatusEpoch: 2}),
+			start(p, 3, 2, "")}},
 		{Name: "a stop is idempotent", Steps: []CaseStep{
 			start(p, 1, 1, ""), {Do: "stop", Epoch: 1}, withAfter(CaseStep{Do: "stop", Epoch: 1}, &CaseStatus{Name: "probe", BootEpoch: 1, ObeyedEpoch: 1, StoppedAt: 1, StatusEpoch: 1})}},
 		{Name: "a stop of a service never started leaves a floor", Steps: []CaseStep{

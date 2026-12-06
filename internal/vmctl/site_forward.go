@@ -48,6 +48,10 @@ func (h *HostController) GuestFor(computerID string, epoch int64) (string, error
 	h.mu.Lock()
 	var rec *siteVMRecord
 	for id, r := range h.st.VMs {
+		if r == nil {
+			h.noteNilRecordLocked(id)
+			continue
+		}
 		if kind, err := recordKind(id, r); err != nil || kind != sc.KindComputer {
 			continue
 		}

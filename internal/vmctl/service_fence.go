@@ -22,12 +22,6 @@ import (
 //   - the kind of a VM's record (recordKind): an empty kind is a computer, and a
 //     record whose kind, VM id and key disagree fails closed for that VM only.
 
-// errServicesNotBuilt is what the four service routes answer in this build:
-// they are registered and their instruction is verified like any other, but
-// nothing starts (station S2b makes them real). The contract names no code for
-// it (I0.3), so the strictest existing one is used: wrong_kind, 403.
-const servicesNotBuilt = "service VMs are not implemented in this build"
-
 // refusalErr carries a typed refusal as a hostError with its table status.
 func refusalErr(err error) error {
 	var r *sc.Refusal

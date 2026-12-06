@@ -119,6 +119,12 @@ type SiteConfig struct {
 	// StateFile keeps what the site started and obeyed (see siteState). A write
 	// that fails fails the operation that needed it.
 	StateFile string
+	// Role is SiteRoleSite (the default) or SiteRoleHome. A controller of the
+	// home role refuses every service operation (wrong_kind) until S5b.
+	Role string
+	// ServiceCeiling is the site's own ceiling file, read at every service
+	// request; nil (a missing or unreadable file) declares nothing.
+	ServiceCeiling func() *sc.ServiceCeilingFile
 }
 
 // SiteController is the signed-HTTP adapter of the one host-side implementation
@@ -148,6 +154,17 @@ func NewSiteController(cfg SiteConfig) (*SiteController, error) {
 	if cfg.FreeMemMiB == nil {
 		cfg.FreeMemMiB = hostAvailableMemMiB
 	}
+	// NewSiteController is the constructor of a SITE: an unset role means site,
+	// "home" is accepted so a test can build a home-role controller, anything
+	// else is a mistake. (A HostController built any other way, with no Role, is
+	// the home role and refuses every service call.)
+	switch cfg.Role {
+	case "":
+		cfg.Role = SiteRoleSite
+	case SiteRoleSite, SiteRoleHome:
+	default:
+		return nil, fmt.Errorf("a site's controller has role %q: want %q or %q", cfg.Role, SiteRoleSite, SiteRoleHome)
+	}
 	s := &SiteController{cfg: cfg}
 	hc, err := newHostController(HostConfig{
 		Label:     cfg.SiteID,
@@ -155,6 +172,15 @@ func NewSiteController(cfg SiteConfig) (*SiteController, error) {
 		StateFile: func() string { return s.cfg.StateFile },
 		Host:      func() SiteHost { return s.cfg.Host },
 		Marker:    func() guestPlannedRestartMarker { return s.cfg.Marker },
+		Role:      cfg.Role,
+		ServiceCeiling: func() *sc.ServiceCeilingFile {
+			if s.cfg.ServiceCeiling == nil {
+				return nil
+			}
+			return s.cfg.ServiceCeiling()
+		},
+		FreeDisk:   func(p string) (uint64, error) { return s.cfg.FreeDisk(p) },
+		FreeMemMiB: func() (int, error) { return s.cfg.FreeMemMiB() },
 	})
 	if err != nil {
 		return nil, err
@@ -187,13 +213,12 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/stop-for-restart", s.handle("stop_for_restart", http.MethodPost, s.stopForRestart))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
-	// The service family (build plan S2a): registered and verified like any
-	// instruction, and answered with the typed "not implemented in this build"
-	// refusal. Nothing starts. S2b makes them real.
-	mux.HandleFunc("/internal/site/service/status", s.handle("service_status", http.MethodGet, s.serviceNotBuilt))
-	mux.HandleFunc("/internal/site/service/start", s.handle("service_start", http.MethodPost, s.serviceNotBuilt))
-	mux.HandleFunc("/internal/site/service/stop", s.handle("service_stop", http.MethodPost, s.serviceNotBuilt))
-	mux.HandleFunc("/internal/site/service/restart", s.handle("service_restart", http.MethodPost, s.serviceNotBuilt))
+	// The service family (build plan S2b): the contract's state machine over
+	// the manager's service launch path (service_routes.go).
+	mux.HandleFunc("/internal/site/service/status", s.handle("service_status", http.MethodGet, s.serviceStatus))
+	mux.HandleFunc("/internal/site/service/start", s.handle("service_start", http.MethodPost, s.serviceStart))
+	mux.HandleFunc("/internal/site/service/stop", s.handle("service_stop", http.MethodPost, s.serviceStop))
+	mux.HandleFunc("/internal/site/service/restart", s.handle("service_restart", http.MethodPost, s.serviceRestart))
 	// Not an instruction: the signed forward of a browser's request for a
 	// computer that runs here (site_forward.go).
 	mux.HandleFunc(siteforward.Prefix+"/", s.forward)
@@ -233,58 +258,14 @@ func (s *SiteController) handle(op, method string, fn siteHandler) func(http.Res
 		}
 		// An instruction behind what this site has obeyed for the computer is
 		// a stale one (a replay of an old move, a delayed message): refused.
-		if s.hc.behind(in.ComputerID, in.PlacementEpoch) {
+		// A service call judges the epoch itself, after its body is validated and
+		// with the typed stale_epoch (service_host.go serviceAdmit).
+		if !sc.IsServiceID(in.ComputerID) && s.hc.behind(in.ComputerID, in.PlacementEpoch) {
 			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: errStaleInstruct.Error()})
 			return
 		}
 		fn(w, r, in, body)
 	}
-}
-
-// serviceNotBuilt is the handler of the four service routes in this build. It
-// runs the contract's request checks in their frozen order (CheckOpKind has
-// run in handle; then the body's CheckInstruction, then Validate; the signed id
-// is the only source of the service's name) and then answers the typed
-// "not implemented in this build" refusal. Nothing is read of a VM and nothing
-// is written.
-func (s *SiteController) serviceNotBuilt(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
-	var err error
-	switch r.URL.Path {
-	case "/internal/site/service/start":
-		var spec sc.ServiceStartSpec
-		if err = sc.DecodeStrict(body, &spec); err == nil {
-			if err = spec.CheckInstruction(in.ComputerID); err == nil {
-				err = spec.Validate()
-			}
-		}
-	case "/internal/site/service/stop":
-		var req sc.ServiceStopRequest
-		if err = sc.DecodeStrict(body, &req); err == nil {
-			if err = req.CheckInstruction(in.ComputerID); err == nil {
-				err = req.Validate()
-			}
-		}
-	case "/internal/site/service/restart":
-		var req sc.ServiceRestartRequest
-		if err = sc.DecodeStrict(body, &req); err == nil {
-			if err = req.CheckInstruction(in.ComputerID); err == nil {
-				err = req.Validate()
-			}
-		}
-	case "/internal/site/service/status":
-		var name string
-		if name, err = sc.ServiceStatusQuery(r.URL.RawQuery); err == nil {
-			var id string
-			if id, err = sc.ServiceID(name); err == nil && id != in.ComputerID {
-				err = sc.Refuse(sc.CodePrincipalVMMismatch, "the query's name is not the signed instruction's service")
-			}
-		}
-	}
-	if err != nil {
-		writeRefusal(w, err)
-		return
-	}
-	writeRefusal(w, sc.Refuse(sc.CodeWrongKind, "%s", servicesNotBuilt))
 }
 
 // reply writes the error of a host operation with the status it carries.
