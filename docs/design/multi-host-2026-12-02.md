@@ -1116,3 +1116,65 @@ problem); the credentialed edge hop or the address moved; the corrected
 order above. Until then, losing Node B means a restore on Node A from the
 standby by hand, with up to the lag lost, and that is already far better
 than the restore from backups it replaces.
+
+### The standby's copy, from an inventory of home's state (2026-12-06)
+
+Measured on Node B and read in the code the same day. Everything is under
+`/var/lib/go-choir` on one btrfs subvolume (`@`, which is also `/`).
+
+| What | Size | How it is written | How it is copied |
+| --- | --- | --- | --- |
+| PostgreSQL, one cluster (`control`, `graph`), no unlogged tables, no archiving | 53 GiB, about 9 GB of WAL a day | | streaming replication through a capped slot |
+| `platform-artifacts/tape-seg` | 137 GiB | append with fsync; sealed segments immutable; repack and purge delete; `*.compact-*` temporaries | with delete, behind a sentinel |
+| `platform-artifacts/sha256/{file-cas-chunks,file-cas-roots,og,platform-update}` and the legacy loose tape files | 49 GiB | immutable, temp then rename (`*.tmp-*`); a collector deletes | with delete, behind a sentinel |
+| `platform-artifacts/capture-bodies` and the other immutable trees (flat text files, sweep archive, computer inputs, checkpoints, the collector's log) | 55 GiB | immutable, temp then rename (`.body-*`) | no delete |
+| `platform-artifacts/capture-fts` | 1.4 GiB | SQLite rewritten in place | not copied: corpusd rebuilds it |
+| `auth/auth.db`, `mail/mail.db`, `mail/users/*/mail.db`, the account-deletion ledger | 30 MiB | SQLite in WAL mode | from the snapshot, database with its WAL; the ledger after the database |
+| mail attachments; the gateway's receipts, identities and two spend files; front-importance scores and call records; the registry of computers (`vm-state/ownerships.json`), move receipts, the destructive-act log, the stop floors and recovery conditions | 1.1 GiB | append, or temp then rename | plain copy, temporaries excluded |
+| keys and credentials: `secrets/` (26 files), `auth-signing/`, `unit-env/` and the env files beside it, the three key files inside `platform-artifacts` | kilobytes | written once; eleven are generated if missing | once, host to host, by hand; then a check of content, owner and mode at every pass. Never generated on the standby |
+
+Not copied: the computers' images and jail, the tunnel key, the backup's
+keys and cache, the machine id, the web server's certificate store, deploy
+output, guest releases, caches and logs, and the legacy trees no unit
+writes.
+
+About 297 GiB in all; about 8 GB of files and 9 GB of WAL change a day.
+
+**One pass of the copy unit** (a timer on Node A, every fifteen minutes,
+one at a time under a lock):
+
+1. Ask Node B, through one forced command over the tunnel, for a
+   read-only snapshot of `@`. The helper on Node B is root, takes no
+   argument, checks free space, records the database's write position just
+   before, keeps at most one snapshot and removes the last one first.
+2. Pull from the snapshot as a user that can only read it (rsync's
+   restricted server), never in place, owners mapped by number, in the
+   order of the table. A delete pass runs only when the source's marker
+   file is present and the tree is not empty.
+3. Write a completion record: the snapshot's time, the recorded write
+   position, and a time per tree. Ask Node B to drop the snapshot.
+4. Compare the keys' checksums, owners and modes (Node B prints the list;
+   no key content crosses in a pass).
+
+A snapshot is crash-consistent, which these writers are built to survive:
+the tape cuts a torn tail, blobs are renamed into place, SQLite replays
+its log. It pins rewritten blocks only for the length of a pass; Node B
+has 88 GiB free, and the first pass (about 245 GiB, some hours) is the one
+that matters: the helper refuses below the disk floor and the pass then
+fails loudly, not home.
+
+Lag readings on Node A, alerted over fifteen minutes behind twice running:
+bytes of WAL not yet replayed and whether the slot is active (read on
+Node B); the age of the last complete pass.
+
+**A restore pairs the database at a position no later than the files.**
+Files are written before the rows that name them, so the rehearsal
+recovers the copied database to the position recorded with the last
+complete pass, not to the newest it has, and then checks that every tape
+segment and object the rows name is present.
+
+**Changes to Node B** (red, each watched): its database becomes a
+replication primary on the tunnel address (one restart of PostgreSQL, the
+first load of the fence rules); the snapshot helper and the read-only
+user. Node A's side lives in its private configuration, written against
+options of a public module so the tests can evaluate both ends.
