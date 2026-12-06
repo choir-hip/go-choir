@@ -8,7 +8,10 @@
 # characters of the basename (the Nix store hash). The files are reflink copies
 # in RELEASES_DIR/<id>/, root-owned and read-only, so the bytes outlive the
 # store path's garbage collection. Called from the go-choir-guest-release
-# activation snippet in nix/node-b.nix, before the guest link moves.
+# activation snippet in nix/node-b.nix, before the guest link moves, and with
+# RELEASES_DIR /var/lib/go-choir/service-releases from the service-release
+# snippet in nix/choir-site.nix (station S4: service images, which also carry
+# service.json).
 #
 # It never fails the NixOS switch: every step is checked, any failure removes
 # the temporary tree, logs the reason, and the script exits 0 (a release that
@@ -128,6 +131,12 @@
 	for f in vmlinux initrd rootfs.ext4 "$disk" kernel-params build.json guest-image-manifest release.json; do
 		cp --reflink="$mode" "$src/$f" "$tmp/$f" || { note "reflink $f"; rm -rf "$tmp"; exit 0; }
 	done
+	# A service image (nix/service-images.nix) also carries service.json, the
+	# marker that binds it to one service name (internal/vmmanager/
+	# service_launch.go reads it). A computer image has none: nothing changes.
+	if [ -e "$src/service.json" ]; then
+		cp --reflink="$mode" "$src/service.json" "$tmp/service.json" || { note "reflink service.json"; rm -rf "$tmp"; exit 0; }
+	fi
 	printf '{"store_path":"%s","first_current_at":"%s"}\n' "$src" "$(date -u +%FT%TZ)" >"$tmp/installed.json" \
 		&& chmod 0444 "$tmp"/* \
 		&& chmod 0555 "$tmp" \

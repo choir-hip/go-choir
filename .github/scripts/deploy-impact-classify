@@ -182,7 +182,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> host OS activation and immutable service-pointer synchronization"
       continue
       ;;
-    scripts/node-b-nix-retention|scripts/node-b-host-disk-alarm|scripts/node-b-btrfs-headroom|scripts/node-b-growth-meter|scripts/node-b-guest-release-materialize|scripts/node-b-guest-release-retention|scripts/node-b-log-age)
+    scripts/node-b-nix-retention|scripts/node-b-host-disk-alarm|scripts/node-b-btrfs-headroom|scripts/node-b-growth-meter|scripts/node-b-guest-release-materialize|scripts/node-b-guest-release-retention|scripts/node-b-service-release-retention|scripts/node-b-log-age)
       mark_host_os_only
       add_explanation "$path -> host OS activation (a host unit script read into the system closure)"
       continue
@@ -195,7 +195,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
-    scripts/check-*.sh|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
+    scripts/check-*.sh|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;

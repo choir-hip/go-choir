@@ -26,6 +26,9 @@ ci_go_script_path() {
     scripts/vmmanager-netfilter-test.sh|scripts/host_floor_probe.py) return 0 ;;
     # internal/gateway's log-forgery test runs it against forged gateway lines.
     scripts/spend-report) return 0 ;;
+    # Named by the Go tests of internal/servicecontract and internal/vmmanager (their fixtures are its output);
+    # scripts/test-service-image-eval.py runs it and compares.
+    scripts/render-service-fixtures|scripts/test-service-image-eval.py) return 0 ;;
     # internal/platform/capture_rank_test.go runs the first against a test corpus;
     # vector_worker.go names the second as the reader of its journal line, and
     # internal/agentcore/event_layer.go names the third as the reader of its

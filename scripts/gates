@@ -345,6 +345,11 @@ run .github/scripts/ci-impact-classify-test
 # behaviour tests of three more repo scripts, none run by CI (0 to 4 s each)
 run bash scripts/test-check-guest-app-layer.sh
 run bash scripts/test-guest-tool-exec-wrapper.sh
+# the service image retention (F12: a service image the ceiling, a launch record or a previous names stays) and the service responder (/health is 200 only while the workload unit is active); fixture directories and a fake systemctl, no nix
+run bash scripts/test-node-b-service-release-retention.sh
+run bash scripts/test-service-health-handler.sh
+# the eval test's own predicate (a wrong directory in the activation snippet is refused); no nix
+run python3 -I scripts/test-service-image-eval.py --selftest
 run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
 # the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
@@ -391,6 +396,11 @@ gate_tag serial
 # local-only: it evaluates the guest closures with nix (minutes), which the Landing Gates runner does not install
 gate_tag local
 run python3 -I scripts/test-guest-digest-closure-eval.sh --selftest
+# the service images: the guest drvPaths and flake.nix unchanged, the image's drvPath equal across docs-only and unrelated changes and across host nixpkgs, what the host changes listed; needs nix (minutes)
+gate_tag serial
+# local-only: it evaluates the nixosConfigurations and the service images with nix, which the Landing Gates runner does not install
+gate_tag local
+run python3 -I scripts/test-service-image-eval.py
 # every state path has one setting and one place for its value, with no change to any unit but
 # added environment entries at their old values; needs nix (the Landing Gates runner has none: local)
 gate_tag serial

@@ -1,0 +1,1 @@
+8250.nr_uarts=1 root=fstab loglevel=4 lsm=landlock,yama,bpf init=/nix/store/HASH-nixos-system-probe-26.11pre-git/init regInfo=/nix/store/HASH-closure-info/registration

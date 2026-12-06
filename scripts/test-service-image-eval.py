@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+# Station S4: what the service images and the choirSite.services options
+# change in the evaluated systems, and what they must not. Evaluation only;
+# nothing is built (an Apple silicon Mac cannot build x86_64-linux).
+#
+#   scripts/test-service-image-eval.py [BASE_REF]      (default origin/main)
+#
+# Failure list (S4 of docs/design/service-vm-build-plan-2026-12-06.md),
+# written before the nix:
+#   E1  the guest derivations move: go-choir-autoputer-vm's toplevel or
+#       .#guest-image has another drvPath than on BASE_REF (a computer would be
+#       refreshed at the deploy, a hibernated one cold-booted)
+#   E2  flake.nix or flake.lock differs from BASE_REF
+#   E3  the service image's drvPath moves with a docs-only change or with an
+#       unrelated Go change (an unrelated commit would give a new release id)
+#   E4  two evaluations with different HOST nixpkgs give two image ids (Node A
+#       and Node B would disagree about one commit)
+#   E5  the host go-choir-b changes by anything but the new options, the
+#       service-releases directory, vmctl's read-only path for it and the
+#       catalog file (listed below)
+#   E6  the rendered catalog or ceiling does not carry what the Go decoders
+#       require (internal/servicecontract), or home's image id is not the one
+#       the site's ceiling names
+#   E7  the image is not what the launch checks: the kernel of nix/kernel-security-floor, erofs store
+#       disk, no interface, no launch-owned or choir.* kernel argument, a
+#       service.json naming the service, the health unit bound to the workload
+#   E10 home's toplevel references a service image it never runs (the catalog names its id), or the site's does not
+#   E9  a service on a home host, a size above its ceiling, a bad name or a missing image file is not refused; the
+#       checked-in fixtures the Go tests read differ from what nix renders
+#   E8  a site declares nothing and still gets an activation snippet; a site
+#       that declares a service does not get one
+import json, os, re, shutil, subprocess, sys, tempfile
+
+repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+os.chdir(repo)
+base = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
+def activation_ok(text, image_id):
+    """Every materialize line names this image and ends in the service directory, and none names another."""
+    lines = [l for l in text.splitlines() if l.strip()]
+    return bool(lines) and all(
+        re.fullmatch(r'\S*go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-[a-z0-9-]+" /var/lib/go-choir/service-releases \|\| true' % re.escape(image_id), l.strip())
+        for l in lines) and "guest-releases" not in text
+
+if "--selftest" in sys.argv:
+    good = '/nix/store/x-go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-probe" /var/lib/go-choir/service-releases || true\n' % ("a" * 32)
+    bad_dir = good.replace("service-releases", "guest-releases")
+    other = good.replace("probe", "other").replace("a" * 32, "b" * 32)
+    assert activation_ok(good, "a" * 32), "the good activation was refused"
+    assert not activation_ok(bad_dir, "a" * 32), "a wrong directory passed"
+    assert not activation_ok(other, "a" * 32), "another image passed"
+    assert not activation_ok("", "a" * 32), "an empty activation passed"
+    print("selftest: ok (a wrong directory, another image and an empty snippet are each refused)"); sys.exit(0)
+
+if shutil.which("nix") is None:
+    # neighbours skip off CI; on CI a check that did not run proves nothing
+    if os.environ.get("CI"):
+        print("FAIL: nix is not installed and this is CI"); sys.exit(1)
+    print("skip: nix is not installed"); sys.exit(0)
+
+tmp = tempfile.mkdtemp(prefix="service-image-eval.")
+fail = []
+def check(name, ok, detail=""):
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else ": " + str(detail)))
+    if not ok: fail.append(name)
+def short(p): return os.path.basename(p)[:12]
+
+def copy_tree(dst):
+    os.makedirs(dst)
+    files = [f for f in subprocess.check_output(["git", "ls-files", "-z", "-co", "--exclude-standard"]).split(b"\0") if f and not f.startswith(b"mobile/")]
+    p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", dst + "/"], stdin=subprocess.PIPE)
+    p.communicate(b"\0".join(files) + b"\0"); assert p.returncode == 0
+def archive(ref, dst):
+    os.makedirs(dst)
+    tar = subprocess.Popen(["git", "archive", ref, "--", ".", ":(exclude)mobile"], stdout=subprocess.PIPE)
+    subprocess.check_call(["tar", "-x", "-C", dst], stdin=tar.stdout); tar.wait()
+def nix(*args):
+    out = subprocess.run(["nix", *args], capture_output=True, text=True)
+    if out.returncode != 0:
+        print(out.stderr[-3000:]); sys.exit(2)
+    return out.stdout
+def drv(root, attr): return nix("eval", "--raw", f"path:{root}#{attr}").strip()
+def ev(root, body):
+    expr = 'let f = builtins.getFlake "path:%s"; lib = f.inputs.nixpkgs.lib; in %s' % (root, body)
+    return json.loads(nix("eval", "--impure", "--json", "--expr", expr))
+
+head = f"{tmp}/head"; old = f"{tmp}/base"
+copy_tree(head); archive(base, old)
+
+# --- E1, E2: the guest and the flake ---------------------------------------------------
+# One nix process per tree (each `getFlake` copies the whole tree into the store, which dominates the cost):
+# the two guest derivations, go-choir-b's toplevel and the sets E5 compares.
+TREE = r'''
+let f = builtins.getFlake "path:ROOT"; c = f.nixosConfigurations.go-choir-b.config; in {
+  vm = f.nixosConfigurations.go-choir-autoputer-vm.config.system.build.toplevel.drvPath;
+  gi = f.packages.x86_64-linux.guest-image.drvPath;
+  b = c.system.build.toplevel.drvPath;
+  etc = builtins.attrNames c.environment.etc;
+  services = builtins.attrNames c.systemd.services;
+  timers = builtins.attrNames c.systemd.timers;
+  activation = builtins.attrNames c.system.activationScripts;
+  tmpfiles = c.systemd.tmpfiles.rules;
+  vmctlReadOnly = c.systemd.services.go-choir-vmctl.serviceConfig.ReadOnlyPaths;
+  vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+  firewall = c.networking.firewall.allowedTCPPorts;
+}'''
+def ev2(root, expr): return json.loads(nix("eval", "--impure", "--json", "--expr", expr.replace("ROOT", root)))
+bh, hh = ev2(old, TREE), ev2(head, TREE)
+for label, key in (("go-choir-autoputer-vm toplevel", "vm"), ("guest-image", "gi")):
+    print(f"     {label}: base {short(bh[key])} head {short(hh[key])}")
+    check(f"E1 {label} drvPath unchanged", bh[key] == hh[key], f"{bh[key]} -> {hh[key]}")
+d = subprocess.run(["git", "diff", "--stat", base, "--", "flake.nix", "flake.lock"], capture_output=True, text=True).stdout
+check("E2 flake.nix and flake.lock are not edited", d.strip() == "", d)
+
+# --- the module under test, in one expression -------------------------------------------
+MODS = '{ choirSite.services.probe = { site = "node-a"; }; }'
+# a host that is not home: home's own module defines none of the ring values then, so they are given
+SITE = '{ choirSite.isHome = lib.mkForce false; choirSite.siteId = lib.mkForce "node-a"; choirSite.snapshotReleaseRetain = false; choirSite.guestLayeredComputers = [ ]; choirSite.guestToolProfile = "x"; choirSite.jailerOnly = "class:test"; choirSite.vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; }'
+FACTS = r'''
+let
+  home = f.nixosConfigurations.go-choir-b.extendModules { modules = [ MODS ]; };
+  site = f.nixosConfigurations.go-choir-b.extendModules { modules = [ MODS SITE ]; };
+  empty = f.nixosConfigurations.go-choir-b.extendModules { modules = [ SITE ]; };
+  im = import (f.outPath + "/nix/service-images.nix") { };
+  p = im.probe;
+  hc = home.config; sc = site.config;
+in {
+  imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
+  healthScript = p.facts.healthUnit;
+  catalog = hc.environment.etc."choir/service-catalog.json".text;
+  ceiling = sc.environment.etc."choir/service-ceiling.json".text;
+  emptyCeiling = empty.config.environment.etc."choir/service-ceiling.json".text;
+  siteActivation = sc.system.activationScripts.go-choir-service-release;
+  emptyHasActivation = empty.config.system.activationScripts ? go-choir-service-release;
+  homeHasCeiling = hc.environment.etc ? "choir/service-ceiling.json";
+  siteHasCatalog = sc.environment.etc ? "choir/service-catalog.json";
+  retentionUnit = sc.systemd.services.go-choir-service-release-retention.serviceConfig.ExecStart;
+  homeTop = hc.system.build.toplevel.drvPath;
+  siteTop = sc.system.build.toplevel.drvPath;
+  hostNixpkgs = lib.version;
+  hostPkgsPath = toString f.inputs.nixpkgs.outPath;
+}
+'''.replace("MODS", MODS).replace("SITE", SITE)
+h = ev(head, FACTS)
+
+# --- E3: docs-only and unrelated changes -----------------------------------------------
+def variant(name, rel, text):
+    d = f"{tmp}/{name}"; shutil.copytree(head, d, symlinks=True)
+    with open(f"{d}/{rel}", "a") as fh: fh.write(text)
+    # the image alone: the host is not involved in its id, and three more host evaluations cost minutes
+    return ev(d, 'let im = (import (f.outPath + "/nix/service-images.nix") { }).probe; in { imageDrv = im.image.drvPath; id = im.id; }')
+docs = variant("docs", "docs/system-map.md", "\nA docs-only change.\n")
+go = variant("go", "cmd/vmctl/main.go", "\n// An unrelated change.\n")
+check("E3 the image drvPath and id are equal across a docs-only change", docs["imageDrv"] == h["imageDrv"] and docs["id"] == h["id"], f"{short(h['imageDrv'])} {short(docs['imageDrv'])}")
+check("E3 the image drvPath and id are equal across an unrelated Go change", go["imageDrv"] == h["imageDrv"] and go["id"] == h["id"], f"{short(h['imageDrv'])} {short(go['imageDrv'])}")
+print(f"     service image probe: id {h['id'][:12]} drv {short(h['imageDrv'])} toplevel {short(h['toplevelDrv'])}")
+
+# --- E4: a different host nixpkgs -------------------------------------------------------
+lock = json.load(open("flake.lock"))
+kern = lock["nodes"][lock["nodes"]["root"]["inputs"]["nixpkgs-kernel"]]["locked"]
+wrap = f"{tmp}/wrap"; os.makedirs(wrap)
+open(f"{wrap}/flake.nix", "w").write('''{
+  inputs.go-choir.url = "path:%s";
+  outputs = { go-choir, ... }: { facts = let
+    c = go-choir.nixosConfigurations.go-choir-b.extendModules { modules = [ %s ]; };
+  in { catalog = c.config.environment.etc."choir/service-catalog.json".text; hostNixpkgs = go-choir.inputs.nixpkgs.lib.version; hostRev = go-choir.inputs.nixpkgs.rev; }; };
+}''' % (head, MODS))
+def wrapped(*extra):
+    return json.loads(nix("eval", "--json", "--no-write-lock-file", *extra, f"path:{wrap}#facts"))
+w1 = wrapped()
+w2 = wrapped("--override-input", "go-choir/nixpkgs", f"github:{kern['owner']}/{kern['repo']}/{kern['rev']}")
+check("E4 the two evaluations really had different host nixpkgs", w1["hostRev"] != w2["hostRev"], w1["hostRev"])
+check("E4 two host nixpkgs give one image id (home's catalog names it)", json.loads(w1["catalog"])["services"][0]["image"] == json.loads(w2["catalog"])["services"][0]["image"] == h["id"], f"{w1['catalog']} / {w2['catalog']}")
+print(f"     host nixpkgs {w1['hostRev'][:8]} vs {w2['hostRev'][:8]}: one id {h['id'][:12]}")
+
+# --- E5: what the host changes ----------------------------------------------------------
+print(f"     go-choir-b toplevel: base {short(bh['b'])} head {short(hh['b'])} (expected to change)")
+diff = {k: (sorted(set(map(str, hh[k])) - set(map(str, bh[k]))), sorted(set(map(str, bh[k])) - set(map(str, hh[k])))) for k in bh if k not in ("vm", "gi", "b")}
+for k, (added, removed) in diff.items():
+    if added or removed: print(f"     host {k}: +{added} -{removed}")
+check("E5 the new etc file is the catalog and nothing else", diff["etc"] == (["choir/service-catalog.json"], []), diff["etc"])
+check("E5 no service, timer or activation snippet is added or removed on home", all(diff[k] == ([], []) for k in ("services", "timers", "activation")), {k: diff[k] for k in ("services", "timers", "activation")})
+check("E5 the one new tmpfiles rule is the service-releases directory", diff["tmpfiles"] == (["d /var/lib/go-choir/service-releases 0755 root root -"], []), diff["tmpfiles"])
+check("E5 vmctl reads the new directory read-only and nothing else changes in that list", diff["vmctlReadOnly"] == (["-/var/lib/go-choir/service-releases"], []), diff["vmctlReadOnly"])
+check("E5 vmctl's environment and the firewall are unchanged", diff["vmctlEnv"] == ([], []) and diff["firewall"] == ([], []), (diff["vmctlEnv"], diff["firewall"]))
+
+# --- E6: the rendered files -------------------------------------------------------------
+cat, ceil = json.loads(h["catalog"]), json.loads(h["ceiling"])
+CATALOG_KEYS = {"name", "image", "site", "vcpu", "mem_mib", "disk_gib", "guest_port", "persistence", "reach", "desired"}
+RID = re.compile(r"^[0-9a-df-np-sv-z]{32}$")
+row = cat["services"][0]
+check("E6 the catalog has schema 1 and exactly the required keys", cat["schema"] == 1 and set(row) == CATALOG_KEYS, row)
+check("E6 the catalog row: image is the release id, cache, running, zero reach", RID.match(row["image"]) and row["persistence"] == "cache" and row["desired"] == "running" and row["reach"] == {}, row)
+check("E6 the catalog row is in the Go bounds", 1 <= row["vcpu"] <= 8 and 128 <= row["mem_mib"] <= 8192 and 1 <= row["disk_gib"] <= 256 and 1024 <= row["guest_port"] <= 65535, row)
+c = ceil["services"]["probe"]
+check("E6 the ceiling has schema 1, a positive budget and the same keys as the Go type", ceil["schema"] == 1 and set(ceil) == {"schema", "budget", "services"}
+      and set(ceil["budget"]) == {"mem_mib", "disk_gib", "min_free_disk_gib", "min_free_mem_mib"} and set(c) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib"}, ceil)
+check("E6 home's catalog and the site's ceiling name the same image id", c["image"] == row["image"] == h["id"], (c["image"], row["image"], h["id"]))
+check("E6 the ceiling's maxima equal the declared sizes by default", (c["max_vcpu"], c["max_mem_mib"], c["max_disk_gib"]) == (row["vcpu"], row["mem_mib"], row["disk_gib"]), c)
+check("E6 only home renders the catalog and only a site the ceiling", not h["homeHasCeiling"] and not h["siteHasCatalog"])
+e = json.loads(h["emptyCeiling"])
+check("E6 a site that declares nothing still renders a valid, empty ceiling", e["schema"] == 1 and e["services"] == {}, e)
+
+# --- E7: the image ---------------------------------------------------------------------
+f = h["facts"]
+LAUNCH_OWNED = {"vm_id", "epoch", "guest_port", "ip", "persistent"}
+keys = {t.split("=")[0] for t in f["kernelParams"].split()}
+check("E7 the kernel is the security floor (nix/kernel-security-floor)", f["kernelVersion"] == open("nix/kernel-security-floor").read().strip(), (f["kernelVersion"], open("nix/kernel-security-floor").read().strip()))
+check("E7 erofs store disk, no interface", f["storeDiskType"] == "erofs" and f["interfaces"] == [], f)
+check("E7 the image's kernel-params set no launch-owned and no choir.* argument", not (keys & LAUNCH_OWNED) and not any(k.startswith("choir.") for k in keys), keys)
+check("E7 the workload unit is probe-workload and the responder starts the handler on that unit", f["workloadUnit"] == "probe-workload.service" and "probe-workload.service" in h["healthScript"] and "guest_port=" in h["healthScript"], h["healthScript"][-300:])
+check("E7 the responder is the handler with the reach program", "choir-service-health-handler" in h["healthScript"] and "probe-reach" in h["healthScript"])
+
+# --- E8: activation and retention on a site ----------------------------------------------
+check("E8 a site that declares a service materializes exactly that image into service-releases and nothing into guest-releases", activation_ok(h["siteActivation"], h["id"]), h["siteActivation"])
+check("E8 a site that declares nothing has no activation snippet", h["emptyHasActivation"] is False)
+check("E8 a site has the retention unit", "go-choir-service-release-retention" in h["retentionUnit"])
+
+# --- E10: home does not build-depend on an image it never runs; the site that runs it does ------
+def closure(d):
+    r = subprocess.run(["nix-store", "-qR", d], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stderr[-1500:]); sys.exit(2)
+    return set(r.stdout.split())
+home_cl, site_cl = closure(h["homeTop"]), closure(h["siteTop"])
+print(f"     image drv {short(h['imageDrv'])}: home toplevel {short(h['homeTop'])} closure has it: {h['imageDrv'] in home_cl}; site toplevel {short(h['siteTop'])} closure has it: {h['imageDrv'] in site_cl}")
+check("E10 home's toplevel derivation does not reference the service image's derivation", h["imageDrv"] not in home_cl)
+check("E10 the site's toplevel derivation does reference it (through its activation snippet)", h["imageDrv"] in site_cl)
+
+# --- E9: refused declarations (assertions), and the fixtures the Go tests read -------------
+HOMEREL = '{ choirSite.siteId = lib.mkForce "node-a"; }'
+SCEN = {
+    "home": MODS + " " + HOMEREL,
+    "size": '{ choirSite.services.probe = { site = "node-a"; vcpu = 2; maxVcpu = 1; }; }',
+    "name": '{ choirSite.services.x = { site = "node-a"; }; }',
+    "nosuch": '{ choirSite.services.nosuch = { site = "node-a"; }; }',
+    "control": MODS,
+}
+body = "{ " + " ".join(
+    '%s = let c = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s ]; }; in map (a: a.message) (lib.filter (a: !a.assertion) c.config.assertions);' % (k, v)
+    for k, v in SCEN.items()) + " }"
+fl = ev(head, body)
+m = fl["home"]
+check("E9 a service whose site is the home host's own site id is an evaluation error with a plain message", any("is home" in x and "probe" in x for x in m), m)
+check("E9 a size above its ceiling is an evaluation error", any("at most the matching max" in x for x in fl["size"]), fl["size"])
+check("E9 a one-character service name (ServiceNameRE needs 2 to 31) is refused", any("2 to 31 characters" in x for x in fl["name"]), fl["name"])
+check("E9 a service with no nix/services file is refused", any("no nix/services/nosuch.nix" in x for x in fl["nosuch"]), fl["nosuch"])
+check("E9 the control declaration passes every assertion", fl["control"] == [], fl["control"])
+r = subprocess.run([sys.executable, "-I", "scripts/render-service-fixtures", "--check", "--root", head], capture_output=True, text=True)
+check("E9 the fixtures the Go tests read are what nix renders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
+
+shutil.rmtree(tmp, ignore_errors=True)
+if fail:
+    print("FAILED: " + ", ".join(fail)); sys.exit(1)
+print("service image eval: all checks pass (evaluated, not built: the images were never built on this machine)")
