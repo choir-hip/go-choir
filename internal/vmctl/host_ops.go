@@ -87,6 +87,9 @@ type siteVMRecord struct {
 	// record whose kind, VM id and key do not agree fails closed for that VM
 	// only (recordKind).
 	Kind string `json:"kind,omitempty"`
+	// Service is a service record's launch, digest and boot placement epoch
+	// (station S2b); nil for a computer.
+	Service *siteServiceState `json:"service,omitempty"`
 }
 
 type siteState struct {
@@ -104,6 +107,15 @@ type HostConfig struct {
 	StateFile func() string
 	Host      func() SiteHost
 	Marker    func() guestPlannedRestartMarker
+	// Role is SiteRoleSite for a site's controller (NewSiteController). Any
+	// other value, the empty one included, is a home-role controller: it refuses
+	// every service operation with wrong_kind (I0.7.9; S5b removes it).
+	Role string
+	// ServiceCeiling is the site's own ceiling file as of this request; nil
+	// declares nothing. FreeDisk and FreeMemMiB are what the budget reads.
+	ServiceCeiling func() *sc.ServiceCeilingFile
+	FreeDisk       func(path string) (uint64, error)
+	FreeMemMiB     func() (int, error)
 }
 
 type vmGate struct {
@@ -125,6 +137,12 @@ type HostController struct {
 	gates map[string]*vmGate
 	// saveErr is the result of the last save of the state file.
 	saveErr error
+
+	// The service operations' own state (service_host.go): a lock per service
+	// name, and the launches admitted but not yet recorded (under mu).
+	svcLocks   serviceLocks
+	svcPending map[string]sc.ServiceLaunch
+	nilLogged  map[string]bool // ids whose null record was logged (under mu)
 }
 
 func newHostController(cfg HostConfig) (*HostController, error) {
@@ -407,6 +425,11 @@ func (h *HostController) bind(vmID, computerID string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if rec, present := h.st.VMs[vmID]; rec == nil && present {
+		// A null record at this id is not absence (a start would overwrite it).
+		h.noteNilRecordLocked(vmID)
+		return refusalErr(sc.Refuse(sc.CodeWrongKind, "the record of this VM is null: it fails closed"))
+	}
 	if rec := h.st.VMs[vmID]; rec != nil {
 		kind, err := recordKind(vmID, rec)
 		if err != nil {
@@ -1123,6 +1146,10 @@ func (h *HostController) Reconcile() []string {
 	h.mu.Lock()
 	recs := make(map[string]siteVMRecord, len(h.st.VMs))
 	for id, rec := range h.st.VMs {
+		if rec == nil {
+			out = append(out, fmt.Sprintf("VM %s has a null record: left alone, unproven", clipID(id)))
+			continue
+		}
 		recs[id] = *rec
 	}
 	h.mu.Unlock()
@@ -1138,8 +1165,7 @@ func (h *HostController) Reconcile() []string {
 				continue
 			}
 			if kind != sc.KindComputer {
-				out = append(out, fmt.Sprintf("VM %s runs as pids %v and is a %s: left alone, unproven (this build does not adopt it)", clipID(vmID), pids, kind))
-				continue
+				continue // a service: reconcileServices below reads its kind from the record
 			}
 		}
 		switch {
@@ -1155,5 +1181,5 @@ func (h *HostController) Reconcile() []string {
 			}
 		}
 	}
-	return out
+	return append(out, h.reconcileServices()...)
 }

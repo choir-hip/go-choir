@@ -1560,3 +1560,42 @@ func TestServiceProvenDownSeesTheTrackedProcess(t *testing.T) {
 		t.Fatalf("after stop: down=%v err=%v", down, err)
 	}
 }
+
+// S2b: the two read-only checks a site controller makes before it writes a
+// record are the checks BootVM makes, and they write nothing.
+func TestServiceSiteChecksAreTheBootsAndWriteNothing(t *testing.T) {
+	f := newSvcFixture(t)
+	other := "44444444444444444444444444444444"
+	cfg := svcConfig("probe", other, 1)
+	if err := f.mgr.CheckServiceRelease(cfg); refusalCode(err) != sc.CodeReleaseMissing {
+		t.Fatalf("missing: %v", err)
+	}
+	writeServiceRelease(t, f.releases, other, "")
+	if err := f.mgr.CheckServiceRelease(cfg); refusalCode(err) != sc.CodeImageNotAService {
+		t.Fatalf("no service.json: %v", err)
+	}
+	writeServiceRelease(t, f.releases, other, "different")
+	if err := f.mgr.CheckServiceRelease(cfg); refusalCode(err) != sc.CodeImageNameMismatch {
+		t.Fatalf("other name: %v", err)
+	}
+	writeServiceRelease(t, f.releases, other, "probe")
+	if err := f.mgr.CheckServiceRelease(cfg); err != nil {
+		t.Fatalf("a held release for the name: %v", err)
+	}
+	// An invalid config is the config check's, not a release's.
+	bad := cfg
+	bad.Service = nil
+	if err := f.mgr.CheckServiceRelease(bad); refusalCode(err) != sc.CodeWrongKind {
+		t.Fatalf("no Service: %v", err)
+	}
+	f.nothingWritten("service-probe")
+
+	if err := f.mgr.ServiceJailerReady("service-probe"); err != nil {
+		t.Fatalf("a ready host: %v", err)
+	}
+	f.mgr.cfg.Jailer.Enabled = false
+	if err := f.mgr.ServiceJailerReady("service-probe"); refusalCode(err) != sc.CodeJailerRequired {
+		t.Fatalf("jailer off: %v", err)
+	}
+	f.nothingWritten("service-probe")
+}

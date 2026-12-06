@@ -505,6 +505,11 @@ func (a *vmManagerAdapter) BootVM(cfg vmctl.VMManagerConfig) (*vmctl.VMInstanceI
 }
 
 func toManagerVMConfig(cfg vmctl.VMManagerConfig) vmmanager.VMConfig {
+	// A service launch carries the VM id and Service and nothing else (the
+	// manager refuses any other field): it never takes the computer mapping below.
+	if cfg.Service != nil {
+		return toManagerServiceConfig(cfg)
+	}
 	return vmmanager.VMConfig{
 		VMID:                       cfg.VMID,
 		ComputerID:                 cfg.ComputerID,

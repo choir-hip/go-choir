@@ -531,6 +531,10 @@ type VMManagerConfig struct {
 	// test account's computer): the class: selectors of the boot's grants
 	// read it.
 	WarmnessClass string
+
+	// Service, when set, is a service launch (station S2b): the config then
+	// carries the VM id and Service and nothing else, as the manager requires.
+	Service *VMManagerService
 }
 
 // ErrOfflineMaintenanceUnbootable marks an OfflineMaintenance failure that

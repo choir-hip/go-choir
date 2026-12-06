@@ -135,8 +135,10 @@ func TestFenceRouteTableIsTheRegisteredSet(t *testing.T) {
 			t.Errorf("computer route %s answered wrong_kind to a computer principal: %d %s", r.Op, status, ans)
 		}
 		if r.Kind == sc.KindService {
-			if status != http.StatusForbidden || refusalCode(ans) != sc.CodeWrongKind || !strings.Contains(ans, "not implemented") {
-				t.Errorf("service route %s = %d %s, want the typed 403 wrong_kind \"not implemented in this build\"", r.Op, status, ans)
+			// S2b: the route is real. This fixture's host has no service launch
+			// path, so every service call is the typed 403 wrong_kind.
+			if status != http.StatusForbidden || refusalCode(ans) != sc.CodeWrongKind || !strings.Contains(ans, "no service launch path") {
+				t.Errorf("service route %s = %d %s, want the typed 403 wrong_kind \"no service launch path\"", r.Op, status, ans)
 			}
 		}
 	}
@@ -502,6 +504,7 @@ func TestFenceControllerRestartsWithServiceRecordsOnDisk(t *testing.T) {
 	}
 	lines := ctl.Reconcile()
 	for _, id := range host.reattach {
+		// S2b: the service record has no launch in it, so it is not adopted either.
 		if id != "vm1" {
 			t.Errorf("Reconcile re-adopted %q: only the computer may be", id)
 		}
@@ -752,7 +755,7 @@ func TestFenceRealHandlerCases(t *testing.T) {
 		{"service_status, a vm_id parameter", "GET", "/internal/site/service/status?name=probe&vm_id=vm1", "", "service_status", "service:probe", sc.CodeInvalidLaunch, 400},
 		{"service_start, an unknown field", "POST", "/internal/site/service/start", `{"launch":{},"boot_epoch":1,"vm_id":"vm1"}`, "service_start", "service:probe", sc.CodeInvalidLaunch, 400},
 		{"service_start, an invalid launch", "POST", "/internal/site/service/start", strings.Replace(goodServiceStart, `"vcpu":1`, `"vcpu":99`, 1), "service_start", "service:probe", sc.CodeInvalidLaunch, 400},
-		{"service_start, well formed: not built", "POST", "/internal/site/service/start", goodServiceStart, "service_start", "service:probe", sc.CodeWrongKind, 403},
+		{"service_start, well formed: no service launch path on this fixture's host", "POST", "/internal/site/service/start", goodServiceStart, "service_start", "service:probe", sc.CodeWrongKind, 403},
 		{"a lookalike service principal on a computer route", "POST", "/internal/site/stop", `{"vm_id":"vm1"}`, "stop", "Service:probe", sc.CodeWrongKind, 403},
 		{"a lookalike service principal on a service route", "POST", "/internal/site/service/stop", `{"name":"probe"}`, "service_stop", "Service:probe", sc.CodeWrongKind, 403},
 	}
