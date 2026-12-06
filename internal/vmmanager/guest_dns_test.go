@@ -141,9 +141,19 @@ func TestNodeBNamesTheGuestDNSSelector(t *testing.T) {
 		t.Fatalf("nix/node-b.nix is not readable from the package: %v", err)
 	}
 	raw := append(append(home, '\n'), host...)
-	m := regexp.MustCompile(`"VMCTL_GUEST_DNS_ONLY=([^"]*)"`).FindAllStringSubmatch(string(raw), -1)
+	// The selector is written once, as a binding of the home module; the home's
+	// vmctl reads it, and no other
+	// literal value of the setting may exist in either file.
+	m := regexp.MustCompile(`guestDnsSelector = "([^"]*)";`).FindAllStringSubmatch(string(raw), -1)
 	if len(m) != 1 {
-		t.Fatalf("choir-home.nix and node-b.nix together set VMCTL_GUEST_DNS_ONLY %d times, want once", len(m))
+		t.Fatalf("choir-home.nix and node-b.nix together bind the selector %d times, want once", len(m))
+	}
+	// The consumer: the home's controller environment is wired to that binding.
+	if !strings.Contains(string(home), `"VMCTL_GUEST_DNS_ONLY=${guestDnsSelector}"`) {
+		t.Fatal("the home's vmctl environment does not read VMCTL_GUEST_DNS_ONLY from the one binding")
+	}
+	for _, lit := range regexp.MustCompile(`"VMCTL_GUEST_DNS_ONLY=([^"$]*)"`).FindAllStringSubmatch(string(raw), -1) {
+		t.Fatalf("a literal VMCTL_GUEST_DNS_ONLY=%s is set outside the one binding", lit[1])
 	}
 	for _, tok := range parseComputerSelector(m[0][1]) {
 		if tok == "*" {

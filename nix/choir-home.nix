@@ -8,32 +8,55 @@
 # maild, the gateway and its SearXNG, vmctl in the home role (its unit comes
 # from choir-site.nix; this file gives it the home's values), checkpointd,
 # front importance, the Go module proxy and the package mirror for capsules,
-# the guests' resolver (Unbound), PostgreSQL and the embedder (their own
-# files, imported here), the home ingress of the site seam (choir-site-seam.nix,
+# PostgreSQL and the embedder (their own files, imported here and defining
+# nothing unless the host is home), the home ingress of the site seam (choir-site-seam.nix,
 # also imported here), the digest, host-alert, cold-move, paper-liveness and
-# growth, disk-forecast and memory meters, the log-age job and the journal's
-# retention, the activation scripts that make the home's keys and tokens, the
+# growth, disk-forecast and memory meters, the activation scripts that make the home's keys and tokens, the
 # unit-env import, the package pointer of the guest binary, and the home's
 # state directories.
 #
-# What a host must supply:
-#  - choirSite.isHome = true (this file asserts it), and the rest of the host
-#    as a site (the guest image, the kernel and Firecracker modules; the host
-#    sets its own choirSite.siteId). This file sets choirSite.vmctl and the
-#    ring values (snapshotReleaseRetain, guestLayeredComputers, guestToolProfile).
+# The role of a host: this file takes effect only on a home. Everything it
+# defines (the services, the keys, the state directories, the tmpfiles list, the
+# seam's ingress, the assertions below) is under `config.choirSite.isHome`.
+# Importing it on a host that is a site sets exactly this and nothing else: the
+# option declarations (choirHome.*), `choirSeam.go` (the relay is built with the
+# repository's Go lane), the read-only exports (choirHome.computerPolicy,
+# choirHome.edgeUpstreams, choirHome.hostSecretPaths), and the conditioned
+# nix/postgresql.nix and nix/embedder.nix, which define nothing. A host that is
+# home on one build and a site on another imports this file in both and sets
+# choirSite.isHome in each; how a host moves between the two is not decided here.
+#
+# What a host must supply (in this order):
 #  - from specialArgs: goChoirPackages (the flake's service packages) and
 #    choirGo (the Go toolchain lane the seam's relay is built with).
-#  - the one option, choirHome.extraTmpfilesRules (a list of tmpfiles rules,
-#    empty adds nothing): host rules that go straight after the site module's
-#    guest directories in the one rendered list. Node B puts the CI deploy
-#    gate's mode file there.
+#  - choirSite.isHome = true for the home form (false and a siteId for the site
+#    form), and the rest of the host as a site (the guest image, the kernel and
+#    Firecracker modules). When the host is home this file sets choirSite.vmctl
+#    and the ring values; a host that is a site sets its own (it may read
+#    choirHome.computerPolicy, the ring values, jailerOnly and guestDnsOnly).
+#  - the host's facts, options with no default, so a second home cannot inherit
+#    Node B's value by leaving one out: choirHome.edge ("caddy" or "external"),
+#    roomReserveGiB, snapshotBudgetGiB, vm.{cpuCount,memMib,interactiveCpuCount,
+#    interactiveMemMib}, pressure.{minMemoryAvailableMiB,minStateDirAvailableMiB},
+#    gatewayMemoryGiB (above the gateway's GOMEMLIMIT, asserted), guestResolver and
+#    guestDnsPort (a port above 0). A home asserts vm.memMib <= vm.interactiveMemMib. With edge = "external" the module declares
+#    no Caddy and binds no public port; choirHome.edgeUpstreams (read-only) says
+#    what the host's own web server must serve and proxy to.
+#  - choirHome.extraTmpfilesRules (a list of tmpfiles rules, empty adds nothing):
+#    host rules that go straight after the site module's guest directories in the
+#    one rendered list. Node B puts the CI deploy gate's mode file there.
+#  - the guests' resolver (a systemd unit named by choirHome.guestResolver, on
+#    127.0.0.1:choirHome.guestDnsPort) and the host's log retention (a bounded
+#    journal: services.journald.settings.Journal.MaxRetentionSec; logrotate; the
+#    go-choir-log-age service and timer). THESE ARE NOT IN THIS FILE: they are the
+#    machine's, so the host supplies them (Node B: nix/node-b.nix), and a home
+#    ASSERTS each is there, naming what is missing. A host's resolver should hide
+#    the host secrets as every go-choir unit does: choirHome.hostSecretPaths.
 #  - everything that is the machine: the host name, boot, disks, who may log in
-#    and how CI deploys, the firewall (the edge needs TCP 80 and 443 open; this
-#    file opens nothing), the time zone, the nix store and builders, disk
-#    maintenance, the uplink and the disks' io cost, and any backup that
-#    leaves the machine. The edge here is Caddy answering the home's public names
-#    on this host's 80 and 443: a host that already runs another web server on
-#    those ports must change that before it imports this.
+#    and how CI deploys, the firewall (an edge of "caddy" needs TCP 80 and 443
+#    open; this file opens nothing), the time zone, the nix store and builders,
+#    disk maintenance, the uplink and the disks' io cost, and any backup that
+#    leaves the machine.
 #  - the secrets and state the home reads, which must already be in place on a
 #    machine that takes over an existing home (see the hazard below):
 #    /var/lib/go-choir/secrets (the internal and issuer tokens, the owner-act
@@ -44,10 +67,15 @@
 #    the auth and mail databases, the gateway's provider and identity files, the
 #    unit env files (/var/lib/go-choir/unit-env), the deploy's /opt/go-choir.
 #
-# NOT YET A SECOND HOME'S MODULE: the text below still carries Node B's own
-# facts (the public names, lists of computer ids, sizes, the deploy's
-# checkout); the change record of the move lists them. A second machine
-# changes those before it serves anything.
+# WHAT IS STILL NODE B'S in the text below, on purpose or not yet moved (the
+# change record docs/changes/2026-12-06-each-host-carries-both-roles.md lists
+# them with the reason): the public names (home is one public identity wherever
+# it runs), lists of computer ids and classes (they are about computers), the
+# promotion authority's public key, the deploy's checkout and file layout under
+# /opt/go-choir and /var/lib/go-choir, PostgreSQL's and the embedder's own sizes
+# (their files), the corpusd and checkpointd memory caps, the gateway's GOMEMLIMIT,
+# and btrfs-progs in the growth meter's PATH (the meter uses it only on a btrfs
+# state directory).
 #
 # This file is excluded from scripts/guest-content-digest as host-only: nothing
 # that changes what a guest image contains goes here.
@@ -122,7 +150,7 @@ let
   #              compress=zstd), and the free disk it takes falls out of the
   #              room, so a wake or a hibernate does not move the room.
   # Hibernation frees memory, not disk. Both numbers are in whole GiB.
-  roomReserveGiB = 100;
+  roomReserveGiB = config.choirHome.roomReserveGiB;
   roomFootprintGiB = 2;
   roomOwnersPath = "/var/lib/go-choir/host-room/computer-owners.json";
   # Host fetch route (SDC NET-01; internal/hostfetch,
@@ -180,6 +208,15 @@ let
   # none or a computer list here (its next cold boot attaches the
   # placeholder).
   guestToolProfile = "toolchain=*;office=*;browser=*;delegate=*";
+  # The computers the jailer launches (VMCTL_JAILER_ONLY) and the ones that
+  # boot with the host resolver (VMCTL_GUEST_DNS_ONLY): classes and computer
+  # ids, so about computers and not about this host. Exported with the ring
+  # values above as choirHome.computerPolicy.
+  jailerSelector = "class:test,class:primary,class:premium_always_on,computer-1355b83bced1613eb048ee28d66688a8";
+  guestDnsSelector = "class:test,class:primary";
+  # The gateway's Go heap limit (GOMEMLIMIT), from the arithmetic in the gateway's
+  # unit below (about 5.80 GiB of bodies and the runtime), not from the host.
+  gatewayGoMemLimitGiB = 6;
   # Claude delegate grant (docs/problems/claude-delegate-token-on-three-computers-2026-11-03.md,
   # design section). The owner's Claude token stays on the host, in the
   # gateway; these computers' engineering capsules reach Anthropic through
@@ -247,7 +284,7 @@ let
   # nix/autoputer-vm.nix line); until then guests keep public resolvers.
   # Rollback: drop VMCTL_GUEST_DNS_PORT (vmctl stops adding the DNAT at the
   # next start of each VM) and services.unbound.
-  guestDnsPort = 8053;
+  guestDnsPort = config.choirHome.guestDnsPort;
   # Issuer credential (internal/hostauth/issuer.go): a second secret only
   # vmctl and corpusd load. corpusd's credential-issuance route needs it as
   # well as the internal credential, so the shared internal credential alone
@@ -465,6 +502,160 @@ in
     # The home's one option, in a module of its own so that the rest of this
     # file is plain configuration.
     {
+      # The home seam (station N2): the private tunnel to a site and the ingress
+      # that receives what a site's relay forwards (nix/choir-site-seam.nix).
+      # choirSeam.go is not under the home condition: a site builds its relay with
+      # the same Go lane. The ingress (its database environment and credential)
+      # is a home's alone.
+      config = lib.mkMerge [
+        { choirSeam.go = choirGo; }
+        (lib.mkIf config.choirSite.isHome {
+          choirSeam.ingress = {
+            environment = pgControlEnv;
+            loadCredential = pgClientCredential;
+            after = pgClientAfter;
+            requires = [ "postgresql.service" ];
+          };
+        })
+      ];
+      options.choirHome.guestResolver = lib.mkOption {
+        type = lib.types.strMatching ".+";
+        example = "unbound";
+        description = ''
+          The name (without .service) of the systemd unit on this host that
+          answers guests' name lookups on choirHome.guestDnsPort. The host runs
+          it; this module neither declares nor restricts it. A home asserts that
+          the unit exists and has a command to run.
+        '';
+      };
+      options.choirHome.guestDnsPort = lib.mkOption {
+        type = lib.types.ints.between 1 65535;
+        description = ''
+          The loopback port the host's resolver for guests answers on (the host
+          file runs it; vmctl DNATs each guest's tap address :53 to it,
+          VMCTL_GUEST_DNS_PORT). The host says it outright: the resolver is the
+          machine's, whatever the role.
+        '';
+      };
+      # The facts about the machine. None has a default: a second home says each
+      # outright, so it cannot inherit Node B's number by leaving one out.
+      options.choirHome.edge = lib.mkOption {
+        type = lib.types.enum [ "caddy" "external" ];
+        description = ''
+          How home's public names are served. "caddy": this module declares
+          Caddy (TLS, the names, the routes) and the host's ports 80 and 443 are
+          its. "external": the module declares no Caddy and binds no public
+          port; the host's own web server serves the names and proxies to
+          what choirHome.edgeUpstreams lists.
+        '';
+      };
+      options.choirHome.roomReserveGiB = lib.mkOption {
+        type = lib.types.ints.positive;
+        description = "Sign-up room (internal/hostroom): the free disk, in whole GiB, kept apart from what computers will take (AUTH_ROOM_RESERVE_GIB, VMCTL_ROOM_RESERVE_GIB). A size of this host's disk and its other uses.";
+      };
+      options.choirHome.snapshotBudgetGiB = lib.mkOption {
+        type = lib.types.ints.positive;
+        description = "VM_SNAPSHOT_BUDGET_GIB: the disk the hibernated computers' memory snapshots may hold on this host.";
+      };
+      options.choirHome.vm = {
+        cpuCount = lib.mkOption { type = lib.types.ints.positive; description = "VM_CPU_COUNT: the manager's default vCPUs. The shape of a computer on this host (the host's cores and memory decide it)."; };
+        memMib = lib.mkOption { type = lib.types.ints.positive; description = "VM_MEM_MIB: the manager's default memory; not above interactiveMemMib (asserted)."; };
+        interactiveCpuCount = lib.mkOption { type = lib.types.ints.positive; description = "VM_INTERACTIVE_CPU_COUNT."; };
+        interactiveMemMib = lib.mkOption { type = lib.types.ints.positive; description = "VM_INTERACTIVE_MEM_MIB."; };
+      };
+      # What the host keeps free before vmctl admits a start (VMCTL_PRESSURE_MIN_*): sizes of this host.
+      options.choirHome.pressure = {
+        minMemoryAvailableMiB = lib.mkOption { type = lib.types.ints.positive; description = "VMCTL_PRESSURE_MIN_MEMORY_AVAILABLE_MIB."; };
+        minStateDirAvailableMiB = lib.mkOption { type = lib.types.ints.positive; description = "VMCTL_PRESSURE_MIN_STATE_DIR_AVAILABLE_MIB."; };
+      };
+      options.choirHome.gatewayMemoryGiB = lib.mkOption {
+        type = lib.types.ints.positive;
+        example = 8;
+        description = "The gateway unit's MemoryMax, in whole GiB (rendered as <n>G). The gateway's GOMEMLIMIT is fixed in this module (gatewayGoMemLimitGiB: it comes from the arithmetic of the gateway's body caps, not from the host); a home asserts this is strictly above it.";
+      };
+      options.choirHome.hostSecretPaths = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        readOnly = true;
+        default = hostSecretPaths;
+        description = "The host secret paths a go-choir unit hides (InaccessiblePaths), by name. The host's own units (the guests' resolver) hide the same set with lib.attrValues.";
+      };
+      # What an external web server must serve and proxy to. Read-only: it
+      # describes this module's services, which are the same whichever way the
+      # names are served. scripts/test-home-role-eval.py holds it equal to the
+      # Caddy text below, route by route.
+      options.choirHome.edgeUpstreams = lib.mkOption {
+        type = lib.types.attrs;
+        readOnly = true;
+        default = {
+          hosts = {
+            "choir.news" = {
+              # The first block whose path matches wins, in the order the blocks are
+              # written in the Caddy text: the order of this list IS the meaning,
+              # and scripts/test-home-role-eval.py pins it against that text. An
+              # external server must give the same answer for the same path.
+              routes = [
+                { match = "/auth/*"; upstream = "127.0.0.1:8081"; }
+                { match = "/health"; upstream = "127.0.0.1:8082"; exact = true; }
+                { match = "/health/*"; upstream = "127.0.0.1:8084"; }
+                { match = "/api/email/resend/webhook"; upstream = "127.0.0.1:8087"; exact = true; }
+                { match = "/api/*"; upstream = "127.0.0.1:8082"; responseHeaderTimeout = "15m"; readTimeout = "15m"; writeTimeout = "15m"; }
+                { match = "/provider/*"; respond = 403; body = "provider routes are not available from the public edge"; }
+                { match = "/internal/*"; respond = 403; body = "internal routes are not available from the public edge"; }
+                { match = "/assets/*"; upstream = "127.0.0.1:8082"; }
+                { match = "*"; upstream = "127.0.0.1:8082"; }
+              ];
+            };
+            "choir-ip.com" = { redirect = "https://choir.news{uri}"; permanent = true; };
+          };
+          # What Caddy does that the text above does not say and a server that
+          # replaces it must do too.
+          compression = {
+            encodings = [ "zstd" "gzip" ];
+            contentTypes = [ "application/json*" "text/html*" "text/css*" "text/javascript*" "application/javascript*" "image/svg+xml*" ];
+            neverWhenRequestAccepts = "text/event-stream";
+          };
+          streaming = "Server-sent events (Accept: text/event-stream) and WebSocket upgrades pass unbuffered and uncompressed; the edge must not hold response headers or buffer the body of a stream.";
+          accessLog = {
+            output = "stderr";
+            format = "json";
+            note = "One JSON line per request, to the process's stderr, which the host's journal keeps; how long it is kept is the host's journald setting, not this module's.";
+          };
+          caddyLog = { level = "ERROR"; };
+          # What Caddy does with no directive for it, and what relies on it.
+          duties = {
+            loopback = {
+              statement = "Caddy connects to every service from 127.0.0.1, so services see a loopback peer for every public request. Several services treat loopback as host-local (and fall back to the peer address as the client when no X-Forwarded-For is sent), so an external edge must connect from the same host's loopback, send X-Forwarded-For, and itself answer the 403 routes for /provider/* and /internal/*: they are not refused again behind it.";
+              readers = [
+                { file = "internal/auth/recovery.go"; use = "ClientIP falls back to the peer address when there is no X-Forwarded-For"; }
+                { file = "internal/platform/authority.go"; use = "a loopback or unix-socket peer is the trusted host-internal transport"; }
+                { file = "internal/proxy/guest_authority.go"; use = "a loopback or unix-socket peer is the trusted host-internal transport"; }
+                { file = "internal/server/guest_owner.go"; use = "reads the peer address to tell a guest from the host"; }
+                { file = "internal/maild/api.go"; use = "host-internal routes are admitted only from a loopback peer"; }
+              ];
+            };
+            httpToHttps = "Caddy listens on port 80 and redirects it to HTTPS for both names; an external edge must do the same.";
+            certificates = "Caddy obtains and renews a certificate for each name itself (automatic HTTPS, no tls directive); an external edge must hold valid certificates for both names.";
+            forwardedHeaders = {
+              statement = "Caddy's reverse_proxy sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host from the connection (with no trusted proxies configured it does not believe the client's) and passes Host unchanged. An external edge must do the same: the last X-Forwarded-For entry must be the real peer, X-Forwarded-Proto must be https.";
+              readers = [
+                { file = "internal/auth/recovery.go"; header = "X-Forwarded-For"; use = "ClientIP takes the last entry as the client's address (sign-in recovery and the proxy's per-address limits)"; }
+                { file = "internal/proxy/platform_publish.go"; header = "X-Forwarded-Proto"; use = "the scheme of a published page's URL"; }
+              ];
+            };
+          };
+        };
+        description = "The public names, the local upstream behind each route, the timeouts and the behaviours of Caddy that the services rely on. Read it when choirHome.edge = \"external\".";
+      };
+      # The values about computers that every host of one cloud agrees on, so a
+      # host that is a site can use home's instead of copying them (and drifting):
+      # a computer that moves between the two must find the same launch settings.
+      # Read-only, defined whatever the role (outside the home condition).
+      options.choirHome.computerPolicy = lib.mkOption {
+        type = lib.types.attrs;
+        readOnly = true;
+        default = { inherit snapshotReleaseRetain guestLayeredComputers guestToolProfile; jailerOnly = jailerSelector; guestDnsOnly = guestDnsSelector; };
+        description = "The ring values (snapshotReleaseRetain, guestLayeredComputers, guestToolProfile), jailerOnly and guestDnsOnly of the home.";
+      };
       options.choirHome.extraTmpfilesRules = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
@@ -480,213 +671,153 @@ in
     }
   ];
 
-  # Importing this file makes the host the home: it must say so to the site
-  # module too, which decides what is generated and what is hidden by it.
-  assertions = [
+  config = lib.mkIf config.choirSite.isHome (lib.mkMerge [
+    # What a home needs from the machine, which this module does not declare.
     {
-      assertion = config.choirSite.isHome;
-      message = "nix/choir-home.nix is the home's services: the host must set choirSite.isHome = true";
+      assertions = [
+        {
+          assertion = lib.hasAttr config.choirHome.guestResolver config.systemd.services
+            && config.systemd.services.${config.choirHome.guestResolver}.enable
+            && (config.systemd.services.${config.choirHome.guestResolver}.serviceConfig ? ExecStart
+                || (config.systemd.services.${config.choirHome.guestResolver}.script or "") != "");
+          message = "choirHome.guestResolver = \"${config.choirHome.guestResolver}\": the host must run an enabled systemd service of that name, with a command, that answers guests on 127.0.0.1:${toString config.choirHome.guestDnsPort} (Node B: unbound in nix/node-b.nix).";
+        }
+        {
+          assertion = (config.services.journald.settings.Journal or { }) ? MaxRetentionSec
+            || lib.hasInfix "MaxRetentionSec" config.services.journald.extraConfig;
+          message = "a home must bound its journal's age: set services.journald.settings.Journal.MaxRetentionSec (the access log and every service's log are in it; Node B: nix/node-b.nix).";
+        }
+        {
+          assertion = config.services.logrotate.enable
+            && lib.all (f: let e = config.services.logrotate.settings.${f} or { }; in (e.maxage or null) != null && e.maxage <= 30)
+                 [ "/var/log/wtmp" "/var/log/btmp" ]
+            && (config.systemd.timers.logrotate.timerConfig.Persistent or false) == true;
+          message = "a home must rotate the login records: services.logrotate.enable = true, services.logrotate.settings with an entry for each of /var/log/wtmp and /var/log/btmp whose maxage is set and at most 30 (days), and systemd.timers.logrotate.timerConfig.Persistent = true (Node B: nix/node-b.nix).";
+        }
+        {
+          assertion = config.systemd.services ? go-choir-log-age && config.systemd.timers ? go-choir-log-age
+            && config.systemd.services.go-choir-log-age.enable
+            && (config.systemd.services.go-choir-log-age.serviceConfig ? ExecStart
+                || (config.systemd.services.go-choir-log-age.script or "") != "");
+          message = "a home must run the log-age job: define an enabled systemd.services.go-choir-log-age with a command (scripts/node-b-log-age) and its timer (Node B: nix/node-b.nix). Its file lists are the host's own data.";
+        }
+        {
+          assertion = config.choirHome.hostSecretPaths != { };
+          message = "choirHome.hostSecretPaths is empty: the go-choir units would hide nothing.";
+        }
+        {
+          assertion = config.choirHome.vm.cpuCount <= config.choirHome.vm.interactiveCpuCount;
+          message = "choirHome.vm.cpuCount (${toString config.choirHome.vm.cpuCount}) must not exceed choirHome.vm.interactiveCpuCount (${toString config.choirHome.vm.interactiveCpuCount}).";
+        }
+        {
+          assertion = config.choirHome.gatewayMemoryGiB > gatewayGoMemLimitGiB;
+          message = "choirHome.gatewayMemoryGiB (${toString config.choirHome.gatewayMemoryGiB}) must be strictly above the gateway's GOMEMLIMIT (${toString gatewayGoMemLimitGiB} GiB).";
+        }
+        {
+          assertion = config.choirHome.vm.memMib <= config.choirHome.vm.interactiveMemMib;
+          message = "choirHome.vm.memMib (${toString config.choirHome.vm.memMib}) must not exceed choirHome.vm.interactiveMemMib (${toString config.choirHome.vm.interactiveMemMib}).";
+        }
+      ];
     }
-  ];
 
-  # The guests' resolver (guestDnsPort above). Loopback only; the tap DNAT
-  # keeps the guest's source address, so access control names the guest
-  # pool (vmmanager guestPoolCIDRs: 10.200.0.0/13 and 10.208.0.0/13) and
-  # refuses everything else. Private and link-local answers are stripped
-  # (DNS rebinding: a public name must not resolve to a host or LAN
-  # address). The host's own resolv.conf is not changed.
-  services.unbound = {
-    enable = true;
-    resolveLocalQueries = false;
-    settings.server = {
-      interface = [ "127.0.0.1@${toString guestDnsPort}" ];
-      access-control = [
-        "0.0.0.0/0 refuse"
-        "::/0 refuse"
-        "127.0.0.0/8 allow"
-        "10.200.0.0/13 allow"
-        "10.208.0.0/13 allow"
-      ];
-      private-address = [
-        "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16"
-        "172.16.0.0/12" "192.168.0.0/16" "fc00::/7" "fe80::/10" "::ffff:0:0/96"
-      ];
-      hide-identity = true;
-      hide-version = true;
-    };
-  };
-
-  # No host log entry is kept longer than 30 days
-  # (docs/problems/host-logs-kept-a-day-or-for-ever-2026-11-24.md). That is
-  # an UPPER bound only: a nearly full disk may delete sooner. The limits are
-  # 21 days, so the worst case leaves margin; scripts/test-node-b-log-retention.sh
-  # computes it from these settings and fails over 30.
-  #
-  # Every deletion goes by a file's OLDEST entry, so the worst age of an
-  # entry is: the limit (21 days) + the wait for the daily job (1 day) + one
-  # missed run (1 day) = 23 days, which leaves a week for a host that is off
-  # (the timers are Persistent: the job runs when the host comes back).
-  #
-  # Journal: every service's log, and the web access log (Caddy writes to the
-  # journal, below). journald names a closed file by its first entry's time
-  # and deletes by that. The daily job closes the open file whether or not
-  # anything was written, then trims. The ceiling is sized from the measured
-  # volume (about 280 MB a day on 2026-11-24 plus about 100 MB of access
-  # log: about 8 GB for 21 days); past it, the journal keeps fewer days.
-  services.journald.settings.Journal = {
-    MaxRetentionSec = "21day";
-    MaxFileSec = "1day";
-    SystemMaxUse = "12G";
-  };
-  # Failed and successful login records hold remote addresses. Daily files,
-  # 21 of them, and none older than 21 days; rotated when empty too, so an
-  # idle file's old records do not wait for a new one. Worst case: a day in
-  # one file + 21 days + a day to the next run + a missed run = 24 days.
-  services.logrotate.settings = lib.genAttrs [ "/var/log/btmp" "/var/log/wtmp" ] (_: {
-    frequency = lib.mkForce "daily";
-    rotate = lib.mkForce 21;
-    minsize = lib.mkForce null;
-    maxage = 21;
-    # `ifempty` in the file's block overrides the module's global
-    # `notifempty`. Do NOT write `notifempty = false`: the module renders
-    # it as `nonotifempty`, which logrotate does not know.
-    ifempty = true;
-  });
-  # logrotate also runs two minutes after every boot and makes up a missed
-  # hour: a host that was off does not wait for the next hour mark.
-  systemd.timers.logrotate.timerConfig = {
-    Persistent = true;
-    OnBootSec = "2min";
-  };
-  # The age job (scripts/node-b-log-age says what it does and why): daily,
-  # and two minutes after every boot, so a host that was off is trimmed
-  # before it has been up long. It removes the last-login records every run:
-  # sshd is told not to show them (PrintLastLog, above); pam_lastlog2 in the
-  # login and su stacks writes a new one at the next console login. The dead
-  # files are three one-off operator outputs from August to October 2026
-  # that no program or document names.
-  #
-  # The lists go in `environment`, which NixOS writes quoted. A list in
-  # serviceConfig.Environment is written raw and systemd keeps only its
-  # first word (the gate reads the rendered unit for this reason).
-  systemd.services.go-choir-log-age = {
-    description = "go-choir: host logs older than 21 days are deleted";
-    # logrotate runs first, so the job judges today's rotation record.
-    wants = [ "logrotate.service" ];
-    after = [ "caddy.service" "systemd-journald.service" "logrotate.service" ];
-    path = [ pkgs.coreutils pkgs.gzip pkgs.gnugrep pkgs.gawk pkgs.findutils config.systemd.package ];
-    environment = {
-      LOG_MAX_DAYS = "21";
-      LOGIN_RECORD_FILES = "/var/log/btmp /var/log/wtmp";
-      LOGROTATE_STATUS = "/var/lib/logrotate.status";
-      JOURNAL_DIR = "/var/log/journal";
-      CADDY_LOG_DIR = "/var/log/caddy";
-      LOGIN_LAST_FILES = "/var/log/lastlog /var/log/lastlog.migrated /var/lib/lastlog/lastlog2.db /var/lib/lastlog/lastlog2.db-wal /var/lib/lastlog/lastlog2.db-shm /var/lib/lastlog/lastlog2.db-journal";
-      DEAD_LOG_FILES = "/var/lib/go-choir/rebuild-0333528.log /var/lib/go-choir/rebuild-near-head-20260909.log /var/lib/go-choir/paper-repair-20261029T223916Z.log";
-    };
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = pkgs.writeShellScript "go-choir-log-age" (builtins.readFile ../scripts/node-b-log-age);
-    };
-  };
-  systemd.timers.go-choir-log-age = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "daily";
-      OnBootSec = "2min";
-      Persistent = true;
-    };
-  };
-  # The access log is many lines a second under load; journald's default
-  # rate limit would drop them.
-  systemd.services.caddy.serviceConfig.LogRateLimitIntervalSec = 0;
-
-  # Caddy reverse proxy (TLS termination → Go services + frontend)
-  # Primary public/staging host is choir.news; old domains redirect here.
-  services.caddy = {
-    enable = true;
-    virtualHosts."choir.news" = {
-      # The access log holds visitors' addresses. It goes to the journal,
-      # not to a file: one mechanism bounds its age (the journal settings
-      # above), and no file is left for Caddy to roll or forget. Read it with
-      # `journalctl -u caddy -o cat`.
-      logFormat = ''
-        output stderr
-        format json
-      '';
-      extraConfig = ''
-        # Compress what benefits: a story bundle is up to ~460 KB of JSON
-        # and the app ~475 KB of script and CSS. The explicit list keeps
-        # text/event-stream (live Texture and trajectory updates) unencoded,
-        # so a compressor never buffers a stream; WebSocket upgrades pass
-        # untouched (docs/archive/problems/edge-serves-everything-uncompressed-2026-10-16.md).
-        # A request that asks for a stream is never wrapped: Caddy's encoder
-        # holds the headers until the first body write, so an idle stream
-        # would not open (lifecycle.js waits for open before its snapshot).
-        @compressible not header Accept *text/event-stream*
-        encode @compressible {
-          zstd
-          gzip
-          match {
-            header Content-Type application/json*
-            header Content-Type text/html*
-            header Content-Type text/css*
-            header Content-Type text/javascript*
-            header Content-Type application/javascript*
-            header Content-Type image/svg+xml*
-          }
-        }
-        handle /auth/* {
-          reverse_proxy 127.0.0.1:8081
-        }
-        handle /health {
-          reverse_proxy 127.0.0.1:8082
-        }
-        handle /health/* {
-          reverse_proxy 127.0.0.1:8084
-        }
-        handle /api/email/resend/webhook {
-          reverse_proxy 127.0.0.1:8087
-        }
-        handle /api/* {
-          reverse_proxy 127.0.0.1:8082 {
-            transport http {
-              response_header_timeout 15m
-              read_timeout 15m
-              write_timeout 15m
+    # The public names served by Caddy on this host. With choirHome.edge = "external"
+    # the module declares no Caddy and an external web server serves them from
+    # choirHome.edgeUpstreams.
+    (lib.mkIf (config.choirHome.edge == "caddy") {
+    # The access log is many lines a second under load; journald's default
+    # rate limit would drop them.
+      systemd.services.caddy.serviceConfig.LogRateLimitIntervalSec = 0;
+    # Caddy reverse proxy (TLS termination → Go services + frontend)
+    # Primary public/staging host is choir.news; old domains redirect here.
+    services.caddy = {
+      enable = true;
+      virtualHosts."choir.news" = {
+        # The access log holds visitors' addresses. It goes to the journal,
+        # not to a file: one mechanism bounds its age (the journal settings
+        # above), and no file is left for Caddy to roll or forget. Read it with
+        # `journalctl -u caddy -o cat`.
+        logFormat = ''
+          output stderr
+          format json
+        '';
+        extraConfig = ''
+          # Compress what benefits: a story bundle is up to ~460 KB of JSON
+          # and the app ~475 KB of script and CSS. The explicit list keeps
+          # text/event-stream (live Texture and trajectory updates) unencoded,
+          # so a compressor never buffers a stream; WebSocket upgrades pass
+          # untouched (docs/archive/problems/edge-serves-everything-uncompressed-2026-10-16.md).
+          # A request that asks for a stream is never wrapped: Caddy's encoder
+          # holds the headers until the first body write, so an idle stream
+          # would not open (lifecycle.js waits for open before its snapshot).
+          @compressible not header Accept *text/event-stream*
+          encode @compressible {
+            zstd
+            gzip
+            match {
+              header Content-Type application/json*
+              header Content-Type text/html*
+              header Content-Type text/css*
+              header Content-Type text/javascript*
+              header Content-Type application/javascript*
+              header Content-Type image/svg+xml*
             }
           }
-        }
-        handle /provider/* {
-          respond "provider routes are not available from the public edge" 403
-        }
-        handle /internal/* {
-          respond "internal routes are not available from the public edge" 403
-        }
-        handle /assets/* {
-          reverse_proxy 127.0.0.1:8082
-        }
-        handle {
-          # Computer-surface HTML/assets are selected after vmctl resolve.
-          # Host frontend-current is platform-shell chrome only (unsigned).
-          reverse_proxy 127.0.0.1:8082
-        }
-      '';
+          handle /auth/* {
+            reverse_proxy 127.0.0.1:8081
+          }
+          handle /health {
+            reverse_proxy 127.0.0.1:8082
+          }
+          handle /health/* {
+            reverse_proxy 127.0.0.1:8084
+          }
+          handle /api/email/resend/webhook {
+            reverse_proxy 127.0.0.1:8087
+          }
+          handle /api/* {
+            reverse_proxy 127.0.0.1:8082 {
+              transport http {
+                response_header_timeout 15m
+                read_timeout 15m
+                write_timeout 15m
+              }
+            }
+          }
+          handle /provider/* {
+            respond "provider routes are not available from the public edge" 403
+          }
+          handle /internal/* {
+            respond "internal routes are not available from the public edge" 403
+          }
+          handle /assets/* {
+            reverse_proxy 127.0.0.1:8082
+          }
+          handle {
+            # Computer-surface HTML/assets are selected after vmctl resolve.
+            # Host frontend-current is platform-shell chrome only (unsigned).
+            reverse_proxy 127.0.0.1:8082
+          }
+        '';
+      };
+      virtualHosts."choir-ip.com" = {
+        # The access log holds visitors' addresses. It goes to the journal,
+        # not to a file: one mechanism bounds its age (the journal settings
+        # above), and no file is left for Caddy to roll or forget. Read it with
+        # `journalctl -u caddy -o cat`.
+        logFormat = ''
+          output stderr
+          format json
+        '';
+        extraConfig = ''
+          redir https://choir.news{uri} permanent
+        '';
+      };
     };
-    virtualHosts."choir-ip.com" = {
-      # The access log holds visitors' addresses. It goes to the journal,
-      # not to a file: one mechanism bounds its age (the journal settings
-      # above), and no file is left for Caddy to roll or forget. Read it with
-      # `journalctl -u caddy -o cat`.
-      logFormat = ''
-        output stderr
-        format json
-      '';
-      extraConfig = ''
-        redir https://choir.news{uri} permanent
-      '';
-    };
-  };
+
+      systemd.services.caddy.serviceConfig.InaccessiblePaths = hiddenSecretsExcept [ ];
+    })
+
+    {
 
   # SearXNG self-hosted meta-search engine (localhost-only, free unlimited queries).
   # Aggregates Google, Bing, DuckDuckGo, and 70+ engines. JSON API enabled for
@@ -730,15 +861,14 @@ in
   # go-choir units (docs/problems/host-containment-gaps-after-fp3-cut-2-2026-10-22.md,
   # problems 2 and 5). None runs as root and none uses D-Bus or PID 1's
   # socket: caddy proxies to loopback and reloads through its own admin
-  # API and unbound serve loopback (unbound also the guests, through
+  # API and the guests' resolver (the machine's unit; it hides the same set
+  # itself, from choirHome.hostSecretPaths) serve loopback (the resolver for the guests, through
   # the tap DNAT), searx and searx-init read their settings from /run/searx;
   # name lookups go through nscd. searx and searx-init keep their own
   # searxng.env (FP0's ruling; hiding it gains nothing, the process holds
   # SEARXNG_SECRET in its environment and settings). The first deploy of
   # this restarts each of them once (a unit-file change); caddy's restart
   # drops open edge connections, which clients reopen.
-  systemd.services.caddy.serviceConfig.InaccessiblePaths = hiddenSecretsExcept [ ];
-  systemd.services.unbound.serviceConfig.InaccessiblePaths = hiddenSecretsExcept [ ];
   systemd.services.searx.serviceConfig.InaccessiblePaths = hiddenSecretsExcept [ "searxngEnv" ];
   systemd.services.searx-init.serviceConfig.InaccessiblePaths = hiddenSecretsExcept [ "searxngEnv" ];
 
@@ -1204,26 +1334,12 @@ in
     };
   };
 
-  # The home seam (station N2): the private tunnel to a site and the ingress
-  # that receives what a site's relay forwards. Additive: a new interface, new
-  # units and rules that match only the tunnel interface; no guest on this host
-  # reaches anything differently (nix/choir-site-seam.nix).
-  choirSeam = {
-    go = choirGo;
-    ingress = {
-      environment = pgControlEnv;
-      loadCredential = pgClientCredential;
-      after = pgClientAfter;
-      requires = [ "postgresql.service" ];
-    };
-  };
-
   # The home's side of the site module (nix/choir-site.nix): vmctl's units,
   # credentials and policy, and the ring values. The host sets isHome (and its
   # own siteId) in its own file.
   choirSite = {
     inherit snapshotReleaseRetain guestLayeredComputers guestToolProfile;
-    jailerOnly = "class:test,class:primary,class:premium_always_on,computer-1355b83bced1613eb048ee28d66688a8";
+    jailerOnly = jailerSelector;
     vmctl = {
       exec = "${vmctlExec}";
       homeUnits = [ "go-choir-corpusd.service" ];
@@ -1253,7 +1369,7 @@ in
         # Widened to class:primary 2026-10-24 (proved on T, 7 of 7 steps; the
         # owner delegated switching on to FP0). The paper and public_platform
         # still last.
-        "VMCTL_GUEST_DNS_ONLY=class:test,class:primary"
+        "VMCTL_GUEST_DNS_ONLY=${guestDnsSelector}"
         # D-ROUTE and immutable ComputerVersion inputs are tables in the control
         # database (CHOIR_PG_CONTROL_DSN below). vmctl is the sole route CAS writer.
         "VMCTL_ARTIFACTS_ROOT=${platformArtifactsDir}"
@@ -1261,8 +1377,8 @@ in
         "VMCTL_PROMOTION_AUTHORITY_PUBLIC_KEY=oEdoKFfUCLiOsxNX5J8bT3PQDrjqjVeuU8usTLHSYZ4="
       ];
       environmentTail = [
-        "VM_CPU_COUNT=2"
-        "VM_MEM_MIB=4096"
+        "VM_CPU_COUNT=${toString config.choirHome.vm.cpuCount}"
+        "VM_MEM_MIB=${toString config.choirHome.vm.memMib}"
         # A computer made for a new account is 4 GiB (owner, 2026-11-24); the
         # size is recorded on its ownership at creation (ownership.mem_size_mib,
         # internal/vmctl; newAccountVMMemSizeMib, capped by the interactive
@@ -1278,8 +1394,8 @@ in
         # on 2026-10-27 (the paper's vocabulary rescan); back to 8 GiB once
         # station V removed the rescan from boot (owner: "we really shouldn't
         # just be raising the memory").
-        "VM_INTERACTIVE_CPU_COUNT=4"
-        "VM_INTERACTIVE_MEM_MIB=8192"
+        "VM_INTERACTIVE_CPU_COUNT=${toString config.choirHome.vm.interactiveCpuCount}"
+        "VM_INTERACTIVE_MEM_MIB=${toString config.choirHome.vm.interactiveMemMib}"
         "VM_HEALTH_CHECK_INTERVAL=15s"
         "VM_HEALTH_CHECK_TIMEOUT=10s"
         # 90m for the data system cutover: the first boot on the SQLite
@@ -1372,7 +1488,7 @@ in
         # hibernate and a cold (crash) boot. Rollback: remove this line (the
         # code default is kill, and kill mode never loads a snapshot).
         "VM_HIBERNATE_MODE=snapshot"
-        "VM_SNAPSHOT_BUDGET_GIB=48"
+        "VM_SNAPSHOT_BUDGET_GIB=${toString config.choirHome.snapshotBudgetGiB}"
         # Owner 2026-10-14: overnight hibernation resumes from its snapshot,
         # at least 24 h. The credential window no longer limits it (resume
         # delivers a fresh credential); the budget's oldest-first eviction
@@ -1441,9 +1557,9 @@ in
         # host pressure crosses threshold.
         "VMCTL_PRESSURE_RECLAIM_MODE=active"
         "VMCTL_PRESSURE_RECLAIM_MIN_IDLE=10m"
-        "VMCTL_PRESSURE_MIN_MEMORY_AVAILABLE_MIB=4096"
+        "VMCTL_PRESSURE_MIN_MEMORY_AVAILABLE_MIB=${toString config.choirHome.pressure.minMemoryAvailableMiB}"
         "VMCTL_PRESSURE_MIN_MEMORY_AVAILABLE_PERCENT=15"
-        "VMCTL_PRESSURE_MIN_STATE_DIR_AVAILABLE_MIB=32768"
+        "VMCTL_PRESSURE_MIN_STATE_DIR_AVAILABLE_MIB=${toString config.choirHome.pressure.minStateDirAvailableMiB}"
         "VMCTL_PRESSURE_MIN_STATE_DIR_AVAILABLE_PERCENT=10"
         "VMCTL_PRESSURE_MAX_MEMORY_SOME_AVG10=1.0"
         "VMCTL_PRESSURE_MAX_CPU_SOME_AVG10=90.0"
@@ -1973,7 +2089,7 @@ in
       # would stall every tenant's calls; GOMEMLIMIT (below) makes the Go
       # collector work harder before the kill. Tighten after /health and
       # MemoryPeak (proof 10) give a measurement.
-      MemoryMax = "8G";
+      MemoryMax = "${toString config.choirHome.gatewayMemoryGiB}G";
       MemorySwapMax = "0";
       # Provider credentials (LLM and search) are injected via an EnvironmentFile
       # that lives in a writable runtime location outside the Nix store. The file is
@@ -2058,8 +2174,8 @@ in
         "GATEWAY_ANTHROPIC_RELAY_MAX_INFLIGHT=4"
         # The delegate's one model (internal/claudedelegate Model).
         "GATEWAY_ANTHROPIC_RELAY_MODELS=claude-sonnet-5-5"
-        # Under MemoryMax 8G (above): the collector runs harder past 6 GiB.
-        "GOMEMLIMIT=6GiB"
+        # Under the unit's MemoryMax (choirHome.gatewayMemoryGiB, asserted above this limit): the collector runs harder past 6 GiB.
+        "GOMEMLIMIT=${toString gatewayGoMemLimitGiB}GiB"
         # SearXNG self-hosted meta-search (free, no credits). SearXNGProvider
         # is first in the provider list, so this absorbs the majority of
         # search load. Paid providers (Tavily, Brave, etc.) act as fallback.
@@ -2543,4 +2659,6 @@ in
     # SearXNG secret key file directory (writable by the searx service)
     "d /var/lib/searx 0750 searx searx -"
   ];
+    }
+  ]);
 }

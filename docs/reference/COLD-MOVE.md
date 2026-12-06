@@ -490,6 +490,20 @@ superseded images (not done by this station).
 | `502` `stuck: true`, `step` | a step failed; nothing was undone | read the row and `receipt.error`, then resume or abandon (above) |
 | the proxy answers a typed 503 for the computer | the row reads `moving` longer than the hold | same as `stuck` |
 
+## Importing home's module on a second machine
+
+`nix/choir-home.nix` defines nothing unless `choirSite.isHome` is true, so a host
+may import it and be a site. A host that is home sets, with no default to lean on,
+`choirHome.edge` (`"caddy"`, or `"external"` when the host already runs a web
+server on 80 and 443; then `choirHome.edgeUpstreams` says what that server must
+serve), `roomReserveGiB`, `snapshotBudgetGiB`, `vm.*`, `pressure.*`,
+`gatewayMemoryGiB`, `guestResolver` and `guestDnsPort`; an evaluation that omits one
+fails naming it. The guests' resolver and the log retention are the machine's, not
+the module's: the host supplies them, and a home asserts they are there (a resolver
+unit with a command, a bounded journal, the log-age job and its timer). `choirHome.computerPolicy` (the ring values, `jailerOnly`,
+`guestDnsOnly`) is readable on any host. How a host moves between the two roles is
+not decided yet (docs/problems/a-host-in-its-site-form-is-flipped-back-by-the-next-deploy-2026-12-06.md).
+
 ## The tunnel carries home either way, and the database for a peer
 
 `nix/choir-site-seam.nix` writes home's rules and a site's rules for both

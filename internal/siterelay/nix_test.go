@@ -159,10 +159,18 @@ func TestRelayAddressFilterAdmitsTheGuestPools(t *testing.T) {
 	for _, g := range got {
 		pools = append(pools, g[1])
 	}
-	nb := read(t, "nix/choir-home.nix")
+	// The resolver is the machine's (node-b.nix), in both forms of the host.
+	nb := read(t, "nix/node-b.nix")
+	// Covers: node-b.nix's resolver lists each pool as an access-control allow
+	// entry. It does not cover any other host's resolver.
+	ac := strings.Index(nb, "access-control = [")
+	if ac < 0 {
+		t.Fatal("node-b.nix has no resolver access-control list")
+	}
+	nb = nb[ac : ac+strings.Index(nb[ac:], "];")]
 	for _, p := range pools {
 		if !strings.Contains(nb, `"`+p+` allow"`) {
-			t.Errorf("pool %s is not one choir-home.nix's resolver admits for guests", p)
+			t.Errorf("pool %s is not one node-b.nix's resolver admits for guests", p)
 		}
 	}
 	if len(pools) != 2 {
@@ -224,17 +232,42 @@ func TestNodeBImportsTheSeamAndNamesNoPeer(t *testing.T) {
 	if !strings.Contains(stripNixComments(read(t, "nix/node-b.nix")), "./choir-home.nix") {
 		t.Error("node-b.nix does not import ./choir-home.nix: the host would deploy without home's services")
 	}
-	i := strings.Index(code, "choirSeam = {")
-	if i < 0 {
-		t.Fatal("choir-home.nix has no choirSeam block")
+	// The seam values the home module sets: the Go lane (always) and the ingress
+	// (a home's alone). Each block is read by matching braces, not by indentation.
+	if !strings.Contains(code, "choirSeam.go = choirGo;") {
+		t.Fatal("choir-home.nix does not give the seam its Go lane")
 	}
-	block := code[i : i+strings.Index(code[i:], "\n  };")+5]
-	for _, banned := range []string{"peer", "endpoint", "publicKey", "homeAddress", "siteAddress", "listenPort"} {
-		if strings.Contains(block, banned) {
-			t.Errorf("choir-home.nix's choirSeam block names %q: the peer is data on the host", banned)
+	i := strings.Index(code, "choirSeam.ingress = {")
+	if i < 0 {
+		t.Fatal("choir-home.nix has no choirSeam.ingress block")
+	}
+	open := strings.Index(code[i:], "{") + i
+	depth, end := 0, -1
+	for j := open; j < len(code); j++ {
+		if code[j] == '{' {
+			depth++
+		} else if code[j] == '}' {
+			depth--
+			if depth == 0 {
+				end = j + 1
+				break
+			}
 		}
 	}
-	// The machine's own file names no peer either.
+	if end < 0 {
+		t.Fatal("the choirSeam.ingress block is not closed")
+	}
+	block := code[i:end]
+	for _, banned := range []string{"peer", "endpoint", "publicKey", "homeAddress", "siteAddress", "listenPort"} {
+		if strings.Contains(block, banned) || strings.Contains(code[:i][strings.LastIndex(code[:i], "choirSeam.go"):], banned) {
+			t.Errorf("choir-home.nix's choirSeam values name %q: the peer is data on the host", banned)
+		}
+	}
+	// The ingress is a home's: it sits under the isHome condition.
+	if !strings.Contains(code[:i][strings.LastIndex(code[:i], "mkIf"):], "isHome") {
+		t.Error("choirSeam.ingress is not under the isHome condition")
+	}
+	// The machine's own file names no seam setting either.
 	if host := stripNixComments(read(t, "nix/node-b.nix")); strings.Contains(host, "choirSeam") {
 		t.Error("node-b.nix sets choirSeam: the seam's settings belong to choir-home.nix, and the peer is data on the host")
 	}

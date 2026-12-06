@@ -34,7 +34,10 @@ in
 {
   imports = [ ./choir-postgres-options.nix ];
 
-  config = {
+  # A home runs it (choirSite.isHome, nix/choir-site.nix); a host in its site
+  # form runs it only as the standby of home's database (choirPostgres.onSite,
+  # which the seam sets from choirSeam.databasePeer.role). Otherwise importing this file defines nothing.
+  config = lib.mkIf (config.choirSite.isHome || config.choirPostgres.onSite) {
   services.postgresql = {
     enable = true;
     package = pg;

@@ -729,6 +729,149 @@ in
     siteId = null;
   };
 
+  # The guests' resolver and the retention of the host's logs. They are the
+  # machine's, not home's (moved here from nix/choir-home.nix on 2026-12-06 so
+  # that they do not depend on this host being home, while choir-home.nix
+  # defines nothing unless the host is home). The facts of this
+  # machine that were in the module's text are literals here.
+  choirHome.guestDnsPort = 8053;
+  # The unit that serves guests on that port (defined just below).
+  choirHome.guestResolver = "unbound";
+
+  # Node B's facts the home module does not hold (nix/choir-home.nix, options
+  # without defaults). The numbers were in the module's text; they are this
+  # host's (the E-2236: 6 cores, 12 threads, on a btrfs disk).
+  choirHome = {
+    # Caddy answers the public names on this host's 80 and 443.
+    edge = "caddy";
+    roomReserveGiB = 100;
+    snapshotBudgetGiB = 48;
+    vm = {
+      cpuCount = 2;
+      memMib = 4096;
+      interactiveCpuCount = 4;
+      interactiveMemMib = 8192;
+    };
+    pressure = {
+      minMemoryAvailableMiB = 4096;
+      minStateDirAvailableMiB = 32768;
+    };
+    gatewayMemoryGiB = 8;
+  };
+
+  # The guests' resolver (choirHome.guestDnsPort above). Loopback only; the tap DNAT
+  # keeps the guest's source address, so access control names the guest
+  # pool (vmmanager guestPoolCIDRs: 10.200.0.0/13 and 10.208.0.0/13) and
+  # refuses everything else. Private and link-local answers are stripped
+  # (DNS rebinding: a public name must not resolve to a host or LAN
+  # address). The host's own resolv.conf is not changed.
+  services.unbound = {
+    enable = true;
+    resolveLocalQueries = false;
+    settings.server = {
+      interface = [ "127.0.0.1@${toString config.choirHome.guestDnsPort}" ];
+      access-control = [
+        "0.0.0.0/0 refuse"
+        "::/0 refuse"
+        "127.0.0.0/8 allow"
+        "10.200.0.0/13 allow"
+        "10.208.0.0/13 allow"
+      ];
+      private-address = [
+        "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16"
+        "172.16.0.0/12" "192.168.0.0/16" "fc00::/7" "fe80::/10" "::ffff:0:0/96"
+      ];
+      hide-identity = true;
+      hide-version = true;
+    };
+  };
+  # The resolver keeps the host secrets out of its mount view, as every go-choir
+  # unit does (the home module's choirHome.hostSecretPaths, all of them).
+  systemd.services.unbound.serviceConfig.InaccessiblePaths = lib.attrValues config.choirHome.hostSecretPaths;
+
+  # No host log entry is kept longer than 30 days
+  # (docs/problems/host-logs-kept-a-day-or-for-ever-2026-11-24.md). That is
+  # an UPPER bound only: a nearly full disk may delete sooner. The limits are
+  # 21 days, so the worst case leaves margin; scripts/test-node-b-log-retention.sh
+  # computes it from these settings and fails over 30.
+  #
+  # Every deletion goes by a file's OLDEST entry, so the worst age of an
+  # entry is: the limit (21 days) + the wait for the daily job (1 day) + one
+  # missed run (1 day) = 23 days, which leaves a week for a host that is off
+  # (the timers are Persistent: the job runs when the host comes back).
+  #
+  # Journal: every service's log, and the web access log (Caddy writes to the
+  # journal, below). journald names a closed file by its first entry's time
+  # and deletes by that. The daily job closes the open file whether or not
+  # anything was written, then trims. The ceiling is sized from the measured
+  # volume (about 280 MB a day on 2026-11-24 plus about 100 MB of access
+  # log: about 8 GB for 21 days); past it, the journal keeps fewer days.
+  services.journald.settings.Journal = {
+    MaxRetentionSec = "21day";
+    MaxFileSec = "1day";
+    SystemMaxUse = "12G";
+  };
+  # Failed and successful login records hold remote addresses. Daily files,
+  # 21 of them, and none older than 21 days; rotated when empty too, so an
+  # idle file's old records do not wait for a new one. Worst case: a day in
+  # one file + 21 days + a day to the next run + a missed run = 24 days.
+  services.logrotate.settings = lib.genAttrs [ "/var/log/btmp" "/var/log/wtmp" ] (_: {
+    frequency = lib.mkForce "daily";
+    rotate = lib.mkForce 21;
+    minsize = lib.mkForce null;
+    maxage = 21;
+    # `ifempty` in the file's block overrides the module's global
+    # `notifempty`. Do NOT write `notifempty = false`: the module renders
+    # it as `nonotifempty`, which logrotate does not know.
+    ifempty = true;
+  });
+  # logrotate also runs two minutes after every boot and makes up a missed
+  # hour: a host that was off does not wait for the next hour mark.
+  systemd.timers.logrotate.timerConfig = {
+    Persistent = true;
+    OnBootSec = "2min";
+  };
+  # The age job (scripts/node-b-log-age says what it does and why): daily,
+  # and two minutes after every boot, so a host that was off is trimmed
+  # before it has been up long. It removes the last-login records every run:
+  # sshd is told not to show them (PrintLastLog, above); pam_lastlog2 in the
+  # login and su stacks writes a new one at the next console login. The dead
+  # files are three one-off operator outputs from August to October 2026
+  # that no program or document names.
+  #
+  # The lists go in `environment`, which NixOS writes quoted. A list in
+  # serviceConfig.Environment is written raw and systemd keeps only its
+  # first word (the gate reads the rendered unit for this reason).
+  systemd.services.go-choir-log-age = {
+    description = "go-choir: host logs older than 21 days are deleted";
+    # logrotate runs first, so the job judges today's rotation record.
+    wants = [ "logrotate.service" ];
+    after = lib.optional (config.choirHome.edge == "caddy") "caddy.service" ++ [ "systemd-journald.service" "logrotate.service" ];
+    path = [ pkgs.coreutils pkgs.gzip pkgs.gnugrep pkgs.gawk pkgs.findutils config.systemd.package ];
+    environment = {
+      LOG_MAX_DAYS = "21";
+      LOGIN_RECORD_FILES = "/var/log/btmp /var/log/wtmp";
+      LOGROTATE_STATUS = "/var/lib/logrotate.status";
+      JOURNAL_DIR = "/var/log/journal";
+      LOGIN_LAST_FILES = "/var/log/lastlog /var/log/lastlog.migrated /var/lib/lastlog/lastlog2.db /var/lib/lastlog/lastlog2.db-wal /var/lib/lastlog/lastlog2.db-shm /var/lib/lastlog/lastlog2.db-journal";
+      DEAD_LOG_FILES = "/var/lib/go-choir/rebuild-0333528.log /var/lib/go-choir/rebuild-near-head-20260909.log /var/lib/go-choir/paper-repair-20261029T223916Z.log";
+    } // lib.optionalAttrs (config.choirHome.edge == "caddy") {
+      CADDY_LOG_DIR = "/var/log/caddy";
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writeShellScript "go-choir-log-age" (builtins.readFile ../scripts/node-b-log-age);
+    };
+  };
+  systemd.timers.go-choir-log-age = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "daily";
+      OnBootSec = "2min";
+      Persistent = true;
+    };
+  };
+
   # Nix settings
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
