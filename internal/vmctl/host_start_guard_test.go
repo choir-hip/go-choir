@@ -94,7 +94,7 @@ func TestTheInstallSurvivesACrashAfterEveryOneOfItsSteps(t *testing.T) {
 	for _, point := range []string{"intent", "aside", "installed", "verified"} {
 		t.Run(point, func(t *testing.T) {
 			s := newImageStore(t.TempDir())
-			const sumOld = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+			const sumOld = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 			s.WriteChunk("v", 1, 4, 0, []byte("abcd"), false, 0)
 			if err := s.Finish("v", 1, 4, sumOld); err != nil {
 				t.Fatal(err)

@@ -1397,6 +1397,10 @@ func (r *moveRun) copyImage(ctx context.Context, epoch, size int64) (string, err
 	if now, err := r.src.Checksum(ctx, r.c, epoch); err != nil {
 		return "", fmt.Errorf("checksum the source again: %w", err)
 	} else if now != r.rc.ImageSHA256Source {
+		if !sameChecksumForm(now, r.rc.ImageSHA256Source) {
+			// Not evidence of a change: the two cannot be compared.
+			return "", errors.New("the source now writes its checksum in another form than this move recorded (a host changed version during the move): abandon this move and start it again")
+		}
 		return "", errors.New("the source image changed after the hold")
 	}
 	resumed := have

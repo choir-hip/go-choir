@@ -180,7 +180,7 @@ func TestExistsSeparatesAbsentFromUnreadable(t *testing.T) {
 
 func TestTheSupersededMarkerOutlivesTheRenameOfTheOldImage(t *testing.T) {
 	s := newImageStore(t.TempDir())
-	const sum4 = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+	const sum4 = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 	put := func(epoch int64) {
 		if err := s.WriteChunk("vm1", epoch, 4, 0, []byte("abcd"), false, 0); err != nil {
 			t.Fatal(err)
@@ -213,7 +213,7 @@ func TestTheSupersededMarkerOutlivesTheRenameOfTheOldImage(t *testing.T) {
 
 func TestReceivedAndWriteChunkFinishAnInterruptedInstallBeforeDiscarding(t *testing.T) {
 	s := newImageStore(t.TempDir())
-	const sum4 = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+	const sum4 = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 	if err := s.WriteChunk("vm1", 4, 4, 0, []byte("abcd"), false, 0); err != nil {
 		t.Fatal(err)
 	}

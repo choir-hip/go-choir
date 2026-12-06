@@ -41,7 +41,7 @@ func TestAAnAbandonRestartsTheSourceThroughTheRealGateOnHome(t *testing.T) {
 	f, hc, c, _, _ := homeHostFixture(t)
 	ctx := context.Background()
 	f.db.ExecContext(ctx, `INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-a','platform-server','site','active',1,now()) ON CONFLICT DO NOTHING`)
-	const sum4 = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+	const sum4 = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 	if err := hc.images.WriteChunk(c.VMID, 1, 4, 0, []byte("abcd"), false, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestHAnOversizePartialCopyIsDiscardedAndTheLockOfNothingIsZero(t *testing.T
 	f, _ := os.OpenFile(filepath.Join(dir, incomingFile), os.O_WRONLY, 0)
 	_, _ = f.WriteAt([]byte("XXXXXXXXXXXX"), 0)
 	f.Close()
-	const sum4 = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
+	const sum4 = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8"
 	if err := s.Finish("vm1", 4, 4, sum4); !errors.Is(err, ErrChecksumMismatch) {
 		t.Fatalf("finish over a corrupted partial = %v", err)
 	}

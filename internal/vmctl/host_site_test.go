@@ -47,7 +47,7 @@ import (
 
 func (f *siteFixture) imageFor(vmID string, epoch int64) {
 	f.t.Helper()
-	const sum = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589" // sha256("abcd")
+	const sum = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8" // the image checksum of "abcd"
 	if err := f.ctl.images.WriteChunk(vmID, epoch, 4, 0, []byte("abcd"), false, 0); err != nil {
 		f.t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestSiteModeBootsOnlyInStartAndReattachesOnlyInReconcile(t *testing.T) {
 
 func TestACrashBetweenTheTwoRenamesOfTheInstallIsFinishedNotLeftWithoutAnImage(t *testing.T) {
 	s := newImageStore(t.TempDir())
-	const sumOld = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589" // abcd
+	const sumOld = "t1:27b22cabdd1cacb0d951ccdad1f90e38676f94e1e9491ed5e9f7e4361cf46be8" // abcd
 	s.WriteChunk("v", 1, 4, 0, []byte("abcd"), false, 0)
 	if err := s.Finish("v", 1, 4, sumOld); err != nil {
 		t.Fatal(err)
