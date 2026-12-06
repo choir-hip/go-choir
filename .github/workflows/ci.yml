@@ -1675,6 +1675,62 @@ jobs:
           fi
           ssh -n go-choir-node-b "$request"
 
+      # Node A is a site: it runs computers on the guest release it holds, and
+      # home gives them a new release only once Node A boots home's. So after
+      # home is deployed, Node A is told to follow. Its key can do one thing
+      # and pass nothing (choir-follow's forced command in Node A's own
+      # configuration): Node A reads home's deployed commit itself, rebuilds
+      # on it, and switches only if the build differs. A failure here does
+      # not undo or fail the deploy to home: the step is marked and the
+      # computers on Node A stay on the release they run until it follows.
+      - name: Node A follows the deploy
+        continue-on-error: true
+        timeout-minutes: 22
+        env:
+          DEPLOY_COMMIT: ${{ github.sha }}
+          NODE_A_HOST: ${{ secrets.NODE_A_HOST }}
+          NODE_A_FOLLOW_SSH_KEY: ${{ secrets.NODE_A_FOLLOW_SSH_KEY }}
+          NODE_A_KNOWN_HOSTS: ${{ secrets.NODE_A_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$NODE_A_HOST" ] || [ -z "$NODE_A_FOLLOW_SSH_KEY" ] || [ -z "$NODE_A_KNOWN_HOSTS" ]; then
+            echo "::error::Node A did not follow: its secrets are not set"
+            exit 1
+          fi
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$NODE_A_FOLLOW_SSH_KEY" > ~/.ssh/node_a_follow_key
+          printf '%s\n' "$NODE_A_KNOWN_HOSTS" > ~/.ssh/node_a_known_hosts
+          # Node A reads the commit from home's public address; a deploy that
+          # has only just finished may still show the one before, and a login
+          # may fail once, so ask up to four times. Success is Node A's own
+          # result line for this commit: its running system is the build of it.
+          for attempt in 1 2 3 4; do
+            rc=0
+            out=$(ssh -n -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/node_a_follow_key \
+              -o HostKeyAlias=node-a-site -o UserKnownHostsFile="$HOME/.ssh/node_a_known_hosts" \
+              -o StrictHostKeyChecking=yes -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+              "choir-follow@${NODE_A_HOST}" follow 2>&1) || rc=$?
+            printf '%s\n' "$out"
+            if [ "$rc" = 0 ] && grep -Eq "^follow-home: result on ${DEPLOY_COMMIT} \\(" <<<"$out"; then
+              exit 0
+            fi
+            # 255 is ssh itself (no login) and 75 is Node A saying it changed
+            # nothing and may be asked again (home's commit unreadable, the
+            # build failed). Anything else is a switch Node A has already
+            # tried to undo: do not ask again.
+            if [ "$rc" != 0 ] && [ "$rc" != 255 ] && [ "$rc" != 75 ]; then
+              echo "::error::Node A did not follow: its switch failed (exit ${rc})"
+              exit 1
+            fi
+            if grep -q '^follow-home: not between 02:25 and 03:05 UTC' <<<"$out"; then
+              echo "::error::Node A did not follow: it does nothing between 02:25 and 03:05 UTC; it follows the next deploy, or run choir-follow-home on it"
+              exit 1
+            fi
+            if [ "$attempt" != 4 ]; then sleep 45; fi
+          done
+          echo "::error::Node A did not follow: no result line for commit ${DEPLOY_COMMIT}"
+          exit 1
+
       - name: Cleanup SSH
         if: always()
-        run: rm -f ~/.ssh/deploy_key
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/node_a_follow_key ~/.ssh/node_a_known_hosts

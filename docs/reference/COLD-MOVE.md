@@ -391,9 +391,15 @@ Home's watcher calls it too, with no override: an idle computer that runs
 an older release than home's, on a site that boots home's release, is
 refreshed, once for each release. A computer started before 2026-12-05
 has no release in the site's record; the watcher leaves it and the
-operator's call refreshes it. The site itself takes a new release by one
-command run on it after each deploy to home (`node-a/follow-home.sh` in
-the site's private configuration); nothing runs that by itself.
+operator's call refreshes it. The site itself takes a new release by following home: the deploy job's
+last step logs in to it with a key that can only start
+`choir-follow-home.service` (in the site's private configuration), which
+reads home's deployed commit, rebuilds the site on it and switches if the
+build differs. By hand on the site: `systemctl start choir-follow-home`,
+then `journalctl -u choir-follow-home`. It does nothing between 02:25 and
+03:05 UTC: the step is then marked failed, and the site follows the next
+deploy or a start by hand. A switch that fails, or after which the
+controller is not up in 90 seconds, is undone by the service itself.
 
 **If it answers `already running` and the computer does not answer:** the
 site still counts a dead guest as running. That was the case for a guest
