@@ -2,7 +2,6 @@ package podcastworker
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -208,6 +206,9 @@ type Result struct {
 	// stitches ads in answers differently each time, and a clip of such a
 	// file may not line up on the listener's copy.
 	StableFile *bool
+	// Words are the recognised words the Segments were made of (the decode
+	// process hands them to the feeds process, which makes the segments itself).
+	Words []Word `json:"-"`
 	// Track is the clip fingerprint frame track of the audio transcribed (frame
 	// 0 at 0 s; docs/reference/PODCAST-CLIP-FINGERPRINT.md), and File what is
 	// known of the downloaded file. A clip cut from this transcript is
@@ -237,6 +238,22 @@ func (t *Transcriber) Transcribe(ctx context.Context, enclosureURL string) (Resu
 	if head, err := readHead(src, 512); err == nil && looksLikePlaylist(head) {
 		return Result{}, errors.New("the download is a playlist, not audio: refused")
 	}
+	res, err := t.DecodeFile(ctx, src, dir)
+	if err != nil {
+		return Result{}, err
+	}
+	if after := ProbeLength(ctx, client, enclosureURL); before > 0 && after > 0 {
+		stable := before == after
+		res.StableFile = &stable
+	}
+	return res, nil
+}
+
+// DecodeFile is the decoder half of Transcribe: the downloaded file src (kept
+// or removed by the caller) is read for its length, converted to 16 kHz mono
+// in dir and run through the model. It starts decoders, so only a process that
+// is meant to (cmd/podcast-decode, cmd/podcast-worker) can call it to effect.
+func (t *Transcriber) DecodeFile(ctx context.Context, src, dir string) (Result, error) {
 	// The length of the file as downloaded: an ad-stitched episode differs
 	// from its feed's duration and from the next download, and a clip is valid
 	// only for this file, so the phone checks its own length against this one.
@@ -249,8 +266,8 @@ func (t *Transcriber) Transcribe(ctx context.Context, enclosureURL string) (Resu
 		args = append(args, "-t", fmt.Sprint(t.MaxMinutes*60))
 	}
 	args = append(args, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav)
-	if out, err := exec.CommandContext(ctx, t.FFmpeg, args...).CombinedOutput(); err != nil {
-		return Result{}, fmt.Errorf("ffmpeg: %v: %s", err, tail(out))
+	if so, se, err := runDecoder(ctx, t.FFmpeg, args...); err != nil {
+		return Result{}, fmt.Errorf("ffmpeg: %v: %s", err, tail(append(so, se...)))
 	}
 	_ = os.Remove(src)
 	info, err := os.Stat(wav)
@@ -263,12 +280,7 @@ func (t *Transcriber) Transcribe(ctx context.Context, enclosureURL string) (Resu
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Segments: Segments(parsed.Words), Seconds: seconds, FileSeconds: fileSeconds, Track: track, File: file}
-	if after := ProbeLength(ctx, client, enclosureURL); before > 0 && after > 0 {
-		stable := before == after
-		res.StableFile = &stable
-	}
-	return res, nil
+	return Result{Segments: Segments(parsed.Words), Words: parsed.Words, Seconds: seconds, FileSeconds: fileSeconds, Track: track, File: file}, nil
 }
 
 // wavTrack is the fingerprint frame track of a 16 kHz mono WAV; nil if it
@@ -291,23 +303,26 @@ func (t *Transcriber) runParakeet(ctx context.Context, wav string) (*ParakeetOut
 	if threads <= 0 {
 		threads = 4
 	}
-	cmd := exec.CommandContext(ctx, t.Parakeet, "transcribe", "--model", t.Model, "--input", wav,
+	stdout, stderr, err := runDecoder(ctx, t.Parakeet, "transcribe", "--model", t.Model, "--input", wav,
 		"--vad", "--vad-model", t.VAD, "--threads", fmt.Sprint(threads), "--timestamps", "--json")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("parakeet: %v: %s", err, tail(stderr.Bytes()))
+	if err != nil {
+		return nil, fmt.Errorf("parakeet: %v: %s", err, tail(stderr))
 	}
-	return ParseParakeet(stdout.Bytes())
+	return ParseParakeet(stdout)
 }
 
 func (t *Transcriber) download(ctx context.Context, rawURL, dst string) error {
+	return downloadTo(ctx, t.httpClient(), rawURL, dst)
+}
+
+// downloadTo fetches an enclosure through the guarded client, at most
+// maxDownload bytes, into dst.
+func downloadTo(ctx context.Context, client *http.Client, rawURL, dst string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	client := t.httpClient()
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
@@ -366,7 +381,8 @@ var durationRe = regexp.MustCompile(`Duration: (\d+):(\d+):(\d+(?:\.\d+)?)`)
 // probeSeconds reads a file's duration from `ffmpeg -i`, which prints it on
 // stderr and exits with an error for lack of an output. 0 means unknown.
 func probeSeconds(ctx context.Context, ffmpeg, path string) float64 {
-	out, _ := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-protocol_whitelist", "file", "-i", path).CombinedOutput()
+	so, se, _ := runDecoder(ctx, ffmpeg, "-nostdin", "-hide_banner", "-protocol_whitelist", "file", "-i", path)
+	out := append(so, se...)
 	m := durationRe.FindSubmatch(out)
 	if m == nil {
 		return 0

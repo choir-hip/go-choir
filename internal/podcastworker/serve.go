@@ -2,9 +2,12 @@ package podcastworker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -57,9 +60,19 @@ type ServeConfig struct {
 	// at most every RepairEvery (default 30 min).
 	Repair      func(ctx context.Context) error
 	RepairEvery time.Duration
-	Now         func() time.Time
-	Sleep       func(ctx context.Context, d time.Duration) // a test seam
-	Logf        func(format string, args ...any)
+	// KillMarkerPath, when set, is a file written while an episode is being
+	// worked on and removed when the attempt ends by any orderly route (a
+	// result, an error, a graceful stop). One found at start means the last run
+	// died mid-episode (a kill from outside, a power loss): the in-memory skip
+	// table died with it, so without this the same episode would be the first
+	// tried again at every restart. It is skipped like a failure, for
+	// FailBackoff doubled for each death in a row (the count is carried by the
+	// marker of the retry). The feeds process no longer decodes, so the kill it
+	// guards against is a crash of its own or the host's.
+	KillMarkerPath string
+	Now            func() time.Time
+	Sleep          func(ctx context.Context, d time.Duration) // a test seam
+	Logf           func(format string, args ...any)
 }
 
 func (c *ServeConfig) defaults() {
@@ -136,6 +149,18 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		}
 		mu sync.Mutex
 	)
+	// What the last run left: an episode it died on and how many times in a row.
+	carry := map[string]int{}
+	if cfg.KillMarkerPath != "" {
+		if m, ok := readKillMarker(cfg.KillMarkerPath); ok {
+			kills := m.Kills + 1
+			skip := backoff(cfg.FailBackoff, kills, cfg.MaxFailSkip)
+			failed[m.EpisodeID] = failure{count: kills, until: cfg.Now().Add(skip)}
+			carry[m.EpisodeID] = kills
+			cfg.Logf("podcast-worker: the last run died while transcribing episode %s (%d in a row); skipped for %s", m.EpisodeID, kills, skip)
+		}
+		os.Remove(cfg.KillMarkerPath)
+	}
 	report := func(force bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -199,7 +224,14 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		}
 		idle = cfg.MinIdle
 		started := cfg.Now()
+		if cfg.KillMarkerPath != "" {
+			writeKillMarker(cfg.KillMarkerPath, killMarker{EpisodeID: next.EpisodeID, Kills: carry[next.EpisodeID]}, cfg.Logf)
+		}
 		res, err := e.Transcribe(ctx, next.EnclosureURL)
+		if cfg.KillMarkerPath != "" {
+			os.Remove(cfg.KillMarkerPath)
+			delete(carry, next.EpisodeID)
+		}
 		if err == nil {
 			var rep Repairs
 			if res, rep, err = PrepareResult(res); rep.Any() {
@@ -209,9 +241,13 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		if err == nil {
 			err = b.PutTranscript(ctx, next.EpisodeID, e.Engine(), res)
 		}
-		if err != nil && errors.Is(err, ErrLowDisk) && ctx.Err() == nil {
-			// Not the episode's fault: wait, as when idle, and say so.
-			cfg.Logf("podcast-worker: download refused, the episode stays pending: %v", err)
+		if err != nil && (errors.Is(err, ErrLowDisk) || errors.Is(err, ErrDecoderDown)) && ctx.Err() == nil {
+			// Not the episode's fault (a full spool, no decoder): wait, as when idle, and say so.
+			if errors.Is(err, ErrDecoderDown) {
+				cfg.Logf("podcast-worker: the decoder is down, the episode stays pending: %v", err)
+			} else {
+				cfg.Logf("podcast-worker: download refused, the episode stays pending: %v", err)
+			}
 			cfg.Sleep(ctx, idle)
 			idle = min(idle*2, cfg.MaxIdle)
 			continue
@@ -225,10 +261,7 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			}
 			f := failed[next.EpisodeID]
 			f.count++
-			skip := cfg.FailBackoff << (f.count - 1)
-			if skip > cfg.MaxFailSkip || skip <= 0 {
-				skip = cfg.MaxFailSkip
-			}
+			skip := backoff(cfg.FailBackoff, f.count, cfg.MaxFailSkip)
 			// A transcript the platform refused, or one that fails its rules
 			// here, is the same on the next try: the download and the
 			// transcription would be repeated for nothing.
@@ -285,4 +318,50 @@ func IsRefusal(err error) bool {
 		return he.Permanent()
 	}
 	return errors.Is(err, ErrInvalidTranscript)
+}
+
+// killMarker is what a run leaves behind while it transcribes an episode.
+type killMarker struct {
+	EpisodeID string `json:"episode_id"`
+	Kills     int    `json:"kills"`
+}
+
+func readKillMarker(path string) (killMarker, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return killMarker{}, false
+	}
+	var m killMarker
+	if json.Unmarshal(raw, &m) != nil || m.EpisodeID == "" || m.Kills < 0 {
+		return killMarker{}, false
+	}
+	return m, true
+}
+
+// writeKillMarker is best effort: a marker that cannot be written costs the
+// protection, never the episode.
+func writeKillMarker(path string, m killMarker, logf func(string, ...any)) {
+	raw, _ := json.Marshal(m)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		err = os.WriteFile(path, raw, 0o600)
+		if err == nil {
+			return
+		}
+		logf("podcast-worker: in-flight marker not written: %v", err)
+		return
+	}
+	logf("podcast-worker: in-flight marker directory not made")
+}
+
+// backoff is base doubled n-1 times, never more than max. It cannot overflow:
+// it stops doubling at max.
+func backoff(base time.Duration, n int, max time.Duration) time.Duration {
+	d := base
+	for i := 1; i < n && d < max; i++ {
+		d *= 2
+	}
+	if d > max || d <= 0 {
+		return max
+	}
+	return d
 }
