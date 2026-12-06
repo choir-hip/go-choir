@@ -175,6 +175,7 @@ type ServiceHome struct {
 	Reading   ServiceCatalogReading
 	Endpoints func(siteID string) (ServiceEndpoint, error)
 
+	homeID string
 	mu     sync.Mutex
 	placer *ServicePlacer
 }
@@ -183,7 +184,7 @@ type ServiceHome struct {
 // not usable) and builds the endpoint factory. It never fails: whatever is
 // wrong is in the reading, and computers serve regardless.
 func NewServiceHome(ctx context.Context, path string, sites func(context.Context) ([]placement.Site, error), lookup siteLookup, homeID string, signer *InstructionSigner, logf func(string, ...any)) *ServiceHome {
-	h := &ServiceHome{Reading: ReadServiceCatalogWithSites(ctx, path, homeID, sites)}
+	h := &ServiceHome{homeID: homeID, Reading: ReadServiceCatalogWithSites(ctx, path, homeID, sites)}
 	h.Endpoints = NewServiceSiteEndpoints(lookup, homeID, signer)
 	if logf != nil {
 		switch h.Reading.Status {
@@ -203,7 +204,7 @@ func (h *ServiceHome) Placer(store ServiceStore, logf func(string, ...any)) *Ser
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.placer == nil {
-		h.placer = &ServicePlacer{Store: store, Endpoints: h.Endpoints, Logf: logf}
+		h.placer = &ServicePlacer{Store: store, Endpoints: h.Endpoints, Logf: logf, HomeID: h.homeID}
 	}
 	return h.placer
 }

@@ -235,3 +235,19 @@ func (s *Store) RecordServiceRestart(ctx context.Context, name string, at time.T
 	}
 	return held, nil
 }
+
+// ClearServiceRestarts forgets the restart times and the alarm fields of a
+// service: the supervisor calls it when a removed service is re-added at a new
+// epoch (an explicit start). A service with no state row is left with none.
+func (s *Store) ClearServiceRestarts(ctx context.Context, name string) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	if err := sc.CheckStoreName(name); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE service_state SET restarts = '[]', held_at = NULL, held_reason = '', updated_at = ? WHERE name = ?`, s.now().UTC(), name); err != nil {
+		return fmt.Errorf("placement: clear the restarts of %s: %w", name, err)
+	}
+	return nil
+}

@@ -56,4 +56,9 @@ type ServiceStore interface {
 	// held_at and held_reason and returns held=true WITHOUT appending; else it
 	// appends at, clears held_at and held_reason, and returns false.
 	RecordServiceRestart(ctx context.Context, name string, at time.Time, window time.Duration, max int) (held bool, err error)
+	// ClearServiceRestarts forgets the restart times and the alarm fields of a
+	// service (S5a2 review 2): a re-add of a removed service at a new epoch is
+	// an explicit start, so it does not inherit the crash count of the copy the
+	// operator removed. No row is not an error.
+	ClearServiceRestarts(ctx context.Context, name string) error
 }

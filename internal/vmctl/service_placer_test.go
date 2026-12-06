@@ -334,7 +334,9 @@ func TestPlacerAnUnreachableSiteStillTombstonesAndIsRetried(t *testing.T) {
 	}
 }
 
-func TestPlacerStateCarriesAcrossATombstoneAndReAdd(t *testing.T) {
+// S5a2 review 2 changed this: a re-add is an explicit start, so it does not
+// inherit the crash count of the copy that was removed (a tombstone alone keeps it).
+func TestPlacerAReAddDoesNotInheritTheCrashCount(t *testing.T) {
 	r := newPlacerRig("node-a")
 	ctx := context.Background()
 	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
@@ -342,10 +344,12 @@ func TestPlacerStateCarriesAcrossATombstoneAndReAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.p.Apply(ctx, okReading())
+	if st, _ := r.store.ServiceState(ctx, "probe"); len(st.Restarts) != 1 {
+		t.Fatalf("a tombstone keeps the count: %+v", st)
+	}
 	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
-	st, _ := r.store.ServiceState(ctx, "probe")
-	if len(st.Restarts) != 1 {
-		t.Fatalf("service_state must carry over: %+v", st)
+	if st, _ := r.store.ServiceState(ctx, "probe"); len(st.Restarts) != 0 || st.HeldAt != nil {
+		t.Fatalf("a re-add must not inherit the count: %+v", st)
 	}
 }
 

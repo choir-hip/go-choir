@@ -147,3 +147,16 @@ func (s *FakeServiceStore) RecordServiceRestart(_ context.Context, name string, 
 	s.states[name] = st
 	return held, nil
 }
+
+func (s *FakeServiceStore) ClearServiceRestarts(_ context.Context, name string) error {
+	if err := sc.CheckStoreName(name); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, ok := s.states[name]; ok {
+		st.Restarts, st.HeldAt, st.HeldReason, st.UpdatedAt = nil, nil, "", s.Now()
+		s.states[name] = st
+	}
+	return nil
+}

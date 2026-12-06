@@ -362,7 +362,19 @@ func main() {
 		}
 		if role == vmctl.SiteRoleHome {
 			setUpColdMove(handler, registry, placementStore, siteID, hc)
-			_ = setUpServiceHome(placementStore, siteID) // reads and logs the catalog; the supervisor that uses it is S5a2
+			// Reads and logs the catalog; the service supervisor (S5a2) places
+			// it and ticks. It stops with vmctl, and vmctl waits for it before
+			// the deferred database close (deferred after that close, so it runs first).
+			supCtx, stopSup := context.WithCancel(context.Background())
+			supDone := startServiceSupervisor(supCtx, setUpServiceHome(placementStore, siteID), placementStore, siteID)
+			defer func() {
+				stopSup()
+				select {
+				case <-supDone:
+				case <-time.After(30 * time.Second):
+					log.Printf("vmctl: the service supervisor did not stop within 30s of shutdown")
+				}
+			}()
 		}
 		log.Printf("vmctl: ComputerVersion route authority configured on the control PostgreSQL database")
 	} else {
