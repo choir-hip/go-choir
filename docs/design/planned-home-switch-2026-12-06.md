@@ -733,3 +733,133 @@ return.
   Node A's memory; resolver TTL floors; AAAA records.
 - **Home's vmctl and stopped computers**: whether it boots a stopped
   always-on computer without a request.
+
+## As built: B6a, the decision function and what its check found
+
+Built in `internal/homeswitch` (the model, `Apply`, `Boot`, and `Next` in
+`model.go` and `next.go`; the exhaustive check, the revision-4 table as
+`NextR4`, and the mutants in `model_test.go`). It is a model only: nothing
+runs it on a host, and B6b has still to call it.
+
+**What was checked.** Every reachable state, breadth first, under every
+interleaving of `Next`'s actions with: a reboot of either host after any
+action (`Boot`); a program crash between two actions of a script; the
+operator's abort, refused unless "before the point of no return" can be
+established; node A unreachable once per path and reachable again; client
+writes acknowledged by a serving home; one corruption or loss of the final,
+at any time including after W7; a second attempt after a completed abort,
+with the epoch taken from the freeze record. Properties: S1 never two
+admitted writable copies; S2 no unit on a fenced copy, nothing taken out of
+service before its fence, nothing claimed home before what it permits is in
+place; S3 no acknowledged write lost and no corrupt copy started; S4 no
+forward action after the abort intent; S5 refusals only the listed ones, each
+with an instruction, and evaluated first; S6 node A holds no state unless node
+B carries the promote mark; S7 the point of no return only on a copy proved to
+equal node B's last content; L1 from every non-refusal state, following `Next`
+with no further fault reaches home on node B (after an abort) or home on
+node A; L2 no cycle without progress; L3 the no-fault run from the start ends
+with home on node A; L4 with node A unreachable and no mark, the abort brings
+node B home without node A; F10 a terminal state survives a reboot of either
+host; F12 the freeze record is refused on at W2 and before W8; F16 for each
+fact the function does not read, mutating it changes the decision or leaves
+the same action safe. Result for the corrected `Next`, no violation: 1,997,379
+states at 3 reboots or crashes per path (9 s), 10,846,719 at 5 (54 s,
+1.7 GiB), 39,586,284 at 7 (4 min 13 s, 5.4 GiB, run by hand). Twenty-five deliberate breaks of
+`Next` each violate a property (they are run at 1 fault per path and stop at
+the first violation).
+
+### The seven violations of the revision-4 table (`NextR4`)
+
+Run in the fault set the check had when it first met the table. Abbreviations:
+**W2** = `stop-computers`, `write-claim(B quiesced)`, `stop(B vmctl)`,
+`stop(B other units)`, `write-heads`, `stop(B postgres)`; **W3** =
+`snapshot-final(B)`, `ship-final(A)`; **W6** = `write-left-marker(B e1)`,
+`set-read-only(B)`, `unmount(B)`; **W6b** = `boot-profile(B->new)`,
+`activate(B)`.
+
+1. **S4 and L1, the abort is preempted** (seat 2 MUST 1): `OPERATOR abort`,
+   then row 1 runs `stop-computers`; the intent is read only by row 13.
+2. **NOEFFECT, a wedge after a reboot past W6** (MUST 3): W2, W3,
+   `write-left-marker(B e1)`, `set-read-only(B)`, reboot B, `stop(B other
+   units)`, `snapshot-final(B)`, reboot A, `unmount(B)`, W6b, then
+   `snapshot-final-into-@state(A)` cannot run: row 3 has no `lB` guard and
+   took a new final that was never shipped, and rows 4 and 5 need `lB` none.
+3. **S3, PostgreSQL started on a corrupt copy**: W2, W3, W6, W6b, final
+   corrupted, `snapshot-final-into-@state(A)`, `write-claim(A promoting)`,
+   `boot-profile(A->new)`, `activate(A)`; no row re-checks `S_final` after `lB`.
+4. **DONE, "done" on that corrupt copy**: the same, then `adopt-home`, pointer
+   sync, restart, `write-claim(A home)`, `start(A vmctl)`, `start-computers`.
+5. **L2, a program step with no progress**: W2, W3, `write-left-marker(B e1)`,
+   reboot B, `stop(B other units)`, `snapshot-final(B)`, reboot A,
+   `set-read-only(B)`, `unmount(B)`, W6b (the same wedge as 2).
+6. **L1, the abort does not end with home on node B**: `OPERATOR abort` (as 1).
+7. **S5-first, a forbidden combination is acted on** (MUST 5): with node A's
+   boot profile set to the new system and no claim, row 11 returns
+   `activate(A)`; the refusal row is last.
+
+Behind them, with the abort evaluated first (the same check on `NextR4` plus
+that fix): (a) an abort chosen while `cB = e home` has no row, since row 14
+needs `cB = e quiesced`: `OPERATOR abort`, `write-left-marker(A e2)`, then the
+forward rows resume; (b) after a completed abort `cB = e+2 home` and `lB = e`
+remain, and rows 6 to 8 key on `lB = e` alone: abort, `write-claim(B e+2
+home)`, reboot A, then `set-read-only(B)` on the live home; (c) by reading, not
+by a trace: row 14 keys on `curB`, so a profile written but not switched is
+never reverted; (d) by reading: the abort writes its claim to a state that
+may be unmounted (no mount step); (e) the table never reads dozens of facts
+(34 in the first fault set, F16).
+
+### Where revision 5's illustrative table still differs from the checked `Next`
+
+The function governs in each.
+
+1. **A0 leaves the computers down.** W1 stopped them; with `cB = e home` the
+   abort has nothing to write on node B but must still start the computers.
+   `Next` does.
+2. **A8's deletion of the abort intent needs a done row first.** Deleting it
+   at the end is safe only if a row "`cB = e+2 home`, no intent: start home
+   (idempotent), done" precedes rows 6 to 9, because `lB = e` stays; the check
+   passes with that row (a variant in the tests). `Next` keeps the intent and
+   the next freeze deletes it with the heads, the final and the mark. Deleting
+   it at A8 when `cB` is still `e home` restarts the switch.
+3. **Rows 7 to 9 do not re-check the final.** After `lB` and again after W7 the
+   final may be corrupt or missing and node A's copy shares its extents.
+   `Next` re-checks, before W7 and before W8, that node A's copy is whole, its
+   data equals node B's and the final is whole; if not it writes the abort
+   intent (before W8) or refuses with an instruction (after W8).
+4. **Row 9's "else delete `@stateA`" writes no `lA`.** `Next` never deletes
+   `@stateA` without `lA` first, even when its claim names node B.
+
+Further additions the checked function has that 5.2 lacks: the **promote
+mark** on node B, written before the first write that can give node A a state;
+with node A unreachable and no mark the abort returns node B home alone (node
+A provably holds no state), with the mark it waits (`wait(Node A)`), and
+the operator's abort command is refused unless it can establish "before the
+point of no return" (node A readable with `bootA` old, or unreachable with no
+mark); every forward decision waits while node A is unreachable; the
+**freeze record** compared before W2 (all four systems) and before W8; the
+**mount** as its own abort step (A5) with the claim refused on an unmounted
+state; the epoch `e` read from the freeze record, markers older than `e`
+counting as none; W2's check that no computer runs.
+
+### What the model does not cover
+
+- Node B unreachable; more than one outage per path; the program's own
+  location; two programs at once (the operator's abort is a separate action
+  that kills the running script, and a check-then-act race inside one action
+  is not explored).
+- The freeze record is a pair of systems per host; node A's boot profile
+  flipped to the new system is indistinguishable at W8 from W8's own write
+  without the design's generation numbers, and a flip between the two
+  checkpoints is not detected.
+- Data is a ghost counter: no fact the program reads says a copy lost writes
+  it was not told about, so `Next` compares copies only with each other
+  (`Final.Data`, node A's against node B's).
+- One boolean for all computers; no DNS, W10 to W12, timers, caches, heads
+  comparison or system identifier as separate facts; the parent-uuid check of
+  row 9 is not modelled (a snapshot is atomic here).
+- Other home units are not fenced, as in 3.2: a unit running under a quiesced
+  claim is allowed, and "serving" means PostgreSQL up.
+- Bounds: reboots and crashes per path (3, 5, 7), one outage, one corruption or
+  loss, one second attempt; states are found by a 64-bit hash.
+- The table of 5.2 itself is not checked, only `Next`; B6b's two-VM test must
+  force every row of `Next` against the real units.
