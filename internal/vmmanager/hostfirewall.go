@@ -336,6 +336,9 @@ type hostNet struct {
 	// egress is the guest egress policy (guest_egress.go). Nil in tests that
 	// fake the command runners, so they never touch the host's netfilter.
 	egress *guestEgressInstaller
+	// seedSkip names taps reconcileAtStart never seeds an egress ACCEPT for:
+	// the service taps (Manager.Start sets it from the state directory).
+	seedSkip map[string]bool
 }
 
 func newSystemHostNet() *hostNet {
@@ -680,6 +683,9 @@ func (h *hostNet) reconcileAtStart() {
 		log.Printf("vmmanager: warning: %v", err)
 	} else {
 		for tap, guestIP := range parseTapGuestIPs(addrs, h.pool) {
+			if h.seedSkip[tap] {
+				continue // a service tap is never seeded with a computer's egress
+			}
 			if err := h.reconcileTapChainLocked("filter", guestTapsChain, tap, []desiredRule{{spec: tapForwardAcceptSpec(tap, guestIP)}}); err != nil {
 				log.Printf("vmmanager: warning: seed egress for live tap %s: %v", tap, err)
 			}

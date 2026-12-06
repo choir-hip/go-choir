@@ -44,6 +44,11 @@ type launchRecord struct {
 	// ToolDisks are the tool slots the launch attached (tool_layers.go). A
 	// reattach takes them from here, not from today's profile.
 	ToolDisks []ToolDisk `json:"tool_disks,omitempty"`
+	// Kind is "" for a computer and "service" for a service VM (build plan
+	// I0.8); Service is what a service was launched with. A service's tap
+	// policy, reattach and every firewall rebuild read these and never infer.
+	Kind    string               `json:"kind,omitempty"`
+	Service *ServiceLaunchRecord `json:"service,omitempty"`
 }
 
 // kernelParams returns the guest kernel parameters for a launch now: the

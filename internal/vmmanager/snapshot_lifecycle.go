@@ -510,6 +510,9 @@ func (m *Manager) commitSnapshot(vmID, root string, vh *vaultHandle, cfg VMConfi
 // does). Every refusal or failure returns *SnapshotFallbackError and the
 // caller cold boots, which is a crash boot under the restart rule.
 func (m *Manager) ResumeVMFromSnapshot(vmID string, expect VMConfig, issue ResumeCredentialIssuer) (*VMInstance, error) {
+	if err := m.refuseServiceVM(vmID, "resumed from a snapshot"); err != nil {
+		return nil, err
+	}
 	unlock := m.lockVMOperation(vmID)
 	defer unlock()
 

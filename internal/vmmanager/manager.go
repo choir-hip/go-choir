@@ -217,6 +217,13 @@ type VMConfig struct {
 	// path). Only such a boot may clone its data image from the template
 	// (data_image_template.go); every other boot keeps today's path.
 	NewComputer bool
+
+	// Service marks a service VM (service_launch.go, build plan I0.8): a VM
+	// the platform runs for itself, with no computer identity, credential or
+	// host service URL. A nil Service is the computer path, byte for byte; a
+	// non-nil one is launched ONLY by bootServiceVM and every other field of
+	// the config must then be zero (checkServiceVMConfig).
+	Service *ServiceConfig `json:"service,omitempty"`
 }
 
 // ErrOfflineMaintenanceUnbootable is returned (wrapped) by an
@@ -325,6 +332,11 @@ type ManagerConfig struct {
 
 	// GuestReleasesDir is VM_GUEST_RELEASES_DIR, the release directories.
 	GuestReleasesDir string
+	// ServiceReleasesDir is VM_SERVICE_RELEASES_DIR, where a service's image
+	// directories live (service_launch.go). It is a directory beside, never
+	// inside, GuestReleasesDir: computer release retention keeps the newest
+	// other release as its rollback target.
+	ServiceReleasesDir string
 	// GuestBasesDir is VM_GUEST_BASES_DIR, the layered images' base layers
 	// (<id>/storedisk-base.erofs). Empty means guest-bases beside the
 	// releases directory.
@@ -557,6 +569,17 @@ type Manager struct {
 	// firecrackerStarter replaces the process start in tests; nil runs the
 	// real binary. A jailed launch passes the jailer's arguments.
 	firecrackerStarter func(vmID string, args []string) error
+
+	// guestProbeFn replaces the guest /health request in tests; oomScoreFn
+	// replaces writing /proc/<pid>/oom_score_adj (nil = the real one).
+	guestProbeFn func(hostURL string) guestHealthProbeResult
+	oomScoreFn   func(pid, adj int) error
+	// procStartTicksFn replaces reading a process's start time from
+	// /proc/<pid>/stat (field 22); freeBytesFn replaces statfs of the state
+	// directory (service_launch.go).
+	procStartTicksFn func(pid int) (uint64, error)
+	freeBytesFn      func(path string) (uint64, error)
+	bootIDFn         func() (string, error)
 
 	// Test seams for the cache return before a snapshot (snapshot_cache_return.go):
 	// the clock the fence budget reads, the settle's sleep, the call's
@@ -812,6 +835,7 @@ func (m *Manager) Start() {
 
 	// Before any VM is reattached: drop rules of vanished taps and install
 	// the guest forward default-deny (hostfirewall.go).
+	m.net().seedSkip = m.serviceTapNames()
 	m.net().reconcileAtStart()
 	m.loadSnapshotReservations()
 	if m.cfg.Jailer.Enabled {
@@ -1003,6 +1027,11 @@ func (m *Manager) consumeBootEpoch(vmID string, supplied int64) (int64, error) {
 }
 
 func (m *Manager) bootVM(cfg VMConfig) (*VMInstance, error) {
+	// KIND BRANCH (launch): a service, by its config or by its VM id, never
+	// takes the computer path below (service_launch.go).
+	if cfg.Service != nil || VMIsService(cfg.VMID, "") {
+		return m.bootServiceVM(cfg)
+	}
 	// A new computer's data image template is found, or built, before the
 	// global lock: only the clone below runs under it.
 	templatePick := m.dataImageTemplateForBoot(cfg, dataImageSizeMB)
@@ -1392,6 +1421,9 @@ func (m *Manager) HibernateVM(vmID string) error {
 // S3). The options never reach the VM's configuration or its launch: they
 // only add a step to a snapshot hibernate, and kill mode ignores them.
 func (m *Manager) HibernateVMWithOptions(vmID string, opts HibernateOptions) error {
+	if err := m.refuseServiceVM(vmID, "hibernated"); err != nil {
+		return err
+	}
 	if m.hibernateMode() == HibernateModeSnapshot {
 		return m.hibernateVMSnapshot(vmID, opts)
 	}
@@ -1428,6 +1460,9 @@ func (m *Manager) hibernateVMKill(vmID string) error {
 // The epoch counter is NOT incremented on resume, so callers can
 // distinguish fresh boot from resume (VAL-CROSS-117).
 func (m *Manager) ResumeVM(vmID string) (*VMInstance, error) {
+	if err := m.refuseServiceVM(vmID, "resumed"); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	locked := true
 	defer func() {
@@ -1588,11 +1623,35 @@ func (m *Manager) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstance, er
 }
 
 func (m *Manager) ReattachVMWithConfig(vmID, hostURL string, epoch int64, overrides VMConfig) (*VMInstance, error) {
+	inst, err := m.reattachVM(vmID, hostURL, epoch, overrides)
+	if err != nil && strings.TrimSpace(vmID) != "" && m.vmIsService(vmID) {
+		// ONE exit for every refused service reattach: it is not adopted and
+		// not killed, and its tap gets what is known of it: the policy its
+		// record allows, the closed rules when the record is not valid, the
+		// total close when no guest address can be derived.
+		m.reconcileServiceTapIsolation(vmID, hostURL)
+	}
+	return inst, err
+}
+
+func (m *Manager) reattachVM(vmID, hostURL string, epoch int64, overrides VMConfig) (*VMInstance, error) {
 	if strings.TrimSpace(vmID) == "" {
 		return nil, fmt.Errorf("vm_id is required")
 	}
 	if strings.TrimSpace(hostURL) == "" {
 		return nil, fmt.Errorf("host_url is required")
+	}
+	// KIND BRANCH (reattach): a service is reattached from its launch record
+	// alone, and a service the record cannot describe is not adopted, and not
+	// killed either (service_launch.go).
+	var serviceCfg *VMConfig
+	if m.vmIsService(vmID) {
+		recCfg, err := m.reattachServiceConfig(vmID, epoch, overrides)
+		if err != nil {
+			return nil, err
+		}
+		serviceCfg = &recCfg
+		epoch = recCfg.Epoch
 	}
 	pid, err := m.loadPID(vmID)
 	if err != nil {
@@ -1606,7 +1665,15 @@ func (m *Manager) ReattachVMWithConfig(vmID, hostURL string, epoch int64, overri
 	// guest that misses the health probe is adopted unready, never left
 	// outside the registry; routing waits for its health, and the wedge
 	// watchdog ends it only on evidence.
-	if !firecrackerCmdlineMatchesVM(pid, vmID) {
+	if serviceCfg != nil {
+		// A service's identity is its launch witness (pid, start time, boot
+		// id), not an argv; the OOM score is set before it is tracked, so a
+		// service that cannot be ranked is left alone, not adopted, as boot
+		// refuses to leave one running.
+		if err := m.verifyServiceForAdoption(vmID, pid); err != nil {
+			return nil, err
+		}
+	} else if !firecrackerCmdlineMatchesVM(pid, vmID) {
 		return nil, fmt.Errorf("pid %d does not identify VM %s; refusing to adopt", pid, vmID)
 	}
 	healthy := m.probeGuestHealth(hostURL)
@@ -1629,10 +1696,15 @@ func (m *Manager) ReattachVMWithConfig(vmID, hostURL string, epoch int64, overri
 			epoch = loaded
 		}
 	}
-	cfg := m.reattachConfig(vmID, epoch, overrides)
-	cfg.VMID = vmID
-	cfg.Epoch = epoch
-	cfg.GatewayToken = m.resolveGatewayToken(cfg)
+	var cfg VMConfig
+	if serviceCfg != nil {
+		cfg = *serviceCfg // the record's config; no token is looked up
+	} else {
+		cfg = m.reattachConfig(vmID, epoch, overrides)
+		cfg.VMID = vmID
+		cfg.Epoch = epoch
+		cfg.GatewayToken = m.resolveGatewayToken(cfg)
+	}
 	now := time.Now()
 	inst := &VMInstance{
 		Config:          cfg,
@@ -2516,6 +2588,11 @@ func (m *Manager) launchFirecracker(cfg VMConfig, fcConfig map[string]interface{
 // tapOwner >= 0 creates the tap owned by that uid/gid, so a jailed VMM with
 // no capabilities can attach to it.
 func (m *Manager) prepareVMNetwork(vmID string, hostPort int, guestPort int, tapOwner int) error {
+	// Computer rules are never installed for a service, by any caller (boot,
+	// snapshot restore): prepareServiceNetwork is the service's.
+	if m.tapPolicyFor(vmID) != tapPolicyComputer {
+		return fmt.Errorf("refusing the computer network for %s: it is a service VM", vmID)
+	}
 	// Create the tap device for VM networking.
 	// Firecracker requires the tap device to exist before launching.
 	// The tap name comes from the config's host_dev_name field.
@@ -2674,6 +2751,9 @@ func (m *Manager) killFirecrackerProcess(inst *VMInstance, cause string) {
 			}
 		}
 		_ = os.Remove(m.pidPath(vmID))
+		if VMIsService(vmID, "") {
+			m.clearServiceWitnessIfGone(vmID) // only once the witnessed process is gone
+		}
 	}
 
 	// Clean up the tap device.
@@ -3064,6 +3144,9 @@ func (r guestHealthProbeResult) String() string {
 }
 
 func (m *Manager) probeGuestHealthDetailed(hostURL string) guestHealthProbeResult {
+	if m.guestProbeFn != nil {
+		return m.guestProbeFn(hostURL)
+	}
 	client := &http.Client{
 		Timeout: m.cfg.HealthCheckTimeout,
 		Transport: &http.Transport{
@@ -4021,6 +4104,12 @@ func (m *Manager) setupHostNetworking(tapName, hostIP string, hostPort int, gues
 // and untagged ACCEPTs, service ACCEPTs without a source match) once the new
 // rules are in. Called from ReattachVMWithConfig.
 func (m *Manager) reconcileTapIsolation(vmID, hostURL string) {
+	// The tap decision (service_launch.go): a service's rules come from its
+	// launch record and are never a computer's.
+	if m.tapPolicyFor(vmID) != tapPolicyComputer {
+		m.reconcileServiceTapIsolation(vmID, hostURL)
+		return
+	}
 	hostPort, ok := m.hostPortFromHostURL(hostURL)
 	if !ok {
 		log.Printf("vmmanager: warning: cannot derive guest subnet for VM %s from %q; tap firewall not reconciled", vmID, hostURL)

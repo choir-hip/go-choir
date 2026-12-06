@@ -60,6 +60,10 @@ func LoadConfigFromEnv() ManagerConfig {
 	if v := strings.TrimSpace(os.Getenv("VM_GUEST_RELEASES_DIR")); v != "" {
 		cfg.GuestReleasesDir = v
 	}
+	cfg.ServiceReleasesDir = DefaultServiceReleasesDir
+	if v := strings.TrimSpace(os.Getenv("VM_SERVICE_RELEASES_DIR")); v != "" {
+		cfg.ServiceReleasesDir = v
+	}
 	if v := strings.TrimSpace(os.Getenv("VM_GUEST_BASES_DIR")); v != "" {
 		cfg.GuestBasesDir = v
 	}

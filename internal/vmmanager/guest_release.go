@@ -126,10 +126,17 @@ func (m *Manager) releaseSupportWindow() time.Duration {
 // releaseByID loads a release directory. Any unreadable or malformed file is
 // an error: the caller refuses (release_missing) or runs legacy.
 func (m *Manager) releaseByID(id string) (guestRelease, error) {
+	return m.releaseByIDIn(m.releasesDir(), id)
+}
+
+// releaseByIDIn is releaseByID over a release directory the caller names: the
+// computer releases directory, or the service release directory
+// (service_launch.go). The loading and the checks are one body.
+func (m *Manager) releaseByIDIn(releasesDir, id string) (guestRelease, error) {
 	if !releaseIDPattern.MatchString(id) {
 		return guestRelease{}, fmt.Errorf("malformed release id %q", id)
 	}
-	dir := filepath.Join(m.releasesDir(), id)
+	dir := filepath.Join(releasesDir, id)
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return guestRelease{}, fmt.Errorf("release %s: no directory", id)
 	}

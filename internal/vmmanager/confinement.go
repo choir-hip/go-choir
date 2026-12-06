@@ -274,6 +274,13 @@ func (m *Manager) decideConfinement(cfg VMConfig) (mode, reason string) {
 	if len(j.Only) > 0 && !jailerSelects(j.Only, cfg) {
 		return ConfinementDirect, confinementReasonNotSelected
 	}
+	return m.decideJailedHost(cfg)
+}
+
+// decideJailedHost is the rest of decideConfinement: everything but the
+// enabled switch and the computer selector. A service's decision is this alone
+// (decideServiceConfinement).
+func (m *Manager) decideJailedHost(cfg VMConfig) (mode, reason string) {
 	if err := m.jailerHostError(); err != nil {
 		return ConfinementDirect, confinementReasonHostUnprepared + ": " + err.Error()
 	}
