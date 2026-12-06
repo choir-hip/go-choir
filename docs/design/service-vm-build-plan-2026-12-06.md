@@ -1,18 +1,108 @@
 # Service VMs: the build plan for the general case, on two hosts
 
-Standing: undecided | kind: wanted | settled-by: the two review seats on this plan, then the probe service proved on staging (station S6) | read at origin/main on 2026-12-06 (a scratch export of `origin/main`); nothing here is built.
+Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main (cd3122887) on 2026-12-06, amended the same day after two review seats (both CHANGE FIRST, section "Review, 2026-12-06") and again after a second read of seat 2 (revision 3); the owner has not accepted it
 
 Re-grounds [the service VM kind](service-vm-kind-2026-11-28.md) (option C, failure list F1 to F19, landings 2 to 7) and section 9.4 of [multi-host](multi-host-2026-12-02.md) against the code as it is today: Node B is home, Node A is a site that runs all six computers on home's signed instructions. The owner's ruling of 2026-12-06: "We just need to accelerate running arbitrary VMs in the Choir platform on Node A and Node B. I don't want a special case. We just need to build the general case."
 
-File:line references are to the export; a line number is a pointer, not a proof. "Not re-read" marks a claim of the old design I did not open again. Nothing was run on a host.
+File:line references are to a scratch export of `origin/main`; a line number is a pointer, not a proof. "Not re-read" marks a claim of the old design I did not open again. Nothing was run on a host. The only thing run is a pure `nix eval` of a service image on a laptop (U8, appendix).
+
+## Changes in revision 3
+
+For the builders already working (`svc-contract` on I0, `svc-digest` on S0): re-read only these. Section numbers are unchanged; I0.14 is new. Details are in the sections named.
+
+**I0 (contract):**
+- **I0.1** `CheckPrincipalVM` is narrowed: it ties a *service* id to its derived VM id; for a computer it only refuses a `service-*` VM id (the claim that every id is tied to its VM id is withdrawn: today only home's signature and `bind`'s first-binder-wins do that). New paragraph: the tap name of any VM id, including `service-<name>`, is `vm-` plus 12 characters (quoted from `tapNameForVMID`), so the IPv6 drop covers it; `CHOIR-SVC-<tap>` is 25 characters.
+- **I0.2** `ServiceStartSpec` loses nothing and gains `ReplacesBootEpoch`; its placement epoch is the instruction's only (no duplicate in the body). New: `ServiceStopRequest`, `ServiceRestartRequest`, the status query, JSON fixtures, canonical `Digest` rule (nil and empty lists equal), `BootEpoch > 0`.
+- **I0.3** New codes: `image_not_current`, `already_running`, `restart_required`, `nothing_to_restart`, `starting`, `site_change_refused`.
+- **I0.4** `siteOpKind` holds exactly the registered operations; future operations are listed in a `deferredServiceOps` test list, not in the table.
+- **I0.5** `RunningImage` is services-only (computers keep `RunningRelease`/`LaunchRelease`); `Kind` and `ObeyedEpoch` are for both; `ServiceStatus` gains `CeilingImage`; budget units fixed; `service_status` is read-only and never binds.
+- **I0.6** The ceiling file gains `image` (the site's own current image per service) and `min_free_mem_mib`, drops `reach`, has JSON tags and a fixture; the order of `StartService`'s checks is fixed; the trust assumption is stated.
+- **I0.7** Items 1, 2, 3, 4, 5, 7, 8, 9, 10 rewritten: recovery by `service_restart`, tombstones never supervised, the catalog is the only `desired`, the hold is derived from stored restart times, the empty kind means computer and an inconsistent record fails closed, the MemAvailable floor and release on every failure path, **the role fence is now in code in slice 1** (item 9), image skew handling (item 10).
+- **I0.8** `ServiceConfig` gains `BootEpoch`; the guest contract and the exact kernel command line are written; `ServiceLaunchRecord` has JSON tags; the `ServiceReach` copy and its mapping are specified.
+- **I0.9** The CHECK no longer constrains a service's state, stuck mark or target site (does not foreclose S8); `service_state` loses `desired` and `operator_stopped_epoch`; `OperatorStart`, `ClearServiceHold`, `SetServiceDesired` are removed (S7a); `ListServices` takes `includeRemoved`; `EnsureService` and `RemoveService` semantics fixed (site change refused); `RecordServiceRestart` is one transaction with fixed semantics; `store.go:376` is scoped to computers.
+- **I0.10** R7 changed; new row R13 (the supervisor's list).
+- **I0.11** The `ServiceEndpoint` methods take the placement epoch explicitly; exact `HostController` signatures; `ServiceRefusal`.
+- **I0.13** Fixtures and `Digest` tests added.
+- **I0.14 (new)** The state machine: phase x liveness x floor x request for the four routes, including the idempotent repeats and the exact F8 and crash-before-boot sequences.
+- I0.12 (the catalog) is unchanged.
+
+**S0 (digest):** the exclusion list is now `nix/services/`, **`nix/service-guest.nix`**, `nix/service-images.nix`, `nix/choir-site.nix`, `nix/choir-site-seam.nix`, `nix/choir-site-pins.nix`, `nix/site-tunnel-rules.sh` (the plan creates no other new `nix/` file: the network unit is **copied** into `service-guest.nix`, not extracted from `autoputer-vm.nix`, so no guest file is edited). The closure check is `nix why-depends --derivation` from the guest toplevel (not a grep). S0's tests assert the guest digest and the classifier flags only; they make no claim about any host evaluation.
+
+**Other stations (for the lanes that start later):** S2a gains the home-role start guard (I0.7.9); S2b implements I0.14; S4's host test claim is corrected (the guest derivations and `flake.nix` are unchanged, the host is expected to change); S5a1 and S5a2 follow I0.9, I0.7.3 and I0.7.10; S5b removes the guard.
 
 ## Summary
 
 1. The old design still holds in its launch discipline (F4 to F7), its nix-declared catalog, its digest exclusion and its no-marker rule. What the two-host system changes is **where the lifecycle lives**. A site has no registry, no reaper, no admission, no pressure machinery and no database (`cmd/vmctl/site_mode.go:70-147`); it has one generic controller keyed by an opaque id and an epoch (`internal/vmctl/host_ops.go`, `HostController`) behind signed instructions. A second registry file (`services.json`) has nowhere to live on a site, and on home it would duplicate state the placement table and the host controller already keep.
-2. **Recommendation: the cut, with C's launch discipline** (section "The simpler cut weighed"). One record kind: a placement row (a new `kind` column) plus a launch spec carried inside the signed instruction. Shared: placements and their compare-and-swap, the instruction signer and verifier, the site client, `HostController` (gate, floors, record, re-adoption, image routes), the site routes, the manager's boot mechanics, the release-directory shape. New: a `kind` in the instruction, one start route, a service launch path in vmmanager with its own tap policy, a service release directory and nix builder, a home-side catalog reader and supervisor.
-3. Estimated new red code: about 1,900 lines of Go (against about 3,400 for C as written), 8 new security-relevant paths (against 11). These are my estimates from reading the code, not measurements.
-4. The smallest end-to-end slice (a probe service VM started on Node A by home, surviving a site vmctl restart, restarted onto a new image by a deploy that refreshes no computer) is stations S0 to S6 below. The transcription worker is S7.
-5. One thing the owner's ruling makes urgent: **Node A is about to become home.** On a home host a guest cannot reach the platform's public address (it is a local address and is dropped, `internal/vmmanager/guest_egress.go:94`), and home's reaper kills any VM no ownership names (`internal/vmctl/host_capacity.go:170`). Both must be handled before the worker runs on a Node A that is home (section "Two-host answers", (d), and station S5b).
+2. **Recommendation: the cut, with C's launch discipline.** One record kind: a placement row (a new `kind` column, tied to the id by a database CHECK) plus a launch spec carried inside the signed instruction. Shared: placements and their compare-and-swap, the instruction signer and verifier, the site client, `HostController` internals (gate, floors, record, re-adoption, proven-down), the manager's boot mechanics, the release-directory shape. **Amended after review:** services get their own small route family `/internal/site/service/*` (four routes in slice 1) whose operations are signed names, so the kind is the signed operation, not a field and not a branch inside a computer handler; every computer route refuses a service id and the reverse, from one default-deny table.
+3. Estimated new red code: about 2,100 lines of Go (against about 3,400 for C as written; these are my estimates, not measurements), 8 new security-relevant paths (against 11).
+4. **Slice 1 is cut down** (after review): no secrets, no reach beyond default-nothing, no operator route family, no mover, no `kept` persistence, no hot reload, no service on a home host. It has a site-owned ceiling file and a static per-site budget, a service OOM score, and a proof that re-asserts negative reach after every restart.
+5. **U8 is answered: yes, a service image can be built with no edit to `flake.nix`** (pure eval, appendix A). That removes the one-time refresh of every computer that option A of D1 cost; D1 default flips to option B.
+6. **Slice 1 is 8 red landings, 4 yellow or green landings and one pre-build test (U1-first)**: about 181 builder-hours, about 78 on the critical path, and about 12 working days of landings if one finishes a day (section "Schedule, honestly").
+7. Node A is about to become home. On a home host a guest cannot reach the platform's public address (`internal/vmmanager/guest_egress.go:94`) and home's reaper kills any VM no ownership names (`internal/vmctl/host_capacity.go:170`). **A fence in code, in slice 1 (revision 3):** a controller whose role is home refuses to start while any `service-*` state directory, live process or service record exists (I0.7.9, S2a); S5b removes the refusal after the reaper skip, the start order and the backup guard. Node A stays a site until S6 passes, and a flip needs the services stopped first.
+
+## Review, 2026-12-06
+
+Two seats read the first version (seat 1 a Gemini-class reviewer, seat 2 DeepSeek v4.1 flash through OMP); both said CHANGE FIRST: the cut is right, the plan needed amendments. Each claim was checked against the code (a fresh export of `origin/main`) before it was adopted. "Adopted" means the plan changed as the seat asked or in a way that meets the sequence it described; "rejected" gives the code fact that refutes the claim, or the reason the proposed fix is not the one taken.
+
+### Seat 1, MUST CHANGE
+
+| # | Claim | Verdict |
+|---|---|---|
+| 1 | Cross-kind leak: `Kind == ""` means computer, shared routes accept both, `bind` only runs on start, `siteVMRecord` has no kind, `placements` has no constraint | **Adopted, with a different fix for the routes.** Database CHECK tying kind to the id's form, `Kind` persisted in the site record and the launch record, default-deny table, every reader enumerated (section "I0", "Every reader of placements"). Not taken: the kind field. Code fact: `Verify` already refuses an instruction whose signed `Op` differs from the route's (`site_instruction.go:172`), so a service route family with signed `service_*` operations is total without a field, and no computer handler is edited. Partly wrong as stated: `bind` is not start-only; every site route that touches a VM funnels through it (`Touch` `host_ops.go:327`, `op` `:343`, `Start` `:930`); only `preflight` touches none. |
+| 2 | A site has no admission or OOM priority; `preflight` reserves nothing | **Adopted** (a static per-site budget, reserved under the host controller's lock, and a service OOM score on sites, both in slice 1). Code: `preflight` reads free disk and `MemAvailable` once and reserves nothing (`site_mode.go:269-300`); a site sets no OOM score (`host_capacity.go:133-139` is home only). |
+| 3 | Firewall: IPv6 unfiltered; global chain order; `dns:false` plus port 53; `reconcileAtStart` cannot tell service taps; INPUT accept order | **Adopted in part.** (a) IPv6: **rejected**: every `vm-*` tap already has an `ip6tables` mangle PREROUTING DROP (`guest_egress.go:113-118`, installed at `:175-180`, "IPv6 is part of the floor"); the plan now requires a test that a service tap is covered, no new code. (b) Chain order: **rejected**: both egress chains only RETURN or DROP (there is no ACCEPT target in `guest_egress.go`), so neither order can widen what the other leaves; the plan requires a test. (c) `dns:false` with port 53, and INPUT accept order: moot in slice 1 (no classes, no host ports); written as validation rules and tests for S7. (d) `reconcileAtStart`: **adopted**: skip rule by directory name `service-*` or a service launch record, missing record fails closed (no ACCEPT); every rebuild point enumerated (section S3b). |
+| 4 | Signed launch spec gaps: secret path traversal; image not bound to the service name; `BootEpoch` unfenced; `ServiceConfig` comments contradict its fields | **Adopted** for traversal (secrets leave slice 1; later the site's own nix names the files), for the name binding (a `service.json` in the release, checked at start), for the `ServiceConfig` contradiction (the manager takes an image id and resolves the path itself), for `Launch.VMID` (dropped; derived) and for `spec.Site == instruction.Site`. **BootEpoch: rejected as stated**: the manager reserves boot epochs durably and refuses a stale one (`manager.go:935-1003`, `consumeBootEpoch`), `HostController.Start` refuses a boot epoch other than the one named (`bootEpochHeld`, `site_mode.go:555-560`, `host_ops.go:900-1000`), and `EndpointStatus` already carries `BootEpoch` and `StartedAtMove` (`host_types.go:57-58`). **A real gap the seat did not name was found while checking**: a second start at the same epochs returns success without comparing what it asked for (`host_ops.go:943`), so a changed image or reach would be silently "already started". Adopted: a `LaunchDigest` is recorded and a mismatch is a typed 409. |
+| 5 | Node A becoming home: S5b excluded; reaper; backup; `platform_api` endpoint; U5 | **Adopted.** Precondition: no service runs on a home host until S5b (with the reaper skip, started before the first reconcile, and the backup guard) has landed; Node A stays a site until S6 passes. `platform_api` stays with S7 behind U5; the guest endpoint passed to the forwarder is designed there, not in slice 1. |
+| 6 | Crash-loop counter and operator stop are in memory or site-side only | **Adopted.** Durable at home: a `service_state` table (section "I0"). Slice 1 has no operator route; the declared stop is `desired: "stopped"` in the catalog (a commit). |
+| 7 | Proof omits reach after restart and the hold | **Adopted** (section "Deployed proof"). |
+
+### Seat 1, SHOULD CHANGE and CUT
+
+All five CUTs **adopted** (no `S3b` classes, no secrets disk, no quiesce/restore/supersede/image for services, no `kept`/resize logic beyond a refusal of any change in `DiskGiB`, no hot reload and no `platform_api` in slice 1). SHOULD 1 (freeze contracts), 2 (U8 and D4 first), 3 (split S3a and S5a), 5 (honest schedule) **adopted**. SHOULD 4 (purge path for a removed entry): **adopted as a rule, not a feature**: removal stops and never deletes; deleting a disk is an operator act on the host, not built here. SHOULD 6: bounds on `GuestPort` **adopted**; the worry that host ports 8083-8089 are exposed on sites is **rejected**: those are per-tap rules a service tap does not get in slice 1 (no `host_ports`).
+
+### Seat 2, MUST CHANGE
+
+| # | Claim | Verdict |
+|---|---|---|
+| 1 | Kind is a convention; make it a CHECK; enumerate readers with a test each; default-deny route table; total by type | **Adopted** in full (I0). On "a separate route family costs about 400 lines": with image routes deferred, the family is four handlers; chosen (see seat 1, 1). The home-side readers are fixed by the CHECK and the guards whichever route design is used. |
+| 2 | One id, a derived VM id; no route takes a caller's VM id unchecked; test all routes | **Adopted** (`CheckPrincipalVM`, called in `bind`, the single funnel; a test over every registered route with a mismatched pair). |
+| 3 | Secrets and purpose must be site-owned ceilings | **Adopted**: secrets leave slice 1; the site's own nix declares per service the ceilings (vcpu, memory, disk, reach, later the secret names) and the instruction selects within them; the image is bound to the name. |
+| 4 | Reach: IPv6; `host_ports` is a privilege (DNAT to loopback); enumerate rebuild points; site caps sizes | **IPv6 rejected** (already denied, see seat 1, 3). `host_ports` and every class **adopted as cut** from slice 1. The loopback-privilege sequence is **refuted by the code**: the DNAT rewrites only the destination, the source stays the guest's address, which is why the host services bind a guest by it (`internal/vmctl/guest_reach.go:66-70`, "remote_addr post-DNAT carries that IP verbatim"); still U5 for S7. Rebuild points enumerated; the site caps sizes from its own ceiling file. |
+| 5 | The site has no admission | **Adopted** (see seat 1, 2). |
+| 6 | Status lacks boot epoch and stop floor; restart epoch contradicts the floor | **Partly rejected, partly adopted.** `EndpointStatus` already has `BootEpoch`, `StartedAtMove` and, on a site, `StoppedAt` (`host_types.go`, `site_mode.go:251-267`); added `ObeyedEpoch`, `RunningImage`, `Kind`, `LaunchDigest`. The contradiction is real and **resolved in I0**: a planned restart leaves no floor and restarts at the same placement epoch with a higher boot epoch (the existing `StopForRestart` rule, `host_ops.go:680-740`); an operator stop leaves a floor and only an operator start, by a placement epoch bump written by home, ends it. A catalog reload never bumps. |
+| 7 | The proof omits the one-time floor move and the hold | **Adopted.** Under option B (now default) there is no floor move; step 0 records that no computer is refreshed (and the refresh, if option A is ever taken). |
+| 8 | S2 bundles the fence with a new boot path | **Adopted**: S2a (fence, no boot), S2b (start). |
+| 9 | Node A becoming home is not gated | **Adopted** (precondition). |
+| 10 | Catalog, stop and removal semantics not frozen | **Adopted** (I0, "Semantics frozen"). |
+
+### Seat 2, SHOULD CHANGE and CUT
+
+SHOULD 1, 2, 3, 4, 6, 7, 8, 9 **adopted** (the fake endpoint and launch record frozen; `needs` removed from slice 1; the reach is a struct persisted as JSON; bounds; closure check for S0; the health responder answers 200 only while the workload unit is active; the contingency if U1 fails; `Site` compared, then dropped from the spec). SHOULD 5 (confirm the id is the full hash): **checked, the concern does not apply**: the first 32 characters of a store path's basename are the whole nix base-32 hash (`releaseIDPattern`, `guest_release.go:43`), not a prefix of a longer one. All CUTs **adopted**, including no operator route family and no service on a home host in slice 1.
+
+### Round 2 (seat 2 re-read the amended plan; revision 3)
+
+Twelve MUST CHANGE and seven SHOULD CHANGE; seat 2 accepted four of the five round-1 rejections and asked for the IPv6 one to be shown. Each is checked against the code.
+
+| # | Claim | Verdict |
+|---|---|---|
+| 1 | F8 recovery contradicts the stop floor | **Adopted.** Recovery uses `service_restart` (valid for `starting`, `running` and floor-free `stopped`, leaves no floor), then `service_start{Restart}`; I0.7.1, I0.14, S5a2 text corrected; the exact sequence is an S2b test. |
+| 2 | A same-digest repeat can certify a failed start | **Adopted.** Success only when record, tracked process, boot epoch and digest all agree; an unproven `starting` is `starting`/`restart_required`, never success (I0.14). |
+| 3 | The site-to-home transition is process text | **Adopted, the smaller option**: a home-role controller refuses to start while any service directory, process or record exists (I0.7.9, S2a); S5b removes it. |
+| 4 | The image is not a site-owned ceiling | **Adopted**: `ServiceCeiling.Image`, `image_not_current`, `CeilingImage` in status; skew during a deploy is a wait, not a crash (I0.6, I0.7.10). |
+| 5 | The budget has no MemAvailable floor; release on failure unspecified | **Adopted** (I0.6 `min_free_mem_mib`, I0.7.8, one test per failure path). |
+| 6 | Tombstones are startable | **Adopted** (`ListServices(includeRemoved)`, I0.7.3, I0.10 R13). |
+| 7 | S0 misses `service-guest.nix`; the host-eval test is false | **Adopted** (S0 list; S4's claim corrected: guest derivations and `flake.nix` unchanged, host changes). |
+| 8 | I0 is not yet closed (ten sub-items) | **Adopted** for (i) to (x): bodies, tags and fixtures, `BootEpoch`, `RunningImage` vs `LaunchRelease`, the table equals the registered set, the empty kind, `ReplacesBootEpoch`, signatures, `RecordServiceRestart`, `Digest` and units. |
+| 9 | `CheckPrincipalVM` does not tie a computer id to its VM id | **Adopted as a narrowing, not a fix**: code fact (C30): only home's signature and first-bind do. The claim is withdrawn; a service's VM id is derived; deriving a computer's would edit the computer path and is not proposed. |
+| 10 | The IPv6 rejection assumes the tap name | **Shown, rejection stands**: `tapNameForVMID` yields `vm-` + 12 characters for any VM id (quoted in I0.1 and C28); the contract now freezes it and S3b tests it for names of length 2 and 31. |
+| 11 | The CHECK forecloses the mover | **Adopted**: the CHECK no longer mentions a service's state, stuck mark or target; `store.go:376` is scoped to computers. |
+| 12 | Site change and re-add undefined | **Adopted**: a site change and a re-add at another site are `ErrSiteChangeRefused` while a row (even a tombstone) exists; `service_state` carries across a same-site re-add (I0.9). |
+
+SHOULD CHANGE: 1 (cut unused API) **adopted**: `OperatorStart`, `ClearServiceHold`, `SetServiceDesired`, `operator_stopped_epoch`, `ServiceCeiling.Reach` and the S7 validation text are out of I0 (the validation text stays in section (d) for S7). 2 (stop/restart idempotence) **adopted** (I0.14). 3 (two `desired` authorities) **adopted** (the catalog only). 4 (`RunningImage` vs `LaunchRelease`) **adopted**. 5 (chain name too long) **rejected**: the tap name is a fixed 15 characters, so `CHOIR-SVC-<tap>` is 25 characters whatever the service name. 6 (trust in "holds the image") **adopted** as a stated assumption (I0.6). 7 (site retention cannot see the catalog) **adopted**: the site keeps the ids its own ceiling file names, the id of each running service's launch record, and the previous ceiling id per service (S4).
+
+### What the two seats did not agree on
+
+Seat 1 would keep an `S3b` rule compiler out of slice 1 only; seat 2 also wanted the status fields and a closure check. Both adopted. Nothing they said conflicted.
 
 ## Claims checked
 
@@ -47,26 +137,30 @@ Status: **true** (still holds), **changed** (holds in another form or place), **
 | C25 | Reattach requires the route guard (was `ownership.go:1001-1006`); a failed ownership load exits vmctl (`cmd/vmctl/main.go:39-46`); `host_stop_hibernate.go:92` | not re-read | none of the three is on a path a site or a service uses. |
 | C26 | Release directories are the unit a guest boots from, named by the image's store hash and checked on a site | true (new detail) | A release is `<releases>/<id>/` with `vmlinux initrd rootfs.ext4 storedisk.erofs kernel-params build.json guest-image-manifest release.json installed.json`, made by `scripts/node-b-guest-release-materialize` from the image's store path, id = first 32 characters of the basename (`guest_release.go:1-20`, `:43`, `:128-190`). On a site "has the release" is `current == id` only for the current computer release (`cmd/vmctl/site_mode.go:94-97`); `releaseByID` loads any id in the directory. |
 | C27 | Both hosts build the same image from the same commit | true by evidence, not by proof here | `nix/choir-site.nix` takes `guestImage` from the host's specialArgs and materializes it in activation (`:539-560`); Node A's system lives in a separate repository that imports this module (`docs/changes/2026-12-06-homes-services-are-a-shared-module.md`) and follows each deploy (`docs/changes/2026-12-06-node-a-follows-each-deploy-from-github-actions.md`). The mover already refuses a start when the site lacks home's release (`ErrSiteLacksRelease`, `cold_move.go:115`). |
+| C28 | (new) IPv6 from a guest tap is denied, and a service tap is a `vm-*` tap | true | `internal/vmmanager/guest_egress.go:113-118` (`guestIPv6DropSpec`, `-i vm-+ -j DROP` in `ip6tables` mangle PREROUTING), installed by `ensure` at `:175-180`. `tapNameForVMID` (`manager.go:4044-4052`) is `"vm-" + lower(base32(sha256(vmID))[:12])` for any VM id, so `service-<name>` gives `vm-` + 12 characters, matching `vm-+` (`hostfirewall.go:70`) and `currentTapNamePattern` (`:75`). A test, not new code (S3b). |
+| C29 | (new) Both egress chains only RETURN or DROP | true | `guest_egress.go:87-105`: no ACCEPT target. A per-service chain placed before or after the global one can only narrow. |
+| C30 | (new) Every site route that touches a VM funnels through `HostController.bind`; what ties a computer id to a VM id is only home's signature plus first-bind | true, **narrowed** | `Touch` (`host_ops.go:327-334`), `op` (`:343-353`), `Start` (`:930`). `preflight` (`site_mode.go:269`) touches none. `bind` is first-binder-wins per VM id, durable in `siteState.Bound` (`:366-380`); the VM id arrives in a body or query the verifier covers by body hash and request URI (`site_instruction.go:84-87,164-170`). Nothing else ties id `A` to VM id `B`: only home's signature authorizes the pair, then first use. For a service the VM id is derived and compared (I0.1); for a computer it is not, and the plan no longer says it is. |
+| C31 | (new) A repeat start at the same epochs is "already started" whatever it asked for | true | `host_ops.go:943`. Needs a launch digest for services (S2b). |
 
 ## Two-host answers
 
 ### (a) The site's instruction set, and the smallest addition
 
-Today: a site serves `/health` and sixteen instructed routes (`internal/vmctl/site_mode.go:170-196`): `status`, `preflight`, `quiesce`, `checksum`, `image/read`, `image/read-live`, `image/digests`, `image/write-blocks`, `image/received`, `image/write`, `image/finish`, `start`, `stop`, `stop-for-restart`, `supersede`, `restore`; plus the signed browser forward (not an instruction). Every one goes through `handle` (`:200-228`): method, signature, window, body hash, site, operation, nonce, the "stale epoch" refusal; the principal is `SiteInstruction.ComputerID`, an opaque string, and the epoch is `PlacementEpoch` (`site_instruction.go:52-65`, `:139-215`).
+Today: a site serves `/health` and sixteen instructed routes (`internal/vmctl/site_mode.go:170-196`): `status`, `preflight`, `quiesce`, `checksum`, `image/read`, `image/read-live`, `image/digests`, `image/write-blocks`, `image/received`, `image/write`, `image/finish`, `start`, `stop`, `stop-for-restart`, `supersede`, `restore`; plus the signed browser forward (not an instruction). Every one goes through `handle` (`:200-228`): method, signature, window, body hash, site, **operation** (`site_instruction.go:172`, a signed `Op` that differs from the route's is a 403), nonce, the stale-epoch refusal. The principal is `SiteInstruction.ComputerID`, an opaque string, and the epoch is `PlacementEpoch` (`site_instruction.go:52-65`).
 
-Can a service reuse the computer instructions with a different principal? **Yes for twelve of the sixteen; no for four.**
+Can a service reuse the computer instructions with a different principal? **Mechanically yes for most; the amended answer is: do not, in slice 1.** Twelve of the sixteen handlers are generic over (vm id, id, epoch) (`checksum`, the seven `image/*`, `stop`, `supersede`, `restore`, the stop half of `quiesce`; `host_ops.go:589-896`). Four are computer-specific (`start` demands both credentials, `site_mode.go:545`; `quiesce`/`stop-for-restart` call the computer guest's marker, `host_ops.go:607-620,690-725`; `status` reports the computer ring's `LaunchRelease`, `site_mode.go:251-267`; `preflight` checks the computer release, `:292`). The first version of this plan added a `kind` field and kind branches in those handlers. **That is withdrawn**: it edits three handlers that guard computers and makes "no kind" mean computer, a fail-open default.
 
-- Generic over (vm id, id, epoch), safe to reuse unchanged: `checksum`, all seven `image/*` routes, `stop`, `supersede`, `restore`, and (with a refusal that the guest has no marker) the stop part of `quiesce`. These are `HostController` methods that never look at what the id names (`host_ops.go:589-896`). The first VM id to use a name binds it to its id (`bind`, `host_ops.go:366-380`), so a computer and a service cannot share a VM directory.
-- Computer-specific, need a service variant: `start` demands both credentials from home and boots with computer fields (`site_mode.go:535-584`); `quiesce` and `stop-for-restart` call the computer guest's marker (`host_ops.go:607-620`, `:690-725`); `status` reports `LaunchRelease(in.ComputerID)` (the computer ring's choice, `site_mode.go:251-267`), which for a service name is wrong; `preflight` checks the *computer* release (`site_mode.go:292`).
+**The smallest addition, amended:**
 
-The smallest addition:
+1. A separate family, `/internal/site/service/{start,status,stop,restart}` (four routes), with signed operations `service_start`, `service_status`, `service_stop`, `service_restart`. Because the verifier already refuses a signed `Op` other than the route's, a computer instruction can never be accepted by a service route and a service one never by a computer route: the kind is the signed operation, nothing is added to `SiteInstruction`.
+2. One default-deny table, `siteOpKind` (operation to kind, in I0), consulted by `handle` before the handler; an operation not in it is a 403. The principal's form is checked against it: a service operation needs a `service:<name>` id, a computer operation refuses one. A test walks every pattern the site registers and fails if one is missing from the table or the table lists one that is not registered.
+3. Four new `HostController` methods (`StartService`, `StatusService`, `StopService`, `RestartService`) that share `gate`, `bind`, `raise`, `markStopped`, `stopVM`, `provenDown` and the record with the computer methods, and share none of the computer methods' marker, credential or image logic.
+4. `HostController.bind` calls `CheckPrincipalVM(id, vmID)`: **the one function that maps an id to a VM id.** A service's VM id is `service-<name>`, derived, never read from a request; a computer id may not begin `service:` and a computer's VM id may not begin `service-`. Because every route that touches a VM goes through `bind` (C30), no route accepts a caller-supplied VM id unchecked.
+5. Image routes, `quiesce`, `restore`, `supersede` and `checksum` are **not registered for services** in slice 1 (they return a typed refusal `wrong_kind` from the table's default) and arrive with S8 as `service_*` operations beside the existing handlers.
 
-1. A signed `kind` in `SiteInstruction` (`"computer"` when empty, or `"service"`). `handle` takes a policy per route: computer routes accept only computer instructions, the new start accepts only service. A cross-kind instruction is a typed 403 before any operation.
-2. One new route, `POST /internal/site/service/start` (op `service_start`), whose body is a `ServiceStartSpec` (below). It reuses the verifier, the nonce, the epoch rule and `HostController`'s gate, floor, record and re-adoption through a new `HostController.StartService` (not a change to `Start`: `Start` demands an existing verified data image, `host_ops.go:310-313,950`, and a first boot of a service has none).
-3. Kind-aware branches in `quiesce`, `stop-for-restart` (skip the marker; a service guest has none) and `status` (report `RunningImage`, omit `LaunchRelease`).
-4. A guard in `bind`: a VM id `service-*` binds only an id `service:*`, and no computer id may start with `service:` (closes id confusion in both directions).
+The cost of the choice: about 150 lines for four handlers instead of eight lines for a field. The gain: the computer handlers, `Start`, `Stop` and the image store are byte for byte unchanged, and the total-ness of the fence is a property of one table and one function, not of each handler.
 
-A service with its own set of routes would copy twelve handlers; the kind field is eight lines. Principal: id `service:<name>`, epoch the placement epoch.
+If a reviewer finds a route that computes on `ComputerID` before `handle` can refuse it, that is a bug in `handle`'s ordering and S2a's tests are written to find it (test 8 of S2a).
 
 ### (b) The catalog: a file per host, or home's database?
 
@@ -74,9 +168,10 @@ A service with its own set of routes would copy twelve handlers; the kind field 
 
 - Source of the declaration: a commit on main, through CI and the deploy gate (the old design's rule; a create API would be a second authority, and home's database is writable by home's vmctl only). Home's host module renders `services.<name>` into a file at a path home's vmctl reads at start (`VMCTL_SERVICE_CATALOG`). Sites carry no copy: a site "holds no authority" and starts only on home's instruction (`site_mode.go:21-45`), so the launch spec travels in the signed body (the body hash is signed, `site_instruction.go:84-87`).
 - Who writes a service's placement: home's vmctl, the one writer of `placements` (`internal/placement/store.go:1-8`), from the catalog's `site` field, at start and on a catalog reload, with `Ensure(kind=service)`. An unplaced or unplaceable entry runs nowhere and says why.
-- Operator stop beats catalog: the stop floor a site records (`host_ops.go:570-587`) is what the supervisor reads, as the computer watcher reads it (`site_watch.go:~190`): a service stopped by instruction at or above its placement epoch is left alone until an operator start bumps the epoch.
-- How a site learns the image, and whether it can check it: the catalog names the image by its release id (the first 32 characters of the image's store path, the same name a computer release has). The site's own system, built from the same commit, materializes the image under the same id in its own **service release directory** during activation; the instruction names the id and the site refuses with a typed 409 unless `releaseByID`-style loading of that id succeeds (all files regular, `release.json` valid; `guest_release.go:128-190`). That is the same check a computer release gets (`HasRelease`, `site_mode.go:94-97`, `:549-552`), keyed on the directory, not on "current". Home waits and retries while the site is behind its deploy (as `ErrSiteLacksRelease` does for computers). The id is not a content hash of the bytes; it is the nix input hash, which both hosts compute from the same commit. Hashing the 1 to 3 GiB store disk on every start is not proposed.
+- Operator stop beats catalog, and a reload never bumps an epoch: the stop floor a site records (`host_ops.go:570-587`) is what the supervisor reads, as the computer watcher reads it (`site_watch.go:~190`). The operator's stop and the crash-loop hold are also **durable at home** (`service_state`, I0.9), so a vmctl restart (every services change restarts home's vmctl, C18) cannot clear them. Slice 1 has no operator route; its declared stop is `desired: "stopped"` in the catalog.
+- How a site learns the image, and whether it can check it: the catalog names the image by its release id (the whole 32-character nix hash of the image's store path, the same name a computer release has). The site's own system, built from the same commit, materializes the image under the same id in its own **service release directory** during activation; the instruction names the id and the site refuses with a typed 409 unless `releaseByID`-style loading of that id succeeds (all files regular, `release.json` valid; `guest_release.go:128-190`). That is the same check a computer release gets (`HasRelease`, `site_mode.go:94-97`, `:549-552`), keyed on the directory, not on "current". Home waits and retries while the site is behind its deploy (as `ErrSiteLacksRelease` does for computers). The id is not a content hash of the bytes; it is the nix input hash, which both hosts compute from the same commit. Hashing the 1 to 3 GiB store disk on every start is not proposed. **The id proves the site holds the bytes, not their purpose**, so the image is also bound to the service name (`service.json`, section (c)), and the site's own ceiling file (I0.6) bounds what any signed spec may ask.
 - Why not home's database as the catalog: it would need a write API (an authority a commit does not have), would hold launch specs that must change atomically with the image id the same commit builds, and has no review trail.
+
 
 ### (c) The image
 
@@ -84,10 +179,11 @@ Today's guest image is `mkGuestImage` over `nixosConfigurations.go-choir-autoput
 
 Smallest way to build another image with the same shape:
 
-- `nix/service-guest.nix`: a small base module (microvm settings copied from `autoputer-vm.nix:340-393`: `hypervisor = "firecracker"`, `interfaces = []`, `volumes` = the data image at `/mnt/persistent`, `storeOnDisk`, `erofs`, `shares = []`), the ip-from-kernel-cmdline unit (`autoputer-vm.nix:407-480`: copy it, or better extract it into a shared file), a health responder on `guest_port` (a systemd socket unit answering 200 while a named unit is active), the manifest file, and **no** credential-disk mount, no signers, no updater. `nix/services/<name>.nix` is a module a tenant writes.
-- `nix/services/default.nix`: reads `builtins.readDir ./.` and returns one `nixosSystem` per `<name>.nix`, so adding a tenant edits no file outside `nix/services/` and the catalog. A flake output `packages.x86_64-linux.service-image-<name>` is `mkGuestImage` over each (generalised to take the manifest and a fixed `release.json`; `guestReleaseJsonFor` needs `floor_digest`, `flake.nix:~795`).
-- Where it lives so that changing it never refreshes computers (F17): `nix/services/` plus the new base, excluded in `scripts/guest-content-digest:63` and classified host-only. **Prerequisite in the same station:** add `nix/choir-site.nix`, `nix/choir-site-seam.nix`, `nix/choir-site-pins.nix`, `nix/site-tunnel-rules.sh` to the same exclusion, after checking that no guest closure reads them (`grep` shows only the host modules import them, and `choir-site-pins.nix` only *repeats* flake lines in an assertion). Without that, the host-module edits this plan needs would refresh every computer.
-- The one unavoidable guest-visible change: **`flake.nix` is on the guest floor.** Adding a flake output edits it, which moves `floor_digest` in every computer's release (a refresh at the deploy, and a cold boot at the next wake of a hibernated computer). Options: (A) accept it once, name it as an expedite (`Ring-Expedite`), and bundle it with any other planned flake edit (the worker's module is written separately and needs no flake edit); (B) avoid it: build the service images inside `nix/choir-site.nix` from `pkgs` and `builtins.fetchTree` of the microvm pin repeated with an assertion, the way `choir-site-pins.nix` repeats the kernel and Firecracker pins (`choir-site-pins.nix:89,103`). B is not proved to evaluate purely; A is. **Decision D1; default A.**
+- `nix/service-guest.nix`: a small base module (microvm settings copied from `autoputer-vm.nix:340-393`: `hypervisor = "firecracker"`, `interfaces = []`, `volumes` = the data image at `/mnt/persistent`, `storeOnDisk`, `erofs`, `shares = []`), the ip-from-kernel-cmdline unit (`autoputer-vm.nix:407-480`: **copied**, not extracted: extracting it would edit a guest file and move the guest digest), a health responder on `guest_port` (a systemd socket unit answering 200 while a named unit is active), the manifest file, and **no** credential-disk mount, no signers, no updater. `nix/services/<name>.nix` is a module a tenant writes.
+- `nix/service-images.nix` (a function over the pinned inputs, appendix A): reads `builtins.readDir ./services` and returns one image per `<name>.nix`, so adding a tenant edits no file outside `nix/services/` and the catalog options. Each image is the directory `mkGuestImage` writes (`flake.nix:816-847`: `vmlinux`, `rootfs.ext4`, `initrd`, `storedisk.erofs`, `kernel-params`, `build.json`, `guest-image-manifest`, `release.json`) plus `service.json`, with a **fixed** `release.json` (no commit stamp, no floor digest of the autoputer guest).
+- Where it lives so that changing it never refreshes computers (F17): `nix/services/` plus the new base, excluded in `scripts/guest-content-digest:63` and classified host-only. **Prerequisite in the same station as the first edit under `nix/`:** add `nix/choir-site.nix`, `nix/choir-site-seam.nix`, `nix/choir-site-pins.nix`, `nix/site-tunnel-rules.sh` to the same exclusion, after proving by a **closure check, not a grep** that no guest closure reads them (`nix build` of the guest toplevel, `nix why-depends --derivation` from it to a `.drv` whose source is one of those files, empty); a dynamic import is invisible to grep.
+- **No edit to `flake.nix` is needed (U8, answered: yes, appendix A).** `flake.nix` is on the guest floor, so an edit would move `floor_digest` in every computer's release (a refresh at the deploy and a cold boot at the next wake of a hibernated computer). Instead the service images are built **inside the host module** from the inputs `flake.lock` pins, read from the lock file the way `nix/choir-site-pins.nix` already reads it (`:35-37`): `builtins.fetchTree` with the locked `rev` and `narHash` of `nixpkgs`, `nixpkgs-kernel` and `microvm`. A pure evaluation of a plain NixOS guest with `microvm.nixosModules.microvm`, the pinned 6.18.57 kernel and the same `bootDisk`, `storeDisk` and `initrd` attributes `mkGuestImage` copies (`flake.nix:816-847`) succeeds with no flake involved (appendix A). **Determinism rule that follows:** the image's final `runCommand` must use the *pinned* nixpkgs, not the host's `pkgs` (Node A's own nixpkgs may differ from Node B's), or the same commit gives two release ids and "the site holds the image" fails. The image carries no commit stamp (`release.json` for a service has fixed fields), so an unrelated commit does not change a service's id. Default D1: option B. Option A (edit the flake) stays available and its cost is recorded in the proof if taken.
+- The image is **bound to the service name**: the builder writes `service.json` (`{"schema":1,"name":"<name>"}`) beside `release.json`; `StartService` loads the release and refuses (`image_name_mismatch`) unless it names `Launch.Name`, and refuses a computer release (no `service.json`, `image_not_a_service`). The id proves the site holds the bytes; the name proves the purpose.
 - Release directory and retention: a service image is materialized with the same script into its own directory (`/var/lib/go-choir/service-releases`, beside `guest-releases`, **same filesystem**: the script copies by reflink, `node-b-guest-release-materialize:~10-20`, and the jailer links the store disk into its chroot). Not into `guest-releases`: `scripts/node-b-guest-release-retention` keeps "the newest other release" as `previous` and the rollback target (`:12-20`), so a service image there would displace a computer rollback target. The script gets one parameter (the directory); retention for the service directory keeps every id a running service names plus each catalog id (a vmctl answer, as `in_use` is for computers; `guest_release.go:455-542`). The jail hard-links the store disk and pins old bytes (`node-b-guest-release-retention` header): a stopped service's jail is pruned only by `--prune-jails`, which already skips a VM with a live process.
 
 Does a non-Choir guest boot under today's launch code? What `bootVM` requires of a guest (all of it checked in the code, none of it run):
@@ -102,7 +198,7 @@ Does a non-Choir guest boot under today's launch code? What `bootVM` requires of
 | An agent inside | none; no call from vmctl into the guest except `/health` (and the computer marker, which a service never gets) | none |
 | Jailer | `decideConfinement` (`confinement.go:269`); today only for selected computers | **service path must require it** (S3a) |
 
-Whether this boots on Node A's kernel and jailer is the first unknown (U1).
+Whether this boots on Node A's kernel and jailer is the first unknown; it is **station U1F**, run before S4 is built on it.
 
 ### (d) Network: what reach a service gets
 
@@ -134,11 +230,16 @@ Implementation: a service tap gets its own mangle chain (`CHOIR-SVC-<tap>`), ins
 
 Two places widen a tap behind your back and must be made service-aware (new failure cases N6, N7): `hostNet.reconcileAtStart` seeds an egress ACCEPT for **every** live `vm-*` tap at vmctl start (`hostfirewall.go:667-690`), and reattach reinstalls computer rules (`manager.go:1654-1655`). The persistent truth for both is the launch record (`<state>/<vm>/guest-release.json`, `guest_launch_record.go`): it gains the service's reach, and the tap name is derived from the VM id (`tapNameForVMID`, `manager.go:4044`), so `reconcileAtStart` can skip `service-*` directories' taps.
 
+
+**Slice 1 scoping of all of the above (both seats):** none of the classes is built in slice 1. Slice 1's tap is default-nothing: the per-tap chain ends in DROP with only ESTABLISHED,RELATED returned, no forward ACCEPT, no INPUT accepts, no DNAT except the host-to-guest health port, the anti-spoof drop kept, IPv6 already denied for every `vm-*` tap (C28). The rule compiler for `dns`, `public_tcp`, `public_udp` and `host_ports`, the `platform_api` macro, and the proof that a bearer key from a tap address is accepted (U5) return with S7. Validation rules for S7, written now so they are not forgotten: port 53 is refused in `public_tcp` and `public_udp` (`dns` is the one way to the resolver; the global chain returns UDP 53, `guest_egress.go:103`); `public_udp` is the global chain's UDP 53 and 123 at most, so any other port is refused until the global chain is extended deliberately; an INPUT accept for a host port is installed only after the anti-spoof drop and bound to the guest's source address; the per-service chain and its jump are removed on stop and on a failed start; every place that can rebuild or reinstall a tap (`ensureTap` `hostfirewall.go:565`, `reconcileAtStart` `:667`, `reconcileTapIsolation` `manager.go:4023`, `ensureGuestEgressPolicy`, a firewall rebuild, reattach `manager.go:1654-1655`) reads the launch record and fails closed.
+
 ### (e) Secrets: a host-placed read-only file into a guest
 
-Exists for computers: the credential disk, an 8 MiB ext4 image labelled `CHOIR_CRED`, built by `createCredentialDisk` (`manager.go:3334-3415`) from files staged mode 0400, root-owned, checked by `Lstat`, attached as a drive (`manager.go:2116`) and mounted by the guest read-only (`autoputer-vm.nix:398-404`). `extraFiles` already carries named files (the claude grant, `:3360-3372`). Virtiofs is not available under Firecracker.
+**Out of slice 1** (both seats): the probe has no secret, and a secret path or name that arrives from home is a path the site's root manager would read.
 
-Reusable: the whole mechanism. Needed: a variant that builds the disk from `extraFiles` alone (the current function refuses with neither envelope nor token, `:3335-3337`), reads the named host files from a root-only directory (`/var/lib/go-choir/service-secrets/<name>/<file>`, placed by the owner, not in the repo, never in the instruction body), and attaches the drive read-only. The catalog names `{guest_name, host_file}` pairs; the file's bytes never pass through home, the catalog or a log. A start whose file is missing or unreadable on that host is refused with a typed error naming the file, not its contents. On a move to another site the file must already be there (the vault is not designed; the old design said the same).
+What exists for computers: the credential disk, an 8 MiB ext4 image labelled `CHOIR_CRED`, built by `createCredentialDisk` (`manager.go:3334-3415`) from files staged mode 0400, root-owned, checked by `Lstat`, attached as a drive (`manager.go:2116`) and mounted by the guest read-only (`autoputer-vm.nix:398-404`). `extraFiles` already carries named files. Virtiofs is not available under Firecracker.
+
+What returns with the worker (S7), as a site-owned ceiling: the **site's own nix** declares, per service, the secret names and the host files (single path component, under `/var/lib/go-choir/service-secrets/<service>/`, root 0400, opened with no symlink following and `Lstat` checked); the signed spec carries only **logical names**, a subset of the declared set, and a name outside it is refused. Never a path or a class from the instruction. A variant of the disk builder that works from files alone (the current one refuses with neither envelope nor token, `:3335-3337`), the drive attached read-only. The bytes never pass through home, the catalog or a log. A move needs the file already on the target (the vault is not designed).
 
 ### (f) Health, restart, crash loop, hold: what is reusable as is
 
@@ -149,18 +250,19 @@ Reusable: the whole mechanism. Needed: a variant that builds the disk from `extr
 | Gate, floors, record, re-adoption after a controller restart (`host_ops.go:186-244`, `:915-1074`) | yes, through `StartService` |
 | Operator stop with a floor, and "down by instruction is not dead" | yes (`host_ops.go:644-680`, `site_watch.go:~190`) |
 | Restart-in-place without a floor | yes with the marker skipped (`host_ops.go:680-740`) |
-| Crash loop hold, boot claim, wedge watchdog, idle sweep, ring walk, deploy refresh, pressure | no: all keyed on `VMOwnership` (`crash_loop.go:112`, `boot_claim.go`, `wedge.go:56`). Replace by the watcher's rule: down on two looks in a row, at most 3 restarts an hour, then stop and alarm (`site_watch.go:225-250`). That is about 120 lines in a new `ServiceSupervisor` that mirrors the watcher; **it is not the watcher** (the watcher needs a registry computer for every row, `:159`). |
+| Crash loop hold, boot claim, wedge watchdog, idle sweep, ring walk, deploy refresh, pressure | no: all keyed on `VMOwnership` (`crash_loop.go:112`, `boot_claim.go`, `wedge.go:56`). Replace by the watcher's rule: down on two looks in a row, at most 3 restarts an hour, then stop and alarm (`site_watch.go:225-250`), **with the counter and the hold kept in home's database** (`service_state`), not in memory (the watcher's are in memory, `:60-67`, which a services deploy would clear by restarting home's vmctl). That is about 150 lines in a new `ServiceSupervisor` that mirrors the watcher; **it is not the watcher** (the watcher needs a registry computer for every row, `:159`). |
 | Planned-restart marker | no (computer guest only); a planned restart of a service is a graceful guest stop request then the stop, with no marker (new, small; the old design's F-rule: a crash restart and a planned restart both resume nothing) |
 
 ### (g) Moves between sites
 
 The image routes on a site take a VM id, an opaque id and an epoch, and verify by checksum on arrival (`site_mode.go:170-196`, `host_ops.go:753-896`, `move_image_store.go`). A service's `data.img` therefore moves **byte for byte unchanged** under a service placement id, by the same routes: hold (`quiesce`, no marker), checksum, copy, finish, start on the target, supersede. The driver is the problem: `Mover` (`cold_move.go:234`, about 2,000 lines) needs `Tape.Head` (`:1256`, `:1419`, `:1683`), `Fence` (`:642`, `:1137`, `:1292`), `Minter` (`:1582-1595`, `:1891-1906`), a registry `Computer` (`:533`) and a guest bind (`:1927`); all four are absent for a service. The fences a computer has (corpusd head CAS, key escrow, gateway token) have no counterpart because a service has no tape, key or token; the **host controller's floors and the placement epoch are the whole fence** (a site refuses an instruction at an epoch at or below its floor or behind what it obeyed, `host_ops.go:424-434`, `site_mode.go:218-224`). So: yes for the routes and the fences that matter, no for the driver. A `ServiceMover` of about 300 lines reusing `copyImage`/warm copy by extracting them from `moveRun` (`cold_move.go:1436-1545`, `cold_move_warm.go`) is station S8, off the critical path. Interim: a `cache` service moves by re-placement (stop, placement CAS, start; its disk is rebuilt).
 
+
 ## The simpler cut weighed
 
 **The cut:** "a service is a computer-shaped placement with a different launch profile". One kind of record, the placement row (with `kind`), plus a launch spec.
 
-**What is shared by construction** (nothing to build): the placement table, its epochs and compare-and-swap; the instruction signer and verifier with nonces, validity window, site binding and `NotBefore`; the site client's transport; `HostController` (gate, floors, per-VM record, re-adoption, proven-down, image hold and verify); the sixteen site routes; the manager's boot mechanics (state directory, tap, jailer, Firecracker config, health wait, PID); the release-directory shape and the materialize script; the nightly image routes for moves.
+**What is shared by construction** (nothing to build): the placement table, its epochs and compare-and-swap; the instruction signer and verifier with nonces, validity window, site binding and `NotBefore`; the site client's transport; `HostController` (gate, floors, per-VM record, re-adoption, proven-down, image hold and verify); the sixteen computer site routes (untouched); the manager's boot mechanics (state directory, tap, jailer, Firecracker config, health wait, PID); the release-directory shape and the materialize script; the nightly image routes for moves.
 
 **What is absent for a service** (nothing to add, and the old design's argument against option A does not apply): ownership row, tape, envelope, route authority, autoputer guest, ring walk, idle sweep, deploy refresh, account deletion, crash-loop and boot-claim records, `services.json`, its loader and its state machine. The old design rejected "a computer with no person" because the **computer path** drags those along. The cut does not use the computer path: it uses the layer beneath it (the host controller and the site routes), which the multi-host work built to be keyed by an opaque id.
 
@@ -168,16 +270,16 @@ The image routes on a site take a VM id, an opaque id and an epoch, and verify b
 
 | Function | Change |
 |---|---|
-| `SiteInstruction` / `InstructionVerifier.Verify` (`site_instruction.go:52,139`) | `Kind` field; verify returns it; `handle` enforces the route's kind. |
-| `SiteController.handle` (`site_mode.go:200`) | per-route kind policy. |
+| `SiteController.handle` (`site_mode.go:200`) | consults the default-deny `siteOpKind` table before any handler; checks the id's form against the operation's kind. **No field is added to `SiteInstruction`** (the signed `Op` is the kind, `site_instruction.go:172`). |
+| four new service routes (`site_mode.go:170`) | `service_start`, `service_status`, `service_stop`, `service_restart`; the computer handlers are untouched. |
 | `HostController.StartService` (new beside `Start`, `host_ops.go:915`) | takes a `ServiceStartSpec`; first boot needs no image; reuses gate, floor, raise, record. |
-| `HostController.QuiesceAndHold`, `StopForRestart` (`:589`, `:680`) | a `noMarker` branch for kind service. |
-| `HostController.bind` (`:366`) | prefix guard. |
-| `HostController.Status`, `EndpointStatus` (`:518`, `host_types.go`) | `RunningImage`. |
+| `HostController.StopService`, `RestartService` (new beside `Stop`, `StopForRestart`, `host_ops.go:644,680`) | their own methods, no marker; the computer methods are not branched. |
+| `HostController.bind` (`:366`) | calls `CheckPrincipalVM`: the one id-to-VM check. |
+| `HostController.Status`, `EndpointStatus` (`:518`, `host_types.go`) | `Kind`, `ObeyedEpoch`, `RunningImage`, `LaunchDigest` (for both kinds). |
 | `vmmanager.VMConfig` / `bootVM` / `buildFirecrackerConfig` / `applyLaunchDefaults` (`manager.go:1005,2068,1318`) | a `Service *ServiceConfig` branch: required fields, no defaults, no token, no credential disk, own kernel arguments, blank sized data image, secrets disk, jailer required, OOM score, launch record with policy. |
 | `ReattachVMWithConfig` / `reattachConfig` / `reconcileTapIsolation` (`manager.go:1590`, `guest_release.go:359`, `manager.go:4023`) | read the service policy from the launch record. |
 | `hostNet.reconcileAtStart` (`hostfirewall.go:667`) | skip service taps. |
-| `Store.List` and `Ensure` (`placement/store.go:883,908`) | `kind` column; `List` returns computers only; `ListServices`. |
+| `Store.List`, `Ensure` and every computer mutator (`placement/store.go:883,908,959-1307`) | `kind` column with a CHECK tying it to the id's form; `List` returns computers only; `guardComputer` first in each mutator; `ListServices`, `EnsureService`, `RemoveService`. |
 | `ReconcileVMProcesses` (`host_capacity.go:92`) | on home: skip VM ids a service controller owns. |
 
 **F1 to F19 against the cut**
@@ -191,242 +293,722 @@ The image routes on a site take a VM id, an opaque id and an epoch, and verify b
 | F5 launches direct | no | S3a (`decideConfinement` requires the jailer for a service) |
 | F6 tap reach (after boot, reattach, rebuild; spoof) | anti-spoof and base chains are shared as is | S3b (own constructor, launch-record policy, `reconcileAtStart` skip) |
 | F7 reattach config differs | no | S3a (launch record) |
-| F8 open boot claim adopted; second interrupted start boots again | the record's `starting` phase is left unproven and killed only by a signed stop (`host_ops.go:1054-1067`) | supervisor rule: stop, then start at a higher boot epoch (S5a) |
-| F9 crash loop not held | no | S5a (the watcher's bound) |
+| F8 open boot claim adopted; second interrupted start boots again | the record's `starting` phase is left unproven and killed only by a signed stop (`host_ops.go:1054-1067`) | supervisor rule: stop, then start at a higher boot epoch (S5a2) |
+| F9 crash loop not held | no | S5a2 (the watcher's bound, durable at home) |
 | F10 pressure hibernates a computer while a service runs | there is no reclaim on a site | home only: S10 (when services and computers share home) |
-| F11 start passes on unknown sample, under floors; disk | partly: site `preflight` reads disk and memory (`site_mode.go:269-300`) and refuses on error | S2: `service/start` runs the same checks and reserves the disk size; home's registry admission is S10 |
+| F11 start passes on unknown sample, under floors; disk | partly: site `preflight` reads disk and memory (`site_mode.go:269-300`) and refuses on error, but reserves nothing | S2b: `service_start` runs the checks and reserves a static per-site budget under `h.mu` (I0.6); home's registry admission is S10 |
 | F12 store path collected under a running or pending image | no (release copies are by reflink, not roots) | S4 (service retention keeps running and catalog ids) |
-| F13 bad `services.json` stops computers | there is no `services.json` | S5a: a bad catalog row is skipped and reported, never fatal |
-| F14 operator stop undone; removed entry deletes disk | the floor is durable in the host controller (`host_ops.go:570`) | S5a: removal stops, never deletes |
+| F13 bad `services.json` stops computers | there is no `services.json` | S5a1: a bad catalog row is skipped and reported, never fatal |
+| F14 operator stop undone; removed entry deletes disk | the floor is durable in the host controller (`host_ops.go:570`) | S5a1 and S5a2: removal stops, never deletes |
 | F15 subnet or disk exhaustion refused | `allocateHostPortLocked` errors (`manager.go:729`) fail the boot cleanly | typed mapping in S3a |
 | F16 backup selects `service-*` | Node B names computers (`node-b.nix:183`) | script guard for an unnamed host (S5b); Node A unknown (U10) |
 | F17 `nix/services/` moves a computer | no | S0 (digest exclusion plus the host-module files) |
-| F18 disk shrink applied | no | S3a (grow only) |
-| F19 non-host caller reaches a service route | site routes need home's signature; home routes use `isInternalCaller` (`handlers.go:1430`) | S5a (use it) |
+| F18 disk shrink applied | no | S2b/S3a (slice 1: any change of `DiskGiB` against an existing image is refused; no resize) |
+| F19 non-host caller reaches a service route | site routes need home's signature; home routes use `isInternalCaller` (`handlers.go:1430`) | S7a (the operator routes use it); slice 1 has none |
 
 **Honest cost comparison**
 
 | | C as written | The cut with C's launch discipline |
 |---|---|---|
-| New Go (estimate) | registry, loader, state machine ~900; boot, stop, crash, image move, routes ~1,200; admission and pressure order ~400; vmmanager path ~500; tap policy ~300; GC, backup ~150: **~3,400** | instruction kind and start ~250; vmmanager path ~600; tap policy and launch record ~350; placement kind ~120; catalog, placer, supervisor, routes ~550; home skip set ~40: **~1,900** |
+| New Go (estimate) | registry, loader, state machine ~900; boot, stop, crash, image move, routes ~1,200; admission and pressure order ~400; vmmanager path ~500; tap policy ~300; GC, backup ~150: **~3,400** | fence and four service routes ~350; `StartService` family and budget ~300; vmmanager path ~600; tap policy and launch record ~350; placement kind, CHECK, guards ~200; catalog, placer, supervisor ~350; home skip set (S5b) ~40: **~2,100** |
 | New nix and scripts | ~600 | ~600 (same) |
-| Security-relevant new paths | 11: registry loader, launch path, tap policy, admission, pressure stop order, host route family, reconcile ownership, reattach policy, secrets disk, GC roots, move driver | 8: service start route with kind check, vmmanager launch path, tap policy with reattach and start-up seeding, secrets disk, catalog-to-placement writer, home reconcile skip, service release directory and its retention, operator route family |
-| Lines of existing red code *modified* | low: separate paths | **higher**: `site_instruction.go`, `site_mode.go`, `host_ops.go` (kind branches), `placement/store.go` (kind). About 150 lines of edits in code that guards computers. |
+| Security-relevant new paths | 11: registry loader, launch path, tap policy, admission, pressure stop order, host route family, reconcile ownership, reattach policy, secrets disk, GC roots, move driver | 8: the service route family with its default-deny table, the vmmanager launch path, the tap policy with reattach and start-up seeding, the site ceiling and budget, the catalog-to-placement writer, the home reconcile skip (S5b), the service release directory and its retention, the supervisor's durable hold (secrets, reach classes and the operator route family come back with S7 and make it 11 again, as for C) |
+| Lines of existing red code *modified* | low: separate paths | **low, after amendment**: `HostController.bind` (one call), `SiteController.handle` (a table lookup), `placement/store.go` (a column, a CHECK, one guard in each computer mutator). The computer handlers, `Start`, `Stop` and the image store are untouched. |
 
-The cut's real risk is the last row: it edits the shared guards. The mitigation is structural, not procedural: `StartService` is a new function; the kind check is a refusal added in front of every route; computers' paths gain a test that proves a service instruction cannot reach them and the reverse. The old design's concern ("blank fields default to computers") is met by S3a's refusals either way.
+The cut's real risk is the shared guards. The mitigation is structural, not procedural: the service methods are new functions; the fence is one table and one function in front of every route and every VM; computers' paths gain tests that prove a service instruction cannot reach them and the reverse (S2a). The old design's concern ("blank fields default to computers") is met by S3a's refusals either way.
+
 
 ## Recommendation
 
-**The cut, with C's launch discipline** (a hybrid): one record kind (placement with `kind`), the site instruction set and host controller reused with a signed `kind`, the old design's launch refusals (F4 to F7) and nix-declared catalog kept, no `services.json`, no second registry, no service admission or pressure order until services share a home with computers. Reasons, in the terms asked for:
+**The cut, with C's launch discipline** (a hybrid), as amended by review: one record kind (a placement with `kind`, tied to the id's form by a database CHECK); the host controller and the site's signed-instruction machinery reused underneath, a **separate four-route service family whose signed operation is the kind**, so the computer handlers are not edited; the old design's launch refusals (F4 to F7) and nix-declared catalog kept; secrets, reach classes, the operator route family, the mover, `kept` and hot reload out of slice 1; a site-owned ceiling file and a static per-site budget in slice 1; no `services.json`, no second registry.
 
-- about 1,500 fewer lines of new red code and 3 fewer new security-relevant paths (estimates above);
-- the three machines the old design had to rebuild for a second host (moves, floors and fences, re-adoption) already exist generically and are proven on real hosts (`docs/current-architecture.md` rows for the cold move, the restart in place, the watcher);
-- the launch path that is new, and the tap policy, are the same size either way: they are where the risk is, and they get two review seats and the security trailers;
-- it satisfies "no special case": a service is placed, instructed, restarted and moved by the machinery computers use, with less attached, not by a parallel machine.
+- about 1,300 fewer lines of new red code and 3 fewer new security-relevant paths than C as written (estimates above);
+- the machines the old design had to rebuild for a second host (floors and epochs, re-adoption, image routes later) already exist generically and are proven on real hosts (`docs/current-architecture.md` rows for the cold move, the restart in place, the watcher);
+- the launch path and the tap policy are the same size either way: they are where the risk is, and they get two review seats and the security trailers;
+- it satisfies "no special case": a service is placed, instructed, restarted and (later) moved by the machinery computers use, with less attached.
 
-What would change my mind: if the review of S2 finds that the kind check cannot be made total (some route that computes on `ComputerID` before `handle` can refuse it), fall back to a distinct `/internal/site/service/*` route family and a distinct `HostController` instance with its own state file; that costs about 400 more lines and removes the shared-guard edits. The interfaces below do not change.
+What would change my mind: S2a's test 8 (no route reads a principal before `handle` accepts the (operation, id) pair) failing in a way that cannot be fixed in `handle`'s ordering; then give services a distinct `HostController` instance with its own state file (about 400 more lines). The interfaces in I0 do not change.
 
-## Interfaces
+## I0: the frozen contract
 
-Freeze these first (station I0, a green landing of a Go file with types only and the JSON examples as tests). Names are proposals.
+I0 is one landing (green and yellow: types, validation, the two tables, tests, no behavior). Everything below is written to be handed to a builder as it stands. File names are proposals; the shapes and the rules are the contract. Later stations add fields only by an additive change that both home and a site take in one commit (the site's JSON decoder refuses unknown fields, as `decodeBody` does, `site_mode.go:241`).
+
+### I0.1 Principal, VM id and kinds (`internal/vmctl/service_types.go`)
 
 ```go
-// internal/vmctl/service_types.go
+package vmctl
+
+import "regexp"
+
+const (
+	KindComputer = "computer"
+	KindService  = "service"
+
+	ServiceIDPrefix = "service:" // the canonical principal of a service: "service:<name>"
+	ServiceVMPrefix = "service-" // its VM id and state directory: "service-<name>"
+)
+
+var (
+	// serviceNameRE: 2 to 31 characters, so "service-"+name is at most 39,
+	// inside the jailer's 64 (vmmanager.validJailerID) and one path element.
+	serviceNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+	// releaseIDRE is vmmanager's releaseIDPattern: the 32-character nix store
+	// hash (the whole hash, not a prefix), no path separator possible.
+	releaseIDRE = regexp.MustCompile(`^[0-9a-df-np-sv-z]{32}$`)
+)
+
+// IsServiceID reports whether id has the form of a service principal. It is
+// a form test only; ServiceName also validates the name.
+func IsServiceID(id string) bool
+
+// KindOfID is KindService for a service form, KindComputer otherwise. It is
+// the ONLY place a kind is derived from an id.
+func KindOfID(id string) string
+
+// ServiceID returns "service:"+name, or an error if name is not serviceNameRE.
+func ServiceID(name string) (string, error)
+
+// ServiceName returns the name of a service id, or an error (wrong form or a
+// name that is not serviceNameRE).
+func ServiceName(id string) (string, error)
+
+// ServiceVMID is THE derivation of a service's VM id and state directory from
+// its name: "service-"+name. No other code builds this string.
+func ServiceVMID(name string) (string, error)
+
+// CheckPrincipalVM is the one id-to-VM check for a SERVICE, and a refusal of
+// a service/computer collision for a computer. HostController.bind calls it
+// before it binds or looks up anything (every route that touches a VM reaches
+// bind: Touch, op, Start, StartService). It returns principal_vm_mismatch:
+//   - id is a service form: vmID must equal ServiceVMID(ServiceName(id));
+//   - id is not a service form: vmID must not begin "service-".
+// What it does NOT do, and the plan no longer claims: it does not tie a
+// computer id to ITS vm id. Today that tie is (a) home's signature over a body
+// or query that names both (the verifier covers the body hash and the request
+// URI, site_instruction.go:84-87,164-170) and (b) HostController.bind's
+// first-binder-wins record (host_ops.go:366-380, durable in siteState.Bound).
+// A service's VM id, by contrast, is derived and compared, never read as a
+// free parameter. Test: a computer instruction pairing id A with computer VM
+// id B is accepted if home signed it and no other id bound B first
+// (documents the narrower claim); a service id with any other VM id is refused.
+func CheckPrincipalVM(id, vmID string) error
+```
+
+**The tap derivation (checked, and frozen here).** `tapNameForVMID` (`internal/vmmanager/manager.go:4044-4052`) is `"vm-" + lower(base32(sha256(vmID))[:12])` for **any** VM id, so `service-<name>` yields `vm-` plus 12 characters: a 15-character name that matches `vm-+` (`guestIfaceWildcard`, `hostfirewall.go:70`) and `currentTapNamePattern` (`:75`), whatever the length of the name. The contract: **a service's tap name is `tapNameForVMID(ServiceVMID(name))` and nothing else**, so the existing `ip6tables` drop (`guest_egress.go:113-118`, `-i vm-+`) covers it. S3b adds a test that computes the tap name for service names of length 2 and 31, asserts it matches `vm-+` and `isOwnedTapName`, and asserts the `ip6tables` rule list holds the drop. The per-service chain is named `CHOIR-SVC-<tap>`: 10 + 15 = 25 characters, inside iptables' 28-character chain-name limit.
+
+### I0.2 The launch spec, the start spec, bounds (`service_types.go`)
+
+```go
+const (
+	MinServiceVCPU, MaxServiceVCPU       = 1, 8
+	MinServiceMemMiB, MaxServiceMemMiB   = 128, 8192
+	MinServiceDiskGiB, MaxServiceDiskGiB = 1, 256
+	MinServiceGuestPort                  = 1024 // unprivileged; default 8085
+	MaxServiceGuestPort                  = 65535
+	ServiceVMMOverheadMiB                = 64   // charged to the budget beside MemMiB
+)
 
 // ServiceLaunch is what home asks a host to run. It is the catalog entry as
-// home resolved it for one placement, and the body of a service start.
+// home resolved it for one placement and is the body of a service start. It
+// carries NO VM id (derived), NO path, NO secret, NO credential, NO site (the
+// verified instruction names the site) and NO class of reach in slice 1.
 type ServiceLaunch struct {
-    Name        string         `json:"name"`         // ^[a-z][a-z0-9-]{1,30}$
-    VMID        string         `json:"vm_id"`        // "service-" + Name
-    ImageID     string         `json:"image_id"`     // 32-char release id; the host must hold it
-    VCPU        int            `json:"vcpu"`
-    MemMiB      int            `json:"mem_mib"`
-    DiskGiB     int            `json:"disk_gib"`     // grows only
-    GuestPort   int            `json:"guest_port"`   // /health; default 8085
-    Persistence string         `json:"persistence"`  // "cache" | "kept"
-    Reach       ServiceReach   `json:"reach"`
-    Secrets     []ServiceSecret `json:"secrets,omitempty"`
+	Name      string       `json:"name"`       // serviceNameRE; the VM id and directory derive from it
+	ImageID   string       `json:"image_id"`   // releaseIDRE; the site must hold it AND it must be built for Name
+	VCPU      int          `json:"vcpu"`       // MinServiceVCPU..MaxServiceVCPU, and <= the site's ceiling
+	MemMiB    int          `json:"mem_mib"`    // bounds above, and <= the site's ceiling
+	DiskGiB   int          `json:"disk_gib"`   // bounds above, <= ceiling, and never below an existing image (disk_shrink)
+	GuestPort int          `json:"guest_port"` // MinServiceGuestPort..MaxServiceGuestPort; /health answers here
+	Reach     ServiceReach `json:"reach"`      // slice 1: must be the zero value
 }
 
+// ServiceReach names destination classes a service may reach. Slice 1: only
+// the zero value is accepted anywhere (home's catalog validation, the site's
+// StartService, the manager); a non-zero value is reach_not_supported. S7
+// lifts that refusal and adds HostPorts (additive) after U5.
 type ServiceReach struct {
-    DNS       bool  `json:"dns,omitempty"`
-    PublicTCP []int `json:"public_tcp,omitempty"` // never 25, 465, 587
-    PublicUDP []int `json:"public_udp,omitempty"`
-    HostPorts []int `json:"host_ports,omitempty"` // subset of tapReachableHostServicePorts
+	DNS       bool  `json:"dns,omitempty"`        // S7: resolver on the tap host address, UDP and TCP 53
+	PublicTCP []int `json:"public_tcp,omitempty"` // S7: ports 1..65535 except 25, 465, 587 and 53; sorted, unique
+	PublicUDP []int `json:"public_udp,omitempty"` // S7: ports except 53; sorted, unique
 }
 
-type ServiceSecret struct {
-    GuestName string `json:"guest_name"` // file name on the secrets disk
-    HostFile  string `json:"host_file"`  // under /var/lib/go-choir/service-secrets/<name>/
-}
+func (r ServiceReach) IsZero() bool
 
-// ServiceStartSpec is the body of POST /internal/site/service/start.
-// The instruction's ComputerID is "service:" + Launch.Name and its
-// PlacementEpoch is PlacementEpoch; start refuses any other combination.
+// Validate checks every field above (bounds, patterns, reach zero in slice 1; a
+// ServiceStartSpec additionally needs BootEpoch > 0 and ReplacesBootEpoch > 0
+// iff Restart)
+// and returns a typed refusal (invalid_launch, reach_not_supported). It never
+// touches the filesystem.
+func (l ServiceLaunch) Validate() error
+
+// Digest is the lowercase hex SHA-256 of the canonical JSON of the launch
+// (declared field order; nil and empty reach lists are the same and are
+// omitted; non-empty lists sorted and unique). HostController.StartService
+// records it; a start at the same epochs with another digest is a typed 409
+// launch_digest_mismatch (host_ops.go:943 today answers "already started"
+// whatever was asked).
+func (l ServiceLaunch) Digest() string
+
+// ServiceStartSpec is the body of POST /internal/site/service/start. The
+// instruction's ComputerID MUST be ServiceID(Launch.Name) and its
+// PlacementEpoch is THE placement epoch of this request (the body carries none:
+// one authority, the signed instruction; the first version's duplicate field
+// is dropped).
 type ServiceStartSpec struct {
-    Launch         ServiceLaunch `json:"launch"`
-    Site           string        `json:"site"`
-    PlacementEpoch int64         `json:"placement_epoch"`
-    BootEpoch      int64         `json:"boot_epoch"`
-    Restart        bool          `json:"restart,omitempty"` // the same placement epoch again, after a planned stop
+	Launch    ServiceLaunch `json:"launch"`
+	BootEpoch int64         `json:"boot_epoch"` // > 0; the site reserves it (ReserveBootEpoch); another held value is boot_epoch_held
+	// Restart: the start half of a planned restart or of a recovery. Valid only
+	// when the site's own record shows a boot at this placement epoch that is
+	// proven down with no stop floor in force (the state machine, I0.14).
+	Restart bool `json:"restart,omitempty"`
+	// ReplacesBootEpoch is the boot being replaced: required (> 0) exactly when
+	// Restart is true, and must equal the record's BootEpoch. It is the site's
+	// evidence that the replaced boot is the one the supervisor stopped, not a
+	// later one.
+	ReplacesBootEpoch int64 `json:"replaces_boot_epoch,omitempty"`
 }
+
+// The other three request bodies (all strict-decoded; the instruction carries
+// the id and the placement epoch, the body repeats the NAME and the site
+// refuses any mismatch with the id, so a body cannot name another service):
+type ServiceStopRequest struct {
+	Name string `json:"name"`
+}
+type ServiceRestartRequest struct {
+	Name      string `json:"name"`
+	BootEpoch int64  `json:"boot_epoch"` // the one boot the stop is for, as StopForRestart's bootEpoch (host_ops.go:680)
+}
+// service_status is GET /internal/site/service/status?name=<name>; no body.
+// The VM id is never a parameter of any service route.
 ```
 
-```go
-// internal/vmctl/site_instruction.go: the one added field (signed with the rest)
-type SiteInstruction struct {
-    // ... existing fields ...
-    Kind string `json:"kind,omitempty"` // "" or "computer": a computer; "service": a service
-}
-// EndpointStatus (host_types.go) gains:
-//   RunningImage string `json:"running_image,omitempty"` // release id the running VM was launched from
-//   Kind         string `json:"kind,omitempty"`
-```
-
-```go
-// internal/vmmanager: the launch seam (manager side of ServiceLaunch)
-type ServiceConfig struct {
-    Name       string
-    ImageDir   string   // <service-releases>/<id>, resolved by the manager, never by the caller
-    ReachClass string   // the validated ServiceReach, persisted in the launch record
-    // every field below is required; there are no defaults on this path
-    VCPU, MemMiB, DiskGiB, GuestPort int
-    SecretFiles map[string][]byte // name -> bytes, read by the manager as root; never logged
-}
-// VMConfig gains `Service *ServiceConfig`. A nil Service is the computer path, byte for byte.
-```
+Canonical JSON examples (each is a test fixture; field order as declared, lists omitted when empty):
 
 ```json
-// The catalog file (written by nix on home; VMCTL_SERVICE_CATALOG)
+{"launch":{"name":"probe","image_id":"abcdfghijklmnpqrsvwxyz0123456789","vcpu":1,"mem_mib":256,"disk_gib":1,"guest_port":8085,"reach":{}},"boot_epoch":1}
+{"launch":{"name":"probe","image_id":"abcdfghijklmnpqrsvwxyz0123456789","vcpu":1,"mem_mib":256,"disk_gib":1,"guest_port":8085,"reach":{}},"boot_epoch":2,"restart":true,"replaces_boot_epoch":1}
+{"name":"probe"}
+{"name":"probe","boot_epoch":1}
+```
+
+### I0.3 Typed refusals
+
+One string code in `vmctlErrorResponse.Code` (`site_instruction.go`'s `Code` field), one HTTP status. A refusal never boots, never writes a record, never raises an epoch, unless the table says it does.
+
+| Code | Status | When |
+|---|---|---|
+| `wrong_kind` | 403 | an operation not in `siteOpKind`; or an operation whose kind differs from the id's form (a computer operation with `service:*`, a service operation without it) |
+| `principal_vm_mismatch` | 403 | `CheckPrincipalVM` fails |
+| `invalid_launch` | 400 | a bound, pattern or unknown-field failure |
+| `reach_not_supported` | 400 | a non-zero `Reach` (slice 1) |
+| `service_not_declared` | 403 | the name is not in the site's ceiling file |
+| `service_ceiling_exceeded` | 403 | vcpu, memory, disk or reach above the site's own declaration |
+| `service_budget` | 409 | the sum of running and starting services plus this one exceeds the site's static budget, or free disk is below the site's minimum; reserved nothing; retry later |
+| `release_missing` | 409 | the site does not hold `ImageID` in its service release directory (the site is behind its deploy): home waits, counts no crash |
+| `image_not_a_service` | 409 | the release has no `service.json` |
+| `image_name_mismatch` | 409 | `service.json` names another service |
+| `launch_digest_mismatch` | 409 | a start at epochs already obeyed with a different `Launch.Digest()` |
+| `stale_epoch` | 409 | placement epoch behind what the site has obeyed (existing `errStaleInstruct`) |
+| `below_stop_floor` | 409 | placement epoch at or below the stop floor (existing floor rule, `host_ops.go:283-296`) |
+| `boot_epoch_held` | 409 | the site holds another boot epoch (existing, `site_mode.go:555-560`) |
+| `not_proven_down` | 409 | the process table cannot say (existing `errNotProvenDown`) |
+| `disk_shrink` | 409 | `DiskGiB` below an existing image's size (slice 1: also refused above it; no resize in slice 1) |
+| `image_not_current` | 409 | `Launch.ImageID` is not the image the site's own ceiling file names for this service (a stale-but-named or a not-yet-deployed image): **home waits, counts no crash, restarts nothing** (I0.7.10) |
+| `already_running` | 409 | a start with `Restart:false` or a different boot epoch while the record proves the service runs (I0.14) |
+| `restart_required` | 409 | a record exists at this placement epoch and the start did not say `Restart` (I0.14) |
+| `nothing_to_restart` | 409 | `Restart:true` or `service_restart` with no record at this placement epoch, or `ReplacesBootEpoch` not equal to the record's boot |
+| `starting` | 409 | the record is an unproven `starting` boot and the request is neither `service_restart` nor `service_status` (never success) |
+| `site_change_refused` | n/a (home-side) | the catalog moves a placed service to another site, or re-adds a tombstone at another site (I0.9) |
+| `jailer_required` | 409 | the jailer is off, unprepared, or the VM slice is missing (the manager's `decideConfinement` would launch direct) |
+
+### I0.4 The route and kind table (`service_types.go`, consulted by `SiteController.handle`)
+
+`handle(op, ...)` looks `op` up first. Missing is `wrong_kind` (default deny). Then `KindOfID(in.ComputerID)` must equal the table's kind. `siteOpKind` contains **exactly the registered operations**, nothing for the future: the 16 computer rows and the 4 service rows. Operations a later station will add (`service_quiesce`, `service_checksum`, `service_image_*`, `service_supersede`, `service_restore`, S8) are **absent**, so they are default-denied; a test lists them by name (`deferredServiceOps`) and asserts none is in the table or registered.
+
+| Operation (signed `Op`) | Route | Kind | Slice 1 |
+|---|---|---|---|
+| `status` | GET `/internal/site/status` | computer | R (today) |
+| `preflight` | POST `/internal/site/preflight` | computer | R |
+| `quiesce` | POST `/internal/site/quiesce` | computer | R |
+| `checksum` | POST `/internal/site/checksum` | computer | R |
+| `image_read`, `image_read_live`, `image_digests`, `image_write_blocks`, `image_received`, `image_write`, `image_finish` | `/internal/site/image/*` | computer | R |
+| `start`, `stop`, `stop_for_restart`, `supersede`, `restore` | `/internal/site/{start,stop,stop-for-restart,supersede,restore}` | computer | R |
+| `service_start` | POST `/internal/site/service/start` | service | R (S2b) |
+| `service_status` | GET `/internal/site/service/status` | service | R (S2a: refuses, answers a typed status; S2b: real) |
+| `service_stop` | POST `/internal/site/service/stop` | service | R (S2b) |
+| `service_restart` | POST `/internal/site/service/restart` | service | R (S2b) |
+
+The forward (`siteforward.Prefix`) is not an instruction and is untouched. Test (S2a): a fake mux collects every pattern `RegisterSiteRoutes` adds; the set of operations they wrap equals the table's keys exactly; for each of the 16+4 routes, a request with a mismatched (op kind, id form) pair, and one with a mismatched (id, VM id) pair, is refused with the codes above and changes no state.
+
+### I0.5 Status, for both kinds (`host_types.go`)
+
+```go
+// EndpointStatus gains these, all omitempty. (BootEpoch, StartedAtMove,
+// StoppedAt already exist: host_types.go:57-58,78.)
+//   Kind         string `json:"kind,omitempty"`          // "computer" | "service"; both kinds report it
+//   ObeyedEpoch  int64  `json:"obeyed_epoch,omitempty"`  // highest placement epoch this host has obeyed for the id (HostController.st.Epochs); both kinds
+//   RunningImage string `json:"running_image,omitempty"` // SERVICES ONLY: the release id the running VM was launched from; "" when not running, unknown or starting
+//   LaunchDigest string `json:"launch_digest,omitempty"` // SERVICES ONLY: Launch.Digest() of the boot in the record; "" for none
+// A service never reports RunningRelease, LaunchRelease or GuestRelease (the
+// computer ring's notions: site_mode.go:251-267). A computer never reports
+// RunningImage. Which one a consumer reads is decided by Kind.
+
+// ServiceStatus is the body of GET /internal/site/service/status?name=<name>:
+// an EndpointStatus plus the budget view, JSON-encoded as one object (the
+// embedded fields are flattened by encoding/json).
+type ServiceStatus struct {
+	EndpointStatus
+	Budget       ServiceBudgetView `json:"budget"`
+	CeilingImage string            `json:"ceiling_image,omitempty"` // the release id the SITE's ceiling names for this service ("" if undeclared): home reads it to decide wait vs start
+}
+// Units: MemMiB is MemMiB+ServiceVMMOverheadMiB summed over starting and
+// running service records; DiskGiB is the VIRTUAL size (the sum of DiskGiB, not
+// bytes allocated). TotalMiB/TotalGiB come from the site's ceiling file.
+type ServiceBudgetView struct {
+	MemMiBUsed  int `json:"mem_mib_used"`
+	MemMiBTotal int `json:"mem_mib_total"`
+	DiskGiBUsed  int `json:"disk_gib_used"`
+	DiskGiBTotal int `json:"disk_gib_total"`
+}
+```
+
+`service_status` is read-only: it never binds a VM id and never writes. For an id with no binding it answers 200 with `Running:false`, `Unknown` from the process table, and `Kind:"service"`. It needs no ceiling file (a site that cannot start a service can still say what it sees).
+
+### I0.6 The site's own ceiling file (`service_ceiling.go`, rendered by the SITE's nix, `VMCTL_SERVICE_CEILING`, default `/etc/choir/service-ceiling.json`)
+
+The site declares what it will ever run **and which image of each service it considers current**; home's instruction selects within it. Rendered on the site's own system from the same `choirSite.services.<name>` option set that home's catalog is rendered from (the site builds its images from its own commit, so `image` is the id of the image its own configuration names). A compromised or confused home cannot exceed it, and cannot make the site run an older image of the name.
+
+```go
+type ServiceCeilingFile struct {
+	Schema   int                       `json:"schema"`   // 1
+	Budget   ServiceBudget             `json:"budget"`
+	Services map[string]ServiceCeiling `json:"services"` // key: service name
+}
+type ServiceBudget struct {
+	MemMiB         int `json:"mem_mib"`           // ceiling on the sum of MemMiB+ServiceVMMOverheadMiB over starting and running services
+	DiskGiB        int `json:"disk_gib"`          // ceiling on the sum of virtual DiskGiB
+	MinFreeDiskGiB int `json:"min_free_disk_gib"` // free space on the state filesystem that must remain after a start
+	MinFreeMemMiB  int `json:"min_free_mem_mib"`  // MemAvailable that must remain after this start and every other starting service's charge (I0.7.8)
+}
+type ServiceCeiling struct {
+	Image      string `json:"image"`        // the release id the SITE's own configuration names for this service (releaseIDRE)
+	MaxVCPU    int    `json:"max_vcpu"`
+	MaxMemMiB  int    `json:"max_mem_mib"`
+	MaxDiskGiB int    `json:"max_disk_gib"`
+}
+```
+
+Example (a test fixture): `{"schema":1,"budget":{"mem_mib":1024,"disk_gib":16,"min_free_disk_gib":32,"min_free_mem_mib":4096},"services":{"probe":{"image":"abcdfghijklmnpqrsvwxyz0123456789","max_vcpu":1,"max_mem_mib":256,"max_disk_gib":1}}}`. The ceiling's reach is **not in the slice-1 type** (a service's reach is zero; the S7 change adds `reach` additively when a class exists to declare). A missing or unreadable file means **no service may start** (`service_not_declared`), exactly as a site with no instruction key starts nothing (`cmd/vmctl/site_mode.go:77-91`). Strict decode (`DisallowUnknownFields`).
+
+The checks in `StartService`, in this order, all under `HostController.mu` except the disk reads (the lock covers the record writes and the sums): the (op, id, VM id) fence; `Launch.Validate()`; the name is declared; `Launch.ImageID == ceiling.Image` else `image_not_current`; the release is held, loads, has `service.json` naming `Launch.Name` (`release_missing`, `image_not_a_service`, `image_name_mismatch`); sizes within the ceiling; the state machine (I0.14); the budget (I0.7.8). Trust assumption stated, not hidden: "the site holds the image" means a directory under the service release directory that `serviceReleaseByID` loads (regular files, valid `release.json`, `service.json`); it does **not** hash the store disk. The directory is written by the site's own root activation from the site's own build, which is the trust boundary; hashing 1 to 3 GiB at every start is not proposed.
+
+### I0.7 Semantics frozen
+
+1. **Planned restart vs stop floor (one rule).** `service_restart` is a planned stop of the one boot named (`boot_epoch`, as `StopForRestart` does, `host_ops.go:680-740`) that leaves **no stop floor and no marker**; the start half is `service_start{Restart:true, ReplacesBootEpoch}` at the **same placement epoch** with a **higher boot epoch**. `service_stop` is the stop floor: it leaves a floor at the placement epoch; a start at or below it is `below_stop_floor`. In slice 1 nothing but a commit and a deploy can end a floor (there is no operator route and no `OperatorStart`); S7a adds both. **Recovery of an unproven `starting` record uses `service_restart`, not `service_stop`** (I0.14): it is valid for a `starting`, `running` or floor-free `stopped` record, stops whatever process the record names or finds none, leaves no floor, and is then followed by `service_start{Restart:true}`. A `starting` record is never answered with success.
+2. **A catalog reload never bumps a placement epoch.** `EnsureService` creates a row at epoch 1, returns an existing placed row unchanged **if its site equals the catalog's**, and revives a tombstone at its next epoch **only at the tombstone's own site**; any other site is `site_change_refused` (I0.9).
+3. **Catalog removal is stop, never delete.** An entry that disappears gets `service_stop` (a floor) and its row is tombstoned (`RemoveService`); the state directory, `data.img` and release stay. **The supervisor never starts, restarts or stops-for-restart a `removed` row**: it iterates `ListServices(ctx, false)` (placed rows) for all supervision. The only message it may send to a removed row is the one `service_stop`: at the moment `RemoveService` reports `changed`, and once more at each vmctl start for each tombstone whose site still reports the service running (so a failed removal stop is retried, and a running service cannot outlive its tombstone).
+4. **The catalog is the only authority for `desired`.** `desired:"stopped"` makes the supervisor issue `service_stop`; `desired:"running"` never overrides a floor the site holds (`StoppedAt >= placement epoch` is "down by instruction, left alone", as `site_watch.go:~190` does for computers). The database holds no `desired`.
+5. **Crash and hold, durable at home.** The supervisor restarts a service seen down on two looks in a row, at most 3 times in an hour (`RecordServiceRestart`, I0.9: one transaction, `SELECT ... FOR UPDATE`, entries older than the window pruned, the 4th request is refused and returns `held=true` **without appending**). The hold is derived from the stored restart times: it lifts by itself when fewer than 3 remain inside the window (the computer watcher's rule, `site_watch.go:30-35`), survives a vmctl restart and a catalog reload, and `held_at` and `held_reason` are written by `RecordServiceRestart` for the alarm only (cleared by the next successful append). A `SERVICE-HELD` line is logged each tick the held service is seen down.
+6. **Every boot is cold; nothing resumes.** Planned restart and crash restart are the same to the guest.
+7. **Kind is persisted, and the empty kind is a computer.** `siteVMRecord` gains `Kind` (`json:"kind,omitempty"`); the launch record gains `Kind` and `Service`. A record written before this change has no kind and **means computer**; no migration. A record whose kind is empty but whose VM id begins `service-` (or whose directory does) is **inconsistent and fails closed**: no operation is accepted for it and a line is logged. An operation whose table kind differs from the stored kind is `wrong_kind`.
+8. **Static budget, a MemAvailable floor, release on every failure.** Under `h.mu`, `StartService` computes: Σ charge over service records in phase `starting` or `running` (charge = `MemMiB + ServiceVMMOverheadMiB`) plus this charge must be within `budget.mem_mib`, the virtual disk sum within `budget.disk_gib`; free disk after the start at least `min_free_disk_gib`; and `MemAvailable` (one read of `/proc/meminfo`, `hostAvailableMemMiB`, `site_mode.go:591`) at least `min_free_mem_mib` + this charge + the charge of every other service in phase `starting` (their memory is not yet resident). The record in phase `starting` **is** the reservation: it is written under the lock before the boot, and every path that does not end in a running VM (release, jailer, secrets-free image prep, boot, OOM-score failure, record save failure) removes or restores the record or sets it `stopped`, which releases it; a `stopped` or absent record counts nothing. A service VM's `oom_score_adj` is 900, set by the manager after boot; a failure to set it stops the VM and releases. Test: concurrent starts that together exceed the budget, exactly one passes; each failure path releases; a computer booting beside a service does not change either answer except through `MemAvailable`.
+9. **Role fence in slice 1 (the smaller of the two options).** A controller whose role is home **refuses to start** (the process exits with a typed message, before it serves or reconciles anything) if any `service-*` directory exists under its VM state directory, any `service-*` Firecracker process is live, or its site state file holds a record of kind service; and `StartService` on a home-role controller is `wrong_kind`. `RefuseHomeWithServices(stateDir, liveVMs, siteStatePath) error` is called in `cmd/vmctl/main.go` right after `ResolveRoleChecked` (`main.go:44`). The cost is stated: flipping a site that runs a service to home needs the service stopped and its directory moved away first (an operator act on a planned flip); the computers' guests keep running while vmctl is down (guests outlive vmctl). S5b removes the refusal, after adding the reaper skip, the start order and the backup guard. This replaces the process-text precondition of revision 2.
+10. **Image skew between home and a site.** Home names the image its own commit's catalog names; the site's ceiling names the image **its own** commit builds, and reports it as `ServiceStatus.CeilingImage`. They differ during a deploy (home first, then Node A follows) and whenever a site fails to follow. The supervisor compares `CeilingImage` with the catalog's image **before** it sends a start: if they differ it sends nothing, leaves a running service as it is, counts no restart, writes no record, and logs once per change of the pair `SERVICE-IMAGE-WAIT site=<..> site_image=<..> home_image=<..>`; it proceeds on the tick where they match. A `service_start` that reaches the site with another image anyway is `image_not_current` (a typed refusal the supervisor treats the same way: wait). A service that crashes during the skew stays down, visibly, until the two agree, rather than running an image the site does not name.
+
+### I0.8 The launch record and manager seam (`internal/vmmanager`)
+
+```go
+// ServiceConfig is VMConfig.Service. A nil Service is the computer path, byte
+// for byte. EVERY field is required: there are no defaults on this path
+// (applyLaunchDefaults, manager.go:1318, is not called for a service), and the
+// manager resolves paths itself from ImageID: a caller never supplies one.
+type ServiceConfig struct {
+	Name           string       // serviceNameRE; VMConfig.VMID must equal "service-"+Name
+	ImageID        string       // releaseIDPattern; resolved under the service release directory
+	VCPU, MemMiB   int
+	DiskGiB        int          // creates a blank sparse ext4 data.img at this size when absent; never seeds a checkout; never shrinks
+	GuestPort      int
+	Reach          ServiceReach // vmmanager's own copy; zero in slice 1
+	LaunchDigest   string
+	PlacementEpoch int64
+	BootEpoch      int64        // the reserved boot epoch; ServiceLaunchRecord.BootEpoch is this
+}
+
+// The guest contract: the guest must answer GET /health with 200 on GuestPort
+// (the manager's only probe, manager.go:3066-3092); what makes it answer is
+// the image's business (the health responder of nix/service-guest.nix, which
+// answers 200 only while the workload unit is active). Nothing about the
+// workload unit is passed on the kernel command line. The kernel command line
+// of a service is: the release's kernel-params, console=ttyS0,115200 reboot=k
+// panic=1 and the i8042 arguments, guest_port=<n>, vm_id=<id>, epoch=<boot>,
+// and ip=<guest>::<host>:255.255.255.252::eth0:off. No choir.* argument.
+
+// launchRecord (guest_launch_record.go) gains:
+//   Kind    string                `json:"kind,omitempty"`    // "" is a computer; "service" a service
+//   Service *ServiceLaunchRecord  `json:"service,omitempty"`
+type ServiceLaunchRecord struct {
+	Name           string       `json:"name"`
+	ImageID        string       `json:"image_id"`
+	LaunchDigest   string       `json:"launch_digest"`
+	VCPU           int          `json:"vcpu"`
+	MemMiB         int          `json:"mem_mib"`
+	DiskGiB        int          `json:"disk_gib"`
+	GuestPort      int          `json:"guest_port"`
+	Reach          ServiceReach `json:"reach"`
+	PlacementEpoch int64        `json:"placement_epoch"`
+	BootEpoch      int64        `json:"boot_epoch"`
+}
+// vmmanager.ServiceReach is a field-for-field copy of vmctl.ServiceReach (the
+// packages do not import each other); cmd/vmctl's adapter (toManagerServiceConfig,
+// beside toManagerVMConfig, main.go:475) maps them and a test fails if the
+// structs' JSON field sets differ.
+```
+
+Rules, each a test in S3a or S3b: a VM whose state directory name begins `service-` or whose record says service is a service **whichever says it** (the most restrictive wins); a service VM with a missing, unreadable or inconsistent record gets **no tap rule beyond the anti-spoof drop and no egress ACCEPT at any rebuild point, and is never adopted with computer rules**; `VMConfig.Service != nil` with any of: a token, an envelope, `NewComputer`, `ComputerKind`, an owner id, a kernel path, a store-disk path, kernel params, is `invalid_launch`.
+
+### I0.9 SQL (`internal/placement`, one idempotent schema step; named in the catalog read of `EnsureSchema`, `store.go:332-336`, the 2026-12-05 `site_guests` lesson)
+
+```sql
+ALTER TABLE placements ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'computer';
+
+-- The kind is the id's form, in the database. Existing rows are all computers
+-- and satisfy it. left() and not LIKE, so no escape rules apply. The CHECK says
+-- NOTHING about a service's state, stuck mark or target site: the S8 mover will
+-- define its own states (revision 3: leaving them out keeps the CHECK from
+-- foreclosing it). Slice-1 code writes only 'placed' and 'removed' for a service.
+ALTER TABLE placements ADD CONSTRAINT placements_kind_form CHECK (
+  kind IN ('computer', 'service')
+  AND ((kind = 'service') = (left(computer_id, 8) = 'service:'))
+  AND (kind <> 'service' OR computer_id ~ '^service:[a-z][a-z0-9-]{1,30}$')
+);
+
+CREATE TABLE IF NOT EXISTS service_state (
+  name        VARCHAR(31) NOT NULL PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9-]{1,30}$'),
+  restarts    TEXT        NOT NULL DEFAULT '[]',  -- JSON array of RFC3339 UTC times of supervisor restarts, newest last
+  held_at     TIMESTAMPTZ NULL,                   -- alarm only; set when a restart was refused, cleared by the next append
+  held_reason TEXT        NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL
+);
+```
+
+(Revision 3 drops `desired` and `operator_stopped_epoch` from `service_state`: the catalog is the one authority for `desired`, and operator stops arrive with S7a.) The constraint is added once, guarded by a catalog read of `pg_constraint` (tolerating SQLSTATE `42710`, as `ddl` tolerates `42701`, `store.go:~360`), inside the same advisory-locked step. `placementColumns` (`store.go:858`) gains `kind`; `Placement` gains `Kind string `json:"kind"``. The statement `UPDATE placements SET stuck = 'abandoning@unknown' WHERE state = 'recovering' AND stuck = ''` (`store.go:376`) gains `AND kind = 'computer'`.
+
+```go
+var ErrWrongKind = errors.New("placement: wrong kind of principal for this call")
+var ErrSiteChangeRefused = errors.New("placement: a service is not moved by the catalog: remove it, and an operator deletes its disk, first")
+
+func (s *Store) List(ctx context.Context) ([]Placement, error) // kind='computer' only (changed: today every row)
+// ListServices: placed rows only unless includeRemoved. The supervisor passes false.
+func (s *Store) ListServices(ctx context.Context, includeRemoved bool) ([]Placement, error)
+// EnsureService, one transaction, SELECT ... FOR UPDATE on the row:
+//   no row                  -> insert at epoch 1, state 'placed' (created=true)
+//   placed, same site       -> return unchanged (created=false); NEVER bumps
+//   placed, other site      -> ErrSiteChangeRefused
+//   removed, same site      -> revive at epoch+1, state 'placed' (created=true)
+//   removed, other site     -> ErrSiteChangeRefused (the disk stays where the tombstone says)
+func (s *Store) EnsureService(ctx context.Context, name, siteID string) (p Placement, created bool, err error)
+// RemoveService tombstones a placed row (state 'removed', epoch kept) and
+// reports whether it changed a row; removing a removed or absent row is (false, nil).
+func (s *Store) RemoveService(ctx context.Context, name string) (changed bool, err error)
+// Every existing computer mutator (Ensure, EnsureAll, Move, CompleteMove,
+// SetStuck, BeginMove, Reclaim, Rollback, Remove, BeginHold, ResumeHold,
+// FinishAbandon, LockComputer) begins with guardComputer(id) and returns
+// ErrWrongKind for a service form. Get(id) reads both kinds.
+
+type ServiceState struct {
+	Name       string
+	Restarts   []time.Time
+	HeldAt     *time.Time
+	HeldReason string
+	UpdatedAt  time.Time
+}
+func (s *Store) ServiceState(ctx context.Context, name string) (ServiceState, error) // a missing row is the zero state
+// RecordServiceRestart: ONE transaction (INSERT ... ON CONFLICT then SELECT ... FOR UPDATE).
+// It prunes times older than at-window, and if at least max remain it sets
+// held_at/held_reason/updated_at and returns held=true WITHOUT appending;
+// otherwise it appends at, clears held_at/held_reason, sets updated_at, returns false.
+func (s *Store) RecordServiceRestart(ctx context.Context, name string, at time.Time, window time.Duration, max int) (held bool, err error)
+```
+
+Whether `service_state` survives a tombstone and a re-add at the same site: **yes** (keyed by name, untouched by `RemoveService`/`EnsureService`); there is no purge in slice 1, and a site change is refused, so a name never changes site while a row or a disk exists. Both are tests.
+
+### I0.10 Every reader and writer of `placements`, one test each (S1)
+
+| # | Reader or writer | Where | Required behavior | Test |
+|---|---|---|---|---|
+| R1 | `Store.List` | `store.go:883`; `SiteWatcher.Tick` (`site_watch.go:127`), `HandlePlacements` (`placement_gate.go:536`, the proxy's snapshot, `client.go:713-729`) | computers only | seed a service row; assert absent from `List`, from the `/internal/vmctl/placements` JSON, and that `Tick` makes no `m.Computer` call for it |
+| R2 | `Store.StuckRows` | `store.go:1099`; its consumers in `cold_move*.go` | computers only (`WHERE kind = 'computer'`) | service row never listed |
+| R3 | `Store.StuckRowsNeedingOperator` | `store.go:1416`; `Mover.ReportStuck` (`cold_move.go:949`) | computers only | same |
+| R4 | `Store.Get` | `store.go:867`; `Mover.enter` (`cold_move.go:487`); corpusd and gateway fences (`platform/placement_fence.go:68`, `gateway/placement_fence.go`); `platform/tape_purge.go:475` | reads both kinds; `Mover.enter` returns `ErrWrongKind` for a service form before the lock; the fences read by id and a service never presents one | every public `Mover` method with a service id returns `ErrWrongKind` and takes no lock |
+| R5 | `ResolveRelayed` and `BindSiteGuest` | `placement/relayed.go:104,128` | `BindSiteGuest` refuses a service form; `ResolveRelayed` finds none | test both |
+| R6 | site retirement and adopt-home preconditions | `enroll.go:223`, `store.go:660-661` | **count every kind on purpose**: a site with a service placed cannot be retired and adopt-home refuses naming it | seed; assert the refusal text names the service |
+| R7 | startup rewrite of `recovering` rows | `store.go:376` | gains `AND kind = 'computer'` (the CHECK no longer forbids a future service state, so the statement is scoped) | a service row in `recovering` inserted by hand is untouched |
+| R8 | writers `Ensure`, `EnsureAll`, backfill | `store.go:908,1242`; `placement_gate.go:473-512` | `guardComputer`; backfill writes only registry computers | `Ensure("service:x")` and `EnsureAll` with a service form return `ErrWrongKind`; the CHECK rejects a row built by hand with the wrong pair |
+| R9 | writers `Move`, `CompleteMove`, `SetStuck`, `BeginMove`, `Reclaim`, `Rollback`, `Remove`, `hold`, `FinishAbandon` | `store.go:959-1307` | `guardComputer` first | table-driven, one call each |
+| R10 | tombstone by registry removal | `placement_gate.go:222,435` | computers only | a service form is refused |
+| R11 | `siterelay` registry | `siterelay/registry.go:34` reads `sites` only | unchanged | no test needed; stated |
+| R13 | the supervisor's list | `ListServices(ctx, false)` | placed rows only; a tombstone is never started or restarted (it may receive the one removal stop, I0.7.3) | remove `probe` with the supervisor running: no `service_start` is sent for it on any later tick |
+| R12 | the proxy | `proxy/placement_route.go` reads R1's snapshot | unchanged | covered by R1 |
+
+### I0.11 The home-side fake and the supervisor's contract (`service_endpoint.go`)
+
+```go
+// ServiceEndpoint is one site as the supervisor sees it: a SiteClient over the
+// tunnel, or (S5b) home's own host. Every method's placement epoch is the
+// instruction's PlacementEpoch; id is "service:<name>". Each method maps to
+// exactly one route and body of I0.2 and I0.4; answers are the typed refusals
+// of I0.3 as *ServiceRefusal (errors.As), never a string match.
+type ServiceEndpoint interface {
+	SiteID() string
+	Status(ctx context.Context, id string, placementEpoch int64) (ServiceStatus, error)   // GET service/status?name=
+	Start(ctx context.Context, placementEpoch int64, spec ServiceStartSpec) error         // POST service/start
+	Stop(ctx context.Context, id string, placementEpoch int64) error                      // POST service/stop {name}; leaves a floor
+	Restart(ctx context.Context, id string, placementEpoch, bootEpoch int64) error        // POST service/restart {name, boot_epoch}; leaves no floor
+}
+type ServiceRefusal struct { Code string; Status int; Detail string } // implements error
+
+// HostController methods behind the four routes (host_ops.go), each a new
+// function; none edits a computer method:
+//   func (h *HostController) StartService(spec ServiceStartSpec, in SiteInstruction, boot func(ServiceLaunch, int64) (*VMInstanceInfo, error)) error
+//   func (h *HostController) StatusService(name string, in SiteInstruction) (ServiceStatus, error)
+//   func (h *HostController) StopService(name string, in SiteInstruction) error
+//   func (h *HostController) RestartService(name string, bootEpoch int64, in SiteInstruction) error
+
+// FakeServiceEndpoint (service_endpoint_fake.go) implements it over an
+// in-memory site that obeys the state machine of I0.14 (floors, epochs, boot
+// epochs, digests, ceiling, budget, typed refusals), so S5a1 and S5a2 do not
+// need a real site, and S2b asserts the fake and the real controller give the
+// same answer to every row of one shared case table (service_endpoint_cases_test.go,
+// generated from the state-machine table).
+```
+
+### I0.12 The catalog (`service_catalog.go`, written by home's nix, `VMCTL_SERVICE_CATALOG`)
+
+```json
 { "schema": 1,
   "services": [
     { "name": "probe", "image": "<32-char release id>", "site": "node-a",
-      "vcpu": 1, "mem_mib": 256, "disk_gib": 1, "persistence": "cache", "guest_port": 8085,
-      "reach": {}, "secrets": [], "desired": "running" },
-    { "name": "podcast-worker", "image": "<32-char release id>", "site": "node-a",
-      "vcpu": 4, "mem_mib": 2048, "disk_gib": 8, "persistence": "cache", "guest_port": 8085,
-      "reach": { "dns": true, "public_tcp": [80, 443] },
-      "needs": ["platform_api"],
-      "secrets": [ { "guest_name": "api-key", "host_file": "api-key" } ],
-      "desired": "running" } ] }
+      "vcpu": 1, "mem_mib": 256, "disk_gib": 1, "guest_port": 8085,
+      "persistence": "cache", "reach": {}, "desired": "running" } ] }
 ```
 
-```text
-// placements (internal/placement/store.go:107): one column added, default 'computer'
-//   kind VARCHAR(16) NOT NULL DEFAULT 'computer'   -- 'computer' | 'service'
-//   computer_id holds "service:<name>" for a service
-// Store.List(ctx) returns kind='computer' rows only. Store.ListServices(ctx) returns the rest.
-```
+Strict decode (`DisallowUnknownFields`: `secrets`, `needs`, `host_ports` are unknown in slice 1 and a row carrying them is refused). A row that fails `Validate`, names `persistence: "kept"` (refused: no mover, `kept_not_supported`), repeats a name, or names a site that is not an active site in `sites` is **skipped and reported, never fatal**; the other rows load; an unreadable file or a bad top level loads nothing and vmctl still serves (computers are unaffected). A missing file is an empty catalog (data, not a switch). Read once at start; no hot reload (a services change restarts home's vmctl anyway, C18). Image, vcpu, memory, disk and guest port are checked against the placed site's ceiling **by the site**, not by home.
 
-```text
-// Service release directory (same files as a computer release; own directory, same filesystem)
-// /var/lib/go-choir/service-releases/<id>/{vmlinux,initrd,rootfs.ext4,storedisk.erofs,
-//   kernel-params,build.json,guest-image-manifest,release.json,installed.json}
-```
+### I0.13 What I0's tests prove, on their own
 
-The reach rule set as the iptables it produces (illustrative, per service tap `T` with guest address `G`, host address `H`):
+`CheckPrincipalVM` over a table of pairs; `Validate` over every bound and pattern; `Digest` stable across field-order and reach-sort permutations; a canonical-JSON round trip with `DisallowUnknownFields` for every type; mutating `ImageID`, `Name`, `Reach` or `Kind`-bearing id of a signed start body invalidates the body hash (`site_instruction.go:84-87`, reuse the existing signer in the test); the route table has no row for an unregistered operation; the ceiling file and catalog decode, and each refusal case above has a test that names its code. Also: every JSON fixture in I0.2, I0.5, I0.6, I0.12 decodes strictly and re-encodes byte for byte; `Digest` is equal for nil and empty reach lists and for permuted lists; every I0.3 code has a row in the state-machine table or a named check that produces it.
 
-```text
-mangle CHOIR-SVC-T  (jumped to from PREROUTING position 1, before CHOIR-GUEST-EGRESS)
-  -m conntrack --ctstate ESTABLISHED,RELATED            RETURN
-  [dns]       udp/tcp  -d H --dport 53                   RETURN
-  [host_ports] tcp     -d H --dport p                    RETURN     (and filter INPUT accept + nat DNAT, as for a computer, only these ports)
-  [public_tcp] tcp     --dport p   (not any blocked CIDR) RETURN
-  [public_udp] udp     --dport p                          RETURN
-  -j DROP
-filter CHOIR-GUEST-TAPS: -s G -i T ACCEPT   only if public_* is set
-filter INPUT: anti-spoof DROP for T always
-```
+### I0.14 The state machine of the four service routes (phase x operation)
+
+The site's record for a service has a **phase** (`none`, `starting`, `running`, `stopped`), the boot epoch it holds, the placement epoch it was started under, the launch digest, and the controller's **floor** (`StoppedAt`, the highest placement epoch at or below which nothing starts). **Liveness** is read for every request by `liveState` and `trackedUp` (`host_ops.go:479,472`; `untracked` is `up` with no tracked VM): `up` (a tracked running VM), `untracked` (a process the manager does not track), `down`, `unknown` (the process table cannot be read: every mutating operation is `not_proven_down`). `E` is the instruction's placement epoch, `O` the highest epoch obeyed, `F` the floor. Order of checks: fence (op, id, VM id), then `E < O` is `stale_epoch`, then the rows below; `E > O` raises `O` only when an operation is accepted. A refusal changes nothing.
+
+`service_start` (spec: boot epoch `b`, `Restart` flag `r`, `ReplacesBootEpoch` `p`, digest `d`):
+
+| phase | liveness | F vs E | request | answer and effect |
+|---|---|---|---|---|
+| any | any | `F >= E` | any | `below_stop_floor` |
+| none | down | `F < E` | `r=false` | validate, ceiling, budget, then record `starting` (boot `b`), boot; on success `running`; on any failure the record is removed (reservation released): first boot |
+| none | up/untracked | `F < E` | any | `not_proven_down` (a process the record does not know) |
+| none | down | `F < E` | `r=true` | `nothing_to_restart` |
+| starting | untracked or unknown | any | any | `starting` (never success) |
+| starting | down | `F < E` | `r=false` | `restart_required` |
+| starting | down | `F < E` | `r=true`, `p == rec.boot`, `b > rec.boot` | boot at `b`; record `starting` -> `running` |
+| running | up | `F < E` | `r=false`, same `b`, same `d` | **success, no effect** (the one idempotent repeat; it requires the record AND the tracked process AND the same boot epoch AND the same digest) |
+| running | up | `F < E` | same `b`, other `d` | `launch_digest_mismatch` |
+| running | up | `F < E` | other `b` or `r=true` | `already_running` |
+| running | down | `F < E` | `r=false` | `restart_required` |
+| running | down | `F < E` | `r=true`, `p == rec.boot`, `b > rec.boot` | boot at `b` |
+| stopped (no floor) | down | `F < E` | `r=false` | `restart_required` |
+| stopped (no floor) | down | `F < E` | `r=true`, `p == rec.boot`, `b > rec.boot` | boot at `b` |
+| any | any | `F < E`, `E > rec.epoch` | `r=false`, process proven down | a new placement epoch: boot at `b > rec.boot` (an operator bump; slice 1 has no writer of one except a new row) |
+| any | any | any | `r=true` with `p` not the record's boot | `nothing_to_restart` |
+| any | any | any | digest, image, ceiling, budget or release check fails | the typed refusal; **record untouched**; epoch not raised |
+
+`service_stop`:
+
+| phase | liveness | F vs E | answer and effect |
+|---|---|---|---|
+| any | up/untracked | any | stop, prove down, record `stopped`, floor raised to `E`: success |
+| any | down | `F >= E` | **success, no effect** (already stopped at this epoch: idempotent) |
+| any | down | `F < E` | record `stopped`, floor raised to `E`: success |
+| none | down | any | floor raised to `E`, no record created beyond the floor: success |
+| any | unknown | any | `not_proven_down` |
+
+`service_restart` (body `boot_epoch = b`):
+
+| phase | liveness | F vs E | answer and effect |
+|---|---|---|---|
+| any | any | `F >= E` | `below_stop_floor` |
+| none | any | any | `nothing_to_restart` |
+| starting, running | up/untracked with process epoch `== b` or an unproven record with `rec.boot == b` | `F < E` | stop (no marker), prove down, record `stopped`, **no floor**: success |
+| starting, running, stopped | down | `F < E` | **success, no effect** (already down: the recovery path of an unproven `starting` record) |
+| running | up with process epoch `!= b` | any | `stale_epoch` (stops nothing) |
+| any | unknown | any | `not_proven_down` |
+
+`service_status` is read-only and answers in every row (I0.5). **The exact F8 sequence** (S2b test): a controller dies mid-start (record `starting`, no process) -> `service_status` shows `Running:false`, phase unproven -> supervisor sends `service_restart(b = rec.boot)` -> success, no floor -> `service_start{Restart:true, ReplacesBootEpoch: rec.boot, BootEpoch: rec.boot+1}` -> `running`. The crash-before-boot sequence: first `service_start` writes `starting`, the boot fails and the controller dies before it restores the record -> the same `service_start` repeat (same `b`, same `d`, `r=false`) is `restart_required` or `starting`, **never success**.
 
 ## Stations
 
-Hours are builder-hours of focused work including tests, not review or CI waiting. Class by the CLAUDE.md table. "Sec" means the change is on the guest-security surface list and carries the `Security-Effect` trailers. Every landing is expedited (`Ring-Expedite:`) as CLAUDE.md requires.
+Hours are builder-hours of focused work including tests, not review, CI or deploy waits. Class by the CLAUDE.md table. "Sec" is on the guest-security surface list (`nix/guest-security-surfaces.txt:102,118-120`, C22) and carries the `Security-Effect` trailers. Every non-docs landing is expedited (`Ring-Expedite:`).
 
-| ID | Scope | Class | Depends | Hours |
-|---|---|---|---|---|
-| **I0** | The types and JSON above, with round-trip and validation tests (`ServiceLaunch.Validate`, `ServiceReach.Validate`, catalog schema); no behavior. | green + yellow | none | 4 |
-| **S0** | `scripts/guest-content-digest` exclusions (`nix/services/`, `nix/service-guest.nix`, `nix/choir-site.nix`, `choir-site-seam.nix`, `choir-site-pins.nix`, `site-tunnel-rules.sh`); classifier cases; the classifier's and digest's tests; a check that no guest closure imports them. F17. | yellow | none | 5 |
-| **S1** | Placement `kind`: column (idempotent `ALTER ... IF NOT EXISTS` in `EnsureSchema`), `Ensure(kind)`, `List` filter, `ListServices`, id validation (`service:` prefix reserved), proxy and fence readers unchanged. | red | I0 | 8 |
-| **S2** | Site side: `Kind` in the instruction, per-route kind policy in `handle`, `POST /internal/site/service/start`, `HostController.StartService`, no-marker branches, `bind` prefix guard, `Status.RunningImage`, preflight reuse, typed `release_missing`. Tests with the fake `SiteHost` pattern (`host_site_test.go`, `site_mode_test.go`). | red, Sec | I0 | 24 |
-| **S3a** | vmmanager launch path: `VMConfig.Service`, refusals, own kernel arguments, blank sized data image (grow only), secrets disk (`createCredentialDisk` variant), jailer required, OOM score, launch record with policy, reattach from record, release directory resolution (`releaseByID` over a directory parameter). Tests with the manager's fake runners. | red, Sec | I0 | 28 |
-| **S3b** | Tap policy: `ServiceReach` to per-tap constructor, `CHOIR-SVC-<tap>` chain, `reconcileAtStart` skip, reattach and firewall rebuild use the record, tests on the rendered rule lists (the existing hostfirewall test style). | red, Sec | I0 | 24 |
-| **S4** | Nix: `nix/service-guest.nix` (shared network-from-cmdline unit, health responder), `nix/services/default.nix` (readDir), `nix/services/probe.nix`, flake output and `mkGuestImage` generalisation (**the one `flake.nix` edit, D1**), materialize script parameter, activation snippet and service release directory in `nix/choir-site.nix`, retention for the directory, `nix eval` of both systems unchanged except the new outputs. | red (nix; host and image), Sec for the floor move | S0, I0 | 26 |
-| **S5a** | Home: catalog reader (`VMCTL_SERVICE_CATALOG`, bad rows skipped and reported), placer (`Ensure(kind=service)`), `ServiceSupervisor` (two looks then start; restart bound; image change = planned stop + start; floor respected; removal stops, never deletes), `SiteClient.StartService`, operator routes `/internal/vmctl/services` (list, start, stop; `isInternalCaller`), health line. Tests with fake endpoints. | red, Sec | S1; S2's route shape (I0) | 28 |
-| **S5b** | Home-local services: a service controller on home (a second `HostController` over the manager through the existing adapter, its own state file), `ReconcileVMProcesses` skip set, backup script guard, so a service runs on home exactly as on a site. Needed before Node A is home and for any service on Node B. | red, Sec | S2, S3a | 14 |
-| **S6** | `scripts/proofs/service-vm.sh` and the staging proof (below). | yellow | S0 to S5a, deployed | 10 |
-| **S7** | Tenant 2: `nix/services/podcast-worker.nix` (the module written separately, plus the health responder unit and, for home, the loopback forwarder), catalog entry with `reach` and the `platform_api` macro in the placer, the key file placed on the host by the owner, model files on the disk. | red (catalog, reach, macro), yellow (module) | S6, U5, U6 | 18 |
-| **S8** | `ServiceMover`: extract `copyImage` and warm copy from `moveRun`, quiesce without marker, checksum, copy, start on target, supersede; operator route. | red, Sec | S2, S5a | 28 |
-| **S9** | Tenant 3, the builder: reach (inbound from home's nix daemon, outbound to the cache), store disk, signing key (vault gap). Out of this plan's scope beyond its listing. | red | S7 | not estimated |
-| **S10** | Service admission and the pressure order on a home that holds computers and services (own entry point, `mem_mib` reserved while running, services stopped first, OOM score above every computer). | red | S5b | 20 |
+**Slice 1 is: probe VM on Node A, started by home's instruction, surviving a site controller restart, restarted onto a new image by a deploy that refreshes no computer, held after repeated crashes, with default-nothing reach re-asserted after each restart.** It has no secrets, no reach classes, no operator routes, no mover, no `kept`, no hot reload, and no service on a home host.
 
-Sums: slice 1 (I0, S0 to S6, S5b excluded) about 157 builder-hours; with S5b and S7, about 190; with S8 and S10, about 240.
+### Slice 1
+
+| ID | What | Class | Landings | Depends | Hours |
+|---|---|---|---|---|---|
+| **I0** | The frozen contract above: types, validation, the route table, the SQL text, the fake endpoint, test tables. No behavior. | green + yellow | 1 | none | 6 |
+| **U1F** | U1-first: boot a plain NixOS guest under the real jailer on Node A with no tap, no vmctl, no computer touched (section "U1-first"). A script in `scripts/proofs/` (developer-side, docs-like: no CI or deploy) plus one lead-run. | yellow | 1 (script) | none; uses appendix A | 6 (about 2 of them the lead's) |
+| **S0** | Digest and classifier exclusions: `nix/services/`, `nix/service-guest.nix`, `nix/service-images.nix`, `nix/choir-site.nix`, `nix/choir-site-seam.nix`, `nix/choir-site-pins.nix`, `nix/site-tunnel-rules.sh` (every new `nix/` file the plan creates); a closure check by `nix why-depends --derivation` from the guest toplevel that none is read by a guest closure; classifier cases and tests of the digest and the flags only. F17. | yellow | 1 | none | 5 |
+| **S1** | Placements: the `kind` column and CHECK, `service_state`, the store API and `guardComputer`, the twelve readers and writers of I0.10, one test each. | red | 1 | I0 | 10 |
+| **S2a** | **The fence, no new boot.** `siteOpKind` table (exactly the registered operations) and its default deny in `handle`; `CheckPrincipalVM` in `bind`; `Kind` and `LaunchDigest` in `siteVMRecord` (empty kind means computer; an empty-kind `service-*` record fails closed); the ceiling-file loader; the new status fields; the four service routes registered as **refusals** (typed `wrong_kind` or a read-only status), `FakeServiceEndpoint`; **the home-role start guard** `RefuseHomeWithServices` and the `wrong_kind` on a home-role `StartService`. Proves the fence with nothing that boots. | red, Sec | 1 | I0 | 18 |
+| **S2b** | `HostController.StartService`/`StatusService`/`StopService`/`RestartService` implementing the state machine of I0.14 exactly, the four routes made real, the budget and the MemAvailable floor under `h.mu` with release on every failure, ceiling and image checks, launch digest, image-name check, release-held check, typed refusals, first boot with no image. Against a fake `SiteHost` (the `site_mode_test.go` pattern); a case table generated from I0.14 shared with the fake. | red, Sec | 1 | S2a | 22 |
+| **S3a** | vmmanager launch path: `VMConfig.Service`; every refusal of F4; own kernel arguments; blank sized ext4 data image (no checkout seed), never shrunk; the service release directory and `serviceReleaseByID` (a `releaseByID` over a directory parameter, `guest_release.go:128`); jailer required; OOM score 900 after boot; launch record `Kind` and `Service`; reattach from the record. Manager fake-runner tests. | red, Sec | 1 | I0 | 24 |
+| **S3b** | Tap policy, **default-nothing only**: the per-tap chain ending in DROP (ESTABLISHED return only), no forward ACCEPT, no INPUT accepts, no DNAT except host-to-guest health, anti-spoof kept; every rebuild point enumerated and fail-closed; IPv6 test; launch record decides; computer constructor output byte-for-byte unchanged (golden). | red, Sec | 1 | S3a (record type); the rule compiler can start on I0 | 18 |
+| **S4** | Nix: `nix/service-guest.nix` (microvm base, the network-from-cmdline unit **copied**, health responder that answers 200 only while the workload unit is active), `nix/service-images.nix` (images from the pinned inputs, **no flake edit**, pinned `runCommand`, `service.json`), `nix/services/probe.nix` (including an on-demand reach probe), the materialize script's directory parameter, the activation snippet and `service-releases` in `nix/choir-site.nix`, retention for that directory (**the ids the site's own ceiling file names, the id of each running service's launch record, and the previous ceiling id per service**), the `choirSite.services` options that render both the site ceiling file (with `image`) and home's catalog. | red | 1 | S0, U1F result | 26 |
+| **S5a1** | Home, data side: the catalog reader and its validation (I0.12), the placer (`EnsureService` per I0.9: same-site only, no epoch bump on reload, tombstone on removal), `SiteClient` service methods (four calls over the existing `do`), `service_state` use. Against the fake store and `FakeServiceEndpoint`. | red, Sec | 1 | I0 (S1 to integrate) | 14 |
+| **S5a2** | Home, supervisor: two looks then restart; recovery of an unproven `starting` record by `service_restart` then `service_start{Restart}`; image change likewise; waits on `CeilingImage != catalog image` and on `image_not_current`/`release_missing` (`SERVICE-IMAGE-WAIT`, no crash counted); `desired: stopped`; removal stops once and never deletes; never touches a `removed` row; 3 restarts an hour then **held** (durable, derived from stored times); `SERVICE-HELD` alarm; the `ServiceStatus` line in vmctl health. Refuses to supervise a service placed on the home site until S5b. | red, Sec | 1 | S5a1, S2b (S1) | 20 |
+| **S6** | `scripts/proofs/service-vm.sh` and the staging proof (section "Deployed proof"). | yellow | 1 | all above, deployed | 12 |
+
+Landings: **8 red** (S1, S2a, S2b, S3a, S3b, S4, S5a1, S5a2), **4 yellow or green** (I0, U1F, S0, S6) = 12. Builder-hours: 6+6+5+10+18+22+24+18+26+14+20+12 = **181**.
+
+### After slice 1 (not estimated beyond the hours shown; each its own red landing set)
+
+| ID | What | Depends | Hours |
+|---|---|---|---|
+| **S5b** | Services on a home host: removes the home-role start guard after the following; a service controller on home over the manager (its own state file), started **before** `ReconcileVMProcesses` can run, the reaper skip set (`host_capacity.go:92-170`), the backup guard (`off-host-backup.sh:283`), the static budget there. **Hard blocker before Node A becomes home with a service on it.** | S2b, S3a | 16 |
+| **S7a** | Operator route family on home (`/internal/vmctl/services`: list, start, stop, hold clear; `isInternalCaller`), `OperatorStart`; proof of operator stop across a deploy. | S5a2 | 10 |
+| **S7** | The worker: reach classes (`dns`, `public_tcp`, `public_udp`, `host_ports` after U5), the `platform_api` macro, secrets (site-owned names), the model files on the disk, the loopback forwarder on a home host, `nix/services/podcast-worker.nix`. | S6, S5b, S7a, U5, U6, U12 | 28 |
+| **S8** | `ServiceMover` and the service image routes. | S5a2 | 28 |
+| **S10** | Dynamic admission and the pressure order on a home that holds computers and services. | S5b | 20 |
+| **S9** | The builder tenant. | S7 | not estimated |
 
 ### Failure cases per station (written first, land with the code that passes them)
 
 Old F-numbers are from the 2026-11-28 design; N-numbers are new for two hosts.
 
-- **I0:** a service name that is not `[a-z][a-z0-9-]{1,30}`; `public_tcp` with 25, 465 or 587; `host_ports` outside `tapReachableHostServicePorts`; an unknown field (`DisallowUnknownFields`, as `decodeBody`, `site_mode.go:~159`); an image id not matching `releaseIDPattern`.
-- **S0:** F17: a change only under `nix/services/` or to `nix/choir-site*.nix` changes the digest; a change to `flake.nix` still does (the classifier's test cases).
-- **S1:** F1 (watcher, proxy snapshot, stuck-row report read no service row); N4 (a computer id beginning `service:` is refused; a service id cannot be a computer id); a computer row's epoch behaviour unchanged (existing store tests pass untouched).
-- **S2:** N1 a site starts a service home did not place (wrong site; a computer-kind instruction on the service route; a service-kind instruction on a computer route; a name that does not match the instruction's id; a start whose epoch is behind or at a stop floor; a replay; a start in the 30 s after the site's start, `NotBefore`); N2 the image named is not held (typed 409, nothing booted, no record written, `site_mode.go:549` shape); N4 `bind` prefix guard both ways; F11 start under the disk or memory preflight refuses; F18 a smaller `disk_gib` than the image refuses; a service instruction cannot start a computer's VM id and the reverse; an idempotent second start at the same epoch answers success (`host_ops.go:943` shape).
-- **S3a:** F4 (no token, no credential disk unless secrets, no `choir.*_url`, no computer artifact; each blank field is an error, not a default); F5 (refuses when the jailer is off, unprepared or the slice is missing); F7 (reattach config equals the launch record's); F15; N6 (reattach installs the service policy); a secret file that is missing or has the wrong mode fails typed without echoing content; a data image of an existing service is never recreated or seeded.
-- **S3b:** F6 (after boot, reattach, firewall rebuild and vmctl start-up, a service tap reaches exactly its `reach` and nothing else: no host service port, no DNS, no public address without the class; a spoofed source from it does not pass); N7 (`reconcileAtStart` does not seed a service tap's egress ACCEPT); the computer constructor's output is byte for byte unchanged (golden test).
-- **S4:** F12 (a service image id a running or catalog entry names is never pruned; `guest-releases` retention output unchanged with a service directory present); the service image's `nix eval` drv path stable across a trivial docs change; `nix eval` of `go-choir-b` and `go-choir-autoputer-vm` changes only as D1 says (the floor digest moves once).
-- **S5a:** F8, F9, F13, F14, F19; N9 (home restarts mid-start: no second start at the same epoch); N10 (site restarts: the supervisor sees the record and does nothing); N12 (the site is behind the deploy: wait, no crash counted, no start); N15 (a stopped-by-instruction service is not revived); N3 (a service is not counted as a computer by the watcher, the ring walk or the deploy plan: read from the placement `kind`).
-- **S5b:** F2, F3, N8 (home's reconcile does not reap a service it hosts, still reaps an orphan that is not `service-*` and not named by the controller); F16 (the backup script does not select `service-*` when it names no computers).
-- **S6:** the five steps below.
-- **S7:** the key file is never in a log, the instruction, the catalog or the image; the worker reaches feeds (80/443) and the platform API and nothing else (negative probes from inside the guest: a private address, a host service port other than 8082 if home, port 25); the worker's disk survives a restart; a host without the key file refuses the start typed.
-- **S8:** N5 (a service move fences: the source refuses an instruction at or below the move epoch; the target refuses an old epoch; a failed copy leaves the source startable, `Restore`); the receipt's before and after checksum are equal.
-- **S10:** F10, F11 (home).
+- **I0:** every bound and pattern; `CheckPrincipalVM` over a table; digest stability; strict decode of every type; every typed refusal has a test that names its code; the table has no row for an unregistered operation.
+- **U1F:** pass criteria in "U1-first".
+- **S0:** F17: a change only under `nix/services/`, to `nix/service-guest.nix`, `nix/service-images.nix` or to `nix/choir-site*.nix` leaves the guest digest equal and the classifier's refresh flags unset; a change to `flake.nix` or to `nix/autoputer-vm.nix` still moves it; the closure check finds no guest closure reading an excluded file. No assertion about any host evaluation.
+- **S1:** the twelve rows of I0.10; the CHECK rejects a hand-built row with the wrong kind and id form, a service row in `moving` or with a `stuck` mark, a service id with an invalid name; every existing placement test passes untouched; the schema step is idempotent on a database that already has the table and on a fresh one.
+- **S2a:** (1) every registered pattern is in `siteOpKind` and the reverse; (2) a computer operation with a `service:*` id and a service operation with a computer id are `wrong_kind` on all 20 routes and change no state; (3) a mismatched (id, VM id) pair is `principal_vm_mismatch` on every route that carries a VM id, including `status` and the image routes; (4) a service operation cannot start a computer's VM id and the reverse, **in both orders of first use** (`bind` first-binder-wins); (5) mutating any byte of a signed service body, the op, the id or the site invalidates the signature; a replayed nonce and a re-target to another site are refused; (6) an operation not in the table is `wrong_kind`; (7) the verifier's `NotBefore` window applies to service routes; (8) no route reads a `ComputerID` or VM id before `handle` has accepted the (op, id) pair; (9) `siteVMRecord.Kind` is written and an operation whose table kind differs from the record's is `wrong_kind` even with a passing id form; (10) a missing or unreadable ceiling file means no service starts and computers are unaffected; (11) the fake and the real controller give equal answers on the shared case table; (12) a computer instruction pairing id A with VM id B is accepted only because home signed it (documents C30), and a service id with any VM id but its derived one is refused; (13) the home-role guard refuses to start with a `service-*` directory, a live `service-*` process, or a service record in the site state file, and starts with none; a role flip with a running service is exercised; (14) an empty-kind record whose VM id begins `service-` fails closed.
+- **S2b:** N1 a site starts a service home did not place (wrong site, an id that does not match the launch name, an epoch behind or at a floor, a replay, inside the 30 s after the site's start); N2 the image is not held (`release_missing`, nothing booted, no record, no epoch raised); `image_not_a_service`, `image_name_mismatch`; `launch_digest_mismatch` on a repeat start with a different launch; **every row of I0.14** (the idempotent repeat is success only with record, tracked process, boot epoch and digest equal; the crash-before-boot repeat is never success; the exact F8 recovery by `service_restart`; stop and restart idempotence); `image_not_current` for a stale-but-named image and for a not-yet-deployed one, starting nothing; the MemAvailable floor refuses; every failure path (image, jailer, boot, OOM score, record save) releases the reservation; ceiling and budget: two concurrent starts that together exceed the budget, exactly one passes; `service_budget` reserves nothing; free-disk minimum; F18 any change of `DiskGiB` against an existing image refuses; `Reach` non-zero is `reach_not_supported`; a planned restart leaves no floor and a start at the same placement epoch with a higher boot epoch passes; an operator stop leaves a floor and a start at or below it is `below_stop_floor`; a controller on the home role refuses (`wrong_kind`); N9 the record survives a controller restart (re-adoption reads the kind from it); `StopService` of a computer's id is `wrong_kind`.
+- **S3a:** F4 (no token, no credential disk, no `choir.*_url`, no computer artifact, no owner id; each blank is an error, not a default; `resolveGatewayToken` is not called); F5/F-jailer (`jailer_required` when the jailer is off, unprepared, or the slice is missing; a service never joins a computer class to pass `VMCTL_JAILER_ONLY`); F7 (reattach config equals the record's); F15; a data image of an existing service is never recreated, seeded or resized; the OOM score is applied and a failure to apply stops the VM; a service's state directory name never begins `vm-`/`candidate-` (retention, `retention_prune.go:479`); a record with a mismatched `Name`/directory is refused.
+- **S3b:** F6: after boot, after reattach, after a firewall rebuild (`ensureTap`), after `reconcileAtStart`, after `ensureGuestEgressPolicy`, after a computer's boot on the same host, a service tap reaches **nothing** (no host service port, no DNS, no public address, no other VM, no IPv6) and a spoofed source from it is dropped; N6 reattach installs the record's policy; N7 `reconcileAtStart` does not seed a service tap's egress ACCEPT, by directory name or record, and a service with no record gets none; the `CHOIR-SVC-*` chain and jump are removed on stop and on a failed start; the computer constructor's output is byte for byte unchanged; the IPv6 drop covers the service tap (C28).
+- **S4:** F12 (a service image id a running service, a launch record or the site's ceiling names is never pruned, nor the previous ceiling id; `guest-releases` retention output is unchanged with a service directory present); the service image's `nix eval` drv path is equal across a docs-only change and across an unrelated commit; `nix eval` of `go-choir-autoputer-vm` and of `.#guest-image` is **unchanged** and `flake.nix` is not edited (the host `go-choir-b` evaluation is **expected to change**, by the new options, directory and activation only: reviewed, not asserted equal); the health responder answers 200 only while the workload unit is active; determinism: the image is built from the pinned nixpkgs, and two evaluations with different host nixpkgs give one id.
+- **S5a1:** F13 (a bad row is skipped and reported, others load; an unreadable file loads nothing and vmctl serves; a missing file is an empty catalog); F14 (removal stops once, never deletes; a reload does not bump an epoch); `EnsureService` for each row of I0.9 (a site change and a re-add at another site are `ErrSiteChangeRefused`; a same-site re-add revives at the next epoch and `service_state` carries over); `kept` refused; a name in two rows; a site that is not active; secrets, `needs`, `host_ports` fields are refused as unknown.
+- **S5a2:** F8 (a record left `starting` by a controller restart: `service_restart` then `service_start{Restart}` at a higher boot epoch, no floor; never `service_stop`); F9 (three restarts in an hour, the fourth held, durable across a vmctl restart, lifts when the window passes); N3 (a service is never in the ring walk, deploy plan, idle sweep, retention, `SiteWatcher`); N10 (a site restart: the supervisor sees the record and does nothing); N12 and I0.7.10 (home names an image the site's ceiling does not: wait, no crash counted, one log line per change of the pair, proceed when they match); N15 (a stopped-by-instruction service is not revived); N9 (home restarts mid-start: no second start at the same epochs); a tombstoned service is never started on any later tick; the refusal to supervise a home-placed service.
+- **S6:** the proof below.
+
+### U1-first: the cheapest real test that a plain NixOS guest boots under the jailer
+
+**What it answers:** does a plain NixOS guest (no Choir module) built from the pinned inputs boot, with the pinned 6.18.57 kernel, an initrd that mounts an erofs store disk and a data disk, under the real jailer and the real Firecracker of Node A, and run a unit. That is the unknown S3a and S4 would otherwise be built on. **What it cannot answer** until S3a exists: vmctl's launch code (today no route can launch a VM with its own kernel and store disk: the site start route passes no artifact paths, `site_mode.go:561-566`, so a blank field takes the computer's image) and the tap, health probe and `ip=` network, which are S6 step 1. The nearest substitute, below, runs the same jailer with the same arguments by hand.
+
+**How the lead runs it on Node A without touching a computer** (read-only toward everything that exists; nothing under `vm-state`, no tap, no iptables rule, no vmctl, no `vm-*` id):
+
+1. Build the image on the build VM (`ssh choir-agents`), not on a host: the appendix A expression extended with a `runCommand` that copies `vmlinux` (from `kernel.dev`), `initrd`, `storedisk.erofs` and `kernel-params`, and a probe unit that prints `U1-OK` and `/proc/cmdline` to the console. About 100 to 300 MB; copy those four files to a scratch directory on Node A on the same filesystem as the service release directory will be (the check that `reflink` and hard links work there is part of U11).
+2. As root on Node A, make `<scratch>/u1` and a 64 MiB blank ext4 `data.img` (`mkfs.ext4`). Build the jail by hand as `jailerArgs` does (`internal/vmmanager/confinement.go:380-432`): `jailer --id u1probe --exec-file <the jailed static Firecracker, VM_JAILER_FIRECRACKER_BIN> --uid 910000 --gid 910000 --chroot-base-dir <scratch>/u1/jail --new-pid-ns --cgroup-version 2 -- --no-api --enable-pci --config-file /config.json`. **uid 910000 is outside vmctl's VMM range 900000 to 904095** (`confinement.go:36-37`), so none of vmctl's VMM-uid rules apply to it. Copy the four files and a `config.json` into `<chroot>/root/`, owned by that uid. The config is `buildFirecrackerConfig`'s shape (`manager.go:2068-2270`) with **no `network-interfaces`**: boot-source `vmlinux`, `initrd`, `boot_args` = `kernel-params` + `console=ttyS0,115200 reboot=k panic=1`; drives `store` (read-only, the erofs) and `data` (read-write); machine 1 vCPU, 256 MiB.
+3. Give it **no `--cgroup` and no `--parent-cgroup`** (so it creates nothing under vmctl's VM slice). Assumption, not verified: the jailer then sets up no cgroup; if it insists on one, name a throwaway parent that is not the VM slice.
+4. Run it for at most 60 seconds with stdout to a file. **Pass:** the file contains `U1-OK` and the command line, no kernel panic, `scripts/vmm_confinement_verify.py --vm u1probe --expect jailer` (read-only; its jailer checks read `/proc`) shows uid 910000, `CapEff = CapPrm = 0`, `NoNewPrivs 1`, `Seccomp 2`, a pid and mount namespace of its own. **Stop** by `kill` of the one pid in `<chroot>/root/firecracker.pid` (its own pid, never `pkill`), then remove `<scratch>/u1`. Afterwards `ip link`, `iptables -S` and the computers' status are as before (the lead compares).
+5. If it fails: nothing was built on it. A failure in the kernel, initrd, erofs or guest userspace is fixed in `nix/service-guest.nix` (S4); a failure in the jailer's own flags or chroot is a launch-code fact for S3a; a failure only in "no cgroup" is U2.
 
 ### Deployed proof
 
-S6 `scripts/proofs/service-vm.sh`, run on staging with the lead's access to Node A and home, reading `/internal/vmctl/services` (S5a) and each site's `status` after each step:
+S6 `scripts/proofs/service-vm.sh`, run on staging by the lead (ssh to Node A for what no route exposes), reading `service_status` and the six computers' status through home after each step. Every step re-runs the **on-demand reach probe** the probe image serves (a request to the guest's health port asks it to try, now: a host service port on its tap address, DNS, a public address, another guest's address, an IPv6 address; it answers which succeeded), and dumps the service tap's firewall rules for a diff.
 
-1. Declare the probe in the catalog and deploy: home places it on Node A, instructs the start; the probe answers `/health`; its guest cannot reach a host service port, DNS or a public address (probes from inside, by a diagnostic unit in the probe image that tries and reports through the health body).
-2. Restart Node A's controller: same Firecracker pid, same boot epoch, status healthy, no restart.
-3. Deploy with no image change: same boot epoch.
-4. Deploy a change only under `nix/services/probe.nix`: a new boot epoch for the probe; **no computer's boot epoch moves** (read for all six before and after); the deploy's refresh plan lists no computer; `guest-content-digest` equal.
-5. Kill the probe's Firecracker process: the supervisor restarts it after two looks; one crash counted.
+0. Record, for each of the six computers, `BootEpoch` and `RunningRelease`, and the release id and `guest-content-digest` of the deployed base. Deploy S4 and S5a. **Expect and record: no computer is refreshed** (the refresh plan is empty; all six boot epochs unchanged; the digest equal). If D1 option A had been taken, expect and record the one-time refresh of every computer as its cost.
+1. Declare the probe in the catalog and deploy: home places it on Node A and instructs the start; `service_status` shows healthy, `RunningImage` the declared id, `BootEpoch` 1, `ObeyedEpoch` the placement epoch; the reach probe: **everything denied**.
+2. Restart Node A's controller: same Firecracker pid, **same `BootEpoch`** (read from status), same `RunningImage`; reach probe re-run: everything still denied; the rule dump equals step 1's (**N6, N7**).
+3. Restart one computer on Node A (the drill account's, by the existing restart in place): the service's `BootEpoch` unchanged; reach probe re-run: still denied; the rule dump unchanged (computer boot's `ensureGuestEgressPolicy` and `ensureTap` did not widen the service tap).
+4. Deploy with no image change: `BootEpoch` unchanged.
+5. Deploy a change only under `nix/services/probe.nix`: a new `RunningImage` and a **higher `BootEpoch`** for the probe; **no computer's boot epoch moves** (compare to step 0); the refresh plan lists no computer; `guest-content-digest` equal between base and head; reach probe re-run, all denied. **Deploy skew:** home names the new image before Node A follows, so the supervisor must log `SERVICE-IMAGE-WAIT` (site image old, home image new), restart nothing and count no crash; when Node A follows, the restart happens. Record the observed order.
+6. Kill the probe's Firecracker process (the one pid, by the lead) **four times within an hour**: assert exactly three restarts (`BootEpoch` rises by three), the fourth left stopped, a `SERVICE-HELD` line in home's log, the `service_state.held_at` row set, a computer unaffected; restart home's vmctl: the hold persists (the supervisor does not restart it).
+7. Commit `desired: "stopped"` and deploy: the probe stops with a floor (`StoppedAt >= ObeyedEpoch`); deploy again: it stays stopped. (Operator start, and an operator stop surviving a deploy, are proved with S7a, which adds the route.)
 
-S7 adds: the worker transcribes one pending episode end to end (a transcript stored through the platform), survives a restart of the guest and of the site controller, and the negative reach probes above.
+Pass criteria are the values named, read from status, never from a log line alone.
 
-### Parallel lanes and frozen interfaces
+### Lanes, merge order, and the schedule, honestly
 
-Freeze I0 first (one lane, 4 hours, review one seat). Then:
+**Lanes that start the moment I0 lands** (each in its own lane, `lane new <name> --base origin/main`):
 
-- **Lane N (nix, one builder):** S0 (5 h, lands first and alone: it must precede any other edit under `nix/`), then S4. Gated by U1 (a plain guest boot) as early as the build VM can give a probe image.
-- **Lane H (site-side Go, one builder):** S1 (8 h) then S2 (24 h). S1 and S2 touch different files except `placement` types in tests; they can be one lane or two.
-- **Lane M (vmmanager, two builders):** S3a and S3b in parallel. They share `VMConfig` and the launch record: freeze `ServiceConfig` and the record field (`reach`) in I0 and merge S3a first; S3b rebases on it.
-- **Lane O (home orchestration, one builder):** S5a against fake endpoints from I0 (the fake `ServiceEndpoint` interface mirrors `MoveEndpoint`'s subset: Status, StartService, Stop, StopForRestart); integrates with S2 when it lands.
-- **Lane P (proof, lead):** S6's script is written in parallel with the others; it runs only after deploys.
+- **Lane N (nix):** S0, then U1F's lead-run, then S4. S0 first and alone: it must precede any other edit under `nix/`.
+- **Lane P (placements):** S1.
+- **Lane F (fence):** S2a, then S2b. S2a does not need S1 (different packages).
+- **Lane M (manager):** S3a, then S3b. S3b's rule compiler is a pure function and can be written beside S3a; it merges after S3a's record type.
+- **Lane O (home):** S5a1, against the fake store and `FakeServiceEndpoint`; then S5a2.
+- **Lane L (lead):** the S6 script, in parallel; the lead-run of U1F.
 
-Cannot be parallelised: the one `flake.nix` edit (a single landing, D1); every deploy to staging and Node A's follow of it (the deploy takes the lock; each is its own cycle); the two review seats on every red landing in `internal/vmctl` and the tap files (all are guest-security surfaces, C22): at six red landings in the slice, review is the real throughput limit, roughly one landing per seat-day; S5b and S10 wait for the first service on home.
+Six lanes are open at once. **Merge order** (each a rebase, a review, CI, a staging deploy): I0, S0, S1, S2a, S3a, S2b, S3b, S4, S5a1, S5a2, S6.
 
-**Critical path to the end of slice 1:** I0 (4) then S2 (24, lane H) in parallel with S3a (28, lane M) and S4 (26, lane N, after S0), then S5a (28) after S2, then S6 (10) after a deploy of everything: about 4 + 28 + 28 + 10 = **70 hours of builder time, plus about five CI-and-deploy cycles and review.** With S5b, S7 and one review round trip each, the worker runs in roughly two to three weeks of calendar time, not days; the number that can shrink it is the count of red landings, which is why S2 and S3a are each one landing and S3b is a separate one only because its review is different.
+**Critical path (builder time):** I0 6 + S2a 18 + S2b 22 + S5a2 20 + S6 12 = **78 hours**; the other lanes fit inside it (nix 5+26 = 31, manager 24+18 = 42, placements 10, home data 14), provided S5a1 and S1 do not wait.
+
+**Why 78 hours is not the schedule.** There are **12 landings, 8 of them red on guest-security surfaces**. Each red landing needs two model-review seats (one of them an interactive CLI run, with a Sonnet fallback on a rate limit) and, on a blocking finding, a re-review; then a rebase, the whole uncached suites of the packages it touches and of every package that imports them (`internal/vmctl`, `internal/vmmanager` and `internal/placement` are large; the shards or the build VM), CI, a staging deploy, the Node A follow, and the verification of the deployed commit. Deploys serialize (one at a time, with the follow). If a landing completes from author to verified deploy in one working day, and 8 red landings take 1.5 rounds of review on average, the merge queue is about **12 to 16 working days** to the end of S6 even with six lanes writing in parallel. This is an estimate from the shape of the process, not a measurement of past landings; the number to watch is **red landings that need a second round**, and each avoided blocker is a day.
+
+**What cannot be parallelised:** the review of the security-surface landings (the same two seats), staging deploys and Node A's follow, S0 before any other `nix/` edit, S6 after everything is deployed, and the lead's U1F run (before S3a and S4 are *relied on*, not before they are started: S3a is vmmanager Go code that does not need the boot to be proved; S4 is wasted work if U1F fails, so S4's nix is not started until U1F passes, and the contingency is in the unknowns).
+
+**If U1F fails:** S3a, S1, S2a, S2b, S5a1 and S5a2 do not depend on it and continue; S4 and S3b are held; the failure is a fix in `nix/service-guest.nix` (a guest fact) or in the launch flags (S3a).
 
 ## Unknowns, and how to find out cheaply
 
 | # | Unknown | Cheapest test and where |
 |---|---|---|
-| U1 | Does a plain NixOS guest (no autoputer module) boot under the jailer with today's launch code, on Node A's kernel and Firecracker? | Build the probe image on the build VM (`nix build` of the S4 output; no host involved); then a one-shot launch of it with a throwaway VM id by hand on a host with KVM, jailer and the slice. The first honest run is S6 step 1 on Node A; to learn earlier, ask the lead to run the hand launch on Node A under `scripts/vmm_confinement_verify.py`. Do not touch a host from a lane. |
-| U2 | Is the jailer on for Node A, and what is its `jailerOnly`? | The site's own startup log line "jailer ready" and `choirSite.jailerOnly` in Node A's configuration (outside this repository): ask the lead; read-only. S3a makes the question moot (a service requires the jailer), but a Node A without a prepared jailer would refuse every service. |
-| U3 | How does Node A's own configuration pass `guestImage` to `nix/choir-site.nix`, and can it pass service images the same way? | Read Node A's configuration (outside this repository). Under D1 option A the module needs `serviceImages` in specialArgs: a one-line edit there; under B, none. |
-| U4 | Does the erofs store disk of a small guest closure boot with the same `kernel-params` shape? | Part of U1; `nix build` shows `kernel-params` content. |
-| U5 | Does home's proxy (8082) accept an operator bearer key from a tap source address, and does its guest-identity layer interfere? | Read `internal/proxy/guest_authority.go` and the operator route's auth; then one call from the probe on a home host. Needed before S7 chooses the loopback forwarder. |
-| U6 | The worker's model and VAD files: where from, how big, on the persistent disk? | `cmd/podcast-worker/main.go` flags `--model`, `--vad-model` (`serve` requires both, `:148`); size them for `disk_gib`. The "few GiB" is the owner's estimate, not measured here. |
-| U7 | The cost of the one flake edit on Node A's six computers (floor digest move). | Run `scripts/guest-content-digest` and the classifier on a scratch branch with the edit (both scripts are local, with tests); count active computers and hibernated ones. Node A's computers do not hibernate (no idle sweeper on a site), so the cost is one planned refresh each. |
-| U8 | Can a service image be built inside `choir-site.nix` with `builtins.fetchTree` pinned (D1 option B)? | `nix eval` on the build VM; two lines. Only if the owner wants no floor move. |
-| U9 | Do free-page reporting and the balloon apply to a service VM, so an idle worker gives memory back? | `firecrackerBalloonConfig(cfg)` is called for every VM in `buildFirecrackerConfig` (`manager.go:2263`); whether the guest kernel returns pages is measured, not read. Measure on the probe after S6. |
-| U10 | Does Node A back up anything, and does a `kept` disk need it? | Node A's configuration; the old design's persistence classes stay `cache` until this is known. The worker is `cache` (its queue is the platform's episode list, `serve.go:15-25`). |
-| U11 | Does the jailer's chroot link need the service release directory on the same filesystem as the jail base on Node A? | Node A's mount layout; `scripts/node-b-guest-release-materialize` already requires reflink on the releases directory's filesystem, so the same directory tree is the safe choice. |
-| U12 | Does the home hairpin really drop (the rule is read, not run)? | One probe from a guest on a home host to the public name; expect a timeout. Cheap and decisive for S7. |
-| U13 | How many seconds Node A's controller takes to restart and whether the 30 s `NotBefore` window delays the supervisor | already bounded in code (`site_instruction.go:~96`, `site_client.go:~95-115` retries); confirm in S6 step 2. |
+| U1 | Does a plain NixOS guest boot under the jailer with Node A's kernel and Firecracker? | **Now station U1F** (above). The build is on the build VM; the run is the lead's, by hand, no computer touched. |
+| U2 | Is the jailer prepared on Node A (the VM slice present, the `jailer` and the static Firecracker named)? | A service refuses to start without it (`jailer_required`), so the first S6 step reports it; earlier, the controller's startup log line "jailer ready" and `vmm_confinement_verify.py` on a computer (read-only). Not read here: Node A's configuration is outside this repository. |
+| U3 | How does Node A's own configuration import this repository's modules, and what must it add? | Under D1 option B it needs only to set the new `choirSite.services` options (the site ceiling and the catalog come from them) and nothing in its specialArgs: the service images are built from the pins in `flake.lock`, read by the module itself. Confirm by reading Node A's configuration (the lead). |
+| U4 | Does the erofs store disk of a small guest closure boot with the same `kernel-params` shape? | Appendix A prints `kernelParams`; U1F boots them. |
+| U5 | Does home's proxy (8082) accept an operator bearer key from a tap source address, and does its guest-identity layer interfere? | Read `internal/proxy/guest_authority.go` and the operator route's auth; then one call from the probe on a home host. Gates S7, not slice 1. (The DNAT keeps the guest's source address, `guest_reach.go:66-70`, so the proxy does not see loopback.) |
+| U6 | The worker's model and VAD files: where from, how big, on the persistent disk? | `cmd/podcast-worker/main.go` `serve` requires `--model` and `--vad-model` (`:148`). Size `disk_gib` from them. The "few GiB" is the owner's estimate. |
+| U7 | The cost of a flake edit on Node A's six computers | **Moot under option B.** Only if option A is ever taken: `scripts/guest-content-digest` and the classifier on a scratch branch. |
+| U8 | Can a service image be built with no edit to `flake.nix`? | **Answered: yes** (appendix A). Pure evaluation, with `fetchTree` of the locked revisions, on a laptop. Not yet built or booted (U1F, S4). |
+| U9 | Does a service VM give memory back (free-page reporting, the balloon)? | `firecrackerBalloonConfig(cfg)` is called for every VM (`manager.go:2263`); whether the guest returns pages is measured on the probe after S6. |
+| U10 | Does Node A back up anything, and does a `kept` disk need it? | Node A's configuration. Every service is `cache` until answered (a catalog row with `kept` is refused). |
+| U11 | Must the service release directory be on the same filesystem as the jail base, for reflinks and hard links? | The materialize script reflinks (`node-b-guest-release-materialize`), the jailer links the store disk (`jail_shared.go`); check the mount layout on Node A, and test in U1F by placing the scratch directory where `service-releases` will be. |
+| U12 | Does the home hairpin really drop (read from the rule, not run)? | One probe from a guest on a home host to the platform's public name: expect a timeout. Gates S7. |
+| U13 | How long the 30 s `NotBefore` window after a site controller restart delays the supervisor | Bounded in code (`site_instruction.go:48,120-126`, retries in `site_client.go:100-125`); confirm in S6 step 2. |
+| U14 | Does the CHECK constraint add cleanly on the live control database, and how long does it hold the table? | `placements` has about ten rows; the step runs inside the advisory-locked schema transaction (`store.go:741-760`). Rehearse on a copy of the schema in a scratch Postgres in S1's tests. |
+| U15 | Does `ReconcileVMProcesses` run before a service controller could finish re-adopting on a home host? | Read `cmd/vmctl/main.go` start order and the sweeper start (`ownership.go:1317-1347`) for S5b; a test that starts both in the production order. Slice 1 has no service on a home host. |
 
 ## Decisions for the owner or the lead
 
-- **D1** The one `flake.nix` edit moves the guest floor once (a refresh of every computer and a cold boot on the next wake). Default: accept it once and name it as an expedite; option B (no flake edit) is available if U8 passes.
-- **D2** Service images live in their own release directory (not `guest-releases`). Default: yes. Reason in (c).
-- **D3** Reach is explicit data per entry, with a `platform_api` macro resolved by the placer per site. Default: explicit now, the macro with the worker.
-- **D4** Node A's own configuration must import the service module and pass service images; that is an edit outside this repository, by the lead.
-- **D5** Persistence: every service `cache` until U10 is answered.
+- **D1** How service images are built. Default **option B**: inside the host module from the inputs `flake.lock` pins, no edit to `flake.nix` (U8 answered). Option A (a flake output) costs one refresh of every computer and a cold boot at the next wake of each hibernated one, because `flake.nix` is on the guest floor.
+- **D2** Service images have their own release directory (`/var/lib/go-choir/service-releases`), not `guest-releases` (retention there keeps the newest other release as `previous`, so a service image would displace a computer's rollback target). Default: yes.
+- **D3** Reach is explicit data per entry and a ceiling in the site's own nix; classes and the `platform_api` macro return with S7 after U5 and U12. Slice 1: default-nothing.
+- **D4** Node A's own configuration sets the `choirSite.services` options (small, outside this repository, by the lead). Under option B it passes nothing new.
+- **D5** Persistence: every service is `cache` until U10 is answered.
+- **D6** Node A stays a site until S6 passes; a flip to home with a service on it is refused by the controller itself (I0.7.9) until S5b lands, so the owner's "Node A becomes home" either waits for S5b or begins with the services stopped and their directories moved away.
+
+## Appendix A: U8, the evaluation that answers it (run 2026-12-06, a laptop, no host)
+
+The service image's inputs are read from `flake.lock` and fetched by `narHash`, so the evaluation is pure and needs no flake that names them. This is the expression S4 adopts, reduced to what the test needs (a plain NixOS guest, `microvm.nixosModules.microvm`, the pinned kernel line, the attributes `mkGuestImage` copies, `flake.nix:816-847`):
+
+```nix
+let
+  lock = builtins.fromJSON (builtins.readFile ./locked.json);   # a copy of flake.lock
+  pin = n: let l = lock.nodes.${n}.locked; in builtins.fetchTree {
+    type = "github"; owner = l.owner; repo = l.repo; rev = l.rev; narHash = l.narHash; };
+  nixpkgs = pin "nixpkgs"; kern = pin "nixpkgs-kernel"; microvm = pin "microvm";
+  system = "x86_64-linux";
+  sys = import (nixpkgs + "/nixos/lib/eval-config.nix") {
+    inherit system;
+    modules = [
+      (microvm + "/nixos-modules/microvm")
+      ({ lib, ... }: {
+        boot.kernelPackages = (import kern { inherit system; }).linuxPackages_6_18;
+        networking.hostName = "probe";
+        system.stateVersion = "26.11";
+        systemd.services.u1-ok = { wantedBy = [ "multi-user.target" ];
+          serviceConfig = { Type = "oneshot"; RemainAfterExit = true; StandardOutput = "journal+console"; };
+          script = "echo U1-OK; cat /proc/cmdline"; };
+        microvm = { hypervisor = "firecracker"; interfaces = []; shares = [];
+          storeOnDisk = true; storeDiskType = "erofs";
+          volumes = [{ image = "data.img"; mountPoint = "/mnt/persistent"; size = 1024; }]; };
+      })
+    ];
+  };
+in { toplevel = sys.config.system.build.toplevel.drvPath; storeDisk = sys.config.microvm.storeDisk.drvPath;
+     bootDisk = sys.config.microvm.bootDisk.drvPath; initrd = sys.config.system.build.initialRamdisk.drvPath;
+     kdev = sys.config.boot.kernelPackages.kernel.dev.drvPath;
+     kernel = sys.config.boot.kernelPackages.kernel.version; kp = builtins.concatStringsSep " " sys.config.microvm.kernelParams; }
+```
+
+Run as `nix eval --json 'path:<dir>#x'` with `flake.nix` = `{ outputs = _: { x = import ./eval.nix; }; }` (pure evaluation: a flake's own files only). Result: it evaluated; kernel **6.18.57** (the pin and the security floor); `toplevel`, `storeDisk` (erofs), `bootDisk`, `initrd` (file name `initrd`, as `mkGuestImage` uses) and `kernel.dev` derivations exist; `kernelParams` begin `8250.nr_uarts=1 root=fstab loglevel=4 lsm=landlock,yama,bpf init=<store path>/init regInfo=<...>/registration`, the shape `vmmanager` appends its runtime arguments to (`manager.go:2160-2188`). **Not shown:** that it builds (no build was run) or boots (U1F). A caveat that decides the design: the final assembly of the image directory must use the pinned nixpkgs (`import nixpkgs { inherit system; }`), not the host's `pkgs`, or Node A and Node B would compute different release ids for one commit.

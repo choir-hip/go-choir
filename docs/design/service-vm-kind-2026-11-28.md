@@ -416,4 +416,8 @@ wiped only by an operator act; the probe has no egress.
    no one-off for it. The design is being re-grounded in the two-host code
    before builders start: [the build plan](service-vm-build-plan-2026-12-06.md),
    which recommends one record kind (a placement with a kind and a launch
-   spec) over the second registry of section 2, and is under review.
+   spec) over the second registry of section 2. It is at its third
+   revision after two review rounds; its first unknown is settled: a plain
+   NixOS guest on the computers' kernel booted under the real jailer on
+   Node A on 2026-12-06 and passed every confinement check
+   (`scripts/u1/` in lane svc-u1; console: `U1-OK 6.18.57`).

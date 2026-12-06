@@ -192,7 +192,7 @@ stations:
   review: two seats
   depends_on: [H4]
   carrier: 'lane home-role, in its fourth review: the module applies only on a home and takes the host''s facts as options. The site form of Node B and the switch plan are a draft on branch home-role-site-form, held by docs/problems/a-host-in-its-site-form-is-flipped-back-by-the-next-deploy-2026-12-06.md (the role stays fixed at build; each host is to carry both forms)'
-  status: working
+  status: landed
 - id: H6
   name: the tunnel carries home either way
   scope: 'the tunnel module lets a host on nftables be home (it refuses that today), and opens the database port to the peer''s tunnel address only'
@@ -240,6 +240,14 @@ owner_rulings:
   decision: the paper moves to Node A
   said: "yes, do the paper move. everything is a go"
   read_as: 'the move of the paper now, on the estimate, with no rehearsal at size. The lead also read it as covering the busy override after the first move stopped at the hold: a deploy already restarts the paper while busy by standing policy. Not read as leave to delete anything.'
+- on: 2026-12-06
+  decision: downtime for a major change, and the night's work
+  said: 'Note that <20 mins downtime is unfortunate but acceptable for major feature upgrades currently. But for now I''m going to bed. I''ll let you take care of the rest. And again, be aggressive. We can be liberal using tokens. (and) And ofc keep going with the campaign if you complete with time to spare before I re-engage'
+  read_as: 'a planned change may take the product down for up to twenty minutes, so the switch of home is designed as a cold procedure on shipped snapshots (docs/design/planned-home-switch-2026-12-06.md) and needs no hot standby. Not leave to delete data, switch home, change DNS or touch mail without the owner; those keep their own rulings.'
+- on: 2026-12-06
+  decision: transcription as a sandboxed host service first
+  said: 'Maybe we should do it as you said. (...) if it makes sense to build it as a sandbox service first, and therefore we can get it running tomorrow when I wake up, then it is what it is. But yeah, definitely got to accelerate running VMs on the choir platform. (and, on the key) Just do whatever you need to make it work.'
+  read_as: 'the worker runs as a hardened unit on Node B now (lane podcast-service), written as a module a service VM imports later; the service VM kind is built in parallel. The lead minted a key for the worker alone (scopes read:runtime, write:runtime) and placed it on Node B host to host.'
 - on: 2026-12-06
   decision: services run as platform VMs, the general case, on both hosts
   said: "We just need to accelerate running arbitrary VMs in the Choir platform on Node A and Node B. I don't want a special case. We just need to build the general case."
@@ -289,9 +297,9 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: H5 landing (lane home-role); H2 as the standby with no switch, after a design review that sent the switch back (docs/design/multi-host-2026-12-02.md, last section); lane checks on GitHub Actions (lane ci-lane-checks)
-  source_ref: origin/main 8ea0b3302
-  deploy_identity: home and site on 6b8320444
+  slice: H5 landed (31b0b16ee). In motion: state shipping (lane state-ship, sent back once, real test tier being run on Node B); the planned switch as a cold procedure (docs/design/planned-home-switch-2026-12-06.md, to review); the service VM kind (docs/design/service-vm-build-plan-2026-12-06.md, revision 3; lanes svc-contract, svc-digest; a plain guest booted under the jailer on Node A, U1F pass); the transcription worker as a host unit (lane podcast-service, sent back once); lane checks (third form).
+  source_ref: origin/main 31b0b16ee
+  deploy_identity: home and site on 31b0b16ee
   candidate:
     id: none
     state: none
