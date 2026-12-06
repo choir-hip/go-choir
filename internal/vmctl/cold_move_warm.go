@@ -83,7 +83,7 @@ func (r *moveRun) holdingStill(ctx context.Context, p placement.Placement) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cur, err := r.m.Store.Get(ctx, r.c.ComputerID)
+	cur, err := r.m.Store.GetComputer(ctx, r.c.ComputerID)
 	if err != nil {
 		return err
 	}

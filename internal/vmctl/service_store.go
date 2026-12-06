@@ -40,10 +40,15 @@ type ServiceStore interface {
 	// at another site -> site_change_refused; removed at the same site -> revive
 	// at epoch+1 (created); removed at another site -> site_change_refused.
 	EnsureService(ctx context.Context, name, siteID string) (p placement.Placement, created bool, err error)
-	// RemoveService tombstones a placed row (state removed, epoch kept) and
-	// reports whether it changed a row; removing a removed or absent row is
-	// (false, nil).
-	RemoveService(ctx context.Context, name string) (changed bool, err error)
+	// RemoveService tombstones a placed row (state removed, epoch kept) only if
+	// it is still PLACED AT observedEpoch (compare and swap: `UPDATE ... WHERE
+	// state = 'placed' AND epoch = ?`), and reports whether it changed a row.
+	// A row that is removed, absent, or placed at another epoch (a stale read of
+	// a row that was since revived) is (false, nil) and is left alone, so a stale
+	// pass cannot tombstone a newer epoch and the stop the caller then sends is
+	// at the epoch that was tombstoned. (Changed by S5a1 after review: the
+	// first revision of the contract took the name only.)
+	RemoveService(ctx context.Context, name string, observedEpoch int64) (changed bool, err error)
 	// ServiceState: a missing row is the zero state (with Name set).
 	ServiceState(ctx context.Context, name string) (sc.ServiceState, error)
 	// RecordServiceRestart is sc.ApplyRestart persisted in one transaction. It

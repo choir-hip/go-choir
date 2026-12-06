@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"strings"
+
+	"github.com/yusefmosiah/go-choir/internal/guestident"
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
 
 // Relayed guests (station R1). A guest on another site calls home through that
@@ -83,6 +85,9 @@ func (s *Store) BindSiteGuest(ctx context.Context, g SiteGuest) error {
 	}
 	addr, ok := guestident.CanonicalAddress(g.Address)
 	g.SiteID, g.ComputerID, g.Address = strings.TrimSpace(g.SiteID), strings.TrimSpace(g.ComputerID), addr
+	if err := guardComputer(g.ComputerID); err != nil {
+		return err
+	}
 	if g.SiteID == "" || g.ComputerID == "" || g.Epoch < LegacyEpoch || !ok {
 		return fmt.Errorf("%w: a site guest needs a site, an IP address, a computer and an epoch", ErrInvalid)
 	}
@@ -192,6 +197,9 @@ func (s *Store) ResolveRelayed(ctx context.Context, site, address string) (SiteG
 	if err != nil {
 		return SiteGuest{}, err
 	}
+	if p.Kind != sc.KindComputer {
+		return SiteGuest{}, ErrNotFound // a service is relayed by nothing: it has no guest address to bind
+	}
 	if p.Epoch != g.Epoch || ServesRelayed(p, site) != nil {
 		return SiteGuest{}, ErrNotFound
 	}
@@ -218,6 +226,9 @@ var ErrAddressHeld = errors.New("placement: the guest address is held by another
 // (ErrAddressHeld).
 func (s *Store) ReleaseSiteGuests(ctx context.Context, computerID string) error {
 	if err := s.check(); err != nil {
+		return err
+	}
+	if err := guardComputer(computerID); err != nil {
 		return err
 	}
 	return s.dropSiteGuests(ctx, strings.TrimSpace(computerID))

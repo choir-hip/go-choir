@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
 
 // DefaultHomeSiteID is "node-b", the id the home host has always had. Which
@@ -126,7 +128,8 @@ CREATE TABLE IF NOT EXISTS site_guests (
   bound_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (site_id, address)
 );
-CREATE INDEX IF NOT EXISTS site_guests_computer ON site_guests (computer_id);`
+CREATE INDEX IF NOT EXISTS site_guests_computer ON site_guests (computer_id);
+` + sc.ServiceStateTableSQL + `;`
 
 // Site is one row of `sites`.
 type Site struct {
@@ -170,7 +173,11 @@ type Placement struct {
 	// resolver, vmctl's health count and the logs read this column and nothing
 	// else. A receipt file is a report. "" means not stuck. Every write that
 	// changes the epoch or completes a move clears it.
-	Stuck     string    `json:"stuck,omitempty"`
+	Stuck string `json:"stuck,omitempty"`
+	// Kind is "computer" or "service" (servicecontract.KindComputer and
+	// KindService): the id's form, held by a CHECK in the database. Every
+	// computer path reads, writes and fences kind = 'computer' rows only.
+	Kind      string    `json:"kind"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -203,6 +210,41 @@ const StuckDiverged = "diverged"
 // ErrMarkRefused: a stuck write the row's CURRENT mark forbids (an abandon under
 // way is not downgraded to another kind). Not a stale epoch.
 var ErrMarkRefused = errors.New("placement: stuck mark refused by the current mark")
+
+// ErrWrongKind is a call for one kind of principal made with the other: a
+// computer path given a service id ("service:<name>"), or the reverse. It is a
+// typed servicecontract refusal (wrong_kind), so errors.Is and CodeOf both see it.
+var ErrWrongKind error = sc.Refuse(sc.CodeWrongKind, "placement: wrong kind of principal for this call")
+
+// ErrSiteChangeRefused: the catalog does not move a service. Typed
+// (site_change_refused) as well as a sentinel.
+var ErrSiteChangeRefused error = sc.Refuse(sc.CodeSiteChangeRefused, "placement: a service is not moved by the catalog: remove it, and an operator deletes its disk, first")
+
+// guardComputer is the first line of every computer writer: servicecontract's
+// CheckComputerID, wrong_kind for any id the route fence would refuse (a service
+// form in any ASCII case, empty, control characters, edge spaces, over 96
+// bytes), so no lookalike row is written that no route could then address.
+//
+// Ids are trimmed everywhere in this package (a padded id names the trimmed
+// row, as before), so the rule is applied to the trimmed id; an id that is
+// empty after trimming is left to each method's own required-value check (it
+// can write nothing: Ensure and BindSiteGuest refuse it as invalid, and a
+// writer that matches on it finds no row).
+func guardComputer(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	if err := sc.CheckComputerID(id); err != nil {
+		return fmt.Errorf("%w: %v", ErrWrongKind, err)
+	}
+	return nil
+}
+
+// GuardComputer is guardComputer for callers outside the package (the mover
+// refuses a service id before it takes any lock): ErrWrongKind for any id that
+// is not a computer id.
+func GuardComputer(id string) error { return guardComputer(id) }
 
 // StuckMark builds "<kind>@<step>".
 func StuckMark(kind, step string) string { return kind + "@" + step }
@@ -307,6 +349,15 @@ func isHomeRow(roles []string, state string) bool {
 	return false
 }
 
+// kindLockTimeout bounds every wait of the kind step's transaction (the schema
+// advisory lock and the table lock), and kindStatementTimeout the precheck and the
+// ADD: a conflicting long transaction makes the start FAIL visibly (and the
+// restart retry) instead of hanging the boot.
+var (
+	kindLockTimeout      = 10 * time.Second
+	kindStatementTimeout = 30 * time.Second
+)
+
 // adoptLockTimeout is how long AdoptHome waits for a lock before it refuses:
 // with every service stopped nothing holds one.
 var adoptLockTimeout = 10 * time.Second
@@ -336,7 +387,8 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 	// and Node B's control database went without it (2026-12-05).
 	var tablesReady bool
 	if err := s.db.QueryRowContext(ctx, `SELECT to_regclass('sites') IS NOT NULL AND to_regclass('placements') IS NOT NULL AND to_regclass('placements_site') IS NOT NULL
-		AND to_regclass('site_guests') IS NOT NULL AND to_regclass('site_guests_computer') IS NOT NULL`).Scan(&tablesReady); err != nil {
+		AND to_regclass('site_guests') IS NOT NULL AND to_regclass('site_guests_computer') IS NOT NULL
+		AND to_regclass('service_state') IS NOT NULL`).Scan(&tablesReady); err != nil {
 		return fmt.Errorf("placement: read the catalog: %w", err)
 	}
 	if !tablesReady {
@@ -370,10 +422,15 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			return err
 		}
 	}
+	// The kind of a row (service VMs, station S1): the column, then the CHECK that
+	// ties it to the id's form. Before the backfill below, which is scoped by it.
+	if err := s.ensureKind(ctx); err != nil {
+		return err
+	}
 	// A recovering row always carries a mark. Backfill first (expected to touch no
 	// row: nothing wrote `recovering` before the mover), then the constraint, then
-	// validate it.
-	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = 'abandoning@unknown' WHERE state = 'recovering' AND stuck = ''`)
+	// validate it. Only computers: a service row's states are not this rule's.
+	res, err := s.db.ExecContext(ctx, sc.PlacementsRecoveringScopeSQL)
 	if err != nil {
 		return fmt.Errorf("placement: backfill recovering marks: %w", err)
 	}
@@ -417,6 +474,103 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// ensureKind adds placements.kind and the CHECK that ties it to the id's form
+// (servicecontract's SQL, I0.9). Every existing row is a computer and satisfies
+// the CHECK. At steady state it is two catalog reads and no DDL. A row whose id
+// begins "service:" in a database that has none (it cannot be a computer id) makes
+// the CHECK fail loudly here, and vmctl does not start: nothing guesses.
+func (s *Store) ensureKind(ctx context.Context) error {
+	var hasKind bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'placements'::regclass AND attname = 'kind' AND NOT attisdropped)`).Scan(&hasKind); err != nil {
+		return fmt.Errorf("placement: read the kind column: %w", err)
+	}
+	if !hasKind {
+		if err := s.ddl(ctx, sc.PlacementsKindColumnSQL, "42701"); err != nil {
+			return err
+		}
+	}
+	have, err := kindConstraintExists(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	if have {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("placement: kind constraint: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, kindLockTimeout.Milliseconds())); err != nil {
+		return fmt.Errorf("placement: kind constraint: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, kindStatementTimeout.Milliseconds())); err != nil {
+		return fmt.Errorf("placement: kind constraint: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('go-choir placement schema', 0))`); err != nil {
+		return fmt.Errorf("placement: kind constraint: take the schema lock (another start, or a long transaction on placements, holds it; this start fails and is retried): %w", err)
+	}
+	// Read again inside the lock: a concurrent start may have added it.
+	if have, err := kindConstraintExists(ctx, tx); err != nil {
+		return err
+	} else if have {
+		return tx.Commit()
+	}
+	// The precheck and the ADD see one table: no insert (an older binary's, or a
+	// hand's) can land between them and make the ADD fail on a row the precheck
+	// did not see. Readers are not blocked.
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE placements IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return fmt.Errorf("placement: kind constraint: lock the placements (a long transaction on placements holds a conflicting lock; this start fails and is retried, nothing was changed): %w", err)
+	}
+	// The ASCII-case rule ("Service:x" is not a computer id) is held by Go
+	// (guardComputer, CheckComputerID) and by this precheck, NOT by the CHECK,
+	// which ties the lowercase prefix only (the frozen SQL; a text-pinned test
+	// of the contract holds it). A row of that form written by anything but this
+	// store would be listed but refused by every guard: no slice-1 writer exists.
+	// A computer row the route fence would refuse (a legacy id beginning
+	// "service:" in any case, empty, control characters, edge spaces, over 96
+	// bytes) would pass the CHECK, or abort it, and become unaddressable: the
+	// step refuses and names them. It never rewrites a computer row.
+	bad, err := readIDs(ctx, tx, sc.PlacementsKindPrecheckSQL)
+	if err != nil {
+		return fmt.Errorf("placement: precheck the kind constraint (read of the precheck): %w", err)
+	}
+	if len(bad) > 0 {
+		quoted := make([]string, len(bad))
+		for i, id := range bad {
+			quoted[i] = fmt.Sprintf("%q", id)
+		}
+		return fmt.Errorf("placement: the kind constraint was not added: placements has computer row(s) whose id is not a computer id (first five: %s); rename each row (update computer_id) by hand in the control database, then start again. Do NOT delete the placement of a live computer: with no row nothing admits its start and the running VM is stranded", strings.Join(quoted, ", "))
+	}
+	if _, err := tx.ExecContext(ctx, sc.PlacementsKindConstraintSQL); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42710" {
+			return nil // the deferred rollback ends the transaction; the constraint is there
+		}
+		return fmt.Errorf("placement: add the kind constraint (a row whose id and kind disagree?): %w", err)
+	}
+	return tx.Commit()
+}
+
+// kindConstraintExists reads sc.PlacementsKindConstraintExistsSQL, which is
+// `SELECT 1 FROM pg_constraint WHERE ...`: it returns NO ROW when the constraint
+// is absent (an `EXISTS (...)` form would always return a row and the constraint
+// would never be added; TestTheKindConstraintExistsAfterSchemaOnALegacyTable
+// fails if the ADD is ever skipped).
+func kindConstraintExists(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (bool, error) {
+	var one int
+	switch err := q.QueryRowContext(ctx, sc.PlacementsKindConstraintExistsSQL).Scan(&one); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, fmt.Errorf("placement: read the kind constraint: %w", err)
+	}
 }
 
 // ensureHomeIndex makes the database itself refuse a second home: a unique
@@ -657,7 +811,7 @@ func (s *Store) AdoptHome(ctx context.Context, from, to string) (AdoptResult, er
 		what, query string
 		args        []any
 	}{
-		{"computers still placed on or moving to " + from + " (move them off first)", `SELECT computer_id FROM placements WHERE state <> 'removed' AND (site_id = ? OR target_site_id = ?) ORDER BY computer_id LIMIT 5`, []any{from, from}},
+		{"computers or services still placed on or moving to " + from + " (move them off first; a service is removed from the catalog first)", `SELECT computer_id FROM placements WHERE state <> 'removed' AND (site_id = ? OR target_site_id = ?) ORDER BY computer_id LIMIT 5`, []any{from, from}},
 		{"placements that are moving or recovering, or carry a stuck mark (finish or abandon them first)", `SELECT computer_id FROM placements WHERE state IN ('moving', 'recovering') OR stuck <> '' ORDER BY computer_id LIMIT 5`, nil},
 	} {
 		ids, err := readIDs(ctx, tx, c.query, c.args...)
@@ -855,11 +1009,11 @@ func (s *Store) SetSiteState(ctx context.Context, id string, expectedEpoch int64
 	return site, nil
 }
 
-const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, stuck, updated_at`
+const placementColumns = `computer_id, site_id, epoch, state, target_site_id, reason, stuck, kind, updated_at`
 
 func scanPlacement(row interface{ Scan(...any) error }) (Placement, error) {
 	var p Placement
-	err := row.Scan(&p.ComputerID, &p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID, &p.Reason, &p.Stuck, &p.UpdatedAt)
+	err := row.Scan(&p.ComputerID, &p.SiteID, &p.Epoch, &p.State, &p.TargetSiteID, &p.Reason, &p.Stuck, &p.Kind, &p.UpdatedAt)
 	return p, err
 }
 
@@ -879,12 +1033,23 @@ func (s *Store) Get(ctx context.Context, computerID string) (Placement, error) {
 	return p, nil
 }
 
-// List reads every placement, tombstones included.
+// GetComputer is Get for a caller that means a computer: a service id is
+// ErrWrongKind and never read. Every computer path reads through it, so a caller
+// added later cannot take a service row for a computer's.
+func (s *Store) GetComputer(ctx context.Context, computerID string) (Placement, error) {
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
+	return s.Get(ctx, computerID)
+}
+
+// List reads every COMPUTER placement, tombstones included. A service row is
+// not a computer's: ListServices reads those.
 func (s *Store) List(ctx context.Context) ([]Placement, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements ORDER BY computer_id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE kind = 'computer' ORDER BY computer_id`)
 	if err != nil {
 		return nil, fmt.Errorf("placement: list: %w", err)
 	}
@@ -913,12 +1078,15 @@ func (s *Store) Ensure(ctx context.Context, computerID, siteID string) (p Placem
 	if computerID == "" || siteID == "" {
 		return Placement{}, false, fmt.Errorf("%w: computer and site ids are required", ErrInvalid)
 	}
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, false, err
+	}
 	// A tombstone taken over by another writer between our read and our write
 	// is read again; a removed row is never answered as if it were placed.
 	for attempt := 0; attempt < 5; attempt++ {
 		inserted, err := scanPlacement(s.db.QueryRowContext(ctx, `INSERT INTO placements
-			(computer_id, site_id, epoch, state, target_site_id, reason, updated_at)
-			VALUES (?, ?, 1, ?, '', 'created', ?)
+			(computer_id, site_id, epoch, state, target_site_id, reason, kind, updated_at)
+			VALUES (?, ?, 1, ?, '', 'created', 'computer', ?)
 			ON CONFLICT (computer_id) DO NOTHING RETURNING `+placementColumns, computerID, siteID, StatePlaced, s.now().UTC()))
 		if err == nil {
 			return inserted, true, nil // the row this call wrote, not a later read
@@ -960,6 +1128,9 @@ func (s *Store) Move(ctx context.Context, computerID string, expectedEpoch int64
 	if err := s.check(); err != nil {
 		return Placement{}, err
 	}
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	if !placementStates[state] || state == StateRemoved || state == StateRecovering {
 		return Placement{}, fmt.Errorf("%w: placement state %q", ErrInvalid, state)
 	}
@@ -979,12 +1150,15 @@ func (s *Store) CompleteMove(ctx context.Context, computerID string, epoch int64
 		return Placement{}, err
 	}
 	computerID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(targetSiteID)
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	if targetSiteID == "" {
 		return Placement{}, fmt.Errorf("%w: target site id is required", ErrInvalid)
 	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = target_site_id, state = ?, target_site_id = '', reason = ?, stuck = ?, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? RETURNING `+placementColumns,
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? RETURNING `+placementColumns,
 		StatePlaced, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID))
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
@@ -1010,12 +1184,15 @@ func (s *Store) SetStuck(ctx context.Context, computerID string, epoch int64, st
 		return err
 	}
 	computerID = strings.TrimSpace(computerID)
+	if err := guardComputer(computerID); err != nil {
+		return err
+	}
 	// An abandon under way is never downgraded to another kind: it may be kept,
 	// cleared, or turned into a refusal (tape_ahead on a moving row, diverged on a
 	// recovering one). Those two exist only on the row states where an act accepts
 	// them: tape_ahead is left by resume on a moving row; diverged is for the lead.
 	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ?
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ?
 		AND (stuck NOT LIKE 'abandoning@%' OR ? = '' OR ? LIKE 'abandoning@%' OR ? LIKE 'tape_ahead@%' OR ? LIKE 'diverged@%')
 		AND (? NOT LIKE 'tape_ahead@%' OR state = 'moving')
 		AND (? NOT LIKE 'diverged@%' OR state = 'recovering')`,
@@ -1049,12 +1226,15 @@ func (s *Store) BeginMove(ctx context.Context, computerID string, epoch int64, s
 		return Placement{}, err
 	}
 	computerID, sourceSiteID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(sourceSiteID), strings.TrimSpace(targetSiteID)
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	if sourceSiteID == "" || targetSiteID == "" {
 		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
 	}
 	p, err := s.bumpWrite(ctx, `UPDATE placements
 		SET state = ?, target_site_id = ?, reason = ?, stuck = '', epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck = '' OR stuck LIKE ?) RETURNING `+placementColumns,
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck = '' OR stuck LIKE ?) RETURNING `+placementColumns,
 		StateMoving, targetSiteID, reason, s.now().UTC(), computerID, epoch, StatePlaced, sourceSiteID, StuckHolding+"@%")
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
@@ -1078,9 +1258,12 @@ func (s *Store) Reclaim(ctx context.Context, computerID string, epoch int64, sit
 		return Placement{}, err
 	}
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	p, err := s.bumpWrite(ctx, `UPDATE placements
 		SET state = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck LIKE ? OR stuck LIKE ?) RETURNING `+placementColumns,
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND (stuck LIKE ? OR stuck LIKE ?) RETURNING `+placementColumns,
 		StateRecovering, reason, StuckMark(StuckAbandoning, "restore"), s.now().UTC(), computerID, epoch, StatePlaced, siteID, StuckHolding+"@%", StuckFailed+"@%")
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, rerr := s.Get(ctx, computerID); rerr != nil {
@@ -1100,7 +1283,7 @@ func (s *Store) StuckRows(ctx context.Context) ([]Placement, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE stuck <> '' OR state IN ('moving', 'recovering') ORDER BY computer_id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements WHERE kind = 'computer' AND (stuck <> '' OR state IN ('moving', 'recovering')) ORDER BY computer_id`)
 	if err != nil {
 		return nil, fmt.Errorf("placement: list stuck: %w", err)
 	}
@@ -1132,6 +1315,9 @@ func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, so
 		return Placement{}, err
 	}
 	computerID, sourceSiteID, targetSiteID = strings.TrimSpace(computerID), strings.TrimSpace(sourceSiteID), strings.TrimSpace(targetSiteID)
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	if sourceSiteID == "" || targetSiteID == "" {
 		return Placement{}, fmt.Errorf("%w: source and target site ids are required", ErrInvalid)
 	}
@@ -1140,7 +1326,7 @@ func (s *Store) Rollback(ctx context.Context, computerID string, epoch int64, so
 	}
 	p, err := s.bumpWrite(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = '', reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ? AND target_site_id = ? AND site_id = ? RETURNING `+placementColumns,
 		sourceSiteID, StateRecovering, reason, stuck, s.now().UTC(), computerID, epoch, StateMoving, targetSiteID, sourceSiteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
@@ -1175,6 +1361,9 @@ func (s *Store) Remove(ctx context.Context, computerID string) error {
 		return err
 	}
 	computerID = strings.TrimSpace(computerID)
+	if err := guardComputer(computerID); err != nil {
+		return err
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		cur, err := s.Get(ctx, computerID)
 		if errors.Is(err, ErrNotFound) || (err == nil && cur.State == StateRemoved) {
@@ -1196,6 +1385,9 @@ func (s *Store) Remove(ctx context.Context, computerID string) error {
 
 func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64, siteID, state, target, reason string) (Placement, error) {
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	if siteID == "" {
 		return Placement{}, fmt.Errorf("%w: site id is required", ErrInvalid)
 	}
@@ -1206,7 +1398,7 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 	defer tx.Rollback()
 	p, err := scanPlacement(tx.QueryRowContext(ctx, `UPDATE placements
 		SET site_id = ?, state = ?, target_site_id = ?, reason = ?, stuck = ?, epoch = epoch + 1, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND stuck = '' AND state NOT IN ('moving', 'recovering') RETURNING `+placementColumns,
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND stuck = '' AND state NOT IN ('moving', 'recovering') RETURNING `+placementColumns,
 		siteID, state, strings.TrimSpace(target), reason, "", s.now().UTC(), computerID, expectedEpoch))
 	if errors.Is(err, sql.ErrNoRows) {
 		// Not written: say why from a read, and report a failed read as itself.
@@ -1240,6 +1432,13 @@ func (s *Store) cas(ctx context.Context, computerID string, expectedEpoch int64,
 // EnsureAll is Ensure for many computers, for the start-up backfill. It
 // reports how many rows it wrote.
 func (s *Store) EnsureAll(ctx context.Context, siteID string, computerIDs []string) (int, error) {
+	// Every id is checked before the first is written: a service form among them
+	// refuses the whole backfill, and nothing is half done.
+	for _, id := range computerIDs {
+		if err := guardComputer(id); err != nil {
+			return 0, err
+		}
+	}
 	wrote := 0
 	for _, id := range computerIDs {
 		_, created, err := s.Ensure(ctx, id, siteID)
@@ -1272,6 +1471,9 @@ func (s *Store) hold(ctx context.Context, computerID string, epoch int64, siteID
 		return err
 	}
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	if err := guardComputer(computerID); err != nil {
+		return err
+	}
 	cond := "stuck = ''"
 	args := []any{StuckMark(StuckHolding, "hold"), reason, s.now().UTC(), computerID, epoch, StatePlaced, siteID}
 	if resume {
@@ -1279,7 +1481,7 @@ func (s *Store) hold(ctx context.Context, computerID string, epoch int64, siteID
 		args = append(args, StuckHolding+"@%", StuckFailed+"@%")
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE placements SET stuck = ?, reason = ?, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND `+cond, args...)
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND `+cond, args...)
 	if err != nil {
 		return fmt.Errorf("placement: hold %s: %w", computerID, err)
 	}
@@ -1301,9 +1503,12 @@ func (s *Store) FinishAbandon(ctx context.Context, computerID string, epoch int6
 		return Placement{}, err
 	}
 	computerID, siteID = strings.TrimSpace(computerID), strings.TrimSpace(siteID)
+	if err := guardComputer(computerID); err != nil {
+		return Placement{}, err
+	}
 	p, err := scanPlacement(s.db.QueryRowContext(ctx, `UPDATE placements
 		SET state = ?, stuck = ?, updated_at = ?
-		WHERE computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND stuck LIKE ? RETURNING `+placementColumns,
+		WHERE kind = 'computer' AND computer_id = ? AND epoch = ? AND state = ? AND site_id = ? AND stuck LIKE ? RETURNING `+placementColumns,
 		StatePlaced, StuckMark(StuckAbandoning, "restart"), s.now().UTC(), computerID, epoch, StateRecovering, siteID, StuckAbandoning+"@%"))
 	if errors.Is(err, sql.ErrNoRows) {
 		cur, rerr := s.Get(ctx, computerID)
@@ -1338,6 +1543,9 @@ type ComputerLock struct {
 // session holds it.
 func (s *Store) LockComputer(ctx context.Context, computerID string) (*ComputerLock, error) {
 	if err := s.check(); err != nil {
+		return nil, err
+	}
+	if err := guardComputer(computerID); err != nil {
 		return nil, err
 	}
 	conn, err := s.db.Conn(ctx)
@@ -1418,13 +1626,13 @@ func (s *Store) StuckRowsNeedingOperator(ctx context.Context) ([]Placement, erro
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+placementColumns+` FROM placements p
-		WHERE stuck <> '' OR state = 'recovering'
+		WHERE kind = 'computer' AND (stuck <> '' OR state = 'recovering'
 		OR (state = 'moving' AND NOT EXISTS (
 			SELECT 1 FROM pg_locks l, (SELECT hashtextextended('cold-move:' || p.computer_id, 0) AS k) h
 			WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
 			AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
 			AND l.classid::bigint = ((h.k >> 32) & 4294967295)
-			AND l.objid::bigint = (h.k & 4294967295)))
+			AND l.objid::bigint = (h.k & 4294967295))))
 		ORDER BY computer_id`)
 	if err != nil {
 		return nil, fmt.Errorf("placement: list stuck: %w", err)

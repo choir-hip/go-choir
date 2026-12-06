@@ -127,7 +127,9 @@ func classifyPlacementErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, placement.ErrInvalid), errors.Is(err, placement.ErrStale), errors.Is(err, placement.ErrNotFound):
+	case errors.Is(err, placement.ErrInvalid), errors.Is(err, placement.ErrStale), errors.Is(err, placement.ErrNotFound), errors.Is(err, placement.ErrWrongKind):
+		// A verdict, not an outage: a service id given to a computer path is
+		// refused, never retried as "the database is down".
 		return err
 	}
 	return fmt.Errorf("%w: %v", errPlacementUnavailable, err)
@@ -179,7 +181,11 @@ func NewStorePlacementGate(store *placement.Store, siteID string) *StorePlacemen
 }
 
 func (g *StorePlacementGate) Admit(ctx context.Context, computerID string) (placement.Placement, error) {
-	p, err := g.store.Get(ctx, computerID)
+	// A computer start is never admitted on a service's row: Get reads both kinds.
+	if err := placement.GuardComputer(computerID); err != nil {
+		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: err.Error()}
+	}
+	p, err := g.store.GetComputer(ctx, computerID)
 	switch {
 	case errors.Is(err, placement.ErrNotFound):
 		return placement.Placement{}, &PlacementRefusal{ComputerID: computerID, Reason: "no placement row exists for it, so nothing proves no other site runs it (site " + g.siteID + ")"}
@@ -515,7 +521,7 @@ func installPlacements(ctx context.Context, reg *OwnershipRegistry, gate Placeme
 func (h *Handler) SetPlacements(store *placement.Store, siteID string) {
 	h.placements = store
 	h.placementSiteID = siteID
-	h.placementGet = store.Get
+	h.placementGet = store.GetComputer
 }
 
 // HandlePlacements handles GET /internal/vmctl/placements: every placement
@@ -665,7 +671,7 @@ func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string)
 	}
 	get := h.placementGet
 	if get == nil {
-		get = h.placements.Get
+		get = h.placements.GetComputer
 	}
 	readCtx, cancel := context.WithTimeout(ctx, placementResolveReadBound)
 	defer cancel()

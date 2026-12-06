@@ -275,13 +275,13 @@ func TestFakeServiceStore(t *testing.T) {
 		t.Errorf("a placed service at another site: %v", err)
 	}
 	// Removal tombstones and keeps the epoch; it reports whether it changed a row.
-	if ch, err := s.RemoveService(ctx, "probe"); err != nil || !ch {
+	if ch, err := s.RemoveService(ctx, "probe", 1); err != nil || !ch {
 		t.Fatal(ch, err)
 	}
-	if ch, err := s.RemoveService(ctx, "probe"); err != nil || ch {
+	if ch, err := s.RemoveService(ctx, "probe", 1); err != nil || ch {
 		t.Error("removing a tombstone changes nothing")
 	}
-	if ch, err := s.RemoveService(ctx, "never"); err != nil || ch {
+	if ch, err := s.RemoveService(ctx, "never", 1); err != nil || ch {
 		t.Error("removing an absent row changes nothing")
 	}
 	if list, _ := s.ListServices(ctx, false); len(list) != 0 {
@@ -304,7 +304,7 @@ func TestFakeServiceStore(t *testing.T) {
 		if sc.CodeOf(err) != code {
 			t.Errorf("EnsureService(%q): %v, want %s", bad, err, code)
 		}
-		if _, err := s.RemoveService(ctx, bad); sc.CodeOf(err) != code {
+		if _, err := s.RemoveService(ctx, bad, 1); sc.CodeOf(err) != code {
 			t.Errorf("RemoveService(%q): %v, want %s", bad, err, code)
 		}
 		if _, err := s.ServiceState(ctx, bad); sc.CodeOf(err) != code {
@@ -329,7 +329,7 @@ func TestFakeServiceStore(t *testing.T) {
 	if p5, _, err := s.EnsureService(ctx, "probe", "node-a"); err != nil || p5.ComputerID != "service:probe" || p5.Epoch != 2 {
 		t.Errorf("a computer named like the service must not be the service: %+v %v", p5, err)
 	}
-	if _, err := s.RemoveService(ctx, "computer-1"); err != nil {
+	if _, err := s.RemoveService(ctx, "computer-1", 1); err != nil {
 		t.Error(err)
 	}
 	if rows := s.ComputerRows(); len(rows) != 2 || rows[0].Epoch != 4 || rows[0].State != placement.StatePlaced || rows[1].Epoch != 9 {
@@ -366,7 +366,7 @@ func TestFakeServiceStore(t *testing.T) {
 		t.Errorf("alarm fields not cleared by the append: %+v", st)
 	}
 	// A tombstone and a re-add keep the state: it is keyed by name.
-	if _, err := s.RemoveService(ctx, "probe"); err != nil {
+	if _, err := s.RemoveService(ctx, "probe", 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.EnsureService(ctx, "probe", "node-a"); err != nil {
@@ -432,5 +432,26 @@ func TestSiteRoutesAreTheControllersOwnOperations(t *testing.T) {
 	}
 	if len(found) != want {
 		t.Errorf("the controller registers %d instructed routes, the table lists %d", len(found), want)
+	}
+}
+
+// RemoveService is a compare and swap on the epoch the caller observed: a stale
+// read of a row that was since revived tombstones nothing.
+func TestFakeStoreRemoveServiceIsConditionalOnTheObservedEpoch(t *testing.T) {
+	s := NewFakeServiceStore()
+	ctx := context.Background()
+	s.EnsureService(ctx, "probe", "node-a")
+	if ch, _ := s.RemoveService(ctx, "probe", 7); ch {
+		t.Fatal("another epoch must not tombstone")
+	}
+	if ch, _ := s.RemoveService(ctx, "probe", 1); !ch {
+		t.Fatal("the observed epoch tombstones")
+	}
+	p, _, _ := s.EnsureService(ctx, "probe", "node-a") // revived at 2
+	if ch, _ := s.RemoveService(ctx, "probe", 1); ch {
+		t.Fatal("a stale epoch must not tombstone the revived row")
+	}
+	if rows, _ := s.ListServices(ctx, false); len(rows) != 1 || rows[0].Epoch != p.Epoch || p.Epoch != 2 {
+		t.Fatalf("%+v", rows)
 	}
 }

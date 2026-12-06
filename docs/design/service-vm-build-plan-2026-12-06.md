@@ -709,7 +709,7 @@ func (s *Store) ListServices(ctx context.Context, includeRemoved bool) ([]Placem
 func (s *Store) EnsureService(ctx context.Context, name, siteID string) (p Placement, created bool, err error)
 // RemoveService tombstones a placed row (state 'removed', epoch kept) and
 // reports whether it changed a row; removing a removed or absent row is (false, nil).
-func (s *Store) RemoveService(ctx context.Context, name string) (changed bool, err error)
+func (s *Store) RemoveService(ctx context.Context, name string, observedEpoch int64) (changed bool, err error) // conditional (S5a1 review): `UPDATE ... WHERE kind = 'service' AND state = 'placed' AND epoch = ?`
 // Every existing computer mutator (Ensure, EnsureAll, Move, CompleteMove,
 // SetStuck, BeginMove, Reclaim, Rollback, Remove, BeginHold, ResumeHold,
 // FinishAbandon, LockComputer) begins with guardComputer(id) and returns
@@ -854,6 +854,8 @@ Hours are builder-hours of focused work including tests, not review, CI or deplo
 **Slice 1 is: probe VM on Node A, started by home's instruction, surviving a site controller restart, restarted onto a new image by a deploy that refreshes no computer, held after repeated crashes, with default-nothing reach re-asserted after each restart.** It has no secrets, no reach classes, no operator routes, no mover, no `kept`, no hot reload, and no service on a home host.
 
 ### Slice 1
+
+**As built (station S1, 2026-12-06):** `internal/placement/service_store.go` (the service half of the store) and the schema step `ensureKind` in `store.go` (column, then the CHECK under the schema advisory lock, then `service_state` in the schema text and in the catalog read); `guardComputer` and `placement.GuardComputer`; `ErrWrongKind` and `ErrSiteChangeRefused` are `*servicecontract.Refusal` values, so `errors.Is` and `CodeOf` agree. Differences from the table in I0.10, all stricter: R1 to R3 as written; R4 `Mover.enter` also guards before `begin`; R5 `BindSiteGuest` guards and `ResolveRelayed` returns not found for any row whose kind is not computer; R6's "site retirement" is `EnrollSite`'s re-enrolment (nothing else checks placements), both it and adopt-home name the ids; R7 uses `PlacementsRecoveringScopeSQL` (the marked-recovering constraint, which is not scoped by kind, would refuse to validate if a service row ever sat unmarked in `recovering`: slice 1 writes no such row); readers the table missed: the gate's `Admit`, the operator's `GET .../computers/{id}/move`, and the writer `ReleaseSiteGuests`; the guard is the contract's `CheckComputerID` on the trimmed id (stricter than the CHECK, which ties the lowercase prefix only), and the schema step runs `PlacementsKindPrecheckSQL` first and refuses on a legacy row it would make unaddressable. The CHECK does not forbid a service row in `moving` or with a stuck mark (I0.9 is explicit); the S1 failure list's wording that it does is the older text, and the store never writes either. **Named requirement on S8** (S1 review): the `placements_recovering_marked` constraint is not scoped by kind, so any `recovering` service row S8 writes must carry a stuck mark, or S8 must scope that constraint to computers; an unmarked one would fail the schema step's VALIDATE at every start. Entry: `docs/changes/2026-12-06-placements-carry-a-kind.md`.
 
 | ID | What | Class | Landings | Depends | Hours |
 |---|---|---|---|---|---|

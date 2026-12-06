@@ -58,24 +58,33 @@ func TestSQLAgreesWithTheGoForms(t *testing.T) {
 	}
 }
 
-// TestNothingAppliesTheSQL is the proof that the migration text is not wired:
-// no Go file outside this package names a SQL constant. S1 wires the step and
-// changes this test to expect exactly internal/placement.
-func TestNothingAppliesTheSQL(t *testing.T) {
+// TestOnlyThePlacementSchemaStepAppliesTheSQL: station S1 wired the migration
+// into placement.Store's schema step (internal/placement/store.go), and that
+// file alone names the statements; every one of them, the precheck included, is
+// used there. Tests may name them (sqlpg_test.go in this package does).
+func TestOnlyThePlacementSchemaStepAppliesTheSQL(t *testing.T) {
 	root := filepath.Join("..", "..")
+	const home = "internal/placement/store.go"
 	names := []string{"PlacementsKindColumnSQL", "PlacementsKindConstraintSQL", "PlacementsKindConstraintExistsSQL", "ServiceStateTableSQL", "PlacementsRecoveringScopeSQL", "PlacementsKindPrecheckSQL"}
 	var hits []string
+	found := map[string]bool{}
 	for _, top := range []string{"internal", "cmd"} {
 		_ = filepath.WalkDir(filepath.Join(root, top), func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
 				return nil
 			}
-			if strings.Contains(filepath.ToSlash(p), "internal/servicecontract/") {
+			slash := filepath.ToSlash(p)
+			if strings.Contains(slash, "internal/servicecontract/") {
 				return nil
 			}
 			b, _ := os.ReadFile(p)
 			for _, n := range names {
-				if strings.Contains(string(b), n) {
+				if !strings.Contains(string(b), n) {
+					continue
+				}
+				if strings.HasSuffix(slash, home) {
+					found[n] = true
+				} else if !strings.HasSuffix(slash, "_test.go") {
 					hits = append(hits, p+": "+n)
 				}
 			}
@@ -83,7 +92,12 @@ func TestNothingAppliesTheSQL(t *testing.T) {
 		})
 	}
 	if len(hits) != 0 {
-		t.Errorf("the migration text is referenced outside its package (S1 wires it, and updates this test): %v", hits)
+		t.Errorf("the migration text is referenced outside %s: %v", home, hits)
+	}
+	for _, n := range names {
+		if !found[n] {
+			t.Errorf("%s is not applied by %s", n, home)
+		}
 	}
 }
 

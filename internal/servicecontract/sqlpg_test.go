@@ -2,6 +2,7 @@ package servicecontract_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -29,39 +30,39 @@ func TestPrecheckAndMigrationAgainstPostgres(t *testing.T) {
 		}
 	}
 	// The REAL schema: placement.Store's own DDL, its CHECKs and its seeded home
-	// site. (When S1 wires the migration into EnsureSchema, the steps below that
-	// the schema now does itself are idempotent no-ops, the hostile rows whose
-	// insert the constraint now refuses are skipped, and S1 retargets the
-	// precheck half of this test at the step's refusal.)
-	if err := placement.NewStore(db).EnsureSchema(ctx); err != nil {
+	// site, with S1's kind step wired into EnsureSchema. The legacy state the
+	// step must meet is made by taking its constraint away again.
+	st := placement.NewStore(db)
+	if err := st.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
+	must(`ALTER TABLE placements DROP CONSTRAINT ` + sc.PlacementsKindConstraintName)
 
 	hostile := []string{
-		"u_1:desktop", "vm-abc", "computer-1", "service-probe", "a", "a b", " x", "ſervice:x", "é" + strings.Repeat("a", 90),
+		"u_1:desktop", "vm-abc", "computer-1", "service-probe", "a", "a b", "\u00a0x", "ſervice:x", "é" + strings.Repeat("a", 90),
 		"service:x", "Service:x", "SERVICE:probe", "sErViCe:", " service:x", "x ", " ", "", "a\tb", "a\nb", "a\x01b", "a\x1fb", "a\x7fb",
-		strings.Repeat("é", 49), strings.Repeat("a", 96), "ab cd",
+		strings.Repeat("é", 49), strings.Repeat("a", 96), "ab\u2028cd",
 	}
 	var want []string
 	for _, id := range hostile {
 		if strings.ContainsRune(id, 0) {
 			continue
 		}
-		if err := exec(`INSERT INTO placements (computer_id, site_id, epoch, state, updated_at) VALUES ($1, 'node-b', 1, 'placed', now())`, id); err != nil {
-			if strings.Contains(err.Error(), "placements_kind_form") {
-				continue // S1's constraint is already in the schema and refused it
-			}
-			t.Fatalf("insert %q: %v", id, err)
-		}
+		must(`INSERT INTO placements (computer_id, site_id, epoch, state, updated_at) VALUES ($1, 'node-b', 1, 'placed', now())`, id)
 		if !sc.IsComputerID(id) {
 			want = append(want, id)
 		}
 	}
-	must(sc.PlacementsKindColumnSQL)
-	// Run the precheck repeatedly, deleting what it names, until it is clean:
-	// the union of what it names must be exactly what IsComputerID refuses.
+	// EnsureSchema's step must refuse, naming at most five of the rows
+	// IsComputerID refuses (the same five the precheck returns), and must
+	// refuse again until every one is gone; the union it names is exactly what
+	// IsComputerID refuses, and it rewrites no computer row.
 	var got []string
 	for round := 0; round < 40; round++ {
+		serr := st.EnsureSchema(ctx)
+		if serr == nil {
+			break
+		}
 		rows, err := db.QueryContext(ctx, sc.PlacementsKindPrecheckSQL)
 		if err != nil {
 			t.Fatal(err)
@@ -75,8 +76,13 @@ func TestPrecheckAndMigrationAgainstPostgres(t *testing.T) {
 			batch = append(batch, id)
 		}
 		rows.Close()
-		if len(batch) == 0 {
-			break
+		if len(batch) == 0 || len(batch) > 5 {
+			t.Fatalf("EnsureSchema failed (%v) but the precheck names %d rows", serr, len(batch))
+		}
+		for _, id := range batch {
+			if !strings.Contains(serr.Error(), fmt.Sprintf("%q", id)) {
+				t.Errorf("the refusal does not name %q: %v", id, serr)
+			}
 		}
 		got = append(got, batch...)
 		for _, id := range batch {
@@ -86,8 +92,13 @@ func TestPrecheckAndMigrationAgainstPostgres(t *testing.T) {
 	sort.Strings(got)
 	sort.Strings(want)
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
-		t.Errorf("the precheck names %q but IsComputerID refuses %q", got, want)
+		t.Errorf("the schema step names %q but IsComputerID refuses %q", got, want)
 	}
+	var one int
+	if err := db.QueryRowContext(ctx, sc.PlacementsKindConstraintExistsSQL).Scan(&one); err != nil {
+		t.Fatalf("the schema step did not add the constraint once the table was clean: %v", err)
+	}
+	must(sc.PlacementsKindColumnSQL)
 	// Now the constraint lands, twice (idempotent through the catalog read), and
 	// the remaining computer rows satisfy it.
 	for i := 0; i < 2; i++ {

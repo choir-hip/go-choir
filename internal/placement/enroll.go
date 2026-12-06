@@ -16,8 +16,8 @@ import (
 )
 
 // ErrSiteInUse is an enrolment that would change a site that holds, or is the
-// target of, a computer: its fields change only while no computer is placed on it.
-var ErrSiteInUse = errors.New("placement: the site holds a computer; its enrolment cannot change")
+// target of, a computer or a service: its fields change only while nothing is placed on it.
+var ErrSiteInUse = errors.New("placement: the site holds a computer or a service; its enrolment cannot change")
 
 // SiteEnrollment is what an operator tells home about a site: who it is, the key
 // id its relay signs as (siterelay key-id), where home's vmctl reaches its vmctl,
@@ -219,12 +219,18 @@ func (s *Store) EnrollSite(ctx context.Context, e SiteEnrollment) (site Site, cr
 	if cur.HostKeyID == e.HostKeyID && cur.Endpoint == e.Endpoint && cur.Class == e.Class && cur.Arch == e.Arch && cur.Backend == e.Backend && cur.Capacity == e.Capacity {
 		return cur, false, nil
 	}
+	// EVERY kind counts, on purpose (station S1, R6): a site that has a service
+	// placed on it is in use, and the refusal names it.
 	var held int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM placements WHERE state <> ? AND (site_id = ? OR target_site_id = ?)`, StateRemoved, e.ID, e.ID).Scan(&held); err != nil {
-		return Site{}, false, fmt.Errorf("placement: count computers on %s: %w", e.ID, err)
+		return Site{}, false, fmt.Errorf("placement: count the placements on %s: %w", e.ID, err)
 	}
 	if held > 0 {
-		return Site{}, false, fmt.Errorf("%w: %d computer(s) are placed on or moving to %s", ErrSiteInUse, held, e.ID)
+		ids, err := readIDs(ctx, tx, `SELECT computer_id FROM placements WHERE state <> ? AND (site_id = ? OR target_site_id = ?) ORDER BY computer_id LIMIT 5`, StateRemoved, e.ID, e.ID)
+		if err != nil {
+			return Site{}, false, err
+		}
+		return Site{}, false, fmt.Errorf("%w: %d computer(s) or service(s) are placed on or moving to %s: %s", ErrSiteInUse, held, e.ID, strings.Join(ids, ", "))
 	}
 	site, err = scanSite(tx.QueryRowContext(ctx, `UPDATE sites SET host_key_id = ?, class = ?, arch = ?, backend = ?, capacity = ?, endpoint = ?, epoch = epoch + 1, updated_at = ?
 		WHERE site_id = ? RETURNING `+siteColumns,

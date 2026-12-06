@@ -70,7 +70,12 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("computerID")
 	switch r.Method {
 	case http.MethodGet:
-		p, perr := h.placements.Get(r.Context(), id)
+		// This route reads a computer's placement: a service row is not one.
+		perr := placement.GuardComputer(id)
+		var p placement.Placement
+		if perr == nil {
+			p, perr = h.placements.GetComputer(r.Context(), id)
+		}
 		if perr != nil {
 			writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: perr.Error()})
 			return

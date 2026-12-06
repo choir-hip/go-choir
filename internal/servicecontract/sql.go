@@ -2,12 +2,11 @@ package servicecontract
 
 import "time"
 
-// NOT YET APPLIED. This file is TEXT. No code path executes any statement
-// below: nothing imports this package outside its tests and the fakes of
-// internal/vmctl, and placement.Store.EnsureSchema does not reference it.
-// Station S1 applies it, as one idempotent schema step inside EnsureSchema's
-// advisory-locked transaction (store.go, the 2026-12-05 site_guests lesson:
-// name every table in the catalog read), in the order below:
+// APPLIED by station S1: placement.Store.EnsureSchema (store.go, ensureKind and
+// createSchema) executes the statements below; a test pins that nothing else
+// names them. It does so inside the schema's advisory-locked steps (the
+// 2026-12-05 site_guests lesson: name every table in the catalog read), in the
+// order below:
 //
 //  1. PlacementsKindColumnSQL, tolerating SQLSTATE 42701 as `ddl` does.
 //  2. read PlacementsKindConstraintExistsSQL; only if no row: read

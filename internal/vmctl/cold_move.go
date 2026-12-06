@@ -493,8 +493,18 @@ func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placeme
 			return no(fmt.Errorf("%w: %v", ErrHomeDegraded, err))
 		}
 	}
+	// Trimmed once, here: the in-process mark, the advisory lock and the store all
+	// key on the same id (the store trims every id it is given; before this, a
+	// padded id marked and locked under another key than the bare one, so two acts
+	// on one computer were not excluded).
+	computerID = strings.TrimSpace(computerID)
 	if computerID == "" {
 		return no(errors.New("a computer is required"))
+	}
+	// A service is not moved, held, restarted or refreshed by the computer mover:
+	// refused before the in-process mark and the lock, so nothing is taken.
+	if err := placement.GuardComputer(computerID); err != nil {
+		return no(err)
 	}
 	// The in-process fast path, then the lock that holds across processes: one
 	// act per computer by construction. The lock is a session advisory lock on a
@@ -525,7 +535,7 @@ func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placeme
 		lk.Unlock()
 		m.end(computerID)
 	}
-	p, err := m.Store.Get(ctx, computerID)
+	p, err := m.Store.GetComputer(ctx, computerID)
 	if err != nil {
 		release()
 		return no(fmt.Errorf("read placement: %w", err))
@@ -787,7 +797,7 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 	if err := run.alive(); err != nil {
 		return MoveReceipt{}, err
 	}
-	if cur, err := m.Store.Get(ctx, computerID); err != nil {
+	if cur, err := m.Store.GetComputer(ctx, computerID); err != nil {
 		return MoveReceipt{}, err
 	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
 		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
@@ -887,7 +897,7 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	if err := run.alive(); err != nil {
 		return MoveReceipt{}, err
 	}
-	if cur, err := m.Store.Get(ctx, computerID); err != nil {
+	if cur, err := m.Store.GetComputer(ctx, computerID); err != nil {
 		return MoveReceipt{}, err
 	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
 		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
@@ -1056,7 +1066,7 @@ func (r *moveRun) stopKind(ctx context.Context, step string, err error, kind str
 		return MoveReceipt{}, aerr // the lock is gone: nothing more is written
 	}
 	r.rc.Error = fmt.Sprintf("%s: %v", step, err)
-	if cur, gerr := r.m.Store.Get(ctx, r.c.ComputerID); gerr == nil && cur.Epoch == r.row.Epoch && cur.State == r.row.State {
+	if cur, gerr := r.m.Store.GetComputer(ctx, r.c.ComputerID); gerr == nil && cur.Epoch == r.row.Epoch && cur.State == r.row.State {
 		r.row = cur
 		if serr := r.m.Store.SetStuck(ctx, r.c.ComputerID, cur.Epoch, cur.State, placement.StuckMark(kind, step)); serr != nil {
 			r.m.logf("<3>COLD-MOVE-STUCK computer=%s step=%s could NOT be written to the row (%v): %v", r.c.ComputerID, step, serr, err)
@@ -1075,7 +1085,7 @@ func (r *moveRun) ours(ctx context.Context) error {
 	if err := r.alive(); err != nil {
 		return err
 	}
-	cur, err := r.m.Store.Get(ctx, r.c.ComputerID)
+	cur, err := r.m.Store.GetComputer(ctx, r.c.ComputerID)
 	if err != nil {
 		return err
 	}
@@ -1708,7 +1718,7 @@ func (r *moveRun) expect(ctx context.Context, want placement.Placement) error {
 	if err := r.alive(); err != nil {
 		return err
 	}
-	cur, err := r.m.Store.Get(ctx, r.c.ComputerID)
+	cur, err := r.m.Store.GetComputer(ctx, r.c.ComputerID)
 	if err != nil {
 		return err
 	}

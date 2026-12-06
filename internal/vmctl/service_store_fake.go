@@ -32,6 +32,7 @@ func (s *FakeServiceStore) AddComputerRowForTest(p placement.Placement) {
 	if !sc.IsComputerID(p.ComputerID) {
 		panic("FakeServiceStore.AddComputerRowForTest: not a computer id")
 	}
+	p.Kind = sc.KindComputer // the real table's kind of a computer row
 	s.computers[p.ComputerID] = p
 }
 
@@ -79,7 +80,7 @@ func (s *FakeServiceStore) EnsureService(_ context.Context, name, siteID string)
 	cur, ok := s.rows[name]
 	switch {
 	case !ok:
-		p := placement.Placement{ComputerID: id, SiteID: siteID, Epoch: 1, State: placement.StatePlaced, UpdatedAt: s.Now()}
+		p := placement.Placement{ComputerID: id, SiteID: siteID, Epoch: 1, State: placement.StatePlaced, Kind: sc.KindService, UpdatedAt: s.Now()}
 		s.rows[name] = p
 		return p, true, nil
 	case cur.SiteID != siteID:
@@ -92,14 +93,17 @@ func (s *FakeServiceStore) EnsureService(_ context.Context, name, siteID string)
 	return cur, false, nil
 }
 
-func (s *FakeServiceStore) RemoveService(_ context.Context, name string) (bool, error) {
+func (s *FakeServiceStore) RemoveService(_ context.Context, name string, observedEpoch int64) (bool, error) {
 	if err := sc.CheckStoreName(name); err != nil {
 		return false, err
+	}
+	if observedEpoch <= 0 {
+		return false, sc.Refuse(sc.CodeInvalidLaunch, "RemoveService needs the epoch the caller observed (at least 1), got %d", observedEpoch)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, ok := s.rows[name]
-	if !ok || cur.State == placement.StateRemoved {
+	if !ok || cur.State != placement.StatePlaced || cur.Epoch != observedEpoch {
 		return false, nil
 	}
 	cur.State, cur.UpdatedAt = placement.StateRemoved, s.Now()
@@ -124,6 +128,9 @@ func (s *FakeServiceStore) ServiceState(_ context.Context, name string) (sc.Serv
 func (s *FakeServiceStore) RecordServiceRestart(_ context.Context, name string, at time.Time, window time.Duration, max int) (bool, error) {
 	if err := sc.CheckStoreName(name); err != nil {
 		return false, err
+	}
+	if window <= 0 || max <= 0 {
+		return false, sc.Refuse(sc.CodeInvalidLaunch, "a restart bound needs a positive window and a positive maximum, got %s and %d", window, max)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
