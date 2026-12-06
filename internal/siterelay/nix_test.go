@@ -92,8 +92,8 @@ func TestSeamModuleGivesTheServicesTheIngressAddressFromHomeAddress(t *testing.T
 	if !regexp.MustCompile(`CHOIR_RELAY_INGRESS_IP\s*=\s*cfg\.homeAddress`).MatchString(m) {
 		t.Error("CHOIR_RELAY_INGRESS_IP is not set from cfg.homeAddress")
 	}
-	if strings.Contains(read(t, "nix/node-b.nix"), "CHOIR_RELAY_INGRESS_IP") {
-		t.Error("node-b.nix names the ingress address itself: one option is the source")
+	if strings.Contains(read(t, "nix/node-b.nix")+read(t, "nix/choir-home.nix"), "CHOIR_RELAY_INGRESS_IP") {
+		t.Error("the home names the ingress address itself: one option is the source")
 	}
 }
 
@@ -159,10 +159,10 @@ func TestRelayAddressFilterAdmitsTheGuestPools(t *testing.T) {
 	for _, g := range got {
 		pools = append(pools, g[1])
 	}
-	nb := read(t, "nix/node-b.nix")
+	nb := read(t, "nix/choir-home.nix")
 	for _, p := range pools {
 		if !strings.Contains(nb, `"`+p+` allow"`) {
-			t.Errorf("pool %s is not one node-b.nix's resolver admits for guests", p)
+			t.Errorf("pool %s is not one choir-home.nix's resolver admits for guests", p)
 		}
 	}
 	if len(pools) != 2 {
@@ -214,20 +214,29 @@ func TestSiteMustMoveItsOwnVmctlOffThePortTheRelayTakes(t *testing.T) {
 }
 
 func TestNodeBImportsTheSeamAndNamesNoPeer(t *testing.T) {
-	nb := read(t, "nix/node-b.nix")
-	if !strings.Contains(nb, "./choir-site-seam.nix") || !strings.Contains(nb, "go = choirGo;") {
-		t.Error("node-b.nix does not import the seam with its Go lane")
-	}
+	nb := read(t, "nix/choir-home.nix")
 	code := stripNixComments(nb)
+	if !strings.Contains(code, "./choir-site-seam.nix") || !strings.Contains(code, "go = choirGo;") {
+		t.Error("choir-home.nix does not import the seam with its Go lane")
+	}
+	// Node B gets home, and with it the seam, only by importing the home module:
+	// without the import the host still evaluates and deploys, with no services.
+	if !strings.Contains(stripNixComments(read(t, "nix/node-b.nix")), "./choir-home.nix") {
+		t.Error("node-b.nix does not import ./choir-home.nix: the host would deploy without home's services")
+	}
 	i := strings.Index(code, "choirSeam = {")
 	if i < 0 {
-		t.Fatal("node-b.nix has no choirSeam block")
+		t.Fatal("choir-home.nix has no choirSeam block")
 	}
 	block := code[i : i+strings.Index(code[i:], "\n  };")+5]
 	for _, banned := range []string{"peer", "endpoint", "publicKey", "homeAddress", "siteAddress", "listenPort"} {
 		if strings.Contains(block, banned) {
-			t.Errorf("node-b.nix's choirSeam block names %q: the peer is data on the host", banned)
+			t.Errorf("choir-home.nix's choirSeam block names %q: the peer is data on the host", banned)
 		}
+	}
+	// The machine's own file names no peer either.
+	if host := stripNixComments(read(t, "nix/node-b.nix")); strings.Contains(host, "choirSeam") {
+		t.Error("node-b.nix sets choirSeam: the seam's settings belong to choir-home.nix, and the peer is data on the host")
 	}
 	if !strings.Contains(block, "environment = pgControlEnv;") || !strings.Contains(block, "loadCredential = pgClientCredential;") {
 		t.Error("the ingress must read the control database with the host's own client credential")

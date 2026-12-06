@@ -347,13 +347,13 @@ func TestAppCeremonyAcceptsOnlyTheRelyingPartyOrigin(t *testing.T) {
 // The deployed relying-party list carries the one Android signing identity.
 // Keep the Nix value tied to the canonical record rather than a second literal.
 func TestAndroidOriginMatchesTheDeployedAuthConfig(t *testing.T) {
-	raw, err := os.ReadFile("../../nix/node-b.nix")
+	raw, err := os.ReadFile("../../nix/choir-home.nix")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `"AUTH_RP_ORIGINS=https://choir.news,` + androidOrigin(t) + `"`
 	if !strings.Contains(string(raw), want) {
-		t.Fatalf("nix/node-b.nix does not contain %s", want)
+		t.Fatalf("nix/choir-home.nix does not contain %s", want)
 	}
 }
 

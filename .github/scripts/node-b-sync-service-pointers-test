@@ -141,12 +141,12 @@ chmod +x "${chain[4]}"
 expect_refusal depth "${chain[0]}" "Nix exec wrapper depth exceeded"
 
 # The vmctl unit moved to the site module (station N1): each fact is asserted
-# in the file that owns it, and where node-b.nix supplies a value the module
+# in the file that owns it, and where the home (choir-home.nix) supplies a value the module
 # uses, on both sides, so removing either side fails. The paths can be
 # overridden to prove that (the mutations in the change record).
-node_b_config="${GO_CHOIR_NB_NIX:-$root/nix/node-b.nix}"
+node_b_config="${GO_CHOIR_NB_NIX:-$root/nix/choir-home.nix}"
 site_config="${GO_CHOIR_SITE_NIX:-$root/nix/choir-site.nix}"
-# node-b.nix owns the corpusd port and the URLs of its callers, and the exec wrapper's corpusd URL.
+# the home (nix/choir-home.nix) owns the corpusd port and the URLs of its callers, and the exec wrapper's corpusd URL.
 grep -Fq '"CORPUSD_PORT=8086"' "$node_b_config"
 grep -Fq '"PROXY_CORPUSD_URL=http://127.0.0.1:8086"' "$node_b_config"
 grep -Fq '"VMCTL_CORPUSD_URL=http://127.0.0.1:8086"' "$node_b_config"

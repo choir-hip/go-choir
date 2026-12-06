@@ -240,7 +240,7 @@ func TestAppendReceiptRowWritersAreKnown(t *testing.T) {
 		"internal/bundle/store.go":              "reader",
 		"internal/bundle/follow.go":             "reader",
 		"internal/bundle/bundle.go":             "reader",
-		"nix/node-b.nix":                        "reader: a comment names the table",
+		"nix/choir-home.nix":                    "reader: a comment names the table",
 		"scripts/off-host-restore-drill.sh":     "reader: restore drill reads",
 		"scripts/test-node-b-growth-meter.sh":   "reader: test fixture",
 		"scripts/node-b-growth-meter":           "reader",

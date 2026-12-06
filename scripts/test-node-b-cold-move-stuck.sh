@@ -18,7 +18,7 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/node-b-cold-move-stuck"
-nixfile="$here/../nix/node-b.nix"
+nixfile="$here/../nix/choir-home.nix"
 fail=0
 pass=0
 check() {

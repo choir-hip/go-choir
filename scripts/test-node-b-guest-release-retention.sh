@@ -677,16 +677,17 @@ run_mat "$src" "$d/rel"; rc=$?
 [ $fail -eq $f0 ] && ok "materialize: a missing tool image, a bad slot name or an empty tool-layers leaves no release (exit 0, reason logged); no tool-layers stays schema 1"
 
 fi
-# --- wiring in nix/node-b.nix (text assertions) ---------------------------------------
+# --- wiring in nix/node-b.nix and nix/choir-home.nix (text assertions) ---------------------------------------
 # The lines that make a host run computers live in the site module (station N1)
-# and node-b.nix passes it its values: each fact is checked in the file that
+# and choir-home.nix (the home's side of node-b.nix) passes it its values: each fact is checked in the file that
 # holds it, and the wiring between them on both sides, so removing either side fails.
 nb="${GO_CHOIR_NB_NIX:-$here/../nix/node-b.nix}"
+home="${GO_CHOIR_HOME_NIX:-$here/../nix/choir-home.nix}"
 site="${GO_CHOIR_SITE_NIX:-$here/../nix/choir-site.nix}"
-grep -qE '^\s*snapshotReleaseRetain = (true|false);' "$nb" && ok "nix: snapshotReleaseRetain is a let-binding" || bad "nix: the snapshotReleaseRetain let-binding is missing"
+grep -qE '^\s*snapshotReleaseRetain = (true|false);' "$home" && ok "nix: snapshotReleaseRetain is a let-binding" || bad "nix: the snapshotReleaseRetain let-binding is missing"
 grep -E 'ReadOnlyPaths' "$site" | grep -q 'guest-releases' && ok "nix: vmctl reads guest-releases read-only" || bad "nix: guest-releases is not in vmctl's ReadOnlyPaths"
 # The rules are defined in the module and installed on both hosts: node-b.nix splices the group into its systemd.tmpfiles.rules, and a host that is not home gets them all from the module's own systemd.tmpfiles.rules.
-grep -q 'd /var/lib/go-choir/guest-releases 0755 root root -' "$site" && grep -q 'guestDirs = \[' "$site" && grep -q 'systemd.tmpfiles.rules = lib.concatLists (lib.attrValues tmpfilesRules)' "$site" && grep -qE '^\s*systemd\.tmpfiles\.rules = config\.choirSite\.tmpfilesRules\.guestDirs \+\+ \[' "$nb" && ok "nix: the tmpfiles rule (defined in the module, installed by node-b's rules and by the module on a site)" || bad "nix: the guest-releases tmpfiles rule is not both defined in the module and installed on each host"
+grep -q 'd /var/lib/go-choir/guest-releases 0755 root root -' "$site" && grep -q 'guestDirs = \[' "$site" && grep -q 'systemd.tmpfiles.rules = lib.concatLists (lib.attrValues tmpfilesRules)' "$site" && grep -qE '^\s*systemd\.tmpfiles\.rules = config\.choirSite\.tmpfilesRules\.guestDirs \+\+ config\.choirHome\.extraTmpfilesRules \+\+ config\.choirSite\.tmpfilesRules\.kvm \+\+ \[' "$home" && ok "nix: the tmpfiles rule (defined in the module, installed by the home's rules and by the module on a site)" || bad "nix: the guest-releases tmpfiles rule is not both defined in the module and installed on each host"
 grep -q 'system.activationScripts.go-choir-guest-release' "$site" && grep -q 'deps = \[ "go-choir-guest-release" \]' "$site" && ok "nix: go-choir-guest-image depends on the release snippet" || bad "nix: the guest-image snippet does not depend on go-choir-guest-release"
 grep -q 'systemd.services.go-choir-guest-release-retention' "$nb" && grep -q 'systemd.timers.go-choir-guest-release-retention' "$nb" && ok "nix: the retention oneshot and timer" || bad "nix: the retention unit or timer is missing"
 # The module defines the dedupe and materialize tools and exports them; node-b reads the export.
@@ -696,12 +697,12 @@ grep -qE '^  guestReleaseRetention = pkgs.writeShellScript "go-choir-guest-relea
 
 grep -q 'VM_SNAPSHOT_RELEASE_RETAIN=${if cfg.snapshotReleaseRetain then "on" else "off"}' "$site" && grep -q 'VM_GUEST_RELEASES_DIR=/var/lib/go-choir/guest-releases' "$site" && grep -q 'VM_GUEST_RELEASE_SUPPORT_WINDOW=168h' "$site" && grep -q 'VM_GUEST_RELEASE_LINK=/var/lib/go-choir/guest"' "$site" && ok "nix: vmctl's four release variables follow the one switch" || bad "nix: the vmctl release env lines are missing"
 # The wiring, both sides: node-b passes the three values in, the module uses them.
-awk '/^  choirSite = \{/{f=1} f&&/^    inherit snapshotReleaseRetain guestLayeredComputers guestToolProfile;/{print "wired"; exit} f&&/^  \};/{exit}' "$nb" | grep -q wired && grep -q 'cfg.snapshotReleaseRetain' "$site" && grep -c 'cfg.snapshotReleaseRetain' "$site" | grep -qE '^[3-9]' && grep -q 'cfg.guestLayeredComputers' "$site" && grep -q 'cfg.guestToolProfile' "$site" && ok "nix: node-b passes snapshotReleaseRetain, guestLayeredComputers and guestToolProfile into choirSite, and the module uses each" || bad "nix: node-b.nix does not inherit the three values into choirSite, or the module does not use them"
+awk '/^  choirSite = \{/{f=1} f&&/^    inherit snapshotReleaseRetain guestLayeredComputers guestToolProfile;/{print "wired"; exit} f&&/^  \};/{exit}' "$home" | grep -q wired && grep -q 'cfg.snapshotReleaseRetain' "$site" && grep -c 'cfg.snapshotReleaseRetain' "$site" | grep -qE '^[3-9]' && grep -q 'cfg.guestLayeredComputers' "$site" && grep -q 'cfg.guestToolProfile' "$site" && ok "nix: node-b passes snapshotReleaseRetain, guestLayeredComputers and guestToolProfile into choirSite, and the module uses each" || bad "nix: node-b.nix does not inherit the three values into choirSite, or the module does not use them"
 
 grep -E 'ReadOnlyPaths' "$site" | grep -q 'guest-bases' && grep -q 'd /var/lib/go-choir/guest-bases 0755 root root -' "$site" && ok "nix: guest-bases exists (tmpfiles) and vmctl reads it read-only" || bad "nix: guest-bases is not wired for vmctl"
 
-grep -q 'VM_GUEST_LAYERED_COMPUTERS=' "$site" && grep -q 'VM_GUEST_LAYERED_RELEASE_LINK=/var/lib/go-choir/guest-layered"' "$site" && grep -qE '^\s*guestLayeredComputers = \[ "\*" \];' "$nb" && ok "nix: the layered ring selector names every computer (the S3 flip)" || bad "nix: the layered ring selector is missing or not set to every computer"
-grep -q 'VM_GUEST_TOOL_PROFILE=${cfg.guestToolProfile}' "$site" && grep -q 'VM_GUEST_TOOLS_DIR=/var/lib/go-choir/guest-tools"' "$site" && grep -qE '^\s*guestToolProfile = "toolchain=\*;office=\*;browser=\*;delegate=\*";' "$nb" && grep -qE '^\s*claudeDelegateComputers = ' "$nb" \
+grep -q 'VM_GUEST_LAYERED_COMPUTERS=' "$site" && grep -q 'VM_GUEST_LAYERED_RELEASE_LINK=/var/lib/go-choir/guest-layered"' "$site" && grep -qE '^\s*guestLayeredComputers = \[ "\*" \];' "$home" && ok "nix: the layered ring selector names every computer (the S3 flip)" || bad "nix: the layered ring selector is missing or not set to every computer"
+grep -q 'VM_GUEST_TOOL_PROFILE=${cfg.guestToolProfile}' "$site" && grep -q 'VM_GUEST_TOOLS_DIR=/var/lib/go-choir/guest-tools"' "$site" && grep -qE '^\s*guestToolProfile = "toolchain=\*;office=\*;browser=\*;delegate=\*";' "$home" && grep -qE '^\s*claudeDelegateComputers = ' "$home" \
 	&& grep -E 'ReadOnlyPaths' "$site" | grep -q 'guest-tools' && grep -q 'd /var/lib/go-choir/guest-tools 0755 root root -' "$site" \
 	&& ok "nix: the tool layer profile and guest-tools are wired for vmctl" || bad "nix: the tool layer profile or guest-tools wiring is missing"
 grep -q 'system.activationScripts.go-choir-guest-release-layered' "$site" && grep -q 'guestImageLayered' "$site" && ok "nix: the layered image is a second release and a second link, never the guest link" || bad "nix: the layered release activation is missing"

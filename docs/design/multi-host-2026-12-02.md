@@ -987,7 +987,7 @@ computers again.
 | What | Where | Station |
 | --- | --- | --- |
 | The home site's id is the constant `node-b` | `internal/placement/store.go`, used in the mover, the placement gate, the watcher, the site controller, the proxy | H3 |
-| Home's services are declared only in Node B's file | `nix/node-b.nix` | H4 |
+| Home's services are declared only in Node B's file | `nix/node-b.nix` (moved to `nix/choir-home.nix` on 2026-12-06; Node B's file keeps the machine, and the module still names Node B in places, listed in [the change](../changes/2026-12-06-homes-services-are-a-shared-module.md)) | H4 |
 | The role is fixed when the system is built | `nix/choir-site.nix` (`isHome`) | H5 |
 | The tunnel module refuses a home on nftables, Node A's firewall | `nix/choir-site-seam.nix` | H6 |
 | The deploy job knows only Node B | `.github/scripts/node-b-ci-deploy`, the deploy job | R1, or a deploy freeze over the switch |

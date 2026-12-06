@@ -84,17 +84,24 @@ func TestCapsuleTunnelEnforceConfigFromEnv(t *testing.T) {
 // node-b names the selector (so a reader of the host config sees it) and
 // never selects every computer with it.
 func TestNodeBNamesTheTunnelEnforceSelector(t *testing.T) {
-	raw, err := os.ReadFile("../../nix/node-b.nix")
+	// Both files that declare the host: the home module, and the machine's own
+	// file, where a second assignment would win unseen.
+	home, err := os.ReadFile("../../nix/choir-home.nix")
 	if err != nil {
-		t.Skipf("nix/node-b.nix not readable from the package: %v", err)
+		t.Fatalf("nix/choir-home.nix is not readable from the package: %v", err)
 	}
+	host, err := os.ReadFile("../../nix/node-b.nix")
+	if err != nil {
+		t.Fatalf("nix/node-b.nix is not readable from the package: %v", err)
+	}
+	raw := append(append(home, '\n'), host...)
 	m := regexp.MustCompile(`"VM_CAPSULE_TUNNEL_ENFORCE_ONLY=([^"]*)"`).FindAllStringSubmatch(string(raw), -1)
 	if len(m) != 1 {
-		t.Fatalf("node-b sets VM_CAPSULE_TUNNEL_ENFORCE_ONLY %d times, want once", len(m))
+		t.Fatalf("choir-home.nix and node-b.nix together set VM_CAPSULE_TUNNEL_ENFORCE_ONLY %d times, want once", len(m))
 	}
 	for _, tok := range parseComputerSelector(m[0][1]) {
 		if tok == "*" {
-			t.Fatal(`node-b selects every computer for enforce ("*"); the global flip is the guest image's line`)
+			t.Fatal(`the host configuration selects every computer for enforce ("*"); the global flip is the guest image's line`)
 		}
 	}
 }

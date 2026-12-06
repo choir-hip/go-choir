@@ -370,7 +370,7 @@ func TestResetNeverSendsTheTokenToAnotherPortOrThroughARedirect(t *testing.T) {
 
 // D1: the path the command removes must be the one nix gives the auth service.
 func TestTheCredentialPathIsTheOneNixConfiguresForAuth(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "nix", "node-b.nix"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "nix", "choir-home.nix"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestTheCredentialPathIsTheOneNixConfiguresForAuth(t *testing.T) {
 	dir := regexp.MustCompile(`(?m)^\s*authSigningDir\s*=\s*"([^"]+)";`).FindStringSubmatch(src)
 	set := regexp.MustCompile(`"AUTH_DEMO_CREDENTIAL_FILE=([^"]+)"`).FindStringSubmatch(src)
 	if dir == nil || set == nil {
-		t.Fatal("nix/node-b.nix no longer sets AUTH_DEMO_CREDENTIAL_FILE from authSigningDir; update this test with it")
+		t.Fatal("nix/choir-home.nix no longer sets AUTH_DEMO_CREDENTIAL_FILE from authSigningDir; update this test with it")
 	}
 	got := strings.ReplaceAll(set[1], "${authSigningDir}", dir[1])
 	if strings.Contains(got, "${") {

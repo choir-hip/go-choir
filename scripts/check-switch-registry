@@ -248,7 +248,7 @@ def main():
 
     # --- sources ---
     ci_text = read(os.path.join(root, ".github/workflows/ci.yml")) or ""
-    node = (read(os.path.join(root, "nix/node-b.nix")) or "") + "\n" + (read(os.path.join(root, "nix/choir-site.nix")) or "")
+    node = (read(os.path.join(root, "nix/node-b.nix")) or "") + "\n" + (read(os.path.join(root, "nix/choir-home.nix")) or "") + "\n" + (read(os.path.join(root, "nix/choir-site.nix")) or "")
     guest = read(os.path.join(root, "nix/autoputer-vm.nix")) or ""
     node_found = detect_nix(node, guest=False)
     guest_found = detect_nix(guest, guest=True)
@@ -319,7 +319,7 @@ def main():
     # 1. unregistered
     for name in sorted(node_found):
         if name not in registered_nix:
-            errors.append("unregistered switch in nix/node-b.nix: %s=%s (add an entry to switches/registry.yaml)"
+            errors.append("unregistered switch in nix/node-b.nix or nix/choir-home.nix: %s=%s (add an entry to switches/registry.yaml)"
                           % (name, node_found[name]))
     for name in sorted(guest_found):
         if name not in registered_nix:

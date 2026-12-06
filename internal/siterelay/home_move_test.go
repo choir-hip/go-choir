@@ -171,10 +171,13 @@ func TestSeamModuleCanBindASitesVmctlToTheTunnelAndFenceItToHome(t *testing.T) {
 }
 
 func TestHomeGeneratesItsInstructionKeyAndGivesVmctlOnlyTheCredential(t *testing.T) {
-	nb := stripNixComments(read(t, "nix/node-b.nix"))
+	nb := stripNixComments(read(t, "nix/choir-home.nix"))
 	if !strings.Contains(nb, "mktemp") || !strings.Contains(nb, "FAILED to write ${instructionPublicKeyFile}") {
 		t.Error("the key script writes through a fixed temporary name, or ignores a public half it cannot write")
 	}
+	// The negative half below is asked of the whole host configuration: the
+	// machine's own file could hand vmctl the key path as well.
+	nb = nb + "\n" + stripNixComments(read(t, "nix/node-b.nix"))
 	seam := stripNixComments(read(t, "nix/choir-site-seam.nix"))
 	for _, want := range []string{`VMCTL_TUNNEL_NET = "${cfg.homeAddress}/30"`} {
 		if !strings.Contains(seam, want) {
@@ -188,7 +191,7 @@ func TestHomeGeneratesItsInstructionKeyAndGivesVmctlOnlyTheCredential(t *testing
 		`"choir-instruction-key:${instructionKeyFile}"`,
 	} {
 		if !strings.Contains(nb, want) {
-			t.Errorf("node-b.nix lacks %q", want)
+			t.Errorf("choir-home.nix lacks %q", want)
 		}
 	}
 	if strings.Contains(nb, "VMCTL_SITE_ENDPOINTS") || strings.Contains(nb, "VMCTL_INSTRUCTION_KEY_FILE") {

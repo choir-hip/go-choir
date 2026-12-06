@@ -191,7 +191,7 @@ func TestDigestRetryInterruptedRowInsideTheHourIsNewWorkOutsideItIsNot(t *testin
 }
 
 func TestDigestTimerFiresEveryTenMinutesForTheSlotHour(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "nix", "node-b.nix"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "nix", "choir-home.nix"))
 	if err != nil {
 		t.Fatal(err)
 	}

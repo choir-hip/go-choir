@@ -159,7 +159,8 @@ platform operator's `/api/platform/operator/capacity`. The 2 GiB is what a real
 user's computer takes (owner: 0.5 to 2 GB; the owner's own are 12 to 87 GB). No account is exempt.
 
 Key paths: `internal/vmctl/`, `internal/vmmanager/`, `internal/proxy/`,
-`internal/auth/`, `nix/node-b.nix`, `.github/scripts/node-b-ci-deploy`.
+`internal/auth/`, `nix/choir-home.nix` (home's services; `nix/node-b.nix` is the
+machine), `.github/scripts/node-b-ci-deploy`.
 
 Account deletion (built on `lane/account-delete`, not deployed, 2026-11-24): the
 auth service holds a `account_deletions` record per account that asked, and a
@@ -383,7 +384,7 @@ owner's computer with identity headers it alone sets. The `choir` CLI
 
 Key paths: `internal/proxy/handlers.go`, `internal/apihandler/routes.go`,
 `cmd/choir/commands.go`, `frontend/src/App.svelte`, `internal/maild/`,
-`nix/node-b.nix`.
+`nix/choir-home.nix`.
 
 Not true, though a reader would assume it:
 - There is no web page that shows a run or trace; the routes and `choir
@@ -527,7 +528,7 @@ One line each; source in brackets.
   exact/deck.md`; `mobile/AutoradioLab/radio-runtime.ts`;
   `scripts/check-autoradio-native-boundary` [6].
 - Changing a deploy or the host: `.github/scripts/node-b-ci-deploy` with
-  `internal/vmctl/ring_walk.go`; `nix/node-b.nix`; `docs/computer-
+  `internal/vmctl/ring_walk.go`; `nix/choir-home.nix` and `nix/node-b.nix`; `docs/computer-
   ontology.md` [1].
 - Changing self-development: `docs/design/selfdev-apply-and-revert-
   2026-11-06.md`; `internal/agentcore/freeze_candidate.go`;

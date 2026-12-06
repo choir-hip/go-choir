@@ -130,13 +130,20 @@ func TestCheckpointCadenceConfigFromEnv(t *testing.T) {
 // node-b names the selector once, never selects every computer, a class, or
 // the paper; FP0 names the first computer.
 func TestNodeBNamesTheCheckpointCadenceSelector(t *testing.T) {
-	raw, err := os.ReadFile("../../nix/node-b.nix")
+	// Both files that declare the host: the home module, and the machine's own
+	// file, where a second assignment would win unseen.
+	home, err := os.ReadFile("../../nix/choir-home.nix")
 	if err != nil {
-		t.Skipf("nix/node-b.nix not readable from the package: %v", err)
+		t.Fatalf("nix/choir-home.nix is not readable from the package: %v", err)
 	}
+	host, err := os.ReadFile("../../nix/node-b.nix")
+	if err != nil {
+		t.Fatalf("nix/node-b.nix is not readable from the package: %v", err)
+	}
+	raw := append(append(home, '\n'), host...)
 	m := regexp.MustCompile(`"VM_CHECKPOINT_CADENCE_ONLY=([^"]*)"`).FindAllStringSubmatch(string(raw), -1)
 	if len(m) != 1 {
-		t.Fatalf("node-b sets VM_CHECKPOINT_CADENCE_ONLY %d times, want once", len(m))
+		t.Fatalf("choir-home.nix and node-b.nix together set VM_CHECKPOINT_CADENCE_ONLY %d times, want once", len(m))
 	}
 	// Rings decide reach (docs/design/progressive-delivery-2026-10-26.md,
 	// section 3): R0 is d@e, R1 is class:test. Not "*" yet.

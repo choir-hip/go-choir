@@ -30,7 +30,7 @@ func digestNixBlock(t *testing.T, src, marker string) string {
 	t.Helper()
 	i := strings.Index(src, marker)
 	if i < 0 {
-		t.Fatalf("node-b.nix has no %q", marker)
+		t.Fatalf("choir-home.nix has no %q", marker)
 	}
 	rest := src[i:]
 	// A block ends at the first line that is exactly "  };" (two-space
@@ -43,9 +43,9 @@ func digestNixBlock(t *testing.T, src, marker string) string {
 }
 
 func TestDigestHostUnitDeclaration(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "nix", "node-b.nix"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "nix", "choir-home.nix"))
 	if err != nil {
-		t.Fatalf("read node-b.nix: %v", err)
+		t.Fatalf("read choir-home.nix: %v", err)
 	}
 	src := string(raw)
 

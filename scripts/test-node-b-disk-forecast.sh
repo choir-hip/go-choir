@@ -19,12 +19,12 @@
 #       or count fs.root.* / .excl / .shared
 #   D7  fewer than three days of ledger crashes or is silent
 #   D8  a stale ledger (no reading for over 3 h) is not a warning
-#   D9  the service and timer are not wired in nix/node-b.nix, or the unit
+#   D9  the service and timer are not wired in nix/choir-home.nix, or the unit
 #       lacks idle priority
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/node-b-growth-meter"
-nixfile="$here/../nix/node-b.nix"
+nixfile="$here/../nix/choir-home.nix"
 fail=0; pass=0
 root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
 check() { if eval "$2"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $1"; sed 's/^/    /' "$root/out"; fi; }

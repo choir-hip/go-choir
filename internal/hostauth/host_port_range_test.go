@@ -26,7 +26,7 @@ func TestCredentialPortsNeverInGuestHostPortRange(t *testing.T) {
 	for _, f := range []struct {
 		path     string
 		required bool
-	}{{"nix/choir-site.nix", true}, {"nix/node-b.nix", false}} {
+	}{{"nix/choir-site.nix", true}, {"nix/choir-home.nix", false}, {"nix/node-b.nix", false}} {
 		nix, err := os.ReadFile("../../" + f.path)
 		if err != nil {
 			t.Fatal(err)

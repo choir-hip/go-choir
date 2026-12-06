@@ -26,7 +26,7 @@
 #     2026-11-19.md). This unit has two slots of a short context, the default
 #     CPU weight and no Nice, and sees no passages.
 #
-# Rollback: remove the import in node-b.nix and deploy; /var/lib/go-choir-embedder*
+# Rollback: remove the import in choir-home.nix and deploy; /var/lib/go-choir-embedder*
 # (the 310 MB files) are left in place. corpusd's worker then logs that the
 # embedder is down and backs off; stored vectors stay and searches still run
 # (without the vector half when the query unit is gone). To drop only the query
