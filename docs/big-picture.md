@@ -313,6 +313,34 @@ zero-downtime deploys" is stage 5. The offers are stage 7. "Images in
 articles" is in stage 3. What is new is the order: the docs transform and
 the move to Exact come first, and onboarding is named as the revenue step.
 
+## The order after the Node A move (owner, 2026-12-06 UTC)
+
+The owner's words, said while the move's last pieces were landing: "I want
+to get the infra to a solid state before returning to the app." Then, in
+the order given:
+
+1. **Infrastructure to a solid state**: "running services on node a, db
+   replication, and how to have more resilient and efficient infra that
+   can survive either machine going down."
+2. **The podcast transcription service**, first of the app work because
+   it is infrastructure: "right now we're actually not playing podcasts
+   in auto radio, but I need to get the podcast segments working back."
+3. **Autoradio**: faster to load the radio (keeping the state it last
+   played, caching, working better offline); "our symbolic learning ...
+   at the paper level and the user level"; "a better job of recording and
+   distributing takes".
+4. **Computer use**, which "goes hand in hand with replicating state onto
+   the workstations", driven from the cloud and from the phone.
+5. **The automated comms function**: "read and publish to different
+   social media platforms", by first-party and third-party APIs, computer
+   use, or a mix.
+6. **Android** "at the back of the list".
+
+The lead's reading, not the owner's words: item 1 is stations H1, H0, H2
+and R1 of [the multi-host design](design/multi-host-2026-12-02.md); the
+Mac as a site (A1) belongs with item 4. This order replaces the version
+table above where the two disagree.
+
 ## Designs that already cover parts of this
 
 Read these before writing anything new. Finding the first one late is what
