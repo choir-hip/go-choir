@@ -6,7 +6,11 @@ kind: landing
 p: 0.5
 settle_by: 2026-12-07T10:00Z
 evidence_source: GitHub Actions and both hosts after the deploy - the supervisor commit (service contract station S5a2) reaches main at the lander's first attempt, with no gate or test the change adds or touches failing in the lander's verification or in CI; CI on main green; staging serves it; Node B's five services active; in the ten minutes after home's controller starts it logs no service instruction sent to a site and holds no placement row of kind service; Node A's site controller active with six taps and six VM processes
-status: open
+status: settled
+settled: 2026-12-06T23:40Z
+outcome: true
+brier: 0.25
+evidence: landed at the lander's first attempt as c1b700836, no gate or test failing in its verification; CI on main green, Deploy to Staging succeeded, staging serves it; Node B's five services active; home's controller started 23:25:13 UTC, logged "service catalog: status=unset entries=0" and "service placer: catalog reading is unset: no service action", and by 23:36 had logged no service instruction and held no placement row of kind service; Node A followed to c1b700836, re-adopted six computers, and after the deploy's refresh held six taps and six VM processes with no service call in its log
 ---
 
 The supervisor (S5a2) lands. With no catalog on home it ticks every 30 seconds and does nothing: no placement, no call to a site, and both hosts look the same after the deploy as before.
