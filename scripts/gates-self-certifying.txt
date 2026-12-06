@@ -1,0 +1,19 @@
+# Paths that decide a verdict. scripts/gates --covered-by-lane-run never takes the lane's run for a commit that
+# changes one of them (the run used the changed file, so it cannot vouch for it): such a commit runs every gate
+# locally. One bash pattern per line, matched against `git diff --name-only origin/main...HEAD`; a line that does not
+# start with a dot is relative to the scripts directory (written so, a path named here does not make a developer
+# script a CI input: .github/scripts/ci-impact-classify-test). scripts/gates reads this file from beside itself,
+# which the lander stages from its own checkout, not from the commit being landed. This file is in its own list.
+gates
+gates-*
+lane-run-green
+land
+land-*
+selftest-gates-*
+selftest-lane-run-green
+check-gates-cover-ci
+ci-required-jobs
+.github/ci-required-jobs
+.github/workflows/ci.yml
+.github/scripts/ci-impact-classify
+.github/scripts/ci-docs-like-paths

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# scripts/lane-run-green [--step-ok <job> <step>] [--exact] <lane-or-sha>
+#
+# INVARIANT: any gh failure, partial data or doubt means "not green". This script exits 0 only on a positive,
+# complete proof; every other path exits non-zero, so a caller runs every check instead of skipping one.
+# It never guesses, and nothing but GitHub's answer for exactly this sha stands in for the run.
+#
+# Is there a finished, green GitHub Actions run of exactly this commit, on its lane branch (lane/<name>), for
+# the tree that would land? Exit 0 only then:
+#   - origin/main is in the commit's history (the lane was rebased onto it before the run). Any move of main since
+#     is stale, docs-only or not: the gates and CI jobs read docs, so a docs move can change a verdict.
+#   - the run is a `push` run of this exact sha on a lane/** branch (not lane/land-*), its newest attempt;
+#   - it finished with success, and every job .github/ci-required-jobs names for the change ran and succeeded
+#     (a skipped, neutral or cancelled job is not a pass), read from the paginated jobs API (all pages, and the
+#     count the API states must match what arrived).
+#
+#   0  green
+#   1  not green: no such run, failed/cancelled/neutral, a required job did not succeed, nothing to land
+#   2  the run has not finished yet
+#   3  stale: origin/main is not in the commit's history. Rebase, push, wait for the new run.
+#   4  green, but --step-ok: the named step of the named job is not `success` in the run (skipped counts as not)
+#   5  unknown: gh or git failed, answered with something unreadable or incomplete, or the required jobs could
+#      not be decided
+#
+# --step-ok <job> <step>   after green, also require that step of that job to be `success` in the run (skipped,
+#                   failed and absent are exit 4), AND the run to be on its first attempt: a rerun means an earlier
+#                   attempt failed or was cancelled, and a shortcut built on a run that needed a retry is not taken.
+#                   scripts/gates --covered-by-lane-run asks for the "Landing Gates" job's `Run scripts/gates --ci`.
+# --exact           accepted and ignored (there is no relaxed mode any more).
+# <lane-or-sha> is tried as origin/lane/<arg>, origin/<arg>, then as given (origin first, so a stale local branch
+# of the same name never shadows the pushed lane), after fetching origin main and origin's lane branches.
+# LAND_ACTIONS_GH is the gh command (a test seam, as for scripts/land). It runs in the checkout it is called from.
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+gh=${LAND_ACTIONS_GH:-gh}
+usage="usage: scripts/lane-run-green [--step-ok <job> <step>] [--exact] <lane-or-sha>"
+stepjob=""; stepname=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --exact) shift ;;
+    --step-ok) [ $# -ge 3 ] || { echo "$usage" >&2; exit 5; }; stepjob=$2; stepname=$3; shift 3 ;;
+    -*) echo "$usage" >&2; exit 5 ;;
+    *) break ;;
+  esac
+done
+[ $# = 1 ] || { echo "$usage" >&2; exit 5; }
+arg=$1
+# The repository is the one the caller stands in (scripts/land runs this from a staged copy of itself); the
+# classifier and the required-jobs table come from beside this script: a checkout's scripts/ and .github/, or
+# a lander's flat stage (scripts/land-stage.sh), the same two layouts scripts/land reads.
+cd "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null || { echo "lane-run-green: unknown: not inside a git checkout" >&2; exit 5; }
+if [ -f "$here/.stage-owner" ]; then
+  classifier=$here/ci/ci-impact-classify; table=$here/ci-required-jobs.tsv
+else
+  classifier=$here/../.github/scripts/ci-impact-classify; table=$here/../.github/ci-required-jobs
+fi
+jf=""; ff=""; sf=""; errf=$(mktemp "${TMPDIR:-/tmp}/lrg-err.XXXXXX") || { echo "lane-run-green: unknown: no temp file" >&2; exit 5; }
+trap 'rm -f "$jf" "$ff" "$sf" "$errf"' EXIT
+why_failed() { tail -n1 "$errf" 2>/dev/null | cut -c1-200; }
+unk() { echo "lane-run-green: unknown: $1" >&2; exit 5; }
+
+git fetch -q origin main "+refs/heads/lane/*:refs/remotes/origin/lane/*" 2>"$errf" \
+  || git fetch -q origin main 2>"$errf" || unk "git fetch origin failed (a stale origin/main would mislead): $(why_failed)"
+base=$(git rev-parse --verify -q origin/main^{commit}) || unk "no origin/main"
+sha=""
+for c in "origin/lane/$arg" "origin/$arg" "$arg"; do
+  sha=$(git rev-parse --verify -q "$c^{commit}") && break; sha=""
+done
+[ -n "$sha" ] || { echo "lane-run-green: '$arg' does not resolve to a commit" >&2; exit 1; }
+short=$(git rev-parse --short=10 "$sha")
+
+if [ "$sha" = "$base" ] || git merge-base --is-ancestor "$sha" "$base" 2>/dev/null; then
+  echo "lane-run-green: not green: $short is already on origin/main; nothing to land" >&2; exit 1
+fi
+git merge-base --is-ancestor "$base" "$sha" 2>/dev/null || {
+  echo "lane-run-green: stale: $short does not contain origin/main ($(git rev-parse --short=10 "$base")); rebase the lane onto origin/main, push it, and wait for its new run" >&2; exit 3; }
+
+list=$("$gh" run list --workflow ci.yml --event push --commit "$sha" --limit 30 --json databaseId,headBranch,headSha,status,conclusion,url,event,attempt 2>"$errf") \
+  || unk "gh could not list the runs of $short (not installed, not logged in, or GitHub unreachable): $(why_failed)"
+pick=$(printf '%s' "$list" | python3 -I -c '
+import json, sys
+sha = sys.argv[1]
+try:
+    runs = json.load(sys.stdin)
+    assert isinstance(runs, list)
+except (ValueError, AssertionError):
+    sys.exit(3)
+best = None
+for r in runs:
+    b = r.get("headBranch") or ""
+    if r.get("event") != "push" or not b.startswith("lane/") or b.startswith("lane/land-") or r.get("headSha") != sha:
+        continue
+    key = (r["databaseId"], r.get("attempt") or 1)
+    if best is None or key > best[0]:
+        best = (key, r)
+if best is None:
+    print("none")
+else:
+    r = best[1]
+    print("\t".join([str(r["databaseId"]), r.get("status") or "", r.get("conclusion") or "", r.get("url") or "", r.get("headBranch") or "", str(r.get("attempt") or 1)]))
+' "$sha") || unk "gh answered with something that is not a run list"
+[ "$pick" != none ] || { echo "lane-run-green: not green: no push run of $short on a lane/** branch; push the lane (git push origin <branch>:lane/<name>) and wait" >&2; exit 1; }
+IFS=$'\t' read -r rid st concl url rbranch attempt <<<"$pick"
+case "$rid" in ''|*[!0-9]*) unk "run id '$rid' is not a number" ;; esac
+[ "$st" = completed ] || { echo "lane-run-green: not finished: run $rid on $rbranch is $st: $url" >&2; exit 2; }
+[ "$concl" = success ] || { echo "lane-run-green: not green: run $rid on $rbranch concluded '$concl': $url" >&2; exit 1; }
+
+jf=$(mktemp "${TMPDIR:-/tmp}/lrg-jobs.XXXXXX") || unk "no temp file"
+ff=$(mktemp "${TMPDIR:-/tmp}/lrg-files.XXXXXX") || unk "no temp file"
+sf=$(mktemp "${TMPDIR:-/tmp}/lrg-steps.XXXXXX") || unk "no temp file"
+# All pages of the run's jobs (latest attempt). gh prints one JSON document per page; the count the API states must
+# equal the jobs that arrived, and every job must be of this sha.
+jobsjson=$("$gh" api --paginate "repos/{owner}/{repo}/actions/runs/$rid/jobs?per_page=100&filter=latest" 2>"$errf") \
+  || unk "gh could not read the jobs of run $rid: $(why_failed)"
+printf '%s' "$jobsjson" | python3 -I -c '
+import json, sys
+sha, jobs_out, steps_out = sys.argv[1:4]
+text = sys.stdin.read()
+dec, i, n, jobs, total = json.JSONDecoder(), 0, len(text), [], None
+try:
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        doc, i = dec.raw_decode(text, i)
+        if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), list):
+            sys.exit(3)
+        jobs += doc["jobs"]
+        if isinstance(doc.get("total_count"), int):
+            total = doc["total_count"]
+except ValueError:
+    sys.exit(3)
+if not jobs or (total is not None and total != len(jobs)):
+    sys.exit(4)
+with open(jobs_out, "w") as jo, open(steps_out, "w") as so:
+    for j in jobs:
+        if j.get("head_sha") not in (None, sha):
+            sys.exit(5)
+        name = j.get("name")
+        if not isinstance(name, str) or "\t" in name:
+            sys.exit(3)
+        jo.write("%s\t%s\n" % (name, j.get("conclusion") or ""))
+        for st in j.get("steps") or []:
+            so.write("%s\t%s\t%s\n" % (name, st.get("name"), st.get("conclusion") or ""))
+' "$sha" "$jf" "$sf"
+case $? in
+  0) ;;
+  4) unk "the jobs of run $rid are empty or incomplete (fewer than the API counts)" ;;
+  5) unk "a job of run $rid is of another commit" ;;
+  *) unk "the jobs of run $rid are not readable JSON" ;;
+esac
+git diff --name-only --no-renames "$base" "$sha" >"$ff" 2>/dev/null || unk "git could not list the files the change touches"
+why=$(python3 -I "$here/ci-required-jobs" --classifier "$classifier" --sha "$sha" --jobs "$jf" --table "$table" <"$ff" 2>&1); rc=$?
+case "$rc" in
+  0) ;;
+  1) echo "lane-run-green: not green: run $rid succeeded but is not green for landing: $why" >&2; exit 1 ;;
+  *) unk "run $rid finished but the required jobs could not be decided: $why" ;;
+esac
+if [ -n "$stepjob" ]; then
+  c=$(awk -F'\t' -v j="$stepjob" -v n="$stepname" '$1==j && $2==n {print $3; exit}' "$sf")
+  [ "$attempt" = 1 ] || { echo "lane-run-green: green, but run $rid is attempt $attempt: an earlier attempt failed or was cancelled, and the shortcut takes only a first attempt" >&2; exit 4; }
+  [ "$c" = success ] || { echo "lane-run-green: green, but step '$stepname' of '$stepjob' is ${c:-absent}, not success, in run $rid" >&2; exit 4; }
+fi
+echo "lane-run-green: green: run $rid on $rbranch finished with success and every required job ran, on a commit that contains origin/main ($(git rev-parse --short=10 "$base")): $url"
+exit 0

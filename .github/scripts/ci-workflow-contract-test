@@ -373,4 +373,25 @@ fi
 # Candidates and lanes run the Go lanes under -race, as a pull request does.
 require "$ci" '("$GITHUB_REF_NAME_FULL" == refs/heads/land-verify/* || "$GITHUB_REF_NAME_FULL" == refs/heads/lane/*) && "$GO_SELECTED" == "true" ]]'
 
+# The lane's own run of the landing gates (docs/changes/2026-12-06-a-green-lane-run-stands-for-the-landing-gates.md):
+# one job, on lane pushes only (so it is skipped on main and can never gate a deploy), whose last step is nothing
+# but `scripts/gates --ci`: no pipe, no `||`, no env, no continue-on-error, no other job waits for it.
+gates_segment="$(sed -n '/^  landing-gates:/,/^  [a-z][a-z0-9-]*:$/p' "$ci" | sed '$d')"
+if [[ -z "$gates_segment" ]]; then echo "ci.yml has no landing-gates job" >&2; exit 1; fi
+for pattern in \
+  "    name: Landing Gates" \
+  "    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/')" \
+  "      - name: Run scripts/gates --ci" \
+  "        shell: bash" \
+  "        run: scripts/gates --ci"; do
+  case "$gates_segment" in *"$pattern"*) ;; *) echo "CI workflow contract: the landing-gates job lacks: $pattern" >&2; exit 1 ;; esac
+done
+for bad in 'needs:' 'continue-on-error' '||' 'env:' 'secrets.' 'permissions:' '| '; do
+  case "$gates_segment" in *"$bad"*) echo "CI workflow contract: the landing-gates job must not contain: $bad" >&2; exit 1 ;; esac
+done
+last_run="$(printf '%s\n' "$gates_segment" | grep -c '^        run:')"
+if [[ "$last_run" != 1 ]]; then echo "CI workflow contract: the landing-gates job has $last_run run steps, want exactly 1" >&2; exit 1; fi
+if grep -nE '^    needs:.*landing-gates' "$ci" >/dev/null; then echo "CI workflow contract: a job waits for landing-gates" >&2; exit 1; fi
+if grep -nE 'needs\.landing-gates' "$ci" >/dev/null; then echo "CI workflow contract: something reads landing-gates' result" >&2; exit 1; fi
+
 echo "ci-workflow-contract: all tests passed"

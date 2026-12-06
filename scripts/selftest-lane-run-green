@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Selftest for the lane-run-green script, in a throwaway origin and clone with a fake gh.
+#
+# The invariant under test: any gh failure, partial data or doubt is "not green" (never exit 0), so a caller runs everything. Failure list (written before the code), and the case that covers each:
+#   green run taken for stale main   "stale": origin/main moved past the lane -> exit 3 even though the run is green;
+#                                    a move of main that holds only docs-like paths is stale too (gates and CI jobs
+#                                    read docs, so a docs move can change a verdict): "stale, docs-only move"
+#   failed / cancelled / neutral     "failed run", "cancelled run", "neutral run" -> 1; a required JOB neutral or
+#     run or job is green            cancelled -> 1 ("job neutral", "job cancelled")
+#   a run still going is green       "in progress" -> 2
+#   no run for the sha               "no run" -> 1; a run of an older sha of the lane is not this sha's ("older sha")
+#   a run on main or on a            "run on main only", "run on land-verify only", "run on lane/land-*" -> 1
+#     candidate/transfer ref counts
+#   a pull_request or dispatch run   "run of another event" (pull_request, workflow_dispatch, no event) -> 1
+#     of the same sha counts
+#   success with a required job      "required job skipped" -> 1 (a skipped job is not a pass)
+#     skipped
+#   gh or git failing reads as       "gh fails", "gh answers junk", "jobs fail", "jobs junk", "no jobs",
+#     green or red                   "jobs page missing" (total_count says more than came), "origin unreachable" -> 5
+#   more jobs than one page          "two pages of jobs": the jobs come from the paginated API, all pages
+#   a rerun attempt                  "rerun": the newest attempt counts, both orders
+#   lane named three ways            "by branch", "by lane name", "by sha"; origin first: "a stale local ref shadows
+#                                    origin's lane" resolves the pushed commit, not the local branch
+#   nothing to land                  "already on main" -> 1
+#   newest of several runs wins      "newest run"
+#   --step-ok                        only success counts: skipped, failed, absent -> 4 (the run is green); a rerun
+#                                    (attempt 2 or more) -> 4 (an earlier attempt failed or was cancelled)
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P); root=$(cd "$here/.." && pwd -P)
+export LRG=lane-run-green   # the name is built, not written as a path: a path named here would make the script a CI input (ci-docs-like-paths)
+T=$(mktemp -d "${TMPDIR:-/tmp}/lrg-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+pass=0; failn=0
+ok() { pass=$((pass+1)); echo "  ok   $1"; }
+bad() { failn=$((failn+1)); echo "  FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | sed 's/^/       /'; }
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want: $2" "got:  $3"; fi; }
+G() { git -c user.name=t -c user.email=t@example.com "$@"; }
+
+O=$T/origin.git; W=$T/w
+git init -q --bare -b main "$O" 2>/dev/null || git init -q --bare "$O"
+git clone -q "$O" "$W" 2>/dev/null; cd "$W" || exit 2
+G checkout -q -b main 2>/dev/null
+mkdir -p scripts .github/scripts
+cp "$root/scripts/$LRG" "$root/scripts/ci-required-jobs" scripts/
+cp "$root/.github/scripts/ci-impact-classify" "$root/.github/scripts/ci-docs-like-paths" .github/scripts/
+cp "$root/.github/ci-required-jobs" .github/
+echo base >README.txt; G add -A; G commit -q -m base; G push -q origin main
+export LAND_ACTIONS_GH=$T/fakegh
+# FAKE_RUNS: JSON answering `run list`. `api ... /jobs`: the five jobs a non-go change requires (and FAKE_EXTRA filler
+# jobs), as one document or FAKE_PAGES pages of at most 100; FAKE_SKIP names job-name prefixes (|-separated) that were
+# skipped; FAKE_JOBCONCL "name=conclusion|..." overrides; FAKE_STEP is the classifier step's conclusion (none: absent).
+cat >"$T/fakegh" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  run) [ "$2" = list ] || exit 2
+       [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1; [ "${FAKE_JUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
+       echo "${FAKE_RUNS:-[]}" ;;
+  api) case "$*" in *"/jobs"*) ;; *) exit 2 ;; esac
+       case "$*" in *--paginate*) ;; *) exit 2 ;; esac
+       [ "${FAKE_JOBSFAIL:-0}" = 1 ] && exit 1; [ "${FAKE_JOBSJUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
+       [ "${FAKE_NOJOBS:-0}" = 1 ] && { echo '{"total_count":0,"jobs":[]}'; exit 0; }
+       sha=${FAKE_JOBSHA:-$(git rev-parse HEAD 2>/dev/null)}
+       names=("Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates")
+       for ((i=0;i<${FAKE_EXTRA:-0};i++)); do names+=("filler $i"); done
+       if [ -n "${FAKE_OMIT:-}" ]; then k=(); for n in "${names[@]}"; do [ "$n" = "$FAKE_OMIT" ] || k+=("$n"); done; names=("${k[@]}"); fi
+       docs=()
+       for n in "${names[@]}"; do
+         c=success; IFS='|' read -ra sk <<<"${FAKE_SKIP:-}"
+         for p in "${sk[@]}"; do [ -n "$p" ] && case "$n" in "$p"*) c=skipped ;; esac; done
+         IFS='|' read -ra ov <<<"${FAKE_JOBCONCL:-}"
+         for o in "${ov[@]}"; do [ -n "$o" ] && [ "${o%%=*}" = "$n" ] && c=${o#*=}; done
+         st=""; [ "$n" = "Plan CI Lanes" ] && [ "${FAKE_STEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Test CI classifiers and differential SBOM reuse\",\"conclusion\":\"${FAKE_STEP:-success}\"}]"
+         docs+=("{\"name\":\"$n\",\"head_sha\":\"$sha\",\"conclusion\":\"$c\"$st}")
+       done
+       total=${#docs[@]}; per=${FAKE_PAGES:+100}; per=${per:-1000}
+       k=0; page=1
+       while [ $k -lt $total ]; do
+         chunk=("${docs[@]:$k:$per}"); k=$((k+per))
+         [ "${FAKE_TRUNC:-0}" = 1 ] && [ $page -gt 1 ] && break
+         printf '{"total_count":%s,"jobs":[%s]}\n' "$total" "$(IFS=,; echo "${chunk[*]}")"; page=$((page+1))
+       done ;;
+  *) exit 2 ;;
+esac
+FAKE
+chmod +x "$T/fakegh"
+run_json() { # id branch sha status conclusion [event [attempt]]
+  printf '{"databaseId":%s,"headBranch":"%s","headSha":"%s","status":"%s","conclusion":"%s","event":"%s","attempt":%s,"url":"https://example/runs/%s"}' "$1" "$2" "$3" "$4" "$5" "${6:-push}" "${7:-1}" "$1"; }
+lrg() { out=$(cd "$W" && scripts/$LRG "$@" 2>&1); rc=$?; }
+newlane() { # name: a lane on top of origin/main with a non-doc change
+  git fetch -q origin main; G checkout -q -b "$1" origin/main; mkdir -p misc; echo "$1" >"misc/touch-$1"; G add -A; G commit -q -m "lane $1"
+  G push -q origin "$1:refs/heads/lane/$1"; LSHA=$(git rev-parse HEAD); G checkout -q main; }
+
+echo "lane-run-green"
+newlane a
+export FAKE_JOBSHA=$LSHA
+export FAKE_RUNS="[$(run_json 101 lane/a "$LSHA" completed success)]"
+lrg lane/a; expect "green (by branch)" 0 $rc
+case "$out" in *"green: run 101"*) ok "green names the run";; *) bad "green names the run" "$out";; esac
+lrg a; expect "green (by lane name)" 0 $rc
+lrg "$LSHA"; expect "green (by sha)" 0 $rc
+lrg --exact a; expect "--exact is a no-op alias" 0 $rc
+
+export FAKE_RUNS="[$(run_json 102 lane/a "$LSHA" completed failure)]"
+lrg a; expect "failed run" 1 $rc
+export FAKE_RUNS="[$(run_json 102 lane/a "$LSHA" completed cancelled)]"
+lrg a; expect "cancelled run" 1 $rc
+export FAKE_RUNS="[$(run_json 102 lane/a "$LSHA" completed neutral)]"
+lrg a; expect "neutral run" 1 $rc
+export FAKE_RUNS="[$(run_json 103 lane/a "$LSHA" in_progress "")]"
+lrg a; expect "in progress" 2 $rc
+export FAKE_RUNS="[]"
+lrg a; expect "no run" 1 $rc
+export FAKE_RUNS="[$(run_json 104 lane/a "0000000000000000000000000000000000000001" completed success)]"
+lrg a; expect "older sha" 1 $rc
+for b in main land-verify/x-1-2 lane/land-abc; do
+  export FAKE_RUNS="[$(run_json 105 "$b" "$LSHA" completed success)]"
+  lrg a; expect "run on $b only" 1 $rc
+done
+for ev in pull_request workflow_dispatch schedule; do
+  export FAKE_RUNS="[$(run_json 106 lane/a "$LSHA" completed success "$ev")]"
+  lrg a; expect "run of another event ($ev)" 1 $rc
+done
+export FAKE_RUNS="[$(run_json 106 lane/a "$LSHA" completed success | sed 's/"event":"push",//')]"
+lrg a; expect "run of another event (no event field)" 1 $rc
+export FAKE_RUNS="[$(run_json 101 lane/a "$LSHA" completed success)]"
+FAKE_SKIP="Vocabulary Gates" lrg a; expect "required job skipped" 1 $rc
+case "$out" in *"Vocabulary Gates"*) ok "the skipped job is named";; *) bad "the skipped job is named" "$out";; esac
+FAKE_OMIT="Heresy Detector" lrg a; expect "a required job absent from the run" 1 $rc
+FAKE_JOBCONCL="Heresy Detector=neutral" lrg a; expect "job neutral" 1 $rc
+FAKE_JOBCONCL="Heresy Detector=cancelled" lrg a; expect "job cancelled" 1 $rc
+FAKE_EXTRA=150 FAKE_PAGES=1 lrg a; expect "two pages of jobs" 0 $rc
+FAKE_EXTRA=150 FAKE_PAGES=1 FAKE_TRUNC=1 lrg a; expect "jobs page missing (total_count says more than came)" 5 $rc
+FAKE_EXTRA=150 FAKE_PAGES=1 FAKE_JOBCONCL="filler 140=failure" lrg a; expect "a job nothing requires failing on page two does not make the run red" 0 $rc
+export FAKE_RUNS="[$(run_json 110 lane/a "$LSHA" completed failure 'push' 1),$(run_json 110 lane/a "$LSHA" completed success push 2)]"
+lrg a; expect "rerun: the newest attempt (green) counts" 0 $rc
+export FAKE_RUNS="[$(run_json 110 lane/a "$LSHA" completed success push 1),$(run_json 110 lane/a "$LSHA" completed failure push 2)]"
+lrg a; expect "rerun: the newest attempt (red) counts" 1 $rc
+export FAKE_RUNS="[$(run_json 110 lane/a "$LSHA" completed failure),$(run_json 111 lane/a "$LSHA" completed success)]"
+lrg a; expect "newest run: green over an older failure" 0 $rc
+export FAKE_RUNS="[$(run_json 110 lane/a "$LSHA" completed success),$(run_json 111 lane/a "$LSHA" completed failure)]"
+lrg a; expect "newest run: failure over an older green" 1 $rc
+export FAKE_RUNS="[$(run_json 101 lane/a "$LSHA" completed success)]"
+# the invariant: doubt is never green
+for v in FAKE_LISTFAIL FAKE_JUNK FAKE_JOBSFAIL FAKE_JOBSJUNK FAKE_NOJOBS; do
+  env "$v=1" bash -c 'cd "$1" && scripts/$LRG a' _ "$W" >/dev/null 2>&1; rc=$?
+  expect "$v: exit 5" 5 $rc
+done
+FAKE_JOBSHA=0000000000000000000000000000000000000002 lrg a; expect "a job of another sha" 5 $rc
+lrg nosuchlane; expect "unresolvable lane" 1 $rc
+lrg; expect "no argument" 5 $rc
+
+# origin first: a stale local branch of the same name must not shadow origin's lane
+git fetch -q origin main; G checkout -q -b h origin/main; mkdir -p misc; echo h >misc/touch-h; G add -A; G commit -q -m "lane h"; G push -q origin h:refs/heads/lane/h; HSHA=$(git rev-parse HEAD)
+G checkout -q -B h origin/main 2>/dev/null; G checkout -q main   # local h is origin/main itself: shadowing, and "already on main"
+export FAKE_JOBSHA=$HSHA FAKE_RUNS="[$(run_json 130 lane/h "$HSHA" completed success)]"
+lrg h; expect "a stale local ref shadows origin's lane: origin's is judged" 0 $rc
+export FAKE_JOBSHA=$LSHA
+
+# main moves: the green run is for a tree that no longer is the one that would land
+git fetch -q origin main; G checkout -q -b mover origin/main; mkdir -p misc; echo m >misc/mover; G add -A; G commit -q -m mover; G push -q origin mover:main; G checkout -q main; G merge -q --ff-only origin/main
+export FAKE_RUNS="[$(run_json 101 lane/a "$LSHA" completed success)]"
+lrg a; expect "stale" 3 $rc
+case "$out" in *stale*rebase*) ok "stale says to rebase";; *) bad "stale says to rebase" "$out";; esac
+# a docs-only movement is stale too
+newlane c; CSHA=$LSHA; export FAKE_JOBSHA=$CSHA FAKE_RUNS="[$(run_json 200 lane/c "$CSHA" completed success)]"
+lrg c; expect "before a docs move" 0 $rc
+git fetch -q origin main; G checkout -q -b dm origin/main; mkdir -p docs; echo d >docs/other.md; G add -A; G commit -q -m docs; G push -q origin dm:main; G checkout -q main; G merge -q --ff-only origin/main
+lrg c; expect "stale, docs-only move" 3 $rc
+lrg --exact c; expect "stale, docs-only move (--exact)" 3 $rc
+# the rebased lane with its own green run is green again
+G checkout -q c; G rebase -q origin/main; G push -q -f origin c:refs/heads/lane/c; NSHA=$(git rev-parse HEAD); G checkout -q main
+export FAKE_JOBSHA=$NSHA FAKE_RUNS="[$(run_json 210 lane/c "$NSHA" completed success)]"
+lrg c; expect "rebased lane with its own run" 0 $rc
+export FAKE_RUNS="[$(run_json 200 lane/c "$CSHA" completed success)]"
+lrg c; expect "rebased lane, only the old run" 1 $rc
+
+# --step-ok: only success counts
+export FAKE_RUNS="[$(run_json 210 lane/c "$NSHA" completed success)]"
+S=(--step-ok "Plan CI Lanes" "Test CI classifiers and differential SBOM reuse")
+lrg "${S[@]}" c; expect "step-ok: step succeeded" 0 $rc
+FAKE_RUNS="[$(run_json 210 lane/c "$NSHA" completed success push 2)]" lrg "${S[@]}" c; expect "step-ok: attempt 2 is not taken" 4 $rc
+FAKE_RUNS="[$(run_json 210 lane/c "$NSHA" completed success push 2)]" lrg c; expect "attempt 2 is still green without --step-ok" 0 $rc
+FAKE_STEP=skipped lrg "${S[@]}" c; expect "step-ok: step skipped is not success" 4 $rc
+FAKE_STEP=failure lrg "${S[@]}" c; expect "step-ok: step failed" 4 $rc
+FAKE_STEP=none lrg "${S[@]}" c; expect "step-ok: step absent" 4 $rc
+FAKE_SKIP="Vocabulary Gates" lrg "${S[@]}" c; expect "step-ok: a run that is not green is 1, not 4" 1 $rc
+
+# landed
+G checkout -q -b g origin/main; echo g >misc/touch-g; G add -A; G commit -q -m "lane g"; G push -q origin g:refs/heads/lane/g; G push -q origin g:main; G checkout -q main
+lrg g; expect "already on main" 1 $rc
+# origin gone
+mv "$O" "$O.gone"; lrg a; expect "origin unreachable" 5 $rc; mv "$O.gone" "$O"
+
+echo "lane-run-green: $pass passed, $failn failed"
+[ "$failn" = 0 ]
