@@ -169,6 +169,9 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/quiesce", s.handle("quiesce", http.MethodPost, s.quiesce))
 	mux.HandleFunc("/internal/site/checksum", s.handle("checksum", http.MethodPost, s.checksum))
 	mux.HandleFunc("/internal/site/image/read", s.handle("image_read", http.MethodGet, s.imageRead))
+	mux.HandleFunc("/internal/site/image/read-live", s.handle("image_read_live", http.MethodGet, s.imageReadLive))
+	mux.HandleFunc("/internal/site/image/digests", s.handle("image_digests", http.MethodGet, s.imageDigests))
+	mux.HandleFunc("/internal/site/image/write-blocks", s.handle("image_write_blocks", http.MethodPut, s.imageWriteBlocks))
 	mux.HandleFunc("/internal/site/image/received", s.handle("image_received", http.MethodGet, s.imageReceived))
 	mux.HandleFunc("/internal/site/image/write", s.handle("image_write", http.MethodPut, s.imageWrite))
 	mux.HandleFunc("/internal/site/image/finish", s.handle("image_finish", http.MethodPost, s.imageFinish))
@@ -378,6 +381,71 @@ func (s *SiteController) imageRead(w http.ResponseWriter, r *http.Request, in Si
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	_, _ = w.Write(data)
+}
+
+// imageReadLive is imageRead for a computer that still runs (the warm copy):
+// the bytes may be torn and are only a head start.
+func (s *SiteController) imageReadLive(w http.ResponseWriter, r *http.Request, in SiteInstruction, _ []byte) {
+	off, ok1 := queryInt(r, "offset")
+	n, ok2 := queryInt(r, "length")
+	if !ok1 || !ok2 || n == 0 || n > MoveChunkSize {
+		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "offset and length (at most one chunk) are required"})
+		return
+	}
+	data, hole, length, err := s.hc.ReadChunkLive(r.URL.Query().Get("vm_id"), in.ComputerID, in.PlacementEpoch, off, int(n))
+	if err != nil {
+		reply(w, err)
+		return
+	}
+	w.Header().Set("X-Chunk-Length", strconv.Itoa(length))
+	if hole {
+		w.Header().Set("X-Chunk-Hole", "1")
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(data)
+}
+
+// imageDigests answers the digests of each 64 KiB block of a range, 32 bytes
+// each, as raw bytes. incoming=1 asks about the incoming file of image_epoch and
+// size; live=1 allows the live image of a computer that runs.
+func (s *SiteController) imageDigests(w http.ResponseWriter, r *http.Request, in SiteInstruction, _ []byte) {
+	q := r.URL.Query()
+	imageEpoch, ok1 := queryInt(r, "image_epoch")
+	size, ok2 := queryInt(r, "size")
+	off, ok3 := queryInt(r, "offset")
+	length, ok4 := queryInt(r, "length")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "image_epoch, size, offset and length are required"})
+		return
+	}
+	out, err := s.hc.BlockDigests(q.Get("vm_id"), in.ComputerID, in.PlacementEpoch, q.Get("incoming") == "1", imageEpoch, size, off, length, q.Get("live") == "1")
+	if err != nil {
+		reply(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(out)
+}
+
+// imageWriteBlocks rewrites blocks of a complete incoming image; the body is
+// records of an 8-byte big-endian offset, a 4-byte big-endian length and the
+// data (decodeBlockWrites). The body limit is the chunk limit of every route.
+func (s *SiteController) imageWriteBlocks(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
+	size, ok := queryInt(r, "size")
+	if !ok {
+		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: "size is required"})
+		return
+	}
+	blocks, err := decodeBlockWrites(body)
+	if err != nil {
+		writeVMCTLJSON(w, http.StatusBadRequest, vmctlErrorResponse{Error: err.Error()})
+		return
+	}
+	if err := s.hc.WriteBlocks(r.URL.Query().Get("vm_id"), in.ComputerID, in.PlacementEpoch, size, blocks); err != nil {
+		reply(w, err)
+		return
+	}
+	writeVMCTLJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *SiteController) imageReceived(w http.ResponseWriter, r *http.Request, in SiteInstruction, _ []byte) {

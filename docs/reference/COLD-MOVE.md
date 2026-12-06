@@ -169,8 +169,8 @@ key is needed for a move.
 
 ### Routes a site's vmctl serves on the tunnel address
 
-Each is `file:line` of this lane. (A thirteenth, `/internal/site/forward/`, carries
-no instruction: it is the signed forward above and starts, stops and writes nothing.) `internal/vmctl/site_mode.go:160-171`: the twelve
+Each is `file:line` of this lane. (A seventeenth, `/internal/site/forward/`, carries
+no instruction: it is the signed forward above and starts, stops and writes nothing.) `internal/vmctl/site_mode.go:160-171`: the sixteen
 `/internal/site/*` routes, each wrapped by `handle` (`site_mode.go:180-196`), which
 runs the signed-instruction verifier before any work (method, then
 `Verifier.Verify`); with no home key installed every one refuses.
@@ -256,7 +256,8 @@ Check (all of them):
   (one above the epoch you recorded; the swap does not bump it again);
 - the receipt: `tape_head_before` and `tape_head_after`, `image_sha256_source`
   equal to `image_sha256_target`, `epoch_before`, `epoch_moving`, `epoch_final`,
-  `steps` with a timing each, `paused_millis`;
+  `steps` with a timing each, `paused_millis`, `down_millis` (see
+  [the warm copy](#the-warm-copy));
 - through choir.news, as the drill account: a page loads, a turn runs, a model
   call answers, the head advances with the new epoch in its receipt, no
   obligation closed as "interrupted by a restart";
@@ -265,6 +266,56 @@ Check (all of them):
 
 **If it stops.** The answer says which step; the row says `stuck`. Read it, then
 decide (next section). Nothing here undoes anything.
+
+## The warm copy
+
+A move used to copy the whole image with the computer stopped: about five to six
+minutes for 32 GiB, and fifteen to twenty for the largest image. Now, when both ends
+can do it, the image is copied to the target **while the computer still runs** on
+the source, and after the hold only the 64 KiB blocks that differ are sent.
+
+What it does, in order:
+
+1. Before the hold, a step `warm` copies the image from the running computer to the
+   target (pass 1, in order, from where the target already is), then up to three
+   passes that compare each 256 MiB of the source's image with the target's file by
+   the digest of every 64 KiB block and rewrite only the blocks that differ. It
+   stops early when a pass rewrote less than 1 percent of the image, or under 256 MiB.
+2. After the hold (the computer stopped, the image aside), the copy step makes one
+   more such pass with the source at rest, then asks the target to verify the whole
+   file against the source's checksum, as for every copy.
+
+**It can only save time.** What the warm step reads from a running computer may be
+torn, so nothing it writes is believed. The target accepts an image only by
+`FinishImage`, which hashes the whole incoming file against the checksum taken after
+the hold. If that says the file is wrong, the target has thrown it away, and the
+mover copies the whole image the old way once and finishes again; only a second
+mismatch stops the move, with the same error as before. A failure inside the warm step
+never fails the move: the step records why it stopped and the move goes on cold.
+
+**When it is skipped.** First, a digest call of one block, which can have no effect, asks each end whether it knows the routes; an older end means no byte is copied early. It is not run (and no `warm` step is recorded) when either end
+is on a version without it (home's own host and this version of a site both have it);
+it is recorded as `skipped` when a site answers that it does not know the routes
+(`ErrWarmUnsupported`), when the computer is not running on the source, or when the
+target already holds an image of this move's epoch. It is never run by a resume: a
+move resumed after the hold, or one that never wrote its row, goes on cold.
+
+**What it touches.** The three routes are `GET /internal/site/image/read-live`,
+`GET /internal/site/image/digests` and `PUT /internal/site/image/write-blocks`, signed
+like the others. The target is instructed at the move's epoch (the row's epoch plus
+one) *before* the row says moving, so its high-water mark for the computer rises to
+that epoch early; the preflight therefore names the same epoch, so a try that was
+refused or abandoned before the hold can be made again. While the step runs the row
+reads `holding@hold` and `/health` counts it in `cold_move_stuck`; a warm step can take
+as long as a cold copy used to.
+
+**Reading it in a receipt.** The `warm` step sits between `preflight` and `hold`; its
+`detail` is, per pass, the bytes copied and the seconds: `pass 1: N bytes, S s;
+delta 1: N bytes, S s; ...`, or why it stopped or was skipped. The `copy` step's detail
+ends with `delta pass after the hold rewrote N bytes in S s` (the work left for the time the computer is
+down), and says `the warm copy did not verify, so the whole image was copied again` if
+the cold repeat was needed. `down_millis` is the time from the start of the `hold`
+step to the end of the `start` step: how long the computer did not run.
 
 ## The relayed identity: bind, release, and the stuck-move alert
 

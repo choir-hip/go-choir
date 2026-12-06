@@ -30,6 +30,7 @@ type LocalEndpoint struct {
 // ErrStartedNotRecorded: the computer started, and the record of it could not be
 // saved. The mover treats the target as running.
 var _ MoveEndpoint = (*LocalEndpoint)(nil)
+var _ warmEndpoint = (*LocalEndpoint)(nil)
 
 // NewLocalEndpoint returns home's host as an endpoint over home's ONE
 // HostController (NewHomeHostController). Whoever starts a moving computer on
@@ -86,6 +87,20 @@ func (e *LocalEndpoint) Checksum(ctx context.Context, c MoveComputer, epoch int6
 
 func (e *LocalEndpoint) ReadChunk(ctx context.Context, c MoveComputer, epoch, off int64, n int) ([]byte, bool, int, error) {
 	return e.hc.ReadChunk(c.VMID, c.ComputerID, epoch, off, n)
+}
+
+// The warm copy's three calls (cold_move_warm.go): a call into the same
+// HostController.
+func (e *LocalEndpoint) ReadChunkLive(ctx context.Context, c MoveComputer, epoch, off int64, n int) ([]byte, bool, int, error) {
+	return e.hc.ReadChunkLive(c.VMID, c.ComputerID, epoch, off, n)
+}
+
+func (e *LocalEndpoint) BlockDigests(ctx context.Context, c MoveComputer, epoch int64, incoming bool, imageEpoch, size, off, length int64, live bool) ([]byte, error) {
+	return e.hc.BlockDigests(c.VMID, c.ComputerID, epoch, incoming, imageEpoch, size, off, length, live)
+}
+
+func (e *LocalEndpoint) WriteBlocks(ctx context.Context, c MoveComputer, epoch, size int64, blocks []BlockWrite) error {
+	return e.hc.WriteBlocks(c.VMID, c.ComputerID, epoch, size, blocks)
 }
 
 func (e *LocalEndpoint) ImageReceived(ctx context.Context, c MoveComputer, epoch, size int64) (int64, error) {

@@ -772,6 +772,67 @@ func (h *HostController) ReadChunk(vmID, computerID string, epoch, off int64, n 
 	return
 }
 
+// ReadChunkLive is ReadChunk without the proof that the VM is down: the warm
+// copy reads the image of a computer that still runs. The bytes may be torn (the
+// guest writes while they are read) and are only ever a head start: the copy is
+// accepted only on the checksum taken after the hold. Read-only.
+func (h *HostController) ReadChunkLive(vmID, computerID string, epoch, off int64, n int) (data []byte, hole bool, length int, err error) {
+	release, err := h.op(vmID, computerID, epoch, false)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	defer release()
+	data, hole, length, e := h.images.ReadChunk(vmID, off, n)
+	if e != nil {
+		return nil, false, 0, hErr(http.StatusConflict, e, "")
+	}
+	return data, hole, length, nil
+}
+
+// BlockDigests is the digest of each 64 KiB block of a range of the image. The
+// incoming file is only read with the VM proven down on this host; the live
+// image too, unless live is true (the warm copy hashes a running computer's
+// image, which may be torn; it is a head start only).
+func (h *HostController) BlockDigests(vmID, computerID string, epoch int64, incoming bool, imageEpoch, size, off, length int64, live bool) (out []byte, err error) {
+	fn := func() error {
+		var e error
+		out, e = h.images.BlockDigests(vmID, incoming, imageEpoch, size, off, length)
+		return warmErr(e)
+	}
+	if !incoming && live {
+		release, err := h.op(vmID, computerID, epoch, false)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		err = fn()
+		return out, err
+	}
+	err = h.atRest(vmID, computerID, epoch, false, fn)
+	return
+}
+
+// WriteBlocks rewrites blocks of a complete incoming image (HostController
+// WriteChunk's proof and epoch rule).
+func (h *HostController) WriteBlocks(vmID, computerID string, epoch, size int64, blocks []BlockWrite) error {
+	return h.atRest(vmID, computerID, epoch, true, func() error {
+		return warmErr(h.images.WriteBlocks(vmID, epoch, size, blocks))
+	})
+}
+
+// warmErr maps a store's refusal to the status a site answers: a bad range is a
+// 400, any other refusal a 409. Never a 404: that is how a site that does not
+// know the routes answers, and the client reads it as that.
+func warmErr(e error) error {
+	switch {
+	case e == nil:
+		return nil
+	case errors.Is(e, errWarmRange):
+		return hErr(http.StatusBadRequest, e, "")
+	}
+	return hErr(http.StatusConflict, e, "")
+}
+
 func (h *HostController) Received(vmID, computerID string, epoch, size int64) (n int64, err error) {
 	release, err := h.op(vmID, computerID, epoch, false)
 	if err != nil {

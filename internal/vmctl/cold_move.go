@@ -41,6 +41,8 @@ import (
 // The row is the only authority. The steps:
 //
 //	preflight   target active, room, release, fence ready (no row change)
+//	warm        (only when both ends can: the image is copied while the computer
+//	            still runs, a head start that never fails the move; not in MoveSteps)
 //	hold        ONE host operation on the source under its gate: stop, prove down, the
 //	            floor, the image aside (HostController.QuiesceAndHold)
 //	checksum    two equal samples of the image checksum and the tape head
@@ -55,6 +57,7 @@ import (
 //	receipt     a report, never state
 const (
 	StepPreflight  = "preflight"
+	StepWarm       = "warm"
 	StepHold       = "hold"
 	StepChecksum   = "checksum"
 	StepMarkMoving = "mark_moving"
@@ -68,7 +71,9 @@ const (
 	StepReceipt    = "receipt"
 )
 
-// MoveSteps lists the steps in order.
+// MoveSteps lists the steps in order. StepWarm is not in it: it is recorded only
+// for a move whose two ends can do the warm copy, never ends a move, and is not
+// a place a move stops at or resumes from.
 var MoveSteps = []string{StepPreflight, StepHold, StepChecksum, StepMarkMoving, StepRouteLag, StepCopy, StepStart, StepVerify, StepBind, StepComplete, StepSupersede, StepReceipt}
 
 var (
@@ -202,6 +207,10 @@ type MoveReceipt struct {
 	// PausedMillis is from the row saying moving to the row saying placed on the
 	// target: how long the proxy held.
 	PausedMillis int64 `json:"paused_millis,omitempty"`
+	// DownMillis is from the start of the hold step to the end of the start
+	// step: how long the computer was not running. Zero for an act that did not
+	// make the hold itself (a resume of a move already holding).
+	DownMillis int64 `json:"down_millis,omitempty"`
 }
 
 // ReceiptSink keeps the report of a move.
@@ -358,6 +367,11 @@ type moveRun struct {
 	// startRelease, on a refresh in place, is the release the restart names
 	// (the site refuses a start for a release it does not hold).
 	startRelease string
+	// holdStartedAt is when this act began its hold step (zero if it did not).
+	holdStartedAt time.Time
+	// warmed is set once the warm copy has written a byte to the target: the
+	// incoming file may then hold torn blocks and is made equal by a delta pass.
+	warmed bool
 }
 
 func newMoveID() string {
@@ -1122,7 +1136,13 @@ func (r *moveRun) prepare(ctx context.Context) error {
 			return "", err
 		}
 		r.req.GuestRelease = rel
-		res, err := r.dst.Preflight(ctx, r.c, p.Epoch, PreflightNeed{VMID: r.c.VMID, DiskBytes: srcImage.Size, MemMiB: r.c.MachineMemSizeMib, GuestRelease: rel})
+		// Invariant: every instruction to the target in a move names the MOVING
+		// epoch (the row's epoch plus one), because a warm copy raises its mark to
+		// that epoch before the row says moving. The instruction names the epoch the move will use on the target
+		// (the moving epoch, one above the row's): a warm copy of an earlier
+		// try, even one a busy refusal ended, raised the target's high-water
+		// mark to it, and a preflight below the mark is refused as stale.
+		res, err := r.dst.Preflight(ctx, r.c, p.Epoch+1, PreflightNeed{VMID: r.c.VMID, DiskBytes: srcImage.Size, MemMiB: r.c.MachineMemSizeMib, GuestRelease: rel})
 		if err != nil {
 			return "", fmt.Errorf("target preflight: %w", err)
 		}
@@ -1155,9 +1175,16 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 	m := r.m
 	p := r.row
 
+	// warm: the image is copied while the computer still runs. It never fails
+	// the move (see cold_move_warm.go); only a lost lock or a test's crash ends it.
+	if err := r.warmPhase(ctx, p); err != nil {
+		return r.stop(ctx, StepWarm, err)
+	}
+
 	// hold: the intent first (a crash after it leaves a row that says what to
 	// look for), then ONE host operation under the source's gate.
 	if err := r.step(StepHold, func() (string, error) {
+		began := m.now()
 		// A computer about to be stopped on a site is released from its address FIRST:
 		// a release that fails leaves it running and unbound (fails closed), where a
 		// release after the stop could leave an address the site may hand to a
@@ -1186,6 +1213,12 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 			return "", err
 		}
 		r.rc.ImageBytes = img.Size
+		// The time down counts from a hold this act made. An image the source
+		// already held aside (a resume of a move that held and stopped) was
+		// stopped by an earlier act, and its time is not known here.
+		if img.Moved != p.Epoch+1 {
+			r.holdStartedAt = began
+		}
 		return "", nil
 	}); err != nil {
 		if errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrRowChanged) {
@@ -1297,6 +1330,9 @@ func (r *moveRun) forward(ctx context.Context) (MoveReceipt, error) {
 	if err := r.step(StepStart, func() (string, error) { return r.startTarget(ctx, p) }); err != nil {
 		return r.stopBind(ctx, StepStart, err)
 	}
+	if !r.holdStartedAt.IsZero() {
+		r.rc.DownMillis = m.now().Sub(r.holdStartedAt).Milliseconds()
+	}
 	if err := r.ours(ctx); err != nil {
 		return MoveReceipt{}, err
 	}
@@ -1404,21 +1440,78 @@ func (r *moveRun) copyImage(ctx context.Context, epoch, size int64) (string, err
 		return "", errors.New("the source image changed after the hold")
 	}
 	resumed := have
+	// torn: the target's file may hold bytes read from a computer that was running,
+	// by this act or by an earlier one (the incoming file outlives an act): any
+	// bytes already there when the copy starts, or any this act's warm step wrote.
+	// A plain cold copy that starts at 0 is not torn and fails at once on a mismatch.
+	torn := r.warmed || have > 0
+	if err := r.copyFrom(ctx, epoch, size, have); err != nil {
+		return "", err
+	}
+	if err := r.ours(ctx); err != nil {
+		return "", err
+	}
+	// The warm copy's last pass: with the source at rest, the target's file (a
+	// head start made while the computer ran, or a complete one from an earlier
+	// act) is made equal to the source's held image, block by block. FinishImage
+	// below is the only thing that accepts it.
+	detail := fmt.Sprintf("%d bytes, resumed from %d", size, resumed)
+	sw, dw, warmOK := r.warmPair()
+	if warmOK && torn {
+		started := r.m.now()
+		n, err := r.deltaAtRest(ctx, sw, dw, epoch, size)
+		if err != nil {
+			// Not an error of the move: the file may hold blocks that differ, and
+			// FinishImage says so; a mismatch is then repaired by one cold copy.
+			detail += fmt.Sprintf("; delta pass after the hold stopped after %d bytes: %v", n, err)
+		} else {
+			detail += fmt.Sprintf("; delta pass after the hold rewrote %d bytes in %.1f s", n, r.m.now().Sub(started).Seconds())
+		}
+		if err := r.ours(ctx); err != nil {
+			return "", err
+		}
+	}
+	err = r.dst.FinishImage(ctx, r.c, epoch, size, r.rc.ImageSHA256Source)
+	if err != nil && torn && errors.Is(err, ErrChecksumMismatch) {
+		// The target discarded its incoming file. The warm copy may only save
+		// time: copy the whole image the cold way, once, and finish again.
+		r.m.logf("the warm copy of %s did not verify; copying the whole image cold", r.c.ComputerID)
+		detail += "; the warm copy did not verify, so the whole image was copied again"
+		have, err = r.dst.ImageReceived(ctx, r.c, epoch, size)
+		if err != nil {
+			return "", fmt.Errorf("target image state: %w", err)
+		}
+		if err := r.copyFrom(ctx, epoch, size, have); err != nil {
+			return "", err
+		}
+		if err := r.ours(ctx); err != nil {
+			return "", err
+		}
+		err = r.dst.FinishImage(ctx, r.c, epoch, size, r.rc.ImageSHA256Source)
+	}
+	if err != nil {
+		return "", err
+	}
+	return detail, nil
+}
+
+// copyFrom copies the source's image, at rest, from off to the end, in chunks.
+func (r *moveRun) copyFrom(ctx context.Context, epoch, size, from int64) error {
 	lastLog := r.m.now()
-	for off := have; off < size; {
+	for off := from; off < size; {
 		n := MoveChunkSize
 		if rest := size - off; rest < int64(n) {
 			n = int(rest)
 		}
 		data, hole, length, err := r.src.ReadChunk(ctx, r.c, epoch, off, n)
 		if err != nil {
-			return "", fmt.Errorf("read source at %d: %w", off, err)
+			return fmt.Errorf("read source at %d: %w", off, err)
 		}
 		if length <= 0 {
-			return "", fmt.Errorf("source image ends at %d, expected %d bytes", off, size)
+			return fmt.Errorf("source image ends at %d, expected %d bytes", off, size)
 		}
 		if err := r.dst.WriteChunk(ctx, r.c, epoch, size, off, data, hole, int64(length)); err != nil {
-			return "", fmt.Errorf("write target at %d: %w", off, err)
+			return fmt.Errorf("write target at %d: %w", off, err)
 		}
 		off += int64(length)
 		if r.m.now().Sub(lastLog) > 10*time.Second {
@@ -1426,13 +1519,7 @@ func (r *moveRun) copyImage(ctx context.Context, epoch, size int64) (string, err
 			lastLog = r.m.now()
 		}
 	}
-	if err := r.ours(ctx); err != nil {
-		return "", err
-	}
-	if err := r.dst.FinishImage(ctx, r.c, epoch, size, r.rc.ImageSHA256Source); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%d bytes, resumed from %d", size, resumed), nil
+	return nil
 }
 
 // startTarget cold boots the computer on the target at the row's epoch, only on a

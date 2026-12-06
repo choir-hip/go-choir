@@ -233,6 +233,80 @@ func (c *SiteClient) ReadChunk(ctx context.Context, mc MoveComputer, epoch, off 
 	return raw, false, length, nil
 }
 
+// ErrWarmUnsupported: the site does not know the warm copy's routes (it runs an
+// older version). The move goes on cold.
+var ErrWarmUnsupported = errors.New("the site does not know the warm copy's routes")
+
+// warmStatus turns a site's non-OK answer into an error; a 404 is a site that
+// does not know the route (the warm routes answer 400, 409 or 5xx for every
+// refusal of their own, and never 404).
+func warmStatus(status int, raw []byte) error {
+	if status == http.StatusNotFound {
+		return ErrWarmUnsupported
+	}
+	return siteError(status, raw)
+}
+
+// ReadChunkLive reads the image of a computer that still runs there: a head
+// start for the warm copy, never trusted.
+func (c *SiteClient) ReadChunkLive(ctx context.Context, mc MoveComputer, epoch, off int64, n int) ([]byte, bool, int, error) {
+	q := url.Values{"vm_id": {mc.VMID}, "offset": {strconv.FormatInt(off, 10)}, "length": {strconv.Itoa(n)}}
+	status, h, raw, err := c.do(ctx, "image_read_live", http.MethodGet, "/internal/site/image/read-live", q, mc, epoch, nil)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	if status != http.StatusOK {
+		return nil, false, 0, warmStatus(status, raw)
+	}
+	length, err := strconv.Atoi(h.Get("X-Chunk-Length"))
+	if err != nil {
+		return nil, false, 0, errors.New("site sent a chunk with no length")
+	}
+	if h.Get("X-Chunk-Hole") == "1" {
+		return nil, true, length, nil
+	}
+	if len(raw) != length {
+		return nil, false, 0, fmt.Errorf("site sent %d bytes, said %d", len(raw), length)
+	}
+	return raw, false, length, nil
+}
+
+// BlockDigests asks the site for the digest of each 64 KiB block of a range.
+func (c *SiteClient) BlockDigests(ctx context.Context, mc MoveComputer, epoch int64, incoming bool, imageEpoch, size, off, length int64, live bool) ([]byte, error) {
+	q := url.Values{"vm_id": {mc.VMID}, "image_epoch": {strconv.FormatInt(imageEpoch, 10)}, "size": {strconv.FormatInt(size, 10)},
+		"offset": {strconv.FormatInt(off, 10)}, "length": {strconv.FormatInt(length, 10)}}
+	if incoming {
+		q.Set("incoming", "1")
+	}
+	if live {
+		q.Set("live", "1")
+	}
+	status, _, raw, err := c.do(ctx, "image_digests", http.MethodGet, "/internal/site/image/digests", q, mc, epoch, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, warmStatus(status, raw)
+	}
+	if int64(len(raw)) != blockCount(length)*32 {
+		return nil, fmt.Errorf("site sent %d bytes of digests for %d bytes of image", len(raw), length)
+	}
+	return raw, nil
+}
+
+// WriteBlocks rewrites blocks of the complete incoming image on the site.
+func (c *SiteClient) WriteBlocks(ctx context.Context, mc MoveComputer, epoch, size int64, blocks []BlockWrite) error {
+	q := url.Values{"vm_id": {mc.VMID}, "size": {strconv.FormatInt(size, 10)}}
+	status, _, raw, err := c.do(ctx, "image_write_blocks", http.MethodPut, "/internal/site/image/write-blocks", q, mc, epoch, encodeBlockWrites(blocks))
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return warmStatus(status, raw)
+	}
+	return nil
+}
+
 func (c *SiteClient) ImageReceived(ctx context.Context, mc MoveComputer, epoch, size int64) (int64, error) {
 	var out struct {
 		Received int64 `json:"received"`
