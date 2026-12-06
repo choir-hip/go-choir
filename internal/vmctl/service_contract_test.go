@@ -46,6 +46,11 @@ import (
 // registers now. S2a adds "S2a", S2b adds "S2b" (and S8 never in slice 1).
 var landedStations = map[string]bool{}
 
+// registeredStations is the set of stations whose ROUTES are registered. S2a
+// registers all four service routes as typed refusals although the table marks
+// three of them "S2b"; that does not make S2b landed (landedStations).
+var registeredStations = map[string]bool{"S2a": true, "S2b": true}
+
 type recordingMux struct{ patterns map[string]http.HandlerFunc }
 
 func (m *recordingMux) HandleFunc(p string, h http.HandlerFunc) {
@@ -65,7 +70,7 @@ func TestSiteRouteTableMatchesTheRegisteredRoutes(t *testing.T) {
 
 	want := map[string]sc.SiteRoute{}
 	for _, r := range sc.SiteRoutes {
-		if r.Station == "" || landedStations[r.Station] {
+		if r.Station == "" || registeredStations[r.Station] {
 			want[r.Pattern] = r
 		}
 	}
@@ -380,7 +385,7 @@ func TestFakeServiceStore(t *testing.T) {
 // The table's operation names, methods and patterns are the controller's own:
 // read from the source of RegisterSiteRoutes (mux.HandleFunc(pattern,
 // s.handle(op, method, fn))), so a typo or a drift on either side fails here.
-// S2a, which edits that function, keeps this test passing (landedStations).
+// S2a, which edits that function, keeps this test passing (registeredStations).
 func TestSiteRoutesAreTheControllersOwnOperations(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "site_mode.go", nil, 0)
 	if err != nil {
@@ -421,7 +426,7 @@ func TestSiteRoutesAreTheControllersOwnOperations(t *testing.T) {
 	})
 	want := 0
 	for _, r := range sc.SiteRoutes {
-		if r.Station != "" && !landedStations[r.Station] {
+		if r.Station != "" && !registeredStations[r.Station] {
 			continue
 		}
 		want++

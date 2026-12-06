@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 )
 
@@ -186,6 +187,13 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/stop-for-restart", s.handle("stop_for_restart", http.MethodPost, s.stopForRestart))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
+	// The service family (build plan S2a): registered and verified like any
+	// instruction, and answered with the typed "not implemented in this build"
+	// refusal. Nothing starts. S2b makes them real.
+	mux.HandleFunc("/internal/site/service/status", s.handle("service_status", http.MethodGet, s.serviceNotBuilt))
+	mux.HandleFunc("/internal/site/service/start", s.handle("service_start", http.MethodPost, s.serviceNotBuilt))
+	mux.HandleFunc("/internal/site/service/stop", s.handle("service_stop", http.MethodPost, s.serviceNotBuilt))
+	mux.HandleFunc("/internal/site/service/restart", s.handle("service_restart", http.MethodPost, s.serviceNotBuilt))
 	// Not an instruction: the signed forward of a browser's request for a
 	// computer that runs here (site_forward.go).
 	mux.HandleFunc(siteforward.Prefix+"/", s.forward)
@@ -214,6 +222,15 @@ func (s *SiteController) handle(op, method string, fn siteHandler) func(http.Res
 			writeVMCTLJSON(w, ierr.Status, vmctlErrorResponse{Error: ierr.Reason, Code: ierr.Code})
 			return
 		}
+		// THE choke point of the kind fence (I0.4): the operation must be in the
+		// route table, and its kind must be the kind of the principal's form. It
+		// runs on a verified instruction and before anything reads the computer
+		// or a VM id, and before any handler. A refusal changes nothing.
+		if err := sc.CheckOpKind(op, in.ComputerID); err != nil {
+			log.Printf("vmctl: site %s refused %s: %v", s.cfg.SiteID, clipID(op), err)
+			writeRefusal(w, err)
+			return
+		}
 		// An instruction behind what this site has obeyed for the computer is
 		// a stale one (a replay of an old move, a delayed message): refused.
 		if s.hc.behind(in.ComputerID, in.PlacementEpoch) {
@@ -224,11 +241,57 @@ func (s *SiteController) handle(op, method string, fn siteHandler) func(http.Res
 	}
 }
 
+// serviceNotBuilt is the handler of the four service routes in this build. It
+// runs the contract's request checks in their frozen order (CheckOpKind has
+// run in handle; then the body's CheckInstruction, then Validate; the signed id
+// is the only source of the service's name) and then answers the typed
+// "not implemented in this build" refusal. Nothing is read of a VM and nothing
+// is written.
+func (s *SiteController) serviceNotBuilt(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
+	var err error
+	switch r.URL.Path {
+	case "/internal/site/service/start":
+		var spec sc.ServiceStartSpec
+		if err = sc.DecodeStrict(body, &spec); err == nil {
+			if err = spec.CheckInstruction(in.ComputerID); err == nil {
+				err = spec.Validate()
+			}
+		}
+	case "/internal/site/service/stop":
+		var req sc.ServiceStopRequest
+		if err = sc.DecodeStrict(body, &req); err == nil {
+			if err = req.CheckInstruction(in.ComputerID); err == nil {
+				err = req.Validate()
+			}
+		}
+	case "/internal/site/service/restart":
+		var req sc.ServiceRestartRequest
+		if err = sc.DecodeStrict(body, &req); err == nil {
+			if err = req.CheckInstruction(in.ComputerID); err == nil {
+				err = req.Validate()
+			}
+		}
+	case "/internal/site/service/status":
+		var name string
+		if name, err = sc.ServiceStatusQuery(r.URL.RawQuery); err == nil {
+			var id string
+			if id, err = sc.ServiceID(name); err == nil && id != in.ComputerID {
+				err = sc.Refuse(sc.CodePrincipalVMMismatch, "the query's name is not the signed instruction's service")
+			}
+		}
+	}
+	if err != nil {
+		writeRefusal(w, err)
+		return
+	}
+	writeRefusal(w, sc.Refuse(sc.CodeWrongKind, "%s", servicesNotBuilt))
+}
+
 // reply writes the error of a host operation with the status it carries.
 func reply(w http.ResponseWriter, err error) {
 	var he *hostError
 	if errors.As(err, &he) {
-		code := ""
+		code := he.Code
 		if errors.Is(he, ErrComputerBusy) {
 			code = CodeBusy
 		}
@@ -254,7 +317,7 @@ func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteI
 		reply(w, err)
 		return
 	}
-	st := s.hc.Status(vmID)
+	st := s.hc.StatusFor(vmID, in.ComputerID)
 	st.Site = s.cfg.SiteID
 	st.StoppedAt = s.hc.StopFloorOf(in.ComputerID)
 	if s.cfg.LaunchRelease != nil {
@@ -330,7 +393,7 @@ func (s *SiteController) stop(w http.ResponseWriter, r *http.Request, in SiteIns
 		reply(w, err)
 		return
 	}
-	st := s.hc.Status(req.VMID)
+	st := s.hc.StatusFor(req.VMID, in.ComputerID)
 	st.Site = s.cfg.SiteID
 	writeVMCTLJSON(w, http.StatusOK, st)
 }
@@ -346,7 +409,7 @@ func (s *SiteController) stopForRestart(w http.ResponseWriter, r *http.Request, 
 		reply(w, err)
 		return
 	}
-	st := s.hc.Status(req.VMID)
+	st := s.hc.StatusFor(req.VMID, in.ComputerID)
 	st.Site = s.cfg.SiteID
 	writeVMCTLJSON(w, http.StatusOK, st)
 }
@@ -511,7 +574,7 @@ func (s *SiteController) supersede(w http.ResponseWriter, r *http.Request, in Si
 		reply(w, err)
 		return
 	}
-	st := s.hc.Status(req.VMID)
+	st := s.hc.StatusFor(req.VMID, in.ComputerID)
 	st.Site = s.cfg.SiteID
 	writeVMCTLJSON(w, http.StatusOK, st)
 }
@@ -572,7 +635,7 @@ func (s *SiteController) start(w http.ResponseWriter, r *http.Request, in SiteIn
 		reply(w, err)
 		return
 	}
-	st := s.hc.Status(c.VMID)
+	st := s.hc.StatusFor(c.VMID, in.ComputerID)
 	st.Site = s.cfg.SiteID
 	writeVMCTLJSON(w, http.StatusOK, st)
 }

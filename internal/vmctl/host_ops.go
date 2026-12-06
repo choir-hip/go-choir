@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
 
 // The one host-side implementation (station M5, rule 1 of
@@ -49,6 +51,8 @@ type hostError struct {
 	Status int
 	Msg    string
 	Err    error
+	// Code is a typed refusal code (servicecontract.Code*), or "".
+	Code string
 }
 
 func (e *hostError) Error() string {
@@ -78,6 +82,11 @@ type siteVMRecord struct {
 	// manager forgets it for a guest it re-adopts after this controller
 	// restarts; the record keeps it so the status can still say it.
 	GuestRelease string `json:"guest_release,omitempty"`
+	// Kind is "computer" or "service" (build plan I0.7.7). A record written
+	// before the service VM kind has none, and an empty kind MEANS computer; a
+	// record whose kind, VM id and key do not agree fails closed for that VM
+	// only (recordKind).
+	Kind string `json:"kind,omitempty"`
 }
 
 type siteState struct {
@@ -243,6 +252,16 @@ func (g *vmGate) unlockExcl() {
 // refused if a stop left a floor at or above that epoch, or if the VM's image is
 // aside. The returned end is called when the spawn is over.
 func (h *HostController) BeginOrdinaryStart(vmID string, admit func() (computerID string, epoch int64, err error)) (func(), error) {
+	// What the VM id alone decides is decided before the admission is asked, so a
+	// refused ordinary start spends no admission and changes nothing: the name
+	// rule (the one Start and every route apply, so the ordinary start cannot
+	// admit what Start then refuses) and the service-like prefix.
+	if err := ValidVMID(vmID); err != nil {
+		return nil, hErr(http.StatusBadRequest, err, "")
+	}
+	if HasServiceVMPrefix(vmID) {
+		return nil, refusalErr(sc.Refuse(sc.CodeWrongKind, "the ordinary start is for computers only"))
+	}
 	g := h.gate(vmID)
 	if err := g.beginStart(); err != nil {
 		return nil, err
@@ -258,6 +277,18 @@ func (h *HostController) BeginOrdinaryStart(vmID string, admit func() (computerI
 	computerID, epoch, err := admit()
 	if err != nil {
 		return nil, err
+	}
+	// The principal is learned from the admission: a service principal is refused
+	// outright, whatever the pair (the matching pair included), because Start
+	// would write a computer's record over a service's. This path does not reach
+	// bind, so it is fenced here.
+	if sc.IsServiceID(computerID) || HasServicePrincipalPrefix(computerID) {
+		return nil, refusalErr(sc.Refuse(sc.CodeWrongKind, "the ordinary start is for computers only"))
+	}
+	if computerID != "" {
+		if err := checkVMID(computerID, vmID); err != nil {
+			return nil, refusalErr(err)
+		}
 	}
 	if err := h.checkStartable(vmID, computerID, epoch, false, false); err != nil {
 		return nil, err
@@ -363,9 +394,31 @@ func (h *HostController) op(vmID, computerID string, epoch int64, raise bool) (r
 	return release, nil
 }
 
+// bind is the ONE funnel every route that reaches a VM's directory, record or
+// process goes through (Touch, op, Start): it is where the id-to-VM fence of the
+// service VM kind is enforced (build plan I0.1, S2a). In order: the pure
+// CheckPrincipalVM (a service id only with its derived VM id; a computer never
+// with a service VM id), then the record of this VM id, which must be
+// consistent (recordKind: fail closed for this VM only) and of the kind of the
+// caller's id, then first-binder-wins.
 func (h *HostController) bind(vmID, computerID string) error {
+	if err := checkVMID(computerID, vmID); err != nil {
+		return refusalErr(err)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if rec := h.st.VMs[vmID]; rec != nil {
+		kind, err := recordKind(vmID, rec)
+		if err != nil {
+			log.Printf("vmctl: host %s: the record of VM %q is inconsistent (%v): every operation on it is refused", h.siteLabel(), clipID(vmID), err)
+			return refusalErr(sc.Refuse(sc.CodeWrongKind, "the record of this VM is inconsistent: it fails closed"))
+		}
+		// Defence in depth: with checkVMID and recordKind passed this cannot
+		// differ today; it keeps the rule if either is relaxed.
+		if kind != sc.KindOfID(computerID) {
+			return refusalErr(sc.Refuse(sc.CodeWrongKind, "this VM is a %s, the operation is for a %s", kind, sc.KindOfID(computerID)))
+		}
+	}
 	owner, bound := h.st.Bound[vmID]
 	if bound && owner != computerID {
 		return hErr(http.StatusForbidden, nil, "the VM id belongs to another computer on this host")
@@ -516,12 +569,22 @@ func (h *HostController) stopVM(vmID string) error {
 
 // Status is what the host says of a VM.
 func (h *HostController) Status(vmID string) EndpointStatus {
+	return h.statusOf(vmID, "", false)
+}
+
+// statusOf is Status; with forPrincipal it also sets the principal's kind and
+// the epoch this host obeys for it, read under the same lock as the record.
+func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) EndpointStatus {
 	st := EndpointStatus{}
 	if info, err := h.images.Info(vmID); err == nil {
 		st.Image = info
 	}
 	h.mu.Lock()
 	rec := h.st.VMs[vmID]
+	if forPrincipal {
+		st.Kind = sc.KindOfID(computerID)
+		st.ObeyedEpoch = h.st.Epochs[computerID]
+	}
 	h.mu.Unlock()
 	if rec != nil {
 		st.BootEpoch = rec.BootEpoch
@@ -920,6 +983,14 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 	if _, err := h.images.vmDir(c.VMID); err != nil {
 		return hErr(http.StatusBadRequest, err, "")
 	}
+	// Start is the computer's start: it writes a computer record, never over a
+	// service's, whatever pair it is given.
+	if err := checkVMID(c.ComputerID, c.VMID); err != nil {
+		return refusalErr(err)
+	}
+	if sc.IsServiceID(c.ComputerID) {
+		return refusalErr(sc.Refuse(sc.CodeWrongKind, "the computer start is for computers only"))
+	}
 	g := h.gate(c.VMID)
 	if err := g.beginStart(); err != nil {
 		return hErr(http.StatusConflict, err, "")
@@ -956,7 +1027,7 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 	}
 	h.mu.Lock()
 	prev := h.st.VMs[c.VMID]
-	h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, PlacementEpoch: spec.PlacementEpoch, BootEpoch: spec.BootEpoch, Phase: "starting"}
+	h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, Kind: sc.KindComputer, PlacementEpoch: spec.PlacementEpoch, BootEpoch: spec.BootEpoch, Phase: "starting"}
 	err := h.saveLocked()
 	if err != nil {
 		h.restoreRecordLocked(c.VMID, prev)
@@ -973,13 +1044,13 @@ func (h *HostController) Start(spec StartSpec, boot func() (*VMInstanceInfo, err
 		h.mu.Lock()
 		var held *bootEpochHeld
 		if errors.As(err, &held) {
-			h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: held.Held, Phase: "stopped"}
+			h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, Kind: sc.KindComputer, BootEpoch: held.Held, Phase: "stopped"}
 		} else {
 			h.restoreRecordLocked(c.VMID, prev)
 			// The boot epoch was reserved by the attempt and is spent: the next
 			// try (an operator's resume) must use a higher one.
 			if r := h.st.VMs[c.VMID]; r == nil {
-				h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, BootEpoch: spec.BootEpoch, Phase: "stopped"}
+				h.st.VMs[c.VMID] = &siteVMRecord{ComputerID: c.ComputerID, VMID: c.VMID, Kind: sc.KindComputer, BootEpoch: spec.BootEpoch, Phase: "stopped"}
 			} else if r.BootEpoch < spec.BootEpoch {
 				r.BootEpoch = spec.BootEpoch
 			}
@@ -1057,6 +1128,20 @@ func (h *HostController) Reconcile() []string {
 	h.mu.Unlock()
 	for vmID, pids := range live {
 		rec, known := recs[vmID]
+		if known {
+			// A record that disagrees with itself fails closed for this VM only,
+			// and a service's VM is not re-adopted by a computer's path (the
+			// service station owns that).
+			kind, kerr := recordKind(vmID, &rec)
+			if kerr != nil {
+				out = append(out, fmt.Sprintf("VM %s runs as pids %v and its record is inconsistent (%v): left alone, unproven, every operation on it refused", clipID(vmID), pids, kerr))
+				continue
+			}
+			if kind != sc.KindComputer {
+				out = append(out, fmt.Sprintf("VM %s runs as pids %v and is a %s: left alone, unproven (this build does not adopt it)", clipID(vmID), pids, kind))
+				continue
+			}
+		}
 		switch {
 		case !known || rec.Phase == "stopped":
 			out = append(out, fmt.Sprintf("VM %s runs as pids %v and this host has no running record of it: left alone, unproven", vmID, pids))

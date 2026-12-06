@@ -35,6 +35,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "adopt-home" {
 		os.Exit(runAdoptHome(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	// `vmctl fence-audit --state-dir <dir>` is a read-only pass of the site
+	// fence over the state files already on this host (service VM station S2a).
+	if len(os.Args) > 1 && os.Args[1] == "fence-audit" {
+		os.Exit(runFenceAudit(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	// The role fails closed (vmctl.ResolveRoleChecked): home only by an explicit
 	// marker (VMCTL_ROLE=home, which nix sets on the home host, or the home's own
 	// site id; never read from the database); a named site, or
@@ -50,6 +55,14 @@ func main() {
 	role, roleSiteID, rerr := vmctl.ResolveRoleChecked(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), hasDSN)
 	if rerr != nil {
 		log.Fatalf("vmctl: %v", rerr)
+	}
+	if role == vmctl.SiteRoleHome {
+		// The role fence of slice 1 (service VM build plan I0.7.9): a home does
+		// not start while a service VM's state, process or record is on this
+		// host. It runs before anything is served or reconciled.
+		if err := refuseHomeWithServicesOnThisHost(); err != nil {
+			log.Fatalf("vmctl: %v", err)
+		}
 	}
 	if role == vmctl.SiteRoleSite && hasDSN {
 		// A site takes no part in the control database, and a host's

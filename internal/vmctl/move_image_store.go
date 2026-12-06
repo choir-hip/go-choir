@@ -79,11 +79,11 @@ func newImageStore(root string) *imageStore { return &imageStore{root: root} }
 // vmDir returns the directory of vmID, refusing a name that is not one path
 // element.
 func (s *imageStore) vmDir(vmID string) (string, error) {
-	if strings.ContainsAny(vmID, " \t\r\n") {
-		return "", fmt.Errorf("invalid VM id %q", vmID)
+	if s.root == "" {
+		return "", fmt.Errorf("invalid VM id %q", clipID(vmID))
 	}
-	if s.root == "" || vmID == "" || vmID == "." || vmID == ".." || filepath.Base(vmID) != vmID || strings.HasPrefix(vmID, ".") {
-		return "", fmt.Errorf("invalid VM id %q", vmID)
+	if err := ValidVMID(vmID); err != nil {
+		return "", err
 	}
 	return filepath.Join(s.root, vmID), nil
 }
@@ -833,7 +833,8 @@ func (s *imageStore) HoldAll() error {
 		return err
 	}
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || HasServiceVMPrefix(e.Name()) {
+			// A service's directory is no computer's image: nothing moves aside.
 			continue
 		}
 		dir := filepath.Join(s.root, e.Name())

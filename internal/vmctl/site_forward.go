@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 )
 
@@ -38,9 +39,18 @@ var (
 // or a stop at or above it: a move back); errForwardUnavailable says the record
 // is that of the epoch but the VM is not up.
 func (h *HostController) GuestFor(computerID string, epoch int64) (string, error) {
+	// A browser's forward is for a computer, never for a service: a service
+	// principal, or a record that is not a consistent computer record, is not
+	// proxied to.
+	if sc.KindOfID(computerID) != sc.KindComputer {
+		return "", errForwardStale
+	}
 	h.mu.Lock()
 	var rec *siteVMRecord
-	for _, r := range h.st.VMs {
+	for id, r := range h.st.VMs {
+		if kind, err := recordKind(id, r); err != nil || kind != sc.KindComputer {
+			continue
+		}
 		if r.ComputerID == computerID && (rec == nil || r.PlacementEpoch > rec.PlacementEpoch) {
 			c := *r
 			rec = &c
