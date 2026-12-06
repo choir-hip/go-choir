@@ -192,7 +192,7 @@ decisions_for_the_owner:
   question: Once the standby is drilled, which machine is home?
   why: The owner said "we should be running from node-a"; Node A also holds Node B's backups, so home on Node A puts home and its only backup on one machine until backups have a third place.
   options: home moves to Node A after backups have a third place; home moves to Node A at once; home stays on Node B with Node A as standby
-  default: home stays on Node B until the third place exists, then the owner decides
+  default: 'answered 2026-12-06: Node A becomes home once the standby is drilled (owner_rulings)'
 - id: D4
   question: Is a third vote bought, so that failover can be automatic?
   why: With two machines a switch must be a person's act; a small witness would remove that and costs money.
@@ -220,6 +220,22 @@ owner_rulings:
   decision: D2
   said: "Yes, delete the removable stuff"
   read_as: 'the two things the lead had listed as removable on Node A with the owner''s word: the old images of the two test computers and the unused guest releases. Done the same hour (docs/changes/2026-12-06-node-a-disk-cleared-of-what-it-did-not-need.md).'
+- on: 2026-12-06
+  decision: D3, and the shape of the two hosts
+  said: "My goal is to get it so that both hosts are functionally equivalent. We have all this running on both... we can kind of flip it where Node A becomes primary and Node B has a backup of critical data, but like we don't need a backup of the whole paper. You know, we can be fine for the next week or two just with the RAID mirroring... we should be able to have these two live systems for resilience and then use my external disk as an offsite backup. I think that's the most efficient configuration currently until we get a third server."
+  read_as: 'Node A becomes home once the standby is drilled, without waiting for a third place for backups; each host can run everything the other does; Node B then keeps a copy of the critical data (the databases, the tape, keys and secrets) and not of computers'' images; the offsite copy is the owner''s external disk, the owner''s act. For the week or two until then the drives'' mirror is accepted as the protection of the images.'
+- on: 2026-12-06
+  decision: Node B's backups on Node A
+  said: "Node B's backups, we should be able to get rid of that once we get the paper running on Node A"
+  read_as: 'the 193 GiB backup repository on Node A is deleted after the paper runs on Node A and Node B holds the critical-data copy; not before'
+- on: 2026-12-06
+  decision: the agents and runner VMs on Node A
+  said: "we should be able to get rid of the agents and runner VMs as they are and all their data, and we'll be able to make new ones just with the Choir platform eventually"
+  read_as: 'both hand-made VMs and their disks (149 GiB, and their memory) are removed now; the builder and the lander come back as service VMs the platform places'
+- on: 2026-12-06
+  decision: storage and the next day
+  said: "I want to be a little more aggressive on the storage so that we have room to bring in more users. And also, we need to get our builder and lander running as VMs and the transcription service as a VM. And I think we can get all this done in the next 12, 24 hours."
+  read_as: 'the order of work for the next day: the paper on Node A, home on Node A with Node B able to take over, then the builder, the lander and transcription as service VMs (stations of the infrastructure mission K4)'
 - on: 2026-12-06
   decision: this mission
   said: "Yes, we should add multihost mission to the campaign"
