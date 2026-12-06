@@ -38,6 +38,10 @@ ci_go_script_path() {
     # Named by Go code under internal/ (a test reads or runs them).
     scripts/off-host-restore-drill.sh) return 0 ;;
     scripts/node-b-growth-meter) return 0 ;;
+    # Named by Go code under internal/stateship: authkeys.go and switch_test.go name the
+    # evaluation test (it pins the authorized_keys literal the Go function writes), and
+    # real_tier_test.go and real_pg.go name the real-tier script that drives the real tier.
+    scripts/test-state-ship-eval.sh|scripts/test-state-ship-real.sh) return 0 ;;
     # Named by a Go test (internal/platform tape_sweep_refs_review_test.go);
     # its README stays docs. ci-impact-classify-test ran only when .github
     # changed, and this name made it fail then; scripts/gates runs it on every

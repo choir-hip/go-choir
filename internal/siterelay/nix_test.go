@@ -359,7 +359,7 @@ func TestHomeOnNftablesIsNotRefusedAndHasItsRules(t *testing.T) {
 		t.Error("the module still refuses a home on nftables")
 	}
 	for _, want := range []string{
-		`peerTcpPorts = (lib.optionals isHome ingressPorts) ++ dbPorts;`,
+		`peerTcpPorts = (lib.optionals isHome ingressPorts) ++ dbPorts ++ cfg.extraPeerTcpPorts;`,
 		`iifname != { "${ifName}", "lo" } ip daddr ${localAddr} tcp dport ${peerTcpSet} drop`,
 		`iifname "${ifName}" ip saddr ${peerAddr} ip daddr ${localAddr} tcp dport ${peerTcpSet} accept`,
 		`type filter hook prerouting priority raw; policy accept;`,

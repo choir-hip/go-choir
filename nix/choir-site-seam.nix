@@ -131,13 +131,13 @@ let
   # The TCP ports a peer may reach on this host's tunnel address, and that no
   # other interface may: home's ingress ports, and the database on a primary.
   # On a host with neither the list is empty and nothing below is written.
-  peerTcpPorts = (lib.optionals isHome ingressPorts) ++ dbPorts;
+  peerTcpPorts = (lib.optionals isHome ingressPorts) ++ dbPorts ++ cfg.extraPeerTcpPorts;
   peerTcpSet = "{ ${csv peerTcpPorts} }";
   # A guest's packet to the tunnel network is dropped before routing wherever
   # this host has a service on the tunnel address (home's ingress, a primary's
   # database), so no guest is ever masqueraded into the address the services
   # trust.
-  guardGuests = isHome || dbPrimary;
+  guardGuests = isHome || dbPrimary || cfg.extraPeerTcpPorts != [ ];
   # The other host's address, as the nft rules need it: a valid dotted quad or
   # nothing. A bad or absent value leaves the tunnel closed (no admission rule
   # is written) and the host's switch succeeding, with a warning.
@@ -258,6 +258,16 @@ in
         listens on at the tunnel address. Never one of the relay's or the ingress's
         ports (8083 is the relay's on this host). The module sets VMCTL_PORT from it:
         the site's own environment lists must not.
+      '';
+    };
+    extraPeerTcpPorts = lib.mkOption {
+      type = lib.types.listOf lib.types.port;
+      default = [ ];
+      description = ''
+        TCP ports, besides home's ingress and the database, that the peer may
+        reach on this host's tunnel address and no other interface may.
+        nix/choir-state-ship.nix sets the ssh port on a source. Empty (the
+        default) changes nothing.
       '';
     };
     go = lib.mkOption {
