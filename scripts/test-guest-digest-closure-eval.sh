@@ -64,7 +64,7 @@ def extract(dst):
 
 # Fixtures for what does not exist yet: the service definition directory and its files.
 FIXTURES = ["nix/services/fixture.nix", "nix/services/sub/deeper.nix", "nix/service-images.nix", "nix/service-guest.nix", "nix/choir-site-fixture.nix"]
-REQUIRED = FIXTURES + ["nix/choir-site.nix", "nix/choir-site-seam.nix", "nix/choir-site-pins.nix", "nix/site-tunnel-rules.sh"]
+REQUIRED = FIXTURES + ["nix/choir-site.nix", "nix/choir-site-seam.nix", "nix/choir-site-pins.nix", "nix/choir-state-ship.nix", "nix/site-tunnel-rules.sh"]
 
 def nix_json(root, attr, apply=None):
     cmd = ["nix", "eval", "--json", f"path:{root}#{attr}"] + (["--apply", apply] if apply else [])

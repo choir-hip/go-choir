@@ -399,6 +399,19 @@ run python3 -I scripts/test-state-paths-eval.py
 # the one-time state move's check and rehearsal modes: tier A and B anywhere, tier C (a loop-mounted
 # btrfs image) only on Linux as root, with one SKIPPED line otherwise
 run bash scripts/test-home-state-move.sh
+# state shipping (nix/choir-state-ship.nix): role none adds nothing, a source and a replica have exactly the
+# keys, sudo rules, units and timers the specification names, incoherent settings are refused;
+# needs nix and python3
+# local-only: it evaluates nixosConfigurations with nix, which the Landing Gates runner does not install
+gate_tag local
+gate_tag serial
+run python3 -I scripts/test-state-ship-eval.sh
+# the real tier of state shipping (real btrfs and PostgreSQL in a loop-mounted scratch directory): runs only
+# where STATESHIP_REAL_SCRATCH is set, on Linux, as root; otherwise it prints SKIPPED and exits 0
+# local-only: needs root and btrfs
+gate_tag local
+gate_tag serial
+run bash scripts/test-state-ship-real.sh --if-configured
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).
