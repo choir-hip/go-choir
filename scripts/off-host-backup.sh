@@ -53,8 +53,16 @@ PG_PORT="${OFFHOST_PG_PORT:-5432}"
 PG_USER="${OFFHOST_PG_USER:-choir}"
 PG_COMPRESS="${OFFHOST_PG_COMPRESS:-0}"
 PG_PW_FILE="${OFFHOST_PG_PASSWORD_FILE:-$ROOT/secrets/pg-app-password}"
-ART="$ROOT/platform-artifacts"
-VM_STATE="$ROOT/vm-state"
+# Where each state tree is. The unit passes these from nix/choir-home-paths.nix (the one
+# place their values are written: docs/reference/HOME-STATE-LAYOUT.md); a root shell
+# without them gets the places they have always been.
+ART="${OFFHOST_ARTIFACTS_DIR:-$ROOT/platform-artifacts}"
+KEY_DIR="${OFFHOST_KEY_DIR:-$ART}"             # signing-key, key-escrow-key and its .sealed copy
+AUTH_DIR="${OFFHOST_AUTH_DIR:-$ROOT/auth}"
+MAIL_DIR="${OFFHOST_MAIL_DIR:-$ROOT/mail}"
+GATEWAY_FILES_DIR="${OFFHOST_GATEWAY_FILES_DIR:-$ROOT}"   # gateway-identities.json
+VM_STATE="$ROOT/vm-state"                        # the computers' images (not state)
+RECORDS="${OFFHOST_RECORDS_DIR:-${VMCTL_RECORDS_DIR:-$VM_STATE}}"   # ownerships.json: the controller's records
 # Computers whose guest data.img is cloned into the run, comma or space
 # separated (the unit passes commas: systemd splits Environment= on spaces).
 # Empty: every image. A computer rebuilds from its tape by design, so
@@ -214,9 +222,9 @@ EXCLUDES=(
   "key-escrow-kek*"                # opens the sealed escrow key; the owner keeps it offline (FP9)
   "gateway-provider.env"           # every provider API key, plaintext; re-provisioned by hand after a restore (PR-13)
   "codex-auth.json"                # the ChatGPT OAuth token set, same (PR-13)
-  "$ROOT/mail/mail.db"            # captured consistently via sqlite3 .backup
-  "$ROOT/mail/mail.db-wal"
-  "$ROOT/mail/mail.db-shm"
+  "$MAIL_DIR/mail.db"            # captured consistently via sqlite3 .backup
+  "$MAIL_DIR/mail.db-wal"
+  "$MAIL_DIR/mail.db-shm"
 )
 # The escrow KEK the units actually load (finding B3): the source file of a
 # key-escrow-kek* credential and an absolute CHOIR_KEY_ESCROW_KEK_PATH, read
@@ -254,14 +262,20 @@ resolve_paths() {
   # gateway-provider.env and codex-auth.json are excluded by name (PR-13).
   add_path "$ROOT/maild.env" optional
   add_path "$ROOT/searxng.env" optional
-  add_path "$ROOT/gateway-identities.json" optional
+  add_path "$GATEWAY_FILES_DIR/gateway-identities.json" optional
   # deploy.env, corpus-dsn.env, corpusd-retrieval.env and
   # sandbox-gateway-token.env (nix/node-b.nix unitEnvDir); the links left at
   # their old paths hold nothing.
   add_path "$ROOT/unit-env" optional
-  add_path "$ROOT/mail" optional
+  add_path "$MAIL_DIR" optional
   add_path "$ROOT/files" optional
-  add_path "$VM_STATE/ownerships.json" optional
+  add_path "$RECORDS/ownerships.json" optional
+  # the key files, once they are not inside the file store that is already backed up whole
+  if [ "$KEY_DIR" != "$ART" ]; then
+    add_path "$KEY_DIR/signing-key" optional
+    add_path "$KEY_DIR/key-escrow-key" optional
+    add_path "$KEY_DIR/key-escrow-key.sealed" optional
+  fi
   add_path "$STAGING" optional # PostgreSQL dumps, sqlite copies, reflink image clones, manifest
 }
 
@@ -283,8 +297,8 @@ select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMA
     for src in "$VM_STATE"/*/data.img; do [ -f "$src" ] && IMAGES+=("$src"); done
     return 0
   fi
-  if ! vms="$(jq -r '.ownerships[] | [.computer_id, .vm_id] | @tsv' "$VM_STATE/ownerships.json" 2>/dev/null)"; then
-    IMAGE_ERR="$VM_STATE/ownerships.json is unreadable; no guest image selected"
+  if ! vms="$(jq -r '.ownerships[] | [.computer_id, .vm_id] | @tsv' "$RECORDS/ownerships.json" 2>/dev/null)"; then
+    IMAGE_ERR="$RECORDS/ownerships.json is unreadable; no guest image selected"
     for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
     return 1
   fi
@@ -454,7 +468,7 @@ stage() {
   install -d -m 0700 "$STAGING/sqlite" "$STAGING/vm-images" "$STATE/run"
   pg_stage || ok=1
   local auth_staged=0   # set only when THIS run copied auth.db: staging is not emptied, and an older copy must not answer for today
-  for src in "$ROOT/auth/auth.db" "$ROOT/mail/mail.db"; do
+  for src in "$AUTH_DIR/auth.db" "$MAIL_DIR/mail.db"; do
     [ -f "$src" ] || continue
     if sqlite3 "$src" ".backup '$STAGING/sqlite/$(basename "$src")'"; then
       log "sqlite backup $(basename "$src") ok"
@@ -481,7 +495,7 @@ stage() {
   # The copy is opened immutable: a plain or read-only open of a WAL database
   # writes -shm and -wal files beside it, and those would travel in the snapshot
   # (seen on Node B, 2026-11-28).
-  local ledger="$ROOT/auth/account-deletion-ledger.jsonl" none="$STAGING/sqlite/account-deletion-ledger.none" n
+  local ledger="$AUTH_DIR/account-deletion-ledger.jsonl" none="$STAGING/sqlite/account-deletion-ledger.none" n
   rm -f "$none"
   if [ -e "$ledger" ]; then
     if cp "$ledger" "$STAGING/sqlite/account-deletion-ledger.jsonl" 2>/dev/null; then

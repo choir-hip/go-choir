@@ -69,7 +69,7 @@ esac
 cat <<'MANUAL'
 MANUAL step 3: register the drill account in the browser at the site (mailed code, then passkey). Note its user id from the sign-in session; call it $UID_. The owner reading: an account with no computer holds nothing, so places do not change at sign-up; once its computer exists (step 4), places must not rise (the gap to 2 GiB is held until it has grown).
 MANUAL step 4: sign in, open the computer, wait for it to answer. Then on Node B:
-  jq '.[] | select(.user_id=="'$UID_'") | {vm_id, computer_id, mem_size_mib, state}' /var/lib/go-choir/vm-state/ownerships.json
+  jq '.[] | select(.user_id=="'$UID_'") | {vm_id, computer_id, mem_size_mib, state}' ${VMCTL_RECORDS_DIR:-/var/lib/go-choir/vm-state}/ownerships.json   # VMCTL_RECORDS_DIR as the vmctl unit has it: systemctl show go-choir-vmctl -p Environment
   PASS only if mem_size_mib is 4096 and state is active. Record vm_id and computer_id.
 MANUAL step 5: the boot receipt (cold boot at 4 GiB, no out-of-memory in replay):
   curl -s -H @<internal token header> 'localhost:8083/internal/vmctl/boot-timeline?computer_id=$CID'

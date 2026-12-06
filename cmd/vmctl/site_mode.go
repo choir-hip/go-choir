@@ -13,6 +13,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 	"github.com/yusefmosiah/go-choir/internal/vmmanager"
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // siteHost is what the site's controller sees of the VM manager: the adapter,
@@ -116,7 +117,7 @@ func runSiteMode(siteID string) {
 		},
 		CurrentRelease: func() string { cur, _ := mgr.CurrentGuestReleaseInfo(); return cur },
 		LaunchRelease:  mgr.LaunchReleaseID,
-		StateFile:      mgrCfg.StateDir + "/.site-instructions.json",
+		StateFile:      vmrecords.SiteInstructions(mgrCfg.StateDir),
 	})
 	if err != nil {
 		log.Fatalf("vmctl (site): %v", err)

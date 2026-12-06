@@ -11,6 +11,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // setUpColdMove gives the home's vmctl its mover (station M5). The mover is
@@ -52,7 +53,7 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 		Fence:       &vmctl.FenceClient{GatewayURL: os.Getenv("VMCTL_GATEWAY_URL"), CorpusdURL: os.Getenv("VMCTL_CORPUSD_URL")},
 		Tape:        vmctl.HTTPMoveTape{Reader: vmctl.HTTPRecoveryHeadReader{BaseURL: os.Getenv("VMCTL_CORPUSD_URL")}},
 		Minter:      vmctl.RegistryMinter{Registry: registry},
-		Receipts:    vmctl.FileReceipts{Dir: filepath.Join(stateDir, "cold-moves")},
+		Receipts:    vmctl.FileReceipts{Dir: vmrecords.ColdMovesDir(stateDir)},
 		Computer:    vmctl.RegistryComputers(registry),
 		Endpoints:   vmctl.NewSiteEndpoints(store, siteID, local, signer),
 		HomeRelease: func() string { return currentGuestRelease(registry) },

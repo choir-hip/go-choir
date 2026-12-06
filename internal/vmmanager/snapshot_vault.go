@@ -58,6 +58,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 const (
@@ -418,12 +420,11 @@ func (m *Manager) probeVaultDir(dir string) error {
 	return probe(dir, m.cfg.SnapshotVaultAcceptAnyCrypt)
 }
 
-// snapshotVaultRootsFile records, in the state directory, every vault root a
+// The vault roots record (vmrecords.SnapshotVaultRoots) holds every vault root a
 // snapshot was written to (finding B2), one path per line.
-const snapshotVaultRootsFile = "snapshot-vault-roots"
 
 func (m *Manager) vaultRootsRecordPath() string {
-	return filepath.Join(m.cfg.StateDir, snapshotVaultRootsFile)
+	return vmrecords.SnapshotVaultRoots(m.cfg.StateDir)
 }
 
 // recordedVaultRoots reads the record; only absolute, clean paths count.
@@ -468,7 +469,7 @@ func (m *Manager) writeVaultRoots(roots []string) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	return syncDirectory(m.cfg.StateDir)
+	return syncDirectory(filepath.Dir(path))
 }
 
 // recordVaultRoot adds root to the record before a capture writes into it,

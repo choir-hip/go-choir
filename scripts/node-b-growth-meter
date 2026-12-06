@@ -583,7 +583,7 @@ def host_pressure():
 def vm_computers():
     """vm id -> (computer id, state), from vmctl's ownership file: ids only."""
     try:
-        with open(f"{STATE_ROOT}/vm-state/ownerships.json") as f:
+        with open(os.path.join(os.environ.get("VMCTL_RECORDS_DIR") or f"{STATE_ROOT}/vm-state", "ownerships.json")) as f:
             owns = json.load(f).get("ownerships") or []
     except (OSError, ValueError, AttributeError):
         return {}

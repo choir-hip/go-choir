@@ -1,0 +1,10 @@
+---
+date: 2026-12-07
+title: every state path has one setting and one place for its value
+class: orange
+---
+What: the controller's records (ownerships, recovery conditions, ring walk, pending refresh set, host guard state, retention manifest, snapshot vault roots, destructive-act log, cold-move receipts, a site's instruction state) are named only by internal/vmrecords and its VMCTL_RECORDS_DIR (unset: the VM state directory, as before); the key files of the file store have CORPUSD_KEY_DIR; the gateway's receipt and search-health paths and the demo account's host command read the settings the services already had; nix/choir-home-paths.nix is the one place the state trees' paths are written, and the home module, the backup (six OFFHOST_* settings), the release retention, the meters and the liveness probe read them from there instead of repeating literals.
+Why: the layout change that puts the state in one subvolume (docs/reference/HOME-STATE-LAYOUT.md) becomes a change of values and not of code; vmctl's records sat in the root of vm-state beside the computers' images, with paths compiled in.
+Proof: not proved on a host. internal/vmrecords' guard test (Go code that names a record by a literal, a split or folded constant, or consecutive path-call arguments; scripts and nix that name one without the records setting; and a test that the guard finds each way around it), cmd/vmctl's test that the host guard's state file is where it was, scripts/test-state-paths-eval.py (go-choir-b units differ from the base only by the added settings at their old values; go-choir-autoputer-vm equals the base plus this change's Go files), the vmrecords guard test, and the whole uncached suites of the touched packages and their importers (see the report); the staging deploy is the proof that nothing changed.
+Replaced: path literals in nix/choir-home.nix, scripts/off-host-backup.sh, scripts/node-b-guest-release-retention, scripts/node-b-growth-meter, three probes, and Go string literals in cmd/vmctl and internal/vmmanager, internal/vmctl, internal/platform.
+Undo: revert; no file moves and every default is the old place, so a revert needs nothing else.

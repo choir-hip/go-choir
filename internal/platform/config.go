@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const (
@@ -71,14 +72,45 @@ type Config struct {
 	FrontImportancePath string
 }
 
+// The key files the file store holds: the platform signing key and the key
+// escrow's private key (its sealed copy is "<key>.sealed", beside it:
+// keyescrow.SealedPathFor), three files in all. They are in the artifacts
+// root unless CORPUSD_KEY_DIR names another directory; the files' own settings
+// (PLATFORM_SIGNING_KEY_PATH, CHOIR_KEY_ESCROW_KEY_PATH) win over it.
+const (
+	EnvKeyDir      = "CORPUSD_KEY_DIR"
+	SigningKeyName = "signing-key"
+	EscrowKeyName  = "key-escrow-key"
+)
+
+// KeyDir is where the key files are.
+func KeyDir() string {
+	if v := strings.TrimSpace(os.Getenv(EnvKeyDir)); v != "" {
+		return v
+	}
+	return envOr("CORPUSD_ARTIFACTS_ROOT", DefaultArtifactsRoot)
+}
+
+func signingKeyFromEnv() string {
+	return envOr("PLATFORM_SIGNING_KEY_PATH", filepath.Join(KeyDir(), SigningKeyName))
+}
+func escrowKeyFromEnv() string {
+	return envOr("CHOIR_KEY_ESCROW_KEY_PATH", filepath.Join(KeyDir(), EscrowKeyName))
+}
+
+// DefaultSigningKeyPath and DefaultEscrowKeyPath are what the settings default to
+// (the operator commands use them).
+func DefaultSigningKeyPath() string { return signingKeyFromEnv() }
+func DefaultEscrowKeyPath() string  { return escrowKeyFromEnv() }
+
 func LoadConfig() (*Config, error) {
 	cfg := &Config{
 		Port:                     envOr("CORPUSD_PORT", DefaultPort),
 		ControlDSN:               envOr(EnvPGControlDSN, DefaultPGControlDSN),
 		GraphDSN:                 envOr(EnvPGGraphDSN, DefaultPGGraphDSN),
 		ArtifactsRoot:            envOr("CORPUSD_ARTIFACTS_ROOT", DefaultArtifactsRoot),
-		SigningKeyPath:           envOr("PLATFORM_SIGNING_KEY_PATH", filepath.Join(envOr("CORPUSD_ARTIFACTS_ROOT", DefaultArtifactsRoot), "signing-key")),
-		KeyEscrowKeyPath:         envOr("CHOIR_KEY_ESCROW_KEY_PATH", filepath.Join(envOr("CORPUSD_ARTIFACTS_ROOT", DefaultArtifactsRoot), "key-escrow-key")),
+		SigningKeyPath:           signingKeyFromEnv(),
+		KeyEscrowKeyPath:         escrowKeyFromEnv(),
 		KeyEscrowOperatorsRaw:    os.Getenv("CHOIR_KEY_ESCROW_OPERATORS"),
 		PlatformOperatorsRaw:     os.Getenv("CHOIR_PLATFORM_OPERATORS"),
 		PlatformOperatorUsersRaw: os.Getenv("CHOIR_PLATFORM_OPERATOR_USERS"),

@@ -25,6 +25,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 	"github.com/yusefmosiah/go-choir/internal/vmmanager"
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 func main() {
@@ -40,6 +41,11 @@ func main() {
 	// VMCTL_ROLE=site, is a site, which holds no authority and takes no part in
 	// what follows (site_mode.go); a host that is nothing in particular does not
 	// start.
+	// VMCTL_RECORDS_DIR, when set, holds the controller's own records apart from
+	// the computers' images (internal/vmrecords); unset, nothing is made.
+	if err := vmrecords.Ensure(); err != nil {
+		log.Fatalf("vmctl: records directory: %v", err)
+	}
 	hasDSN := strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")) != ""
 	role, roleSiteID, rerr := vmctl.ResolveRoleChecked(os.Getenv("VMCTL_ROLE"), os.Getenv("VMCTL_SITE_ID"), hasDSN)
 	if rerr != nil {
@@ -76,7 +82,7 @@ func main() {
 		}
 		log.Printf("vmctl: ownership persistence enabled (%s)", ownershipPath)
 	} else if stateDir := os.Getenv("VM_STATE_DIR"); stateDir != "" {
-		ownershipPath = filepath.Join(stateDir, "ownerships.json")
+		ownershipPath = vmrecords.Ownerships(stateDir)
 		if err := registry.SetPersistencePath(ownershipPath); err != nil {
 			log.Fatalf("vmctl: load ownership registry: %v", err)
 		}
@@ -103,7 +109,7 @@ func main() {
 				stateDir = filepath.Dir(ownershipPath)
 			}
 			if stateDir != "" {
-				conditionsPath = filepath.Join(stateDir, "recovery-conditions.json")
+				conditionsPath = vmrecords.RecoveryConditions(stateDir)
 			}
 		}
 		if conditionsPath == "" {
@@ -243,7 +249,7 @@ func main() {
 			stateDir = filepath.Dir(ownershipPath)
 		}
 		if stateDir != "" {
-			if err := handler.SetRingWalkPath(filepath.Join(stateDir, "ring-walk.json"), filepath.Join(stateDir, "ring-walk-history.jsonl")); err != nil {
+			if err := handler.SetRingWalkPath(vmrecords.RingWalk(stateDir), vmrecords.RingWalkHistory(stateDir)); err != nil {
 				log.Printf("vmctl: ring walk state not loaded (starting from the current release): %v", err)
 			}
 		}
@@ -407,7 +413,7 @@ func main() {
 			stateDir = filepath.Dir(ownershipPath)
 		}
 		if stateDir != "" {
-			pendingPath = filepath.Join(stateDir, "deploy-refresh-pending.json")
+			pendingPath = vmrecords.DeployRefreshPending(stateDir)
 		}
 		if err := handler.SetDeployRefreshPendingPath(pendingPath); err != nil {
 			log.Printf("vmctl: deploy refresh pending set not loaded (starting empty): %v", err)

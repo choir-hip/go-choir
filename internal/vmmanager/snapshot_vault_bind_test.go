@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // Repair round 2 (bunch 31 review), the low findings on the vault:
@@ -340,11 +342,12 @@ func TestVaultUnsetSwitchWritesNewSnapshotsToTheStateDirectory(t *testing.T) {
 // boot sweep drops a recorded root that is no longer configured once it
 // holds no snapshot (and keeps it while it does).
 func TestVaultRootRecordLifecycle(t *testing.T) {
+	t.Setenv(vmrecords.EnvDir, "") // the record is in the fixture's state dir, whatever the developer's shell exports
 	f := newVaultFixture(t)
 	if err := f.mgr.HibernateVM(f.vmID); err != nil {
 		t.Fatal(err)
 	}
-	record := filepath.Join(f.mgr.cfg.StateDir, snapshotVaultRootsFile)
+	record := vmrecords.SnapshotVaultRoots(f.mgr.cfg.StateDir)
 	raw, err := os.ReadFile(record)
 	if err != nil || strings.TrimSpace(string(raw)) != f.vault {
 		t.Fatalf("record = %q, %v; want the vault path", raw, err)

@@ -12,7 +12,7 @@
 # (TestRunMemoryMessageIsAcknowledgedOnlyAfterItsCAS) and by replay-completeness
 # below, not by a check of its own.
 SCN_NAME=s1-guest-crash
-SCN_FAULT="SIGKILL d@e's firecracker process (exact pid, mapped through ownerships.json) mid-write"
+SCN_FAULT="SIGKILL d@e's firecracker process (exact pid, mapped through the controller's ownership records) mid-write"
 
 scn_plan() {
 	cat <<EOF

@@ -192,12 +192,16 @@ in {
 with_home = ev(fresh(False, None) + SITEVIEW + '''
   policy = c.choirHome.computerPolicy; up = c.choirHome.edgeUpstreams;
   ingress = c.choirSeam.ingress;
+  vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+  vmctlRW = c.systemd.services.go-choir-vmctl.serviceConfig.ReadWritePaths;
 }''')
 without_home = ev(fresh(False, None, import_home=False) + SITEVIEW + "}")
 check("F5 a site that imports the module and sets no fact evaluates, and reads computerPolicy and edgeUpstreams",
       sorted(with_home["policy"]) == ["guestDnsOnly", "guestLayeredComputers", "guestToolProfile", "jailerOnly", "snapshotReleaseRetain"]
       and "choir.news" in with_home["up"]["hosts"], with_home["policy"])
 check("F13 on a site the module sets no choirSeam.ingress", with_home["ingress"] == {"environment": [], "loadCredential": [], "after": [], "requires": []}, with_home["ingress"])
+check("F18 a site's vmctl has no VMCTL_RECORDS_DIR (its records stay in VM_STATE_DIR) and no extra writable path",
+      not [e for e in with_home["vmctlEnv"] if e.startswith("VMCTL_RECORDS_DIR")] and with_home["vmctlRW"] == ["/var/lib/go-choir", "/var/lib/go-choir/vm-state"], (with_home["vmctlEnv"], with_home["vmctlRW"]))
 check("F5 none of home's 26 units exists on it", not (set(with_home["names"]) & set(HOME_ONLY)), sorted(set(with_home["names"]) & set(HOME_ONLY)))
 check("F5 no Caddy, no PostgreSQL server", with_home["caddy"] is False and with_home["pg"] is False)
 for k in ("names", "tmpfiles", "tcp", "users", "etc"):

@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -255,6 +256,37 @@ const (
 	DemoAccountIDPath       = "/var/lib/go-choir/auth-signing/demo/demo-account-id"
 	StaleDemoCredentialPath = "/var/lib/go-choir/auth-signing/demo-credential" // before the move into demo/
 )
+
+// DemoCredentialFile, DemoAccountIDFile and StaleDemoCredentialFile are the paths the host command
+// uses: the service's own settings (AUTH_DEMO_CREDENTIAL_FILE, AUTH_DEMO_ACCOUNT_ID_FILE) when
+// the command's environment has them, the constants above otherwise. The stale path is beside the
+// demo directory, as it was before the move into demo/.
+func DemoCredentialFile() string {
+	if v := strings.TrimSpace(os.Getenv("AUTH_DEMO_CREDENTIAL_FILE")); v != "" {
+		return v
+	}
+	return DemoCredentialPath
+}
+
+func DemoAccountIDFile() string {
+	if v := strings.TrimSpace(os.Getenv("AUTH_DEMO_ACCOUNT_ID_FILE")); v != "" {
+		return v
+	}
+	return DemoAccountIDPath
+}
+
+func StaleDemoCredentialFile() string {
+	if v := strings.TrimSpace(os.Getenv("AUTH_DEMO_CREDENTIAL_FILE")); v != "" {
+		// only when the file is shaped <dir>/demo/<file>: the old location was <dir>/demo-credential.
+		// Any other shape has no stale sibling, and the host command then removes nothing.
+		d := filepath.Dir(v)
+		if filepath.Base(d) != "demo" {
+			return ""
+		}
+		return filepath.Join(filepath.Dir(d), "demo-credential")
+	}
+	return StaleDemoCredentialPath
+}
 
 // ErrAccountOff: the reviewer account is turned off, so nothing mints for it.
 var ErrAccountOff = errors.New("this account is turned off")

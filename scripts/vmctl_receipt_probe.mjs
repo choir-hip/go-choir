@@ -21,7 +21,7 @@ const { chromium } = requireFrontend('@playwright/test');
 const runtimeProcess = globalThis.process || null;
 const BASE_URL = runtimeProcess?.env?.CHOIR_DEPLOYED_BASE_URL || 'https://choir.news';
 const CALLER = 'operator.vmctl-receipt-probe';
-const RECEIPTS = '/var/lib/go-choir/vm-state/receipts/destructive.jsonl';
+const RECEIPTS = (process.env.VMCTL_RECORDS_DIR || '/var/lib/go-choir/vm-state') + '/receipts/destructive.jsonl';
 
 const result = {
   probe: 'vmctl_receipt_probe',

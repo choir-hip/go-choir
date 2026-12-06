@@ -317,7 +317,7 @@ fi
 log "current=$current previous=${previous:-none} rollback=${rollback:-none} releases=${#ids[@]} deleted=${#deleted[@]} complete=$complete tmp_active=$tmp_active bases_deleted=$bases_deleted tools_deleted=$tools_deleted"
 
 # --- stale jails ------------------------------------------------------------------
-own="$state_dir/ownerships.json"
+own="${VMCTL_RECORDS_DIR:-$state_dir}/ownerships.json"   # the controller's records (internal/vmrecords)
 jail_root="$state_dir/.jail"
 if [ -d "$jail_root" ]; then
 	if ! rows="$(jq -er '.ownerships | map(.vm_id) | .[]' "$own" 2>/dev/null)" && ! jq -e '.ownerships | type == "array"' "$own" >/dev/null 2>&1; then

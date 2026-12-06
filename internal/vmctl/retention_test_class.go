@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // Two retention rules beside the ephemeral one, each behind its own switch
@@ -36,7 +38,6 @@ import (
 const (
 	retentionReasonTestClassIdle     = "test_class_idle"
 	retentionReasonQuarantineAgeOut  = "quarantine_age_out"
-	retentionManifestName            = "retention-manifest.jsonl"
 	retentionVerdictKeep             = "keep"
 	retentionVerdictWouldRemove      = "would_remove"
 	retentionVerdictWillRemove       = "will_remove"
@@ -561,7 +562,7 @@ func retentionManifestPath(cfg RetentionPruneConfig) string {
 	if p := strings.TrimSpace(cfg.ManifestPath); p != "" {
 		return p
 	}
-	return filepath.Join(cfg.StateDir, retentionManifestName)
+	return vmrecords.RetentionManifest(cfg.StateDir)
 }
 
 // appendRetentionManifest appends one line and syncs it. A removal whose

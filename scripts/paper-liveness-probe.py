@@ -97,7 +97,7 @@ def main():
         vm_override = os.environ.get("PAPER_VM_ID", "").strip()
         vms = [vm_override] if vm_override else resolve_vm_ids(
             os.environ.get("PAPER_TIERS_FILE", "/etc/go-choir/computer-tiers.json"),
-            os.environ.get("OWNERSHIPS_FILE", "/var/lib/go-choir/vm-state/ownerships.json"))
+            os.environ.get("OWNERSHIPS_FILE", os.path.join(os.environ.get("VMCTL_RECORDS_DIR") or "/var/lib/go-choir/vm-state", "ownerships.json")))
     except (OSError, ValueError, KeyError) as exc:
         return probe_error(f"cannot resolve the paper vm: {exc}")
     try:

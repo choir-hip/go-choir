@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // docs/problems/vm-state-retention-skips-test-computers-and-quarantines-2026-10-22.md.
@@ -52,6 +54,7 @@ type retentionFixture struct {
 
 func newRetentionFixture(t *testing.T, mode, testIdleMode, quarantineMode string) *retentionFixture {
 	t.Helper()
+	t.Setenv(vmrecords.EnvDir, "") // the manifest is in the fixture's state dir, whatever the developer's shell exports
 	f := &retentionFixture{
 		reg:      NewOwnershipRegistry("http://127.0.0.1:8085"),
 		mgr:      &mockVMManager{},
@@ -451,7 +454,7 @@ func TestBothSwitchesOffLeaveThePlanAsToday(t *testing.T) {
 	if len(f.mgr.destroys) != 0 {
 		t.Fatalf("switches off, yet destroyed %v", f.mgr.destroys)
 	}
-	if _, err := os.Stat(filepath.Join(f.stateDir, retentionManifestName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(vmrecords.RetentionManifest(f.stateDir)); !os.IsNotExist(err) {
 		t.Fatalf("switches off, yet a manifest was written: %v", err)
 	}
 }
@@ -480,7 +483,7 @@ func TestSelectorNamedComputersFromEnviron(t *testing.T) {
 
 func readManifest(t *testing.T, stateDir string) []map[string]any {
 	t.Helper()
-	file, err := os.Open(filepath.Join(stateDir, retentionManifestName))
+	file, err := os.Open(vmrecords.RetentionManifest(stateDir))
 	if err != nil {
 		t.Fatalf("open manifest: %v", err)
 	}

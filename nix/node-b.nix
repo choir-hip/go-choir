@@ -170,6 +170,13 @@ let
   offHostBackupEnv = [
     "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.findutils pkgs.util-linux pkgs.jq pkgs.curl pkgs.restic pkgs.openssh pkgs.sqlite pkgs.postgresql_17 pkgs.apacheHttpd pkgs.systemd ]}"
     "OFFHOST_STATE_DIR=${offHostBackup.stateDir}"
+    # where the state trees are (nix/choir-home-paths.nix: one place)
+    "OFFHOST_ARTIFACTS_DIR=${paths.state.platformArtifactsDir}"
+    "OFFHOST_KEY_DIR=${paths.state.keyDir}"
+    "OFFHOST_AUTH_DIR=${paths.state.authDir}"
+    "OFFHOST_MAIL_DIR=${paths.state.mailDir}"
+    "OFFHOST_GATEWAY_FILES_DIR=${paths.state.gatewayFilesDir}"
+    "OFFHOST_RECORDS_DIR=${paths.state.vmRecordsDir}"
     "OFFHOST_SECRETS_DIR=${offHostBackup.secretsDir}"
     "OFFHOST_HOST=${offHostBackup.host}"
     "OFFHOST_SSH_PORT=${toString offHostBackup.sshPort}"
@@ -441,6 +448,7 @@ in
       # 20 MB (up to ~130 MB at its index cap) and drops read pages as it goes.
       MemoryMax = "384M";
       LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      Environment = [ "VMCTL_RECORDS_DIR=${paths.state.vmRecordsDir}" ];
       ExecStart = guestReleaseRetention;
     };
   };

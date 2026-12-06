@@ -44,7 +44,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/bundle"
@@ -226,7 +225,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 func runTrustKey(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("choir-bundle trust-key", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	keyPath := fs.String("signing-key", envOr("PLATFORM_SIGNING_KEY_PATH", filepath.Join(envOr("CORPUSD_ARTIFACTS_ROOT", platform.DefaultArtifactsRoot), "signing-key")), "platform signing key file (raw ed25519 private key; read, never created)")
+	keyPath := fs.String("signing-key", platform.DefaultSigningKeyPath(), "platform signing key file (raw ed25519 private key; read, never created)")
 	label := fs.String("label", "", "label for the key (default: this host's name)")
 	if err := fs.Parse(args); err != nil {
 		return 2

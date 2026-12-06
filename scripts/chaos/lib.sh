@@ -48,7 +48,7 @@ CHAOS_NAP_SCALE=${CHAOS_NAP_SCALE:-1}
 CHAOS_MIN_MEM=${CHAOS_MIN_MEM:-8589934592}
 CHAOS_MIN_DISK=${CHAOS_MIN_DISK:-60000000000}
 # Node B paths, overridable only so the selftest can point them at fixtures.
-CHAOS_R_OWN=${CHAOS_R_OWN:-/var/lib/go-choir/vm-state/ownerships.json}
+CHAOS_R_OWN=${CHAOS_R_OWN:-${VMCTL_RECORDS_DIR:-/var/lib/go-choir/vm-state}/ownerships.json}
 CHAOS_R_VMSTATE=${CHAOS_R_VMSTATE:-/var/lib/go-choir/vm-state}
 CHAOS_R_PROC=${CHAOS_R_PROC:-/proc}
 CHAOS_R_MEMINFO=${CHAOS_R_MEMINFO:-/proc/meminfo}

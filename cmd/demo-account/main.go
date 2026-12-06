@@ -58,13 +58,13 @@ var tokenPorts = map[string]bool{"8083": true}
 var offSettle = 2 * time.Second
 
 // credentialPath is the file the auth service reads (nix/node-b.nix AUTH_DEMO_CREDENTIAL_FILE).
-var credentialPath = auth.DemoCredentialPath
+var credentialPath = auth.DemoCredentialFile()
 
 // idFilePath is the host file naming the reviewer account (nix: AUTH_DEMO_ACCOUNT_ID_FILE).
-var idFilePath = auth.DemoAccountIDPath
+var idFilePath = auth.DemoAccountIDFile()
 
 // staleCredentialPath is where it lived before the move into demo/.
-var staleCredentialPath = auth.StaleDemoCredentialPath
+var staleCredentialPath = auth.StaleDemoCredentialFile()
 
 const defaultTokenFile = "/var/lib/go-choir/secrets/internal-service-token"
 

@@ -115,6 +115,8 @@
 { config, lib, pkgs, goChoirPackages, choirGo, ... }:
 let
   paths = import ./choir-home-paths.nix;
+  # the state trees' places (choir-home-paths.nix: one place, one set of values)
+  state = paths.state;
   # Sign-up room (owner, 2026-11-23: "we will monitor usage and turn off
   # signup once we hit limits. then i will get more infra"; 2026-11-24: "i dont
   # think we have a 40 account cap"). Sign-up is bounded by what the host can
@@ -249,7 +251,7 @@ let
   frontendCurrent = "/var/www/go-choir/frontend-current";
   autoputerFilesDir = "/var/lib/go-choir/files";
   autoputerRuntimeDir = "/var/lib/go-choir/runtime";
-  mailDir = "/var/lib/go-choir/mail";
+  mailDir = state.mailDir;
   platformDoltDir = "/var/lib/go-choir/platform-dolt";
   platformDoltDBDir = "${platformDoltDir}/platform";
   # Legacy Dolt data directories. The Dolt servers are gone (data system cutover);
@@ -257,7 +259,7 @@ let
   # serves it by hand when the host migrator must be run again.
   corpusDoltDir = "/var/lib/go-choir/corpus-dolt";
   corpusDoltDBDir = "${corpusDoltDir}/corpus";
-  platformArtifactsDir = "/var/lib/go-choir/platform-artifacts";
+  platformArtifactsDir = state.platformArtifactsDir;
   # Host-internal service credential (internal/hostauth;
   # docs/problems/loopback-is-a-credential-2026-10-14.md). vmctl's internal
   # routes, the gateway's credential and operator routes, corpusd's and
@@ -310,7 +312,7 @@ let
   ownerActMode = "observe";
   # The escrow key (vaults design V2): one definition for the unit and the
   # activation guard. The sealed copy is "<escrowKeyPath>.sealed".
-  escrowKeyPath = "${platformArtifactsDir}/key-escrow-key";
+  escrowKeyPath = "${state.keyDir}/key-escrow-key";
   escrowKekFile = "/var/lib/go-choir/secrets/key-escrow-kek";
   ownerActKeyFile = "/var/lib/go-choir/secrets/owner-act-signing-key";
   ownerActPublicKeyFile = "${ownerActKeyFile}.pub";
@@ -415,9 +417,9 @@ let
     codexAuth = "-/var/lib/go-choir/codex-auth.json";
     maildEnv = "-/var/lib/go-choir/maild.env";
     searxngEnv = "-/var/lib/go-choir/searxng.env";
-    gatewayIdentities = "-/var/lib/go-choir/gateway-identities.json";
+    gatewayIdentities = "-${state.gatewayFilesDir}/gateway-identities.json";
     secretsDir = "-/var/lib/go-choir/secrets";
-    platformSigningKey = "-${platformArtifactsDir}/signing-key";
+    platformSigningKey = "-${state.keyDir}/signing-key";
     escrowKey = "-${escrowKeyPath}";
     mail = "-${mailDir}";
     # Env files read only through EnvironmentFile= (systemd reads them before
@@ -925,7 +927,7 @@ in
       RestartSec = 3;
       StateDirectory = "go-choir/auth";
       # Read-write paths for auth persistence and signing key.
-      ReadWritePaths = [ "/var/lib/go-choir/auth" "/var/lib/go-choir/auth-signing" ];
+      ReadWritePaths = [ state.authDir "/var/lib/go-choir/auth-signing" ];
       InaccessiblePaths = hiddenSecretsExcept [ "jwtKey" "emailCodeKey" "demoDir" ];
       # auth.db holds sessions and API-key records; it was 0644 in a 0755
       # directory, private only because /var/lib/go-choir is 0750.
@@ -936,7 +938,7 @@ in
       LoadCredential = internalTokenCredential;
       Environment = [
         "AUTH_PORT=8081"
-        "AUTH_DB_PATH=/var/lib/go-choir/auth/auth.db"
+        "AUTH_DB_PATH=${state.authDir}/auth.db"
         "AUTH_RP_ID=choir.news"
         "AUTH_RP_ORIGINS=https://choir.news,android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc"
         "AUTH_JWT_PRIVATE_KEY_PATH=${authSigningDir}/ed25519-key"
@@ -989,7 +991,7 @@ in
       # Proxy reads only the public key (PROXY_AUTH_PUBLIC_KEY_PATH) and the
       # auth DB (SQLite needs write access for its -wal/-shm). It never
       # writes auth-signing/ and never reads the private key.
-      ReadWritePaths = [ "/var/lib/go-choir/auth" ];
+      ReadWritePaths = [ state.authDir ];
       InaccessiblePaths = hiddenSecretsExcept [ ];
       Environment = [
         "SERVER_HOST=0.0.0.0"
@@ -1004,7 +1006,7 @@ in
         "PROXY_OBJECT_GRAPH_INTERNAL_AUTH=enforce"
         "PROXY_AUTOPUTER_URL=http://127.0.0.1:8085"
         "PROXY_AUTH_PUBLIC_KEY_PATH=${authSigningDir}/ed25519-key.pub"
-        "PROXY_AUTH_DB_PATH=/var/lib/go-choir/auth/auth.db"
+        "PROXY_AUTH_DB_PATH=${state.authDir}/auth.db"
         # When vmctl is running, the proxy resolves user VM ownership
         # through vmctl instead of using the static autoputer URL
         # (VAL-VM-001, VAL-VM-002).
@@ -1166,6 +1168,7 @@ in
       ];
       Environment = [
         "CHOIR_KEY_ESCROW_KEY_PATH=${escrowKeyPath}"
+        "CORPUSD_KEY_DIR=${state.keyDir}"
         "CHOIR_KEY_ESCROW_KEK_PATH=%d/key-escrow-kek"
         "SERVER_HOST=0.0.0.0"
         "CORPUSD_PORT=8086"
@@ -1314,13 +1317,13 @@ in
       OOMScoreAdjust = 1000;
       StateDirectory = "go-choir/front-importance";
       StateDirectoryMode = "0755";
-      ReadWritePaths = [ "/var/lib/go-choir/front-importance" ];
+      ReadWritePaths = [ state.frontImportanceDir ];
       InaccessiblePaths = hiddenSecretsExcept [ ];
       LoadCredential = internalTokenCredential;
       Environment = [
         internalAuthEnv
         "FRONT_IMPORTANCE_FRONT_URL=http://127.0.0.1:8086/internal/platform/publications/front?limit=100"
-        "FRONT_IMPORTANCE_SCORES_PATH=/var/lib/go-choir/front-importance/scores.json"
+        "FRONT_IMPORTANCE_SCORES_PATH=${state.frontImportanceDir}/scores.json"
       ];
     };
   };
@@ -1347,7 +1350,7 @@ in
       requires = [ "postgresql.service" ];
       loadCredential = internalTokenCredential ++ issuerTokenCredential ++ pgClientCredential ++ instructionKeyCredential;
       inaccessiblePaths = hiddenSecretsExcept [ "systemdPrivate" "dbusSystemSocket" ];
-      extraReadOnlyPaths = [ "/var/lib/go-choir/auth" ];
+      extraReadOnlyPaths = [ state.authDir ];
       environmentHead = [
         "VMCTL_PORT=8083"
         # The capacity reading on /api/pulse/summary shows the sign-up room
@@ -1373,6 +1376,7 @@ in
         # D-ROUTE and immutable ComputerVersion inputs are tables in the control
         # database (CHOIR_PG_CONTROL_DSN below). vmctl is the sole route CAS writer.
         "VMCTL_ARTIFACTS_ROOT=${platformArtifactsDir}"
+        "VMCTL_RECORDS_DIR=${state.vmRecordsDir}"
         "VMCTL_BASE_BLOB_ROOT=${platformArtifactsDir}/computer-inputs/blobs"
         "VMCTL_PROMOTION_AUTHORITY_PUBLIC_KEY=oEdoKFfUCLiOsxNX5J8bT3PQDrjqjVeuU8usTLHSYZ4="
       ];
@@ -1678,7 +1682,7 @@ in
         # rollback primitive, so vmctl may delete it after a day while keeping
         # real-user computers protected.
         "VMCTL_RETENTION_PRUNE_MODE=active"
-        "VMCTL_RETENTION_AUTH_DB_PATH=/var/lib/go-choir/auth/auth.db"
+        "VMCTL_RETENTION_AUTH_DB_PATH=${state.authDir}/auth.db"
         "VMCTL_RETENTION_EPHEMERAL_EMAIL_DOMAINS=example.com,example.test"
         "VMCTL_RETENTION_EPHEMERAL_USER_PREFIXES=diagnostic-,sourcemaxx-proof-"
         "VMCTL_RETENTION_ORPHAN_MIN_AGE=6h"
@@ -1746,7 +1750,7 @@ in
       TimeoutStartSec = "45min";
       Environment = [
         "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux pkgs.postgresql_17 pkgs.systemd pkgs.btrfs-progs ]}"
-        "GROWTH_DIR=/var/lib/go-choir/growth-meter"
+        "GROWTH_DIR=/var/lib/go-choir/growth-meter" "VMCTL_RECORDS_DIR=${state.vmRecordsDir}"
       ];
       ExecStart = "${pkgs.python3}/bin/python3 -I ${../scripts/node-b-growth-meter}";
     };
@@ -1781,7 +1785,7 @@ in
       IOSchedulingClass = "idle";
       MemoryMax = "128M";
       TimeoutStartSec = "2min";
-      Environment = [ "GROWTH_DIR=/var/lib/go-choir/growth-meter" ];
+      Environment = [ "GROWTH_DIR=/var/lib/go-choir/growth-meter" "VMCTL_RECORDS_DIR=${state.vmRecordsDir}" ];
       ExecStart = "${pkgs.python3}/bin/python3 -I ${../scripts/node-b-growth-meter} --forecast";
     };
   };
@@ -1813,7 +1817,7 @@ in
       CPUWeight = 1;
       MemoryMax = "64M";
       TimeoutStartSec = "50s";
-      Environment = [ "GROWTH_DIR=/var/lib/go-choir/growth-meter" ];
+      Environment = [ "GROWTH_DIR=/var/lib/go-choir/growth-meter" "VMCTL_RECORDS_DIR=${state.vmRecordsDir}" ];
       ExecStart = "${pkgs.python3}/bin/python3 -I ${../scripts/node-b-growth-meter} --memory";
     };
   };
@@ -2009,7 +2013,7 @@ in
     path = [ pkgs.coreutils pkgs.systemd ];
     environment = {
       PAPER_TIERS_FILE = "${../internal/computertiers/computer-tiers.json}";
-      OWNERSHIPS_FILE = "/var/lib/go-choir/vm-state/ownerships.json";
+      OWNERSHIPS_FILE = "${state.vmRecordsDir}/ownerships.json";
     };
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
@@ -2121,7 +2125,7 @@ in
       InaccessiblePaths = hiddenSecretsExcept [ "codexAuth" "gatewayIdentities" "jwtKey" ] ++ [
         "-/var/lib/go-choir/vm-state"
         "-${authSigningDir}"
-        "-/var/lib/go-choir/auth"
+        "-${state.authDir}"
         "-${platformDoltDir}"
         "-${corpusDoltDir}"
       ];
@@ -2144,7 +2148,10 @@ in
         "GATEWAY_OWN_SITE_URL=http://127.0.0.1:8082"
         # Host fetch route: the admit half (see hostFetchVMs).
         "CHOIR_HOST_FETCH_VMS=${hostFetchVMs}"
-        "GATEWAY_IDENTITY_STORE_PATH=/var/lib/go-choir/gateway-identities.json"
+        "GATEWAY_IDENTITY_STORE_PATH=${state.gatewayFilesDir}/gateway-identities.json"
+        # the receipts and the search-health database were at the compiled-in defaults; named now
+        "GATEWAY_JEV_RECEIPT_PATH=${state.gatewayDir}/jev-transport-receipts.jsonl"
+        "CHOIR_SEARCH_HEALTH_PATH=${state.gatewayDir}/search-health.db"
         "GATEWAY_CHATGPT_MODELS=gpt-6-luna"
         "GATEWAY_CHATGPT_REASONING_EFFORT=low"
         # Which OpenCode keys serve is policy, not a credential edit (owner,
@@ -2169,8 +2176,8 @@ in
         "GATEWAY_ANTHROPIC_RELAY_IDENTITIES=${claudeDelegateComputers}"
         "GATEWAY_ANTHROPIC_RELAY_EXPIRES=${claudeDelegateExpires}"
         "GATEWAY_ANTHROPIC_RELAY_DAILY_TOKENS=50000000"
-        "GATEWAY_ANTHROPIC_RELAY_SPEND_FILE=/var/lib/go-choir/anthropic-relay-spend.json"
-        "GATEWAY_PAID_SPEND_FILE=/var/lib/go-choir/paid-spend.json"
+        "GATEWAY_ANTHROPIC_RELAY_SPEND_FILE=${state.gatewayFilesDir}/anthropic-relay-spend.json"
+        "GATEWAY_PAID_SPEND_FILE=${state.gatewayFilesDir}/paid-spend.json"
         "GATEWAY_ANTHROPIC_RELAY_MAX_INFLIGHT=4"
         # The delegate's one model (internal/claudedelegate Model).
         "GATEWAY_ANTHROPIC_RELAY_MODELS=claude-sonnet-5-5"
@@ -2625,7 +2632,7 @@ in
     "d /var/www/go-choir 0755 root root -"
   ] ++ config.choirSite.tmpfilesRules.stateRoot ++ config.choirSite.tmpfilesRules.services ++ [
     "d ${autoputerRuntimeDir} 0750 root root -"
-    "d /var/lib/go-choir/auth 0750 root root -"
+    "d ${state.authDir} 0750 root root -"
     "d /var/lib/go-choir/auth-signing 0750 root root -"
     "d /var/lib/go-choir/auth-signing/demo 0700 root root -"
     "d ${mailDir} 0700 root root -"
@@ -2640,9 +2647,9 @@ in
     # World-readable files that only root (or systemd, as EnvironmentFile)
     # reads; private today only because /var/lib/go-choir is 0750, which
     # blocks moving any service to its own user.
-    "z /var/lib/go-choir/auth/auth.db 0600 root root -"
-    "z /var/lib/go-choir/auth/auth.db-wal 0600 root root -"
-    "z /var/lib/go-choir/auth/auth.db-shm 0600 root root -"
+    "z ${state.authDir}/auth.db 0600 root root -"
+    "z ${state.authDir}/auth.db-wal 0600 root root -"
+    "z ${state.authDir}/auth.db-shm 0600 root root -"
     # The env directory (unitEnvDir), before any unit starts at boot; the
     # activation snippet go-choir-unit-env also makes it before a switch
     # restarts units.

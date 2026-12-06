@@ -41,17 +41,11 @@ Status: the inventory and the two read-only modes of `scripts/home-state-move`
    retention manifest, the snapshot vault's roots file). A separate records
    directory therefore needs a Go change, not only a nix one.
 5. NixOS writes a **symlink inside PostgreSQL's data directory**:
-   `postgresql.conf -> /nix/store/...-postgresql.conf` (the module's
-   `preStart`: `ln -sfn "${configFile}/postgresql.conf" "${cfg.dataDir}/postgresql.conf"`,
-   read in the module source). The shipped-snapshot standing check
-   (`internal/stateship/source.go` `CheckStanding`, lane `state-ship`) refuses
-   any symlink that leaves the subvolume, with no exception. **Unless that
-   check learns this one link, the first `send` on Node B fails.** The state-ship
-   lane's fix (the link is by name `postgresql.conf` into `/nix/store`, and
-   the replica never reads it: its rehearsal passes its own `config_file`)
-   is not part of this change; `--check` reports the link as a warning, and the
-   page's recommendation is that the data directory's `postgresql.conf` be
-   exempted by name and target prefix in `escapingSymlinks`.
+   `postgresql.conf -> /nix/store/...-postgresql.conf` (see "Finding for the shipping
+   lane" below: the one link the module makes there). The shipped-snapshot standing check
+   (`internal/stateship/source.go` `CheckStanding`, lane `state-ship`) refuses any symlink
+   that leaves the subvolume, with no exception, so **unless it learns this one link the
+   first `send` on Node B fails**. `--check` reports the link as a warning.
 
 ## Table 1: every path home writes durably on Node B
 
@@ -284,6 +278,85 @@ in one change with the gate and the move would mix an inert refactor with a
 change that takes home down if deployed out of order. The first is the safe
 part; it should land first and prove, on staging, that every service reads
 its paths from one place.
+
+## Finding for the shipping lane: the store link in PostgreSQL's data directory
+
+Read at the pinned nixpkgs (`fe13242281a6`, `nixos/modules/services/databases/postgresql.nix`,
+`preStart`, line 781): after the first-start `initdb` branch the unit runs
+`ln -sfn "${configFile}/postgresql.conf" "${cfg.dataDir}/postgresql.conf"` **on every
+start**. That is the only link the module puts in the data directory. `pg_hba.conf` and
+`pg_ident.conf` are not links: the module passes them as `hba_file` and `ident_file`
+settings inside that store `postgresql.conf` (`pkgs.writeText`, lines 640 and 641), so they
+are in the store, not in the data directory; the files `initdb` itself wrote there
+(`pg_hba.conf`, `pg_ident.conf`, `postgresql.auto.conf`) are ordinary regular files and the
+module removes `*.conf` only when `PG_VERSION` is absent. (Hostile or other `*.conf` in a
+copy are the rehearsal's own concern: it sets the config on the command line.)
+
+**The rule.** A symlink into `/nix/store` is *host configuration*, not state. Its target
+exists only on the host whose NixOS generation wrote it; a restore on another host gets its
+own link from its own module's `preStart` at the first start, and the replica's rehearsal
+already ignores the link (it passes its own `config_file`). So the standing check must not
+refuse it, and it must not ship it as if it were state. The check's exception should be as
+narrow as the fact: the entry's name is exactly `postgresql.conf`, it is directly in the
+data directory (the tree's top level), and its target begins with `/nix/store/`. Every other
+escaping link (a `pg_wal` or tablespace link, any other store link, a link out of any other
+tree) stays refused. A manifest that lists the file should list it as a link with its
+target left out of the comparison (or leave it out, as it leaves out the secrets).
+
+**Should B2-2 instead make the data directory free of it?** No. The only ways are to
+override the module's `preStart` (a copy of upstream text that the next nixpkgs bump
+silently diverges from) or to write the link somewhere else and pass `-c config_file`
+(the module's `ExecStart` is fixed to the data directory's file). Both change the unit for
+no gain: the link is correct as written, recreated at every start, and harmless once the
+check knows what it is. The data directory also still holds the settings of
+`services.postgresql.settings` only through that store file, so a restore on another host
+needs nothing from this one.
+
+## B2-1: one named setting per state path (orange; no behavior change)
+
+What it does: every path of the trees that will move is named by one setting, and its
+value is written in one place, so the layout change (B2-2) changes values and not code.
+**Nothing moves on disk and every default is where the path always was.**
+
+| Path | Setting (read by) | Value today | The one place |
+| --- | --- | --- | --- |
+| the controller's records: ownerships, recovery conditions, ring walk and history, pending refresh set, host guard state, retention manifest, snapshot vault roots, destructive-act log, cold-move receipts, a site's instruction state | `VMCTL_RECORDS_DIR` (`internal/vmrecords`, the only package that names them; every use goes through its functions. A guard test (`internal/vmrecords/vmrecords_test.go`) fails on Go code that names a record whole, split ("ownership"+"s.json"), through a constant, or as consecutive literal arguments of a path call; and on a script or nix file that names a record without naming the records setting. Its limits: a name built at run time, and code outside `internal/`, `cmd/`, `scripts/` and `nix/`; "receipts" and "cold-moves" are words or URL parts, so they are flagged only beside a state directory in a Go path call) | `VM_STATE_DIR`, `/var/lib/go-choir/vm-state` (unset means the state directory, as before) | `nix/choir-home-paths.nix` `state.vmRecordsDir` |
+| the platform signing key and the key escrow's key (its sealed copy is `<key>.sealed`, beside it: that is the third file; no other key file is read from the store) | `CORPUSD_KEY_DIR` (`internal/platform`); the files' own `PLATFORM_SIGNING_KEY_PATH` and `CHOIR_KEY_ESCROW_KEY_PATH` still win | the artifacts root | `state.keyDir` |
+| the gateway's Jev receipts and search-health database | `GATEWAY_JEV_RECEIPT_PATH`, `CHOIR_SEARCH_HEALTH_PATH` (existed; the unit never set them: they ran on compiled-in defaults) | `/var/lib/go-choir/gateway/...` | `state.gatewayDir` |
+| the gateway's identity and spend files | `GATEWAY_IDENTITY_STORE_PATH`, `GATEWAY_ANTHROPIC_RELAY_SPEND_FILE`, `GATEWAY_PAID_SPEND_FILE` (existed, literals in nix) | `/var/lib/go-choir` | `state.gatewayFilesDir` |
+| auth, mail, the file store, front importance | `AUTH_DB_PATH`, `PROXY_AUTH_DB_PATH`, `VMCTL_RETENTION_AUTH_DB_PATH`, `MAILD_*`, `CORPUSD_ARTIFACTS_ROOT`, `FRONT_IMPORTANCE_SCORES_PATH` (existed; literals in nix) | as before | `state.authDir`, `mailDir`, `platformArtifactsDir`, `frontImportanceDir` |
+| the reviewer account's files (host command) | `AUTH_DEMO_CREDENTIAL_FILE`, `AUTH_DEMO_ACCOUNT_ID_FILE` (the service's settings; the command now reads them too); these are secrets in `auth-signing/` and do not move | the constants | not state |
+| the backup | `OFFHOST_ARTIFACTS_DIR`, `OFFHOST_KEY_DIR`, `OFFHOST_AUTH_DIR`, `OFFHOST_MAIL_DIR`, `OFFHOST_GATEWAY_FILES_DIR`, `OFFHOST_RECORDS_DIR` (the unit's environment) | as above | the same attribute set |
+
+**On a site** (Node A) the same vmctl code runs in site mode and writes into its VM state
+directory: the instruction state (`.site-instructions.json`), the destructive-act log
+(`receipts/destructive.jsonl`) and, if a vault is configured, the vault roots record. It
+reads no ownership registry and runs no host guard, ring walk or retention. No nix module
+of a site sets `VMCTL_RECORDS_DIR`, so all of them stay exactly where they are; setting it
+on a site would move those three together. The directory is made (`vmrecords.Ensure`)
+only when the setting is set.
+
+**What B2-1 does not change** (named so B2-2 does not assume it): the `StateDirectory =
+"go-choir/<name>"` lines (relative to `/var/lib`; B2-2 replaces them with the new paths in
+`ReadWritePaths` and tmpfiles), PostgreSQL's `dataDir` (the module's default), the compiled-in
+defaults of `internal/platform` (`DefaultArtifactsRoot`, `DefaultFrontImportancePath`),
+`internal/frontimportance`, the operator tools' flags (`maildctl`, `ledger-witness`,
+`choir-builder`) which take a flag, the manual steps printed by
+`scripts/proofs/new-account-computer-deployed.sh`, and the host alerts and disk scripts
+that read no state tree (they read `df`, `btrfs` and the journal). The retention
+manifest's unused `ManifestPath` field is left as it is.
+
+Literals replaced (the file and the line they were on before this change):
+
+- Go, now through `internal/vmrecords`: `cmd/vmctl/main.go:79` (ownerships), `:106` (recovery conditions), `:246` (ring walk and history), `:410` (pending refresh); `cmd/vmctl/host_guard.go:19`; `cmd/vmctl/cold_move.go:55`; `cmd/vmctl/site_mode.go:119`; `internal/vmctl/retention_test_class.go:39,564`; `internal/vmmanager/receipts.go:43`; `internal/vmmanager/snapshot_vault.go:423,426` (and the directory sync of the record, `:471`).
+- Go, key files and the host command: `internal/platform/config.go:80,81`; `cmd/choir-bundle/main.go:229`; `cmd/demo-account/main.go:61,64,67`.
+- nix, now from `nix/choir-home-paths.nix`: `nix/choir-home.nix:252, 260, 313, 418, 420` (let-bindings and hidden paths), `:928, 939, 992, 1007, 1350, 1681, 2124, 2628, 2643-2645` (auth), `:1317, 1323` (front importance), `:2012` (the liveness probe's ownerships file), `:2147, 2172, 2173` (gateway files); added settings: `VMCTL_RECORDS_DIR` on vmctl, the growth, memory and forecast meters and the release retention; `CORPUSD_KEY_DIR` on corpusd; the two gateway paths; the six `OFFHOST_*` on the four backup units.
+- scripts, now from those settings: `scripts/off-host-backup.sh:56, 57, 217-219, 257, 262, 264, 286, 287, 457, 484`; `scripts/node-b-guest-release-retention:320`; `scripts/node-b-growth-meter:586`; `scripts/paper-liveness-probe.py:100`; `scripts/chaos/lib.sh:51`; `scripts/vmctl_receipt_probe.mjs:24`, `scripts/vmctl_no_escalation_probe.mjs:25`, `scripts/vmctl_wedge_recovery_probe.mjs:23`.
+
+Proof that nothing changed (`scripts/test-state-paths-eval.py`): every go-choir-b unit equals
+the base's except `ExecStart` and the added environment entries above, each added entry at
+the value the code defaulted to; timers, tmpfiles, hidden secret paths and firewall equal;
+`go-choir-autoputer-vm` equals the base with this change's Go files applied.
 
 ## What the lead checks (read-only; none prints a secret)
 

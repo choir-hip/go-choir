@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // Destruction receipts (docs/vmctl-360-review-2026-10-10.md, Phase 0 step 1).
@@ -40,7 +42,7 @@ const (
 )
 
 func (m *Manager) destructionReceiptPath() string {
-	return filepath.Join(m.cfg.StateDir, "receipts", "destructive.jsonl")
+	return vmrecords.DestructiveReceipts(m.cfg.StateDir)
 }
 
 // killProcessWithReceipt is the only place vmmanager kills a process. It

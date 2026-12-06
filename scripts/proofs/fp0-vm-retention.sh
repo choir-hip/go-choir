@@ -105,14 +105,14 @@ step_2() {
 	check "active quarantine_mode is off" test "$(printf '%s' "$cfg" | jq -r '.quarantine_mode // ""')" = off
 	n=$(printf '%s' "$plan" | jq -r '[.candidates[]? | select(.reason == "test_class_idle")] | length' 2>/dev/null)
 	check "no test_class_idle candidate in the active plan" test "${n:-x}" = 0
-	n=$(node_b_q "test -e /var/lib/go-choir/vm-state/retention-manifest.jsonl && echo present || echo absent")
+	n=$(node_b_q "r=\$(systemctl show go-choir-vmctl -p Environment --value | tr ' ' '\\n' | sed -n 's/^VMCTL_RECORDS_DIR=//p' | head -1); test -e \${r:-/var/lib/go-choir/vm-state}/retention-manifest.jsonl && echo present || echo absent")
 	info "manifest: $n"
 	[ "$PROOF_DRY" = 1 ] || check "no retention manifest yet (nothing removed)" test "$n" = absent
 }
 
 step_3() {
 	info "manifest lines (last 40):"
-	node_b_q "tail -n 40 /var/lib/go-choir/vm-state/retention-manifest.jsonl 2>/dev/null" |
+	node_b_q "r=\$(systemctl show go-choir-vmctl -p Environment --value | tr ' ' '\\n' | sed -n 's/^VMCTL_RECORDS_DIR=//p' | head -1); tail -n 40 \${r:-/var/lib/go-choir/vm-state}/retention-manifest.jsonl 2>/dev/null" |
 		jq -c '{kind, event, vm_id, computer_id, path, size_bytes, quarantined_at, last_active_at, removed_at, why, error}' 2>/dev/null |
 		while IFS= read -r l; do info "manifest $l"; done
 	node_journal "$PROOF_UNIT_VMCTL" "$OPT_since" "retention (test_class_idle|quarantine_age_out)" 60
