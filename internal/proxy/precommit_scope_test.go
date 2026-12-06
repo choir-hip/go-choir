@@ -23,7 +23,7 @@ func TestPrecommitRoutesRequireThePrecommitScopes(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	autoputer.Config.Handler = mux
+	setUpstream(autoputer, mux)
 
 	_, writer := createTestAPIKey(t, handler, store, "precommit-writer", []string{"precommit:write", "precommit:read"}, nil)
 	_, reader := createTestAPIKey(t, handler, store, "precommit-reader", []string{"precommit:read"}, nil)

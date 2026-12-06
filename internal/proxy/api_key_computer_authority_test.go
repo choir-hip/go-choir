@@ -157,10 +157,10 @@ func TestOwnerWideAdminAPIKeyRequiresNamedTargetBeforeDesktopRouteFamilies(t *te
 	defer vmctlServer.Close()
 	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
 	var downstreamCalls atomic.Int64
-	autoputer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	setUpstream(autoputer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		http.Error(w, "must not be reached", http.StatusInternalServerError)
-	})
+	}))
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		http.Error(w, "must not be reached", http.StatusInternalServerError)
@@ -225,10 +225,10 @@ func TestOwnerWideAdminAPIKeyControlsAnyOwnedComputer(t *testing.T) {
 	defer vmctlServer.Close()
 	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
 	var downstreamCalls atomic.Int64
-	autoputer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	setUpstream(autoputer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		http.Error(w, "bounded downstream stop", http.StatusInternalServerError)
-	})
+	}))
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{"computer_id": r.URL.Query().Get("computer_id"), "mode": "off", "generation": 0})
@@ -680,10 +680,10 @@ func TestBoundAPIKeyDesktopMismatchDeniedAcrossComputerRouteFamilies(t *testing.
 	}))
 	defer vmctlServer.Close()
 	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
-	autoputer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	setUpstream(autoputer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		http.Error(w, "must not be reached", http.StatusInternalServerError)
-	})
+	}))
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		http.Error(w, "must not be reached", http.StatusInternalServerError)

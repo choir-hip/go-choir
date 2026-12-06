@@ -37,6 +37,7 @@ type routerEnv struct {
 	h       *Handler
 	priv    ed25519.PrivateKey
 	vm      *httptest.Server
+	stopped chan struct{} // closed when the test ends: the view's reader reads no more
 	home    *httptest.Server
 	siteG   *httptest.Server // the guest on site-a
 	edge    *httptest.Server // site-a: the real site controller behind its tunnel address
@@ -145,7 +146,8 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	e := &routerEnv{t: t, priv: priv, elsewhere: map[string]*vmctl.PlacedElsewhereError{},
-		homeSeen: make(chan http.Header, 16), siteSeen: make(chan http.Header, 16), placementsStatus: 200}
+		homeSeen: make(chan http.Header, 16), siteSeen: make(chan http.Header, 16), placementsStatus: 200,
+		stopped: make(chan struct{})}
 	e.setRows(routerSites)
 
 	e.home = httptest.NewServer(sseAndEcho(&e.homeHits, e.homeSeen, "home"))
@@ -198,7 +200,10 @@ func newRouterEnv(t *testing.T) *routerEnv {
 		_ = json.NewEncoder(w).Encode(snap)
 	})
 	e.vm = httptest.NewServer(vmux)
+	// Registered after e.vm.Close, so it runs before it: the reader stops before
+	// the port it reads is released.
 	t.Cleanup(e.vm.Close)
+	t.Cleanup(func() { close(e.stopped) })
 
 	h, err := NewHandler(&Config{AllowDirectAutoputerForTests: true, ComputerURL: e.home.URL, VmctlURL: e.vm.URL, AuthPublicKeyPath: "/unused",
 		Tunnel: routerTunnel, SiteSigningKeyPath: keyPath, SiteDial: e.siteDial}, pub)
@@ -207,11 +212,35 @@ func newRouterEnv(t *testing.T) *routerEnv {
 	}
 	e.h = h
 	rt := h.placementRouter()
-	rt.view.enabled.Store(true)
+	e.startView(rt.view)
 	rt.view.interval = 10 * time.Millisecond
 	rt.view.maxAge = time.Minute
 	rt.holdBound = 5 * time.Second
 	return e
+}
+
+// startView lets a view's reader run for the length of the test and no longer.
+// The reader keeps reading for as long as it was touched within its idle exit
+// (thirty seconds), so left alone it outlives the test and reads e.vm's address
+// after the server is closed. A listener port is reused by the next server a
+// test starts, and the next server then answers a read meant for this one: a
+// GET /internal/vmctl/placements arrives at an unrelated stub (the race the
+// two 2026-12-06 problem records name). The reader's clock between reads is
+// the one seam it has, so it stops waiting when the test ends; the goroutine
+// stays parked, and reads nothing.
+func (e *routerEnv) startView(v *placementView) {
+	v.after = func(d time.Duration) <-chan time.Time {
+		c := make(chan time.Time, 1)
+		go func() {
+			select {
+			case now := <-time.After(d):
+				c <- now
+			case <-e.stopped:
+			}
+		}()
+		return c
+	}
+	v.enabled.Store(true)
 }
 
 // siteDial is the proxy's dial to a site: the address it is asked for is the one

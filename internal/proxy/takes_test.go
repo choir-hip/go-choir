@@ -72,6 +72,14 @@ func takesHarnessKeys(t *testing.T, audioReply func(w http.ResponseWriter), keys
 	var mu sync.Mutex
 	var calls []takesCall
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Corpusd does not serve vmctl's routes, and nothing this test starts
+		// asks it for one: a request for one is a read that was meant for another
+		// server (a reader a finished test left running, on a reused port). It is
+		// answered and not counted as a call a test must account for.
+		if strings.HasPrefix(r.URL.Path, "/internal/vmctl/") {
+			http.NotFound(w, r)
+			return
+		}
 		raw, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		calls = append(calls, takesCall{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), raw})

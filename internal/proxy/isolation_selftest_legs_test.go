@@ -22,7 +22,7 @@ func TestIsolationSelfTestLegsAreNotForwarded(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	autoputer.Config.Handler = mux
+	setUpstream(autoputer, mux)
 
 	user, key := createTestAPIKey(t, handler, store, "selftest-owner", []string{"read:runtime", "write:runtime"}, nil)
 	send := func(cookie bool, target string) int {

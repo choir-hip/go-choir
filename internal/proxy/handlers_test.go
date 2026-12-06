@@ -24,6 +24,37 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
+// swapHandler is the handler a stub upstream serves through, so a test can
+// replace what the stub answers while the server is already serving. Assigning
+// httptest.Server.Config.Handler after Start is a data race with the server's
+// goroutines (they read it on every request), and any request that reaches the
+// port, from this test or from a goroutine a finished test left behind, is one.
+type swapHandler struct{ h atomic.Pointer[http.Handler] }
+
+func (s *swapHandler) set(h http.Handler) { s.h.Store(&h) }
+
+func (s *swapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	(*s.h.Load()).ServeHTTP(w, r)
+}
+
+// newSwappableServer starts a stub upstream that serves h through a swapHandler
+// and closes with the test. Replace its handler with setUpstream, never by
+// assigning Config.Handler.
+func newSwappableServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	sw := &swapHandler{}
+	sw.set(h)
+	srv := httptest.NewServer(sw)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// setUpstream replaces what a stub from newSwappableServer answers. It is safe
+// while the server is serving.
+func setUpstream(srv *httptest.Server, h http.Handler) {
+	srv.Config.Handler.(*swapHandler).set(h)
+}
+
 // testProxyEnv sets up a proxy Handler with a real backend autoputer and
 // Ed25519 key material for JWT validation. The autoputer backend includes
 // HTTP bootstrap and WebSocket echo endpoints matching the real autoputer
@@ -119,8 +150,7 @@ func testProxyEnv(t *testing.T) (*Handler, ed25519.PrivateKey, *httptest.Server)
 		}
 	})
 
-	autoputerServer := httptest.NewServer(autoputerMux)
-	t.Cleanup(func() { autoputerServer.Close() })
+	autoputerServer := newSwappableServer(t, autoputerMux)
 
 	cfg := &Config{AllowDirectAutoputerForTests: true, Port: "0",
 		ComputerURL:       autoputerServer.URL,
@@ -1307,8 +1337,7 @@ func testVMctlProxyEnv(t *testing.T) (*Handler, ed25519.PrivateKey, *httptest.Se
 		})
 	})
 
-	autoputerServer := httptest.NewServer(autoputerMux)
-	t.Cleanup(func() { autoputerServer.Close() })
+	autoputerServer := newSwappableServer(t, autoputerMux)
 
 	// Create a vmctl service.
 	reg := vmctl.NewOwnershipRegistry(autoputerServer.URL)
@@ -3007,7 +3036,7 @@ func TestBearerTokenAuthRejectsMissingScope_whenProtectedAPIRouteRequiresRuntime
 	autoputerMux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
-	autoputer.Config.Handler = autoputerMux
+	setUpstream(autoputer, autoputerMux)
 
 	_, secret := createTestAPIKey(t, handler, store, "runtime-read-only", []string{"read:runtime"}, nil)
 
@@ -3053,7 +3082,7 @@ func TestBearerTokenAuthAcceptsBaseReadScope_whenProtectedAPIRouteIsBaseRead(t *
 	autoputerMux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
-	autoputer.Config.Handler = autoputerMux
+	setUpstream(autoputer, autoputerMux)
 
 	user, secret := createTestAPIKey(t, handler, store, "base-read", []string{"read:base"}, nil)
 
@@ -3107,7 +3136,7 @@ func TestBearerTokenAuthStripsClientSuppliedScopes(t *testing.T) {
 	autoputerMux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
-	autoputer.Config.Handler = autoputerMux
+	setUpstream(autoputer, autoputerMux)
 
 	scopes := []string{"read:runtime"}
 	_, secret := createTestAPIKey(t, handler, store, "strip-key", scopes, nil)

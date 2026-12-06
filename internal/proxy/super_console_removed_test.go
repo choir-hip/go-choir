@@ -15,10 +15,10 @@ import (
 func TestSuperConsoleRouteRemoved(t *testing.T) {
 	handler, priv, autoputer := testProxyEnv(t)
 	var downstreamCalls atomic.Int64
-	autoputer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	setUpstream(autoputer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downstreamCalls.Add(1)
 		http.Error(w, "must not be reached", http.StatusInternalServerError)
-	})
+	}))
 
 	for _, test := range []struct {
 		name   string

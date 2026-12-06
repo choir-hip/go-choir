@@ -95,12 +95,12 @@ func TestProxyStripsForgedIdentityAndCarrierHeaders(t *testing.T) {
 func TestProxyRefusesComputerRoutesInGenericForward(t *testing.T) {
 	handler, _, autoputer, store := testProxyEnvWithAuthStore(t)
 	var hits atomic.Int32
-	autoputer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	setUpstream(autoputer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/computers/") {
 			hits.Add(1)
 		}
 		w.WriteHeader(http.StatusOK)
-	})
+	}))
 	user, secret := createTestAPIKey(t, handler, store, "runtime-writer", []string{"write:runtime", "read:runtime"}, nil)
 	computer, err := handler.vmctlClient.ResolveDesktopContext(context.Background(), user.ID, "primary")
 	if err != nil {

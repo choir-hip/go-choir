@@ -124,7 +124,7 @@ func TestWithNoTunnelNoSiteIsReachedAndHomePlacedIsAsBefore(t *testing.T) {
 	e.h.router = nil
 	e.h.routerOnce = sync.Once{}
 	rt := e.h.placementRouter()
-	rt.view.enabled.Store(true)
+	e.startView(rt.view)
 	rt.view.interval = 10 * time.Millisecond
 	rt.view.maxAge = time.Minute
 	e.setRows(routerSites, row("computer-dee", "site-a", "placed", 3), row("computer-eve", "node-b", "placed", 1))
