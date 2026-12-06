@@ -166,7 +166,39 @@ stations:
   scope: 'PostgreSQL streaming replication to Node A; the tape and the file store copied continuously; a measured lag that is alerted on; one switchover command with its refusals; the planned switch there and back, then the unplanned promotion, drilled'
   class: red
   review: two seats, and the owner for the drill window
-  depends_on: [H1, H0]
+  depends_on: [H3, H4, H5, H6, W2]
+  carrier: 'none yet; the route is in docs/design/multi-host-2026-12-02.md, section "The route to Node A as home (2026-12-06)". H1 and H0 are no longer in its way: a planned switch copies the session and mail files while their services are stopped'
+  status: pending
+- id: H3
+  name: the home site's id is configuration
+  scope: 'placement.HomeSiteID is a constant, "node-b", used in the mover, the placement gate, the watcher, the site controller and the proxy; it becomes a value each controller is given, so that either machine can be home'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: none yet
+  status: pending
+- id: H4
+  name: home's services in a shared module
+  scope: 'the services of home leave nix/node-b.nix for a shared module, as the site module left it, with Node B''s built system unchanged as the proof'
+  class: red
+  review: two seats
+  depends_on: []
+  carrier: none yet
+  status: pending
+- id: H5
+  name: the role is data on the host
+  scope: 'which role a host plays (home or site) is read from a file on the host at start, not fixed when its system is built; home''s services start only where the file says home; the database''s setup units do nothing on a standby'
+  class: red
+  review: two seats
+  depends_on: [H4]
+  carrier: none yet
+  status: pending
+- id: H6
+  name: the tunnel carries home either way
+  scope: 'the tunnel module lets a host on nftables be home (it refuses that today), and opens the database port to the peer''s tunnel address only'
+  class: red
+  review: two seats
+  depends_on: []
   carrier: none yet
   status: pending
 - id: R1
@@ -241,7 +273,7 @@ owner_rulings:
   said: "Yes, we should add multihost mission to the campaign"
 now:
   status: working
-  slice: W1 (the copy passes of the warm move); N2 waits for the next deploy
+  slice: W1 (the copy passes are built and with the two review seats); N2 waits for the next deploy; H3 to H6 are next and run in parallel
   source_ref: origin/main d9bf7f3b2
   deploy_identity: home and site on 6b8320444
   candidate:

@@ -963,3 +963,86 @@ front end embedded in choir.news and popping out to a full-screen web app
 - Payment for user apps and for running on one's own desktop.
 - Sites in more than one data centre.
 - The vaults' own designs; this design names only where they release keys.
+
+## The route to Node A as home (2026-12-06)
+
+The owner ruled on 2026-12-06 that Node A becomes home, that Node B stays a
+live second host holding a copy of the critical data and not of computers'
+images, and that the offsite copy is the owner's external disk
+([mission](../definitions/choir-multi-host-2026-12-06.md), owner_rulings).
+This section is the route; it replaces the order of stations H1, H0, H2 in
+section 9 for the first switch.
+
+**The route.** Build Node A as a standby of today's home (the database by
+streaming replication, the files by copy), switch to it once by plan, then
+turn the copies round so Node B is Node A's standby. The parts of the
+standby are the parts the owner wants afterwards, so nothing is built
+twice. A planned switch stops every writer first, so it loses nothing and
+needs neither sessions in the database (H1) nor one address for home (H0).
+Both still matter later: H1 for an unplanned loss, H0 once Node B runs
+computers again.
+
+**What fixes home to one machine today** (each is a station of the mission):
+
+| What | Where | Station |
+| --- | --- | --- |
+| The home site's id is the constant `node-b` | `internal/placement/store.go`, used in the mover, the placement gate, the watcher, the site controller, the proxy | H3 |
+| Home's services are declared only in Node B's file | `nix/node-b.nix` | H4 |
+| The role is fixed when the system is built | `nix/choir-site.nix` (`isHome`) | H5 |
+| The tunnel module refuses a home on nftables, Node A's firewall | `nix/choir-site-seam.nix` | H6 |
+| The deploy job knows only Node B | `.github/scripts/node-b-ci-deploy`, the deploy job | R1, or a deploy freeze over the switch |
+
+**Order.** The paper moves to Node A first: a site's controller adopts only
+the computers it started on home's instruction, so a paper still running on
+Node B when Node B became a site would be stranded. After that every
+computer is on Node A and the switch changes only where home's services
+run.
+
+**The copies.**
+
+| Store | Size | Copy | Critical |
+| --- | --- | --- | --- |
+| The databases (`control`, `graph`) | 51 GiB | base backup, then asynchronous streaming over the tunnel | yes |
+| Tape segments | 137 GiB | file copy on a loop (append-only until sealed, rewritten once by compaction) | yes |
+| The content stores and capture bodies | 106 GiB | file copy of new files (immutable) | yes |
+| The keys inside the artifact tree | small | with the artifact copy | yes, the most |
+| Sign-in, mail, the registry of computers, gateway files | under 1 GiB | an online copy every five minutes | yes |
+| Computers' images | 107 GiB and growing | not copied; the drives' mirror, by the owner's ruling | no |
+
+The database stays asynchronous: with two machines, a synchronous standby
+that dies stops every commit on home.
+
+**What an unplanned loss can lose.** A tape append is written and synced
+into a segment file, and acknowledged by a database commit that names it.
+The file copy is always some seconds behind that commit, and the sign-in
+and mail files up to five minutes. Until the tape's writer replicates each
+append before it answers, or a promotion checks every head against the
+records it names, an unplanned loss of home can drop the last seconds of
+appends. A planned switch cannot.
+
+**Secrets.** The signing keys, the escrow keys, the owner-act, instruction
+and forward keys, the database password and the provider credentials go
+host to host once, never through a repository, CI or a chat, and before
+Node A's system first includes home's module: that module makes any key it
+does not find, and a freshly made instruction key would not match the one
+in use. Tunnel keys and each host's own tokens are never copied.
+
+**Read off the hosts, 2026-12-06.** Node A already serves ports 80 and 443
+(the other project's web server), so Choir's public names are added to that
+server's configuration or it gets a second address. The other project's
+workstations run under a different hypervisor than Choir's computers, so
+home's reaper of unowned Choir VM processes does not see them. Node A has
+18 of 31 GiB of memory free with five computers running; home's services
+and the paper take about 10 GiB on Node B.
+
+**Refused.** Synchronous replication between the two; any automatic
+promotion; both hosts in the home role at once; a deleting file copy from a
+source that may be unmounted; a switch while the paper is on Node B, during
+a deploy or during a move; deleting anything on Node B, or Node B's backup
+repository on Node A, before the reverse copy is proved.
+
+**Service VMs.** The builder, the lander and transcription as VMs the
+platform places need the service-VM kind
+([design](service-vm-kind-2026-11-28.md)), of which nothing is built. They
+follow the switch; until then Node B can serve as Node A's remote builder,
+the mirror of today's arrangement.
