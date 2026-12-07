@@ -47,6 +47,37 @@ func isPodcastOperatorPath(path string) bool {
 	return ok
 }
 
+// podcastWorkerKeyRoutes is the transcription worker's own list of what its key
+// (scope operator:podcasts) may call: an exact path and method each. It is
+// frozen here on purpose and is NOT derived from podcastOperatorRoutes: a
+// route added to that table later is refused to this scope until someone adds
+// it here (TestPodcastWorkerKeyListCoversTheOperatorTableByDecision fails
+// until the new route is decided). The last entry is the signed-in transcript
+// read the worker's matcher makes; its handler
+// (HandlePlatformPodcastTranscript) asks no roster and forwards only feed and
+// guid to corpusd, whose GetPodcastTranscriptFor reads a stored transcript of a
+// featured feed and fetches nothing.
+var podcastWorkerKeyRoutes = map[string]bool{
+	http.MethodGet + " " + podcastOperatorPrefix + "episodes":     true,
+	http.MethodPost + " " + podcastOperatorPrefix + "episodes":    true,
+	http.MethodPut + " " + podcastOperatorPrefix + "transcripts":  true,
+	http.MethodPut + " " + podcastOperatorPrefix + "clips":        true,
+	http.MethodPut + " " + podcastOperatorPrefix + "feeds/listed": true,
+	http.MethodGet + " " + podcastTranscriptPublicPath:            true,
+}
+
+// podcastKeyRoute reports whether a request is one the transcription worker's
+// key may make: an exact method and path of podcastWorkerKeyRoutes. A prefix,
+// a trailing slash or another method is not admitted. The roster and
+// computer-binding checks still run on the operator routes
+// (authorizePlatformOperator).
+func podcastKeyRoute(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	return podcastWorkerKeyRoutes[r.Method+" "+r.URL.Path]
+}
+
 // HandlePlatformPodcastClips serves the public bulk read.
 func (h *Handler) HandlePlatformPodcastClips(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()

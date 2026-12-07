@@ -4329,3 +4329,95 @@ func TestBoundBearerCannotMintOwnerWideKey(t *testing.T) {
 		t.Fatalf("keys=%d err=%v, want only the parent row persisted", len(keys), err)
 	}
 }
+
+// K1: the transcription worker's scope is minted by the existing mechanism
+// (the owner's session, no computer binding) and is in the registry.
+func TestCreateAPIKeyAcceptsThePodcastOperatorScope(t *testing.T) {
+	h, priv := testHandlerEnv(t)
+	user, err := h.store.CreateUser("apikey-podcasts-user", "akpodcasts@example.com")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	body := `{"label":"podcast worker","scopes":["operator:podcasts"]}`
+	req := authedAPIKeyReq(http.MethodPost, "/auth/api-keys", bytes.NewBufferString(body), priv, user.ID)
+	rec := httptest.NewRecorder()
+	h.HandleCreateAPIKey(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status: got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	var created createAPIKeyResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(created.Scopes, ",") != PodcastOperatorScope || created.ComputerID != "" {
+		t.Fatalf("scopes %v computer %q, want only %s and unbound", created.Scopes, created.ComputerID, PodcastOperatorScope)
+	}
+	if !apiKeyHasScope(AllScopes(), PodcastOperatorScope) || !apiKeyHasScope(DelegableScopes(), PodcastOperatorScope) {
+		t.Fatal("the scope is not in the registry")
+	}
+	// A key that cannot manage keys cannot hand the scope on.
+	_, secret, err := h.store.CreateAPIKey(t.Context(), user.ID, "read only", []string{"read:texture"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/auth/api-keys", bytes.NewBufferString(body))
+	req.Header.Set("Authorization", "Bearer "+secret)
+	rec = httptest.NewRecorder()
+	h.HandleCreateAPIKey(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a read-only key minted the scope: %d", rec.Code)
+	}
+}
+
+// K1: who can mint or delegate the scope, as the code enforces it. The owner's
+// passkey session may; a key may only hand on a scope it holds and only when it
+// can manage keys; a computer-bound key can mint only keys bound to its own
+// computer (which the proxy's operator routes refuse); a key holding the scope
+// without manage:keys cannot mint at all.
+func TestPodcastOperatorScopeMintingAndDelegation(t *testing.T) {
+	h, _ := testHandlerEnv(t)
+	user, err := h.store.CreateUser("apikey-podcasts-deleg", "akpodcastsdeleg@example.com")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	mint := func(secret, computerID string) (int, createAPIKeyResponse) {
+		body := `{"label":"child","scopes":["operator:podcasts"]`
+		if computerID != "" {
+			body += `,"computer_id":"` + computerID + `"`
+		}
+		body += `}`
+		req := httptest.NewRequest(http.MethodPost, "/auth/api-keys", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		rec := httptest.NewRecorder()
+		h.HandleCreateAPIKey(rec, req)
+		var out createAPIKeyResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	keyWith := func(scopes []string, computerID string) string {
+		_, secret, err := h.store.CreateComputerScopedAPIKey(t.Context(), user.ID, "parent", scopes, computerID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret
+	}
+	if code, _ := mint(keyWith([]string{"operator:podcasts"}, ""), ""); code != http.StatusForbidden {
+		t.Fatalf("a key holding only the scope (no manage:keys) minted it: %d", code)
+	}
+	if code, _ := mint(keyWith([]string{"manage:keys", "read:texture"}, ""), ""); code != http.StatusForbidden {
+		t.Fatalf("a manage:keys key that does not hold the scope delegated it: %d", code)
+	}
+	if code, k := mint(keyWith([]string{"manage:keys", "operator:podcasts"}, ""), ""); code != http.StatusCreated || k.ComputerID != "" {
+		t.Fatalf("an unbound key holding manage:keys and the scope: %d, computer %q, want 201 and unbound", code, k.ComputerID)
+	}
+	bound := keyWith([]string{"manage:keys", "operator:podcasts"}, "computer-a")
+	if code, _ := mint(bound, ""); code != http.StatusForbidden {
+		t.Fatalf("a computer-bound key minted an unbound one: %d", code)
+	}
+	if code, k := mint(bound, "computer-a"); code != http.StatusCreated || k.ComputerID != "computer-a" {
+		t.Fatalf("a bound key minting for its own computer: %d, computer %q", code, k.ComputerID)
+	}
+	if code, _ := mint(bound, "computer-b"); code != http.StatusForbidden {
+		t.Fatalf("a bound key minted for another computer: %d", code)
+	}
+}

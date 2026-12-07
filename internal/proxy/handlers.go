@@ -642,6 +642,11 @@ func (h *Handler) authorizeAPIKeyScope(w http.ResponseWriter, r *http.Request, a
 	if requiredScope == "" || hasAPIKeyScope(authResult.Scopes, "admin") || hasAPIKeyScope(authResult.Scopes, requiredScope) {
 		return true
 	}
+	// K1: the transcription worker's narrow scope passes its own routes and no
+	// other. A key that does not hold it is decided exactly as above.
+	if hasAPIKeyScope(authResult.Scopes, auth.PodcastOperatorScope) && podcastKeyRoute(r) {
+		return true
+	}
 	writeJSON(w, http.StatusForbidden, errorResponse{Error: "missing required scope: " + requiredScope})
 	return false
 }
