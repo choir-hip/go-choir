@@ -32,6 +32,8 @@ type IngressConfig struct {
 	// Nonces is the replay memory. nil gives each verified site its own
 	// (DefaultNonceCap, kept 2*Skew from local receipt).
 	Nonces *NonceCache
+	// stats is a test hook: nil counts into the handler's own, which logs.
+	stats *ingressStats
 }
 
 // ValidateIngressBind admits only an address inside the tunnel's subnet: a
@@ -76,6 +78,10 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 		allow = Allowed
 	}
 	perSite := &siteNonces{window: 2 * skew}
+	stats := cfg.stats
+	if stats == nil {
+		stats = newIngressStats(cfg.Service, log.Printf)
+	}
 	proxy := &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1,
@@ -108,6 +114,13 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			writeError(w, http.StatusUnauthorized, "relay_unsigned", "the relayed call is not signed by a site: "+err.Error(), false)
 			return
 		}
+		// The guest the memory and the counters key on: one spelling per
+		// address. The forwarded header keeps what the relay attested.
+		guest, ok := canonicalGuest(v.Guest)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "relay_unsigned", "the relayed call names no guest address", false)
+			return
+		}
 		site, err := cfg.Registry.Lookup(r.Context(), v.Site)
 		switch {
 		case errors.Is(err, ErrUnknownSite):
@@ -130,6 +143,7 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			return
 		}
 		if !allow(cfg.Service, r.Method, r.RequestURI) {
+			stats.record(v.Site, guest, "(not relayed)", false, 0, 0, now())
 			code, msg := RefusalFor(cfg.Service, r.Method, r.RequestURI)
 			writeError(w, http.StatusForbidden, code, msg, false)
 			return
@@ -144,7 +158,14 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 				return
 			}
 		}
-		switch err := cache.Add(v.Nonce, now()); {
+		route := RoutePattern(cfg.Service, r.Method, r.RequestURI)
+		if route == "" {
+			route = "(other)" // a test's Allow admitted a route the table does not name
+		}
+		at := now()
+		err = cache.Add(v.Nonce, at)
+		stats.record(v.Site, guest, route, err == nil, cache.Len(), cache.cap, at)
+		switch {
 		case errors.Is(err, ErrNonceReplay):
 			writeError(w, http.StatusUnauthorized, "relay_replay", "the relayed call was already seen", false)
 			return

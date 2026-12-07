@@ -173,6 +173,26 @@ func Allowed(service int, method, requestURI string) bool {
 	return false
 }
 
+// RoutePattern is the allowlist row a request matches, "METHOD path" with a
+// prefix row's trailing slash ("PUT /files/"), or "" when the door does not
+// relay it. It is what a log line names instead of the raw path, which may
+// hold an id. Call it only for a request Allowed accepts.
+func RoutePattern(service int, method, requestURI string) string {
+	t, err := url.ParseRequestURI(requestURI)
+	if err != nil {
+		return ""
+	}
+	if method == http.MethodGet && t.Path == "/health" {
+		return "GET /health"
+	}
+	for _, r := range relayedRoutes[service] {
+		if r.matches(method, t.Path) {
+			return method + " " + r.path
+		}
+	}
+	return ""
+}
+
 // RelayedRoutes lists the allowlist (service, method, path) for tests and
 // the change record.
 func RelayedRoutes() map[int][]string {
