@@ -88,7 +88,7 @@ func xStepCheck(t *XTables, pre, post *XW, isA bool, scr uint8, idx uint8, ran s
 		if p.Ctr != p.S0c || p.Hold || !p.Ov {
 			bad = "the commit was written with a write to an old tree since S0, or a holder, not excluded"
 		}
-	case "m12b", "m12bu":
+	case "m12b1", "m12b2":
 		if p.Wr && p.Cur == sysHome {
 			bad = "the switch ran with a writer on the old layout"
 		}
@@ -157,10 +157,8 @@ func xTransitions(t *XTables, w XW) []xtrans {
 		wr := w
 		t.Boot(&wr, isA)
 		if wr != w {
-			if t.W1 && h.Cur != h.Prof {
-				// a generation other than the default is running (chosen at the boot menu, or the entry written and the units not
-				// yet switched): the person's reboot into the default is the way out, an ordinary edge
-				add("reboot "+hn+" into the default generation", wr, ekNormal)
+			if t.W1 {
+				add("reboot "+hn+" into the default generation", wr, ekNormal) // +w1b: an ordinary edge from every state
 			} else {
 				add("reboot "+hn, wr, ekFault)
 			}
@@ -342,6 +340,9 @@ func xSafety(t *XTables, prev, w *XW) string {
 					return fmt.Sprintf("w1: node %s is home and not clean: snapshots %v %v, overmounts %v, private server %v, W %v", n, h.S0x, h.S1x, h.Ov, h.PG, h.WW)
 				}
 			}
+		}
+		if h.Lay != layNone && h.Cur == sysHome && h.Ov && h.Wr {
+			return fmt.Sprintf("w1: a writer of the old directories runs on node %s while their overmounts stand", n)
 		}
 		// nothing orphaned
 		inReceive := h.S == TSReceiving || h.S == TSClearing || h.S == TSReceived || h.S == TSDeclining || h.S == TSTaking || h.S == TSUntaking || h.S == TSCommitted || h.S == TSMending

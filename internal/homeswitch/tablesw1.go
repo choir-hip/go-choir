@@ -31,7 +31,7 @@ func a8Gate(w *XW, isA bool) bool {
 	}
 	switch h.Cur {
 	case sysHome: // built for the old directories
-		return h.Lay == layDirs && (h.S == TSHome || h.S == TSUnmoving)
+		return h.Lay == layDirs && (h.S == TSHome || (h.S == TSUnmoving && XCurrent != nil && XCurrent.GateUnmoving)) // +w1b: false in unmoving
 	case sysNew: // built for the subvolume: A.5's GATE, with relaid in ROLE, and the layout
 		if h.Lay != laySubvol || !a5Base(w, isA) {
 			return false
@@ -81,18 +81,18 @@ func moveScript() []XStep {
 		{Name: "m6"}, // verify W against S0
 		{Name: "m7"}, // the key files into W
 		{Name: "m8", Eff: P(func(h *XH) { h.Site, h.Phase, h.Epoch = cSiteB, cpHome, h.T })}, // the claim (me, e, home) in W
-		{Name: "m9", Eff: P(func(h *XH) { h.PG, h.PGnamed = true, true })},                   // private PostgreSQL on W ...
-		{Name: "m9s", Eff: P(func(h *XH) { h.PG = false })},                                  // ... clean stop; the run directory gone
+		{Name: "m9a", Eff: P(func(h *XH) { h.PG, h.PGnamed = true, true })},                  // private PostgreSQL on W ...
+		{Name: "m9b", Eff: P(func(h *XH) { h.PG = false })},                                  // ... clean stop; the run directory gone
 		{Name: "m10", Wr: true, Eff: P(func(h *XH) { h.S1x = true }), // S1 after; diff0, ov and hold0 again
 			Post: M(func(h *XH) bool { return h.Ctr == h.S0c && h.Ov && !h.Hold })},
 		{Name: "m11", Wr: true, // the commit
 			Must: M(func(h *XH) bool { return h.Ctr == h.S0c && h.Ov && !h.Hold && !h.PG && h.S0x && h.S1x }),
 			Eff:  P(func(h *XH) { h.S, h.Lay = TSRelaid, laySubvol })},
 		{Name: "m12a"}, // profile := new_closure
-		{Name: "m12b", Wr: false, Eff: P(func(h *XH) { // the bootloader's entry
+		{Name: "m12b1", Eff: P(func(h *XH) { // the bootloader's entry
 			h.Prof = sysNew
 		})},
-		{Name: "m12bu", Eff: func(w *XW, isA bool, r *XRun) { // then the units; skip only if activated and cur equals it
+		{Name: "m12b2", Eff: func(w *XW, isA bool, r *XRun) { // then the units; skip only if activated and cur equals it
 			h := w.host(isA)
 			if !(h.Act && h.Cur == sysNew) {
 				h.Cur = sysNew
@@ -107,8 +107,8 @@ func moveScript() []XStep {
 			s, p, e, ok := xClaim(w, isA)
 			return h.Mnt && !h.RO && ok && s == cSiteB && p == cpHome && e == h.T && h.Wr && h.Ctl == ctlHome
 		}},
-		{Name: "m14", Eff: P(func(h *XH) { h.Ov, h.S0x, h.S1x = false, false, false })}, // remove the overmounts; delete S0 and S1, before the write
-		{Name: "m14w", Wr: true, Eff: P(func(h *XH) { h.S, h.Act = TSHome, false })},    // H := home(e), layout subvol, S := W
+		{Name: "m14a", Eff: P(func(h *XH) { h.Ov, h.S0x, h.S1x = false, false, false })}, // remove the overmounts; delete S0 and S1, before the write
+		{Name: "m14b", Wr: true, Eff: P(func(h *XH) { h.S, h.Act = TSHome, false })},     // H := home(e), layout subvol, S := W
 	}
 	return withQ(sc, "m0")
 }
@@ -125,8 +125,10 @@ func unmoveScript() []XStep {
 		{Name: "x3", Eff: P(func(h *XH) { h.S0x, h.S1x = false, false })},
 		{Name: "x4", Eff: P(func(h *XH) { h.Ov = false })},
 		{Name: "x5", Must: func(w *XW, isA bool, r *XRun) bool { h := w.host(isA); return h.Cur == sysHome && h.Prof == sysHome }}, // cur = cur0 and prof = prof0
-		{Name: "x6", Eff: func(w *XW, isA bool, r *XRun) { XCurrent.startUnits(w, isA) }, Post: func(w *XW, isA bool, r *XRun) bool { return w.host(isA).Wr }},
-		{Name: "x7", Wr: true, Eff: P(func(h *XH) { h.S, h.Lay, h.Act = TSHome, layDirs, false })},
+		{Name: "x6", Wr: true, Must: func(w *XW, isA bool, r *XRun) bool { return !w.host(isA).Ov }, // the overmounts are gone (x4): then home(e), layout dirs
+			Eff: P(func(h *XH) { h.S, h.Lay, h.Act = TSHome, layDirs, false })},
+		{Name: "x7", Eff: func(w *XW, isA bool, r *XRun) { XCurrent.startUnits(w, isA) }, // ensure the gate, never skipped
+			Post: func(w *XW, isA bool, r *XRun) bool { return w.host(isA).Wr }},
 	}
 	return withQ(sc, "x0")
 }
@@ -140,6 +142,7 @@ func w1Rows(t *XTables) []XRow {
 		{Only: 1, S: TSMoving, Op: TOpUnmove, Scr: xsUnmove},
 		{Only: 1, S: TSUnmoving, Op: TOpUnmove, Scr: xsUnmove, Start: at(um, "x1")},
 		{Only: 1, S: TSRelaid, Op: TOpMove, Scr: xsMove, Start: at(mv, "m12a")},
+		{Only: 1, S: TSHome, Op: TOpUnmove, Scr: xsUnmove, Start: at(um, "x7"), Guard: dirs}, // +w1b: x7 only
 	}
 }
 

@@ -320,8 +320,10 @@ type XTables struct {
 	// LegacyP6 checks the first wording of property 6 as well (the earlier fixtures)
 	LegacyP6 bool
 	// W1: window 1 (+w1): node B alone, the move-state and unmove operations, the layout field, the boot menu
-	W1   bool
-	Init func() XW // the first world (nil: XStart)
+	W1 bool
+	// GateUnmoving: the old closure's gate is true in unmoving(e) (window 1 before +w1b; a regression set)
+	GateUnmoving bool
+	Init         func() XW // the first world (nil: XStart)
 	// OwnerDeletes: the owner deletes a host's old state when it is idle (the return switch needs it)
 	OwnerDeletes bool
 	Prog         []InProgress

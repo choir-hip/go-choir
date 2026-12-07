@@ -25,6 +25,12 @@ package homeswitch
 //  W6  A holder before the overmount is named by m2 (exit 4); a write to an old
 //      tree after S0 is named by m10's difference (exit 4) and the run ends in
 //      unmove with the write kept: TestW1HoldersAndTheDifference.
+//  W9  +w1b (commit 9bc841588): the gate is false in unmoving(e); unmove writes
+//      home(e) only after the overmounts are gone, then ensures the gate; home(e)
+//      with layout dirs accepts unmove (x7 only); a reboot is an ordinary edge.
+//      The previous window 1 (gate true in unmoving, x6 starting the writers
+//      before x7's write) is a regression set in which a writer of the old
+//      directories runs under an overmount: TestW1BeforeW1bAllowedAWriterUnderAnOvermount.
 //  W7  A dependent still activating at the stop's deadline is exit 4 in s2, k10b
 //      and m1, and nothing later proceeds: TestStuckDependentIsExit4.
 //  W8  At every world at most one layout is the one writers can run on, it holds
@@ -58,8 +64,8 @@ func w1names(sc []XStep) string {
 
 func TestW1StepsAreA8(t *testing.T) {
 	tb := Rev3W1()
-	if got, want := w1names(tb.Scripts[xsMove]), "m0 Q m1 m2 m3 m4 m5 m6 m7 m8 m9 m9s m10 m11 m12a m12b m12bu m12c m12d m13 m14 m14w"; got != want {
-		t.Errorf("move-state steps %q, A.8 says %q (m9 is split into start and stop, m12b into the entry and the switch, m14 into the deletion and the write, so that a kill inside each is a kill point)", got, want)
+	if got, want := w1names(tb.Scripts[xsMove]), "m0 Q m1 m2 m3 m4 m5 m6 m7 m8 m9a m9b m10 m11 m12a m12b1 m12b2 m12c m12d m13 m14a m14b"; got != want {
+		t.Errorf("move-state steps %q, A.8 says %q (A.8's explicit splits m9a/b, m12b1/b2, m14a/b)", got, want)
 	}
 	if got, want := w1names(tb.Scripts[xsUnmove]), "x0 Q x1 x2 x3 x4 x5 x6 x7"; got != want {
 		t.Errorf("unmove steps %q, A.8 says %q", got, want)
@@ -86,8 +92,8 @@ func TestW1RowsAreA8(t *testing.T) {
 		{TSRelaid, laySubvol, TOpMove, true, true, false},
 		{TSRelaid, laySubvol, TOpUnmove, false, false, false},
 		{TSHome, laySubvol, TOpUnmove, false, false, false},
-		{TSHome, layDirs, TOpUnmove, false, false, false},
-		{TSHome, layDirs, TOpSeal, true, false, false}, // the row exists, s0 refuses: layout dirs
+		{TSHome, layDirs, TOpUnmove, true, true, false}, // +w1b: runs x7 only
+		{TSHome, layDirs, TOpSeal, true, false, false},  // the row exists, s0 refuses: layout dirs
 		{TSHome, laySubvol, TOpSeal, true, true, false},
 		{TSHome, layDirs, TOpStepDown, false, false, false},
 		{TSHome, layDirs, TOpReceive, false, false, false},
@@ -127,7 +133,7 @@ func TestW1GatesByLayout(t *testing.T) {
 		gate bool
 	}{
 		{"old closure, home, dirs", mk(TSHome, layDirs, sysHome), true},
-		{"old closure, unmoving, dirs", mk(TSUnmoving, layDirs, sysHome), true},
+		{"old closure, unmoving, dirs: +w1b the gate is false", mk(TSUnmoving, layDirs, sysHome), false},
 		{"old closure, moving", mk(TSMoving, layDirs, sysHome), false},
 		{"old closure, relaid", mk(TSRelaid, laySubvol, sysHome), false},
 		{"old closure, home, subvol: F76 the old system chosen at the boot menu", mk(TSHome, laySubvol, sysHome), false},
@@ -169,7 +175,7 @@ func TestW1AfterAReboot(t *testing.T) {
 	}{
 		{"home(e), dirs", func(h *XH) {}, exp{sysHome, true, true}},
 		{"moving(e): nothing starts, W may exist unmounted", func(h *XH) { h.S, h.WW = TSMoving, true }, exp{sysHome, false, false}},
-		{"unmoving(e): the writers run on the old directories", func(h *XH) { h.S, h.WW = TSUnmoving, true }, exp{sysHome, true, true}},
+		{"unmoving(e): +w1b nothing starts", func(h *XH) { h.S, h.WW = TSUnmoving, true }, exp{sysHome, false, false}},
 		{"relaid(e), before m12b wrote the bootloader's entry", func(h *XH) { h.S, h.Lay, h.WW = TSRelaid, laySubvol, true }, exp{sysHome, false, false}},
 		{"relaid(e), after it", func(h *XH) { h.S, h.Lay, h.WW, h.Prof = TSRelaid, laySubvol, true, sysNew }, exp{sysNew, true, true}},
 		{"home(e), subvol", func(h *XH) { h.Lay, h.WW, h.Prof = laySubvol, true, sysNew }, exp{sysNew, true, true}},
@@ -191,6 +197,12 @@ func TestW1AfterAReboot(t *testing.T) {
 // finish runs whatever operation the file accepts (exactly one) to its end, with no fault.
 func (d *xdrv) finishW1() {
 	d.t.Helper()
+	if d.w.B.S == TSHome { // a finished home: with layout dirs and no writers yet (x6 written, x7 not run), unmove runs x7 only
+		if d.w.B.Lay == layDirs && !d.w.B.Wr {
+			d.do(false, TOpUnmove, TRec{}, -1)
+		}
+		return
+	}
 	moves, unmoves := d.accepts(false, TOpMove, TRec{}), d.accepts(false, TOpUnmove, TRec{})
 	if moves == unmoves {
 		d.t.Fatalf("in %s accepts: move-state %v, unmove %v: not exactly one", d.w.B.S, moves, unmoves)
@@ -422,7 +434,7 @@ func TestW1MutantsAreFound(t *testing.T) {
 			})
 			override(t.Scripts[xsMove], "m1", func(s *XStep) { s.Eff = nil; s.Post = nil })
 			override(t.Scripts[xsMove], "m3", func(s *XStep) { s.Must = nil })
-		}, "S0 was taken"},
+		}, "overmounts stand"},
 		{"move does not stop maintenance (no Q)", func(t *XTables) {
 			override(t.Scripts[xsMove], "Q", func(s *XStep) { s.Eff = nil; s.Post = nil })
 		}, "6b"},
@@ -440,5 +452,38 @@ func TestW1MutantsAreFound(t *testing.T) {
 		if !found {
 			t.Errorf("%s: the check found nothing named %q: %s %v", m.name, m.want, res, xKeys(res.Violations))
 		}
+	}
+}
+
+// Rev3W1Prev is window 1 before +w1b: the old closure's gate true in unmoving(e), unmove's x6
+// starting the writers and x7 writing home(e), no row for unmove on home(e).
+func Rev3W1Prev() *XTables {
+	t := Rev3W1()
+	t.Name = "window 1 before +w1b"
+	t.GateUnmoving = true
+	sc := t.Scripts[xsUnmove]
+	x6, x7 := at(sc, "x6"), at(sc, "x7")
+	sc[x6] = XStep{Name: "x6", Eff: func(w *XW, isA bool, r *XRun) { XCurrent.startUnits(w, isA) }, Post: func(w *XW, isA bool, r *XRun) bool { return w.host(isA).Wr }}
+	sc[x7] = XStep{Name: "x7", Wr: true, Eff: func(w *XW, isA bool, r *XRun) {
+		h := w.host(isA)
+		h.S, h.Lay, h.Act = TSHome, layDirs, false
+	}}
+	t.Rows = t.Rows[:len(t.Rows)-1]
+	return t
+}
+
+// What the old order allowed and the new forbids: a writer started by a timer or a person in unmoving(e)
+// while the overmounts stand, which sees empty read-only trees. Reported verbatim by the check.
+func TestW1BeforeW1bAllowedAWriterUnderAnOvermount(t *testing.T) {
+	const want = "w1: a writer of the old directories runs on node B while their overmounts stand"
+	old := xRun("rev3w1prev", Rev3W1Prev)
+	t.Logf("%s", old)
+	v := old.Violations[want]
+	if v == nil {
+		t.Fatalf("the check no longer finds a writer under an overmount in the old window 1: %v", xKeys(old.Violations))
+	}
+	t.Logf("the old order allowed (%d steps):\n  %s", len(v.Trace), strings.Join(v.Trace, "\n  "))
+	if cur := rev3W1(); cur.Violations[want] != nil {
+		t.Errorf("the new tables still allow it")
 	}
 }
