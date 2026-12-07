@@ -305,6 +305,11 @@ func newPubEnv(t *testing.T) *pubEnv {
 		_ = json.NewEncoder(w).Encode(own)
 	}))
 	t.Cleanup(e.front.Close)
+	// A guest hook (onDoc, onModels, onPathFn) refreshes the view through front. The
+	// reader can cut the publish first, so the test returns while the hook is
+	// still in flight; Close waits for it, so it must run before front closes
+	// (cleanups run last-in first-out) or the hook dials a closed server.
+	t.Cleanup(func() { e.guest.srv.Close(); e.local.srv.Close() })
 	e.h.vmctlClient = vmctl.NewClient(e.front.URL)
 	e.h.cfg.CorpusdURL = e.corpus.URL
 	e.mu.Lock()
