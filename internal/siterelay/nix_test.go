@@ -267,12 +267,41 @@ func TestNodeBImportsTheSeamAndNamesNoPeer(t *testing.T) {
 	if !strings.Contains(code[:i][strings.LastIndex(code[:i], "mkIf"):], "isHome") {
 		t.Error("choirSeam.ingress is not under the isHome condition")
 	}
-	// The machine's own file names no seam setting either.
-	if host := stripNixComments(read(t, "nix/node-b.nix")); strings.Contains(host, "choirSeam") {
+	// The machine's own file sets no seam value either. It may read one: since
+	// the host module a site's units ask the controller on the tunnel address
+	// (config.choirSeam.siteAddress), and reading is not setting.
+	if host := stripNixComments(read(t, "nix/node-b.nix")); regexp.MustCompile(`choirSeam[\w.]*\s+or\s`).MatchString(host) {
+		t.Error("node-b.nix reads a seam value with an `or` fallback: a fallback literal would commit the peer in the machine's file")
+	}
+	if host := stripNixComments(read(t, "nix/node-b.nix")); seamAssignment.MatchString(host) {
 		t.Error("node-b.nix sets choirSeam: the seam's settings belong to choir-home.nix, and the peer is data on the host")
 	}
 	if !strings.Contains(block, "environment = pgControlEnv;") || !strings.Contains(block, "loadCredential = pgClientCredential;") {
 		t.Error("the ingress must read the control database with the host's own client credential")
+	}
+}
+
+// seamAssignment matches `choirSeam = ...`, `choirSeam.x.y = ...` and
+// `choirSeam.x = { ...`, with or without a leading `config.` or `options.`,
+// and not a read such as `config.choirSeam.x` or a comparison of one. A read
+// with a literal fallback (`config.choirSeam.x or "..."`) is caught below.
+var seamAssignment = regexp.MustCompile(`(^|[^.\w])((config|options)\.)?choirSeam[\w.]*\s*=([^=]|$)`)
+
+func TestTheSeamAssignmentPatternTellsASetFromARead(t *testing.T) {
+	for text, want := range map[string]bool{
+		`x = "http://${config.choirSeam.siteAddress}:${toString config.choirSeam.vmctlPort}";`: false,
+		`if config.choirSeam.role == "site" then 1 else 2`:                                     false,
+		`choirSeam.siteAddress = "10.0.0.2";`:                                                  true,
+		`  choirSeam = { peer = 1; };`:                                                         true,
+		`{ choirSeam.ingress = { enable = true; }; }`:                                          true,
+		`config.choirSeam.siteAddress = "10.0.0.2";`:                                           true,
+		`  options.choirSeam.peer = lib.mkOption { };`:                                         true,
+		`if config.choirSeam.vmctlPort == 8083 then a else b`:                                  false,
+		`assert config.choirSeam.vmctlPort >= 1;`:                                              false,
+	} {
+		if got := seamAssignment.MatchString(text); got != want {
+			t.Errorf("%q: matched %v, want %v", text, got, want)
+		}
 	}
 }
 

@@ -7,4 +7,4 @@ What: `scripts/proofs/service-vm.sh` (build plan station S6), the lead-run proof
 Why: the plan makes S6 the proof that a service VM works end to end and that no computer was touched; a script that records what it saw is the artifact a claim can be settled on.
 Proof: the selftest passes; the script has not been run against a host. Isolated unknowns, each one function with a comment: the service status (no unsigned route exposes `service_status`, so it is derived from the host-ops record, the Firecracker pid and the guest's `/health`, or read from `PROOF_SERVICE_STATUS_CMD`), the guest health URL, the supervisor log lines (read from the source of S5a2), and the `service_state` row (needs `PROOF_HOME_SQL`).
 Replaced: nothing.
-Undo: revert the commit; the script is developer-side and nothing reads it but `scripts/gates`.
+Undo: revert the commit; the script is developer-side and nothing reads it but `scripts/gates` (through `scripts/selftest-service-vm-proof`).

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The service VM proof script's selftest (fixtures under
+# scripts/fixtures/service-vm-proof), under a name scripts/gates can run:
+# check-gates-cover-ci accepts a selftest-* program, not a path under proofs/.
+set -euo pipefail
+exec "$(dirname "$0")/proofs/service-vm.sh" --selftest
