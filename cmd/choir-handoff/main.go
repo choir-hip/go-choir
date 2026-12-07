@@ -45,6 +45,9 @@ const (
 	exitConflict    = 13
 	exitForeign     = 14
 	exitUnsupported = 15
+	exitSplit       = 16 // both root copies whole and two or more writes apart: the owner's repair
+	exitOwnerRepair = 17 // one root copy lost in moving, unmoving, relaid or pending: the owner's repair
+	exitGateFalse   = 20 // gate: the roots do not say the subvolume layout is authoritative and settled
 )
 
 var refusalCodes = map[string]int{
@@ -80,6 +83,8 @@ var refusalCodes = map[string]int{
 	handoff.ReasonLockFD:       59,
 	handoff.ReasonUnreadable:   61,
 	handoff.ReasonNoStateDir:   62,
+	handoff.ReasonPending:      63,
+	handoff.ReasonOwnerRepair:  64,
 }
 
 type deps struct {
@@ -143,26 +148,29 @@ func (c *common) store(d deps) *handoff.Store {
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage:
-  choir-handoff status          --host H [--role-dir D] [--state-dir D] [--lock-file F] [--json]
+  choir-handoff status          --host H [--role-dir D] [--state-dir D] [--lock-file F] [--json] [--gate]
+  choir-handoff gate            --host H [--role-dir D]      (exit 0 only when the two root copies say the subvolume layout is authoritative and not pending)
   choir-handoff init-home       --host H --epoch N --w-path P [--state-place P] [--role-dir D] [--lock-file F] [--lock-wait T]
   choir-handoff restore-handoff --host H --w-path P [--state-place P] [--role-dir D] [--lock-file F] [--lock-wait T]
 
   choir-handoff [--lock-held FD] [--host H --role-dir D --lock-file F --state-dir D] VERB ...   (the state-move program's verbs; every write
     names the descriptor of the lock the caller holds, proved here: it is the lock file and is locked by that descriptor)
-    move-begin FILE | set FIELD JSON | commit | finish | prune | unmove-begin | unmove-end | claim DIR | third-copy DIR | claim-check DIR
-    (FIELD: S0 W keys S1 extra_snaps pending ack; m1 has no write in the tables and is refused)
+    move-begin FILE | set FIELD JSON | commit | settle S1 | finish | prune | unmove-begin | unmove-end | claim DIR | third-copy DIR | claim-check DIR
+    (FIELD: S0 B keys W extra_snaps pending ack; m1 has no write in the tables and is refused; commit and unmove-begin write the root
+    copies only and set c3_pending; settle is m12b's write: the third copy into --state-dir first, then the roots with pending cleared and S1)
   host, role dir, lock file and state dir default from CHOIR_HANDOFF_HOST, _ROLE_DIR, _LOCK_FILE, _STATE_DIR.
 
 exit codes: 0 done (status: the file is readable; --require-healthy: and every copy whole); 2 usage; 3 refused or failed before any write, nothing changed;
   4 failed after the first durable write; 6 the host lock was not taken in time;
-  status: 10 readable with a copy torn, absent or stale, 11 absent, 12 torn, 13 conflict, 14 foreign, 15 unsupported;
+  status: 10 readable with a copy torn, absent or stale, 11 absent, 12 torn, 13 conflict, 14 foreign, 15 unsupported,
+  16 root copies two writes apart, 17 one root lost in an in-progress or pending state (both: the owner's repair); gate: 20 not authoritative or pending (else as status);
   repairs: 30 a readable copy exists, 31 another host's copy, 32 conflicting copies, 33 another format, 34 old layout not in place,
   35 a subvolume at the state's name, 36 something mounted at the state's place, 37 a fact could not be read, 38 bad epoch,
   40 no whole copy inside the state, 41 that copy is not acceptable, 42 it reads moving or unmoving (the owner's repair),
   43 no mount points, 44 no state subvolume, 45 the claim disagrees, 46 a left marker exists, 47 W is mounted nowhere,
   48 what is mounted is not W, 49 W is read-only or received, 50 the copy records another subvolume, 51 the copy is older than a root copy,
   52 no host lock held, 53 the write was derived from a file that is no longer current, 54 no readable file, 55 no such write in the table,
-  56 the layout does not allow it, 57 a value the field does not take, 58 the file does not yet name what the write needs, 59 --lock-held is not the held lock, 60 the operation is not accepted in that state, 61 a torn copy that cannot be read is not replaced, 62 the write must rewrite the copy inside W and no --state-dir was given.
+  56 the layout does not allow it, 57 a value the field does not take, 58 the file does not yet name what the write needs, 59 --lock-held is not the held lock, 60 the operation is not accepted in that state, 61 a torn copy that cannot be read is not replaced, 62 the write must rewrite the copy inside W and no --state-dir was given, 63 c3_pending is set (or must be), 64 no decision reading: the owner's repair.
 `)
 }
 
@@ -223,11 +231,13 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 	switch cmd {
 	case "status":
 		return runStatus(rest, c, stdout, stderr, d)
+	case "gate":
+		return runStatus(append([]string{"--gate"}, rest...), c, stdout, stderr, d)
 	case "init-home":
 		return runInit(rest, c, stdout, stderr, d)
 	case "restore-handoff":
 		return runRestore(rest, c, stdout, stderr, d)
-	case "move-begin", "set", "commit", "finish", "prune", "unmove-begin", "unmove-end", "claim", "third-copy", "claim-check":
+	case "move-begin", "set", "commit", "settle", "finish", "prune", "unmove-begin", "unmove-end", "claim", "third-copy", "claim-check":
 		return runVerb(cmd, rest, c, stdout, stderr, d)
 	case "-h", "--help", "help":
 		usage(stdout)
@@ -247,7 +257,7 @@ func runVerb(verb string, args []string, c common, stdout, stderr io.Writer, d d
 		return exitUsage
 	}
 	pos := fs.Args()
-	want := map[string]int{"move-begin": 1, "set": 2, "commit": 0, "finish": 0, "prune": 0, "unmove-begin": 0, "unmove-end": 0, "claim": 1, "third-copy": 1, "claim-check": 1}[verb]
+	want := map[string]int{"move-begin": 1, "set": 2, "commit": 0, "settle": 1, "finish": 0, "prune": 0, "unmove-begin": 0, "unmove-end": 0, "claim": 1, "third-copy": 1, "claim-check": 1}[verb]
 	if c.host == "" || len(pos) != want {
 		fmt.Fprintf(stderr, "choir-handoff %s: --host (or CHOIR_HANDOFF_HOST) is required and the verb takes %d argument(s)\n", verb, want)
 		return exitUsage
@@ -294,6 +304,8 @@ func runVerb(verb string, args []string, c common, stdout, stderr io.Writer, d d
 		r, err = handoff.SetField(st, lock, facts, pos[0], json.RawMessage(pos[1]))
 	case "commit":
 		r, err = handoff.Commit(st, lock, facts)
+	case "settle":
+		r, err = handoff.Settle(st, lock, facts, pos[0])
 	case "finish":
 		r, err = handoff.Finish(st, lock, facts)
 	case "prune":
@@ -338,6 +350,14 @@ type statusJSON struct {
 	Keys      map[string]string `json:"keys,omitempty"`
 	Ack       string            `json:"ack,omitempty"`
 	Pending   string            `json:"pending,omitempty"`
+	// amendment +w1h
+	B          string `json:"B,omitempty"`
+	WbPath     string `json:"wb_path,omitempty"`
+	WtID       string `json:"wt_id,omitempty"`
+	C3Pending  bool   `json:"c3_pending"`
+	BothRoots  bool   `json:"both_roots"`
+	Gate       bool   `json:"gate"`
+	GateReason string `json:"gate_reason"`
 }
 
 func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
@@ -345,6 +365,7 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 	fs.SetOutput(stderr)
 	c.register(fs, true)
 	asJSON := fs.Bool("json", false, "print one JSON object")
+	gateOnly := fs.Bool("gate", false, "print one line, the gate predicate: exit 0 only when the two root copies say the subvolume layout is authoritative and not pending")
 	requireHealthy := fs.Bool("require-healthy", false, "exit 10 when the file is readable but a copy is torn, absent or stale (the alert's question); without it a readable file is exit 0")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -360,6 +381,18 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		lock = "unknown"
 	} else if held {
 		lock = "held"
+	}
+	gate, gateWhy := r.Gate()
+	if *gateOnly {
+		if gate {
+			fmt.Fprintf(stdout, "gate: true: %s\n", gateWhy)
+			return exitOK
+		}
+		fmt.Fprintf(stdout, "gate: false: %s\n", gateWhy)
+		if code := conditionExit(r.Condition); code != exitOK {
+			return code
+		}
+		return exitGateFalse
 	}
 	copies := map[string]string{}
 	for i, ci := range r.Copies {
@@ -380,7 +413,7 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		copies[name] = v
 	}
 	if *asJSON {
-		out := statusJSON{Readable: r.Condition == handoff.Readable, Host: c.host, Condition: string(r.Condition), Healthy: r.Healthy(), Copies: copies, Lock: lock}
+		out := statusJSON{Readable: r.Condition == handoff.Readable, Host: c.host, Condition: string(r.Condition), Healthy: r.Healthy(), Copies: copies, Lock: lock, BothRoots: r.BothRoots(), Gate: gate, GateReason: gateWhy}
 		if r.H != nil {
 			tok, ep := r.H.Token, r.H.Token
 			h := r.H
@@ -395,6 +428,7 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 			if len(h.Snapshots) > 2 {
 				out.S2ID = h.Snapshots[2]
 			}
+			out.B, out.WbPath, out.WtID, out.C3Pending = h.B, h.WbPath, h.WtID, h.C3Pending
 			out.ExtraSnap, out.S0, out.S1, out.W, out.S, out.Keys, out.Ack, out.Pending = h.ExtraSnaps, h.S0, h.S1, h.W, h.S, h.Keys, h.Ack, h.Pending
 		}
 		b, _ := json.Marshal(out)
@@ -407,13 +441,21 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		for _, k := range []string{"root-1", "root-2", "state"} {
 			fmt.Fprintf(stdout, "copy.%s=%s\n", k, copies[k])
 		}
-		fmt.Fprintf(stdout, "healthy=%v\nlock=%s\n", r.Healthy(), lock)
-	}
-	switch r.Condition {
-	case handoff.Readable:
-		if *requireHealthy && !r.Healthy() {
-			return exitStatusWarn
+		if r.H != nil {
+			fmt.Fprintf(stdout, "c3_pending=%v\n", r.H.C3Pending)
 		}
+		fmt.Fprintf(stdout, "both_roots=%v\ngate=%v\ngate_reason=%s\nhealthy=%v\nlock=%s\n", r.BothRoots(), gate, gateWhy, r.Healthy(), lock)
+	}
+	if r.Condition == handoff.Readable && *requireHealthy && !r.Healthy() {
+		return exitStatusWarn
+	}
+	return conditionExit(r.Condition)
+}
+
+// conditionExit is status's exit code for the reader's condition.
+func conditionExit(c handoff.Condition) int {
+	switch c {
+	case handoff.Readable:
 		return exitOK
 	case handoff.Absent:
 		return exitAbsent
@@ -425,6 +467,10 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		return exitForeign
 	case handoff.Unsupported:
 		return exitUnsupported
+	case handoff.Split:
+		return exitSplit
+	case handoff.OwnerRepair:
+		return exitOwnerRepair
 	}
 	return exitRefused
 }

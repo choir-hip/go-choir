@@ -6,8 +6,8 @@ Station H1 of
 `cmd/choir-handoff/`. **Nothing calls either yet** (G0a wires them): no
 running system changed. Written 2026-12-07 from the design as it stood on origin/main
 (9a72a7661 and b65de40ad). The model that is the oracle for every table row is lane `switch-h0`
-(`internal/homeswitch/`, commit e886ec2b6); this package uses its state,
-operation, record and step names, so a model trace can be replayed.
+(`internal/homeswitch/`, commit e95b65ea1, the amendment `+w1h` revision 4: authority goes to a subvolume born
+read-only); this package uses its state, operation, record and step names, so a model trace can be replayed.
 
 ## What the file is
 
@@ -19,7 +19,7 @@ is `0644 root:root` in a `0755 root:root` directory whatever the umask.
 
 Body fields (`File`): `host`, `state`, `token`, `layout` (`dirs`, `subvol`, or
 none for a host with no state), the objects (`s`, `final_id`, `f`, `r`, `w`,
-`wgen`, `w_path`, `pg_run`, `home_closure`, `site_closure`, `cur0`, `prof0`,
+`b`, `wb_path`, `wt_id`, `w_path`, `c3_pending`, `pg_run`, `home_closure`, `site_closure`, `cur0`, `prof0`,
 `switched`, `activated`), window 1's (`aside_id`, `names`, `snapshots` as a
 sequence, `keys` digests, `acknowledged_digest`) and `records` by kind.
 Unknown fields are not read: a copy this build does not understand is not whole.
@@ -42,7 +42,9 @@ the reader treats as the same file.
 Invariants of a body (`Validate`): the host is named; the state is one of the
 twenty names of the model; layout `dirs` only in `home`, `moving`, `unmoving`;
 `moving` and `unmoving` are layout `dirs`; `relaid` is `subvol`; `home` has a
-layout.
+layout; `c3_pending` only in `moving`, `unmoving` and `relaid`. Every field, the new ones
+included (`b` the building subvolume's uuid, `wb_path` its path, `wt_id` the writable snapshot's id, `w`, `w_path`,
+`c3_pending`), is in the body and so in the checksum; the dead `wgen` is gone (a generation is held by the run).
 
 ## The three copies, and the order of a write
 
@@ -50,27 +52,45 @@ layout.
   `handoff-2.json`.
 - A third inside the state subvolume, `<state>/.choir-handoff.json`, once the
   move has made it (m9), and rewritten on every write after that while the
-  state is mounted. It is never taken by the reader; only `restore-handoff`
-  reads it.
+  state is mounted. It is never a decision input; only `restore-handoff` reads it, as repair material. Until W
+  is recorded the state directory is B, the building subvolume: m9's claim and third copy are made in B and W,
+  its read-only snapshot, inherits them (the copy then reads `moving`, which `restore-handoff` refuses).
 
 A write (`Store.Write(lock, ...)`, which refuses unless the caller passes a host lock this process holds) takes the next sequence number
 (the higher whole root copy's plus one; 1 when none is whole), then for root
 copy 1, root copy 2, and the copy inside the state if it exists or the caller
 makes it: write a temporary file, fsync it, rename it over the copy, fsync the
 directory, read the copy back and compare the bytes. The copy inside the state
-is last, so it is never ahead of the roots (the roots are the authority). A
-read-back that differs, or any failure after the first rename, is exit 4. A
+is last, so it is never ahead of the roots (the roots are the authority). The root with the lower sequence
+number (a torn or absent one counts as none) is written first, so the two roots never stand more than one write
+apart, whatever is cut. A read-back that differs, or any failure after the first rename, is exit 4. A
 failure before it is exit 3. A leftover temporary file is ignored by the
 reader and truncated by the next write.
 
+### Deferred writes and `c3_pending` (the pending window)
+
+A write with `WriteOpts.DeferState` writes the two root copies only, needs no state directory, binds nothing and
+never reads or rewrites the third copy, and sets `c3_pending` in the same bytes. Used by every write from the freeze
+to the commit inclusive (`set W`, m9w; `commit`, m12) and by `unmove-begin` (x0). While `c3_pending` is set no
+other write is accepted (reason `c3-pending`, exit 63) but another deferred one, `settle` and `unmove-end` (x5, whose
+write clears it); `claim-check` and `finish` refuse too, and the gate is false. `settle` (m12b) is the only write
+that clears it after the commit: it writes the third copy into the state directory FIRST (the final bytes: next
+sequence, `relaid`, pending clear, `S1` recorded; fsync), THEN the two roots (the lower first). It is idempotent and
+resumable from `relaid` with pending whatever was done: a copy that already holds the final bytes is not written
+again, so a rerun after the third copy, after the first root, or after both ends in the same three equal copies.
+`Healthy` tolerates a third copy that is behind (or one ahead, after settle's first write) exactly while pending.
+
 ## The reader's rule (`Store.Read`)
 
-Only the two root copies decide.
+Only the two root copies decide; the copy inside the state is never a decision input. Every caller (the gate,
+`move-state`, `unmove`, `status`, the deploy's wrapper) reads through this one function.
 
 | Root copies | Reading | Exit of `status` |
 | --- | --- | --- |
-| one or both whole, one sequence higher | the higher | 0 (10 if a copy is torn, absent or behind) |
-| one whole, the other torn or absent | the whole one; nothing else changes (F84) | 10 |
+| both whole, one sequence higher by exactly one | the higher (a write cut between its two renames; the commit point of m12 is the first rename) | 0 (10 with `--require-healthy`) |
+| both whole, two or more apart | `split`: not readable, the owner's repair | 16 |
+| one whole, the other torn or absent, the whole one reads a finished state (anything but `moving`, `unmoving`, `relaid`, and not pending) | the whole one, with the alert (F84) | 10 with `--require-healthy` |
+| one whole, the other torn or absent, the whole one reads `moving`, `unmoving` or `relaid`, or is pending | `owner-repair`: not readable, every operation and both repairs refuse (63/64) | 17 |
 | both whole, equal sequence, same content | either | 0 |
 | neither whole, at least one present | `torn`: not readable | 12 |
 | neither present | `absent`: not readable | 11 |
@@ -81,7 +101,30 @@ Only the two root copies decide.
 A copy inside the state is reported (whole, torn, absent, stale when its
 sequence differs from the root's) and never taken. "Not readable" refuses every
 operation but `status`, the two repairs (where their conditions say), and the
-owner.
+owner. `owner-repair` and `split` refuse the repairs as well (reason `owner-repair`, exit 64), except that
+`restore-handoff` may finish its own interrupted write: a lone root that is the copy inside the state byte for byte
+at one sequence number up.
+
+`Reading.Gate()` is the predicate the host's gate calls (`choir-handoff gate`, or `status --gate`): true only when
+the two roots, by this rule, are readable, the layout is `subvol`, the state is `relaid` or `home` and
+`c3_pending` is clear. Everything else is false with a one-line reason; the gate script parses nothing.
+`unmove-begin` additionally needs both root copies whole in every case and a pre-commit state, so a root lost
+after a cut commit can never lead to the delete of W.
+
+### What each crash point reads as
+
+| Crash | Reads as | Next |
+| --- | --- | --- |
+| before the freeze (m0 to m9) | `moving`, B recorded from m5, no pending | `unmove` |
+| after `set W` | `moving`, pending | `unmove` |
+| m12, before the first rename | `moving`, pending | `unmove` |
+| m12, between the renames | the higher root: `relaid`, pending (roots one apart); gate false | `move-state` runs m12b |
+| the same, then either root lost | `owner-repair`: every verb and repair refuses, `unmove` too; W is not deleted | the owner |
+| m12b, after the third copy | `relaid`, pending; the third copy is one ahead | `settle` again |
+| m12b, after the first root | the higher root: `relaid`, settled, roots one apart | `settle` again (writes the second root) |
+| both roots lost while pending | before settle's first write the third copy reads `moving`: `restore-handoff` refuses it (owner's repair); after it, it reads `relaid` with W's identity and is accepted | |
+
+A third copy that reads `moving` or `unmoving`, or carries `c3_pending`, is refused by `restore-handoff`.
 
 ## What a copy on disk must be
 
@@ -105,12 +148,12 @@ to have the root copy's sequence, content and host.
 (`s0`, `s8`, `r0`, `r6`, `l0`, `l2`, `d0`, `d4`, `v0`, `v6`, `n0`, `n5`, `u0`,
 `u2`, `k2w`, `k5`, `k10a`, `k10c`, `k14`, `i0`, `r0h`, `m0`, `m12`, `m17`, `x0`,
 `x5`, and the same-state writes `s6b`, `v1b`, `v3b`, `d1a`, `d1c`, `k7a`, `k7c`,
-`m4`, `m5`, `m8`, `m11`, `m15`, `m18`); `Advance` is the function that performs
+`m4`, `m5` (H.B), `m8`, `m9w` (H.W, deferred), `m12d` (settle: pending cleared, H.S1), `m15`, `m18`; there is no `m11`: no handoff write lies between the old-tree comparison and the commit); `Advance` is the function that performs
 one and refuses anything else: another state, another end, a token that falls or
 jumps (`seal` s0 and `restore` r6 are +1; `receive` v0 takes the record's T, at
 least t from `site`, above it from `declined`), a layout the row does not take,
 an edit beyond the edge. `internal/handoff/testdata/model-rows.txt` is the
-model's table dumped at e886ec2b6; a test requires every model row to be a row
+model's table dumped at e95b65ea1 (`relaid` has two `move-state` rows: `m12b` when `c3_pending` is set, `m13` when not); a test requires every model row to be a row
 here and no row to be here that the model lacks (the one noop of A.2, `step-down`
 in `site(T)`, aside), that every (state, operation, input) the model has no
 row for is refused, that in every (state, layout) the set of accepted operations
@@ -166,7 +209,7 @@ first bytes, and its claim (`<state>/.choir-home.json`) must read (this host,
 the copy's token, `home`); the mount points exist (`points`) and no left marker
 (`<role dir>/left.json`) exists. The roots are written at the copy's sequence
 plus one. A copy left by a later `seal` (claim `quiesced`) is refused; a copy
-reading `moving` or `unmoving` is refused as the owner's repair (F84). The
+reading `moving` or `unmoving`, or carrying `c3_pending`, is refused as the owner's repair (F84; the copy W inherits from B reads `moving` until m12b). The
 Linux reading of the identity (`BTRFS_IOC_GET_SUBVOL_INFO`) has not been run
 on a real btrfs; the lead runs it on a host.
 
@@ -203,12 +246,15 @@ on a real btrfs; the lead runs it on a host.
 | `lock-descriptor` | 59 | every write verb |
 | `not-accepted` | 60 | the verbs |
 | `unreadable-copy` (a torn root copy whose bytes could not be read: a link, a loose mode, a directory, a foreign owner; it is not replaced, and nothing is changed) | 61 | both repairs |
-| `no-state-dir` (a write that must rewrite the copy inside W and was not told where W is) | 62 | `set S1`, `set extra_snaps/pending/ack`, `commit`, `finish`, `prune` |
+| `no-state-dir` (a write that must rewrite the copy inside W and was not told where W is) | 62 | `set extra_snaps/pending/ack`, `finish`, `prune`, `settle` |
+| `c3-pending` (a write that is not deferred while pending, or a reader that needs it clear) | 63 | the verbs |
+| `owner-repair` (no decision reading: one root lost in `moving`/`unmoving`/`relaid`/pending, or roots two apart; `unmove` without both roots) | 64 | the verbs and both repairs |
 
 ## `choir-handoff`
 
 ```
-choir-handoff status          --host H [--role-dir D] [--state-dir D] [--lock-file F] [--json]
+choir-handoff status          --host H [--role-dir D] [--state-dir D] [--lock-file F] [--json] [--gate]
+choir-handoff gate            --host H [--role-dir D]
 choir-handoff init-home       --host H --epoch N --w-path P [--state-place P] [--role-dir D] [--lock-file F] [--lock-wait T]
 choir-handoff restore-handoff --host H --w-path P [--state-place P] [--role-dir D] [--lock-file F] [--lock-wait T]
 ```
@@ -217,7 +263,10 @@ choir-handoff restore-handoff --host H --w-path P [--state-place P] [--role-dir 
 the file. The repairs take the host lock for their whole run (default wait 30 s).
 Exit codes: 0 done (status: healthy); 2 usage; 3 refused or failed before any
 write, nothing changed; 4 failed after the first durable write; 6 the lock was not
-taken in time; status 10 to 15 and the repairs' refusals 30 to 52 as above. The
+taken in time; status 10 to 15 (16 roots two writes apart, 17 one root lost in an in-progress or pending state; `status --json` prints
+`c3_pending`, `both_roots`, `gate` and `gate_reason`, and `B`, `wb_path`, `wt_id`); `gate` (also `status --gate`) prints one line `gate: true|false: <reason>`
+and exits 0 only when the roots say the subvolume layout is authoritative and not pending, 20 when they read but say no, and
+status's 11 to 17 when they cannot be read; and the repairs' refusals 30 to 52 as above. The
 design says every refusal is "exit 3, nothing changed"; the repairs' refusals are
 given their own numbers 30 to 52 so a caller can tell them apart, and any other
 refusal stays 3.
@@ -255,15 +304,16 @@ unless that directory is the root of the subvolume the file records (`w`, or `s`
 | Verb | Row of A.8 and the write | Accepted in | Refuses (reason, exit) |
 | --- | --- | --- | --- |
 | `status --json` | none (reads, no lock, never waits) | any | exit 0 when readable (one torn copy changes nothing, F84); 10 with `--require-healthy` and a copy torn, absent or stale; 11 to 15 not readable |
-| `move-begin FILE` | m0, `home(e)` dirs becomes `moving(e)` with `aside_id`, `names`, `s0_id` `s1_id` `s2_id`, `w_path`, `pg_run` | home(e) of layout dirs | not accepted (60), layout (56), a name, id or path missing, repeated or with a newline (57), no file (54) |
-| `set S0 JSON`, `W`, `keys`, `S1` | m4, m5, m8, m11: same-state writes in `moving(e)`; each recorded once (the same value again is done) | moving | no such write (55: `m1` too), a value of the wrong type or a second, different value (57) |
+| `move-begin FILE` | m0, `home(e)` dirs becomes `moving(e)` with `aside_id`, `names`, `s0_id` `s1_id` `s2_id` (S1's name is fixed here), `w_path`, `wb_path`, `wt_id`, `pg_run` (`wb_path` differs from `w_path`, `wt_id` from the snapshot ids) | home(e) of layout dirs | not accepted (60), layout (56), a name, id or path missing, repeated or with a newline (57), no file (54) |
+| `set S0 JSON`, `B`, `keys`, `W` | m4, m5 (B), m8, m9w (W, after the freeze, deferred: roots only, sets `c3_pending`): same-state writes in `moving(e)`; each recorded once (the same value again is done). `S1` is not a field: `settle` records it | moving | no such write (55: `m1` too), a value of the wrong type or a second, different value (57) |
 | `set extra_snaps`, `pending`, `ack` | m15's writes in `relaid(e)`: new snapshot ids (append only) before the snapshot, the digest (never over a different unacknowledged one), its acknowledgement | relaid | `ack` that is not the pending digest, `pending` cleared before it is acknowledged (57) |
-| `commit` | m12, `moving(e)` becomes `relaid(e)`, layout subvol | moving, with S0, W, S1 and keys recorded | incomplete (58), no such write (55) |
+| `commit` | m12, `moving(e)` becomes `relaid(e)`, layout subvol; deferred: roots only, `c3_pending` set; the first root's rename is the commit | moving, with S0, B, W and keys recorded | incomplete (58), no such write (55) |
+| `settle S1` | m12b's write (m12c and m12d of the model): with W mounted read-write at `--state-dir`, the third copy first, then the roots with pending cleared and `S1` recorded; idempotent | relaid (pending, or settled with the same S1) | no `--state-dir` (62), dir not W (50), another S1 (57), not relaid (60) |
 | `finish` | m17, `relaid(e)` becomes `home(e)` subvol, `S := W`, keeps `aside_id` and every snapshot id, drops the rest | relaid with m15 begun (`extra_snaps` not empty) and no digest pending | incomplete (58: pending), 55 |
 | `prune` | m18, `home(e)` subvol keeps only the last snapshot id; with one left it is done and writes nothing | home of layout subvol | 55 |
-| `unmove-begin` | x0, `moving(e)` becomes `unmoving(e)`; in `unmoving(e)` it is x1's rerun and writes nothing | moving, unmoving | home dirs (x6 writes nothing: 56), after the commit (60) |
-| `unmove-end` | x5, `unmoving(e)` becomes `home(e)` dirs, every name dropped | unmoving | 55 |
-| `claim DIR` | m9's claim (an unreadable claim file already there is refused, never replaced) `(me, e, home)` in DIR, written by temporary file, fsync, rename, read back | moving, DIR the root of W | DIR not W (50), another claim already there (45) |
+| `unmove-begin` | x0, `moving(e)` becomes `unmoving(e)`, deferred (roots only, sets `c3_pending`); in `unmoving(e)` it is x1's rerun and writes nothing. Needs both root copies whole in every case | moving, unmoving | home dirs (x6 writes nothing: 56), after the commit (60), a root lost (64) |
+| `unmove-end` | x5, `unmoving(e)` becomes `home(e)` dirs, every name dropped, `c3_pending` cleared | unmoving | 55 |
+| `claim DIR` | m9's claim (DIR is B while W is unrecorded, W after) (an unreadable claim file already there is refused, never replaced) `(me, e, home)` in DIR, written by temporary file, fsync, rename, read back | moving, DIR the root of W | DIR not W (50), another claim already there (45) |
 | `third-copy DIR` | m9's third copy: the file as it stands, at its sequence, in DIR | moving, relaid, home subvol, DIR the root of W holding the claim | DIR not W (50), unsupported format there (33) |
 | `claim-check DIR` | m14's read (no lock) | relaid, home subvol, DIR the root of W | claim differs (45), left marker (46), DIR not W (50) |
 
@@ -279,14 +329,14 @@ Where the program and the design differ, the design and the model win. The progr
    elsewhere, or the owner adds a write to the tables and the model.
 4. `status` is read with `|| refuse3`: it treats every nonzero exit as unreadable. The library exits 0 for any
    readable file (design F84: one torn copy changes nothing) and 10 only with `--require-healthy`.
-5. The copy inside the state is rewritten by every write from m9 on (m11, m12, m15, m17, m18) and those verbs
-   refuse (62, or 40 when the copy was never made) unless a state directory is named (`--state-dir` or
-   `CHOIR_HANDOFF_STATE_DIR`, the private mount of W): the program names none. `unmove-begin` and `unmove-end` do
-   not need it (after a reboot nothing is mounted).
-6. `commit` is refused until the file names S0, W, S1 and the key digests (m12: every proof made), which the
-   program records in that order; `finish` is refused while a digest is pending.
-7. The program's `claim DIR` and `third-copy DIR` run after `set W` (m5 before m9): DIR must be the root of the
-   subvolume `set W` recorded, by the file system's own uuid, or they are refused (the library never trusts a path).
+5. The copy inside the state is rewritten by the writes of m15, m17 and m18 (and `settle` writes it first) and those
+   verbs refuse (62, or 40 when the copy was never made) unless a state directory is named (`--state-dir` or
+   `CHOIR_HANDOFF_STATE_DIR`, the private mount of W). The writes from the freeze to the commit and `unmove-begin`
+   are deferred and need none; `unmove-end` does not either (after a reboot nothing is mounted).
+6. `commit` is refused until the file names S0, B, W and the key digests; `finish` is refused while a digest is
+   pending and while `c3_pending` is set (run `settle` first).
+7. The program's `claim DIR` and `third-copy DIR` run after `set B` (m5, before m9): DIR must be the root of B (W
+   once `set W` has recorded it), by the file system's own uuid, or they are refused (the library never trusts a path).
 8. The design's row "`relaid(e)`, `move-state`, input `acknowledged`" has no record kind; it is `set pending` and
    `set ack`, as the program has it.
 

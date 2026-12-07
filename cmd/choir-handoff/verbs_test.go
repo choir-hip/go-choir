@@ -46,7 +46,7 @@ func TestLockHeldIsProvedByTheDescriptor(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := filepath.Join(t.TempDir(), "m0.json")
-	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","pg_run":"/pg"}`), 0o644)
+	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","wb_path":"/wb","wt_id":"wt","pg_run":"/pg"}`), 0o644)
 	// no --lock-held at all
 	if code, _, errs := do(t, d, e.vargs(0, "move-begin", in)); code != 52 || !strings.Contains(errs, "lock") {
 		t.Fatalf("no --lock-held: %d %s", code, errs)
@@ -93,42 +93,53 @@ func TestVerbsEndToEnd(t *testing.T) {
 	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
 	fd, release := e.heldLock(t)
 	defer release()
-	run1 := func(verb string, rest ...string) (int, string, string) {
-		if verb == "set" && rest[0] == "S1" || verb == "commit" || verb == "finish" || verb == "prune" || verb == "set" && (rest[0] == "extra_snaps" || rest[0] == "pending" || rest[0] == "ack") {
-			return do(t, d, append([]string{"--state-dir", e.state}, e.vargs(fd, verb, rest...)...)) // from m9 on W's directory is named
+	dB := d
+	dB = testDeps(facts{subvol: true, points: true, inplace: true, at: "b", claim: handoff.Claim{Site: "node-b", Epoch: 3, Phase: "home"}})
+	run1 := func(dd deps, verb string, rest ...string) (int, string, string) {
+		if verb == "settle" || verb == "finish" || verb == "prune" || verb == "set" && (rest[0] == "extra_snaps" || rest[0] == "pending" || rest[0] == "ack") {
+			return do(t, dd, append([]string{"--state-dir", e.state}, e.vargs(fd, verb, rest...)...)) // from m12b on W's directory is named
 		}
-		return do(t, d, e.vargs(fd, verb, rest...))
+		return do(t, dd, e.vargs(fd, verb, rest...))
 	}
 	in := filepath.Join(t.TempDir(), "m0.json")
-	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x","link|y|/y"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","pg_run":"/pg"}`), 0o644)
+	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x","link|y|/y"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","wb_path":"/wb","wt_id":"wt","pg_run":"/pg"}`), 0o644)
 	steps := []struct {
+		inB  bool // the directory the facts name is B
 		verb string
 		args []string
 		want int
 	}{
-		{"move-begin", []string{in}, 0},
-		{"set", []string{"S0", `"s0u"`}, 0},
-		{"set", []string{"W", `"w"`}, 0},
-		{"set", []string{"keys", `{"k":"d"}`}, 0},
-		{"set", []string{"m1", `{"x":1}`}, 55},
-		{"claim", []string{e.state}, 0},
-		{"third-copy", []string{e.state}, 0},
-		{"set", []string{"S1", `"s1u"`}, 0},
-		{"set", []string{"S1", `5`}, 57},
-		{"commit", nil, 0},
-		{"claim-check", []string{e.state}, 0},
-		{"set", []string{"extra_snaps", `["s3"]`}, 0},
-		{"set", []string{"pending", `"dg"`}, 0},
-		{"finish", nil, 58},
-		{"set", []string{"pending", `"other"`}, 57},
-		{"set", []string{"ack", `"dg"`}, 0},
-		{"set", []string{"pending", `""`}, 0},
-		{"finish", nil, 0},
-		{"prune", nil, 0},
-		{"unmove-begin", nil, 56},
+		{true, "move-begin", []string{in}, 0},
+		{true, "set", []string{"S0", `"s0u"`}, 0},
+		{true, "set", []string{"B", `"b"`}, 0},
+		{true, "set", []string{"keys", `{"k":"d"}`}, 0},
+		{true, "set", []string{"m1", `{"x":1}`}, 55},
+		{true, "claim", []string{e.state}, 0},
+		{true, "third-copy", []string{e.state}, 0},
+		{false, "set", []string{"W", `"w"`}, 0},
+		{false, "set", []string{"S1", `"s1u"`}, 57},
+		{false, "commit", nil, 0},
+		{false, "claim-check", []string{e.state}, 63},
+		{false, "finish", nil, 63},
+		{false, "settle", []string{"s1u"}, 0},
+		{false, "settle", []string{"s1u"}, 0},
+		{false, "claim-check", []string{e.state}, 0},
+		{false, "set", []string{"extra_snaps", `["s3"]`}, 0},
+		{false, "set", []string{"pending", `"dg"`}, 0},
+		{false, "finish", nil, 58},
+		{false, "set", []string{"pending", `"other"`}, 57},
+		{false, "set", []string{"ack", `"dg"`}, 0},
+		{false, "set", []string{"pending", `""`}, 0},
+		{false, "finish", nil, 0},
+		{false, "prune", nil, 0},
+		{false, "unmove-begin", nil, 56},
 	}
 	for _, s := range steps {
-		if code, out, errs := run1(s.verb, s.args...); code != s.want {
+		dd := d
+		if s.inB {
+			dd = dB
+		}
+		if code, out, errs := run1(dd, s.verb, s.args...); code != s.want {
 			t.Fatalf("%s %v: exit %d (want %d)\n%s%s", s.verb, s.args, code, s.want, out, errs)
 		}
 	}
@@ -145,7 +156,7 @@ func TestVerbsEndToEnd(t *testing.T) {
 		verb string
 		args []string
 		want int
-	}{{"move-begin", []string{in}, 0}, {"unmove-begin", nil, 0}, {"unmove-begin", nil, 0}, {"commit", nil, 55}, {"unmove-end", nil, 0}, {"unmove-end", nil, 55}} {
+	}{{"move-begin", []string{in}, 0}, {"unmove-begin", nil, 0}, {"unmove-begin", nil, 0}, {"commit", nil, 55}, {"set", []string{"B", `"b"`}, 55}, {"unmove-end", nil, 0}, {"unmove-end", nil, 55}} {
 		if code, out, errs := do(t, d, e2.vargs(fd2, s.verb, s.args...)); code != s.want {
 			t.Fatalf("%s: exit %d (want %d)\n%s%s", s.verb, code, s.want, out, errs)
 		}
@@ -163,8 +174,9 @@ func TestStatusJSONHasTheProgramsFields(t *testing.T) {
 	fd, release := e.heldLock(t)
 	defer release()
 	in := filepath.Join(t.TempDir(), "m0.json")
-	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","pg_run":"/pg"}`), 0o644)
+	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","wb_path":"/wb","wt_id":"wt","pg_run":"/pg"}`), 0o644)
 	do(t, d, e.vargs(fd, "move-begin", in))
+	do(t, d, e.vargs(fd, "set", "B", `"bu"`))
 	do(t, d, e.vargs(fd, "set", "W", `"wu"`))
 	code, out, _ := do(t, d, e.vargs(0, "status", "--json"))
 	var m map[string]any
@@ -179,15 +191,35 @@ func TestStatusJSONHasTheProgramsFields(t *testing.T) {
 	if n, _ := m["names"].([]any); len(n) != 1 || n[0] != "tree|x|/x" {
 		t.Errorf("names %v", m["names"])
 	}
-	// a readable file with one torn copy is readable: exit 0 (the file changes nothing: F84); the alert asks for health
+	for k, want := range map[string]any{"B": "bu", "wb_path": "/wb", "wt_id": "wt", "c3_pending": true, "both_roots": true, "gate": false} {
+		if m[k] != want {
+			t.Errorf("%s = %v, want %v", k, m[k], want)
+		}
+	}
+	// one torn root while the file reads moving: the owner's repair, exit 17, and the gate says no
 	p := handoff.RolePaths(e.role)
 	b, _ := os.ReadFile(p.Root2)
 	os.WriteFile(p.Root2, b[:20], 0o644)
-	if code, out, _ := do(t, d, e.vargs(0, "status", "--json")); code != 0 || !strings.Contains(out, `"readable":true`) || !strings.Contains(out, `"healthy":false`) {
+	if code, out, _ := do(t, d, e.vargs(0, "status", "--json")); code != exitOwnerRepair || !strings.Contains(out, `"readable":false`) || !strings.Contains(out, `"condition":"owner-repair"`) || !strings.Contains(out, `"gate":false`) {
+		t.Fatalf("one torn copy in moving: %d %s", code, out)
+	}
+	if code, out, _ := do(t, d, e.vargs(0, "gate")); code != exitOwnerRepair || !strings.HasPrefix(out, "gate: false") {
+		t.Fatalf("gate with one torn copy in moving: %d %s", code, out)
+	}
+	// a finished state with one torn copy is readable (F84); the alert asks for health
+	e3 := newEnv(t)
+	e3.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutSubvol}, handoff.WriteOpts{})
+	p3 := handoff.RolePaths(e3.role)
+	b3, _ := os.ReadFile(p3.Root2)
+	os.WriteFile(p3.Root2, b3[:20], 0o644)
+	if code, out, _ := do(t, d, e3.vargs(0, "status", "--json")); code != 0 || !strings.Contains(out, `"readable":true`) || !strings.Contains(out, `"healthy":false`) {
 		t.Fatalf("one torn copy: %d %s", code, out)
 	}
-	if code, _, _ := do(t, d, e.vargs(0, "status", "--json", "--require-healthy")); code != exitStatusWarn {
+	if code, _, _ := do(t, d, e3.vargs(0, "status", "--json", "--require-healthy")); code != exitStatusWarn {
 		t.Fatalf("--require-healthy: %d", code)
+	}
+	if code, out, _ := do(t, d, e3.vargs(0, "gate")); code != 0 || !strings.HasPrefix(out, "gate: true") {
+		t.Fatalf("gate in home of layout subvol with a root torn: %d %s", code, out)
 	}
 	os.WriteFile(p.Root1, b[:20], 0o644)
 	if code, out, _ := do(t, d, e.vargs(0, "status", "--json")); code != exitTorn || !strings.Contains(out, `"readable":false`) {
@@ -213,11 +245,59 @@ func TestMoveBeginRefusesTrailingData(t *testing.T) {
 	fd, release := e.heldLock(t)
 	defer release()
 	in := filepath.Join(t.TempDir(), "m0.json")
-	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","pg_run":"/pg"} {"aside_id":"evil"}`), 0o644)
+	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","wb_path":"/wb","wt_id":"wt","pg_run":"/pg"} {"aside_id":"evil"}`), 0o644)
 	if code, _, errs := do(t, d, e.vargs(fd, "move-begin", in)); code != exitRefused || !strings.Contains(errs, "trailing") {
 		t.Fatalf("%d %s", code, errs)
 	}
 	if e.store().Read().H.State != handoff.StateHome {
 		t.Fatal("the file changed")
+	}
+}
+
+// the gate predicate: no parsing in the caller, one line, and a distinct exit for each way it can be false
+func TestGateAndStatusExitCodes(t *testing.T) {
+	file := func(st handoff.State, ly handoff.Layout, pending bool) handoff.File {
+		return handoff.File{Host: "node-b", State: st, Token: 3, Layout: ly, C3Pending: pending}
+	}
+	for _, c := range []struct {
+		name string
+		f    handoff.File
+		want int
+		out  string
+	}{
+		{"home subvol", file(handoff.StateHome, handoff.LayoutSubvol, false), 0, "gate: true"},
+		{"relaid settled", file(handoff.StateRelaid, handoff.LayoutSubvol, false), 0, "gate: true"},
+		{"relaid pending", file(handoff.StateRelaid, handoff.LayoutSubvol, true), exitGateFalse, "pending"},
+		{"moving", file(handoff.StateMoving, handoff.LayoutDirs, true), exitGateFalse, "moving"},
+		{"home dirs", file(handoff.StateHome, handoff.LayoutDirs, false), exitGateFalse, "dirs"},
+	} {
+		e := newEnv(t)
+		e.write(t, c.f, handoff.WriteOpts{DeferState: c.f.C3Pending})
+		for _, args := range [][]string{{"gate"}, {"status", "--gate"}} {
+			code, out, _ := do(t, testDeps(facts{}), e.vargs(0, args[0], args[1:]...))
+			if code != c.want || !strings.Contains(out, c.out) || strings.Count(out, "\n") != 1 {
+				t.Errorf("%s %v: %d %q", c.name, args, code, out)
+			}
+		}
+	}
+	// roots two writes apart
+	e := newEnv(t)
+	p := handoff.RolePaths(e.role)
+	for i, path := range []string{p.Root1, p.Root2} {
+		b, err := handoff.Encode(handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutSubvol}, uint64(4+2*i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(path, b, 0o644)
+	}
+	if code, out, _ := do(t, testDeps(facts{}), e.vargs(0, "status")); code != exitSplit || !strings.Contains(out, "condition=split") {
+		t.Fatalf("split: %d %s", code, out)
+	}
+	if code, _, _ := do(t, testDeps(facts{}), e.vargs(0, "gate")); code != exitSplit {
+		t.Fatalf("gate on split roots: %d", code)
+	}
+	// no copy at all
+	if code, _, _ := do(t, testDeps(facts{}), newEnv(t).vargs(0, "gate")); code != exitAbsent {
+		t.Fatalf("gate with no copy: %d", code)
 	}
 }

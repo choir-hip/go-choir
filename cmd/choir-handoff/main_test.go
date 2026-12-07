@@ -21,6 +21,7 @@ type facts struct {
 	inplace, subvol, mounted, points, left bool
 	claim                                  handoff.Claim
 	err                                    error
+	at                                     string // the uuid SubvolAt reports; "w" when empty
 }
 
 func (f facts) Inplace() (bool, string, error)     { return f.inplace, "a tree is gone", f.err }
@@ -34,6 +35,9 @@ func (f facts) StateMount() (handoff.StateMount, error) {
 	return handoff.StateMount{Place: f.place, MountedUUID: "w", WUUID: "w", MountRW: true}, f.err
 }
 func (f facts) SubvolAt(string) (handoff.SubvolInfo, error) {
+	if f.at != "" {
+		return handoff.SubvolInfo{UUID: f.at}, f.err
+	}
 	return handoff.SubvolInfo{UUID: "w"}, f.err
 }
 func (f facts) ClaimIn(string) (handoff.Claim, error) {
