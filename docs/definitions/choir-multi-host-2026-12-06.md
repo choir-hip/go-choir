@@ -332,7 +332,7 @@ now:
     evidence_ref: docs/design/multi-host-2026-12-02.md, sections 2.4 and 7.3
     owner_ratification_ref: 'the owner''s rulings of 2026-12-02 in that design, and "I accept your recommendations" of 2026-12-06 for the warm move; the order of H1, H0, H2 is the lead''s and unratified'
   belief:
-    believed_state: 'six computers run on Node A, the paper among them since 2026-12-06 06:39 UTC; home is one machine (Node B) with no standby, and now runs no computer that matters'
+    believed_state: 'five computers run on Node A; the paper ran there from 2026-12-06 06:39 UTC to 2026-12-07 03:24 UTC, published nothing in that time (the relay did not carry its publish routes), and is on Node B again since 03:46 UTC, publishing since 04:10 UTC; home is one machine (Node B) with no standby'
     main_uncertainty: 'whether the tape and the file store can be copied continuously with a lag small enough to promise "no acknowledged write lost", or whether an append must wait for the standby'
     next_observation: 'how the tape is written (one appender, fsync points) and how large its lag would be under the paper''s write rate'
   blocker_or_risk: 'a standby on Node A shares a machine with Node B''s only backup (D3)'

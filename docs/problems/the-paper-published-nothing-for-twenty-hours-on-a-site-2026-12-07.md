@@ -130,5 +130,36 @@ computer whose purpose is to publish.
 
 ## State
 
-(to be filled: the move back, the first publication after it, the count of
-recovered stories)
+The paper is on Node B (home) again. The third attempt of the move back
+completed at 03:46 UTC on 2026-12-07 (placed `node-b`, epoch 3, image
+checksum verified; the copy took 18.7 minutes). The paper was paused from
+about 03:24 to 03:46 UTC.
+
+Proof by publication, which is the rule this record sets: the paper's
+sources polled again from 04:06 UTC, its first model call was at 04:07, and
+at 04:10:01 UTC it published a story (version 21 of an existing story). The
+public front route then showed `updated_at` 2026-12-07T04:10:01Z as its
+newest, the first value newer than 2026-12-06T06:30:18Z. No relay refusal
+is logged since the start on Node B. Nothing was published for 21 hours
+and 40 minutes.
+
+The restart was a crash restart (a move carries no planned marker): about
+1,400 open rounds were closed as interrupted, and 64 source poll wakes
+queued before the boot were dropped and their schedules re-armed, as the
+restart rule says.
+
+Not recovered: the stories whose publication was refused on Node A (185
+refusals over 83 stories in the four hours of console that were read; the
+whole count over the twenty hours is not known) are not retried. A refused
+publication is not retried by the guest, so each of those stories is
+published only when it next gets a revision. Their text is in the paper's
+own store and is not lost. No bulk publish was run (the default in
+`docs/design/the-paper-on-a-site-2026-12-07.md`).
+
+Still open: the paper's snapshots are refused inside the guest for lack of
+space, which is older than this incident and has its own record to be
+written; the detector, the publish path from a site, the story routes and
+the move's preflight refusal are built and in review, not landed. Until
+they are landed and proved on the drill account's computer (move to the
+site, publish, read the public route, move back), the paper does not go to
+a site again.

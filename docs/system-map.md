@@ -11,9 +11,10 @@ The product is the automatic computer: one persistent computer per owner
 that is meant to change its own software under supervision [CL]. What runs
 in production is two hosts since 2026-12-05: Node B is home (choir.news:
 the web edge, the database, the stores, the gateway) and Node A is a site
-that runs the computers on home's signed instructions, six of them, the
-paper among them since 2026-12-06 (`docs/current-architecture.md`, sites
-and placements; the count of four in [1] is of 2026-11-22). The one that
+that runs computers on home's signed instructions, five of them. The
+paper is on Node B: it ran on Node A for a day from 2026-12-06 and
+published nothing there, because a site's relay does not yet carry its
+publish routes (`docs/current-architecture.md`, sites and placements; the count of four in [1] is of 2026-11-22). The one that
 matters is "the paper": a
 computer that polls about 250 sources and publishes cited English news
 stories with no human in the loop [4]. The phone app (Autoradio) reads that
