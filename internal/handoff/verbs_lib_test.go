@@ -43,7 +43,7 @@ func (e *verbEnv) put(f File) {
 
 func (e *verbEnv) file() *File { return e.s.Read().H }
 
-var beginInput = MoveBeginInput{AsideID: "aside-1", Names: []string{"tree|a|/a", "link|b|/b"}, S0ID: "s0", S1ID: "s1", S2ID: "s2", WPath: "/top/w", PGRun: "/run/pg"}
+var beginInput = MoveBeginInput{AsideID: "aside-1", Names: []string{"tree|a|/a", "link|b|/b"}, S0ID: "s0", S1ID: "s1", S2ID: "s2", WPath: "/top/w", WbPath: "/top/wb", WtID: "wt", PGRun: "/run/pg"}
 
 func homeDirs(tok int64) File {
 	return File{Host: me, State: StateHome, Token: tok, Layout: LayoutDirs}
@@ -64,31 +64,58 @@ func (e *verbEnv) set(field, v string) error {
 	return err
 }
 
-// mount is m9: the claim and the third copy in W, after which every write names W's directory.
-func (e *verbEnv) mount() {
+// building is m0 to m9: B recorded, the claim and the third copy made in B (the state directory is B until W is
+// recorded); the store names no state directory, because the writes from here to the commit are deferred.
+func (e *verbEnv) building() {
 	e.t.Helper()
+	e.moving()
+	e.f.at = SubvolInfo{UUID: "b-uuid"}
+	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"B", `"b-uuid"`}, {"keys", `{"k":"d"}`}} {
+		if err := e.set(kv[0], kv[1]); err != nil {
+			e.t.Fatal(kv[0], err)
+		}
+	}
 	if err := WriteClaim(e.s, tl, e.f, e.state); err != nil {
 		e.t.Fatal(err)
 	}
 	if err := WriteThirdCopy(e.s, tl, e.f, e.state); err != nil {
 		e.t.Fatal(err)
 	}
-	e.s.P.State = filepath.Join(e.state, StateCopyName)
 }
 
-func (e *verbEnv) relaid() {
+// frozen is m9w: W recorded (a deferred write); the directory the facts name is now W.
+func (e *verbEnv) frozen() {
 	e.t.Helper()
-	e.moving()
-	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"W", `"w-uuid"`}, {"keys", `{"k":"d"}`}} {
-		if err := e.set(kv[0], kv[1]); err != nil {
-			e.t.Fatal(kv[0], err)
-		}
-	}
-	e.mount()
-	if err := e.set("S1", `"s1-uuid"`); err != nil {
+	e.building()
+	if err := e.set("W", `"w-uuid"`); err != nil {
 		e.t.Fatal(err)
 	}
+	e.f.at = SubvolInfo{UUID: "w-uuid"}
+}
+
+// committed is m12: relaid(e) with c3_pending set, the third copy still the one made in B.
+func (e *verbEnv) committed() {
+	e.t.Helper()
+	e.frozen()
 	if _, err := Commit(e.s, tl, e.f); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *verbEnv) third() string { return filepath.Join(e.state, StateCopyName) }
+
+// settle is m12b's verb, W mounted at the state directory.
+func (e *verbEnv) settle() error {
+	e.s.P.State = e.third()
+	_, err := Settle(e.s, tl, e.f, "s1-uuid")
+	return err
+}
+
+// relaid is relaid(e) settled: the third copy and then the roots carry the final bytes; every later write rewrites the third copy.
+func (e *verbEnv) relaid() {
+	e.t.Helper()
+	e.committed()
+	if err := e.settle(); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -170,10 +197,17 @@ func TestSetFieldAndCommit(t *testing.T) {
 	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
 		t.Errorf("commit with nothing recorded: %v", err)
 	}
-	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"W", `"w-uuid"`}, {"keys", `{"k":"d"}`}} {
+	e.f.at = SubvolInfo{UUID: "b-uuid"}
+	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"B", `"b-uuid"`}, {"keys", `{"k":"d"}`}} {
 		if err := e.set(kv[0], kv[1]); err != nil {
 			t.Fatal(kv[0], err)
 		}
+	}
+	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
+		t.Errorf("commit without W: %v", err)
+	}
+	if err := e.set("W", `"w-uuid"`); err != nil {
+		t.Fatal(err)
 	}
 	// recorded once: the same value again is done, another is refused
 	if err := e.set("W", `"w-uuid"`); err != nil {
@@ -182,15 +216,8 @@ func TestSetFieldAndCommit(t *testing.T) {
 	if err := e.set("W", `"other"`); err == nil {
 		t.Error("W was overwritten")
 	}
-	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
-		t.Errorf("commit without S1: %v", err)
-	}
-	e.mount()
-	if err := e.set("S1", `"s1-uuid"`); err != nil {
-		t.Fatal(err)
-	}
 	r, err := Commit(e.s, tl, e.f)
-	if err != nil || r.H.State != StateRelaid || r.H.Layout != LayoutSubvol || r.H.W != "w-uuid" || r.H.S0 != "s0-uuid" || r.H.Keys["k"] != "d" {
+	if err != nil || r.H.State != StateRelaid || r.H.Layout != LayoutSubvol || r.H.W != "w-uuid" || r.H.S0 != "s0-uuid" || r.H.Keys["k"] != "d" || !r.H.C3Pending {
 		t.Fatalf("commit: %+v %v", r.H, err)
 	}
 	if err := e.set("S0", `"x"`); err == nil {
@@ -307,7 +334,9 @@ func TestUnmove(t *testing.T) {
 func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 	e := newVerbEnv(t)
 	e.moving()
-	e.set("W", `"w-uuid"`)
+	e.set("B", `"b-uuid"`)
+	e.set("S0", `"s0-uuid"`)
+	e.f.at = SubvolInfo{UUID: "b-uuid"}
 	// refusals
 	e.f.at = SubvolInfo{UUID: "someone-else"}
 	if err := WriteClaim(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonIdentity {
@@ -321,7 +350,7 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 		t.Errorf("an unreadable identity: %v", err)
 	}
 	e.f.atErr = nil
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "b-uuid"}
 	if _, err := os.Stat(filepath.Join(e.state, ClaimFileName)); err == nil {
 		t.Fatal("a refused claim wrote")
 	}
@@ -364,6 +393,8 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 	if !e.s.Read().Healthy() {
 		t.Error("not healthy")
 	}
+	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.set("W", `"w-uuid"`) // deferred: the third copy stays behind
 	// a third copy is refused in states it is not made in
 	e2 := newVerbEnv(t)
 	e2.put(homeDirs(3))
@@ -371,9 +402,10 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 		t.Error("a third copy on layout dirs")
 	}
 	// the check
-	e.set("S0", `"s0-uuid"`)
-	e.set("S1", `"s1-uuid"`)
 	if _, err := Commit(e.s, tl, e.f); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Settle(e.s, tl, e.f, "s1-uuid"); err != nil {
 		t.Fatal(err)
 	}
 	e.f.claim = Claim{Site: me, Epoch: 3, Phase: "home"}

@@ -1,4 +1,4 @@
-# The model check's transition rows, dumped by DumpRows (lane switch-h0, internal/homeswitch/dump_rows.go; commit 12037dd44, on top of e886ec2b6).
+# The model check's transition rows, dumped by DumpRows (lane switch-h0, internal/homeswitch/dump_rows.go; the +w1h model: born-read-only state move). The handoff-h1 lane's copy is the older +w1g dump and now differs.
 # Each row: state, operation, input record kind, reprint, the step the run begins at, the script's steps, the steps that write the file,
 # and the layouts the row's guard accepts. A '# <name>' line starts one table set. Regenerate with DUMP_OUT=<file> go test -run TestDumpRows in that lane.
 # revision 3, restated at 7dea440cd
@@ -41,11 +41,12 @@ inprogress state=mending rerun=take undo=-
 # window 1 (+w1e)
 row only=1 state=- op=init-home input=- reprint=false mint=false start=i0 steps=i0 writes=i0 layouts=none,dirs,subvol
 row only=1 state=- op=restore-handoff input=- reprint=false mint=false start=r0h steps=r0h writes=r0h layouts=none,dirs,subvol
-row only=1 state=home op=move-state input=- reprint=false mint=false start=m0 steps=m0,Q,m1,m2a,m2g,m2b,m3,m4,m5,m6,m7,m8,m9,m10a,m10b,m11,m12,m13,m14,m15,m17,m18 writes=m0,m4,m5,m8,m11,m12,m15,m17,m18 layouts=dirs
+row only=1 state=home op=move-state input=- reprint=false mint=false start=m0 steps=m0,Q,m1,m2a,m2g,m2b,m3,m4,m5,m6,m8,m9,m9h,m9a,m9w,m7,m9b,m10a,m10b,m12,m12b,m12c,m12d,m13,m14,m15,m17,m18 writes=m0,m4,m5,m8,m9w,m12,m12d,m15,m17,m18 layouts=dirs
 row only=1 state=moving op=unmove input=- reprint=false mint=false start=x0 steps=x0,Q,x1,x2,x3,x4a,x4b,x5,x6 writes=x0,x5 layouts=none,dirs,subvol
 row only=1 state=unmoving op=unmove input=- reprint=false mint=false start=x1 steps=x0,Q,x1,x2,x3,x4a,x4b,x5,x6 writes=x0,x5 layouts=none,dirs,subvol
 row only=1 state=home op=unmove input=- reprint=false mint=false start=x6 steps=x0,Q,x1,x2,x3,x4a,x4b,x5,x6 writes=x0,x5 layouts=dirs
-row only=1 state=relaid op=move-state input=- reprint=false mint=false start=m13 steps=m0,Q,m1,m2a,m2g,m2b,m3,m4,m5,m6,m7,m8,m9,m10a,m10b,m11,m12,m13,m14,m15,m17,m18 writes=m0,m4,m5,m8,m11,m12,m15,m17,m18 layouts=none,dirs,subvol
+row only=1 state=relaid op=move-state input=- reprint=false mint=false start=m12b steps=m0,Q,m1,m2a,m2g,m2b,m3,m4,m5,m6,m8,m9,m9h,m9a,m9w,m7,m9b,m10a,m10b,m12,m12b,m12c,m12d,m13,m14,m15,m17,m18 writes=m0,m4,m5,m8,m9w,m12,m12d,m15,m17,m18 layouts=dirs,subvol
+row only=1 state=relaid op=move-state input=- reprint=false mint=false start=m13 steps=m0,Q,m1,m2a,m2g,m2b,m3,m4,m5,m6,m8,m9,m9h,m9a,m9w,m7,m9b,m10a,m10b,m12,m12b,m12c,m12d,m13,m14,m15,m17,m18 writes=m0,m4,m5,m8,m9w,m12,m12d,m15,m17,m18 layouts=dirs,subvol
 row only=1 state=home op=move-state input=- reprint=false mint=false start=m13 steps=Q,m13,m14,m18 writes=m18 layouts=subvol
 inprogress state=moving rerun=move-state undo=unmove
 inprogress state=unmoving rerun=- undo=unmove

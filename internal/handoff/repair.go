@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -18,6 +19,13 @@ func repairPrecondition(s *Store, op Op) (*Reading, error) {
 		return r, refuse(ReasonCopyExists, "%s is accepted only with no readable copy; this host's file reads %s(%d) at sequence %d", op, r.H.State, r.H.Token, r.Seq)
 	case Foreign:
 		return r, refuse(ReasonForeign, "a copy names another host, not %q: neither repair is accepted", s.Me)
+	case OwnerRepair:
+		if op == OpRestoreHandoff {
+			return r, nil // it may only finish its own interrupted write: RestoreHandoff checks that below
+		}
+		return r, refuse(ReasonOwnerRepair, "%s: %s: neither repair is accepted", r.Condition, r.Note)
+	case Split:
+		return r, refuse(ReasonOwnerRepair, "%s: %s: neither repair is accepted", r.Condition, r.Note)
 	case Conflict:
 		return r, refuse(ReasonConflict, "the two root copies are whole, share a sequence number and differ: the repair is the owner's")
 	case Unsupported:
@@ -166,6 +174,9 @@ func RestoreHandoff(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	default:
 		return r, refuse(ReasonStateCopy, "the copy inside the state reads %s(%d), not relaid or home", c.State, c.Token)
 	}
+	if c.C3Pending {
+		return r, refuse(ReasonStateCopy, "the copy inside the state carries c3_pending: it is not a settled copy")
+	}
 	if c.Layout != LayoutSubvol {
 		return r, refuse(ReasonStateCopy, "the copy inside the state has layout %s, not subvol", c.Layout)
 	}
@@ -201,6 +212,26 @@ func RestoreHandoff(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if present {
 		return r, refuse(ReasonLeftMarker, "a left marker exists: this state was left")
 	}
+	resume := false
+	if r.Condition == OwnerRepair {
+		// a lone root that reads relaid or home is what an earlier run of this repair wrote before it was cut: the
+		// copy inside the state, one sequence number up, byte for byte. Anything else is the owner's.
+		var lone *CopyInfo
+		for i := 0; i < 2; i++ {
+			if r.Copies[i].State == CopyWhole {
+				lone = &r.Copies[i]
+			}
+		}
+		x, _ := Encode(*c, 1)
+		var y []byte
+		if lone != nil {
+			y, _ = Encode(*lone.File, 1)
+		}
+		if lone == nil || lone.Seq != third.Seq+1 || x == nil || !bytes.Equal(x, y) {
+			return r, refuse(ReasonOwnerRepair, "%s: %s", r.Condition, r.Note)
+		}
+		resume = true
+	}
 	body := c.Clone()
 	next, err := Advance(nil, s.Me, OpRestoreHandoff, "r0h", c.State, c.Token, func(f *File) {
 		keep := f.Host
@@ -214,7 +245,7 @@ func RestoreHandoff(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return afterAside(made)(s.Write(lock, Fresh(*next), WriteOpts{MinSeq: third.Seq + 1}))
+	return afterAside(made)(s.Write(lock, Fresh(*next), WriteOpts{MinSeq: third.Seq + 1, Resume: resume}))
 }
 
 // Describe is a one-line description of a reading for a human or a log.

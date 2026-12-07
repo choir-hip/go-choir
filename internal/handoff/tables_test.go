@@ -36,7 +36,7 @@ func readModel(t *testing.T) ([]modelRow, []modelProg) {
 	hash := false
 	for sc.Scan() {
 		line := sc.Text()
-		if strings.Contains(line, "e886ec2b6") {
+		if strings.Contains(line, "+w1h") {
 			hash = true
 		}
 		if strings.HasPrefix(line, "# ") && !strings.HasPrefix(line, "# The ") && !strings.HasPrefix(line, "# Produced") && !strings.HasPrefix(line, "# A '#") {

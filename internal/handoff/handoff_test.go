@@ -3,7 +3,7 @@ package handoff
 // FAILURE LIST of station H1, written first (design sections 5 and 8.2, F5, F6,
 // F84, F9x, measurement line 14). Each heading is a test or a family of tests
 // in this package; "the model" is lane switch-h0's internal/homeswitch, whose
-// rows are in testdata/model-rows.txt (commit e886ec2b6).
+// rows are in testdata/model-rows.txt (commit e95b65ea1).
 //
 //  1. CUT WRITES. A write cut after every operation (create, write, fsync file,
 //     rename, fsync directory, for each copy), with every crash the disk may

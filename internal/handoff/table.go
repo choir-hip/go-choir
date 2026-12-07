@@ -91,7 +91,8 @@ var AcceptRows = []AcceptRow{
 	{StateMoving, OpUnmove, RecordNone, VerdictRun, "x0", StateHome, lyDirs, TokenAny, false},
 	{StateUnmoving, OpUnmove, RecordNone, VerdictRun, "x1", StateHome, lyDirs, TokenAny, false},
 	{StateHome, OpUnmove, RecordNone, VerdictRun, "x6", StateNone, lyDirs, TokenAny, false},
-	{StateRelaid, OpMoveState, RecordNone, VerdictRun, "m13", StateHome, lySub, TokenAny, false},
+	{StateRelaid, OpMoveState, RecordNone, VerdictRun, "m12b", StateHome, lySub, TokenAny, false}, // c3_pending: m12b first
+	{StateRelaid, OpMoveState, RecordNone, VerdictRun, "m13", StateHome, lySub, TokenAny, false},  // settled
 	{StateHome, OpMoveState, RecordNone, VerdictRun, "m13", StateNone, lySub, TokenAny, false},
 }
 
@@ -133,6 +134,8 @@ const (
 	ReasonNoStateDir   = "no-state-dir"           // a write that must rewrite the copy inside W and was not told where W is
 	ReasonNoLock       = "no-lock"                // a write without the host lock held by this process
 	ReasonInProgress   = "in-progress-lost"       // both root copies lost in moving or unmoving: the owner's repair
+	ReasonPending      = "c3-pending"             // a write that is not deferred while c3_pending is set, or a reader that needs it clear
+	ReasonOwnerRepair  = "owner-repair"           // one root lost in an in-progress or pending state, or roots two writes apart: the owner's repair
 )
 
 // Refusal is an operation or a write the tables do not allow: exit 3 before
@@ -195,6 +198,16 @@ func Accept(h *File, me string, op Op, rec Record) (Decision, error) {
 		if row.Input != rec.Kind {
 			lastErr = refuse(ReasonRecordKind, "%s in %s(%d) takes %s, not %s", op, h.State, h.Token, row.Input, rec.Kind)
 			continue
+		}
+		if row.State == StateRelaid && row.Op == OpMoveState {
+			if row.Start == "m12b" && !h.C3Pending {
+				lastErr = refuse(ReasonNotAccepted, "m12b runs only with c3_pending set")
+				continue
+			}
+			if row.Start == "m13" && h.C3Pending {
+				lastErr = refuse(ReasonPending, "c3_pending is set: m12b runs before m13")
+				continue
+			}
 		}
 		okLayout := false
 		for _, l := range row.Layouts {
@@ -286,7 +299,7 @@ var Edges = []Edge{
 	{OpReceive, "v1b", sts(StateReceiving), StateReceiving, TokSame, lyA2, LayoutNone, "H.R := uuid"},
 	{OpReceive, "v3b", sts(StateReceiving), StateReceiving, TokSame, lyA2, LayoutNone, "H.W := uuid"},
 	{OpReceive, "v4", sts(StateReceiving), StateReceiving, TokSame, lyA2, LayoutNone, "a write inside receiving"},
-	{OpReceive, "v6", sts(StateReceiving), StateReceived, TokSame, lyA2, LayoutNone, "H := received(T) {rec.received, Wgen}"},
+	{OpReceive, "v6", sts(StateReceiving), StateReceived, TokSame, lyA2, LayoutNone, "H := received(T) {rec.received}"},
 	// decline
 	{OpDecline, "n0", sts(StateReceiving, StateReceived), StateNone, TokSame, lyA2, LayoutNone, "clearing(T) from receiving; declining(T) from received"},
 	{OpDecline, "n5", sts(StateClearing, StateDeclining), StateNone, TokSame, lyA2, LayoutNone, "site(T) from clearing; declined(T) from declining"},
@@ -304,12 +317,13 @@ var Edges = []Edge{
 	// window 1
 	{OpInitHome, "i0", sts(StateNone), StateHome, TokFrom, lyNone, LayoutDirs, "H := home(e), layout=dirs"},
 	{OpRestoreHandoff, "r0h", sts(StateNone), StateNone, TokFrom, lyNone, LayoutSubvol, "H on root := the copy inside the state: relaid(e) or home(e), subvol"},
-	{OpMoveState, "m0", sts(StateHome), StateMoving, TokSame, lyDirs, LayoutNone, "H := moving(e) {aside_id, names, s0_id, s1_id, s2_id, w_path, pg_run}"},
+	{OpMoveState, "m0", sts(StateHome), StateMoving, TokSame, lyDirs, LayoutNone, "H := moving(e) {aside_id, names, s0_id, s1_id, s2_id, w_path, wb_path, wt_id, pg_run}"},
 	{OpMoveState, "m4", sts(StateMoving), StateMoving, TokSame, lyDirs, LayoutNone, "H.S0 after"},
-	{OpMoveState, "m5", sts(StateMoving), StateMoving, TokSame, lyDirs, LayoutNone, "H.W after"},
+	{OpMoveState, "m5", sts(StateMoving), StateMoving, TokSame, lyDirs, LayoutNone, "H.B after (B created at wb_path)"},
 	{OpMoveState, "m8", sts(StateMoving), StateMoving, TokSame, lyDirs, LayoutNone, "H.keys after"},
-	{OpMoveState, "m11", sts(StateMoving), StateMoving, TokSame, lyDirs, LayoutNone, "H.S1 after"},
+	{OpMoveState, "m9w", sts(StateMoving), StateMoving, TokSame, lyDirs, LayoutNone, "H.W after the freeze: root copies only, c3_pending set"},
 	{OpMoveState, "m12", sts(StateMoving), StateRelaid, TokSame, lyDirs, LayoutSubvol, "H := relaid(e), layout := subvol: the commit"},
+	{OpMoveState, "m12d", sts(StateRelaid), StateRelaid, TokSame, lySub, LayoutNone, "m12b's roots: pending cleared, H.S1 with them"},
 	{OpMoveState, "m15", sts(StateRelaid), StateRelaid, TokSame, lySub, LayoutNone, "the new snapshot id before, its uuid after; the acknowledged digest"},
 	{OpMoveState, "m17", sts(StateRelaid), StateHome, TokSame, lySub, LayoutNone, "H := home(e), layout=subvol, S := W"},
 	{OpMoveState, "m18", sts(StateHome), StateHome, TokSame, lySub, LayoutNone, "every snapshot id but the last dropped"},

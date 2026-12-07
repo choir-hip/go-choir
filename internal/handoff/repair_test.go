@@ -320,7 +320,7 @@ func TestRestoreHandoffIsCutSafe(t *testing.T) {
 			if r.H.State != StateRelaid || r.H.Token != 4 {
 				t.Fatalf("%s: %+v", name, r.H)
 			}
-		case Absent, Torn:
+		case Absent, Torn, OwnerRepair: // a lone relaid root is the first root of this very write: the rerun finishes it
 		default:
 			t.Fatalf("%s: %s", name, r.Condition)
 		}

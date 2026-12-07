@@ -82,10 +82,7 @@ func TestPendingIsNotOverwrittenBeforeItsAcknowledgement(t *testing.T) {
 func TestRecordedFieldsAreNotChanged(t *testing.T) {
 	e := newVerbEnv(t)
 	e.moving()
-	for _, c := range []struct{ field, a, b string }{{"S0", `"a"`, `"b"`}, {"W", `"w-uuid"`, `"b"`}, {"keys", `{"k":"1"}`, `{"k":"2"}`}, {"S1", `"a"`, `"b"`}} {
-		if c.field == "S1" {
-			e.mount() // S1 is written with the copy inside W in step
-		}
+	for _, c := range []struct{ field, a, b string }{{"S0", `"a"`, `"b"`}, {"B", `"b1"`, `"b2"`}, {"keys", `{"k":"1"}`, `{"k":"2"}`}, {"W", `"w-uuid"`, `"b"`}} {
 		if err := e.set(c.field, c.a); err != nil {
 			t.Fatal(c.field, err)
 		}
@@ -137,27 +134,22 @@ func TestPruneBeforeFinishIsRefused(t *testing.T) {
 // the verbs that rewrite the copy inside W refuse without it, rather than skip it silently
 func TestWritesAfterM9NeedTheStateDirectory(t *testing.T) {
 	e := newVerbEnv(t)
-	e.moving()
-	e.set("W", `"w-uuid"`)
-	e.set("S0", `"s0u"`)
-	e.set("keys", `{"k":"d"}`)
-	WriteClaim(e.s, tl, e.f, e.state)
-	WriteThirdCopy(e.s, tl, e.f, e.state)
+	e.relaid() // the store names the state directory from the settle on
+	e.s.P.State = ""
 	// the store names no state directory
-	if err := e.set("S1", `"s1u"`); RefusalReason(err) != ReasonNoStateDir {
-		t.Fatalf("set S1 with no state directory: %v", err)
+	if err := e.set("extra_snaps", `["s3"]`); RefusalReason(err) != ReasonNoStateDir {
+		t.Fatalf("set extra_snaps with no state directory: %v", err)
 	}
 	// it names one, but the copy was never made there
 	e2 := newVerbEnv(t)
-	e2.moving()
-	e2.set("W", `"w-uuid"`)
-	e2.s.P.State = filepath.Join(e2.state, StateCopyName)
-	if err := e2.set("S1", `"s1u"`); RefusalReason(err) != ReasonNoStateCopy {
-		t.Fatalf("set S1 with no copy in W: %v", err)
+	e2.relaid()
+	os.Remove(e2.third())
+	if err := e2.set("extra_snaps", `["s3"]`); RefusalReason(err) != ReasonNoStateCopy {
+		t.Fatalf("set extra_snaps with no copy in W: %v", err)
 	}
 	// with both, it is written
 	e.s.P.State = filepath.Join(e.state, StateCopyName)
-	if err := e.set("S1", `"s1u"`); err != nil {
+	if err := e.set("extra_snaps", `["s3"]`); err != nil {
 		t.Fatal(err)
 	}
 	// unmove does not need W: after a reboot nothing is mounted

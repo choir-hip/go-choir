@@ -64,6 +64,13 @@ func TestPropertyNoDisagreeingCopies(t *testing.T) {
 			s := mk()
 			dice := rng.Intn(100)
 			switch {
+			case r.Condition == OwnerRepair || r.Condition == Split:
+				// every operation refuses (section 4); the owner's repair here is to remove the roots, after which the repairs apply
+				m.Del(testPaths().Root1)
+				m.Del(testPaths().Root2)
+				trace = append(trace, "owner repair")
+				possible = nil
+				continue
 			case r.Condition == Absent || r.Condition == Torn:
 				// the repairs; the old layout is "in place" only when the world says so
 				third := r.Copies[2]
@@ -155,7 +162,9 @@ func TestPropertyNoDisagreeingCopies(t *testing.T) {
 				trace = append(trace, fmt.Sprintf("fault copy %d", idx+1))
 				// with both copies whole and equal, one damaged changes nothing the operations can see
 				if rr := mk().Read(); r.Condition == Readable && r.Copies[0].State == CopyWhole && r.Copies[1].State == CopyWhole && r.Copies[0].Seq == r.Copies[1].Seq {
-					if rr.Condition != Readable || !sameFile(*rr.H, *r.H) {
+					if inprog := r.H.State == StateMoving || r.H.State == StateUnmoving || r.H.State == StateRelaid || r.H.C3Pending; inprog && rr.Condition == OwnerRepair {
+						// the amendment's section 4: a lone root reading an in-progress state is the owner's repair
+					} else if rr.Condition != Readable || !sameFile(*rr.H, *r.H) {
 						fail("one copy damaged and the reading changed: %+v -> %s", *r.H, rr.Condition)
 					}
 				}

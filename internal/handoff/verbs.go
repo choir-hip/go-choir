@@ -23,22 +23,31 @@ type MoveBeginInput struct {
 	S1ID    string   `json:"s1_id"`
 	S2ID    string   `json:"s2_id"`
 	WPath   string   `json:"w_path"`
+	WbPath  string   `json:"wb_path"`
+	WtID    string   `json:"wt_id"`
 	PGRun   string   `json:"pg_run"`
 }
 
 // current reads the file and refuses unless it is readable for this host.
 func current(s *Store) (*Reading, error) {
 	r := s.Read()
+	if r.Condition == Split || r.Condition == OwnerRepair {
+		return r, refuse(ReasonOwnerRepair, "the handoff file has no decision reading (%s): %s", r.Condition, r.Note)
+	}
 	if r.Condition != Readable {
 		return r, refuse(ReasonNoCopy, "the handoff file is not readable (%s)", r.Condition)
 	}
 	return r, nil
 }
 
-// identity is the uuid of W the file records: `w` from m5 to m17, `s` in a finished home.
+// identity is the uuid of the subvolume the state directory must be: `s` in a finished home, `w` once W is recorded
+// (m9w to m17), and in moving with W unrecorded B (the building subvolume, where m9 makes the claim and the third copy).
 func identity(f *File) string {
 	if f.State == StateHome {
 		return f.S
+	}
+	if f.W == "" && f.State == StateMoving {
+		return f.B
 	}
 	return f.W
 }
@@ -62,8 +71,25 @@ func bindState(facts Facts, f *File, dir string) error {
 	return nil
 }
 
+// write modes of a verb
+type wmode int
+
+const (
+	wPlain  wmode = iota // the third copy is not required (before it exists)
+	wState               // the third copy must exist and is rewritten
+	wDefer               // root copies only, c3_pending set
+	wUnpend              // plain, and it may leave a pending file
+)
+
 // write is Write for a verb: the copy inside the state, if the store names one, must be W.
-func write(s *Store, lock *Lock, facts Facts, r *Reading, f File, needState bool) (*Reading, error) {
+func write(s *Store, lock *Lock, facts Facts, r *Reading, f File, mode wmode) (*Reading, error) {
+	needState := mode == wState
+	if r.H.C3Pending && mode != wDefer && mode != wUnpend {
+		return r, refuse(ReasonPending, "c3_pending is set: only m12b (settle), a deferred write or x5 may follow")
+	}
+	if mode == wDefer {
+		return s.Write(lock, Derived{File: f, Pred: r.Pred()}, WriteOpts{DeferState: true})
+	}
 	if needState {
 		// from m9 on the copy inside W is rewritten by every write made while W is mounted: a verb that is told no
 		// state directory, or finds no copy there, refuses instead of skipping it
@@ -79,7 +105,7 @@ func write(s *Store, lock *Lock, facts Facts, r *Reading, f File, needState bool
 			return r, err
 		}
 	}
-	return s.Write(lock, Derived{File: f, Pred: r.Pred()}, WriteOpts{})
+	return s.Write(lock, Derived{File: f, Pred: r.Pred()}, WriteOpts{ClearPending: mode == wUnpend})
 }
 
 func clean(v string) bool { return v != "" && !strings.ContainsAny(v, "\x00\n\r") }
@@ -104,8 +130,11 @@ func MoveBegin(s *Store, lock *Lock, facts Facts, in MoveBeginInput) (*Reading, 
 		}
 		ids[id] = true
 	}
-	if !clean(in.AsideID) || !clean(in.WPath) || !clean(in.PGRun) || len(in.Names) == 0 {
-		return r, refuse(ReasonBadValue, "aside_id, w_path, pg_run and at least one name are required")
+	if !clean(in.AsideID) || !clean(in.WPath) || !clean(in.WbPath) || !clean(in.WtID) || !clean(in.PGRun) || len(in.Names) == 0 {
+		return r, refuse(ReasonBadValue, "aside_id, w_path, wb_path, wt_id, pg_run and at least one name are required")
+	}
+	if in.WbPath == in.WPath || ids[in.WtID] {
+		return r, refuse(ReasonBadValue, "wb_path must differ from w_path and wt_id from the snapshot ids")
 	}
 	seen := map[string]bool{}
 	for _, n := range in.Names {
@@ -116,16 +145,17 @@ func MoveBegin(s *Store, lock *Lock, facts Facts, in MoveBeginInput) (*Reading, 
 	}
 	next, err := Advance(r.H, s.Me, OpMoveState, "m0", StateMoving, 0, func(f *File) {
 		f.AsideID, f.Names, f.WPath, f.PGRun = in.AsideID, append([]string(nil), in.Names...), in.WPath, in.PGRun
+		f.WbPath, f.WtID = in.WbPath, in.WtID
 		f.Snapshots = []string{in.S0ID, in.S1ID, in.S2ID}
 	})
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next, false)
+	return write(s, lock, facts, r, *next, wPlain)
 }
 
-// SetField records a field of the moving or relaid file: S0 (m4), W (m5), keys (m8), S1 (m11) while moving;
-// extra_snaps, pending and ack (m15) while relaid. Each of S0, W, S1 and keys is recorded once (the same value
+// SetField records a field of the moving or relaid file: S0 (m4), B (m5), keys (m8), W (m9w, deferred) while moving;
+// extra_snaps, pending and ack (m15) while relaid. Each of S0, B, W and keys is recorded once (the same value
 // again is done; another is refused). m1's facts have no write in the model (m1 has no durable write): refused.
 func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMessage) (*Reading, error) {
 	r, err := current(s)
@@ -135,10 +165,10 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 	if field == "m1" {
 		return r, refuse(ReasonEdge, "A.8 m1 has no durable write and the model's tables have none: nothing records m1's facts in the handoff file")
 	}
-	steps := map[string]string{"S0": "m4", "W": "m5", "keys": "m8", "S1": "m11", "extra_snaps": "m15", "pending": "m15", "ack": "m15"}
+	steps := map[string]string{"S0": "m4", "B": "m5", "W": "m9w", "keys": "m8", "extra_snaps": "m15", "pending": "m15", "ack": "m15"}
 	step, ok := steps[field]
 	if !ok {
-		return r, refuse(ReasonBadValue, "no field %q (S0 W keys S1 extra_snaps pending ack)", field)
+		return r, refuse(ReasonBadValue, "no field %q (S0 B keys W extra_snaps pending ack)", field)
 	}
 	str := func() (string, error) {
 		var v string
@@ -150,7 +180,7 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 	h := r.H
 	var mut func(*File)
 	switch field {
-	case "S0", "W", "S1":
+	case "S0", "B", "W":
 		v, err := str()
 		if err != nil {
 			return r, err
@@ -158,7 +188,7 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 		if !clean(v) {
 			return r, refuse(ReasonBadValue, "%s must be a non-empty string", field)
 		}
-		p := map[string]*string{"S0": &h.S0, "W": &h.W, "S1": &h.S1}[field]
+		p := map[string]*string{"S0": &h.S0, "B": &h.B, "W": &h.W}[field]
 		if *p == v {
 			return r, nil // recorded: done
 		}
@@ -166,7 +196,7 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 			return r, refuse(ReasonBadValue, "%s is recorded as %q: it is recorded once", field, *p)
 		}
 		mut = func(f *File) {
-			map[string]func(string){"S0": func(x string) { f.S0 = x }, "W": func(x string) { f.W = x }, "S1": func(x string) { f.S1 = x }}[field](v)
+			map[string]func(string){"S0": func(x string) { f.S0 = x }, "B": func(x string) { f.B = x }, "W": func(x string) { f.W = x }}[field](v)
 		}
 	case "keys":
 		var v map[string]string
@@ -236,11 +266,19 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next, step == "m11" || step == "m15")
+	mode := wPlain
+	switch step {
+	case "m15":
+		mode = wState
+	case "m9w":
+		mode = wDefer
+	}
+	return write(s, lock, facts, r, *next, mode)
 }
 
-// Commit is A.8 m12, the commit: moving(e) becomes relaid(e), layout subvol. The file must already name what the
-// proofs of m1 to m11 made: S0, W, S1 and the key digests.
+// Commit is A.8 m12, the commit: moving(e) becomes relaid(e), layout subvol, root copies only, c3_pending set (the
+// first root copy's rename is the commit point). The file must already name what the proofs made: S0, B, W and the
+// key digests. S1 is recorded by Settle, with the roots that clear pending.
 func Commit(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	r, err := current(s)
 	if err != nil {
@@ -248,7 +286,7 @@ func Commit(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	}
 	if r.H.State == StateMoving {
 		var missing []string
-		for k, v := range map[string]bool{"S0": r.H.S0 == "", "W": r.H.W == "", "S1": r.H.S1 == "", "keys": r.H.Keys == nil} {
+		for k, v := range map[string]bool{"S0": r.H.S0 == "", "B": r.H.B == "", "W": r.H.W == "", "keys": r.H.Keys == nil} {
 			if v {
 				missing = append(missing, k)
 			}
@@ -261,7 +299,7 @@ func Commit(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next, true)
+	return write(s, lock, facts, r, *next, wDefer)
 }
 
 // Finish is A.8 m17: relaid(e) becomes home(e), layout subvol, S := W; the set-aside id and every snapshot id are
@@ -270,6 +308,9 @@ func Finish(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	r, err := current(s)
 	if err != nil {
 		return r, err
+	}
+	if r.H.C3Pending {
+		return r, refuse(ReasonPending, "c3_pending is set: m12b (settle) comes before m17")
 	}
 	if r.H.State == StateRelaid && r.H.Pending != "" {
 		return r, refuse(ReasonIncomplete, "m15's digest is pending: the files it names are the owner's until it is acknowledged and cleared")
@@ -286,7 +327,7 @@ func Finish(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next, true)
+	return write(s, lock, facts, r, *next, wState)
 }
 
 // Prune is A.8 m18: in home(e) of layout subvol every snapshot id but the last is dropped (the last and the
@@ -306,7 +347,7 @@ func Prune(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next, true)
+	return write(s, lock, facts, r, *next, wState)
 }
 
 // UnmoveBegin is A.8 x0: moving(e) becomes unmoving(e). In unmoving(e) the operation is resumed from x1 and
@@ -320,6 +361,10 @@ func UnmoveBegin(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
+	// both root copies readable in every case: a root lost after a cut commit can never lead to a delete of W
+	if !r.BothRoots() {
+		return r, refuse(ReasonOwnerRepair, "unmove needs both root copies whole (root 1 is %s, root 2 is %s)", r.Copies[0].State, r.Copies[1].State)
+	}
 	switch d.Row.Start {
 	case "x1":
 		return r, nil
@@ -331,7 +376,7 @@ func UnmoveBegin(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next, false)
+	return write(s, lock, facts, r, *next, wDefer)
 }
 
 // UnmoveEnd is A.8 x5: unmoving(e) becomes home(e) of layout dirs, every name dropped.
@@ -347,8 +392,81 @@ func UnmoveEnd(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	// W is gone by x2: there is nothing to bind the third copy to, and none is rewritten
-	return s.Write(lock, Derived{File: *next, Pred: r.Pred()}, WriteOpts{})
+	// W is gone by x2: there is nothing to bind the third copy to, and none is rewritten; this write clears pending
+	return s.Write(lock, Derived{File: *next, Pred: r.Pred()}, WriteOpts{ClearPending: true})
+}
+
+// Settle is A.8 m12b's write, after the program has cleared W's flag with W mounted read-write at the state directory:
+// the third copy, final bytes, into the state directory FIRST (fsync), THEN the two root copies with c3_pending
+// cleared and H.S1 with them. It is idempotent and resumable from relaid with pending whatever was already done: the
+// final bytes are those of the next sequence number (or, when a root already carries them and the pending is cleared,
+// of the current one), and a copy that already holds them is not written again.
+func Settle(s *Store, lock *Lock, facts Facts, s1 string) (*Reading, error) {
+	if err := lock.holds(s.LockFile); err != nil {
+		return nil, err
+	}
+	r, err := current(s)
+	if err != nil {
+		return r, err
+	}
+	if !clean(s1) {
+		return r, refuse(ReasonBadValue, "S1 must be a non-empty string")
+	}
+	if r.H.State != StateRelaid {
+		return r, refuse(ReasonNotAccepted, "settle is m12b: the file reads %s", r.H.State)
+	}
+	if s.P.State == "" {
+		return r, refuse(ReasonNoStateDir, "m12b writes the copy inside W: name W's directory (--state-dir)")
+	}
+	if err := bindState(facts, r.H, filepath.Dir(s.P.State)); err != nil {
+		return r, err
+	}
+	if r.H.S1 != "" && r.H.S1 != s1 {
+		return r, refuse(ReasonBadValue, "S1 is recorded as %q", r.H.S1)
+	}
+	final, seq := r.H.Clone(), r.Seq
+	if r.H.C3Pending {
+		if r.Seq >= maxSequence-1 {
+			return r, refuse(ReasonInvalidFile, "the sequence number is exhausted at %d", r.Seq)
+		}
+		next, err := Advance(r.H, s.Me, OpMoveState, "m12d", StateRelaid, 0, func(f *File) { f.S1, f.C3Pending = s1, false })
+		if err != nil {
+			return r, err
+		}
+		final, seq = *next, r.Seq+1
+	} else if r.H.S1 == "" {
+		return r, refuse(ReasonBadValue, "the file is settled without S1: not recorded here")
+	}
+	data, err := Encode(final, seq)
+	if err != nil {
+		return r, err
+	}
+	durable := false
+	roots := []struct{ name, path string }{{"root copy 1", s.P.Root1}, {"root copy 2", s.P.Root2}}
+	if lowerFirst(r) { // the root that is behind first: the two never stand more than one write apart
+		roots[0], roots[1] = roots[1], roots[0]
+	}
+	for _, c := range append([]struct{ name, path string }{{"copy inside the state", s.P.State}}, roots...) {
+		if got, rerr := s.FS.ReadFile(c.path); rerr == nil && bytes.Equal(got, data) {
+			continue
+		}
+		if cur := s.readCopy("state", c.path); cur.State == CopyUnsupported {
+			return r, &WriteError{Step: c.name, Durable: durable, Err: fmt.Errorf("a copy of a format this build cannot read is never rewritten")}
+		}
+		ren, err := s.writeCopy(c.path, data)
+		durable = durable || ren
+		if err != nil {
+			return r, &WriteError{Step: c.name, Durable: durable, Err: err}
+		}
+		if err := s.readBack(c.path, data); err != nil {
+			return r, &WriteError{Step: "read back of the " + c.name, Durable: durable, Err: err}
+		}
+	}
+	after := s.Read()
+	if after.Condition != Readable || after.Seq != seq || after.H == nil || after.H.C3Pending {
+		return after, &WriteError{Step: "final read", Durable: true, Err: fmt.Errorf("condition %s after the settle", after.Condition)}
+	}
+	return after, nil
 }
 
 // claimBytes is the claim of A.8 m9 as scripts/choir-state-gate reads it.
@@ -433,6 +551,9 @@ func ClaimCheck(s *Store, facts Facts, dir string) error {
 	r, err := current(s)
 	if err != nil {
 		return err
+	}
+	if r.H.C3Pending {
+		return refuse(ReasonPending, "claim-check is m14, after m12b: c3_pending is set")
 	}
 	if r.H.State != StateRelaid && !(r.H.State == StateHome && r.H.Layout == LayoutSubvol) {
 		return refuse(ReasonStateCopy, "claim-check is m14: the file reads %s of layout %s", r.H.State, r.H.Layout)

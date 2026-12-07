@@ -56,6 +56,11 @@ const (
 	Conflict    Condition = "conflict"    // two whole copies, one sequence number, two bodies
 	Foreign     Condition = "foreign"     // a whole copy names another host
 	Unsupported Condition = "unsupported" // a copy of a format this build cannot read
+	// Split: both roots whole and two or more writes apart: no reading (the owner's repair).
+	Split Condition = "split"
+	// OwnerRepair: one root missing or unreadable and the other reads moving, unmoving, relaid or carries c3_pending: no
+	// reading, every operation refuses (the owner's repair). The copy inside the state is repair material only.
+	OwnerRepair Condition = "owner-repair"
 )
 
 // CopyInfo is one copy's health.
@@ -83,6 +88,35 @@ type Reading struct {
 	// unless Condition is Readable. The copy inside the state is never taken here.
 	H   *File
 	Seq uint64
+	// Note says why a reading was refused (Split, OwnerRepair).
+	Note string
+}
+
+// BothRoots: both root copies are whole (equal, or one write apart).
+func (r *Reading) BothRoots() bool {
+	return r.Condition == Readable && r.Copies[0].State == CopyWhole && r.Copies[1].State == CopyWhole
+}
+
+// Gate is the predicate the host's gate calls (amendment +w1h, section 6): true only when the two root copies, by the
+// reader's rule, say that the subvolume layout is authoritative (relaid or home of layout subvol) and c3_pending is
+// clear. Every other reading is false, with a one-line reason. The copy inside the state is never read.
+func (r *Reading) Gate() (bool, string) {
+	if r.Condition != Readable {
+		if r.Note != "" {
+			return false, fmt.Sprintf("no decision reading (%s): %s", r.Condition, r.Note)
+		}
+		return false, fmt.Sprintf("no decision reading (%s)", r.Condition)
+	}
+	h := r.H
+	switch {
+	case h.C3Pending:
+		return false, fmt.Sprintf("c3_pending: the third copy has not caught up (%s, sequence %d); m12b runs first", h.State, r.Seq)
+	case h.Layout != LayoutSubvol:
+		return false, fmt.Sprintf("layout %s: the subvolume layout is not authoritative (%s)", h.Layout, h.State)
+	case h.State != StateRelaid && h.State != StateHome:
+		return false, fmt.Sprintf("state %s: the subvolume is not yet authoritative", h.State)
+	}
+	return true, fmt.Sprintf("%s of layout subvol, settled, sequence %d", h.State, r.Seq)
 }
 
 // Healthy: readable, both root copies whole and equal, and any copy inside the state not stale.
@@ -96,8 +130,14 @@ func (r *Reading) Healthy() bool {
 		}
 	}
 	c := r.Copies[2]
-	if c.Path != "" && c.State != CopyAbsent && (c.State != CopyWhole || c.Stale) {
-		return false
+	if c.Path != "" && c.State != CopyAbsent {
+		if c.State != CopyWhole {
+			return false
+		}
+		// while c3_pending is set the third copy may be behind the roots (or one ahead, after m12b's first write)
+		if c.Stale && !(r.H.C3Pending && c.File.Host == r.H.Host) {
+			return false
+		}
 	}
 	return true
 }
@@ -170,10 +210,28 @@ func (s *Store) Read() *Reading {
 			return r
 		}
 	}
+	if c0.State == CopyWhole && c1.State == CopyWhole {
+		if d := absDiff(c0.Seq, c1.Seq); d > 1 {
+			r.Condition, r.Note = Split, fmt.Sprintf("the root copies are at sequences %d and %d", c0.Seq, c1.Seq)
+			return r
+		}
+	}
 	best := c0
 	switch {
-	case c0.State != CopyWhole:
-		best = c1
+	case c0.State != CopyWhole || c1.State != CopyWhole:
+		best = c0
+		if c0.State != CopyWhole {
+			best = c1
+		}
+		// a lone root: allowed only when it reads a finished state (the amendment's section 4)
+		if f := best.File; f.C3Pending || f.State == StateMoving || f.State == StateUnmoving || f.State == StateRelaid {
+			other := c0
+			if best == c0 {
+				other = c1
+			}
+			r.Condition, r.Note = OwnerRepair, fmt.Sprintf("%s is %s and the lone root %s reads %s(%d) pending=%v: the owner's repair", other.Path, other.State, best.Path, f.State, f.Token, f.C3Pending)
+			return r
+		}
 	case c1.State == CopyWhole:
 		if c0.Seq == c1.Seq && !sameContent(c0, c1) {
 			r.Condition = Conflict
@@ -199,6 +257,13 @@ type WriteOpts struct {
 	// exists is rewritten on every write whether or not this is set ("from here every write of H also
 	// rewrites that copy while W is mounted").
 	CreateState bool
+	// DeferState: the root copies now, the state copy deferred (amendment +w1h): usable with no state directory;
+	// the copy inside the state is neither read for rewriting nor touched; c3_pending is set in the same bytes.
+	DeferState bool
+	// Resume: a repair that finishes its own interrupted write may write over an OwnerRepair reading (restore-handoff).
+	Resume bool
+	// ClearPending: this write may leave a file whose c3_pending is clear while the current one carries it (x5).
+	ClearPending bool
 	// MinSeq: the sequence number is at least this (a repair continues the sequence of what it replaces).
 	MinSeq uint64
 }
@@ -276,6 +341,13 @@ func (s *Store) Write(lock *Lock, d Derived, opts WriteOpts) (*Reading, error) {
 		seq = 1
 	case Foreign:
 		return nil, refuse(ReasonForeign, "a copy names another host")
+	case Split:
+		return nil, refuse(ReasonOwnerRepair, "%s: %s", cur.Condition, cur.Note)
+	case OwnerRepair:
+		if !opts.Resume {
+			return nil, refuse(ReasonOwnerRepair, "%s: %s", cur.Condition, cur.Note)
+		}
+		seq = 1
 	case Conflict:
 		return nil, refuse(ReasonConflict, "two whole copies share one sequence number and differ")
 	case Unsupported:
@@ -287,7 +359,15 @@ func (s *Store) Write(lock *Lock, d Derived, opts WriteOpts) (*Reading, error) {
 	if cur.Condition == Readable && cur.Seq >= maxSequence-1 {
 		return nil, refuse(ReasonInvalidFile, "the sequence number is exhausted at %d", cur.Seq)
 	}
-	if s.P.State != "" && cur.Copies[2].State == CopyUnsupported {
+	if cur.Condition == Readable && cur.H.C3Pending && !opts.DeferState && !opts.ClearPending {
+		return nil, refuse(ReasonPending, "c3_pending is set: only a deferred write or m12b may follow")
+	}
+	if opts.DeferState {
+		h.C3Pending = true
+	} else if h.C3Pending {
+		return nil, refuse(ReasonPending, "a write that is not deferred cannot carry c3_pending")
+	}
+	if s.P.State != "" && !opts.DeferState && cur.Copies[2].State == CopyUnsupported {
 		return nil, refuse(ReasonUnsupported, "the copy inside the state has a format this build cannot read: it is never rewritten")
 	}
 	if seq < opts.MinSeq {
@@ -301,7 +381,15 @@ func (s *Store) Write(lock *Lock, d Derived, opts WriteOpts) (*Reading, error) {
 		return nil, err
 	}
 	durable := false
-	for i, p := range []string{s.P.Root1, s.P.Root2} {
+	// The root with the lower sequence number (a torn or absent one counts as none) is written first, so the two never
+	// stand more than one write apart, whatever is cut: the reader takes the higher of two roots one apart.
+	order := []int{0, 1}
+	if lowerFirst(cur) {
+		order = []int{1, 0}
+	}
+	paths := [2]string{s.P.Root1, s.P.Root2}
+	for _, i := range order {
+		p := paths[i]
 		r, err := s.writeCopy(p, data)
 		durable = durable || r
 		if err != nil {
@@ -311,7 +399,7 @@ func (s *Store) Write(lock *Lock, d Derived, opts WriteOpts) (*Reading, error) {
 			return nil, &WriteError{Step: fmt.Sprintf("read back of root copy %d", i+1), Durable: durable, Err: err}
 		}
 	}
-	if s.P.State != "" {
+	if s.P.State != "" && !opts.DeferState {
 		if cur.Copies[2].State != CopyAbsent || opts.CreateState {
 			r, err := s.writeCopy(s.P.State, data)
 			durable = durable || r
@@ -328,6 +416,25 @@ func (s *Store) Write(lock *Lock, d Derived, opts WriteOpts) (*Reading, error) {
 		return after, &WriteError{Step: "final read", Durable: true, Err: fmt.Errorf("condition %s after the write", after.Condition)}
 	}
 	return after, nil
+}
+
+// lowerFirst: the second root is the one behind (or the only one that is not whole).
+func lowerFirst(r *Reading) bool {
+	a, b := &r.Copies[0], &r.Copies[1]
+	seqOf := func(c *CopyInfo) uint64 {
+		if c.State == CopyWhole {
+			return c.Seq
+		}
+		return 0
+	}
+	return seqOf(b) < seqOf(a)
+}
+
+func absDiff(a, b uint64) uint64 {
+	if a > b {
+		return a - b
+	}
+	return b - a
 }
 
 func (s *Store) readBack(path string, want []byte) error {

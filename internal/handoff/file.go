@@ -28,11 +28,14 @@ type File struct {
 	F           string `json:"f,omitempty"`            // the final's uuid
 	R           string `json:"r,omitempty"`            // node A's received copy
 	W           string `json:"w,omitempty"`            // node A's writable state, or window 1's W
-	Wgen        int64  `json:"wgen,omitempty"`         // W's generation
+	B           string `json:"b,omitempty"`            // the building subvolume's uuid (m5); W is its read-only snapshot
+	WbPath      string `json:"wb_path,omitempty"`      // B's path under the top level, named at m0
+	WtID        string `json:"wt_id,omitempty"`        // the writable snapshot Wt's id, named at m0
 	WPath       string `json:"w_path,omitempty"`       // the subvolume's path under the file system's top level
 	PGRun       string `json:"pg_run,omitempty"`       // the private server's run directory
 	HomeClosure string `json:"home_closure,omitempty"` // node A's home system
 	SiteClosure string `json:"site_closure,omitempty"` // node B's site system
+	C3Pending   bool   `json:"c3_pending,omitempty"`   // the third copy may be behind the roots: written by every deferred write, cleared by m12b and x5
 	Cur0        string `json:"cur0,omitempty"`
 	Prof0       string `json:"prof0,omitempty"`
 	Switched    bool   `json:"switched,omitempty"`  // d1c
@@ -99,6 +102,9 @@ func (f *File) Validate() error {
 		default:
 			return refuse(ReasonInvalidFile, "layout dirs in state %s", f.State)
 		}
+	}
+	if f.C3Pending && f.State != StateMoving && f.State != StateUnmoving && f.State != StateRelaid {
+		return refuse(ReasonInvalidFile, "c3_pending in state %s", f.State)
 	}
 	switch f.State {
 	case StateMoving, StateUnmoving:

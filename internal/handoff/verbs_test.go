@@ -113,7 +113,7 @@ func TestARestoreCutAfterTheAsidesStillSeesTheTornSequence(t *testing.T) {
 			return // the write landed: a readable file is not repaired over
 		}
 		post.Put(probeThird, mustEncode(t, relaidCopy(), 3))
-		if _, err := RestoreHandoff(restoreStore(post), tl, okRestoreFacts()); RefusalReason(err) != ReasonStaleSeq {
+		if _, err := RestoreHandoff(restoreStore(post), tl, okRestoreFacts()); RefusalReason(err) != ReasonStaleSeq && RefusalReason(err) != ReasonOwnerRepair {
 			t.Fatalf("%s: an older copy was accepted after a cut between the asides and the write: %v", name, err)
 		}
 	})
