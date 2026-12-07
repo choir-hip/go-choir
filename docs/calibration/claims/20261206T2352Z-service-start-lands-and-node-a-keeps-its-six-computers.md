@@ -6,7 +6,11 @@ kind: landing
 p: 0.55
 settle_by: 2026-12-07T10:00Z
 evidence_source: GitHub Actions and both hosts after the deploy - the service start commit (service contract station S2b) reaches main at the lander's first attempt, with no gate or test the change adds or touches failing in the lander's verification or in CI; CI on main green; staging serves it; Node B's five services active; Node A's site controller active after the follow, its log showing six computers re-adopted and no service record acted on, with six taps and six VM processes once the deploy's refresh has finished
-status: open
+status: settled
+settled: 2026-12-07T01:26Z
+outcome: false
+brier: 0.3025
+evidence: the lander set the change aside three times and pushed nothing; each time the narrowed local gates stalled for 1800 s on a nix evaluation check (test-home-role-eval.py twice, test-guest-digest-closure-eval.sh once) while the Mac was swapping under twelve builders; the lane's own CI run 47718275118 was green; no code defect was found
 ---
 
 Service start (S2b) lands. The four service routes on a site become real, but home has no catalog and sends none, so nothing starts; the site controller's reconcile, which this change edits, re-adopts Node A's six computers exactly as before.
