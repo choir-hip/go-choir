@@ -97,12 +97,12 @@ func (r *Reading) BothRoots() bool {
 	return r.Condition == Readable && r.Copies[0].State == CopyWhole && r.Copies[1].State == CopyWhole
 }
 
-// Gate is the predicate the host's gate calls (amendment +w1h, section 6): true only when BOTH root copies are whole
-// and neither carries c3_pending (so it stays false through a half-done settle, until its last rename), and the
-// reading they give says the subvolume layout is authoritative (relaid or home of layout subvol). Every other
-// reading is false, with a one-line reason. The copy inside the state is never read. A lone root in a finished state
-// reads for the decision verbs, but not for the gate: one more refusal window, in which rerunning settle (or the
-// owner) completes it.
+// Gate is the predicate the host's gate calls (amendment +w1h, section 6): true only when the decision reading (the
+// reader's rule: a lone root only in a finished state) says the subvolume layout is authoritative (relaid or home of
+// layout subvol), c3_pending is clear, and, when both root copies are readable, NEITHER carries c3_pending (so it
+// stays false through a half-done settle, until its last rename). A lone root in a finished state is still true (one
+// torn root and a reboot do not take home down); a lone relaid root is owner-repair, false. The copy inside the
+// state is never read. Every false has a one-line reason.
 func (r *Reading) Gate() (bool, string) {
 	if r.Condition != Readable {
 		if r.Note != "" {
@@ -112,9 +112,7 @@ func (r *Reading) Gate() (bool, string) {
 	}
 	h := r.H
 	switch {
-	case !r.BothRoots():
-		return false, fmt.Sprintf("one root copy is not whole (root 1 %s, root 2 %s): the gate needs both", r.Copies[0].State, r.Copies[1].State)
-	case h.C3Pending || r.Copies[0].File.C3Pending || r.Copies[1].File.C3Pending:
+	case h.C3Pending || (r.BothRoots() && (r.Copies[0].File.C3Pending || r.Copies[1].File.C3Pending)):
 		return false, fmt.Sprintf("c3_pending: the third copy has not caught up (%s, sequence %d); m12b runs first", h.State, r.Seq)
 	case h.Layout != LayoutSubvol:
 		return false, fmt.Sprintf("layout %s: the subvolume layout is not authoritative (%s)", h.Layout, h.State)

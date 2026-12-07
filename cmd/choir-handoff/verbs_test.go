@@ -218,7 +218,7 @@ func TestStatusJSONHasTheProgramsFields(t *testing.T) {
 	if code, _, _ := do(t, d, e3.vargs(0, "status", "--json", "--require-healthy")); code != exitStatusWarn {
 		t.Fatalf("--require-healthy: %d", code)
 	}
-	if code, out, _ := do(t, d, e3.vargs(0, "gate")); code != exitGateFalse || !strings.HasPrefix(out, "gate: false") {
+	if code, out, _ := do(t, d, e3.vargs(0, "gate")); code != 0 || !strings.HasPrefix(out, "gate: true") {
 		t.Fatalf("gate in home of layout subvol with a root torn: %d %s", code, out)
 	}
 	os.WriteFile(p.Root1, b[:20], 0o644)

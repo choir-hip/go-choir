@@ -106,10 +106,10 @@ owner. `owner-repair` and `split` refuse the repairs as well (reason `owner-repa
 at one sequence number up.
 
 `Reading.Gate()` is the predicate the host's gate calls (`choir-handoff gate`, or `status --gate`): true only when
-BOTH root copies are whole and neither carries `c3_pending`, and they say the layout is `subvol` and the state
-`relaid` or `home`. So the gate stays false through a half-done `settle`, until its last rename, and false with a
-lone root even in a finished state (the verbs still read it; the gate takes one more refusal window, in which
-rerunning `settle` or the owner completes it). Everything else is false with a one-line reason; the gate script
+the decision reading (above) says the layout is `subvol` and the state `relaid` or `home`, `c3_pending` is clear, and,
+when both root copies are readable, neither carries `c3_pending`. So the gate stays false through a half-done `settle`
+(one root settled, one pending) until its last rename. A lone root in a finished state (`home`) is still true: one
+torn root and a reboot must not take home down (8.2); a lone `relaid` root is `owner-repair`, false. Everything else is false with a one-line reason; the gate script
 parses nothing. `gate` takes no flag (`--gate`, `--json`, `--require-healthy` are usage errors, exit 2, as is
 `status --gate` with `--json` or `--require-healthy`).
 `unmove-begin` additionally needs both root copies whole in every case and a pre-commit state, so a root lost

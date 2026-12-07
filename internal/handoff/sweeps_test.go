@@ -75,8 +75,10 @@ func swCheck(t *testing.T, where string, m *MemFS, a swAnswers) {
 	}
 	if a.gate {
 		r := swStore(m).Read()
-		if !a.both || r.Copies[0].File.C3Pending || r.Copies[1].File.C3Pending {
-			t.Errorf("%s: the gate is true without two settled roots: %s", where, a)
+		for i := 0; i < 2; i++ {
+			if r.Copies[i].State == CopyWhole && r.Copies[i].File.C3Pending {
+				t.Errorf("%s: the gate is true with root %d pending: %s", where, i+1, a)
+			}
 		}
 	}
 	switch {
@@ -89,8 +91,8 @@ func swCheck(t *testing.T, where string, m *MemFS, a swAnswers) {
 			t.Errorf("%s: unmove-begin accepted after the commit: %s", where, a)
 		}
 	}
-	if a.state == StateRelaid && !a.pending && a.gate && !a.both {
-		t.Errorf("%s: gate on one root: %s", where, a)
+	if a.state == StateRelaid && a.gate && !a.both {
+		t.Errorf("%s: gate on a lone relaid root: %s", where, a)
 	}
 }
 
