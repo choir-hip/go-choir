@@ -37,16 +37,68 @@
 #   home-state-move --cleanup
 #       Removes what a killed --rehearse left (only names this script makes).
 #
-#   home-state-move --move | --rollback
-#       NOT BUILT in this change (station B2b): refuse. The page says why the
-#       move waits for the layout change.
+#   home-state-move --plan --system <prebuilt system>
+#       Read only (one read-only mount of the filesystem's top level, to look for an existing
+#       @state). Runs every refusal the move runs before it touches anything and prints the
+#       units it would stop: the lead runs it before the window.
+#
+#   home-state-move --move --system <prebuilt system> [--epoch N]
+#       Station B2-3, window 1, steps 1 to 4 (docs/design/home-switch-remaining-path-2026-12-07.md,
+#       "Window 1"). Everything it does is recorded in a journal before the act (intent) or after
+#       its proof (completion); a kill leaves a state the next run recognises. Refuses, before
+#       any change, on any state it does not positively recognise.
+#         doors   the public edge and the tunnel ingress are shut (runtime mask) and stay shut
+#                 until --open, across a failed step and across the system switch
+#         stop    every active home unit, timers first, PostgreSQL last; each read back inactive;
+#                 PostgreSQL's identifier and "shut down" recorded; the tape's head recorded
+#         snapshot  a read-only snapshot of the subvolume(s) the trees live on
+#         subvol  the state subvolume @state (made at the filesystem's top level), mounted at the
+#                 state root with the options of nix/disks.nix
+#         copy    reflink copy of every tree into the layout of the page; a reflink that fails is
+#                 never replaced by a byte copy
+#         verify  counts, bytes, owners, modes, links and a content sample, tree by tree
+#         keys    the three key files copied to the key directory and compared; never overwritten
+#         marker  <state>/.choir-home.json, written last, by rename, read back
+#         check   scripts/choir-state-gate check and the fence against the real subvolume
+#         retire  the move's own read-only snapshot is deleted (the only deletion; the old
+#                 directories are never touched)
+#       ABORT POINT A is here: --rollback.
+#       A killed run: run --move again (it resumes only where the journal proves the copy is
+#       whole and nothing has run since), or --rollback.
+#
+#   home-state-move --verify
+#       Window step 6, after the lead has switched to the prebuilt system with the doors shut:
+#       the running system is the prebuilt one, the gate and the fence admit, every unit that was
+#       active is active, PostgreSQL's identifier and the tape's head are as recorded, the
+#       controller is up and has not restarted, the doors are still shut. Writes the journal.
+#
+#   home-state-move --open
+#       Window step 7: repeats --verify's checks, records the intent, opens the doors. After this
+#       --rollback loses writes.
+#
+#   home-state-move --rollback [--lose-writes]
+#       Abort. Refuses unless the running system is the one the move began on (switch back first).
+#       Refuses after --open began unless --lose-writes. In order, each step safe to repeat:
+#       the marker is set aside inside the copy (so no system can start on it), the state is
+#       unmounted, @state is RENAMED to @state.set-aside-<id> (never deleted: deletion is the
+#       owner's act), the move's snapshot is deleted, the units that were active are started and
+#       read back, the doors are opened. The old directories were never touched.
+#
+#   home-state-move --status
+#       Prints the journal's summary. Read only.
+#
+# Refused: between 02:10 and 03:05 UTC for --move (it must not run into the quiet window; the
+# rollback is never refused by the clock, home down is worse), while a deploy holds the gate's
+# lock (the move and the rollback hold it themselves for their whole run), while a snapshot
+# send runs, on any active go-choir or postgresql unit that neither list names.
 #
 # Never run between 02:25 and 03:05 UTC (the nightly backup and the deploy
 # follow window). No mode reads, prints or copies a secret: the secret
 # directories are not trees of this script; sizes and counts are all it prints
 # about content.
 #
-# Test seams (all unset on the host): HSM_GO_CHOIR, HSM_PGDATA, HSM_SCRATCH,
+# Test seams (all unset on the host; the ones that defeat a refusal only under HSM_TEST=1): HSM_FAKE_HOST,
+# HSM_CURRENT_SYSTEM, HSM_BOOT_ID_FILE, HSM_MOVE_DIR, HSM_KEY_DIR, HSM_TEST_SKIP_CHECK, HSM_GO_CHOIR, HSM_PGDATA, HSM_SCRATCH,
 # HSM_NOW (HHMM), HSM_MOUNTINFO, HSM_TEST_FAIL_AFTER=<step> (exit 1 after the
 # named rehearsal step, to exercise the cleanup), HSM_TEST_HOLD_AFTER=<step> (wait there, to be killed),
 # HSM_STATE_ROOT (the state root to hide from the throwaway server).
@@ -72,6 +124,27 @@ SCRATCH_PREFIX="hsm-"
 NS_NAME="hsm-rehearse"
 HASH_SAMPLE="${HSM_HASH_SAMPLE:-200}"
 HASH_MAX_BYTES=$((256 * 1024 * 1024))
+
+# the move (B2-3)
+SITE_ID="node-b"   # the site this host is: choirHome.stateSiteId in nix/node-b.nix, the marker's site_id
+STATE_ROOT="${HSM_STATE_ROOT:-$STATE_ROOT_PROPOSED}"
+STATE_SUBVOL="@state"
+# the options of fileSystems."/var/lib/choir-state" in nix/disks.nix, so that systemd adopts this mount
+STATE_MOUNT_OPTS="subvol=$STATE_SUBVOL,compress=zstd,noatime"
+KEY_DIR="${HSM_KEY_DIR:-$GC/platform-keys}"   # choirHome keyDir in nix/choir-home-paths.nix
+KEY_FILES=(signing-key key-escrow-key key-escrow-key.sealed)
+KEY_REQUIRED=(signing-key key-escrow-key)
+MOVE_DIR="${HSM_MOVE_DIR:-$(dirname -- "$GC")/.home-state-move}"
+JOURNAL="$MOVE_DIR/journal.json"
+TOPMNT="$MOVE_DIR/top"
+# the two doors: Caddy (the public edge, nix/choir-home.nix) and the tunnel ingress (nix/choir-site-seam.nix)
+DOORS=(caddy.service go-choir-home-ingress.service)
+GATE_UNIT="choir-state-gate.service"
+CURRENT_SYSTEM="${HSM_CURRENT_SYSTEM:-/run/current-system}"
+BOOT_ID_FILE="${HSM_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
+SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+GATE="$SELF_DIR/choir-state-gate"
+MOVE_STEPS=(stop snapshot subvol copy verify keys marker check retire)
 
 # One table decides what is copied. kind|label|source|names
 #   tree:  the directory's children, except the names listed (top level)
@@ -476,6 +549,7 @@ rehearse_cleanup() {
   [ "$CLEANED" = 0 ] || return 0
   CLEANED=1
   local x
+  [ -z "$REHEARSE_MNT" ] || umount "$REHEARSE_MNT" 2>/dev/null
   if [ -n "$PG_PID" ] && kill -0 "$PG_PID" 2>/dev/null; then
     kill -INT "$PG_PID" 2>/dev/null; for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$PG_PID" 2>/dev/null || break; sleep 1; done
     kill -9 "$PG_PID" 2>/dev/null
@@ -505,7 +579,9 @@ remove_scratch() {
   rmdir -- "$SCRATCH" 2>/dev/null
 }
 
-sweep_leftovers() { # a killed run: the namespace and the subvolumes under the scratch directory
+sweep_leftovers() { # a killed run: the bind mount, the namespace and the subvolumes under the scratch directory
+  awk -v m="$(realpath -m -- "$SCRATCH")/${SCRATCH_PREFIX}mnt" '$5 == m { found = 1 } END { exit !found }' "$MOUNTINFO" 2>/dev/null \
+    && { umount "$SCRATCH/${SCRATCH_PREFIX}mnt" 2>/dev/null || err "could not unmount $SCRATCH/${SCRATCH_PREFIX}mnt"; }
   if command -v ip >/dev/null 2>&1; then
     ip netns pids "$NS_NAME" 2>/dev/null | while read -r x; do [ "$x" -gt 1 ] 2>/dev/null && kill -9 "$x" 2>/dev/null; done
     ip netns del "$NS_NAME" 2>/dev/null
@@ -518,13 +594,56 @@ sweep_leftovers() { # a killed run: the namespace and the subvolumes under the s
   remove_scratch
 }
 
+# first_entry DIR: prints one entry of DIR (nothing when it is empty); a fixture host's subvolume mark is not an entry
+first_entry() {
+  if [ "${HSM_FAKE_HOST:-}" = 1 ]; then find "$1" -mindepth 1 ! -name .hsm-subvol -print -quit
+  else find "$1" -mindepth 1 -print -quit; fi
+}
+
+is_subvol() { # 0 when DIR is the root of a btrfs subvolume (inode 256; a test host marks one with a file)
+  if [ "${HSM_FAKE_HOST:-}" = 1 ]; then [ -e "$1/.hsm-subvol" ]; else [ "$(stat -c %i -- "$1" 2>/dev/null)" = "$SUBVOL_INO" ]; fi
+}
+
+snapshot_is_ro() { # 0 only when the property reads exactly ro=true
+  [ "$(btrfs property get -ts "$1" ro 2>/dev/null)" = "ro=true" ]
+}
+
+# make_snapshots DIR: one read-only snapshot per subvolume that holds a source tree, at DIR/snapN.
+# An existing read-only one is adopted (a kill between the snapshot and the journal); with "adopt"
+# as the second argument nothing is ever made. Fills
+# SNAP_FOR, SNAP_AT and SNAPS. Returns 1 with a message on any failure.
+make_snapshots() {
+  local dir="$1" adopt="${2:-}" spec kind label src names sv i n=0 known snap
+  SNAP_FOR=(); SNAP_AT=()
+  for spec in "${TREE_SPECS[@]}"; do
+    IFS='|' read -r kind label src names <<<"$spec"
+    [ -e "$src" ] || continue
+    sv="$(subvol_root_of "$src")"; [ -n "$sv" ] || { err "cannot find the subvolume holding $src"; return 1; }
+    known=0
+    for i in "${!SNAP_FOR[@]}"; do [ "${SNAP_FOR[$i]}" = "$sv" ] && known=1; done
+    [ "$known" = 1 ] && continue
+    n=$((n + 1)); snap="$dir/snap$n"
+    if [ -e "$snap" ]; then
+      snapshot_is_ro "$snap" || { err "$snap exists and is not a read-only snapshot"; return 1; }
+      log "   snapshot of subvolume $sv (adopted: $snap)"
+    else
+      [ "$adopt" != adopt ] || { err "the snapshot $snap that the journal records is not there"; return 1; }
+      btrfs subvolume snapshot -r "$sv" "$snap" >/dev/null || { err "btrfs subvolume snapshot -r $sv failed"; return 1; }
+      snapshot_is_ro "$snap" || { err "the snapshot $snap is not read-only"; return 1; }
+      log "   snapshot of subvolume $sv"
+    fi
+    SNAPS+=("$snap"); SNAP_FOR+=("$sv"); SNAP_AT+=("$snap")
+  done
+  [ "$n" -gt 0 ] || { err "no source tree exists; nothing to snapshot"; return 1; }
+}
+
 subvol_root_of() { # path: the nearest ancestor directory that is a subvolume root (inode 256)
   local p; p="$(realpath -m -- "$1")"
   while [ "$p" != / ]; do
-    [ "$(stat -c %i -- "$p" 2>/dev/null)" = "$SUBVOL_INO" ] && { printf '%s' "$p"; return 0; }
+    is_subvol "$p" && { printf '%s' "$p"; return 0; }
     p="$(dirname -- "$p")"
   done
-  [ "$(stat -c %i -- / 2>/dev/null)" = "$SUBVOL_INO" ] && printf '/'
+  is_subvol / && printf '/'
 }
 
 in_snapshot() { # path -> its path inside the snapshot of its subvolume (set by snapshot step)
@@ -538,14 +657,150 @@ in_snapshot() { # path -> its path inside the snapshot of its subvolume (set by 
   return 1
 }
 
+# STRICT_SNAPSHOT=1 (the move): a source tree that exists and is not in the snapshot is an error, not "created later"
+STRICT_SNAPSHOT=0
+
+# dest_rel LABEL: where a label's contents go under the state root (the layout of the page,
+# "The layout the move produces"). postgresql lands at postgresql/17 (nix: postgresDataDir), the
+# gateway's three files in gateway/, the controller's records and its two trees in vmctl/.
+dest_rel() {
+  case "$1" in
+    postgresql) printf 'postgresql/17' ;;
+    gateway-files) printf 'gateway' ;;
+    vmctl-records) printf 'vmctl' ;;
+    vmctl-receipts) printf 'vmctl/receipts' ;;
+    vmctl-cold-moves) printf 'vmctl/cold-moves' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# merged_names LABEL: the names that files-kind specs put into LABEL's destination directory
+# (excluded when the tree is compared with its source, which does not hold them).
+merged_names() {
+  local spec kind label src names rel out=""
+  rel="$(dest_rel "$1")"
+  for spec in "${TREE_SPECS[@]}"; do
+    IFS='|' read -r kind label src names <<<"$spec"
+    [ "$kind" = files ] && [ "$(dest_rel "$label")" = "$rel" ] && out="$out $names"
+  done
+  printf '%s' "${out# }"
+}
+
+spec_names() { # LABEL -> the excluded names of its spec
+  local spec kind label src names
+  for spec in "${TREE_SPECS[@]}"; do
+    IFS='|' read -r kind label src names <<<"$spec"
+    [ "$label" = "$1" ] && { printf '%s' "$names"; return 0; }
+  done
+  return 1
+}
+
 # copy_spec KIND LABEL SRC NAMES DEST: reflink copy, no fallback.
 copy_spec() {
-  local kind="$1" label="$2" src="$3" names="$4" dest="$5" it
-  mkdir -p -- "$dest/$label" || return 1
-  [ "$kind" = tree ] && { chmod --reference="$src" -- "$dest/$label"; chown --reference="$src" -- "$dest/$label"; touch --reference="$src" -- "$dest/$label"; }
+  local kind="$1" label="$2" src="$3" names="$4" dest="$5" it rel d
+  rel="$(dest_rel "$label")"; d="$dest/$rel"
+  if [ "$kind" = tree ]; then
+    if [ "$rel" != "${rel%/*}" ]; then   # a parent the layout names: postgresql/ belongs to the data directory's owner
+      mkdir -p -- "$dest/${rel%/*}" || return 1
+      chmod 0755 -- "$dest/${rel%/*}"; chown --reference="$src" -- "$dest/${rel%/*}" || return 1
+    fi
+    mkdir -p -- "$d" || return 1
+    chmod --reference="$src" -- "$d"; chown --reference="$src" -- "$d" || return 1; touch --reference="$src" -- "$d"
+  else
+    [ -d "$d" ] || { mkdir -p -m 0750 -- "$d" || return 1; }
+  fi
   while IFS= read -r -d '' it; do
-    cp -a --reflink=always -- "$it" "$dest/$label/" || { err "cp --reflink=always failed on a $label item: the copy is never a byte copy; stopping"; return 1; }
+    cp -a --reflink=always -- "$it" "$d/" || { err "cp --reflink=always failed on a $label item: the copy is never a byte copy; stopping"; return 1; }
   done < <(items "$kind" "$label" "$src" "$names")
+}
+
+# copy_all DEST: every tree that exists in the snapshot(s) (SNAP_FOR/SNAP_AT), then the files-kind
+# items; sets COPY_SECONDS. Needs the snapshot map. The caller says how a failure is handled.
+copy_all() {
+  local dest="$1" spec kind label src names snapsrc t0 t1 dt pass
+  for pass in tree files; do
+    for spec in "${TREE_SPECS[@]}"; do
+      IFS='|' read -r kind label src names <<<"$spec"
+      [ "$kind" = "$pass" ] || continue
+      [ -e "$src" ] || { log "   $label: absent"; continue; }
+      snapsrc="$(in_snapshot "$src")" || { err "$label: not in a snapshot"; return 1; }
+      if [ ! -e "$snapsrc" ]; then
+        [ "$STRICT_SNAPSHOT" != 1 ] || { err "$label: $src exists but is not in the snapshot: the move stopped every writer, so this cannot be a tree created later"; return 1; }
+        log "   $label: not in the snapshot (created after it?)"; continue
+      fi
+      t0="$(date +%s.%N)"
+      copy_spec "$kind" "$label" "$snapsrc" "$names" "$dest" || { err "$label: copy failed"; return 1; }
+      t1="$(date +%s.%N)"; dt="$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')"
+      COPY_SECONDS[$label]="$dt"
+      log "   $label: copied in ${dt} s"
+    done
+  done
+}
+
+# sig_tree DIR NAMES: owner:group:mode histogram of everything below DIR except the top-level names.
+sig_tree() {
+  find "$1" -mindepth 1 -printf '%P\t%y %U:%G %m\n' | awk -F'\t' -v ex=" $2 " '{ split($1, c, "/"); if (index(ex, " " c[1] " ") == 0) print $2 }' | sort | uniq -c
+}
+
+# verify_all DEST: the source (in its snapshot) against the copy, tree by tree; prints one line each;
+# sets TOT_FILES and TOT_BYTES; returns the number of problems (never 0 on a failed read).
+verify_all() {
+  local dest="$1" spec kind label src names snapsrc a b sa sb f d l by h bad=0 rel dd item base
+  TOT_FILES=0; TOT_BYTES=0
+  for spec in "${TREE_SPECS[@]}"; do
+    IFS='|' read -r kind label src names <<<"$spec"
+    [ -e "$src" ] || continue
+    snapsrc="$(in_snapshot "$src")" || { err "$label: not in a snapshot"; bad=$((bad + 1)); continue; }
+    if [ ! -e "$snapsrc" ]; then
+      [ "$STRICT_SNAPSHOT" != 1 ] || { err "$label: $src exists but is not in the snapshot"; bad=$((bad + 1)); }
+      continue
+    fi
+    rel="$(dest_rel "$label")"; dd="$dest/$rel"
+    if [ "$kind" = tree ]; then
+      a="$(stats tree "$label" "$snapsrc" "$names")"
+      b="$(stats tree "$label" "$dd" "$(merged_names "$label")")"
+      if [ "$a" = "$b" ]; then log "   $label: files/dirs/links/bytes/multilink  $a  (equal)"
+      else err "$label: counts differ: source $a, copy $b"; bad=$((bad + 1)); fi
+      sa="$(sig_tree "$snapsrc" "$names")"; sb="$(sig_tree "$dd" "$(merged_names "$label")")"
+      [ "$sa" = "$sb" ] || { err "$label: owners or modes differ between source and copy"; bad=$((bad + 1)); }
+      # the directory's own owner and mode
+      [ "$(stat -c '%U:%G %a' -- "$snapsrc")" = "$(stat -c '%U:%G %a' -- "$dd")" ] || { err "$label: the directory's owner or mode differs"; bad=$((bad + 1)); }
+      TOT_FILES=$((TOT_FILES + $(awk '{print $1}' <<<"$a"))); TOT_BYTES=$((TOT_BYTES + $(awk '{print $4}' <<<"$a")))
+    else
+      # files: each named item, whole: content, owner, mode (or the link's target)
+      local n=0
+      while IFS= read -r -d '' item; do
+        base="${item##*/}"; n=$((n + 1))
+        if [ -L "$item" ]; then
+          [ -L "$dd/$base" ] && [ "$(readlink -- "$item")" = "$(readlink -- "$dd/$base")" ] || { err "$label/$base: the link differs"; bad=$((bad + 1)); }
+        else
+          cmp -s -- "$item" "$dd/$base" && [ "$(stat -c '%u:%g %a' -- "$item")" = "$(stat -c '%u:%g %a' -- "$dd/$base" 2>/dev/null)" ] \
+            || { err "$label/$base: content, owner or mode differs"; bad=$((bad + 1)); }
+        fi
+      done < <(items "$kind" "$label" "$snapsrc" "$names")
+      log "   $label: $n item(s), content, owner and mode equal"
+      TOT_FILES=$((TOT_FILES + n))
+    fi
+  done
+  # content hash of a deterministic sample of each tree's regular files up to a size
+  local sampled=0 mism=0 f2 relf ex
+  for spec in "${TREE_SPECS[@]}"; do
+    IFS='|' read -r kind label src names <<<"$spec"
+    [ "$kind" = tree ] && [ -e "$src" ] || continue
+    snapsrc="$(in_snapshot "$src")" || continue
+    [ -e "$snapsrc" ] || continue
+    dd="$dest/$(dest_rel "$label")"; ex=" $(merged_names "$label") "
+    while IFS= read -r -d '' f2; do
+      relf="${f2#"$dd"/}"
+      case "$ex" in *" ${relf%%/*} "*) continue ;; esac
+      [ -f "$snapsrc/$relf" ] || { err "content sample: $label/$relf is not in the source"; mism=$((mism + 1)); continue; }
+      sampled=$((sampled + 1))
+      [ "$(sha256sum <"$f2" | cut -d' ' -f1)" = "$(sha256sum <"$snapsrc/$relf" | cut -d' ' -f1)" ] || { err "content differs: $label/$relf"; mism=$((mism + 1)); }
+    done < <(find "$dd" -type f -size +0 -size -"$((HASH_MAX_BYTES / 512))" -print0 2>/dev/null | shuf -z -n "$HASH_SAMPLE" --random-source=<(yes))
+  done
+  log "   content sample: $sampled file(s) hashed, $mism differ"
+  bad=$((bad + mism))
+  [ "$bad" = 0 ]
 }
 
 tree_signature() { # kind label src names: counts, bytes, owner:group:mode histogram
@@ -566,7 +821,7 @@ cmd_rehearse() {
   in_quiet_window && die "inside the 02:25-03:05 UTC quiet window; run it at another time"
   [ "$(uname -s)" = Linux ] || die "needs Linux (btrfs, network namespaces)"
   [ "$(id -u)" = 0 ] || die "needs root (snapshots, a subvolume, a network namespace)"
-  need_tools btrfs find awk stat realpath df cp sha256sum shuf sort uniq findmnt chown chmod touch mktemp comm head timeout flock unshare mount
+  need_tools btrfs find awk stat realpath df cp sha256sum shuf sort uniq findmnt chown chmod touch mktemp comm head timeout flock unshare mount umount jq cmp
   [ "$run_pg" = 0 ] || need_tools ip setpriv systemctl
   local hp
   while IFS= read -r hp; do
@@ -596,22 +851,7 @@ cmd_rehearse() {
 
   # 1. snapshots: one read-only snapshot per subvolume that holds a source
   step_begin "snapshot the subvolume(s) the trees live on (read only, atomic)"
-  SNAP_FOR=(); SNAP_AT=()
-  local spec kind label src names sv i n=0 known
-  for spec in "${TREE_SPECS[@]}"; do
-    IFS='|' read -r kind label src names <<<"$spec"
-    [ -e "$src" ] || continue
-    sv="$(subvol_root_of "$src")"; [ -n "$sv" ] || die "cannot find the subvolume holding $src"
-    known=0
-    for i in "${!SNAP_FOR[@]}"; do [ "${SNAP_FOR[$i]}" = "$sv" ] && known=1; done
-    [ "$known" = 1 ] && continue
-    n=$((n + 1))
-    btrfs subvolume snapshot -r "$sv" "$SCRATCH/${SCRATCH_PREFIX}snaps/snap$n" >/dev/null || die "btrfs subvolume snapshot -r $sv failed"
-    SNAPS+=("$SCRATCH/${SCRATCH_PREFIX}snaps/snap$n")
-    SNAP_FOR+=("$sv"); SNAP_AT+=("$SCRATCH/${SCRATCH_PREFIX}snaps/snap$n")
-    log "   snapshot of subvolume $sv"
-  done
-  [ "$n" -gt 0 ] || die "no source tree exists; nothing to rehearse"
+  make_snapshots "$SCRATCH/${SCRATCH_PREFIX}snaps" || die "the snapshot failed"
   step_end snapshot
 
   # 2. the scratch subvolume
@@ -622,70 +862,24 @@ cmd_rehearse() {
   SUBVOLS+=("$dest")
   step_end subvolume
 
-  # 3. the reflink copy, tree by tree
+  # 3. the reflink copy, tree by tree (the move's own code path: copy_all)
   log; log "-- reflink copy (cp -a --reflink=always; no fallback)"
-  local t0 t1 dt tot_files=0 tot_bytes=0
-  declare -A COPY_SECONDS=()
-  for spec in "${TREE_SPECS[@]}"; do
-    IFS='|' read -r kind label src names <<<"$spec"
-    [ -e "$src" ] || { log "   $label: absent"; continue; }
-    local snapsrc; snapsrc="$(in_snapshot "$src")" || die "$label: not in a snapshot"
-    [ -e "$snapsrc" ] || { log "   $label: not in the snapshot (created after it?)"; continue; }
-    t0="$(date +%s.%N)"
-    copy_spec "$kind" "$label" "$snapsrc" "$names" "$dest" || die "$label: copy failed"
-    t1="$(date +%s.%N)"; dt="$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')"
-    COPY_SECONDS[$label]="$dt"
-    log "   $label: copied in ${dt} s"
-  done
+  declare -gA COPY_SECONDS=()
+  copy_all "$dest" || die "the copy failed"
   [ "${HSM_TEST_FAIL_AFTER:-}" != copy ] || { err "test seam: failing after copy"; exit 1; }
 
-  # 4. verification
+  # 4. verification (the move's own code path: verify_all)
   log; log "-- verify: counts, bytes, owners and modes, a content sample"
-  local bad=0 a b sa sb
-  for spec in "${TREE_SPECS[@]}"; do
-    IFS='|' read -r kind label src names <<<"$spec"
-    [ -e "$src" ] || continue
-    local snapsrc; snapsrc="$(in_snapshot "$src")" || continue
-    [ -e "$snapsrc" ] || continue
-    a="$(stats "$kind" "$label" "$snapsrc" "$names")"
-    b="$(stats "$kind" "$label" "$dest/$label" "")"
-    # a tree copy has the directory itself; a files copy has the directory the script made
-    if [ "$kind" = files ]; then b="$(stats tree "$label" "$dest/$label" "")"; read -r f d l by h <<<"$b"; b="$f $((d - 1)) $l $by $h"; fi
-    if [ "$a" = "$b" ]; then log "   $label: files/dirs/links/bytes/multilink  $a  (equal)"
-    else err "$label: counts differ: source $a, copy $b"; bad=$((bad + 1)); fi
-    sa="$(tree_signature "$kind" "$label" "$snapsrc" "$names")"
-    if [ "$kind" = files ]; then sb="$(tree_signature tree "$label" "$dest/$label" "" | sed -e '/ d /d')"; sa="$(printf '%s\n' "$sa")"
-    else sb="$(tree_signature tree "$label" "$dest/$label" "")"; fi
-    if [ "$kind" = tree ]; then
-      # the copy's root directory is the tree's own; compare the entries below it
-      sa="$(find "$snapsrc" -mindepth 1 \( $(for n2 in $names; do printf -- '-path %q -prune -o ' "$snapsrc/$n2"; done) -false \) -o -printf '%y %U:%G %m\n' 2>/dev/null | sort | uniq -c)"
-      sb="$(find "$dest/$label" -mindepth 1 -printf '%y %U:%G %m\n' | sort | uniq -c)"
-    fi
-    [ "$sa" = "$sb" ] || { err "$label: owners or modes differ between source and copy"; bad=$((bad + 1)); }
-    tot_files=$((tot_files + $(awk '{print $1}' <<<"$a"))); tot_bytes=$((tot_bytes + $(awk '{print $4}' <<<"$a")))
-  done
-  # content hash of a deterministic sample of regular files up to a size
-  local sampled=0 mism=0 f rel
-  while IFS= read -r -d '' f; do
-    rel="${f#"$dest"/}"
-    # map the copy's path back to its source: label/rest
-    local lab="${rel%%/*}" rest="${rel#*/}" orig=""
-    for spec in "${TREE_SPECS[@]}"; do
-      IFS='|' read -r kind label src names <<<"$spec"
-      [ "$label" = "$lab" ] && orig="$(in_snapshot "$src")/$rest"
-    done
-    [ -f "$orig" ] || continue
-    sampled=$((sampled + 1))
-    [ "$(sha256sum <"$f" | cut -d' ' -f1)" = "$(sha256sum <"$orig" | cut -d' ' -f1)" ] || { err "content differs: $lab/..."; mism=$((mism + 1)); }
-  done < <(find "$dest" -type f -size +0 -size -"$((HASH_MAX_BYTES / 512))" -print0 2>/dev/null | shuf -z -n "$HASH_SAMPLE" --random-source=<(yes))
-  log "   content sample: $sampled file(s) hashed, $mism differ"
-  [ "$mism" = 0 ] || bad=$((bad + 1))
-  [ "$bad" = 0 ] || die "verification failed ($bad problem(s)); the rehearsal is not a proof"
+  verify_all "$dest" || die "verification failed; the rehearsal is not a proof"
+  local tot_files="$TOT_FILES" tot_bytes="$TOT_BYTES" label
   step_end verify
 
+  # 4b. the gate and the fence, against this copy (the move's own code path: gate_and_fence)
+  rehearse_gate "$dest"
+
   # 5. PostgreSQL on the copy
-  if [ "$run_pg" = 1 ] && [ -d "$dest/postgresql" ]; then
-    rehearse_pg "$dest/postgresql"
+  if [ "$run_pg" = 1 ] && [ -d "$dest/postgresql/17" ]; then
+    rehearse_pg "$dest/postgresql/17"
   else
     log; log "-- PostgreSQL: skipped ($( [ "$run_pg" = 0 ] && echo '--no-pg' || echo 'no data directory in the copy'))"
   fi
@@ -855,6 +1049,790 @@ cmd_cleanup() {
   log "cleanup: done (the namespace $NS_NAME, the subvolumes and snapshots under $SCRATCH, and the scratch directory)"
 }
 
+# ============================================================================
+# The move (station B2-3). Window 1 of docs/design/home-switch-remaining-path-2026-12-07.md.
+# Rules this code keeps: every destructive act is preceded by a check that can refuse; the
+# journal records an intent before an act whose undo needs it and a completion only after the
+# proof; nothing but the move's own snapshot is ever deleted; an error is never read as absence.
+# ============================================================================
+
+# ---- small helpers ---------------------------------------------------------
+
+in_array() { local n="$1" x; shift; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
+
+fsync_path() { sync -- "$1" 2>/dev/null || sync; }   # a file or directory; the whole-system sync is the stronger fallback
+
+# hook NAME: the test seams (honored only under HSM_TEST=1, asserted at start) that stop or fail the
+# run at a named point; the lock descriptors are closed for the waiter so a killed run frees them
+hook() {
+  [ "${HSM_TEST_FAIL_AFTER:-}" != "$1" ] || { err "test seam: failing at $1"; exit 1; }
+  if [ "${HSM_TEST_HOLD_AFTER:-}" = "$1" ]; then : > "$MOVE_DIR/held.${1//:/_}"; sleep 300 8>&- 9>&-; fi
+}
+
+mstep_begin() { STEP_T0="$(date +%s.%N)"; log; log "-- $1"; }
+mstep_end() { awk -v a="$STEP_T0" -v b="$(date +%s.%N)" -v n="$1" 'BEGIN{ printf "   [%s: %.1f s]\n", n, b-a }'; }
+
+require_host() {
+  [ "${HSM_FAKE_HOST:-}" = 1 ] && return 0
+  [ "$(uname -s)" = Linux ] || die "needs Linux (btrfs, mounts, systemd)"
+  [ "$(id -u)" = 0 ] || die "needs root"
+}
+
+in_move_blackout() { # 0 inside 02:10-03:05 UTC: a move that began there would run into the quiet window
+  local hhmm="${HSM_NOW:-$(date -u +%H%M)}"
+  [ "$((10#$hhmm))" -ge 210 ] && [ "$((10#$hhmm))" -le 305 ]
+}
+
+# take_deploy_lock: the gate's own lock (scripts/node-b-ci-gate takes it exclusively for a whole
+# deploy and refuses when it is held): held by the move for its whole run, so no deploy starts
+# beside it. Created if missing (an empty file; the deploy would create it).
+take_deploy_lock() {
+  exec 9>>"$LOCK_FILE" || die "cannot open the deploy lock $LOCK_FILE"
+  flock -x -n 9 || die "a deploy holds $LOCK_FILE: run after it ends"
+}
+
+# ship_busy: 0 when a snapshot send or any stateship job runs, 1 when none, 2 when it cannot be told
+ship_busy() {
+  local out rc
+  out="$(systemctl list-units --plain --no-legend --state=active,activating,reloading,deactivating 'stateship-*' 2>&1)" \
+    || { err "cannot list the stateship units: $out"; return 2; }
+  [ -z "$out" ] || return 0
+  pgrep -x stateship >/dev/null 2>&1; rc=$?
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; *) err "pgrep failed (exit $rc): cannot tell whether a send runs"; return 2 ;; esac
+}
+
+# guard: repeated before every step that changes something, under the locks
+guard() {
+  if [ "$GUARD_CLOCK" = 1 ] && in_move_blackout; then die "inside 02:10-03:05 UTC: a move that began now would run into the 02:25-03:05 quiet window"; fi
+  local rc=0; ship_busy || rc=$?
+  case "$rc" in 0) die "a snapshot send (stateship) is running: run after it ends" ;; 1) ;; *) die "cannot tell whether a snapshot send runs" ;; esac
+}
+GUARD_CLOCK=1
+
+as_owner() { # UID GID cmd...
+  local uid="$1" gid="$2"; shift 2
+  if [ "$uid" = "$(id -u)" ] && [ "$gid" = "$(id -g)" ]; then "$@"; else setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@"; fi
+}
+
+# ---- the journal -----------------------------------------------------------
+
+jget() { jq -er "$1" "$JOURNAL" || die "the journal $JOURNAL does not hold $1"; }
+jhas() { jq -e "$1" "$JOURNAL" >/dev/null 2>&1; }
+jwrite() { # jq args...: replace the journal atomically (temporary file, fsync, rename, fsync of the directory)
+  local tmp="$MOVE_DIR/journal.tmp.$$"
+  jq "$@" "$JOURNAL" >"$tmp" || { rm -f -- "$tmp"; die "the journal update failed"; }
+  fsync_path "$tmp"; mv -f -- "$tmp" "$JOURNAL" || die "cannot replace the journal"; fsync_path "$MOVE_DIR"
+}
+step_done() { jhas ".steps.\"$1\""; }
+jmark() { jwrite --arg s "$1" --arg t "$(date -u +%FT%TZ)" '.steps[$s] = $t'; }
+
+# ---- mounts ----------------------------------------------------------------
+
+dev_of() { # path -> the block device of the mount holding it, from mountinfo
+  local p; p="$(realpath -m -- "$1")"
+  awk -v p="$p" '{ m=$5; if (p == m || index(p, (m == "/" ? "/" : m "/")) == 1) { if (length(m) >= best) { best=length(m); for (i=7;i<=NF;i++) if ($i=="-") { dev=$(i+2); break } } } }
+                 END { print dev }' "$MOUNTINFO"
+}
+
+state_mounted() { # 0 when STATE_ROOT is a mount point of subvolume @state; 1 when it is not a mount point; 2 when something else is mounted there
+  local mp opts fstype so
+  IFS=$'\t' read -r mp opts fstype so <<<"$(mount_of "$STATE_ROOT")"
+  [ "$mp" = "$(realpath -m -- "$STATE_ROOT")" ] || return 1
+  [ "$fstype" = btrfs ] || return 2
+  case ",$so," in *",subvol=/$STATE_SUBVOL,"*) return 0 ;; *) return 2 ;; esac
+}
+
+top_mount() { # mode (ro|rw): the filesystem's top level at TOPMNT
+  local mode="$1" dev
+  dev="$(dev_of "$GC")"; [ -n "$dev" ] || die "cannot find the device holding $GC"
+  mkdir -p -- "$TOPMNT" || die "cannot make $TOPMNT"
+  mount -o "subvolid=5,$mode" "$dev" "$TOPMNT" || die "cannot mount the filesystem's top level"
+  TOP_MOUNTED=1
+}
+top_umount() { [ "${TOP_MOUNTED:-0}" = 1 ] || return 0; umount "$TOPMNT" || die "cannot unmount $TOPMNT"; TOP_MOUNTED=0; }
+TOP_MOUNTED=0
+
+# ---- units -----------------------------------------------------------------
+
+unit_state() { # prints the ActiveState; a reading that is not one of the known states is an error
+  local out
+  out="$(systemctl is-active -- "$1" 2>/dev/null)"   # is-active exits non-zero for every state but "active": the text is what is read
+  case "$out" in active|inactive|failed|activating|deactivating|reloading|maintenance|refreshing) printf '%s' "$out" ;;
+    *) err "cannot read the state of $1 (systemctl printed '$out')"; return 1 ;; esac
+}
+
+unit_masked_runtime() { [ "$(systemctl is-enabled -- "$1" 2>/dev/null)" = "masked-runtime" ]; }
+
+active_candidates() { # every active go-choir and postgresql service and timer, one per line
+  local out
+  out="$(systemctl list-units --plain --no-legend --all --state=active,activating,reloading,deactivating --type=service,timer 'go-choir-*' 'postgresql*' 2>&1)" \
+    || { err "cannot list the units: $out"; return 1; }
+  printf '%s\n' "$out" | awk 'NF { print $1 }' | sort -u
+}
+
+# compute_stop_set: STOP_UNITS and STOP_STATES from the running system's own active units. A unit
+# that neither HOME_UNITS nor NOT_STOPPED names is unknown and refuses.
+compute_stop_set() {
+  local cands u st unknown=""
+  STOP_UNITS=(); STOP_STATES=()
+  cands="$(active_candidates)" || die "cannot read the running units"
+  while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    if in_array "$u" "${HOME_UNITS[@]}"; then
+      st="$(unit_state "$u")" || die "cannot read the state of $u"
+      STOP_UNITS+=("$u"); STOP_STATES+=("$st")
+    elif not_stopped "$u"; then :
+    else unknown="$unknown $u"; fi
+  done <<<"$cands"
+  [ -z "$unknown" ] || die "active unit(s) that neither the stop list nor the not-stopped list names:$unknown. Decide each one in scripts/home-state-move (inventory drift); the move does not guess"
+}
+
+stop_set_json() { # STOP_UNITS and STOP_STATES -> [{"unit","state"}]
+  local i
+  for i in "${!STOP_UNITS[@]}"; do printf '%s\t%s\n' "${STOP_UNITS[$i]}" "${STOP_STATES[$i]}"; done \
+    | jq -Rn '[inputs | split("\t") | {unit: .[0], state: .[1]}]'
+}
+
+doors_json() {
+  local d st
+  for d in "${DOORS[@]}"; do st="$(unit_state "$d")" || die "cannot read the state of $d"; printf '%s\t%s\n' "$d" "$st"; done \
+    | jq -Rn '[inputs | split("\t") | {unit: .[0], state: .[1]}]'
+}
+
+# ---- facts read before the stop and compared after the switch --------------
+
+find_pgbin() { # sets PG_BINDIR
+  local pgbin="${PG_BIN:-}"
+  if [ -z "$pgbin" ]; then
+    pgbin="$(systemctl show postgresql.service -p ExecStart --value 2>/dev/null | grep -o '/nix/store/[^ ;]*/bin/postgres' | head -1)"
+    pgbin="${pgbin%/postgres}"
+  fi
+  [ -n "$pgbin" ] && [ -x "$pgbin/pg_controldata" ] || die "cannot find pg_controldata (set PG_BIN=<dir>): the running server's package is the one to use"
+  PG_BINDIR="$pgbin"
+}
+
+pg_facts() { # DIR -> "system identifier<TAB>cluster state"; 1 with a message on any failure
+  local d="$1" uid gid out id st
+  uid="$(stat -c %u -- "$d")" && gid="$(stat -c %g -- "$d")" || { err "cannot stat $d"; return 1; }
+  [ "$uid" != 0 ] || { err "$d is owned by root"; return 1; }
+  out="$(LC_ALL=C as_owner "$uid" "$gid" "$PG_BINDIR/pg_controldata" "$d" 2>&1)" || { err "pg_controldata failed on $d"; return 1; }
+  id="$(printf '%s\n' "$out" | sed -n 's/^Database system identifier: *//p')"
+  st="$(printf '%s\n' "$out" | sed -n 's/^Database cluster state: *//p')"
+  [ -n "$id" ] && [ -n "$st" ] || { err "pg_controldata printed no identifier or state for $d"; return 1; }
+  printf '%s\t%s\n' "$id" "$st"
+}
+
+# tape_head DIR NAMES: JSON {count, newest:[{p,s}]} over regular files of the tree's copy items
+# (children of DIR except NAMES): how many, and the 50 most recently written with their sizes.
+# The design names "the tape head" without defining it for the filesystem: this is the choice, and
+# it can only prove that nothing the tape held has gone or shrunk (a tape grows).
+tape_head() {
+  local dir="$1" names="$2" it tmp="$MOVE_DIR/tape.tmp.$$"
+  : >"$tmp" || { err "cannot write $tmp"; return 1; }
+  while IFS= read -r -d '' it; do
+    find "$it" -type f -printf '%T@\t%s\t%p\n' >>"$tmp" || { err "cannot read $it"; rm -f -- "$tmp"; return 1; }
+  done < <(items tree platform-artifacts "$dir" "$names")
+  local count; count="$(wc -l <"$tmp" | tr -d ' ')"
+  sort -t$'\t' -k1,1nr -- "$tmp" | awk 'NR <= 50' | jq -Rn --argjson c "$count" --arg root "$dir/" \
+    '{count: $c, newest: [inputs | split("\t") | {p: (.[2] | ltrimstr($root)), s: (.[1] | tonumber)}]}'
+  local rc=$?
+  rm -f -- "$tmp"
+  return "$rc"
+}
+
+tape_extends() { # DIR NAMES: the recorded head (journal) is held and not shrunk in DIR; 1 with messages if not
+  local dir="$1" names="$2" now bad=0 p s have count
+  now="$(tape_head "$dir" "$names")" || return 1
+  count="$(jq -r .count <<<"$now")"
+  [ "$count" -ge "$(jget .facts.tape.count)" ] || { err "the tape holds $count files, it held $(jget .facts.tape.count)"; bad=1; }
+  while IFS=$'\t' read -r p s; do
+    [ -f "$dir/$p" ] || { err "tape file $p is gone"; bad=1; continue; }
+    have="$(stat -c %s -- "$dir/$p")" || { bad=1; continue; }
+    [ "$have" -ge "$s" ] || { err "tape file $p is smaller ($have) than recorded ($s)"; bad=1; }
+  done < <(jq -r '.facts.tape.newest[] | [.p, .s] | @tsv' "$JOURNAL")
+  [ "$bad" = 0 ]
+}
+
+# ---- the gate and the fence ------------------------------------------------
+
+# gate_cmd DIR: sets GATE_CMD, the real script on DIR with the gate's own test seams scrubbed from
+# the environment (a variable that switches the mount check off must not reach a host's run)
+gate_cmd() {
+  if [ "${HSM_TEST:-}" = 1 ]; then GATE_CMD=(env HSG_ROOT="$1" HSG_SITE_ID="$SITE_ID" "$GATE")
+  else GATE_CMD=(env -u HSG_NO_MOUNT_CHECK -u HSG_OWNER -u HSG_NO_CHOWN -u HSG_ROLE_DIR HSG_ROOT="$1" HSG_SITE_ID="$SITE_ID" "$GATE"); fi
+}
+
+# gate_and_fence DIR: the gate's check, the fence for the controller (as root), and the fence for
+# PostgreSQL as the data directory's own user (it reads the claim as that user). 1 with messages.
+gate_and_fence() {
+  local dir="$1" uid gid out
+  [ -x "$GATE" ] || { err "$GATE is not executable"; return 1; }
+  gate_cmd "$dir"
+  out="$("${GATE_CMD[@]}" check 2>&1)" || { err "the gate refuses: $out"; return 1; }
+  out="$("${GATE_CMD[@]}" fence vmctl 2>&1)" || { err "the fence refuses the controller: $out"; return 1; }
+  uid="$(stat -c %u -- "$dir/postgresql/17")" && gid="$(stat -c %g -- "$dir/postgresql/17")" || { err "cannot stat $dir/postgresql/17"; return 1; }
+  out="$(as_owner "$uid" "$gid" "${GATE_CMD[@]}" fence postgres 2>&1)" || { err "the fence refuses PostgreSQL (as uid $uid): $out"; return 1; }
+  log "   gate check, fence for the controller (root) and for PostgreSQL (uid $uid): admitted"
+}
+
+# gate_refuses_wrong_phase DIR: the negative control: with the claim's phase changed the gate and
+# both fences must refuse (a check that cannot fail proves nothing). The marker is put back.
+gate_refuses_wrong_phase() {
+  local dir="$1" m="$1/.choir-home.json" keep="$1/.choir-home.json.keep" out rc=0
+  cp -p -- "$m" "$keep" || { err "cannot keep the marker"; return 1; }
+  jq '.phase = "quiesced"' "$keep" >"$m.tmp" && chmod 0644 "$m.tmp" && mv -f -- "$m.tmp" "$m" || { err "cannot change the phase"; mv -f -- "$keep" "$m"; return 1; }
+  gate_cmd "$dir"
+  "${GATE_CMD[@]}" check >/dev/null 2>&1 && { err "the gate admitted phase quiesced"; rc=1; }
+  "${GATE_CMD[@]}" fence vmctl >/dev/null 2>&1 && { err "the fence admitted the controller at phase quiesced"; rc=1; }
+  "${GATE_CMD[@]}" fence postgres >/dev/null 2>&1 && { err "the fence admitted PostgreSQL at phase quiesced"; rc=1; }
+  mv -f -- "$keep" "$m" || { err "cannot put the marker back"; return 1; }
+  return "$rc"
+}
+
+# write_marker DIR EPOCH FROM: <DIR>/.choir-home.json, mode 0644 owned by the caller (root), by a
+# temporary file, fsync, rename, fsync of the directory, then read back and compared.
+write_marker() {
+  local dir="$1" epoch="$2" from="$3" m="$1/.choir-home.json" tmp="$1/.choir-home.json.tmp" want
+  jq -n --argjson e "$epoch" --arg s "$SITE_ID" --arg f "$from" --arg at "$(date -u +%FT%TZ)" \
+    '{schema: 1, site_id: $s, epoch: $e, phase: "home", from_snapshot: $f, at: $at}' >"$tmp" || { err "cannot write $tmp"; return 1; }
+  chmod 0644 "$tmp" && chown "$(id -u):$(id -g)" "$tmp" || { err "cannot set the marker's mode and owner"; return 1; }
+  want="$(jq -cS . "$tmp")" || return 1
+  fsync_path "$tmp"; mv -f -- "$tmp" "$m" || { err "cannot rename the marker into place"; return 1; }; fsync_path "$dir"
+  [ "$(jq -cS . "$m" 2>/dev/null)" = "$want" ] || { err "the marker read back differs"; return 1; }
+  [ "$(stat -c %a -- "$m")" = 644 ] || { err "the marker read back is not mode 644"; return 1; }
+}
+
+# rehearse_gate DEST: the gate and the fence against the rehearsal's copy (bind-mounted so that it
+# is a mount point), then the negative control. Everything it made is undone by rehearse_cleanup.
+rehearse_gate() {
+  local dest="$1" mnt="$SCRATCH/${SCRATCH_PREFIX}mnt"
+  step_begin "the gate and the fence against the copy (the move's own check)"
+  write_marker "$dest" 1 "rehearsal" || die "cannot write the rehearsal's marker"
+  chmod 0755 "$dest"
+  mkdir -p -- "$mnt" && chmod 0755 "$mnt" || die "cannot make $mnt"
+  mount --bind "$dest" "$mnt" || die "cannot bind-mount the copy"
+  REHEARSE_MNT="$mnt"
+  gate_and_fence "$mnt" || die "the gate or the fence refuses the rehearsal's copy"
+  gate_refuses_wrong_phase "$mnt" || die "the negative control failed"
+  log "   the same checks refuse a copy whose claim has the wrong phase"
+  umount "$mnt" || die "cannot unmount $mnt"
+  REHEARSE_MNT=""
+  step_end gate
+}
+REHEARSE_MNT=""
+
+# ---- recognition -----------------------------------------------------------
+
+# check_target_system PATH: sets NEW_SYSTEM. The units come from the evaluated system, not from a
+# list: every unit of it that names the state root must require the gate.
+check_target_system() {
+  local sys="$1" r f u text bad=""
+  r="$(realpath -- "$sys" 2>/dev/null)" && [ -d "$r" ] || die "--system $sys does not exist"
+  if [ "${HSM_TEST:-}" != 1 ]; then case "$r" in /nix/store/*) ;; *) die "--system must be a path in /nix/store, not $r" ;; esac; fi
+  [ -x "$r/bin/switch-to-configuration" ] || die "$r has no bin/switch-to-configuration: it is not a NixOS system"
+  [ -f "$r/etc/systemd/system/$GATE_UNIT" ] || die "the system $r has no $GATE_UNIT: it is not the window commit's system"
+  awk -v root="$STATE_ROOT" -v sv="$STATE_SUBVOL" '$1 !~ /^#/ && $2 == root && $3 == "btrfs" { n = split($4, o, ","); for (i = 1; i <= n; i++) if (o[i] == "subvol=" sv) ok = 1 } END { exit !ok }' "$r/etc/fstab" \
+    || die "the system $r mounts nothing at $STATE_ROOT with subvol=$STATE_SUBVOL in /etc/fstab"
+  for f in "$r"/etc/systemd/system/*.service; do
+    if [ ! -e "$f" ]; then [ -L "$f" ] && die "a unit of $r is a broken link: $f"; continue; fi
+    u="${f##*/}"; [ "$u" = "$GATE_UNIT" ] && continue
+    text="$(cat -- "$f")" || die "cannot read $f"
+    if [ -d "$f.d" ]; then text="$text$(cat -- "$f.d"/*.conf)" || die "cannot read the drop-ins of $u"; fi
+    case "$text" in
+      *"$STATE_ROOT"*) case "$text" in *"$GATE_UNIT"*) ;; *) bad="$bad $u" ;; esac ;;
+    esac
+  done
+  [ -z "$bad" ] || die "unit(s) of $r that name $STATE_ROOT and do not require $GATE_UNIT:$bad"
+  NEW_SYSTEM="$r"
+}
+
+# recognise_fresh: everything that must be true before anything is touched. Dies naming the first thing that is not.
+recognise_fresh() {
+  local l spec kind label src names rc f out
+  OLD_SYSTEM="$(realpath -- "$CURRENT_SYSTEM" 2>/dev/null)" || die "cannot resolve $CURRENT_SYSTEM"
+  [ ! -e "$OLD_SYSTEM/etc/systemd/system/$GATE_UNIT" ] || die "the running system already has $GATE_UNIT: the new layout's system is running; there is nothing to move"
+  [ "$OLD_SYSTEM" != "$NEW_SYSTEM" ] || die "the running system is the target system"
+  rc=0; state_mounted || rc=$?
+  case "$rc" in
+    1) ;;
+    0) die "$STATE_ROOT is already mounted as $STATE_SUBVOL and no journal records a move: not a state this program recognises (a moved host? --status)" ;;
+    *) die "something other than $STATE_SUBVOL is mounted at $STATE_ROOT" ;;
+  esac
+  if [ -e "$STATE_ROOT" ] || [ -L "$STATE_ROOT" ]; then
+    [ -d "$STATE_ROOT" ] && [ ! -L "$STATE_ROOT" ] || die "$STATE_ROOT exists and is not a plain directory"
+    out="$(first_entry "$STATE_ROOT")" || die "cannot read $STATE_ROOT"
+    [ -z "$out" ] || die "$STATE_ROOT is not empty and is not a mount: not a state this program recognises"
+  fi
+  top_mount ro
+  if [ -e "$TOPMNT/$STATE_SUBVOL" ] || [ -L "$TOPMNT/$STATE_SUBVOL" ]; then top_umount; die "the filesystem's top level already holds $STATE_SUBVOL: a move was begun or finished and its journal is gone; not a state this program recognises"; fi
+  top_umount
+  for l in $REQUIRED_LABELS; do
+    for spec in "${TREE_SPECS[@]}"; do
+      IFS='|' read -r kind label src names <<<"$spec"
+      [ "$label" = "$l" ] && { [ -d "$src" ] || die "the required tree $l ($src) is not there"; }
+    done
+  done
+  for f in "${KEY_REQUIRED[@]}"; do [ -f "$GC/platform-artifacts/$f" ] && [ ! -L "$GC/platform-artifacts/$f" ] || die "the key file $f is not a regular file in $GC/platform-artifacts"; done
+  if [ -e "$KEY_DIR" ] || [ -L "$KEY_DIR" ]; then [ -d "$KEY_DIR" ] && [ ! -L "$KEY_DIR" ] || die "$KEY_DIR exists and is not a plain directory"; fi
+  if [ "${HSM_TEST_SKIP_CHECK:-}" = 1 ]; then
+    log "(the standing-conditions check is skipped: test seam)"
+  else
+    log "-- the standing conditions of the sources (--check), home still up"
+    out="$(cmd_check 2>&1)"; rc=$?
+    if [ "$rc" != 0 ]; then printf '%s\n' "$out" | tail -15 >&2; die "--check reports a blocker: the move would be refused"; fi
+    log "   nothing blocks the move"
+  fi
+}
+
+recognise_resume() {
+  local u st
+  jq -e '.schema == 1 and (.id | type == "string") and (.old_system | type == "string") and (.new_system | type == "string") and (.epoch | type == "number")
+         and (.stopped | type == "array") and (.snapdir | type == "string") and (.steps | type == "object") and (.begun | type == "object")' "$JOURNAL" >/dev/null 2>&1 \
+    || die "the journal $JOURNAL does not parse as a move's journal: not a state this program recognises"
+  [ "$(jget .new_system)" = "$NEW_SYSTEM" ] || die "the interrupted move was begun for $(jget .new_system), not $NEW_SYSTEM: --rollback first"
+  step_done retire && die "this move is complete (the journal says so): it is moved. Continue with --verify after the switch, or undo it with --rollback; --status shows the journal"
+  OLD_SYSTEM="$(jget .old_system)"
+  [ "$(realpath -- "$CURRENT_SYSTEM" 2>/dev/null)" = "$OLD_SYSTEM" ] || die "the running system is not the one the move began on: --rollback after switching back"
+  if jhas '.begun.copy' && ! step_done copy; then
+    die "an earlier run stopped during the copy: the copy is partial and is not trusted. Run --rollback (it sets the copy aside, starts the old units, loses nothing), then --move again"
+  fi
+  if step_done snapshot; then
+    [ "$(cat -- "$BOOT_ID_FILE")" = "$(jget .boot_id)" ] || die "the host rebooted since the snapshot: the old trees may have changed since. Run --rollback, then --move again"
+    while IFS= read -r u; do
+      st="$(unit_state "$u")" || die "cannot read the state of $u"
+      case "$st" in inactive|failed) ;; *) die "$u is $st: a home unit has run since the snapshot, so the copy is stale. Run --rollback, then --move again" ;; esac
+    done < <(jq -r '.stopped[].unit' "$JOURNAL")
+  fi
+}
+
+journal_init() {
+  ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  local doors stopped
+  doors="$(doors_json)" || die "cannot read the doors"
+  stopped="$(stop_set_json)" || die "cannot build the stop list"
+  mkdir -p -m 0700 -- "$MOVE_DIR" || die "cannot make $MOVE_DIR"
+  local tmp="$MOVE_DIR/journal.tmp.$$"
+  jq -n --arg id "$ID" --arg boot "$(cat -- "$BOOT_ID_FILE")" --arg old "$OLD_SYSTEM" --arg new "$NEW_SYSTEM" --arg site "$SITE_ID" \
+    --argjson epoch "$EPOCH" --arg snapdir "$MOVE_DIR/snap-$ID" --argjson stopped "$stopped" --argjson doors "$doors" --arg t "$(date -u +%FT%TZ)" \
+    '{schema: 1, id: $id, started: $t, boot_id: $boot, old_system: $old, new_system: $new, site_id: $site, epoch: $epoch,
+      snapdir: $snapdir, stopped: $stopped, doors: $doors, facts: {}, steps: {}, begun: {}, open_begun: false}' >"$tmp" || die "cannot build the journal"
+  fsync_path "$tmp"; mv -f -- "$tmp" "$JOURNAL" || die "cannot write the journal"; fsync_path "$MOVE_DIR"
+}
+
+# ---- the steps of --move ---------------------------------------------------
+
+step_stop() {
+  hook stop:begin
+  mstep_begin "stop: the doors, then every active home unit (timers first, PostgreSQL last)"
+  local d u try st all
+  # a unit that started since the journal was written is added to it before it is stopped: rollback must restart it
+  compute_stop_set
+  jwrite --argjson s "$(stop_set_json)" '.stopped as $old | .stopped += ($s | map(select(.unit as $x | ($old | map(.unit) | index($x)) == null)))'
+  for d in "${DOORS[@]}"; do systemctl mask --runtime -- "$d" || die "cannot shut the door $d"; done
+  for d in "${DOORS[@]}"; do
+    systemctl stop -- "$d" || die "cannot stop the door $d"
+    unit_masked_runtime "$d" || die "the door $d is not masked after the mask"
+  done
+  hook stop:mid
+  all="$(jq -r '.stopped[].unit' "$JOURNAL")" || die "cannot read the stop list"
+  for u in $all; do case "$u" in *.timer) systemctl stop -- "$u" || die "cannot stop $u" ;; esac; done
+  for u in $all; do case "$u" in *.timer|postgresql.service) ;; *) systemctl stop -- "$u" || die "cannot stop $u" ;; esac; done
+  for u in $all; do case "$u" in postgresql.service) systemctl stop -- "$u" || die "cannot stop $u" ;; esac; done
+  for u in $all "${DOORS[@]}"; do
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+      st="$(unit_state "$u")" || die "cannot read the state of $u"
+      case "$st" in inactive|failed) break ;; esac
+      [ "$try" = 10 ] && die "$u is still $st after its stop"
+      sleep 1
+    done
+  done
+  compute_stop_set   # nothing has started again
+  [ "${#STOP_UNITS[@]}" = 0 ] || die "home unit(s) started again while the others were stopping: ${STOP_UNITS[*]}"
+  [ ! -e "$PGDATA/postmaster.pid" ] || die "$PGDATA/postmaster.pid exists after PostgreSQL stopped"
+  local pgf pgid pgst tape
+  pgf="$(pg_facts "$PGDATA")" || die "cannot read PostgreSQL's control file"
+  IFS=$'\t' read -r pgid pgst <<<"$pgf"
+  [ "$pgst" = "shut down" ] || die "PostgreSQL's cluster state is '$pgst', not 'shut down'"
+  tape="$(tape_head "$GC/platform-artifacts" "$(spec_names platform-artifacts)")" || die "cannot read the tape's head"
+  jwrite --arg id "$pgid" --arg st "$pgst" --argjson tape "$tape" '.facts = {pg: {system_id: $id, state: $st}, tape: $tape}'
+  log "   stopped: $(jq -r '.stopped | length' "$JOURNAL") unit(s) and ${#DOORS[@]} door(s); PostgreSQL shut down; the tape holds $(jq -r .count <<<"$tape") files"
+  jmark stop; mstep_end stop; hook stop:end
+}
+
+step_snapshot() {
+  hook snapshot:begin
+  mstep_begin "snapshot the subvolume(s) the trees live on (read only, atomic)"
+  local snapdir; snapdir="$(jget .snapdir)"
+  mkdir -p -m 0700 -- "$snapdir" || die "cannot make $snapdir"
+  make_snapshots "$snapdir" || die "the snapshot failed"
+  jmark snapshot; mstep_end snapshot; hook snapshot:end
+}
+
+step_subvol() {
+  hook subvol:begin
+  mstep_begin "the state subvolume $STATE_SUBVOL, mounted at $STATE_ROOT"
+  local rc=0 sv out
+  state_mounted || rc=$?
+  case "$rc" in
+    0) log "   already mounted: adopted" ;;
+    2) die "something other than $STATE_SUBVOL is mounted at $STATE_ROOT" ;;
+    *)
+      top_mount rw
+      sv="$TOPMNT/$STATE_SUBVOL"
+      if [ -e "$sv" ] || [ -L "$sv" ]; then
+        jhas '.begun.subvol' || { top_umount; die "$sv exists and this move did not make it"; }
+        is_subvol "$sv" || { top_umount; die "$sv exists and is not a subvolume"; }
+        out="$(first_entry "$sv")" || { top_umount; die "cannot read $sv"; }
+        [ -z "$out" ] || { top_umount; die "$sv exists and is not empty"; }
+        log "   the subvolume was made by an earlier run: adopted"
+      else
+        jwrite --arg t "$(date -u +%FT%TZ)" '.begun.subvol = $t'
+        btrfs subvolume create "$sv" >/dev/null || { top_umount; die "btrfs subvolume create $sv failed"; }
+        hook subvol:made
+      fi
+      is_subvol "$sv" || { top_umount; die "$sv is not a subvolume after the create"; }
+      mkdir -p -- "$STATE_ROOT" || { top_umount; die "cannot make $STATE_ROOT"; }
+      out="$(first_entry "$STATE_ROOT")" || { top_umount; die "cannot read $STATE_ROOT"; }
+      [ -z "$out" ] || { top_umount; die "$STATE_ROOT is not empty"; }
+      mount -o "$STATE_MOUNT_OPTS" "$(dev_of "$GC")" "$STATE_ROOT" || { top_umount; die "cannot mount $STATE_SUBVOL at $STATE_ROOT"; }
+      top_umount ;;
+  esac
+  rc=0; state_mounted || rc=$?
+  [ "$rc" = 0 ] || die "$STATE_ROOT is not mounted as $STATE_SUBVOL after the mount"
+  is_subvol "$STATE_ROOT" || die "$STATE_ROOT is not the root of a subvolume"
+  chmod 0755 -- "$STATE_ROOT" && chown "$(id -u):$(id -g)" -- "$STATE_ROOT" || die "cannot set the mode and owner of $STATE_ROOT"
+  jmark subvol; mstep_end subvol; hook subvol:end
+}
+
+load_snapshots() { # the snapshot map of an earlier step: adopt only, never make
+  local snapdir i
+  snapdir="$(jget .snapdir)"
+  make_snapshots "$snapdir" adopt || die "the move's snapshot is not there as recorded: --rollback"
+}
+
+step_copy() {
+  hook copy:begin
+  mstep_begin "reflink copy of every tree (cp -a --reflink=always; no fallback)"
+  load_snapshots; STRICT_SNAPSHOT=1
+  jwrite --arg t "$(date -u +%FT%TZ)" '.begun.copy = $t'   # intent: from here a run that stops is not resumed, it is rolled back
+  declare -gA COPY_SECONDS=()
+  copy_all "$STATE_ROOT" || die "the copy failed: --rollback (the old trees were not touched)"
+  hook copy:mid
+  jmark copy; mstep_end copy; hook copy:end
+}
+
+step_verify() {
+  hook verify:begin
+  mstep_begin "verify: counts, bytes, owners and modes, links, a content sample"
+  load_snapshots; STRICT_SNAPSHOT=1
+  verify_all "$STATE_ROOT" || die "verification failed: the copy is not whole; --rollback"
+  jwrite --argjson f "$TOT_FILES" --argjson b "$TOT_BYTES" '.facts.copy = {files: $f, bytes: $b}'
+  jmark verify; mstep_end verify; hook verify:end
+}
+
+step_keys() {
+  hook keys:begin
+  mstep_begin "the three key files, copied to $KEY_DIR and compared (never overwritten)"
+  local f src dst tmp
+  mkdir -p -- "$KEY_DIR" && chmod 0700 -- "$KEY_DIR" || die "cannot make $KEY_DIR"
+  for f in "${KEY_FILES[@]}"; do
+    src="$GC/platform-artifacts/$f"; dst="$KEY_DIR/$f"
+    if [ ! -e "$src" ] && [ ! -L "$src" ]; then
+      in_array "$f" "${KEY_REQUIRED[@]}" && die "the key file $f is gone from $GC/platform-artifacts"
+      log "   $f: not present in the source (optional)"; continue
+    fi
+    [ -f "$src" ] && [ ! -L "$src" ] || die "the key file $f is not a regular file"
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+      [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s -- "$src" "$dst" || die "$dst exists and differs from the source: never overwritten"
+    else
+      tmp="$dst.tmp.$$"
+      cp -p -- "$src" "$tmp" && cmp -s -- "$src" "$tmp" || { rm -f -- "$tmp"; die "cannot copy the key file $f"; }
+      fsync_path "$tmp"; mv -f -- "$tmp" "$dst" || die "cannot place the key file $f"
+    fi
+    cmp -s -- "$src" "$dst" && [ "$(stat -c '%u:%g %a' -- "$src")" = "$(stat -c '%u:%g %a' -- "$dst")" ] || die "the key file $f read back differs (content, owner or mode)"
+    log "   $f: copied and compared"
+    hook keys:mid
+  done
+  fsync_path "$KEY_DIR"
+  jmark keys; mstep_end keys; hook keys:end
+}
+
+step_marker() {
+  hook marker:begin
+  mstep_begin "the claim, written last, by rename, read back"
+  local m="$STATE_ROOT/.choir-home.json" epoch; epoch="$(jget .epoch)"
+  if [ -e "$m" ] || [ -L "$m" ]; then
+    [ -f "$m" ] && [ ! -L "$m" ] && jq -e --arg s "$SITE_ID" --argjson e "$epoch" '.schema == 1 and .site_id == $s and .epoch == $e and .phase == "home"' "$m" >/dev/null 2>&1 \
+      || die "$m exists and is not the claim this move writes"
+    log "   the claim is there from an earlier run: kept"
+  else
+    write_marker "$STATE_ROOT" "$epoch" "" || die "cannot write the claim"
+  fi
+  jmark marker; mstep_end marker; hook marker:end
+}
+
+step_check() {
+  hook check:begin
+  mstep_begin "the gate and the fence against the real subvolume"
+  gate_and_fence "$STATE_ROOT" || die "the gate or the fence refuses the new state: --rollback"
+  jmark check; mstep_end check; hook check:end
+}
+
+# retire_snapshots: delete the move's own snapshot(s), and only those: the directory the journal names, inside MOVE_DIR,
+# each a read-only subvolume. The one deletion of this program; the old directories are never touched.
+retire_snapshots() {
+  local snapdir snap
+  snapdir="$(jget .snapdir)"
+  case "$snapdir" in "$MOVE_DIR"/snap-*) ;; *) die "the journal names a snapshot directory outside $MOVE_DIR: $snapdir" ;; esac
+  [ -d "$snapdir" ] || return 0
+  for snap in "$snapdir"/snap*; do
+    [ -e "$snap" ] || continue
+    is_subvol "$snap" || die "$snap is not a subvolume: not deleted"
+    snapshot_is_ro "$snap" || die "$snap is not a read-only snapshot: not deleted"
+    btrfs subvolume delete "$snap" >/dev/null || die "cannot delete the move's snapshot $snap"
+  done
+  rmdir -- "$snapdir" || die "cannot remove $snapdir"
+}
+
+step_retire() {
+  hook retire:begin
+  mstep_begin "retire the move's own snapshot (nothing else is deleted)"
+  retire_snapshots
+  jmark retire; mstep_end retire; hook retire:end
+}
+
+# ---- the modes -------------------------------------------------------------
+
+MOVE_TOOLS=(btrfs find awk stat realpath df cp sha256sum shuf sort uniq chown chmod touch mktemp comm head timeout flock mount umount systemctl jq pgrep cmp sync date wc sed grep)
+
+move_prelude() { # the checks and locks every mode of the move starts with
+  require_host
+  need_tools "${MOVE_TOOLS[@]}"
+  mkdir -p -m 0700 -- "$MOVE_DIR" || die "cannot make $MOVE_DIR"
+  take_lock
+  take_deploy_lock
+}
+
+parse_system_args() { # --system PATH [--epoch N]
+  SYSTEM_ARG=""; EPOCH=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --system) SYSTEM_ARG="${2:-}"; shift 2 ;;
+      --epoch) EPOCH="${2:-}"; shift 2 ;;
+      *) die "unknown argument: $1" ;;
+    esac
+  done
+  [ -n "$SYSTEM_ARG" ] || die "--system <the prebuilt system's store path> is required"
+  case "$EPOCH" in ''|*[!0-9]*) die "--epoch takes a non-negative integer" ;; esac
+}
+
+cmd_plan() {
+  parse_system_args "$@"
+  require_host
+  need_tools "${MOVE_TOOLS[@]}"
+  deploy_busy && die "a deploy holds $LOCK_FILE"
+  in_move_blackout && die "inside 02:10-03:05 UTC: a move that began now would run into the 02:25-03:05 quiet window"
+  local rc=0; ship_busy || rc=$?
+  [ "$rc" = 1 ] || die "a snapshot send runs, or cannot be told"
+  [ ! -e "$JOURNAL" ] || die "a journal exists ($JOURNAL): a move was begun; --status"
+  check_target_system "$SYSTEM_ARG"
+  find_pgbin
+  recognise_fresh
+  compute_stop_set
+  log "PLAN: nothing would refuse the move now."
+  log "  the system the move begins on: $OLD_SYSTEM"
+  log "  the prebuilt system:           $NEW_SYSTEM"
+  log "  doors shut and stopped: ${DOORS[*]}"
+  log "  units it would stop (${#STOP_UNITS[@]}), timers first, PostgreSQL last:"
+  printf '    %s\n' "${STOP_UNITS[@]}"
+}
+
+cmd_move() {
+  parse_system_args "$@"
+  move_prelude
+  guard
+  check_target_system "$SYSTEM_ARG"
+  find_pgbin
+  trap 'err "interrupted: the journal says where; run --move again (it resumes only where it can prove it) or --rollback"; exit 130' INT TERM HUP
+  if [ -e "$JOURNAL" ] || [ -L "$JOURNAL" ]; then
+    log "== resuming the move the journal records"
+    recognise_resume
+  else
+    recognise_fresh
+    compute_stop_set
+    journal_init
+  fi
+  local s
+  for s in "${MOVE_STEPS[@]}"; do
+    if step_done "$s"; then log "-- $s: done by an earlier run"; continue; fi
+    guard
+    "step_$s"
+  done
+  log
+  log "RESULT: the state is copied, verified, marked and checked; the old directories were not touched. ABORT POINT A: --rollback."
+  log "NEXT: switch to the prebuilt system with the doors shut (it must not start them), then --verify, then --open."
+}
+
+# verify_new_layout: window step 6's checks. Prints each problem; 1 when there is one.
+verify_new_layout() {
+  local bad=0 cur want u st d pgf pgid pgst uid gid nr as
+  cur="$(realpath -- "$CURRENT_SYSTEM" 2>/dev/null)" || { err "cannot resolve $CURRENT_SYSTEM"; return 1; }
+  want="$(jget .new_system)"
+  [ "$cur" = "$want" ] || { err "the running system is $cur, not the prebuilt one $want"; bad=1; }
+  local rc=0; state_mounted || rc=$?
+  [ "$rc" = 0 ] || { err "$STATE_ROOT is not mounted as $STATE_SUBVOL"; bad=1; }
+  st="$(unit_state "$GATE_UNIT")" || bad=1
+  [ "$st" = active ] || { err "$GATE_UNIT is '$st'"; bad=1; }
+  gate_and_fence "$STATE_ROOT" || bad=1
+  for d in "${DOORS[@]}"; do
+    unit_masked_runtime "$d" || { err "the door $d is not masked: it must stay shut until --open"; bad=1; }
+    st="$(unit_state "$d")" || { bad=1; continue; }
+    case "$st" in inactive|failed) ;; *) err "the door $d is $st"; bad=1 ;; esac
+  done
+  while IFS= read -r u; do
+    if [ ! -e "$want/etc/systemd/system/$u" ] && [ ! -L "$want/etc/systemd/system/$u" ]; then log "   $u: not in the new system (it was active before)"; continue; fi
+    st="$(unit_state "$u")" || { bad=1; continue; }
+    [ "$st" = active ] || { err "$u was active before the move and is '$st'"; bad=1; }
+  done < <(jq -r '.stopped[] | select(.state == "active") | .unit' "$JOURNAL")
+  if pgf="$(pg_facts "$STATE_ROOT/postgresql/17")"; then
+    IFS=$'\t' read -r pgid pgst <<<"$pgf"
+    [ "$pgid" = "$(jget .facts.pg.system_id)" ] || { err "PostgreSQL's identifier differs from the one recorded before the stop"; bad=1; }
+  else bad=1; fi
+  tape_extends "$STATE_ROOT/platform-artifacts" "" || bad=1
+  st="$(unit_state go-choir-vmctl.service)" || bad=1
+  nr="$(systemctl show -p NRestarts --value -- go-choir-vmctl.service 2>/dev/null)"
+  [ "$st" = active ] && [ "$nr" = 0 ] || { err "the controller is '$st' with NRestarts='$nr': it must be up and must not have restarted"; bad=1; }
+  [ "$bad" = 0 ]
+}
+
+journal_for_later_modes() { # the journal of a finished --move
+  [ -e "$JOURNAL" ] || die "no journal at $JOURNAL: no move was begun here"
+  jq -e '.schema == 1 and (.steps | type == "object")' "$JOURNAL" >/dev/null 2>&1 || die "the journal does not parse"
+  step_done retire || die "the move is not complete (the journal does not record 'retire'): --move or --rollback first"
+}
+
+cmd_verify() {
+  [ $# = 0 ] || die "--verify takes no arguments"
+  move_prelude; GUARD_CLOCK=0; guard; find_pgbin
+  journal_for_later_modes
+  jhas '.open_begun == true' && die "the doors were opened (or opening began) already"
+  mstep_begin "verify the new layout with the doors shut"
+  verify_new_layout || die "the new layout does not verify: do not open. ABORT POINT B: switch back to the previous generation, then --rollback"
+  jmark verified; mstep_end verify
+  log "RESULT: verified; the doors are still shut. NEXT: --open (after it, --rollback loses writes)."
+}
+
+cmd_open() {
+  [ $# = 0 ] || die "--open takes no arguments"
+  move_prelude; GUARD_CLOCK=0; guard; find_pgbin
+  journal_for_later_modes
+  step_done verified || die "--verify has not passed: it must, with this journal, before the doors open"
+  mstep_begin "open the doors"
+  verify_new_layout || die "the new layout no longer verifies: the doors stay shut"
+  jwrite '.open_begun = true'   # intent first: from here a rollback loses writes
+  local d st
+  for d in "${DOORS[@]}"; do systemctl unmask --runtime -- "$d" || die "cannot open the door $d"; done
+  while IFS= read -r d; do systemctl start -- "$d" || die "cannot start $d"; done < <(jq -r '.doors[] | select(.state == "active") | .unit' "$JOURNAL")
+  while IFS= read -r d; do
+    st="$(unit_state "$d")" || die "cannot read the state of $d"
+    [ "$st" = active ] || die "the door $d is '$st' after it was opened"
+  done < <(jq -r '.doors[] | select(.state == "active") | .unit' "$JOURNAL")
+  jmark opened; mstep_end open
+  log "RESULT: the doors are open. From here --rollback needs --lose-writes."
+}
+
+cmd_status() {
+  [ -e "$JOURNAL" ] || { log "no journal at $JOURNAL: no move was begun here (or it was rolled back and archived)"; ls -1 "$MOVE_DIR" 2>/dev/null | grep '^journal.rolled-back' | sed 's/^/archived: /'; return 0; }
+  jq -r '"id \(.id)\nstarted \(.started)\nepoch \(.epoch)\nold system \(.old_system)\nnew system \(.new_system)\nunits stopped \(.stopped | length)\nsteps done: \(.steps | keys | join(", "))\nintents: \(.begun | keys | join(", "))\nopening began: \(.open_begun)"' "$JOURNAL" || die "the journal does not parse"
+}
+
+# ---- --rollback ------------------------------------------------------------
+
+cmd_rollback() {
+  local lose=0 rc cur ID m sv target u st try
+  while [ $# -gt 0 ]; do
+    case "$1" in --lose-writes) lose=1; shift ;; *) die "unknown argument for --rollback: $1" ;; esac
+  done
+  move_prelude; GUARD_CLOCK=0
+  trap 'err "interrupted: every step of --rollback is safe to repeat; run it again"; exit 130' INT TERM HUP
+  if [ ! -e "$JOURNAL" ] && [ ! -L "$JOURNAL" ]; then
+    rc=0; state_mounted || rc=$?
+    [ "$rc" = 1 ] || die "$STATE_ROOT is mounted but no journal records a move: not a state this program recognises (nothing was changed)"
+    log "no journal: no move was begun here (or it was already rolled back). Nothing to do."
+    return 0
+  fi
+  jq -e '.schema == 1 and (.id | type == "string") and (.old_system | type == "string") and (.stopped | type == "array") and (.doors | type == "array") and (.snapdir | type == "string")' "$JOURNAL" >/dev/null 2>&1 \
+    || die "the journal does not parse: not a state this program recognises (nothing was changed)"
+  ID="$(jget .id)"
+  if jhas '.open_begun == true' && [ "$lose" != 1 ]; then
+    die "the doors were opened, or opening began: clients may have written to the new layout, and a rollback loses those writes. If that is what is wanted: --rollback --lose-writes"
+  fi
+  cur="$(realpath -- "$CURRENT_SYSTEM" 2>/dev/null)" || die "cannot resolve $CURRENT_SYSTEM"
+  [ "$cur" = "$(jget .old_system)" ] || die "the running system is $cur: switch back to $(jget .old_system) first (its bin/switch-to-configuration switch), then --rollback"
+  guard
+  mstep_begin "rollback: the marker is set aside first, so that no system can start on the copy"
+  hook rb:begin
+  # A. the claim inside the copy, while it is mounted
+  rc=0; state_mounted || rc=$?
+  case "$rc" in
+    0) m="$STATE_ROOT/.choir-home.json"
+       if [ -e "$m" ] || [ -L "$m" ]; then mv -f -- "$m" "$STATE_ROOT/.choir-home.json.set-aside-$ID" || die "cannot set the claim aside"; fsync_path "$STATE_ROOT"; fi ;;
+    1) ;;
+    *) die "something other than $STATE_SUBVOL is mounted at $STATE_ROOT: not touched" ;;
+  esac
+  hook rb:marker
+  # B. unmount (a busy mount refuses: nothing is forced)
+  if [ "$rc" = 0 ]; then umount "$STATE_ROOT" || die "cannot unmount $STATE_ROOT (something holds it): nothing was forced"; fi
+  hook rb:unmount
+  # C. rename the subvolume aside: never deleted
+  top_mount rw
+  sv="$TOPMNT/$STATE_SUBVOL"; target="$TOPMNT/$STATE_SUBVOL.set-aside-$ID"
+  if [ -e "$sv" ] || [ -L "$sv" ]; then
+    jhas '.begun.subvol' || { top_umount; die "$sv exists and this move did not make it: not touched"; }
+    is_subvol "$sv" || { top_umount; die "$sv is not a subvolume: not touched"; }
+    [ ! -e "$target" ] && [ ! -L "$target" ] || { top_umount; die "$target exists already"; }
+    if [ -e "$sv/.choir-home.json" ] || [ -L "$sv/.choir-home.json" ]; then mv -f -- "$sv/.choir-home.json" "$sv/.choir-home.json.set-aside-$ID" || { top_umount; die "cannot set the claim aside"; }; fi
+    mv -- "$sv" "$target" || { top_umount; die "cannot rename $sv aside"; }
+    fsync_path "$TOPMNT"
+    log "   the copy is set aside as $STATE_SUBVOL.set-aside-$ID (deletion is the owner's act)"
+  fi
+  top_umount
+  hook rb:subvol
+  # D. the move's own snapshot
+  retire_snapshots
+  hook rb:snapshot
+  # E. the units that were active, PostgreSQL first, then the services, then the timers
+  local order
+  order="$(jq -r '[.stopped[] | select(.state == "active" or .state == "activating") | .unit]
+                  | (map(select(. == "postgresql.service")) + map(select(. != "postgresql.service" and (endswith(".timer") | not))) + map(select(endswith(".timer")))) | .[]' "$JOURNAL")" \
+    || die "cannot read the units to start"
+  for u in $order; do systemctl start -- "$u" || die "cannot start $u: the doors stay shut; run --rollback again"; done
+  while IFS= read -r u; do
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+      st="$(unit_state "$u")" || die "cannot read the state of $u"
+      [ "$st" = active ] && break
+      [ "$try" = 10 ] && die "$u was active before the move and is '$st': the doors stay shut"
+      sleep 1
+    done
+  done < <(jq -r '.stopped[] | select(.state == "active") | .unit' "$JOURNAL")
+  hook rb:units
+  # F. the doors, last
+  for u in "${DOORS[@]}"; do systemctl unmask --runtime -- "$u" || die "cannot open the door $u"; done
+  while IFS= read -r u; do systemctl start -- "$u" || die "cannot start the door $u"; done < <(jq -r '.doors[] | select(.state == "active") | .unit' "$JOURNAL")
+  for u in "${DOORS[@]}"; do unit_masked_runtime "$u" && die "the door $u is still masked"; done
+  while IFS= read -r u; do
+    st="$(unit_state "$u")" || die "cannot read the state of $u"
+    [ "$st" = active ] || die "the door $u was active before and is '$st'"
+  done < <(jq -r '.doors[] | select(.state == "active") | .unit' "$JOURNAL")
+  hook rb:doors
+  # G. the journal is archived last: a repeated rollback finds nothing to do
+  mv -f -- "$JOURNAL" "$MOVE_DIR/journal.rolled-back-$ID.json" || die "cannot archive the journal"
+  fsync_path "$MOVE_DIR"
+  rm -f -- "$MOVE_DIR"/held.* 2>/dev/null
+  mstep_end rollback
+  log "RESULT: rolled back. The old units run on the old paths, which were never touched; the doors are open; the copy is set aside, not deleted."
+}
+
 # The test seams (HSM_NOW, HSM_MOUNTINFO, HSM_TEST_FAIL_AFTER, HSM_TEST_HOLD_AFTER) defeat refusals (the
 # quiet window, the real mount table) and so exist only under HSM_TEST=1; set without it the script
 # REFUSES, naming the variable. Under HSM_TEST=1 every tree path it would touch (go-choir, the
@@ -863,9 +1841,9 @@ cmd_cleanup() {
 # real rehearsal against the live home.)
 rp() { realpath -m -- "$1" 2>/dev/null || realpath -- "$1" 2>/dev/null || printf '%s' "$1"; }
 assert_seams() {
-  local v p root
+  local mode="${1:-}" v p root
   if [ "${HSM_TEST:-}" != 1 ]; then
-    for v in HSM_NOW HSM_MOUNTINFO HSM_TEST_FAIL_AFTER HSM_TEST_HOLD_AFTER; do
+    for v in HSM_NOW HSM_MOUNTINFO HSM_TEST_FAIL_AFTER HSM_TEST_HOLD_AFTER HSM_FAKE_HOST HSM_TEST_SKIP_CHECK HSM_CURRENT_SYSTEM HSM_BOOT_ID_FILE; do
       [ -z "${!v:-}" ] || die "$v is a test seam, honored only with HSM_TEST=1 (it would defeat a refusal): unset it"
     done
     return 0
@@ -883,23 +1861,44 @@ assert_seams() {
       esac
     done
   done
-  for p in "$GC" "$PGDATA" "$SCRATCH" "$RECORDS_SRC"; do
+  for p in "$GC" "$PGDATA" "$SCRATCH" "$RECORDS_SRC" "$STATE_ROOT" "$MOVE_DIR" "$KEY_DIR"; do
     case "$(rp "$p")/" in
       "$root"/*) ;;
       *) die "HSM_TEST=1: $p is outside \$TMPDIR ($root): a test must never touch live state" ;;
     esac
   done
+  # the move stops and starts units: under a test every command that would reach the host's init
+  # system, and under a fake host every command that would reach its disks, must be a stub in $TMPDIR
+  local c
+  case "$mode" in
+    --plan|--move|--verify|--open|--rollback)
+      for c in systemctl pgrep; do
+        p="$(command -v "$c" 2>/dev/null)" || continue
+        case "$(rp "$p")/" in "$root"/*) ;; *) die "HSM_TEST=1: $c resolves to $p, outside \$TMPDIR: a test must never reach the host's units" ;; esac
+      done ;;
+  esac
+  if [ "${HSM_FAKE_HOST:-}" = 1 ]; then
+    for c in btrfs mount umount; do
+      p="$(command -v "$c" 2>/dev/null)" || { die "HSM_FAKE_HOST=1: $c is not on PATH"; }
+      case "$(rp "$p")/" in "$root"/*) ;; *) die "HSM_FAKE_HOST=1: $c resolves to $p, outside \$TMPDIR" ;; esac
+    done
+  fi
 }
 
 main() {
   local mode="${1:-}"
   [ $# -gt 0 ] && shift
-  assert_seams
+  assert_seams "$mode"
   case "$mode" in
     --check) in_quiet_window && warn "inside the quiet window: --check is read only and runs, a move would not"; cmd_check "$@" ;;
     --rehearse) cmd_rehearse "$@" ;;
+    --plan) cmd_plan "$@" ;;
+    --move) cmd_move "$@" ;;
+    --verify) cmd_verify "$@" ;;
+    --open) cmd_open "$@" ;;
+    --rollback) cmd_rollback "$@" ;;
+    --status) cmd_status "$@" ;;
     --cleanup) cmd_cleanup "$@" ;;
-    --move|--rollback) die "$mode is not built in this change (station B2b): the layout change must land first; see docs/reference/HOME-STATE-LAYOUT.md, 'The split'" ;;
     -h|--help|"") sed -n '2,/^set -u$/p' "$0" | sed -e '/^set -u$/d' -e 's/^# \{0,1\}//' ; [ -n "$mode" ] || exit 2 ;;
     *) die "unknown mode: $mode (try --help)" ;;
   esac

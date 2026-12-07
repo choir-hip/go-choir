@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# The state gate of Node B (home): refuses unless the state directory is the
+# state subvolume, mounted, and carries the move's marker. Every unit that
+# writes a state tree requires the unit that runs this (nix/choir-home-state.nix),
+# so nothing writes into an unmounted directory of the root filesystem and no
+# service starts on a directory the move has not finished.
+#
+#   choir-state-gate check    verify; exit 0 or 1 naming what is wrong; changes nothing
+#   choir-state-gate ensure   verify, then make the state trees (modes and owners from
+#                             HSG_TREES); a refusal makes nothing
+#   choir-state-gate fence postgres|vmctl
+#                             the planned switch's fence (design: planned-home-switch, 3.2), run
+#                             as ExecCondition= of postgresql.service and, on a home, of the
+#                             controller. Admits only if the state is a read-write mount point,
+#                             the claim names this host, its phase is "home" or "promoting" (for
+#                             postgres) or "home" (for vmctl), and no left marker
+#                             (<HSG_ROLE_DIR>/left.json, {"epoch":N,...}) is at or above the
+#                             claim's epoch. Exit 1 otherwise: systemd records "condition failed".
+#                             It runs as the database's own user, so it reads the marker and nothing
+#                             else, and writes nothing. Not wired to any unit until the window's
+#                             commit (station B2-2 + B2b).
+#
+# The marker, <state>/.choir-home.json, written LAST by the move (station B2-3):
+#   {"schema":1,"site_id":"node-b","epoch":N,"phase":"home","from_snapshot":"","at":"<UTC>"}
+# It is mode 0644 root:root, in a 0755 root:root directory: the planned switch's fence reads
+# it as the database's own user, so it must be readable and its parents traversable by
+# every user, and writable by root alone. It holds no secret. The planned switch's claim and
+# epoch logic (design: planned-home-switch, B3) is a later station and adds to THIS file: the
+# phase "home" is the only phase this gate admits; "quiesced" and "site" are refused until
+# that station teaches the gate what they mean.
+#
+# Settings (the unit's environment; nix/choir-home-state.nix): HSG_ROOT (the state
+# directory), HSG_SITE_ID (the site this host is), HSG_TREES (space separated
+# name:mode:uid:gid, relative to the root), HSG_ROLE_DIR (the fence's left-marker directory,
+# default /var/lib/choir-role). Test seams: HSG_NO_MOUNT_CHECK=1 (no mount
+# or subvolume check: for a scratch directory), HSG_OWNER (the uid root-owned things must
+# have; default 0), HSG_NO_CHOWN=1.
+set -u
+ROOT="${HSG_ROOT:-}"
+SITE="${HSG_SITE_ID:-}"
+TREES="${HSG_TREES:-}"
+OWNER="${HSG_OWNER:-0}"
+MARKER_NAME=".choir-home.json"
+
+fail() { echo "choir-state-gate: REFUSED: $*" >&2; exit 1; }
+mode_of() { stat -c %a -- "$1" 2>/dev/null || stat -f %Lp -- "$1" 2>/dev/null; }
+uid_of() { stat -c %u -- "$1" 2>/dev/null || stat -f %u -- "$1" 2>/dev/null; }
+ino_of() { stat -c %i -- "$1" 2>/dev/null || stat -f %i -- "$1" 2>/dev/null; }
+
+check() {
+  [ -n "$ROOT" ] || fail "HSG_ROOT is not set"
+  [ -n "$SITE" ] || fail "HSG_SITE_ID is not set"
+  [ -d "$ROOT" ] && [ ! -L "$ROOT" ] || fail "$ROOT is not a directory"
+  if [ "${HSG_NO_MOUNT_CHECK:-}" != 1 ]; then
+    mountpoint -q -- "$ROOT" || fail "$ROOT is not a mount point (a directory of the root filesystem would take the writes)"
+    [ "$(findmnt -no FSTYPE -- "$ROOT" 2>/dev/null)" = btrfs ] || fail "$ROOT is not a btrfs mount"
+    # a subvolume's root directory has inode 256
+    [ "$(ino_of "$ROOT")" = 256 ] || fail "$ROOT is not the root of a subvolume"
+    case ",$(findmnt -no OPTIONS -- "$ROOT" 2>/dev/null)," in
+      *,nodatacow,*|*,autodefrag,*) fail "$ROOT is mounted with nodatacow or autodefrag (the shipped snapshot's standing conditions)" ;;
+    esac
+  fi
+  [ "$(mode_of "$ROOT")" = 755 ] || fail "$ROOT is mode $(mode_of "$ROOT"), not 755 (the database's user must traverse it, nobody else may write it)"
+  [ "$(uid_of "$ROOT")" = "$OWNER" ] || fail "$ROOT is not owned by root"
+  local m="$ROOT/$MARKER_NAME"
+  [ -f "$m" ] && [ ! -L "$m" ] || fail "the marker $m is missing: the move has not finished here"
+  [ -s "$m" ] || fail "the marker $m is empty"
+  [ "$(uid_of "$m")" = "$OWNER" ] || fail "the marker is not owned by root"
+  local mm; mm="$(mode_of "$m")"
+  # readable by every user, writable by the owner alone: exactly 644 (or 444 and 640-style are refused)
+  [ "$mm" = 644 ] || fail "the marker is mode $mm, not 644 (the database user's fence reads it; no one else may write it)"
+  command -v jq >/dev/null 2>&1 || fail "jq is not on PATH"
+  jq -e '
+      type == "object"
+      and .schema == 1
+      and (.site_id | type == "string" and length > 0)
+      and (.epoch | type == "number" and . >= 0 and . == floor)
+      and .phase == "home"
+      and (.from_snapshot | type == "string")
+      and (.at | type == "string" and length > 0)
+    ' "$m" >/dev/null 2>&1 || fail "the marker is not {schema 1, site_id, epoch (integer >= 0), phase \"home\", from_snapshot, at}: $(jq -c '{schema,site_id,epoch,phase}' "$m" 2>/dev/null || echo 'not JSON')"
+  [ "$(jq -r .site_id "$m")" = "$SITE" ] || fail "the marker names site $(jq -r .site_id "$m"), this host is $SITE"
+}
+
+ensure() {
+  check
+  local t name mode uid gid
+  for t in $TREES; do
+    IFS=: read -r name mode uid gid <<<"$t"
+    [ -n "$name" ] && [ -n "$mode" ] && [ -n "$uid" ] && [ -n "$gid" ] || fail "HSG_TREES entry '$t' is not name:mode:uid:gid"
+    case "/$name/" in /../*|*/../*|*//*|//*|/./*|*/./*) fail "HSG_TREES name '$name' is not a relative path of plain names" ;; esac
+    case "$name" in /*|"") fail "HSG_TREES name '$name' is not a relative path of plain names" ;; esac
+    install -d -m "$mode" -- "$ROOT/$name" || fail "cannot make $ROOT/$name"
+    # install -d does not change the mode of a directory that exists
+    chmod "$mode" -- "$ROOT/$name"
+    [ "${HSG_NO_CHOWN:-}" = 1 ] || chown "$uid:$gid" -- "$ROOT/$name"
+  done
+  echo "choir-state-gate: $ROOT is the state subvolume, marker epoch $(jq -r .epoch "$ROOT/$MARKER_NAME") for $SITE"
+}
+
+# fence postgres|vmctl: reads the claim and the left marker, writes nothing. Every read that
+# fails is a refusal, never "absent": only a missing role directory or a missing left.json in a
+# traversable directory means "no left marker".
+fence() {
+  local who="${1:-}" m="$ROOT/$MARKER_NAME" phases roledir="${HSG_ROLE_DIR:-/var/lib/choir-role}"
+  case "$who" in
+    postgres) phases="home promoting" ;;
+    vmctl) phases="home" ;;
+    *) echo "usage: choir-state-gate fence postgres|vmctl" >&2; exit 2 ;;
+  esac
+  [ -n "$ROOT" ] || fail "HSG_ROOT is not set"
+  [ -n "$SITE" ] || fail "HSG_SITE_ID is not set"
+  command -v jq >/dev/null 2>&1 || fail "jq is not on PATH"
+  if [ "${HSG_NO_MOUNT_CHECK:-}" != 1 ]; then
+    mountpoint -q -- "$ROOT" || fail "fence: $ROOT is not a mount point"
+    case ",$(findmnt -no OPTIONS -- "$ROOT" 2>/dev/null)," in
+      *,rw,*) ;;
+      *) fail "fence: $ROOT is not mounted read-write" ;;
+    esac
+  fi
+  [ -f "$m" ] && [ ! -L "$m" ] || fail "fence: the claim $m is missing"
+  jq -e 'type == "object" and .schema == 1 and (.site_id | type == "string" and length > 0)
+         and (.epoch | type == "number" and . >= 0 and . == floor) and (.phase | type == "string")' "$m" >/dev/null 2>&1 \
+    || fail "fence: the claim $m does not parse as {schema 1, site_id, epoch, phase}"
+  [ "$(jq -r .site_id "$m")" = "$SITE" ] || fail "fence: the claim names site $(jq -r .site_id "$m"), this host is $SITE"
+  local phase epoch ok=0 p
+  phase="$(jq -r .phase "$m")"; epoch="$(jq -r .epoch "$m")"
+  for p in $phases; do [ "$phase" = "$p" ] && ok=1; done
+  [ "$ok" = 1 ] || fail "fence: phase \"$phase\" does not admit $who (admits: $phases)"
+  if [ -d "$roledir" ]; then
+    [ -x "$roledir" ] && [ -r "$roledir" ] || fail "fence: $roledir exists but cannot be read: a left marker cannot be ruled out"
+    local lm="$roledir/left.json"
+    if [ -e "$lm" ] || [ -L "$lm" ]; then
+      [ -f "$lm" ] && [ ! -L "$lm" ] && [ -r "$lm" ] || fail "fence: $lm is not a readable regular file"
+      jq -e 'type == "object" and (.epoch | type == "number" and . >= 0 and . == floor)' "$lm" >/dev/null 2>&1 \
+        || fail "fence: the left marker $lm does not parse as {epoch}"
+      local le; le="$(jq -r .epoch "$lm")"
+      [ "$le" -lt "$epoch" ] || fail "fence: a left marker at epoch $le is at or above the claim's epoch $epoch: this copy was left"
+    fi
+  elif [ -e "$roledir" ] || [ -L "$roledir" ]; then
+    fail "fence: $roledir is not a directory"
+  fi
+  echo "choir-state-gate: fence admits $who (claim epoch $epoch, phase $phase)"
+}
+
+case "${1:-}" in
+  fence) fence "${2:-}" ;;
+  check) check; echo "choir-state-gate: ok" ;;
+  ensure) ensure ;;
+  *) echo "usage: choir-state-gate check|ensure|fence postgres|vmctl" >&2; exit 2 ;;
+esac

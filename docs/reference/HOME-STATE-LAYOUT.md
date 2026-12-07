@@ -10,9 +10,11 @@ host was read.** What only the host can answer is in "What the lead checks",
 each as a read-only command that prints no secret. A fact marked *host* below
 is such a question.
 
-Status: the inventory and the two read-only modes of `scripts/home-state-move`
-(`--check`, `--rehearse`) are built. The layout change and the move itself are
-**not built**; "The split" says why and in what pieces.
+Status: the inventory, the two read-only modes of `scripts/home-state-move`
+(`--check`, `--rehearse`) and, since station B2-3, the move itself (`--plan`, `--move`,
+`--verify`, `--open`, `--rollback`, `--status`; "The move (B2-3)" at the end) are built; the gate
+script has its fence verb. The layout change (the mount, the gate unit, the units' paths) is
+**not built here**; "The split" says why and in what pieces. Nothing of the move has run on a host.
 
 ## Facts that decide the shape
 
@@ -480,3 +482,41 @@ end to end (the numbers above; its first two PostgreSQL attempts failed on a bin
 and on the scratch path, both fixed). Not proved: the tier-C test
 (`scripts/test-home-state-move.sh` on Linux as root, a loop-mounted btrfs image) has not
 run; the move itself is not built.
+
+## The move (B2-3): what the program does and how to undo it
+
+Design: `docs/design/home-switch-remaining-path-2026-12-07.md`, "B2-3" and "Window 1". Test:
+`scripts/test-home-state-move.sh` (failure list M1 to M10 at its head). The program is the one the
+lead runs in window 1; each step is journaled in `<dirname of go-choir>/.home-state-move/journal.json`
+(an intent before an act that its undo needs, a completion only after its proof).
+
+| Window step | Program | What it refuses or checks first |
+| --- | --- | --- |
+| before | `--plan --system <prebuilt system>` | read only; every refusal below; prints the units it would stop |
+| 1 to 4 | `--move --system <prebuilt system> [--epoch N]` | not between 02:10 and 03:05 UTC; a deploy holds the gate's lock; a stateship send or process runs, or cannot be told; an active go-choir or postgresql unit that neither list names; a target system without the gate unit, without `subvol=@state` at the state root in its fstab, or with a unit that names the state root and does not require the gate; a running system that already has the gate; anything at the state root or `@state` already at the top level; a missing required tree or key file |
+| 5 | the lead: `switch-to-configuration` with the doors shut | |
+| 6 | `--verify` | the prebuilt system runs; gate and both fences admit; every unit that was active is active; PostgreSQL's identifier and the tape's head as recorded; the controller up, never restarted; both doors still shut |
+| 7 | `--open` | repeats `--verify`, records the intent, opens the doors |
+| abort A or B | `--rollback` | the running system is the one the move began on (switch back first); not after `--open` began unless `--lose-writes` |
+
+`--move` shuts the two doors (Caddy and `go-choir-home-ingress`) by a runtime mask, stops every
+active home unit, makes the read-only snapshot, makes `@state` at the filesystem's top level and
+mounts it at the state root with the options of `nix/disks.nix`, reflink-copies every tree into
+the layout above, verifies each tree, copies the three key files to the key directory (never over
+a file that differs), writes `<state>/.choir-home.json` last by rename and reads it back, runs
+`choir-state-gate check` and the fence against the real subvolume, and deletes only its own
+snapshot. A rerun resumes only where the journal proves the copy whole and nothing has run since
+(same boot, every unit still stopped); otherwise it refuses naming `--rollback`.
+
+`--rollback` is safe to repeat after a kill. It sets the claim aside inside the copy first (so no
+system can start on it), unmounts, **renames** `@state` to `@state.set-aside-<id>` (nothing is
+deleted; deleting it is the owner's act), deletes the move's own snapshot, starts the units that
+were active (PostgreSQL first), and opens the doors last. The old directories are never touched
+by any mode. The doors stay shut across a failed step and across the system switch; a reboot
+clears the runtime mask, and the system that boots is either the old one on the old paths or the
+new one on a marked copy.
+
+Not proved: no host has run it. The Linux and btrfs tier of the test (tier C of the test)
+has not run. Open: whether `switch-to-configuration` exits non-zero when it meets the masked doors
+(a masked unit that a changed unit would restart); the lead reads its exit status and the doors'
+state, and `--verify` does not depend on that exit status.
