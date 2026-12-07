@@ -37,7 +37,13 @@ files = [f for f in subprocess.check_output(["git", "ls-files", "-z", "-co", "--
 p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", f"{tmp}/head/"], stdin=subprocess.PIPE)
 p.communicate(b"\0".join(files) + b"\0"); assert p.returncode == 0
 # base + this change's Go files only (S5): the .go files and go.mod/go.sum of head over the base
-gofiles = [f for f in files if f.endswith(b".go") or f in (b"go.mod", b"go.sum")]
+# The guest builds its services from goServicesSrc (flake.nix), which takes every file under cmd/
+# and internal/ that is not a _test.go, so a non-Go file there (an embedded asset, a testdata
+# file such as cmd/vmctl/testdata/*.json) is Go source to the guest too and is allowed here.
+def _go_input(f):
+    return (f.endswith(b".go") or f in (b"go.mod", b"go.sum")
+            or (f.startswith((b"cmd/", b"internal/")) and not f.endswith(b"_test.go")))
+gofiles = [f for f in files if _go_input(f)]
 p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", f"{tmp}/basego/"], stdin=subprocess.PIPE)
 p.communicate(b"\0".join(gofiles) + b"\0"); assert p.returncode == 0
 
