@@ -643,3 +643,14 @@ synchronous re-read when the view and the binding disagree. The guest's retry
 statuses are as the change entry says: 503 and 502 retried, 422 for an answer
 that arrived whole and is too large or invalid, 403 only for a caller or a
 document that is not the caller's. Not proved on a site.
+
+## As built: G1 (2026-12-07, lane move-preflight-work)
+
+Built as designed, with three differences. The table lives in
+`internal/siterelay/needs.go` (a new file; the allowlist's own file is other
+stations'). The class is read by a `Mover.Class` function from home's registry
+and the tier file, not from `MoveComputer.WarmnessClass`, because a site's start
+reads that field and filling it would change what a site boots. An ordinary
+computer is admitted (not refused for row 23 as the text of G1 reads) and its
+receipt's `warnings` says what a computer on a site cannot do; only the platform
+classes refuse. Not proved on staging.

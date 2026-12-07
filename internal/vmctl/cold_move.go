@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/siterelay"
 )
 
 // The cold move (station M5, docs/design/multi-host-2026-12-02.md, section 3):
@@ -251,6 +252,16 @@ type Mover struct {
 	// controller is degraded). A move, a resume and an abandon are refused while it
 	// says why not; with no controller at all there is no Mover.
 	Ready func() error
+
+	// Class says a computer's warmness class (critical_protected, public_platform,
+	// primary, ...): what its work is, for the preflight's question whether a
+	// site can carry that work (siterelay.NeedsOf). An error is a refusal, never
+	// "ordinary". Nil is a mover with no classification (tests): every computer
+	// is then ordinary.
+	Class func(ctx context.Context, computerID string) (string, error)
+	// RelayAllows is the relay's own rule, siterelay.Allowed when nil. A test
+	// replaces it to relay a route; there is no other way to change the answer.
+	RelayAllows func(service int, method, requestURI string) bool
 
 	// RouteLag is the wait after `moving` is written (placement.RouteLagBound).
 	RouteLag time.Duration
@@ -1120,6 +1131,53 @@ func (r *moveRun) guestRelease(row placement.Placement) (string, error) {
 	return "", fmt.Errorf("%w: home cannot say which guest release the computer runs on, so the site would boot a release of its own choosing; name guest_release in the request", ErrPreflight)
 }
 
+// siteCarriesTheWork refuses a move to a site whose relay is closed to a route
+// this computer's work needs (station G1 of the paper-on-a-site design): the
+// platform computer publishes, so a site that refuses its publication route
+// cannot hold it. It is a correctness refusal read from the relay's own
+// allowlist: no setting turns it off and it ends by itself when the routes are
+// relayed. A move to home is never asked. An ordinary computer is admitted with
+// what a computer on a site cannot do today, said in its receipt.
+func (r *moveRun) siteCarriesTheWork(ctx context.Context) error {
+	home, err := r.m.home(ctx)
+	if err != nil {
+		return fmt.Errorf("home's site cannot be read, so whether the target is home is not known: %w", err)
+	}
+	if r.req.TargetSite == home {
+		return nil
+	}
+	class := ""
+	if r.m.Class != nil {
+		if class, err = r.m.Class(ctx, r.c.ComputerID); err != nil {
+			return fmt.Errorf("%w: the class of computer %s cannot be read, so what its work needs of a site is not known: %v", ErrPreflight, r.c.ComputerID, err)
+		}
+	}
+	if allows := r.m.RelayAllows; allows != nil {
+		return r.checkNeeds(class, allows)
+	}
+	return r.checkNeeds(class, siterelay.Allowed)
+}
+
+func (r *moveRun) checkNeeds(class string, allows func(int, string, string) bool) error {
+	var closed []string
+	for _, n := range siterelay.NeedsOf(class) {
+		if !allows(n.Service, n.Method, n.Path) {
+			closed = append(closed, n.String())
+		}
+	}
+	if len(closed) > 0 {
+		return fmt.Errorf("%w: computer %s (class %s) cannot do its work from site %s: %d route(s) it needs are closed at the site's relay: %s; nothing was held, fenced or copied",
+			ErrPreflight, r.c.ComputerID, class, r.req.TargetSite, len(closed), strings.Join(closed, "; "))
+	}
+	var said []string
+	for _, n := range siterelay.LimitsBy(allows) {
+		said = append(said, n.Method+" "+n.Path+": "+n.Why)
+	}
+	said = append(said, siterelay.ModuleMirrorLimit)
+	r.rc.Warnings = append(r.rc.Warnings, "on a site this computer cannot do the following today: "+strings.Join(said, "; "))
+	return nil
+}
+
 // prepare is the part of a move from `placed` that can refuse it: the endpoints, the
 // preflight, and the grant of the hold by compare-and-swap. Nothing destructive.
 func (r *moveRun) prepare(ctx context.Context) error {
@@ -1143,6 +1201,9 @@ func (r *moveRun) prepare(ctx context.Context) error {
 		}
 		if site.State != placement.SiteActive {
 			return "", fmt.Errorf("%w: site %s is %s", ErrPreflight, site.ID, site.State)
+		}
+		if err := r.siteCarriesTheWork(ctx); err != nil {
+			return "", err
 		}
 		if err := m.Fence.Ready(ctx); err != nil {
 			return "", err
