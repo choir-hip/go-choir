@@ -205,7 +205,9 @@ func pickNext(rng *rand.Rand, h *File) *File {
 		}
 		for _, to := range AllStates {
 			for _, tok := range []int64{h.Token, h.Token + 1, h.Token + 2} {
-				g, err := Advance(h, me, e.Op, e.Step, to, tok, func(f *File) { f.W, f.S = "w-uuid", "w-uuid" })
+				g, err := Advance(h, me, e.Op, e.Step, to, tok, func(f *File) {
+					f.W, f.S = "0a0a0a0a-0000-4000-8000-00000000000a", "0a0a0a0a-0000-4000-8000-00000000000a"
+				})
 				if err == nil {
 					cands = append(cands, g)
 				}

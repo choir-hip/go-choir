@@ -48,7 +48,7 @@ import (
 func wqFile(state State, pending bool) File {
 	f := File{Host: me, State: state, Token: 3, Layout: LayoutDirs, AsideID: "aside-1", Names: []string{"tree|a|/a"},
 		Snapshots: []string{"s0", "s1", "s2"}, WPath: "/top/w", WbPath: "/top/wb", WtID: "wt", PGRun: "/run/pg",
-		S0: "s0-uuid", B: "b-uuid", W: "w-uuid", Keys: map[string]string{"k": "d"}, C3Pending: pending}
+		S0: "5050505a-0000-4000-8000-0000000000a0", B: "0b0b0b0b-0000-4000-8000-00000000000b", W: "0a0a0a0a-0000-4000-8000-00000000000a", Keys: map[string]string{"k": "d"}, C3Pending: pending}
 	if state == StateRelaid {
 		f.Layout = LayoutSubvol
 	}
@@ -72,7 +72,7 @@ func wqPut(t *testing.T, m *MemFS, path string, f File, seq uint64) {
 
 func wqFacts() *fakeFacts {
 	ff := okFacts()
-	ff.at = SubvolInfo{UUID: "w-uuid"}
+	ff.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	return ff
 }
 
@@ -86,8 +86,8 @@ func TestWQFields(t *testing.T) {
 		t.Fatalf("round trip: %v %v %+v", st, err, g)
 	}
 	for _, c := range [][2]string{
-		{`"b":"b-uuid"`, `"b":"b-uuiD"`}, {`"wb_path":"/top/wb"`, `"wb_path":"/top/wc"`}, {`"wt_id":"wt"`, `"wt_id":"wu"`},
-		{`"w_path":"/top/w"`, `"w_path":"/top/x"`}, {`"w":"w-uuid"`, `"w":"w-uuiD"`}, {`"c3_pending":true`, `"c3_pending":false`},
+		{`"b":"0b0b0b0b-0000-4000-8000-00000000000b"`, `"b":"b-uuiD"`}, {`"wb_path":"/top/wb"`, `"wb_path":"/top/wc"`}, {`"wt_id":"wt"`, `"wt_id":"wu"`},
+		{`"w_path":"/top/w"`, `"w_path":"/top/x"`}, {`"w":"0a0a0a0a-0000-4000-8000-00000000000a"`, `"w":"w-uuiD"`}, {`"c3_pending":true`, `"c3_pending":false`},
 	} {
 		if !bytes.Contains(b, []byte(c[0])) {
 			t.Errorf("the bytes do not carry %s", c[0])
@@ -215,16 +215,16 @@ func TestWQIdentity(t *testing.T) {
 	if err := WriteClaim(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonIdentity {
 		t.Fatalf("claim with no subvolume recorded: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
-	if err := e.set("B", `"b-uuid"`); err != nil {
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
+	if err := e.set("B", `"0b0b0b0b-0000-4000-8000-00000000000b"`); err != nil {
 		t.Fatal(err)
 	}
 	// W unrecorded: B is the state directory
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	if err := WriteClaim(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonIdentity {
 		t.Fatalf("claim in a directory that is not B: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
 	if err := WriteClaim(e.s, tl, e.f, e.state); err != nil {
 		t.Fatalf("the claim in B: %v", err)
 	}
@@ -232,17 +232,17 @@ func TestWQIdentity(t *testing.T) {
 		t.Fatalf("the third copy in B: %v", err)
 	}
 	b, _ := os.ReadFile(e.third())
-	if g, _, st, _ := Decode(b); st != CopyWhole || g.State != StateMoving || g.B != "b-uuid" {
+	if g, _, st, _ := Decode(b); st != CopyWhole || g.State != StateMoving || g.B != "0b0b0b0b-0000-4000-8000-00000000000b" {
 		t.Fatalf("the third copy: %v %+v", st, g)
 	}
 	// W recorded: the identity is W, B no longer binds
-	if err := e.set("W", `"w-uuid"`); err != nil {
+	if err := e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteThirdCopy(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonIdentity {
 		t.Fatalf("the third copy bound to B after W is recorded: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	if err := WriteThirdCopy(e.s, tl, e.f, e.state); err != nil {
 		t.Fatalf("the third copy bound to W: %v", err)
 	}
@@ -257,11 +257,11 @@ func TestWQSetB(t *testing.T) {
 	if err := e.set("B", `""`); RefusalReason(err) != ReasonBadValue {
 		t.Errorf("B empty: %v", err)
 	}
-	if err := e.set("B", `"b-uuid"`); err != nil {
+	if err := e.set("B", `"0b0b0b0b-0000-4000-8000-00000000000b"`); err != nil {
 		t.Fatal(err)
 	}
 	seq := e.s.Read().Seq
-	if err := e.set("B", `"b-uuid"`); err != nil || e.s.Read().Seq != seq {
+	if err := e.set("B", `"0b0b0b0b-0000-4000-8000-00000000000b"`); err != nil || e.s.Read().Seq != seq {
 		t.Errorf("the same B again must be done without a write: %v", err)
 	}
 	if err := e.set("B", `"other"`); RefusalReason(err) != ReasonBadValue {
@@ -270,7 +270,7 @@ func TestWQSetB(t *testing.T) {
 	if e.file().C3Pending {
 		t.Error("m5 is before the freeze: it is not deferred")
 	}
-	if err := e.set("S1", `"s1-uuid"`); RefusalReason(err) != ReasonBadValue {
+	if err := e.set("S1", `"5151515a-0000-4000-8000-0000000000a1"`); RefusalReason(err) != ReasonBadValue {
 		t.Errorf("S1 is written by settle with the roots, not by set: %v", err)
 	}
 	// B is for moving only
@@ -288,11 +288,11 @@ func TestWQDeferred(t *testing.T) {
 	// the store names the state directory, and the facts name B, which is not W: a deferred write binds and rewrites nothing
 	e.s.P.State = e.third()
 	seq := e.s.Read().Seq
-	if err := e.set("W", `"w-uuid"`); err != nil {
+	if err := e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`); err != nil {
 		t.Fatalf("a deferred write with the state directory named: %v", err)
 	}
 	r := e.s.Read()
-	if r.Seq != seq+1 || !r.H.C3Pending || r.H.W != "w-uuid" || r.H.State != StateMoving {
+	if r.Seq != seq+1 || !r.H.C3Pending || r.H.W != "0a0a0a0a-0000-4000-8000-00000000000a" || r.H.State != StateMoving {
 		t.Fatalf("after the deferred write: %+v seq %d", r.H, r.Seq)
 	}
 	for _, p := range []string{e.s.P.Root1, e.s.P.Root2} {
@@ -315,7 +315,7 @@ func TestWQDeferred(t *testing.T) {
 		t.Fatal("the commit rewrote the third copy")
 	}
 	// a write that is not deferred is refused while pending, whatever else it would do
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	for name, fn := range map[string]func() error{
 		"set extra_snaps": func() error { return e.set("extra_snaps", `["s3"]`) },
 		"finish":          func() error { _, err := Finish(e.s, tl, e.f); return err },
@@ -341,7 +341,7 @@ func TestWQDeferred(t *testing.T) {
 	if e2.s.P.State != "" {
 		t.Fatal("the helper names a state directory")
 	}
-	if err := e2.set("W", `"w-uuid"`); err != nil {
+	if err := e2.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`); err != nil {
 		t.Fatalf("deferred, no state directory: %v", err)
 	}
 }
@@ -352,10 +352,10 @@ func TestWQCommit(t *testing.T) {
 	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
 		t.Fatalf("nothing recorded: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
-	e.set("S0", `"s0-uuid"`)
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
+	e.set("S0", `"5050505a-0000-4000-8000-0000000000a0"`)
 	e.set("keys", `{"k":"d"}`)
-	e.set("W", `"w-uuid"`)
+	e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`)
 	_, err := Commit(e.s, tl, e.f)
 	if RefusalReason(err) != ReasonIncomplete || !strings.Contains(err.Error(), "B") {
 		t.Fatalf("no B: %v", err)
@@ -368,7 +368,7 @@ func TestWQCommit(t *testing.T) {
 	e3 := newVerbEnv(t)
 	e3.committed()
 	h := e3.file()
-	if h.State != StateRelaid || h.Layout != LayoutSubvol || !h.C3Pending || h.S1 != "" || h.B != "b-uuid" || h.W != "w-uuid" {
+	if h.State != StateRelaid || h.Layout != LayoutSubvol || !h.C3Pending || h.S1 != "" || h.B != "0b0b0b0b-0000-4000-8000-00000000000b" || h.W != "0a0a0a0a-0000-4000-8000-00000000000a" {
 		t.Fatalf("committed: %+v", h)
 	}
 	if _, err := Commit(e3.s, tl, e3.f); err == nil {
@@ -385,26 +385,26 @@ func TestWQSettle(t *testing.T) {
 	committedSeq := e.s.Read().Seq
 	thirdBefore, _ := os.ReadFile(e.third())
 	// refusals, each with nothing written
-	if _, err := Settle(e.s, tl, e.f, "s1-uuid"); RefusalReason(err) != ReasonNoStateDir {
+	if _, err := Settle(e.s, tl, e.f, "5151515a-0000-4000-8000-0000000000a1"); RefusalReason(err) != ReasonNoStateDir {
 		t.Errorf("no state directory: %v", err)
 	}
 	e.s.P.State = e.third()
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
-	if _, err := Settle(e.s, tl, e.f, "s1-uuid"); RefusalReason(err) != ReasonIdentity {
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
+	if _, err := Settle(e.s, tl, e.f, "5151515a-0000-4000-8000-0000000000a1"); RefusalReason(err) != ReasonIdentity {
 		t.Errorf("a directory that is not W: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	if _, err := Settle(e.s, tl, e.f, ""); RefusalReason(err) != ReasonBadValue {
 		t.Errorf("no S1: %v", err)
 	}
 	if after, _ := os.ReadFile(e.third()); !bytes.Equal(thirdBefore, after) || e.s.Read().Seq != committedSeq {
 		t.Fatal("a refused settle wrote")
 	}
-	r, err := Settle(e.s, tl, e.f, "s1-uuid")
+	r, err := Settle(e.s, tl, e.f, "5151515a-0000-4000-8000-0000000000a1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Seq != committedSeq+1 || r.H.State != StateRelaid || r.H.C3Pending || r.H.S1 != "s1-uuid" || r.H.W != "w-uuid" || !r.Healthy() {
+	if r.Seq != committedSeq+1 || r.H.State != StateRelaid || r.H.C3Pending || r.H.S1 != "5151515a-0000-4000-8000-0000000000a1" || r.H.W != "0a0a0a0a-0000-4000-8000-00000000000a" || !r.Healthy() {
 		t.Fatalf("settled: seq %d %+v healthy %v", r.Seq, r.H, r.Healthy())
 	}
 	root, _ := os.ReadFile(e.s.P.Root1)
@@ -415,7 +415,7 @@ func TestWQSettle(t *testing.T) {
 		t.Errorf("the gate is false after the settle (%s)", why)
 	}
 	// done is done
-	if r2, err := Settle(e.s, tl, e.f, "s1-uuid"); err != nil || r2.Seq != r.Seq {
+	if r2, err := Settle(e.s, tl, e.f, "5151515a-0000-4000-8000-0000000000a1"); err != nil || r2.Seq != r.Seq {
 		t.Errorf("settle again: %v seq %d", err, r2.Seq)
 	}
 	if _, err := Settle(e.s, tl, e.f, "another"); RefusalReason(err) != ReasonBadValue {
@@ -432,13 +432,13 @@ func TestWQSettle(t *testing.T) {
 	e2 := newVerbEnv(t)
 	e2.frozen()
 	e2.s.P.State = e2.third()
-	if _, err := Settle(e2.s, tl, e2.f, "s1-uuid"); err == nil {
+	if _, err := Settle(e2.s, tl, e2.f, "5151515a-0000-4000-8000-0000000000a1"); err == nil {
 		t.Error("settle in moving")
 	}
 	e3 := newVerbEnv(t)
 	e3.put(homeDirs(3))
 	e3.s.P.State = e3.third()
-	if _, err := Settle(e3.s, tl, e3.f, "s1-uuid"); err == nil {
+	if _, err := Settle(e3.s, tl, e3.f, "5151515a-0000-4000-8000-0000000000a1"); err == nil {
 		t.Error("settle in home")
 	}
 }
@@ -456,7 +456,7 @@ func TestWQSettleCrashPoints(t *testing.T) {
 	// the uninterrupted run
 	ref := settleFixture(t)
 	s := wqStore(ref)
-	if _, err := Settle(s, tl, wqFacts(), "s1-uuid"); err != nil {
+	if _, err := Settle(s, tl, wqFacts(), "5151515a-0000-4000-8000-0000000000a1"); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := ref.Get(wqPaths().Root1)
@@ -467,7 +467,7 @@ func TestWQSettleCrashPoints(t *testing.T) {
 		}
 	}
 	final, seq, st, _ := Decode(want)
-	if st != CopyWhole || seq != 9 || final.C3Pending || final.S1 != "s1-uuid" {
+	if st != CopyWhole || seq != 9 || final.C3Pending || final.S1 != "5151515a-0000-4000-8000-0000000000a1" {
 		t.Fatalf("the final bytes: %v %d %+v", st, seq, final)
 	}
 	met := map[string]bool{}
@@ -475,7 +475,7 @@ func TestWQSettleCrashPoints(t *testing.T) {
 		for n := 0; n <= total; n++ {
 			m := settleFixture(t)
 			m.FailAt(n)
-			Settle(wqStore(m), tl, wqFacts(), "s1-uuid")
+			Settle(wqStore(m), tl, wqFacts(), "5151515a-0000-4000-8000-0000000000a1")
 			post := m.Crash(mode)
 			ps := wqStore(post)
 			r := ps.Read()
@@ -505,7 +505,7 @@ func TestWQSettleCrashPoints(t *testing.T) {
 				}
 			}
 			// the rerun, whatever was done
-			if _, err := Settle(ps, tl, wqFacts(), "s1-uuid"); err != nil {
+			if _, err := Settle(ps, tl, wqFacts(), "5151515a-0000-4000-8000-0000000000a1"); err != nil {
 				t.Fatalf("mode %+v cut %d: the rerun: %v", mode, n, err)
 			}
 			for _, p := range []string{wqPaths().Root1, wqPaths().Root2, wqThird} {
@@ -577,7 +577,7 @@ func TestWQCommitCut(t *testing.T) {
 				t.Error("unmove-begin after the cut commit")
 			}
 			// the next write completes the pair
-			if _, err := Settle(s, tl, wqFacts(), "s1-uuid"); err != nil {
+			if _, err := Settle(s, tl, wqFacts(), "5151515a-0000-4000-8000-0000000000a1"); err != nil {
 				t.Fatalf("settle over the cut commit: %v", err)
 			}
 			if r := s.Read(); !r.Healthy() || r.H.C3Pending {

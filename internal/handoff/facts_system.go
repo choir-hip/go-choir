@@ -55,6 +55,11 @@ type Roots struct {
 	MountInfo  string // the mount table
 }
 
+// Resolved is the roots with every empty field replaced by its production default.
+func (r Roots) Resolved() Roots {
+	return Roots{GoChoir: or(r.GoChoir, DefaultGoChoir), PGData: or(r.PGData, DefaultPGData), StatePlace: or(r.StatePlace, DefaultStatePlace), MountInfo: or(r.MountInfo, DefaultMountInfo)}
+}
+
 func or(v, def string) string {
 	if v == "" {
 		return def

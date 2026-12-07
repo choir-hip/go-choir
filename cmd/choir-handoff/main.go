@@ -390,6 +390,15 @@ type statusJSON struct {
 	BothRoots  bool   `json:"both_roots"`
 	Gate       bool   `json:"gate"`
 	GateReason string `json:"gate_reason"`
+	// the places the system facts read, so a caller can assert tool and program are on one tree
+	Roots rootsJSON `json:"roots"`
+}
+
+type rootsJSON struct {
+	GoChoir    string `json:"go_choir"`
+	PGData     string `json:"pgdata"`
+	StatePlace string `json:"state_place"`
+	MountInfo  string `json:"mountinfo"`
 }
 
 func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
@@ -449,7 +458,7 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		copies[name] = v
 	}
 	if *asJSON {
-		out := statusJSON{Readable: r.Condition == handoff.Readable, Host: c.host, Condition: string(r.Condition), Healthy: r.Healthy(), Copies: copies, Lock: lock, BothRoots: r.BothRoots(), Gate: gate, GateReason: gateWhy}
+		out := statusJSON{Readable: r.Condition == handoff.Readable, Host: c.host, Condition: string(r.Condition), Healthy: r.Healthy(), Copies: copies, Lock: lock, BothRoots: r.BothRoots(), Gate: gate, GateReason: gateWhy, Roots: statusRoots(c)}
 		if r.H != nil {
 			tok, ep := r.H.Token, r.H.Token
 			h := r.H
@@ -486,6 +495,11 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		return exitStatusWarn
 	}
 	return conditionExit(r.Condition)
+}
+
+func statusRoots(c common) rootsJSON {
+	r := handoff.Roots{GoChoir: c.goChoir, PGData: c.pgData, StatePlace: c.statePlace, MountInfo: c.mountInfo}.Resolved()
+	return rootsJSON{GoChoir: r.GoChoir, PGData: r.PGData, StatePlace: r.StatePlace, MountInfo: r.MountInfo}
 }
 
 // conditionExit is status's exit code for the reader's condition.

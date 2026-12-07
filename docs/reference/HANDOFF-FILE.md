@@ -300,6 +300,16 @@ and reads nothing of the host's. A flag before the verb or after it, else the va
 Not settable, on purpose: `/proc/locks`, which the lock proof reads (the kernel's own table is the right one for a
 lock on any file).
 
+## Uuids
+
+One spelling inside the library: lowercase dashed 8-4-4-4-12, what `btrfs subvolume show` prints. The ioctl reader
+produces it; `set S0`, `set B`, `set W` and `settle S1` accept 32 hex digits with or without the dashes in any case
+and store it, and refuse anything else (`bad-value`, 57; nothing is stored); every comparison is on that form, so a
+file on disk holding the 32-digit spelling reads as the same identity. A refusal names which identity was compared
+(`B` in `moving` with W unrecorded, `S` in `home`, else `W`). `status --json` prints `roots`
+(`go_choir`, `pgdata`, `state_place`, `mountinfo`): the places this run reads, so a caller can assert that tool and
+program are on one tree.
+
 ## When a repair refuses `unreadable-copy`
 
 A root copy is torn and its bytes could not even be read, so the repair keeps nothing aside and replaces nothing.

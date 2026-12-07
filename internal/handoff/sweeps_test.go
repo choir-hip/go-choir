@@ -27,8 +27,8 @@ func swStore(m FS) *Store { return &Store{FS: m, P: swPaths(), Me: me, LockFile:
 func swFacts() *fakeFacts {
 	f := okRestoreFacts()
 	f.claim = Claim{Site: me, Epoch: 3, Phase: "home"}
-	f.mount.WUUID, f.mount.MountedUUID = "w-uuid", "w-uuid"
-	f.at = SubvolInfo{UUID: "w-uuid"}
+	f.mount.WUUID, f.mount.MountedUUID = "0a0a0a0a-0000-4000-8000-00000000000a", "0a0a0a0a-0000-4000-8000-00000000000a"
+	f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	return f
 }
 
@@ -62,7 +62,7 @@ func swAsk(m *MemFS) swAnswers {
 	}
 	a.gate, _ = r.Gate()
 	_, a.unmove = UnmoveBegin(swStore(swClone(m)), tl, swFacts())
-	_, a.settle = Settle(swStore(swClone(m)), tl, swFacts(), "s1-uuid")
+	_, a.settle = Settle(swStore(swClone(m)), tl, swFacts(), "5151515a-0000-4000-8000-0000000000a1")
 	_, a.restore = RestoreHandoff(swStore(swClone(m)), tl, swFacts())
 	return a
 }
@@ -159,12 +159,15 @@ func TestSettleSweep(t *testing.T) {
 	swPut(t, refM, swPaths().Root1, pend, 8)
 	swPut(t, refM, swPaths().Root2, pend, 8)
 	swPut(t, refM, probeThird, moving, 5)
-	if _, err := Settle(swStore(refM), tl, swFacts(), "s1-uuid"); err != nil {
+	if _, err := Settle(swStore(refM), tl, swFacts(), "5151515a-0000-4000-8000-0000000000a1"); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := refM.Get(swPaths().Root1)
 	for name, setup := range swStarts(t, pend, moving, 8) {
-		swSweep(t, "settle from "+name, setup, func(s *Store) error { _, err := Settle(s, tl, swFacts(), "s1-uuid"); return err }, func(where string, post *MemFS) {
+		swSweep(t, "settle from "+name, setup, func(s *Store) error {
+			_, err := Settle(s, tl, swFacts(), "5151515a-0000-4000-8000-0000000000a1")
+			return err
+		}, func(where string, post *MemFS) {
 			third, _ := post.Get(probeThird)
 			swLosses(post, func(loss string, d *MemFS) {
 				w := where + ", loss " + loss
@@ -181,7 +184,7 @@ func TestSettleSweep(t *testing.T) {
 				}
 				if loss == "none" {
 					// the rerun, whatever was done, ends in the one end state
-					if _, err := Settle(swStore(d), tl, swFacts(), "s1-uuid"); err != nil {
+					if _, err := Settle(swStore(d), tl, swFacts(), "5151515a-0000-4000-8000-0000000000a1"); err != nil {
 						t.Fatalf("%s: the rerun: %v", w, err)
 					}
 					for _, p := range []string{swPaths().Root1, swPaths().Root2, probeThird} {

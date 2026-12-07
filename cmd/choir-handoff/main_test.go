@@ -32,13 +32,13 @@ func (f facts) StateMount() (handoff.StateMount, error) {
 	if !f.subvol {
 		return handoff.StateMount{}, f.err
 	}
-	return handoff.StateMount{Place: f.place, MountedUUID: "w", WUUID: "w", MountRW: true}, f.err
+	return handoff.StateMount{Place: f.place, MountedUUID: "0a0a0a0a-0000-4000-8000-00000000000a", WUUID: "0a0a0a0a-0000-4000-8000-00000000000a", MountRW: true}, f.err
 }
 func (f facts) SubvolAt(string) (handoff.SubvolInfo, error) {
 	if f.at != "" {
 		return handoff.SubvolInfo{UUID: f.at}, f.err
 	}
-	return handoff.SubvolInfo{UUID: "w"}, f.err
+	return handoff.SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}, f.err
 }
 func (f facts) ClaimIn(string) (handoff.Claim, error) {
 	return f.claim, f.err
@@ -314,7 +314,7 @@ func TestInitHomeCommand(t *testing.T) {
 
 func TestRestoreHandoffCommand(t *testing.T) {
 	e := newEnv(t)
-	cp := handoff.File{Host: "node-b", State: handoff.StateRelaid, Token: 4, Layout: handoff.LayoutSubvol, W: "w"}
+	cp := handoff.File{Host: "node-b", State: handoff.StateRelaid, Token: 4, Layout: handoff.LayoutSubvol, W: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	b, _ := handoff.Encode(cp, 9)
 	if err := os.WriteFile(filepath.Join(e.state, handoff.StateCopyName), b, 0o644); err != nil {
 		t.Fatal(err)

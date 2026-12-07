@@ -201,13 +201,13 @@ func restoreStore(m *MemFS) *Store {
 }
 
 func relaidCopy() File {
-	return File{Host: me, State: StateRelaid, Token: 4, Layout: LayoutSubvol, W: "w-uuid", AsideID: "aside-1", Snapshots: []string{"s0", "s1"}}
+	return File{Host: me, State: StateRelaid, Token: 4, Layout: LayoutSubvol, W: "0a0a0a0a-0000-4000-8000-00000000000a", AsideID: "aside-1", Snapshots: []string{"s0", "s1"}}
 }
 
 func okRestoreFacts() *fakeFacts {
 	f := okFacts()
 	f.subvol = true
-	f.mount = StateMount{Place: "/state", MountedUUID: "w-uuid", WUUID: "w-uuid", MountRW: true}
+	f.mount = StateMount{Place: "/state", MountedUUID: "0a0a0a0a-0000-4000-8000-00000000000a", WUUID: "0a0a0a0a-0000-4000-8000-00000000000a", MountRW: true}
 	f.claim = Claim{Site: me, Epoch: 4, Phase: "home"}
 	return f
 }
@@ -274,7 +274,7 @@ func TestRestoreHandoffRefusals(t *testing.T) {
 }
 
 func TestRestoreHandoffAccepts(t *testing.T) {
-	for _, cp := range []File{relaidCopy(), {Host: me, State: StateHome, Token: 4, Layout: LayoutSubvol, S: "w-uuid", AsideID: "aside-1", Snapshots: []string{"s2"}}} {
+	for _, cp := range []File{relaidCopy(), {Host: me, State: StateHome, Token: 4, Layout: LayoutSubvol, S: "0a0a0a0a-0000-4000-8000-00000000000a", AsideID: "aside-1", Snapshots: []string{"s2"}}} {
 		for name, setup := range map[string]func(*MemFS){
 			"no root copy": func(m *MemFS) {},
 			"both torn": func(m *MemFS) {

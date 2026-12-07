@@ -3,7 +3,6 @@
 package handoff
 
 import (
-	"encoding/hex"
 	"fmt"
 	"os"
 	"syscall"
@@ -73,7 +72,7 @@ func subvolInfo(path string) (SubvolInfo, error) {
 	var recv [16]byte
 	copy(recv[:], buf[subvolReceivedOff:subvolReceivedOff+16])
 	return SubvolInfo{
-		UUID:     hex.EncodeToString(buf[subvolUUIDOff : subvolUUIDOff+16]),
+		UUID:     FormatUUID(uuidAt(buf[:], subvolUUIDOff)),
 		ReadOnly: flags&btrfsSubvolRdonly != 0,
 		Received: recv != zero,
 	}, nil

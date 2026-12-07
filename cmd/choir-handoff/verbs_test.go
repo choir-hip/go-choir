@@ -94,7 +94,7 @@ func TestVerbsEndToEnd(t *testing.T) {
 	fd, release := e.heldLock(t)
 	defer release()
 	dB := d
-	dB = testDeps(facts{subvol: true, points: true, inplace: true, at: "b", claim: handoff.Claim{Site: "node-b", Epoch: 3, Phase: "home"}})
+	dB = testDeps(facts{subvol: true, points: true, inplace: true, at: "0b0b0b0b-0000-4000-8000-00000000000b", claim: handoff.Claim{Site: "node-b", Epoch: 3, Phase: "home"}})
 	run1 := func(dd deps, verb string, rest ...string) (int, string, string) {
 		if verb == "settle" || verb == "finish" || verb == "prune" || verb == "set" && (rest[0] == "extra_snaps" || rest[0] == "pending" || rest[0] == "ack") {
 			return do(t, dd, append([]string{"--state-dir", e.state}, e.vargs(fd, verb, rest...)...)) // from m12b on W's directory is named
@@ -110,19 +110,19 @@ func TestVerbsEndToEnd(t *testing.T) {
 		want int
 	}{
 		{true, "move-begin", []string{in}, 0},
-		{true, "set", []string{"S0", `"s0u"`}, 0},
-		{true, "set", []string{"B", `"b"`}, 0},
+		{true, "set", []string{"S0", `"5050505a-0000-4000-8000-0000000000a0"`}, 0},
+		{true, "set", []string{"B", `"0b0b0b0b-0000-4000-8000-00000000000b"`}, 0},
 		{true, "set", []string{"keys", `{"k":"d"}`}, 0},
 		{true, "set", []string{"m1", `{"x":1}`}, 55},
 		{true, "claim", []string{e.state}, 0},
 		{true, "third-copy", []string{e.state}, 0},
-		{false, "set", []string{"W", `"w"`}, 0},
-		{false, "set", []string{"S1", `"s1u"`}, 57},
+		{false, "set", []string{"W", `"0a0a0a0a-0000-4000-8000-00000000000a"`}, 0},
+		{false, "set", []string{"S1", `"5151515a-0000-4000-8000-0000000000a1"`}, 57},
 		{false, "commit", nil, 0},
 		{false, "claim-check", []string{e.state}, 63},
 		{false, "finish", nil, 63},
-		{false, "settle", []string{"s1u"}, 0},
-		{false, "settle", []string{"s1u"}, 0},
+		{false, "settle", []string{"5151515a-0000-4000-8000-0000000000a1"}, 0},
+		{false, "settle", []string{"5151515a-0000-4000-8000-0000000000a1"}, 0},
 		{false, "claim-check", []string{e.state}, 0},
 		{false, "set", []string{"extra_snaps", `["s3"]`}, 0},
 		{false, "set", []string{"pending", `"dg"`}, 0},
@@ -144,7 +144,7 @@ func TestVerbsEndToEnd(t *testing.T) {
 		}
 	}
 	r := e.store().Read()
-	if r.H.State != handoff.StateHome || r.H.Layout != handoff.LayoutSubvol || r.H.S != "w" || strings.Join(r.H.Snapshots, ",") != "s3" {
+	if r.H.State != handoff.StateHome || r.H.Layout != handoff.LayoutSubvol || r.H.S != "0a0a0a0a-0000-4000-8000-00000000000a" || strings.Join(r.H.Snapshots, ",") != "s3" {
 		t.Fatalf("%+v", r.H)
 	}
 	// the other direction
@@ -156,7 +156,7 @@ func TestVerbsEndToEnd(t *testing.T) {
 		verb string
 		args []string
 		want int
-	}{{"move-begin", []string{in}, 0}, {"unmove-begin", nil, 0}, {"unmove-begin", nil, 0}, {"commit", nil, 55}, {"set", []string{"B", `"b"`}, 55}, {"unmove-end", nil, 0}, {"unmove-end", nil, 55}} {
+	}{{"move-begin", []string{in}, 0}, {"unmove-begin", nil, 0}, {"unmove-begin", nil, 0}, {"commit", nil, 55}, {"set", []string{"B", `"0b0b0b0b-0000-4000-8000-00000000000b"`}, 55}, {"unmove-end", nil, 0}, {"unmove-end", nil, 55}} {
 		if code, out, errs := do(t, d, e2.vargs(fd2, s.verb, s.args...)); code != s.want {
 			t.Fatalf("%s: exit %d (want %d)\n%s%s", s.verb, code, s.want, out, errs)
 		}
@@ -176,14 +176,14 @@ func TestStatusJSONHasTheProgramsFields(t *testing.T) {
 	in := filepath.Join(t.TempDir(), "m0.json")
 	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","wb_path":"/wb","wt_id":"wt","pg_run":"/pg"}`), 0o644)
 	do(t, d, e.vargs(fd, "move-begin", in))
-	do(t, d, e.vargs(fd, "set", "B", `"bu"`))
-	do(t, d, e.vargs(fd, "set", "W", `"wu"`))
+	do(t, d, e.vargs(fd, "set", "B", `"0b0b0b0b-0000-4000-8000-00000000000b"`))
+	do(t, d, e.vargs(fd, "set", "W", `"0a0a0a0a-0000-4000-8000-00000000000a"`))
 	code, out, _ := do(t, d, e.vargs(0, "status", "--json"))
 	var m map[string]any
 	if err := json.Unmarshal([]byte(out), &m); err != nil || code != 0 {
 		t.Fatalf("%d %v %s", code, err, out)
 	}
-	for k, want := range map[string]any{"readable": true, "host": "node-b", "state": "moving", "layout": "dirs", "epoch": float64(3), "aside_id": "a1", "s0_id": "s0", "s1_id": "s1", "s2_id": "s2", "w_path": "/w", "pg_run": "/pg", "W": "wu"} {
+	for k, want := range map[string]any{"readable": true, "host": "node-b", "state": "moving", "layout": "dirs", "epoch": float64(3), "aside_id": "a1", "s0_id": "s0", "s1_id": "s1", "s2_id": "s2", "w_path": "/w", "pg_run": "/pg", "W": "0a0a0a0a-0000-4000-8000-00000000000a"} {
 		if m[k] != want {
 			t.Errorf("%s = %v, want %v", k, m[k], want)
 		}
@@ -191,7 +191,7 @@ func TestStatusJSONHasTheProgramsFields(t *testing.T) {
 	if n, _ := m["names"].([]any); len(n) != 1 || n[0] != "tree|x|/x" {
 		t.Errorf("names %v", m["names"])
 	}
-	for k, want := range map[string]any{"B": "bu", "wb_path": "/wb", "wt_id": "wt", "c3_pending": true, "both_roots": true, "gate": false} {
+	for k, want := range map[string]any{"B": "0b0b0b0b-0000-4000-8000-00000000000b", "wb_path": "/wb", "wt_id": "wt", "c3_pending": true, "both_roots": true, "gate": false} {
 		if m[k] != want {
 			t.Errorf("%s = %v, want %v", k, m[k], want)
 		}
@@ -370,5 +370,35 @@ func TestRealFactsReadOnlyTheEnvironmentsRoots(t *testing.T) {
 	// the flags are the same set
 	if code, _, errs := do(t, defaultDeps(), e.vargs(fd, "init-home", "--epoch", "3", "--go-choir", filepath.Join(tmp, "gc"), "--pgdata", filepath.Join(tmp, "pg"), "--mountinfo", mi, "--state-place", filepath.Join(tmp, "place"), "--w-path", filepath.Join(tmp, "w"))); strings.Contains(errs, "/var/lib/") {
 		t.Errorf("flags: %d %s", code, errs)
+	}
+}
+
+// status --json says which tree the tool reads
+func TestStatusJSONReportsItsRoots(t *testing.T) {
+	e := newEnv(t)
+	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
+	get := func() map[string]any {
+		_, out, _ := do(t, testDeps(facts{}), e.vargs(0, "status", "--json"))
+		var m map[string]any
+		if err := json.Unmarshal([]byte(out), &m); err != nil {
+			t.Fatal(err, out)
+		}
+		return m["roots"].(map[string]any)
+	}
+	r := get()
+	for k, want := range map[string]string{"go_choir": "/var/lib/go-choir", "pgdata": "/var/lib/postgresql/17", "state_place": "/var/lib/choir-state", "mountinfo": "/proc/self/mountinfo"} {
+		if r[k] != want {
+			t.Errorf("default %s = %v, want %s", k, r[k], want)
+		}
+	}
+	t.Setenv("CHOIR_HANDOFF_GO_CHOIR", "/x/gc")
+	t.Setenv("CHOIR_HANDOFF_PGDATA", "/x/pg")
+	t.Setenv("CHOIR_HANDOFF_STATE_PLACE", "/x/place")
+	t.Setenv("CHOIR_HANDOFF_MOUNTINFO", "/x/mi")
+	r = get()
+	for k, want := range map[string]string{"go_choir": "/x/gc", "pgdata": "/x/pg", "state_place": "/x/place", "mountinfo": "/x/mi"} {
+		if r[k] != want {
+			t.Errorf("set %s = %v, want %s", k, r[k], want)
+		}
 	}
 }

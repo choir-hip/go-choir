@@ -52,9 +52,21 @@ func identity(f *File) string {
 	return f.W
 }
 
+// identityName says which object identity is: B in moving with W unrecorded, S in a finished home, else W.
+func identityName(f *File) string {
+	switch {
+	case f.State == StateHome:
+		return "S"
+	case f.W == "" && f.State == StateMoving:
+		return "B"
+	}
+	return "W"
+}
+
 // bindState requires dir to be the root of the subvolume the file records.
 func bindState(facts Facts, f *File, dir string) error {
 	id := identity(f)
+	what := identityName(f)
 	if id == "" {
 		return refuse(ReasonIdentity, "the file records no subvolume yet (state %s)", f.State)
 	}
@@ -65,8 +77,8 @@ func bindState(facts Facts, f *File, dir string) error {
 	if err != nil {
 		return factErr("the identity of "+dir, err)
 	}
-	if info.UUID != id {
-		return refuse(ReasonIdentity, "%s is subvolume %q, the file records W as %q", dir, info.UUID, id)
+	if !SameUUID(info.UUID, id) {
+		return refuse(ReasonIdentity, "%s is subvolume %q, the file records %s as %q", dir, info.UUID, what, id)
 	}
 	return nil
 }
@@ -185,11 +197,13 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 		if err != nil {
 			return r, err
 		}
-		if !clean(v) {
-			return r, refuse(ReasonBadValue, "%s must be a non-empty string", field)
+		c, ok := CanonUUID(v)
+		if !ok {
+			return r, refuse(ReasonBadValue, "%s must be a uuid (32 hex digits, with or without dashes), not %q", field, v)
 		}
+		v = c
 		p := map[string]*string{"S0": &h.S0, "B": &h.B, "W": &h.W}[field]
-		if *p == v {
+		if SameUUID(*p, v) {
 			return r, nil // recorded: done
 		}
 		if *p != "" {
@@ -409,9 +423,11 @@ func Settle(s *Store, lock *Lock, facts Facts, s1 string) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	if !clean(s1) {
-		return r, refuse(ReasonBadValue, "S1 must be a non-empty string")
+	s1c, ok := CanonUUID(s1)
+	if !ok {
+		return r, refuse(ReasonBadValue, "S1 must be a uuid (32 hex digits, with or without dashes), not %q", s1)
 	}
+	s1 = s1c
 	if r.H.State != StateRelaid {
 		return r, refuse(ReasonNotAccepted, "settle is m12b: the file reads %s", r.H.State)
 	}
@@ -421,7 +437,7 @@ func Settle(s *Store, lock *Lock, facts Facts, s1 string) (*Reading, error) {
 	if err := bindState(facts, r.H, filepath.Dir(s.P.State)); err != nil {
 		return r, err
 	}
-	if r.H.S1 != "" && r.H.S1 != s1 {
+	if r.H.S1 != "" && !SameUUID(r.H.S1, s1) {
 		return r, refuse(ReasonBadValue, "S1 is recorded as %q", r.H.S1)
 	}
 	final, seq := r.H.Clone(), r.Seq

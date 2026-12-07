@@ -63,7 +63,7 @@ func TestRestoreHandoffBindsTheStateToW(t *testing.T) {
 	}
 	// the home copy records S, which is W's uuid after m17
 	m := NewMemFS()
-	m.Put(probeThird, mustEncode(t, File{Host: me, State: StateHome, Token: 4, Layout: LayoutSubvol, S: "w-uuid"}, 9))
+	m.Put(probeThird, mustEncode(t, File{Host: me, State: StateHome, Token: 4, Layout: LayoutSubvol, S: "0a0a0a0a-0000-4000-8000-00000000000a"}, 9))
 	if _, err := RestoreHandoff(restoreStore(m), tl, okRestoreFacts()); err != nil {
 		t.Errorf("a home copy that records S = W: %v", err)
 	}

@@ -30,7 +30,7 @@ func newVerbEnv(t *testing.T) *verbEnv {
 	}
 	e.s = &Store{FS: OSFS{}, P: RolePaths(e.dir), Me: me, LockFile: tlPath}
 	e.f = okFacts()
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	return e
 }
 
@@ -69,8 +69,8 @@ func (e *verbEnv) set(field, v string) error {
 func (e *verbEnv) building() {
 	e.t.Helper()
 	e.moving()
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
-	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"B", `"b-uuid"`}, {"keys", `{"k":"d"}`}} {
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
+	for _, kv := range [][2]string{{"S0", `"5050505a-0000-4000-8000-0000000000a0"`}, {"B", `"0b0b0b0b-0000-4000-8000-00000000000b"`}, {"keys", `{"k":"d"}`}} {
 		if err := e.set(kv[0], kv[1]); err != nil {
 			e.t.Fatal(kv[0], err)
 		}
@@ -87,10 +87,10 @@ func (e *verbEnv) building() {
 func (e *verbEnv) frozen() {
 	e.t.Helper()
 	e.building()
-	if err := e.set("W", `"w-uuid"`); err != nil {
+	if err := e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`); err != nil {
 		e.t.Fatal(err)
 	}
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 }
 
 // committed is m12: relaid(e) with c3_pending set, the third copy still the one made in B.
@@ -107,7 +107,7 @@ func (e *verbEnv) third() string { return filepath.Join(e.state, StateCopyName) 
 // settle is m12b's verb, W mounted at the state directory.
 func (e *verbEnv) settle() error {
 	e.s.P.State = e.third()
-	_, err := Settle(e.s, tl, e.f, "s1-uuid")
+	_, err := Settle(e.s, tl, e.f, "5151515a-0000-4000-8000-0000000000a1")
 	return err
 }
 
@@ -197,8 +197,8 @@ func TestSetFieldAndCommit(t *testing.T) {
 	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
 		t.Errorf("commit with nothing recorded: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
-	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"B", `"b-uuid"`}, {"keys", `{"k":"d"}`}} {
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
+	for _, kv := range [][2]string{{"S0", `"5050505a-0000-4000-8000-0000000000a0"`}, {"B", `"0b0b0b0b-0000-4000-8000-00000000000b"`}, {"keys", `{"k":"d"}`}} {
 		if err := e.set(kv[0], kv[1]); err != nil {
 			t.Fatal(kv[0], err)
 		}
@@ -206,18 +206,18 @@ func TestSetFieldAndCommit(t *testing.T) {
 	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
 		t.Errorf("commit without W: %v", err)
 	}
-	if err := e.set("W", `"w-uuid"`); err != nil {
+	if err := e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`); err != nil {
 		t.Fatal(err)
 	}
 	// recorded once: the same value again is done, another is refused
-	if err := e.set("W", `"w-uuid"`); err != nil {
+	if err := e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`); err != nil {
 		t.Errorf("the same W again: %v", err)
 	}
 	if err := e.set("W", `"other"`); err == nil {
 		t.Error("W was overwritten")
 	}
 	r, err := Commit(e.s, tl, e.f)
-	if err != nil || r.H.State != StateRelaid || r.H.Layout != LayoutSubvol || r.H.W != "w-uuid" || r.H.S0 != "s0-uuid" || r.H.Keys["k"] != "d" || !r.H.C3Pending {
+	if err != nil || r.H.State != StateRelaid || r.H.Layout != LayoutSubvol || r.H.W != "0a0a0a0a-0000-4000-8000-00000000000a" || r.H.S0 != "5050505a-0000-4000-8000-0000000000a0" || r.H.Keys["k"] != "d" || !r.H.C3Pending {
 		t.Fatalf("commit: %+v %v", r.H, err)
 	}
 	if err := e.set("S0", `"x"`); err == nil {
@@ -238,7 +238,7 @@ func TestMoveTail(t *testing.T) {
 		t.Fatalf("finish with nothing pending: %v", err)
 	}
 	h := e.file()
-	if h.State != StateHome || h.Layout != LayoutSubvol || h.S != "w-uuid" || h.AsideID != "aside-1" || strings.Join(h.Snapshots, ",") != "s0,s1,s2,s3" || h.W != "" || h.Names != nil || h.WPath != "" || h.Keys != nil {
+	if h.State != StateHome || h.Layout != LayoutSubvol || h.S != "0a0a0a0a-0000-4000-8000-00000000000a" || h.AsideID != "aside-1" || strings.Join(h.Snapshots, ",") != "s0,s1,s2,s3" || h.W != "" || h.Names != nil || h.WPath != "" || h.Keys != nil {
 		t.Fatalf("finish: %+v", h)
 	}
 	// m15's fields, in relaid
@@ -303,9 +303,9 @@ func TestUnmove(t *testing.T) {
 		t.Fatalf("unmove-begin on a host that never moved: %v", err)
 	}
 	e.moving()
-	e.set("W", `"w-uuid"`)
+	e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`)
 	r, err := UnmoveBegin(e.s, tl, e.f)
-	if err != nil || r.H.State != StateUnmoving || r.H.W != "w-uuid" || r.H.AsideID != "aside-1" {
+	if err != nil || r.H.State != StateUnmoving || r.H.W != "0a0a0a0a-0000-4000-8000-00000000000a" || r.H.AsideID != "aside-1" {
 		t.Fatalf("%+v %v", r.H, err)
 	}
 	seq := e.s.Read().Seq
@@ -334,9 +334,9 @@ func TestUnmove(t *testing.T) {
 func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 	e := newVerbEnv(t)
 	e.moving()
-	e.set("B", `"b-uuid"`)
-	e.set("S0", `"s0-uuid"`)
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
+	e.set("B", `"0b0b0b0b-0000-4000-8000-00000000000b"`)
+	e.set("S0", `"5050505a-0000-4000-8000-0000000000a0"`)
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
 	// refusals
 	e.f.at = SubvolInfo{UUID: "someone-else"}
 	if err := WriteClaim(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonIdentity {
@@ -350,7 +350,7 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 		t.Errorf("an unreadable identity: %v", err)
 	}
 	e.f.atErr = nil
-	e.f.at = SubvolInfo{UUID: "b-uuid"}
+	e.f.at = SubvolInfo{UUID: "0b0b0b0b-0000-4000-8000-00000000000b"}
 	if _, err := os.Stat(filepath.Join(e.state, ClaimFileName)); err == nil {
 		t.Fatal("a refused claim wrote")
 	}
@@ -393,8 +393,8 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 	if !e.s.Read().Healthy() {
 		t.Error("not healthy")
 	}
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
-	e.set("W", `"w-uuid"`) // deferred: the third copy stays behind
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
+	e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`) // deferred: the third copy stays behind
 	// a third copy is refused in states it is not made in
 	e2 := newVerbEnv(t)
 	e2.put(homeDirs(3))
@@ -405,7 +405,7 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 	if _, err := Commit(e.s, tl, e.f); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Settle(e.s, tl, e.f, "s1-uuid"); err != nil {
+	if _, err := Settle(e.s, tl, e.f, "5151515a-0000-4000-8000-0000000000a1"); err != nil {
 		t.Fatal(err)
 	}
 	e.f.claim = Claim{Site: me, Epoch: 3, Phase: "home"}
@@ -421,7 +421,7 @@ func TestClaimThirdCopyAndClaimCheck(t *testing.T) {
 	if err := ClaimCheck(e.s, e.f, e.state); RefusalReason(err) != ReasonIdentity {
 		t.Errorf("a directory that is not W: %v", err)
 	}
-	e.f.at = SubvolInfo{UUID: "w-uuid"}
+	e.f.at = SubvolInfo{UUID: "0a0a0a0a-0000-4000-8000-00000000000a"}
 	e.f.claim.Epoch = 4
 	if err := ClaimCheck(e.s, e.f, e.state); RefusalReason(err) != ReasonClaim {
 		t.Errorf("a claim at another epoch: %v", err)

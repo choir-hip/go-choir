@@ -82,7 +82,7 @@ func TestPendingIsNotOverwrittenBeforeItsAcknowledgement(t *testing.T) {
 func TestRecordedFieldsAreNotChanged(t *testing.T) {
 	e := newVerbEnv(t)
 	e.moving()
-	for _, c := range []struct{ field, a, b string }{{"S0", `"a"`, `"b"`}, {"B", `"b1"`, `"b2"`}, {"keys", `{"k":"1"}`, `{"k":"2"}`}, {"W", `"w-uuid"`, `"b"`}} {
+	for _, c := range []struct{ field, a, b string }{{"S0", `"aaaaaaaa-0000-4000-8000-000000000001"`, `"aaaaaaaa-0000-4000-8000-000000000002"`}, {"B", `"bbbbbbbb-0000-4000-8000-000000000001"`, `"bbbbbbbb-0000-4000-8000-000000000002"`}, {"keys", `{"k":"1"}`, `{"k":"2"}`}, {"W", `"0a0a0a0a-0000-4000-8000-00000000000a"`, `"0a0a0a0a-0000-4000-8000-00000000000c"`}} {
 		if err := e.set(c.field, c.a); err != nil {
 			t.Fatal(c.field, err)
 		}
@@ -98,7 +98,7 @@ func TestRecordedFieldsAreNotChanged(t *testing.T) {
 func TestClaimRefusesAnUnreadableExistingClaim(t *testing.T) {
 	e := newVerbEnv(t)
 	e.moving()
-	e.set("W", `"w-uuid"`)
+	e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`)
 	os.WriteFile(filepath.Join(e.state, ClaimFileName), []byte("not json"), 0o644)
 	if err := WriteClaim(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonClaim {
 		t.Fatalf("an unparsable claim was replaced: %v", err)
@@ -111,7 +111,7 @@ func TestClaimRefusesAnUnreadableExistingClaim(t *testing.T) {
 func TestThirdCopyNeedsTheClaim(t *testing.T) {
 	e := newVerbEnv(t)
 	e.moving()
-	e.set("W", `"w-uuid"`)
+	e.set("W", `"0a0a0a0a-0000-4000-8000-00000000000a"`)
 	if err := WriteThirdCopy(e.s, tl, e.f, e.state); RefusalReason(err) != ReasonClaim {
 		t.Fatalf("a third copy with no claim in W: %v", err)
 	}

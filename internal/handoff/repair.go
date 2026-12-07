@@ -150,7 +150,7 @@ func RestoreHandoff(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if m.Place == "" {
 		return r, refuse(ReasonNotMounted, "the state subvolume is mounted nowhere: it is mounted by the gate, never by this repair")
 	}
-	if m.MountedUUID != m.WUUID || s.P.State != filepath.Join(m.Place, StateCopyName) {
+	if !SameUUID(m.MountedUUID, m.WUUID) || s.P.State != filepath.Join(m.Place, StateCopyName) {
 		return r, refuse(ReasonNotW, "the copy is read from %s, where subvolume %q is mounted; W is %q", s.P.State, m.MountedUUID, m.WUUID)
 	}
 	if !m.MountRW || m.SubvolReadOnly || m.Received {
@@ -185,7 +185,7 @@ func RestoreHandoff(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if c.State == StateHome {
 		id = c.S
 	}
-	if id == "" || id != m.WUUID {
+	if id == "" || !SameUUID(id, m.WUUID) {
 		return r, refuse(ReasonIdentity, "the copy records subvolume %q, W is %q", id, m.WUUID)
 	}
 	if hint := tornHint(r); hint > third.Seq {
