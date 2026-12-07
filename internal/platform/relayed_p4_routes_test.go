@@ -139,3 +139,36 @@ func TestTheKeyEscrowUploadIsRelayedForPutUnderTheBearerAndTheSiteFence(t *testi
 		}
 	}
 }
+
+// HEAD on a chunk is "is this chunk already held" (snapshot/http_chunks.go:78).
+// It refreshes the chunk's mtime (the GC's grace window), so the handler asks
+// the append scope (file_cas_http.go:34-39): a claim is a write.
+func TestTheChunkProbeIsRelayedForHeadUnderTheBearerAndTheSiteFence(t *testing.T) {
+	r := newSiteARig(t)
+	digest := strings.Repeat("c", 64)
+	path := "/internal/computers/files/chunks/" + digest + "?computer_id=" + r.f.computerID
+	otherPath := "/internal/computers/files/chunks/" + digest + "?computer_id=computer-other"
+
+	// The placed computer: the service answers, the chunk is not held (404).
+	if code, body := r.call(t, "site-a", "HEAD", path, r.token, nil); code != http.StatusNotFound || doorRefused(body) {
+		t.Errorf("HEAD by the placed computer: %d %s, want the service's 404", code, body)
+	}
+	if code, body := r.call(t, "site-a", "HEAD", path, "", nil); code != http.StatusForbidden || doorRefused(body) {
+		t.Errorf("no capability: %d %s, want the handler's 403", code, body)
+	}
+	if code, _ := r.call(t, "site-b", "HEAD", path, r.token, nil); code != http.StatusForbidden {
+		t.Errorf("site-b with site-a's capability: %d, want 403", code)
+	}
+	if code, body := r.call(t, "site-a", "HEAD", otherPath, r.token, nil); code != http.StatusForbidden || doorRefused(body) {
+		t.Errorf("a probe naming another computer: %d %s, want the handler's 403", code, body)
+	}
+	// Writes of a chunk, as before.
+	if code, body := r.call(t, "site-a", "PUT", path, "", []byte("x")); code != http.StatusForbidden || doorRefused(body) {
+		t.Errorf("PUT without a capability: %d %s, want the handler's 403", code, body)
+	}
+	for _, m := range []string{"POST", "DELETE"} {
+		if code, body := r.call(t, "site-a", m, path, r.token, nil); code != http.StatusForbidden || !doorRefused(body) {
+			t.Errorf("%s: %d %s, want the door's refusal", m, code, body)
+		}
+	}
+}
