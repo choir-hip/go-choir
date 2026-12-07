@@ -93,7 +93,11 @@ func (h *Handler) HandleKeyEscrow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input keyEscrowPutRequest
-	if !decodeKeyEscrowJSON(r, &input) {
+	ok, refused := decodeKeyEscrowJSONCapped(w, r, &input, maxKeyEscrowBody)
+	if refused {
+		return
+	}
+	if !ok {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid escrow record"})
 		return
 	}
@@ -376,10 +380,42 @@ func internalKeyEscrowCaller(r *http.Request) bool {
 	return trustedInternalCaller(r)
 }
 
+// maxKeyEscrowBody bounds what the escrow upload and the key delivery read
+// before they authorize (the computer a capability is for is named in the
+// body). The bound is the record's size, fixed by its sender: the escrow upload
+// is one keyescrow.SealDEK wrap, and SealDEK refuses any DEK but 32 bytes
+// (keyescrow/keyescrow.go:83-86), so the record is well under a KiB; the
+// delivery request is a computer id, a commitment and a 32-byte recipient key.
+const maxKeyEscrowBody = 64 << 10
+
+// decodeKeyEscrowJSON reads a JSON body without a bound of its own (the
+// operator's unwrap routes, unchanged; a relayed call is bounded by the door).
 func decodeKeyEscrowJSON(r *http.Request, target any) bool {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target) == nil && decoder.Decode(&struct{}{}) == io.EOF
+}
+
+// decodeKeyEscrowJSONCapped is decodeKeyEscrowJSON bounded to n bytes. A body
+// over n is refused with a typed 413 naming the cap (refused is true and the
+// answer is written); any other failure is ok == false for the caller's 400.
+func decodeKeyEscrowJSONCapped(w http.ResponseWriter, r *http.Request, target any, n int64) (ok, refused bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, n)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(target)
+	if err == nil {
+		err = decoder.Decode(&struct{}{})
+		if err == io.EOF {
+			return true, false
+		}
+	}
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: fmt.Sprintf("request body is over %d bytes", n)})
+		return false, true
+	}
+	return false, false
 }
 
 func keyUnwrapActionFromPath(path string) (requestID, action string) {

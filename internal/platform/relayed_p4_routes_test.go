@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -234,5 +236,82 @@ func TestTheChunkProbeIsRelayedForHeadUnderTheBearerAndTheSiteFence(t *testing.T
 		if code, body := r.call(t, "site-a", m, path, r.token, nil); code != http.StatusForbidden || !doorRefused(body) {
 			t.Errorf("%s: %d %s, want the door's refusal", m, code, body)
 		}
+	}
+}
+
+// The escrow body is bounded by the handler (maxKeyEscrowBody), not by the
+// relay's cap (hundreds of MiB), before anything is authorized: an oversize
+// body from a bound guest and from an unbound one is read no further than the
+// cap and refused.
+type countingReader struct{ n *int }
+
+func (c countingReader) Read(p []byte) (int, error) {
+	if *c.n >= 8<<20 {
+		return 0, io.EOF
+	}
+	*c.n += len(p)
+	for i := range p {
+		p[i] = ' '
+	}
+	return len(p), nil
+}
+
+func TestTheKeyEscrowBodyIsBoundedBeforeAnyAuthorization(t *testing.T) {
+	r := newSiteARig(t)
+	f := r.f
+	prefix := `{"computer_id":"` + f.computerID + `","protector":"custodian","key_digest":"x","wrapped_key":"`
+	for _, c := range []struct {
+		what  string
+		token string
+	}{{"a bound guest", r.token}, {"an unbound caller", ""}} {
+		read := 0
+		body := io.MultiReader(strings.NewReader(prefix), countingReader{&read})
+		req := httptest.NewRequest(http.MethodPut, "/internal/computers/keys/escrow", body)
+		req.RemoteAddr = "172.16.0.2:40000"
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		w := httptest.NewRecorder()
+		escrowPrivate, _, err := keyescrow.GenerateKeyPair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.handler.ConfigureKeyEscrow(escrowPrivate, ""); err != nil {
+			t.Fatal(err)
+		}
+		f.handler.HandleKeyEscrow(w, req)
+		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "65536") {
+			t.Errorf("%s: %d %s, want a typed 413 naming the cap", c.what, w.Code, w.Body.String())
+		}
+		if read > maxKeyEscrowBody+(64<<10) {
+			t.Errorf("%s: the handler read %d bytes of an endless body, want about %d", c.what, read, maxKeyEscrowBody)
+		}
+	}
+}
+
+// Key delivery shares the bound: an authorized request over the cap is a typed
+// 413, and nothing is delivered.
+func TestTheKeyDeliveryBodyIsBoundedAndTheRefusalIsTyped(t *testing.T) {
+	r := newSiteARig(t)
+	f := r.f
+	escrowPrivate, _, err := keyescrow.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.handler.ConfigureKeyEscrow(escrowPrivate, ""); err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	prefix := `{"computer_id":"` + f.computerID + `","request_commitment":"c","recipient_public_key":"`
+	req := httptest.NewRequest(http.MethodPost, "/internal/computers/keys/realization-delivery", io.MultiReader(strings.NewReader(prefix), countingReader{&read}))
+	req.RemoteAddr = "172.16.0.2:40000"
+	req.Header.Set("Authorization", "Bearer "+r.token)
+	w := httptest.NewRecorder()
+	f.handler.HandleRealizationKeyDelivery(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "65536") {
+		t.Fatalf("%d %s, want a typed 413 naming the cap", w.Code, w.Body.String())
+	}
+	if read > maxKeyEscrowBody+(64<<10) {
+		t.Errorf("read %d bytes of an endless body", read)
 	}
 }

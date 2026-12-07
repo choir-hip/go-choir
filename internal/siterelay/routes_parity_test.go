@@ -402,3 +402,44 @@ func TestABareBaseLiteralIsNotCoveredByTheRowsUnderIt(t *testing.T) {
 		t.Error("the listed base is not covered")
 	}
 }
+
+// A row relays the methods the guest uses on it and no others: the row's
+// method set equals the union of the table's methods for the paths it matches.
+// A method the handler never answers is no case for a guest, and was a way to
+// reach a handler's 405 path (or, once, a decode before its authorization).
+func TestEveryRowRelaysExactlyTheMethodsTheTableUses(t *testing.T) {
+	for service, rows := range relayedRoutes {
+		for _, r := range rows {
+			want := map[string]bool{}
+			for _, c := range guestCalls {
+				if c.service != service || c.closed != "" {
+					continue
+				}
+				p := concretePath(c.path)
+				if (strings.HasSuffix(r.path, "/") && strings.HasPrefix(p, r.path) && len(p) > len(r.path)) || p == r.path {
+					for _, m := range strings.Fields(c.methods) {
+						want[m] = true
+					}
+				}
+			}
+			got := map[string]bool{}
+			for _, m := range strings.Fields(r.methods) {
+				got[m] = true
+			}
+			if len(want) == 0 {
+				t.Errorf("%d %s %s: the table has no guest call for this row", service, r.methods, r.path)
+				continue
+			}
+			for m := range got {
+				if !want[m] {
+					t.Errorf("%d %s: the row relays %s and no guest call in the table uses it", service, r.path, m)
+				}
+			}
+			for m := range want {
+				if !got[m] {
+					t.Errorf("%d %s: the table uses %s and the row does not relay it", service, r.path, m)
+				}
+			}
+		}
+	}
+}
