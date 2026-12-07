@@ -279,6 +279,27 @@ design says every refusal is "exit 3, nothing changed"; the repairs' refusals ar
 given their own numbers 30 to 52 so a caller can tell them apart, and any other
 refusal stays 3.
 
+## The places the tool reads (flags and variables)
+
+The system facts (`init-home`'s `inplace`, `points`, the mount table; `restore-handoff`'s state mount) read these
+places, each settable, each defaulting to exactly the production path, so a test points every one at a scratch tree
+and reads nothing of the host's. A flag before the verb or after it, else the variable, else the default:
+
+| Flag | Variable | Default |
+| --- | --- | --- |
+| `--host` | `CHOIR_HANDOFF_HOST` | none (required) |
+| `--role-dir` (the copies, the left marker) | `CHOIR_HANDOFF_ROLE_DIR` | `/var/lib/choir-role` |
+| `--lock-file` | `CHOIR_HANDOFF_LOCK_FILE` | `/var/lib/go-choir/ci-gate-floor.lock` |
+| `--state-dir` (where W is mounted, for the third copy) | `CHOIR_HANDOFF_STATE_DIR` | none |
+| `--go-choir` (the trees, single-file records and record names live under it) | `CHOIR_HANDOFF_GO_CHOIR` | `/var/lib/go-choir` |
+| `--pgdata` (a tree) | `CHOIR_HANDOFF_PGDATA` | `/var/lib/postgresql/17` |
+| `--state-place` (init-home, restore-handoff) | `CHOIR_HANDOFF_STATE_PLACE` | `/var/lib/choir-state` |
+| `--w-path` (init-home, restore-handoff) | `CHOIR_HANDOFF_W_PATH` | none |
+| `--mountinfo` | `CHOIR_HANDOFF_MOUNTINFO` | `/proc/self/mountinfo` |
+
+Not settable, on purpose: `/proc/locks`, which the lock proof reads (the kernel's own table is the right one for a
+lock on any file).
+
 ## When a repair refuses `unreadable-copy`
 
 A root copy is torn and its bytes could not even be read, so the repair keeps nothing aside and replaces nothing.

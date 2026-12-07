@@ -89,15 +89,16 @@ var refusalCodes = map[string]int{
 
 type deps struct {
 	fs    handoff.FS
-	facts func(wPath, statePlace, roleDir string) handoff.Facts
+	facts func(wPath, statePlace, roleDir string, roots handoff.Roots) handoff.Facts
 }
 
 func defaultDeps() deps {
 	return deps{
 		fs: handoff.OSFS{},
-		facts: func(wPath, statePlace, roleDir string) handoff.Facts {
-			f := handoff.DefaultSystemFacts()
-			f.WPath, f.StatePlace, f.RoleDir = wPath, statePlace, roleDir
+		facts: func(wPath, statePlace, roleDir string, roots handoff.Roots) handoff.Facts {
+			roots.StatePlace = statePlace
+			f := handoff.NewSystemFacts(roots)
+			f.WPath, f.RoleDir = wPath, roleDir
 			return f
 		},
 	}
@@ -112,6 +113,12 @@ type common struct {
 	stateDir string
 	lockFile string
 	lockWait time.Duration
+	// the places the system facts read (empty: the production default)
+	goChoir, pgData, mountInfo, statePlace, wPath string
+}
+
+func (c *common) roots() handoff.Roots {
+	return handoff.Roots{GoChoir: c.goChoir, PGData: c.pgData, MountInfo: c.mountInfo}
 }
 
 func envOr(name, def string) string {
@@ -125,7 +132,9 @@ func envOr(name, def string) string {
 // (the program that calls it passes no --host), then the flags before the verb, then the verb's own flags.
 func newCommon() common {
 	return common{lockHeld: -1, host: os.Getenv("CHOIR_HANDOFF_HOST"), roleDir: envOr("CHOIR_HANDOFF_ROLE_DIR", handoff.DefaultRoleDir),
-		stateDir: os.Getenv("CHOIR_HANDOFF_STATE_DIR"), lockFile: envOr("CHOIR_HANDOFF_LOCK_FILE", handoff.DefaultLockPath), lockWait: 30 * time.Second}
+		stateDir: os.Getenv("CHOIR_HANDOFF_STATE_DIR"), lockFile: envOr("CHOIR_HANDOFF_LOCK_FILE", handoff.DefaultLockPath), lockWait: 30 * time.Second,
+		goChoir: os.Getenv("CHOIR_HANDOFF_GO_CHOIR"), pgData: os.Getenv("CHOIR_HANDOFF_PGDATA"), mountInfo: os.Getenv("CHOIR_HANDOFF_MOUNTINFO"),
+		statePlace: envOr("CHOIR_HANDOFF_STATE_PLACE", handoff.DefaultStatePlace), wPath: os.Getenv("CHOIR_HANDOFF_W_PATH")}
 }
 
 func (c *common) register(fs *flag.FlagSet, withStateDir bool) {
@@ -135,6 +144,9 @@ func (c *common) register(fs *flag.FlagSet, withStateDir bool) {
 		fs.StringVar(&c.stateDir, "state-dir", c.stateDir, "the directory where W is mounted: the copy inside the state there is reported (status) or rewritten by every write (it must then be W itself) (CHOIR_HANDOFF_STATE_DIR)")
 	}
 	fs.StringVar(&c.lockFile, "lock-file", c.lockFile, "the host's change lock (the deploy wrapper's gate-floor lock) (CHOIR_HANDOFF_LOCK_FILE)")
+	fs.StringVar(&c.goChoir, "go-choir", c.goChoir, "the go-choir state root the trees and records live under (CHOIR_HANDOFF_GO_CHOIR; default "+handoff.DefaultGoChoir+")")
+	fs.StringVar(&c.pgData, "pgdata", c.pgData, "the PostgreSQL data directory, a tree (CHOIR_HANDOFF_PGDATA; default "+handoff.DefaultPGData+")")
+	fs.StringVar(&c.mountInfo, "mountinfo", c.mountInfo, "the mount table (CHOIR_HANDOFF_MOUNTINFO; default "+handoff.DefaultMountInfo+")")
 	fs.DurationVar(&c.lockWait, "lock-wait", c.lockWait, "how long init-home and restore-handoff wait for the host lock when --lock-held is not given")
 }
 
@@ -159,6 +171,10 @@ func usage(w io.Writer) {
     (FIELD: S0 B keys W extra_snaps pending ack; m1 has no write in the tables and is refused; commit and unmove-begin write the root
     copies only and set c3_pending; settle is m12b's write: the third copy into --state-dir first, then the roots with pending cleared and S1)
   host, role dir, lock file and state dir default from CHOIR_HANDOFF_HOST, _ROLE_DIR, _LOCK_FILE, _STATE_DIR.
+  the places the system facts read (all default to the production paths; a test sets every one, so nothing of the host is read):
+    --go-choir / CHOIR_HANDOFF_GO_CHOIR (/var/lib/go-choir), --pgdata / CHOIR_HANDOFF_PGDATA (/var/lib/postgresql/17),
+    --state-place / CHOIR_HANDOFF_STATE_PLACE (/var/lib/choir-state), --w-path / CHOIR_HANDOFF_W_PATH (no default),
+    --mountinfo / CHOIR_HANDOFF_MOUNTINFO (/proc/self/mountinfo); the role dir (--role-dir) is the left marker's place.
 
 exit codes: 0 done (status: the file is readable; --require-healthy: and every copy whole); 2 usage; 3 refused or failed before any write, nothing changed;
   4 failed after the first durable write; 6 the host lock was not taken in time;
@@ -202,6 +218,16 @@ func globals(args []string, c *common, stderr io.Writer) ([]string, bool) {
 			c.stateDir = val
 		case "lock-file":
 			c.lockFile = val
+		case "go-choir":
+			c.goChoir = val
+		case "pgdata":
+			c.pgData = val
+		case "mountinfo":
+			c.mountInfo = val
+		case "state-place":
+			c.statePlace = val
+		case "w-path":
+			c.wPath = val
 		case "lock-wait":
 			d, err := time.ParseDuration(val)
 			if err != nil {
@@ -288,7 +314,7 @@ func runVerb(verb string, args []string, c common, stdout, stderr io.Writer, d d
 		}
 	}
 	st := c.store(d)
-	facts := d.facts("", "", c.roleDir)
+	facts := d.facts("", "", c.roleDir, c.roots())
 	if verb == "claim-check" { // a read: no lock
 		err := handoff.ClaimCheck(st, facts, pos[0])
 		return finish(err, stdout, stderr, verb, nil)
@@ -541,8 +567,8 @@ func runInit(args []string, c common, stdout, stderr io.Writer, d deps) int {
 	fs.SetOutput(stderr)
 	c.register(fs, false)
 	epoch := fs.Int64("epoch", 0, "e: the epoch of home(e), at least 1; required")
-	wPath := fs.String("w-path", "", "the state subvolume's fixed name under the file system's top level; required")
-	place := fs.String("state-place", "/var/lib/choir-state", "the state's place: nothing may be mounted there")
+	wPath := fs.String("w-path", c.wPath, "the state subvolume's fixed name under the file system's top level; required (CHOIR_HANDOFF_W_PATH)")
+	place := fs.String("state-place", c.statePlace, "the state's place: nothing may be mounted there (CHOIR_HANDOFF_STATE_PLACE)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -551,7 +577,7 @@ func runInit(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		return exitUsage
 	}
 	return withLock(&c, stderr, func(l *handoff.Lock) int {
-		r, err := handoff.InitHome(c.store(d), l, d.facts(*wPath, *place, c.roleDir), *epoch)
+		r, err := handoff.InitHome(c.store(d), l, d.facts(*wPath, *place, c.roleDir, c.roots()), *epoch)
 		return finish(err, stdout, stderr, "init-home", r)
 	})
 }
@@ -560,8 +586,8 @@ func runRestore(args []string, c common, stdout, stderr io.Writer, d deps) int {
 	fs := flag.NewFlagSet("restore-handoff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.register(fs, false)
-	wPath := fs.String("w-path", "", "the state subvolume's fixed name under the file system's top level; required")
-	place := fs.String("state-place", "/var/lib/choir-state", "the state's place: where W is mounted by the gate; the repair refuses unless the mount table and the subvolume's identity say that mount is the subvolume at --w-path")
+	wPath := fs.String("w-path", c.wPath, "the state subvolume's fixed name under the file system's top level; required (CHOIR_HANDOFF_W_PATH)")
+	place := fs.String("state-place", c.statePlace, "the state's place (CHOIR_HANDOFF_STATE_PLACE): where W is mounted by the gate; the repair refuses unless the mount table and the subvolume's identity say that mount is the subvolume at --w-path")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -571,7 +597,7 @@ func runRestore(args []string, c common, stdout, stderr io.Writer, d deps) int {
 	}
 	c.stateDir = *place
 	return withLock(&c, stderr, func(l *handoff.Lock) int {
-		r, err := handoff.RestoreHandoff(c.store(d), l, d.facts(*wPath, *place, c.roleDir))
+		r, err := handoff.RestoreHandoff(c.store(d), l, d.facts(*wPath, *place, c.roleDir, c.roots()))
 		return finish(err, stdout, stderr, "restore-handoff", r)
 	})
 }

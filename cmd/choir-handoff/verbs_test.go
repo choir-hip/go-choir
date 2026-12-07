@@ -343,3 +343,32 @@ func TestUnmoveBeginWithALoneHomeRootIsOwnerRepair(t *testing.T) {
 		}
 	}
 }
+
+// the real system facts, pointed at a scratch tree by the environment, read nothing of the host's: whatever the
+// answer on this platform, no production path is named in it
+func TestRealFactsReadOnlyTheEnvironmentsRoots(t *testing.T) {
+	e := newEnv(t)
+	tmp := t.TempDir()
+	mi := filepath.Join(tmp, "mountinfo")
+	os.WriteFile(mi, nil, 0o644)
+	t.Setenv("CHOIR_HANDOFF_GO_CHOIR", filepath.Join(tmp, "gc"))
+	t.Setenv("CHOIR_HANDOFF_PGDATA", filepath.Join(tmp, "pg"))
+	t.Setenv("CHOIR_HANDOFF_STATE_PLACE", filepath.Join(tmp, "place"))
+	t.Setenv("CHOIR_HANDOFF_W_PATH", filepath.Join(tmp, "w"))
+	t.Setenv("CHOIR_HANDOFF_MOUNTINFO", mi)
+	fd, release := e.heldLock(t)
+	defer release()
+	for _, args := range [][]string{{"init-home", "--epoch", "3"}, {"restore-handoff"}} {
+		_, out, errs := do(t, defaultDeps(), append([]string{"--lock-held", strconv.Itoa(fd)}, e.vargs(0, args[0], args[1:]...)...))
+		t.Logf("%v: %s%s", args, out, errs)
+		for _, bad := range []string{"/var/lib/", "/proc/"} {
+			if strings.Contains(out+errs, bad) {
+				t.Errorf("%v names %s: %s%s", args, bad, out, errs)
+			}
+		}
+	}
+	// the flags are the same set
+	if code, _, errs := do(t, defaultDeps(), e.vargs(fd, "init-home", "--epoch", "3", "--go-choir", filepath.Join(tmp, "gc"), "--pgdata", filepath.Join(tmp, "pg"), "--mountinfo", mi, "--state-place", filepath.Join(tmp, "place"), "--w-path", filepath.Join(tmp, "w"))); strings.Contains(errs, "/var/lib/") {
+		t.Errorf("flags: %d %s", code, errs)
+	}
+}

@@ -46,7 +46,7 @@ func (f facts) ClaimIn(string) (handoff.Claim, error) {
 func (f facts) LeftMarker() (int64, bool, error) { return 0, f.left, f.err }
 
 func testDeps(f facts) deps {
-	return deps{fs: handoff.OSFS{}, facts: func(w, place, r string) handoff.Facts { f.place = place; return f }}
+	return deps{fs: handoff.OSFS{}, facts: func(w, place, r string, _ handoff.Roots) handoff.Facts { f.place = place; return f }}
 }
 
 type env struct {

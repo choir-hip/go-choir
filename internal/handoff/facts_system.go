@@ -38,10 +38,38 @@ type SystemFacts struct {
 // the paths that the design leaves to the host module (see
 // docs/reference/HANDOFF-FILE.md, "What the design does not fix"): WPath and
 // the record names' places are the caller's to set.
-func DefaultSystemFacts() *SystemFacts {
-	gc := "/var/lib/go-choir"
+// The places the system facts read. An empty field is the production default, so a host that sets none reads
+// exactly the paths it always did; a test points every one at a scratch tree and so reads nothing of the host's.
+const (
+	DefaultGoChoir    = "/var/lib/go-choir"
+	DefaultPGData     = "/var/lib/postgresql/17"
+	DefaultStatePlace = "/var/lib/choir-state"
+	DefaultMountInfo  = "/proc/self/mountinfo"
+)
+
+// Roots are the settable places (flags and CHOIR_HANDOFF_* variables of choir-handoff).
+type Roots struct {
+	GoChoir    string // the go-choir state root: the trees, the single-file records and the two record names live under it
+	PGData     string // the PostgreSQL data directory (a tree)
+	StatePlace string // where W is mounted by the gate
+	MountInfo  string // the mount table
+}
+
+func or(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// DefaultSystemFacts reads the production places.
+func DefaultSystemFacts() *SystemFacts { return NewSystemFacts(Roots{}) }
+
+// NewSystemFacts is the facts for these roots (an empty one is the production default).
+func NewSystemFacts(r Roots) *SystemFacts {
+	gc := or(r.GoChoir, DefaultGoChoir)
 	trees := []string{
-		"/var/lib/postgresql/17",
+		or(r.PGData, DefaultPGData),
 		gc + "/platform-artifacts", gc + "/auth", gc + "/mail", gc + "/gateway", gc + "/front-importance",
 		gc + "/vm-state/receipts", gc + "/vm-state/cold-moves",
 	}
@@ -59,9 +87,9 @@ func DefaultSystemFacts() *SystemFacts {
 		RecordLinks: links,
 		AsideGlobs:  []string{gc + "/../.choir-aside-*", gc + "/.choir-aside-*"},
 		PointNames:  names,
-		StatePlace:  "/var/lib/choir-state",
+		StatePlace:  or(r.StatePlace, DefaultStatePlace),
 		RoleDir:     DefaultRoleDir,
-		MountInfo:   "/proc/self/mountinfo",
+		MountInfo:   or(r.MountInfo, DefaultMountInfo),
 	}
 }
 
