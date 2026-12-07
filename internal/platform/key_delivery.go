@@ -54,7 +54,11 @@ func (h *Handler) HandleRealizationKeyDelivery(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var input realizationKeyDeliveryRequest
-	if !decodeKeyEscrowJSON(r, &input) || strings.TrimSpace(input.ComputerID) == "" || strings.TrimSpace(input.RequestCommitment) == "" {
+	ok, refused := decodeKeyEscrowJSONCapped(w, r, &input, maxKeyEscrowBody)
+	if refused {
+		return
+	}
+	if !ok || strings.TrimSpace(input.ComputerID) == "" || strings.TrimSpace(input.RequestCommitment) == "" {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid delivery request"})
 		return
 	}
