@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 	"time"
 )
 
@@ -170,7 +172,7 @@ func (l *Lock) holds(lockFile string) error {
 // LockFromDescriptor proves that descriptor fd, inherited from the caller, is the host's lock held by the caller:
 // it is the lock file (by device and inode), someone holds that lock (a fresh open of the file cannot take it) and
 // the holder is THIS open file description (taking it again on fd succeeds only where fd already holds it). A bare
-// claim that "the lock is held" is not accepted. The returned Lock holds a duplicate of fd, which it closes when closed (fd itself stays the caller's).
+// claim that "the lock is held" is not accepted. The returned Lock holds a duplicate of fd, which it closes when closed (fd itself stays the caller's). The Lock holds its own reference to the open file description: the host lock is released when the caller's descriptor is closed too (at process exit).
 func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
 	if fd < 3 {
 		return nil, refuse(ReasonLockFD, "descriptor %d is not a lock descriptor", fd)
@@ -207,11 +209,10 @@ func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
 	}
 	// the Lock owns a duplicate of fd (the same open file description, so the same lock): closing or collecting it
 	// never closes the caller's descriptor number
-	nfd, err := syscall.Dup(fd)
+	nfd, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3) // close-on-exec from the start, no window
 	if err != nil {
 		return nil, refuse(ReasonLockFD, "descriptor %d cannot be duplicated: %v", fd, err)
 	}
-	syscall.CloseOnExec(nfd)
 	f := os.NewFile(uintptr(nfd), "lock-descriptor")
 	l := &Lock{f: f, path: lockFile}
 	l.self = l

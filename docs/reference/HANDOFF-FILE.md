@@ -300,6 +300,8 @@ and reads nothing of the host's. A flag before the verb or after it, else the va
 Not settable, on purpose: `/proc/locks`, which the lock proof reads (the kernel's own table is the right one for a
 lock on any file).
 
+The lock proof (`--lock-held FD`) leaves the caller's descriptor alone: the library's `Lock` holds its own close-on-exec duplicate of the open file description, so closing it (or a refusal) never closes the caller's number, and the host lock is released when the caller's descriptor is closed too (at process exit).
+
 ## Uuids
 
 One spelling inside the library: lowercase dashed 8-4-4-4-12, what `btrfs subvolume show` prints. The ioctl reader

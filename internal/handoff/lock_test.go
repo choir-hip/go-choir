@@ -259,3 +259,90 @@ func TestLockIsTheWrappers(t *testing.T) {
 		t.Fatalf("the library took a lock the wrapper's shell holds: %v", err)
 	}
 }
+
+// a refusal, and a Lock closed after success, leave the caller's descriptor open and the same file (no GC involved)
+func TestLockFromDescriptorLeavesTheCallersDescriptor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gate.lock")
+	held, err := AcquireLock(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	open := func(p string) *os.File {
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	same := func(name string, f *os.File, want syscall.Stat_t) {
+		t.Helper()
+		var got syscall.Stat_t
+		if err := syscall.Fstat(int(f.Fd()), &got); err != nil {
+			t.Errorf("%s: the caller's descriptor is closed: %v", name, err)
+			return
+		}
+		if got.Dev != want.Dev || got.Ino != want.Ino {
+			t.Errorf("%s: the caller's descriptor is another file now", name)
+		}
+	}
+	stat := func(f *os.File) (st syscall.Stat_t) { syscall.Fstat(int(f.Fd()), &st); return }
+
+	// not the lock file
+	other := open(filepath.Join(t.TempDir(), "other"))
+	defer other.Close()
+	if _, err := LockFromDescriptor(int(other.Fd()), path); RefusalReason(err) != ReasonLockFD {
+		t.Fatalf("another file: %v", err)
+	}
+	same("another file", other, stat(other))
+	// the lock file, nobody holds it through this descriptor (held elsewhere)
+	g := open(path)
+	defer g.Close()
+	if _, err := LockFromDescriptor(int(g.Fd()), path); RefusalReason(err) != ReasonLockFD {
+		t.Fatalf("held elsewhere: %v", err)
+	}
+	same("held elsewhere", g, stat(g))
+	// a lock file nobody holds
+	free := filepath.Join(t.TempDir(), "free.lock")
+	fr := open(free)
+	defer fr.Close()
+	if _, err := LockFromDescriptor(int(fr.Fd()), free); RefusalReason(err) != ReasonLockFD {
+		t.Fatalf("unheld: %v", err)
+	}
+	same("unheld", fr, stat(fr))
+	// the lock file cannot be opened
+	if _, err := LockFromDescriptor(int(fr.Fd()), filepath.Join(t.TempDir(), "missing")); RefusalReason(err) != ReasonLockFD {
+		t.Fatalf("missing: %v", err)
+	}
+	same("missing", fr, stat(fr))
+	// a descriptor that is not open, and one below 3
+	if _, err := LockFromDescriptor(9999, path); RefusalReason(err) != ReasonLockFD {
+		t.Fatalf("closed fd: %v", err)
+	}
+	if _, err := LockFromDescriptor(2, path); RefusalReason(err) != ReasonLockFD {
+		t.Fatalf("low fd: %v", err)
+	}
+	// success: the Lock's own descriptor is close-on-exec and closing it leaves the caller's open and the lock held
+	h2 := filepath.Join(t.TempDir(), "h2.lock")
+	owner, err := AcquireLock(h2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	of := owner.f
+	want := stat(of)
+	l, err := LockFromDescriptor(int(of.Fd()), h2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ce, err := l.CloseOnExec(); err != nil || !ce {
+		t.Errorf("the duplicate is not close-on-exec: %v %v", ce, err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	same("after Lock.Close", of, want)
+	if _, err := AcquireLock(h2, 0); !errors.Is(err, ErrLockBusy) {
+		t.Errorf("the lock was released by closing the duplicate: %v", err)
+	}
+}
