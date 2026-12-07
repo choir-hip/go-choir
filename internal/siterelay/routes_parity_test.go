@@ -1,0 +1,336 @@
+package siterelay
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The route parity test (station G2 of docs/design/the-paper-on-a-site-2026-12-07.md).
+// On 2026-12-06 the paper was moved to a site and published nothing for twenty
+// hours because four routes it calls were not on the allowlist, and nothing
+// connected "what a guest calls" to "what the door relays". The failure list:
+//
+//  1. every (method, route) a guest sends to a home service is in guestCalls,
+//     and is either relayed for that method or listed closed with its reason;
+//  2. a row listed closed that the door relays fails (the table cannot go
+//     stale in the safe direction either);
+//  3. a home route named in the code of a guest-side package (a string literal,
+//     or a types constant) that no row of the table names fails, whatever its
+//     method: the next route the pipeline needs is caught by this test and not
+//     by silence;
+//  4. a row names a service the door knows.
+//
+// What it cannot see: a path built at run time from parts (only the literal
+// pieces are read, and a prefix literal is covered by any row under it); the
+// method of a call (the table's methods are the author's reading of the call
+// site, checked against the door but not against the call); a guest package
+// that is not in guestPackages (the list is kept by hand); a route reached
+// through a base URL taken from configuration with no home prefix in the
+// literal.
+
+type guestCall struct {
+	service int
+	methods string // "GET POST"
+	path    string // "<x>" stands for one dynamic segment
+	closed  string // "" relayed; else why the door keeps it closed
+	// either marks a route another station is changing: the publication route
+	// (P1, P2) is closed today and opens in that lane; either accepts both.
+	either bool
+}
+
+func relayedCall(service int, methods, path string) guestCall {
+	return guestCall{service: service, methods: methods, path: path}
+}
+
+func closedCall(service int, methods, path, why string) guestCall {
+	return guestCall{service: service, methods: methods, path: path, closed: why}
+}
+
+const (
+	whySelfDev     = "self-development from a site is a named residual of docs/reference/COLD-MOVE.md (owner question 6 of the paper-on-a-site design)"
+	whyMirror      = "the capsule mirrors are ports 8088 and 8089, which the relay does not carry (a named residual of the runbook)"
+	whyHostDiag    = "a diagnostic the host triggers; no guest sends it to home"
+	whyP4P5        = "relayed by the P4/P5 station of the paper-on-a-site design"
+	whyPublication = "owned by the publication lane (P1, P2)"
+)
+
+var guestCalls = []guestCall{
+	// gateway
+	relayedCall(8084, "POST", "/provider/v1/inference"),
+	relayedCall(8084, "POST", "/provider/v1/judgments"),
+	relayedCall(8084, "POST", "/provider/v1/search"),
+	relayedCall(8084, "POST", "/provider/v1/source-api"),
+	relayedCall(8084, "POST", "/provider/v1/fetch"),
+	relayedCall(8084, "GET", "/provider/anthropic/grant"),
+	relayedCall(8084, "POST", "/provider/anthropic/v1/messages"),
+	relayedCall(8084, "POST", "/provider/anthropic/v1/messages/count_tokens"),
+	relayedCall(8084, "GET", "/provider/anthropic/v1/models"),
+	// corpusd: boot and running
+	relayedCall(8086, "POST", "/internal/computers/credentials/exchange"),
+	relayedCall(8086, "POST", "/internal/computers/credentials/consume"),
+	relayedCall(8086, "POST", "/internal/computers/credentials/renew"),
+	relayedCall(8086, "POST", "/internal/computers/keys/realization-delivery"),
+	relayedCall(8086, "GET", "/internal/computers/events/head"),
+	relayedCall(8086, "GET", "/internal/computers/events/payload"),
+	relayedCall(8086, "GET", "/internal/computers/events/replay"),
+	relayedCall(8086, "POST", "/internal/computers/events/append"),
+	relayedCall(8086, "POST", "/internal/computers/events/pin"),
+	relayedCall(8086, "GET", "/internal/computers/keys/escrow/status"),
+	relayedCall(8086, "GET", "/internal/computers/keys/escrow-public-key"),
+	closedCall(8086, "PUT", "/internal/computers/keys/escrow", whyP4P5),
+	relayedCall(8086, "GET PUT", "/internal/computers/files/root"),
+	relayedCall(8086, "GET", "/internal/computers/files/roots"),
+	relayedCall(8086, "GET PUT", "/internal/computers/files/chunks/<digest>"),
+	closedCall(8086, "HEAD", "/internal/computers/files/chunks/<digest>", whyP4P5),
+	closedCall(8086, "PUT", "/internal/computers/files/snapshot-root", whyP4P5),
+	relayedCall(8086, "GET POST", "/internal/computers/checkpoints"),
+	relayedCall(8086, "GET", "/internal/computers/checkpoints/list"),
+	relayedCall(8086, "POST", "/internal/computers/verifier-key/preflight"),
+	relayedCall(8086, "POST", "/internal/computers/route-projection-certificates"),
+	relayedCall(8086, "GET POST", "/internal/computers/self-development/mode"),
+	relayedCall(8086, "POST", "/internal/computers/self-development/consensus"),
+	relayedCall(8086, "POST", "/internal/computers/self-development/package-publish"),
+	relayedCall(8086, "GET", "/internal/computers/platform-updates/blob/<digest>"),
+	closedCall(8086, "POST", "/internal/computers/selfdev-builds", whySelfDev),
+	closedCall(8086, "GET", "/internal/computers/selfdev-builds/<job>", whySelfDev),
+	closedCall(8086, "POST", "/internal/computers/platform-updates/offer", whyHostDiag),
+	// corpusd: the platform routes a guest is bound to by (site, address)
+	relayedCall(8086, "POST", "/internal/platform/captures"),
+	relayedCall(8086, "GET", "/internal/platform/captures/<id>"),
+	relayedCall(8086, "GET", "/internal/platform/captures/bodies/<sha>"),
+	relayedCall(8086, "GET", "/internal/platform/captures/by-url"),
+	relayedCall(8086, "POST", "/internal/platform/captures/search"),
+	relayedCall(8086, "POST", "/internal/platform/captures/neighbours"),
+	relayedCall(8086, "POST", "/internal/platform/captures/page"),
+	relayedCall(8086, "POST", "/internal/platform/captures/near"),
+	relayedCall(8086, "POST", "/internal/platform/captures/edges"),
+	relayedCall(8086, "POST", "/internal/platform/captures/texts"),
+	relayedCall(8086, "GET", "/internal/platform/objects"),
+	relayedCall(8086, "POST", "/internal/platform/search-leads"),
+	relayedCall(8086, "POST", "/internal/platform/search-leads/by-capture"),
+	relayedCall(8086, "POST", "/internal/platform/search-leads/by-conversation"),
+	relayedCall(8086, "POST", "/internal/platform/search-leads/tried"),
+	relayedCall(8086, "GET", "/internal/platform/published/search"),
+	relayedCall(8086, "GET", "/internal/platform/published/ask"),
+	relayedCall(8086, "GET", "/internal/platform/publications/versions/<id>"),
+	relayedCall(8086, "GET", "/internal/platform/opeds"),
+	relayedCall(8086, "GET", "/internal/platform/notices"),
+	relayedCall(8086, "POST", "/internal/platform/oped-verdicts"),
+	relayedCall(8086, "POST", "/internal/platform/support-verdicts"),
+	relayedCall(8086, "POST", "/internal/platform/story-relations"),
+	relayedCall(8086, "POST", "/internal/platform/story-entities"),
+	relayedCall(8086, "POST", "/internal/platform/story-entities/candidates"),
+	// proxy
+	{service: 8082, methods: "POST", path: "/internal/platform/texture/publications", either: true, closed: whyPublication},
+	// vmctl
+	relayedCall(8083, "POST", "/internal/vmctl/computers/capsule-reservations"),
+	relayedCall(8083, "GET", "/internal/vmctl/computer-version-routes/resolve"),
+	closedCall(8083, "POST", "/internal/vmctl/computers/effective-release", whyP4P5),
+	closedCall(8083, "POST", "/internal/vmctl/computer-version-routes/apply-self-development", whySelfDev),
+	closedCall(8083, "POST", "/internal/vmctl/computer-version-routes/apply-platform-follow", whySelfDev),
+	closedCall(8083, "POST", "/internal/vmctl/computer-version-inputs/resolve", whySelfDev),
+	// maild
+	relayedCall(8087, "GET", "/api/email/messages/<ref>"),
+}
+
+func concretePath(p string) string {
+	for {
+		i := strings.Index(p, "<")
+		if i < 0 {
+			return p
+		}
+		j := strings.Index(p[i:], ">")
+		if j < 0 {
+			return p
+		}
+		p = p[:i] + "x" + p[i+j+1:]
+	}
+}
+
+func TestEveryGuestCallIsRelayedOrClosedWithAReason(t *testing.T) {
+	known := map[int]bool{}
+	for _, p := range Ports {
+		known[p] = true
+	}
+	for _, c := range guestCalls {
+		if !known[c.service] {
+			t.Errorf("%s: service %d is not one the door knows", c.path, c.service)
+		}
+		for _, m := range strings.Fields(c.methods) {
+			got := Allowed(c.service, m, concretePath(c.path))
+			switch {
+			case c.either:
+			case c.closed == "" && !got:
+				t.Errorf("a guest calls %d %s %s and the door does not relay it: relay it, or list it closed with its reason", c.service, m, c.path)
+			case c.closed != "" && got:
+				t.Errorf("%d %s %s is listed closed (%s) and the door relays it: update the table", c.service, m, c.path, c.closed)
+			}
+		}
+	}
+}
+
+// guestPackages are the packages (and single files) whose code runs in a
+// computer and calls a home service. Kept by hand: a new guest package is not
+// seen until it is added here.
+var guestPackages = []string{
+	"gatewayruntime", "search", "hostfetch", "capsule", "selfdev", "autoputer",
+	"computerevent", "snapshot", "researchtools", "agentcore", "hostbuild", "maildesk",
+	"vmctl/route_client.go", "vmctl/reported_release.go",
+}
+
+var homePrefixes = []string{"/internal/computers/", "/internal/platform/", "/internal/vmctl/", "/provider/", "/api/email/"}
+
+func isHomePath(s string) bool {
+	for _, p := range homePrefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// typesPaths reads every string constant of internal/types that names a home
+// route, by constant name.
+func typesPaths(t *testing.T, root string) map[string]string {
+	t.Helper()
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, filepath.Join(root, "types"), func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, pkg := range pkgs {
+		for _, f := range pkg.Files {
+			for _, d := range f.Decls {
+				gd, ok := d.(*ast.GenDecl)
+				if !ok || gd.Tok != token.CONST {
+					continue
+				}
+				for _, spec := range gd.Specs {
+					vs := spec.(*ast.ValueSpec)
+					for i, n := range vs.Names {
+						if i >= len(vs.Values) {
+							continue
+						}
+						lit, ok := vs.Values[i].(*ast.BasicLit)
+						if !ok || lit.Kind != token.STRING {
+							continue
+						}
+						if s, err := strconv.Unquote(lit.Value); err == nil && isHomePath(s) {
+							out[n.Name] = s
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// guestRouteNames returns every home route the guest packages name, with where.
+func guestRouteNames(t *testing.T, root string) map[string]string {
+	t.Helper()
+	consts := typesPaths(t, root)
+	found := map[string]string{}
+	visit := func(file string) {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := filepath.Rel(root, file)
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.BasicLit:
+				if x.Kind == token.STRING {
+					if s, err := strconv.Unquote(x.Value); err == nil && isHomePath(s) {
+						// A literal that starts a query string names the path before it.
+						found[strings.SplitN(s, "?", 2)[0]] = rel
+					}
+				}
+			case *ast.SelectorExpr:
+				if id, ok := x.X.(*ast.Ident); ok && id.Name == "types" {
+					if s, ok := consts[x.Sel.Name]; ok {
+						found[s] = rel + " (types." + x.Sel.Name + ")"
+					}
+				}
+			}
+			return true
+		})
+	}
+	for _, p := range guestPackages {
+		full := filepath.Join(root, p)
+		st, err := os.Stat(full)
+		if err != nil {
+			t.Fatalf("guest package %s: %v", p, err)
+		}
+		if !st.IsDir() {
+			visit(full)
+			continue
+		}
+		entries, err := os.ReadDir(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+				continue
+			}
+			visit(filepath.Join(full, e.Name()))
+		}
+	}
+	return found
+}
+
+func covered(literal string) bool {
+	for _, c := range guestCalls {
+		p := c.path
+		if i := strings.Index(p, "<"); i >= 0 {
+			p = p[:i] // a dynamic row covers every path under its stem
+			if strings.HasPrefix(literal, p) {
+				return true
+			}
+		}
+		if p == literal || (strings.HasSuffix(literal, "/") && strings.HasPrefix(p, literal)) || strings.HasPrefix(p, literal+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEveryHomeRouteAGuestPackageNamesIsInTheTable(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	root := filepath.Join(filepath.Dir(file), "..")
+	found := guestRouteNames(t, root)
+	if len(found) < 40 {
+		t.Fatalf("the scan found %d home routes in the guest packages; it is not reading them", len(found))
+	}
+	var missing []string
+	for lit, where := range found {
+		if !covered(lit) {
+			missing = append(missing, lit+"  (in "+where+")")
+		}
+	}
+	sort.Strings(missing)
+	for _, m := range missing {
+		t.Errorf("a guest package names the home route %s and guestCalls has no row for it: add the row, and relay the route or list it closed with its reason", m)
+	}
+}
+
+// The scan has to be able to fail: a route that is not in the table is found.
+func TestTheScanFindsARouteThatIsNotInTheTable(t *testing.T) {
+	if covered("/internal/platform/a-route-no-table-row-names") {
+		t.Fatal("covered() accepts a route no row names")
+	}
+	if !covered("/internal/platform/story-entities/candidates") {
+		t.Fatal("covered() does not accept a row's own path")
+	}
+}

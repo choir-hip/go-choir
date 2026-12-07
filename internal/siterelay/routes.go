@@ -25,7 +25,7 @@ import (
 //	         platform-updates/offer (operator mint), keys/unwrap-requests*
 //	         and keys/transparency-head, verifier-key/repin, checkpoints/verdict,
 //	         tape/bundle, host builds, packages, listings, every
-//	         /internal/platform route that is not a read in the list below
+//	         /internal/platform route that is not in the list below
 //	         (publications/*, texture/*, podcasts, takes, account purge,
 //	         artifact-gc, vectors/import), the operator routes;
 //	gateway  credentials/issue|ensure|forget, placement/fence (the epoch push),
@@ -114,6 +114,16 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/platform/search-leads", "POST"),
 		prefix("/internal/platform/search-leads", "POST"),
 		prefix("/internal/platform/publications/versions", "GET"),
+		// the story pipeline's writes: each handler admits only the guest
+		// vmctl binds to exactly the owner and computer the body names
+		// (requireInternalOrBoundGuestWrite), writes under that owner, and
+		// the three entity and relation routes only for a platform-tier
+		// computer. POST only; the handlers cap the body (1 to 4 MiB) and the
+		// relay's own cap applies first.
+		exact("/internal/platform/support-verdicts", "POST"),
+		exact("/internal/platform/story-relations", "POST"),
+		exact("/internal/platform/story-entities", "POST"),
+		exact("/internal/platform/story-entities/candidates", "POST"),
 	},
 	// maild
 	8087: {
