@@ -638,44 +638,79 @@ func (pm *PreparedMove) Run(ctx context.Context) (MoveReceipt, error) {
 // holding@hold and the operator resumes or abandons).
 func (pm *PreparedMove) Cancel() { pm.done() }
 
+// PreparedAct is a resume or an abandon that holds the computer (the lock) and
+// has passed everything that can refuse it synchronously: the epoch, the state,
+// the target, the preflight and the grant of a hold, the claim of an abandon.
+// Run does the rest and gives the lock back; Cancel gives the lock back without
+// running (the row says what the act left, and the operator acts again).
+type PreparedAct struct {
+	run  func(ctx context.Context) (MoveReceipt, error)
+	done func()
+}
+
+// Run does the rest of the act and gives the lock back.
+func (pa *PreparedAct) Run(ctx context.Context) (MoveReceipt, error) {
+	defer pa.done()
+	return pa.run(ctx)
+}
+
+// Cancel gives the lock back without running.
+func (pa *PreparedAct) Cancel() { pa.done() }
+
 // Resume is the operator's act on a stuck or interrupted move: forward again
 // from the recorded step, every step before it verified again. It names the
 // computer and the row epoch it expects, re-reads the row before every step and
-// aborts if the row changed.
+// aborts if the row changed. It is PrepareResume and Run on one context; the
+// operator's route runs the second half detached from the request.
 func (m *Mover) Resume(ctx context.Context, computerID string, expectedEpoch int64, req MoveRequest) (MoveReceipt, error) {
-	p, c, lk, done, err := m.enter(ctx, computerID)
+	pa, err := m.PrepareResume(ctx, computerID, expectedEpoch, req)
 	if err != nil {
 		return MoveReceipt{}, err
 	}
-	defer done()
+	return pa.Run(ctx)
+}
+
+// PrepareResume takes the computer's lock and does what can refuse a resume:
+// the epoch, the state, the target, the preflight and the grant of the hold of a
+// move that never wrote its row, and the gateway's acknowledgement of a moving
+// row's fence. Nothing is stopped, copied or moved when it returns.
+func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEpoch int64, req MoveRequest) (*PreparedAct, error) {
+	p, c, lk, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*PreparedAct, error) {
+		done()
+		return nil, err
+	}
 	if p.Epoch != expectedEpoch {
-		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+		return fail(fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch))
 	}
 	run := &moveRun{m: m, c: c, req: req, row: p, lock: lk}
 	kind, step := placement.SplitStuck(p.Stuck)
 	switch {
 	case p.State == placement.StateMoving:
 		if err := run.openMoving(p); err != nil {
-			return MoveReceipt{}, err
+			return fail(err)
 		}
 		// The fence of this epoch is pushed again before any later step: a move
 		// that stopped at mark_moving may never have told the gateway.
 		if err := m.Fence.FenceAndAwaitAck(ctx, p); err != nil {
-			return MoveReceipt{}, fmt.Errorf("the gateway has not acknowledged epoch %d: %w", p.Epoch, err)
+			return fail(fmt.Errorf("the gateway has not acknowledged epoch %d: %w", p.Epoch, err))
 		}
-		return run.forward(ctx)
+		return &PreparedAct{run: run.forward, done: done}, nil
 	case p.State == placement.StatePlaced && kind == placement.StuckFailed && (step == StepSupersede || step == StepComplete) && reasonField(p.Reason, "source") != "":
 		// A completed move whose last steps did not finish: finish them. The row is
 		// placed on the target (a completion that committed and then failed to say so
 		// is the same row).
 		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: reasonField(p.Reason, "source"), Target: p.SiteID, EpochMoving: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
 		if run.src, err = m.Endpoints(run.rc.Source); err != nil {
-			return MoveReceipt{}, err
+			return fail(err)
 		}
 		if run.dst, err = m.Endpoints(run.rc.Target); err != nil {
-			return MoveReceipt{}, err
+			return fail(err)
 		}
-		return run.finishBookkeeping(ctx)
+		return &PreparedAct{run: run.finishBookkeeping, done: done}, nil
 	case p.State == placement.StatePlaced && (kind == placement.StuckHolding || kind == placement.StuckFailed):
 		// The move never wrote its row (whatever an earlier completed move left in
 		// the reason): its first steps are done again (the hold is idempotent). The
@@ -685,21 +720,21 @@ func (m *Mover) Resume(ctx context.Context, computerID string, expectedEpoch int
 			target = reasonField(p.Reason, "target") // recorded where the hold was granted
 		}
 		if target == "" || target == p.SiteID {
-			return MoveReceipt{}, fmt.Errorf("%w: a resume of a move that never wrote its row names a target site other than the source", ErrBadTarget)
+			return fail(fmt.Errorf("%w: a resume of a move that never wrote its row names a target site other than the source", ErrBadTarget))
 		}
 		if _, err := m.Store.Site(ctx, target); err != nil {
-			return MoveReceipt{}, fmt.Errorf("%w: %q: %v", ErrBadTarget, target, err)
+			return fail(fmt.Errorf("%w: %q: %v", ErrBadTarget, target, err))
 		}
 		req.TargetSite = target
 		req.ComputerID = computerID
 		run.req = req
 		run.resuming = true
 		if err := run.prepare(ctx); err != nil {
-			return MoveReceipt{}, err
+			return fail(err)
 		}
-		return run.proceed(ctx)
+		return &PreparedAct{run: run.proceed, done: done}, nil
 	}
-	return MoveReceipt{}, fmt.Errorf("%w (%s, %s): an abandon under way is finished by abandoning again", ErrNothingToDo, p.State, p.Stuck)
+	return fail(fmt.Errorf("%w (%s, %s): an abandon under way is finished by abandoning again", ErrNothingToDo, p.State, p.Stuck))
 }
 
 // Abandon is the operator's rollback of a stuck or interrupted move, one guarded
@@ -709,41 +744,51 @@ func (m *Mover) Resume(ctx context.Context, computerID string, expectedEpoch int
 // the row become `placed` on the source, and then the source starts. Re-running it
 // finishes what it began.
 func (m *Mover) Abandon(ctx context.Context, computerID string, expectedEpoch int64) (MoveReceipt, error) {
-	return m.abandon(ctx, computerID, expectedEpoch)
-}
-
-func (m *Mover) abandon(ctx context.Context, computerID string, expectedEpoch int64) (MoveReceipt, error) {
-	p, c, lk, done, err := m.enter(ctx, computerID)
+	pa, err := m.PrepareAbandon(ctx, computerID, expectedEpoch)
 	if err != nil {
 		return MoveReceipt{}, err
 	}
-	defer done()
+	return pa.Run(ctx)
+}
+
+// PrepareAbandon takes the computer's lock and does what can refuse an abandon:
+// the epoch and the state, and the claim of a held row that never wrote its
+// moving row (a write of the row, made before the act is answered).
+func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedEpoch int64) (*PreparedAct, error) {
+	p, c, lk, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*PreparedAct, error) {
+		done()
+		return nil, err
+	}
 	if p.Epoch != expectedEpoch {
-		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+		return fail(fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch))
 	}
 	run := &moveRun{m: m, c: c, row: p, lock: lk}
 	kind, step := placement.SplitStuck(p.Stuck)
 	switch {
 	case p.State == placement.StateMoving:
 		if err := run.openMoving(p); err != nil {
-			return MoveReceipt{}, err
+			return fail(err)
 		}
-		return run.abandonMoving(ctx)
+		return &PreparedAct{run: run.abandonMoving, done: done}, nil
 	case (p.State == placement.StateRecovering || p.State == placement.StatePlaced) && (kind == placement.StuckAbandoning || kind == placement.StuckDiverged) && p.Stuck != "":
 		// The abandon was claimed: go on from there. The target (if any) is in the reason.
 		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: reasonField(p.Reason, "target"), EpochMoving: p.Epoch - 1, EpochFinal: p.Epoch, StartedAt: m.now()}
-		return run.finishAbandon(ctx, p)
+		return &PreparedAct{run: func(ctx context.Context) (MoveReceipt, error) { return run.finishAbandon(ctx, p) }, done: done}, nil
 	case p.State == placement.StatePlaced && (kind == placement.StuckHolding || kind == placement.StuckFailed) && step != StepSupersede && step != StepComplete:
 		reason := fmt.Sprintf("move:%s reclaimed held:%d", newMoveID(), p.Epoch+1)
 		back, err := m.Store.Reclaim(ctx, computerID, p.Epoch, p.SiteID, reason)
 		if err != nil {
-			return MoveReceipt{}, fmt.Errorf("%w: %v", ErrRowChanged, err)
+			return fail(fmt.Errorf("%w: %v", ErrRowChanged, err))
 		}
 		run.row = back
 		run.rc = MoveReceipt{MoveID: moveIDOf(back.Reason), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: back.Epoch, StartedAt: m.now()}
-		return run.finishAbandon(ctx, back)
+		return &PreparedAct{run: func(ctx context.Context) (MoveReceipt, error) { return run.finishAbandon(ctx, back) }, done: done}, nil
 	}
-	return MoveReceipt{}, fmt.Errorf("%w (%s, %s)", ErrNothingToDo, p.State, p.Stuck)
+	return fail(fmt.Errorf("%w (%s, %s)", ErrNothingToDo, p.State, p.Stuck))
 }
 
 // RestartInPlace starts again, on the site it is placed on, a computer whose

@@ -14,8 +14,8 @@ import (
 // The operator's routes of the cold move (station M5).
 //
 //	POST /internal/vmctl/computers/{computerID}/move  {target_site, allow_busy, guest_release}
-//	POST /internal/vmctl/computers/{computerID}/move/resume   {expected_epoch, target_site, allow_busy, guest_release}
-//	POST /internal/vmctl/computers/{computerID}/move/abandon  {expected_epoch}
+//	POST /internal/vmctl/computers/{computerID}/move/resume   {expected_epoch, target_site, allow_busy, guest_release}  202 after the checks, runs detached
+//	POST /internal/vmctl/computers/{computerID}/move/abandon  {expected_epoch}  202 after the claim, runs detached
 //	GET  /internal/vmctl/computers/{computerID}/move  the row, the receipt, whether a move runs
 //
 // Who may call them. Only an operator on home's host with the host-internal
@@ -187,9 +187,20 @@ func (h *Handler) coldMoveStuck(ctx context.Context) int {
 	return n
 }
 
-// HandleMoveAct handles the operator's two guarded acts on a stuck move. Both name
-// the computer and the epoch of the row the operator looked at; both run to the
-// end on the request (an operator waits for them).
+// HandleMoveAct handles the operator's guarded acts. All of them name the
+// computer and the epoch of the row the operator looked at.
+//
+// resume and abandon answer like move does: everything that can refuse them (the
+// lock, the epoch, the state, the target, the preflight, the grant of the hold or
+// the claim of the abandon) is done on the request and refused synchronously with
+// a typed status; then the answer is 202 and the act runs on its own context, read
+// back with GET .../move. A caller that hangs up, or whose client times out, no
+// longer stops the act: on 2026-12-07 a resume called with a 60-second client
+// timeout stopped after its hold and left the paper down with nothing copying it.
+// With ?wait=1 the answer comes when the act ends, but the act still does not
+// depend on the connection.
+//
+// restart and refresh are short acts and still run to the end on the request.
 func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 	if !h.moveAllowed(w, r) {
 		return
@@ -204,13 +215,14 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("computerID")
+	act := r.PathValue("act")
+	if act == "resume" || act == "abandon" {
+		h.handleDetachedAct(w, r, id, act, body)
+		return
+	}
 	var rc MoveReceipt
 	var err error
-	switch r.PathValue("act") {
-	case "resume":
-		rc, err = h.mover.Resume(r.Context(), id, body.ExpectedEpoch, MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease})
-	case "abandon":
-		rc, err = h.mover.Abandon(r.Context(), id, body.ExpectedEpoch)
+	switch act {
 	case "restart":
 		// A computer placed on a site whose process is gone there: started
 		// again in place (RestartInPlace). Not an act on a stuck move.
@@ -223,6 +235,44 @@ func (h *Handler) HandleMoveAct(w http.ResponseWriter, r *http.Request) {
 		writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: "no such act"})
 		return
 	}
+	writeActResult(w, rc, err)
+}
+
+// handleDetachedAct is resume and abandon: prepared on the request, run on
+// its own context.
+func (h *Handler) handleDetachedAct(w http.ResponseWriter, r *http.Request, id, act string, body moveRequestBody) {
+	var pa *PreparedAct
+	var err error
+	if act == "resume" {
+		pa, err = h.mover.PrepareResume(r.Context(), id, body.ExpectedEpoch, MoveRequest{ComputerID: id, TargetSite: body.TargetSite, AllowBusy: body.AllowBusy, GuestRelease: body.GuestRelease})
+	} else {
+		pa, err = h.mover.PrepareAbandon(r.Context(), id, body.ExpectedEpoch)
+	}
+	if err != nil {
+		writeActResult(w, MoveReceipt{}, err)
+		return
+	}
+	if r.URL.Query().Get("wait") == "1" {
+		// The act is not tied to the connection: it answers when it ends, and a
+		// caller that left has only lost the answer.
+		rc, rerr := pa.Run(context.WithoutCancel(r.Context()))
+		writeActResult(w, rc, rerr)
+		return
+	}
+	go func() {
+		rc, rerr := pa.Run(context.Background())
+		if rerr != nil {
+			log.Printf("vmctl: cold move %s of %s: %v", act, id, rerr)
+		} else {
+			log.Printf("vmctl: cold move %s of %s done (move %s, outcome %s)", act, id, rc.MoveID, rc.Outcome)
+		}
+	}()
+	writeVMCTLJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "act": act, "computer_id": id})
+}
+
+// writeActResult answers an act's end or refusal: the refusals that mean "not
+// now, nothing was done" are 409; the rest are the mover's.
+func writeActResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrSiteNotDown) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrHomeReleaseUnknown) || errors.Is(err, ErrComputerBusy) || errors.Is(err, placement.ErrAddressHeld) {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 		return

@@ -368,6 +368,18 @@ acts below are `POST .../computers/$C/move/resume` or `.../move/abandon` with
 `allow_busy`) when the row is still `placed`. A `409 the placement row is not what
 was expected` means the row changed under you: read it again.
 
+`resume` and `abandon` answer like `move`: the lock, the epoch, the state, the
+target, the preflight and the grant of the hold (or the claim of the abandon) are
+checked on the request and refused there, typed (`409`, `400`); then the answer is
+`202 {"status":"accepted"}` and the act runs on its own context, so a client that
+hangs up or times out does not stop it (2026-12-07: a resume called with a
+60-second timeout stopped after its hold and left the paper down). Watch it with
+`GET .../move` as for a move: `in_flight`, then `receipt.outcome`. A second act
+while it runs is `409 a move act is running`. `?wait=1` answers when the act ends,
+and the act still does not depend on the connection. A vmctl that dies mid-act
+leaves the row as the table below says (`moving` with no process, or the mark of
+the last step), counted in `/health` `cold_move_stuck`.
+
 | stuck | row state | what it means | check first | the ONE exit |
 | --- | --- | --- | --- | --- |
 | `holding@hold`, `failed@preflight`, `failed@hold`, `failed@checksum`, `failed@mark_moving` | placed on the source | the move never wrote `moving`; the source is stopped (or may be) with its image aside | on Node B: no VM process for the computer; the image is `data.img.moved-<epoch+1>` with `data.img` an empty directory | `resume` with `target_site` (repeats the hold, a no-op if done); to give up, `abandon` (the row goes `recovering`, the image goes back, then `placed`, then the source starts) |
@@ -387,8 +399,9 @@ One act at a time, by construction: every `move`, `resume` and `abandon` takes a
 PostgreSQL session advisory lock on the computer (a dedicated connection, held for
 the whole act, try-lock). A second act, from any process, is `409 a move act is
 running for this computer`. The lock dies with the process or the connection, so a
-crash frees it; an act whose connection is lost stops at its next step and writes
-nothing more (check the row before acting again). A `move` answers 202 only after
+crash frees it; an act whose LOCK connection to the database is lost stops at its
+next step and writes nothing more (check the row before acting again; a lost HTTP
+connection of the caller does not stop an act). A `move` answers 202 only after
 the lock and the hold's grant (`holding@hold`, which also records the target, so a
 `resume` needs no `target_site`; one that names an unknown site, or the source, is
 `400`).
