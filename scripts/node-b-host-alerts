@@ -18,8 +18,18 @@
 #      found the drive unmounted or Node A unreachable is not failed: it shows
 #      only as age. If $DRIVE_DIR does not exist the check is not set up and
 #      says nothing. If the Mac stops reporting, the age alert fires by itself.
-# Each is an incident with a key: "unit:<name>:<time it entered failed>" (a new
-# failure of the same unit is a new incident) or "payment", "drive:stale", "drive:failed". THE STATE FILE IS
+# Each is an incident with a key: "unit:<name>" or "payment", "drive:stale",
+# "drive:failed". A unit incident opens at the unit's first failure and STAYS
+# open while the unit keeps failing, however many times a timer runs it again
+# and it fails again (the same incident: no new mail, a reminder per 24 h); it
+# closes, with the one "recovered" mail, only when the unit is neither failed
+# nor starting again (a run that succeeded, or a reset-failed). A unit that is
+# "activating" (a timer's next run, a service restarting) is carried, so a
+# sweep that lands inside a run does not close the incident. "since" is the
+# time the unit first entered failed. (Before 2026-12-07 the key held the time
+# the unit entered failed, so every failed run was a new incident and a new mail
+# and a re-run that succeeded was mailed as recovered; a timer-driven probe
+# could not hold an incident open.) THE STATE FILE IS
 # THE INCIDENT. One file per incident under $ALERT_STATE_DIR, named by the
 # sha256 of its key, holding key, kind, name, since, first, last_seen and
 # mailed (0 until maild accepts the first alert, then the time of the last
@@ -305,7 +315,7 @@ mail_incident() {
 
 sweep() {
   local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev
-  local units_ok=1 payment_ok=1
+  local units_ok=1 payment_ok=1 as
   t="$(now)"
   mkdir -p "$STATE_DIR" || { err "cannot create $STATE_DIR"; return 1; }
   # One sweep at a time: a second one (a manual run beside the timer) does nothing.
@@ -363,9 +373,31 @@ sweep() {
       rc=1
       continue
     fi
-    key="unit:$u:$ts"
+    key="unit:$u"
     printf 'key=%s\nkind=unit\nname=%s\nsince=%s\n' "$key" "$u" "$ts" >"$cur/$(state_name "$key")"
   done <<<"$list"
+
+  # 1a. an open unit incident whose unit is not failed right now but is starting
+  # again (a timer's next run, a restart) stays open: carried, not closed. A
+  # state that cannot be read leaves the incident as it is.
+  if [ "$units_ok" = 1 ]; then
+    while IFS= read -r st; do
+      [ -e "$st" ] || continue
+      [ "$(field "$st" kind)" = unit ] || continue
+      [ -e "$cur/$(basename "$st")" ] && continue
+      n="$(field "$st" name)"
+      if ! as="$(systemctl show -p ActiveState --value "$n" 2>/dev/null)" || [ -z "$as" ]; then
+        err "cannot read whether $n is starting again; leaving its incident as it is this tick"
+        printf '%s\n' "$n" >>"$cur/skipped"
+        rc=1
+        continue
+      fi
+      case "$as" in
+        activating|deactivating|reloading)
+          printf 'key=%s\nkind=unit\nname=%s\ncarried=1\n' "$(field "$st" key)" "$n" >"$cur/$(basename "$st")" ;;
+      esac
+    done <"$cur/states"
+  fi
 
   # 1b. the drive copy's report. An unreadable or malformed report is stale, not silence.
   if [ -d "$DRIVE_DIR" ]; then
@@ -463,8 +495,8 @@ sweep() {
       n="$(field "$st" name)"
       grep -Fqx "$n" "$cur/skipped" && continue
       if grep -Fqx "name=$n" "$cur"/*.state 2>/dev/null; then
-        # the unit failed again at a new time. The newer incident is already on
-        # file (step 3). If the owner was told about this one, it is replaced;
+        # (an incident written under the old key, "unit:<name>:<time>", while the
+        # unit's one incident is already on file under the new key: step 3.) If the owner was told about this one, it is replaced;
         # if not, it still gets its one combined mail.
         if [ "$mailed" != 0 ]; then drop_incident "$st"; continue; fi
       fi

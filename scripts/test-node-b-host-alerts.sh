@@ -72,9 +72,13 @@ case "$1" in
     [ -f "$R/systemctl-warn" ] && echo "Warning: The unit file changed on disk" >&2
     cat "$R/failed" 2>/dev/null; exit 0 ;;
   show)
-    [ "$2" = "-p" ] && [ "$3" = "StateChangeTimestamp" ] && has --value "$@" || { echo "fake systemctl: bad show flags: $*" >&2; exit 64; }
+    [ "$2" = "-p" ] && { [ "$3" = "StateChangeTimestamp" ] || [ "$3" = "ActiveState" ]; } && has --value "$@" || { echo "fake systemctl: bad show flags: $*" >&2; exit 64; }
     for a in "$@"; do u="$a"; done
     [ -f "$R/show-fail.$u" ] && exit 1
+    if [ "$3" = "ActiveState" ]; then
+      [ -f "$R/active-fail.$u" ] && exit 1
+      cat "$R/active.$u" 2>/dev/null || echo inactive; exit 0
+    fi
     cat "$R/ts.$u" 2>/dev/null; exit 0 ;;
 esac
 exit 1
@@ -148,7 +152,7 @@ states() { ls "$root/state" | grep -c '\.state$' || true; }
 states_all() { ls "$root/state" | wc -l | tr -d ' '; }
 acc() { if [ -f "$root/accepted" ]; then wc -l <"$root/accepted" | tr -d ' '; else echo 0; fi; }
 sent() { ls "$root/sent" | wc -l | tr -d ' '; }
-reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
+reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.* "$root"/active.* "$root"/active-fail.*; }
 subj() { jq -r .subject "$root/sent/$1.json"; }
 body() { jq -r .body "$root/sent/$1.json"; }
 expect() { # name want got
@@ -197,13 +201,41 @@ run $((NOW + 200000)); expect "B6 recovery fail rc" 1 $rc; expect "B6 state kept
 reset; printf 'run-r123.service loaded failed failed x\ngo-choir-host-alerts.service loaded failed failed x\n' >"$root/failed"
 run $NOW; expect "B7 ignored" 0 "$(sent)"; expect "B7 rc" 0 $rc
 
-# B8
+# B8 (changed 2026-12-07) the same unit failing again at a new time is the SAME
+# incident: no new mail, one state file, the first failure's time kept; the 24 h
+# reminder still comes once
 reset; failed_unit b.service "T1"; run $NOW; expect "B8 first" 1 "$(sent)"
 printf 'T2' >"$root/ts.b.service"; run $((NOW + 300))
-expect "B8 new incident mails" 2 "$(sent)"
-case "$(subj 2)" in recovered*) bad "B8 said recovered while failing" ;; *) ok ;; esac
+expect "B8 same incident, no new mail" 1 "$(sent)"
 expect "B8 one state file" 1 "$(states)"
-run $((NOW + 600)); expect "B8 then silent" 2 "$(sent)"
+case "$(cat "$root/state"/*.state)" in *"since=T1"*) ok ;; *) bad "B8 since moved off the first failure" ;; esac
+for k in 2 3 4 5 6 7 8 9 10; do printf "T$k" >"$root/ts.b.service"; run $((NOW + 300 * k)); done
+expect "B8 ten failed runs, one mail" 1 "$(sent)"
+printf 'T11' >"$root/ts.b.service"; run $((NOW + 86400 + 10)); expect "B8 reminder" 2 "$(sent)"
+case "$(subj 2)" in "still failing"*) ok ;; *) bad "B8 reminder subject: $(subj 2)" ;; esac
+
+# S1 a sweep that lands while the unit is starting its next run does not close the incident
+reset; failed_unit p.service "T1"; run $NOW; expect "S1 first" 1 "$(sent)"
+rm "$root/failed"; echo activating >"$root/active.p.service"
+run $((NOW + 300)); expect "S1 no recovered while activating" 1 "$(sent)"; expect "S1 state kept" 1 "$(states)"
+failed_unit p.service "T2"; rm "$root/active.p.service"
+run $((NOW + 600)); expect "S1 still the one incident" 1 "$(sent)"; expect "S1 still one state" 1 "$(states)"
+# S2 recovered only on a run that succeeded (not failed, not starting), then a new failure is a new incident
+rm "$root/failed"; run $((NOW + 900)); expect "S2 recovered" 2 "$(sent)"
+case "$(subj 2)" in recovered*) ok ;; *) bad "S2 subject: $(subj 2)" ;; esac
+expect "S2 state gone" 0 "$(states)"
+failed_unit p.service "T3"; run $((NOW + 1200)); expect "S2 new incident mails" 3 "$(sent)"
+case "$(subj 3)" in recovered*|"still"*) bad "S2 new failure subject: $(subj 3)" ;; *) ok ;; esac
+# S3 an ActiveState that cannot be read closes nothing and says so
+reset; failed_unit q.service "T1"; run $NOW; rm "$root/failed"; touch "$root/active-fail.q.service"
+run $((NOW + 300)); expect "S3 rc" 1 $rc; expect "S3 no mail" 1 "$(sent)"; expect "S3 state kept" 1 "$(states)"
+case "$out" in *"<3>"*) ok ;; *) bad "S3 not err priority: $out" ;; esac
+# S4 a state written under the old key (unit:<name>:<time>) is replaced without a recovered mail
+reset; failed_unit m.service "T1"; run $NOW
+old="$(ls "$root/state"/*.state)"; k="unit:m.service:T1"
+printf 'key=%s\nkind=unit\nname=m.service\nsince=T1\nfirst=%s\nlast_seen=%s\nmailed=%s\n' "$k" "$NOW" "$NOW" "$NOW" >"$root/state/oldkey.state"
+rm -f "$old"; run $((NOW + 300)); case "$(subj "$(sent)")" in recovered*) bad "S4 recovered for a migrated incident" ;; *) ok ;; esac
+expect "S4 one state" 1 "$(states)"
 
 # B9
 reset; echo "2026-12-01T10:00:00+0000 host gateway[1]: gateway: the Jev judgment provider refused payment (402, insufficient credits); held until 2026-12-01T11:00:00Z" >"$root/gateway-journal"
@@ -273,22 +305,22 @@ reset; touch "$root/journal-fail"; run $NOW; expect "B16 no incident rc" 1 $rc; 
 # B17 (review 5) a unit name with a backslash escape is matched as text
 reset; failed_unit 'mnt-my\x2ddir.mount' "T1"; run $NOW; expect "B17 first" 1 "$(sent)"
 printf 'T2' >"$root/ts.mnt-my\x2ddir.mount"; run $((NOW + 300))
-expect "B17 new incident" 2 "$(sent)"
-case "$(subj 2)" in recovered*) bad "B17 false recovered" ;; *) ok ;; esac
+expect "B17 same incident, no new mail" 1 "$(sent)"
+case "$(subj 1)" in recovered*) bad "B17 false recovered" ;; *) ok ;; esac
 expect "B17 one state" 1 "$(states)"
 reset; failed_unit 'aXb.service' "T1"; run $NOW
 rm "$root/failed"; failed_unit 'a.b.service' "T9"; run $((NOW + 300))
 case "$(subj 3)" in recovered*aXb*) ok ;; *) bad "B17 dot treated as wildcard: $(subj 3)" ;; esac
 
-# B18 a replaced incident: the old record goes once the new one is on file; a
-# new one that cannot be mailed yet stays pending and is mailed when maild answers
-reset; failed_unit b.service "T1"; run $NOW; expect "B18 first" 1 "$(acc)"
-printf 'T2' >"$root/ts.b.service"; echo 500 >"$root/curl-code"
+# B18 (changed 2026-12-07) a unit that fails again while its first alert could not be
+# mailed is still one incident, pending, and is mailed once when maild answers
+reset; failed_unit b.service "T1"; echo 500 >"$root/curl-code"; run $NOW; expect "B18 first not accepted" 0 "$(acc)"
+printf 'T2' >"$root/ts.b.service"
 run $((NOW + 300)); expect "B18 rc" 1 $rc
-expect "B18 one state (the new, pending)" 1 "$(states)"
-case "$(cat "$root/state"/*.state)" in *"since=T2"*"mailed=0"*|*"mailed=0"*"since=T2"*) ok ;; *) bad "B18 new incident not pending" ;; esac
-rm "$root/curl-code"; run $((NOW + 600)); expect "B18 new incident mailed on retry" 2 "$(acc)"
-case "$(subj "$(sent)")" in *b.service*failed*) ok ;; *) bad "B18 retry subject: $(subj "$(sent)")" ;; esac
+expect "B18 one state (pending)" 1 "$(states)"
+case "$(cat "$root/state"/*.state)" in *"mailed=0"*) ok ;; *) bad "B18 not pending" ;; esac
+rm "$root/curl-code"; run $((NOW + 600)); expect "B18 mailed once on retry" 1 "$(acc)"
+run $((NOW + 900)); expect "B18 then silent" 1 "$(acc)"
 
 # B19 (review 9) a failed per-unit time read neither invents a key nor touches state
 reset; failed_unit c.service "T1"; run $NOW; expect "B19 first" 1 "$(sent)"
@@ -394,11 +426,11 @@ if [ "$(id -u)" != 0 ]; then
   expect "E2 not set aside" 0 "$(ls "$root/state" | grep -c '\.corrupt$')"
 fi
 
-# E3 T1 still unmailed when T2 of the same unit appears: both are mailed
+# E3 (changed 2026-12-07) T1 still unmailed when T2 of the same unit appears: one incident, mailed once
 reset; failed_unit b.service "T1"; echo 500 >"$root/curl-code"; run $NOW
-printf 'T2' >"$root/ts.b.service"; run $((NOW + 300)); expect "E3 two states" 2 "$(states)"
-rm "$root/curl-code"; run $((NOW + 600)); expect "E3 both mailed" 2 "$(acc)"
-expect "E3 T1 gone, T2 kept" 1 "$(states)"
+printf 'T2' >"$root/ts.b.service"; run $((NOW + 300)); expect "E3 one state" 1 "$(states)"
+rm "$root/curl-code"; run $((NOW + 600)); expect "E3 mailed once" 1 "$(acc)"
+expect "E3 one state kept" 1 "$(states)"
 
 # E4 the combined mail is retried after a failed send
 reset; failed_unit a.service "T1"; echo 7 >"$root/curl-exit"; run $NOW

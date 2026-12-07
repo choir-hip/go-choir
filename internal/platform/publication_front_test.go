@@ -355,3 +355,35 @@ func TestFrontRouteNeverCallsAComputer(t *testing.T) {
 		t.Fatalf("bad cursor status %d", badW.Code)
 	}
 }
+
+// The front list's updated_at is the latest version's published_at (the
+// instant a version was published), not the publication row's og_objects
+// updated_at. The row's column orders and pages the list and any write to the
+// publication object may move it; the story's shown time does not move with
+// it. The paper publication probe (a host script) reads this field as "when the paper last
+// published", so a write that is not a publication must not move it.
+func TestFrontUpdatedAtIsThePublishTimeNotTheRowsWriteTime(t *testing.T) {
+	f := newFrontFixture(t)
+	read := func() map[string]time.Time {
+		page, err := f.svc.ListFrontStories(context.Background(), 0, "")
+		if err != nil {
+			t.Fatalf("front: %v", err)
+		}
+		out := map[string]time.Time{}
+		for _, s := range page.Stories {
+			out[s.Title] = s.UpdatedAt
+		}
+		return out
+	}
+	before := read()
+	published := before["Bridge closes"]
+	if published.IsZero() || time.Since(published) > time.Hour {
+		t.Fatalf("bridge shows %v, want the instant it was published (just now), not the fixture's row time an hour back", published)
+	}
+	// A non-publication write: the publication row is touched a day ahead.
+	setPublicationUpdatedAt(t, f.store, "paper-owner", "doc-bridge", time.Now().UTC().Add(24*time.Hour))
+	after := read()
+	if !after["Bridge closes"].Equal(published) {
+		t.Fatalf("bridge updated_at moved from %v to %v on a write that published nothing", published, after["Bridge closes"])
+	}
+}

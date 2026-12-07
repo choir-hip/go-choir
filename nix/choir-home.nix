@@ -2034,6 +2034,47 @@ in
     };
   };
 
+  # Paper publication: when the newest publication on the front page is older
+  # than 45 minutes this oneshot ENDS FAILED (exit 2; 1 when it cannot read the
+  # route), on every tick while that holds, so the host alert sweep above mails
+  # the owner: a unit that ends failed is the only path that reaches the owner
+  # with no session open, and the sweep holds one incident per unit (open at the
+  # first failure, one reminder per 24 h, one "recovered" when a run succeeds).
+  # The probe keeps no state. scripts/paper-publish-probe.py; tests:
+  # scripts/test_paper_publish_probe.py;
+  # docs/design/the-paper-on-a-site-2026-12-07.md section 3.2;
+  # docs/problems/the-paper-published-nothing-for-twenty-hours-on-a-site-2026-12-07.md.
+  # It reads the public front route on the local proxy (127.0.0.1:8082, where
+  # Caddy sends /api/*), which needs no secret. The liveness probe above
+  # measures activity; this one measures the outcome. A failed oneshot does
+  # not stop its timer. See alerts:  journalctl -u go-choir-paper-publish-probe -p err
+  # Rollback: remove this service and timer.
+  systemd.services.go-choir-paper-publish-probe = {
+    description = "go-choir paper publication probe (fails when nothing was published for 45 minutes)";
+    path = [ pkgs.coreutils pkgs.systemd ];
+    environment = {
+      PAPER_TIERS_FILE = "${../internal/computertiers/computer-tiers.json}";
+      OWNERSHIPS_FILE = "${state.vmRecordsDir}/ownerships.json";
+    };
+    serviceConfig = commonServiceHardening // {
+      Type = "oneshot";
+      ExecStart = "${pkgs.python3}/bin/python3 -I ${../scripts/paper-publish-probe.py}";
+      TimeoutStartSec = "1min";
+      InaccessiblePaths = hiddenSecretsExcept [ ];
+    };
+  };
+
+  systemd.timers.go-choir-paper-publish-probe = {
+    description = "Check the paper published within the last 45 minutes, every 5 minutes";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      # The probe itself skips while the host has been up for under 45 minutes.
+      OnBootSec = "10min";
+      OnUnitActiveSec = "5min";
+      AccuracySec = "10s";
+    };
+  };
+
   systemd.services.go-choir-gateway = {
     # The deploy restarts this unit once, after the service pointer holds the
     # new binary; a switch-time restart ran the old pointer and held the site

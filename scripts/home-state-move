@@ -121,6 +121,7 @@ HOME_UNITS=(
   go-choir-btrfs-headroom.timer go-choir-btrfs-headroom.service
   go-choir-cold-move-stuck.timer go-choir-cold-move-stuck.service
   go-choir-paper-liveness-probe.timer go-choir-paper-liveness-probe.service
+  go-choir-paper-publish-probe.timer go-choir-paper-publish-probe.service
   go-choir-disk-gc.timer go-choir-disk-gc.service
   go-choir-guest-release-retention.timer go-choir-guest-release-retention.service
 )
