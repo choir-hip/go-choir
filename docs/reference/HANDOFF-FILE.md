@@ -1,0 +1,232 @@
+# The handoff file: format, copies, reader, repairs, exit codes
+
+Station H1 of
+[the home switch program](../design/home-switch-program-structural-assessment-2026-12-07.md)
+(4.3, 8.2, A.1, A.2, A.8, appendix B). Built in `internal/handoff/` and
+`cmd/choir-handoff/`. **Nothing calls either yet** (G0a wires them): no
+running system changed. Written 2026-12-07 from the design as it stood on origin/main
+(9a72a7661 and b65de40ad). The model that is the oracle for every table row is lane `switch-h0`
+(`internal/homeswitch/`, commit e886ec2b6); this package uses its state,
+operation, record and step names, so a model trace can be replayed.
+
+## What the file is
+
+One file per host: which host is home, at which token, which state layout is
+authoritative, and the names and objects an operation in progress journalled
+before it made them (4.2). Every decision of the switch reads it and nothing
+else; the gate's unit conditions (A.5) read it as the database's user, so it
+is `0644 root:root` in a `0755 root:root` directory whatever the umask.
+
+Body fields (`File`): `host`, `state`, `token`, `layout` (`dirs`, `subvol`, or
+none for a host with no state), the objects (`s`, `final_id`, `f`, `r`, `w`,
+`wgen`, `w_path`, `pg_run`, `home_closure`, `site_closure`, `cur0`, `prof0`,
+`switched`, `activated`), window 1's (`aside_id`, `names`, `snapshots` as a
+sequence, `keys` digests, `acknowledged_digest`) and `records` by kind.
+Unknown fields are not read: a copy this build does not understand is not whole.
+
+## One copy's bytes
+
+```
+{"format":1,"sequence":N,"body":{...},"sha256":"<hex>"}\n
+```
+
+The sequence number comes first and the checksum last, so a cut anywhere (head,
+body, tail) leaves a copy that does not verify. The checksum is SHA-256 over
+`format`, `sequence` and the body bytes exactly as written. Whole means: it
+parses, the checksum matches, the format is 1, the body has no unknown field
+and its invariants hold (below). Every prefix, every zero-filled tail, every
+zero-filled head and every single flipped bit of a copy is not whole (tested);
+the one exception is a flip that changes only the case of a key name, which
+the reader treats as the same file.
+
+Invariants of a body (`Validate`): the host is named; the state is one of the
+twenty names of the model; layout `dirs` only in `home`, `moving`, `unmoving`;
+`moving` and `unmoving` are layout `dirs`; `relaid` is `subvol`; `home` has a
+layout.
+
+## The three copies, and the order of a write
+
+- Two on the root file system, in the role directory: `handoff-1.json` and
+  `handoff-2.json`.
+- A third inside the state subvolume, `<state>/.choir-handoff.json`, once the
+  move has made it (m9), and rewritten on every write after that while the
+  state is mounted. It is never taken by the reader; only `restore-handoff`
+  reads it.
+
+A write (`Store.Write(lock, ...)`, which refuses unless the caller passes a host lock this process holds) takes the next sequence number
+(the higher whole root copy's plus one; 1 when none is whole), then for root
+copy 1, root copy 2, and the copy inside the state if it exists or the caller
+makes it: write a temporary file, fsync it, rename it over the copy, fsync the
+directory, read the copy back and compare the bytes. The copy inside the state
+is last, so it is never ahead of the roots (the roots are the authority). A
+read-back that differs, or any failure after the first rename, is exit 4. A
+failure before it is exit 3. A leftover temporary file is ignored by the
+reader and truncated by the next write.
+
+## The reader's rule (`Store.Read`)
+
+Only the two root copies decide.
+
+| Root copies | Reading | Exit of `status` |
+| --- | --- | --- |
+| one or both whole, one sequence higher | the higher | 0 (10 if a copy is torn, absent or behind) |
+| one whole, the other torn or absent | the whole one; nothing else changes (F84) | 10 |
+| both whole, equal sequence, same content | either | 0 |
+| neither whole, at least one present | `torn`: not readable | 12 |
+| neither present | `absent`: not readable | 11 |
+| both whole, equal sequence, different content | `conflict`: not readable. No writer here makes it | 13 |
+| a whole copy names another host | `foreign`: not readable (F5, F7) | 14 |
+| a copy of another format version | `unsupported`: not readable, it may be the newer file | 15 |
+
+A copy inside the state is reported (whole, torn, absent, stale when its
+sequence differs from the root's) and never taken. "Not readable" refuses every
+operation but `status`, the two repairs (where their conditions say), and the
+owner.
+
+## What a copy on disk must be
+
+`OSFS` never follows a symbolic link (`O_NOFOLLOW`), reads only a regular file
+owned by root (or by the user running, for a scratch run) that neither group
+nor others can write, and makes its temporary file new (a leftover or a link in
+its place is removed, never written through). Anything else reads as a torn
+copy. A torn copy that is renamed aside never overwrites an earlier aside file
+(a numbered name is used), each rename is followed by a directory sync, and a
+failure after the first reports a durable write. A copy inside the state of
+another format is never rewritten. `Healthy` requires the copy inside the state
+to have the root copy's sequence, content and host.
+
+## The tables, as code
+
+`AcceptRows` is appendix A.2 followed by A.8, one row per accepted
+(state, operation, input record kind, layout); every other triple is refused.
+`Accept` applies it (token rules `eq`, `ge`, `gt`; the stored final; the layout:
+`seal`, `step-down` and `receive` are refused on `home(e)` of layout `dirs`).
+`Edges` is the write table, one row per durable write by the model's step name
+(`s0`, `s8`, `r0`, `r6`, `l0`, `l2`, `d0`, `d4`, `v0`, `v6`, `n0`, `n5`, `u0`,
+`u2`, `k2w`, `k5`, `k10a`, `k10c`, `k14`, `i0`, `r0h`, `m0`, `m12`, `m17`, `x0`,
+`x5`, and the same-state writes `s6b`, `v1b`, `v3b`, `d1a`, `d1c`, `k7a`, `k7c`,
+`m4`, `m5`, `m8`, `m11`, `m15`, `m18`); `Advance` is the function that performs
+one and refuses anything else: another state, another end, a token that falls or
+jumps (`seal` s0 and `restore` r6 are +1; `receive` v0 takes the record's T, at
+least t from `site`, above it from `declined`), a layout the row does not take,
+an edit beyond the edge. `internal/handoff/testdata/model-rows.txt` is the
+model's table dumped at e886ec2b6; a test requires every model row to be a row
+here and no row to be here that the model lacks (the one noop of A.2, `step-down`
+in `site(T)`, aside), that every (state, operation, input) the model has no
+row for is refused, that in every (state, layout) the set of accepted operations
+is the model's, that every start step is a step of the model's own script, that
+every write the model's scripts make to the file is an edge (but for the writes
+to the left marker, the claim and the profile), and that 400 traces generated
+from the model's rows, with a crash after every write, are accepted and end as
+the model's rows say. The model refuses `move-state` in `moving(e)` (only `unmove`
+is accepted before the commit, F69) and accepts `take` on `home(e)` of layout
+`dirs` as a reprint; this table equals it.
+
+## The host lock
+
+`AcquireLock(path, wait)`: the file `/var/lib/go-choir/ci-gate-floor.lock`,
+which is `${floor_file}.lock` of `scripts/node-b-ci-gate` (a test reads the
+script and fails if they differ), opened for append, `flock` exclusive, with a
+bounded wait (a poll of the non-blocking call). Go opens it close-on-exec, and a
+test asserts the flag, that a killed (`SIGKILL`) holder's lock is free at once,
+that a child of the killed holder (a process, or a shell's background job) does
+not keep it, and that a descriptor deliberately handed to a child does (so the
+test is not vacuous). `status` takes no lock: it asks `LockHeld` (a non-blocking
+try that lets go) and prints `lock=held|free|unknown`.
+
+## The two repairs
+
+Both are accepted only with **no readable copy on the root file system for this
+host**; a copy naming another host, two copies that conflict, and a copy of
+another format are refused (never repaired over). A torn copy is renamed aside
+first (`<name>.torn-<8 hex of its own hash>`, no clock). Each makes one durable
+write (the root pair, and the copy inside the state if it exists) and no other
+effect. The host facts they read come from `Facts`; **a reading that cannot be
+made refuses** (4.5 item 12). `SystemFacts` reads them on Linux (the immutable
+flag by `FS_IOC_GETFLAGS`, a btrfs subvolume by inode 256 on a btrfs file
+system, the mount table from `/proc/self/mountinfo`); off Linux every such
+reading is an error.
+
+`init-home --epoch e` (A.8 i0) writes `home(e)`, layout `dirs`, when: `inplace`
+(every tree a non-empty plain directory, not immutable, not a subvolume; every
+single-file record a regular file without the immutable flag; each record name a
+link to the directory its files live in; no set-aside directory), no subvolume at
+`w_path`, nothing mounted at the state's place.
+
+`restore-handoff` (A.8 r0h) rewrites the root pair from the copy inside the
+state. It takes no free path: the copy is read from where W itself is mounted,
+and it is refused unless the host says (`Facts.StateMount`: the file system's
+own subvolume identity and the mount table, never a name) that the subvolume
+mounted at the state's place is the subvolume at `w_path`, mounted read-write,
+with its read-only flag off and not received (an older snapshot, a copy of W
+and a received replica are refused). The copy must be whole, name this host,
+be `relaid` or `home` of layout `subvol`, record W's uuid (`w` in `relaid`, `s`
+in `home`), show no sequence lower than a torn root copy still shows in its
+first bytes, and its claim (`<state>/.choir-home.json`) must read (this host,
+the copy's token, `home`); the mount points exist (`points`) and no left marker
+(`<role dir>/left.json`) exists. The roots are written at the copy's sequence
+plus one. A copy left by a later `seal` (claim `quiesced`) is refused; a copy
+reading `moving` or `unmoving` is refused as the owner's repair (F84). The
+Linux reading of the identity (`BTRFS_IOC_GET_SUBVOL_INFO`) has not been run
+on a real btrfs; the lead runs it on a host.
+
+| Refusal (reason code) | Exit | Repair |
+| --- | --- | --- |
+| `readable-copy-exists` | 30 | both |
+| `foreign-host` | 31 | both |
+| `copies-conflict` | 32 | both |
+| `unsupported-version` | 33 | both |
+| `not-inplace` | 34 | init-home |
+| `state-subvolume-exists` | 35 | init-home |
+| `state-place-mounted` | 36 | init-home |
+| `fact-unknown` | 37 | both |
+| `token` (epoch below 1) | 38 | init-home |
+| `no-copy-in-state` | 40 | restore-handoff |
+| `state-copy-refused` | 41 | restore-handoff |
+| `in-progress-lost` | 42 | restore-handoff |
+| `no-mount-points` | 43 | restore-handoff |
+| `no-state-subvolume` | 44 | restore-handoff |
+| `claim` | 45 | restore-handoff |
+| `left-marker` | 46 | restore-handoff |
+| `state-not-mounted` | 47 | restore-handoff |
+| `state-mount-is-not-w` | 48 | restore-handoff |
+| `state-read-only` (mount or flag read-only, or received) | 49 | restore-handoff |
+| `state-identity` | 50 | restore-handoff |
+| `stale-sequence` | 51 | restore-handoff |
+| `no-lock` | 52 | both |
+
+## `choir-handoff`
+
+```
+choir-handoff status          --host H [--role-dir D] [--state-dir D] [--lock-file F] [--json]
+choir-handoff init-home       --host H --epoch N --w-path P [--state-place P] [--role-dir D] [--lock-file F] [--lock-wait T]
+choir-handoff restore-handoff --host H --w-path P [--state-place P] [--role-dir D] [--lock-file F] [--lock-wait T]
+```
+
+`--host` is the name the host module bakes into the command, never read from
+the file. The repairs take the host lock for their whole run (default wait 30 s).
+Exit codes: 0 done (status: healthy); 2 usage; 3 refused or failed before any
+write, nothing changed; 4 failed after the first durable write; 6 the lock was not
+taken in time; status 10 to 15 and the repairs' refusals 30 to 52 as above. The
+design says every refusal is "exit 3, nothing changed"; the repairs' refusals are
+given their own numbers 30 to 52 so a caller can tell them apart, and any other
+refusal stays 3.
+
+## What the design does not fix (the readings taken)
+
+- **Paths.** The role directory is `/var/lib/choir-role` (the fence's
+  `HSG_ROLE_DIR` default, `scripts/choir-state-gate`); the copies are
+  `handoff-1.json`, `handoff-2.json` and `.choir-handoff.json`. `w_path`, the
+  state's place and the record names' places are flags or fields, not guessed;
+  the default tree table is `scripts/home-state-move`'s, and the default
+  record-name places (`gateway-files`, `vm-state/vmctl-records`) and the
+  set-aside pattern are assumptions to be set by G0a.
+- **Copy order.** The design says "one after the other" and gives no order.
+  Root 1, root 2, then the copy inside the state.
+- **Equal sequence, different content.** Not covered by the design's reader rule
+  ("takes the higher number"). Read as not readable (`conflict`).
+- **Layout of a host with no state.** A.8 says `seal` and `receive` "gain
+  `H.layout = subvol` on a host that has a state". A fresh site has no layout; `k14`
+  (take's last write) sets `subvol`.
+- **`init-home` and a claim.** The design says nothing of a claim at `init-home`;
+  it is not read.
