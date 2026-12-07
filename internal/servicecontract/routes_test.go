@@ -50,8 +50,10 @@ func TestRouteTableShape(t *testing.T) {
 			c++
 		}
 	}
-	if c != 16 || s != 4 {
-		t.Errorf("computer=%d service=%d, want 16 and 4", c, s)
+	// 17: the sixteen of the cold move and the switch's read of a site's process
+	// table ("live", station B5).
+	if c != 17 || s != 4 {
+		t.Errorf("computer=%d service=%d, want 17 and 4", c, s)
 	}
 	for _, op := range deferredServiceOps {
 		if ops[op] {

@@ -212,8 +212,12 @@ func main() {
 	// Deployed vmctl always has Firecracker; keep the manager in scope for
 	// recover_current's filesystem-safe quarantine/staging operations.
 	var mgr *vmmanager.Manager
+	// vmStateDir is the manager's own VM state directory, named here for the first
+	// start of a home on a former site (never inferred from another setting).
+	var vmStateDir string
 	if vmmanager.IsFirecrackerAvailable() {
 		mgrCfg := vmmanager.LoadConfigFromEnv()
+		vmStateDir = mgrCfg.StateDir
 		if err := mgrCfg.Validate(); err != nil {
 			log.Fatalf("vmctl: Firecracker config validation failed: %v", err)
 		}
@@ -361,7 +365,19 @@ func main() {
 			hc.SetLabel(siteID) // the database's home: InitPlacements refused any other
 		}
 		if role == vmctl.SiteRoleHome {
-			setUpColdMove(handler, registry, placementStore, siteID, hc)
+			// Home's hold for a planned switch (station B5): set before anything is
+			// started, read by every spawn, the mover and the watcher, and kept in the
+			// records directory so it travels with the state.
+			switchHold := vmctl.NewSwitchHold(vmrecords.SwitchHold(registry.DataImageStateDir()))
+			registry.SetSwitchHold(switchHold)
+			handler.SetSwitchHold(switchHold)
+			// Home's first start on a host that was a site: before it serves, boot
+			// numbers above the site's file, the site's relayed addresses forgotten
+			// (see internal/vmctl/home_first_start.go). A refusal ends this start.
+			if err := runFormerSiteStart(context.Background(), registry, mgr, vmStateDir, siteID, placementStore, switchHold); err != nil {
+				log.Fatalf("vmctl: first start of a home on a host that was a site: %v", err)
+			}
+			setUpColdMove(handler, registry, placementStore, siteID, hc, switchHold)
 			// Reads and logs the catalog; the service supervisor (S5a2) places
 			// it and ticks. It stops with vmctl, and vmctl waits for it before
 			// the deferred database close (deferred after that close, so it runs first).

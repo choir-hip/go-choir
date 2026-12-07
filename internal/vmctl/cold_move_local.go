@@ -123,6 +123,30 @@ func (e *LocalEndpoint) Stop(ctx context.Context, c MoveComputer, epoch int64) e
 	return e.hc.Stop(c.VMID, c.ComputerID, epoch)
 }
 
+// Live is every VM id home's own process table shows.
+func (e *LocalEndpoint) Live(ctx context.Context, c MoveComputer, epoch int64) ([]string, error) {
+	return e.hc.LiveVMIDs()
+}
+
+// StopFloor is the floor home's host controller holds for the computer.
+func (e *LocalEndpoint) StopFloor(computerID string) int64 { return e.hc.StopFloorOf(computerID) }
+
+// StopForRestart is the planned stop of a computer that runs on home itself
+// (the switch's stop, switch_stop.go): the one host-side implementation's stop for
+// a restart, which leaves no stop floor. The mover's own acts refuse a computer on
+// home before they reach it; only StopAllForSwitch calls it.
+func (e *LocalEndpoint) StopForRestart(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64, target string, allowBusy bool) error {
+	// The boot epoch that names the boot is the RUNNING instance's: Status reports
+	// the higher of that and the epoch last reserved for the VM (a start that
+	// reserved one and failed leaves the stored number above what runs), and a stop
+	// by that number would never reach the computer. The caller holds the
+	// computer's lock and the hold, so no other boot can intervene.
+	if vm := e.host.GetVM(c.VMID); vm != nil && vm.Epoch > 0 {
+		bootEpoch = vm.Epoch
+	}
+	return e.hc.StopForRestart(ctx, c.VMID, c.ComputerID, placementEpoch, bootEpoch, target, allowBusy)
+}
+
 func (e *LocalEndpoint) Supersede(ctx context.Context, c MoveComputer, epoch int64) error {
 	return e.hc.Supersede(c.VMID, c.ComputerID, epoch)
 }

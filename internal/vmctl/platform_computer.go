@@ -443,6 +443,15 @@ func (r *OwnershipRegistry) ensureUniversalWirePlatformOwnership(ctx context.Con
 	if mgr == nil {
 		return nil, fmt.Errorf("no VM manager configured for %s", UniversalWirePlatformOwnerID)
 	}
+	// The platform computer's first boot is a start that passes the switch hold's
+	// gate before it places or claims anything (switch_hold.go); r.mu is held and
+	// the gate takes only the hold's own lock.
+	endStart, holdErr := r.switchHold.BeginStart()
+	if holdErr != nil {
+		r.mu.Unlock()
+		return nil, holdErr
+	}
+	defer endStart()
 	r.pendingWaiters[key] = nil
 	r.mu.Unlock()
 

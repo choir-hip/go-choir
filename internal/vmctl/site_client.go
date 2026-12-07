@@ -356,6 +356,20 @@ func (c *SiteClient) Start(ctx context.Context, spec StartSpec) error {
 	return c.json(ctx, "start", http.MethodPost, "/internal/site/start", nil, spec.Computer, spec.PlacementEpoch, spec, nil)
 }
 
+// Live is every VM id the site's process table shows. The instruction is signed
+// for mc (any computer placed on the site: the route table has no site-wide kind).
+func (c *SiteClient) Live(ctx context.Context, mc MoveComputer, epoch int64) ([]string, error) {
+	var out siteLive
+	q := url.Values{}
+	if mc.VMID != "" {
+		q.Set("vm_id", mc.VMID)
+	}
+	if err := c.json(ctx, "live", http.MethodGet, "/internal/site/live", q, mc, epoch, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.VMs, nil
+}
+
 func (c *SiteClient) Stop(ctx context.Context, mc MoveComputer, epoch int64) error {
 	return c.json(ctx, "stop", http.MethodPost, "/internal/site/stop", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }

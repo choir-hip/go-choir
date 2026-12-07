@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -723,6 +724,26 @@ func (h *HostController) QuiesceAndHold(ctx context.Context, vmID, computerID st
 		return h.images.Info(vmID)
 	}
 	return before, nil
+}
+
+// LiveVMIDs is every VM id the host's process table shows, sorted. A table that
+// cannot be read is an error, never an empty list.
+func (h *HostController) LiveVMIDs() ([]string, error) {
+	live, err := h.host().LiveVMs()
+	if err != nil {
+		return nil, err
+	}
+	if live == nil {
+		return nil, errors.New("the host's process table was not scanned")
+	}
+	ids := make([]string, 0, len(live))
+	for id, pids := range live {
+		if len(pids) > 0 {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids, nil
 }
 
 // Stop stops the computer, proves it down, and leaves the floor: answered only

@@ -52,6 +52,8 @@ const (
 	destructiveReceiptsName  = "destructive.jsonl"
 	coldMovesDirName         = "cold-moves"
 	siteInstructionsName     = ".site-instructions.json"
+	switchHoldName           = ".switch-hold.json"
+	homeFirstStartName       = ".home-first-start.json"
 )
 
 // RecordNames lists every file or directory name this package places in the
@@ -60,7 +62,8 @@ const (
 func RecordNames() []string {
 	return []string{ownershipsName, recoveryConditionsName, ringWalkName, ringWalkHistoryName,
 		deployRefreshPendingName, hostOpsStateName, retentionManifestName, snapshotVaultRootsName,
-		receiptsDirName, destructiveReceiptsName, coldMovesDirName, siteInstructionsName}
+		receiptsDirName, destructiveReceiptsName, coldMovesDirName, siteInstructionsName,
+		switchHoldName, homeFirstStartName}
 }
 
 // Dir is the directory the records are in: VMCTL_RECORDS_DIR when it is set to
@@ -102,3 +105,20 @@ func DestructiveReceipts(stateDir string) string {
 }
 func ColdMovesDir(stateDir string) string     { return in(stateDir, coldMovesDirName) }
 func SiteInstructions(stateDir string) string { return in(stateDir, siteInstructionsName) }
+
+// SwitchHold is home's hold for a planned switch (station B5): while it exists, home
+// starts no computer. It is in the records directory, so it travels with the state.
+func SwitchHold(stateDir string) string { return in(stateDir, switchHoldName) }
+
+// HomeFirstStart is the marker of a home's first start on a host that was a site
+// (station B5): it names the site state file the first start has been made for.
+func HomeFirstStart(stateDir string) string { return in(stateDir, homeFirstStartName) }
+
+// SiteInstructionsInStateDir is where a site's instruction state file is in a state
+// directory that was NOT given a records directory: the place a site has always
+// kept it. A site that never set VMCTL_RECORDS_DIR keeps it there, and the same host
+// as a home with VMCTL_RECORDS_DIR set looks for it elsewhere (SiteInstructions);
+// the first start of a home on a former site (station B5) looks in both.
+func SiteInstructionsInStateDir(stateDir string) string {
+	return filepath.Join(stateDir, siteInstructionsName)
+}

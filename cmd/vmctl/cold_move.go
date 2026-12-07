@@ -27,7 +27,7 @@ import (
 // the time of every move. With no key, or no endpoint for a site, a move to or
 // from that site is refused with that reason; the home's own host needs neither,
 // and a home with no site enrolled behaves as it did before this existed.
-func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *placement.Store, siteID string, hc *vmctl.HostController) {
+func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *placement.Store, siteID string, hc *vmctl.HostController, hold *vmctl.SwitchHold) {
 	if hc == nil {
 		log.Printf("<3>vmctl: cold move: not started (home has no host controller: its state file could not be read)")
 		return
@@ -47,17 +47,7 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 			signer = vmctl.NewInstructionSigner(key)
 		}
 	}
-	mover := &vmctl.Mover{
-		Ready:       hc.Degraded,
-		Store:       store,
-		Fence:       &vmctl.FenceClient{GatewayURL: os.Getenv("VMCTL_GATEWAY_URL"), CorpusdURL: os.Getenv("VMCTL_CORPUSD_URL")},
-		Tape:        vmctl.HTTPMoveTape{Reader: vmctl.HTTPRecoveryHeadReader{BaseURL: os.Getenv("VMCTL_CORPUSD_URL")}},
-		Minter:      vmctl.RegistryMinter{Registry: registry},
-		Receipts:    vmctl.FileReceipts{Dir: vmrecords.ColdMovesDir(stateDir)},
-		Computer:    vmctl.RegistryComputers(registry),
-		Endpoints:   vmctl.NewSiteEndpoints(store, siteID, local, signer),
-		HomeRelease: func() string { return currentGuestRelease(registry) },
-	}
+	mover := newMover(registry, store, siteID, local, signer, stateDir, hold, hc.Degraded)
 	h.SetMover(mover)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -105,4 +95,24 @@ func tunnelLine(tn placement.Tunnel) string {
 		return "vmctl: no tunnel configured: no site can be enrolled or moved to"
 	}
 	return fmt.Sprintf("vmctl: tunnel network %s (home %s): site endpoints must be inside it", tn.Net, tn.Home)
+}
+
+// newMover is home's mover over its registry, with the switch's hold and busy
+// policy: the one place the production wiring of the mover is made, so a test can
+// read it.
+func newMover(registry *vmctl.OwnershipRegistry, store *placement.Store, siteID string, local *vmctl.LocalEndpoint, signer *vmctl.InstructionSigner, stateDir string, hold *vmctl.SwitchHold, ready func() error) *vmctl.Mover {
+	return &vmctl.Mover{
+		Ready:       ready,
+		Store:       store,
+		Fence:       &vmctl.FenceClient{GatewayURL: os.Getenv("VMCTL_GATEWAY_URL"), CorpusdURL: os.Getenv("VMCTL_CORPUSD_URL")},
+		Tape:        vmctl.HTTPMoveTape{Reader: vmctl.HTTPRecoveryHeadReader{BaseURL: os.Getenv("VMCTL_CORPUSD_URL")}},
+		Minter:      vmctl.RegistryMinter{Registry: registry},
+		Receipts:    vmctl.FileReceipts{Dir: vmrecords.ColdMovesDir(stateDir)},
+		Computer:    vmctl.RegistryComputers(registry),
+		Endpoints:   vmctl.NewSiteEndpoints(store, siteID, local, signer),
+		HomeRelease: func() string { return currentGuestRelease(registry) },
+		Hold:        hold,
+		BusyAllowed: registry.DeployBusyAllowed,
+	}
+
 }

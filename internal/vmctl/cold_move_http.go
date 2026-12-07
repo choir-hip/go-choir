@@ -131,7 +131,7 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 	switch {
 	case err == nil:
 		writeVMCTLJSON(w, http.StatusOK, rc)
-	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded):
+	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded), errors.Is(err, ErrSwitchHold):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, placement.ErrMarkRefused), errors.Is(err, placement.ErrMoveInProgress):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})

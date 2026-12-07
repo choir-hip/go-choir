@@ -36,6 +36,9 @@ var SiteRoutes = []SiteRoute{
 	{Op: "stop_for_restart", Method: http.MethodPost, Pattern: "/internal/site/stop-for-restart", Kind: KindComputer},
 	{Op: "supersede", Method: http.MethodPost, Pattern: "/internal/site/supersede", Kind: KindComputer},
 	{Op: "restore", Method: http.MethodPost, Pattern: "/internal/site/restore", Kind: KindComputer},
+	// live: every VM id the site's process table shows (a read; the switch's stop
+	// uses it to prove nothing runs that no placement names).
+	{Op: "live", Method: http.MethodGet, Pattern: "/internal/site/live", Kind: KindComputer},
 
 	// The service family (slice 1): the kind is the signed operation.
 	{Op: "service_status", Method: http.MethodGet, Pattern: "/internal/site/service/status", Kind: KindService, Station: "S2a"},

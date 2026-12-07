@@ -38,6 +38,8 @@ func TestUnsetKeepsTodaysLocation(t *testing.T) {
 		DestructiveReceipts(state):  "/var/lib/go-choir/vm-state/receipts/destructive.jsonl",
 		ColdMovesDir(state):         "/var/lib/go-choir/vm-state/cold-moves",
 		SiteInstructions(state):     "/var/lib/go-choir/vm-state/.site-instructions.json",
+		SwitchHold(state):           "/var/lib/go-choir/vm-state/.switch-hold.json",
+		HomeFirstStart(state):       "/var/lib/go-choir/vm-state/.home-first-start.json",
 	}
 	for got, w := range want {
 		if got != w {
@@ -46,12 +48,22 @@ func TestUnsetKeepsTodaysLocation(t *testing.T) {
 	}
 }
 
+func TestTheSiteFileInTheStateDirIgnoresTheRecordsDirectory(t *testing.T) {
+	t.Setenv(EnvDir, "/state/vmctl")
+	if got := SiteInstructionsInStateDir("/vm"); got != "/vm/.site-instructions.json" {
+		t.Fatalf("got %q", got)
+	}
+	if got := SiteInstructions("/vm"); got != "/state/vmctl/.site-instructions.json" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestSetMovesEveryRecord(t *testing.T) {
 	t.Setenv(EnvDir, "/state/vmctl")
 	for _, p := range []string{
 		Ownerships("/x"), RecoveryConditions("/x"), RingWalk("/x"), RingWalkHistory("/x"),
 		DeployRefreshPending("/x"), HostOpsState("/x"), RetentionManifest("/x"), SnapshotVaultRoots("/x"),
-		DestructiveReceipts("/x"), ColdMovesDir("/x"), SiteInstructions("/x"),
+		DestructiveReceipts("/x"), ColdMovesDir("/x"), SiteInstructions("/x"), SwitchHold("/x"), HomeFirstStart("/x"),
 	} {
 		if !strings.HasPrefix(p, "/state/vmctl/") {
 			t.Errorf("%q did not move", p)

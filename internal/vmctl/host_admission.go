@@ -516,6 +516,10 @@ func (r *OwnershipRegistry) admitHostMemory(own *VMOwnership, class WarmnessClas
 // admitHostMemoryCtx is admitHostMemory for a start with a request context:
 // a cancelled context stops make-room.
 func (r *OwnershipRegistry) admitHostMemoryCtx(ctx context.Context, own *VMOwnership, class WarmnessClass) (*admissionTicket, error) {
+	// A held home hibernates no victim to make room for a start it will refuse.
+	if err := r.checkSwitchHold(); err != nil {
+		return nil, err
+	}
 	r.mu.RLock()
 	cfg, acfg, sampler := r.pressureReclaim, r.hostAdmission, r.pressureSampler
 	mayMakeRoom := r.makeRoomEnabledLocked()

@@ -123,6 +123,13 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		w.seenDown = map[string]int64{}
 		return nil
 	}
+	if err := m.Hold.Check(); err != nil {
+		// Home is held for a planned switch: a computer found down is down on
+		// purpose, and nothing is restarted or refreshed (switch_hold.go). What
+		// was seen is stale by the time the hold is lifted.
+		w.seenDown = map[string]int64{}
+		return nil
+	}
 	lctx, lcancel := context.WithTimeout(ctx, call)
 	rows, err := m.Store.List(lctx)
 	lcancel()

@@ -252,6 +252,14 @@ type Mover struct {
 	// says why not; with no controller at all there is no Mover.
 	Ready func() error
 
+	// Hold is home's hold for a planned switch (switch_hold.go): every act of the
+	// mover that could start a computer is refused while it holds, and the switch's
+	// own stop (StopAllForSwitch) is the one act that is not. Nil is no hold.
+	Hold *SwitchHold
+	// BusyAllowed says whether the switch's stop may interrupt a busy computer, by
+	// the deploy's policy (OwnershipRegistry.DeployBusyAllowed). Nil: never.
+	BusyAllowed func(computerID string) bool
+
 	// RouteLag is the wait after `moving` is written (placement.RouteLagBound).
 	RouteLag time.Duration
 	// HealthDeadline bounds the wait for the target's guest to be healthy.
@@ -485,6 +493,14 @@ func heldEpochOf(reason string) int64 {
 // ---- the operator's three acts ---------------------------------------------------
 
 func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placement, MoveComputer, *placement.ComputerLock, func(), error) {
+	return m.enterOpts(ctx, computerID, false)
+}
+
+// enterOpts is enter; with ignoreHold it does not refuse while home is held for a
+// planned switch. Only the switch's own stop passes it. The hold is checked once,
+// with the computer's lock held (below): a check before the lock is a check made
+// before the act.
+func (m *Mover) enterOpts(ctx context.Context, computerID string, ignoreHold bool) (placement.Placement, MoveComputer, *placement.ComputerLock, func(), error) {
 	no := func(err error) (placement.Placement, MoveComputer, *placement.ComputerLock, func(), error) {
 		return placement.Placement{}, MoveComputer{}, nil, nil, err
 	}
@@ -534,6 +550,20 @@ func (m *Mover) enter(ctx context.Context, computerID string) (placement.Placeme
 		m.mu.Unlock()
 		lk.Unlock()
 		m.end(computerID)
+	}
+	// The hold is checked again here, with the computer's lock held: an act that
+	// waited behind the switch's stop for this lock sees the hold the stop wrote,
+	// and one that got the lock first is counted in flight, so the stop waits for
+	// it and then finds the computer running (switch_hold.go). The act's own end
+	// is the lock's release.
+	if !ignoreHold {
+		endStart, err := m.Hold.BeginStart()
+		if err != nil {
+			release()
+			return no(err)
+		}
+		inner := release
+		release = func() { inner(); endStart() }
 	}
 	p, err := m.Store.GetComputer(ctx, computerID)
 	if err != nil {

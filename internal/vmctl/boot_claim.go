@@ -169,6 +169,16 @@ func (r *OwnershipRegistry) spawnClaimed(vmID, kind string, epoch int64, spawn f
 	// The placement gate (placement_gate.go): every boot, wake, recover,
 	// refresh and resume of an existing computer starts only if its placement
 	// names this site. Nothing is claimed or spawned on a refusal.
+	// A home held for a planned switch starts nothing (switch_hold.go): before
+	// the placement is asked and before anything is claimed.
+	// This is the gate: the check and the count of this start in flight are one
+	// critical section, and the start is counted until it is over, so a hold that
+	// is written waits for it (SwitchHold.Set) and every later start is refused.
+	endStart, holdErr := r.SwitchHoldHandle().BeginStart()
+	if holdErr != nil {
+		return nil, holdErr
+	}
+	defer endStart()
 	r.mu.RLock()
 	guard := r.hostGuard
 	r.mu.RUnlock()

@@ -228,6 +228,7 @@ type Handler struct {
 	placements *placement.Store
 	// mover drives cold moves (cold_move.go); nil on a site.
 	mover           *Mover
+	switchHold      *SwitchHold // home's hold for a planned switch (switch_stop.go); nil on a site
 	placementSiteID string
 	// placementGet reads one placement for the resolve (placedElsewhere); a
 	// test replaces it. placementSkipUntil is the time (UnixNano) before
@@ -469,6 +470,10 @@ func (h *Handler) HandleResolve(w http.ResponseWriter, r *http.Request) {
 				writeVMCTLRecoveryRefusal(w, refusal)
 				return
 			}
+			if errors.Is(err, ErrSwitchHold) {
+				writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
+				return
+			}
 			log.Printf("vmctl: resolve platform computer lookup failed after ensure")
 			writeVMCTLJSON(w, http.StatusInternalServerError, vmctlErrorResponse{Error: "failed to resolve platform computer"})
 			return
@@ -509,6 +514,10 @@ func (h *Handler) HandleResolve(w http.ResponseWriter, r *http.Request) {
 		if refusal := h.recordedRecoveryRefusal(req.UserID, req.DesktopID); refusal != nil {
 			log.Printf("vmctl: resolve blocked (recorded condition) for user %s desktop %s: %s", req.UserID, req.DesktopID, refusal.Reason)
 			writeVMCTLRecoveryRefusal(w, refusal)
+			return
+		}
+		if errors.Is(err, ErrSwitchHold) {
+			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 			return
 		}
 		log.Printf("vmctl: resolve failed for user %s desktop %s: %v", req.UserID, req.DesktopID, err)
@@ -989,6 +998,10 @@ func (h *Handler) HandleRefresh(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if refusal := RecoveryRefusalFrom(err); refusal != nil {
 			writeVMCTLRecoveryRefusal(w, refusal)
+			return
+		}
+		if errors.Is(err, ErrSwitchHold) {
+			writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 			return
 		}
 		writeVMCTLJSON(w, http.StatusNotFound, vmctlErrorResponse{Error: err.Error()})

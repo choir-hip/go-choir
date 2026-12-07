@@ -113,8 +113,9 @@ func TestFenceRouteTableIsTheRegisteredSet(t *testing.T) {
 			t.Errorf("route table row %s is not registered", p)
 		}
 	}
-	if len(sc.SiteRoutes) != 20 {
-		t.Fatalf("the table has %d rows, the contract has 20", len(sc.SiteRoutes))
+	// 21: the contract's twenty and the switch's read of a site's process table ("live").
+	if len(sc.SiteRoutes) != 21 {
+		t.Fatalf("the table has %d rows, the contract has 21", len(sc.SiteRoutes))
 	}
 	// Each row: its own operation and a principal of its kind passes the
 	// fence (it is not wrong_kind for the fence's reasons) and reaches the route.

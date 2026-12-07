@@ -584,6 +584,8 @@ type OwnershipRegistry struct {
 	moveStarts map[string]moveWindow
 	// hostGuard is the host-side gate every spawn of an existing computer enters.
 	hostGuard func(vmID string, admit func() (computerID string, epoch int64, err error)) (end func(), err error)
+	// switchHold is home's hold for a planned switch (switch_hold.go); nil is none.
+	switchHold *SwitchHold
 	// moveStartVerify is the image rule the gate holds a moving start to.
 	moveStartVerify func(computerID string, epoch int64, sha string) error
 
@@ -1689,6 +1691,11 @@ func (r *OwnershipRegistry) reserveFreshVMConfig(own *VMOwnership, gatewayToken 
 	if own == nil || mgr == nil {
 		return VMManagerConfig{}, fmt.Errorf("VM realization authority is unavailable")
 	}
+	// A held home spends no boot epoch and mints no credential for a start it will
+	// refuse (the gate itself is spawnClaimed's BeginStart).
+	if err := r.checkSwitchHold(); err != nil {
+		return VMManagerConfig{}, err
+	}
 	// bootWarmnessClass refreshes the test tier for an account minted since
 	// the sweep.
 	warmness := r.bootWarmnessClass(own)
@@ -2678,6 +2685,16 @@ func (r *OwnershipRegistry) resolveDesktopContext(ctx context.Context, userID, d
 	// admission gate below: a deterministically refused start must not allocate
 	// any realization resource, epoch included.
 	vmID := generateVMID()
+
+	// A first boot passes the switch hold's gate (switch_hold.go) before it spends
+	// anything (admission, make-room, an epoch, a placement) and holds it until the
+	// boot is over. r.mu is held, and the gate takes only the hold's own lock.
+	endStart, holdErr := r.switchHold.BeginStart()
+	if holdErr != nil {
+		r.mu.Unlock()
+		return nil, holdErr
+	}
+	defer endStart()
 
 	// A new computer adds a VM: refuse it before minting anything when the
 	// host would fall below its memory floor, counting the starts already in
@@ -3912,6 +3929,12 @@ func (r *OwnershipRegistry) refreshVMForDesktop(userID, desktopID string, mainte
 			}
 			return mgr.RefreshVM(snapshot.VMID, cfg)
 		})
+		if err != nil && transientStartRefusal(err) {
+			// A refusal that spawned nothing (a held home, a start in progress, a
+			// host stopping) leaves the computer exactly as it was: a healthy running
+			// computer is not marked failed for it.
+			return nil, err
+		}
 		if err != nil {
 			r.mu.Lock()
 			current := r.ownerships[key]
@@ -4548,7 +4571,9 @@ func (r *OwnershipRegistry) markRecoveryFailed(vmID string) {
 func IsTransientStartRefusal(err error) bool { return transientStartRefusal(err) }
 
 func transientStartRefusal(err error) bool {
-	if errors.Is(err, errLifecycleBusy) || errors.Is(err, errHostStopping) {
+	if errors.Is(err, errLifecycleBusy) || errors.Is(err, errHostStopping) || errors.Is(err, ErrSwitchHold) {
+		// A start the switch's hold refused spawned nothing: the row is what it
+		// was, no retry is spent and nothing is marked failed.
 		return true
 	}
 	refusal := RecoveryRefusalFrom(err)

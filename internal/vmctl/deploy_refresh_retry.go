@@ -530,6 +530,12 @@ func (h *Handler) SweepDeployRefreshPending(ctx context.Context) {
 	if h.registry.hostStopping.Load() {
 		return
 	}
+	// A home held for a planned switch refreshes and rescues nothing: the sweep
+	// touches no entry, so no attempt is spent and no entry ages out on its account
+	// (switch_hold.go).
+	if err := h.registry.checkSwitchHold(); err != nil {
+		return
+	}
 	for _, entry := range h.pendingDeployRefreshes() {
 		if ctx.Err() != nil {
 			return
@@ -538,6 +544,11 @@ func (h *Handler) SweepDeployRefreshPending(ctx context.Context) {
 		// (release_hold.go). Checked before each entry: one refresh takes
 		// minutes, and the link can move while it runs.
 		if h.standDownForReplacement() {
+			return
+		}
+		// And before each entry: a hold written while an earlier one was refreshed
+		// stops the sweep there, spending no attempt on the rest.
+		if err := h.registry.checkSwitchHold(); err != nil {
 			return
 		}
 		own := h.registry.GetOwnershipForDesktop(entry.UserID, entry.DesktopID)

@@ -449,6 +449,11 @@ func (h *Handler) deployRefreshWith(ctx context.Context, req deployRefreshReques
 		return deployRefreshResponse{Outcome: deployRefreshSkipped, Reason: "no computer", UserID: req.UserID, DesktopID: req.DesktopID}, http.StatusNotFound
 	}
 	own := *existing
+	// A home held for a planned switch refreshes nothing: a refresh stops the
+	// computer and then starts it (switch_hold.go).
+	if err := h.registry.checkSwitchHold(); err != nil {
+		return deployRefreshResponse{Outcome: deployRefreshDeferred, Reason: err.Error(), UserID: req.UserID, DesktopID: req.DesktopID, VMID: own.VMID, ComputerID: own.ComputerID}, http.StatusConflict
+	}
 	allowBusy := deployRefreshAllowsBusy(h.registry.WarmnessClassForOwnership(&own)) || req.OwnerBusy
 	base := deployRefreshResponse{VMID: own.VMID, ComputerID: own.ComputerID, UserID: own.UserID, DesktopID: own.DesktopID, ComputerURL: own.ComputerURL, State: string(own.State), BusyAllowed: allowBusy}
 	reply := func(outcome, reason string, status int) (deployRefreshResponse, int) {
@@ -567,7 +572,7 @@ func (h *Handler) deployRefreshWith(ctx context.Context, req deployRefreshReques
 			// The marker must not outlive a restart that did not happen.
 			marker.clear(ctx, own)
 		}
-		if errors.Is(err, errHostStopping) {
+		if errors.Is(err, errHostStopping) || errors.Is(err, ErrSwitchHold) {
 			return reply(deployRefreshDeferred, err.Error(), http.StatusConflict)
 		}
 		if errors.Is(err, errLifecycleBusy) {

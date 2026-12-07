@@ -211,6 +211,7 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/start", s.handle("start", http.MethodPost, s.start))
 	mux.HandleFunc("/internal/site/stop", s.handle("stop", http.MethodPost, s.stop))
 	mux.HandleFunc("/internal/site/stop-for-restart", s.handle("stop_for_restart", http.MethodPost, s.stopForRestart))
+	mux.HandleFunc("/internal/site/live", s.handle("live", http.MethodGet, s.live))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
 	// The service family (build plan S2b): the contract's state machine over
@@ -290,6 +291,31 @@ func decodeBody(w http.ResponseWriter, body []byte, v any) bool {
 		return false
 	}
 	return true
+}
+
+// siteLive is the answer of the live route.
+type siteLive struct {
+	VMs []string `json:"vms"`
+}
+
+// live answers with every VM id the site's process table shows. A table that
+// cannot be read is a 503, never an empty list.
+func (s *SiteController) live(w http.ResponseWriter, r *http.Request, in SiteInstruction, _ []byte) {
+	// The instruction is signed for a computer; when it names that computer's VM the
+	// pair is checked as every route checks it (the fence), and when it names none (a
+	// removed computer has no VM to name) nothing is bound.
+	if vmID := r.URL.Query().Get("vm_id"); vmID != "" {
+		if err := s.hc.Touch(vmID, in.ComputerID); err != nil {
+			reply(w, err)
+			return
+		}
+	}
+	ids, err := s.hc.LiveVMIDs()
+	if err != nil {
+		writeVMCTLJSON(w, http.StatusServiceUnavailable, vmctlErrorResponse{Error: err.Error()})
+		return
+	}
+	writeVMCTLJSON(w, http.StatusOK, siteLive{VMs: ids})
 }
 
 func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteInstruction, _ []byte) {
