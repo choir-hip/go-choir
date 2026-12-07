@@ -6,7 +6,11 @@ kind: landing
 p: 0.6
 settle_by: 2026-12-07T09:00Z
 evidence_source: the lander's log for lane train-1; main's CI run and the staging deploy; staging's build commit; Node A's follow; a publication on the public front route dated after the deploy
-status: open
+status: settled
+settled: 2026-12-07T06:05Z
+outcome: true
+evidence: the lander's report - pushed ed876a61f, main's CI run 47758611811 green, the staging deploy job succeeded at 06:01:03 UTC and staging's build header reads ed876a61f. Node A's follow record reads ed876a61f with five guest processes. The paper's console shows its boot at 06:00:47 UTC and the public front route shows publications at 06:03:52 and 06:04:03 UTC. (The lander's own first try in this start refused because a run was in progress on main, and it tried again by itself; nothing was set aside.)
+brier: 0.160
 ---
 
 The same five changes, with one test-only commit on top that makes the
