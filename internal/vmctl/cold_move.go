@@ -10,6 +10,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"log"
 	"net"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,6 +96,10 @@ var (
 	ErrMoveBusy = errors.New("a move act is running for this computer")
 	// ErrLockLost: the act's lock connection died; the act stopped.
 	ErrLockLost = errors.New("the lock connection of the act was lost; the act stopped and wrote nothing more")
+	// ErrWaitCancelled: an abandon met a move that was waiting for the computer
+	// to be idle, and told it to stop. The move ends unmarked and the computer
+	// never paused; there is nothing left to abandon.
+	ErrWaitCancelled = errors.New("the move was waiting for the computer to be idle; an abandon told it to stop, and it ends unmarked (read GET .../move)")
 	// ErrBadTarget: a resume names no target, or one that is not a site.
 	ErrBadTarget = errors.New("the target site is missing or unknown")
 	// ErrRowChanged: the row is not what the operator named or what the procedure
@@ -144,6 +149,19 @@ type MoveEndpoint interface {
 	Restore(ctx context.Context, c MoveComputer, placementEpoch, moveEpoch int64) error
 }
 
+// BusyReading is what a source says of whether its computer is working.
+type BusyReading struct {
+	Busy   bool
+	Detail string
+}
+
+// busyEndpoint is what an endpoint offers for reading, without changing
+// anything, whether the computer is busy. It is a separate interface: a site
+// that cannot be asked is not read, and the preflight says so.
+type busyEndpoint interface {
+	Busy(ctx context.Context, c MoveComputer, placementEpoch int64) (BusyReading, error)
+}
+
 // MoveTape reads the tape head of a computer.
 type MoveTape interface {
 	Head(ctx context.Context, c MoveComputer) (string, error)
@@ -186,8 +204,12 @@ type MoveReceipt struct {
 	ComputerID string `json:"computer_id"`
 	Source     string `json:"source_site"`
 	Target     string `json:"target_site"`
-	Outcome    string `json:"outcome"` // in_progress | moved | stuck | abandoned
+	Outcome    string `json:"outcome"` // in_progress | moved | stuck | abandoned | busy
 	Error      string `json:"error,omitempty"`
+	// BusyNow is set when the preflight read the computer busy and the move was
+	// not given allow_busy: the hold will wait for an idle moment (BusyWait) and
+	// end as `busy` if none comes. Read before the warm copy.
+	BusyNow bool `json:"busy_now,omitempty"`
 
 	EpochBefore int64 `json:"epoch_before"`
 	EpochMoving int64 `json:"epoch_moving"`
@@ -255,13 +277,23 @@ type Mover struct {
 
 	// Class says a computer's warmness class (critical_protected, public_platform,
 	// primary, ...): what its work is, for the preflight's question whether a
-	// site can carry that work (siterelay.NeedsOf). An error is a refusal, never
-	// "ordinary". Nil is a mover with no classification (tests): every computer
-	// is then ordinary.
+	// site can carry that work (siterelay.NeedsOf). An error, an empty or an unknown
+	// class is a refusal of a move to a site, never "ordinary". A mover with no
+	// Class refuses too: production wires it (cmd/vmctl/cold_move.go).
 	Class func(ctx context.Context, computerID string) (string, error)
 	// RelayAllows is the relay's own rule, siterelay.Allowed when nil. A test
 	// replaces it to relay a route; there is no other way to change the answer.
 	RelayAllows func(service int, method, requestURI string) bool
+
+	// BusyWait is how long the hold waits for a busy computer to be idle before
+	// the move ends as `busy`; BusyAskEvery is the gap between the hold's asks.
+	// Zero is the default: twenty minutes (the guest's own refresh hold, which
+	// holds new engineering for at most that long after the host's asks, refreshHoldMax
+	// in internal/agentcore/refresh_hold.go) asked once a minute (the guest keeps the
+	// hold while the last ask is under five minutes old). Past the guest's bound the
+	// waiting cannot converge. These bound a wait; they gate no feature.
+	BusyWait     time.Duration
+	BusyAskEvery time.Duration
 
 	// RouteLag is the wait after `moving` is written (placement.RouteLagBound).
 	RouteLag time.Duration
@@ -280,6 +312,9 @@ type Mover struct {
 	mu       sync.Mutex
 	inflight map[string]bool
 	locks    map[string]*placement.ComputerLock
+	// waits holds, for a move whose hold is asking a busy computer (only while the
+	// ask loop runs, never after the hold succeeds), what an abandon needs to end it.
+	waits map[string]*holdWait
 }
 
 // home is home's site id, as the sites table says it (the store reads it once
@@ -325,6 +360,143 @@ func (m *Mover) routeLag() time.Duration {
 		return m.RouteLag
 	}
 	return placement.RouteLagBound
+}
+
+// busyAsks is how many times the hold asks a busy computer before the move ends
+// as busy, and the gap between the asks. Counted, not timed: a wait is a number
+// of asks at an interval, so it ends however the clock behaves.
+func (m *Mover) busyAsks() (asks int, every time.Duration) {
+	every = m.BusyAskEvery
+	if every <= 0 {
+		every = time.Minute
+	}
+	bound := m.BusyWait
+	if bound <= 0 {
+		bound = 20 * time.Minute
+	}
+	return int(bound/every) + 1, every
+}
+
+// The abandon's cancel handshake. One mutex (Mover.mu) guards the registration; the
+// answer to the abandoner is built in ONE place, from one fact (moveRun.unheldCleared,
+// set only after the row's intent was cleared), and sent from a defer of proceed, so
+// every path that took a request answers it.
+//
+//	state       meaning                                   abandon arrives ->
+//	NONE        no registration (before the loop, after   CancelWait false: refused busy
+//	            it, or after the hold succeeded)
+//	ASKING      registered, an ask is in flight           REQUESTED (waits for the loop)
+//	SLEEPING    registered, between asks, wake set        REQUESTED, the sleep is woken
+//	REQUESTED   req set, not yet taken                    a second abandon: false (busy)
+//	TAKEN       takeCancel removed the registration and   (none: no registration)
+//	            holds req; the move ends unheld
+//
+//	transition                                   effect on the abandoner's answer
+//	REQUESTED -> TAKEN (top of an ask, or after   true IF the row was cleared (unheldCleared),
+//	  the sleep's wake)                           else false (crash, lost lock, cancelled ctx,
+//	                                              a clear that failed)
+//	REQUESTED -> NONE by leaveWait (the ask       false: the hold went ahead, the asks ran out
+//	  succeeded, asks exhausted, a non-busy       (move ends busy), or the act failed
+//	  error, any other exit)
+//	REQUESTED -> withdrawn (no decision in        false
+//	  cancelAnswerBound)
+//
+// A wrong epoch never registers a request (ErrRowChanged). The table test
+// TestTheCancelHandshakeEveryArrivalAndExit drives every (arrival, exit) pair.
+//
+// holdWait is the registration of a move's ask loop. It exists only while the
+// loop runs: the loop removes it, under m.mu, before it leaves by any path
+// (the hold succeeded, the asks ran out, an error).
+type holdWait struct {
+	epoch int64      // the placement epoch of the row the wait is for
+	req   *cancelReq // an abandon's request, not yet decided
+	wake  func()     // ends the loop's current sleep; nil when it is not sleeping
+}
+
+// cancelReq is an abandon's request that the loop stop and end the move unheld.
+// done receives true only when the move has ended unheld and its row is clear.
+type cancelReq struct{ done chan bool }
+
+// cancelAnswerBound is how long an abandon waits for the loop's decision: an ask
+// in flight (the guest's marker, a stop) decides it.
+const cancelAnswerBound = 2 * time.Minute
+
+// CancelWait asks a move that is waiting at its hold for the computer to be idle
+// to stop, and answers true only if the move then actually ended unheld with its
+// row clear. A move whose hold already succeeded (or whose ask succeeds now) has
+// no registration, or answers false: the abandon is then refused busy as for any
+// act. It never answers from the registration alone.
+//
+// The abandon names the epoch of the row it read: a wait at another epoch is not
+// that row, and nothing is cancelled (ErrRowChanged).
+func (m *Mover) CancelWait(computerID string, expectedEpoch int64) (bool, error) {
+	id := strings.TrimSpace(computerID)
+	m.mu.Lock()
+	w := m.waits[id]
+	if w == nil || w.req != nil {
+		m.mu.Unlock()
+		return false, nil
+	}
+	if w.epoch != expectedEpoch {
+		m.mu.Unlock()
+		return false, fmt.Errorf("%w (the move waiting for this computer is at epoch %d, not %d); nothing was cancelled", ErrRowChanged, w.epoch, expectedEpoch)
+	}
+	req := &cancelReq{done: make(chan bool, 1)}
+	w.req = req
+	if w.wake != nil {
+		w.wake()
+	}
+	m.mu.Unlock()
+	select {
+	case ok := <-req.done:
+		return ok, nil
+	case <-time.After(cancelAnswerBound):
+		m.mu.Lock()
+		if cur := m.waits[id]; cur == w && w.req == req {
+			w.req = nil // withdrawn: the loop never sees it
+			m.mu.Unlock()
+			return false, nil
+		}
+		m.mu.Unlock()
+		// Taken meanwhile: the loop answers from a defer, so it always does; the
+		// wait is bounded all the same.
+		select {
+		case ok := <-req.done:
+			return ok, nil
+		case <-time.After(cancelAnswerBound):
+			return false, nil
+		}
+	}
+}
+
+// takeCancel is the loop's check before each ask: when an abandon asked, the
+// registration is removed in the same step (so no later abandon is told "the wait
+// ends"), and the request is returned for the loop to answer once the move has
+// ended and the row is clear.
+func (m *Mover) takeCancel(id string) *cancelReq {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.waits[id]
+	if w == nil || w.req == nil {
+		return nil
+	}
+	req := w.req
+	w.req = nil
+	delete(m.waits, id)
+	return req
+}
+
+// leaveWait removes the registration when the loop exits by any path other than
+// taking a cancel; a request that arrived meanwhile is answered false (the hold
+// went ahead, or the move failed: it is not ended unheld).
+func (m *Mover) leaveWait(id string) {
+	m.mu.Lock()
+	w := m.waits[id]
+	delete(m.waits, id)
+	m.mu.Unlock()
+	if w != nil && w.req != nil {
+		w.req.done <- false
+	}
 }
 
 func (m *Mover) settleInterval() time.Duration {
@@ -386,6 +558,9 @@ type moveRun struct {
 	startRelease string
 	// holdStartedAt is when this act began its hold step (zero if it did not).
 	holdStartedAt time.Time
+	// unheldCleared is set only after the intent to hold was cleared from the row
+	// (endUnheld): the one fact an abandon's answer is built from.
+	unheldCleared bool
 	// warmed is set once the warm copy has written a byte to the target: the
 	// incoming file may then hold torn blocks and is made equal by a delta pass.
 	warmed bool
@@ -629,10 +804,28 @@ func (m *Mover) Prepare(ctx context.Context, req MoveRequest) (*PreparedMove, er
 }
 
 // Run does the rest of the move and gives the lock back.
-func (pm *PreparedMove) Run(ctx context.Context) (MoveReceipt, error) {
+func (pm *PreparedMove) Run(ctx context.Context) (rc MoveReceipt, err error) {
 	defer pm.done()
+	defer func() {
+		if rec := recover(); rec != nil {
+			rc, err = pm.run.afterPanic(rec)
+		}
+	}()
 	return pm.run.proceed(ctx)
 }
+
+// afterPanic ends an act that panicked: the panic is logged with its stack, the row
+// is marked stuck with the reason (the act's lock is released by the caller's
+// defer), and the process lives. The detached acts run outside net/http's own
+// recover.
+func (r *moveRun) afterPanic(rec any) (MoveReceipt, error) {
+	r.m.logf("<3>COLD-MOVE-STUCK computer=%s: the act panicked: %v\n%s", r.c.ComputerID, rec, debug.Stack())
+	return r.stop(context.Background(), "panic", fmt.Errorf("the act panicked: %v", rec))
+}
+
+// Seen is what the preflight said before the move was answered (its warnings,
+// whether the computer was read busy).
+func (pm *PreparedMove) Seen() MoveReceipt { return pm.run.rc }
 
 // Cancel gives the lock back without running (the hold was granted: the row says
 // holding@hold and the operator resumes or abandons).
@@ -646,11 +839,25 @@ func (pm *PreparedMove) Cancel() { pm.done() }
 type PreparedAct struct {
 	run  func(ctx context.Context) (MoveReceipt, error)
 	done func()
+	mr   *moveRun // for afterPanic
+	// seen is the receipt as the preflight left it, for the answer's note.
+	seen MoveReceipt
 }
 
+// Seen is what the preflight said before the act was answered (its warnings,
+// whether the computer was read busy).
+func (pa *PreparedAct) Seen() MoveReceipt { return pa.seen }
+
 // Run does the rest of the act and gives the lock back.
-func (pa *PreparedAct) Run(ctx context.Context) (MoveReceipt, error) {
+func (pa *PreparedAct) Run(ctx context.Context) (rc MoveReceipt, err error) {
 	defer pa.done()
+	defer func() {
+		if rec := recover(); rec != nil && pa.mr != nil {
+			rc, err = pa.mr.afterPanic(rec)
+		} else if rec != nil {
+			panic(rec)
+		}
+	}()
 	return pa.run(ctx)
 }
 
@@ -693,12 +900,15 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 		if err := run.openMoving(p); err != nil {
 			return fail(err)
 		}
+		if err := run.movingCanCarryTheWork(ctx); err != nil {
+			return fail(err)
+		}
 		// The fence of this epoch is pushed again before any later step: a move
 		// that stopped at mark_moving may never have told the gateway.
 		if err := m.Fence.FenceAndAwaitAck(ctx, p); err != nil {
 			return fail(fmt.Errorf("the gateway has not acknowledged epoch %d: %w", p.Epoch, err))
 		}
-		return &PreparedAct{run: run.forward, done: done}, nil
+		return &PreparedAct{run: run.forward, done: done, seen: run.rc, mr: run}, nil
 	case p.State == placement.StatePlaced && kind == placement.StuckFailed && (step == StepSupersede || step == StepComplete) && reasonField(p.Reason, "source") != "":
 		// A completed move whose last steps did not finish: finish them. The row is
 		// placed on the target (a completion that committed and then failed to say so
@@ -710,7 +920,7 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 		if run.dst, err = m.Endpoints(run.rc.Target); err != nil {
 			return fail(err)
 		}
-		return &PreparedAct{run: run.finishBookkeeping, done: done}, nil
+		return &PreparedAct{run: run.finishBookkeeping, done: done, mr: run}, nil
 	case p.State == placement.StatePlaced && (kind == placement.StuckHolding || kind == placement.StuckFailed):
 		// The move never wrote its row (whatever an earlier completed move left in
 		// the reason): its first steps are done again (the hold is idempotent). The
@@ -732,7 +942,7 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 		if err := run.prepare(ctx); err != nil {
 			return fail(err)
 		}
-		return &PreparedAct{run: run.proceed, done: done}, nil
+		return &PreparedAct{run: run.proceed, done: done, seen: run.rc, mr: run}, nil
 	}
 	return fail(fmt.Errorf("%w (%s, %s): an abandon under way is finished by abandoning again", ErrNothingToDo, p.State, p.Stuck))
 }
@@ -757,6 +967,18 @@ func (m *Mover) Abandon(ctx context.Context, computerID string, expectedEpoch in
 func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedEpoch int64) (*PreparedAct, error) {
 	p, c, lk, done, err := m.enter(ctx, computerID)
 	if err != nil {
+		// A move that is only waiting for the computer to be idle holds the lock
+		// and has changed nothing: the abandon ends the wait, and the move ends
+		// unmarked. That is the whole of the abandon.
+		if errors.Is(err, ErrMoveBusy) {
+			ok, cerr := m.CancelWait(computerID, expectedEpoch)
+			if cerr != nil {
+				return nil, cerr
+			}
+			if ok {
+				return nil, ErrWaitCancelled
+			}
+		}
 		return nil, err
 	}
 	fail := func(err error) (*PreparedAct, error) {
@@ -773,11 +995,11 @@ func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedE
 		if err := run.openMoving(p); err != nil {
 			return fail(err)
 		}
-		return &PreparedAct{run: run.abandonMoving, done: done}, nil
+		return &PreparedAct{run: run.abandonMoving, done: done, mr: run}, nil
 	case (p.State == placement.StateRecovering || p.State == placement.StatePlaced) && (kind == placement.StuckAbandoning || kind == placement.StuckDiverged) && p.Stuck != "":
 		// The abandon was claimed: go on from there. The target (if any) is in the reason.
 		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: p.SiteID, Target: reasonField(p.Reason, "target"), EpochMoving: p.Epoch - 1, EpochFinal: p.Epoch, StartedAt: m.now()}
-		return &PreparedAct{run: func(ctx context.Context) (MoveReceipt, error) { return run.finishAbandon(ctx, p) }, done: done}, nil
+		return &PreparedAct{run: func(ctx context.Context) (MoveReceipt, error) { return run.finishAbandon(ctx, p) }, done: done, mr: run}, nil
 	case p.State == placement.StatePlaced && (kind == placement.StuckHolding || kind == placement.StuckFailed) && step != StepSupersede && step != StepComplete:
 		reason := fmt.Sprintf("move:%s reclaimed held:%d", newMoveID(), p.Epoch+1)
 		back, err := m.Store.Reclaim(ctx, computerID, p.Epoch, p.SiteID, reason)
@@ -786,7 +1008,7 @@ func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedE
 		}
 		run.row = back
 		run.rc = MoveReceipt{MoveID: moveIDOf(back.Reason), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: back.Epoch, StartedAt: m.now()}
-		return &PreparedAct{run: func(ctx context.Context) (MoveReceipt, error) { return run.finishAbandon(ctx, back) }, done: done}, nil
+		return &PreparedAct{run: func(ctx context.Context) (MoveReceipt, error) { return run.finishAbandon(ctx, back) }, done: done, mr: run}, nil
 	}
 	return fail(fmt.Errorf("%w (%s, %s)", ErrNothingToDo, p.State, p.Stuck))
 }
@@ -823,6 +1045,9 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 	}
 	run := &moveRun{m: m, c: c, row: p, lock: lk, src: ep}
 	run.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
+	if w := m.placedWarning(ctx, c.ComputerID, p.SiteID); w != "" {
+		run.rc.Warnings = append(run.rc.Warnings, w)
+	}
 	st, err := ep.Status(ctx, c, p.Epoch)
 	if err != nil {
 		return MoveReceipt{}, fmt.Errorf("the site's status cannot be read: %w", err)
@@ -928,6 +1153,9 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	}
 	run := &moveRun{m: m, c: c, row: p, lock: lk, src: ep, startRelease: target}
 	run.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
+	if w := m.placedWarning(ctx, c.ComputerID, p.SiteID); w != "" {
+		run.rc.Warnings = append(run.rc.Warnings, w)
+	}
 	st, err := ep.Status(ctx, c, p.Epoch)
 	if err != nil {
 		return MoveReceipt{}, fmt.Errorf("the site's status cannot be read: %w", err)
@@ -1002,7 +1230,11 @@ func (m *Mover) ReportStuck(ctx context.Context) []placement.Placement {
 		if p.Stuck == "" {
 			state = "interrupted (its process is gone)"
 		}
-		m.logf("<3>COLD-MOVE-STUCK computer=%s state=%s epoch=%d: %s: resume or abandon it (docs/reference/COLD-MOVE.md)", p.ComputerID, p.State, p.Epoch, state)
+		note := ""
+		if kind, _ := placement.SplitStuck(p.Stuck); kind == placement.StuckHolding && p.State == placement.StatePlaced {
+			note = " (the computer may still be RUNNING: a move waiting for it to be idle dies here)"
+		}
+		m.logf("<3>COLD-MOVE-STUCK computer=%s state=%s epoch=%d: %s%s: resume or abandon it (docs/reference/COLD-MOVE.md)", p.ComputerID, p.State, p.Epoch, state, note)
 	}
 	return rows
 }
@@ -1017,7 +1249,16 @@ func (m *Mover) StuckMoves(ctx context.Context) []placement.Placement {
 		m.logf("<3>the stuck moves cannot be read: %v", err)
 		return nil
 	}
-	return rows
+	// A row whose act runs in this process needs no operator: a move that is
+	// waiting for a busy computer to be idle carries holding@hold for up to
+	// twenty minutes and is healthy.
+	live := rows[:0:0]
+	for _, p := range rows {
+		if !m.InFlight(p.ComputerID) {
+			live = append(live, p)
+		}
+	}
+	return live
 }
 
 // ---- the forward procedure ---------------------------------------------------------
@@ -1184,43 +1425,207 @@ func (r *moveRun) guestRelease(row placement.Placement) (string, error) {
 // relayed. A move to home is never asked. An ordinary computer is admitted with
 // what a computer on a site cannot do today, said in its receipt.
 func (r *moveRun) siteCarriesTheWork(ctx context.Context) error {
-	home, err := r.m.home(ctx)
-	if err != nil {
-		return fmt.Errorf("home's site cannot be read, so whether the target is home is not known: %w", err)
-	}
-	if r.req.TargetSite == home {
+	// Home's own host is the one endpoint that mints its own credentials: that,
+	// not a read of the sites table, says the target is home, so a move to home
+	// never depends on the table being readable.
+	if r.dst != nil && r.dst.MintsOwnCredentials() {
 		return nil
 	}
-	class := ""
-	if r.m.Class != nil {
-		if class, err = r.m.Class(ctx, r.c.ComputerID); err != nil {
-			return fmt.Errorf("%w: the class of computer %s cannot be read, so what its work needs of a site is not known: %v", ErrPreflight, r.c.ComputerID, err)
-		}
-	}
-	if allows := r.m.RelayAllows; allows != nil {
-		return r.checkNeeds(class, allows)
-	}
-	return r.checkNeeds(class, siterelay.Allowed)
-}
-
-func (r *moveRun) checkNeeds(class string, allows func(int, string, string) bool) error {
-	var closed []string
-	for _, n := range siterelay.NeedsOf(class) {
-		if !allows(n.Service, n.Method, n.Path) {
-			closed = append(closed, n.String())
-		}
+	class, closed, err := r.m.closedAtRelay(ctx, r.c.ComputerID)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrPreflight, err)
 	}
 	if len(closed) > 0 {
-		return fmt.Errorf("%w: computer %s (class %s) cannot do its work from site %s: %d route(s) it needs are closed at the site's relay: %s; nothing was held, fenced or copied",
-			ErrPreflight, r.c.ComputerID, class, r.req.TargetSite, len(closed), strings.Join(closed, "; "))
+		state := "nothing was held, fenced or copied"
+		if r.resuming {
+			state = "the computer is already stopped with its image aside: abandon it"
+		}
+		return fmt.Errorf("%w: computer %s (class %s) cannot do its work from site %s: %d route(s) it needs are closed at the site's relay: %s; %s",
+			ErrPreflight, r.c.ComputerID, class, r.req.TargetSite, len(closed), closedNames(closed), state)
 	}
+	r.rc.Warnings = append(r.rc.Warnings, r.m.limitsWarning())
+	return nil
+}
+
+func closedNames(closed []siterelay.Need) string {
+	names := make([]string, 0, len(closed))
+	for _, n := range closed {
+		names = append(names, n.String())
+	}
+	return strings.Join(names, "; ")
+}
+
+func (m *Mover) relayRule() func(int, string, string) bool {
+	if m.RelayAllows != nil {
+		return m.RelayAllows
+	}
+	return siterelay.Allowed
+}
+
+// classOf is the class the computer's work is judged by. A mover with no source
+// of classes, an error, and an empty or unknown class are all errors.
+func (m *Mover) classOf(ctx context.Context, computerID string) (string, error) {
+	if m.Class == nil {
+		return "", fmt.Errorf("this mover has no source of computer classes, so what computer %s needs of a site is not known", computerID)
+	}
+	class, err := m.Class(ctx, computerID)
+	if err != nil {
+		return "", fmt.Errorf("the class of computer %s cannot be read, so what its work needs of a site is not known: %v", computerID, err)
+	}
+	if _, known := siterelay.NeedsOf(class); !known {
+		return class, fmt.Errorf("computer %s has class %q, which the need table does not know: a class is given its row before it is moved to a site", computerID, class)
+	}
+	return class, nil
+}
+
+// closedAtRelay is the one question G1 and the health read ask: which of the
+// routes this computer's class needs does the relay not carry.
+func (m *Mover) closedAtRelay(ctx context.Context, computerID string) (string, []siterelay.Need, error) {
+	class, err := m.classOf(ctx, computerID)
+	if err != nil {
+		return class, nil, err
+	}
+	needs, _ := siterelay.NeedsOf(class)
+	return class, siterelay.ClosedBy(needs, m.relayRule()), nil
+}
+
+// limitsWarning says what any computer on a site cannot do today.
+func (m *Mover) limitsWarning() string {
 	var said []string
-	for _, n := range siterelay.LimitsBy(allows) {
+	for _, n := range siterelay.LimitsBy(m.relayRule()) {
 		said = append(said, n.Method+" "+n.Path+": "+n.Why)
 	}
 	said = append(said, siterelay.ModuleMirrorLimit)
-	r.rc.Warnings = append(r.rc.Warnings, "on a site this computer cannot do the following today: "+strings.Join(said, "; "))
-	return nil
+	return "on a site this computer cannot do the following today: " + strings.Join(said, "; ")
+}
+
+// placedWarning is what a restart or a refresh of a computer already placed on a
+// site says when that site's relay is closed to its class's needs. It never
+// refuses: a refused start leaves the computer down, which is worse; the remedy
+// is a move home.
+func (m *Mover) placedWarning(ctx context.Context, computerID, siteID string) string {
+	class, closed, err := m.closedAtRelay(ctx, computerID)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("it is not known whether site %s can carry this computer's work: %v", siteID, err)
+	case len(closed) > 0:
+		return fmt.Sprintf("WARNING: this computer (class %s) runs on site %s whose relay is closed to routes its work needs: %s; move it home", class, siteID, closedNames(closed))
+	}
+	return ""
+}
+
+// IncapablePlacement is a computer placed on a site whose relay does not carry
+// what its class needs (or whose class cannot be said).
+type IncapablePlacement struct {
+	ComputerID string `json:"computer_id"`
+	SiteID     string `json:"site_id"`
+	Class      string `json:"class,omitempty"`
+	Why        string `json:"why"`
+}
+
+// IncapablePlacements is G1's question over the placement table: every computer
+// placed (not moving) on a site other than home whose relay is closed to what its
+// class needs, or whose class is not known. One table read and the registry; no
+// model, no loop. The health read asks it.
+func (m *Mover) IncapablePlacements(ctx context.Context) ([]IncapablePlacement, error) {
+	home, err := m.home(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := m.Store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []IncapablePlacement
+	for _, p := range rows {
+		if p.State != placement.StatePlaced || p.SiteID == home {
+			continue
+		}
+		class, closed, err := m.closedAtRelay(ctx, p.ComputerID)
+		switch {
+		case err != nil:
+			out = append(out, IncapablePlacement{ComputerID: p.ComputerID, SiteID: p.SiteID, Class: class, Why: err.Error()})
+		case len(closed) > 0:
+			out = append(out, IncapablePlacement{ComputerID: p.ComputerID, SiteID: p.SiteID, Class: class, Why: "closed at the relay: " + closedNames(closed)})
+		}
+	}
+	return out, nil
+}
+
+// movingCanCarryTheWork is G1 for a resume of a row that is already moving
+// toward a site (a move made before the check existed, or one the relay's table
+// has since changed under). Forward is the failure the check exists to stop, so:
+// when the target's relay is closed to what the computer needs and an abandon is
+// still possible, the resume is refused and says "abandon it". An abandon is
+// possible exactly while the row recorded a tape head and the tape still reads
+// that head (abandonMoving's own test): once the target has started and
+// appended (steps start, verify, bind, complete) or when no head was recorded,
+// only forward remains, and the resume goes on carrying the warning in the
+// answer and the receipt.
+func (r *moveRun) movingCanCarryTheWork(ctx context.Context) error {
+	if r.dst == nil || r.dst.MintsOwnCredentials() {
+		return nil
+	}
+	// The resume is refused ONLY when every input was read and says: the site cannot
+	// carry the work AND an abandon is still possible. An input that cannot be read
+	// means "cannot tell": the move goes forward, with the warning naming what could
+	// not be read, because refusing a row that may have only forward left strands
+	// a computer that is down.
+	class, closed, err := r.m.closedAtRelay(ctx, r.c.ComputerID)
+	if err != nil {
+		r.rc.Warnings = append(r.rc.Warnings, fmt.Sprintf("WARNING: it is not known whether site %s can carry this computer's work (%v); resuming forward", r.rc.Target, err))
+		return nil
+	}
+	if len(closed) == 0 {
+		return nil
+	}
+	head, recorded := reasonHead(r.row.Reason)
+	if !recorded {
+		r.rc.Warnings = append(r.rc.Warnings, r.onlyForwardWarning(class, closed, "no tape head was recorded"))
+		return nil
+	}
+	now, herr := r.m.Tape.Head(ctx, r.c)
+	if herr != nil {
+		r.rc.Warnings = append(r.rc.Warnings, fmt.Sprintf("WARNING: resuming toward site %s whose relay is closed to routes this computer (class %s) needs: %s; whether an abandon is still possible is not known (the tape head cannot be read: %v), so the resume goes forward", r.rc.Target, class, closedNames(closed), herr))
+		return nil
+	}
+	if now != head {
+		r.rc.Warnings = append(r.rc.Warnings, r.onlyForwardWarning(class, closed, "the target appended after the hold"))
+		return nil
+	}
+	return fmt.Errorf("%w: computer %s (class %s) cannot do its work from site %s: %d route(s) it needs are closed at the site's relay: %s; the move is fenced, the computer is stopped with its image aside, and an abandon is still possible: abandon it",
+		ErrPreflight, r.c.ComputerID, class, r.rc.Target, len(closed), closedNames(closed))
+}
+
+func (r *moveRun) onlyForwardWarning(class string, closed []siterelay.Need, why string) string {
+	return fmt.Sprintf("WARNING: resuming toward site %s whose relay is closed to routes this computer (class %s) needs: %s; an abandon is no longer possible (%s), so only forward remains; move it home afterwards", r.rc.Target, class, closedNames(closed), why)
+}
+
+// readBusy asks the source, without changing anything, whether the computer is
+// busy, and says so in the receipt before any copy. A move that was not given
+// allow_busy will find a busy computer's hold refused; it waits for an idle moment
+// (the hold) and ends as `busy` if none comes. Nothing here refuses the move: the
+// hold asks the guest, which decides. A source that cannot be read is said not
+// to have been read, never taken for idle.
+func (r *moveRun) readBusy(ctx context.Context, p placement.Placement) {
+	if r.req.AllowBusy {
+		return
+	}
+	be, ok := r.src.(busyEndpoint)
+	if !ok {
+		r.rc.Warnings = append(r.rc.Warnings, "whether the computer is busy was not read at the preflight (the source cannot be asked); the hold will ask and wait for an idle moment")
+		return
+	}
+	reading, err := be.Busy(ctx, r.c, p.Epoch)
+	if err != nil {
+		r.rc.Warnings = append(r.rc.Warnings, fmt.Sprintf("whether the computer is busy was not read at the preflight (%v); the hold will ask and wait for an idle moment", err))
+		return
+	}
+	if reading.Busy {
+		asks, every := r.m.busyAsks()
+		r.rc.BusyNow = true
+		r.rc.Warnings = append(r.rc.Warnings, fmt.Sprintf("busy now (%s); the hold will need allow_busy or an idle moment: it asks %d times, once per %s, and the move ends as busy if none comes", reading.Detail, asks, every))
+	}
 }
 
 // prepare is the part of a move from `placed` that can refuse it: the endpoints, the
@@ -1279,6 +1684,7 @@ func (r *moveRun) prepare(ctx context.Context) error {
 		if !res.OK {
 			return "", fmt.Errorf("%w: %v", ErrPreflight, res.Reasons)
 		}
+		r.readBusy(ctx, p)
 		return "", nil
 	}); err != nil {
 		return err
@@ -1312,40 +1718,81 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 	}
 
 	// hold: the intent first (a crash after it leaves a row that says what to
-	// look for), then ONE host operation under the source's gate.
+	// look for), then ONE host operation under the source's gate. A busy computer
+	// is asked again once an interval, up to a bound (Mover.BusyWait): the guest
+	// holds new engineering while the last ask is fresh, so asking converges. When
+	// none of the asks finds it idle the move ends as `busy`: the intent is cleared,
+	// the computer never paused, and the receipt says so.
+	m.mu.Lock()
+	if m.waits == nil {
+		m.waits = make(map[string]*holdWait)
+	}
+	hw := &holdWait{epoch: p.Epoch}
+	m.waits[p.ComputerID] = hw
+	m.mu.Unlock()
+	// The registration ends with the ask loop, not with proceed: after the hold
+	// succeeded an abandon is an ordinary refused act.
+	defer m.leaveWait(p.ComputerID)
+	var busyEnd error        // set when the asks ran out or an abandon ended the wait
+	var cancelled *cancelReq // the abandon whose request the loop took
+	// The one place the abandoner is answered: true only if the row was cleared.
+	// A defer, so no path (error, panic, early return) leaves it waiting.
+	defer func() {
+		if cancelled != nil {
+			cancelled.done <- r.unheldCleared
+		}
+	}()
 	if err := r.step(StepHold, func() (string, error) {
 		began := m.now()
-		// A computer about to be stopped on a site is released from its address FIRST:
-		// a release that fails leaves it running and unbound (fails closed), where a
-		// release after the stop could leave an address the site may hand to a
-		// successor still bound to a stopped computer.
 		home, err := m.home(ctx)
 		if err != nil {
 			return "", err
 		}
-		if r.rc.Source != home {
-			if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
-				return "", fmt.Errorf("release the guest address before the stop: %w", err)
+		asks, every := m.busyAsks()
+		var img ImageInfo
+		waitingAt := -1
+		for ask := 1; ; ask++ {
+			if req := m.takeCancel(p.ComputerID); req != nil {
+				cancelled, busyEnd = req, ErrWaitCancelled
+				return "", busyEnd
+			}
+			if img, err = r.holdOnce(ctx, p, home); !errors.Is(err, ErrComputerBusy) {
+				break
+			}
+			// Nothing was stopped: the guest still runs and is bound.
+			if ask >= asks {
+				busyEnd = fmt.Errorf("%w: still busy after %d asks over %s", ErrComputerBusy, ask, time.Duration(ask-1)*every)
+				return "", busyEnd
+			}
+			waitingAt = r.noteWaiting(waitingAt, ask, asks, every)
+			sctx, wake := context.WithCancel(ctx)
+			m.mu.Lock()
+			hw.wake = wake
+			pending := hw.req != nil
+			m.mu.Unlock()
+			var serr error
+			if !pending {
+				serr = m.sleep(sctx, every)
+			}
+			m.mu.Lock()
+			hw.wake = nil
+			m.mu.Unlock()
+			woken := ctx.Err() == nil && sctx.Err() != nil // an abandon ended the sleep
+			wake()
+			if serr != nil && !woken {
+				return "", serr // the act's own context ended, or the sleep failed
+			}
+			if cerr := r.alive(); cerr != nil {
+				return "", cerr
+			}
+			if cerr := r.holdingStill(ctx, p); cerr != nil {
+				return "", cerr
 			}
 		}
-		img, err := r.src.QuiesceAndHold(ctx, r.c, p.Epoch, p.Epoch+1, r.req.AllowBusy)
 		if err != nil {
-			if errors.Is(err, ErrComputerBusy) && r.rc.Source != home {
-				// Nothing was stopped: the guest still runs, so it is bound again at once
-				// (between the release and here its address-only calls were refused, which
-				// fails closed; the release cannot wait for the site's busy check, which
-				// happens on the site).
-				if berr := r.bindGuestAt(ctx, r.rc.Source, p.Epoch); berr != nil {
-					m.logf("<3>COLD-MOVE-STUCK computer=%s: the hold was refused as busy and the running guest could not be bound again: %v", r.c.ComputerID, berr)
-				}
-			}
-			if errors.Is(err, ErrComputerBusy) {
-				// Refused before anything changed: the intent goes, the refusal stands.
-				_ = m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, placement.StatePlaced, "")
-				return "", err
-			}
 			return "", err
 		}
+		m.leaveWait(p.ComputerID) // the hold succeeded: no abandon can end a wait now
 		r.rc.ImageBytes = img.Size
 		// The time down counts from a hold this act made. An image the source
 		// already held aside (a resume of a move that held and stopped) was
@@ -1355,7 +1802,10 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 		}
 		return "", nil
 	}); err != nil {
-		if errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrRowChanged) {
+		if busyEnd != nil && errors.Is(err, busyEnd) {
+			return r.endUnheld(ctx, p, busyEnd)
+		}
+		if errors.Is(err, ErrRowChanged) {
 			return MoveReceipt{}, err
 		}
 		return r.stop(ctx, StepHold, err)
@@ -1424,6 +1874,81 @@ func (r *moveRun) proceed(ctx context.Context) (MoveReceipt, error) {
 		return r.stop(ctx, StepMarkMoving, err)
 	}
 	return r.forward(ctx)
+}
+
+// noteWaiting puts the wait into the receipt as its own step, `waiting_idle`, with
+// the ask count, saved while the move runs, so a read of the move can tell a wait
+// from a stall. It returns the step's index for the next ask.
+func (r *moveRun) noteWaiting(idx, ask, asks int, every time.Duration) int {
+	detail := fmt.Sprintf("busy: ask %d of %d refused, asking again in %s", ask, asks, every)
+	if idx < 0 {
+		r.rc.Steps = append(r.rc.Steps, StepTiming{Step: "waiting_idle", StartedAt: r.m.now(), Detail: detail})
+		idx = len(r.rc.Steps) - 1
+	} else {
+		r.rc.Steps[idx].Detail = detail
+		r.rc.Steps[idx].Millis = r.m.now().Sub(r.rc.Steps[idx].StartedAt).Milliseconds()
+	}
+	r.save("in_progress")
+	return idx
+}
+
+// holdOnce is one ask of the hold: the release of the source's address (a computer
+// about to be stopped on a site is released from its address FIRST: a release that
+// fails leaves it running and unbound, fails closed, where a release after the stop
+// could leave an address the site may hand to a successor still bound to a stopped
+// computer) and the one host operation. A refusal as busy leaves everything as it
+// was: a running guest on a site is bound again at once.
+func (r *moveRun) holdOnce(ctx context.Context, p placement.Placement, home string) (ImageInfo, error) {
+	m := r.m
+	if r.rc.Source != home {
+		if err := m.Store.ReleaseSiteGuests(ctx, p.ComputerID); err != nil {
+			return ImageInfo{}, fmt.Errorf("release the guest address before the stop: %w", err)
+		}
+	}
+	img, err := r.src.QuiesceAndHold(ctx, r.c, p.Epoch, p.Epoch+1, r.req.AllowBusy)
+	if err != nil && errors.Is(err, ErrComputerBusy) && r.rc.Source != home {
+		// Between the release and here its address-only calls were refused, which
+		// fails closed; the release cannot wait for the site's busy check, which
+		// happens on the site.
+		if berr := r.bindGuestAt(ctx, r.rc.Source, p.Epoch); berr != nil {
+			// The computer runs and its address is not bound: this is not a
+			// busy refusal to ask again over, and the row is not to read clean.
+			m.logf("<3>COLD-MOVE-STUCK computer=%s: the hold was refused as busy and the running guest could not be bound again: %v", r.c.ComputerID, berr)
+			return ImageInfo{}, fmt.Errorf("the hold was refused as busy and the running guest could not be bound again (it runs unbound; resume or abandon rebinds it): %v", berr)
+		}
+	}
+	return img, err
+}
+
+// endUnheld ends a move whose hold never happened: the computer was never
+// stopped, so the intent is cleared and the receipt says why. The row is cleared
+// BEFORE the receipt says it is: a row that cannot be cleared stays marked
+// holding@hold and the move is stuck there, not `busy`.
+func (r *moveRun) endUnheld(ctx context.Context, p placement.Placement, why error) (MoveReceipt, error) {
+	m := r.m
+	if errors.Is(why, ErrWaitCancelled) {
+		if herr := r.hookAt("wait_cancelled"); herr != nil { // a test's fault between the take and the clear
+			return MoveReceipt{}, why
+		}
+	}
+	if r.crashed || r.lost || ctx.Err() != nil {
+		return MoveReceipt{}, why
+	}
+	if aerr := r.alive(); aerr != nil {
+		return MoveReceipt{}, aerr
+	}
+	if serr := m.Store.SetStuck(ctx, p.ComputerID, p.Epoch, placement.StatePlaced, ""); serr != nil {
+		return r.stop(ctx, StepHold, fmt.Errorf("%v; and the intent to hold could not be cleared: %w", why, serr))
+	}
+	r.unheldCleared = true
+	outcome := "busy"
+	if errors.Is(why, ErrWaitCancelled) {
+		outcome = "abandoned"
+	}
+	r.rc.Error = fmt.Sprintf("%s: %v", StepHold, why)
+	r.rc.FinishedAt = m.now()
+	r.save(outcome)
+	return r.rc, why
 }
 
 // forward is route_lag to receipt, for a row that says moving. Every step reads

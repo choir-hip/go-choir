@@ -145,7 +145,10 @@ func TestAResumeTowardHomeIsNeverBlocked(t *testing.T) {
 	_, err := w.mover.Move(context.Background(), MoveRequest{ComputerID: testComputer, TargetSite: placement.DefaultHomeSiteID, ExpectedEpoch: w.row().Epoch})
 	w.failedAt(StepStart, err)
 	w.home.startErr = nil
-	w.mover.RelayAllows = func(int, string, string) bool { t.Error("the relay was asked while resuming toward home"); return false }
+	w.mover.RelayAllows = func(int, string, string) bool {
+		t.Error("the relay was asked while resuming toward home")
+		return false
+	}
 	if _, err := w.mover.Resume(context.Background(), testComputer, w.row().Epoch, MoveRequest{}); err != nil {
 		t.Fatalf("resume = %v", err)
 	}
@@ -195,7 +198,8 @@ func TestAClassThatCannotBeReadIsARefusalNotAnOrdinaryComputer(t *testing.T) {
 func TestTheDefaultRuleIsTheRelaysOwn(t *testing.T) {
 	w := newMoveWorld(t)
 	w.mover.Class = platformClass
-	closed := siterelay.Closed(siterelay.NeedsOf("critical_protected"))
+	needs, _ := siterelay.NeedsOf("critical_protected")
+	closed := siterelay.Closed(needs)
 	_, err := w.move()
 	if len(closed) > 0 {
 		if !errors.Is(err, ErrPreflight) {

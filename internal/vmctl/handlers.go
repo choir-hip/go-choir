@@ -62,16 +62,20 @@ type vmctlHealthResponse struct {
 	// ColdMoveStuck counts the placement rows that need an operator (stuck, or
 	// moving or recovering: a count, not their ids, since the health route is
 	// reachable from guests). It is one cheap query at most every few seconds.
-	ColdMoveStuck   int                   `json:"cold_move_stuck,omitempty"`
-	Status          string                `json:"status"`
-	Service         string                `json:"service"`
-	ActiveVMs       int                   `json:"active_vms"`
-	TotalOwnerships int                   `json:"total_ownerships"`
-	IdleEligible    int                   `json:"idle_eligible"`
-	ByState         map[string]int        `json:"by_state,omitempty"`
-	ByKind          map[string]int        `json:"by_kind,omitempty"`
-	Reclaim         PressureReclaimPlan   `json:"reclaim"`
-	Warmness        WarmnessHealthSummary `json:"warmness"`
+	ColdMoveStuck int `json:"cold_move_stuck,omitempty"`
+	// ColdMoveIncapable counts computers PLACED on a site whose relay is closed to
+	// routes their class needs (-1: could not be read). Their ids are on the
+	// internal stuck-moves route, not here.
+	ColdMoveIncapable int                   `json:"cold_move_incapable,omitempty"`
+	Status            string                `json:"status"`
+	Service           string                `json:"service"`
+	ActiveVMs         int                   `json:"active_vms"`
+	TotalOwnerships   int                   `json:"total_ownerships"`
+	IdleEligible      int                   `json:"idle_eligible"`
+	ByState           map[string]int        `json:"by_state,omitempty"`
+	ByKind            map[string]int        `json:"by_kind,omitempty"`
+	Reclaim           PressureReclaimPlan   `json:"reclaim"`
+	Warmness          WarmnessHealthSummary `json:"warmness"`
 	// Processes is the latest reconcile pass: live guests outside the
 	// registry (waiting to reattach), wedged stops, orphan reaps.
 	Processes VMProcessReconcileResult `json:"processes"`
@@ -218,6 +222,12 @@ type Handler struct {
 	stuckAt    time.Time
 	stuckN     int
 	stuckBusy  bool
+	// incMu, incAt, incN, incBusy cache the health route's count of computers
+	// placed on a site that cannot carry their work.
+	incMu   sync.Mutex
+	incAt   time.Time
+	incN    int
+	incBusy bool
 
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority
@@ -322,6 +332,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		GuestReleases:       releaseComputers,
 		Memory:              vmctlMemoryHealth{CacheReturn: h.registry.GuestCacheReturnSummary()},
 		ColdMoveStuck:       h.coldMoveStuck(r.Context()),
+		ColdMoveIncapable:   h.coldMoveIncapable(r.Context()),
 	})
 }
 

@@ -118,7 +118,9 @@ func TestAWaitingResumeThatIsHungUpOnStillCompletes(t *testing.T) {
 	pause := w.pauseAfter(StepRouteLag)
 	ctx, hangUp := context.WithCancel(context.Background())
 	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- actPost(h, testComputer, "resume", `{"expected_epoch":`+itoa(row.Epoch)+`}`, "?wait=1", ctx) }()
+	go func() {
+		done <- actPost(h, testComputer, "resume", `{"expected_epoch":`+itoa(row.Epoch)+`}`, "?wait=1", ctx)
+	}()
 	pause.waitReached(t)
 	hangUp()
 	close(pause.release)

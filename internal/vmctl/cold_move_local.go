@@ -77,6 +77,29 @@ func (e *LocalEndpoint) Status(ctx context.Context, c MoveComputer, epoch int64)
 	return st, nil
 }
 
+// Busy reads, changing nothing, whether home's guest of the computer is working:
+// the same reading the idle sweep makes of its /health (running runs, desk
+// mutations owed, self-development operations in flight, live capsules). A
+// computer that does not run is not busy. An unanswered /health reads as busy
+// there (fail closed), and is said so here; the hold's own ask is what decides.
+func (e *LocalEndpoint) Busy(ctx context.Context, c MoveComputer, epoch int64) (BusyReading, error) {
+	st := e.hc.Status(c.VMID)
+	if st.Unknown {
+		return BusyReading{}, errors.New("home cannot say whether the computer runs")
+	}
+	if !st.Running {
+		return BusyReading{Detail: "the computer is not running"}, nil
+	}
+	own := e.Registry.GetOwnershipByComputerID(c.ComputerID)
+	if own == nil {
+		return BusyReading{}, fmt.Errorf("home holds no ownership of computer %s", c.ComputerID)
+	}
+	if e.Registry.guestBusy()(own) {
+		return BusyReading{Busy: true, Detail: "the guest reports work or did not answer its health probe"}, nil
+	}
+	return BusyReading{Detail: "the guest reports no work"}, nil
+}
+
 func (e *LocalEndpoint) QuiesceAndHold(ctx context.Context, c MoveComputer, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {
 	return e.hc.QuiesceAndHold(ctx, c.VMID, c.ComputerID, epoch, moveEpoch, allowBusy)
 }
