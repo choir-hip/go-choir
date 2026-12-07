@@ -111,6 +111,18 @@ guests after they boot, most likely the cold file-sync pass of the guests
 derived from anything and is too low for the burst a restart of several
 computers can send. The snapshot failure is a consequence, not a cause.
 
+Update (home side, 2026-12-07, `docs/changes/2026-12-07-the-relay-replay-memory-is-per-guest.md`):
+the entry cost was measured at about 72 bytes with a 16-byte digest, not the
+60 to 130 estimated above, and the memory is now per guest (65,536 each) with a
+site total of 262,144. No sender-side bound exists for a rate (the relay
+bounds calls in flight, not calls per second), so the caps are set from memory
+and are no lower than before for any one guest; that is a stated exception to
+"derive from a sender bound", not a derivation. The signature covers the guest
+but a site picks its own nonces, so the replay lookup stays site-wide and only
+the quota is per guest. The ingress now logs a per-minute count by (site, guest,
+route), which turns the 32,768 inference into a reading after the next deploy.
+This does not settle the record: option (a), the sender-side repair, is open.
+
 ## Remaining error
 
 - **Accepted requests before the first refusal cannot be counted.** The
