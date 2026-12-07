@@ -30,7 +30,7 @@ type IngressConfig struct {
 	// to admit any route, so it need not name a real one.
 	Allow func(service int, method, requestURI string) bool
 	// Nonces is the replay memory. nil gives each verified site its own
-	// (DefaultNonceCap, kept 2*Skew from local receipt).
+	// (DefaultNonceCap, a share of DefaultGuestNonceCap per guest, kept 2*Skew from local receipt).
 	Nonces *NonceCache
 	// stats is a test hook: nil counts into the handler's own, which logs.
 	stats *ingressStats
@@ -163,14 +163,22 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			route = "(other)" // a test's Allow admitted a route the table does not name
 		}
 		at := now()
-		err = cache.Add(v.Nonce, at)
-		stats.record(v.Site, guest, route, err == nil, cache.Len(), cache.cap, at)
+		live, err := cache.AddForLive(guest, v.Nonce, at)
+		stats.record(v.Site, guest, route, err == nil, live, cache.cap, at)
 		switch {
 		case errors.Is(err, ErrNonceReplay):
 			writeError(w, http.StatusUnauthorized, "relay_replay", "the relayed call was already seen", false)
 			return
+		case errors.Is(err, ErrNonceGuestFull):
+			log.Printf("siterelay: ingress %d: guest %q of site %q has filled its replay memory share (%d of %d live nonces for the site); refusing that guest only", cfg.Service, guest, v.Site, live, cache.cap)
+			writeError(w, http.StatusServiceUnavailable, "relay_busy", "this computer has used its share of replay memory for the window; retry", true)
+			return
+		case errors.Is(err, ErrNonceGuestsFull):
+			log.Printf("siterelay: ingress %d: site %q already has %d guests holding replay memory, the size of a host's address pool; refusing guest %q", cfg.Service, v.Site, maxNonceGuests, guest)
+			writeError(w, http.StatusServiceUnavailable, "relay_busy", "too many computers of this site hold replay memory; retry", true)
+			return
 		case errors.Is(err, ErrNonceCacheFull):
-			log.Printf("siterelay: ingress %d: site %q has filled its replay memory; refusing", cfg.Service, v.Site)
+			log.Printf("siterelay: ingress %d: site %q has filled its replay memory (every guest's share together); refusing guest %q", cfg.Service, v.Site, guest)
 			writeError(w, http.StatusServiceUnavailable, "relay_busy", "this site has used its share of replay memory for the window; retry", true)
 			return
 		}
