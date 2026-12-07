@@ -599,10 +599,22 @@ const (
 	// (shipBatchBytes) and the next being collected. The queue is not counted
 	// in chunks: 1024 chunks of 4 MiB would be 4 GiB.
 	shipQueueBytes = 2 * shipBatchBytes
-	// shipLinger is how long the shipper waits for more chunks once it holds
-	// one, so a reader slower than the network still fills batches.
-	shipLinger = 100 * time.Millisecond
 )
+
+// shipMaxWait is how long the oldest chunk of a batch may wait for the
+// batch to fill before it is asked about anyway.
+//
+// The rule: a batch is asked about when it is full (shipBatchChunks
+// digests or shipBatchBytes), when the stream has ended, when the byte
+// gate is at its bound with workers waiting (so the queue never stalls
+// behind a batch that cannot fill), or when its oldest chunk has waited
+// shipMaxWait. Wall time therefore only matters for a slow producer, and
+// it bounds the questions: at most ceil(chunks / full batch) + duration /
+// shipMaxWait + 1, where a full batch is min(1024 digests, 64 MiB of
+// sealed bytes), 16 chunks of 4 MiB. A snapshot has a time budget (30
+// minutes by default), so a stalled producer costs at most 360 questions
+// over its whole budget. Memory is bounded by the gate, whatever the wait.
+var shipMaxWait = 5 * time.Second // a variable only so a test can lengthen or shorten it
 
 // shipper collects sealed chunks into batches, asks the host which it holds,
 // and uploads the rest, uploadWorkers at a time.
@@ -613,7 +625,7 @@ func (u *chunkUploader) shipper(ctx context.Context) {
 			return
 		}
 		batch, bytes := []shipItem{item}, len(item.sealed)
-		linger := time.NewTimer(shipLinger)
+		wait := time.NewTimer(shipMaxWait)
 	collect:
 		for len(batch) < shipBatchChunks && bytes < shipBatchBytes {
 			select {
@@ -623,13 +635,23 @@ func (u *chunkUploader) shipper(ctx context.Context) {
 				}
 				batch = append(batch, next)
 				bytes += len(next.sealed)
-			case <-linger.C:
+				if u.gate.stalled(bytes) {
+					break collect
+				}
+			case <-wait.C:
 				break collect
+			case <-u.gate.blocked:
+				// Workers wait on the byte bound. Ask now only if this batch
+				// holds all the bytes: otherwise an earlier batch's release
+				// will admit them, and flushing here would shrink every batch.
+				if u.gate.stalled(bytes) {
+					break collect
+				}
 			case <-ctx.Done():
 				break collect
 			}
 		}
-		linger.Stop()
+		wait.Stop()
 		if ctx.Err() == nil {
 			if err := u.shipBatch(ctx, batch); err != nil && ctx.Err() == nil {
 				u.cancel(err)
@@ -694,9 +716,15 @@ type byteGate struct {
 	used    int
 	peak    int
 	changed chan struct{}
+	// blocked is signalled (never blocking) when an acquire has to wait, so
+	// a shipper holding a batch that cannot fill asks about it now.
+	blocked chan struct{}
+	waiting int
 }
 
-func newByteGate(limit int) *byteGate { return &byteGate{limit: limit, changed: make(chan struct{})} }
+func newByteGate(limit int) *byteGate {
+	return &byteGate{limit: limit, changed: make(chan struct{}), blocked: make(chan struct{}, 1)}
+}
 
 func (g *byteGate) acquire(ctx context.Context, n int) error {
 	for {
@@ -708,13 +736,33 @@ func (g *byteGate) acquire(ctx context.Context, n int) error {
 			return nil
 		}
 		wait := g.changed
+		g.waiting++
 		g.mu.Unlock()
+		select {
+		case g.blocked <- struct{}{}:
+		default:
+		}
+		var err error
 		select {
 		case <-wait:
 		case <-ctx.Done():
-			return ctx.Err()
+			err = ctx.Err()
+		}
+		g.mu.Lock()
+		g.waiting--
+		g.mu.Unlock()
+		if err != nil {
+			return err
 		}
 	}
+}
+
+// stalled reports workers waiting on the bound while the batch of the given
+// size holds every byte in flight: nothing else will release them.
+func (g *byteGate) stalled(batchBytes int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.waiting > 0 && g.used <= batchBytes
 }
 
 func (g *byteGate) release(n int) {

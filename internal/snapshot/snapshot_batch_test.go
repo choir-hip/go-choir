@@ -62,6 +62,15 @@ func (b *batchChunks) HoldsChunks(_ context.Context, digests []string) (map[stri
 	return out, nil
 }
 
+// withMaxWait sets the shipper's wait for the test. A very long wait takes
+// wall time out of every count: a batch is then asked about only when it is
+// full, the stream has ended, or the byte gate is at its bound.
+func withMaxWait(t *testing.T, d time.Duration) {
+	old := shipMaxWait
+	shipMaxWait = d
+	t.Cleanup(func() { shipMaxWait = old })
+}
+
 func batchFixture(t *testing.T, chunks int) (*fixture, *batchChunks) {
 	f := newFixture(t, ChunkSize*chunks)
 	b := &batchChunks{memChunks: f.chunks}
@@ -70,6 +79,7 @@ func batchFixture(t *testing.T, chunks int) (*fixture, *batchChunks) {
 }
 
 func TestSnapshotAsksOnceForManyChunksAndUploadsOnlyWhatTheHostLacks(t *testing.T) {
+	withMaxWait(t, time.Hour)
 	ctx := context.Background()
 	f, b := batchFixture(t, 6)
 	first, err := TakeSnapshot(ctx, f.cfg)
@@ -80,8 +90,10 @@ func TestSnapshotAsksOnceForManyChunksAndUploadsOnlyWhatTheHostLacks(t *testing.
 	if total < 6 || b.memChunks.probes != 0 {
 		t.Fatalf("%d chunks, %d per-chunk probes, want 6+ and none", total, b.memChunks.probes)
 	}
-	if b.asks >= total {
-		t.Fatalf("%d questions for %d chunks: not batched", b.asks, total)
+	// 6+ chunks of 4 MiB are under one batch (64 MiB): the stream ending is the
+	// only reason to ask, so exactly one question, whatever the machine's speed.
+	if b.asks != 1 {
+		t.Fatalf("%d questions for %d chunks, want exactly 1", b.asks, total)
 	}
 	if first.Stats.ChunksUploaded+first.Stats.ChunksRepeated != total {
 		t.Fatalf("first snapshot stats %+v", first.Stats)
@@ -96,8 +108,8 @@ func TestSnapshotAsksOnceForManyChunksAndUploadsOnlyWhatTheHostLacks(t *testing.
 	if len(f.chunks.puts) != 0 || same.Stats.ChunksUploaded != 0 || same.Stats.ChunksHeld+same.Stats.ChunksRepeated != total {
 		t.Fatalf("an unchanged store uploaded %d chunks: %+v", len(f.chunks.puts), same.Stats)
 	}
-	if b.asks == 0 || b.asks > 2 || b.memChunks.probes != 0 {
-		t.Fatalf("an unchanged snapshot asked %d questions and probed %d times, want 1 or 2 and 0", b.asks, b.memChunks.probes)
+	if b.asks != 1 || b.memChunks.probes != 0 {
+		t.Fatalf("an unchanged snapshot asked %d questions and probed %d times, want 1 and 0", b.asks, b.memChunks.probes)
 	}
 	// The host loses one chunk: exactly it is uploaded.
 	f.chunks.mu.Lock()
@@ -267,6 +279,8 @@ func (b *blockingChunks) HoldsChunks(ctx context.Context, digests []string) (map
 }
 
 func TestTheShipQueueIsBoundedInBytesAndTheFeederBlocksAtTheBound(t *testing.T) {
+	// With no wall-time flush at all, the gate being at its bound is what asks.
+	withMaxWait(t, time.Hour)
 	store := &blockingChunks{memChunks: newMemChunks(), release: make(chan struct{})}
 	cfg := Config{ComputerID: testComputer, Chunks: store}
 	ctx, cancel := context.WithCancelCause(context.Background())
@@ -333,6 +347,7 @@ func TestRestoreTreatsAnUnansweredBatchQuestionAsUnknownAndTheDownloadDecides(t 
 // restore_snapshot.go:69): a snapshot.HTTPChunks value as Config.Chunks. A
 // faithful fake of the host's routes counts what one pass sends.
 func TestTheRealHTTPStoreAsksWithOnePostPerBatchAndNeverWithAHead(t *testing.T) {
+	withMaxWait(t, time.Hour)
 	var mu sync.Mutex
 	store := map[string][]byte{}
 	posts, heads, puts := 0, 0, 0
@@ -409,4 +424,45 @@ func TestTheRealHTTPStoreAsksWithOnePostPerBatchAndNeverWithAHead(t *testing.T) 
 	if posts != 1 || heads != 0 {
 		t.Fatalf("a restore probe: %d POSTs, %d HEADs; want 1 and 0", posts, heads)
 	}
+}
+
+// The wall-time rule: a lone chunk that never sees its batch fill, with the
+// stream still open, is asked about once its wait is over.
+func TestAChunkThatWaitedTheMaxWaitIsAskedAboutWithTheStreamStillOpen(t *testing.T) {
+	withMaxWait(t, 20*time.Millisecond)
+	asked := make(chan struct{}, 1)
+	store := &signalChunks{memChunks: newMemChunks(), asked: asked}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	u := newChunkUploader(Config{ComputerID: testComputer, Chunks: store}, make([]byte, 32), 4096, 1, cancel)
+	u.start(ctx)
+	go func() {
+		for range u.free {
+		}
+	}()
+	data := make([]byte, 4096)
+	_, _ = rand.Read(data)
+	u.jobs <- chunkJob{index: 0, data: data}
+	select {
+	case <-asked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("a waiting chunk was never asked about with the stream open")
+	}
+	u.finish()
+	if u.uploaded.Load() != 1 {
+		t.Fatalf("%d uploaded, want 1", u.uploaded.Load())
+	}
+}
+
+type signalChunks struct {
+	*memChunks
+	asked chan struct{}
+}
+
+func (s *signalChunks) HoldsChunks(ctx context.Context, d []string) (map[string]bool, error) {
+	select {
+	case s.asked <- struct{}{}:
+	default:
+	}
+	return s.memChunks.HoldsChunks(ctx, d)
 }
