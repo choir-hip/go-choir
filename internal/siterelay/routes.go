@@ -95,6 +95,7 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/computers/files/root", "GET POST PUT"),
 		exact("/internal/computers/files/roots", "GET"),
 		prefix("/internal/computers/files/chunks", "GET POST PUT"),
+		exact("/internal/computers/files/snapshot-root", "PUT"),
 		exact("/internal/computers/checkpoints", "GET POST"),
 		exact("/internal/computers/checkpoints/list", "GET"),
 		exact("/internal/computers/verifier-key/preflight", "POST"),

@@ -90,7 +90,7 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "GET", "/internal/computers/files/roots"),
 	relayedCall(8086, "GET PUT", "/internal/computers/files/chunks/<digest>"),
 	closedCall(8086, "HEAD", "/internal/computers/files/chunks/<digest>", whyP4P5),
-	closedCall(8086, "PUT", "/internal/computers/files/snapshot-root", whyP4P5),
+	relayedCall(8086, "PUT", "/internal/computers/files/snapshot-root"),
 	relayedCall(8086, "GET POST", "/internal/computers/checkpoints"),
 	relayedCall(8086, "GET", "/internal/computers/checkpoints/list"),
 	relayedCall(8086, "POST", "/internal/computers/verifier-key/preflight"),
