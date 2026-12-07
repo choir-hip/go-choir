@@ -604,16 +604,22 @@ const (
 // shipMaxWait is how long the oldest chunk of a batch may wait for the
 // batch to fill before it is asked about anyway.
 //
-// The rule: a batch is asked about when it is full (shipBatchChunks
-// digests or shipBatchBytes), when the stream has ended, when the byte
-// gate is at its bound with workers waiting (so the queue never stalls
-// behind a batch that cannot fill), or when its oldest chunk has waited
-// shipMaxWait. Wall time therefore only matters for a slow producer, and
-// it bounds the questions: at most ceil(chunks / full batch) + duration /
-// shipMaxWait + 1, where a full batch is min(1024 digests, 64 MiB of
-// sealed bytes), 16 chunks of 4 MiB. A snapshot has a time budget (30
-// minutes by default), so a stalled producer costs at most 360 questions
-// over its whole budget. Memory is bounded by the gate, whatever the wait.
+// The rule: a batch is asked about when it is full (shipBatchChunks digests
+// or shipBatchBytes), when the stream has ended, when workers wait on the
+// byte gate and this batch holds every byte in flight, or when its oldest
+// chunk has waited shipMaxWait.
+//
+// The bound: questions <= ceil(chunks / k) + duration / shipMaxWait + 1, with
+// k = min(1024, floor(64 MiB / sealed size) + 1), the chunks in a full batch
+// (a batch closes once it reaches 64 MiB, so it can hold one chunk more than
+// fits: 16 or 17 for 4 MiB chunks; 16 is the conservative value, 1,269 batches
+// for 20,300 chunks). The time term is the worst case of a stalled
+// producer, at most 360 over a 30 minute budget; a producer that keeps up
+// never meets it. Time spent shipping (asking and uploading while the next
+// batch fills) only lowers the count: it lets batches fill. The stall rule
+// matters only when the gate is smaller than about two batches (it is two,
+// 128 MiB, so in production a batch reaches 64 MiB first); it is what stops
+// a smaller gate from waiting out shipMaxWait with workers blocked.
 var shipMaxWait = 5 * time.Second // a variable only so a test can lengthen or shorten it
 
 // shipper collects sealed chunks into batches, asks the host which it holds,

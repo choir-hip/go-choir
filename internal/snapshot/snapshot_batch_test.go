@@ -62,6 +62,27 @@ func (b *batchChunks) HoldsChunks(_ context.Context, digests []string) (map[stri
 	return out, nil
 }
 
+// deadlineCtx bounds a test's snapshot or restore, so a regression of the
+// asking rule fails the test at the deadline instead of hanging the package.
+func deadlineCtx(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// within runs fn and fails the test, not the package, if it has not returned
+// by the deadline.
+func within(t *testing.T, d time.Duration, what string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); fn() }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("%s did not finish within %s", what, d)
+	}
+}
+
 // withMaxWait sets the shipper's wait for the test. A very long wait takes
 // wall time out of every count: a batch is then asked about only when it is
 // full, the stream has ended, or the byte gate is at its bound.
@@ -80,7 +101,7 @@ func batchFixture(t *testing.T, chunks int) (*fixture, *batchChunks) {
 
 func TestSnapshotAsksOnceForManyChunksAndUploadsOnlyWhatTheHostLacks(t *testing.T) {
 	withMaxWait(t, time.Hour)
-	ctx := context.Background()
+	ctx := deadlineCtx(t)
 	f, b := batchFixture(t, 6)
 	first, err := TakeSnapshot(ctx, f.cfg)
 	if err != nil {
@@ -166,7 +187,7 @@ func TestAnOlderHostIsHandledInsideHTTPChunksAndStopsAtTheFirstFailedProbe(t *te
 	defer server.Close()
 	f := newFixture(t, ChunkSize*4)
 	f.cfg.Chunks = HTTPChunks{BaseURL: server.URL, ComputerID: testComputer}
-	first, err := TakeSnapshot(context.Background(), f.cfg)
+	first, err := TakeSnapshot(deadlineCtx(t), f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +199,7 @@ func TestAnOlderHostIsHandledInsideHTTPChunksAndStopsAtTheFirstFailedProbe(t *te
 	mu.Unlock()
 	f2 := newFixture(t, ChunkSize*4)
 	f2.cfg.Chunks = HTTPChunks{BaseURL: server.URL, ComputerID: testComputer}
-	if _, err := TakeSnapshot(context.Background(), f2.cfg); err == nil {
+	if _, err := TakeSnapshot(deadlineCtx(t), f2.cfg); err == nil {
 		t.Fatal("a probe the host refused reported success")
 	}
 	mu.Lock()
@@ -246,7 +267,7 @@ func TestTheRestoreProbeKeepsEarlierBatchesAnswersWhenALaterBatchFails(t *testin
 func TestSnapshotFailsWithoutUploadingEverythingWhenTheHostRefusesTheQuestion(t *testing.T) {
 	f, b := batchFixture(t, 3)
 	b.refuse = errors.New("held chunks: status 503")
-	if _, err := TakeSnapshot(context.Background(), f.cfg); err == nil {
+	if _, err := TakeSnapshot(deadlineCtx(t), f.cfg); err == nil {
 		t.Fatal("a refused question reported success")
 	}
 	if len(f.chunks.puts) != 0 {
@@ -303,7 +324,14 @@ func TestTheShipQueueIsBoundedInBytesAndTheFeederBlocksAtTheBound(t *testing.T) 
 		}
 		close(u.jobs)
 	}()
-	time.Sleep(500 * time.Millisecond)
+	// The shipper must ask by itself, with no wall-time flush: poll for it.
+	deadline := time.Now().Add(20 * time.Second)
+	for store.asks.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the byte gate stalled and the shipper never asked about the batch holding it")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	u.gate.mu.Lock()
 	held, peak, limit := u.gate.used, u.gate.peak, u.gate.limit
 	u.gate.mu.Unlock()
@@ -314,9 +342,11 @@ func TestTheShipQueueIsBoundedInBytesAndTheFeederBlocksAtTheBound(t *testing.T) 
 		t.Fatalf("the feeder pushed all %d chunks past a blocked shipper; it must block at the byte bound", f)
 	}
 	close(store.release) // the host answers: everything drains
-	u.wg.Wait()
-	u.shipOnce.Do(func() { close(u.ship) })
-	u.shipWG.Wait()
+	within(t, 30*time.Second, "the workers and the shipper draining", func() {
+		u.wg.Wait()
+		u.shipOnce.Do(func() { close(u.ship) })
+		u.shipWG.Wait()
+	})
 	if got := int(u.uploaded.Load()); got != 40 {
 		t.Fatalf("%d uploaded, want 40", got)
 	}
@@ -326,7 +356,7 @@ func TestTheShipQueueIsBoundedInBytesAndTheFeederBlocksAtTheBound(t *testing.T) 
 }
 
 func TestRestoreTreatsAnUnansweredBatchQuestionAsUnknownAndTheDownloadDecides(t *testing.T) {
-	ctx := context.Background()
+	ctx := deadlineCtx(t)
 	f, b := batchFixture(t, 3)
 	if _, err := TakeSnapshot(ctx, f.cfg); err != nil {
 		t.Fatal(err)
@@ -395,7 +425,7 @@ func TestTheRealHTTPStoreAsksWithOnePostPerBatchAndNeverWithAHead(t *testing.T) 
 	f := newFixture(t, ChunkSize*6)
 	real := HTTPChunks{BaseURL: server.URL, ComputerID: testComputer, Capability: func(context.Context) (string, error) { return "tok", nil }}
 	f.cfg.Chunks = real
-	first, err := TakeSnapshot(context.Background(), f.cfg)
+	first, err := TakeSnapshot(deadlineCtx(t), f.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +435,7 @@ func TestTheRealHTTPStoreAsksWithOnePostPerBatchAndNeverWithAHead(t *testing.T) 
 	}
 	posts, puts = 0, 0
 	mu.Unlock()
-	if _, err := TakeSnapshot(context.Background(), f.cfg); err != nil {
+	if _, err := TakeSnapshot(deadlineCtx(t), f.cfg); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -416,7 +446,7 @@ func TestTheRealHTTPStoreAsksWithOnePostPerBatchAndNeverWithAHead(t *testing.T) 
 	mu.Unlock()
 	rc := f.restoreConfig(filepath.Join(t.TempDir(), "state.db"))
 	rc.Chunks = real
-	if _, err := Restore(context.Background(), rc); err != nil {
+	if _, err := Restore(deadlineCtx(t), rc); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -448,7 +478,7 @@ func TestAChunkThatWaitedTheMaxWaitIsAskedAboutWithTheStreamStillOpen(t *testing
 	case <-time.After(30 * time.Second):
 		t.Fatal("a waiting chunk was never asked about with the stream open")
 	}
-	u.finish()
+	within(t, 30*time.Second, "finish", u.finish)
 	if u.uploaded.Load() != 1 {
 		t.Fatalf("%d uploaded, want 1", u.uploaded.Load())
 	}
