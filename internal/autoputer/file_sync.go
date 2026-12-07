@@ -29,12 +29,29 @@ const (
 	defaultFileSyncInterval   = 15 * time.Minute
 	fileSyncScanInterval      = 2 * time.Minute
 	fileRootManifestMediaType = "application/vnd.choir.file-root-manifest+json"
+
+	// fileSyncUnrootedTrust is how long the guest believes the host still
+	// holds a chunk it uploaded and no recorded root names yet: half of the
+	// host's upload grace (filecas.ChunkUploadGrace, which the host's sweep
+	// uses too), so a clock that runs slow or a pause still leaves a margin.
+	// Age is read from wall time. A belief past it is not used: the file is
+	// sent again. The host's refusal of a root that names a chunk it lacks
+	// (409) is the backstop for a belief that is wrong sooner.
+	fileSyncUnrootedTrust = filecas.UnrootedTrust
 )
+
+// errFileSyncHostLacksChunk: the host refused a root because it does not hold
+// a chunk the guest believed it held.
+var errFileSyncHostLacksChunk = errors.New("file sync: the host does not hold a chunk the root names")
 
 type cachedSyncedFile struct {
 	size    int64
 	modTime time.Time
 	entry   filecas.FileEntry
+	// ackedAt is when the host acknowledged this file's chunks in a pass
+	// that has not (yet) recorded a root; zero once a recorded root names
+	// them. Only the unrooted are subject to fileSyncUnrootedTrust.
+	ackedAt time.Time
 }
 
 type fileSyncResult struct {
@@ -61,6 +78,8 @@ type fileSync struct {
 	head        func(context.Context) (uint64, error)
 	appender    *computerevent.ComputerEventAppender
 	httpClient  *http.Client
+	// now is the clock; tests set it.
+	now func() time.Time
 
 	mu         sync.Mutex
 	fileCache  map[string]cachedSyncedFile
@@ -149,6 +168,7 @@ func newFileSync(filesRoot, platformURL string, capability func(context.Context)
 		head:        head,
 		appender:    appender,
 		httpClient:  &http.Client{Timeout: 30 * time.Second},
+		now:         func() time.Time { return time.Now().Round(0) }, // wall time: no monotonic reading, which a paused VM does not advance
 		fileCache:   make(map[string]cachedSyncedFile),
 		chunkCache:  make(map[string]map[string]bool),
 		freshVolume: strings.TrimSpace(filesRoot) != "" && freshVolumeMarked(filesRoot),
@@ -540,14 +560,18 @@ func (s *fileSync) syncOnce(ctx context.Context) (fileSyncResult, error) {
 		return fileSyncResult{}, fmt.Errorf("file sync: export DEK: %w", err)
 	}
 	defer clearBytes(dek)
-	// The cache vouches that the host holds a file's chunks. A sync that
-	// fails after sending some has chunks no root names, and the host
-	// collects those after its upload grace; so until a root is recorded the
-	// cache is not trusted, and a failed sync drops it: the next one sends
-	// every chunk again (the host only refreshes the ones it holds).
-	rootRecorded := false
+	// The cache vouches that the host holds a file's chunks. A pass that
+	// fails after the host acknowledged some has chunks no root names, which
+	// the host collects after its upload grace. Those acknowledgments are
+	// kept, not dropped, so the next pass sends only what the host did not
+	// acknowledge (a pass that restarts from zero after every refusal is how
+	// a site's computers filled the relay's replay memory, 2026-12-07); they
+	// are trusted for fileSyncUnrootedTrust and no longer, and a root the
+	// host refuses for a missing chunk ends the trust in all of them.
+	s.dropExpiredAcknowledgments()
+	rootRecorded, hostLacksChunk := false, false
 	defer func() {
-		if !rootRecorded {
+		if hostLacksChunk {
 			s.fileCache = make(map[string]cachedSyncedFile)
 			s.chunkCache = make(map[string]map[string]bool)
 		}
@@ -618,9 +642,16 @@ func (s *fileSync) syncOnce(ctx context.Context) (fileSyncResult, error) {
 		}
 	}
 	if err := s.putRoot(ctx, manifestJSON, headSequence); err != nil {
+		hostLacksChunk = errors.Is(err, errFileSyncHostLacksChunk)
 		return fileSyncResult{}, err
 	}
 	rootRecorded = true
+	for rel, cached := range s.fileCache {
+		if !cached.ackedAt.IsZero() {
+			cached.ackedAt = time.Time{}
+			s.fileCache[rel] = cached
+		}
+	}
 	result.root = manifest.Root
 	if err := s.appendRootCommitted(ctx, manifest.Root, manifestJSON); err != nil {
 		s.pendingCitation = &pendingFileRootCitation{root: manifest.Root, manifest: append([]byte(nil), manifestJSON...)}
@@ -652,7 +683,7 @@ func (s *fileSync) syncFile(ctx context.Context, dek []byte, rel, path string, i
 		}
 		uploaded++
 	}
-	s.fileCache[rel] = cachedSyncedFile{size: info.Size(), modTime: info.ModTime(), entry: entry}
+	s.fileCache[rel] = cachedSyncedFile{size: info.Size(), modTime: info.ModTime(), entry: entry, ackedAt: s.now()}
 	s.chunkCache[rel] = pathChunks
 	return entry, uploaded, nil
 }
@@ -693,6 +724,10 @@ func (s *fileSync) putRoot(ctx context.Context, manifest []byte, headSequence ui
 		return err
 	}
 	if err := s.do(request); err != nil {
+		var status fileSyncStatusError
+		if errors.As(err, &status) && status.code == http.StatusConflict {
+			return fmt.Errorf("file sync: commit root: %w: %v", errFileSyncHostLacksChunk, err)
+		}
 		return fmt.Errorf("file sync: commit root: %w", err)
 	}
 	return nil
@@ -719,9 +754,26 @@ func (s *fileSync) do(request *http.Request) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("status %d", response.StatusCode)
+		return fileSyncStatusError{code: response.StatusCode}
 	}
 	return nil
+}
+
+// fileSyncStatusError is a non-2xx answer from the host.
+type fileSyncStatusError struct{ code int }
+
+func (e fileSyncStatusError) Error() string { return fmt.Sprintf("status %d", e.code) }
+
+// dropExpiredAcknowledgments forgets files whose chunks the host acknowledged
+// in a pass that recorded no root, once the acknowledgment is older than
+// fileSyncUnrootedTrust: the host may have collected the chunks. Caller holds mu.
+func (s *fileSync) dropExpiredAcknowledgments() {
+	for rel, cached := range s.fileCache {
+		if !cached.ackedAt.IsZero() && s.now().Sub(cached.ackedAt) > fileSyncUnrootedTrust {
+			delete(s.fileCache, rel)
+			delete(s.chunkCache, rel)
+		}
+	}
 }
 
 func (s *fileSync) retryPendingCitation(ctx context.Context) {

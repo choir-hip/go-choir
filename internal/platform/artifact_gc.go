@@ -209,7 +209,7 @@ type gcCandidate struct {
 // no live root names: a discarded snapshot attempt, or a snapshot dropped
 // from retention. The paper's chunks are tens of GB a snapshot, and a week
 // of them does not fit beside the tape (2026-10-30).
-const fileCASChunkUploadGrace = 24 * time.Hour
+const fileCASChunkUploadGrace = filecas.ChunkUploadGrace // the guests' belief window is half of it (filecas.UnrootedTrust)
 
 // RunArtifactGC performs one reachability sweep across the GC'd artifact
 // namespaces. For each namespace it computes the live set from the
