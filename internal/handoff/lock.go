@@ -120,12 +120,12 @@ func LockHeld(path string) (bool, error) {
 	if err != nil {
 		return false, ErrLockUnknown
 	}
-	return procLocksHolds(string(b), uint64(st.Ino), true), nil
+	return procLocksHolds(string(b), uint64(st.Ino)), nil
 }
 
 // procLocksHolds reads the text of /proc/locks: a FLOCK entry on the inode (any mode: a shared holder keeps an
 // exclusive taker out too). The fifth field is major:minor:inode.
-func procLocksHolds(text string, inode uint64, exclusive bool) bool {
+func procLocksHolds(text string, inode uint64) bool {
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 6 || f[1] != "FLOCK" {
@@ -183,13 +183,16 @@ func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
 	if err != nil {
 		return nil, refuse(ReasonLockFD, "descriptor %d is not open: %v", fd, err)
 	}
-	b, err := os.Stat(lockFile)
-	if err != nil || !os.SameFile(a, b) {
-		return nil, refuse(ReasonLockFD, "descriptor %d is not the host's lock file %s", fd, lockFile)
-	}
+	// open the path once and compare the descriptor with what was opened (fstat of both), not with a stat made
+	// before: the same open file is then the one probed
 	p, err := os.OpenFile(lockFile, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, refuse(ReasonLockFD, "cannot open %s: %v", lockFile, err)
+	}
+	pi, err := p.Stat()
+	if err != nil || !os.SameFile(a, pi) {
+		p.Close()
+		return nil, refuse(ReasonLockFD, "descriptor %d is not the host's lock file %s", fd, lockFile)
 	}
 	perr := syscall.Flock(int(p.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if perr == nil {

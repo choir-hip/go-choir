@@ -93,7 +93,12 @@ func TestVerbsEndToEnd(t *testing.T) {
 	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
 	fd, release := e.heldLock(t)
 	defer release()
-	run1 := func(verb string, rest ...string) (int, string, string) { return do(t, d, e.vargs(fd, verb, rest...)) }
+	run1 := func(verb string, rest ...string) (int, string, string) {
+		if verb == "set" && rest[0] == "S1" || verb == "commit" || verb == "finish" || verb == "prune" || verb == "set" && (rest[0] == "extra_snaps" || rest[0] == "pending" || rest[0] == "ack") {
+			return do(t, d, append([]string{"--state-dir", e.state}, e.vargs(fd, verb, rest...)...)) // from m9 on W's directory is named
+		}
+		return do(t, d, e.vargs(fd, verb, rest...))
+	}
 	in := filepath.Join(t.TempDir(), "m0.json")
 	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x","link|y|/y"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","pg_run":"/pg"}`), 0o644)
 	steps := []struct {
@@ -106,15 +111,16 @@ func TestVerbsEndToEnd(t *testing.T) {
 		{"set", []string{"W", `"w"`}, 0},
 		{"set", []string{"keys", `{"k":"d"}`}, 0},
 		{"set", []string{"m1", `{"x":1}`}, 55},
-		{"set", []string{"S1", `"s1u"`}, 0},
-		{"set", []string{"S1", `5`}, 57},
 		{"claim", []string{e.state}, 0},
 		{"third-copy", []string{e.state}, 0},
+		{"set", []string{"S1", `"s1u"`}, 0},
+		{"set", []string{"S1", `5`}, 57},
 		{"commit", nil, 0},
 		{"claim-check", []string{e.state}, 0},
 		{"set", []string{"extra_snaps", `["s3"]`}, 0},
 		{"set", []string{"pending", `"dg"`}, 0},
 		{"finish", nil, 58},
+		{"set", []string{"pending", `"other"`}, 57},
 		{"set", []string{"ack", `"dg"`}, 0},
 		{"set", []string{"pending", `""`}, 0},
 		{"finish", nil, 0},
@@ -197,5 +203,21 @@ func TestEnvironmentDefaults(t *testing.T) {
 	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
 	if code, out, _ := do(t, testDeps(facts{}), []string{"status", "--json"}); code != 0 || !strings.Contains(out, `"state":"home"`) {
 		t.Fatalf("%d %s", code, out)
+	}
+}
+
+func TestMoveBeginRefusesTrailingData(t *testing.T) {
+	e := newEnv(t)
+	d := testDeps(verbFacts(e))
+	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
+	fd, release := e.heldLock(t)
+	defer release()
+	in := filepath.Join(t.TempDir(), "m0.json")
+	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","pg_run":"/pg"} {"aside_id":"evil"}`), 0o644)
+	if code, _, errs := do(t, d, e.vargs(fd, "move-begin", in)); code != exitRefused || !strings.Contains(errs, "trailing") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	if e.store().Read().H.State != handoff.StateHome {
+		t.Fatal("the file changed")
 	}
 }

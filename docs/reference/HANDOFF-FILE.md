@@ -193,7 +193,17 @@ on a real btrfs; the lead runs it on a host.
 | `state-read-only` (mount or flag read-only, or received) | 49 | restore-handoff |
 | `state-identity` | 50 | restore-handoff |
 | `stale-sequence` | 51 | restore-handoff |
-| `no-lock` | 52 | both |
+| `no-lock` | 52 | both and every write verb |
+| `stale-read` | 53 | every write |
+| `no-readable-copy` | 54 | the verbs |
+| `no-such-transition` | 55 | the verbs |
+| `layout` | 56 | the verbs |
+| `bad-value` | 57 | the verbs |
+| `incomplete` | 58 | the verbs |
+| `lock-descriptor` | 59 | every write verb |
+| `not-accepted` | 60 | the verbs |
+| `unreadable-copy` (a torn root copy whose bytes could not be read: a link, a loose mode, a directory, a foreign owner; it is not replaced, and nothing is changed) | 61 | both repairs |
+| `no-state-dir` (a write that must rewrite the copy inside W and was not told where W is) | 62 | `set S1`, `set extra_snaps/pending/ack`, `commit`, `finish`, `prune` |
 
 ## `choir-handoff`
 
@@ -211,6 +221,13 @@ taken in time; status 10 to 15 and the repairs' refusals 30 to 52 as above. The
 design says every refusal is "exit 3, nothing changed"; the repairs' refusals are
 given their own numbers 30 to 52 so a caller can tell them apart, and any other
 refusal stays 3.
+
+## `status` and the alert
+
+`status` exits 0 for any readable file, including one with a copy torn, absent or stale: design F84 says one torn
+copy changes nothing, and the state-move program reads `status --json` and refuses on any nonzero exit. The host's
+alert unit (hourly, 8.2) runs `status --require-healthy`: exit 10 when the file is readable and a copy is torn,
+absent or behind the other, so the alert fires while every operation goes on. 11 to 15 say why it is not readable.
 
 ## The state-move program's verbs
 
@@ -230,14 +247,14 @@ unless that directory is the root of the subvolume the file records (`w`, or `s`
 | `status --json` | none (reads, no lock, never waits) | any | exit 0 when readable (one torn copy changes nothing, F84); 10 with `--require-healthy` and a copy torn, absent or stale; 11 to 15 not readable |
 | `move-begin FILE` | m0, `home(e)` dirs becomes `moving(e)` with `aside_id`, `names`, `s0_id` `s1_id` `s2_id`, `w_path`, `pg_run` | home(e) of layout dirs | not accepted (60), layout (56), a name, id or path missing, repeated or with a newline (57), no file (54) |
 | `set S0 JSON`, `W`, `keys`, `S1` | m4, m5, m8, m11: same-state writes in `moving(e)`; each recorded once (the same value again is done) | moving | no such write (55: `m1` too), a value of the wrong type or a second, different value (57) |
-| `set extra_snaps`, `pending`, `ack` | m15's writes in `relaid(e)`: new snapshot ids (append only) before the snapshot, the digest, its acknowledgement | relaid | `ack` that is not the pending digest, `pending` cleared before it is acknowledged (57) |
+| `set extra_snaps`, `pending`, `ack` | m15's writes in `relaid(e)`: new snapshot ids (append only) before the snapshot, the digest (never over a different unacknowledged one), its acknowledgement | relaid | `ack` that is not the pending digest, `pending` cleared before it is acknowledged (57) |
 | `commit` | m12, `moving(e)` becomes `relaid(e)`, layout subvol | moving, with S0, W, S1 and keys recorded | incomplete (58), no such write (55) |
-| `finish` | m17, `relaid(e)` becomes `home(e)` subvol, `S := W`, keeps `aside_id` and every snapshot id, drops the rest | relaid with no digest pending | incomplete (58: pending), 55 |
+| `finish` | m17, `relaid(e)` becomes `home(e)` subvol, `S := W`, keeps `aside_id` and every snapshot id, drops the rest | relaid with m15 begun (`extra_snaps` not empty) and no digest pending | incomplete (58: pending), 55 |
 | `prune` | m18, `home(e)` subvol keeps only the last snapshot id; with one left it is done and writes nothing | home of layout subvol | 55 |
 | `unmove-begin` | x0, `moving(e)` becomes `unmoving(e)`; in `unmoving(e)` it is x1's rerun and writes nothing | moving, unmoving | home dirs (x6 writes nothing: 56), after the commit (60) |
 | `unmove-end` | x5, `unmoving(e)` becomes `home(e)` dirs, every name dropped | unmoving | 55 |
-| `claim DIR` | m9's claim `(me, e, home)` in DIR, written by temporary file, fsync, rename, read back | moving, DIR the root of W | DIR not W (50), another claim already there (45) |
-| `third-copy DIR` | m9's third copy: the file as it stands, at its sequence, in DIR | moving, relaid, home subvol, DIR the root of W | DIR not W (50), unsupported format there (33) |
+| `claim DIR` | m9's claim (an unreadable claim file already there is refused, never replaced) `(me, e, home)` in DIR, written by temporary file, fsync, rename, read back | moving, DIR the root of W | DIR not W (50), another claim already there (45) |
+| `third-copy DIR` | m9's third copy: the file as it stands, at its sequence, in DIR | moving, relaid, home subvol, DIR the root of W holding the claim | DIR not W (50), unsupported format there (33) |
 | `claim-check DIR` | m14's read (no lock) | relaid, home subvol, DIR the root of W | claim differs (45), left marker (46), DIR not W (50) |
 
 Where the program and the design differ, the design and the model win. The program `scripts/home-state-move` at
@@ -252,8 +269,10 @@ Where the program and the design differ, the design and the model win. The progr
    elsewhere, or the owner adds a write to the tables and the model.
 4. `status` is read with `|| refuse3`: it treats every nonzero exit as unreadable. The library exits 0 for any
    readable file (design F84: one torn copy changes nothing) and 10 only with `--require-healthy`.
-5. The copy inside the state is rewritten by every later write (m12, m17 included) only when a state directory is
-   named (`--state-dir` or `CHOIR_HANDOFF_STATE_DIR`, the private mount of W): the program names none.
+5. The copy inside the state is rewritten by every write from m9 on (m11, m12, m15, m17, m18) and those verbs
+   refuse (62, or 40 when the copy was never made) unless a state directory is named (`--state-dir` or
+   `CHOIR_HANDOFF_STATE_DIR`, the private mount of W): the program names none. `unmove-begin` and `unmove-end` do
+   not need it (after a reboot nothing is mounted).
 6. `commit` is refused until the file names S0, W, S1 and the key digests (m12: every proof made), which the
    program records in that order; `finish` is refused while a digest is pending.
 7. The program's `claim DIR` and `third-copy DIR` run after `set W` (m5 before m9): DIR must be the root of the

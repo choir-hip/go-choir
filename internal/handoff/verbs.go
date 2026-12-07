@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -62,7 +63,17 @@ func bindState(facts Facts, f *File, dir string) error {
 }
 
 // write is Write for a verb: the copy inside the state, if the store names one, must be W.
-func write(s *Store, lock *Lock, facts Facts, r *Reading, f File) (*Reading, error) {
+func write(s *Store, lock *Lock, facts Facts, r *Reading, f File, needState bool) (*Reading, error) {
+	if needState {
+		// from m9 on the copy inside W is rewritten by every write made while W is mounted: a verb that is told no
+		// state directory, or finds no copy there, refuses instead of skipping it
+		if s.P.State == "" {
+			return r, refuse(ReasonNoStateDir, "this write must rewrite the copy inside W: name W's directory (--state-dir)")
+		}
+		if r.Copies[2].State == CopyAbsent {
+			return r, refuse(ReasonNoStateCopy, "there is no copy inside %s: make it with third-copy first", filepath.Dir(s.P.State))
+		}
+	}
 	if s.P.State != "" && identity(r.H) != "" {
 		if err := bindState(facts, r.H, filepath.Dir(s.P.State)); err != nil {
 			return r, err
@@ -110,7 +121,7 @@ func MoveBegin(s *Store, lock *Lock, facts Facts, in MoveBeginInput) (*Reading, 
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next)
+	return write(s, lock, facts, r, *next, false)
 }
 
 // SetField records a field of the moving or relaid file: S0 (m4), W (m5), keys (m8), S1 (m11) while moving;
@@ -204,6 +215,9 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 		if v == h.Pending {
 			return r, nil
 		}
+		if v != "" && h.Pending != "" && h.Ack != h.Pending {
+			return r, refuse(ReasonBadValue, "a digest is pending and not acknowledged: it is not replaced by another")
+		}
 		mut = func(f *File) { f.Pending = v }
 	case "ack":
 		v, err := str()
@@ -222,7 +236,7 @@ func SetField(s *Store, lock *Lock, facts Facts, field string, value json.RawMes
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next)
+	return write(s, lock, facts, r, *next, step == "m11" || step == "m15")
 }
 
 // Commit is A.8 m12, the commit: moving(e) becomes relaid(e), layout subvol. The file must already name what the
@@ -247,7 +261,7 @@ func Commit(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next)
+	return write(s, lock, facts, r, *next, true)
 }
 
 // Finish is A.8 m17: relaid(e) becomes home(e), layout subvol, S := W; the set-aside id and every snapshot id are
@@ -260,6 +274,9 @@ func Finish(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if r.H.State == StateRelaid && r.H.Pending != "" {
 		return r, refuse(ReasonIncomplete, "m15's digest is pending: the files it names are the owner's until it is acknowledged and cleared")
 	}
+	if r.H.State == StateRelaid && len(r.H.ExtraSnaps) == 0 {
+		return r, refuse(ReasonIncomplete, "m17 follows m15: no snapshot id of m15 is recorded (set extra_snaps before the snapshot)")
+	}
 	keep := r.H.Clone()
 	next, err := Advance(r.H, s.Me, OpMoveState, "m17", StateHome, 0, func(f *File) {
 		*f = File{Host: keep.Host, State: keep.State, Token: keep.Token, Layout: keep.Layout, S: keep.W,
@@ -269,7 +286,7 @@ func Finish(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next)
+	return write(s, lock, facts, r, *next, true)
 }
 
 // Prune is A.8 m18: in home(e) of layout subvol every snapshot id but the last is dropped (the last and the
@@ -289,7 +306,7 @@ func Prune(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next)
+	return write(s, lock, facts, r, *next, true)
 }
 
 // UnmoveBegin is A.8 x0: moving(e) becomes unmoving(e). In unmoving(e) the operation is resumed from x1 and
@@ -314,7 +331,7 @@ func UnmoveBegin(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	return write(s, lock, facts, r, *next)
+	return write(s, lock, facts, r, *next, false)
 }
 
 // UnmoveEnd is A.8 x5: unmoving(e) becomes home(e) of layout dirs, every name dropped.
@@ -361,6 +378,8 @@ func WriteClaim(s *Store, lock *Lock, facts Facts, dir string) error {
 			return nil
 		}
 		return refuse(ReasonClaim, "a claim (%s, %d, %s) is already in %s", c.Site, c.Epoch, c.Phase, dir)
+	} else if _, serr := os.Lstat(path); serr == nil {
+		return refuse(ReasonClaim, "a claim file is in %s and cannot be read (%v): it is not replaced", dir, err)
 	}
 	data := claimBytes(s.Me, r.H.Token)
 	if _, err := s.writeCopy(path, data); err != nil {
@@ -388,6 +407,9 @@ func WriteThirdCopy(s *Store, lock *Lock, facts Facts, dir string) error {
 	}
 	if err := bindState(facts, r.H, dir); err != nil {
 		return err
+	}
+	if c, cerr := ReadClaim(dir); cerr != nil || c.Site != s.Me || c.Epoch != r.H.Token || c.Phase != "home" {
+		return refuse(ReasonClaim, "the third copy follows the claim: %s holds no claim (%s, %d, home)", dir, s.Me, r.H.Token)
 	}
 	data, err := Encode(*r.H, r.Seq)
 	if err != nil {

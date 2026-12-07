@@ -129,6 +129,8 @@ const (
 	ReasonIncomplete   = "incomplete"             // a write whose preconditions in the file are not all recorded
 	ReasonLockFD       = "lock-descriptor"        // --lock-held names a descriptor that is not this host's lock, held
 	ReasonStaleRead    = "stale-read"             // a write derived from a file that is no longer the current one
+	ReasonUnreadable   = "unreadable-copy"        // a repair over a torn copy whose bytes could not be read: it is not replaced
+	ReasonNoStateDir   = "no-state-dir"           // a write that must rewrite the copy inside W and was not told where W is
 	ReasonNoLock       = "no-lock"                // a write without the host lock held by this process
 	ReasonInProgress   = "in-progress-lost"       // both root copies lost in moving or unmoving: the owner's repair
 )

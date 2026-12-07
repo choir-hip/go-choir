@@ -64,13 +64,29 @@ func (e *verbEnv) set(field, v string) error {
 	return err
 }
 
+// mount is m9: the claim and the third copy in W, after which every write names W's directory.
+func (e *verbEnv) mount() {
+	e.t.Helper()
+	if err := WriteClaim(e.s, tl, e.f, e.state); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := WriteThirdCopy(e.s, tl, e.f, e.state); err != nil {
+		e.t.Fatal(err)
+	}
+	e.s.P.State = filepath.Join(e.state, StateCopyName)
+}
+
 func (e *verbEnv) relaid() {
 	e.t.Helper()
 	e.moving()
-	for f, v := range map[string]string{"S0": `"s0-uuid"`, "W": `"w-uuid"`, "keys": `{"k":"d"}`, "S1": `"s1-uuid"`} {
-		if err := e.set(f, v); err != nil {
-			e.t.Fatal(f, err)
+	for _, kv := range [][2]string{{"S0", `"s0-uuid"`}, {"W", `"w-uuid"`}, {"keys", `{"k":"d"}`}} {
+		if err := e.set(kv[0], kv[1]); err != nil {
+			e.t.Fatal(kv[0], err)
 		}
+	}
+	e.mount()
+	if err := e.set("S1", `"s1-uuid"`); err != nil {
+		e.t.Fatal(err)
 	}
 	if _, err := Commit(e.s, tl, e.f); err != nil {
 		e.t.Fatal(err)
@@ -169,6 +185,7 @@ func TestSetFieldAndCommit(t *testing.T) {
 	if _, err := Commit(e.s, tl, e.f); RefusalReason(err) != ReasonIncomplete {
 		t.Errorf("commit without S1: %v", err)
 	}
+	e.mount()
 	if err := e.set("S1", `"s1-uuid"`); err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +204,14 @@ func TestSetFieldAndCommit(t *testing.T) {
 func TestMoveTail(t *testing.T) {
 	e := newVerbEnv(t)
 	e.relaid()
+	if err := e.set("extra_snaps", `["s3"]`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Finish(e.s, tl, e.f); err != nil {
 		t.Fatalf("finish with nothing pending: %v", err)
 	}
 	h := e.file()
-	if h.State != StateHome || h.Layout != LayoutSubvol || h.S != "w-uuid" || h.AsideID != "aside-1" || strings.Join(h.Snapshots, ",") != "s0,s1,s2" || h.W != "" || h.Names != nil || h.WPath != "" || h.Keys != nil {
+	if h.State != StateHome || h.Layout != LayoutSubvol || h.S != "w-uuid" || h.AsideID != "aside-1" || strings.Join(h.Snapshots, ",") != "s0,s1,s2,s3" || h.W != "" || h.Names != nil || h.WPath != "" || h.Keys != nil {
 		t.Fatalf("finish: %+v", h)
 	}
 	// m15's fields, in relaid

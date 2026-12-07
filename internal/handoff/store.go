@@ -69,6 +69,8 @@ type CopyInfo struct {
 	// Stale: whole, and its sequence differs from the file the reader took.
 	Stale bool
 	raw   []byte
+	// unread: the read failed for a reason other than "does not exist" (its bytes are unknown)
+	unread bool
 }
 
 // Reading is what Read found.
@@ -122,7 +124,7 @@ func (s *Store) readCopy(name, path string) CopyInfo {
 		if errors.Is(err, fs.ErrNotExist) {
 			return ci
 		}
-		ci.State, ci.Detail = CopyTorn, "unreadable: "+err.Error()
+		ci.State, ci.Detail, ci.unread = CopyTorn, "unreadable: "+err.Error(), true
 		return ci
 	}
 	f, seq, st, derr := Decode(data)
@@ -347,9 +349,17 @@ func (s *Store) readBack(path string, want []byte) error {
 // at least one aside file now exists: something on disk changed, so a later failure is exit 4. The hash is of
 // the copy's own bytes: no clock is read.
 func (s *Store) KeepTornAside(r *Reading) (made bool, err error) {
+	// A torn copy whose bytes could not be read (a link, a loose mode, a directory, a foreign owner: every read
+	// error but "does not exist") cannot be copied aside, and the write that follows would replace it unseen. It is
+	// not replaced: the repair refuses, before anything is made (the owner looks at what is there).
+	for i := 0; i < 2; i++ {
+		if c := r.Copies[i]; c.State == CopyTorn && c.unread {
+			return false, refuse(ReasonUnreadable, "%s is torn and cannot be read (%s): it is not replaced; the owner looks at it", c.Path, c.Detail)
+		}
+	}
 	for i := 0; i < 2; i++ {
 		c := r.Copies[i]
-		if c.State != CopyTorn || c.raw == nil {
+		if c.State != CopyTorn {
 			continue
 		}
 		h := hashOf(c.raw)

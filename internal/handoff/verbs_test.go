@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -137,10 +138,17 @@ func TestLockHeldNeverMakesTheWrappersFlockRefuse(t *testing.T) {
 	if err != nil {
 		t.Skip("no flock(1) on this host")
 	}
-	path := filepath.Join(t.TempDir(), "gate.lock")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
+	// one lock file per attempt, so that a lag in releasing the previous attempt's lock cannot look like a refusal
+	dir := t.TempDir()
+	var paths []string
+	for i := 0; i < 300; i++ {
+		p := filepath.Join(dir, "gate"+strconv.Itoa(i)+".lock")
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
 	}
+	path := paths[0]
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -150,14 +158,16 @@ func TestLockHeldNeverMakesTheWrappersFlockRefuse(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				LockHeld(path)
+				for _, p := range paths {
+					LockHeld(p)
+				}
 			}
 		}
 	}()
 	busy := 0
-	for i := 0; i < 300; i++ {
+	for _, p := range paths {
 		// -E 77: a refusal for a held lock is exit 77, told apart from any other failure to run (a loaded host)
-		if err := exec.Command(fl, "-x", "-n", "-E", "77", path, "true").Run(); err != nil {
+		if err := exec.Command(fl, "-x", "-n", "-E", "77", p, "true").Run(); err != nil {
 			if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 77 {
 				busy++
 			}
@@ -182,13 +192,13 @@ func TestLockHeldNeverMakesTheWrappersFlockRefuse(t *testing.T) {
 
 func TestProcLocksParser(t *testing.T) {
 	fix := "1: FLOCK  ADVISORY  WRITE 4242 08:01:131077 0 EOF\n2: POSIX  ADVISORY  READ  17 08:01:99 0 EOF\n3: FLOCK  ADVISORY  READ 18 08:01:555 0 EOF\n"
-	if !procLocksHolds(fix, 131077, true) {
+	if !procLocksHolds(fix, 131077) {
 		t.Error("an exclusive flock on the inode was missed")
 	}
-	if procLocksHolds(fix, 99, true) || procLocksHolds(fix, 7, true) {
+	if procLocksHolds(fix, 99) || procLocksHolds(fix, 7) {
 		t.Error("a POSIX lock or another inode was counted")
 	}
-	if !procLocksHolds(fix, 555, true) {
+	if !procLocksHolds(fix, 555) {
 		t.Error("a shared flock holds the lock against an exclusive taker")
 	}
 }
