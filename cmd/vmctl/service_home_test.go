@@ -2,13 +2,18 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
+	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/server"
 )
 
 // Station S5a2, the wiring. Failure list:
@@ -46,7 +51,7 @@ func TestServiceSupervisorWithNoCatalogDoesNothing(t *testing.T) {
 	t.Setenv("VMCTL_SERVICE_CATALOG", "")
 	s := serviceHomeStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
+	done, _ := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
 	select {
 	case <-done:
 		t.Fatal("the loop ended by itself")
@@ -70,7 +75,7 @@ func TestServiceSupervisorPlacesTheCatalogOnceAndSurvivesAnUnreachableSite(t *te
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
 	s := serviceHomeStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
+	done, _ := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		rows, _ := s.ListServices(context.Background(), false)
@@ -88,4 +93,44 @@ func TestServiceSupervisorPlacesTheCatalogOnceAndSurvivesAnUnreachableSite(t *te
 	case <-time.After(100 * time.Millisecond):
 	}
 	stopsWithin(t, cancel, done)
+}
+
+// Case 24 (S7a): the production server has the three operator routes on the home
+// role and none on a site (which passes no operator).
+func TestServiceOperatorRoutesAreOnHomeAndNotOnASite(t *testing.T) {
+	t.Setenv("VMCTL_SERVICE_CATALOG", "")
+	t.Setenv("PORT", "0")
+	defer hostauth.SetForTesting(hostauth.ModeEnforce, "tok-0123456789abcdef0123456789abcdef")()
+	s := serviceHomeStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done, op := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
+	defer stopsWithin(t, cancel, done)
+	call := func(srv *server.Server, method, path, body string) int {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Header.Set(hostauth.Header, "tok-0123456789abcdef0123456789abcdef")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	home := server.NewServer("vmctl", "0")
+	registerServiceOperator(home, op)
+	site := server.NewServer("vmctl", "0")
+	registerServiceOperator(site, nil)
+	// A body no route accepts: the route answers 400, a mux with no route answers 404.
+	for _, c := range []struct {
+		method, path, body string
+		home               int
+	}{
+		{"GET", "/internal/vmctl/services", "", http.StatusOK},
+		{"POST", "/internal/vmctl/services/nope/stop", `[]`, http.StatusBadRequest},
+		{"POST", "/internal/vmctl/services/nope/start", `[]`, http.StatusBadRequest},
+	} {
+		if got := call(home, c.method, c.path, c.body); got != c.home {
+			t.Fatalf("home: %s %s: %d, want %d", c.method, c.path, got, c.home)
+		}
+		if got := call(site, c.method, c.path, c.body); got != http.StatusNotFound {
+			t.Fatalf("a site answered %s %s with %d", c.method, c.path, got)
+		}
+	}
 }

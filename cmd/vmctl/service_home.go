@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -37,8 +38,8 @@ func setUpServiceHome(store *placement.Store, siteID string) *vmctl.ServiceHome 
 // empty or unusable catalog the loop runs and does nothing: no service is
 // placed, no site is called. It is started only on the home role and only after
 // the placement store is ready. The returned channel is closed when the loop
-// ends. A service placed on home's own site is never supervised (S5b lifts it).
-func startServiceSupervisor(ctx context.Context, h *vmctl.ServiceHome, store *placement.Store, homeID string) <-chan struct{} {
+// ends; the operator is what registerServiceOperator puts on the server. A service placed on home's own site is never supervised (S5b lifts it).
+func startServiceSupervisor(ctx context.Context, h *vmctl.ServiceHome, store *placement.Store, homeID string) (<-chan struct{}, *vmctl.ServiceOperator) {
 	sup := &vmctl.ServiceSupervisor{
 		Store:     store,
 		Endpoints: h.Endpoints,
@@ -52,5 +53,15 @@ func startServiceSupervisor(ctx context.Context, h *vmctl.ServiceHome, store *pl
 		defer close(done)
 		sup.Run(ctx, vmctl.DefaultServiceSupervisorInterval)
 	}()
-	return done
+	// The operator routes (S7a) record and observe; they wake this loop after a change.
+	op := &vmctl.ServiceOperator{Store: store, Endpoints: h.Endpoints, Reading: h.Reading, HomeID: homeID, Logf: log.Printf, Wake: sup.Wake}
+	return done, op
+}
+
+// registerServiceOperator puts the three internal operator routes on s. A host
+// that is not home passes nil and has none: the routes do not exist there.
+func registerServiceOperator(s *server.Server, op *vmctl.ServiceOperator) {
+	if op != nil {
+		op.RegisterOperatorRoutes(s.HandleFunc)
+	}
 }

@@ -865,7 +865,7 @@ func (h *HostController) StatusService(name string, in SiteInstruction) (Service
 	defer h.mu.Unlock()
 	st := ServiceStatus{Phase: sc.PhaseNone}
 	st.Site, st.Kind, st.ObeyedEpoch, st.StoppedAt = h.cfg.Label, sc.KindService, h.st.Epochs[id], h.st.StopFloor[id]
-	st.Unknown = live == sc.LiveUnknown
+	st.Unknown, st.Live = live == sc.LiveUnknown, live
 	if ceil != nil {
 		st.CeilingImage = ceil.Services[name].Image
 		st.Budget.MemMiBTotal, st.Budget.DiskGiBTotal = ceil.Budget.MemMiB, ceil.Budget.DiskGiB

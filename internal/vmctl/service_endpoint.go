@@ -41,6 +41,24 @@ type ServiceStatus struct {
 	// a boot is in flight (or died with its controller) and the retry will be
 	// answered `starting` until it ends; `running` or `stopped` is its result.
 	Phase string `json:"phase,omitempty"`
+	// Live is the site's own reading of the process: sc.LiveUp, LiveUntracked,
+	// LiveDown or LiveUnknown. "" is an older site; see ServiceLive.
+	Live string `json:"live,omitempty"`
+}
+
+// ServiceLive is the liveness a status reports. An absent Live (an older site)
+// is the reading home always had: up if Running, unknown if Unknown, else down.
+func ServiceLive(st ServiceStatus) string {
+	if st.Live != "" {
+		return st.Live
+	}
+	switch {
+	case st.Unknown:
+		return sc.LiveUnknown
+	case st.Running:
+		return sc.LiveUp
+	}
+	return sc.LiveDown
 }
 
 // ServiceBudgetView is the site's static budget as it stands, exactly the

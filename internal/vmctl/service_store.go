@@ -49,6 +49,17 @@ type ServiceStore interface {
 	// at the epoch that was tombstoned. (Changed by S5a1 after review: the
 	// first revision of the contract took the name only.)
 	RemoveService(ctx context.Context, name string, observedEpoch int64) (changed bool, err error)
+	// ListServiceRows is ListServices with the operator's stop, read together with
+	// the epoch (S7a). The supervisor lists with includeRemoved.
+	ListServiceRows(ctx context.Context, includeRemoved bool) ([]placement.ServiceRow, error)
+	// GetServiceRow is one keyed read of the same row (found false: no such service).
+	GetServiceRow(ctx context.Context, name string) (placement.ServiceRow, bool, error)
+	// SetOperatorStop sets the operator's stop on a service's row, placed or
+	// removed, with no comparand; found is false for a name with no row.
+	// LiftOperatorStop clears it and raises the epoch by one, in one step, only for a
+	// row placed at observedEpoch that has it; anything else is (zero, false, nil).
+	SetOperatorStop(ctx context.Context, name string) (row placement.ServiceRow, found bool, err error)
+	LiftOperatorStop(ctx context.Context, name string, observedEpoch int64) (row placement.ServiceRow, changed bool, err error)
 	// ServiceState: a missing row is the zero state (with Name set).
 	ServiceState(ctx context.Context, name string) (sc.ServiceState, error)
 	// RecordServiceRestart is sc.ApplyRestart persisted in one transaction. It

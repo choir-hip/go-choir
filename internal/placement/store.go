@@ -463,6 +463,17 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			return err
 		}
 	}
+	// The operator stop of a service (S7a): one boolean of the placement row, read only
+	// by the service reads (one catalog read at steady state, no DDL).
+	var hasOpStop bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'placements'::regclass AND attname = 'operator_stopped' AND NOT attisdropped)`).Scan(&hasOpStop); err != nil {
+		return fmt.Errorf("placement: read the placements operator_stopped column: %w", err)
+	}
+	if !hasOpStop {
+		if err := s.ddl(ctx, `ALTER TABLE placements ADD COLUMN IF NOT EXISTS operator_stopped BOOLEAN NOT NULL DEFAULT false`, "42701"); err != nil {
+			return err
+		}
+	}
 	if err := s.ensureHomeIndex(ctx); err != nil {
 		return err
 	}

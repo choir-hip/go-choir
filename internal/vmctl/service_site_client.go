@@ -143,6 +143,9 @@ func (s *SiteServiceClient) Status(ctx context.Context, id string, placementEpoc
 	default:
 		return ServiceStatus{}, fmt.Errorf("site %s answered a service status with phase %q", s.C.Site, st.Phase)
 	}
+	if err := checkServiceStatusLive(st); err != nil {
+		return ServiceStatus{}, fmt.Errorf("site %s answered a service status that contradicts itself: %w", s.C.Site, err)
+	}
 	return st, nil
 }
 
@@ -261,4 +264,24 @@ func NewServiceSiteEndpoints(sites siteLookup, homeID string, signer *Instructio
 		}
 		return &SiteServiceClient{C: &SiteClient{Site: id, BaseURL: site.Endpoint, Signer: signer, Timeout: serviceCallTimeout}}, nil
 	}
+}
+
+// checkServiceStatusLive refuses a status whose `live` is not one of the four
+// values, or contradicts `running` or `unknown`: a contradictory status is an
+// error, never a value (an absent `live` is an older site and is read as before).
+func checkServiceStatusLive(st ServiceStatus) error {
+	switch st.Live {
+	case "":
+		return nil
+	case sc.LiveUp, sc.LiveUntracked, sc.LiveDown, sc.LiveUnknown:
+	default:
+		return fmt.Errorf("live %q is not up, untracked, down or unknown", st.Live)
+	}
+	if st.Running && st.Live != sc.LiveUp {
+		return fmt.Errorf("running with live %q", st.Live)
+	}
+	if st.Unknown != (st.Live == sc.LiveUnknown) {
+		return fmt.Errorf("unknown=%v with live %q", st.Unknown, st.Live)
+	}
+	return nil
 }

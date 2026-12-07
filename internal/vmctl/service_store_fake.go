@@ -21,6 +21,7 @@ type FakeServiceStore struct {
 	rows      map[string]placement.Placement // service rows by NAME
 	computers map[string]placement.Placement // computer rows by id (a test hook: the shared table holds both kinds)
 	states    map[string]sc.ServiceState
+	stopped   map[string]bool // the operator's stop, by NAME (it is a bit of the row)
 }
 
 // AddComputerRowForTest puts a computer row in the shared table beside the
@@ -51,7 +52,7 @@ func (s *FakeServiceStore) ComputerRows() []placement.Placement {
 var _ ServiceStore = (*FakeServiceStore)(nil)
 
 func NewFakeServiceStore() *FakeServiceStore {
-	return &FakeServiceStore{Now: time.Now, rows: map[string]placement.Placement{}, computers: map[string]placement.Placement{}, states: map[string]sc.ServiceState{}}
+	return &FakeServiceStore{Now: time.Now, rows: map[string]placement.Placement{}, computers: map[string]placement.Placement{}, states: map[string]sc.ServiceState{}, stopped: map[string]bool{}}
 }
 
 func (s *FakeServiceStore) ListServices(_ context.Context, includeRemoved bool) ([]placement.Placement, error) {

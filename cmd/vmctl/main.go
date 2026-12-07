@@ -286,6 +286,7 @@ func main() {
 		log.Printf("vmctl: recover_current corpusd head and guest replay authorities configured")
 	}
 	handler.RequireRouteAuthority()
+	var serviceOp *vmctl.ServiceOperator // home's operator routes (S7a); nil on a site
 	if dsn := strings.TrimSpace(os.Getenv("CHOIR_PG_CONTROL_DSN")); dsn != "" {
 		// The host's PostgreSQL password (dbcred; never logged).
 		dsn, err := dbcred.ApplyPGDSN(dsn)
@@ -366,7 +367,8 @@ func main() {
 			// it and ticks. It stops with vmctl, and vmctl waits for it before
 			// the deferred database close (deferred after that close, so it runs first).
 			supCtx, stopSup := context.WithCancel(context.Background())
-			supDone := startServiceSupervisor(supCtx, setUpServiceHome(placementStore, siteID), placementStore, siteID)
+			var supDone <-chan struct{}
+			supDone, serviceOp = startServiceSupervisor(supCtx, setUpServiceHome(placementStore, siteID), placementStore, siteID)
 			defer func() {
 				stopSup()
 				select {
@@ -469,6 +471,7 @@ func main() {
 
 	s := server.NewServer("vmctl", port)
 	vmctl.RegisterRoutes(s, handler)
+	registerServiceOperator(s, serviceOp)
 
 	if socketPath := strings.TrimSpace(os.Getenv("VMCTL_AUTOPUTER_PROXY_SOCK")); socketPath != "" {
 		if err := s.SetUnixSocket(socketPath); err != nil {

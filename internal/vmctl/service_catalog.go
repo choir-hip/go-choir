@@ -204,7 +204,7 @@ func (h *ServiceHome) Placer(store ServiceStore, logf func(string, ...any)) *Ser
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.placer == nil {
-		h.placer = &ServicePlacer{Store: store, Endpoints: h.Endpoints, Logf: logf, HomeID: h.homeID}
+		h.placer = &ServicePlacer{Store: store, Logf: logf, HomeID: h.homeID}
 	}
 	return h.placer
 }

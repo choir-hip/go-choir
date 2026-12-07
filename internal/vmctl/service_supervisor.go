@@ -11,20 +11,29 @@ import (
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
 
-// Home's service supervisor (build plan I0.7 rules 3 to 5 and 10, I0.14, S5a2).
+// Home's service supervisor (build plan I0.7 rules 3 to 5 and 10, I0.14, S5a2; S7a).
 //
-// One Tick first runs the placer (idempotent: it never bumps an epoch, it
-// tombstones what left the catalog and retries the stop of every tombstone
-// the site does not yet hold), then looks at every PLACED service row that the
-// catalog names, reads service_status at the row's site and acts only on what
-// it can prove:
+// One Tick runs the placer first (it only writes rows: it tombstones what left the
+// catalog and sends nothing), lists EVERY service row once (tombstones included,
+// each with the operator's stop, read together with its epoch), and then runs two
+// passes:
+//
+//   - the DOWN pass, first: every row that is wanted down (removed, or operator
+//     stopped) is kept down whatever the catalog says and whatever the reading is
+//     (stopDown): the site's status is read; a service shown not live with a floor at
+//     or above the row's epoch is proven down and costs no further call until the
+//     proof is re-verified (10 minutes); anything else, or a status that cannot be
+//     read, gets one service_stop at the row's epoch, backed off after a failure. The
+//     site decides: a stop is total there. A tombstone is never deleted (the row
+//     carries the epoch counter);
+//   - the UP pass: for every PLACED row that is not stopped and that an
+//     authoritative catalog names at the row's site, read service_status at the
+//     row's site and act only on what it can prove:
 //
 //   - an error from the site, an unreachable or silent site, or `Unknown` is
 //     "unknown": it never counts as "not running", it breaks the run of looks,
 //     and after one failed call a site is silent for the rest of the pass so
 //     one hung site cannot stall the others; status has a deadline of its own;
-//   - a catalog entry whose site is not the row's site is not supervised (the
-//     placer refused the move; the row stays where the disk is);
 //   - a floor at or above the row's epoch is "down by instruction": left alone;
 //   - `CeilingImage` that is not the catalog's image is a WAIT: nothing is
 //     sent, nothing is counted, one SERVICE-IMAGE-WAIT line per change of the
@@ -36,21 +45,26 @@ import (
 //   - a service with no record is started once at boot 1; a refusal of that
 //     start that is not a wait is counted against the same bound as a restart;
 //   - a running service is healthy only if its image and launch digest are the
-//     catalog's AND it was booted at the row's placement epoch (an old copy that
-//     outlived a failed removal stop and a re-add is replaced by the F8 moves);
+//     catalog's AND it was booted at the row's placement epoch;
+//   - a copy the site has not yet brought to the row's epoch (its obeyed epoch is
+//     BELOW the row's: the operator's start raised it, or a re-add did) is
+//     replaced at once, without waiting for a second look and WITHOUT a charge
+//     against the crash bound: it is not a crash. Everything at the row's own
+//     epoch is charged as before;
+//   - an untracked process beside a record that is not running is unknown: nothing
+//     is sent (a stop reaps it);
 //   - a record not running is restarted on the SECOND consecutive look:
 //     service_restart of the boot the site names (no floor), the restart is
 //     RECORDED in service_state (so a home death in the start cannot lose the
 //     count), then service_start{Restart, ReplacesBootEpoch} at the next boot
-//     epoch. Never service_stop. A non-wait refusal of service_restart is
-//     counted too;
+//     epoch. Never service_stop in the up pass;
 //   - at most ServiceMaxRestarts per ServiceRestartWindow, in the store, so the
-//     hold survives a restart of vmctl and lifts by itself. When the hold
-//     engages the store's held_at and held_reason are written and SERVICE-HELD
-//     is logged on every tick that finds the service needing a restart.
+//     hold survives a restart of vmctl and lifts by itself.
 //
-// It lists placed rows only (a tombstone is never started), and never touches a
-// computer row. A service placed on the home site is not supervised until S5b.
+// Memory (looks, waits, a proof of down, a backoff, the log line last written)
+// can only delay a call or repeat a log line; whether a row is wanted down
+// depends on nothing but the row. Immediately before every mutating call of the
+// up pass the row is read again by key (stillWanted). A service placed on the home site is not supervised until S5b.
 
 // The actions a Tick reports for one service.
 const (
@@ -58,6 +72,12 @@ const (
 	SupUnknown         = "unknown"          // the site could not say: nothing counted, nothing sent
 	SupWaitImage       = "wait_image"       // CeilingImage or a refusal says the site is not on the catalog's image yet
 	SupDownByStop      = "down_by_stop"     // the site holds a floor at or above the row's epoch
+	SupStopSent        = "stop_sent"        // the down pass: service_stop at the row's epoch was accepted
+	SupStopFailed      = "stop_failed"      // the down pass: the stop was refused or failed; sent again after a backoff
+	SupProvenDown      = "proven_down"      // the down pass: the site's status shows it down with a floor at or above the row's epoch (or a stop of ours succeeded): nothing is sent
+	SupBackoff         = "backoff"          // the down pass: not due yet after a failure (memory only delays)
+	SupReaped          = "reaped"           // the up pass: an untracked process beside a record that is not running was stopped, uncharged
+	SupSuperseded      = "row_changed"      // the up pass: the row was stopped, removed or re-epoched between the list and the call: nothing is sent
 	SupStarted         = "started"          // first boot
 	SupFirstLook       = "first_look"       // not running, one look: nothing yet
 	SupRestarted       = "restarted"        // service_restart then service_start{Restart}
@@ -101,6 +121,10 @@ type ServiceSupervisor struct {
 
 	mu     sync.Mutex // serializes Tick: one tick at a time
 	states map[string]*supState
+	// lastDowns is only the last count logged, so a change is seen.
+	lastDowns, lastUnproven int
+	wakeOnce                sync.Once
+	wake                    chan struct{} // capacity one; see Wake
 }
 
 // supState is what the supervisor remembers of one service, valid only for the
@@ -111,6 +135,48 @@ type supState struct {
 	looks int
 	log   string
 	wait  *supWait
+	// refused counts the typed, non-wait refusals of anything the supervisor sent
+	// to bring this (site, epoch) up (a start or the stop half of a restart). It is
+	// the one accounting rule of every path that sends a start: after
+	// serviceStartRefusalBound of them nothing more is sent for this epoch, whatever
+	// the relation of the site's obeyed epoch to the row's, except one probe per
+	// ServiceRestartWindow after the last refusal (the backoff). The epoch is the
+	// budget: a new epoch (an operator's start, a re-add) starts a new count, and a
+	// restart of vmctl does too. It can only delay a start.
+	refused     int
+	refusedCode string
+	// The down pass (S7a): when the site was last PROVEN to hold the service down
+	// at this (site, epoch) (a status that shows it, or a stop that succeeded), and
+	// the backoff after a failure to prove or stop. Both can only delay a call; a
+	// proof is re-verified every serviceDownReverify.
+	provenAt  time.Time
+	downFails int
+	downRetry time.Time
+	refusedAt time.Time // the last refusal: after the bound, one probe per ServiceRestartWindow
+}
+
+// serviceDownReverify is how long a proof that a service is down is trusted
+// before the site is asked again (a site that lost its floor, or a process that
+// reappeared, is stopped by the first look after it). serviceDownBackoffMax caps
+// the backoff after a failed stop or an unreadable status.
+var (
+	serviceDownReverify   = 10 * time.Minute
+	serviceDownBackoffMax = 5 * time.Minute
+)
+
+// serviceStartRefusalBound is how many typed refusals one (site, epoch) is sent.
+const serviceStartRefusalBound = sc.ServiceMaxRestarts
+
+// refusalHeld reports, and logs once, that this (site, epoch) has been refused
+// the bound; the report is a hold that names the site's last code.
+func (s *ServiceSupervisor) refusalHeld(ctx context.Context, state *supState, name string, row placement.Placement) (string, error, bool) {
+	if state.refused < serviceStartRefusalBound || !s.now().Before(state.refusedAt.Add(sc.ServiceRestartWindow)) {
+		return "", nil, false // under the bound, or the window since the last refusal has passed: one probe
+	}
+	_, _ = s.held(ctx, name, row.SiteID) // when the store's own bound is engaged too, its held_at and held_reason are written as before
+	err := fmt.Errorf("%d sends refused (last: %s): nothing more is sent at epoch %d until the epoch changes (an operator start or a re-add), vmctl restarts, or one probe after %s", state.refused, state.refusedCode, row.Epoch, sc.ServiceRestartWindow)
+	state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: SERVICE-REFUSED-HELD %s at %s: %v", name, row.SiteID, err))
+	return SupHeld, err, true
 }
 
 // supWait is a start that was refused as a wait.
@@ -166,15 +232,58 @@ func (st *supState) logOnce(s *ServiceSupervisor, line string) {
 	s.logf("%s", line)
 }
 
-// pass is the state of one Tick: the sites found silent, shared with the
-// placer's sweep.
+// pass is the state of one Tick: the sites found silent.
 type pass struct {
 	silent *SiteSilence
 }
 
-// Tick is one pass: the placer, then every placed service. It never returns an
-// error: each service's outcome is in the report and the log, and one failing
-// service or site does not stop the others.
+// Wanted is what a row is wanted to be.
+const (
+	wantLeave = "leave"
+	wantDown  = "down"
+	wantUp    = "up"
+)
+
+// want is the one total function of what a service row is wanted to be (S7a):
+// leave if it is on home; else down if it is removed or operator-stopped (a stop
+// beats the catalog); else up if an authoritative catalog names it at the row's
+// site; else leave. It reads nothing but the row and the catalog.
+func (s *ServiceSupervisor) want(row placement.ServiceRow, entries map[string]sc.CatalogEntry, name string) string {
+	return serviceWant(s.HomeID, row, entries, name)
+}
+
+// serviceWant is want without a supervisor: the routes' list uses the same function.
+func serviceWant(homeID string, row placement.ServiceRow, entries map[string]sc.CatalogEntry, name string) string {
+	if homeID != "" && row.SiteID == homeID {
+		return wantLeave
+	}
+	if row.State == placement.StateRemoved || row.OperatorStopped {
+		return wantDown
+	}
+	if e, ok := entries[name]; ok && e.Site == row.SiteID {
+		return wantUp
+	}
+	return wantLeave
+}
+
+func (s *ServiceSupervisor) wakeCh() chan struct{} {
+	s.wakeOnce.Do(func() { s.wake = make(chan struct{}, 1) })
+	return s.wake
+}
+
+// Wake asks the loop for a tick now (the operator routes call it after a
+// change). It never blocks and never queues more than one: correctness never
+// depends on it, a tick comes every interval anyway.
+func (s *ServiceSupervisor) Wake() {
+	select {
+	case s.wakeCh() <- struct{}{}:
+	default:
+	}
+}
+
+// Tick is one pass: the placer, one list, the DOWN pass, then the UP pass. It
+// never returns an error: each service's outcome is in the report and the log,
+// and one failing service or site does not stop the others.
 func (s *ServiceSupervisor) Tick(ctx context.Context) []SupervisedService {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -183,9 +292,9 @@ func (s *ServiceSupervisor) Tick(ctx context.Context) []SupervisedService {
 	}
 	p := &pass{silent: NewSiteSilence()}
 	if s.Placer != nil {
-		s.Placer.ApplyPass(ctx, s.Reading, p.silent)
+		s.Placer.Apply(ctx, s.Reading)
 	}
-	rows, err := s.Store.ListServices(ctx, false)
+	rows, err := s.Store.ListServiceRows(ctx, true)
 	if err != nil {
 		s.logf("vmctl: service supervisor: the store could not list services: %v", err)
 		return nil
@@ -198,25 +307,61 @@ func (s *ServiceSupervisor) Tick(ctx context.Context) []SupervisedService {
 	}
 	listed := map[string]bool{}
 	var out []SupervisedService
+	type item struct {
+		name string
+		row  placement.ServiceRow
+		want string
+	}
+	var items []item
 	for _, row := range rows {
-		if ctx.Err() != nil {
-			break
-		}
 		name, err := sc.ServiceName(row.ComputerID)
 		if err != nil {
 			continue
 		}
 		listed[name] = true
+		items = append(items, item{name, row, s.want(row, entries, name)})
+	}
+	// The down pass: every row wanted down (see stopDown), before the up pass reads
+	// any status for a service that is wanted up.
+	downs, unproven := 0, 0
+	for _, it := range items {
+		if it.want != wantDown {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		downs++
+		r := SupervisedService{Name: it.name}
+		r.Action, r.Err = s.stopDown(ctx, p, s.stateFor(it.name, it.row.SiteID, it.row.Epoch), it.name, it.row.Placement)
+		if r.Action != SupProvenDown && r.Action != SupStopSent {
+			unproven++
+		}
+		out = append(out, r)
+	}
+	if downs != s.lastDowns || unproven != s.lastUnproven {
+		s.lastDowns, s.lastUnproven = downs, unproven
+		s.logf("vmctl: service supervisor: %d service(s) are wanted down (removed or operator-stopped); %d of them cannot be proven down now (site unreachable, gone from the endpoint table, or not yet stopped)", downs, unproven)
+	}
+	// The up pass.
+	for _, it := range items {
+		if it.want == wantDown {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		row, name := it.row.Placement, it.name
 		st := s.stateFor(name, row.SiteID, row.Epoch)
 		r := SupervisedService{Name: name}
 		entry, ok := entries[name]
 		switch {
-		case !ok:
-			r.Action = SupNotInCatalog
-			st.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is placed but the catalog does not name it: not supervised", name))
 		case s.HomeID != "" && row.SiteID == s.HomeID:
 			r.Action = SupHomePlaced
 			st.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is placed on the home site %s: not supervised until S5b", name, row.SiteID))
+		case !ok:
+			r.Action = SupNotInCatalog
+			st.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is placed but the catalog does not name it: not supervised", name))
 		case entry.Site != row.SiteID:
 			r.Action = SupSiteMismatch
 			st.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is placed at %s but the catalog names %s: not supervised (the catalog does not move a service)", name, row.SiteID, entry.Site))
@@ -225,12 +370,120 @@ func (s *ServiceSupervisor) Tick(ctx context.Context) []SupervisedService {
 		}
 		out = append(out, r)
 	}
-	for name := range s.states { // a tombstone or a vanished row keeps no looks
+	for name := range s.states { // a vanished row keeps no looks
 		if !listed[name] {
 			delete(s.states, name)
 		}
 	}
 	return out
+}
+
+// stopDown keeps one service that is wanted down down (S7a). Its rule:
+//
+//   - a proof younger than serviceDownReverify: nothing is called;
+//   - otherwise read the site's status (bounded, shared silence): a service shown
+//     NOT LIVE (live down, not starting) with a floor at or above the row's epoch is
+//     PROVEN down, nothing is sent and the proof is remembered for
+//     serviceDownReverify (status is the memory; this only delays a re-read);
+//   - anything else (live, untracked, unknown, starting, no floor, or a status that
+//     cannot be read) gets one service_stop at the row's epoch; a success is the
+//     site's own proof; a failure backs off (30 s doubling to 5 minutes), so a
+//     site that stays down costs a bounded number of calls, not one per tick.
+//
+// The tombstone is not deleted on proof: the row carries the epoch counter, and a
+// re-add after a delete would start at epoch 1 under a site floor that is higher.
+func (s *ServiceSupervisor) stopDown(ctx context.Context, p *pass, state *supState, name string, row placement.Placement) (string, error) {
+	now := s.now()
+	if !state.provenAt.IsZero() && now.Before(state.provenAt.Add(serviceDownReverify)) {
+		return SupProvenDown, nil
+	}
+	if now.Before(state.downRetry) {
+		return SupBackoff, nil
+	}
+	fail := func(err error) (string, error) {
+		state.downFails++
+		d := DefaultServiceSupervisorInterval << uint(min(state.downFails-1, 8))
+		if d > serviceDownBackoffMax {
+			d = serviceDownBackoffMax
+		}
+		state.downRetry = now.Add(d)
+		state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s cannot be proven down at %s (epoch %d): %v; tried again in %s", name, row.SiteID, row.Epoch, err, d))
+		return SupStopFailed, err
+	}
+	ep, err := s.endpoint(p, row.SiteID)
+	if err != nil {
+		return fail(err)
+	}
+	sctx, cancel := context.WithTimeout(ctx, serviceStatusTimeout)
+	st, serr := ep.Status(sctx, row.ComputerID, row.Epoch)
+	cancel()
+	if serr != nil {
+		p.transport(row.SiteID, serr)
+	} else if !st.Unknown && ServiceLive(st) == sc.LiveDown && st.Phase != sc.PhaseStarting && st.StoppedAt >= row.Epoch {
+		state.provenAt, state.downFails, state.downRetry = now, 0, time.Time{}
+		state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is down at %s (epoch %d, floor %d): proven by the site's status", name, row.SiteID, row.Epoch, st.StoppedAt))
+		return SupProvenDown, nil
+	}
+	if serr != nil && p.silent.Silent(row.SiteID) {
+		return fail(serr) // the site just failed to answer: its stop is not tried in this pass
+	}
+	cctx, cancel := context.WithTimeout(ctx, serviceStopTimeout)
+	err = ep.Stop(cctx, row.ComputerID, row.Epoch)
+	cancel()
+	p.transport(row.SiteID, err)
+	if err != nil {
+		return fail(err)
+	}
+	state.provenAt, state.downFails, state.downRetry = now, 0, time.Time{}
+	state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is down at %s (epoch %d, stop accepted)", name, row.SiteID, row.Epoch))
+	return SupStopSent, nil
+}
+
+// stillWanted is the one keyed read made immediately before ANY mutating call of
+// the up pass: a row that was operator-stopped, removed or re-epoched since the
+// tick's list is not touched (the next tick's down pass or up pass decides). An
+// unreadable store sends nothing. What remains is a call already in flight: a start
+// at the old epoch that reaches the site after the stop is refused below its floor
+// (a stop at E floors E), one that reaches it before is killed by the stop.
+func (s *ServiceSupervisor) stillWanted(ctx context.Context, state *supState, name string, row placement.Placement) (string, error, bool) {
+	cur, found, err := s.Store.GetServiceRow(ctx, name)
+	if err != nil {
+		return SupStoreUnreadable, err, false
+	}
+	if !found || cur.State != placement.StatePlaced || cur.OperatorStopped || cur.Epoch != row.Epoch || cur.SiteID != row.SiteID {
+		state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s changed between the list and the call (stopped, removed or re-epoched): nothing is sent", name))
+		return SupSuperseded, nil, false
+	}
+	return "", nil, true
+}
+
+// reapUntracked stops an untracked process beside a record that is not running,
+// uncharged: a start or a restart of such a record is refused as not proven down,
+// and only a stop reaps it. The stop is sent at the site's obeyed epoch when that
+// is below the row's, so the floor it leaves stays below the row and the next
+// tick's start passes; when the site is not behind the floor equals the row's
+// epoch and the service stays down (reported down by instruction) until an
+// operator start raises the epoch.
+func (s *ServiceSupervisor) reapUntracked(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, st ServiceStatus) (string, error) {
+	if act, err, held := s.refusalHeld(ctx, state, name, row); held {
+		return act, err
+	}
+	if act, err, ok := s.stillWanted(ctx, state, name, row); !ok {
+		return act, err
+	}
+	epoch := row.Epoch
+	if st.ObeyedEpoch >= 1 && st.ObeyedEpoch < row.Epoch {
+		epoch = st.ObeyedEpoch
+	}
+	cctx, cancel := context.WithTimeout(ctx, serviceStopTimeout)
+	err := ep.Stop(cctx, row.ComputerID, epoch)
+	cancel()
+	if err != nil {
+		p.transport(row.SiteID, err)
+		return s.failed(state, name, row, "reap an untracked process", err)
+	}
+	state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s: an untracked process beside a record that is not running was stopped at %s (floor %d, epoch %d)", name, row.SiteID, epoch, row.Epoch))
+	return SupReaped, nil
 }
 
 // endpoint reaches the row's site, or says it is silent for this pass.
@@ -261,8 +514,19 @@ func (s *ServiceSupervisor) supervise(ctx context.Context, p *pass, state *supSt
 		p.transport(row.SiteID, err)
 		return s.unknown(state, name, row, err)
 	}
-	if st.Unknown {
+	live := ServiceLive(st)
+	if st.Unknown || live == sc.LiveUnknown {
 		return s.unknown(state, name, row, errors.New("the site cannot read its process table"))
+	}
+	if st.ObeyedEpoch == 0 && st.Phase != sc.PhaseNone && st.Phase != "" {
+		// A record with nothing obeyed cannot exist (a boot raises the obeyed epoch): the
+		// site contradicts itself, so nothing is acted on.
+		return s.unknown(state, name, row, errors.New("the site names a record but has obeyed no epoch"))
+	}
+	switch st.Phase {
+	case sc.PhaseNone, "", sc.PhaseStopped, sc.PhaseRunning, sc.PhaseStarting:
+	default: // a phase this build does not know is unknown, never a state to act on
+		return s.unknown(state, name, row, fmt.Errorf("the site named a phase %q this build does not know", st.Phase))
 	}
 	// Down by instruction: an operator stop or a removal's floor is final.
 	if st.StoppedAt >= row.Epoch {
@@ -282,7 +546,7 @@ func (s *ServiceSupervisor) supervise(ctx context.Context, p *pass, state *supSt
 	}
 	launch := entry.Launch()
 	if st.Running && st.StartedAtMove == row.Epoch && st.RunningImage == entry.Image && st.LaunchDigest == launch.Digest() {
-		state.looks, state.wait, state.log = 0, nil, ""
+		state.looks, state.wait, state.log, state.refused = 0, nil, "", 0
 		return SupHealthy, nil
 	}
 	// A start that was refused as a wait: no mutating call while the status is
@@ -299,10 +563,24 @@ func (s *ServiceSupervisor) supervise(ctx context.Context, p *pass, state *supSt
 			return s.startOwed(ctx, p, ep, state, name, row, entry, st, *w.resume)
 		}
 	}
+	// An untracked process beside a record that is not running: the site cannot say
+	// it is down, and a start or a restart is refused as not proven down. Only a
+	// stop reaps it; the start follows once status says it is not live.
+	notRunningPhase := st.Phase == sc.PhaseStopped || st.Phase == sc.PhaseNone || st.Phase == ""
+	if live == sc.LiveUntracked && notRunningPhase {
+		state.looks = 0
+		return s.reapUntracked(ctx, p, ep, state, name, row, st)
+	}
+	// behind: the site has obeyed nothing at the row's epoch yet, so the row was
+	// raised by an operator's start or a re-add. Bringing the site up to it is not a
+	// crash: no look is waited for and nothing is charged.
+	// A site that has obeyed nothing at all (0) is a service never started, not one
+	// behind: a refused first start is charged, so it stays bounded.
+	behind := st.ObeyedEpoch > 0 && st.ObeyedEpoch < row.Epoch
 	if st.Running {
 		// An image, launch or epoch change on a running service: the same two moves.
 		state.looks = 0
-		return s.restart(ctx, p, ep, state, name, row, entry, st)
+		return s.restart(ctx, p, ep, state, name, row, entry, st, !behind)
 	}
 	if st.Phase == sc.PhaseNone || st.Phase == "" {
 		state.looks = 0
@@ -310,14 +588,50 @@ func (s *ServiceSupervisor) supervise(ctx context.Context, p *pass, state *supSt
 			// No record, yet a boot epoch: the site contradicts itself. Not acted on.
 			return s.unknown(state, name, row, fmt.Errorf("the site names boot epoch %d for a service with no record", st.BootEpoch))
 		}
-		return s.firstStart(ctx, p, ep, state, name, row, entry, st)
+		return s.firstStart(ctx, p, ep, state, name, row, entry, st, behind)
+	}
+	if behind && st.BootEpoch >= 1 {
+		state.looks = 0
+		if live == sc.LiveUp || live == sc.LiveUntracked { // a copy that runs at an older epoch (or is starting)
+			return s.restart(ctx, p, ep, state, name, row, entry, st, false)
+		}
+		return s.startAtNewEpoch(ctx, p, ep, state, name, row, entry, st)
 	}
 	// A record that is not running: two consecutive looks, then a restart.
 	state.looks++
 	if state.looks < 2 {
 		return SupFirstLook, nil
 	}
-	return s.restart(ctx, p, ep, state, name, row, entry, st)
+	return s.restart(ctx, p, ep, state, name, row, entry, st, true)
+}
+
+// startAtNewEpoch brings a record that is not running (its process proven down) to
+// the row's higher epoch with one start that is not a restart: held is read first,
+// nothing is charged.
+func (s *ServiceSupervisor) startAtNewEpoch(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, entry sc.CatalogEntry, st ServiceStatus) (string, error) {
+	if act, err, held := s.refusalHeld(ctx, state, name, row); held {
+		return act, err
+	}
+	if act, err, ok := s.stillWanted(ctx, state, name, row); !ok {
+		return act, err
+	}
+	if h, err := s.held(ctx, name, row.SiteID); err != nil {
+		return SupStoreUnreadable, err
+	} else if h {
+		return SupHeld, nil
+	}
+	spec := sc.ServiceStartSpec{Launch: entry.Launch(), BootEpoch: st.BootEpoch + 1}
+	err := s.start(ctx, ep, row.Epoch, spec)
+	switch code := sc.CodeOf(err); {
+	case err == nil:
+		state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s started at %s (epoch %d, boot %d)", name, row.SiteID, row.Epoch, spec.BootEpoch))
+		return SupRestarted, nil
+	case isWaitCode(code):
+		return s.waited(state, name, row, entry, st, &spec, err)
+	default:
+		p.transport(row.SiteID, err)
+		return s.failed(state, name, row, "start at the new epoch", err) // not charged: it is not a crash
+	}
 }
 
 // unknown: the site could not say. Never one of the two looks, and it breaks
@@ -356,6 +670,10 @@ func (s *ServiceSupervisor) waited(state *supState, name string, row placement.P
 }
 
 func (s *ServiceSupervisor) failed(state *supState, name string, row placement.Placement, what string, err error) (string, error) {
+	if code := sc.CodeOf(err); code != "" { // a typed refusal, not a failure to answer
+		state.refused++
+		state.refusedCode, state.refusedAt = code, s.now()
+	}
 	state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s: %s at %s failed: %v", name, what, row.SiteID, err))
 	return SupFailed, err
 }
@@ -385,7 +703,13 @@ func (s *ServiceSupervisor) held(ctx context.Context, name, site string) (bool, 
 	return true, nil
 }
 
-func (s *ServiceSupervisor) firstStart(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, entry sc.CatalogEntry, st ServiceStatus) (string, error) {
+func (s *ServiceSupervisor) firstStart(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, entry sc.CatalogEntry, st ServiceStatus, behind bool) (string, error) {
+	if act, err, held := s.refusalHeld(ctx, state, name, row); held {
+		return act, err
+	}
+	if act, err, ok := s.stillWanted(ctx, state, name, row); !ok {
+		return act, err
+	}
 	spec := sc.ServiceStartSpec{Launch: entry.Launch(), BootEpoch: 1}
 	if h, err := s.held(ctx, name, row.SiteID); err != nil {
 		return SupStoreUnreadable, err
@@ -401,7 +725,9 @@ func (s *ServiceSupervisor) firstStart(ctx context.Context, p *pass, ep ServiceE
 		return s.waited(state, name, row, entry, st, nil, err)
 	default:
 		p.transport(row.SiteID, err)
-		s.countFailure(ctx, name)
+		if !behind { // a refusal at an epoch the site has not reached is not a crash
+			s.countFailure(ctx, name)
+		}
 		return s.failed(state, name, row, "start", err)
 	}
 }
@@ -424,6 +750,12 @@ func (s *ServiceSupervisor) restartCall(ctx context.Context, ep ServiceEndpoint,
 // was counted: it is not a new restart, is not counted again, and is not sent
 // while the service is held.
 func (s *ServiceSupervisor) startOwed(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, entry sc.CatalogEntry, st ServiceStatus, spec sc.ServiceStartSpec) (string, error) {
+	if act, err, held := s.refusalHeld(ctx, state, name, row); held {
+		return act, err
+	}
+	if act, err, ok := s.stillWanted(ctx, state, name, row); !ok {
+		return act, err
+	}
 	if h, err := s.held(ctx, name, row.SiteID); err != nil {
 		return SupStoreUnreadable, err
 	} else if h {
@@ -445,7 +777,13 @@ func (s *ServiceSupervisor) startOwed(ctx context.Context, p *pass, ep ServiceEn
 // restart is the planned restart: the bound (read), the stop half (no floor),
 // the record of the restart, then the start half. The record is made before the
 // boot it counts, so a home that dies in the start cannot lose the count.
-func (s *ServiceSupervisor) restart(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, entry sc.CatalogEntry, st ServiceStatus) (string, error) {
+func (s *ServiceSupervisor) restart(ctx context.Context, p *pass, ep ServiceEndpoint, state *supState, name string, row placement.Placement, entry sc.CatalogEntry, st ServiceStatus, charge bool) (string, error) {
+	if act, err, held := s.refusalHeld(ctx, state, name, row); held {
+		return act, err
+	}
+	if act, err, ok := s.stillWanted(ctx, state, name, row); !ok {
+		return act, err
+	}
 	bootEpoch := st.BootEpoch
 	if bootEpoch < 1 {
 		// A record always names a boot: a status that does not is not one to act on.
@@ -465,16 +803,23 @@ func (s *ServiceSupervisor) restart(ctx context.Context, p *pass, ep ServiceEndp
 		if isWaitCode(sc.CodeOf(err)) {
 			return s.waited(state, name, row, entry, st, nil, err)
 		}
-		s.countFailure(ctx, name)
+		if charge {
+			s.countFailure(ctx, name)
+		}
 		return s.failed(state, name, row, "restart", err)
 	}
 	state.looks = 0
-	if held, err := s.Store.RecordServiceRestart(ctx, name, s.now(), sc.ServiceRestartWindow, sc.ServiceMaxRestarts); err != nil {
-		s.logf("vmctl: service supervisor: %s: the restart was not recorded, not started: %v", name, err)
-		return SupStoreUnreadable, err
-	} else if held {
-		s.logf("vmctl: service supervisor: SERVICE-HELD %s at %s: the restart bound was reached; the service is left stopped", name, row.SiteID)
-		return SupHeld, nil
+	if charge { // a restart that brings the site up to a raised epoch is not a crash and is not counted
+		if held, err := s.Store.RecordServiceRestart(ctx, name, s.now(), sc.ServiceRestartWindow, sc.ServiceMaxRestarts); err != nil {
+			s.logf("vmctl: service supervisor: %s: the restart was not recorded, not started: %v", name, err)
+			return SupStoreUnreadable, err
+		} else if held {
+			s.logf("vmctl: service supervisor: SERVICE-HELD %s at %s: the restart bound was reached; the service is left stopped", name, row.SiteID)
+			return SupHeld, nil
+		}
+	}
+	if act, err, ok := s.stillWanted(ctx, state, name, row); !ok { // between the stop half and the start half
+		return act, err
 	}
 	spec := sc.ServiceStartSpec{Launch: entry.Launch(), BootEpoch: bootEpoch + 1, Restart: true, ReplacesBootEpoch: bootEpoch}
 	err = s.start(ctx, ep, row.Epoch, spec)
@@ -508,6 +853,13 @@ func (s *ServiceSupervisor) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.wakeCh():
+			if !t.Stop() { // the timer is stopped and drained: a wake costs one tick, not two
+				select {
+				case <-t.C:
+				default:
+				}
+			}
 		}
 		if ctx.Err() != nil {
 			return

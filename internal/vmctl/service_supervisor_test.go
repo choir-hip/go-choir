@@ -82,7 +82,7 @@ func (r *supRig) newSupervisor(entries ...sc.CatalogEntry) *ServiceSupervisor {
 	return &ServiceSupervisor{
 		Store: r.store, HomeID: "node-b", Reading: okReading(entries...),
 		Endpoints: r.endpoints,
-		Placer:    &ServicePlacer{Store: r.store, Endpoints: r.endpoints, HomeID: "node-b"},
+		Placer:    &ServicePlacer{Store: r.store, HomeID: "node-b"},
 		Now:       func() time.Time { return r.now },
 		Logf:      func(f string, a ...any) { r.mu.Lock(); r.logs = append(r.logs, fmt.Sprintf(f, a...)); r.mu.Unlock() },
 	}
@@ -650,38 +650,42 @@ func TestSupRemovalStopsNeverDeletesAndAnOperatorStopIsNotUndone(t *testing.T) {
 			r := newSupRig(t, store, e)
 			r.tick()
 
-			// Removal: the placer's one stop; the supervisor never starts a tombstone.
+			// Removal: the placer only tombstones; the down pass sends one stop per tick and
+			// the supervisor never starts a tombstone.
 			r.sup.Reading = okReading()
-			if got := r.sup.Tick(ctx); len(got) != 0 {
-				t.Fatalf("a tombstone was supervised: %+v", got)
+			base := len(r.nonStatus())
+			for i := 0; i < 5; i++ { // one stop, then the site's status proves it down: nothing more is sent
+				got := r.sup.Tick(ctx)
+				want := SupProvenDown
+				if i == 0 {
+					want = SupStopSent
+				}
+				if len(got) != 1 || got[0].Action != want {
+					t.Fatalf("a tombstone, tick %d: %+v", i, got)
+				}
 			}
 			rows, _ := store.ListServices(ctx, true)
 			if len(rows) != 1 || rows[0].State != placement.StateRemoved {
 				t.Fatalf("never deleted: %+v", rows)
 			}
-			base := len(r.nonStatus())
-			for i := 0; i < 5; i++ {
-				if got := r.sup.Tick(ctx); len(got) != 0 {
-					t.Fatalf("a tombstone was supervised: %+v", got)
-				}
-			}
-			if len(r.nonStatus()) != base {
-				t.Fatalf("a held floor is stopped again: %v", r.nonStatus()[base:])
+			if got := len(r.nonStatus()) - base; got != 1 || callsWith(r.site, "start") != 1 || callsWith(r.site, "restart") != 0 {
+				t.Fatalf("one stop, then nothing: %v", r.nonStatus()[base:])
 			}
 			if st := r.status("probe", 1); st.Running || st.StoppedAt != 1 {
 				t.Fatalf("stopped with a floor: %+v", st)
 			}
 
-			// Re-add at the same site: epoch 2, state fresh: two looks, then the restart.
+			// Re-add at the same site: epoch 2, above the floor: the site is behind the row,
+			// so it is brought up at once, with no look and no charge.
 			r.sup.Reading = okReading(e)
-			if got := r.ticks(3); got[0] != SupFirstLook || got[1] != SupRestarted || got[2] != SupHealthy {
+			if got := r.ticks(3); got[0] != SupRestarted || got[1] != SupHealthy || got[2] != SupHealthy {
 				t.Fatal(got)
 			}
 			if st := r.status("probe", 2); !st.Running || st.StoppedAt != 1 || st.StartedAtMove != 2 {
 				t.Fatalf("%+v", st)
 			}
 
-			// An operator's stop (a floor at the row's epoch) is final.
+			// A floor at the row's epoch made at the site (no stop on the row) is final too.
 			if err := r.site.Stop(ctx, "service:probe", 2); err != nil {
 				t.Fatal(err)
 			}
@@ -692,10 +696,10 @@ func TestSupRemovalStopsNeverDeletesAndAnOperatorStopIsNotUndone(t *testing.T) {
 				}
 			}
 			if len(r.nonStatus()) != base {
-				t.Fatalf("an operator stop was undone: %v", r.nonStatus()[base:])
+				t.Fatalf("a floor was undone: %v", r.nonStatus()[base:])
 			}
-			if st, _ := store.ServiceState(ctx, "probe"); len(st.Restarts) != 1 {
-				t.Fatalf("%v", st.Restarts)
+			if st, _ := store.ServiceState(ctx, "probe"); len(st.Restarts) != 0 {
+				t.Fatalf("a re-add is not a crash: %v", st.Restarts)
 			}
 		})
 	}
@@ -714,7 +718,8 @@ func TestSupAFailedRemovalStopIsRetriedByALaterTick(t *testing.T) {
 			if st := r.status("probe", 1); !st.Running || st.StoppedAt != 0 {
 				t.Fatalf("the failed stop must leave it running: %+v", st)
 			}
-			r.sup.Tick(ctx) // the next tick's placer pass stops it
+			r.now = r.now.Add(serviceDownBackoffMax + time.Second) // the failed stop backs off
+			r.sup.Tick(ctx)                                        // the next attempt stops it
 			if st := r.status("probe", 1); st.Running || st.StoppedAt != 1 {
 				t.Fatalf("%+v", st)
 			}
@@ -790,7 +795,7 @@ func TestSupRefusesHomePlacedUnnamedAndMismatchedRows(t *testing.T) {
 		}
 	}
 	// The placer refuses an entry that names the home site: no row is made.
-	p := &ServicePlacer{Store: NewFakeServiceStore(), Endpoints: r.endpoints, HomeID: "node-b"}
+	p := &ServicePlacer{Store: NewFakeServiceStore(), HomeID: "node-b"}
 	rep := p.Apply(ctx, okReading(entry("homey", "node-b")))
 	if len(rep.Refused) != 1 || len(rep.Placed) != 0 {
 		t.Fatalf("%+v", rep)
@@ -1087,7 +1092,7 @@ func TestSupAHungSiteIsSilentForTheRestOfThePassAndOthersAreServed(t *testing.T)
 	cfgZ := b.cfg.Ceiling.Services["probe"]
 	b.cfg.Ceiling.Services["zeta"] = cfgZ
 	b.AddImage(caseImageProbe, FakeServiceImage{IsService: true, ServiceName: "zeta"})
-	sup.Placer = &ServicePlacer{Store: store, Endpoints: sup.Endpoints}
+	sup.Placer = &ServicePlacer{Store: store}
 	got := map[string]string{}
 	for _, s := range sup.Tick(ctx) {
 		got[s.Name] = s.Action
@@ -1151,7 +1156,7 @@ func TestSupABlockedSiteCostsOneDeadlineAndOthersAreServed(t *testing.T) {
 			return nil, errors.New("no site")
 		},
 	}
-	sup.Placer = &ServicePlacer{Store: store, Endpoints: sup.Endpoints}
+	sup.Placer = &ServicePlacer{Store: store}
 	// A service on the hung site that the catalog dropped (a removal stop to
 	// send), one on it to supervise, and one on the live site to start.
 	if _, _, err := store.EnsureService(ctx, "second", "node-a"); err != nil {
@@ -1200,7 +1205,6 @@ func TestSupABlockedSiteCostsOneDeadlineAndOthersAreServed(t *testing.T) {
 		}
 		return hang, nil
 	}
-	sup.Placer.Endpoints = sup.Endpoints
 	atomic.StoreInt32(&hung, 0)
 	start = time.Now()
 	sup.Tick(ctx)
@@ -1213,18 +1217,6 @@ func TestSupABlockedSiteCostsOneDeadlineAndOthersAreServed(t *testing.T) {
 // hangStatusOK passes status to the site (so the supervisor reaches a mutating call).
 type hangStatusOK struct{ *FakeServiceEndpoint }
 
-func TestSupAPlacerFloorReadIsNotHeldOnAnUnknownAnswer(t *testing.T) {
-	r := newSupRig(t, NewFakeServiceStore(), entry("probe", "node-a"))
-	p := r.sup.Placer
-	row := placement.Placement{ComputerID: "service:probe", SiteID: "node-a", Epoch: 1}
-	r.wrap = func(e ServiceEndpoint) ServiceEndpoint {
-		return statusEdit{e, func(s *ServiceStatus) { s.Unknown, s.StoppedAt, s.Running = true, 5, false }}
-	}
-	if held, err := p.floorHeld(context.Background(), row, NewSiteSilence()); held || err == nil {
-		t.Fatalf("an unknown answer was taken as held: %v %v", held, err)
-	}
-}
-
 func TestSupThePlacerSaysNothingTwice(t *testing.T) {
 	r := newSupRig(t, NewFakeServiceStore())
 	var lines []string
@@ -1235,19 +1227,6 @@ func TestSupThePlacerSaysNothingTwice(t *testing.T) {
 	}
 	if len(lines) != 1 {
 		t.Fatalf("%v", lines)
-	}
-	// A tombstone whose floor is held is read once, then not again by this process.
-	r.sup.Reading = okReading(entry("probe", "node-a"))
-	r.tick()
-	r.sup.Reading = okReading()
-	r.sup.Tick(context.Background())
-	r.sup.Tick(context.Background())
-	base := len(r.site.Calls())
-	for i := 0; i < 5; i++ {
-		r.sup.Tick(context.Background())
-	}
-	if len(r.site.Calls()) != base {
-		t.Fatalf("a held tombstone is read every tick: %v", r.site.Calls()[base:])
 	}
 }
 

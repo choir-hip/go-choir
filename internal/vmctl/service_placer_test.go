@@ -20,11 +20,10 @@ import (
 //  2. A catalog that moves a placed service to another site is refused with
 //     site_change_refused (reported, row unchanged, nothing sent); the other
 //     entries are placed.
-//  3. An entry that left the catalog is tombstoned (never deleted) and one
-//     service_stop is sent to its site at the row's epoch; a second Apply
-//     tombstones nothing and sends nothing (the floor is held).
-//  4. A removal whose stop failed is retried by the next Apply (the tombstone
-//     sweep), and a tombstone whose site holds no floor is stopped.
+//  3. An entry that left the catalog is tombstoned (never deleted); a second
+//     Apply tombstones nothing. The placer sends nothing to any site (S7a: the
+//     supervisor's down pass stops every tombstone, every tick).
+//  4. (the placer's sweep and its retry of a stop were deleted by S7a)
 //  5. A re-add at the tombstone's site revives at epoch+1; at another site it
 //     is site_change_refused.
 //  6. Tombstones are never started or restarted: no start or restart call is
@@ -34,8 +33,7 @@ import (
 //  8. A bad row never causes a removal: its name is protected; a bad row whose
 //     name cannot be read protects every placed service for this pass.
 //  9. A store that cannot list services removes nothing.
-// 10. A site home cannot reach: the row is still tombstoned, the failed stop is
-//     reported, and the next Apply retries it.
+// 10. (deleted by S7a, with the placer's stop)
 // 11. The placer sends only stop and status, never a start or a restart.
 
 type placerRig struct {
@@ -54,13 +52,7 @@ func newPlacerRig(sites ...string) *placerRig {
 	}
 	r.p = &ServicePlacer{
 		Store: r.store,
-		Endpoints: func(id string) (ServiceEndpoint, error) {
-			if e, ok := r.sites[id]; ok {
-				return e, nil
-			}
-			return nil, errors.New("no such site " + id)
-		},
-		Logf: func(f string, a ...any) { r.logs = append(r.logs, f) },
+		Logf:  func(f string, a ...any) { r.logs = append(r.logs, f) },
 	}
 	return r
 }
@@ -143,76 +135,23 @@ func TestPlacerRefusesASiteChangeAndPlacesTheRest(t *testing.T) {
 	}
 }
 
-func TestPlacerRemovalStopsOnceAndTombstones(t *testing.T) {
+func TestPlacerRemovalTombstonesAndSendsNothing(t *testing.T) { // fails if the placer calls a site again
 	r := newPlacerRig("node-a")
 	ctx := context.Background()
 	a := r.sites["node-a"]
 	r.p.Apply(ctx, okReading(entry("probe", "node-a"), entry("second", "node-a")))
-	if err := a.Start(ctx, 1, sc.ServiceStartSpec{Launch: caseLaunch("probe", caseImageProbe, 1, 256, 1), BootEpoch: 1}); err != nil {
-		t.Fatal(err)
-	}
 	rep := r.p.Apply(ctx, okReading(entry("second", "node-a")))
-	if len(rep.Removed) != 1 || rep.Removed[0].Name != "probe" || !rep.Removed[0].Tombstoned || !rep.Removed[0].Stopped {
+	if len(rep.Removed) != 1 || rep.Removed[0].Name != "probe" || !rep.Removed[0].Tombstoned {
 		t.Fatalf("%+v", rep.Removed)
 	}
 	if p := r.row(t, "probe"); p.State != placement.StateRemoved || p.Epoch != 1 {
 		t.Fatalf("the row must be a tombstone at its epoch, not deleted: %+v", p)
 	}
-	st, err := a.Status(ctx, "service:probe", 1)
-	if err != nil || st.Running || st.StoppedAt != 1 {
-		t.Fatalf("the site must be stopped with a floor: %+v %v", st, err)
+	if rep = r.p.Apply(ctx, okReading(entry("second", "node-a"))); len(rep.Removed) != 0 {
+		t.Fatalf("a second apply must tombstone nothing: %+v", rep.Removed)
 	}
-	before := callsWith(a, "stop")
-	rep = r.p.Apply(ctx, okReading(entry("second", "node-a")))
-	if len(rep.Removed) != 0 || callsWith(a, "stop") != before {
-		t.Fatalf("a second apply must do nothing: %+v stops %d->%d", rep.Removed, before, callsWith(a, "stop"))
-	}
-}
-
-// failingStop wraps an endpoint whose Stop fails until healed.
-type failingStop struct {
-	ServiceEndpoint
-	fail bool
-}
-
-func (f *failingStop) Stop(ctx context.Context, id string, e int64) error {
-	if f.fail {
-		return errors.New("tunnel down")
-	}
-	return f.ServiceEndpoint.Stop(ctx, id, e)
-}
-
-func TestPlacerRetriesAFailedRemovalStopAtTheNextApply(t *testing.T) {
-	r := newPlacerRig("node-a")
-	ctx := context.Background()
-	a := r.sites["node-a"]
-	flaky := &failingStop{ServiceEndpoint: a, fail: true}
-	r.p.Endpoints = func(string) (ServiceEndpoint, error) { return flaky, nil }
-	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
-	if err := a.Start(ctx, 1, sc.ServiceStartSpec{Launch: caseLaunch("probe", caseImageProbe, 1, 256, 1), BootEpoch: 1}); err != nil {
-		t.Fatal(err)
-	}
-	rep := r.p.Apply(ctx, okReading())
-	if len(rep.Removed) != 1 || !rep.Removed[0].Tombstoned || rep.Removed[0].Stopped || rep.Removed[0].StopErr == nil {
-		t.Fatalf("%+v", rep.Removed)
-	}
-	if st, _ := a.Status(ctx, "service:probe", 1); !st.Running {
-		t.Fatal("the service must still run: the stop failed")
-	}
-	// The next start of vmctl: the tombstone is found, the site still runs it.
-	flaky.fail = false
-	rep = r.p.Apply(ctx, okReading())
-	if len(rep.Swept) != 1 || rep.Swept[0].Name != "probe" || !rep.Swept[0].Stopped {
-		t.Fatalf("%+v", rep)
-	}
-	if st, _ := a.Status(ctx, "service:probe", 1); st.Running || st.StoppedAt != 1 {
-		t.Fatalf("%+v", st)
-	}
-	// Held now: a further apply sends no stop.
-	n := callsWith(a, "stop")
-	r.p.Apply(ctx, okReading())
-	if callsWith(a, "stop") != n {
-		t.Fatal("a held floor must not be stopped again")
+	if len(a.Calls()) != 0 {
+		t.Fatalf("the placer wrote rows and called a site: %v", a.Calls())
 	}
 }
 
@@ -256,7 +195,7 @@ func TestPlacerActsOnNothingButAnAuthoritativeReading(t *testing.T) {
 		r.p.Apply(ctx, okReading(entry("probe", "node-a")))
 		reading := ServiceCatalogReading{Status: status, Err: errors.New("x"), Entries: []sc.CatalogEntry{entry("ghost", "node-a")}}
 		rep := r.p.Apply(ctx, reading)
-		if len(rep.Placed)+len(rep.Removed)+len(rep.Refused)+len(rep.Swept) != 0 || rep.Note == "" {
+		if len(rep.Placed)+len(rep.Removed)+len(rep.Refused) != 0 || rep.Note == "" {
 			t.Fatalf("%s: %+v", status, rep)
 		}
 		rows, _ := r.store.ListServices(ctx, true)
@@ -311,29 +250,6 @@ func TestPlacerAStoreThatCannotListRemovesNothing(t *testing.T) {
 	}
 }
 
-func TestPlacerAnUnreachableSiteStillTombstonesAndIsRetried(t *testing.T) {
-	r := newPlacerRig("node-a")
-	ctx := context.Background()
-	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
-	reach := false
-	good := r.p.Endpoints
-	r.p.Endpoints = func(id string) (ServiceEndpoint, error) {
-		if !reach {
-			return nil, errors.New("site has no endpoint")
-		}
-		return good(id)
-	}
-	rep := r.p.Apply(ctx, okReading())
-	if len(rep.Removed) != 1 || !rep.Removed[0].Tombstoned || rep.Removed[0].Stopped || rep.Removed[0].StopErr == nil {
-		t.Fatalf("%+v", rep.Removed)
-	}
-	reach = true
-	rep = r.p.Apply(ctx, okReading())
-	if len(rep.Swept) != 1 || !rep.Swept[0].Stopped {
-		t.Fatalf("the next apply must stop it: %+v", rep)
-	}
-}
-
 // S5a2 review 2 changed this: a re-add is an explicit start, so it does not
 // inherit the crash count of the copy that was removed (a tombstone alone keeps it).
 func TestPlacerAReAddDoesNotInheritTheCrashCount(t *testing.T) {
@@ -350,93 +266,6 @@ func TestPlacerAReAddDoesNotInheritTheCrashCount(t *testing.T) {
 	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
 	if st, _ := r.store.ServiceState(ctx, "probe"); len(st.Restarts) != 0 || st.HeldAt != nil {
 		t.Fatalf("a re-add must not inherit the count: %+v", st)
-	}
-}
-
-// Stopped then running is remove then re-add (`desired: "stopped"` is refused):
-// the stop leaves a floor at the row's epoch and the revived row's epoch is
-// above it, so a start at the new epoch passes.
-func TestPlacerStoppedThenRunningIsRemoveThenReAdd(t *testing.T) {
-	r := newPlacerRig("node-a")
-	ctx := context.Background()
-	a := r.sites["node-a"]
-	l := caseLaunch("probe", caseImageProbe, 1, 256, 1)
-	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
-	if err := a.Start(ctx, 1, sc.ServiceStartSpec{Launch: l, BootEpoch: 1}); err != nil {
-		t.Fatal(err)
-	}
-	r.p.Apply(ctx, okReading())
-	if st, _ := a.Status(ctx, "service:probe", 1); st.Running || st.StoppedAt != 1 {
-		t.Fatalf("%+v", st)
-	}
-	rep := r.p.Apply(ctx, okReading(entry("probe", "node-a")))
-	if len(rep.Placed) != 1 || rep.Placed[0].Placement.Epoch != 2 {
-		t.Fatalf("%+v", rep.Placed)
-	}
-	if err := a.Start(ctx, 2, sc.ServiceStartSpec{Launch: l, BootEpoch: 2}); err != nil {
-		t.Fatalf("the start at the revived epoch must pass: %v", err)
-	}
-}
-
-// Review round 1 (blocking). Each of these failed before the placer was fixed.
-
-// stoppedFailsOnce sets up a probe that runs on node-a and was removed from the
-// catalog while its stop failed: a tombstone at epoch 1 whose site holds no floor.
-func tombstoneWithFailedStop(t *testing.T, sites ...string) (*placerRig, *failingStop) {
-	t.Helper()
-	r := newPlacerRig(append([]string{"node-a"}, sites...)...)
-	ctx := context.Background()
-	a := r.sites["node-a"]
-	flaky := &failingStop{ServiceEndpoint: a, fail: true}
-	good := r.p.Endpoints
-	r.p.Endpoints = func(id string) (ServiceEndpoint, error) {
-		if id == "node-a" {
-			return flaky, nil
-		}
-		return good(id)
-	}
-	r.p.Apply(ctx, okReading(entry("probe", "node-a")))
-	if err := a.Start(ctx, 1, sc.ServiceStartSpec{Launch: caseLaunch("probe", caseImageProbe, 1, 256, 1), BootEpoch: 1}); err != nil {
-		t.Fatal(err)
-	}
-	rep := r.p.Apply(ctx, okReading())
-	if len(rep.Removed) != 1 || rep.Removed[0].Stopped {
-		t.Fatalf("setup: %+v", rep.Removed)
-	}
-	return r, flaky
-}
-
-func requireStoppedAfter(t *testing.T, r *placerRig, flaky *failingStop, reading ServiceCatalogReading) {
-	t.Helper()
-	ctx := context.Background()
-	if st, _ := r.sites["node-a"].Status(ctx, "service:probe", 1); !st.Running {
-		t.Fatal("setup: the service must still run")
-	}
-	flaky.fail = false
-	rep := r.p.Apply(ctx, reading)
-	if len(rep.Swept) != 1 || rep.Swept[0].Name != "probe" || !rep.Swept[0].Stopped {
-		t.Fatalf("the tombstone must be swept every pass: %+v (note %q)", rep, rep.Note)
-	}
-	if st, _ := r.sites["node-a"].Status(ctx, "service:probe", 1); st.Running || st.StoppedAt != 1 {
-		t.Fatalf("%+v", st)
-	}
-}
-
-func TestPlacerSweepsATombstoneWhoseNameIsASkippedRow(t *testing.T) {
-	r, flaky := tombstoneWithFailedStop(t)
-	requireStoppedAfter(t, r, flaky, ServiceCatalogReading{Status: CatalogOK, Skipped: []sc.CatalogSkip{{Index: 0, Name: "probe", Code: sc.CodeInvalidLaunch}}})
-}
-
-func TestPlacerSweepsATombstoneWhenASkippedNameCannotBeRead(t *testing.T) {
-	r, flaky := tombstoneWithFailedStop(t)
-	requireStoppedAfter(t, r, flaky, ServiceCatalogReading{Status: CatalogOK, Skipped: []sc.CatalogSkip{{Index: 0, Name: "", Code: sc.CodeInvalidLaunch}}})
-}
-
-func TestPlacerSweepsATombstoneWhoseReAddAtAnotherSiteIsRefused(t *testing.T) {
-	r, flaky := tombstoneWithFailedStop(t, "node-b")
-	requireStoppedAfter(t, r, flaky, okReading(entry("probe", "node-b")))
-	if p := r.row(t, "probe"); p.State != placement.StateRemoved || p.SiteID != "node-a" {
-		t.Fatalf("the tombstone stays where the disk is: %+v", p)
 	}
 }
 
