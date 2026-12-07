@@ -58,7 +58,6 @@ const (
 	whySelfDev     = "self-development from a site is a named residual of docs/reference/COLD-MOVE.md (owner question 6 of the paper-on-a-site design)"
 	whyMirror      = "the capsule mirrors are ports 8088 and 8089, which the relay does not carry (a named residual of the runbook)"
 	whyHostDiag    = "a diagnostic the host triggers; no guest sends it to home"
-	whyP4P5        = "relayed by the P4/P5 station of the paper-on-a-site design"
 	whyPublication = "owned by the publication lane (P1, P2)"
 )
 
@@ -132,7 +131,7 @@ var guestCalls = []guestCall{
 	// vmctl
 	relayedCall(8083, "POST", "/internal/vmctl/computers/capsule-reservations"),
 	relayedCall(8083, "GET", "/internal/vmctl/computer-version-routes/resolve"),
-	closedCall(8083, "POST", "/internal/vmctl/computers/effective-release", whyP4P5),
+	relayedCall(8083, "POST", "/internal/vmctl/computers/effective-release"),
 	closedCall(8083, "POST", "/internal/vmctl/computer-version-routes/apply-self-development", whySelfDev),
 	closedCall(8083, "POST", "/internal/vmctl/computer-version-routes/apply-platform-follow", whySelfDev),
 	closedCall(8083, "POST", "/internal/vmctl/computer-version-inputs/resolve", whySelfDev),
@@ -331,5 +330,27 @@ func TestTheScanFindsARouteThatIsNotInTheTable(t *testing.T) {
 	}
 	if !covered("/internal/platform/story-entities/candidates") {
 		t.Fatal("covered() does not accept a row's own path")
+	}
+}
+
+// P5: the release report a computer sends vmctl at every boot is relayed for
+// POST, and for no other method or route of the same directory.
+func TestTheEffectiveReleaseReportIsRelayedForPostOnly(t *testing.T) {
+	const route = "/internal/vmctl/computers/effective-release"
+	if !Allowed(8083, "POST", route) {
+		t.Error("POST effective-release is not relayed")
+	}
+	for _, m := range []string{"GET", "PUT", "DELETE"} {
+		if Allowed(8083, m, route) {
+			t.Errorf("%s effective-release is relayed", m)
+		}
+	}
+	for _, p := range []string{"/internal/vmctl/computers/effective-release/x", "/internal/vmctl/computers/capsule-reservations/x", "/internal/vmctl/computers/c1/move", "/internal/vmctl/computers"} {
+		if Allowed(8083, "POST", p) {
+			t.Errorf("POST %s is relayed", p)
+		}
+	}
+	if Allowed(8086, "POST", route) {
+		t.Error("the route is relayed at corpusd's port")
 	}
 }
