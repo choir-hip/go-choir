@@ -33,7 +33,7 @@ func TestEveryListedRouteIsRelayedWithItsMethods(t *testing.T) {
 		{8086, "POST", "/internal/computers/events/append"},
 		{8086, "POST", "/internal/computers/events/pin"},
 		{8086, "POST", "/internal/computers/credentials/renew"},
-		{8086, "POST", "/internal/computers/keys/escrow"},
+		{8086, "PUT", "/internal/computers/keys/escrow"},
 		{8086, "GET", "/internal/computers/keys/escrow/status?computer_id=c"},
 		{8086, "GET", "/internal/computers/keys/escrow-public-key?computer_id=c"},
 		{8086, "PUT", "/internal/computers/files/root"},

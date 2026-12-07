@@ -1,11 +1,13 @@
 package platform
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/keyescrow"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 )
 
@@ -77,6 +79,60 @@ func TestTheSnapshotRootRouteIsRelayedUnderTheBearerAndTheSiteFence(t *testing.T
 		t.Errorf("a body naming another computer: %d %s, want the handler's 403", code, body)
 	}
 	// 5. other methods stay closed at the door.
+	for _, m := range []string{"GET", "POST", "DELETE"} {
+		if code, body := r.call(t, "site-a", m, path, r.token, nil); code != http.StatusForbidden || !doorRefused(body) {
+			t.Errorf("%s: %d %s, want the door's refusal", m, code, body)
+		}
+	}
+}
+
+// keys/escrow: the allowlist said GET POST and the handler answers PUT only
+// (platform/key_escrow_http.go:87), which is also the method the guest sends
+// (autoputer/key_escrow.go:102), so a computer on a site could never escrow its
+// disk key. Beyond the common list: the escrow lands under the capability's
+// computer and under no other.
+func TestTheKeyEscrowUploadIsRelayedForPutUnderTheBearerAndTheSiteFence(t *testing.T) {
+	r := newSiteARig(t)
+	f := r.f
+	const path = "/internal/computers/keys/escrow"
+	escrowPrivate, escrowPublic, err := keyescrow.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.handler.ConfigureKeyEscrow(escrowPrivate, ""); err != nil {
+		t.Fatal(err)
+	}
+	put := func(computerID string) []byte {
+		wrapped, err := keyescrow.SealDEK(escrowPublic, computerID, bytes.Repeat([]byte{0x5a}, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(wrapped)
+		body, _ := json.Marshal(keyEscrowPutRequest{ComputerID: computerID, Protector: keyescrow.ProtectorCustodian, WrappedKey: string(raw), KeyDigest: wrapped.KeyDigest})
+		return body
+	}
+	own, other := put(f.computerID), put("computer-other")
+
+	// A stranger and the wrong site write nothing.
+	if code, body := r.call(t, "site-a", "PUT", path, "", own); code != http.StatusForbidden || doorRefused(body) {
+		t.Errorf("no capability: %d %s, want the handler's 403", code, body)
+	}
+	code, body := r.call(t, "site-b", "PUT", path, r.token, own)
+	r.requireSiteMismatch(t, "key escrow", code, body)
+	if code, body := r.call(t, "site-a", "PUT", path, r.token, other); code != http.StatusForbidden || doorRefused(body) {
+		t.Errorf("a record for another computer: %d %s, want the handler's 403", code, body)
+	}
+	if _, _, err := f.store.GetKeyEscrow(f.ctx, f.computerID, keyescrow.ProtectorCustodian); err == nil {
+		t.Fatal("a refused call stored an escrow record")
+	}
+	// The placed computer escrows its own key.
+	if code, body := r.call(t, "site-a", "PUT", path, r.token, own); code != http.StatusOK || !strings.Contains(string(body), "escrowed") {
+		t.Fatalf("PUT by the placed computer: %d %s", code, body)
+	}
+	if _, digest, err := f.store.GetKeyEscrow(f.ctx, f.computerID, keyescrow.ProtectorCustodian); err != nil || digest == "" {
+		t.Fatalf("the escrow was not stored: %v", err)
+	}
+	// The handler answers no other method, so the door no longer lists them.
 	for _, m := range []string{"GET", "POST", "DELETE"} {
 		if code, body := r.call(t, "site-a", m, path, r.token, nil); code != http.StatusForbidden || !doorRefused(body) {
 			t.Errorf("%s: %d %s, want the door's refusal", m, code, body)
