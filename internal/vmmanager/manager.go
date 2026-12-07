@@ -3872,8 +3872,8 @@ func (m *Manager) PruneRecoveryQuarantines(stateRoot string, maxRetained int) (i
 	}
 	pruned := 0
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+		if !entry.IsDir() || serviceLikeDirName(entry.Name()) {
+			continue // a service never has a recovery quarantine (no snapshot, no recovery), so no site cleans one; its directory is never read here (S5b1)
 		}
 		vmDir := filepath.Join(stateRoot, entry.Name())
 		// Keep maxRetained post-swap quarantines: prune down to maxRetained.

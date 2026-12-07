@@ -1,13 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
-	"syscall"
 
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
@@ -15,96 +13,117 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
-// RefuseHomeWithServices is the role fence of slice 1 (build plan I0.7 item 9):
-// a controller whose role is home refuses to start while this host holds any
-// trace of a service VM, because home's reaper, backup and start order know
-// only computers (station S5b removes the refusal after teaching them). It
-// returns an error naming the first thing found, or nil. It is called in main
-// right after the role is resolved and before anything is served or reconciled.
+// HostProver is what the home-role guard needs to know of the processes on
+// this host: the manager's own total scan and its own proof that a service is
+// down (internal/vmmanager, the proof a site requires before it writes a
+// service record stopped). *vmmanager.Manager implements it.
+type HostProver interface {
+	ScanVMMProcesses() (vmmanager.ProcessScan, error)
+	ServiceNotRunning(name string) (bool, error)
+}
+
+// RefuseHomeWithServices is the role fence of slice 1 (build plan I0.7 item 9),
+// narrowed by station S5b1 (design service-vm-worker-slice, section 10.2): a
+// controller whose role is home refuses to start beside a service that runs or
+// might run, and tolerates the traces of a service that is stopped and proven
+// down. Nothing on home can start a service (the controller answers wrong_kind
+// to a service start) and the reaper acts only on a live process. It returns an
+// error naming the first thing found, or nil. It is called in main right after
+// the role is resolved and before anything is served or reconciled. It deletes
+// nothing and clears nothing: every trace stays where it is, and the manager's
+// proof it asks for does not remove a witness.
 //
-//   - stateDir: a "service-*" entry in the VM state directory (a directory, or
-//     anything else of that name);
-//   - liveVMs: a live Firecracker process whose VM id begins "service-"; a nil
-//     table (unreadable, or no process table on this machine) is no evidence;
-//   - siteStatePath: a record in the host state file whose kind is service, or
-//     that has a service VM id or a service principal (an inconsistent record is
-//     a trace too). A file that does not exist is empty; one that exists and
-//     cannot be read or parsed is refused (it cannot prove there is none).
+// It decides from positive proof, never from an error read as absence:
 //
-// The cost, stated in the plan: flipping a site that runs a service to home
-// needs the service stopped and its directory moved away first; the computers'
-// guests keep running while vmctl is down.
-func RefuseHomeWithServices(stateDir string, liveVMs map[string][]int, siteStatePath string) error {
+//   - the process table: the manager's total scan (Firecracker and jailer
+//     processes) must COMPLETE (a scan that errors, or is the zero ProcessScan,
+//     refuses, and so does an absent /proc), and a process whose VM id begins
+//     "service-" in any case refuses;
+//   - for every service the host holds a trace of (a directory, a record, a
+//     binding, an epoch or a floor), the manager's own proof of down
+//     (ServiceNotRunning: the process table, the launch witness's pid, start
+//     time and boot id, the pid file) must say down; alive or doubt refuses;
+//   - stateDir: an entry "service-*" is tolerated only as a real directory
+//     (not a file, not a symlink) whose name is "service-" and a valid service
+//     name; anything else of that spelling, in any case, refuses;
+//   - siteStatePath: the file is read with the site's own rules
+//     (vmctl.ServiceTraces): only a consistent `stopped` service record, and
+//     the binding, epoch and floor the writer leaves, are tolerated; anything
+//     else of a service form, a null document, a parse or read error refuses
+//     (a file that does not exist is empty; one that exists and cannot be read
+//     refuses).
+//
+// To start as home a host that ran services: stop each service (a signed stop,
+// which removes its catalog entry) and wait until its record says stopped. The
+// guard cannot see a catalog entry that would start the service again, or an old
+// controller that is still running: stop the service and the old controller
+// before the role change (a named residual of S5b1).
+func RefuseHomeWithServices(stateDir string, prover HostProver, siteStatePath string) error {
+	if prover == nil {
+		return errors.New("a home vmctl has no process proof to show that no service VM runs")
+	}
+	scan, err := prover.ScanVMMProcesses()
+	switch {
+	case err != nil:
+		return fmt.Errorf("a home vmctl cannot read the process table to prove no service VM runs: %w", err)
+	case !scan.Scanned():
+		return errors.New("a home vmctl has no completed process scan to show that no service VM runs")
+	}
+	for _, id := range scan.IDs() {
+		if vmctl.HasServiceVMPrefix(id) {
+			return fmt.Errorf("a home vmctl does not start while a service VM runs on this host: %q is a live Firecracker or jailer process; stop the service (a signed stop) and wait until it is down", clip(id))
+		}
+	}
+	names := map[string]bool{}
 	if stateDir != "" {
 		entries, err := os.ReadDir(stateDir)
 		switch {
 		case err == nil:
 			for _, e := range entries {
-				if vmctl.HasServiceVMPrefix(e.Name()) {
-					return fmt.Errorf("a home vmctl does not start while a service VM's state exists here: %q is in the VM state directory; stop the service and move that directory away first", clip(e.Name()))
+				if !vmctl.HasServiceVMPrefix(e.Name()) {
+					continue
 				}
+				name := strings.TrimPrefix(e.Name(), sc.ServiceVMPrefix)
+				if id, nerr := sc.ServiceVMID(name); !e.Type().IsDir() || nerr != nil || id != e.Name() || vmctl.ValidVMID(e.Name()) != nil {
+					return fmt.Errorf("a home vmctl does not start while an unexpected service-like entry is in its VM state directory: %q is not a plain service directory; stop the service and move that entry away first", clip(e.Name()))
+				}
+				names[name] = true
 			}
-		case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		case errors.Is(err, os.ErrNotExist):
 		default:
+			// including ENOTDIR: a state path that is not a directory is not "empty"
 			return fmt.Errorf("a home vmctl cannot read its VM state directory to prove no service VM is here: %w", err)
 		}
-	}
-	var ids []string
-	for id := range liveVMs {
-		if vmctl.HasServiceVMPrefix(id) {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) > 0 {
-		sort.Strings(ids)
-		return fmt.Errorf("a home vmctl does not start while a service VM runs on this host: %q is a live Firecracker process; stop it first", clip(ids[0]))
 	}
 	if siteStatePath != "" {
 		raw, err := os.ReadFile(siteStatePath)
 		switch {
-		case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
-			return nil
+		case errors.Is(err, os.ErrNotExist):
+			// no file: no record
 		case err != nil:
 			return fmt.Errorf("a home vmctl cannot read its host state file to prove no service VM is recorded: %w", err)
-		}
-		var st struct {
-			VMs map[string]struct {
-				ComputerID string `json:"computer_id"`
-				VMID       string `json:"vm_id"`
-				Kind       string `json:"kind"`
-			} `json:"vms"`
-			Bound     map[string]string `json:"bound"`
-			Epochs    map[string]int64  `json:"epochs"`
-			StopFloor map[string]int64  `json:"stop_floor"`
-		}
-		if err := json.Unmarshal(raw, &st); err != nil {
-			return fmt.Errorf("a home vmctl cannot parse its host state file to prove no service VM is recorded: %w", err)
-		}
-		// the other maps keep a trace of a service with no record (a bound pair, a
-		// high-water mark): the same rule on every key and value
-		for vm, owner := range st.Bound {
-			if vmctl.HasServiceVMPrefix(vm) || vmctl.HasServicePrincipalPrefix(owner) {
-				return fmt.Errorf("a home vmctl does not start while its host state binds a service VM (%q); stop the service and remove the binding first", clip(vm))
+		default:
+			traced, err := vmctl.ServiceTraces(raw)
+			if err != nil {
+				return fmt.Errorf("a home vmctl does not start while its host state file holds a service in a state that is not proven stopped: %w; stop the service (a signed stop) and wait until its record says stopped", err)
+			}
+			for _, n := range traced {
+				names[n] = true
 			}
 		}
-		for _, m := range []map[string]int64{st.Epochs, st.StopFloor} {
-			for id := range m {
-				if vmctl.HasServicePrincipalPrefix(id) || vmctl.HasServiceVMPrefix(id) {
-					return fmt.Errorf("a home vmctl does not start while its host state holds an epoch or floor of a service (%q); stop the service and remove it first", clip(id))
-				}
-			}
-		}
-		keys := make([]string, 0, len(st.VMs))
-		for id := range st.VMs {
-			keys = append(keys, id)
-		}
-		sort.Strings(keys)
-		for _, id := range keys {
-			r := st.VMs[id]
-			if strings.EqualFold(r.Kind, sc.KindService) || vmctl.HasServiceVMPrefix(id) || vmctl.HasServiceVMPrefix(r.VMID) ||
-				vmctl.HasServicePrincipalPrefix(r.ComputerID) {
-				return fmt.Errorf("a home vmctl does not start while its host state holds a service VM record (%q); stop the service and remove the record first", clip(id))
-			}
+	}
+	sorted := make([]string, 0, len(names))
+	for n := range names {
+		sorted = append(sorted, n)
+	}
+	sort.Strings(sorted)
+	for _, n := range sorted {
+		down, err := prover.ServiceNotRunning(n)
+		switch {
+		case err != nil:
+			return fmt.Errorf("a home vmctl cannot prove service %q is down: %w", clip(n), err)
+		case !down:
+			return fmt.Errorf("a home vmctl does not start while service %q is running on this host; stop it (a signed stop) and wait until it is down", clip(n))
 		}
 	}
 	return nil
@@ -162,15 +181,23 @@ func controllerStateDirs(vmStateDir string) []string {
 	return dirs
 }
 
+// proverFor is the manager's proof for one controller state directory (where
+// its service directories and their launch witnesses are). A package variable
+// so a test can stand a fake in for the host's process table.
+var proverFor = func(stateDir string) HostProver {
+	return vmmanager.NewManager(vmmanager.ManagerConfig{StateDir: stateDir})
+}
+
 // homeGuardFor is RefuseHomeWithServices over the two state files a controller
 // keeps for one directory (where internal/vmrecords puts them). With no state
 // directory it reads nothing: no path is built from the working directory.
-func homeGuardFor(stateDir string, live map[string][]int) error {
+func homeGuardFor(stateDir string) error {
 	if strings.TrimSpace(stateDir) == "" {
 		return nil
 	}
+	prover := proverFor(stateDir)
 	for _, f := range []string{vmrecords.HostOpsState(stateDir), vmrecords.SiteInstructions(stateDir)} {
-		if err := RefuseHomeWithServices(stateDir, live, f); err != nil {
+		if err := RefuseHomeWithServices(stateDir, prover, f); err != nil {
 			return err
 		}
 	}
@@ -178,9 +205,9 @@ func homeGuardFor(stateDir string, live map[string][]int) error {
 }
 
 // refuseHomeWithServicesIn is homeGuardFor over every directory given.
-func refuseHomeWithServicesIn(dirs []string, live map[string][]int) error {
+func refuseHomeWithServicesIn(dirs []string) error {
 	for _, d := range dirs {
-		if err := homeGuardFor(d, live); err != nil {
+		if err := homeGuardFor(d); err != nil {
 			return err
 		}
 	}
@@ -188,8 +215,7 @@ func refuseHomeWithServicesIn(dirs []string, live map[string][]int) error {
 }
 
 // refuseHomeWithServicesOnThisHost reads this host's facts (the controller's
-// state directories and the process table) and asks the guard.
+// state directories, the process table) and asks the guard.
 func refuseHomeWithServicesOnThisHost() error {
-	live := vmmanager.NewManager(vmmanager.ManagerConfig{}).LiveFirecrackerVMs()
-	return refuseHomeWithServicesIn(controllerStateDirs(""), live)
+	return refuseHomeWithServicesIn(controllerStateDirs(""))
 }

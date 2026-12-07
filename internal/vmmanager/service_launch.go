@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -506,7 +507,7 @@ func (m *Manager) serviceAlive(vmID string) (bool, error) {
 	if alive, err := m.witnessedProcessAlive(vmID); err != nil || alive {
 		return alive, err
 	}
-	if pid, err := m.loadPID(vmID); err == nil && processExists(pid) && firecrackerCmdlineMatchesVM(pid, vmID) {
+	if pid, err := m.loadPID(vmID); err == nil && processExists(pid) && m.cmdlineMatchesVM(pid, vmID) {
 		return true, nil
 	}
 	return false, nil
@@ -1185,4 +1186,86 @@ func (m *Manager) reattachServiceConfig(vmID string, epoch int64, overrides VMCo
 	}
 	return VMConfig{VMID: vmID, Service: &svc, Epoch: svc.BootEpoch, GuestPort: svc.GuestPort,
 		MachineCPUCount: svc.VCPU, MachineMemSizeMib: svc.MemMiB}, nil
+}
+
+// ProcessScan is the result of a total scan of the process table for Firecracker
+// and jailer processes. The zero value is "not scanned" and is never the same as
+// "scanned, none": a caller that holds a zero ProcessScan has no evidence.
+type ProcessScan struct {
+	scanned bool
+	ids     map[string][]int
+}
+
+// Scanned reports that the scan completed.
+func (s ProcessScan) Scanned() bool { return s.scanned }
+
+// IDs are the VM ids of every Firecracker or jailer process found, sorted.
+func (s ProcessScan) IDs() []string {
+	out := make([]string, 0, len(s.ids))
+	for id := range s.ids {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ScanVMMProcesses is serviceProcessTable as a typed result: it errors on a
+// process table that cannot be read (absent, not a directory, or an entry that
+// cannot be read), never answering "none" for "could not look". It reads only.
+func (m *Manager) ScanVMMProcesses() (ProcessScan, error) {
+	table, err := m.serviceProcessTable()
+	if err != nil {
+		return ProcessScan{}, err
+	}
+	if table == nil {
+		table = map[string][]int{}
+	}
+	return ProcessScan{scanned: true, ids: table}, nil
+}
+
+// ServiceNotRunning is the manager's proof of down for service `name` that
+// ServiceProvenDown makes (the process table, the launch witness with pid, start
+// time and boot id, the pid file) with no side effect: it removes no witness. It
+// is for a caller that only reads (the home-role start guard). (true, nil) is
+// down; (false, nil) alive; an error is doubt.
+func (m *Manager) ServiceNotRunning(name string) (bool, error) {
+	vmID, err := sc.ServiceVMID(name)
+	if err != nil {
+		return false, err
+	}
+	alive, err := m.serviceAlive(vmID)
+	if err != nil {
+		return false, fmt.Errorf("cannot prove %s down: %w", vmID, err)
+	}
+	return !alive, nil
+}
+
+// serviceLikeDirName: a directory name beginning "service-" in any ASCII case.
+// The sweeps of a host's computer directories skip it.
+func serviceLikeDirName(name string) bool {
+	return len(name) >= len(sc.ServiceVMPrefix) && strings.EqualFold(name[:len(sc.ServiceVMPrefix)], sc.ServiceVMPrefix)
+}
+
+// NewProcessScan is a completed scan that found the given processes (VM id to
+// pids). It exists for a caller that stands a fake process table in for the
+// host's; production code gets a ProcessScan only from ScanVMMProcesses.
+func NewProcessScan(ids map[string][]int) ProcessScan {
+	out := map[string][]int{}
+	for id, pids := range ids {
+		out[id] = append([]int(nil), pids...)
+	}
+	return ProcessScan{scanned: true, ids: out}
+}
+
+// cmdlineMatchesVM is firecrackerCmdlineMatchesVM over this manager's process
+// root, so the pid-file fallback of serviceAlive reads the same table as the scan.
+func (m *Manager) cmdlineMatchesVM(pid int, vmID string) bool {
+	if pid <= 0 || strings.TrimSpace(vmID) == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(m.procRootDir(), strconv.Itoa(pid), "cmdline"))
+	if err != nil {
+		return false
+	}
+	return firecrackerCmdlineBytesMatchVM(data, vmID)
 }

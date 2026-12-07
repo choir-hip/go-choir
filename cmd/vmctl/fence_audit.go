@@ -15,9 +15,9 @@ import (
 // nothing, starts no service and takes no lock. Exit 0: no existing record or
 // pair would be refused on a SITE; 1: at least one would; 2: the audit could
 // not run (usage, an unreadable directory or an unparseable file). Exit 0 says
-// nothing of the HOME role, which also refuses to start on any service trace:
+// nothing of the HOME role, which refuses to start on a service that runs or is not proven stopped:
 // the line home_role_would_refuse=yes|no is the home guard's own answer on the
-// same directory (without the process table). --ids prints the ids in clear
+// same directory, with the manager's process proof. --ids prints the ids in clear
 // (key, principal) after each line: for the operator on the host only, never
 // for a pasted report. A line's reason= is the audit's first finding, not
 // necessarily the code a handler answers first (the handler checks the principal
@@ -51,9 +51,10 @@ func runFenceAudit(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, l)
 	}
 	// the boot guard's own function, over the directories the controller uses
-	// (the explicit one replacing VM_STATE_DIR), without the process table
+	// (the explicit one replacing VM_STATE_DIR), with the manager's process proof:
+	// a host whose /proc cannot be read says it would refuse
 	home, dirs := "no", controllerStateDirs(*dir)
-	if herr := refuseHomeWithServicesIn(dirs, nil); herr != nil {
+	if herr := refuseHomeWithServicesIn(dirs); herr != nil {
 		home = "yes"
 	}
 	fmt.Fprintf(stdout, "home_role_would_refuse=%s home_dirs_scanned=%d\n", home, len(dirs))

@@ -292,9 +292,53 @@ IMAGE_ERR=""
 IMAGED_EXCLUDES=()
 select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMAGED_EXCLUDES
   IMAGES=(); IMAGE_MISSING=(); IMAGE_ERR=""; IMAGED_EXCLUDES=()
-  local src c vm found vms
+  local src c vm found vms sf svc
+  # A service VM's disk is a cache and is never backed up (service VM plan
+  # F16). A VM is a service's when its id begins "service-" in any case, or when
+  # a PARSED, non-null record in a host state file says kind service, or has a
+  # service VM id or principal (printed under both its key and its vm_id). A
+  # null record under any other key is NOT a service (the guard's own rule,
+  # vmctl.ServiceTraces): it must never drop a computer's image. A state file
+  # that exists and is not a single JSON object, a "vms" that is neither an
+  # object nor null, an unreadable file, or no jq, selects nothing and fails
+  # the run (IMAGE_ERR; select_images returns 1).
+  SERVICE_VMS=""
+  for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json"; do
+    [ -e "$sf" ] || continue
+    if ! command -v jq >/dev/null 2>&1; then
+      IMAGE_ERR="jq is not on PATH, so $sf cannot be read; no guest image selected"
+      for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
+      return 1
+    fi
+    if ! svc="$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("not one JSON object")
+      elif (.[0].vms != null and (.[0].vms | type) != "object") then error("vms is not an object")
+      elif ((.[0].vms // {}) | to_entries | any(.value != null and (.value | type) != "object")) then error("a record is not an object")
+      else (.[0].vms // {}) | to_entries[]
+        | select(
+            (.key | ascii_downcase | startswith("service-"))
+            or (.value != null and (
+                ((.value.kind // "") | ascii_downcase) == "service"
+                or ((.value.vm_id // "") | ascii_downcase | startswith("service-"))
+                or ((.value.computer_id // "") | ascii_downcase | startswith("service:"))))
+          )
+        | .key, (.value.vm_id? // empty)
+      end' "$sf" 2>/dev/null)"; then
+      IMAGE_ERR="$sf is unreadable or not a host state; no guest image selected"
+      for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
+      return 1
+    fi
+    SERVICE_VMS="$SERVICE_VMS
+$svc"
+  done
+  is_service_vm() { # a VM id
+    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in service-*) return 0 ;; esac
+    printf '%s\n' "$SERVICE_VMS" | grep -Fxq -- "$1"
+  }
   if [ -z "$IMAGE_COMPUTERS" ]; then
-    for src in "$VM_STATE"/*/data.img; do [ -f "$src" ] && IMAGES+=("$src"); done
+    for src in "$VM_STATE"/*/data.img; do
+      is_service_vm "$(basename "$(dirname "$src")")" && continue
+      [ -f "$src" ] && IMAGES+=("$src")
+    done
     return 0
   fi
   if ! vms="$(jq -r '.ownerships[] | [.computer_id, .vm_id] | @tsv' "$RECORDS/ownerships.json" 2>/dev/null)"; then
@@ -307,6 +351,7 @@ select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMA
     while IFS=$'\t' read -r cid vm; do
       [ "$cid" = "$c" ] || continue
       case "$vm" in ""|*/*|.*) continue ;; esac
+      is_service_vm "$vm" && continue
       [ -f "$VM_STATE/$vm/data.img" ] && { IMAGES+=("$VM_STATE/$vm/data.img"); found=1; }
     done <<<"$vms"
     if [ "$found" = 1 ]; then
@@ -518,7 +563,7 @@ stage() {
   rm -rf "$STAGING/vm-images"; install -d -m 0700 "$STAGING/vm-images"
   if ! select_images; then
     [ -n "$IMAGE_ERR" ] && err "$IMAGE_ERR"
-    err "guest image missing for: ${IMAGE_MISSING[*]}"; ok=1
+    err "guest images not selected${IMAGE_MISSING[*]:+; missing for: ${IMAGE_MISSING[*]}}"; ok=1
   fi
   for src in "${IMAGES[@]}"; do
     local id; id="$(basename "$(dirname "$src")")"

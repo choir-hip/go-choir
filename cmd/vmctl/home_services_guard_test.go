@@ -1,70 +1,135 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
+	"github.com/yusefmosiah/go-choir/internal/vmmanager"
 )
 
-// I0.7 item 9 / S2a 13: a home-role controller refuses to start while this host
-// holds a service VM's directory, a live service process or a service record,
-// and starts with none.
-func TestRefuseHomeWithServices(t *testing.T) {
-	write := func(t *testing.T, dir, name, body string) string {
-		t.Helper()
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
+// fakeProver stands a process table in for the host's. The zero value is a
+// host with nothing running and a readable table.
+type fakeProver struct {
+	live    map[string][]int // VM id -> pids found by the scan
+	scanErr error            // the scan cannot be made
+	noScan  bool             // the scan returns the zero ProcessScan and no error (a defect the guard must not read as "none")
+	running map[string]bool  // the manager's proof says this service is alive (a witness)
+	doubt   map[string]bool  // the manager's proof cannot be made
+	proofs  []string         // the services the proof was asked about
+}
+
+func (f *fakeProver) ScanVMMProcesses() (vmmanager.ProcessScan, error) {
+	switch {
+	case f.scanErr != nil:
+		return vmmanager.ProcessScan{}, f.scanErr
+	case f.noScan:
+		return vmmanager.ProcessScan{}, nil
 	}
+	return vmmanager.NewProcessScan(f.live), nil
+}
+
+func (f *fakeProver) ServiceNotRunning(name string) (bool, error) {
+	f.proofs = append(f.proofs, name)
+	if f.doubt[name] {
+		return false, errors.New("the witness cannot be read")
+	}
+	return !f.running[name], nil
+}
+
+// withProver makes every guard in this package use p for the test.
+func withProver(t *testing.T, p HostProver) {
+	t.Helper()
+	old := proverFor
+	proverFor = func(string) HostProver { return p }
+	t.Cleanup(func() { proverFor = old })
+}
+
+// realStopped is the state file the real controller writes after a start and a
+// stop of a service (internal/vmctl's TestServiceTracesGoldenIsWhatTheWriterWrites
+// fails if the writer drifts from it).
+func realStopped(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/real-stopped-service-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func write(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Every refusal the S2a guard made still refuses, except the ones S5b1 turns
+// into tolerated traces (a stopped service's directory, record, binding, epoch
+// and floor, in the form the real writer leaves them, proven down).
+func TestRefuseHomeWithServices(t *testing.T) {
 	computers := `{"epochs":{"c1":1},"stop_floor":{},"bound":{"vm-1":"c1"},"vms":{"vm-1":{"computer_id":"c1","vm_id":"vm-1","phase":"running"},"vm-2":{"computer_id":"c2","vm_id":"vm-2","kind":"computer","phase":"stopped"}}}`
+	none := &fakeProver{}
 
 	t.Run("starts with none", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := os.Mkdir(filepath.Join(dir, "vm-1"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		// a computer's entries that merely contain the word are not services
-		_ = os.Mkdir(filepath.Join(dir, "vm-service-x"), 0o755)
+		_ = os.Mkdir(filepath.Join(dir, "vm-1"), 0o755)
+		_ = os.Mkdir(filepath.Join(dir, "vm-service-x"), 0o755) // a computer's entries that merely contain the word
 		_ = os.Mkdir(filepath.Join(dir, ".data-image-templates"), 0o755)
 		st := write(t, dir, "host-ops-state.json", computers)
-		live := map[string][]int{"vm-1": {10}, "vm-2": {11}}
-		if err := RefuseHomeWithServices(dir, live, st); err != nil {
+		if err := RefuseHomeWithServices(dir, &fakeProver{live: map[string][]int{"vm-1": {10}, "vm-2": {11}}}, st); err != nil {
 			t.Fatalf("a home with no service refused: %v", err)
 		}
 	})
 	t.Run("nothing at all", func(t *testing.T) {
-		if err := RefuseHomeWithServices(filepath.Join(t.TempDir(), "absent"), nil, filepath.Join(t.TempDir(), "absent.json")); err != nil {
-			t.Fatalf("a fresh home (no state dir, no file, no process table) refused: %v", err)
+		if err := RefuseHomeWithServices(filepath.Join(t.TempDir(), "absent"), none, filepath.Join(t.TempDir(), "absent.json")); err != nil {
+			t.Fatalf("a fresh home (no state dir, no file) refused: %v", err)
 		}
-		if err := RefuseHomeWithServices("", nil, ""); err != nil {
+		if err := RefuseHomeWithServices("", none, ""); err != nil {
 			t.Fatalf("empty paths refused: %v", err)
 		}
 	})
-	t.Run("a service directory", func(t *testing.T) {
+	t.Run("a service directory is a trace, tolerated", func(t *testing.T) {
 		dir := t.TempDir()
 		_ = os.Mkdir(filepath.Join(dir, "service-probe"), 0o755)
-		err := RefuseHomeWithServices(dir, nil, "")
-		if err == nil || !strings.Contains(err.Error(), "service-probe") {
-			t.Fatalf("a service directory did not stop a home: %v", err)
+		p := &fakeProver{}
+		if err := RefuseHomeWithServices(dir, p, ""); err != nil {
+			t.Fatalf("a stopped service's directory stopped a home: %v", err)
+		}
+		if len(p.proofs) != 1 || p.proofs[0] != "probe" {
+			t.Fatalf("the directory was tolerated without asking the manager's proof of down: %v", p.proofs)
 		}
 	})
 	t.Run("a service entry that is not a directory", func(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, "service-probe", "x")
-		if err := RefuseHomeWithServices(dir, nil, ""); err == nil {
+		if err := RefuseHomeWithServices(dir, none, ""); err == nil {
 			t.Fatal("a service-named file did not stop a home")
 		}
 	})
+	t.Run("a service directory with an invalid name", func(t *testing.T) {
+		for _, n := range []string{"service-", "service-a_b", "service-" + strings.Repeat("a", 40), "service-A"} {
+			dir := t.TempDir()
+			_ = os.Mkdir(filepath.Join(dir, n), 0o755)
+			if err := RefuseHomeWithServices(dir, none, ""); err == nil {
+				t.Errorf("%q passed", n)
+			}
+		}
+	})
 	t.Run("a live service process", func(t *testing.T) {
-		dir := t.TempDir()
-		err := RefuseHomeWithServices(dir, map[string][]int{"vm-1": {1}, "service-probe": {42}}, "")
+		err := RefuseHomeWithServices(t.TempDir(), &fakeProver{live: map[string][]int{"vm-1": {1}, "service-probe": {42}}}, "")
 		if err == nil || !strings.Contains(err.Error(), "service-probe") {
 			t.Fatalf("a live service did not stop a home: %v", err)
+		}
+	})
+	t.Run("a live service process whose directory and record are gone", func(t *testing.T) {
+		if err := RefuseHomeWithServices(filepath.Join(t.TempDir(), "absent"), &fakeProver{live: map[string][]int{"service-ghost": {7}}}, ""); err == nil {
+			t.Fatal("an unowned live service did not stop a home")
 		}
 	})
 	t.Run("a service record", func(t *testing.T) {
@@ -74,59 +139,184 @@ func TestRefuseHomeWithServices(t *testing.T) {
 			"a service principal":         `{"vms":{"vm-1":{"computer_id":"service:probe","vm_id":"vm-1"}}}`,
 			"a service vm id in a record": `{"vms":{"vm-1":{"computer_id":"c1","vm_id":"service-x"}}}`,
 			"kind service on a computer":  `{"vms":{"vm-1":{"computer_id":"c1","vm_id":"vm-1","kind":"service"}}}`,
+			"a null record":               `{"vms":{"service-probe":null}}`,
+			"an empty service object":     `{"vms":{"service-probe":{"computer_id":"service:probe","vm_id":"service-probe","kind":"service","phase":"stopped","service":{}}}}`,
 		} {
 			dir := t.TempDir()
 			st := write(t, dir, "host-ops-state.json", body)
-			if err := RefuseHomeWithServices(dir, nil, st); err == nil {
+			if err := RefuseHomeWithServices(dir, none, st); err == nil {
 				t.Errorf("%s did not stop a home", name)
 			}
 		}
 	})
 	t.Run("a state file that cannot be read", func(t *testing.T) {
 		dir := t.TempDir()
-		st := write(t, dir, "host-ops-state.json", `{not json`)
-		if err := RefuseHomeWithServices(dir, nil, st); err == nil {
-			t.Fatal("an unparseable state file passed: it cannot prove there is no service")
+		for name, body := range map[string]string{"not json": `{not json`, "JSON null": `null`, "an array": `[]`, "empty": ``} {
+			st := write(t, dir, "host-ops-state.json", body)
+			if err := RefuseHomeWithServices(dir, none, st); err == nil {
+				t.Errorf("%s passed: it cannot prove there is no service", name)
+			}
+		}
+	})
+	t.Run("a state file that is a directory", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.Mkdir(filepath.Join(dir, "host-ops-state.json"), 0o755)
+		if err := RefuseHomeWithServices(dir, none, filepath.Join(dir, "host-ops-state.json")); err == nil {
+			t.Fatal("an unreadable state file passed")
+		}
+	})
+	t.Run("a state path that is not a directory", func(t *testing.T) {
+		dir := t.TempDir()
+		f := write(t, dir, "state", "x")
+		if err := RefuseHomeWithServices(f, none, ""); err == nil {
+			t.Error("a VM state directory that is a file passed")
+		}
+		if err := RefuseHomeWithServices(dir, none, filepath.Join(f, "host-ops-state.json")); err == nil {
+			t.Error("a state file under a file passed")
 		}
 	})
 	t.Run("a role flip with a running service", func(t *testing.T) {
-		// A site that ran a service is flipped to home: its site state file, its
-		// directory and its process are all there. Any one is enough.
 		dir := t.TempDir()
 		_ = os.Mkdir(filepath.Join(dir, "service-probe"), 0o755)
-		st := write(t, dir, ".site-instructions.json", `{"vms":{"service-probe":{"computer_id":"service:probe","vm_id":"service-probe","kind":"service","phase":"running"}}}`)
-		if err := RefuseHomeWithServices(dir, map[string][]int{"service-probe": {7}}, st); err == nil {
+		running := strings.Replace(realStopped(t), `"phase":"stopped"`, `"phase":"running","host_url":"http://10.0.0.9:8085"`, 1)
+		st := write(t, dir, ".site-instructions.json", running)
+		if err := RefuseHomeWithServices(dir, &fakeProver{live: map[string][]int{"service-probe": {7}}}, st); err == nil {
 			t.Fatal("a flipped site with a running service started as home")
 		}
-		// After the operator stops the service, moves the directory away and the
-		// record is gone, the same host starts.
-		_ = os.RemoveAll(filepath.Join(dir, "service-probe"))
-		_ = os.Remove(st)
-		if err := RefuseHomeWithServices(dir, map[string][]int{}, st); err != nil {
-			t.Fatalf("a host with the service removed still refused: %v", err)
+		err := RefuseHomeWithServices(dir, none, st)
+		if err == nil || !strings.Contains(err.Error(), "service-probe") || !strings.Contains(err.Error(), "stopped") {
+			t.Fatalf("a running record with no process (unproven) did not refuse with the id and the remedy: %v", err)
+		}
+		// Once the record says stopped (the real writer's bytes) and nothing
+		// runs, the same host starts, with everything kept.
+		stopped := realStopped(t)
+		st = write(t, dir, ".site-instructions.json", stopped)
+		if err := RefuseHomeWithServices(dir, none, st); err != nil {
+			t.Fatalf("a host whose service is stopped still refused: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "service-probe")); err != nil {
+			t.Fatalf("the guard removed the directory: %v", err)
+		}
+		if b, _ := os.ReadFile(st); string(b) != stopped {
+			t.Fatal("the guard changed the state file")
 		}
 	})
+}
+
+// S5b1: the process proof. Every way the proof cannot be made refuses, and a
+// stopped record is never enough without it.
+func TestRefuseHomeNeedsAProofOfDown(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.Mkdir(filepath.Join(dir, "service-probe"), 0o755)
+	st := write(t, dir, "host-ops-state.json", realStopped(t))
+	if err := RefuseHomeWithServices(dir, &fakeProver{}, st); err != nil {
+		t.Fatalf("the proven-down service refused: %v", err)
+	}
+	for name, p := range map[string]HostProver{
+		"a nil prover":                  nil,
+		"the process table unreadable":  &fakeProver{scanErr: errors.New("read /proc: permission denied")},
+		"an absent /proc":               &fakeProver{scanErr: os.ErrNotExist},
+		"a scan that was not made":      &fakeProver{noScan: true},
+		"a witness that says alive":     &fakeProver{running: map[string]bool{"probe": true}},
+		"a witness that cannot be read": &fakeProver{doubt: map[string]bool{"probe": true}},
+		"a jailer of the service":       &fakeProver{live: map[string][]int{"service-probe": {3}}},
+	} {
+		if err := RefuseHomeWithServices(dir, p, st); err == nil {
+			t.Errorf("%s: the guard started a home", name)
+		}
+	}
+	// even with nothing recorded, an unreadable table refuses
+	if err := RefuseHomeWithServices(t.TempDir(), &fakeProver{scanErr: errors.New("x")}, ""); err == nil {
+		t.Error("an unreadable process table passed on an empty host")
+	}
+}
+
+// S5b1: bindings, epochs and floors. The real writer's forms pass (the golden
+// holds all three); every other service-like form refuses.
+func TestRefuseHomeBoundPairsAndEpochKeys(t *testing.T) {
+	for name, body := range map[string]string{
+		"bound key, computer owner":  `{"bound":{"service-probe":"c1"}}`,
+		"bound key, upper":           `{"bound":{"SERVICE-probe":"service:probe"}}`,
+		"bound value, computer vm":   `{"bound":{"vm-1":"service:probe"}}`,
+		"bound value, upper":         `{"bound":{"vm-1":"SERVICE:probe"}}`,
+		"bound pair of two services": `{"bound":{"service-probe":"service:other"}}`,
+		"bound bad name":             `{"bound":{"service-":"service:"}}`,
+		"epoch key, upper":           `{"epochs":{"Service:probe":3}}`,
+		"epoch key, vm form":         `{"epochs":{"service-probe":3}}`,
+		"floor key, vm form":         `{"stop_floor":{"service-probe":0}}`,
+		"epoch key, bad name":        `{"epochs":{"service:":3}}`,
+		"epoch negative":             `{"epochs":{"service:probe":-1}}`,
+		"floor key, upper":           `{"stop_floor":{"SERVICE:probe":3}}`,
+		"floor negative":             `{"stop_floor":{"service:probe":-3}}`,
+		"epoch a string":             `{"epochs":{"service:probe":"3"}}`,
+	} {
+		dir := t.TempDir()
+		p := write(t, dir, "s.json", body)
+		if err := RefuseHomeWithServices(dir, &fakeProver{}, p); err == nil {
+			t.Errorf("%s did not stop a home", name)
+		}
+	}
+	for name, body := range map[string]string{
+		"computers only":  `{"epochs":{"c1":3},"stop_floor":{"c1":1},"bound":{"vm-1":"c1"}}`,
+		"a floor of zero": `{"stop_floor":{"service:probe":0}}`,
+		"the real writer's traces of a stopped service": realStopped(t),
+	} {
+		dir := t.TempDir()
+		p := write(t, dir, "s.json", body)
+		if err := RefuseHomeWithServices(dir, &fakeProver{}, p); err != nil {
+			t.Errorf("%s refused: %v", name, err)
+		}
+	}
+}
+
+// S5b1: the real writer's record with one field changed refuses, and the
+// message names the id. (vmctl's own test covers the full list of mutations.)
+func TestRefuseHomeMutationsOfTheRealStoppedState(t *testing.T) {
+	base := realStopped(t)
+	for name, mut := range map[string]func(string) string{
+		"running":  func(s string) string { return strings.Replace(s, `"phase":"stopped"`, `"phase":"running"`, 1) },
+		"starting": func(s string) string { return strings.Replace(s, `"phase":"stopped"`, `"phase":"starting"`, 1) },
+		"a host url": func(s string) string {
+			return strings.Replace(s, `"phase":"stopped"`, `"phase":"stopped","host_url":"http://x"`, 1)
+		},
+		"no service object": func(s string) string { return strings.Replace(s, `"service":{`, `"servicex":{`, 1) },
+		"another vm id":     func(s string) string { return strings.Replace(s, `"vm_id":"service-probe"`, `"vm_id":"service-p"`, 1) },
+	} {
+		got := mut(base)
+		if got == base {
+			t.Errorf("%s: the mutation changed nothing", name)
+			continue
+		}
+		dir := t.TempDir()
+		err := RefuseHomeWithServices(dir, &fakeProver{}, write(t, dir, "s.json", got))
+		if err == nil {
+			t.Errorf("%s: tolerated", name)
+		}
+	}
+	dir := t.TempDir()
+	err := RefuseHomeWithServices(dir, &fakeProver{}, write(t, dir, "s.json", strings.Replace(base, `"phase":"stopped"`, `"phase":"running"`, 1)))
+	if err == nil || !strings.Contains(err.Error(), "service-probe") {
+		t.Fatalf("the refusal does not name the id: %v", err)
+	}
 }
 
 func TestRefuseHomeCaseVariantsAndLiveKeys(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.Mkdir(filepath.Join(dir, "SERVICE-probe"), 0o755)
-	if err := RefuseHomeWithServices(dir, nil, ""); err == nil {
+	if err := RefuseHomeWithServices(dir, &fakeProver{}, ""); err == nil {
 		t.Error("an upper-case service directory did not stop a home")
 	}
-	if err := RefuseHomeWithServices(t.TempDir(), map[string][]int{"Service-probe": {5}}, ""); err == nil {
+	if err := RefuseHomeWithServices(t.TempDir(), &fakeProver{live: map[string][]int{"Service-probe": {5}}}, ""); err == nil {
 		t.Error("an upper-case live service key did not stop a home")
 	}
 	d2 := t.TempDir()
 	p := filepath.Join(d2, "s.json")
 	_ = os.WriteFile(p, []byte(`{"vms":{"SERVICE-x":{"computer_id":"c1","vm_id":"SERVICE-x"}}}`), 0o600)
-	if err := RefuseHomeWithServices(d2, nil, p); err == nil {
+	if err := RefuseHomeWithServices(d2, &fakeProver{}, p); err == nil {
 		t.Error("an upper-case record key did not stop a home")
 	}
-	// a record whose key is an ordinary VM id but whose principal is a service
-	// principal in another case
 	_ = os.WriteFile(p, []byte(`{"vms":{"vm-1":{"computer_id":"SERVICE:probe","vm_id":"vm-1"}}}`), 0o600)
-	if err := RefuseHomeWithServices(d2, nil, p); err == nil {
+	if err := RefuseHomeWithServices(d2, &fakeProver{}, p); err == nil {
 		t.Error("an upper-case service principal did not stop a home")
 	}
 }
@@ -144,24 +334,42 @@ func TestRefuseHomeUnreadableStateDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(locked, 0o755)
-	if err := RefuseHomeWithServices(locked, nil, ""); err == nil {
+	if err := RefuseHomeWithServices(locked, &fakeProver{}, ""); err == nil {
 		t.Fatal("an unreadable state directory passed: it cannot prove there is no service")
+	}
+}
+
+// The real manager as the prover: where the host has a readable /proc and no
+// service runs the guard starts; where it has none (a dev Mac) it refuses.
+func TestRefuseHomeWithTheRealManagerReadsTheRealProcessTable(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.Mkdir(filepath.Join(dir, "service-probe"), 0o755)
+	err := RefuseHomeWithServices(dir, vmmanager.NewManager(vmmanager.ManagerConfig{StateDir: dir}), write(t, dir, "host-ops-state.json", realStopped(t)))
+	if _, perr := os.ReadDir("/proc"); perr != nil {
+		if err == nil {
+			t.Fatal("a host with no readable process table started as home")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("a readable process table with no service refused: %v", err)
 	}
 }
 
 // With no state directory configured nothing is read: no path relative to the
 // working directory is invented.
 func TestHomeGuardOnThisHostDoesNothingWithoutAStateDir(t *testing.T) {
+	withProver(t, &fakeProver{})
 	cwd := t.TempDir()
 	_ = os.WriteFile(filepath.Join(cwd, "host-ops-state.json"), []byte(`{"vms":{"service-x":{"kind":"service"}}}`), 0o600)
 	_ = os.Mkdir(filepath.Join(cwd, "service-x"), 0o755)
 	old, _ := os.Getwd()
 	defer os.Chdir(old)
 	_ = os.Chdir(cwd)
-	if err := homeGuardFor("", nil); err != nil {
+	if err := homeGuardFor(""); err != nil {
 		t.Fatalf("an empty state directory read the working directory: %v", err)
 	}
-	if err := homeGuardFor(cwd, nil); err == nil {
+	if err := homeGuardFor(cwd); err == nil {
 		t.Fatal("a configured state directory with a service did not stop a home")
 	}
 }
@@ -190,6 +398,7 @@ func TestMainCallsTheHomeGuardBeforeAnythingIsBuilt(t *testing.T) {
 }
 
 func TestFenceAuditCommand(t *testing.T) {
+	withProver(t, &fakeProver{})
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "host-ops-state.json"), []byte(`{"vms":{"vm-1":{"computer_id":"someone","vm_id":"vm-1"}},"bound":{"vm-1":"someone"}}`), 0o600)
 	var out, errb strings.Builder
@@ -206,33 +415,6 @@ func TestFenceAuditCommand(t *testing.T) {
 	}
 	if code := runFenceAudit([]string{"--state-dir", filepath.Join(dir, "absent")}, &out, &errb); code != 2 {
 		t.Fatalf("absent dir: code %d", code)
-	}
-}
-
-// The guard also reads the bound pairs and the epoch keys: a trace of a service
-// with no record (or only its high-water mark) still stops a home.
-func TestRefuseHomeBoundPairsAndEpochKeys(t *testing.T) {
-	for name, body := range map[string]string{
-		"bound key":          `{"bound":{"service-probe":"c1"}}`,
-		"bound key, upper":   `{"bound":{"SERVICE-probe":"c1"}}`,
-		"bound value":        `{"bound":{"vm-1":"service:probe"}}`,
-		"bound value, upper": `{"bound":{"vm-1":"SERVICE:probe"}}`,
-		"epoch key":          `{"epochs":{"service:probe":3}}`,
-		"epoch key, upper":   `{"epochs":{"Service:probe":3}}`,
-		"stop floor key":     `{"stop_floor":{"service:probe":3}}`,
-	} {
-		dir := t.TempDir()
-		p := filepath.Join(dir, "s.json")
-		_ = os.WriteFile(p, []byte(body), 0o600)
-		if err := RefuseHomeWithServices(dir, nil, p); err == nil {
-			t.Errorf("%s did not stop a home", name)
-		}
-	}
-	dir := t.TempDir()
-	p := filepath.Join(dir, "s.json")
-	_ = os.WriteFile(p, []byte(`{"epochs":{"c1":3},"stop_floor":{"c1":1},"bound":{"vm-1":"c1"}}`), 0o600)
-	if err := RefuseHomeWithServices(dir, nil, p); err != nil {
-		t.Errorf("an ordinary state refused: %v", err)
 	}
 }
 
@@ -270,6 +452,7 @@ func TestHomeGuardScansTheRegistrysStateDirectory(t *testing.T) {
 }
 
 func TestFenceAuditHomeRoleLineAndIDs(t *testing.T) {
+	withProver(t, &fakeProver{})
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "host-ops-state.json"), []byte(`{"vms":{"service-probe":{"computer_id":"service:probe","vm_id":"service-probe","kind":"service"}},"bound":{"service-probe":"service:probe"}}`), 0o600)
 	var out, errb strings.Builder
@@ -318,6 +501,7 @@ func TestControllerStateDirsAreExactlyWhatTheControllerUses(t *testing.T) {
 }
 
 func TestFenceAuditPrintsHowManyDirectoriesItScannedForTheHomeLine(t *testing.T) {
+	withProver(t, &fakeProver{})
 	t.Setenv("VMCTL_RECORDS_DIR", "")
 	t.Setenv("VMCTL_PRESSURE_RECLAIM_MODE", "active")
 	dir := t.TempDir()
