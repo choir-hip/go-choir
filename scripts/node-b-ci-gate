@@ -47,6 +47,10 @@ floor_file=/var/lib/go-choir/ci-gate-floor
 bootstrap_file=/var/lib/go-choir/ci-gate-floor-bootstrap
 lock_wait=3600
 max_request=2048
+# The freeze (docs/design/planned-home-switch-2026-12-06.md, 3.3; station B3):
+# while this file exists no automatic path changes the host's system, so the
+# gate refuses every verb. The lead writes the file; nothing here removes it.
+freeze_file=/var/lib/choir-role/freeze
 
 refuse() {
   echo "node-b-ci-gate: refused: $*" >&2
@@ -279,7 +283,34 @@ advance_floor() {
   rm -f "$bootstrap_file"
 }
 
+# Fail closed: unfrozen only when the directory is a searchable directory that
+# lists no such name; any other answer (a stat error, a directory that is not
+# one) refuses, saying it cannot tell.
+# A host that has never had the role directory (the gate that runs on the first
+# deploy of the change that makes it is the OLD one, and the directory arrives with
+# that activation) has no freeze: an absent directory is the one state that can
+# exist before this lands, and it is not frozen. A directory that is present but
+# unreadable, not a directory, or not searchable refuses.
+check_freeze() {
+  local dir name listing
+  dir=$(dirname -- "$freeze_file")
+  name=$(basename -- "$freeze_file")
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+    return 0
+  fi
+  if [ -e "$freeze_file" ] || [ -L "$freeze_file" ]; then
+    refuse "the freeze file ${freeze_file} exists; no deploy runs until it is removed"
+  fi
+  if [ ! -d "$dir" ] || [ ! -x "$dir" ]; then
+    refuse "cannot tell whether the freeze file ${freeze_file} exists (${dir} is not a searchable directory); no deploy runs"
+  fi
+  listing=$(find "$dir" -mindepth 1 -maxdepth 1 -name "$name" 2>/dev/null) ||
+    refuse "cannot tell whether the freeze file ${freeze_file} exists (listing ${dir} failed); no deploy runs"
+  [ -z "$listing" ] || refuse "the freeze file ${freeze_file} exists; no deploy runs until it is removed"
+}
+
 run() {
+  check_freeze
   if [ "$verb" = receipt ]; then
     exec cat "$receipt"
   fi
@@ -365,6 +396,26 @@ case "$mode" in
         ;;
     esac
     exit 0
+    ;;
+  --test-freeze)
+    # Tests only: the freeze check on a caller's file. Never as root.
+    [ "$(id -u)" -ne 0 ] || refuse "test modes never run as root"
+    [ "$#" -eq 2 ] || refuse "usage: node-b-ci-gate --test-freeze <freeze-file>"
+    freeze_file="$2"
+    check_freeze
+    exit 0
+    ;;
+  --test-frozen)
+    # Tests only: the real run() on a request, with a caller's freeze file that
+    # must exist. Every verb refuses (status 2) before it reads, fetches or runs
+    # anything. Never as root.
+    [ "$(id -u)" -ne 0 ] || refuse "test modes never run as root"
+    [ "$#" -eq 3 ] || refuse "usage: node-b-ci-gate --test-frozen <freeze-file> <request>"
+    [ -e "$2" ] || [ -L "$2" ] || refuse "--test-frozen needs the freeze file to exist"
+    freeze_file="$2"
+    verb=; repo=; script=; env=()
+    parse "$3"
+    run
     ;;
   --test-epoch)
     # Tests only (.github/scripts/node-b-ci-gate-epoch-test): the epoch gate on

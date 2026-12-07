@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# What the follow key may read: the `follow-home:` lines of the follow unit's
+# LAST invocation. It is the one program the key's sudo rule names besides
+# `systemctl start <unit>`; it takes no argument, so the caller chooses neither
+# the unit nor a time range, and it finds the invocation itself (the unit's
+# InvocationID), not from a clock the caller could move.
+#   CHOIR_FOLLOW_SYSTEMCTL CHOIR_FOLLOW_JOURNALCTL CHOIR_FOLLOW_UNIT
+set -euo pipefail
+[ "$#" -eq 0 ] || { echo "choir-follow-journal: takes no argument" >&2; exit 2; }
+unit="${CHOIR_FOLLOW_UNIT:?}"
+id=$("${CHOIR_FOLLOW_SYSTEMCTL:?}" show -p InvocationID --value "$unit")
+[[ "$id" =~ ^[0-9a-f]{32}$ ]] || { echo "choir-follow-journal: the unit has no invocation yet" >&2; exit 0; }
+"${CHOIR_FOLLOW_JOURNALCTL:?}" -u "$unit" "_SYSTEMD_INVOCATION_ID=$id" --no-pager -o cat | grep '^follow-home:' || true

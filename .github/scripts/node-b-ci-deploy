@@ -20,6 +20,28 @@
   phase_started_at=$deploy_started_at
   deploy_shell_pid=$BASHPID
   deploy_completed=false
+  # The freeze (planned-home-switch 3.3): the gate checked it at entry; a freeze
+  # written during the build must stop the activation too, so this runs
+  # immediately before each step that begins to change the host (the NixOS switch, the service pointers' install; the pointer sync after a switch completes that switch and is not refused). An absent role directory
+  # is not frozen (a host before this change); a present one that cannot be read
+  # refuses. Exit 2 is the gate's refusal status.
+  refuse_if_frozen() {
+    local freeze="${1:-/var/lib/choir-role/freeze}" dir listing
+    dir=$(dirname -- "$freeze")
+    if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then return 0; fi
+    if [ -e "$freeze" ] || [ -L "$freeze" ] || [ ! -d "$dir" ] || [ ! -x "$dir" ]; then
+      echo "node-b-ci-deploy: refused: the freeze file ${freeze} exists or cannot be read; nothing is activated" >&2
+      return 2
+    fi
+    listing=$(find "$dir" -mindepth 1 -maxdepth 1 -name "$(basename -- "$freeze")" 2>/dev/null) || {
+      echo "node-b-ci-deploy: refused: cannot tell whether the freeze file ${freeze} exists; nothing is activated" >&2
+      return 2
+    }
+    if [ -n "$listing" ]; then
+      echo "node-b-ci-deploy: refused: the freeze file ${freeze} exists; nothing is activated" >&2
+      return 2
+    fi
+  }
   receipt_artifacts='{}'
   record_incomplete_deploy() {
     local status="$1"
@@ -331,6 +353,7 @@
     if [ "$current_system" = "$next_system" ]; then
       echo "    Host closure unchanged; skipping NixOS switch"
     else
+      refuse_if_frozen || exit $?
       run_switch() {
         /run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set "$next_system"
         NIXOS_NO_CHECK=1 "$next_system/bin/switch-to-configuration" switch
@@ -423,6 +446,7 @@
   }
 
   if [ "${service_pointer_deploy}" = "true" ]; then
+    refuse_if_frozen || exit $?
     echo "==> Installing selected host service packages"
     IFS=',' read -ra service_roots <<< "${HOST_SERVICES}"
     for service in "${service_roots[@]}"; do

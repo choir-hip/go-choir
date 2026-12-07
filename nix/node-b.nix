@@ -37,6 +37,13 @@ let
   # Release materialization and retention (scripts/node-b-guest-release-*;
   # tests: scripts/test-node-b-guest-release-retention.sh).
   # Dedupe (FIDEDUPERANGE, bounded memory; see the script header).
+  # Where this host's controller answers the host's own units (disk sweep,
+  # release retention). On a home it is loopback 8083, as it always was; on a
+  # site the relay owns 127.0.0.1:8083 and the controller is on the tunnel
+  # address (choirSeam.vmctlOverTunnel), so the units must say so.
+  vmctlUrl =
+    if config.choirSite.isHome then "http://127.0.0.1:8083"
+    else "http://${config.choirSeam.siteAddress}:${toString config.choirSeam.vmctlPort}";
   guestReleaseDedupe = config.choirSite.guestReleaseDedupe;
   guestReleaseMaterialize = config.choirSite.guestReleaseMaterialize;
   guestReleaseRetention = pkgs.writeShellScript "go-choir-guest-release-retention"
@@ -45,7 +52,7 @@ let
       # Retention is by reference (2026-10-31), no count cap. Stale jails
       # (no ownership row) are removed, not just reported.
       export GO_CHOIR_PRUNE_JAILS="''${GO_CHOIR_PRUNE_JAILS:-1}"
-      export GO_CHOIR_GUEST_RELEASE_DEDUPE="${guestReleaseDedupe}"
+      export GO_CHOIR_GUEST_RELEASE_DEDUPE="${guestReleaseDedupe}"${lib.optionalString (!config.choirSite.isHome) "\n      export GO_CHOIR_VMCTL_URL=\"${vmctlUrl}\""}
       ${builtins.readFile ../scripts/node-b-guest-release-retention}
     '';
   # Store retention, the one place that decides which system generations and
@@ -73,7 +80,7 @@ let
     if [ -n "''${CREDENTIALS_DIRECTORY:-}" ] && [ -r "''${CREDENTIALS_DIRECTORY}/choir-internal-token.header" ]; then
       internal_auth=(-H "@''${CREDENTIALS_DIRECTORY}/choir-internal-token.header")
     fi
-    curl -fsS -X POST -H 'X-Internal-Caller: true' "''${internal_auth[@]}" http://127.0.0.1:8083/internal/vmctl/reclaim || true
+    curl -fsS -X POST -H 'X-Internal-Caller: true' "''${internal_auth[@]}" ${vmctlUrl}/internal/vmctl/reclaim || true
     # By time, never by size: a size trim at this volume keeps under a day
     # (docs/problems/host-logs-kept-a-day-or-for-ever-2026-11-24.md).
     journalctl --vacuum-time=21d || true
@@ -134,7 +141,9 @@ let
     # (owner, 2026-10-30) while the Dolt sections were retired; on again with
     # the PostgreSQL dumps (phase 2 item I7). Rollback: false (the units
     # disappear; nothing on node-a is touched).
-    enable = true;
+    # With the role: a host that is not home has no state to back up (the
+    # switch design's D5; after the switch the copy is the shipped one).
+    enable = config.choirSite.isHome;
     host = "51.81.93.94"; # node-a (docs/node-a-shared-host.md)
     sshPort = 22;
     sshUser = "choir-backup";
@@ -247,25 +256,35 @@ let
       ReadWritePaths = [ "-${offHostBackup.stateDir}" ];
     } // extra;
   };
-  # CI deploy channel (SDC SEC-14;
-  # docs/problems/ci-deploys-to-node-b-as-root-2026-10-21.md). The CI key
-  # logs in as choir-deploy with one forced command, which can only run the
-  # gate as root. The gate accepts three verbs (receipt, prebuild, deploy)
-  # with typed values and runs the deploy program read from a commit on main.
-  ciDeployKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHR2N41wH+Uw3BFTbgThe4f4PGnODEcm6nVI6aPN2ugf github-actions-deploy@go-choir";
-  # The replacement deploy key (2026-12-02). Its private half exists only as
-  # the OVH_DEPLOY_SSH_KEY secret of the GitHub environment "production",
-  # which GitHub gives only to runs on main. Both keys are accepted until a
-  # deploy has succeeded with the new one; then ciDeployKey above is removed.
-  ciDeployKeyNext = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE7iua6bFECMzTk6SP6Xg+rgkqJtJQ+arx+2dlUV0MKJ github-actions-deploy-2026-12@go-choir";
-  ciDeployGate = pkgs.writeShellScript "go-choir-ci-deploy-gate"
-    (builtins.readFile ../scripts/node-b-ci-gate);
-  ciDeployForcedCommand = pkgs.writeShellScript "go-choir-ci-deploy-forced-command" ''
-    exec /run/wrappers/bin/sudo -n ${ciDeployGate} -- "''${SSH_ORIGINAL_COMMAND:-}"
-  '';
 in
 {
-  imports = [ ./choir-home.nix ];
+  imports = [ ./choir-home.nix ./choir-host.nix ];
+
+  # Who this host is. Home is whichever host nix/home.nix names; the host
+  # module (nix/choir-host.nix) sets choirSite.isHome from the two, gives a
+  # home the CI deploy channel, and a site the follow channel.
+  choirHost.name = "node-b";
+  # Node B's facts for the day it is a site (the switch commit moves home to
+  # Node A). Not used while Node B is home.
+  # - home's public address, which names the commit home runs;
+  # - the program that builds this host's system from that commit: the
+  #   repository's own flake at that revision, so the system's identity is
+  #   the commit's (nothing of Node B's is private);
+  # - the port of the site's controller on the tunnel. It is recorded in the
+  #   site's row when the site is enrolled, so home reaches it there; it is
+  #   none of the relay's ports and none of the ingress's.
+  choirHost.follow.homeUrl = "https://choir.news";
+  choirHost.follow.build = pkgs.writeShellScript "go-choir-follow-build" ''
+    set -euo pipefail
+    export PATH="${lib.makeBinPath [ pkgs.nix pkgs.git pkgs.coreutils ]}:$PATH"
+    commit="$1"
+    nix build --out-link "$2" \
+      "git+https://github.com/choir-hip/go-choir.git?rev=$commit#nixosConfigurations.go-choir-b.config.system.build.toplevel"
+  '';
+  choirHost.follow.authorizedKeys = config.choirHost.ciKeys;
+  choirHost.site.vmctlPort = 8093;
+  choirHost.site.vmctlPackage = goChoirPackages.vmctl;
+
 
   # Boot
   boot.loader.efi.canTouchEfiVariables = true;
@@ -300,39 +319,15 @@ in
     # The CI deploy key logs in only as choir-deploy (SEC-14).
   ];
 
-  # The CI deploy user: no password, no pty, no forwarding; the forced
-  # command is its only program, and the gate its only sudo rule.
-  users.groups.choir-deploy = { };
-  users.users.choir-deploy = {
-    description = "go-choir CI deploy (forced command)";
-    isSystemUser = true;
-    group = "choir-deploy";
-    useDefaultShell = true;
-    openssh.authorizedKeys.keys = [
-      ''restrict,command="${ciDeployForcedCommand}" ${ciDeployKey}''
-      ''restrict,command="${ciDeployForcedCommand}" ${ciDeployKeyNext}''
-    ];
-  };
-  security.sudo.extraRules = [
-    {
-      users = [ "choir-deploy" ];
-      runAs = "root";
-      commands = [
-        {
-          command = "${ciDeployGate}";
-          options = [ "NOPASSWD" ];
-        }
-      ];
-    }
-  ];
-
   # Firewall — ports 22, 80, 443 ONLY. Service ports (8081-8087) NOT open externally.
   # This plus localhost-only binding (defense in depth) satisfies VAL-DEPLOY-007:
   # only the intended public edge (Caddy on 80/443) is internet-reachable.
   networking.firewall = {
     enable = true;
+    # A site has no public edge: Caddy and the names are home's.
     allowedTCPPorts = [
       22    # SSH
+    ] ++ lib.optionals config.choirSite.isHome [
       80    # HTTP
       443   # HTTPS
     ];
@@ -728,14 +723,11 @@ in
     "f+ /var/lib/go-choir/ci-gate-epoch-mode 0644 root root - ${ciGateEpochCheck}"
   ];
 
-  # This host's side of the site module (nix/choir-site.nix): it is home. The
-  # rest of the home's side is nix/choir-home.nix.
-  choirSite = {
-    isHome = true;
-    # Unnamed until the sites table (station P1) names it; naming it here
-    # would change this host's evaluated system.
-    siteId = null;
-  };
+  # This host's side of the site module (nix/choir-site.nix): choirSite.isHome
+  # and, while it is a site, choirSite.siteId come from nix/choir-host.nix. The
+  # rest of the home's side is nix/choir-home.nix. A home's site id stays null
+  # until the sites table names it; naming it here would change its evaluated
+  # system.
 
   # The guests' resolver and the retention of the host's logs. They are the
   # machine's, not home's (moved here from nix/choir-home.nix on 2026-12-06 so

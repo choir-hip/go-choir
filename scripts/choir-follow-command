@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The forced command of the follow key (nix/choir-host.nix). The key may say
+# one word, `follow`, and pass nothing else. The command only STARTS the
+# follow unit (scripts/choir-follow-home runs inside it, so a dropped ssh
+# session cannot kill a switch) and prints the unit's own `follow-home:` lines
+# from the journal since the start. It exits with the unit's status (75: the
+# unit changed nothing and may be asked again), not systemctl's.
+#
+# The host supplies the programs by absolute path, so nothing is looked up on
+# a PATH the key's login controls:
+#   CHOIR_FOLLOW_SUDO CHOIR_FOLLOW_SYSTEMCTL CHOIR_FOLLOW_JOURNAL
+#   CHOIR_FOLLOW_UNIT (the unit's name)
+# The journal is read by CHOIR_FOLLOW_JOURNAL (scripts/choir-follow-journal), a
+# program that takes no argument: the key's sudo rules are two exact commands,
+# with no wildcard.
+set -euf
+unit="${CHOIR_FOLLOW_UNIT:?}"
+if [ "${SSH_ORIGINAL_COMMAND:-}" != follow ]; then
+  echo "usage: follow" >&2
+  exit 2
+fi
+rc=0
+"${CHOIR_FOLLOW_SUDO:?}" -n "${CHOIR_FOLLOW_SYSTEMCTL:?}" start "$unit" || rc=$?
+if [ "$rc" != 0 ]; then
+  st=$("$CHOIR_FOLLOW_SYSTEMCTL" show -p ExecMainStatus --value "$unit" || true)
+  case "$st" in "" | 0 | *[!0-9]*) ;; *) rc=$st ;; esac
+fi
+"$CHOIR_FOLLOW_SUDO" -n "${CHOIR_FOLLOW_JOURNAL:?}" || true
+exit "$rc"

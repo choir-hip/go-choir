@@ -863,3 +863,37 @@ counting as none; W2's check that no computer runs.
   loss, one second attempt; states are found by a 64-bit hash.
 - The table of 5.2 itself is not checked, only `Next`; B6b's two-VM test must
   force every row of `Next` against the real units.
+
+## As built: B3, the host module and the home fact
+
+Built as `nix/home.nix` (one line, `site = "node-b"`), `nix/choir-host.nix`,
+`scripts/choir-follow-home` (the program, a oneshot unit), `scripts/choir-follow-command`
+(the key's forced command: starts the unit, reads its journal) and the freeze check in
+`scripts/node-b-ci-gate`; `nix/node-b.nix` imports the module and says
+`choirHost.name = "node-b"`. Tests: `scripts/test-host-module-eval.py`,
+`scripts/test-choir-follow-home.sh`, the gate test. Evaluated, never built or run.
+
+- **Node B's system.** With the fact at node-b, `go-choir-b` equals the base's with
+  only the gate script and the role directory's tmpfiles rule added; the guest system
+  and the guest content digest do not move.
+- **The freeze fails closed.** Unfrozen only when the directory is searchable and lists
+  no such name; any other answer refuses, saying it cannot tell. The gate refuses every
+  verb, `receipt` included. `/var/lib/choir-role` is made by this module on both sides;
+  the first handoff file (`site(0)`) is not built here.
+- **The follow program** keeps what Node A's unit does (a unit a switch cannot kill, a
+  bounded build, the restart and the 90 s wait, going back to the system that WAS
+  running, a record of commit and system) and adds the freeze and a convergence rule: a
+  run that finds the running system equal to the build but no record restarts and checks
+  the controller before recording.
+- **Node B as a site** calls its own controller on the tunnel address (its relay owns
+  loopback 8083): the disk sweep and the release retention say so, and the site writes
+  the header form of its token. A check fails if any unit on a site names the loopback
+  controller without naming the URL it should use. Node B's controller port as a site is
+  8093 (recorded in the site's row at enrolment); its own follow builds the repository
+  flake at the commit, which nothing has run.
+- **Node A's edge.** Its blocks are generated from home's route table and held equal to
+  the text Node B's Caddy gets (comments aside); they assume the host's web server is
+  NixOS's Caddy (`choirHost.edge.caddy.enable`, true by default; U2).
+- **Not done here.** `ci.yml`'s two steps still name the hosts directly (they swap in
+  S; the follow step now also matches the new window text); `.github/scripts/node-b-ci-deploy`
+  was not read for assumptions that hold only on Node B.

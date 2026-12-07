@@ -1775,7 +1775,7 @@ jobs:
               echo "::error::Node A did not follow: its switch failed (exit ${rc})"
               exit 1
             fi
-            if grep -q '^follow-home: not between 02:25 and 03:05 UTC' <<<"$out"; then
+            if grep -Eq '^follow-home: (not between|inside the nightly window) 02:25( and|( to)) 03:05 UTC' <<<"$out"; then
               echo "::error::Node A did not follow: it does nothing between 02:25 and 03:05 UTC; it follows the next deploy, or run choir-follow-home on it"
               exit 1
             fi

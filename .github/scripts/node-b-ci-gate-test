@@ -398,10 +398,69 @@ for verb in prebuild deploy; do
   "$gate" --print-plan "$request" >/dev/null || fail "ci.yml ${verb} request does not parse: $request"
 done
 
-# The host wiring (nix/node-b.nix): the key is forced to the gate through
+# The freeze (station B3; planned-home-switch 3.3): while the file exists the
+# gate refuses, and the refusal names the file. A dangling link counts as
+# existing; an absent file does not refuse. Fails if the check is removed, if
+# it tests only regular files, or if the message drops the path.
+tmpf=$(mktemp -d)
+trap 'rm -rf "$tmpf"' EXIT
+"$gate" --test-freeze "$tmpf/freeze" || fail "an absent freeze file refused"
+: >"$tmpf/freeze"
+status=0; out=$("$gate" --test-freeze "$tmpf/freeze" 2>&1) || status=$?
+[ "$status" -eq 2 ] || fail "the freeze file did not refuse with status 2 (status $status)"
+case "$out" in *"$tmpf/freeze"*) ;; *) fail "the freeze refusal does not name the file: $out" ;; esac
+rm -f "$tmpf/freeze"; ln -s /nonexistent "$tmpf/freeze"
+status=0; "$gate" --test-freeze "$tmpf/freeze" >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || fail "a dangling freeze link did not refuse (status $status)"
+# Fail closed: a freeze path whose parent is not a directory is "cannot tell",
+# not "not frozen". Fails if a stat error is read as absence.
+: >"$tmpf/notdir"
+status=0; out=$("$gate" --test-freeze "$tmpf/notdir/freeze" 2>&1) || status=$?
+[ "$status" -eq 2 ] || fail "a freeze path under a non-directory did not refuse (status $status)"
+case "$out" in *"cannot tell"*) ;; *) fail "the unreadable-freeze refusal does not say it cannot tell: $out" ;; esac
+# An ABSENT role directory is the one state that exists before the change that makes
+# it lands (the first deploy runs the old gate, and the directory arrives with its
+# activation): not frozen. A present directory that cannot be searched refuses.
+"$gate" --test-freeze "$tmpf/missing-dir/freeze" >/dev/null 2>&1 || fail "an absent role directory was read as frozen (the first deploy would be refused)"
+mkdir "$tmpf/closed" && chmod 000 "$tmpf/closed"
+status=0; "$gate" --test-freeze "$tmpf/closed/freeze" >/dev/null 2>&1 || status=$?
+chmod 755 "$tmpf/closed"
+[ "$status" -eq 2 ] || fail "a present but unsearchable role directory did not refuse (status $status)"
+ln -s /nonexistent "$tmpf/dangling-dir"
+status=0; "$gate" --test-freeze "$tmpf/dangling-dir/freeze" >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || fail "a dangling role-directory link did not refuse (status $status)"
+# The real run() under a freeze: every verb refuses with status 2 before it does
+# anything, receipt included (it would otherwise print the receipt file).
+: >"$tmpf/frozen"
+for req in "receipt" "$prebuild_ok" "$deploy_ok"; do
+  status=0; out=$("$gate" --test-frozen "$tmpf/frozen" "$req" 2>&1) || status=$?
+  [ "$status" -eq 2 ] || fail "frozen: status $status (want 2) for: $req"
+  case "$out" in *"$tmpf/frozen"*) ;; *) fail "frozen: the refusal does not name the file for: $req ($out)" ;; esac
+done
+
+# The deploy program re-checks the freeze immediately before it activates (the gate
+# checks at entry, then the program builds for minutes). The function is run as
+# written in the program, on a caller's path; it must come before each activation.
+prog="$root/.github/scripts/node-b-ci-deploy"
+fn=$(sed -n '/^  refuse_if_frozen() {/,/^  }/p' "$prog")
+[ -n "$fn" ] || fail "node-b-ci-deploy has no refuse_if_frozen"
+rc_of() { ( eval "$fn"; refuse_if_frozen "$1" >/dev/null 2>&1; echo $? ); }
+[ "$(rc_of "$tmpf/nodir/freeze")" = 0 ] || fail "the deploy program reads an absent role directory as frozen"
+mkdir "$tmpf/rd"; [ "$(rc_of "$tmpf/rd/freeze")" = 0 ] || fail "the deploy program refuses with no freeze file"
+: >"$tmpf/rd/freeze"; [ "$(rc_of "$tmpf/rd/freeze")" = 2 ] || fail "the deploy program ignores the freeze file"
+rm "$tmpf/rd/freeze"; ln -s /nonexistent "$tmpf/rd/freeze"; [ "$(rc_of "$tmpf/rd/freeze")" = 2 ] || fail "the deploy program ignores a dangling freeze link"
+[ "$(rc_of "$tmpf/notdir/freeze")" = 2 ] || fail "the deploy program reads a role path that is not a directory as unfrozen"
+calls=$(grep -n 'refuse_if_frozen || exit' "$prog" | cut -d: -f1 | tr '\n' ' ')
+sw=$(grep -n '      run_switch() {' "$prog" | cut -d: -f1); inst=$(grep -n 'echo "==> Installing selected host service packages"' "$prog" | cut -d: -f1)
+for target in "$sw" "$inst"; do
+  ok=0; for c in $calls; do [ "$c" -lt "$target" ] && [ "$((target - c))" -le 2 ] && ok=1; done
+  [ "$ok" = 1 ] || fail "no freeze re-check immediately before line $target of the deploy program"
+done
+
+# The host wiring (nix/choir-host.nix, the deploy channel of a home): the key is forced to the gate through
 # sudo with the request as one argument after "--", and the gate is the
 # deploy user's only sudo rule.
-nix_file="$root/nix/node-b.nix"
+nix_file="$root/nix/choir-host.nix"
 for pattern in \
   '(builtins.readFile ../scripts/node-b-ci-gate);' \
   'exec /run/wrappers/bin/sudo -n ${ciDeployGate} -- "'"''"'${SSH_ORIGINAL_COMMAND:-}"' \
@@ -409,19 +468,25 @@ for pattern in \
   'users = [ "choir-deploy" ];' \
   'runAs = "root";' \
   'command = "${ciDeployGate}";'; do
-  grep -Fq -- "$pattern" "$nix_file" || fail "nix/node-b.nix lacks: $pattern"
+  grep -Fq -- "$pattern" "$nix_file" || fail "nix/choir-host.nix lacks: $pattern"
 done
-[ "$(grep -c 'command = ' "$nix_file")" -eq 1 ] || fail "nix/node-b.nix has more than one sudo command rule"
+# Three sudo commands in the module: the deploy gate (a home) and, for the
+# follow user (a site), starting its unit and reading its journal.
+[ "$(grep -c 'command = ' "$nix_file")" -eq 3 ] || fail "nix/choir-host.nix has other than three sudo command rules"
+[ "$(grep -c 'users = \[ "choir-deploy" \];' "$nix_file")" -eq 1 ] || fail "choir-deploy is not named in exactly one sudo rule"
+[ "$(grep -c 'command = "${ciDeployGate}"' "$nix_file")" -eq 1 ] || fail "the deploy gate is not exactly one sudo command"
 grep -Eq 'choir-deploy.*(ALL|NOPASSWD: *ALL)' "$nix_file" && fail "choir-deploy has a broad sudo rule"
 
 # Step 3: root no longer accepts the CI key; only choir-deploy does.
-root_keys=$(sed -n '/users\.users\.root\.openssh\.authorizedKeys\.keys = \[/,/\];/p' "$nix_file")
+node_file="$root/nix/node-b.nix"
+root_keys=$(sed -n '/users\.users\.root\.openssh\.authorizedKeys\.keys = \[/,/\];/p' "$node_file")
 [ -n "$root_keys" ] || fail "nix/node-b.nix: root's key list not found"
 grep -Eq 'ciDeployKey|github-actions-deploy' <<<"$root_keys" && fail "root still accepts the CI deploy key"
 [ "$(grep -c 'github-actions-deploy@go-choir' "$nix_file")" -eq 1 ] || fail "the CI key must appear once, in ciDeployKey"
 
 # Step 3 also removes the floor bootstrap activation (re-review F2): no
 # commit at or above step 3 can write the marker, so a lost floor refuses.
-grep -Fq 'ci-gate-floor-bootstrap' "$nix_file" && fail "step 3 keeps the floor bootstrap activation"
+grep -Fq 'github-actions-deploy' "$node_file" && fail "the CI key is written in nix/node-b.nix; it belongs in nix/choir-host.nix"
+grep -Fq 'ci-gate-floor-bootstrap' "$node_file" "$nix_file" && fail "step 3 keeps the floor bootstrap activation"
 
 echo "node-b-ci-gate tests passed"

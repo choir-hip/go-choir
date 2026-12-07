@@ -816,6 +816,13 @@ in
             mv -f "$d/internal-service-token.next" "$d/internal-service-token"
           fi
           chmod 0600 "$d/internal-service-token"
+          # The header form of the same token, which the host's own units send
+          # to this host's controller (disk sweep, release retention) as home's
+          # do: written from the token every start, so a rotated token never
+          # leaves a stale header.
+          printf 'X-Choir-Internal-Token: %s\n' "$(cat "$d/internal-service-token")" > "$d/internal-service-token.header.next"
+          chmod 0600 "$d/internal-service-token.header.next"
+          mv -f "$d/internal-service-token.header.next" "$d/internal-service-token.header"
         '';
       };
     })

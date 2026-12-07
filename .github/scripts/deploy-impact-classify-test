@@ -164,6 +164,19 @@ assert_contains "$ci_gate_output" "deploy_host_os=true"
 assert_contains "$ci_gate_output" "deploy_active_vm_refresh=false"
 assert_contains "$ci_gate_output" "scripts/node-b-ci-gate -> host OS only (the CI deploy gate, builtins.readFile input of nix/node-b.nix)"
 
+# The host module and the home fact (station B3): host OS only, no guest
+# refresh; the follow command is read into the host system; its test is tooling.
+host_module_output="$(run_classifier "nix/home.nix" "nix/choir-host.nix" "scripts/choir-follow-home" "scripts/choir-follow-command")"
+assert_contains "$host_module_output" "deploy_needed=true"
+assert_contains "$host_module_output" "deploy_host_os=true"
+assert_contains "$host_module_output" "deploy_active_vm_refresh=false"
+assert_contains "$host_module_output" "nix/home.nix -> host OS only"
+assert_contains "$host_module_output" "nix/choir-host.nix -> host OS only"
+assert_contains "$host_module_output" "scripts/choir-follow-home -> host OS only"
+assert_contains "$host_module_output" "scripts/choir-follow-command -> host OS only"
+follow_test_output="$(run_classifier "scripts/test-choir-follow-home.sh")"
+assert_contains "$follow_test_output" "deploy_needed=false"
+
 # The gate's on-host probe is operator tooling.
 ci_probe_output="$(run_classifier "scripts/node-b-ci-gate-probe")"
 assert_contains "$ci_probe_output" "deploy_needed=false"

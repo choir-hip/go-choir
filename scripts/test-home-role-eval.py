@@ -227,7 +227,10 @@ check("F16 with role none the same site has no PostgreSQL", nov["pg"] is False a
 
 # ---- F8, F9, F12: the edge against the REAL Caddy text -------------------
 home = ev(PRE + """
-  e = b.extendModules { modules = [ ({ lib, ... }: { choirHome.edge = lib.mkForce "external"; }) ]; };
+  # nix/choir-host.nix (station B3) turns an external edge into the host's own Caddy
+  # blocks; this test is about choir-home.nix, which declares none, so the host says
+  # its web server is not NixOS's Caddy.
+  e = b.extendModules { modules = [ ({ lib, ... }: { choirHome.edge = lib.mkForce "external"; choirHost.edge.caddy.enable = false; }) ]; };
   cd = b.config.services.caddy;
 in {
   caddy = cd.enable; global = cd.globalConfig; gextra = cd.extraConfig; email = cd.email; acmeCA = cd.acmeCA;

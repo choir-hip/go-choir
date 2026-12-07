@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# The follow program: how a host that is not home takes home's release
+# (docs/design/planned-home-switch-2026-12-06.md, 3.3 and 8.3; station B3).
+# It is the behaviour Node A's own follow unit has run since 2026-12-06, made
+# the repository's, with the freeze added.
+#
+# It runs as a systemd oneshot unit (nix/choir-host.nix: restartIfChanged,
+# stopIfChanged and X-StopOnRemoval false, a RuntimeDirectory, a start limit
+# far above the build's). The CI key's forced command only STARTS the unit and
+# reads its journal (scripts/choir-follow-command), so a dropped ssh session or
+# the switch itself cannot kill this program mid-switch, and it can always go
+# back. The program:
+#   1. refuses (exit 2) while the freeze file exists, and when it cannot tell
+#      whether it exists: only "the directory is searchable and holds no such
+#      name" is unfrozen;
+#   2. does nothing inside 02:25 to 03:05 UTC (exit 75);
+#   3. reads home's deployed commit from home's public address (exit 75);
+#   4. keeps ONE durable fact, the last system it VERIFIED (the record: commit and
+#      store path, written only after the full post-switch check), and ONE intent
+#      (the target's path, written before `nix-env --set`, removed with the
+#      record). If there is an intent, or the profile or the running system is not
+#      the verified one, it goes to the verified system first (see THE RULE below);
+#      it never goes forward from a crash state;
+#   5. says "already" only when the record names the commit and the controller is
+#      active and answering;
+#   6. builds under a 14 minute bound into an out-link (the GC root), switches,
+#      restarts the controller and checks it for real (within 90 s every restart
+#      unit is active AND the health route answers, each main process runs a binary
+#      of the build's closure, and 10 s later the same processes are still active
+#      and answering), then writes the record and drops the intent. A failure after
+#      the switch goes back to the verified system and reports whether its
+#      controller came up (exit 1).
+# Exit 75 means nothing was changed and the caller may ask again.
+#
+# What the host supplies (nix/choir-host.nix exports them in the unit):
+#   CHOIR_FOLLOW_HOME_URL   home's public address (the commit is its
+#                           X-Choir-Build-Commit header)
+#   CHOIR_FOLLOW_BUILD      a program: `<commit> <out-link>` builds the system of
+#                           that commit of go-choir and leaves it at out-link
+#   CHOIR_FOLLOW_RESTART    space-separated units restarted after a switch
+#   CHOIR_FOLLOW_STATE      the record file
+#   CHOIR_FOLLOW_HEALTH_URL the controller's own health route
+# A host that does not supply them cannot follow: the program refuses, naming
+# the missing option.
+#
+# `--test` (never as root) is for scripts/test-choir-follow-home.sh: it lets
+# the environment replace the freeze file, the profile, the running system, the
+# store prefix, the out-link, the clock and the waits.
+set -euo pipefail
+
+freeze_file=/var/lib/choir-role/freeze
+profile=/nix/var/nix/profiles/system
+current_system=/run/current-system
+store_prefix=/nix/store/
+out_link=/run/choir-follow-home/result
+build_timeout=14m
+up_wait=90
+stable_wait=10
+proc_root=/proc
+now_hhmm() { date -u +%H%M; }
+
+refuse() { echo "follow-home: refused: $*" >&2; exit 2; }
+again() { echo "follow-home: $*" >&2; exit 75; }
+
+if [ "${1:-}" = "--test" ]; then
+  [ "$(id -u)" -ne 0 ] || refuse "the test mode never runs as root"
+  freeze_file="${CHOIR_FOLLOW_TEST_FREEZE:?}"
+  profile="${CHOIR_FOLLOW_TEST_PROFILE:?}"
+  current_system="${CHOIR_FOLLOW_TEST_CURRENT:?}"
+  store_prefix="${CHOIR_FOLLOW_TEST_STORE:?}"
+  out_link="${CHOIR_FOLLOW_TEST_OUTLINK:?}"
+  up_wait="${CHOIR_FOLLOW_TEST_UP_WAIT:?}"
+  stable_wait="${CHOIR_FOLLOW_TEST_STABLE_WAIT:?}"
+  proc_root="${CHOIR_FOLLOW_TEST_PROC:?}"
+  build_timeout="${CHOIR_FOLLOW_TEST_BUILD_TIMEOUT:-14m}"
+  if [ -n "${CHOIR_FOLLOW_TEST_HHMM:-}" ]; then now_hhmm() { echo "$CHOIR_FOLLOW_TEST_HHMM"; }; fi
+  shift
+else
+  [ "$(id -u)" -eq 0 ] || refuse "the follow program runs as root (a systemd unit)"
+fi
+[ "$#" -eq 0 ] || refuse "the follow program takes no argument"
+
+# 1. The freeze (planned-home-switch 3.3). Fail closed: unfrozen only when the
+# directory is a searchable directory that lists no such name. Checked again
+# immediately before the profile is touched.
+freeze_check() {
+  local dir name listing
+  dir=$(dirname -- "$freeze_file")
+  name=$(basename -- "$freeze_file")
+  if [ -e "$freeze_file" ] || [ -L "$freeze_file" ]; then
+    refuse "the freeze file ${freeze_file} exists; nothing follows until it is removed${1:-}"
+  fi
+  if [ ! -d "$dir" ] || [ ! -x "$dir" ]; then
+    refuse "cannot tell whether the freeze file ${freeze_file} exists (${dir} is not a searchable directory); nothing follows${1:-}"
+  fi
+  listing=$(find "$dir" -mindepth 1 -maxdepth 1 -name "$name" 2>/dev/null) ||
+    refuse "cannot tell whether the freeze file ${freeze_file} exists (listing ${dir} failed); nothing follows${1:-}"
+  [ -z "$listing" ] || refuse "the freeze file ${freeze_file} exists; nothing follows until it is removed${1:-}"
+}
+freeze_check
+
+home_url="${CHOIR_FOLLOW_HOME_URL:-}"
+build="${CHOIR_FOLLOW_BUILD:-}"
+restart="${CHOIR_FOLLOW_RESTART:-}"
+state="${CHOIR_FOLLOW_STATE:-}"
+health_url="${CHOIR_FOLLOW_HEALTH_URL:-}"
+[ -n "$home_url" ] || refuse "CHOIR_FOLLOW_HOME_URL is not set (choirHost.follow.homeUrl)"
+[ -n "$build" ] || refuse "CHOIR_FOLLOW_BUILD is not set (choirHost.follow.build)"
+[ -n "$restart" ] || refuse "CHOIR_FOLLOW_RESTART is empty (choirHost.follow.restartUnits)"
+[ -n "$state" ] || refuse "CHOIR_FOLLOW_STATE is not set"
+[ -n "$health_url" ] || refuse "CHOIR_FOLLOW_HEALTH_URL is not set (choirSeam.vmctlPort)"
+
+# 2. The nightly window.
+hhmm=$(now_hhmm)
+[[ "$hhmm" =~ ^[0-9]{4}$ ]] || again "the clock did not read as HHMM"
+if [ "$((10#$hhmm))" -ge 225 ] && [ "$((10#$hhmm))" -le 305 ]; then
+  again "inside the nightly window 02:25 to 03:05 UTC; nothing done; it follows the next deploy, or start choir-follow-home on the host"
+fi
+
+# 3. Home's deployed commit.
+header=$(curl -fsSI --max-time 30 "$home_url") || again "home's address did not answer"
+want=$(printf '%s\n' "$header" | tr -d '\r' | awk 'tolower($1)=="x-choir-build-commit:"{print $2; exit}')
+[[ "$want" =~ ^[0-9a-f]{40}$ ]] || again "home's commit could not be read"
+
+units_active() {
+  local u
+  for u in $restart; do systemctl is-active -q "$u" || return 1; done
+}
+health_ok() { curl -fsS --max-time 3 "$health_url" >/dev/null 2>&1; }
+main_pids() {
+  local u
+  for u in $restart; do printf '%s ' "$(systemctl show -p MainPID --value "$u")"; done
+}
+# Every unit's main process runs a binary that is part of the system $1 (the
+# restart that has just happened ran this build's controller, not the old one).
+binaries_in() {
+  local pid exe root closure
+  closure=$(nix-store --query --requisites "$1") || return 1
+  for pid in $(main_pids); do
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    exe=$(readlink -f "$proc_root/$pid/exe") || return 1
+    [[ "$exe" == "$store_prefix"* ]] || return 1
+    root="$store_prefix$(printf '%s' "${exe#"$store_prefix"}" | cut -d/ -f1)"
+    printf '%s\n' "$closure" | grep -Fxq -- "$root" || return 1
+  done
+}
+# The controller is up on system $1: within the wait every unit is active and
+# the health route answers; its binaries are $1's; and after the stable wait
+# the same processes are still active and still answering.
+controller_up() {
+  local i first
+  for i in $(seq 1 "$up_wait"); do
+    if units_active && health_ok; then break; fi
+    [ "$i" != "$up_wait" ] || return 1
+    sleep 1
+  done
+  first=$(main_pids)
+  binaries_in "$1" || return 1
+  sleep "$stable_wait"
+  units_active && health_ok && [ "$(main_pids)" = "$first" ]
+}
+restart_all() {
+  local u
+  for u in $restart; do systemctl restart "$u" || return 1; done
+}
+# --------------------------------------------------------------------------
+# THE RULE. One durable fact: the last system this follow VERIFIED (a store path
+# and the commit it was built from): the record, written only after the full
+# post-switch check passes. One more file, the INTENT, is written (the target's
+# store path) before `nix-env --set` and removed only together with a record
+# that verifies a system. On entry, after the freeze check:
+#
+#   an INTENT                 a crash of this program: GO TO THE VERIFIED SYSTEM
+#                             (freeze re-checked immediately before the
+#                             activation), restart, check it, rewrite the record,
+#                             remove the intent. Never forward. With no record
+#                             there is nothing to go to: refuse.
+#   no intent, profile != running   someone switched or set the profile by hand
+#                             without the other: refuse, change nothing, say which.
+#   no intent, profile == running != verified   an operator's switch (`nixos-rebuild
+#                             switch` from the host's own configuration): verify the
+#                             running system with the same check; if it passes it
+#                             becomes the verified system and the ordinary flow
+#                             continues from it; if not, refuse (exit 1) and change
+#                             nothing. An operator's act is never reverted.
+#   no record, no intent      the first run on a host: the running system is
+#                             recorded as verified only after it passes the check
+#                             (one restart allowed).
+#
+#     P=profile R=running V=verified  I=intent       what it is                  action
+#     P=V R=V  no I   steady                                                    ordinary flow
+#     P=V R=V  I      kill after the intent                                     go to V
+#     P!=V R=V I      kill after nix-env --set                                  go to V
+#     P!=V R!=V I     kill after the switch, before the record                  go to V
+#     P=V R!=V I      kill inside a move back                                   go to V
+#     P=R!=V   no I   operator's switch                                         verify R, adopt, ordinary flow (refuse if it fails)
+#     P!=R     no I   a hand profile or a hand switch alone (3 rows)            refuse, nothing changed
+#   The ordinary flow (already / build / switch / verify / record) starts only
+#   from a verified system with no intent.
+# --------------------------------------------------------------------------
+intent_file="$state.intent"
+verified_commit=
+verified_sys=
+if [ -s "$state" ]; then
+  read -r verified_commit verified_sys <"$state" || true
+fi
+has_intent() { [ -e "$intent_file" ] || [ -L "$intent_file" ]; }
+write_record() {   # commit system
+  mkdir -p -- "$(dirname -- "$state")" && printf '%s %s\n' "$1" "$2" >"$state.next" && mv -f "$state.next" "$state"
+}
+record_failed() {
+  echo "follow-home: the record ${state} could not be written (${1}); the system ${2} was not rolled back; the next run goes to the last verified system and tries again" >&2
+  exit 1
+}
+# Move the host to system $1: profile, then switch. The freeze is checked
+# immediately before, every time, going back included.
+activate() {
+  freeze_check " (before an activation; the intent stays and the next run goes to the verified system)"
+  nix-env -p "$profile" --set "$1" || return 1
+  "$1/bin/switch-to-configuration" switch || return 1
+}
+# Go to the verified system, restart, check it, rewrite the record, drop the intent.
+go_verified() {
+  echo "follow-home: $1; going to the verified system ${verified_sys}" >&2
+  [ -n "$verified_sys" ] && [ -x "$verified_sys/bin/switch-to-configuration" ] ||
+    { echo "follow-home: there is no verified system to go to; nothing changed" >&2; exit 1; }
+  activate "$verified_sys" || { echo "follow-home: the move to the verified system failed; the intent stays" >&2; exit 1; }
+  running=$(readlink -f "$current_system") || again "cannot read the running system"
+  restart_all && controller_up "$verified_sys" ||
+    { echo "follow-home: back on the verified system, CONTROLLER NOT UP; the intent stays" >&2; exit 1; }
+  write_record "$verified_commit" "$verified_sys" || record_failed "going back" "$verified_sys"
+  rm -f -- "$intent_file"
+  echo "follow-home: back on the verified system, controller up" >&2
+}
+# A failed switch or a failed check after a switch: go back, and fail.
+back() {
+  go_verified "$1"
+  exit 1
+}
+
+running=$(readlink -f "$current_system") || again "cannot read the running system"
+prof=$(readlink -f "$profile") || again "cannot read the system profile"
+if ! has_intent && [ "$prof" != "$running" ]; then
+  echo "follow-home: refused: the profile is $prof but $running runs, with no intent of this program: someone set the profile or switched by hand without the other; nothing changed" >&2
+  exit 1
+fi
+if [ -z "$verified_sys" ]; then
+  has_intent && { echo "follow-home: an interrupted switch and no verified record ($state): nothing to go back to; an operator must restore the record or the system" >&2; exit 1; }
+  # The first run on a host: the running system is verified by the same check.
+  { controller_up "$running" || { restart_all && controller_up "$running"; }; } ||
+    { echo "follow-home: no verified system and the running system does not pass the controller check; nothing changed" >&2; exit 1; }
+  write_record - "$running" || record_failed "first run" "$running"
+  verified_commit=-
+  verified_sys=$running
+fi
+if has_intent; then
+  go_verified "an interrupted switch (intent $(cat "$intent_file" 2>/dev/null || echo unreadable))"
+elif [ "$running" != "$verified_sys" ]; then
+  # An operator's switch (profile == running): adopt it if it passes, never revert it.
+  echo "follow-home: the host runs $running, not the verified $verified_sys, and the profile agrees: an operator's switch; verifying it" >&2
+  controller_up "$running" ||
+    { echo "follow-home: refused: the operator's system $running does not pass the controller check; nothing changed" >&2; exit 1; }
+  write_record - "$running" || record_failed "operator's switch" "$running"
+  verified_commit=-
+  verified_sys=$running
+fi
+running=$verified_sys
+
+# Already: the verified record names this commit, and the controller is active
+# and answering (a controller that died after the record is repaired, not trusted).
+if [ "$verified_commit" = "$want" ]; then
+  if units_active && health_ok; then
+    echo "follow-home: result on $want (already)"
+    exit 0
+  fi
+  echo "follow-home: the record names this build but the controller is not answering: converging" >&2
+fi
+echo "follow-home: home is on $want; the verified record is ${verified_commit:-none}: building"
+
+# The build, bounded, into a GC root.
+mkdir -p "$(dirname -- "$out_link")"
+rm -f -- "$out_link"
+timeout "$build_timeout" "$build" "$want" "$out_link" ||
+  again "the build of $want failed or took over $build_timeout; nothing changed"
+built=$(readlink -f "$out_link") || again "the build left no out-link"
+[[ "$built" == "$store_prefix"* ]] && [[ "$built" != *[[:space:]]* ]] || again "the build left no store path"
+[ -x "$built/bin/switch-to-configuration" ] || again "the build has no bin/switch-to-configuration; nothing changed"
+
+# Switch if different; then, either way, make the controller run this build.
+how=restarted
+# A freeze set while the build ran stops the switch with nothing changed.
+freeze_check " (set during the build; nothing changed)"
+if [ "$built" != "$running" ]; then
+  # The intent first: a kill from here until the record is written goes back.
+  { printf '%s\n' "$built" >"$intent_file.next" && mv -f "$intent_file.next" "$intent_file"; } ||
+    again "cannot write the intent ${intent_file}; nothing changed"
+  nix-env -p "$profile" --set "$built" || { rm -f -- "$intent_file"; again "cannot set the system profile; nothing changed"; }
+  "$built/bin/switch-to-configuration" switch || back "the switch to the new system failed"
+  how=switched
+fi
+restart_all || { [ "$how" = switched ] && back "the controller did not restart on the new system"; echo "follow-home: the controller did not restart" >&2; exit 1; }
+if ! controller_up "$built"; then
+  [ "$how" = switched ] && back "the controller did not come up and stay up on the new system (active, answering, this build, ${stable_wait} s later)"
+  echo "follow-home: the controller did not come up and stay up" >&2
+  exit 1
+fi
+if [ "$(readlink -f "$current_system")" != "$built" ]; then
+  [ "$how" = switched ] && back "the running system is not the new build after the switch"
+  echo "follow-home: the running system is not the build" >&2
+  exit 1
+fi
+
+# The record, last, then the intent goes. A failed write is loud and leaves the
+# intent: the next run goes to the last verified system and tries again.
+write_record "$want" "$built" || record_failed "after the switch" "$built"
+rm -f -- "$intent_file"
+echo "follow-home: result on $want ($how)"
