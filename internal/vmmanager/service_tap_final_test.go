@@ -375,3 +375,39 @@ func TestMangleForwardMatcherIsServiceOnly(t *testing.T) {
 		t.Fatalf("the vanished service's drops stayed:\n%s", got)
 	}
 }
+
+// An unreadable state directory is "a service may exist", never "none": with a
+// failed link listing Start fails; with both listings fine and no service tap
+// seen it starts (with the warning).
+func TestUnreadableStateDirectoryIsServiceEvidenceOnlyWithAFailedLinkListing(t *testing.T) {
+	setup := func() *svcFixture {
+		f := newSvcFixture(t)
+		f.mgr.cfg.StateDir = f.state + "/a-file"
+		if err := os.WriteFile(f.mgr.cfg.StateDir, []byte("x"), 0o600); err != nil { // ReadDir: ENOTDIR
+			t.Fatal(err)
+		}
+		f.ip.links[tapNameForVMID(vmC1)] = "10.200.8.1/30"
+		return f
+	}
+	f := setup()
+	orig := f.mgr.hostNet.ip
+	f.mgr.hostNet.ip = func(args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "-o" && args[1] == "link" {
+			return nil, os.ErrPermission
+		}
+		return orig(args...)
+	}
+	err := f.mgr.Start()
+	if err == nil {
+		f.mgr.StopHealthChecks()
+		t.Fatal("an unreadable state directory with a failed link listing was read as no service")
+	}
+	if strings.Contains(err.Error(), "(0 service") {
+		t.Fatalf("the message claims zero taps: %v", err)
+	}
+	g := setup()
+	if err := g.mgr.Start(); err != nil {
+		t.Fatalf("an unreadable state directory with working listings and no service tap stopped Start: %v", err)
+	}
+	g.mgr.StopHealthChecks()
+}

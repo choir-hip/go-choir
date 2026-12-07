@@ -354,8 +354,9 @@ type hostNet struct {
 // There is no claim for a computer: a live tap that is not a service's keeps
 // the start-up seeding it always had (service_tap.go, the rule).
 type tapClaims struct {
-	stateDir string                  // the state directory the claims were read from (for error text)
-	service  map[string]serviceClaim // a service's tap: its record's port (0: closed) and reach
+	stateDir   string                  // the state directory the claims were read from (for error text)
+	unreadable bool                    // the state directory exists and could not be read: a service may exist
+	service    map[string]serviceClaim // a service's tap: its record's port (0: closed) and reach
 }
 
 func newSystemHostNet() *hostNet {
@@ -757,9 +758,10 @@ func (h *hostNet) reconcileAtStart() error {
 			errs = append(errs, h.claimedErr(len(serviceTaps), "mangle forward sweep", sweepErr))
 		}
 	}
-	if linksErr != nil && len(serviceTaps) > 0 {
+	if linksErr != nil && (len(serviceTaps) > 0 || (h.claims != nil && h.claims.unreadable)) {
 		// Start fails only when a service tap may exist and cannot be proven
-		// closed: a service state directory exists (its tap is assumed), or the
+		// closed: a service state directory exists (its tap is assumed), the
+		// state directory could not be read (so none can be ruled out), or the
 		// address listing shows a service-named tap. With neither, a failed link
 		// listing is main's warning (logged above) and computers start as on main.
 		errs = append(errs, h.claimedErr(len(serviceTaps), "cannot list the host's links", linksErr))
@@ -885,6 +887,14 @@ func (h *hostNet) closeServiceTapsLocked(serviceTaps map[string]bool) []error {
 // claimedErr is an error raised because service taps are known (a service
 // state directory, or seen by a listing): it says how many.
 func (h *hostNet) claimedErr(n int, what string, err error) error {
+	if n == 0 {
+		// Only the unreadable state directory gets here: no count is known.
+		what += " (the state directory could not be read: a service tap may exist)"
+		if err == nil {
+			return errors.New(what)
+		}
+		return fmt.Errorf("%s: %w", what, err)
+	}
 	if err == nil {
 		return fmt.Errorf("%s (%d service tap(s) known)", what, n)
 	}

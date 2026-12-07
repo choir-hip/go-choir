@@ -1145,6 +1145,7 @@ func (m *Manager) reconcileServiceTapIsolation(vmID, hostURL string) error {
 	// (the service is not running under this build's rules), or this fails
 	// closed; it is never left as a computer's.
 	if err := h.removeLegacyTapIfPresent(computerFormTapName(vmID)); err != nil {
+		_ = h.totalCloseServiceTap(computerFormTapName(vmID)) // the interface that would not go, too
 		return failClosed(fmt.Errorf("old-form tap of %s: %w", vmID, err))
 	}
 	hostPort, ok := m.hostPortFromHostURL(hostURL)

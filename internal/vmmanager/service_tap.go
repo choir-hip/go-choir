@@ -266,6 +266,7 @@ func (m *Manager) tapClaimsFromState() *tapClaims {
 	if err != nil {
 		if !os.IsNotExist(err) {
 			log.Printf("vmmanager: warning: cannot read the state directory %s: no service gets a policy from a record; every service tap is closed totally: %v", m.cfg.StateDir, err)
+			c.unreadable = true // not "no service": a failed link listing then fails Start
 		}
 		return c
 	}
