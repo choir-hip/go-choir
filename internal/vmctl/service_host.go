@@ -248,20 +248,30 @@ func (h *HostController) serviceRecordLocked(id, vmID, name string) (*siteVMReco
 	if rec == nil {
 		return nil, nil
 	}
+	if why := serviceRecordProblem(id, vmID, name, rec); why != "" {
+		log.Printf("vmctl: host %s: the record of VM %q: %s", h.siteLabel(), clipID(vmID), why)
+		return nil, sc.Refuse(sc.CodeWrongKind, "the record of this VM is inconsistent: it fails closed")
+	}
+	return rec, nil
+}
+
+// serviceRecordProblem is the one test of whether a record is a consistent
+// service record of service `name` (principal id, VM id vmID): "" when it is,
+// else why not. serviceRecordLocked and ServiceTraces both call it, so the
+// writer and the home-role start guard cannot disagree about it.
+func serviceRecordProblem(id, vmID, name string, rec *siteVMRecord) string {
 	kind, err := recordKind(vmID, rec)
 	switch {
 	case err != nil:
-		log.Printf("vmctl: host %s: the record of VM %q is inconsistent (%v): every operation on it is refused", h.siteLabel(), clipID(vmID), err)
+		return fmt.Sprintf("inconsistent (%v)", err)
 	case kind != sc.KindService:
-		log.Printf("vmctl: host %s: VM %q is a %s, not a service", h.siteLabel(), clipID(vmID), kind)
+		return fmt.Sprintf("a %s, not a service", kind)
 	case rec.ComputerID != id || rec.Service == nil || rec.Service.Launch.Name != name || rec.Service.Digest != rec.Service.Launch.Digest():
-		log.Printf("vmctl: host %s: the service record of VM %q does not describe its launch", h.siteLabel(), clipID(vmID))
+		return "it does not describe its launch"
 	case rec.Phase != sc.PhaseStarting && rec.Phase != sc.PhaseRunning && rec.Phase != sc.PhaseStopped:
-		log.Printf("vmctl: host %s: the service record of VM %q has phase %q", h.siteLabel(), clipID(vmID), clipID(rec.Phase))
-	default:
-		return rec, nil
+		return fmt.Sprintf("it has phase %q", clipID(rec.Phase))
 	}
-	return nil, sc.Refuse(sc.CodeWrongKind, "the record of this VM is inconsistent: it fails closed")
+	return ""
 }
 
 // serviceLive reads the liveness of a service: the manager tracks it as up and
@@ -920,8 +930,8 @@ func (h *HostController) reconcileServices() []string {
 	svch, _ := host.(ServiceHost)
 	for _, vmID := range ids {
 		rec := recs[vmID]
-		kind, kerr := recordKind(vmID, &rec)
-		if kerr != nil || kind != sc.KindService || rec.Service == nil || rec.Service.Launch.Name == "" || vmID != sc.ServiceVMPrefix+rec.Service.Launch.Name || rec.Service.Digest != rec.Service.Launch.Digest() || rec.ComputerID != sc.ServiceIDPrefix+rec.Service.Launch.Name {
+		if rec.Service == nil || rec.Service.Launch.Name == "" ||
+			serviceRecordProblem(sc.ServiceIDPrefix+rec.Service.Launch.Name, vmID, rec.Service.Launch.Name, &rec) != "" {
 			out = append(out, fmt.Sprintf("service VM %s has a record that does not describe a service launch: left alone, unproven, every operation on it refused", clipID(vmID)))
 			continue
 		}

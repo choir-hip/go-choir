@@ -292,9 +292,75 @@ IMAGE_ERR=""
 IMAGED_EXCLUDES=()
 select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMAGED_EXCLUDES
   IMAGES=(); IMAGE_MISSING=(); IMAGE_ERR=""; IMAGED_EXCLUDES=()
-  local src c vm found vms
+  local src c vm found vms sf svc bad rc
+  # A service VM's disk is a cache and is never backed up (service VM plan
+  # F16). The rule is ASYMMETRIC: backing up a cache only wastes space, skipping
+  # a computer loses data. So an image is skipped only for a COHERENT service
+  # record (kind service, vm_id == key == service-<name>, computer_id ==
+  # service:<name>), for a null record under a "service-" key, or for a
+  # "service-" directory name (no computer can have one). Everything else that
+  # looks like a service (a record of any other shape, a service VM id or
+  # principal under a different key, a vms that is not an object, a file that is
+  # not one JSON object, an unreadable file, no jq) is an ERROR that names it and
+  # fails the run in both branches with nothing selected. And no VM id that
+  # ownerships.json names as a computer is ever skipped: that too is an error.
+  # (This is the shell's own, simpler rule; the home guard's is vmctl.ServiceTraces.)
+  SERVICE_VMS=""; OWNED_VMS=""; local TAB; TAB="$(printf '\t')"
+  select_fail() { # message
+    IMAGES=(); IMAGE_ERR="$1; no guest image selected"
+    for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
+    return 1
+  }
+  for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json" "$RECORDS/ownerships.json"; do
+    [ -e "$sf" ] || continue
+    command -v jq >/dev/null 2>&1 || { select_fail "jq is not on PATH, so $sf cannot be read"; return 1; }
+  done
+  for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json"; do
+    [ -e "$sf" ] || continue
+    if ! svc="$(jq -rs 'def lc: ascii_downcase;
+      if length != 1 or (.[0] | type) != "object" then error("not one JSON object")
+      elif (.[0].vms != null and (.[0].vms | type) != "object") then error("vms is not an object")
+      elif ((.[0].vms // {}) | to_entries | any(.value != null and (.value | type) != "object")) then error("a record is not an object")
+      else (.[0].vms // {}) | to_entries[]
+        | . as $e | ($e.key) as $k | ($e.value) as $v
+        | if $v == null then (if ($k | lc | startswith("service-")) then "S\t" + $k else empty end)
+          elif ($v.kind == "service" and $v.vm_id == $k and ($k | startswith("service-")) and ($k | length) > 8
+                and $v.computer_id == ("service:" + ($k | ltrimstr("service-")))) then "S\t" + $k
+          elif (($k | lc | startswith("service-")) or (($v.kind // "") | lc) == "service"
+                or (($v.vm_id // "") | lc | startswith("service-")) or (($v.computer_id // "") | lc | startswith("service:"))) then "B\t" + $k
+          else empty end
+      end' "$sf" 2>/dev/null)"; then
+      select_fail "$sf is unreadable or not a host state"; return 1
+    fi
+    bad="$(printf '%s\n' "$svc" | sed -n "s/^B${TAB}//p" | head -1)"
+    if [ -n "$bad" ]; then
+      select_fail "$sf holds a service record that is not coherent (key '$bad'): it would hide a disk"; return 1
+    fi
+    SERVICE_VMS="$SERVICE_VMS
+$(printf '%s\n' "$svc" | sed -n "s/^S${TAB}//p")"
+  done
+  if [ -e "$RECORDS/ownerships.json" ]; then
+    if ! OWNED_VMS="$(jq -r '.ownerships[]? | .vm_id // empty' "$RECORDS/ownerships.json" 2>/dev/null)"; then
+      if [ -z "$IMAGE_COMPUTERS" ]; then select_fail "$RECORDS/ownerships.json is unreadable"; return 1; fi
+      # a named run reports it below, as before
+      OWNED_VMS=""
+    fi
+  fi
+  is_service_vm() { # a VM id: skip it? 0 yes. An owned computer is never skipped (returns 2).
+    local hit=1
+    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in service-*) hit=0 ;; esac
+    [ "$hit" = 0 ] || { printf '%s\n' "$SERVICE_VMS" | grep -Fxq -- "$1" && hit=0; }
+    if [ "$hit" = 0 ] && printf '%s\n' "$OWNED_VMS" | grep -Fxq -- "$1"; then return 2; fi
+    return "$hit"
+  }
   if [ -z "$IMAGE_COMPUTERS" ]; then
-    for src in "$VM_STATE"/*/data.img; do [ -f "$src" ] && IMAGES+=("$src"); done
+    for src in "$VM_STATE"/*/data.img; do
+      vm="$(basename "$(dirname "$src")")"
+      is_service_vm "$vm"; rc=$?
+      [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
+      [ "$rc" != 0 ] || continue
+      [ -f "$src" ] && IMAGES+=("$src")
+    done
     return 0
   fi
   if ! vms="$(jq -r '.ownerships[] | [.computer_id, .vm_id] | @tsv' "$RECORDS/ownerships.json" 2>/dev/null)"; then
@@ -307,6 +373,9 @@ select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMA
     while IFS=$'\t' read -r cid vm; do
       [ "$cid" = "$c" ] || continue
       case "$vm" in ""|*/*|.*) continue ;; esac
+      is_service_vm "$vm"; rc=$?
+      [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
+      [ "$rc" != 0 ] || continue
       [ -f "$VM_STATE/$vm/data.img" ] && { IMAGES+=("$VM_STATE/$vm/data.img"); found=1; }
     done <<<"$vms"
     if [ "$found" = 1 ]; then
@@ -518,7 +587,7 @@ stage() {
   rm -rf "$STAGING/vm-images"; install -d -m 0700 "$STAGING/vm-images"
   if ! select_images; then
     [ -n "$IMAGE_ERR" ] && err "$IMAGE_ERR"
-    err "guest image missing for: ${IMAGE_MISSING[*]}"; ok=1
+    err "guest images not selected${IMAGE_MISSING[*]:+; missing for: ${IMAGE_MISSING[*]}}"; ok=1
   fi
   for src in "${IMAGES[@]}"; do
     local id; id="$(basename "$(dirname "$src")")"

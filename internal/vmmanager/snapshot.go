@@ -962,6 +962,9 @@ func (m *Manager) sweepSnapshotRoot(root string, keep func(vmID string) bool) []
 			continue // files and symlinks
 		}
 		vmID := entry.Name()
+		if serviceLikeDirName(vmID) {
+			continue // a service never takes a snapshot (service_launch.go: no API socket), so no site cleans one; a service directory is no computer's and no sweep touches it (S5b1)
+		}
 		committed, partial := snapshotDirIn(root, vmID), snapshotPartialDirIn(root, vmID)
 		hasCommitted, hasPartial := isDir(committed), isDir(partial)
 		if !hasCommitted && !hasPartial {
