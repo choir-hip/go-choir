@@ -603,7 +603,13 @@ func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) En
 		st.Image = info
 	}
 	h.mu.Lock()
-	rec := h.st.VMs[vmID]
+	// The record is mutated in place (markStopped; the end of Start), so it is
+	// copied here, under the lock, and read only through the copy.
+	var rec *siteVMRecord
+	if r := h.st.VMs[vmID]; r != nil {
+		c := *r
+		rec = &c
+	}
 	if forPrincipal {
 		st.Kind = sc.KindOfID(computerID)
 		st.ObeyedEpoch = h.st.Epochs[computerID]

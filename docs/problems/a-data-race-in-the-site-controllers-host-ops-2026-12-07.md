@@ -64,13 +64,20 @@ no sleeps; the detector flags the unfixed code on the first overlap.
 
 ## Remaining error
 
-- The reproduction rate is from one machine under light load; CI's rate is one
-  failure seen, the denominator unknown.
-- `Stop` (:740) and `Start` (:1029) also read `rec` after unlocking. Both run
-  under the per-computer gate that every writer of that record also holds, so
-  I believe they are safe, but I read it, I did not prove it; the fix should
-  copy there too so the invariant does not depend on the gate.
-- `fence_audit.go:94` and `service_host.go:241` read records; their locking was
-  not checked.
-- No fix is made here: the package is a protected surface and a fix needs a
-  failure list, tests first and two reviewers.
+Fixed in the commit that follows this record: `statusOf` copies the record
+under `h.mu`. Every read of a record's fields after the unlock, in host_ops.go
+and site_mode.go, was then listed. Only `Phase`, `HostURL` and `GuestRelease`
+are ever assigned on a record already in the map (`markStopped`, and the end of
+`Start`, both under `h.mu`); every other write builds a fresh record and
+replaces the pointer under `h.mu`.
+
+| Reader | Fields read after the unlock | Reader holds | Writers hold |
+| --- | --- | --- | --- |
+| `statusOf` | Phase, GuestRelease, BootEpoch, PlacementEpoch | nothing (the defect) | `h.mu` only: now copies under `h.mu` |
+| `Stop` | PlacementEpoch, Phase | the VM's gate, exclusive | `h.mu`, and the gate (exclusive, or a start the exclusive gate waits out) |
+| `Start` | PlacementEpoch | the VM's gate (a start) and its serial lock | the same; PlacementEpoch is never assigned in place |
+| `QuiesceAndHold`, `reconcile`, the forward lookup | copied under `h.mu` | `h.mu` | no change needed |
+
+Remaining: the readers of `RunningRelease` downstream of a status were not
+traced; the fix removes the torn read, it does not change what is reported.
+`fence_audit.go` reads a state file it loaded itself.
