@@ -6,7 +6,11 @@ kind: landing
 p: 0.55
 settle_by: 2026-12-07T13:00Z
 evidence_source: the lane run of lane/train-3; the lander's log; main's CI run and the staging deploy; staging's build commit; Node A's follow line; a publication on the public front route dated after the deploy
-status: open
+status: settled
+settled: 2026-12-07T10:35Z
+outcome: false
+evidence: false by its own terms - the lander's first attempt (09:12 UTC) set the lane aside at the suites step, 54 minutes in, nothing pushed - both of its CI runs (47787679941, 47793019535) failed on tests the train does not touch, an intermittent placement test in internal/proxy that came in with the second train (its fixture closed the front server before the guests whose hooks refresh through it; reproduced locally under the race detector, fixed in the train as c56b8eb78) and a phone shared-code store test that timed out at 5 s on a slow runner. The train is unchanged apart from that test fix and is being landed again.
+brier: 0.303
 ---
 
 The third train (the host module and the home fact, the service VM proof
