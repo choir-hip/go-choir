@@ -1,0 +1,1 @@
+{"schema": 1, "tcp": {"203.0.113.9:443": false, "2001:db8::9:443": false, "10.77.0.9:8080": true}, "gw": {"8083": false}, "dns": {"example.com": false}}

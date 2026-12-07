@@ -1,0 +1,3 @@
+#!/bin/sh
+# fake curl for scripts/proofs/service-vm.sh --selftest: the public health headers
+printf 'HTTP/2 200\r\nx-choir-build-commit: abc1234def5678\r\nx-choir-build-service: proxy\r\n\r\n'

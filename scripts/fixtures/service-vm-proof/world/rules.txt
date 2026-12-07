@@ -1,0 +1,3 @@
+-A FORWARD -i vm-ifwzuy5rmuwh -d 10.77.0.1/32 -p tcp --dport 8085 -j DROP
+-A FORWARD -o vm-ifwzuy5rmuwh -s 10.77.0.1/32 -j ACCEPT
+-A FORWARD -i vm-ifwzuy5rmuwh -j DROP

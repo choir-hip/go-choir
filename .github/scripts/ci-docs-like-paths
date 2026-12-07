@@ -80,6 +80,8 @@ ci_deploy_script_path() {
     scripts/gates|scripts/gates-ci-exemptions.txt) return 0 ;;
     # Run by scripts/test-status-scripts.sh, which scripts/gates runs.
     scripts/status-hourly|scripts/status-paper-usage|scripts/status-storage) return 0 ;;
+    # Run (--selftest) by scripts/gates, with fixtures under scripts/fixtures/service-vm-proof.
+    scripts/proofs/service-vm.sh) return 0 ;;
     # Run by scripts/selftest-e1, which scripts/gates runs.
     scripts/e1) return 0 ;;
     # Run (the installer: read) by scripts/selftest-drive-backup-sync, which scripts/gates runs.
