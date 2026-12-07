@@ -340,3 +340,57 @@ func TestLoneHomeRootUnmove(t *testing.T) {
 		}
 	}
 }
+
+// the cut commit: root 1 relaid and pending at N+1, root 2 still moving at N. Settle writes the root that is behind
+// first (root 2), so no cut leaves a settled root beside a root that is still moving, and the gate is false until
+// the last rename.
+func TestGateDuringSettleFromTheCutCommit(t *testing.T) {
+	for _, moving := range []File{wqFile(StateMoving, true), wqFile(StateMoving, false)} {
+		pend := wqFile(StateRelaid, true)
+		setup := func() *MemFS {
+			m := NewMemFS()
+			swPut(t, m, swPaths().Root1, pend, 8)
+			swPut(t, m, swPaths().Root2, moving, 7)
+			swPut(t, m, probeThird, wqFile(StateMoving, false), 5)
+			return m
+		}
+		ref := setup()
+		if _, err := Settle(swStore(ref), tl, swFacts(), "5151515a-0000-4000-8000-0000000000a1"); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := ref.Get(swPaths().Root1)
+		reached := map[string]bool{}
+		swSweep(t, "settle from the cut commit", setup, func(s *Store) error {
+			_, err := Settle(s, tl, swFacts(), "5151515a-0000-4000-8000-0000000000a1")
+			return err
+		}, func(where string, post *MemFS) {
+			r := swStore(post).Read()
+			g, why := r.Gate()
+			b1, _ := post.Get(swPaths().Root1)
+			b2, _ := post.Get(swPaths().Root2)
+			f1, _, s1, _ := Decode(b1)
+			f2, _, s2, _ := Decode(b2)
+			settled := func(f File, st CopyState) bool { return st == CopyWhole && f.State == StateRelaid && !f.C3Pending }
+			whole := func(st CopyState) bool { return st == CopyWhole }
+			// a settled root beside a root still moving is never reached
+			if (settled(f1, s1) && whole(s2) && f2.State == StateMoving) || (settled(f2, s2) && whole(s1) && f1.State == StateMoving) {
+				reached["settled beside moving"] = true
+				if g {
+					t.Errorf("%s: gate true: %s", where, why)
+				}
+			}
+			if settled(f2, s2) && !settled(f1, s1) {
+				reached["root 2 settled first"] = true
+			}
+			if g && !(bytes.Equal(b1, want) && bytes.Equal(b2, want)) {
+				t.Errorf("%s: gate true before the last rename", where)
+			}
+			if !g && bytes.Equal(b1, want) && bytes.Equal(b2, want) {
+				t.Errorf("%s: gate false after both roots are final (%s)", where, why)
+			}
+		})
+		if reached["settled beside moving"] {
+			t.Error("a cut leaves a settled root beside a root that is still moving")
+		}
+	}
+}

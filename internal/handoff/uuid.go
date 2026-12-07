@@ -16,8 +16,9 @@ func FormatUUID(b [16]byte) string {
 }
 
 // CanonUUID accepts 32 hex digits with or without the dashes in their places, in any case, and returns the
-// canonical spelling; anything else is not a uuid.
+// canonical spelling; one trailing newline is trimmed; the all-zero uuid and anything else is not a uuid.
 func CanonUUID(s string) (string, bool) {
+	s = strings.TrimSuffix(s, "\n") // one trailing newline (the output of a command) is not part of the uuid
 	d := s
 	if len(s) == 36 {
 		if s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
@@ -34,6 +35,9 @@ func CanonUUID(s string) (string, bool) {
 	}
 	var a [16]byte
 	copy(a[:], b)
+	if a == ([16]byte{}) {
+		return "", false // the all-zero uuid names nothing: a subvolume that was never given one
+	}
 	return FormatUUID(a), true
 }
 

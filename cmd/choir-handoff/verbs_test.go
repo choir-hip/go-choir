@@ -402,3 +402,71 @@ func TestStatusJSONReportsItsRoots(t *testing.T) {
 		}
 	}
 }
+
+// the state place the flag or the variable names reaches the facts of every verb and repair (it is not dropped or overwritten)
+func TestStatePlaceReachesTheFacts(t *testing.T) {
+	e := newEnv(t)
+	var seen []string
+	d := deps{fs: handoff.OSFS{}, facts: func(w, place, r string, roots handoff.Roots) handoff.Facts {
+		if place != "" {
+			roots.StatePlace = place
+		}
+		seen = append(seen, roots.StatePlace)
+		return facts{subvol: true, points: true, inplace: true}
+	}}
+	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
+	t.Setenv("CHOIR_HANDOFF_STATE_PLACE", "/env/place")
+	do(t, d, e.vargs(0, "claim-check", e.state))
+	if len(seen) != 1 || seen[0] != "/env/place" {
+		t.Fatalf("a verb: %v", seen)
+	}
+	seen = nil
+	do(t, d, e.vargs(0, "restore-handoff", "--w-path", "/w"))
+	if len(seen) != 1 || seen[0] != "/env/place" {
+		t.Fatalf("restore-handoff from the variable: %v", seen)
+	}
+	seen = nil
+	do(t, d, e.vargs(0, "restore-handoff", "--w-path", "/w", "--state-place", "/flag/place"))
+	if len(seen) != 1 || seen[0] != "/flag/place" {
+		t.Fatalf("restore-handoff from the flag: %v", seen)
+	}
+	seen = nil
+	do(t, d, e.vargs(0, "--state-place", "/before/place", "claim-check", e.state))
+	if len(seen) != 1 || seen[0] != "/before/place" {
+		t.Fatalf("a flag before the verb: %v", seen)
+	}
+}
+
+// a run whose places differ from the defaults says so on stderr, once, and refuses nothing; the defaults say nothing
+func TestMutatingVerbsAnnounceTheirRoots(t *testing.T) {
+	e := newEnv(t)
+	d := testDeps(verbFacts(e))
+	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
+	fd, release := e.heldLock(t)
+	defer release()
+	in := filepath.Join(t.TempDir(), "m0.json")
+	os.WriteFile(in, []byte(`{"aside_id":"a1","names":["tree|x|/x"],"s0_id":"s0","s1_id":"s1","s2_id":"s2","w_path":"/w","wb_path":"/wb","wt_id":"wt","pg_run":"/pg"}`), 0o644)
+	code, _, errs := do(t, d, e.vargs(fd, "move-begin", in))
+	// the role dir of this env is not the default: the verb says so, and only that
+	if code != 0 || strings.Count(errs, "roots differ from the defaults") != 1 || strings.Contains(errs, "go_choir=") || strings.Contains(errs, "w_path=") {
+		t.Fatalf("one place differs: %d %s", code, errs)
+	}
+	code, _, errs = do(t, d, e.vargs(fd, "unmove-begin"))
+	if code != 0 || strings.Count(errs, "roots differ from the defaults") != 1 || !strings.Contains(errs, "role_dir="+e.role) {
+		t.Fatalf("%d %s", code, errs)
+	}
+	t.Setenv("CHOIR_HANDOFF_GO_CHOIR", "/x/gc")
+	t.Setenv("CHOIR_HANDOFF_W_PATH", "/x/w")
+	_, _, errs = do(t, d, e.vargs(fd, "unmove-end"))
+	if !strings.Contains(errs, "go_choir=/x/gc") || !strings.Contains(errs, "w_path=/x/w") {
+		t.Fatalf("%s", errs)
+	}
+	// status --json reports w_path and role_dir
+	_, out, _ := do(t, d, e.vargs(0, "status", "--json"))
+	var m map[string]any
+	json.Unmarshal([]byte(out), &m)
+	r := m["roots"].(map[string]any)
+	if r["w_path"] != "/x/w" || r["role_dir"] != e.role {
+		t.Errorf("roots: %v", r)
+	}
+}

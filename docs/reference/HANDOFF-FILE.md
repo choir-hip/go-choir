@@ -310,6 +310,13 @@ file on disk holding the 32-digit spelling reads as the same identity. A refusal
 (`go_choir`, `pgdata`, `state_place`, `mountinfo`): the places this run reads, so a caller can assert that tool and
 program are on one tree.
 
+The host's repair alert is driven by `status --require-healthy`, never by the gate: a lone root in a finished state
+gates true, and must still alert. `status --json` `roots` also carries `w_path` and `role_dir`; a mutating verb or
+repair prints one line on stderr naming every place that differs from its default (it refuses nothing). The
+all-zero uuid is refused like any non-uuid, and one trailing newline is trimmed before a uuid is read. A settle from
+a cut commit writes the root that is behind first, so no cut leaves a settled root beside one still `moving`, and the
+gate (neither readable root pending) is false until settle's last rename (tested: `TestGateDuringSettleFromTheCutCommit`).
+
 ## When a repair refuses `unreadable-copy`
 
 A root copy is torn and its bytes could not even be read, so the repair keeps nothing aside and replaces nothing.

@@ -96,7 +96,9 @@ func defaultDeps() deps {
 	return deps{
 		fs: handoff.OSFS{},
 		facts: func(wPath, statePlace, roleDir string, roots handoff.Roots) handoff.Facts {
-			roots.StatePlace = statePlace
+			if statePlace != "" {
+				roots.StatePlace = statePlace
+			}
 			f := handoff.NewSystemFacts(roots)
 			f.WPath, f.RoleDir = wPath, roleDir
 			return f
@@ -118,7 +120,7 @@ type common struct {
 }
 
 func (c *common) roots() handoff.Roots {
-	return handoff.Roots{GoChoir: c.goChoir, PGData: c.pgData, MountInfo: c.mountInfo}
+	return handoff.Roots{GoChoir: c.goChoir, PGData: c.pgData, StatePlace: c.statePlace, MountInfo: c.mountInfo}
 }
 
 func envOr(name, def string) string {
@@ -323,6 +325,7 @@ func runVerb(verb string, args []string, c common, stdout, stderr io.Writer, d d
 		fmt.Fprintf(stderr, "choir-handoff %s: refused (no-lock): a write names the descriptor of the host lock the caller holds: --lock-held FD\n", verb)
 		return refusalCodes[handoff.ReasonNoLock]
 	}
+	announceRoots(stderr, c, c.wPath)
 	lock, err := handoff.LockFromDescriptor(c.lockHeld, c.lockFile)
 	if err != nil {
 		return finish(err, stdout, stderr, verb, nil)
@@ -399,6 +402,29 @@ type rootsJSON struct {
 	PGData     string `json:"pgdata"`
 	StatePlace string `json:"state_place"`
 	MountInfo  string `json:"mountinfo"`
+	WPath      string `json:"w_path"`
+	RoleDir    string `json:"role_dir"`
+}
+
+// announceRoots says on stderr, once per run of a mutating verb, which places differ from their defaults (so a run
+// on a scratch tree is visible in its log). It refuses nothing.
+func announceRoots(stderr io.Writer, c common, wPath string) {
+	r := handoff.Roots{GoChoir: c.goChoir, PGData: c.pgData, StatePlace: c.statePlace, MountInfo: c.mountInfo}.Resolved()
+	var parts []string
+	add := func(name, v, def string) {
+		if v != def {
+			parts = append(parts, name+"="+v)
+		}
+	}
+	add("go_choir", r.GoChoir, handoff.DefaultGoChoir)
+	add("pgdata", r.PGData, handoff.DefaultPGData)
+	add("state_place", r.StatePlace, handoff.DefaultStatePlace)
+	add("mountinfo", r.MountInfo, handoff.DefaultMountInfo)
+	add("role_dir", c.roleDir, handoff.DefaultRoleDir)
+	add("w_path", wPath, "")
+	if len(parts) > 0 {
+		fmt.Fprintf(stderr, "choir-handoff: roots differ from the defaults: %s\n", strings.Join(parts, " "))
+	}
 }
 
 func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
@@ -499,7 +525,7 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 
 func statusRoots(c common) rootsJSON {
 	r := handoff.Roots{GoChoir: c.goChoir, PGData: c.pgData, StatePlace: c.statePlace, MountInfo: c.mountInfo}.Resolved()
-	return rootsJSON{GoChoir: r.GoChoir, PGData: r.PGData, StatePlace: r.StatePlace, MountInfo: r.MountInfo}
+	return rootsJSON{GoChoir: r.GoChoir, PGData: r.PGData, StatePlace: r.StatePlace, MountInfo: r.MountInfo, WPath: c.wPath, RoleDir: c.roleDir}
 }
 
 // conditionExit is status's exit code for the reader's condition.
@@ -590,6 +616,8 @@ func runInit(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		fmt.Fprintln(stderr, "choir-handoff init-home: --host and --w-path are required")
 		return exitUsage
 	}
+	c.statePlace = *place
+	announceRoots(stderr, c, *wPath)
 	return withLock(&c, stderr, func(l *handoff.Lock) int {
 		r, err := handoff.InitHome(c.store(d), l, d.facts(*wPath, *place, c.roleDir, c.roots()), *epoch)
 		return finish(err, stdout, stderr, "init-home", r)
@@ -610,6 +638,8 @@ func runRestore(args []string, c common, stdout, stderr io.Writer, d deps) int {
 		return exitUsage
 	}
 	c.stateDir = *place
+	c.statePlace = *place
+	announceRoots(stderr, c, *wPath)
 	return withLock(&c, stderr, func(l *handoff.Lock) int {
 		r, err := handoff.RestoreHandoff(c.store(d), l, d.facts(*wPath, *place, c.roleDir, c.roots()))
 		return finish(err, stdout, stderr, "restore-handoff", r)

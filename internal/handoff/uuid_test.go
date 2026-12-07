@@ -28,6 +28,10 @@ func TestCanonUUID(t *testing.T) {
 		{"zz" + uuidCanon[2:], "", false},
 		{" " + uuidCanon, "", false},
 		{"w-uuid", "", false},
+		{uuidCanon + "\n", uuidCanon, true}, // one trailing newline (a command's output)
+		{uuidCanon + "\n\n", "", false},
+		{"00000000-0000-0000-0000-000000000000", "", false}, // the all-zero uuid names nothing
+		{"00000000000000000000000000000000", "", false},
 	} {
 		got, ok := CanonUUID(c.in)
 		if ok != c.ok || got != c.want {
@@ -115,5 +119,18 @@ func TestSetRefusesWhatIsNoUUID(t *testing.T) {
 	e.s.P.State = e.third()
 	if _, err := Settle(e.s, tl, e.f, "not-a-uuid"); RefusalReason(err) != ReasonBadValue {
 		t.Errorf("settle with a bad S1: %v", err)
+	}
+}
+
+func TestSetRefusesTheZeroUUID(t *testing.T) {
+	e := newVerbEnv(t)
+	e.moving()
+	for _, z := range []string{`"00000000-0000-0000-0000-000000000000"`, `"00000000000000000000000000000000"`} {
+		if err := e.set("B", z); RefusalReason(err) != ReasonBadValue {
+			t.Errorf("set B %s: %v", z, err)
+		}
+	}
+	if err := e.set("B", `"`+uuidCanon+`\n"`); err != nil || e.file().B != uuidCanon {
+		t.Errorf("a trailing newline: %v %q", err, e.file().B)
 	}
 }
