@@ -863,3 +863,39 @@ counting as none; W2's check that no computer runs.
   loss, one second attempt; states are found by a 64-bit hash.
 - The table of 5.2 itself is not checked, only `Next`; B6b's two-VM test must
   force every row of `Next` against the real units.
+
+## As built: B6b, the switch program, on fakes
+
+Built in `internal/homeswitch/switchprog` (the program, its guards, the journal, the owner steps) and `cmd/home-switch` (flags, the lock, the real journal; `join` returns `ErrNotJoined`). Nothing was run on a host. The loop: read both hosts, the final, the freeze record and the computers; map into the model's `Facts` (`Config.ToFacts`); call `Next`; journal the intent; perform exactly one interface call; read again and journal `done` only if a fact changed (`noeffect` otherwise, and the same action twice with no effect is an error). The journal is never read to choose an action; it is read for the preflight and warm-up that license a start, the owner's confirmations, and the report of a step the last invocation began and did not end.
+
+**Identity.** An attempt is the freeze record's id and epoch plus the host pair (both hosts report an identity, recorded at the freeze). Every journal entry, and every marker on node B (stage, abort intent, heads), carries it. A journal entry of another record or epoch licenses nothing; one of another pair refuses the whole run; a marker of another record is refused, never reused. Freeze invalidates the earlier preflight and warm-up by changing the id, archives (moves, never deletes) the markers of earlier records with their names written to the journal, and writes the stage `pre` under the new id; the epoch advances on every abort (node B's claim goes to e+2). A second attempt after an abort at any step is tested to a whole successful run.
+
+**The point of no return.** `Markers.Stage` on node B is the durable fact: `pre` from the freeze, `promote-started` written before node A is given any state (the model's promote mark, which precedes the snapshot). An abort is licensed only by `prePONR`: node A readable and its own boot profile old, or node A unreadable and the stage positively `pre` under this attempt's identity. A missing, foreign or unreadable stage is an error. The proof is taken again on every abort call, including a resumed one. Node A is unreachable only when node A's own `Read` says so; a failure of the record read, the final read or the controller after a good `A.Read` is `ErrAFlapped`, never a discarded reading.
+
+**Unknown is not a value.** Every boolean reading is a `Tri` whose zero value is `Unknown`; left markers are an `EpochReading`; a claim has a `ClaimState`; content id, revision, boot id, final id, toplevels, identity and the host's clock must be non-empty or the program refuses; the busy listing says whether it is `Complete`; a check says whether it is `Known`; `PublicNames` empty refuses every command; the computers are a count of running over total.
+
+**Guards.** Before the point of no return and at freeze: owner present, the hour, nothing running (complete listing). After it: owner present and nothing running, and the hour does not hold the fix-forward (stated in `commonGuards`, tested). The abort is held by none. The clock: a journal entry in the future, a clock behind the journal's newest entry, and a host clock more than 30 s from this machine's refuse.
+
+**Refused push.** After `--confirm=push-refused`, `rebased --sa <S'_A> --sb <S'_B> --switch-commit <S'>` checks that both hosts run them and that the switch is complete, then revises the freeze record (same id and epoch, `Rev` + 1); the rest reads against it, and `pushed` and `unfrozen` follow.
+
+**The lock** is taken by the command before the journal is opened; a state directory must be private to its owner.
+
+**Conservative choices where the design left a choice.** (1) The excluded hours are the union of the design's P14 and the brief: 02:25-03:05, 04:25-04:35 and 12:00-13:00 UTC. (2) Crossing the point of no return needs `--confirm-point-of-no-return` on that invocation; abort still works. (3) Every forward act needs `--owner-present`. (4) The preflight must be at most two hours old and the warm-up at most fifteen minutes. (5) The program deletes only node A's `@state` in the abort (a copy of the pinned final, refused unless its parent is that final) and its own W5 scratch; markers are archived, never deleted. (6) The program reads the workflow and main; it never disables, enables or pushes.
+
+**Interfaces (deps.go) and what the join needs.** The contract of each is in its comment; the real implementer must return an error or `Unknown`, never a default.
+
+| Interface | Real thing from | What the join needs |
+| --- | --- | --- |
+| `Host` (A and B) | B2-3, B2-2, B3 | one remote implementation per host over the forced command; every write temp, fsync, rename, fsync of the directory, read back; idempotent; `ErrUnreachable` only for a connection failure of that call; `Read` gives the identity, the clock, `SitesHome` with the database stopped (a sidecar inside the state written by `adopt-home`: not designed), `ContentRev` and `ContentID` that survive send, receive and snapshot and change on any write |
+| `NodeB` markers | B2-2 (the role directory) | `stage.json`, `abort.json`, `heads.json` each with the id and epoch; `WriteMark` atomic and before any state on node A; `ArchiveMarkers` moves, never deletes |
+| `NodeA` | B1, B3, U7 | `DeleteState` refuses unless the final is pinned on A, the parent is that final and nothing has the subvolume open |
+| `Shipping` | B1, B1b | `ReadFinal` of the newest final; `pull` with the freeze override; the seeds |
+| `Controller` | B5 | counts running over total; `StartAll` returns when all are ready, the drill first |
+| `Fence` | B2b | `choir-state-fence` as the unit; an error when the state cannot be read |
+| `Freeze` | B3 | freeze file and record on both hosts, main's head and containment, the workflow's state (read) |
+| `Probe`, `Busy` | the lead, B2-3, B3, B1 | a check that could not be made is an error; a listing that is incomplete says so |
+| `Scratch` | **not built**: W5's namespaces | a host script on node B's side; it first removes what a crashed run left |
+| `Edge`, `Resolver`, `Build` | lead | off-host `curl --resolve`; A and AAAA at two public resolvers; build of main on each host |
+| `Locker` | `FlockLocker` is real (local) | |
+
+**Not done.** `Scratch` has no real implementation. The two-host NixOS test and R6 wait for the join. Profile generation numbers are not compared (a profile re-pointed at the same toplevel is the same system). `File.Sync` on Darwin is not `F_FULLFSYNC`; the hosts are Linux. The remaining-path plan lives in another lane; its B6b row is not edited here.
