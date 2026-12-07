@@ -95,15 +95,6 @@ var (
 	ErrMalformed = errors.New("relayed identity is missing or malformed")
 )
 
-// PublicationRefusalCode is the refusal of the proxy's publication route for a
-// guest on another site; the ingress door and the proxy both answer it.
-const PublicationRefusalCode = "relayed_publication_unsupported"
-
-// PublicationRefusalMessage says why: the publish path fetches the document
-// and revision from the computer, and home cannot reach a computer on another
-// site.
-const PublicationRefusalMessage = "publishing from a computer on another site is not supported yet: home fetches the document from the computer's own address and cannot reach a computer on another site"
-
 // Refusal is the code of a refusal in a response body.
 const RefusalCode = "relayed_identity_refused"
 

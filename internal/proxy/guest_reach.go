@@ -6,6 +6,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -145,16 +146,19 @@ func (h *Handler) HandleGuestTexturePublication(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
 		return
 	}
-	// A guest on another site: home fetches the document from the computer's
-	// own URL and cannot reach a computer there (design note in the change
-	// entry 2026-12-03-relayed-guest-identity.md). Refused before any lookup.
-	if id, ierr := guestident.Resolve(r); ierr == nil && id.Relayed() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": guestident.PublicationRefusalMessage, "code": guestident.PublicationRefusalCode})
-		h.lifecycle.record("platform_publish.guest", "relayed_unsupported", time.Since(started))
+	ownership, err := h.boundProxyGuest(r)
+	if err != nil || strings.TrimSpace(ownership.UserID) == "" {
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: "guest caller is not bound to a live computer"})
+		h.lifecycle.record("platform_publish.guest", "forbidden", time.Since(started))
 		return
 	}
-	ownership, err := h.boundProxyGuest(r)
-	if err != nil || strings.TrimSpace(ownership.UserID) == "" || strings.TrimSpace(ownership.ComputerURL) == "" {
+	// A computer on this host is read at its own URL, as ever. A computer on a
+	// site has no URL home can dial: it is read through the signed forward
+	// (publish_relayed.go). The pair was verified by boundProxyGuest; a request
+	// that is not a relayed guest resolves to a local identity here.
+	id, _ := guestident.Resolve(r)
+	relayed := id.Relayed()
+	if !relayed && strings.TrimSpace(ownership.ComputerURL) == "" {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "guest caller is not bound to a live computer"})
 		h.lifecycle.record("platform_publish.guest", "forbidden", time.Since(started))
 		return
@@ -168,5 +172,34 @@ func (h *Handler) HandleGuestTexturePublication(w http.ResponseWriter, r *http.R
 	}
 	req := publishTextureRequest{DocID: strings.TrimSpace(story.DocID), RevisionID: strings.TrimSpace(story.RevisionID)}
 	// A computer's own publish is an Autopaper story: publish_mode auto.
-	h.publishTextureRevision(w, r, strings.TrimSpace(ownership.UserID), strings.TrimSpace(ownership.ComputerURL), req, platform.PublishModeAuto, started)
+	if !relayed {
+		h.publishTextureRevision(w, r, strings.TrimSpace(ownership.UserID), strings.TrimSpace(ownership.ComputerURL), req, platform.PublishModeAuto, started)
+		return
+	}
+	// The ids name one document and one revision in a path home builds; one
+	// that names a separator or a dot segment names nothing a guest holds.
+	if !validPublishID(req.DocID) || !validPublishID(req.RevisionID) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "doc_id and revision_id must each be one id"})
+		return
+	}
+	route, ref := h.relayedComputerRoute(r.Context(), id, ownership)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("platform_publish.guest", "relayed_"+ref.Kind, time.Since(started))
+		return
+	}
+	// Pin the reads to the placement just read: the placement moving under them
+	// cuts them and nothing is published (the epoch is also in the signature, so
+	// a site that holds another refuses).
+	// One deadline for all the reads together.
+	readCtx, cancelReads := context.WithTimeout(r.Context(), relayedReadDeadline)
+	defer cancelReads()
+	fetchR, release, ref := h.beginRoute(r.WithContext(readCtx), route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("platform_publish.guest", "relayed_"+ref.Kind, time.Since(started))
+		return
+	}
+	defer release()
+	h.publishTextureRevisionVia(w, r, fetchR, strings.TrimSpace(ownership.UserID), route.URL, req, platform.PublishModeAuto, started)
 }

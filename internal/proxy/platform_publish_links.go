@@ -58,26 +58,32 @@ func derivePublishLinks(provenance json.RawMessage, _ string) publishLinks {
 // a fork the owner may have edited since: an edit records no link of its
 // own, so the walk goes up the document's chain to the revision that did
 // (the fork's first). Other modes read the revision itself.
-func (h *Handler) publishLinksFor(r *http.Request, autoputerURL, userID string, rev autoputerTextureRevision, mode string) publishLinks {
+func (h *Handler) publishLinksFor(r *http.Request, autoputerURL, userID string, rev autoputerTextureRevision, mode string) (publishLinks, error) {
 	links := derivePublishLinks(rev.Provenance, mode)
 	if len(links.Parents) > 0 || mode != platform.PublishModeOpinion {
-		return links
+		return links, nil
 	}
 	cursor := rev
 	for i := 0; i < maxPublishLinkWalk && strings.TrimSpace(cursor.ParentRevisionID) != ""; i++ {
 		var parent autoputerTextureRevision
 		if err := h.fetchAutoputerJSON(r, autoputerURL, "/api/texture/revisions/"+url.PathEscape(cursor.ParentRevisionID), userID, &parent); err != nil {
-			return publishLinks{}
+			// A computer on this host that cannot answer publishes without
+			// links, as ever. A computer on a site whose read failed for the
+			// site's or the forward's sake is an error: no partial links.
+			if siteTransient(r, err) {
+				return publishLinks{}, err
+			}
+			return publishLinks{}, nil
 		}
 		if parent.OwnerID != userID || parent.DocID != rev.DocID || parent.RevisionID != cursor.ParentRevisionID {
-			return publishLinks{}
+			return publishLinks{}, nil
 		}
 		if links = derivePublishLinks(parent.Provenance, mode); len(links.Parents) > 0 {
-			return links
+			return links, nil
 		}
 		cursor = parent
 	}
-	return publishLinks{}
+	return publishLinks{}, nil
 }
 
 // tellComputerPublished posts the computer's /published notice for a document
@@ -94,7 +100,7 @@ func (h *Handler) tellComputerPublished(parent context.Context, autoputerURL, us
 		return
 	}
 	req.Header.Set("X-Authenticated-User", userID)
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := h.autoputerClient(ctx, 10*time.Second).Do(req)
 	if err != nil {
 		log.Printf("proxy: platform publish: tell the computer %s was published: %v", docID, err)
 		return
