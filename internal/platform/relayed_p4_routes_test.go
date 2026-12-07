@@ -2,6 +2,8 @@ package platform
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -53,32 +55,61 @@ func (r *siteARig) requireSiteMismatch(t *testing.T, what string, code int, body
 func TestTheSnapshotRootRouteIsRelayedUnderTheBearerAndTheSiteFence(t *testing.T) {
 	r := newSiteARig(t)
 	const path = "/internal/computers/files/snapshot-root"
-	digest := strings.Repeat("a", 64)
-	own, _ := json.Marshal(snapshotRootRequest{ComputerID: r.f.computerID, Root: digest, HeadSequence: 1, Chunks: []string{strings.Repeat("b", 64)}})
-	other, _ := json.Marshal(snapshotRootRequest{ComputerID: "computer-other", Root: digest, HeadSequence: 1, Chunks: []string{strings.Repeat("b", 64)}})
+	chunk := []byte("a chunk of a snapshot")
+	sum := sha256.Sum256(chunk)
+	held := hex.EncodeToString(sum[:])
+	root := strings.Repeat("a", 64)
+	req := func(computer string, chunks ...string) []byte {
+		b, _ := json.Marshal(snapshotRootRequest{ComputerID: computer, Root: root, HeadSequence: 1, Chunks: chunks})
+		return b
+	}
+	roots := func() int {
+		got, err := r.f.store.LiveSnapshotRoots(r.f.ctx, r.f.computerID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got)
+	}
+	// authorizeFileCAS answers a bool, so a refusal is the handler's plain 403
+	// "computer capability required" and not the fence's typed code; what is
+	// proved is that the service was not reached (no 409, no 201, no row).
+	const refusal = "computer capability required"
 
-	// 1. past the door and the capability: the service refuses a root that
-	// names a chunk the host does not hold (409), which is its own answer.
-	code, body := r.call(t, "site-a", "PUT", path, r.token, own)
+	// 1. past the door and the capability, a root naming a chunk the host does
+	// not hold is the service's 409.
+	code, body := r.call(t, "site-a", "PUT", path, r.token, req(r.f.computerID, held))
 	if doorRefused(body) || code != http.StatusConflict {
-		t.Errorf("PUT by the placed computer: %d %s, want the service's 409 for a chunk it does not hold", code, body)
+		t.Errorf("PUT naming a chunk the host lacks: %d %s, want the service's 409", code, body)
 	}
-	// 2. no capability.
-	if code, body := r.call(t, "site-a", "PUT", path, "", own); code != http.StatusForbidden || doorRefused(body) {
-		t.Errorf("no capability: %d %s, want the handler's 403", code, body)
+	// 2. the refusals write nothing: no capability, the wrong site, a body
+	// naming another computer.
+	for _, c := range []struct {
+		what, site, token string
+		body              []byte
+	}{
+		{"no capability", "site-a", "", req(r.f.computerID, held)},
+		{"site-b with site-a's capability", "site-b", r.token, req(r.f.computerID, held)},
+		{"a body naming another computer", "site-a", r.token, req("computer-other", held)},
+	} {
+		if code, body := r.call(t, c.site, "PUT", path, c.token, c.body); code != http.StatusForbidden || doorRefused(body) || !strings.Contains(string(body), refusal) {
+			t.Errorf("%s: %d %s, want the handler's 403 %q", c.what, code, body, refusal)
+		}
 	}
-	// 3. the wrong site.
-	code, body = r.call(t, "site-b", "PUT", path, r.token, own)
-	// authorizeFileCAS answers a bool, so the fence's typed refusal is a plain
-	// 403 here; what matters is that the service was not reached (not a 409).
-	if code != http.StatusForbidden || doorRefused(body) || !strings.Contains(string(body), "computer capability required") {
-		t.Errorf("site-b with site-a's capability: %d %s, want the handler's 403", code, body)
+	if roots() != 0 {
+		t.Fatal("a refused call recorded a root")
 	}
-	// 4. another computer's name in the body.
-	if code, body := r.call(t, "site-a", "PUT", path, r.token, other); code != http.StatusForbidden || doorRefused(body) {
-		t.Errorf("a body naming another computer: %d %s, want the handler's 403", code, body)
+	// 3. the real effect: the chunk is uploaded, then the root is recorded.
+	chunkPath := "/internal/computers/files/chunks/" + held + "?computer_id=" + r.f.computerID
+	if code, body := r.call(t, "site-a", "PUT", chunkPath, r.token, chunk); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("PUT chunk: %d %s", code, body)
 	}
-	// 5. other methods stay closed at the door.
+	if code, body := r.call(t, "site-a", "PUT", path, r.token, req(r.f.computerID, held)); code != http.StatusCreated {
+		t.Fatalf("PUT root: %d %s", code, body)
+	}
+	if roots() != 1 {
+		t.Fatalf("%d roots recorded, want 1", roots())
+	}
+	// 4. other methods stay closed at the door.
 	for _, m := range []string{"GET", "POST", "DELETE"} {
 		if code, body := r.call(t, "site-a", m, path, r.token, nil); code != http.StatusForbidden || !doorRefused(body) {
 			t.Errorf("%s: %d %s, want the door's refusal", m, code, body)
@@ -119,8 +150,8 @@ func TestTheKeyEscrowUploadIsRelayedForPutUnderTheBearerAndTheSiteFence(t *testi
 	}
 	code, body := r.call(t, "site-b", "PUT", path, r.token, own)
 	r.requireSiteMismatch(t, "key escrow", code, body)
-	if code, body := r.call(t, "site-a", "PUT", path, r.token, other); code != http.StatusForbidden || doorRefused(body) {
-		t.Errorf("a record for another computer: %d %s, want the handler's 403", code, body)
+	if code, body := r.call(t, "site-a", "PUT", path, r.token, other); code != http.StatusForbidden || doorRefused(body) || !strings.Contains(string(body), "internal caller required") {
+		t.Errorf("a record for another computer: %d %s, want the handler's typed 403", code, body)
 	}
 	if _, _, err := f.store.GetKeyEscrow(f.ctx, f.computerID, keyescrow.ProtectorCustodian); err == nil {
 		t.Fatal("a refused call stored an escrow record")
@@ -149,9 +180,42 @@ func TestTheChunkProbeIsRelayedForHeadUnderTheBearerAndTheSiteFence(t *testing.T
 	path := "/internal/computers/files/chunks/" + digest + "?computer_id=" + r.f.computerID
 	otherPath := "/internal/computers/files/chunks/" + digest + "?computer_id=computer-other"
 
-	// The placed computer: the service answers, the chunk is not held (404).
+	// The placed computer: the service answers, the chunk is not held (404),
+	// then it is uploaded and the same probe says 200 (the real effect).
 	if code, body := r.call(t, "site-a", "HEAD", path, r.token, nil); code != http.StatusNotFound || doorRefused(body) {
 		t.Errorf("HEAD by the placed computer: %d %s, want the service's 404", code, body)
+	}
+	data := []byte("a held chunk")
+	sum := sha256.Sum256(data)
+	heldDigest := hex.EncodeToString(sum[:])
+	heldPath := "/internal/computers/files/chunks/" + heldDigest + "?computer_id=" + r.f.computerID
+	if code, body := r.call(t, "site-a", "PUT", heldPath, r.token, data); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("PUT chunk: %d %s", code, body)
+	}
+	if code, body := r.call(t, "site-a", "HEAD", heldPath, r.token, nil); code != http.StatusOK {
+		t.Errorf("HEAD of a held chunk: %d %s, want 200", code, body)
+	}
+	// Another computer's namespace does not hold it: its capability is not
+	// this one's, so the probe naming it is refused, not answered.
+	if code, body := r.call(t, "site-a", "HEAD", "/internal/computers/files/chunks/"+heldDigest+"?computer_id=computer-other", r.token, nil); code != http.StatusForbidden {
+		t.Errorf("HEAD naming another computer: %d %s, want 403", code, body)
+	}
+	// A path that climbs out of the chunk prefix never reaches a handler, raw
+	// or encoded: the door refuses it as service_restricted.
+	for _, p := range []string{
+		"/internal/computers/files/chunks/../keys/escrow",
+		"/internal/computers/files/chunks/../../events/append",
+		"/internal/computers/files/chunks/%2e%2e/keys/escrow",
+		"/internal/computers/files/chunks/..%2fkeys%2fescrow",
+		"/internal/computers/files/chunks/a%2f..%2f..%2fkeys%2fescrow",
+	} {
+		for _, m := range []string{"HEAD", "PUT", "GET"} {
+			code, body := r.call(t, "site-a", m, p, r.token, nil)
+			// A HEAD answer has no body to read; the others carry the door's code.
+			if code != http.StatusForbidden || (m != "HEAD" && !doorRefused(body)) {
+				t.Errorf("%s %s: %d %s, want the door's refusal before any handler", m, p, code, body)
+			}
+		}
 	}
 	if code, body := r.call(t, "site-a", "HEAD", path, "", nil); code != http.StatusForbidden || doorRefused(body) {
 		t.Errorf("no capability: %d %s, want the handler's 403", code, body)
