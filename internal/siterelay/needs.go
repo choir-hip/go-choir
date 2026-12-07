@@ -28,11 +28,6 @@ func (n Need) String() string {
 	return n.Method + " " + n.Path + " (" + n.Why + ")"
 }
 
-const (
-	classCriticalProtected = "critical_protected"
-	classPublicPlatform    = "public_platform"
-)
-
 // platformNeeds: what the platform computer (the paper) must reach: it exists
 // to publish. Rows 43, 39, 40, 41, 42 and 23 of the audit.
 var platformNeeds = []Need{
@@ -67,15 +62,34 @@ var limits = []Need{
 // mirrors a capsule fetches from are on ports the relay does not carry at all.
 const ModuleMirrorLimit = "a capsule build that fetches a Go module or a package fails (ports 8088 and 8089 are not relayed)"
 
-// NeedsOf is the routes a computer of this warmness class must reach. The
-// platform classes (critical_protected, public_platform) need the publication
-// path; every other class needs none, and says its limits instead (Limits).
-func NeedsOf(class string) []Need {
-	switch strings.TrimSpace(class) {
-	case classCriticalProtected, classPublicPlatform:
-		return append([]Need(nil), platformNeeds...)
+// classNeeds is the CLOSED set of warmness classes (internal/vmctl/warmness_policy.go
+// is the authority; a vmctl test fails when a class exists there that has no row
+// here) and what each must reach. A class not in this map is not admitted to a
+// site: unknown is a refusal, never "needs nothing".
+var classNeeds = map[string][]Need{
+	"critical_protected": platformNeeds,
+	"public_platform":    platformNeeds,
+	"primary":            nil,
+	"premium_always_on":  nil,
+	"test":               nil,
+}
+
+// KnownClasses lists the classes the table covers.
+func KnownClasses() []string {
+	out := make([]string, 0, len(classNeeds))
+	for c := range classNeeds {
+		out = append(out, c)
 	}
-	return nil
+	return out
+}
+
+// NeedsOf is the routes a computer of this warmness class must reach, and whether
+// the class is one the table knows. The platform classes need the publication
+// path; the other known classes need none and say their limits instead (Limits).
+// An unknown or empty class returns false: the caller refuses.
+func NeedsOf(class string) ([]Need, bool) {
+	needs, ok := classNeeds[strings.TrimSpace(class)]
+	return append([]Need(nil), needs...), ok
 }
 
 // Closed returns the needs the relay does not carry today.

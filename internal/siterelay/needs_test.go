@@ -29,7 +29,11 @@ func TestNeedTablesNameKnownServicesAndSayWhy(t *testing.T) {
 func TestPlatformClassesNeedPublicationAndOthersNone(t *testing.T) {
 	for _, class := range []string{"critical_protected", "public_platform"} {
 		found := false
-		for _, n := range NeedsOf(class) {
+		needs, known := NeedsOf(class)
+		if !known {
+			t.Errorf("%s is not a known class", class)
+		}
+		for _, n := range needs {
 			if n.Method == http.MethodPost && n.Path == "/internal/platform/texture/publications" {
 				found = true
 			}
@@ -38,9 +42,14 @@ func TestPlatformClassesNeedPublicationAndOthersNone(t *testing.T) {
 			t.Errorf("%s does not need the publication route", class)
 		}
 	}
-	for _, class := range []string{"primary", "premium_always_on", "test", "", "unknown-class"} {
-		if n := NeedsOf(class); len(n) != 0 {
-			t.Errorf("%q needs %v, want nothing", class, n)
+	for _, class := range []string{"primary", "premium_always_on", "test"} {
+		if n, known := NeedsOf(class); !known || len(n) != 0 {
+			t.Errorf("%q needs %v (known %v), want a known class that needs nothing", class, n, known)
+		}
+	}
+	for _, class := range []string{"", "  ", "unknown-class", "Critical_Protected"} {
+		if _, known := NeedsOf(class); known {
+			t.Errorf("%q is admitted as a known class", class)
 		}
 	}
 }

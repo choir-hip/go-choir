@@ -12,9 +12,22 @@ route, the support-verdicts, story-relations, story-entities and
 entity-candidates routes and the snapshot-root route
 (`siterelay.NeedsOf`, read against the relay's own allowlist; the refusal ends
 by itself in the build that relays them, and no setting changes it). Any other
-computer is admitted, and its receipt's `warnings` says what a computer on a
-site cannot do today. A move to home is never asked, and neither is a resume of a
-move already fenced. The route that moves a computer is operator-only:
+computer of a known class is admitted, and its receipt's `warnings` says what a computer on a
+site cannot do today. The class set is closed: a class the need table does not
+know, an empty one, or one that cannot be read refuses a move to a site (a test
+fails when `warmness_policy.go` declares a class the table lacks). A move to home
+is never asked (home is the endpoint that mints its own credentials; no table is
+read). A `resume` of a row already `moving` toward a site that cannot carry the
+work is refused (`409`, "abandon it") while an abandon is still possible, that
+is while the row recorded a tape head and the tape still reads it; once the target
+has appended (steps start, verify, bind, complete) or no head was recorded, only
+forward remains and the resume goes on carrying the warning. The check refuses a resume ONLY when every input was read (the class, the relay, the recorded head, the tape) and says abandon is possible; an input that cannot be read means "cannot tell" and the resume goes forward with a warning naming it. A panic in a detached act is logged, the row is marked `failed@panic` and the lock released. What the check does
+NOT do: a `restart` or a refresh of a computer already placed on such a site is
+not refused (a refused start leaves the computer down); its answer carries the
+warning, `/health` `cold_move_incapable` counts such placements, and the internal
+`.../cold-moves/stuck` route lists them (`incapable`). The remedy is a move home.
+The refusal is only as complete as the need table
+(`siterelay/needs.go`, kept by hand) until station G2's parity test lands. The route that moves a computer is operator-only:
 `isInternalCaller` (`internal/vmctl/handlers.go`) needs a loopback or unix-socket
 transport and the host-internal credential, `placement.Relayed` refuses a request
 that came through a relay, and the proxy does not forward `/internal/vmctl/`.
@@ -259,8 +272,31 @@ curl -s -H "X-Choir-Internal-Token: $TOKEN" http://127.0.0.1:8083/internal/vmctl
 ```
 
 `in_flight` is true while it runs; `receipt.outcome` is `in_progress`, then
-`moved`, `abandoned` or `stuck`. A busy computer answers `409` busy: wait for
-it, or add `"allow_busy":true` only as the owner's explicit act.
+`moved`, `abandoned`, `stuck` or `busy`.
+
+**A busy computer** is read at the preflight, before the warm copy, from home's
+source only (a site cannot be asked; the receipt says "not read" then). If it is
+busy and the request did not carry `"allow_busy":true` (the owner's explicit act),
+the 202 answer carries `"busy_now":true` and the receipt's `warnings` says so
+("the hold will need allow_busy or an idle moment"). The move goes on: the warm
+copy runs, and at the hold a busy computer is asked again once a minute, up to 21
+asks over 20 minutes (the guest's own refresh hold keeps new engineering out for
+at most 20 minutes after the host's asks, and while the last ask is under five
+minutes old, so asking converges and nothing is gained past that). If none finds it
+idle the move ends with the FINAL outcome `busy`: the row is `placed` on the source
+with no stuck mark, the computer was never paused, its image never put aside, and
+`receipt.error` says how many asks. Nothing is left for the operator to interpret;
+move again when it is idle, or with `allow_busy`. The receipt shows the wait as its own step, `waiting_idle`, with the ask count. An `abandon`
+sent during the wait ends it: the abandon answers `200` with the cleared receipt
+(`outcome: abandoned`) only after the move has ended with its row clear (it waits for the ask in flight, at most
+two minutes). It is `409 a move act is running` when the hold went ahead (an abandon after the hold, or racing the
+ask that succeeds), when the asks ran out meanwhile (the move ended `busy`: read `GET .../move`), or when the
+move could not clear its row (a lost lock, a cancelled context: the row still says `holding@hold`). An abandon never
+says the wait ended unless the row is clear. A busy refusal at a site source whose running guest then cannot be bound again ends the move
+stuck at `hold` with that reason, never `busy`. A vmctl that dies during the
+wait leaves `holding@hold` on a `placed` row with the computer RUNNING (see the table), resolved as that row always is. The
+row's `reason` still names the hold and target of the move that ended; it is a
+note, not a state.
 
 Check (all of them):
 
@@ -408,7 +444,7 @@ the last step), counted in `/health` `cold_move_stuck`.
 
 | stuck | row state | what it means | check first | the ONE exit |
 | --- | --- | --- | --- | --- |
-| `holding@hold`, `failed@preflight`, `failed@hold`, `failed@checksum`, `failed@mark_moving` | placed on the source | the move never wrote `moving`; the source is stopped (or may be) with its image aside | on Node B: no VM process for the computer; the image is `data.img.moved-<epoch+1>` with `data.img` an empty directory | `resume` with `target_site` (repeats the hold, a no-op if done); to give up, `abandon` (the row goes `recovering`, the image goes back, then `placed`, then the source starts) |
+| `holding@hold`, `failed@preflight`, `failed@hold`, `failed@checksum`, `failed@mark_moving` | placed on the source | the move never wrote `moving`; the source is stopped (or may be) with its image aside. **`holding@hold` may also be a move that died while WAITING for a busy computer to be idle: then the computer is still RUNNING, its image is not aside and nothing was stopped** (check the host first; both exits below are correct from it: `resume` asks again and holds, `abandon` stops the source first, then restores) | on Node B: no VM process for the computer; the image is `data.img.moved-<epoch+1>` with `data.img` an empty directory | `resume` with `target_site` (repeats the hold, a no-op if done); to give up, `abandon` (the row goes `recovering`, the image goes back, then `placed`, then the source starts) |
 | `failed@route_lag`, `failed@copy`, `failed@start`, `failed@verify`, `failed@complete` | moving | the row is fenced against the source; the target may hold part or all of the image, and may be running | the target site: the image received so far, the VM; the source stays down | `resume` goes on from that step; `abandon` only if the tape head still equals the row's `head:` |
 | `failed@complete`, `failed@supersede` | placed on the target (a `move` that ends here answers 207, not 200: the move is done, the source image is not marked) | the move is complete; the source image is not marked superseded | the computer runs on the target | `resume` (finishes the supersede) |
 | `abandoning@<step>` (stop, ack, tape, restore, finish, restart) | `recovering` (placed once the image is back) | an abandon claimed the row and stopped part-way | the step named; the target proven down; the image back | `abandon` again, naming the row's epoch now |

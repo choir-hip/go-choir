@@ -322,6 +322,7 @@ func (w *moveWorld) newMover() *Mover {
 			return nil, fmt.Errorf("no such site %s", id)
 		},
 		Computer:       func(ctx context.Context, id string) (MoveComputer, error) { return w.comp, nil },
+		Class:          ordinaryClass,
 		HomeRelease:    func() string { return "release-test" },
 		RouteLag:       time.Second,
 		SettleInterval: time.Millisecond,

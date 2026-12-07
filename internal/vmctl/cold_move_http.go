@@ -106,12 +106,14 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Query().Get("wait") == "1" {
-			rc, merr := pm.Run(r.Context())
+			// Not tied to the connection: a client that times out loses only the answer.
+			rc, merr := pm.Run(context.WithoutCancel(r.Context()))
 			writeMoveResult(w, rc, merr)
 			return
 		}
 		// The move outlives the request: it runs on its own context and is
 		// read back with GET.
+		seen := pm.Seen() // before the move runs: it owns the receipt after this
 		go func() {
 			rc, merr := pm.Run(context.Background())
 			if merr != nil {
@@ -120,7 +122,7 @@ func (h *Handler) HandleMove(w http.ResponseWriter, r *http.Request) {
 				log.Printf("vmctl: cold move %s of %s to %s done (paused %dms)", rc.MoveID, id, body.TargetSite, rc.PausedMillis)
 			}
 		}()
-		writeVMCTLJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "computer_id": id, "target_site": body.TargetSite})
+		writeVMCTLJSON(w, http.StatusAccepted, acceptedBody(map[string]any{"status": "accepted", "computer_id": id, "target_site": body.TargetSite}, seen))
 	default:
 		writeVMCTLJSON(w, http.StatusMethodNotAllowed, vmctlErrorResponse{Error: "method not allowed"})
 	}
@@ -131,7 +133,7 @@ func writeMoveResult(w http.ResponseWriter, rc MoveReceipt, err error) {
 	switch {
 	case err == nil:
 		writeVMCTLJSON(w, http.StatusOK, rc)
-	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded):
+	case errors.Is(err, ErrMoveBusy), errors.Is(err, ErrWaitCancelled), errors.Is(err, ErrMoveInFlight), errors.Is(err, ErrMoveStuck), errors.Is(err, ErrRowChanged), errors.Is(err, ErrHomeDegraded):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 	case errors.Is(err, placement.ErrMarkRefused), errors.Is(err, placement.ErrMoveInProgress):
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
@@ -248,6 +250,16 @@ func (h *Handler) handleDetachedAct(w http.ResponseWriter, r *http.Request, id, 
 	} else {
 		pa, err = h.mover.PrepareAbandon(r.Context(), id, body.ExpectedEpoch)
 	}
+	if errors.Is(err, ErrWaitCancelled) {
+		// Not a refusal: the abandon did what it is for. The waiting move ended
+		// unheld with its row clear (that is what the answer was built from).
+		var rc MoveReceipt
+		if h.mover.Receipts != nil {
+			rc, _, _ = h.mover.Receipts.Load(id)
+		}
+		writeVMCTLJSON(w, http.StatusOK, map[string]any{"result": "the move was waiting for the computer to be idle; it ended unheld and the row is clear", "receipt": rc})
+		return
+	}
 	if err != nil {
 		writeActResult(w, MoveReceipt{}, err)
 		return
@@ -259,6 +271,7 @@ func (h *Handler) handleDetachedAct(w http.ResponseWriter, r *http.Request, id, 
 		writeActResult(w, rc, rerr)
 		return
 	}
+	seen := pa.Seen()
 	go func() {
 		rc, rerr := pa.Run(context.Background())
 		if rerr != nil {
@@ -267,7 +280,20 @@ func (h *Handler) handleDetachedAct(w http.ResponseWriter, r *http.Request, id, 
 			log.Printf("vmctl: cold move %s of %s done (move %s, outcome %s)", act, id, rc.MoveID, rc.Outcome)
 		}
 	}()
-	writeVMCTLJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "act": act, "computer_id": id})
+	writeVMCTLJSON(w, http.StatusAccepted, acceptedBody(map[string]any{"status": "accepted", "act": act, "computer_id": id}, seen))
+}
+
+// acceptedBody adds to a 202 what the preflight already said: that the computer
+// is busy now (so the hold will wait for an idle moment, or need allow_busy), and
+// the warnings (what a computer on a site cannot do).
+func acceptedBody(body map[string]any, seen MoveReceipt) map[string]any {
+	if seen.BusyNow {
+		body["busy_now"] = true
+	}
+	if len(seen.Warnings) > 0 {
+		body["warnings"] = seen.Warnings
+	}
+	return body
 }
 
 // writeActResult answers an act's end or refusal: the refusals that mean "not
@@ -300,5 +326,46 @@ func (h *Handler) HandleColdMovesStuck(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []placement.Placement{}
 	}
-	writeVMCTLJSON(w, http.StatusOK, map[string]any{"stuck": rows, "count": len(rows)})
+	out := map[string]any{"stuck": rows, "count": len(rows)}
+	// Computers placed on a site whose relay cannot carry their work (G1's question
+	// over the placement table); the health route carries only the count.
+	if inc, err := h.mover.IncapablePlacements(r.Context()); err != nil {
+		out["incapable_error"] = err.Error()
+	} else {
+		if inc == nil {
+			inc = []IncapablePlacement{}
+		}
+		out["incapable"] = inc
+	}
+	writeVMCTLJSON(w, http.StatusOK, out)
+}
+
+// coldMoveIncapable is the health route's count of computers placed on a site
+// whose relay cannot carry their work. Like the stuck count it is answered from
+// one cached reading per TTL (the route is reachable from guests). A reading
+// that fails is -1: unknown, never zero.
+func (h *Handler) coldMoveIncapable(ctx context.Context) int {
+	if h.mover == nil {
+		return 0
+	}
+	h.incMu.Lock()
+	if !h.incAt.IsZero() && time.Since(h.incAt) < stuckCacheTTL || h.incBusy {
+		n := h.incN
+		h.incMu.Unlock()
+		return n
+	}
+	h.incBusy = true
+	h.incMu.Unlock()
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	n := -1
+	if rows, err := h.mover.IncapablePlacements(qctx); err == nil {
+		n = len(rows)
+	} else {
+		log.Printf("vmctl: the placements on sites that cannot carry their work cannot be read: %v", err)
+	}
+	h.incMu.Lock()
+	h.incN, h.incAt, h.incBusy = n, time.Now(), false
+	h.incMu.Unlock()
+	return n
 }
