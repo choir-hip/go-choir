@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# fake ssh for scripts/proofs/service-vm.sh --selftest. Reads the script sent on
+# stdin, answers by its "# TAG:" line from the world directory $SVP_WORLD, and
+# simulates the supervisor: the first three kills of the probe are restarted
+# (boot epoch up, new pid), the fourth leaves it stopped and held.
+W=${SVP_WORLD:?}
+script=$(cat)
+tag=$(printf '%s\n' "$script" | sed -n 's/^# TAG: //p' | head -1)
+knob() { [ -e "$W/knob.$1" ]; }
+state() { cat "$W/svc.state" 2>/dev/null || echo running; }
+hs() {
+	if knob stopped_service; then
+		jq -c '.stop_floor={"service:probe":5} | .epochs["service:probe"]=5' "$W/host_state.json"
+	else cat "$W/host_state.json"; fi
+}
+case "$tag" in
+host_state) hs ;;
+read_catalog) cat "$W/catalog.json" ;;
+read_ceiling) cat "$W/ceiling.json" ;;
+placements) cat "$W/placements.json" ;;
+deploy_plan) cat "$W/deploy_plan.json" ;;
+tap_rules) cat "$W/rules.txt"; echo END ;;
+reach) cat "$W/reach.json" ;;
+retention) printf 'Result=success\nActiveState=inactive\nExecMainStatus=0\n' ;;
+service_live)
+	if knob status_unknown; then echo "PGREP rc=2 pids="; echo "HEALTH err"
+	elif knob stopped_service || [ "$(state)" = stopped ]; then echo "PGREP rc=1 pids="; echo "HEALTH err"
+	else echo "PGREP rc=0 pids=$(cat "$W/pid")"; echo "HEALTH 200"; fi ;;
+kill_service)
+	pid=$(printf '%s\n' "$script" | sed -n "s/^vmid='[^']*'; pid='\([0-9]*\)'.*/\1/p")
+	if [ "$pid" != "$(cat "$W/pid")" ]; then echo MISMATCH; exit 1; fi
+	k=$(( $(cat "$W/kills" 2>/dev/null || echo 0) + 1 )); echo $k >"$W/kills"
+	if [ $k -ge 4 ]; then echo stopped >"$W/svc.state"; echo held >"$W/held"
+	else
+		echo $((pid + 1)) >"$W/pid"
+		jq -c '.vms["service-probe"].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
+	fi
+	echo KILLED ;;
+ctl_restart_a)
+	if knob computer_epoch_moves_on_ctl_restart; then
+		jq -c '.vms["computer-00000000000000000000000000000001"].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
+	fi ;;
+ctl_restart_home) : ;;
+held_row) if [ -e "$W/held" ]; then echo "probe|t|restart bound"; else echo "probe|f|"; fi ;;
+sup_log)
+	echo "2026-12-06T10:00:00+0000 home vmctl: vmctl: service supervisor: SERVICE-IMAGE-WAIT site=node-a site_image=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa home_image=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	[ -e "$W/held" ] && echo "2026-12-06T10:30:00+0000 home vmctl: vmctl: service supervisor: SERVICE-HELD probe at node-a: 3 restarts"
+	exit 0 ;;
+*) echo "fake ssh: unknown tag '$tag'" >&2; exit 1 ;;
+esac

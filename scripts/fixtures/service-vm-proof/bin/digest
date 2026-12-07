@@ -1,0 +1,3 @@
+#!/bin/sh
+# stub of scripts/guest-content-digest for the selftest: equal for every revision
+echo sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
