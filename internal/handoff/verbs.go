@@ -442,6 +442,9 @@ func Settle(s *Store, lock *Lock, facts Facts, s1 string) (*Reading, error) {
 		return r, err
 	}
 	durable := false
+	// Settle has its own write loop and not Write's: Write is roots first and the copy inside the state last, and m12b
+	// is the other way (the third copy, final bytes, then the roots), and Write would derive a new file from the
+	// reading where settle must resume bytes it already wrote.
 	roots := []struct{ name, path string }{{"root copy 1", s.P.Root1}, {"root copy 2", s.P.Root2}}
 	if lowerFirst(r) { // the root that is behind first: the two never stand more than one write apart
 		roots[0], roots[1] = roots[1], roots[0]
@@ -450,7 +453,7 @@ func Settle(s *Store, lock *Lock, facts Facts, s1 string) (*Reading, error) {
 		if got, rerr := s.FS.ReadFile(c.path); rerr == nil && bytes.Equal(got, data) {
 			continue
 		}
-		if cur := s.readCopy("state", c.path); cur.State == CopyUnsupported {
+		if cur := s.readCopy(c.name, c.path); cur.State == CopyUnsupported {
 			return r, &WriteError{Step: c.name, Durable: durable, Err: fmt.Errorf("a copy of a format this build cannot read is never rewritten")}
 		}
 		ren, err := s.writeCopy(c.path, data)

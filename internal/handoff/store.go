@@ -97,9 +97,12 @@ func (r *Reading) BothRoots() bool {
 	return r.Condition == Readable && r.Copies[0].State == CopyWhole && r.Copies[1].State == CopyWhole
 }
 
-// Gate is the predicate the host's gate calls (amendment +w1h, section 6): true only when the two root copies, by the
-// reader's rule, say that the subvolume layout is authoritative (relaid or home of layout subvol) and c3_pending is
-// clear. Every other reading is false, with a one-line reason. The copy inside the state is never read.
+// Gate is the predicate the host's gate calls (amendment +w1h, section 6): true only when BOTH root copies are whole
+// and neither carries c3_pending (so it stays false through a half-done settle, until its last rename), and the
+// reading they give says the subvolume layout is authoritative (relaid or home of layout subvol). Every other
+// reading is false, with a one-line reason. The copy inside the state is never read. A lone root in a finished state
+// reads for the decision verbs, but not for the gate: one more refusal window, in which rerunning settle (or the
+// owner) completes it.
 func (r *Reading) Gate() (bool, string) {
 	if r.Condition != Readable {
 		if r.Note != "" {
@@ -109,7 +112,9 @@ func (r *Reading) Gate() (bool, string) {
 	}
 	h := r.H
 	switch {
-	case h.C3Pending:
+	case !r.BothRoots():
+		return false, fmt.Sprintf("one root copy is not whole (root 1 %s, root 2 %s): the gate needs both", r.Copies[0].State, r.Copies[1].State)
+	case h.C3Pending || r.Copies[0].File.C3Pending || r.Copies[1].File.C3Pending:
 		return false, fmt.Sprintf("c3_pending: the third copy has not caught up (%s, sequence %d); m12b runs first", h.State, r.Seq)
 	case h.Layout != LayoutSubvol:
 		return false, fmt.Sprintf("layout %s: the subvolume layout is not authoritative (%s)", h.Layout, h.State)

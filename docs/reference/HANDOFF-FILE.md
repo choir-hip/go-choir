@@ -33,7 +33,7 @@ Unknown fields are not read: a copy this build does not understand is not whole.
 The sequence number comes first and the checksum last, so a cut anywhere (head,
 body, tail) leaves a copy that does not verify. The checksum is SHA-256 over
 `format`, `sequence` and the body bytes exactly as written. Whole means: it
-parses, the checksum matches, the format is 1, the body has no unknown field
+parses, the checksum matches, the format is 2, the body has no unknown field
 and its invariants hold (below). Every prefix, every zero-filled tail, every
 zero-filled head and every single flipped bit of a copy is not whole (tested);
 the one exception is a flip that changes only the case of a key name, which
@@ -106,8 +106,12 @@ owner. `owner-repair` and `split` refuse the repairs as well (reason `owner-repa
 at one sequence number up.
 
 `Reading.Gate()` is the predicate the host's gate calls (`choir-handoff gate`, or `status --gate`): true only when
-the two roots, by this rule, are readable, the layout is `subvol`, the state is `relaid` or `home` and
-`c3_pending` is clear. Everything else is false with a one-line reason; the gate script parses nothing.
+BOTH root copies are whole and neither carries `c3_pending`, and they say the layout is `subvol` and the state
+`relaid` or `home`. So the gate stays false through a half-done `settle`, until its last rename, and false with a
+lone root even in a finished state (the verbs still read it; the gate takes one more refusal window, in which
+rerunning `settle` or the owner completes it). Everything else is false with a one-line reason; the gate script
+parses nothing. `gate` takes no flag (`--gate`, `--json`, `--require-healthy` are usage errors, exit 2, as is
+`status --gate` with `--json` or `--require-healthy`).
 `unmove-begin` additionally needs both root copies whole in every case and a pre-commit state, so a root lost
 after a cut commit can never lead to the delete of W.
 
@@ -121,10 +125,14 @@ after a cut commit can never lead to the delete of W.
 | m12, between the renames | the higher root: `relaid`, pending (roots one apart); gate false | `move-state` runs m12b |
 | the same, then either root lost | `owner-repair`: every verb and repair refuses, `unmove` too; W is not deleted | the owner |
 | m12b, after the third copy | `relaid`, pending; the third copy is one ahead | `settle` again |
-| m12b, after the first root | the higher root: `relaid`, settled, roots one apart | `settle` again (writes the second root) |
+| m12b, after the first root | the higher root: `relaid`, settled, roots one apart; gate still false (the other root is pending) | `settle` again (writes the second root); the gate turns true with its last rename |
 | both roots lost while pending | before settle's first write the third copy reads `moving`: `restore-handoff` refuses it (owner's repair); after it, it reads `relaid` with W's identity and is accepted | |
 
 A third copy that reads `moving` or `unmoving`, or carries `c3_pending`, is refused by `restore-handoff`.
+
+`owner-repair` (63 and 64) is terminal for a caller: it is not retried, and nothing is deleted. The format number is 2
+(fields were added and `wgen` removed): a build of the other version reads a copy as `unsupported` (15), never as torn,
+and never rewrites it. **Never run mixed builds of this tool across a move.**
 
 ## What a copy on disk must be
 

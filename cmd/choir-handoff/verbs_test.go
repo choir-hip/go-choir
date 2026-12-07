@@ -218,7 +218,7 @@ func TestStatusJSONHasTheProgramsFields(t *testing.T) {
 	if code, _, _ := do(t, d, e3.vargs(0, "status", "--json", "--require-healthy")); code != exitStatusWarn {
 		t.Fatalf("--require-healthy: %d", code)
 	}
-	if code, out, _ := do(t, d, e3.vargs(0, "gate")); code != 0 || !strings.HasPrefix(out, "gate: true") {
+	if code, out, _ := do(t, d, e3.vargs(0, "gate")); code != exitGateFalse || !strings.HasPrefix(out, "gate: false") {
 		t.Fatalf("gate in home of layout subvol with a root torn: %d %s", code, out)
 	}
 	os.WriteFile(p.Root1, b[:20], 0o644)
@@ -299,5 +299,47 @@ func TestGateAndStatusExitCodes(t *testing.T) {
 	// no copy at all
 	if code, _, _ := do(t, testDeps(facts{}), newEnv(t).vargs(0, "gate")); code != exitAbsent {
 		t.Fatalf("gate with no copy: %d", code)
+	}
+}
+
+// gate takes no flag that makes it another question
+func TestGateFlagsAreUsageErrors(t *testing.T) {
+	e := newEnv(t)
+	e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutSubvol}, handoff.WriteOpts{})
+	d := testDeps(facts{})
+	for _, args := range [][]string{{"status", "--gate", "--json"}, {"status", "--gate", "--require-healthy"}, {"gate", "--gate=false"}, {"gate", "--json"}, {"gate", "--require-healthy"}, {"gate", "--gate"}} {
+		code, out, _ := do(t, d, e.vargs(0, args[0], args[1:]...))
+		if code != exitUsage || strings.Contains(out, "gate: ") {
+			t.Errorf("%v: exit %d, out %q", args, code, out)
+		}
+	}
+	if code, out, _ := do(t, d, e.vargs(0, "gate")); code != 0 || !strings.HasPrefix(out, "gate: true") {
+		t.Errorf("gate: %d %s", code, out)
+	}
+}
+
+// home of layout dirs with one root torn or absent: unmove-begin says owner-repair (64), and nothing is written
+func TestUnmoveBeginWithALoneHomeRootIsOwnerRepair(t *testing.T) {
+	for _, torn := range []bool{false, true} {
+		e := newEnv(t)
+		d := testDeps(verbFacts(e))
+		e.write(t, handoff.File{Host: "node-b", State: handoff.StateHome, Token: 3, Layout: handoff.LayoutDirs}, handoff.WriteOpts{})
+		p := handoff.RolePaths(e.role)
+		if torn {
+			b, _ := os.ReadFile(p.Root2)
+			os.WriteFile(p.Root2, b[:20], 0o644)
+		} else {
+			os.Remove(p.Root2)
+		}
+		fd, release := e.heldLock(t)
+		before, _ := os.ReadFile(p.Root1)
+		if code, _, errs := do(t, d, e.vargs(fd, "unmove-begin")); code != 64 || !strings.Contains(errs, "owner-repair") {
+			t.Errorf("torn=%v: exit %d %s", torn, code, errs)
+		}
+		after, _ := os.ReadFile(p.Root1)
+		release()
+		if string(before) != string(after) {
+			t.Errorf("torn=%v: root 1 changed", torn)
+		}
 	}
 }

@@ -11,7 +11,10 @@ import (
 
 // FormatVersion is the format of a copy. A copy of another version is not
 // whole for this build (it is reported "unsupported", never repaired over).
-const FormatVersion = 1
+//
+// Version 2: fields b, wb_path, wt_id and c3_pending were added and wgen removed (amendment +w1h). A build of one
+// version reads a copy of the other as "unsupported", never as torn, and never rewrites it.
+const FormatVersion = 2
 
 // File is what a handoff copy holds (4.2, 4.3, A.1, A.8): the host it is for,
 // the state and token, the layout, and the names and objects the operation in

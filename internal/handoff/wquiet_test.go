@@ -784,10 +784,10 @@ func TestWQGate(t *testing.T) {
 	cases := []tc{
 		{name: "relaid pending", r1: &rp, r2: &rp, s1: 8, s2: 8, reasonHas: "pending"},
 		{name: "relaid settled", r1: &rs, r2: &rs, s1: 9, s2: 9, want: true},
-		{name: "relaid settled, roots one apart", r1: &rs, r2: &rp, s1: 9, s2: 8, want: true},
 		{name: "relaid pending, roots one apart, the higher still pending", r1: &rp, r2: &mvp, s1: 8, s2: 7, reasonHas: "pending"},
 		{name: "home subvol", r1: &hs, r2: &hs, s1: 4, s2: 4, want: true},
-		{name: "home subvol, one root lost (a finished state)", r1: &hs, dropR2: true, s1: 4, want: true},
+		{name: "home subvol, one root lost (readable for the verbs, not for the gate)", r1: &hs, dropR2: true, s1: 4, reasonHas: "not whole"},
+		{name: "relaid settled in one root, pending in the other (half-done settle)", r1: &rs, r2: &rp, s1: 9, s2: 8, reasonHas: "pending"},
 		{name: "home dirs", r1: &hd, r2: &hd, s1: 4, s2: 4, reasonHas: "dirs"},
 		{name: "moving", r1: &mv, r2: &mv, s1: 4, s2: 4, reasonHas: "moving"},
 		{name: "moving pending", r1: &mvp, r2: &mvp, s1: 4, s2: 4, reasonHas: "moving"},

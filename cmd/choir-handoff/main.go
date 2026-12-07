@@ -232,6 +232,12 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 	case "status":
 		return runStatus(rest, c, stdout, stderr, d)
 	case "gate":
+		for _, a := range rest { // gate is one question with one answer: no flag turns it into another
+			if n := strings.TrimLeft(a, "-"); strings.HasPrefix(a, "-") && (strings.HasPrefix(n, "gate") || strings.HasPrefix(n, "json") || strings.HasPrefix(n, "require-healthy")) {
+				fmt.Fprintf(stderr, "choir-handoff gate: %s is not a flag of gate\n", a)
+				return exitUsage
+			}
+		}
 		return runStatus(append([]string{"--gate"}, rest...), c, stdout, stderr, d)
 	case "init-home":
 		return runInit(rest, c, stdout, stderr, d)
@@ -372,6 +378,10 @@ func runStatus(args []string, c common, stdout, stderr io.Writer, d deps) int {
 	}
 	if c.host == "" || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "choir-handoff status: --host is required and no arguments are taken")
+		return exitUsage
+	}
+	if *gateOnly && (*asJSON || *requireHealthy) {
+		fmt.Fprintln(stderr, "choir-handoff status: --gate prints one line and takes neither --json nor --require-healthy")
 		return exitUsage
 	}
 	// status takes no lock and never waits for one: it reads the copies and asks, without blocking, whether the lock is held

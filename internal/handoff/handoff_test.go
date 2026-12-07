@@ -144,7 +144,7 @@ func TestEncodeDecode(t *testing.T) {
 	if !bytes.Equal(b, b2) {
 		t.Fatalf("round trip differs:\n%s\n%s", b, b2)
 	}
-	if !strings.HasPrefix(string(b), `{"format":1,"sequence":41,"body":`) || !strings.HasSuffix(strings.TrimSpace(string(b)), `"}`) {
+	if !strings.HasPrefix(string(b), `{"format":2,"sequence":41,"body":`) || !strings.HasSuffix(strings.TrimSpace(string(b)), `"}`) {
 		t.Fatalf("field order: sequence first, checksum last: %s", b)
 	}
 	// unknown fields are refused: a copy this build does not understand is not whole
