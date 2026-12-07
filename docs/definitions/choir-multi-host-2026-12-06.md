@@ -295,6 +295,14 @@ owner_rulings:
 - on: 2026-12-06
   decision: this mission
   said: "Yes, we should add multihost mission to the campaign"
+- on: 2026-12-06
+  decision: landings may be batched, red ones included
+  said: 'Yes I approve batching, even for red'
+  read_as: 'a train of separately reviewed commits, red included, may share one CI run and one deploy. Each commit still carries its own review and trailers, its change entry, its precommitted claim and its deployed proof. Said at about 23:59 UTC.'
+- on: 2026-12-07
+  decision: the busy override for the paper's move back to home, and speed
+  said: 'Yes, use the busy override and whatever else you need. We really need to accelerate and aggressively attack and achieve this. (and, earlier the same hour) make sure all this is documented, because we really need to make sure that we actually can move the paper to Node A.'
+  read_as: 'the lead may use allow_busy to move the paper back to home after it published nothing for twenty hours on the site (docs/problems/the-paper-published-nothing-for-twenty-hours-on-a-site-2026-12-07.md), and making the paper able to live on a site is now first-rank work in this mission. Not read as leave to delete data, switch home, change DNS or touch mail.'
 now:
   status: working
   slice: 'H5 landed (31b0b16ee). In motion - state shipping (lane state-ship, sent back once, real test tier being run on Node B); the planned switch as a cold procedure (docs/design/planned-home-switch-2026-12-06.md, to review); the service VM kind (docs/design/service-vm-build-plan-2026-12-06.md, revision 3; lanes svc-contract, svc-digest; a plain guest booted under the jailer on Node A, U1F pass); the transcription worker as a host unit (lane podcast-service, sent back once); lane checks (third form).'
