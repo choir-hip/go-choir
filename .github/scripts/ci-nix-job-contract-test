@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# The contract of the lane's nix evaluation job (docs/changes/2026-12-07-the-nix-evaluation-checks-run-in-a-lane-job.md),
+# and the proof that each way to hollow it out is refused. A landing skips the nix checks locally when this job's step
+# `Run scripts/gates --nix` is green, so a job that can go green without evaluating anything silently removes the
+# checks from every later landing.
+# The workflow is PARSED (PyYAML, the parser ci-workflow-deploy-guard already uses in the same CI step, so the plan job and
+# any machine that runs that guard have it), and the assertions are on the parsed document, so quoting, merge keys,
+# anchors and aliases, key order and comments cannot step around them:
+#   - the top-level keys are exactly name, on, concurrency, permissions, env, jobs (no `defaults`, however spelled);
+#   - the workflow `env` has exactly the two keys it has today (the KEYS only: a value is not pinned);
+#   - the job `nix-evaluation-gates` equals, as a parsed object, the one recorded below: checkout with full history, the nix
+#     installer, one run step `scripts/gates --nix`, lane pushes only, a timeout. The two `uses:` are checked by pattern
+#     (a 40-hex pin and a version comment), so a version bump needs no edit here; WHICH 40-hex is a review matter, not enforced;
+#   - exactly one job is named `Nix Evaluation Gates`, no other workflow file names it, and nothing else in the workflow
+#     mentions the job or its name (a `needs` in any style, a result read, a twin job).
+# NOT pinned: the content of `on`, `permissions` and `concurrency` (changing them can only make the job skip or fail, which a
+# landing reads as not covered; ci-workflow-deploy-guard pins them for its own reasons) and the workflow `env` values.
+# Which workflow a run belongs to is lane-run-green's check (its --step-ok requires the run to be of .github/workflows/ci.yml).
+# usage: ci-nix-job-contract-test            the real workflow must pass and every mutation below must be refused
+#        ci-nix-job-contract-test FILE       only check FILE (exit 1 and a reason when it breaks the contract)
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+python3 -I - "${1:-}" <<'PY'
+import glob, json, re, sys
+import yaml
+
+HEAD = "  nix-evaluation-gates:"
+JOBID = "nix-evaluation-gates"
+JOBNAME = "Nix Evaluation Gates"
+CHECKOUT = "<checkout>"; NIXINSTALL = "<nix-installer>"
+EXPECT = {
+    "name": JOBNAME, "runs-on": "ubuntu-latest", "timeout-minutes": 45,
+    "if": "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/')",
+    "steps": [
+        {"uses": CHECKOUT, "with": {"fetch-depth": 0}},
+        {"name": "Install Nix", "uses": NIXINSTALL, "with": {"determinate": False}},
+        {"name": "Run scripts/gates --nix", "shell": "bash", "run": "scripts/gates --nix"},
+    ],
+}
+PINS = {CHECKOUT: r"actions/checkout@[0-9a-f]{40}", NIXINSTALL: r"DeterminateSystems/nix-installer-action@[0-9a-f]{40}"}
+TOP = {"name", "on", "concurrency", "permissions", "env", "jobs"}
+ENV = {"FORCE_JAVASCRIPT_ACTIONS_TO_NODE24", "NODE_B_KNOWN_HOSTS"}
+
+def check(text, others=()):
+    """-> a reason the text breaks the contract, or None. `others` are the other workflow files' texts."""
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        return "the workflow is not valid YAML: %s" % str(e).splitlines()[0]
+    if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), dict):
+        return "the workflow is not a mapping with jobs"
+    keys = list(doc.keys())
+    norm = ["on" if k is True else k for k in keys]   # PyYAML reads the key `on` as True
+    if len(keys) != 6 or set(norm) != TOP:
+        return "the top-level keys are %r, want exactly name, on, concurrency, permissions, env, jobs" % (keys,)
+    env = doc.get("env")
+    if not isinstance(env, dict) or set(env) != ENV:
+        return "the workflow env has keys %r, want %r" % (sorted(env) if isinstance(env, dict) else env, sorted(ENV))
+    jobs = doc["jobs"]
+    job = jobs.get(JOBID)
+    if job is None:
+        return "there is no job %r" % JOBID
+    named = [k for k, v in jobs.items() if isinstance(v, dict) and v.get("name") == JOBNAME]
+    if named != [JOBID]:
+        return "the jobs named %r are %r, want only %r" % (JOBNAME, named, JOBID)
+    got = json.loads(json.dumps(job))   # a plain copy: anchors, aliases and merge keys are already resolved by the parser
+    steps = got.get("steps")
+    if not isinstance(steps, list) or len(steps) != len(EXPECT["steps"]):
+        return "the job has %r steps, want %d" % (len(steps) if isinstance(steps, list) else steps, len(EXPECT["steps"]))
+    for st, ph in ((steps[0], CHECKOUT), (steps[1], NIXINSTALL)):
+        u = st.get("uses") if isinstance(st, dict) else None
+        if not isinstance(u, str) or not re.fullmatch(PINS[ph], u):
+            return "a step's `uses` is %r, want %s pinned by commit" % (u, PINS[ph])
+        st["uses"] = ph
+    if got != EXPECT:
+        return "the job is not the recorded one: %s" % json.dumps(got, sort_keys=True)
+    # elsewhere: no other job, key or workflow may mention the job or its name
+    rest = {k: v for k, v in doc.items() if k != "jobs"}
+    rest_jobs = {k: v for k, v in jobs.items() if k != JOBID}
+    blob = json.dumps([rest, rest_jobs], default=str)
+    if JOBID in blob or JOBNAME in blob:
+        return "something other than the job itself names it (a needs, a result read or a twin)"
+    for o in others:
+        try:
+            if JOBID in o or JOBNAME in o:
+                return "another workflow file names the job or its name"
+        except TypeError:
+            return "another workflow file is unreadable"
+    return None
+
+def others_of(path):
+    out = []
+    for f in sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml")):
+        if f != path:
+            out.append(open(f).read())
+    return out
+
+if sys.argv[1]:
+    r = check(open(sys.argv[1]).read(), others_of(sys.argv[1]))
+    if r:
+        print("CI nix job contract: " + r, file=sys.stderr); sys.exit(1)
+    sys.exit(0)
+
+CI = ".github/workflows/ci.yml"
+real = open(CI).read()
+OTHERS = others_of(CI)
+r = check(real, OTHERS)
+if r:
+    print("CI nix job contract: the real workflow breaks it: " + r, file=sys.stderr); sys.exit(1)
+
+RUN = "        run: scripts/gates --nix\n"
+STEP = "      - name: Run scripts/gates --nix\n"
+def mut(old, new, text=real):
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+def injob(old, new):
+    i = real.index(HEAD + "\n"); j = real.index(old, i)
+    return real[:j] + new + real[j + len(old):]
+cases = [
+ ("run line ends with ; exit 0", mut(RUN, RUN[:-1] + "; exit 0\n")),
+ ("run line ends with ; true", mut(RUN, RUN[:-1] + "; true\n")),
+ ("run line runs in the background", mut(RUN, RUN[:-1] + " &\n")),
+ ("run line pipes into tee", mut(RUN, RUN[:-1] + "|tee /dev/null\n")),
+ ("run line with || true", mut(RUN, RUN[:-1] + " || true\n")),
+ ("run line is another command", mut(RUN, "        run: scripts/gates --ci\n")),
+ ("run line with an inline comment", mut(RUN, RUN[:-1] + " # x\n")),
+ ("run becomes a block", mut(RUN, "        run: |\n          scripts/gates --nix\n          true\n")),
+ ("step shell overridden", mut("        shell: bash\n        run: scripts/gates --nix", "        shell: bash -c true\n        run: scripts/gates --nix")),
+ ("step gains env BASH_ENV", mut(RUN, RUN + "        env:\n          BASH_ENV: scripts/x\n")),
+ ("step gains an if", mut(RUN, "        if: false\n" + RUN)),
+ ("step gains continue-on-error", mut(RUN, RUN + "        continue-on-error: true\n")),
+ ("job gains env", injob("    steps:\n", "    env:\n      BASH_ENV: scripts/x\n    steps:\n")),
+ ("job if is changed", mut("    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/')\n    steps:\n      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          fetch-depth: 0\n\n      - name: Install Nix", "    if: false\n    steps:\n      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n        with:\n          fetch-depth: 0\n\n      - name: Install Nix")),
+ ("job gains needs (block style)", injob("    steps:\n", "    needs:\n      - plan\n    steps:\n")),
+ ("job gains defaults", injob("    steps:\n", "    defaults:\n      run:\n        shell: true\n    steps:\n")),
+ ("job gains an extra uses step", mut(RUN, RUN + "\n      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0\n")),
+ ("job gains a step before the run", mut(STEP, "      - name: Neuter\n        run: echo scripts/gates > scripts/gates\n\n" + STEP)),
+ ("checkout loses full history", injob("        with:\n          fetch-depth: 0\n\n", "")),
+ ("job timeout removed", injob("    timeout-minutes: 45\n", "")),
+ ("another job needs it (block style)", mut("\n  deploy-staging:\n", "\n  zz-reader:\n    name: zz\n    needs:\n      - nix-evaluation-gates\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n\n  deploy-staging:\n")),
+ ("another job reads its result", mut("\n  deploy-staging:\n", "\n  zz-reader:\n    name: zz\n    if: needs.nix-evaluation-gates.result == 'success'\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n\n  deploy-staging:\n")),
+ ("a twin job takes the name", mut("\n  deploy-staging:\n", "\n  zz-twin:\n    name: Nix Evaluation Gates\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n\n  deploy-staging:\n")),
+ ("workflow env gains BASH_ENV", mut("env:\n  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n", "env:\n  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n  BASH_ENV: scripts/x\n")),
+ ("workflow gains defaults", mut("\nenv:\n  FORCE_JAVASCRIPT", "\ndefaults:\n  run:\n    shell: true\n\nenv:\n  FORCE_JAVASCRIPT")),
+ ("the job is removed", real.replace(real[real.index(HEAD):real.index("  # The guest floor digest must not move")], "")),
+
+ ("top-level `defaults` quoted", mut("\nenv:\n  FORCE_JAVASCRIPT", "\n'defaults':\n  run:\n    working-directory: fake\n\nenv:\n  FORCE_JAVASCRIPT")),
+ ("top-level `defaults` with a quoted key and a double-quoted one", mut("\nenv:\n  FORCE_JAVASCRIPT", "\n\"defaults\":\n  run:\n    working-directory: fake\n\nenv:\n  FORCE_JAVASCRIPT")),
+ ("top-level merge key", mut("\nenv:\n  FORCE_JAVASCRIPT", "\n<<: {defaults: {run: {working-directory: fake}}}\n\nenv:\n  FORCE_JAVASCRIPT")),
+ ("workflow env key quoted", mut("env:\n  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n", "env:\n  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n  'BASH_ENV': scripts/x\n")),
+ ("run step takes its run through a merge key", mut(RUN, "        <<: {run: 'true'}\n")),
+ ("run step gains an anchored env", mut(RUN, "        run: scripts/gates --nix\n        env: &m\n          BASH_ENV: scripts/x\n")),
+ ("checkout `with` is an alias that changes the step", injob("        with:\n          fetch-depth: 0\n", "        with: &w\n          fetch-depth: 1\n")),
+ ("the job name moved onto another job", mut("\n  deploy-staging:\n", "\n  zz-twin2:\n    'name': 'Nix Evaluation Gates'\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n\n  deploy-staging:\n")),
+ ("another workflow file names the job", None),
+]
+OTHERS_BAD = OTHERS + ["jobs:\n  x:\n    name: Nix Evaluation Gates\n"]
+bad = 0
+HARMLESS = {"run line with an inline comment"}   # a YAML comment: the parsed job is the recorded one
+for name, text in cases:
+    if text is None:
+        r = check(real, OTHERS_BAD)
+        if r is None:
+            print("NOT REFUSED: " + name, file=sys.stderr); bad += 1
+        continue
+    assert text != real, name
+    r = check(text, OTHERS)
+    if name in HARMLESS:
+        if r is not None:
+            print("REFUSED BUT HARMLESS: %s: %s" % (name, r), file=sys.stderr); bad += 1
+    elif r is None:
+        print("NOT REFUSED: " + name, file=sys.stderr); bad += 1
+if bad:
+    sys.exit(1)
+print("ci-nix-job-contract-test: %d mutations refused, the real workflow passes" % (len(cases) - len(HARMLESS)))
+PY

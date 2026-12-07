@@ -25,6 +25,12 @@
 #   newest of several runs wins      "newest run"
 #   --step-ok                        only success counts: skipped, failed, absent -> 4 (the run is green); a rerun
 #                                    (attempt 2 or more) -> 4 (an earlier attempt failed or was cancelled)
+#   a job whose step is green but the   "step-ok: job cancelled/failed/skipped, step green" -> 4 (the named job must
+#     job is not                       itself conclude success: the nix job's step must not stand for a cancelled job)
+#   a green run of another workflow  "step-ok: a green run of another workflow with the same job names" -> 4 (the run's
+#     with the same job names          path must be .github/workflows/ci.yml); a run with no readable path -> 5
+#   the nix job skipped or absent      "step-ok nix: job absent / skipped / step skipped" -> 4: a run in which
+#                                    "Nix Evaluation Gates" did not run never stands for its checks (fail closed)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P); root=$(cd "$here/.." && pwd -P)
 export LRG=lane-run-green   # the name is built, not written as a path: a path named here would make the script a CI input (ci-docs-like-paths)
@@ -54,12 +60,19 @@ case "$1" in
   run) [ "$2" = list ] || exit 2
        [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1; [ "${FAKE_JUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
        echo "${FAKE_RUNS:-[]}" ;;
-  api) case "$*" in *"/jobs"*) ;; *) exit 2 ;; esac
+  api) case "$*" in
+         *"/jobs"*) ;;
+         *"/actions/runs/"*) [ "${FAKE_RUNFAIL:-0}" = 1 ] && exit 1
+            [ "${FAKE_RUNPATH-x}" = none ] && { echo '{}'; exit 0; }
+            printf '{"path":"%s"}\n' "${FAKE_RUNPATH:-.github/workflows/ci.yml@refs/heads/lane/x}"; exit 0 ;;
+         *) exit 2 ;;
+       esac
        case "$*" in *--paginate*) ;; *) exit 2 ;; esac
        [ "${FAKE_JOBSFAIL:-0}" = 1 ] && exit 1; [ "${FAKE_JOBSJUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
        [ "${FAKE_NOJOBS:-0}" = 1 ] && { echo '{"total_count":0,"jobs":[]}'; exit 0; }
        sha=${FAKE_JOBSHA:-$(git rev-parse HEAD 2>/dev/null)}
        names=("Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates")
+       [ "${FAKE_NIX:-0}" = 1 ] && names+=("Nix Evaluation Gates")
        for ((i=0;i<${FAKE_EXTRA:-0};i++)); do names+=("filler $i"); done
        if [ -n "${FAKE_OMIT:-}" ]; then k=(); for n in "${names[@]}"; do [ "$n" = "$FAKE_OMIT" ] || k+=("$n"); done; names=("${k[@]}"); fi
        docs=()
@@ -68,7 +81,8 @@ case "$1" in
          for p in "${sk[@]}"; do [ -n "$p" ] && case "$n" in "$p"*) c=skipped ;; esac; done
          IFS='|' read -ra ov <<<"${FAKE_JOBCONCL:-}"
          for o in "${ov[@]}"; do [ -n "$o" ] && [ "${o%%=*}" = "$n" ] && c=${o#*=}; done
-         st=""; [ "$n" = "Plan CI Lanes" ] && [ "${FAKE_STEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Test CI classifiers and differential SBOM reuse\",\"conclusion\":\"${FAKE_STEP:-success}\"}]"
+         st=""; [ "$n" = "Nix Evaluation Gates" ] && [ "${FAKE_NIXSTEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Run scripts/gates --nix\",\"conclusion\":\"${FAKE_NIXSTEP:-success}\"}]"
+         [ "$n" = "Plan CI Lanes" ] && [ "${FAKE_STEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Test CI classifiers and differential SBOM reuse\",\"conclusion\":\"${FAKE_STEP:-success}\"}]"
          docs+=("{\"name\":\"$n\",\"head_sha\":\"$sha\",\"conclusion\":\"$c\"$st}")
        done
        total=${#docs[@]}; per=${FAKE_PAGES:+100}; per=${per:-1000}
@@ -183,6 +197,28 @@ FAKE_STEP=skipped lrg "${S[@]}" c; expect "step-ok: step skipped is not success"
 FAKE_STEP=failure lrg "${S[@]}" c; expect "step-ok: step failed" 4 $rc
 FAKE_STEP=none lrg "${S[@]}" c; expect "step-ok: step absent" 4 $rc
 FAKE_SKIP="Vocabulary Gates" lrg "${S[@]}" c; expect "step-ok: a run that is not green is 1, not 4" 1 $rc
+
+# the nix job: its step counts only when the job itself concluded success, in a first attempt
+export FAKE_RUNS="[$(run_json 210 lane/c "$NSHA" completed success)]"
+N=(--step-ok "Nix Evaluation Gates" "Run scripts/gates --nix")
+FAKE_NIX=1 lrg "${N[@]}" c; expect "step-ok nix: job and step succeeded" 0 $rc
+lrg "${N[@]}" c; expect "step-ok nix: job absent from the run" 4 $rc
+FAKE_NIX=1 FAKE_NIXSTEP=skipped lrg "${N[@]}" c; expect "step-ok nix: step skipped" 4 $rc
+FAKE_NIX=1 FAKE_NIXSTEP=none lrg "${N[@]}" c; expect "step-ok nix: job skipped, no steps" 4 $rc
+FAKE_NIX=1 FAKE_NIXSTEP=failure lrg "${N[@]}" c; expect "step-ok nix: step failed" 4 $rc
+for jc in cancelled failure skipped neutral ""; do
+  FAKE_NIX=1 FAKE_JOBCONCL="Nix Evaluation Gates=$jc" lrg "${N[@]}" c; expect "step-ok nix: step green but job '$jc'" 4 $rc
+done
+FAKE_NIX=1 FAKE_RUNS="[$(run_json 210 lane/c "$NSHA" completed success push 2)]" lrg "${N[@]}" c; expect "step-ok nix: attempt 2 is not taken" 4 $rc
+FAKE_NIX=1 FAKE_SKIP="Vocabulary Gates" lrg "${N[@]}" c; expect "step-ok nix: a run that is not green is 1 even with the nix job green" 1 $rc
+
+# the run is bound to the workflow: an all-green run of ANOTHER workflow with the same job and step names proves nothing
+FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/zz.yml lrg "${N[@]}" c; expect "step-ok: a green run of another workflow with the same job names" 4 $rc
+case "$out" in *"zz.yml"*) ok "step-ok: the other workflow is named";; *) bad "other workflow named" "$out";; esac
+FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/zz.yml lrg c; expect "no --step-ok: the run list is trusted as before (the listing asks for ci.yml)" 0 $rc
+FAKE_NIX=1 FAKE_RUNPATH=none lrg "${N[@]}" c; expect "step-ok: a run with no workflow path is unknown" 5 $rc
+FAKE_NIX=1 FAKE_RUNFAIL=1 lrg "${N[@]}" c; expect "step-ok: gh cannot read the run" 5 $rc
+FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/ci.yml lrg "${N[@]}" c; expect "step-ok: the plain path form (no ref suffix) is ci.yml" 0 $rc
 
 # landed
 G checkout -q -b g origin/main; echo g >misc/touch-g; G add -A; G commit -q -m "lane g"; G push -q origin g:refs/heads/lane/g; G push -q origin g:main; G checkout -q main

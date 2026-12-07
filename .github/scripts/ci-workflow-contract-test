@@ -394,4 +394,8 @@ if [[ "$last_run" != 1 ]]; then echo "CI workflow contract: the landing-gates jo
 if grep -nE '^    needs:.*landing-gates' "$ci" >/dev/null; then echo "CI workflow contract: a job waits for landing-gates" >&2; exit 1; fi
 if grep -nE 'needs\.landing-gates' "$ci" >/dev/null; then echo "CI workflow contract: something reads landing-gates' result" >&2; exit 1; fi
 
+# The lane's nix evaluation job: pinned whole, line by line, with a refused mutation for every way to hollow it out
+# (a command that exits 0, a masking env or shell, an extra step, a needs in any style, a twin job):
+"$root/.github/scripts/ci-nix-job-contract-test"
+
 echo "ci-workflow-contract: all tests passed"

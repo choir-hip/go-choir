@@ -777,6 +777,31 @@ jobs:
         shell: bash
         run: scripts/gates --ci
 
+  # The nix evaluation checks of scripts/gates (the ones tagged `nix`: they evaluate the flake and the guest closures,
+  # minutes each on the developer Mac, which is why a landing there stalled on them), run on the lane's push on a runner
+  # with nix. One step, nothing but `scripts/gates --nix`; scripts/gates is the single list of checks. A landing that
+  # finds this job and step green for exactly its commit (lane-run-green --step-ok) does not repeat them
+  # (docs/changes/2026-12-07-the-nix-evaluation-checks-run-in-a-lane-job.md). Lane pushes only: skipped on main, so it
+  # can never gate a deploy, and no other job needs it. A skipped, cancelled or absent job never counts as covered.
+  nix-evaluation-gates:
+    name: Nix Evaluation Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/')
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196 # v20
+        with:
+          determinate: false
+
+      - name: Run scripts/gates --nix
+        shell: bash
+        run: scripts/gates --nix
+
   # The guest floor digest must not move on a commit-only change (D2 S1; review
   # 318 Low): pure Nix evaluation of the guest under two commit stamps. Runs when
   # the flake, go.mod or Go code changed (the sbom lane's inputs).

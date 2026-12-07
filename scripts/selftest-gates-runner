@@ -236,13 +236,35 @@ echo "nix"
 # N1: a check whose script text calls nix (an evaluation, a build, a flake command, the nix-* tools,
 # a probe for nix) must carry gate_tag serial. Heuristic: the entry script of each run line only.
 nixbad=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | while IFS="$(printf '\t')" read -r tags line; do
-  sc=$(printf '%s\n' "$line" | grep -oE '(scripts|\.github/scripts|frontend/scripts)/[A-Za-z0-9_][A-Za-z0-9._-]*' | head -1)
+  sc=$(printf '%s\n' "$line" | grep -oE '(scripts|\.github/scripts|frontend/scripts)/[A-Za-z0-9_][A-Za-z0-9._/-]*' | head -1)
   [ -f "$sc" ] || continue
   [ "$sc" = scripts/selftest-gates-runner ] && continue
-  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE '(^|[;&|(!]|then|do|\$\()[[:space:]]*nix (eval|build|flake|develop|run)([^A-Za-z0-9_-]|$)|nix-(instantiate|build|store|shell)([^A-Za-z0-9_-]|$)|command -v nix([^A-Za-z0-9_-]|$)'; then
+  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE '(^|[;&|(!]|then|do|\$\()[[:space:]]*nix (eval|build|flake|develop|run|path-info|copy|hash|--[a-z-]+)([^A-Za-z0-9_-]|$)|nix-(instantiate|build|store|shell)([^A-Za-z0-9_-]|$)|command -v nix([^A-Za-z0-9_-]|$)'; then
     printf '%s' "$tags" | grep -q serial || echo "$sc"
   fi
 done)
 expect "N1 every check that calls nix is tagged serial" "" "$nixbad"
+# N2: the same set must be tagged `nix`, so that the lane's "Nix Evaluation Gates" job runs it and --covered-by-lane-run can
+# skip it only on that job's proof. A check that calls nix and is left untagged would run under --ci on a runner with no
+# nix (a failure there); one tagged `local` would run on no runner at all, which is the defect this tag removes.
+nixuntagged=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | while IFS="$(printf '\t')" read -r tags line; do
+  sc=$(printf '%s\n' "$line" | grep -oE '(scripts|\.github/scripts|frontend/scripts)/[A-Za-z0-9_][A-Za-z0-9._/-]*' | head -1)
+  [ -f "$sc" ] || continue
+  [ "$sc" = scripts/selftest-gates-runner ] && continue
+  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE '(^|[;&|(!]|then|do|\$\()[[:space:]]*nix (eval|build|flake|develop|run|path-info|copy|hash|--[a-z-]+)([^A-Za-z0-9_-]|$)|nix-(instantiate|build|store|shell)([^A-Za-z0-9_-]|$)|command -v nix([^A-Za-z0-9_-]|$)'; then
+    printf '%s' "$tags" | grep -qE 'gate_tag[^#]* nix( |$)|gate_tag nix( |$)' || echo "$sc"
+  fi
+done)
+expect "N2 every check that calls nix is tagged nix" "" "$nixuntagged"
+# a scanner that finds nothing would pass N1 and N2 for any list: it must find the nix checks this change moved
+nixseen=$(cd "$here/.." && grep -cE '^run .*scripts/(test-home-role-eval|test-state-paths-eval|test-guest-digest-closure-eval)' scripts/gates)
+expect "N2 the scanner's input holds the moved checks" 4 "$nixseen"
+nixlocal=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | while IFS="$(printf '\t')" read -r tags line; do
+  printf '%s' "$tags" | grep -qE 'gate_tag[^#]* nix( |$)|gate_tag nix( |$)' && printf '%s' "$tags" | grep -qE 'gate_tag[^#]* local( |$)|gate_tag local( |$)' && echo "$line"
+done)
+expect "N3 no check is tagged both nix and local" "" "$nixlocal"
+# the tag scan itself must work: a broken awk join would leave N2 and N3 empty for any list
+nixtagged=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | grep -cE 'gate_tag nix.*\trun |gate_tag nix\b')
+expect "N3 the tag scan sees the seven nix-tagged run lines" 7 "$nixtagged"
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]

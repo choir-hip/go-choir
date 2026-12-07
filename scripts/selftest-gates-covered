@@ -17,6 +17,16 @@
 #   --ci running local-only checks, or       "--ci" runs only portable; refuses when HEAD lacks origin/main, when
 #     a range other than origin/main..HEAD   origin cannot be fetched, on a shallow clone, with GATES_BASE
 #   a flag that stands in for the run        "--lane-evidence" and any other flag are usage errors (exit 2)
+# The nix evaluation checks (tag `nix`) are made by the lane's job "Nix Evaluation Gates", step `Run scripts/gates --nix`:
+#   a nix check skipped because the job did not run clean   "nix job absent", "nix step skipped, failed or absent",
+#                                            "nix job skipped" (no steps), "nix job cancelled" (step green, job not),
+#                                            "nix attempt 2" -> the nix checks run, the portable ones are still skipped
+#   a green portable step standing for the nix checks (and the converse)   "portable green, nix absent": the nix checks run;
+#                                            "portable failed, nix green": the portable checks run, the nix ones are skipped
+#   --ci running a nix check, or --nix running any other  "--ci" leaves nix checks out and says so; "--nix" runs only them,
+#                                            and refuses like --ci (lane without origin/main, shallow clone, GATES_BASE, no origin)
+#   a --nix run with nothing to run, or whose check skips  "--nix with no nix check" fails; "--nix: a skip is a failure"
+#   a commit that changes the gates narrowed through the nix job  the self-certifying cases run every check with both green
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P); root=$(cd "$here/.." && pwd -P)
 T=$(mktemp -d "${TMPDIR:-/tmp}/gates-covered.XXXXXX"); trap 'rm -rf "$T"' EXIT
@@ -40,6 +50,11 @@ run scripts/check-portable-b
 run scripts/check-skipping
 gate_tag local
 run scripts/check-local-b
+gate_tag nix
+gate_tag serial
+run scripts/check-nix-a
+gate_tag nix
+run scripts/check-nix-b
 gates_finish
 GATES
 cp "$root/scripts/land-timing.sh" "$S/"
@@ -51,23 +66,30 @@ git clone -q "$O" "$R" 2>/dev/null; cd "$R" || exit 2
 G checkout -q -b main 2>/dev/null
 mkdir -p scripts
 printf '#!/usr/bin/env bash\n[ -z "${FIXTURE_SKIP:-}" ] || echo "skip: a tool is not installed"\necho skipping >>"$LOG"\nexit 0\n' >scripts/check-skipping; chmod +x scripts/check-skipping
-for n in portable-a local-a portable-b local-b; do printf '#!/usr/bin/env bash\necho %s >>"$LOG"\nexit 0\n' "$n" >scripts/check-$n; chmod +x scripts/check-$n; done
+printf '#!/usr/bin/env bash\n[ -z "${FIXTURE_NSKIP:-}" ] || echo "skip: nix is not installed"\necho nix-b >>"$LOG"\nexit 0\n' >scripts/check-nix-b; chmod +x scripts/check-nix-b
+for n in portable-a local-a portable-b local-b nix-a; do printf '#!/usr/bin/env bash\necho %s >>"$LOG"\nexit 0\n' "$n" >scripts/check-$n; chmod +x scripts/check-$n; done
 echo base >README.txt; G add -A; G commit -q -m base; G push -q origin main
 G checkout -q -b lane; mkdir -p misc; echo lane >misc/lane.txt; G add -A; G commit -q -m lane
 export LAND_ACTIONS_GH=$T/fakegh
 # FAKE_RUNS: the answer to `run list` (JSON). The jobs API answers the five jobs a non-go change requires and the
 # "Landing Gates" job whose step `Run scripts/gates --ci` concluded FAKE_GSTEP (none: the step is absent;
-# FAKE_GJOB=none: the job is absent).
+# FAKE_GJOB=none: the job is absent), and, unless FAKE_NJOB=none (the default: absent), the job "Nix Evaluation Gates"
+# whose conclusion is FAKE_NCONCL and whose step `Run scripts/gates --nix` concluded FAKE_NSTEP (none: no steps, as a skipped job).
 cat >"$T/fakegh" <<'FAKE'
 #!/usr/bin/env bash
 case "$1" in
   run) [ "${FAKE_LISTFAIL:-0}" = 1 ] && { echo "HTTP 502 from the fake" >&2; exit 1; }; echo "${FAKE_RUNS:-[]}" ;;
-  api) sha=$(git rev-parse HEAD)
+  api) case "$*" in *"/jobs"*) ;; *) printf '{"path":"%s"}\n' "${FAKE_RUNPATH:-.github/workflows/ci.yml}"; exit 0 ;; esac
+       sha=$(git rev-parse HEAD)
        docs=()
        for n in "Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates"; do docs+=("{\"name\":\"$n\",\"head_sha\":\"$sha\",\"conclusion\":\"success\"}"); done
        if [ "${FAKE_GJOB:-}" != none ]; then
          st=""; [ "${FAKE_GSTEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Set up job\",\"conclusion\":\"success\"},{\"name\":\"Run scripts/gates --ci\",\"conclusion\":\"${FAKE_GSTEP:-success}\"}]"
          docs+=("{\"name\":\"Landing Gates\",\"head_sha\":\"$sha\",\"conclusion\":\"${FAKE_GCONCL:-success}\"$st}")
+       fi
+       if [ "${FAKE_NJOB:-none}" != none ]; then
+         st=""; [ "${FAKE_NSTEP:-success}" != none ] && st=",\"steps\":[{\"name\":\"Set up job\",\"conclusion\":\"success\"},{\"name\":\"Run scripts/gates --nix\",\"conclusion\":\"${FAKE_NSTEP:-success}\"}]"
+         docs+=("{\"name\":\"Nix Evaluation Gates\",\"head_sha\":\"$sha\",\"conclusion\":\"${FAKE_NCONCL:-success}\"$st}")
        fi
        printf '{"total_count":%s,"jobs":[%s]}\n' "${#docs[@]}" "$(IFS=,; echo "${docs[*]}")" ;;
   *) exit 2 ;;
@@ -81,15 +103,31 @@ gates() { # args: the staged gates in the repo; output in $out, the checks that 
   out=$(cd "$R" && GATES_JOBS=2 bash "$S/gates" "$@" 2>&1); rc=$?
   ran=$(sort "$LOG" | tr '\n' ' ')
 }
-ALL="local-a local-b portable-a portable-b skipping "
+ALL="local-a local-b nix-a nix-b portable-a portable-b skipping "
 reason() { case "$out" in *"not narrowed: "*"$1"*) ok "$2: the reason is printed";; *) bad "$2: reason" "$out";; esac; }
 
 export FAKE_RUNS; FAKE_RUNS=$(runs completed success)
 gates; expect "no flag: every check runs" "$ALL" "$ran"; expect "no flag: exit 0" 0 $rc
 
 gates --covered-by-lane-run
-expect "green: only the local-only checks run" "local-a local-b " "$ran"; expect "green: exit 0" 0 $rc
-case "$out" in *"3 portable checks not repeated"*) ok "green: the count is printed";; *) bad "green count" "$out";; esac
+expect "portable green, nix job absent: the nix checks run beside the local-only ones" "local-a local-b nix-a nix-b " "$ran"; expect "portable green: exit 0" 0 $rc
+case "$out" in *"3 portable checks not repeated"*) ok "portable green: the count is printed";; *) bad "green count" "$out";; esac
+FAKE_NJOB=1 gates --covered-by-lane-run
+expect "both green: only the local-only checks run" "local-a local-b " "$ran"; expect "both green: exit 0" 0 $rc
+case "$out" in *"2 nix checks not repeated"*"3 portable checks not repeated"*|*"3 portable checks not repeated"*"2 nix checks not repeated"*) ok "both green: both counts are printed";; *) bad "both counts" "$out";; esac
+# the nix job decides the nix checks and nothing else
+FAKE_NJOB=1 FAKE_NSTEP=skipped gates --covered-by-lane-run; expect "nix step skipped: the nix checks run, the portable ones do not" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_NSTEP=failure gates --covered-by-lane-run; expect "nix step failed: the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_NSTEP=cancelled gates --covered-by-lane-run; expect "nix step cancelled: the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_NSTEP=none gates --covered-by-lane-run; expect "nix job skipped (no steps): the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_NCONCL=cancelled gates --covered-by-lane-run; expect "nix job cancelled, step green: the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_NCONCL=skipped gates --covered-by-lane-run; expect "nix job skipped, step green: the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_NCONCL=failure gates --covered-by-lane-run; expect "nix job failed: the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 FAKE_RUNS=$(runs completed success 2) gates --covered-by-lane-run; expect "nix: attempt 2: every check runs" "$ALL" "$ran"
+FAKE_NJOB=1 FAKE_RUNPATH=.github/workflows/zz.yml gates --covered-by-lane-run; expect "a green run of another workflow with the same job names: every check runs" "$ALL" "$ran"
+FAKE_NJOB=1 FAKE_GSTEP=failure gates --covered-by-lane-run; expect "portable step failed, nix green: the portable checks run, the nix ones do not" "local-a local-b portable-a portable-b skipping " "$ran"
+FAKE_NJOB=1 FAKE_GSTEP=none FAKE_NSTEP=none gates --covered-by-lane-run; expect "neither step: every check runs" "$ALL" "$ran"
+FAKE_NJOB=1 FAKE_LISTFAIL=1 gates --covered-by-lane-run; expect "nix green but gh fails: every check runs" "$ALL" "$ran"
 
 FAKE_LISTFAIL=1 gates --covered-by-lane-run; expect "gh fails: every check runs" "$ALL" "$ran"; reason "HTTP 502" "gh fails"
 FAKE_RUNS=$(runs in_progress "") gates --covered-by-lane-run; expect "run in progress: every check runs" "$ALL" "$ran"; reason "is in_progress" "in progress"
@@ -105,10 +143,42 @@ GATES_BASE=HEAD gates --covered-by-lane-run; expect "GATES_BASE: every check run
 # a commit that changes what decides the verdict is never judged by the run
 echo x >scripts/land-extra; G add -A; G commit -q -m "land edit"; FAKE_RUNS=$(runs completed success)
 gates --covered-by-lane-run; expect "self-certifying: scripts/land-*: every check runs" "$ALL" "$ran"; reason "scripts/land-extra" "land-*"
+FAKE_NJOB=1 gates --covered-by-lane-run; expect "self-certifying with both jobs green: every check runs" "$ALL" "$ran"
 G reset -q --hard HEAD~1; echo y >scripts/gates-extra; G add -A; G commit -q -m "gates-extra"; FAKE_RUNS=$(runs completed success)
 gates --covered-by-lane-run; expect "self-certifying: scripts/gates-*: every check runs" "$ALL" "$ran"; reason "scripts/gates-extra" "gates-*"
-G reset -q --hard HEAD~1; FAKE_RUNS=$(runs completed success)
-gates --covered-by-lane-run; expect "after dropping those commits: green again" "local-a local-b " "$ran"
+G reset -q --hard HEAD~1; mkdir -p .github/workflows .github/scripts
+# (ci.yml is not driven here: the classifier then requires jobs the fake run lacks, so it is never narrowed for that reason; the list check below covers it)
+for f in .github/scripts/ci-workflow-contract-test .github/scripts/ci-nix-job-contract-test; do
+  mkdir -p "$(dirname "$f")"; echo z >"$f"; G add -A; G commit -q -m "edit $f"; FAKE_RUNS=$(runs completed success)
+  FAKE_NJOB=1 gates --covered-by-lane-run; expect "self-certifying: $f, both jobs green: every check runs" "$ALL" "$ran"; reason "$f" "$f"
+  G reset -q --hard HEAD~1
+done
+# What the stage's list says about the runner itself and about the checks' own files. `scripts/gates` decides which checks the
+# jobs run (a commit that moves two run lines to `local` is judged by its own edited job otherwise): it must run every check.
+printf '#!/usr/bin/env bash\nexit 0\n' >scripts/gates; chmod +x scripts/gates; G add -A; G commit -q -m "edit scripts/gates"; FAKE_RUNS=$(runs completed success)
+FAKE_NJOB=1 gates --covered-by-lane-run; expect "self-certifying: scripts/gates itself, both jobs green: every check runs" "$ALL" "$ran"; reason "scripts/gates" "scripts/gates"
+G reset -q --hard HEAD~1
+# POLICY, stated and not invented here: an edit to a check's own file (a test script a CI job runs, the six moved nix checks
+# included) is judged by the lane run that used the edited file. It is not self-certifying, for the nix checks as for every
+# portable one: the job ran the edited check, and a check edited to check less is the reviewer's to see in the diff. Asked of the
+# stage's own list (the fixture classifier would call such a path a Go change and refuse the run for other reasons):
+selfcert() { local p=$1; ( set --; cd "$R" && GATES_SOURCE_ONLY=1 . "$S/gates" >/dev/null 2>&1 && gates_self_certifying "$p" ) && echo yes || echo no; }
+for f in scripts/test-home-role-eval.py scripts/test-state-paths-eval.py scripts/test-guest-digest-closure-eval.sh scripts/updater-prune-unit-nix-test.sh; do
+  expect "policy: an edit to $f is not self-certifying (its own lane run judges it)" no "$(selfcert "$f")"
+done
+for f in scripts/gates scripts/selftest-gates-runner; do
+  expect "$f is self-certifying" yes "$(selfcert "$f")"
+done
+# the real list names the workflow and both of its contract tests (a job edit is never judged by its own edited job)
+for f in .github/workflows/ci.yml .github/scripts/ci-workflow-contract-test .github/scripts/ci-nix-job-contract-test; do
+  grep -qxF "$f" "$root/scripts/gates-self-certifying.txt" && ok "gates-self-certifying.txt lists $f" || bad "gates-self-certifying.txt lists $f"
+done
+# the run proved the commit, not the working tree: an untracked file under nix/ voids the nix coverage, not the portable
+mkdir -p nix; echo y >nix/untracked.nix; FAKE_RUNS=$(runs completed success)
+FAKE_NJOB=1 gates --covered-by-lane-run; expect "a dirty tree under nix/: the nix checks run, the portable ones do not" "local-a local-b nix-a nix-b " "$ran"
+rm -rf nix; FAKE_RUNS=$(runs completed success)
+gates --covered-by-lane-run; expect "after dropping those commits: green again" "local-a local-b nix-a nix-b " "$ran"
+FAKE_NJOB=1 gates --covered-by-lane-run; expect "after dropping those commits: both green again" "local-a local-b " "$ran"
 
 # main moves: stale, every check runs
 G checkout -q -b mv origin/main; mkdir -p misc; echo m >misc/mover; G add -A; G commit -q -m mover; G push -q origin mv:main; G checkout -q lane
@@ -117,9 +187,20 @@ gates --covered-by-lane-run; expect "stale (main moved): every check runs" "$ALL
 # --ci: only the portable checks, and only when HEAD contains origin/main after a fetch
 gates --ci; expect "--ci on a lane that lacks main's new commit: refuses" 1 $rc; expect "--ci refusing runs nothing" "" "$ran"
 case "$out" in *"--ci refuses: HEAD does not contain origin/main"*) ok "--ci names the reason";; *) bad "--ci reason" "$out";; esac
+gates --nix; expect "--nix on a lane that lacks main's new commit: refuses" 1 $rc; expect "--nix refusing runs nothing" "" "$ran"
+case "$out" in *"--nix refuses: HEAD does not contain origin/main"*) ok "--nix names the reason";; *) bad "--nix reason" "$out";; esac
 G rebase -q origin/main; FAKE_RUNS=$(runs completed success)
-gates --ci; expect "--ci on a rebased lane: only the portable checks run" "portable-a portable-b skipping " "$ran"; expect "--ci: exit 0" 0 $rc
+gates --ci; expect "--ci on a rebased lane: only the portable checks run (no local-only, no nix)" "portable-a portable-b skipping " "$ran"; expect "--ci: exit 0" 0 $rc
 case "$out" in *"--ci did not run 2 local-only checks"*) ok "--ci says what it left";; *) bad "--ci count" "$out";; esac
+case "$out" in *"--ci did not run 2 nix checks"*"Nix Evaluation Gates"*) ok "--ci says the nix job runs the nix checks";; *) bad "--ci nix count" "$out";; esac
+# --nix: only the nix checks, no origin/main in HEAD needed (the verdict does not read the base)
+gates --nix; expect "--nix: only the nix checks run" "nix-a nix-b " "$ran"; expect "--nix: exit 0" 0 $rc
+GATES_BASE=HEAD gates --nix; expect "--nix with GATES_BASE refuses" 1 $rc; expect "--nix with GATES_BASE runs nothing" "" "$ran"
+FIXTURE_NSKIP=1 gates --nix; expect "--nix: a nix check that skips fails the run" 1 $rc
+case "$out" in *"FAIL: scripts/check-nix-b"*"skipped"*) ok "--nix names the skipping check";; *) bad "--nix skip message" "$out";; esac
+FIXTURE_NSKIP=1 gates; expect "no flag: a nix check's skip is not a failure" 0 $rc
+FIXTURE_NSKIP=1 gates --covered-by-lane-run; expect "covered: a nix check's skip line does not matter" 0 $rc
+
 # a portable check that SKIPS checked nothing: under --ci that is a failure, elsewhere it is not
 FIXTURE_SKIP=1 gates --ci; expect "--ci: a portable check that skips fails the run" 1 $rc
 case "$out" in *"FAIL: scripts/check-skipping"*"skipped under --ci"*) ok "--ci names the skipping check";; *) bad "--ci skip message" "$out";; esac
@@ -137,6 +218,11 @@ expect "--ci on a shallow clone refuses" 1 $rc; case "$out" in *"shallow"*) ok "
 gates --lane-evidence "$T/x"; expect "--lane-evidence is gone: usage, exit 2" 2 $rc
 gates --nonsense; expect "an unknown flag: exit 2" 2 $rc
 gates --ci --covered-by-lane-run; expect "two modes: exit 2" 2 $rc
+gates --nix --ci; expect "--nix with --ci: exit 2" 2 $rc
+# a --nix run that finds no nix check ran nothing and must not pass
+NN=$T/nonix; mkdir -p "$NN"; awk '{print} /^gates_setup$/{exit}' "$root/scripts/gates" >"$NN/gates"; printf 'run scripts/check-portable-a\ngates_finish\n' >>"$NN/gates"; cp "$root/scripts/land-timing.sh" "$NN/"
+LOG=$T/ran; : >"$LOG"; export LOG; out=$(cd "$R" && bash "$NN/gates" --nix 2>&1); rc=$?
+expect "--nix with no nix check: fails" 1 $rc; case "$out" in *"no nix check"*) ok "--nix with no nix check says so";; *) bad "no nix check message" "$out";; esac
 
 echo "selftest-gates-covered: $pass passed, $failn failed"
 [ "$failn" = 0 ]

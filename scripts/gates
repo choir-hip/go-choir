@@ -11,12 +11,20 @@
 #                               except the local-only ones (below). It REFUSES (exit 1) unless a full fetch of
 #                               origin main succeeds and HEAD contains origin/main, so its range is origin/main..HEAD,
 #                               exactly the range of a local run.
+#   scripts/gates --nix         what CI's "Nix Evaluation Gates" job runs on a lane push, on the Linux runner with nix:
+#                               only the checks tagged `nix` (the nix evaluation checks). Like --ci it REFUSES unless a full
+#                               fetch of origin main succeeds and HEAD contains it (test-state-paths-eval.py diffs against
+#                               origin/main), it fails when no check carries the tag, and it fails when a check SKIPS.
 #   scripts/gates --covered-by-lane-run
 #                               ask GitHub, through lane-run-green (the only authority; no file or argument stands
-#                               in for it), whether the run of exactly HEAD on a lane push finished green with the
-#                               "Landing Gates" job's step `Run scripts/gates --ci` concluded success on its first
-#                               attempt. If so run only the local-only checks; in any other case, or when the commit
-#                               edits what decides the verdict (self-certification, below), run every check and say why.
+#                               in for it), about the run of exactly HEAD on a lane push, twice and independently:
+#                               (a) did the "Landing Gates" job's step `Run scripts/gates --ci` conclude success on
+#                               its first attempt (then the portable checks are not repeated), (b) did the "Nix
+#                               Evaluation Gates" job's step `Run scripts/gates --nix` do so, the job itself
+#                               concluding success (then the nix checks are not repeated). The local-only checks
+#                               always run. A job that was skipped, cancelled or is absent proves nothing, so its
+#                               checks run here. When neither is proved, or the commit edits what decides the verdict
+#                               (self-certification, below), every check runs and the reason is said.
 #   GATES_JOBS=N                checks run N at a time (default: CPUs, at most 8; 1 = one after
 #                               another, in file order). Each check's output is captured to its
 #                               own file and printed, in file order, only for a failure (the
@@ -26,8 +34,12 @@
 #
 # Every check is a `run` line. The line before it may be `gate_tag <tag>...`:
 #   local   LOCAL-ONLY: not run by --ci, the only checks --covered-by-lane-run still runs. Each one has a reason
-#           in a comment above it (it needs nix, the Mac, the land script, or has not run on the runner).
+#           in a comment above it (it needs the Mac, the land script, or has not run on the runner). A check
+#           that needs nix is not `local`: it is `nix` (below).
 #           An untagged check is portable: it runs on the runner under --ci and locally.
+#   nix     a NIX EVALUATION check: needs nix, so --ci does not run it; --nix (the lane's "Nix Evaluation
+#           Gates" job) runs it, and --covered-by-lane-run skips it only on that job's proof. Never with `local`.
+#           selftest-gates-runner (N2) fails when a check that calls nix lacks this tag.
 #   serial  not run beside the others: it shares a fixed temp file or evaluates the nix
 #           flake; serial checks run one at a time, after every other check has finished
 # At the end the ten slowest checks are printed and one "gates" line is appended to the
@@ -43,14 +55,16 @@ base=${GATES_BASE:-origin/main}
 f=0
 # a sourced run (the runner's selftest) passes no arguments here
 mode=all
-gates_usage() { echo "usage: scripts/gates [--ci | --covered-by-lane-run]" >&2; exit 2; }
+gates_usage() { echo "usage: scripts/gates [--ci | --nix | --covered-by-lane-run]" >&2; exit 2; }
 case "${1:-}" in
   "") ;;
   --ci) mode=ci; [ $# = 1 ] || gates_usage ;;
+  --nix) mode=nix; [ $# = 1 ] || gates_usage ;;
   --covered-by-lane-run) mode=covered; [ $# = 1 ] || gates_usage ;;
   *) gates_usage ;;
 esac
-covered_n=0; local_n=0
+covered_n=0; local_n=0; nix_n=0; covered_nix_n=0
+cov_portable=0; cov_nix=0   # --covered-by-lane-run: what the lane's run proved (set in gates_setup)
 jobs=${GATES_JOBS:-}
 case "$jobs" in ''|*[!0-9]*|0) jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
   case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
@@ -144,8 +158,13 @@ run() {
   local tags=$next_tags i
   next_tags=" "
   case "$mode" in
-    ci) case "$tags" in *" local "*) local_n=$((local_n+1)); return 0 ;; esac ;;
-    covered) case "$tags" in *" local "*) ;; *) covered_n=$((covered_n+1)); return 0 ;; esac ;;
+    ci) case "$tags" in *" local "*) local_n=$((local_n+1)); return 0 ;; *" nix "*) nix_n=$((nix_n+1)); return 0 ;; esac ;;
+    nix) case "$tags" in *" local "*) return 0 ;; *" nix "*) ;; *) return 0 ;; esac ;;
+    covered) case "$tags" in
+      *" local "*) ;;
+      *" nix "*) if [ "$cov_nix" = 1 ]; then covered_nix_n=$((covered_nix_n+1)); return 0; fi ;;
+      *) if [ "$cov_portable" = 1 ]; then covered_n=$((covered_n+1)); return 0; fi ;;
+    esac ;;
   esac
   i=${#names[@]}
   names[$i]=$(printf '%s' "$*" | tr '\t\r\n|' '    ' | cut -c1-70)
@@ -206,10 +225,10 @@ gates_finish() {
     # checked nothing, and its CI pass must never stand for a local run: it counts as a failure. Tag such a
     # check `local`, or give the runner the tool.
     skipped=0
-    if [ "$mode" = ci ] && [ "$rc" = 0 ] && grep -qiE '^[[:space:]]*skip(ped)?:' "$gd/$i.out" 2>/dev/null; then skipped=1; fi
+    if { [ "$mode" = ci ] || [ "$mode" = nix ]; } && [ "$rc" = 0 ] && grep -qiE '^[[:space:]]*skip(ped)?:' "$gd/$i.out" 2>/dev/null; then skipped=1; fi
     if [ -z "$rc" ] || [ "$rc" != 0 ] || [ "$skipped" = 1 ]; then
       echo "FAIL: ${display[$i]}"
-      [ "$skipped" = 0 ] || echo "(it skipped under --ci, so it checked nothing on the runner: tag it local, or give the runner what it needs)"
+      [ "$skipped" = 0 ] || echo "(it skipped under --$mode, so it checked nothing on the runner: give the runner what it needs; a check that needs nix is tagged nix, never local)"
       echo "(exit ${rc:-none}, wait ${wst[$i]:-none})"
       [ -n "$rc" ] || echo "(no result: the check's status file is missing or unreadable)"
       if [ "${GATES_VERBOSE:-}" = 1 ]; then cat "$gd/$i.out" 2>/dev/null; else tail -8 "$gd/$i.out" 2>/dev/null; fi
@@ -220,16 +239,20 @@ gates_finish() {
     i=$((i+1))
   done
   gates_report || true
+  # a --nix run with no nix check ran nothing: a retag or a rename must not turn the job into a pass
+  if [ "$mode" = nix ] && [ "$n" = 0 ]; then echo "FAIL: --nix found no nix check (no run line is tagged \`gate_tag nix\`); the job would prove nothing"; f=1; fi
   [ "$local_n" = 0 ] || echo "gates: --ci did not run $local_n local-only checks (the landing machine runs them)"
+  [ "$nix_n" = 0 ] || echo "gates: --ci did not run $nix_n nix checks (the lane's \"Nix Evaluation Gates\" job runs them, with --nix)"
   [ "$covered_n" = 0 ] || echo "gates: $covered_n portable checks not repeated: the lane's own run made them (--covered-by-lane-run); the local-only checks ran"
+  [ "$covered_nix_n" = 0 ] || echo "gates: $covered_nix_n nix checks not repeated: the lane's \"Nix Evaluation Gates\" job made them (--covered-by-lane-run)"
   if [ "$f" = 0 ]; then echo "ALL GATES PASS"; else echo "GATES FAILED"; fi
   exit "$f"
 }
 # the selftest sources this file up to here and drives run and gates_finish itself
 # The base of every check is origin/main, decided here and nowhere else. --ci and --covered-by-lane-run refuse
 # a GATES_BASE override: the range must be the one a landing uses.
-gates_unnarrowed() { echo "gates: not narrowed: $1; running every check" >&2; mode=all; }
-gates_refuse() { echo "gates: --ci refuses: $1" >&2; exit 1; }
+gates_unnarrowed() { echo "gates: not narrowed: $1; running every check" >&2; mode=all; cov_portable=0; cov_nix=0; }
+gates_refuse() { echo "gates: --$mode refuses: $1" >&2; exit 1; }
 # What decides a verdict: a commit that changes any of these is never judged by the lane's run, because the run
 # used the changed script. Decided from the commit's own diff against origin/main.
 gates_self_certifying() { # 0 when the path matches a pattern of gates-self-certifying.txt (beside this script)
@@ -244,12 +267,14 @@ gates_self_certifying() { # 0 when the path matches a pattern of gates-self-cert
 }
 gates_setup() {
   [ "$mode" != all ] || return 0
-  local head helper why files f err
+  local head helper why files f err why_p why_n
   if [ -n "${GATES_BASE:-}" ]; then
-    [ "$mode" != ci ] || gates_refuse "GATES_BASE is set; the base is origin/main"
+    [ "$mode" = covered ] || gates_refuse "GATES_BASE is set; the base is origin/main"
     gates_unnarrowed "GATES_BASE is set; the lane run's range is origin/main..HEAD"; return 0
   fi
-  if [ "$mode" = ci ]; then
+  # --ci and --nix judge the tree against origin/main exactly as a landing does (test-state-paths-eval.py diffs the
+  # evaluated units against it), so both refuse unless HEAD contains a freshly fetched origin/main
+  if [ "$mode" = ci ] || [ "$mode" = nix ]; then
     [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] || gates_refuse "the clone is shallow; the range origin/main..HEAD needs full history"
     err=$(git fetch -q --no-tags origin main 2>&1) || gates_refuse "cannot fetch origin main: $(printf '%s' "$err" | tail -n1 | cut -c1-200)"
     git rev-parse --verify -q origin/main^{commit} >/dev/null || gates_refuse "there is no origin/main after the fetch"
@@ -259,13 +284,27 @@ gates_setup() {
   head=$(git rev-parse HEAD 2>/dev/null) || { gates_unnarrowed "git cannot resolve HEAD"; return 0; }
   helper=$gates_dir/lane-run-green
   [ -x "$helper" ] || { gates_unnarrowed "lane-run-green is not beside this script"; return 0; }
-  "$helper" --step-ok "Landing Gates" "Run scripts/gates --ci" "$head" >"$gd/lrg.out" 2>&1 \
-    || { gates_unnarrowed "no green lane run of $head with a first-attempt successful gates step ($(tail -n1 "$gd/lrg.out" | cut -c1-240))"; return 0; }
+  # two independent questions to the one authority: what each proves covers only its own checks
+  "$helper" --step-ok "Landing Gates" "Run scripts/gates --ci" "$head" >"$gd/lrg.out" 2>&1 && cov_portable=1
+  why_p="no green lane run of $head with a first-attempt successful gates step ($(tail -n1 "$gd/lrg.out" | cut -c1-240))"
+  "$helper" --step-ok "Nix Evaluation Gates" "Run scripts/gates --nix" "$head" >"$gd/lrg-nix.out" 2>&1 && cov_nix=1
+  why_n="the lane run has no successful \"Nix Evaluation Gates\" job ($(tail -n1 "$gd/lrg-nix.out" | cut -c1-240))"
+  if [ "$cov_portable" = 0 ] && [ "$cov_nix" = 0 ]; then gates_unnarrowed "$why_p"; return 0; fi
   files=$(git diff --name-only origin/main...HEAD 2>"$gd/diff.err") || { gates_unnarrowed "git cannot list what this commit changes ($(tail -n1 "$gd/diff.err"))"; return 0; }
   while IFS= read -r f; do
     if gates_self_certifying "$f"; then gates_unnarrowed "this commit changes $f, which decides the verdict, so the lane run cannot stand for it"; return 0; fi
   done <<<"$files"
-  echo "gates: $(tail -n1 "$gd/lrg.out" | cut -c1-240)"
+  # The run proved the COMMIT. The nix checks evaluate the working tree, so an uncommitted or untracked file under the
+  # paths below voids the nix coverage: nix/, flake.nix, flake.lock, scripts/, go.mod and go.sum, and nothing else (Go
+  # sources and the rest of the tree are not looked at; a landing is the commit, so an uncommitted file is not what lands). A failed `git status` is not "clean": its status is read, not only its text.
+  if [ "$cov_nix" = 1 ]; then
+    if git status --porcelain -- nix flake.nix flake.lock scripts go.mod go.sum >"$gd/dirty.out" 2>"$gd/dirty.err" && [ ! -s "$gd/dirty.out" ]; then :
+    else cov_nix=0; why_n="the working tree differs from the commit the run proved, or git status failed: $(head -n1 "$gd/dirty.out" "$gd/dirty.err" 2>/dev/null | grep -v '^==>' | head -n1 | cut -c1-120)"; fi
+  fi
+  [ "$cov_portable" = 1 ] || echo "gates: the portable checks run here: $why_p" >&2
+  [ "$cov_nix" = 1 ] || echo "gates: the nix checks run here: $why_n" >&2
+  if [ "$cov_portable" = 1 ]; then echo "gates: $(tail -n1 "$gd/lrg.out" | cut -c1-240)"; fi
+  if [ "$cov_nix" = 1 ]; then echo "gates: $(tail -n1 "$gd/lrg-nix.out" | cut -c1-240)"; fi
 }
 [ -z "${GATES_SOURCE_ONLY:-}" ] || return 0
 gates_setup
@@ -357,10 +396,13 @@ run bash scripts/test-node-b-host-alerts.sh
 # the stuck-move alert unit: a stuck cold move fails a oneshot so the sweep above mails it
 run bash scripts/test-node-b-cold-move-stuck.sh
 run bash scripts/selftest-drive-backup-sync
+# The nix evaluation checks (tag `nix`): each evaluates the flake or the guest closures, so the Linux runner of the
+# "Landing Gates" job (no nix) cannot run them under --ci. The lane's "Nix Evaluation Gates" job runs exactly these with
+# --nix, and --covered-by-lane-run skips them only on that job's proof. selftest-gates-runner (N2) fails a check that
+# calls nix and lacks the tag. They are serial: one nix evaluation at a time.
 # no host log entry outlives 30 days, with margin; the bound is computed from the settings (needs nix and python3)
 gate_tag serial
-# local-only: it needs nix, which the Landing Gates runner does not install (nix evaluation of the flake is minutes cold)
-gate_tag local
+gate_tag nix
 run bash scripts/test-node-b-log-retention.sh
 # the log-age job on fixtures in its own temp directory: no nix, so it runs in the pool
 # local-only: one of its cases fails on the runner's user layout (seen 2026-12-06)
@@ -369,32 +411,27 @@ run bash scripts/test-node-b-log-age.sh
 # the boot prune is safe only while it is ordered before the daemon and the runtime
 # and cannot be re-run beside them; skips itself without nix or python3
 gate_tag serial
-# local-only: it evaluates the nix flake
-gate_tag local
+gate_tag nix
 run bash scripts/updater-prune-unit-nix-test.sh
 # what lets home move a computer to a site (the instruction key, no site endpoint in the
 # environment, a site's vmctl over the tunnel) on the evaluated systems; needs nix and python3
 gate_tag serial
-# local-only: it evaluates both nixosConfigurations
-gate_tag local
+gate_tag nix
 run python3 -I scripts/test-home-instruction-eval.sh
 # what home's module does on a host that is not home, what a home must say, and the edge table
 # against the real Caddy text, on the evaluated systems; needs nix and python3, and fails (not
 # skips) without them
-# local-only: it evaluates the nixosConfigurations and fails without nix, which the Landing Gates runner does not install
-gate_tag local
+gate_tag nix
 gate_tag serial
 run python3 -I scripts/test-home-role-eval.py
 # nothing the guest content digest leaves out (service VM definitions, the host-only site
 # modules, node-b's own files) is read by a guest closure: the guest drvPaths hold with every
 # excluded file poisoned, and the test fails when a guest-imported path is excluded; needs nix
 gate_tag serial
-# local-only: it evaluates the guest closures with nix (minutes), which the Landing Gates runner does not install
-gate_tag local
+gate_tag nix
 run python3 -I scripts/test-guest-digest-closure-eval.sh
 gate_tag serial
-# local-only: it evaluates the guest closures with nix (minutes), which the Landing Gates runner does not install
-gate_tag local
+gate_tag nix
 run python3 -I scripts/test-guest-digest-closure-eval.sh --selftest
 # the service images: the guest drvPaths and flake.nix unchanged, the image's drvPath equal across docs-only and unrelated changes and across host nixpkgs, what the host changes listed; needs nix (minutes)
 gate_tag serial
@@ -402,9 +439,9 @@ gate_tag serial
 gate_tag local
 run python3 -I scripts/test-service-image-eval.py
 # every state path has one setting and one place for its value, with no change to any unit but
-# added environment entries at their old values; needs nix (the Landing Gates runner has none: local)
+# added environment entries at their old values; needs nix
 gate_tag serial
-gate_tag local
+gate_tag nix
 run python3 -I scripts/test-state-paths-eval.py
 # the one-time state move's check and rehearsal modes: tier A and B anywhere, tier C (a loop-mounted
 # btrfs image) only on Linux as root, with one SKIPPED line otherwise
