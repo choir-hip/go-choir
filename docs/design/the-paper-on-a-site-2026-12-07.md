@@ -301,6 +301,8 @@ says why. Failure list: each route through a real relay and ingress with
 an unbound caller, with a body naming another computer, with a GET.
 Rollback: revert.
 
+As built (P3, lane `relay-story-routes`): the four rows are in `siterelay/routes.go`; the handlers needed no change. The four service functions write only under the bound owner (relations, entities and candidates also only for a platform-tier computer); none reaches another owner's object, so none stayed closed. The parity test of G2 is built with it (`siterelay/routes_parity_test.go`). Entry: `changes/2026-12-07-the-relay-carries-the-story-routes.md`.
+
 ### G1. The move refuses a computer whose work the destination cannot carry (red: vmctl)
 
 Where: the preflight step of `moveRun.prepare`
