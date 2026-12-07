@@ -66,6 +66,9 @@ var relayedRoutes = map[int][]route{
 	8083: {
 		exact("/internal/vmctl/computers/capsule-reservations", "POST"),
 		exact("/internal/vmctl/computer-version-routes/resolve", "GET"),
+		// the computer's report of the release it runs; vmctl binds the
+		// caller by (site, address) and takes the computer from the binding
+		exact("/internal/vmctl/computers/effective-release", "POST"),
 	},
 	// gateway
 	8084: {
