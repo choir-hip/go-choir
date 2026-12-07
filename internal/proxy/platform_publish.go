@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -231,11 +232,21 @@ func (h *Handler) HandleOpinionPublication(w http.ResponseWriter, r *http.Reques
 // version n, n its number on the revision chain. userID is the bound
 // owner and publishMode is set by the route, never by the request body.
 func (h *Handler) publishTextureRevision(w http.ResponseWriter, r *http.Request, userID, autoputerURL string, req publishTextureRequest, publishMode string, started time.Time) {
+	h.publishTextureRevisionVia(w, r, r, userID, autoputerURL, req, publishMode, started)
+}
+
+// publishTextureRevisionVia is publishTextureRevision with the reads of the
+// computer made on fetchR: r itself for a computer on this host, and, for a
+// computer on a site, r pinned to the placement it was routed on, carrying the
+// site route (publish_relayed.go). The publication to corpusd is made on r, not
+// on fetchR, so a placement that moves after the last read cannot cancel a
+// publication half done; the fetch phase has ended by then.
+func (h *Handler) publishTextureRevisionVia(w http.ResponseWriter, r, fetchR *http.Request, userID, autoputerURL string, req publishTextureRequest, publishMode string, started time.Time) {
 	authResult := &AuthResult{UserID: userID}
 	var doc autoputerTextureDocument
-	if err := h.fetchAutoputerJSON(r, autoputerURL, "/api/texture/documents/"+url.PathEscape(req.DocID), authResult.UserID, &doc); err != nil {
+	if err := h.fetchAutoputerJSON(fetchR, autoputerURL, "/api/texture/documents/"+url.PathEscape(req.DocID), authResult.UserID, &doc); err != nil {
 		log.Printf("proxy: platform publish fetch document: %v", err)
-		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to load private texture document"})
+		writePublishFetchError(w, fetchR, err, "failed to load private texture document")
 		h.lifecycle.record("platform_publish.private_read", "document_error", time.Since(started))
 		return
 	}
@@ -254,9 +265,9 @@ func (h *Handler) publishTextureRevision(w http.ResponseWriter, r *http.Request,
 	}
 
 	var rev autoputerTextureRevision
-	if err := h.fetchAutoputerJSON(r, autoputerURL, "/api/texture/revisions/"+url.PathEscape(req.RevisionID), authResult.UserID, &rev); err != nil {
+	if err := h.fetchAutoputerJSON(fetchR, autoputerURL, "/api/texture/revisions/"+url.PathEscape(req.RevisionID), authResult.UserID, &rev); err != nil {
 		log.Printf("proxy: platform publish fetch revision: %v", err)
-		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to load private texture revision"})
+		writePublishFetchError(w, fetchR, err, "failed to load private texture revision")
 		h.lifecycle.record("platform_publish.private_read", "revision_error", time.Since(started))
 		return
 	}
@@ -277,20 +288,29 @@ func (h *Handler) publishTextureRevision(w http.ResponseWriter, r *http.Request,
 		h.lifecycle.record("platform_publish.private_read", "detached_source_entities", time.Since(started))
 		return
 	}
-	enrichedSourceEntities, err := h.enrichTexturePublicationSourceEntities(r, autoputerURL, authResult.UserID, rev.SourceEntities)
+	enrichedSourceEntities, err := h.enrichTexturePublicationSourceEntities(fetchR, autoputerURL, authResult.UserID, rev.SourceEntities)
 	if err != nil {
 		log.Printf("proxy: platform publish enrich source metadata: %v", err)
-		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to prepare publication source metadata"})
+		writePublishFetchError(w, fetchR, err, "failed to prepare publication source metadata")
 		h.lifecycle.record("platform_publish.private_read", "source_metadata_error", time.Since(started))
 		return
 	}
 	h.lifecycle.record("platform_publish.private_read", "ok", time.Since(started))
 	// The models that served the document's runs ride into the version
 	// (docs/problems/model-provenance-unwired-2026-11-05.md). A computer
-	// that cannot answer publishes without them; the read is logged.
+	// that cannot answer publishes without them; the read is logged. (For a
+	// computer on a site, only an answer of the computer's own is tolerated.)
 	var modelProvenance json.RawMessage
-	if err := h.fetchAutoputerJSON(r, autoputerURL, "/api/texture/documents/"+url.PathEscape(req.DocID)+"/models", authResult.UserID, &modelProvenance); err != nil {
+	if err := h.fetchAutoputerJSON(fetchR, autoputerURL, "/api/texture/documents/"+url.PathEscape(req.DocID)+"/models", authResult.UserID, &modelProvenance); err != nil {
 		log.Printf("proxy: platform publish fetch model provenance for %s: %v", req.DocID, err)
+		if siteTransient(fetchR, err) {
+			// A computer on a site whose read failed for the site's or the
+			// forward's sake, not by its own answer, is not published without
+			// its models: the publication cannot be replaced, so it is retried.
+			writePublishFetchError(w, fetchR, err, "failed to load the document's model provenance")
+			h.lifecycle.record("platform_publish.private_read", "models_transient", time.Since(started))
+			return
+		}
 		modelProvenance = nil
 	}
 
@@ -317,9 +337,23 @@ func (h *Handler) publishTextureRevision(w http.ResponseWriter, r *http.Request,
 		ModelProvenance: modelProvenance,
 	}
 	// The revision's own links, never a body's; corpusd verifies them.
-	links := h.publishLinksFor(r, autoputerURL, authResult.UserID, rev, publishMode)
+	links, err := h.publishLinksFor(fetchR, autoputerURL, authResult.UserID, rev, publishMode)
+	if err != nil {
+		log.Printf("proxy: platform publish fetch revision chain: %v", err)
+		writePublishFetchError(w, fetchR, err, "failed to load the revision chain")
+		h.lifecycle.record("platform_publish.private_read", "chain_transient", time.Since(started))
+		return
+	}
 	platformReq.Parents, platformReq.RespondsTo = links.Parents, links.RespondsTo
-	platformResp, status, err := h.postPlatformPublication(r, platformReq)
+	// The one place the reads are declared complete, after the last read of any
+	// kind; the post takes what it returns.
+	done, ref := readsCompleted(fetchR)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("platform_publish.private_read", "placement_cut", time.Since(started))
+		return
+	}
+	platformResp, status, err := h.postPlatformPublication(r, platformReq, done)
 	if err != nil {
 		log.Printf("proxy: platform publish post corpusd: %v", err)
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to publish texture"})
@@ -346,7 +380,7 @@ func (h *Handler) publishTextureRevision(w http.ResponseWriter, r *http.Request,
 	// response, so it arms its polls of the notice and op-ed feeds. Best
 	// effort on its own bounded context; a publish is never delayed or failed
 	// by it, and the next publish tells it again.
-	go h.tellComputerPublished(r.Context(), autoputerURL, authResult.UserID, req.DocID)
+	go h.tellComputerPublished(fetchR.Context(), autoputerURL, authResult.UserID, req.DocID)
 }
 
 func validateOptionalJSONObject(raw json.RawMessage, label string) error {
@@ -375,10 +409,20 @@ func (h *Handler) enrichTexturePublicationSourceEntities(r *http.Request, autopu
 		return raw, nil
 	}
 	changed := false
+	forwarded := 0
 	for _, value := range entities {
 		entity, ok := value.(map[string]any)
 		if !ok || !sourceEntityAllowsPublishedSnapshot(entity) || mapValue(entity["reader_snapshot"]) != nil {
 			continue
+		}
+		if siteRouteFrom(r.Context()) != nil {
+			// One request is not many forwards: past the cap an entity keeps
+			// its excerpt and the snapshot is not read.
+			if forwarded++; forwarded > maxSiteSourceReads {
+				entity["reader_snapshot_status"] = sourceSnapshotStatus(sourcecontract.ReaderArtifactStateBoundedExcerptOnly, "source_snapshot_limit", nil)
+				changed = true
+				continue
+			}
 		}
 		item, status, ok, err := h.publicationSourceSnapshotItem(r, autoputerURL, userID, entity)
 		if err != nil {
@@ -456,6 +500,9 @@ func (h *Handler) publicationSourceSnapshotItem(r *http.Request, autoputerURL, u
 	}
 	item, err := h.importComputerURLContent(r, autoputerURL, userID, sourceURL, sourceEntityImportQuery(entity))
 	if err != nil {
+		if siteTransient(r, err) {
+			return autoputerContentItem{}, nil, false, err
+		}
 		log.Printf("proxy: platform publish source URL snapshot import failed for %s: %v", sourceURL, err)
 		return autoputerContentItem{}, sourceSnapshotStatus("import_failed", "source_import_failed", classifySourceImportError(err)), false, nil
 	}
@@ -697,7 +744,7 @@ func (h *Handler) fetchAutoputerJSONWithContext(ctx context.Context, autoputerBa
 		return fmt.Errorf("build autoputer request: %w", err)
 	}
 	req.Header.Set("X-Authenticated-User", userID)
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := h.autoputerClient(ctx, 30*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("call autoputer: %w", err)
@@ -705,7 +752,10 @@ func (h *Handler) fetchAutoputerJSONWithContext(ctx context.Context, autoputerBa
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("autoputer status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return &autoputerStatusError{Status: resp.StatusCode, Body: strings.TrimSpace(string(body)), Site: siteRouteFrom(ctx) != nil}
+	}
+	if siteRouteFrom(ctx) != nil {
+		return decodeSiteJSON(resp.Body, out)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("decode autoputer response: %w", err)
@@ -732,7 +782,7 @@ func (h *Handler) importComputerURLContent(r *http.Request, autoputerBase, userI
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Authenticated-User", userID)
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := h.autoputerClient(r.Context(), 30*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return autoputerContentItem{}, fmt.Errorf("call autoputer import: %w", err)
@@ -740,9 +790,16 @@ func (h *Handler) importComputerURLContent(r *http.Request, autoputerBase, userI
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return autoputerContentItem{}, fmt.Errorf("autoputer import status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return autoputerContentItem{}, &autoputerStatusError{Status: resp.StatusCode, Body: strings.TrimSpace(string(body)), Import: true, Site: siteRouteFrom(r.Context()) != nil}
 	}
 	var item autoputerContentItem
+	if siteRouteFrom(r.Context()) != nil {
+		// The same bound and single-value rule as every other read of a site.
+		if err := decodeSiteJSON(resp.Body, &item); err != nil {
+			return autoputerContentItem{}, err
+		}
+		return item, nil
+	}
 	if err := json.NewDecoder(resp.Body).Decode(&item); err != nil {
 		return autoputerContentItem{}, fmt.Errorf("decode autoputer import response: %w", err)
 	}
@@ -817,7 +874,10 @@ func (h *Handler) readTexturePublication(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) postPlatformPublication(r *http.Request, req platform.PublishTextureRequest) (any, int, error) {
+func (h *Handler) postPlatformPublication(r *http.Request, req platform.PublishTextureRequest, done readsComplete) (any, int, error) {
+	if !done.vouched {
+		return nil, 0, errors.New("the reads of the computer were not declared complete")
+	}
 	target, err := joinBasePath(h.cfg.CorpusdURL, "/internal/platform/publications/texture")
 	if err != nil {
 		return nil, 0, err

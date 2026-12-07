@@ -319,6 +319,32 @@ down), and says `the warm copy did not verify, so the whole image was copied aga
 the cold repeat was needed. `down_millis` is the time from the start of the `hold`
 step to the end of the `start` step: how long the computer did not run.
 
+### A computer on a site publishes: home reads it through the signed forward
+
+The guest's story publish (`POST /internal/platform/texture/publications` at the
+proxy) names only a document and a revision. For a relayed caller home's proxy binds
+the (site, address) pair to a computer (vmctl, only for a computer placed on that
+site), reads that computer's placement from its view and then makes every read of the
+publish path (document, revision, models, content items, the source-snapshot import
+POST, the revision chain, the `published` notice) through the signed forward of the
+section above, signed for that computer at the row's epoch and pinned to the
+placement. It refuses with a typed 503 (retried by the guest's queue) when the row is
+`moving`, `recovering` or `removed`, the site is not active or not reachable, the row
+names another site than the pair's, or the site answers stale or "not up"; a read that
+fails or is cut short is a 502 (retried twice); an answer that arrives whole and is
+too large (over 16 MiB) or is not the JSON asked for is a 422 (never retried). Nothing
+is published in any of these (the exceptions are as on home: the models, and a source
+snapshot, that the computer answered with an error of its own are omitted and logged, a
+snapshot's omission recorded in the version; a revision over 16 MiB publishes from home and
+is a terminal 422 from a site). Only home's ingress consults the route allowlist; a site's
+relay does not, so no site is rebuilt for this route. A site on a build without the forward, or one that does
+not accept home's key, answers 404 or 403 and the proxy's 502 names the signed
+forward. What the site sends back is not signed (see "What verifies what"): a
+compromised site can publish any text as a computer placed on it, so placing the
+paper on a site makes that site trusted with the front page. The owner's own publish
+and opinion routes, and the publication proposal, export and expansion reads, still
+refuse a computer on a site.
+
 ## The relayed identity: bind, release, and the stuck-move alert
 
 A computer on a site reaches home as the pair (site, guest address); home knows the
@@ -683,7 +709,7 @@ For a cold boot and normal running, a guest on a site calls (host side:
 | corpusd | `/internal/platform/captures*`, `objects`, `published/*`, `opeds`, `notices` (`internal/researchtools/*`, `internal/agentcore/platform_feed.go:172-187`) | running | tap-bound guest by source address (`internal/platform/authority.go:49-100`) | **refused**: the tunnel address is not a guest |
 | gateway (8084) | `POST /provider/v1/inference`, `/judgments`, `/search`, `/source-api`, `/fetch`, `/provider/anthropic/*` (`internal/gatewayruntime/provider.go:361`, `jev.go:89`, `search/search.go:185`) | running | bearer pinned to the peer address (`bearer_binding.go:190`, `guest_reach.go:85-114`) | **refused** |
 | vmctl (8083) | `POST /internal/vmctl/computers/capsule-reservations`, `GET /internal/vmctl/computer-version-routes/resolve` (`internal/autoputer/capsule_host_memory.go:74`, `run.go:1101`) | running | tap address bound to a computer (`guest_reach.go:35-48`) | **refused**; ingress passes only `/health` |
-| proxy (8082) | `POST /internal/platform/texture/publications` (`internal/agentcore/story_publish.go:515`) | running | `boundProxyGuest` (`guest_authority.go:55`) | **refused** |
+| proxy (8082) | `POST /internal/platform/texture/publications` (`internal/agentcore/story_publish.go:515`) | running | `boundProxyGuest` (`guest_authority.go:55`) | **relayed** (2026-12-07): home reads the document and revision through the signed forward to the bound computer, `internal/proxy/publish_relayed.go` |
 | maild (8087) | `GET /api/email/messages/{ref}` (`internal/maildesk/http.go:38`) | running | tap-bound owner (`maild/api.go:126-150`) | **refused** |
 
 What home needs, for N2 (not built by M5): one resolver that reads the pair

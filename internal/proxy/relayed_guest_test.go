@@ -106,20 +106,3 @@ func TestAHomeGuestForgingThePairIsNotLookedUp(t *testing.T) {
 		t.Fatal("a loopback request carrying a relay header counted as internal")
 	}
 }
-
-func TestAGuestOnAnotherSiteCannotPublishThroughTheHomeProxy(t *testing.T) {
-	// The publish path reads the document and revision from the guest's own
-	// URL, which home reaches only for a guest on its own host. A relayed
-	// guest binds (vmctl answers it) but has no URL home can dial: refused,
-	// before anything is read from anywhere.
-	spy := newLookupSpy(t, map[string]string{"site-a/10.200.0.2": "computer-a"})
-	h := &Handler{vmctlClient: vmctl.NewClient(spy.srv.URL), lifecycle: newLifecycleRecorder()}
-	w := httptest.NewRecorder()
-	h.HandleGuestTexturePublication(w, relayedReq("POST", "/internal/platform/texture/publications", "site-a", "10.200.0.2"))
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "relayed_publication_unsupported") {
-		t.Fatalf("relayed publication = %d %s, want the typed 403 relayed_publication_unsupported", w.Code, w.Body.String())
-	}
-	if len(spy.got) != 0 {
-		t.Fatalf("vmctl was asked before the refusal: %v", spy.got)
-	}
-}

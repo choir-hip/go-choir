@@ -53,6 +53,10 @@ type routerEnv struct {
 	placementsStatus int
 	homeURL          string
 
+	// edgeDial, when set, is how the site's address is reached (a test whose
+	// connections must not come from loopback).
+	edgeDial func(ctx context.Context) (net.Conn, error)
+
 	resolveCalls, placementCalls atomic.Int64
 	homeSeen, siteSeen           chan http.Header
 	edgeGuestHits                atomic.Int64
@@ -252,6 +256,9 @@ func (e *routerEnv) siteDial(ctx context.Context, network, addr string) (net.Con
 	e.dialMu.Unlock()
 	if addr != "10.66.0.2:8083" {
 		return nil, fmt.Errorf("test dial: nothing listens at %s", addr)
+	}
+	if e.edgeDial != nil {
+		return e.edgeDial(ctx)
 	}
 	return (&net.Dialer{}).DialContext(ctx, network, e.edge.Listener.Addr().String())
 }

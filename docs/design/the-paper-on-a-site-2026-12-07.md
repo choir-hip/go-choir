@@ -628,3 +628,16 @@ the site must pass them: read `vmctl/site_forward.go` first).
    Default: the lead verifies it on the drill account and writes the
    problem record; until it is answered no account that may be deleted
    is placed on a site.
+
+## As built: P1 and P2 (2026-12-07)
+
+Built together in one change (`docs/changes/2026-12-07-publishing-from-a-site.md`).
+Differences from the text above: the owner's publish and opinion routes, the
+proposal and export reads and paper expansion were not moved to the route (P1's
+bullet for them is not built; they still refuse a computer on a site), and the
+route is read by a new function, `relayedComputerRoute`
+(`internal/proxy/publish_relayed.go`), from the placement view with one
+synchronous re-read when the view and the binding disagree. The guest's retry
+statuses are as the change entry says: 503 and 502 retried, 422 for an answer
+that arrived whole and is too large or invalid, 403 only for a caller or a
+document that is not the caller's. Not proved on a site.

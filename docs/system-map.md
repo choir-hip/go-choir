@@ -48,7 +48,9 @@ not released [6][CH].
   services as the pair (site, address) (station R1, `internal/guestident`):
   believed only from the ingress's tunnel address, bound to a computer only
   while its placement serves that site, and the ingress relays only the routes
-  of `internal/siterelay/routes.go`.
+  of `internal/siterelay/routes.go`. A computer on a site publishes through home: the proxy reads
+  its document through the signed forward to that computer (2026-12-07, built,
+  not deployed; the owner's own publish route for such a computer still refuses).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the

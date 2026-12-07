@@ -214,7 +214,7 @@ func TestDecodeSitesAnswerTooLargeNotTruncatedJSON(t *testing.T) { // F4
 		t.Fatalf("front log: %q", logs.String())
 	}
 	// postPlatformPublication.
-	_, _, err := h.postPlatformPublication(httptest.NewRequest(http.MethodPost, "/x", nil), platform.PublishTextureRequest{})
+	_, _, err := h.postPlatformPublication(httptest.NewRequest(http.MethodPost, "/x", nil), platform.PublishTextureRequest{}, readsComplete{vouched: true})
 	if err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("publish post: %v", err)
 	}
