@@ -6,7 +6,11 @@ kind: landing
 p: 0.6
 settle_by: 2026-12-07T14:00Z
 evidence_source: the lane run of lane/train-3; the lander's log; main's CI run and the staging deploy; staging's build commit; Node A's follow line; a publication on the public front route dated after the deploy
-status: open
+status: settled
+settled: 2026-12-07T11:40Z
+outcome: true
+evidence: the lane run 47800858175 was green; the lander's one attempt (11:00 UTC) pushed 869a3bbc6 and landed it; main's run 47808577482 and its deploy to staging (11:24:33 to 11:28:31 UTC) succeeded and staging serves 869a3bbc6; Node A's follow line reads "result on 869a3bbc6... (switched)" and its controller re-adopted its four computers at 11:28:29, each console writing within five minutes after; the public front route shows versions at 11:32:56 UTC, four minutes after the deploy. The paper's guest was not refreshed by this deploy (its console shows one boot, 07:20 UTC), so "within 45 minutes of its refresh" was met as "after the deploy". Home's host reports running with no failed unit after the host module's first activation.
+brier: 0.160
 ---
 
 The third train, with the placement test's fixture fixed, lands on main on
