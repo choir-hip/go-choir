@@ -222,11 +222,21 @@ design says every refusal is "exit 3, nothing changed"; the repairs' refusals ar
 given their own numbers 30 to 52 so a caller can tell them apart, and any other
 refusal stays 3.
 
+## When a repair refuses `unreadable-copy`
+
+A root copy is torn and its bytes could not even be read, so the repair keeps nothing aside and replaces nothing.
+The owner looks at the path the message names (`ls -ld`, `lstat`), removes or fixes it by hand, and runs the repair
+again. What the three cases usually mean: **a symlink** is not something this program makes (a plant, or a tool that
+moved the file): read where it points, then remove the link; **a loose mode** (group or other writable) is a copy
+someone edited or restored with the wrong permissions: if its content is the file, `chmod 0644` it, else move it
+aside; **a directory** is a name taken by something else (a stale mount point or a restore): move it away. Nothing is
+changed until it is fixed: a refusal makes no write.
+
 ## `status` and the alert
 
 `status` exits 0 for any readable file, including one with a copy torn, absent or stale: design F84 says one torn
 copy changes nothing, and the state-move program reads `status --json` and refuses on any nonzero exit. The host's
-alert unit (hourly, 8.2) runs `status --require-healthy`: exit 10 when the file is readable and a copy is torn,
+alert unit (hourly, 8.2) runs `choir-handoff status --require-healthy`: exit 10 when the file is readable and a copy is torn,
 absent or behind the other, so the alert fires while every operation goes on. 11 to 15 say why it is not readable.
 
 ## The state-move program's verbs

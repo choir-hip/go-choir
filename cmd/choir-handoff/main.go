@@ -161,7 +161,7 @@ exit codes: 0 done (status: the file is readable; --require-healthy: and every c
   40 no whole copy inside the state, 41 that copy is not acceptable, 42 it reads moving or unmoving (the owner's repair),
   43 no mount points, 44 no state subvolume, 45 the claim disagrees, 46 a left marker exists, 47 W is mounted nowhere,
   48 what is mounted is not W, 49 W is read-only or received, 50 the copy records another subvolume, 51 the copy is older than a root copy,
-  52 no host lock held, 53 the write was derived from a file that is no longer current, 54 no readable file, 55 no such write in the table, 60 the operation is not accepted in that state,
+  52 no host lock held, 53 the write was derived from a file that is no longer current, 54 no readable file, 55 no such write in the table,
   56 the layout does not allow it, 57 a value the field does not take, 58 the file does not yet name what the write needs, 59 --lock-held is not the held lock, 60 the operation is not accepted in that state, 61 a torn copy that cannot be read is not replaced, 62 the write must rewrite the copy inside W and no --state-dir was given.
 `)
 }

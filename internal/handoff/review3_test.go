@@ -200,3 +200,35 @@ func TestLockDescriptorIsComparedWithTheProbe(t *testing.T) {
 		t.Fatalf("a replaced lock file: %v", err)
 	}
 }
+
+// the same refusal in restore-handoff: the copy inside the state is whole and every other fact is good, and an
+// unreadable torn root copy is still not replaced
+func TestRestoreHandoffDoesNotReplaceAnUnreadableTornCopy(t *testing.T) {
+	for name, plant := range map[string]func(dir string){
+		"a symlink": func(dir string) {
+			os.WriteFile(filepath.Join(dir, "elsewhere"), []byte("x"), 0o644)
+			os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, Copy1Name))
+		},
+		"a loose mode": func(dir string) {
+			os.WriteFile(filepath.Join(dir, Copy1Name), mustEncode(t, homeFile(1), 1), 0o666)
+			os.Chmod(filepath.Join(dir, Copy1Name), 0o666)
+		},
+		"a directory": func(dir string) { os.Mkdir(filepath.Join(dir, Copy1Name), 0o755) },
+	} {
+		role, state := t.TempDir(), t.TempDir()
+		plant(role)
+		third := filepath.Join(state, StateCopyName)
+		os.WriteFile(third, mustEncode(t, relaidCopy(), 9), 0o644)
+		s := &Store{FS: OSFS{}, P: Paths{Root1: filepath.Join(role, Copy1Name), Root2: filepath.Join(role, Copy2Name), State: third}, Me: me, LockFile: tlPath}
+		ff := okRestoreFacts()
+		ff.mount.Place = state
+		before := listDir(t, role)
+		_, err := RestoreHandoff(s, tl, ff)
+		if RefusalReason(err) != ReasonUnreadable {
+			t.Errorf("%s: restore-handoff: %v", name, err)
+		}
+		if listDir(t, role) != before {
+			t.Errorf("%s: a refused restore-handoff changed the directory:\n%s\n%s", name, before, listDir(t, role))
+		}
+	}
+}
