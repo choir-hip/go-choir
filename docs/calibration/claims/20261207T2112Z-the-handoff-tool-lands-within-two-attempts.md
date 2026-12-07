@@ -6,7 +6,11 @@ kind: landing
 p: 0.55
 settle_by: 2026-12-08T04:00Z
 evidence_source: the lander's log for lane handoff-h1; main's CI run for the landed commit; the staging deploy's result
-status: open
+status: settled
+settled: 2026-12-07T22:05Z
+outcome: true
+evidence: the lander pushed 346121a91 on its first attempt (attempts 1, set aside 0); main's CI run 47927552174 passed and the staging deploy succeeded; the deploy did not restart the proxy, which still answers as the earlier release, as the lander reported (the tool is run by nothing deployed)
+brier: 0.203
 ---
 
 The handoff file's library and tool (lane handoff-h1) land on main within
