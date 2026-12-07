@@ -17,3 +17,5 @@ Not proved, and outside what a gate can prove about itself:
 - The dirty-tree guard covers only the paths named in (6). The two `lane-run-green` questions are two calls and may see main move between them; each is fail-closed on its own.
 - Wall time: the first runs on a hosted runner took 4 min 56 s to 5 min 3 s cold; no warm time was measured.
 Undo: revert; the checks are local-only again.
+
+Added when this landed in a train with the service images and state shipping: their two evaluation checks (`scripts/test-service-image-eval.py`, `scripts/test-state-ship-eval.sh`), which those changes had tagged `local`, are tagged `nix` too, so the job runs eight scripts on nine run lines. `scripts/test-state-ship-real.sh` stays local (root and btrfs); a message in it that named a nix tool was reworded so the scan does not take it for a nix check.

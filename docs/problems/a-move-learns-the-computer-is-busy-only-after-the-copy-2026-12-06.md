@@ -1,6 +1,8 @@
 # A move learns the computer is busy only after the copy (2026-12-06)
 
-Standing: governing (landed, not proved on staging: the busy read at the preflight, the wait at the hold and the final `busy` outcome are in code, 2026-12-07) | kind: exists | settled-by: a move of a busy computer that either waits for idle at the hold or says before the copy that it will need the override, and a receipt that ends in a final outcome when the move stops there
+Standing: governing | kind: exists | settled-by: a move of a busy computer that either waits for idle at the hold or says before the copy that it will need the override, and a receipt that ends in a final outcome when the move stops there
+
+State, 2026-12-07: landed, not proved on staging: the busy read at the preflight, the wait at the hold and the final `busy` outcome are in code.
 
 ## Problem
 

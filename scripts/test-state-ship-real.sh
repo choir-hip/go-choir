@@ -182,7 +182,7 @@ fi
 [ -n "$PGUID" ] || { PGBIN=""; echo "note: no PostgreSQL binaries or no unprivileged user: the rehearsal cases will be skipped"; }
 
 for c in sshd ssh ssh-keygen; do
-  command -v "$c" >/dev/null 2>&1 || { echo "note: no $c on PATH (nix-shell -p openssh): the ssh cases will be skipped"; break; }
+  command -v "$c" >/dev/null 2>&1 || { echo "note: no $c on PATH (install openssh): the ssh cases will be skipped"; break; }
 done
 export STATESHIP_REAL_SCRATCH="$S" STATESHIP_REAL_SRC="$S/mnt-src" STATESHIP_REAL_REP="$S/mnt-rep" STATESHIP_REAL_FULL="$S/mnt-full"
 export STATESHIP_BIN="$BIN" STATESHIP_REAL_NETNS="$NETNS" TMPDIR="$S/tmp"

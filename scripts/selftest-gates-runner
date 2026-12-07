@@ -265,6 +265,6 @@ done)
 expect "N3 no check is tagged both nix and local" "" "$nixlocal"
 # the tag scan itself must work: a broken awk join would leave N2 and N3 empty for any list
 nixtagged=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | grep -cE 'gate_tag nix.*\trun |gate_tag nix\b')
-expect "N3 the tag scan sees the seven nix-tagged run lines" 7 "$nixtagged"
+expect "N3 the tag scan sees the nine nix-tagged run lines" 9 "$nixtagged"
 echo "$pass passed, $failn failed"
 [ "$failn" = 0 ]
