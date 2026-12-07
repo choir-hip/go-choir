@@ -85,7 +85,7 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "POST", "/internal/computers/events/pin"),
 	relayedCall(8086, "GET", "/internal/computers/keys/escrow/status"),
 	relayedCall(8086, "GET", "/internal/computers/keys/escrow-public-key"),
-	closedCall(8086, "PUT", "/internal/computers/keys/escrow", whyP4P5),
+	relayedCall(8086, "PUT", "/internal/computers/keys/escrow"),
 	relayedCall(8086, "GET PUT", "/internal/computers/files/root"),
 	relayedCall(8086, "GET", "/internal/computers/files/roots"),
 	relayedCall(8086, "GET PUT", "/internal/computers/files/chunks/<digest>"),

@@ -87,7 +87,7 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/computers/events/pin", "POST"),
 		// running
 		exact("/internal/computers/credentials/renew", "POST"),
-		exact("/internal/computers/keys/escrow", "GET POST"),
+		exact("/internal/computers/keys/escrow", "PUT"),
 		exact("/internal/computers/keys/escrow/status", "GET"),
 		exact("/internal/computers/keys/escrow-public-key", "GET"),
 		exact("/internal/computers/files/root", "GET POST PUT"),
