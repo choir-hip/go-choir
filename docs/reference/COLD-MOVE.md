@@ -3,8 +3,18 @@
 Station M5 of [the multi-host design](../design/multi-host-2026-12-02.md).
 What is built and what is not: [the change entry](../changes/2026-12-03-cold-move.md).
 **Only the drill computer is moved with this** (owner, 2026-12-02: the drill
-account, never the paper or the owner's computers). That is the rule of this
-page, not an allowlist in code. The route that moves a computer is operator-only:
+account, never the paper or the owner's computers). That rule is the page's, and
+since station G1 the code also refuses what failed on 2026-12-06: the preflight
+refuses (typed `409`, before the hold, the fence or any copy) a move to a site
+whose relay is closed to a route the computer's work needs. For the platform
+computer (critical_protected, public_platform) the needs are the publication
+route, the support-verdicts, story-relations, story-entities and
+entity-candidates routes and the snapshot-root route
+(`siterelay.NeedsOf`, read against the relay's own allowlist; the refusal ends
+by itself in the build that relays them, and no setting changes it). Any other
+computer is admitted, and its receipt's `warnings` says what a computer on a
+site cannot do today. A move to home is never asked, and neither is a resume of a
+move already fenced. The route that moves a computer is operator-only:
 `isInternalCaller` (`internal/vmctl/handlers.go`) needs a loopback or unix-socket
 transport and the host-internal credential, `placement.Relayed` refuses a request
 that came through a relay, and the proxy does not forward `/internal/vmctl/`.

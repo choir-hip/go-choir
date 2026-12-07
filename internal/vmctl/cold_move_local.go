@@ -144,6 +144,21 @@ func RegistryComputers(r *OwnershipRegistry) func(ctx context.Context, computerI
 	}
 }
 
+// RegistryClass is the Mover's Class: the warmness class of the computer as
+// home's registry and tier file derive it. A computer home holds no ownership
+// of is an error, never an ordinary computer.
+func RegistryClass(r *OwnershipRegistry) func(ctx context.Context, computerID string) (string, error) {
+	return func(ctx context.Context, computerID string) (string, error) {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		own := r.byComputerIDLocked(computerID)
+		if own == nil {
+			return "", fmt.Errorf("home holds no ownership of computer %s", computerID)
+		}
+		return string(warmnessClassForOwnership(own, r.warmnessPolicy)), nil
+	}
+}
+
 // RegistryMinter mints, for a remote start, with the registry's gateway and
 // corpusd, for the admission the mover names (not the registry's own site).
 type RegistryMinter struct{ Registry *OwnershipRegistry }

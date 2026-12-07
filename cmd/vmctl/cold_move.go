@@ -55,6 +55,7 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 		Minter:      vmctl.RegistryMinter{Registry: registry},
 		Receipts:    vmctl.FileReceipts{Dir: vmrecords.ColdMovesDir(stateDir)},
 		Computer:    vmctl.RegistryComputers(registry),
+		Class:       vmctl.RegistryClass(registry),
 		Endpoints:   vmctl.NewSiteEndpoints(store, siteID, local, signer),
 		HomeRelease: func() string { return currentGuestRelease(registry) },
 	}
