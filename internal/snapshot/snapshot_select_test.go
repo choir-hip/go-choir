@@ -1,11 +1,8 @@
 package snapshot
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -55,39 +52,6 @@ func TestInstallStopsStartingCandidatesPastItsBudget(t *testing.T) {
 	}
 	if src.fetches != 1 {
 		t.Fatalf("%d candidates were tried after the budget was spent, want only the first", src.fetches)
-	}
-}
-
-// noProbeChunks has no HasChunk.
-type noProbeChunks struct{ m *memChunks }
-
-func (p noProbeChunks) PutChunk(ctx context.Context, d string, b []byte) error {
-	return p.m.PutChunk(ctx, d, b)
-}
-
-func (p noProbeChunks) GetChunk(ctx context.Context, d string) ([]byte, error) {
-	return p.m.GetChunk(ctx, d)
-}
-
-func TestInstallSaysOnceWhenTheChunkStoreCannotProbe(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t, 64<<10)
-	if _, err := TakeSnapshot(ctx, f.cfg); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	defer log.SetOutput(os.Stderr)
-	noProbeOnce = sync.Once{}
-	for i := 0; i < 2; i++ {
-		cfg := f.restoreConfig(filepath.Join(t.TempDir(), "state.db"))
-		cfg.Chunks = noProbeChunks{f.chunks}
-		if _, err := Restore(ctx, cfg); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := strings.Count(buf.String(), "cannot probe"); n != 1 {
-		t.Fatalf("the skipped probe was logged %d times, want once: %q", n, buf.String())
 	}
 }
 

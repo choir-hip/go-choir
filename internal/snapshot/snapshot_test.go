@@ -42,6 +42,7 @@ type memChunks struct {
 	// plain ChunkStore (no existence check), as an old host would be.
 	puts   []string
 	probes int
+	asks   int // HoldsChunks calls
 	roots  [][]string
 }
 
@@ -64,6 +65,20 @@ func (m *memChunks) HasChunk(_ context.Context, digest string) (bool, error) {
 	return ok, nil
 }
 
+// HoldsChunks reports what the store actually holds, for a list.
+func (m *memChunks) HoldsChunks(_ context.Context, digests []string) (map[string]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asks++
+	out := map[string]bool{}
+	for _, d := range digests {
+		if _, ok := m.chunks[d]; ok {
+			out[d] = true
+		}
+	}
+	return out, nil
+}
+
 func (m *memChunks) RegisterSnapshotRoot(_ context.Context, _ string, _ uint64, chunks []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -74,7 +89,7 @@ func (m *memChunks) RegisterSnapshotRoot(_ context.Context, _ string, _ uint64, 
 func (m *memChunks) resetPuts() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.puts, m.probes = nil, 0
+	m.puts, m.probes, m.asks = nil, 0, 0
 }
 
 func (m *memChunks) GetChunk(_ context.Context, digest string) ([]byte, error) {

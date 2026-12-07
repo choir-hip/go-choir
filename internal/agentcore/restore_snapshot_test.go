@@ -94,6 +94,18 @@ func (f *restoreTapeFake) PutChunk(_ context.Context, digest string, sealed []by
 	return nil
 }
 
+func (f *restoreTapeFake) HoldsChunks(_ context.Context, digests []string) (map[string]bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]bool{}
+	for _, d := range digests {
+		if _, ok := f.chunks[d]; ok {
+			out[d] = true
+		}
+	}
+	return out, nil
+}
+
 func (f *restoreTapeFake) GetChunk(_ context.Context, digest string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -330,52 +330,6 @@ func TestAChunkTheHostLostIsUploadedAgain(t *testing.T) {
 	restoreAndOpen(t, f)
 }
 
-// failingProbe says nothing useful: every existence check errors.
-type failingProbe struct{ *memChunks }
-
-func (failingProbe) HasChunk(context.Context, string) (bool, error) {
-	return false, errors.New("host does not know HEAD")
-}
-
-// plainChunks hides the existence check: a host or store that cannot say.
-type plainChunks struct{ inner *memChunks }
-
-func (p plainChunks) PutChunk(ctx context.Context, d string, b []byte) error {
-	return p.inner.PutChunk(ctx, d, b)
-}
-func (p plainChunks) GetChunk(ctx context.Context, d string) ([]byte, error) {
-	return p.inner.GetChunk(ctx, d)
-}
-
-// P4
-func TestAnUnknownChunkIsUploadedNeverSkipped(t *testing.T) {
-	ctx := context.Background()
-	for name, wrap := range map[string]func(*memChunks) ChunkStore{
-		"probe errors":     func(m *memChunks) ChunkStore { return failingProbe{m} },
-		"no existence API": func(m *memChunks) ChunkStore { return plainChunks{m} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, ChunkSize*2)
-			f.cfg.Chunks = wrap(f.chunks)
-			if _, err := TakeSnapshot(ctx, f.cfg); err != nil {
-				t.Fatal(err)
-			}
-			f.chunks.resetPuts()
-			second, err := TakeSnapshot(ctx, f.cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if second.Stats.ChunksHeld != 0 || second.Stats.ChunksUploaded+second.Stats.ChunksRepeated != second.Stats.Chunks {
-				t.Fatalf("stats %+v: with no answer from the host every chunk must be uploaded", second.Stats)
-			}
-			if name == "probe errors" && second.Stats.ProbeErrors == 0 {
-				t.Fatal("probe errors were not counted")
-			}
-			restoreAndOpen(t, f)
-		})
-	}
-}
-
 // oldFormatSnapshot records a snapshot the way the VACUUM INTO era did: a
 // copy cut at 4 MiB with no page geometry in the record.
 func oldFormatSnapshot(t *testing.T, f *fixture) Record {

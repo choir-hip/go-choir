@@ -16,6 +16,71 @@ import (
 
 const maxFileCASChunkBytes = 8 << 20
 
+const (
+	// maxHeldChunkDigests bounds one held-chunk question. Derived from the
+	// body limit a relayed call may use (1 MiB, relayed_body_caps_test): a
+	// digest is 64 hex characters, two quotes and a comma, 67 bytes, so 4096
+	// of them are about 275 KB, a quarter of the cap.
+	maxHeldChunkDigests = 4096
+	maxHeldChunkBody    = 1 << 20
+)
+
+type heldChunksRequest struct {
+	ComputerID string   `json:"computer_id"`
+	Digests    []string `json:"digests"`
+}
+
+// HandleFileCASHeldChunks is POST /internal/computers/files/held-chunks: the
+// batch form of the chunk route's HEAD. It answers which of the digests the
+// computer's own namespace holds, in the request's order, and claims each held
+// chunk exactly as HEAD does (the mtime refresh the GC grace window honours),
+// under the same authority (the computer's capability with the append scope).
+// A guest asks once for a list where it asked once per chunk.
+func (h *Handler) HandleFileCASHeldChunks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+		return
+	}
+	var input heldChunksRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxHeldChunkBody)
+	if !decodeFileCASJSON(r, &input) || strings.TrimSpace(input.ComputerID) == "" || len(input.Digests) == 0 || len(input.Digests) > maxHeldChunkDigests {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "computer_id and 1 to 4096 chunk digests are required"})
+		return
+	}
+	for _, digest := range input.Digests {
+		if !validFileCASDigest(digest) {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid chunk digest"})
+			return
+		}
+	}
+	computerID := strings.TrimSpace(input.ComputerID) // as the chunk route's HEAD does
+	if !h.authorizeFileCAS(r, computerID, "event:append") {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "computer capability required"})
+		return
+	}
+	if h == nil || h.service == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "file storage unavailable"})
+		return
+	}
+	held := make([]string, 0, len(input.Digests))
+	asked := make(map[string]struct{}, len(input.Digests))
+	for _, digest := range input.Digests {
+		if _, dup := asked[digest]; dup {
+			continue
+		}
+		asked[digest] = struct{}{}
+		found, err := h.service.ClaimFileChunk(r.Context(), computerID, digest)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to check chunk"})
+			return
+		}
+		if found {
+			held = append(held, digest)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"held": held})
+}
+
 type fileCASRootRequest struct {
 	ComputerID   string `json:"computer_id"`
 	Manifest     string `json:"manifest"`

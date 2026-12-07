@@ -88,6 +88,7 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "GET PUT", "/internal/computers/files/root"),
 	relayedCall(8086, "GET", "/internal/computers/files/roots"),
 	relayedCall(8086, "GET HEAD PUT", "/internal/computers/files/chunks/<digest>"),
+	relayedCall(8086, "POST", "/internal/computers/files/held-chunks"),
 	relayedCall(8086, "PUT", "/internal/computers/files/snapshot-root"),
 	relayedCall(8086, "GET POST", "/internal/computers/checkpoints"),
 	relayedCall(8086, "GET", "/internal/computers/checkpoints/list"),

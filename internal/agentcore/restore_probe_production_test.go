@@ -31,12 +31,12 @@ import (
 // only speaks HTTP.
 //
 // Ways it could fail:
-//  a. the production restore tape is not a ChunkProber (the probe is skipped);
+//  a. the production restore tape does not ask the host (the probe is skipped);
 //  b. a pruned candidate is downloaded before it fails;
 //  c. the next older live candidate is not installed after it;
 //  d. the candidate phase has no deadline and failures can starve the replay.
 
-var _ snapshot.ChunkProber = platformRestoreTape{}
+var _ snapshot.ChunkStore = platformRestoreTape{} // HoldsChunks is required: the compiler, not an assertion at run time, keeps the probe on
 
 type fakeHost struct {
 	mu       sync.Mutex
@@ -99,17 +99,6 @@ func (a hostAppender) AppendNewPrivatePayload(ctx context.Context, event compute
 	a.host.payloads[digest] = envelope
 	a.host.mu.Unlock()
 	return computerevent.Receipt{}, digest, nil
-}
-
-func TestProductionRestoreTapeIsAChunkProber(t *testing.T) {
-	var asInstallSeesIt snapshot.ChunkStore = platformRestoreTape{}
-	if _, ok := asInstallSeesIt.(snapshot.ChunkProber); !ok {
-		t.Fatal("platformRestoreTape is not a ChunkProber: the install's probe would be skipped")
-	}
-	var asRuntimeBuildsIt restoreTape = newPlatformRestoreTape(nil, "c")
-	if _, ok := asRuntimeBuildsIt.(snapshot.ChunkProber); !ok {
-		t.Fatal("the tape the runtime builds is not a ChunkProber")
-	}
 }
 
 // A pruned candidate is skipped by a probe over HTTP and not downloaded; the

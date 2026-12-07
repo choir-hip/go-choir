@@ -99,6 +99,19 @@ func (s *streamTape) HasChunk(_ context.Context, digest string) (bool, error) {
 	return ok, nil
 }
 
+func (s *streamTape) HoldsChunks(_ context.Context, digests []string) (map[string]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.probes++
+	out := map[string]bool{}
+	for _, d := range digests {
+		if _, ok := s.chunks[d]; ok {
+			out[d] = true
+		}
+	}
+	return out, nil
+}
+
 func (s *streamTape) GetChunk(_ context.Context, digest string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

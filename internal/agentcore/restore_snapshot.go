@@ -52,14 +52,12 @@ func (p platformRestoreTape) GetChunk(ctx context.Context, digest string) ([]byt
 	return p.chunks.GetChunk(ctx, digest)
 }
 
-// HasChunk is what lets the install skip a snapshot the host has pruned before
-// downloading any of it (snapshot.ChunkProber). Without it the probe is skipped
-// silently and a pruned candidate downloads until its first missing chunk.
-func (p platformRestoreTape) HasChunk(ctx context.Context, digest string) (bool, error) {
-	return p.chunks.HasChunk(ctx, digest)
+// HoldsChunks is what lets the install skip a snapshot the host has pruned
+// before downloading any of it; it is part of snapshot.ChunkStore, so this
+// wrapper cannot lack it.
+func (p platformRestoreTape) HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return p.chunks.HoldsChunks(ctx, digests)
 }
-
-var _ snapshot.ChunkProber = platformRestoreTape{}
 
 // newPlatformRestoreTape is the one construction of the production restore tape
 // (the runtime and the tests through the production wiring both use it).

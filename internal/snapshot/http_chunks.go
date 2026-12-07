@@ -11,10 +11,17 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/filecas"
 )
 
 // maxChunkBytes bounds one sealed chunk read: the platform accepts 8 MiB.
 const maxChunkBytes = 8<<20 + 1
+
+var (
+	_ ChunkStore    = HTTPChunks{}
+	_ RootRegistrar = HTTPChunks{}
+)
 
 // HTTPChunks is the ChunkStore over the platform's file CAS routes, on the
 // guest's authenticated connection (the same routes file sync uses).
@@ -92,6 +99,37 @@ func (h HTTPChunks) HasChunk(ctx context.Context, digest string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("status %d", resp.StatusCode)
+}
+
+// HoldsChunks asks the host, in one request, which of the digests (at most
+// filecas.HeldChunksBatch) the computer's namespace holds; the host claims each
+// held chunk as HEAD does. This is the one place that handles an older host: if
+// the route is not there (filecas.ErrHeldChunksUnsupported) it probes one chunk
+// per request with HEAD, stopping at the first failure. A newer host is asked
+// again at the next call, so a home that is updated is used at once.
+func (h HTTPChunks) HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	token := ""
+	if h.Capability != nil {
+		var err error
+		if token, err = h.Capability(ctx); err != nil {
+			return nil, fmt.Errorf("capability: %w", err)
+		}
+	}
+	held, err := filecas.HeldChunks(ctx, h.client(), h.BaseURL, h.ComputerID, token, digests)
+	if !errors.Is(err, filecas.ErrHeldChunksUnsupported) {
+		return held, err
+	}
+	held = make(map[string]bool, len(digests))
+	for _, digest := range digests {
+		has, err := h.HasChunk(ctx, digest)
+		if err != nil {
+			return nil, err
+		}
+		if has {
+			held[digest] = true
+		}
+	}
+	return held, nil
 }
 
 // RegisterSnapshotRoot declares the snapshot's chunk digests to the platform

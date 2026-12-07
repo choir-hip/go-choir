@@ -271,18 +271,18 @@ type Ref struct {
 	Stats   Stats
 }
 
-// ChunkStore moves sealed chunks to and from the platform's file CAS.
+// ChunkStore moves sealed chunks to and from the platform's file CAS and asks
+// which of a list of chunks the host already holds (HTTPChunks: POST
+// files/held-chunks, the one place that falls back to a probe per chunk for an
+// older host). HoldsChunks is required, not optional, so a wrapper or a store
+// without it does not compile instead of silently taking a per-chunk path.
+// HoldsChunks returns the digests held, for at most filecas.HeldChunksBatch
+// digests per call; an error means the answer is unknown (the uploader fails
+// the snapshot, the restore lets the download decide).
 type ChunkStore interface {
 	PutChunk(ctx context.Context, digest string, sealed []byte) error
 	GetChunk(ctx context.Context, digest string) ([]byte, error)
-}
-
-// ChunkProber is implemented by a ChunkStore that can say whether it already
-// holds a chunk in the computer's own namespace (HTTPChunks: HEAD). A chunk it
-// holds is not uploaded again, which makes a repeat snapshot incremental. A
-// probe error means unknown: the chunk is uploaded.
-type ChunkProber interface {
-	HasChunk(ctx context.Context, digest string) (bool, error)
+	HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error)
 }
 
 // RootRegistrar is implemented by a ChunkStore whose host sweeps unreferenced
@@ -490,7 +490,6 @@ type chunkJob struct {
 type chunkUploader struct {
 	cfg     Config
 	dek     []byte
-	prober  ChunkProber
 	jobs    chan chunkJob
 	free    chan []byte
 	digests []string
@@ -498,10 +497,17 @@ type chunkUploader struct {
 	wg      sync.WaitGroup
 	cancel  context.CancelCauseFunc
 
-	uploaded, held, repeated, probeErrs atomic.Int64
+	// Workers seal and queue (digest, sealed) on ship, and one shipper asks
+	// the host for a batch at a time, then uploads what it lacks.
+	ship   chan shipItem
+	gate   *byteGate // sealed bytes between a worker and the end of its batch
+	shipWG sync.WaitGroup
+
+	uploaded, held, repeated, probeErrs atomic.Int64 // probeErrs stays 0: a failed question fails the snapshot
 	bytesUploaded                       atomic.Int64
 
 	closeOnce sync.Once
+	shipOnce  sync.Once
 }
 
 func newChunkUploader(cfg Config, dek []byte, chunkBytes, chunkCount int, cancel context.CancelCauseFunc) *chunkUploader {
@@ -513,7 +519,8 @@ func newChunkUploader(cfg Config, dek []byte, chunkBytes, chunkCount int, cancel
 		digests: make([]string, chunkCount),
 		cancel:  cancel,
 	}
-	u.prober, _ = cfg.Chunks.(ChunkProber)
+	u.ship = make(chan shipItem)
+	u.gate = newByteGate(shipQueueBytes)
 	for i := 0; i < cap(u.free); i++ {
 		u.free <- make([]byte, 0, chunkBytes)
 	}
@@ -521,6 +528,11 @@ func newChunkUploader(cfg Config, dek []byte, chunkBytes, chunkCount int, cancel
 }
 
 func (u *chunkUploader) start(ctx context.Context) {
+	u.shipWG.Add(1)
+	go func() {
+		defer u.shipWG.Done()
+		u.shipper(ctx)
+	}()
 	for i := 0; i < uploadWorkers; i++ {
 		u.wg.Add(1)
 		go func() {
@@ -547,19 +559,174 @@ func (u *chunkUploader) handle(ctx context.Context, job chunkJob) error {
 		u.repeated.Add(1)
 		return nil
 	}
-	if u.prober != nil {
-		has, perr := u.prober.HasChunk(ctx, digest)
-		switch {
-		case perr != nil:
-			if ctx.Err() != nil {
-				return nil
+	// Block until the sealed bytes in flight fit the bound; they are
+	// released when the chunk's batch is done.
+	if err := u.gate.acquire(ctx, len(sealed)); err != nil {
+		return nil
+	}
+	select {
+	case u.ship <- shipItem{digest: digest, sealed: sealed}:
+		return nil
+	case <-ctx.Done():
+		u.gate.release(len(sealed))
+		return nil
+	}
+}
+
+// finish ends the job stream and waits for the workers.
+func (u *chunkUploader) finish() {
+	u.closeOnce.Do(func() { close(u.jobs) })
+	u.wg.Wait()
+	u.shipOnce.Do(func() { close(u.ship) })
+	u.shipWG.Wait()
+}
+
+// shipItem is a sealed chunk waiting for the host's answer to the batch question.
+type shipItem struct {
+	digest string
+	sealed []byte
+}
+
+const (
+	// shipBatchChunks and shipBatchBytes bound one batch: the digests the host
+	// is asked about in one request (the client sends at most
+	// filecas.HeldChunksBatch per request) and the sealed bytes kept in memory
+	// until its answer comes. 4 MiB chunks reach the byte bound first.
+	shipBatchChunks = filecas.HeldChunksBatch
+	shipBatchBytes  = 64 << 20
+	// shipQueueBytes bounds every sealed byte between a worker's seal and the
+	// end of its batch's uploads: one batch being asked and uploaded
+	// (shipBatchBytes) and the next being collected. The queue is not counted
+	// in chunks: 1024 chunks of 4 MiB would be 4 GiB.
+	shipQueueBytes = 2 * shipBatchBytes
+	// shipLinger is how long the shipper waits for more chunks once it holds
+	// one, so a reader slower than the network still fills batches.
+	shipLinger = 100 * time.Millisecond
+)
+
+// shipper collects sealed chunks into batches, asks the host which it holds,
+// and uploads the rest, uploadWorkers at a time.
+func (u *chunkUploader) shipper(ctx context.Context) {
+	for {
+		item, ok := <-u.ship
+		if !ok {
+			return
+		}
+		batch, bytes := []shipItem{item}, len(item.sealed)
+		linger := time.NewTimer(shipLinger)
+	collect:
+		for len(batch) < shipBatchChunks && bytes < shipBatchBytes {
+			select {
+			case next, ok := <-u.ship:
+				if !ok {
+					break collect
+				}
+				batch = append(batch, next)
+				bytes += len(next.sealed)
+			case <-linger.C:
+				break collect
+			case <-ctx.Done():
+				break collect
 			}
-			u.probeErrs.Add(1)
-		case has:
-			u.held.Add(1)
+		}
+		linger.Stop()
+		if ctx.Err() == nil {
+			if err := u.shipBatch(ctx, batch); err != nil && ctx.Err() == nil {
+				u.cancel(err)
+			}
+		} // after a cancel the batch is drained, not sent
+		u.gate.release(bytes)
+	}
+}
+
+func (u *chunkUploader) shipBatch(ctx context.Context, batch []shipItem) error {
+	digests := make([]string, len(batch))
+	for i, item := range batch {
+		digests[i] = item.digest
+	}
+	held, err := u.cfg.Chunks.HoldsChunks(ctx, digests)
+	if err != nil {
+		if ctx.Err() != nil {
 			return nil
 		}
+		return fmt.Errorf("snapshot: ask which chunks the host holds: %w", err)
 	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, uploadWorkers)
+	var mu sync.Mutex
+	var first error
+	for _, item := range batch {
+		if held[item.digest] {
+			u.held.Add(1)
+			continue
+		}
+		sem <- struct{}{}
+		mu.Lock()
+		stop := first != nil
+		mu.Unlock()
+		if stop { // the first refusal ends the batch: no burst of refused probes
+			<-sem
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := u.put(ctx, item.digest, item.sealed); err != nil {
+				mu.Lock()
+				if first == nil {
+					first = err
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return first
+}
+
+// byteGate bounds a byte count in flight: acquire blocks until n more bytes
+// fit under the limit (a lone item larger than the limit is let through when
+// nothing else is held, so it cannot deadlock), release returns them.
+type byteGate struct {
+	mu      sync.Mutex
+	limit   int
+	used    int
+	peak    int
+	changed chan struct{}
+}
+
+func newByteGate(limit int) *byteGate { return &byteGate{limit: limit, changed: make(chan struct{})} }
+
+func (g *byteGate) acquire(ctx context.Context, n int) error {
+	for {
+		g.mu.Lock()
+		if g.used == 0 || g.used+n <= g.limit {
+			g.used += n
+			g.peak = max(g.peak, g.used)
+			g.mu.Unlock()
+			return nil
+		}
+		wait := g.changed
+		g.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (g *byteGate) release(n int) {
+	g.mu.Lock()
+	g.used -= n
+	close(g.changed)
+	g.changed = make(chan struct{})
+	g.mu.Unlock()
+}
+
+// put uploads one chunk the host does not hold.
+func (u *chunkUploader) put(ctx context.Context, digest string, sealed []byte) error {
 	if err := u.cfg.Chunks.PutChunk(ctx, digest, sealed); err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -569,12 +736,6 @@ func (u *chunkUploader) handle(ctx context.Context, job chunkJob) error {
 	u.uploaded.Add(1)
 	u.bytesUploaded.Add(int64(len(sealed)))
 	return nil
-}
-
-// finish ends the job stream and waits for the workers.
-func (u *chunkUploader) finish() {
-	u.closeOnce.Do(func() { close(u.jobs) })
-	u.wg.Wait()
 }
 
 // scratchFileName is the copy's file inside Config.ScratchDir.
@@ -1469,14 +1630,8 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (Record, er
 
 	// A snapshot the host has pruned fails here, before a chunk is downloaded:
 	// the restore tries the next older one, which may be a root the host keeps.
-	if prober, ok := cfg.Chunks.(ChunkProber); ok {
-		if err := probeChunks(ctx, prober, recordChunkDigests(record)); err != nil {
-			return Record{}, err
-		}
-	} else {
-		noProbeOnce.Do(func() {
-			log.Printf("snapshot: restore: the chunk store cannot probe the host, so a snapshot the host has pruned is downloaded until its first missing chunk")
-		})
+	if err := probeChunksBatch(ctx, cfg.Chunks, recordChunkDigests(record)); err != nil {
+		return Record{}, err
 	}
 
 	dek, err := cfg.Cipher.ExportKeyForEscrow(ctx, cfg.ComputerID)
@@ -1554,9 +1709,6 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (Record, er
 	return record, nil
 }
 
-// noProbeOnce makes the skipped probe a log line once, not a silence.
-var noProbeOnce sync.Once
-
 // checkRecordForm refuses a record whose form disagrees with its version, or
 // that carries neither form: a Version record holds the logical witness and no
 // page digest, a VersionPageDigest record holds the page digest, its geometry
@@ -1598,41 +1750,40 @@ func recordChunkDigests(record Record) []string {
 	return out
 }
 
-// probeChunks fails when the host says it does not hold one of the chunks. A
-// probe error is unknown, not a refusal: the download decides.
-func probeChunks(ctx context.Context, prober ChunkProber, chunks []string) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var (
-		wg      sync.WaitGroup
-		mu      sync.Mutex
-		missing string
-		next    atomic.Int64
-	)
-	for w := 0; w < 8; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for ctx.Err() == nil {
-				i := int(next.Add(1)) - 1
-				if i >= len(chunks) {
-					return
-				}
-				if has, err := prober.HasChunk(ctx, chunks[i]); err == nil && !has {
-					mu.Lock()
-					if missing == "" {
-						missing = chunks[i]
-					}
-					mu.Unlock()
-					cancel()
-					return
-				}
-			}
-		}()
+var errChunkPruned = errors.New("the host no longer holds a chunk the root names: the root was pruned")
+
+// probeChunksBatch asks the host which of the root's chunks it holds, in
+// batches. A digest the host answers as not held prunes the root, even when a
+// later batch fails; a cancelled context is an error; any other failure
+// before a miss is "unknown", as a failed per-chunk probe always was: the
+// download decides, and a transient fault does not drop the restore to an
+// older snapshot.
+func probeChunksBatch(ctx context.Context, store ChunkStore, chunks []string) error {
+	unique := make([]string, 0, len(chunks))
+	seen := make(map[string]struct{}, len(chunks))
+	for _, c := range chunks {
+		if _, dup := seen[c]; !dup {
+			seen[c] = struct{}{}
+			unique = append(unique, c)
+		}
 	}
-	wg.Wait()
-	if missing != "" {
-		return fmt.Errorf("the host no longer holds chunk %s: the root was pruned", missing)
+	for start := 0; start < len(unique); start += filecas.HeldChunksBatch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		group := unique[start:min(start+filecas.HeldChunksBatch, len(unique))]
+		held, err := store.HoldsChunks(ctx, group)
+		if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+			continue // unknown for this group; a miss in another still prunes
+		}
+		for _, c := range group {
+			if !held[c] {
+				return fmt.Errorf("the host no longer holds chunk %s: %w", c, errChunkPruned)
+			}
+		}
 	}
 	return nil
 }

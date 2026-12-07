@@ -30,6 +30,11 @@ const (
 	fileSyncScanInterval      = 2 * time.Minute
 	fileRootManifestMediaType = "application/vnd.choir.file-root-manifest+json"
 
+	// fileSyncMaxPendingBytes bounds the sealed chunks one question and its
+	// uploads hold in memory (the guest has about 4 GiB, the runtime a 2 GiB
+	// soft limit).
+	fileSyncMaxPendingBytes = 64 << 20
+
 	// fileSyncUnrootedTrust is how long the guest believes the host still
 	// holds a chunk it uploaded and no recorded root names yet: half of the
 	// host's upload grace (filecas.ChunkUploadGrace, which the host's sweep
@@ -60,6 +65,17 @@ type fileSyncResult struct {
 	chunksUploaded int
 }
 
+type pendingChunk struct {
+	digest string
+	sealed []byte
+}
+
+type pendingFile struct {
+	rel    string
+	cached cachedSyncedFile
+	chunks map[string]bool
+}
+
 type pendingFileRootCitation struct {
 	root     string
 	manifest []byte
@@ -80,6 +96,20 @@ type fileSync struct {
 	httpClient  *http.Client
 	// now is the clock; tests set it.
 	now func() time.Time
+	// maxPendingBytes bounds the sealed chunks held in memory between the
+	// held-chunks question and their upload.
+	maxPendingBytes int
+
+	// Per pass (mu held): chunks sealed and not yet confirmed on the host,
+	// the files whose chunks are all in this list or already confirmed, and
+	// whether the host answered the batch question as an unknown route.
+	pending      []pendingChunk
+	pendingBytes int
+	pendingFiles []pendingFile
+	noBatch      bool
+	// confirmed: every digest the host held or acknowledged this pass,
+	// across all flushes; a file is cached once all its chunks are in it.
+	confirmed map[string]bool
 
 	mu         sync.Mutex
 	fileCache  map[string]cachedSyncedFile
@@ -169,9 +199,11 @@ func newFileSync(filesRoot, platformURL string, capability func(context.Context)
 		appender:    appender,
 		httpClient:  &http.Client{Timeout: 30 * time.Second},
 		now:         func() time.Time { return time.Now().Round(0) }, // wall time: no monotonic reading, which a paused VM does not advance
-		fileCache:   make(map[string]cachedSyncedFile),
-		chunkCache:  make(map[string]map[string]bool),
-		freshVolume: strings.TrimSpace(filesRoot) != "" && freshVolumeMarked(filesRoot),
+
+		maxPendingBytes: fileSyncMaxPendingBytes,
+		fileCache:       make(map[string]cachedSyncedFile),
+		chunkCache:      make(map[string]map[string]bool),
+		freshVolume:     strings.TrimSpace(filesRoot) != "" && freshVolumeMarked(filesRoot),
 	}
 }
 
@@ -569,6 +601,9 @@ func (s *fileSync) syncOnce(ctx context.Context) (fileSyncResult, error) {
 	// are trusted for fileSyncUnrootedTrust and no longer, and a root the
 	// host refuses for a missing chunk ends the trust in all of them.
 	s.dropExpiredAcknowledgments()
+	s.pending, s.pendingBytes, s.pendingFiles, s.noBatch = nil, 0, nil, false
+	s.confirmed = make(map[string]bool)
+	defer func() { s.pending, s.pendingBytes, s.pendingFiles, s.confirmed = nil, 0, nil, nil }()
 	rootRecorded, hostLacksChunk := false, false
 	defer func() {
 		if hostLacksChunk {
@@ -617,6 +652,11 @@ func (s *fileSync) syncOnce(ctx context.Context) (fileSyncResult, error) {
 		result.chunksUploaded += uploaded
 		return nil
 	})
+	if err == nil {
+		var uploaded int
+		uploaded, err = s.flushPending(ctx)
+		result.chunksUploaded += uploaded
+	}
 	if err != nil {
 		return fileSyncResult{}, fmt.Errorf("file sync: walk files root: %w", err)
 	}
@@ -678,14 +718,104 @@ func (s *fileSync) syncFile(ctx context.Context, dek []byte, rel, path string, i
 		}
 		entry.Chunks = append(entry.Chunks, digest)
 		pathChunks[digest] = true
-		if err := s.putChunk(ctx, digest, sealed); err != nil {
-			return filecas.FileEntry{}, 0, err
+		s.pending = append(s.pending, pendingChunk{digest: digest, sealed: sealed})
+		s.pendingBytes += len(sealed)
+		// A full list or too many sealed bytes: ask and send now, so a big
+		// file does not sit in memory. This file is not yet complete, so it
+		// is not in pendingFiles and is not cached by this flush.
+		if len(s.pending) >= filecas.HeldChunksBatch || s.pendingBytes >= s.maxPendingBytes {
+			n, err := s.flushPending(ctx)
+			uploaded += n
+			if err != nil {
+				return filecas.FileEntry{}, 0, err
+			}
 		}
+	}
+	s.pendingFiles = append(s.pendingFiles, pendingFile{
+		rel:    rel,
+		cached: cachedSyncedFile{size: info.Size(), modTime: info.ModTime(), entry: entry, ackedAt: s.now()},
+		chunks: pathChunks,
+	})
+	return entry, uploaded, nil
+}
+
+// flushPending asks the host once (per batch of digests) which pending chunks
+// it holds, sends the others, and only then caches the files all of whose
+// chunks the host now holds. Where the host has no batch route it sends every
+// pending chunk, as before, and asks no more in this pass. A refusal of the
+// question fails the pass: sending everything blind is the load this avoids.
+func (s *fileSync) flushPending(ctx context.Context) (int, error) {
+	if len(s.pending) == 0 {
+		s.commitPendingFiles()
+		return 0, nil
+	}
+	var held map[string]bool
+	if !s.noBatch {
+		digests := make([]string, 0, len(s.pending))
+		seen := make(map[string]struct{}, len(s.pending))
+		for _, chunk := range s.pending {
+			if _, dup := seen[chunk.digest]; !dup {
+				seen[chunk.digest] = struct{}{}
+				digests = append(digests, chunk.digest)
+			}
+		}
+		token := ""
+		if s.capability != nil {
+			var err error
+			if token, err = s.capability(ctx); err != nil {
+				return 0, fmt.Errorf("file sync: capability: %w", err)
+			}
+		}
+		var err error
+		held, err = filecas.HeldChunks(ctx, s.httpClient, s.platformURL, s.computerID, token, digests)
+		if errors.Is(err, filecas.ErrHeldChunksUnsupported) {
+			s.noBatch, held = true, nil
+		} else if err != nil {
+			return 0, fmt.Errorf("file sync: ask which chunks the host holds: %w", err)
+		}
+	}
+	for digest := range held {
+		s.confirmed[digest] = true
+	}
+	uploaded := 0
+	var putErr error
+	for _, chunk := range s.pending {
+		if s.confirmed[chunk.digest] {
+			continue
+		}
+		if putErr = s.putChunk(ctx, chunk.digest, chunk.sealed); putErr != nil {
+			break
+		}
+		s.confirmed[chunk.digest] = true
 		uploaded++
 	}
-	s.fileCache[rel] = cachedSyncedFile{size: info.Size(), modTime: info.ModTime(), entry: entry, ackedAt: s.now()}
-	s.chunkCache[rel] = pathChunks
-	return entry, uploaded, nil
+	s.pending, s.pendingBytes = nil, 0
+	// On a refusal the files whose chunks were all confirmed (by this flush
+	// or an earlier one) are still cached: the next pass starts after them.
+	s.commitPendingFiles()
+	return uploaded, putErr
+}
+
+// commitPendingFiles caches the pending files all of whose chunks the host
+// has confirmed in this pass, whichever flush confirmed them. Caller holds mu.
+func (s *fileSync) commitPendingFiles() {
+	kept := s.pendingFiles[:0]
+	for _, f := range s.pendingFiles {
+		all := true
+		for digest := range f.chunks {
+			if !s.confirmed[digest] {
+				all = false
+				break
+			}
+		}
+		if all {
+			s.fileCache[f.rel] = f.cached
+			s.chunkCache[f.rel] = f.chunks
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	s.pendingFiles = kept
 }
 
 func (s *fileSync) putChunk(ctx context.Context, digest string, sealed []byte) error {

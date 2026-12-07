@@ -27,6 +27,10 @@ func (d *discardChunks) GetChunk(context.Context, string) ([]byte, error) {
 	return nil, fmt.Errorf("the bench keeps no chunk")
 }
 
+func (d *discardChunks) HoldsChunks(context.Context, []string) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
 func TestBenchCopyRate(t *testing.T) {
 	size, _ := strconv.ParseInt(os.Getenv("SNAPSHOT_BENCH_BYTES"), 10, 64)
 	dir := os.Getenv("SNAPSHOT_BENCH_DIR")

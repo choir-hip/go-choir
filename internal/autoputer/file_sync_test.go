@@ -74,6 +74,8 @@ func TestFileSyncUploadsVerifiedManifestAndSkipsUnchangedFiles(t *testing.T) {
 			manifests = append(manifests, []byte(request.Manifest))
 			mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/computers/files/held-chunks":
+			w.WriteHeader(http.StatusNotFound) // an older host: the sync falls back to one PUT per chunk
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -150,6 +152,10 @@ func TestFileSyncHandlerRequiresAuthAndReturnsBarrierResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/computers/files/held-chunks" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer server.Close()
@@ -262,6 +268,8 @@ func newFileCASFake(t *testing.T) *httptest.Server {
 				return
 			}
 			_, _ = w.Write(chunk)
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/computers/files/held-chunks":
+			w.WriteHeader(http.StatusNotFound) // an older host: the sync falls back to one PUT per chunk
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

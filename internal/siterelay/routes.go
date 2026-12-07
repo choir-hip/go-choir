@@ -98,6 +98,9 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/computers/files/root", "GET PUT"),
 		exact("/internal/computers/files/roots", "GET"),
 		prefix("/internal/computers/files/chunks", "GET HEAD PUT"),
+		// the batch form of the HEAD above: which of these digests are held
+		// (same capability, append scope and namespace as the HEAD)
+		exact("/internal/computers/files/held-chunks", "POST"),
 		exact("/internal/computers/files/snapshot-root", "PUT"),
 		exact("/internal/computers/checkpoints", "GET POST"),
 		exact("/internal/computers/checkpoints/list", "GET"),

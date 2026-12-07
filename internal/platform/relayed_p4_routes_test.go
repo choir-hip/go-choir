@@ -315,3 +315,52 @@ func TestTheKeyDeliveryBodyIsBoundedAndTheRefusalIsTyped(t *testing.T) {
 		t.Errorf("read %d bytes of an endless body", read)
 	}
 }
+
+// POST files/held-chunks is the batch form of the HEAD above: which of these
+// digests are held. Same bearer, same append scope, same namespace; failure
+// list: relayed for POST (the service answers, not the door); no capability, a
+// capability issued for another site, or a body naming another computer is
+// refused by the handler; it reports a held chunk and not an absent one; every
+// other method stays closed at the door.
+func TestTheBatchChunkProbeIsRelayedForPostUnderTheBearerAndTheSiteFence(t *testing.T) {
+	r := newSiteARig(t)
+	const path = "/internal/computers/files/held-chunks"
+	data := []byte("a held chunk for the batch probe")
+	sum := sha256.Sum256(data)
+	heldDigest := hex.EncodeToString(sum[:])
+	absent := strings.Repeat("d", 64)
+	ask := func(computer string) []byte {
+		b, _ := json.Marshal(map[string]any{"computer_id": computer, "digests": []string{heldDigest, absent}})
+		return b
+	}
+	if code, body := r.call(t, "site-a", "PUT", "/internal/computers/files/chunks/"+heldDigest+"?computer_id="+r.f.computerID, r.token, data); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("PUT chunk: %d %s", code, body)
+	}
+	code, body := r.call(t, "site-a", "POST", path, r.token, ask(r.f.computerID))
+	var out struct {
+		Held []string `json:"held"`
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &out) != nil || len(out.Held) != 1 || out.Held[0] != heldDigest {
+		t.Fatalf("POST by the placed computer: %d %s, want 200 listing only the held chunk", code, body)
+	}
+	for _, c := range []struct {
+		what, site, token string
+		body              []byte
+	}{
+		{"no capability", "site-a", "", ask(r.f.computerID)},
+		{"site-b with site-a's capability", "site-b", r.token, ask(r.f.computerID)},
+		{"a body naming another computer", "site-a", r.token, ask("computer-other")},
+	} {
+		if code, body := r.call(t, c.site, "POST", path, c.token, c.body); code != http.StatusForbidden {
+			t.Errorf("%s: %d %s, want 403", c.what, code, body)
+		}
+	}
+	if code, body := r.call(t, "site-a", "POST", path, "", ask(r.f.computerID)); doorRefused(body) {
+		t.Errorf("no capability: %d %s, want the handler's refusal, not the door's", code, body)
+	}
+	for _, m := range []string{"GET", "PUT", "DELETE"} {
+		if code, body := r.call(t, "site-a", m, path, r.token, nil); code != http.StatusForbidden || !doorRefused(body) {
+			t.Errorf("%s: %d %s, want the door's refusal", m, code, body)
+		}
+	}
+}
