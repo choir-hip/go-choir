@@ -40,3 +40,30 @@ func TestSystemFactsReadOnlyTheirRoots(t *testing.T) {
 		t.Errorf("the production defaults changed: %+v", d)
 	}
 }
+
+// the trees the facts name, by default and under a set root (the record directories come from internal/vmrecords)
+func TestSystemFactsTreesUnderTheirRoots(t *testing.T) {
+	has := func(f *SystemFacts, want string) bool {
+		for _, p := range f.Trees {
+			if p == want {
+				return true
+			}
+		}
+		return false
+	}
+	d := NewSystemFacts(Roots{})
+	for _, w := range []string{"/var/lib/go-choir/vm-state/cold-moves", "/var/lib/go-choir/vm-state/receipts"} {
+		if !has(d, w) {
+			t.Errorf("the default trees lack %s: %v", w, d.Trees)
+		}
+	}
+	s := NewSystemFacts(Roots{GoChoir: "/x/gc"})
+	for _, w := range []string{"/x/gc/vm-state/cold-moves", "/x/gc/vm-state/receipts"} {
+		if !has(s, w) {
+			t.Errorf("the trees under a set root lack %s: %v", w, s.Trees)
+		}
+	}
+	if has(s, "/var/lib/go-choir/vm-state/cold-moves") {
+		t.Error("a set root still names the default cold-moves")
+	}
+}

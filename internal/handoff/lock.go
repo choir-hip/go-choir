@@ -14,7 +14,7 @@ import (
 )
 
 // DefaultLockPath is the host's change lock: the lock file of the deploy
-// wrapper's gate floor (the deploy wrapper: floor_file=/var/lib/go-choir/ci-gate-floor,
+// wrapper's gate floor (scripts/node-b-ci-gate: floor_file=/var/lib/go-choir/ci-gate-floor,
 // lock_gate opens "${floor_file}.lock" for append and takes an exclusive flock
 // on it). An operation of this program takes the SAME file the SAME way, so a
 // deploy and an operation never overlap and the kernel frees the lock when its
@@ -170,17 +170,15 @@ func (l *Lock) holds(lockFile string) error {
 // LockFromDescriptor proves that descriptor fd, inherited from the caller, is the host's lock held by the caller:
 // it is the lock file (by device and inode), someone holds that lock (a fresh open of the file cannot take it) and
 // the holder is THIS open file description (taking it again on fd succeeds only where fd already holds it). A bare
-// claim that "the lock is held" is not accepted. The returned Lock closes fd when closed.
+// claim that "the lock is held" is not accepted. The returned Lock holds a duplicate of fd, which it closes when closed (fd itself stays the caller's).
 func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
 	if fd < 3 {
 		return nil, refuse(ReasonLockFD, "descriptor %d is not a lock descriptor", fd)
 	}
-	f := os.NewFile(uintptr(fd), "lock-descriptor")
-	if f == nil {
-		return nil, refuse(ReasonLockFD, "descriptor %d is not open", fd)
-	}
-	a, err := f.Stat()
-	if err != nil {
+	// no os.File is made for fd until the proof has succeeded: a File that is dropped on a refusal would close the
+	// descriptor number when it is garbage collected, and the number may by then be another file's
+	var a syscall.Stat_t
+	if err := syscall.Fstat(fd, &a); err != nil {
 		return nil, refuse(ReasonLockFD, "descriptor %d is not open: %v", fd, err)
 	}
 	// open the path once and compare the descriptor with what was opened (fstat of both), not with a stat made
@@ -189,8 +187,8 @@ func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
 	if err != nil {
 		return nil, refuse(ReasonLockFD, "cannot open %s: %v", lockFile, err)
 	}
-	pi, err := p.Stat()
-	if err != nil || !os.SameFile(a, pi) {
+	var pi syscall.Stat_t
+	if err := syscall.Fstat(int(p.Fd()), &pi); err != nil || a.Dev != pi.Dev || a.Ino != pi.Ino {
 		p.Close()
 		return nil, refuse(ReasonLockFD, "descriptor %d is not the host's lock file %s", fd, lockFile)
 	}
@@ -207,6 +205,14 @@ func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
 	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return nil, refuse(ReasonLockFD, "the lock on %s is held by another open file description, not descriptor %d", lockFile, fd)
 	}
+	// the Lock owns a duplicate of fd (the same open file description, so the same lock): closing or collecting it
+	// never closes the caller's descriptor number
+	nfd, err := syscall.Dup(fd)
+	if err != nil {
+		return nil, refuse(ReasonLockFD, "descriptor %d cannot be duplicated: %v", fd, err)
+	}
+	syscall.CloseOnExec(nfd)
+	f := os.NewFile(uintptr(nfd), "lock-descriptor")
 	l := &Lock{f: f, path: lockFile}
 	l.self = l
 	return l, nil

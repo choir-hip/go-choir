@@ -369,7 +369,7 @@ type statusJSON struct {
 	Healthy   bool              `json:"healthy"`
 	Copies    map[string]string `json:"copies"`
 	Lock      string            `json:"lock"`
-	// the fields of the state-move program (the state-move program, hload)
+	// the fields the state-move program reads (its hload)
 	AsideID   string            `json:"aside_id,omitempty"`
 	Names     []string          `json:"names,omitempty"`
 	S0ID      string            `json:"s0_id,omitempty"`

@@ -9,3 +9,5 @@ Rules it enforces: decisions read the two root copies only; equal sequence is ta
 Proof: unit tests only, on an in-memory file system and on temporary directories; none on a deployment. The tests cut every write, the commit, the settle and the repair before every file operation and check what each reader and verb then returns; the step table is checked row by row against the dump of the checked model (`internal/handoff/testdata/model-rows.txt`). The Linux-only code (the subvolume identity ioctl, the kernel lock table) first ran on 2026-12-07 inside the state-move test on a site host's scratch file system, where it found and fixed one defect (two spellings of one identity). Not proved: the tool under a real move on home.
 Replaced: nothing.
 Undo: revert the commits; nothing calls the package.
+
+CI: a change to the deploy wrapper's gate script now also runs the Go test lane, because a test in `internal/handoff` reads it (it pins the library's lock path and locking call to the wrapper's).

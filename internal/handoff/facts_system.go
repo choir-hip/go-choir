@@ -36,7 +36,7 @@ type SystemFacts struct {
 	subvolFn      func(string) (bool, error)
 }
 
-// DefaultSystemFacts is the table of the state-move program and A.8, with
+// DefaultSystemFacts is the tree table of the state-move program and A.8, with
 // the paths that the design leaves to the host module (see
 // docs/reference/HANDOFF-FILE.md, "What the design does not fix"): WPath and
 // the record names' places are the caller's to set.

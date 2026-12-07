@@ -1,6 +1,6 @@
 package handoff
 
-// The verbs the state-move program calls (the state-move program; A.8 m0 to m18 and x0 to x5),
+// The verbs the state-move program calls (A.8 m0 to m18 and x0 to x5),
 // each a thin function over Accept, Advance and Write. A verb refuses what the tables refuse; it adds no edge.
 // Every write verb takes the host lock (held and the host's lock file: Write proves it), derives its file from
 // the reading it just made (Write refuses a stale one), and rewrites the copy inside the state when the store
