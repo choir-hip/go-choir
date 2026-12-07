@@ -289,7 +289,7 @@ with no stuck mark, the computer was never paused, its image never put aside, an
 move again when it is idle, or with `allow_busy`. The receipt shows the wait as its own step, `waiting_idle`, with the ask count. An `abandon`
 sent during the wait ends it: the abandon answers `200` with the cleared receipt
 (`outcome: abandoned`) only after the move has ended with its row clear (it waits for the ask in flight, at most
-two minutes). It is `409 a move act is running` when the hold went ahead (an abandon after the hold, or racing the
+two minutes in all: `cancelAnswerBound`; at expiry it answers `409` and the move may still end unheld, read `GET .../move`). It is `409 a move act is running` when the hold went ahead (an abandon after the hold, or racing the
 ask that succeeds), when the asks ran out meanwhile (the move ended `busy`: read `GET .../move`), or when the
 move could not clear its row (a lost lock, a cancelled context: the row still says `holding@hold`). An abandon never
 says the wait ended unless the row is clear. A busy refusal at a site source whose running guest then cannot be bound again ends the move
@@ -456,6 +456,8 @@ the last step), counted in `/health` `cold_move_stuck`.
 | `address_refused@start` or `address_refused@bind` | moving | the site reported a guest address home will not bind: not canonical, loopback, unspecified, multicast, link-local, or outside the guest pools the site row declares (`capacity` `{"guest_pools": [...]}`) | the site's `/internal/site/status` `guest_address` and the site row | `resume` once the site reports a proper address |
 | `abandoning@restart` | placed on the source | the image is back and the row is placed, but the source did not start (or the act died first) | the source's status | `abandon` again (a fresh `move` is refused with that instruction) |
 | `moving`, no stuck mark | moving | home's vmctl died mid-move | the log of the last step | `resume` or `abandon` as above |
+| `failed@panic` | whatever the act left | an act panicked (logged with its stack; the lock was released) | the vmctl log line `the act panicked`, then the row and the host as for the step before it | `resume` or `abandon` as for the row's state; report the panic |
+| `failed@hold` with the reason "the hold was refused as busy and the running guest could not be bound again" | placed on a site source | a move back from a site: the busy ask released the guest's address and could not bind it again, so the guest is RUNNING and UNBOUND (its address-only calls are refused) | the site's `/internal/site/status`: running, with a `guest_address` | `abandon` (the stop-first rollback re-binds on its restart) or `resume` (asks again and holds); not "wait" |
 
 One act at a time, by construction: every `move`, `resume` and `abandon` takes a
 PostgreSQL session advisory lock on the computer (a dedicated connection, held for

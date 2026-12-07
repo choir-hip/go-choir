@@ -364,3 +364,80 @@ func TestAPanicInADetachedActIsContained(t *testing.T) {
 		t.Fatalf("resume after the panic = %v", err)
 	}
 }
+
+// A panic between the lock and the return of a prepare releases both the lock and
+// the in-process mark: a later act is not refused forever.
+func TestAPanicWhilePreparingReleasesTheLock(t *testing.T) {
+	for _, act := range []string{"resume", "abandon"} {
+		t.Run(act, func(t *testing.T) {
+			w := newMoveWorld(t)
+			row := stuckAtStart(t, w)
+			w.mover.hook = func(s string) error {
+				if s == "prepared" {
+					panic("boom while preparing")
+				}
+				return nil
+			}
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Error("the panic was swallowed")
+					}
+				}()
+				if act == "resume" {
+					_, _ = w.mover.PrepareResume(context.Background(), testComputer, row.Epoch, MoveRequest{})
+				} else {
+					_, _ = w.mover.PrepareAbandon(context.Background(), testComputer, row.Epoch)
+				}
+			}()
+			w.mover.hook = nil
+			if w.mover.InFlight(testComputer) {
+				t.Fatal("the in-process mark is still held")
+			}
+			if _, err := w.mover.Resume(context.Background(), testComputer, row.Epoch, MoveRequest{}); errors.Is(err, ErrMoveBusy) {
+				t.Fatalf("a later act is refused busy forever: %v", err)
+			} else if err != nil {
+				t.Fatalf("resume = %v", err)
+			}
+		})
+	}
+}
+
+// A panic after the row was cleared must not re-mark it: the abandoner was told
+// the row is clear.
+func TestAPanicAfterTheClearLeavesTheRowClear(t *testing.T) {
+	w, _ := busyWorld(t, -1, BusyReading{Busy: true}, nil)
+	waiting := make(chan struct{}, 1)
+	w.mover.Sleep = func(ctx context.Context, d time.Duration) error {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(30 * time.Second):
+			return errors.New("timeout")
+		}
+	}
+	w.mover.hook = func(s string) error {
+		if s == "unheld_cleared" {
+			panic("boom after the clear")
+		}
+		return nil
+	}
+	out := make(chan error, 1)
+	go func() { _, err := w.move(); out <- err }()
+	select {
+	case <-waiting:
+	case <-time.After(30 * time.Second):
+		t.Fatal("never waited")
+	}
+	if _, err := w.mover.PrepareAbandon(context.Background(), testComputer, 1); !errors.Is(err, ErrWaitCancelled) {
+		t.Fatalf("abandon = %v, want it told the wait ended", err)
+	}
+	if err := <-out; err == nil || !strings.Contains(err.Error(), "after its row was cleared") {
+		t.Fatalf("move = %v", err)
+	}
+	w.assertNeverPaused() // placed, unmarked: the answer the abandoner got is still true
+}

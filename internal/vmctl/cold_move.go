@@ -419,6 +419,7 @@ type cancelReq struct{ done chan bool }
 
 // cancelAnswerBound is how long an abandon waits for the loop's decision: an ask
 // in flight (the guest's marker, a stop) decides it.
+// It is the whole bound of the answer (docs/reference/COLD-MOVE.md quotes it).
 const cancelAnswerBound = 2 * time.Minute
 
 // CancelWait asks a move that is waiting at its hold for the computer to be idle
@@ -447,6 +448,10 @@ func (m *Mover) CancelWait(computerID string, expectedEpoch int64) (bool, error)
 		w.wake()
 	}
 	m.mu.Unlock()
+	// One bound, cancelAnswerBound, for the whole answer. At expiry a request the
+	// loop has not taken is withdrawn; one it has taken is not waited for further:
+	// the abandon is told false (refused: read GET .../move), which is the safe
+	// reading, and the move still answers from its defer into a buffered channel.
 	select {
 	case ok := <-req.done:
 		return ok, nil
@@ -454,16 +459,12 @@ func (m *Mover) CancelWait(computerID string, expectedEpoch int64) (bool, error)
 		m.mu.Lock()
 		if cur := m.waits[id]; cur == w && w.req == req {
 			w.req = nil // withdrawn: the loop never sees it
-			m.mu.Unlock()
-			return false, nil
 		}
 		m.mu.Unlock()
-		// Taken meanwhile: the loop answers from a defer, so it always does; the
-		// wait is bounded all the same.
 		select {
-		case ok := <-req.done:
+		case ok := <-req.done: // decided at the last moment
 			return ok, nil
-		case <-time.After(cancelAnswerBound):
+		default:
 			return false, nil
 		}
 	}
@@ -819,6 +820,12 @@ func (pm *PreparedMove) Run(ctx context.Context) (rc MoveReceipt, err error) {
 // defer), and the process lives. The detached acts run outside net/http's own
 // recover.
 func (r *moveRun) afterPanic(rec any) (MoveReceipt, error) {
+	if r.unheldCleared {
+		// The row was already cleared and the abandoner told so: marking it stuck
+		// now would make that answer false.
+		r.m.logf("<3>the act of %s panicked after it cleared its row (the row stays clear): %v\n%s", r.c.ComputerID, rec, debug.Stack())
+		return r.rc, fmt.Errorf("the act panicked after its row was cleared: %v", rec)
+	}
 	r.m.logf("<3>COLD-MOVE-STUCK computer=%s: the act panicked: %v\n%s", r.c.ComputerID, rec, debug.Stack())
 	return r.stop(context.Background(), "panic", fmt.Errorf("the act panicked: %v", rec))
 }
@@ -886,6 +893,14 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 	if err != nil {
 		return nil, err
 	}
+	// A panic between the lock and the return must not leave the computer's lock
+	// and in-process mark held forever: release, and let the panic go on.
+	defer func() {
+		if rec := recover(); rec != nil {
+			done()
+			panic(rec)
+		}
+	}()
 	fail := func(err error) (*PreparedAct, error) {
 		done()
 		return nil, err
@@ -894,6 +909,7 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 		return fail(fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch))
 	}
 	run := &moveRun{m: m, c: c, req: req, row: p, lock: lk}
+	_ = run.hookAt("prepared")
 	kind, step := placement.SplitStuck(p.Stuck)
 	switch {
 	case p.State == placement.StateMoving:
@@ -981,6 +997,12 @@ func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedE
 		}
 		return nil, err
 	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			done()
+			panic(rec)
+		}
+	}()
 	fail := func(err error) (*PreparedAct, error) {
 		done()
 		return nil, err
@@ -989,6 +1011,7 @@ func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedE
 		return fail(fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch))
 	}
 	run := &moveRun{m: m, c: c, row: p, lock: lk}
+	_ = run.hookAt("prepared")
 	kind, step := placement.SplitStuck(p.Stuck)
 	switch {
 	case p.State == placement.StateMoving:
@@ -1941,6 +1964,7 @@ func (r *moveRun) endUnheld(ctx context.Context, p placement.Placement, why erro
 		return r.stop(ctx, StepHold, fmt.Errorf("%v; and the intent to hold could not be cleared: %w", why, serr))
 	}
 	r.unheldCleared = true
+	_ = r.hookAt("unheld_cleared") // a test's fault after the clear
 	outcome := "busy"
 	if errors.Is(why, ErrWaitCancelled) {
 		outcome = "abandoned"
