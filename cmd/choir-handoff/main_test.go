@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,9 @@ func (f facts) StateMount() (handoff.StateMount, error) {
 		return handoff.StateMount{}, f.err
 	}
 	return handoff.StateMount{Place: f.place, MountedUUID: "w", WUUID: "w", MountRW: true}, f.err
+}
+func (f facts) SubvolAt(string) (handoff.SubvolInfo, error) {
+	return handoff.SubvolInfo{UUID: "w"}, f.err
 }
 func (f facts) ClaimIn(string) (handoff.Claim, error) {
 	return f.claim, f.err
@@ -61,18 +65,19 @@ func (e env) args(cmd string, extra ...string) []string {
 }
 
 func (e env) write(t *testing.T, f handoff.File, o handoff.WriteOpts) (*handoff.Reading, error) {
-	l, err := handoff.AcquireLock(filepath.Join(filepath.Dir(e.lock), "test.lock"), 0)
+	l, err := handoff.AcquireLock(e.lock, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	return e.store().Write(l, f, o)
+	st := e.store()
+	return st.Write(l, handoff.Derived{File: f, Pred: st.Read().Pred()}, o)
 }
 
 func (e env) store() *handoff.Store {
 	p := handoff.RolePaths(e.role)
 	p.State = filepath.Join(e.state, handoff.StateCopyName)
-	return &handoff.Store{FS: handoff.OSFS{}, P: p, Me: "node-b"}
+	return &handoff.Store{FS: handoff.OSFS{}, P: p, Me: "node-b", LockFile: e.lock}
 }
 
 func do(t *testing.T, d deps, args []string) (int, string, string) {
@@ -100,6 +105,21 @@ func TestInitHomeTakesNoStateDir(t *testing.T) {
 	if code, _, _ := do(t, testDeps(facts{}), e.args("restore-handoff", "--w-path", "/x", "--state-dir", e.state)); code != exitUsage {
 		t.Fatalf("restore-handoff accepted a free --state-dir: %d", code)
 	}
+}
+
+// wantHeld and wantFree are what status prints: /proc/locks on Linux; elsewhere it takes no probe and says unknown.
+func wantHeld() string {
+	if runtime.GOOS == "linux" {
+		return "held"
+	}
+	return "unknown"
+}
+
+func wantFree() string {
+	if runtime.GOOS == "linux" {
+		return "free"
+	}
+	return "unknown"
 }
 
 func TestUsage(t *testing.T) {
@@ -144,7 +164,7 @@ func TestStatus(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("healthy: %d %s", code, out)
 	}
-	for _, want := range []string{"host=node-b", "condition=readable", "state=home", "token=5", "layout=subvol", "sequence=1", "copy.root-1=whole sequence=1", "copy.root-2=whole sequence=1", "copy.state=whole sequence=1", "healthy=true", "lock=free"} {
+	for _, want := range []string{"host=node-b", "condition=readable", "state=home", "token=5", "layout=subvol", "sequence=1", "copy.root-1=whole sequence=1", "copy.root-2=whole sequence=1", "copy.state=whole sequence=1", "healthy=true", "lock=" + wantFree()} {
 		if !strings.Contains(out, want+"\n") {
 			t.Errorf("status output lacks %q:\n%s", want, out)
 		}
@@ -154,7 +174,7 @@ func TestStatus(t *testing.T) {
 	b, _ := os.ReadFile(p.Root2)
 	os.WriteFile(p.Root2, b[:20], 0o644)
 	code, out, _ = do(t, d, append(e.args("status"), "--state-dir", e.state))
-	if code != exitStatusWarn || !strings.Contains(out, "copy.root-2=torn") || !strings.Contains(out, "healthy=false") || !strings.Contains(out, "state=home") {
+	if code != 0 || !strings.Contains(out, "copy.root-2=torn") || !strings.Contains(out, "healthy=false") || !strings.Contains(out, "state=home") {
 		t.Fatalf("one torn: %d %s", code, out)
 	}
 	// both torn
@@ -210,7 +230,7 @@ func TestStatusUnderHeldLock(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("status blocked under a held lock")
 	}
-	if time.Since(start) > 5*time.Second || code != exitOK || !strings.Contains(out, "state=sealing") || !strings.Contains(out, "lock=held") {
+	if time.Since(start) > 5*time.Second || code != exitOK || !strings.Contains(out, "state=sealing") || !strings.Contains(out, "lock="+wantHeld()) {
 		t.Fatalf("status under a held lock: %d after %v\n%s", code, time.Since(start), out)
 	}
 	if list(t, e.role) != before {

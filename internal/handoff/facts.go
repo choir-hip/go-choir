@@ -42,6 +42,8 @@ type Facts interface {
 	Points() (bool, string, error)
 	// StateMount says what is mounted where the state's copy is read from, and whether it is W (see StateMount).
 	StateMount() (StateMount, error)
+	// SubvolAt is the identity of the subvolume whose root is at dir (an error when dir is not a subvolume root).
+	SubvolAt(dir string) (SubvolInfo, error)
 	// ClaimIn reads the claim inside the state mounted (privately or not) at dir.
 	ClaimIn(dir string) (Claim, error)
 	// LeftMarker reads the left marker in the role directory: its epoch and whether it exists.

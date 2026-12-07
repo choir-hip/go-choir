@@ -78,7 +78,7 @@ func TestRestoreHandoffBindsTheStateToW(t *testing.T) {
 
 func TestOSFSDoesNotFollowSymlinksOrTrustLooseModes(t *testing.T) {
 	dir := t.TempDir()
-	s := &Store{FS: OSFS{}, P: RolePaths(dir), Me: me}
+	s := &Store{FS: OSFS{}, P: RolePaths(dir), Me: me, LockFile: tlPath}
 	target := filepath.Join(dir, "elsewhere")
 	if err := os.WriteFile(target, mustEncode(t, homeFile(9), 9), 0o644); err != nil {
 		t.Fatal(err)
@@ -90,22 +90,10 @@ func TestOSFSDoesNotFollowSymlinksOrTrustLooseModes(t *testing.T) {
 	if r := s.Read(); r.Copies[0].State == CopyWhole {
 		t.Fatalf("a symlink at a copy path was followed")
 	}
-	// a symlink at the temporary name is not written through
+	// a symlink at the temporary name is refused, never written through (TestTempFileIsNotFollowedAndLeftoversAreHandled)
 	os.Remove(s.P.Root1)
-	tmp := filepath.Join(dir, "."+Copy1Name+".tmp")
-	if err := os.Symlink(target, tmp); err != nil {
+	if _, err := s.writeNow(tl, homeFile(1), WriteOpts{}); err != nil {
 		t.Fatal(err)
-	}
-	before, _ := os.ReadFile(target)
-	if _, err := s.Write(tl, homeFile(1), WriteOpts{}); err != nil {
-		t.Fatalf("write over a symlink at the temporary name: %v", err)
-	}
-	after, _ := os.ReadFile(target)
-	if string(before) != string(after) {
-		t.Fatal("a write went through a symlink at the temporary name")
-	}
-	if fi, err := os.Lstat(s.P.Root1); err != nil || fi.Mode()&os.ModeSymlink != 0 {
-		t.Fatalf("the copy is a symlink: %v", err)
 	}
 	// a copy writable by group or others is not trusted
 	if err := os.Chmod(s.P.Root2, 0o666); err != nil {
@@ -136,20 +124,16 @@ func TestHealthyComparesTheCopyInsideTheStateByContentAndHost(t *testing.T) {
 	}
 }
 
-func TestRenameTornAsideIsDurableAndNeverOverwrites(t *testing.T) {
+func TestKeepTornAsideIsDurableAndNeverOverwrites(t *testing.T) {
 	m := NewMemFS()
 	good := mustEncode(t, homeFile(1), 1)
 	m.Put(testPaths().Root1, good[:10])
 	m.Put(testPaths().Root2, good[:20])
 	s := newStore(m)
 	r := s.Read()
-	// an aside name already taken is not overwritten
-	var taken string
-	for _, c := range r.Copies[:1] {
-		taken = c.Path + ".torn-" + hashOf(c.raw)
-	}
+	taken := r.Copies[0].Path + ".torn-" + hashOf(r.Copies[0].raw)
 	m.Put(taken, []byte("evidence"))
-	if err := s.RenameTornAside(r); err != nil {
+	if _, err := s.KeepTornAside(r); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := m.Get(taken); string(b) != "evidence" {
@@ -158,16 +142,16 @@ func TestRenameTornAsideIsDurableAndNeverOverwrites(t *testing.T) {
 	if n := strings.Count(snapshot(m), "handoff-1.json.torn-"); n != 2 {
 		t.Fatalf("the torn copy was not kept beside the existing aside file: %s", snapshot(m))
 	}
-	// a cut after the first rename reports that something durable happened
+	// a cut after the first aside reports that something durable happened
 	m2 := NewMemFS()
 	m2.Put(testPaths().Root1, good[:10])
 	m2.Put(testPaths().Root2, good[:20])
-	m2.FailAt(2) // rename 1 done and its directory sync not
+	m2.FailAt(5)
 	s2 := newStore(m2)
-	err := s2.RenameTornAside(s2.Read())
+	made, err := s2.KeepTornAside(s2.Read())
 	var we *WriteError
-	if !errors.As(err, &we) || !we.Durable {
-		t.Fatalf("after a rename a failure must say durable: %v", err)
+	if !made || !errors.As(err, &we) || !we.Durable {
+		t.Fatalf("after an aside a failure must say durable: %v %v", made, err)
 	}
 }
 
@@ -176,7 +160,7 @@ func TestAnUnsupportedCopyInsideTheStateIsNeverRewritten(t *testing.T) {
 	seed(m, homeFile(1), 1)
 	future := encodeFormat(t, homeFile(1), 1, 9)
 	m.Put(probeThird, future)
-	_, err := newStoreWith(m, probeThird).Write(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{})
+	_, err := newStoreWith(m, probeThird).writeNow(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{})
 	if RefusalReason(err) != ReasonUnsupported {
 		t.Fatalf("%v", err)
 	}
@@ -190,7 +174,7 @@ func TestWriteNeedsTheHostLock(t *testing.T) {
 	seed(m, homeFile(1), 1)
 	next := File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}
 	for name, l := range map[string]*Lock{"nil": nil, "released": closedLock(t)} {
-		_, err := newStore(m).Write(l, next, WriteOpts{})
+		_, err := newStore(m).Write(l, Derived{File: next, Pred: newStore(m).Read().Pred()}, WriteOpts{})
 		if RefusalReason(err) != ReasonNoLock || m.Ops() != 0 {
 			t.Errorf("%s lock: %v (ops %d)", name, err, m.Ops())
 		}

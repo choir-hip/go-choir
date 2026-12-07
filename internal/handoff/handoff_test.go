@@ -74,12 +74,16 @@ const me = "node-b"
 // tl is a host lock this test process holds, for the writes of every test.
 var tl *Lock
 
+// tlPath is the lock file tl holds; every test store names it as the host's lock file.
+var tlPath string
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "handoff-test-")
 	if err != nil {
 		panic(err)
 	}
-	tl, err = AcquireLock(filepath.Join(dir, "gate.lock"), 0)
+	tlPath = filepath.Join(dir, "gate.lock")
+	tl, err = AcquireLock(tlPath, 0)
 	if err != nil {
 		panic(err)
 	}
@@ -93,7 +97,7 @@ func testPaths() Paths {
 	return Paths{Root1: "/role/handoff-1.json", Root2: "/role/handoff-2.json"}
 }
 
-func newStore(m FS) *Store { return &Store{FS: m, P: testPaths(), Me: me} }
+func newStore(m FS) *Store { return &Store{FS: m, P: testPaths(), Me: me, LockFile: tlPath} }
 
 func homeFile(token int64) File {
 	return File{Host: me, State: StateHome, Token: token, Layout: LayoutSubvol}
@@ -246,7 +250,7 @@ const probeThird = "/state/.choir-handoff.json"
 func newStoreWith(m FS, third string) *Store {
 	p := testPaths()
 	p.State = third
-	return &Store{FS: m, P: p, Me: me}
+	return &Store{FS: m, P: p, Me: me, LockFile: tlPath}
 }
 
 func lastOps(m *MemFS, n int) []string {
@@ -290,7 +294,7 @@ func TestCutWrites(t *testing.T) {
 					oldFile = &o
 				}
 				op := func(s *Store) error {
-					_, err := s.Write(tl, next, WriteOpts{CreateState: withThird})
+					_, err := s.writeNow(tl, next, WriteOpts{CreateState: withThird})
 					return err
 				}
 				failureSweep(t, setup, op, func(t *testing.T, name string, post *MemFS, finished bool) {
@@ -333,7 +337,7 @@ func TestCutWrites(t *testing.T) {
 func TestCutThenNextWriteRepairs(t *testing.T) {
 	old, next := homeFile(5), File{Host: me, State: StateSealing, Token: 6, Layout: LayoutSubvol}
 	setup := func() *MemFS { m := NewMemFS(); seed(m, old, 4); return m }
-	op := func(s *Store) error { _, err := s.Write(tl, next, WriteOpts{}); return err }
+	op := func(s *Store) error { _, err := s.writeNow(tl, next, WriteOpts{}); return err }
 	failureSweep(t, setup, op, func(t *testing.T, name string, post *MemFS, finished bool) {
 		s := newStoreWith(post, "")
 		r := s.Read()
@@ -345,7 +349,7 @@ func TestCutThenNextWriteRepairs(t *testing.T) {
 			// the cut write did not land: the operation reruns from the old state
 			after = File{Host: me, State: StateSealing, Token: 6, Layout: LayoutSubvol}
 		}
-		rr, err := s.Write(tl, after, WriteOpts{})
+		rr, err := s.writeNow(tl, after, WriteOpts{})
 		if err != nil {
 			t.Fatalf("%s: next write: %v", name, err)
 		}
@@ -362,7 +366,7 @@ func TestWriteOrder(t *testing.T) {
 	m.Put(probeThird, mustEncode(t, homeFile(1), 1))
 	m.Log = nil
 	s := newStoreWith(m, probeThird)
-	if _, err := s.Write(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{}); err != nil {
+	if _, err := s.writeNow(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -376,13 +380,13 @@ func TestWriteOrder(t *testing.T) {
 	// without a copy inside the state and without CreateState, none is made
 	m2 := NewMemFS()
 	seed(m2, homeFile(1), 1)
-	if _, err := newStoreWith(m2, probeThird).Write(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{}); err != nil {
+	if _, err := newStoreWith(m2, probeThird).writeNow(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := m2.Get(probeThird); ok {
 		t.Fatal("a copy inside the state was made without CreateState")
 	}
-	if _, err := newStoreWith(m2, probeThird).Write(tl, File{Host: me, State: StateSealed, Token: 2, Layout: LayoutSubvol}, WriteOpts{CreateState: true}); err != nil {
+	if _, err := newStoreWith(m2, probeThird).writeNow(tl, File{Host: me, State: StateSealed, Token: 2, Layout: LayoutSubvol}, WriteOpts{CreateState: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := m2.Get(probeThird); !ok {
@@ -408,18 +412,18 @@ func (skipSync) Sync() error { return nil }
 func TestSweepCatchesMissingFsync(t *testing.T) {
 	m := NewMemFS()
 	seed(m, homeFile(1), 1)
-	s := &Store{FS: noFsyncFS{m}, P: testPaths(), Me: me}
+	s := &Store{FS: noFsyncFS{m}, P: testPaths(), Me: me, LockFile: tlPath}
 	// directory entries durable, bytes not: the renamed copy can be torn
 	torn := false
 	for k := 0; k < 20 && !torn; k++ {
 		m := NewMemFS()
 		seed(m, homeFile(1), 1)
 		m.FailAt(k)
-		s = &Store{FS: noFsyncFS{m}, P: testPaths(), Me: me}
-		s.Write(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{})
+		s = &Store{FS: noFsyncFS{m}, P: testPaths(), Me: me, LockFile: tlPath}
+		s.writeNow(tl, File{Host: me, State: StateSealing, Token: 2, Layout: LayoutSubvol}, WriteOpts{})
 		for tear := 0; tear <= m.Unsynced(); tear++ {
 			post := m.Crash(CrashMode{EntriesVolatile: true, Tear: tear})
-			if r := (&Store{FS: post, P: testPaths(), Me: me}).Read(); r.Copies[0].State == CopyTorn || r.Copies[1].State == CopyTorn {
+			if r := (&Store{FS: post, P: testPaths(), Me: me, LockFile: tlPath}).Read(); r.Copies[0].State == CopyTorn || r.Copies[1].State == CopyTorn {
 				torn = true
 			}
 		}
@@ -518,12 +522,12 @@ func TestWriteRefusesWhatItCannotRead(t *testing.T) {
 		m := NewMemFS()
 		setup(m)
 		before := m.Names()
-		_, err := newStore(m).Write(tl, next, WriteOpts{})
+		_, err := newStore(m).writeNow(tl, next, WriteOpts{})
 		if RefusalReason(err) == "" || m.Ops() != 0 || strings.Join(before, ",") != strings.Join(m.Names(), ",") {
 			t.Errorf("%s: err=%v ops=%d", name, err, m.Ops())
 		}
 	}
-	if _, err := newStore(NewMemFS()).Write(tl, File{Host: "node-a", State: StateSite}, WriteOpts{}); RefusalReason(err) != ReasonForeign {
+	if _, err := newStore(NewMemFS()).writeNow(tl, File{Host: "node-a", State: StateSite}, WriteOpts{}); RefusalReason(err) != ReasonForeign {
 		t.Errorf("a file for another host was written: %v", err)
 	}
 }
@@ -568,8 +572,8 @@ func TestReadBackCatchesLies(t *testing.T) {
 			m := NewMemFS()
 			seed(m, homeFile(1), 1)
 			m.Put(probeThird, mustEncode(t, homeFile(1), 1))
-			s := &Store{FS: liarFS{m, path, mode}, P: Paths{Root1: testPaths().Root1, Root2: testPaths().Root2, State: probeThird}, Me: me}
-			_, err := s.Write(tl, next, WriteOpts{})
+			s := &Store{FS: liarFS{m, path, mode}, P: Paths{Root1: testPaths().Root1, Root2: testPaths().Root2, State: probeThird}, Me: me, LockFile: tlPath}
+			_, err := s.writeNow(tl, next, WriteOpts{})
 			var we *WriteError
 			if !errors.As(err, &we) || !we.Durable || !strings.Contains(we.Step, "read back") {
 				t.Errorf("%s %s: %v", filepath.Base(path), mode, err)
@@ -578,14 +582,14 @@ func TestReadBackCatchesLies(t *testing.T) {
 	}
 	m := NewMemFS()
 	seed(m, homeFile(1), 1)
-	_, err := (&Store{FS: shortFS{m}, P: testPaths(), Me: me}).Write(tl, next, WriteOpts{})
+	_, err := (&Store{FS: shortFS{m}, P: testPaths(), Me: me, LockFile: tlPath}).writeNow(tl, next, WriteOpts{})
 	var we *WriteError
 	if !errors.As(err, &we) || we.Durable {
 		t.Errorf("a short write: %v", err)
 	}
 }
 
-func TestRenameTornAside(t *testing.T) {
+func TestKeepTornAside(t *testing.T) {
 	m := NewMemFS()
 	good := mustEncode(t, homeFile(1), 1)
 	m.Put(testPaths().Root1, good[:10])
@@ -595,23 +599,33 @@ func TestRenameTornAside(t *testing.T) {
 	if r.Condition != Torn {
 		t.Fatal(r.Condition)
 	}
-	if err := s.RenameTornAside(r); err != nil {
-		t.Fatal(err)
+	made, err := s.KeepTornAside(r)
+	if err != nil || !made {
+		t.Fatalf("%v %v", made, err)
 	}
 	names := strings.Join(m.Names(), " ")
-	if strings.Contains(names, "/role/handoff-1.json ") || !strings.Contains(names, "handoff-1.json.torn-") || !strings.Contains(names, "handoff-2.json.torn-") {
+	// the torn originals stay until the write that replaces them (so their first bytes still show their sequence)
+	if !strings.Contains(names, "/role/handoff-1.json ") && !strings.HasSuffix(names, "/role/handoff-1.json") && !strings.Contains(names, "/role/handoff-1.json /") {
+		t.Fatalf("the torn original is gone: %s", names)
+	}
+	if !strings.Contains(names, "handoff-1.json.torn-") || !strings.Contains(names, "handoff-2.json.torn-") {
 		t.Fatalf("after: %s", names)
 	}
-	// a whole copy is never renamed
+	// again: the same evidence is not kept twice
+	n0 := len(m.Names())
+	if made, err := s.KeepTornAside(s.Read()); err != nil || made || len(m.Names()) != n0 {
+		t.Fatalf("kept twice: %v %v", made, err)
+	}
+	// a whole copy is never kept aside
 	m2 := NewMemFS()
 	m2.Put(testPaths().Root1, good)
 	m2.Put(testPaths().Root2, good[:20])
-	r2 := newStore(m2).Read()
-	if err := newStore(m2).RenameTornAside(r2); err != nil {
+	s2 := newStore(m2)
+	if _, err := s2.KeepTornAside(s2.Read()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := m2.Get(testPaths().Root1); !ok {
-		t.Fatal("a whole copy was moved aside")
+	if strings.Contains(strings.Join(m2.Names(), " "), "handoff-1.json.torn-") {
+		t.Fatal("a whole copy was kept aside")
 	}
 }
 
@@ -620,4 +634,9 @@ func writeFile(t testing.TB, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// writeNow is a write of a caller that has just read the file under the lock: derived from what it reads.
+func (s *Store) writeNow(lock *Lock, h File, opts WriteOpts) (*Reading, error) {
+	return s.Write(lock, Derived{File: h, Pred: s.Read().Pred()}, opts)
 }

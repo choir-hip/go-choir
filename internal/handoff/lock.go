@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -19,6 +22,9 @@ import (
 const DefaultLockPath = "/var/lib/go-choir/ci-gate-floor.lock"
 
 // ErrLockBusy is returned when the lock is held and the wait ran out.
+// ErrLockUnknown is returned by LockHeld where the holder cannot be seen without touching the lock.
+var ErrLockUnknown = errors.New("whether the host lock is held cannot be told here without taking it")
+
 var ErrLockBusy = errors.New("the host's change lock is held")
 
 // Lock is the host's change lock held by this process. The descriptor is
@@ -26,7 +32,9 @@ var ErrLockBusy = errors.New("the host's change lock is held")
 // private PostgreSQL, a private namespace, a shell the operation starts)
 // inherits it: a killed operation's children must not keep a deploy waiting.
 type Lock struct {
-	f *os.File
+	f    *os.File
+	self *Lock // the address this value was made at: a copy of the struct is not the lock
+	path string
 }
 
 // AcquireLock takes the exclusive lock on path: the file is opened for append
@@ -42,7 +50,9 @@ func AcquireLock(path string, wait time.Duration) (*Lock, error) {
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return &Lock{f: f}, nil
+			lk := &Lock{f: f, path: path}
+			lk.self = lk
+			return lk, nil
 		}
 		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
 			f.Close()
@@ -87,28 +97,114 @@ func (l *Lock) CloseOnExec() (bool, error) {
 	return flags&syscall.FD_CLOEXEC != 0, nil
 }
 
-// LockHeld reports whether some other open file description holds the lock on
-// path, without taking it (it tries the non-blocking call and lets go). It is
-// for `status`, which takes no lock and must not block.
+// LockHeld reports whether some open file description holds the lock on path, WITHOUT taking it: any probe that
+// takes a flock, even a shared one for an instant, can make a concurrent `flock -x -n` (the deploy wrapper, wait
+// zero) refuse "gate busy". On Linux it reads /proc/locks (the kernel's table of flocks) for the file's inode. Where
+// there is no such table it returns ErrLockUnknown: status prints "unknown" and takes nothing.
 func LockHeld(path string) (bool, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY, 0)
+	if runtime.GOOS != "linux" {
+		return false, ErrLockUnknown
+	}
+	fi, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return false, err
 	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == nil {
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		return false, nil
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, ErrLockUnknown
 	}
-	if err == syscall.EWOULDBLOCK {
-		return true, nil
+	b, err := os.ReadFile("/proc/locks")
+	if err != nil {
+		return false, ErrLockUnknown
 	}
-	return false, err
+	return procLocksHolds(string(b), uint64(st.Ino), true), nil
 }
 
-// Held reports whether l is a lock this process holds (not nil, not closed).
-func (l *Lock) Held() bool { return l != nil && l.f != nil }
+// procLocksHolds reads the text of /proc/locks: a FLOCK entry on the inode (any mode: a shared holder keeps an
+// exclusive taker out too). The fifth field is major:minor:inode.
+func procLocksHolds(text string, inode uint64, exclusive bool) bool {
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 || f[1] != "FLOCK" {
+			continue
+		}
+		parts := strings.Split(f[5], ":")
+		if len(parts) != 3 {
+			continue
+		}
+		if n, err := strconv.ParseUint(parts[2], 10, 64); err == nil && n == inode {
+			return true
+		}
+	}
+	return false
+}
+
+// Held reports whether l is a lock this process holds: made by AcquireLock (not a copy of the value), not closed.
+func (l *Lock) Held() bool {
+	if l == nil || l.f == nil || l.self != l {
+		return false
+	}
+	_, err := l.f.Stat()
+	return err == nil
+}
+
+// holds is the proof a write needs: l is held and is THE lock file (by device and inode) of this host.
+func (l *Lock) holds(lockFile string) error {
+	if !l.Held() {
+		return refuse(ReasonNoLock, "the handoff file is written only with the host's change lock held by this process")
+	}
+	if lockFile == "" {
+		return refuse(ReasonNoLock, "the store names no lock file: the lock cannot be told from another")
+	}
+	a, err1 := l.f.Stat()
+	b, err2 := os.Stat(lockFile)
+	if err1 != nil || err2 != nil || !os.SameFile(a, b) {
+		return refuse(ReasonNoLock, "the lock held is not the host's lock file %s", lockFile)
+	}
+	return nil
+}
+
+// LockFromDescriptor proves that descriptor fd, inherited from the caller, is the host's lock held by the caller:
+// it is the lock file (by device and inode), someone holds that lock (a fresh open of the file cannot take it) and
+// the holder is THIS open file description (taking it again on fd succeeds only where fd already holds it). A bare
+// claim that "the lock is held" is not accepted. The returned Lock closes fd when closed.
+func LockFromDescriptor(fd int, lockFile string) (*Lock, error) {
+	if fd < 3 {
+		return nil, refuse(ReasonLockFD, "descriptor %d is not a lock descriptor", fd)
+	}
+	f := os.NewFile(uintptr(fd), "lock-descriptor")
+	if f == nil {
+		return nil, refuse(ReasonLockFD, "descriptor %d is not open", fd)
+	}
+	a, err := f.Stat()
+	if err != nil {
+		return nil, refuse(ReasonLockFD, "descriptor %d is not open: %v", fd, err)
+	}
+	b, err := os.Stat(lockFile)
+	if err != nil || !os.SameFile(a, b) {
+		return nil, refuse(ReasonLockFD, "descriptor %d is not the host's lock file %s", fd, lockFile)
+	}
+	p, err := os.OpenFile(lockFile, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, refuse(ReasonLockFD, "cannot open %s: %v", lockFile, err)
+	}
+	perr := syscall.Flock(int(p.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if perr == nil {
+		syscall.Flock(int(p.Fd()), syscall.LOCK_UN)
+		p.Close()
+		return nil, refuse(ReasonLockFD, "nobody holds %s: descriptor %d is not a held lock", lockFile, fd)
+	}
+	p.Close()
+	if perr != syscall.EWOULDBLOCK {
+		return nil, refuse(ReasonLockFD, "probing %s: %v", lockFile, perr)
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, refuse(ReasonLockFD, "the lock on %s is held by another open file description, not descriptor %d", lockFile, fd)
+	}
+	l := &Lock{f: f, path: lockFile}
+	l.self = l
+	return l, nil
+}

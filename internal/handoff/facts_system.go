@@ -28,6 +28,10 @@ type SystemFacts struct {
 	StatePlace  string       // the state's place: nothing may be mounted there for init-home
 	RoleDir     string       // the left marker's directory
 	MountInfo   string       // /proc/self/mountinfo
+
+	mountInfoText string // tests: the mount table
+	infoFn        func(string) (SubvolInfo, error)
+	subvolFn      func(string) (bool, error)
 }
 
 // DefaultSystemFacts is the table of scripts/home-state-move and A.8, with
@@ -62,6 +66,9 @@ func DefaultSystemFacts() *SystemFacts {
 }
 
 func (f *SystemFacts) mountinfo() (string, error) {
+	if f.mountInfoText != "" {
+		return f.mountInfoText, nil
+	}
 	b, err := os.ReadFile(f.MountInfo)
 	if err != nil {
 		return "", fmt.Errorf("the mount table: %w", err)
@@ -223,7 +230,14 @@ func (f *SystemFacts) StateMount() (StateMount, error) {
 	if f.WPath == "" {
 		return StateMount{}, fmt.Errorf("no w_path was given")
 	}
-	w, err := subvolInfo(f.WPath)
+	isSub, info := f.subvolFn, f.infoFn
+	if isSub == nil {
+		isSub = isSubvolume
+	}
+	if info == nil {
+		info = subvolInfo
+	}
+	w, err := f.infoOfRoot(f.WPath, isSub, info)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return StateMount{}, nil // no subvolume at the state's name
@@ -238,7 +252,7 @@ func (f *SystemFacts) StateMount() (StateMount, error) {
 	if !MountedAt(mi, f.StatePlace) {
 		return out, nil
 	}
-	m, err := subvolInfo(f.StatePlace)
+	m, err := f.infoOfRoot(f.StatePlace, isSub, info)
 	if err != nil {
 		return StateMount{}, fmt.Errorf("the subvolume mounted at %s: %w", f.StatePlace, err)
 	}
@@ -253,4 +267,33 @@ type SubvolInfo struct {
 	UUID     string
 	ReadOnly bool
 	Received bool
+}
+
+// infoOfRoot is the identity of the subvolume whose ROOT is at path: a plain directory inside a subvolume would
+// answer with the containing subvolume's identity, so the path must be a subvolume root (inode 256).
+func (f *SystemFacts) infoOfRoot(path string, isSub func(string) (bool, error), info func(string) (SubvolInfo, error)) (SubvolInfo, error) {
+	if _, err := os.Lstat(path); err != nil && f.infoFn == nil {
+		return SubvolInfo{}, err
+	}
+	ok, err := isSub(path)
+	if err != nil {
+		return SubvolInfo{}, err
+	}
+	if !ok {
+		return SubvolInfo{}, fmt.Errorf("%s is not the root of a subvolume", path)
+	}
+	return info(path)
+}
+
+// SubvolAt is the identity of the subvolume whose root is at dir (the repairs and the verbs bind a directory the
+// caller names to the subvolume the file records).
+func (f *SystemFacts) SubvolAt(dir string) (SubvolInfo, error) {
+	isSub, info := f.subvolFn, f.infoFn
+	if isSub == nil {
+		isSub = isSubvolume
+	}
+	if info == nil {
+		info = subvolInfo
+	}
+	return f.infoOfRoot(dir, isSub, info)
 }

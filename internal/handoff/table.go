@@ -125,6 +125,10 @@ const (
 	ReasonStateRO      = "state-read-only"        // restore-handoff: the mount or the subvolume is read-only, or was received
 	ReasonIdentity     = "state-identity"         // restore-handoff: the copy does not record this subvolume's uuid
 	ReasonStaleSeq     = "stale-sequence"         // restore-handoff: a root copy proves a higher sequence than the copy inside the state
+	ReasonBadValue     = "bad-value"              // a verb was given a value the field does not take
+	ReasonIncomplete   = "incomplete"             // a write whose preconditions in the file are not all recorded
+	ReasonLockFD       = "lock-descriptor"        // --lock-held names a descriptor that is not this host's lock, held
+	ReasonStaleRead    = "stale-read"             // a write derived from a file that is no longer the current one
 	ReasonNoLock       = "no-lock"                // a write without the host lock held by this process
 	ReasonInProgress   = "in-progress-lost"       // both root copies lost in moving or unmoving: the owner's repair
 )

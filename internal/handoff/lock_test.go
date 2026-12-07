@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -115,7 +116,7 @@ func TestLockExcludes(t *testing.T) {
 	if ce, err := l.CloseOnExec(); err != nil || !ce {
 		t.Fatalf("the lock's descriptor is not close-on-exec: %v %v", ce, err)
 	}
-	if held, err := LockHeld(path); !held || err != nil {
+	if held, err := LockHeld(path); runtime.GOOS == "linux" && (!held || err != nil) || runtime.GOOS != "linux" && !errors.Is(err, ErrLockUnknown) {
 		t.Fatalf("LockHeld: %v %v", held, err)
 	}
 	if _, err := AcquireLock(path, 0); !errors.Is(err, ErrLockBusy) {
@@ -145,7 +146,7 @@ func TestLockExcludes(t *testing.T) {
 	if held, _ := LockHeld(path); held {
 		t.Fatal("held after every close")
 	}
-	if held, err := LockHeld(path + ".none"); held || err != nil {
+	if held, err := LockHeld(path + ".none"); held || (err != nil && !errors.Is(err, ErrLockUnknown)) {
 		t.Fatalf("a lock file that does not exist: %v %v", held, err)
 	}
 }
@@ -242,12 +243,18 @@ func TestLockIsTheWrappers(t *testing.T) {
 		t.Fatal("flock(1) took a lock the library holds")
 	}
 	l.Close()
-	cmd := exec.Command("bash", "-c", fmt.Sprintf(`exec 9>>%q; flock -x -n 9 && sleep 5`, path))
+	cmd := exec.Command("bash", "-c", fmt.Sprintf(`exec 9>>%q; flock -x -n 9 && echo locked && sleep 5`, path))
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	time.Sleep(300 * time.Millisecond)
+	if line, _ := bufio.NewReader(out).ReadString('\n'); !strings.HasPrefix(line, "locked") {
+		t.Fatalf("the wrapper's shell did not take the lock: %q", line)
+	}
 	if _, err := AcquireLock(path, 0); !errors.Is(err, ErrLockBusy) {
 		t.Fatalf("the library took a lock the wrapper's shell holds: %v", err)
 	}

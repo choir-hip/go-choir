@@ -16,8 +16,8 @@ func TestFileMode(t *testing.T) {
 	dir := t.TempDir()
 	old := umaskSet(0o077)
 	defer umaskSet(old)
-	s := &Store{FS: OSFS{}, P: RolePaths(dir), Me: me}
-	if _, err := s.Write(tl, homeFile(1), WriteOpts{}); err != nil {
+	s := &Store{FS: OSFS{}, P: RolePaths(dir), Me: me, LockFile: tlPath}
+	if _, err := s.writeNow(tl, homeFile(1), WriteOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{Copy1Name, Copy2Name} {

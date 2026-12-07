@@ -15,6 +15,8 @@ type fakeFacts struct {
 	leftPresent                    bool
 	calls                          []string
 	mount                          StateMount
+	at                             SubvolInfo
+	atErr                          error
 	mountErr                       error
 }
 
@@ -41,6 +43,10 @@ func (f *fakeFacts) Points() (bool, string, error) {
 func (f *fakeFacts) StateMount() (StateMount, error) {
 	f.calls = append(f.calls, "statemount")
 	return f.mount, f.mountErr
+}
+func (f *fakeFacts) SubvolAt(dir string) (SubvolInfo, error) {
+	f.calls = append(f.calls, "subvolat")
+	return f.at, f.atErr
 }
 func (f *fakeFacts) ClaimIn(dir string) (Claim, error) {
 	f.calls = append(f.calls, "claim")
@@ -191,7 +197,7 @@ const stateDir = "/state"
 func restoreStore(m *MemFS) *Store {
 	p := testPaths()
 	p.State = probeThird
-	return &Store{FS: m, P: p, Me: me}
+	return &Store{FS: m, P: p, Me: me, LockFile: tlPath}
 }
 
 func relaidCopy() File {

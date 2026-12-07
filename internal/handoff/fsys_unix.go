@@ -40,10 +40,13 @@ func (OSFS) ReadFile(name string) ([]byte, error) {
 
 func (OSFS) OpenTemp(name string, perm os.FileMode) (WriteFile, error) {
 	if fi, err := os.Lstat(name); err == nil {
-		if fi.IsDir() {
-			return nil, fmt.Errorf("%s is a directory", name)
+		// a crash leftover is a regular file of ours (root's, or the user's for a scratch run): removed. A link, a
+		// directory, a device or a file of another owner in its place is not ours to remove or to write through.
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !fi.Mode().IsRegular() || !ok || (st.Uid != 0 && int(st.Uid) != os.Geteuid()) {
+			return nil, fmt.Errorf("%s is not a leftover of ours (mode %v)", name, fi.Mode())
 		}
-		if err := os.Remove(name); err != nil { // a leftover, or a link: removed, never followed
+		if err := os.Remove(name); err != nil {
 			return nil, err
 		}
 	}

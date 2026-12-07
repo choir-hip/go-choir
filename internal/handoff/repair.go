@@ -1,6 +1,7 @@
 package handoff
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 )
@@ -75,10 +76,22 @@ func InitHome(s *Store, lock *Lock, facts Facts, epoch int64) (*Reading, error) 
 	if err != nil {
 		return r, err
 	}
-	if err := s.RenameTornAside(r); err != nil {
+	made, err := s.KeepTornAside(r)
+	if err != nil {
 		return r, err
 	}
-	return s.Write(lock, *next, WriteOpts{MinSeq: tornHint(r) + 1})
+	return afterAside(made)(s.Write(lock, Fresh(*next), WriteOpts{MinSeq: tornHint(r) + 1}))
+}
+
+// afterAside makes a write's failure durable once an aside file was made: something on disk changed (exit 4).
+func afterAside(made bool) func(*Reading, error) (*Reading, error) {
+	return func(r *Reading, err error) (*Reading, error) {
+		var we *WriteError
+		if made && errors.As(err, &we) {
+			we.Durable = true
+		}
+		return r, err
+	}
 }
 
 // tornHint is the highest sequence number a torn root copy still shows.
@@ -197,10 +210,11 @@ func RestoreHandoff(s *Store, lock *Lock, facts Facts) (*Reading, error) {
 	if err != nil {
 		return r, err
 	}
-	if err := s.RenameTornAside(r); err != nil {
+	made, err := s.KeepTornAside(r)
+	if err != nil {
 		return r, err
 	}
-	return s.Write(lock, *next, WriteOpts{MinSeq: third.Seq + 1})
+	return afterAside(made)(s.Write(lock, Fresh(*next), WriteOpts{MinSeq: third.Seq + 1}))
 }
 
 // Describe is a one-line description of a reading for a human or a log.

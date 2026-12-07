@@ -34,7 +34,7 @@ func TestPropertyNoDisagreeingCopies(t *testing.T) {
 		mk := func() *Store {
 			p := testPaths()
 			p.State = probeThird
-			return &Store{FS: m, P: p, Me: me}
+			return &Store{FS: m, P: p, Me: me, LockFile: tlPath}
 		}
 		check := func() *Reading {
 			r := mk().Read()
@@ -104,7 +104,7 @@ func TestPropertyNoDisagreeingCopies(t *testing.T) {
 					continue
 				}
 				create := rng.Intn(4) == 0
-				if _, err := s.Write(tl, *next, WriteOpts{CreateState: create}); err != nil {
+				if _, err := s.writeNow(tl, *next, WriteOpts{CreateState: create}); err != nil {
 					fail("write: %v", err)
 				}
 				writes++
@@ -121,11 +121,11 @@ func TestPropertyNoDisagreeingCopies(t *testing.T) {
 					b, _ := m.Get(p)
 					probe.Put(p, b)
 				}
-				ps := &Store{FS: probe, P: mk().P, Me: me}
-				ps.Write(tl, *next, WriteOpts{CreateState: true})
+				ps := &Store{FS: probe, P: mk().P, Me: me, LockFile: tlPath}
+				ps.writeNow(tl, *next, WriteOpts{CreateState: true})
 				n := probe.Ops()
 				m.FailAt(m.Ops() + rng.Intn(n+1))
-				mk().Write(tl, *next, WriteOpts{CreateState: true})
+				mk().writeNow(tl, *next, WriteOpts{CreateState: true})
 				mode := CrashMode{EntriesVolatile: rng.Intn(2) == 0, Tear: rng.Intn(m.Unsynced() + 1), ZeroTail: rng.Intn(3) == 0, Suffix: rng.Intn(5) == 0}
 				m = m.Crash(mode)
 				cuts++

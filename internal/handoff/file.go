@@ -39,11 +39,15 @@ type File struct {
 	Activated   bool   `json:"activated,omitempty"` // k7c
 
 	// window 1 (A.8)
-	AsideID   string            `json:"aside_id,omitempty"`
-	Names     []string          `json:"names,omitempty"`     // the journalled name set
-	Snapshots []string          `json:"snapshots,omitempty"` // snapshot ids, a sequence (s0_id, s1_id, s2_id, then m15's)
-	Keys      map[string]string `json:"keys,omitempty"`      // digests of the key files (m8)
-	Ack       string            `json:"acknowledged_digest,omitempty"`
+	S0         string            `json:"s0,omitempty"` // the read-only snapshot S0 (uuid), after m4
+	S1         string            `json:"s1,omitempty"` // S1, after m11
+	Pending    string            `json:"pending_digest,omitempty"`
+	ExtraSnaps []string          `json:"extra_snaps,omitempty"` // m15's snapshot ids, written before the snapshot is made
+	AsideID    string            `json:"aside_id,omitempty"`
+	Names      []string          `json:"names,omitempty"`     // the journalled name set
+	Snapshots  []string          `json:"snapshots,omitempty"` // snapshot ids, a sequence (s0_id, s1_id, s2_id, then m15's)
+	Keys       map[string]string `json:"keys,omitempty"`      // digests of the key files (m8)
+	Ack        string            `json:"acknowledged_digest,omitempty"`
 
 	// the records an operation stored, by kind (4.3)
 	Records map[string]json.RawMessage `json:"records,omitempty"`
@@ -54,6 +58,7 @@ func (f File) Clone() File {
 	g := f
 	g.Names = append([]string(nil), f.Names...)
 	g.Snapshots = append([]string(nil), f.Snapshots...)
+	g.ExtraSnaps = append([]string(nil), f.ExtraSnaps...)
 	if f.Keys != nil {
 		g.Keys = make(map[string]string, len(f.Keys))
 		for k, v := range f.Keys {
@@ -134,7 +139,13 @@ func checksum(format int, seq uint64, body []byte) string {
 }
 
 // Encode is the bytes of a copy with this sequence number.
+// maxSequence is not a sequence: a copy carries 1 to maxSequence-1 (a restore writes the sequence plus one).
+const maxSequence = ^uint64(0)
+
 func Encode(f File, seq uint64) ([]byte, error) {
+	if seq == 0 || seq >= maxSequence {
+		return nil, refuse(ReasonInvalidFile, "sequence %d", seq)
+	}
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
@@ -175,6 +186,9 @@ func Decode(data []byte) (f File, seq uint64, st CopyState, err error) {
 	}
 	if env.SHA256 != checksum(env.Format, env.Sequence, env.Body) {
 		return f, 0, CopyTorn, fmt.Errorf("checksum mismatch")
+	}
+	if env.Sequence == 0 || env.Sequence >= maxSequence {
+		return f, 0, CopyTorn, fmt.Errorf("sequence %d", env.Sequence)
 	}
 	if env.Format != FormatVersion {
 		return f, env.Sequence, CopyUnsupported, fmt.Errorf("format %d", env.Format)

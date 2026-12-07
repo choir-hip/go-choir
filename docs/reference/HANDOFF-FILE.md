@@ -212,6 +212,55 @@ design says every refusal is "exit 3, nothing changed"; the repairs' refusals ar
 given their own numbers 30 to 52 so a caller can tell them apart, and any other
 refusal stays 3.
 
+## The state-move program's verbs
+
+`scripts/home-state-move` (lane `state-move`, A.8) calls these. Each is a thin command over `Accept`, `Advance` and
+`Write`; a verb refuses what the tables refuse and adds no edge. **Every write names the descriptor of the host lock
+the caller holds: `--lock-held FD`** (a bare flag is a usage error). The command proves it: the descriptor is the lock
+file (device and inode), a fresh open of the file cannot take the lock, and taking it again on the descriptor
+succeeds (so the holder is that open file description). A write is derived from the reading made under the lock and
+`Write` refuses it (exit 53) unless it equals what `Write` itself reads (sequence, state, token), so a caller cannot
+build a write from one read and submit it against another. Host, role directory, lock file and state directory come
+from `--host`, `--role-dir`, `--lock-file`, `--state-dir` before the verb or from `CHOIR_HANDOFF_HOST`, `_ROLE_DIR`,
+`_LOCK_FILE`, `_STATE_DIR`. With a state directory named, every write rewrites the copy inside it, and refuses
+unless that directory is the root of the subvolume the file records (`w`, or `s` once home).
+
+| Verb | Row of A.8 and the write | Accepted in | Refuses (reason, exit) |
+| --- | --- | --- | --- |
+| `status --json` | none (reads, no lock, never waits) | any | exit 0 when readable (one torn copy changes nothing, F84); 10 with `--require-healthy` and a copy torn, absent or stale; 11 to 15 not readable |
+| `move-begin FILE` | m0, `home(e)` dirs becomes `moving(e)` with `aside_id`, `names`, `s0_id` `s1_id` `s2_id`, `w_path`, `pg_run` | home(e) of layout dirs | not accepted (60), layout (56), a name, id or path missing, repeated or with a newline (57), no file (54) |
+| `set S0 JSON`, `W`, `keys`, `S1` | m4, m5, m8, m11: same-state writes in `moving(e)`; each recorded once (the same value again is done) | moving | no such write (55: `m1` too), a value of the wrong type or a second, different value (57) |
+| `set extra_snaps`, `pending`, `ack` | m15's writes in `relaid(e)`: new snapshot ids (append only) before the snapshot, the digest, its acknowledgement | relaid | `ack` that is not the pending digest, `pending` cleared before it is acknowledged (57) |
+| `commit` | m12, `moving(e)` becomes `relaid(e)`, layout subvol | moving, with S0, W, S1 and keys recorded | incomplete (58), no such write (55) |
+| `finish` | m17, `relaid(e)` becomes `home(e)` subvol, `S := W`, keeps `aside_id` and every snapshot id, drops the rest | relaid with no digest pending | incomplete (58: pending), 55 |
+| `prune` | m18, `home(e)` subvol keeps only the last snapshot id; with one left it is done and writes nothing | home of layout subvol | 55 |
+| `unmove-begin` | x0, `moving(e)` becomes `unmoving(e)`; in `unmoving(e)` it is x1's rerun and writes nothing | moving, unmoving | home dirs (x6 writes nothing: 56), after the commit (60) |
+| `unmove-end` | x5, `unmoving(e)` becomes `home(e)` dirs, every name dropped | unmoving | 55 |
+| `claim DIR` | m9's claim `(me, e, home)` in DIR, written by temporary file, fsync, rename, read back | moving, DIR the root of W | DIR not W (50), another claim already there (45) |
+| `third-copy DIR` | m9's third copy: the file as it stands, at its sequence, in DIR | moving, relaid, home subvol, DIR the root of W | DIR not W (50), unsupported format there (33) |
+| `claim-check DIR` | m14's read (no lock) | relaid, home subvol, DIR the root of W | claim differs (45), left marker (46), DIR not W (50) |
+
+Where the program and the design differ, the design and the model win. The program `scripts/home-state-move` at
+06264786d (lane `state-move`) disagrees in these places and has to change (or the owner decide):
+
+1. It calls `"$HANDOFF" --lock-held "$@" 9>&- 8>&-`: a bare flag, with descriptors 9 and 8 closed. The library
+   cannot prove a held lock from that. It must pass `--lock-held 9` and leave 9 open for the call.
+2. It passes no `--host`, `--role-dir` or `--lock-file`: set `CHOIR_HANDOFF_HOST` and the others in the wrapper
+   that the host module bakes (4.3: the host knows its own name from the command, not the file).
+3. `set m1 JSON`: A.8 m1 has no durable write, the model's m1 is not a write, and the design deletes "every
+   remembered proof". The verb is refused (exit 55). The program's m14 "identifier as m1's" must keep m1's facts
+   elsewhere, or the owner adds a write to the tables and the model.
+4. `status` is read with `|| refuse3`: it treats every nonzero exit as unreadable. The library exits 0 for any
+   readable file (design F84: one torn copy changes nothing) and 10 only with `--require-healthy`.
+5. The copy inside the state is rewritten by every later write (m12, m17 included) only when a state directory is
+   named (`--state-dir` or `CHOIR_HANDOFF_STATE_DIR`, the private mount of W): the program names none.
+6. `commit` is refused until the file names S0, W, S1 and the key digests (m12: every proof made), which the
+   program records in that order; `finish` is refused while a digest is pending.
+7. The program's `claim DIR` and `third-copy DIR` run after `set W` (m5 before m9): DIR must be the root of the
+   subvolume `set W` recorded, by the file system's own uuid, or they are refused (the library never trusts a path).
+8. The design's row "`relaid(e)`, `move-state`, input `acknowledged`" has no record kind; it is `set pending` and
+   `set ack`, as the program has it.
+
 ## What the design does not fix (the readings taken)
 
 - **Paths.** The role directory is `/var/lib/choir-role` (the fence's

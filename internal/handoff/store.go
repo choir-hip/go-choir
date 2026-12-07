@@ -42,6 +42,8 @@ type Store struct {
 	FS FS
 	P  Paths
 	Me string // this host's name: baked into the command, never read from the file
+	// LockFile is the host's change lock file: a write needs a lock this process holds ON THIS FILE.
+	LockFile string
 }
 
 // Condition is the reader's verdict on the two root copies.
@@ -255,9 +257,10 @@ func (s *Store) writeCopy(path string, data []byte) (renamed bool, err error) {
 // It refuses to write over a file it cannot read as this host's: Foreign,
 // Conflict and Unsupported copies are the owner's to repair. A torn or absent
 // pair is written over (the repairs' own preconditions are theirs).
-func (s *Store) Write(lock *Lock, h File, opts WriteOpts) (*Reading, error) {
-	if !lock.Held() {
-		return nil, refuse(ReasonNoLock, "the handoff file is written only with the host's change lock held by this process")
+func (s *Store) Write(lock *Lock, d Derived, opts WriteOpts) (*Reading, error) {
+	h := d.File
+	if err := lock.holds(s.LockFile); err != nil {
+		return nil, err
 	}
 	if h.Host != s.Me {
 		return nil, refuse(ReasonForeign, "this host is %q, the file to write names %q", s.Me, h.Host)
@@ -276,11 +279,20 @@ func (s *Store) Write(lock *Lock, h File, opts WriteOpts) (*Reading, error) {
 	case Unsupported:
 		return nil, refuse(ReasonUnsupported, "a copy has a format this build cannot read")
 	}
+	if cur.Pred() != d.Pred {
+		return nil, refuse(ReasonStaleRead, "the file to write was derived from %+v and the current one is %+v: read it again under the lock", d.Pred, cur.Pred())
+	}
+	if cur.Condition == Readable && cur.Seq >= maxSequence-1 {
+		return nil, refuse(ReasonInvalidFile, "the sequence number is exhausted at %d", cur.Seq)
+	}
 	if s.P.State != "" && cur.Copies[2].State == CopyUnsupported {
 		return nil, refuse(ReasonUnsupported, "the copy inside the state has a format this build cannot read: it is never rewritten")
 	}
 	if seq < opts.MinSeq {
 		seq = opts.MinSeq
+	}
+	if seq >= maxSequence {
+		return nil, refuse(ReasonInvalidFile, "the sequence number %d is past the largest a copy may carry", seq)
 	}
 	data, err := Encode(h, seq)
 	if err != nil {
@@ -327,42 +339,45 @@ func (s *Store) readBack(path string, want []byte) error {
 	return nil
 }
 
-// RenameTornAside moves every torn root copy to <name>.torn-<hash>, so the
-// evidence stays and the name is free (A.8 i0: "a torn copy is renamed aside
-// first"). It renames nothing that is whole, unsupported or absent, never
-// overwrites an aside name that exists (a numbered one is used), makes each
-// rename durable before the next, and reports Durable once the first has
-// happened. The hash is of the copy's own bytes: no clock is read.
-func (s *Store) RenameTornAside(r *Reading) error {
-	durable := false
+// KeepTornAside keeps the bytes of every torn root copy beside it, as <name>.torn-<hash> (A.8 i0: "a torn copy is
+// renamed aside first"). It COPIES: the torn originals stay in place until the write that replaces them, so the
+// sequence number their first bytes still show survives a cut between the two (a rename would lose it). It
+// keeps nothing that is whole, unsupported or absent, never overwrites an aside name that exists (a numbered
+// one is used), and makes each aside durable (file and directory synced) before the next. made reports that
+// at least one aside file now exists: something on disk changed, so a later failure is exit 4. The hash is of
+// the copy's own bytes: no clock is read.
+func (s *Store) KeepTornAside(r *Reading) (made bool, err error) {
 	for i := 0; i < 2; i++ {
 		c := r.Copies[i]
-		if c.State != CopyTorn {
+		if c.State != CopyTorn || c.raw == nil {
 			continue
 		}
 		h := hashOf(c.raw)
-		if c.raw == nil { // unreadable: name it by its path
-			h = hashOf([]byte(c.Path))
-		}
 		aside := c.Path + ".torn-" + h
+		skip := false
 		for n := 1; ; n++ {
-			if _, err := s.FS.ReadFile(aside); err != nil && errors.Is(err, fs.ErrNotExist) {
+			existing, rerr := s.FS.ReadFile(aside)
+			if rerr != nil && errors.Is(rerr, fs.ErrNotExist) {
+				break
+			}
+			if rerr == nil && bytes.Equal(existing, c.raw) {
+				skip = true // this evidence is already kept
 				break
 			}
 			if n > 99 {
-				return &WriteError{Step: "no free aside name for " + c.Path, Durable: durable, Err: fmt.Errorf("too many aside copies")}
+				return made, &WriteError{Step: "no free aside name for " + c.Path, Durable: made, Err: fmt.Errorf("too many aside copies")}
 			}
 			aside = fmt.Sprintf("%s.torn-%s.%d", c.Path, h, n)
 		}
-		if err := s.FS.Rename(c.Path, aside); err != nil {
-			return &WriteError{Step: "rename aside " + c.Path, Durable: durable, Err: err}
+		if skip {
+			continue
 		}
-		durable = true
-		if err := s.FS.SyncDir(filepath.Dir(c.Path)); err != nil {
-			return &WriteError{Step: "fsync directory " + filepath.Dir(c.Path), Durable: true, Err: err}
+		if _, err := s.writeCopy(aside, c.raw); err != nil {
+			return made, &WriteError{Step: "keep aside " + aside, Durable: made, Err: err}
 		}
+		made = true
 	}
-	return nil
+	return made, nil
 }
 
 // tornSequence is the sequence number a torn copy still shows in its first bytes, or 0.
@@ -375,9 +390,47 @@ func tornSequence(raw []byte) uint64 {
 	return n
 }
 
-var seqHint = regexp.MustCompile(`"sequence":([0-9]{1,18})`)
+// the header only: {"format":N,"sequence":M at the very start, never a match inside a record payload
+var seqHint = regexp.MustCompile(`^\{"format":[0-9]{1,6},"sequence":([0-9]{1,18})`)
 
 func hashOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:tornSuffixBytes])
 }
+
+// Predecessor is the file a write was derived from: the sequence, state and token of the readable file the
+// caller read under this lock hold. Present is false exactly when the copies were absent or torn.
+type Predecessor struct {
+	Present bool
+	Seq     uint64
+	State   State
+	Token   int64
+}
+
+// Pred is the reading's predecessor.
+func (r *Reading) Pred() Predecessor {
+	if r.Condition != Readable {
+		return Predecessor{}
+	}
+	return Predecessor{Present: true, Seq: r.Seq, State: r.H.State, Token: r.H.Token}
+}
+
+// Derived is a file to write together with the predecessor it was derived from. Write refuses unless that is the
+// file Write itself reads: a caller cannot build a write from one read and submit it against another.
+type Derived struct {
+	File File
+	Pred Predecessor
+}
+
+// Advance derives the next file from this reading by one durable write of the table (see Advance).
+func (r *Reading) Advance(me string, op Op, step string, to State, token int64, mut func(*File)) (Derived, error) {
+	f, err := Advance(r.H, me, op, step, to, token, mut)
+	if err != nil {
+		return Derived{}, err
+	}
+	return Derived{File: *f, Pred: r.Pred()}, nil
+}
+
+// Fresh is a file derived from no file: the two repairs' (and a first file's) write, valid only while the
+// copies are absent or torn.
+func Fresh(f File) Derived { return Derived{File: f} }

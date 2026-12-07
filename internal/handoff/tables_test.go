@@ -17,6 +17,7 @@ type modelRow struct {
 	reprint          bool
 	start            string
 	steps, writes    []string // the model script's steps from its first, and those that write H
+	layouts          []string // the layouts the row's guard accepts (dump, not a hand copy)
 }
 
 type modelProg struct{ set, state, rerun, undo string }
@@ -54,7 +55,7 @@ func readModel(t *testing.T) ([]modelRow, []modelProg) {
 		}
 		switch parts[0] {
 		case "row":
-			rows = append(rows, modelRow{set, fields["state"], fields["op"], fields["input"], fields["reprint"] == "true", fields["start"], splitList(fields["steps"]), splitList(fields["writes"])})
+			rows = append(rows, modelRow{set, fields["state"], fields["op"], fields["input"], fields["reprint"] == "true", fields["start"], splitList(fields["steps"]), splitList(fields["writes"]), splitList(fields["layouts"])})
 		case "inprogress":
 			progs = append(progs, modelProg{set, fields["state"], fields["rerun"], fields["undo"]})
 		}
@@ -574,8 +575,9 @@ func TestStartStepsAreModelSteps(t *testing.T) {
 	}
 }
 
-// modelOps is the set of operations the model accepts in a state of a layout (A.8: seal, step-down and receive
-// are refused by their first step on home of layout dirs, and cannot be run).
+// modelOps is the set of operations the model accepts in a state of a layout: a row whose guard accepts the layout
+// (the dump's layouts column), but for A.8's table row that seal, step-down and receive are refused on home(e) of
+// layout dirs (design text; the model refuses them by the first step's precondition, not by a guard).
 func modelOps(rows []modelRow, st State, ly Layout) map[Op]bool {
 	out := map[Op]bool{}
 	for _, m := range rows {
@@ -583,16 +585,17 @@ func modelOps(rows []modelRow, st State, ly Layout) map[Op]bool {
 			continue
 		}
 		op := Op(m.op)
-		if m.set != "window 1 (+w1e)" && ly == LayoutDirs && st == StateHome && (op == OpSeal || op == OpStepDown || op == OpReceive) {
+		if ly == LayoutDirs && st == StateHome && (op == OpSeal || op == OpStepDown || op == OpReceive) {
 			continue
 		}
-		if m.set == "window 1 (+w1e)" && st == StateHome {
-			switch {
-			case op == OpMoveState && m.start == "m0" && ly != LayoutDirs,
-				op == OpMoveState && m.start == "m13" && ly != LayoutSubvol,
-				op == OpUnmove && ly != LayoutDirs:
-				continue
+		in := false
+		for _, l := range m.layouts {
+			if l == ly.String() {
+				in = true
 			}
+		}
+		if !in {
+			continue
 		}
 		out[op] = true
 	}
@@ -668,7 +671,7 @@ func TestModelTraces(t *testing.T) {
 				if mstate(m.state) != h.State || m.reprint || m.start == "" || !want[Op(m.op)] {
 					continue
 				}
-				if m.set == "window 1 (+w1e)" && h.State == StateHome && ((m.start == "m0") != (h.Layout == LayoutDirs) && m.op == "move-state") {
+				if !contains(m.layouts, h.Layout.String()) {
 					continue
 				}
 				cands = append(cands, m)
@@ -735,5 +738,32 @@ func TestModelTraces(t *testing.T) {
 	}
 	if !testing.Short() && (runs < 1500 || crashes < 2500) {
 		t.Fatalf("thin traces: %d runs, %d crash points", runs, crashes)
+	}
+}
+
+func contains(a []string, x string) bool {
+	for _, y := range a {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+// TestLayoutsColumnIsDumped: the dump carries the guards (a stale dump without the column would make every row
+// accept every layout and the test above meaningless).
+func TestLayoutsColumnIsDumped(t *testing.T) {
+	rows, _ := readModel(t)
+	var m0, m13 bool
+	for _, m := range rows {
+		if m.state == "home" && m.op == "move-state" && m.start == "m0" && strings.Join(m.layouts, ",") == "dirs" {
+			m0 = true
+		}
+		if m.state == "home" && m.op == "move-state" && m.start == "m13" && strings.Join(m.layouts, ",") == "subvol" {
+			m13 = true
+		}
+	}
+	if !m0 || !m13 {
+		t.Fatalf("the dump lacks the layout guards of home's two move-state rows (m0 %v, m13 %v)", m0, m13)
 	}
 }
