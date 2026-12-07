@@ -1717,6 +1717,10 @@ var validScopes = map[string]bool{
 	"computer:self_development:rollback": true,
 	"computer:self_development:mode":     true,
 	"computer:lifecycle":                 true,
+	// PodcastOperatorScope is the transcription worker's key: the podcast
+	// operator routes and the transcript read, nothing else (proxy
+	// podcastKeyRoute). A literal so cmd/choir's registry test can read it.
+	"operator:podcasts": true,
 	// OwnerActsScope lets a key perform owner acts (arm, approve, restore,
 	// rematerialize, bootstrap-chain). Only the owner's signed-in session may
 	// grant it; no key, `admin` included, can mint or delegate it.
@@ -1726,6 +1730,11 @@ var validScopes = map[string]bool{
 // OwnerActsScope is the proxy's owner-act gate scope
 // (docs/problems/auth-boundary-gaps-from-surface-audit-2026-10-14.md F4).
 const OwnerActsScope = "owner:acts"
+
+// PodcastOperatorScope is the narrow scope of the transcription worker's key
+// (docs/design/service-vm-worker-slice-2026-12-07.md section 6.4). It is
+// delegable like any data scope; the proxy admits it on a fixed route table only.
+const PodcastOperatorScope = "operator:podcasts"
 
 // retiredScopeSelfDevPropose is accepted but never granted by default.
 const retiredScopeSelfDevPropose = "computer:self_development:propose"
