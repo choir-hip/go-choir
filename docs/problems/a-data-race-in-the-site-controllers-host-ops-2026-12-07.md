@@ -1,6 +1,6 @@
 # A data race in the site controller's host ops (2026-12-07)
 
-Standing: governing | kind: happened | settled-by: the race detector's report (CI run 47906744330 and a local reproduction) read against internal/vmctl/host_ops.go, and the failing test passing under `-race -count=1000` after the status read copies the record under the lock
+Standing: governing | kind: happened | settled-by: the race detector's report (CI run 47906744330 and a local reproduction) read against internal/vmctl/host_ops.go, and the failing test passing under `-race -count=300` after the status read copies the record under the lock
 
 ## Problem
 
@@ -69,15 +69,35 @@ under `h.mu`. Every read of a record's fields after the unlock, in host_ops.go
 and site_mode.go, was then listed. Only `Phase`, `HostURL` and `GuestRelease`
 are ever assigned on a record already in the map (`markStopped`, and the end of
 `Start`, both under `h.mu`); every other write builds a fresh record and
-replaces the pointer under `h.mu`.
+replaces the pointer under `h.mu`, except that the failure path of `Start`
+also raises `BootEpoch` in place (under `h.mu` and the start gate).
 
-| Reader | Fields read after the unlock | Reader holds | Writers hold |
+Writers, field by field (host_ops.go unless named; every one under `h.mu`):
+
+| Field | Written in place at | Other writes |
+| --- | --- | --- |
+| Phase | 668 (`markStopped`), 1112 (end of `Start`) | none: a fresh record is built whole and the pointer swapped under `h.mu` (1068 to 1091, `restoreRecordLocked` 1141, service_host.go 607, 691/693, 765, 841, each a copy `next := *rec` or a new record) |
+| HostURL, GuestRelease | 1114, 1115 (end of `Start`) | the same swaps |
+| BootEpoch | 1093 (failure path of `Start`) | the same swaps |
+| PlacementEpoch | never in place | set on `next` before it is published (service_host.go 765, 841) |
+
+`markStopped` is called from `QuiesceAndHold` (720), `Stop` (763) and the
+second stop path (835), each after `h.op`, which holds the VM's gate
+exclusive. The end and failure path of `Start` hold the gate as a start, and
+`lockExcl` waits out every start, so no two in-place writers overlap. That
+the gate excludes them from each other is read from `lockExcl` and `beginStart`
+(host_ops.go 229 to 258), not exercised by a test.
+
+Readers after the unlock, by function:
+
+| Reader | Fields | Reader holds | Result |
 | --- | --- | --- | --- |
-| `statusOf` | Phase, GuestRelease, BootEpoch, PlacementEpoch | nothing (the defect) | `h.mu` only: now copies under `h.mu` |
-| `Stop` | PlacementEpoch, Phase | the VM's gate, exclusive | `h.mu`, and the gate (exclusive, or a start the exclusive gate waits out) |
-| `Start` | PlacementEpoch | the VM's gate (a start) and its serial lock | the same; PlacementEpoch is never assigned in place |
-| `QuiesceAndHold`, `reconcile`, the forward lookup | copied under `h.mu` | `h.mu` | no change needed |
+| `statusOf` | Phase, GuestRelease, BootEpoch, PlacementEpoch | nothing (the defect) | now four locals copied under `h.mu` |
+| `Stop` | PlacementEpoch, Phase | gate exclusive | now two locals copied under `h.mu`; the gate makes the values current |
+| `Start` | PlacementEpoch | gate as a start, serial lock | never assigned in place, so no writer to race; left |
+| `serviceRecordLocked` (service_host.go 241) | the whole record, to its callers | `h.mu` (its name and comment; its callers 205 and 866 are under `h.mu`) | the service writers swap a fresh copy under `h.mu`, so a pointer read under `h.mu` is a stable record; the stop and restart paths read `rec.Phase` and `rec.BootEpoch` under `h.mu` (service_host.go 736 to 740, 801 to 806) |
+| `QuiesceAndHold`, reconcile, forward lookup | copied under `h.mu` | `h.mu` | none needed |
 
-Remaining: the readers of `RunningRelease` downstream of a status were not
+Not proved: the readers of `RunningRelease` downstream of a status were not
 traced; the fix removes the torn read, it does not change what is reported.
-`fence_audit.go` reads a state file it loaded itself.
+`fence_audit.go` reads a state file it loaded itself. The gate's mutual exclusion of the in-place writers is read, not tested. Service records that `serviceRecordForWrite` returns are read under `h.mu` in the two functions looked at; the other service callers were not walked.

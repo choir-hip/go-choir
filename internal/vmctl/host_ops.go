@@ -603,21 +603,23 @@ func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) En
 		st.Image = info
 	}
 	h.mu.Lock()
-	// The record is mutated in place (markStopped; the end of Start), so it is
-	// copied here, under the lock, and read only through the copy.
-	var rec *siteVMRecord
+	// The record is mutated in place (markStopped; the end of Start; the failure
+	// path of Start), so the four fields used below are copied here, under the
+	// lock, and the pointer is not used after the unlock.
+	var recBoot, recPlacement int64
+	var recPhase, recRelease string
+	haveRec := false
 	if r := h.st.VMs[vmID]; r != nil {
-		c := *r
-		rec = &c
+		haveRec, recBoot, recPlacement, recPhase, recRelease = true, r.BootEpoch, r.PlacementEpoch, r.Phase, r.GuestRelease
 	}
 	if forPrincipal {
 		st.Kind = sc.KindOfID(computerID)
 		st.ObeyedEpoch = h.st.Epochs[computerID]
 	}
 	h.mu.Unlock()
-	if rec != nil {
-		st.BootEpoch = rec.BootEpoch
-		st.StartedAtMove = rec.PlacementEpoch
+	if haveRec {
+		st.BootEpoch = recBoot
+		st.StartedAtMove = recPlacement
 	}
 	up, unknown := h.liveState(vmID)
 	st.Running, st.Unknown = up, unknown
@@ -632,10 +634,10 @@ func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) En
 		if st.Running {
 			st.GuestAddress = guestAddressOf(vm.HostURL)
 			st.RunningRelease = vm.GuestRelease
-			if st.RunningRelease == "" && rec != nil && rec.Phase == "running" && rec.BootEpoch == vm.Epoch {
+			if st.RunningRelease == "" && haveRec && recPhase == "running" && recBoot == vm.Epoch {
 				// A re-adopted guest: the manager no longer knows its release,
 				// this host's record of that same boot does.
-				st.RunningRelease = rec.GuestRelease
+				st.RunningRelease = recRelease
 			}
 		}
 		if ok, err := host.CheckHealth(vmID); err != nil {
@@ -742,11 +744,18 @@ func (h *HostController) Stop(vmID, computerID string, epoch int64) error {
 	// A stop never hits a copy admitted at a newer epoch: the high-water mark
 	// (raised by every instructed op and every ordinary start) already refused an
 	// older epoch; a copy this host recorded under a newer one is refused too.
+	// Copied under h.mu so memory safety does not rest on the gate; the gate
+	// (held exclusive here) is what makes the VALUES current.
 	h.mu.Lock()
-	rec := h.st.VMs[vmID]
+	var recEpoch int64
+	var recPhase string
+	haveRec := false
+	if rec := h.st.VMs[vmID]; rec != nil {
+		haveRec, recEpoch, recPhase = true, rec.PlacementEpoch, rec.Phase
+	}
 	h.mu.Unlock()
-	if rec != nil && rec.PlacementEpoch > epoch && rec.Phase != "stopped" {
-		return hErr(http.StatusConflict, errStaleInstruct, "a copy admitted at placement epoch %d runs here; a stop at %d does not reach it", rec.PlacementEpoch, epoch)
+	if haveRec && recEpoch > epoch && recPhase != "stopped" {
+		return hErr(http.StatusConflict, errStaleInstruct, "a copy admitted at placement epoch %d runs here; a stop at %d does not reach it", recEpoch, epoch)
 	}
 	if err := h.stopVM(vmID); err != nil {
 		return err
