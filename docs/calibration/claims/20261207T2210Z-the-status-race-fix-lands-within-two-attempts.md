@@ -6,7 +6,11 @@ kind: landing
 p: 0.65
 settle_by: 2026-12-08T05:00Z
 evidence_source: the lane run of lane/vmctl-race; the lander's log; main's CI run for the landed commit including its race detector jobs; the staging deploy's result
-status: open
+status: settled
+settled: 2026-12-07T22:40Z
+outcome: true
+evidence: the lander pushed 8bc99ebd7 on its first attempt (attempts 1, set aside 0); the lane run 47929419364 on that commit passed every race shard, and both new tests passed in its non-runtime shard 7; main's run 47933982186 passed and the staging deploy succeeded (staging and main both at 8bc99ebd7); the site host followed to the same commit with no failed unit
+brier: 0.123
 ---
 
 The fix for the data race in the site controller's status read (lane
