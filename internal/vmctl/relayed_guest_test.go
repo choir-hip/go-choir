@@ -28,7 +28,10 @@ type relayedWorld struct {
 	places *placement.Store
 }
 
-func newRelayedWorld(t *testing.T) *relayedWorld {
+func newRelayedWorld(t *testing.T) *relayedWorld { return newRelayedWorldAt(t, "10.200.0.2") }
+
+// newRelayedWorldAt binds each site's computer at guestAddr.
+func newRelayedWorldAt(t *testing.T, guestAddr string) *relayedWorld {
 	t.Helper()
 	ctx := context.Background()
 	db := dbxtest.Postgres(t)
@@ -51,7 +54,7 @@ func newRelayedWorld(t *testing.T) *relayedWorld {
 		if _, _, err := places.Ensure(ctx, c.id, c.site); err != nil {
 			t.Fatal(err)
 		}
-		if err := places.BindSiteGuest(ctx, placement.SiteGuest{SiteID: c.site, Address: "10.200.0.2", ComputerID: c.id, Epoch: 1, UserID: c.user, DesktopID: PrimaryDesktopID, VMID: "vm-" + c.id}); err != nil {
+		if err := places.BindSiteGuest(ctx, placement.SiteGuest{SiteID: c.site, Address: guestAddr, ComputerID: c.id, Epoch: 1, UserID: c.user, DesktopID: PrimaryDesktopID, VMID: "vm-" + c.id}); err != nil {
 			t.Fatal(err)
 		}
 	}

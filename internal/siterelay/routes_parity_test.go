@@ -288,7 +288,18 @@ func guestRouteNames(t *testing.T, root string) map[string]string {
 	return found
 }
 
+// bases are literals that are a strict prefix of rows and are a base URL, not
+// a route: the code appends the rest at run time, and each rest is a row. A
+// literal that is a strict prefix of rows and is not listed here FAILS, so a
+// route built as base + "/new" cannot slip in under a row's stem.
+var bases = map[string]string{
+	"/provider/anthropic": "the capsule's model relay base (capsule/egress_model_relay.go); /grant, /v1/messages, /v1/models are rows",
+}
+
 func covered(literal string) bool {
+	if _, ok := bases[literal]; ok {
+		return true
+	}
 	for _, c := range guestCalls {
 		p := c.path
 		if i := strings.Index(p, "<"); i >= 0 {
@@ -297,7 +308,7 @@ func covered(literal string) bool {
 				return true
 			}
 		}
-		if p == literal || (strings.HasSuffix(literal, "/") && strings.HasPrefix(p, literal)) || strings.HasPrefix(p, literal+"/") {
+		if p == literal {
 			return true
 		}
 	}
@@ -352,5 +363,42 @@ func TestTheEffectiveReleaseReportIsRelayedForPostOnly(t *testing.T) {
 	}
 	if Allowed(8086, "POST", route) {
 		t.Error("the route is relayed at corpusd's port")
+	}
+}
+
+// A path that climbs out of an allowed prefix is refused by the door's matcher,
+// raw or encoded (the service would route the cleaned path).
+func TestATraversalOutOfTheChunkPrefixIsNotRelayed(t *testing.T) {
+	for _, p := range []string{
+		"/internal/computers/files/chunks/../keys/escrow",
+		"/internal/computers/files/chunks/../../events/append",
+		"/internal/computers/files/chunks/%2e%2e/keys/escrow",
+		"/internal/computers/files/chunks/..%2fkeys%2fescrow",
+		"/internal/computers/files/chunks/a%2f..%2f..%2fkeys%2fescrow",
+		"/internal/computers/files/chunks/a%5c..%5ckeys",
+		"/internal/computers/files/chunks/./a",
+		"/internal/computers/files/chunks//a",
+	} {
+		for _, m := range []string{"GET", "HEAD", "PUT"} {
+			if Allowed(8086, m, p) {
+				t.Errorf("%s %s is relayed", m, p)
+			}
+		}
+	}
+	if !Allowed(8086, "HEAD", "/internal/computers/files/chunks/"+strings.Repeat("a", 64)+"?computer_id=c") {
+		t.Error("the plain probe is not relayed")
+	}
+}
+
+// A literal that is a strict prefix of rows and is not a listed base is not
+// covered by those rows.
+func TestABareBaseLiteralIsNotCoveredByTheRowsUnderIt(t *testing.T) {
+	for _, l := range []string{"/internal/platform", "/internal/computers/files", "/internal/vmctl/computers"} {
+		if covered(l) {
+			t.Errorf("%q is covered by the rows under it", l)
+		}
+	}
+	if !covered("/provider/anthropic") {
+		t.Error("the listed base is not covered")
 	}
 }
