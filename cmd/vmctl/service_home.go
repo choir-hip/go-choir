@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -39,6 +40,7 @@ func setUpServiceHome(store *placement.Store, siteID string) *vmctl.ServiceHome 
 // the placement store is ready. The returned channel is closed when the loop
 // ends. A service placed on home's own site is never supervised (S5b lifts it).
 func startServiceSupervisor(ctx context.Context, h *vmctl.ServiceHome, store *placement.Store, homeID string) <-chan struct{} {
+	serviceOperator = &vmctl.ServiceOperator{Store: store, Endpoints: h.Endpoints, Reading: h.Reading, HomeID: homeID, Logf: log.Printf}
 	sup := &vmctl.ServiceSupervisor{
 		Store:     store,
 		Endpoints: h.Endpoints,
@@ -53,4 +55,16 @@ func startServiceSupervisor(ctx context.Context, h *vmctl.ServiceHome, store *pl
 		sup.Run(ctx, vmctl.DefaultServiceSupervisorInterval)
 	}()
 	return done
+}
+
+// serviceOperator is home's operator routes for services (S7a), built with the
+// supervisor on the home role and nil elsewhere.
+var serviceOperator *vmctl.ServiceOperator
+
+// registerServiceOperator puts the three internal operator routes on s. A host
+// that is not home has none: the routes do not exist there.
+func registerServiceOperator(s *server.Server) {
+	if serviceOperator != nil {
+		serviceOperator.RegisterOperatorRoutes(s.HandleFunc)
+	}
 }

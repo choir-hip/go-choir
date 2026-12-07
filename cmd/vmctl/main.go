@@ -469,6 +469,7 @@ func main() {
 
 	s := server.NewServer("vmctl", port)
 	vmctl.RegisterRoutes(s, handler)
+	registerServiceOperator(s)
 
 	if socketPath := strings.TrimSpace(os.Getenv("VMCTL_AUTOPUTER_PROXY_SOCK")); socketPath != "" {
 		if err := s.SetUnixSocket(socketPath); err != nil {
