@@ -16,7 +16,7 @@ import (
 // Default places (design ambiguity, see docs/reference/HANDOFF-FILE.md: the
 // design names "the role directory" and "the state" and fixes no file name).
 const (
-	DefaultRoleDir  = "/var/lib/choir-role" // the fence's left-marker directory (scripts/choir-state-gate: HSG_ROLE_DIR)
+	DefaultRoleDir  = "/var/lib/choir-role" // the fence's left-marker directory (the state gate: HSG_ROLE_DIR)
 	Copy1Name       = "handoff-1.json"
 	Copy2Name       = "handoff-2.json"
 	StateCopyName   = ".choir-handoff.json" // inside the state subvolume

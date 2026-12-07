@@ -9,7 +9,7 @@ import (
 )
 
 // Claim is the claim file inside the state, `<state>/.choir-home.json`
-// (scripts/choir-state-gate: {"schema":1,"site_id":...,"epoch":N,"phase":...}).
+// (the state gate: {"schema":1,"site_id":...,"epoch":N,"phase":...}).
 type Claim struct {
 	Site  string
 	Epoch int64
@@ -20,7 +20,7 @@ type Claim struct {
 const ClaimFileName = ".choir-home.json"
 
 // LeftMarkerName is the left marker's name in the role directory
-// (scripts/choir-state-gate: <HSG_ROLE_DIR>/left.json, {"epoch":N}).
+// (the state gate: <HSG_ROLE_DIR>/left.json, {"epoch":N}).
 const LeftMarkerName = "left.json"
 
 // Facts are the host facts the two repairs read (appendix A.1 and A.8). Each
@@ -82,7 +82,7 @@ func ReadClaim(dir string) (Claim, error) {
 }
 
 // ReadLeftMarker reads <roleDir>/left.json. Only a missing file in a
-// traversable directory means "no left marker" (scripts/choir-state-gate).
+// traversable directory means "no left marker" (the state gate).
 func ReadLeftMarker(roleDir string) (int64, bool, error) {
 	data, err := os.ReadFile(filepath.Join(roleDir, LeftMarkerName))
 	if err != nil {

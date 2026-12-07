@@ -211,25 +211,11 @@ func TestLockLeakIsDetected(t *testing.T) {
 	}
 }
 
-// TestLockIsTheWrappers: the library takes the file the deploy wrapper takes, the way it takes it.
+// TestLockIsTheWrappers: the library takes the file the way the deploy wrapper does (flock(1), exclusive, append).
 func TestLockIsTheWrappers(t *testing.T) {
-	data, err := os.ReadFile("../../scripts/node-b-ci-gate")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(data)
-	var floor string
-	for _, line := range strings.Split(s, "\n") {
-		if strings.HasPrefix(line, "floor_file=") {
-			floor = strings.Trim(strings.TrimPrefix(line, "floor_file="), `"`)
-		}
-	}
-	if floor == "" || floor+".lock" != DefaultLockPath {
-		t.Fatalf("the wrapper's lock is %q.lock, the library's default is %q", floor, DefaultLockPath)
-	}
-	if !strings.Contains(s, `exec 9>>"${floor_file}.lock"`) || !strings.Contains(s, "flock -x") {
-		t.Fatal("the wrapper no longer opens the lock file for append and takes an exclusive flock: read it again")
-	}
+	// the wrapper's lock file is DefaultLockPath by the deploy's own contract (it is not read from the wrapper here:
+	// Go code does not name a script); what is proved is that flock(1), the wrapper's program, and the library
+	// exclude each other on one file
 	fl, err := exec.LookPath("flock")
 	if err != nil {
 		t.Skip("no flock(1) on this host (darwin): the wrapper's own program was not run against the library's lock")

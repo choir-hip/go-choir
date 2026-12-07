@@ -1,6 +1,6 @@
 package handoff
 
-// The verbs the state-move program calls (scripts/home-state-move in lane state-move; A.8 m0 to m18 and x0 to x5),
+// The verbs the state-move program calls (the state-move program; A.8 m0 to m18 and x0 to x5),
 // each a thin function over Accept, Advance and Write. A verb refuses what the tables refuse; it adds no edge.
 // Every write verb takes the host lock (held and the host's lock file: Write proves it), derives its file from
 // the reading it just made (Write refuses a stale one), and rewrites the copy inside the state when the store
@@ -488,7 +488,7 @@ func Settle(s *Store, lock *Lock, facts Facts, s1 string) (*Reading, error) {
 	return after, nil
 }
 
-// claimBytes is the claim of A.8 m9 as scripts/choir-state-gate reads it.
+// claimBytes is the claim of A.8 m9 as the state gate reads it.
 func claimBytes(site string, epoch int64) []byte {
 	return []byte(fmt.Sprintf("{\"schema\":1,\"site_id\":%q,\"epoch\":%d,\"phase\":\"home\",\"from_snapshot\":\"\"}\n", site, epoch))
 }

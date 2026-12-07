@@ -31,7 +31,7 @@ func isImmutable(path string) (bool, error) {
 }
 
 // isSubvolume: a btrfs subvolume's root directory has inode 256 (the way
-// scripts/choir-state-gate reads it), on a btrfs file system.
+// the state gate reads it), on a btrfs file system.
 func isSubvolume(path string) (bool, error) {
 	var st syscall.Stat_t
 	if err := syscall.Stat(path, &st); err != nil {

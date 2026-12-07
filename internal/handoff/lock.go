@@ -14,7 +14,7 @@ import (
 )
 
 // DefaultLockPath is the host's change lock: the lock file of the deploy
-// wrapper's gate floor (scripts/node-b-ci-gate: floor_file=/var/lib/go-choir/ci-gate-floor,
+// wrapper's gate floor (the deploy wrapper: floor_file=/var/lib/go-choir/ci-gate-floor,
 // lock_gate opens "${floor_file}.lock" for append and takes an exclusive flock
 // on it). An operation of this program takes the SAME file the SAME way, so a
 // deploy and an operation never overlap and the kernel frees the lock when its

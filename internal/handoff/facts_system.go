@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/yusefmosiah/go-choir/internal/vmrecords"
 )
 
 // RecordLink is one of the two record names of A.8: under the old layout a
@@ -17,7 +19,7 @@ type RecordLink struct {
 // btrfs state; on another platform every reading that needs the platform is an
 // error, which refuses. Every path is a field so a scratch run and a test can
 // point it at a scratch tree: the defaults (DefaultSystemFacts) are node B's
-// layout as scripts/home-state-move's table names it.
+// layout as the state-move program's table names it.
 type SystemFacts struct {
 	Trees       []string     // tree roots (A.8 `inplace`): non-empty directories, not immutable, not subvolumes
 	RecordFiles []string     // single-file records: files without the immutable flag, where they exist
@@ -34,7 +36,7 @@ type SystemFacts struct {
 	subvolFn      func(string) (bool, error)
 }
 
-// DefaultSystemFacts is the table of scripts/home-state-move and A.8, with
+// DefaultSystemFacts is the table of the state-move program and A.8, with
 // the paths that the design leaves to the host module (see
 // docs/reference/HANDOFF-FILE.md, "What the design does not fix"): WPath and
 // the record names' places are the caller's to set.
@@ -76,7 +78,7 @@ func NewSystemFacts(r Roots) *SystemFacts {
 	trees := []string{
 		or(r.PGData, DefaultPGData),
 		gc + "/platform-artifacts", gc + "/auth", gc + "/mail", gc + "/gateway", gc + "/front-importance",
-		gc + "/vm-state/receipts", gc + "/vm-state/cold-moves",
+		gc + "/vm-state/receipts", vmrecords.ColdMovesDir(gc + "/vm-state"),
 	}
 	links := []RecordLink{
 		{Name: gc + "/gateway-files", Target: gc},
