@@ -433,13 +433,12 @@ run python3 -I scripts/test-guest-digest-closure-eval.sh
 gate_tag serial
 gate_tag nix
 run python3 -I scripts/test-guest-digest-closure-eval.sh --selftest
-# the service images: the guest drvPaths and flake.nix unchanged, the image's drvPath equal across docs-only and unrelated changes and across host nixpkgs, what the host changes listed; needs nix (minutes)
+# the service images: the image's drvPath equal across docs-only and unrelated changes (variants of HEAD) and across host nixpkgs, the host's service-releases surface stated absolutely; needs nix (minutes)
 gate_tag serial
 # it evaluates the nixosConfigurations and the service images with nix: the lane's Nix Evaluation Gates job runs it
 gate_tag nix
 run python3 -I scripts/test-service-image-eval.py
-# every state path has one setting and one place for its value, with no change to any unit but
-# added environment entries at their old values; needs nix
+# every state path has one setting at its code default value and one place for it (absolute, about HEAD); the guest changes only through Go source (the one base comparison, S5); needs nix
 gate_tag serial
 gate_tag nix
 run python3 -I scripts/test-state-paths-eval.py

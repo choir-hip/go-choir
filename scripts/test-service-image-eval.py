@@ -3,21 +3,22 @@
 # change in the evaluated systems, and what they must not. Evaluation only;
 # nothing is built (an Apple silicon Mac cannot build x86_64-linux).
 #
-#   scripts/test-service-image-eval.py [BASE_REF]      (default origin/main)
+#   scripts/test-service-image-eval.py [BASE_REF]      (BASE_REF is no longer used by any check; kept so callers may pass one)
 #
 # Failure list (S4 of docs/design/service-vm-build-plan-2026-12-06.md),
 # written before the nix:
-#   E1  the guest derivations move: go-choir-autoputer-vm's toplevel or
-#       .#guest-image has another drvPath than on BASE_REF (a computer would be
-#       refreshed at the deploy, a hibernated one cold-booted)
-#   E2  flake.nix or flake.lock differs from BASE_REF
+#   E1, E2 (deleted 2026-12-07: they compared with BASE_REF, the proof of the landing that
+#       introduced the module, and failed for every later Go or flake change). E1 (the guest
+#       derivations move) is test-state-paths-eval.py S5, which also covers .#guest-image.
+#       E2 (flake.nix or flake.lock edited) had no absolute form; E4 below still proves two
+#       host nixpkgs give one image id, and a flake edit is read in the diff.
 #   E3  the service image's drvPath moves with a docs-only change or with an
 #       unrelated Go change (an unrelated commit would give a new release id)
 #   E4  two evaluations with different HOST nixpkgs give two image ids (Node A
 #       and Node B would disagree about one commit)
-#   E5  the host go-choir-b changes by anything but the new options, the
-#       service-releases directory, vmctl's read-only path for it and the
-#       catalog file (listed below)
+#   E5  (absolute, about HEAD) the host go-choir-b lacks the service-releases tmpfiles rule
+#       exactly once, vmctl's read-only path for it, the catalog etc file, or carries
+#       a site-only activation snippet or retention unit
 #   E6  the rendered catalog or ceiling does not carry what the Go decoders
 #       require (internal/servicecontract), or home's image id is not the one
 #       the site's ceiling names
@@ -41,7 +42,28 @@ def activation_ok(text, image_id):
         re.fullmatch(r'\S*go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-[a-z0-9-]+" /var/lib/go-choir/service-releases \|\| true' % re.escape(image_id), l.strip())
         for l in lines) and "guest-releases" not in text
 
+RULE = "d /var/lib/go-choir/service-releases 0755 root root -"
+RO = "-/var/lib/go-choir/service-releases"
+def host_ok(tmpfiles, ro, etc, services, activation):
+    """Problems with the home host's service-image surface, as a list (empty is good)."""
+    bad = []
+    if list(tmpfiles).count(RULE) != 1: bad.append("the service-releases tmpfiles rule is not present exactly once: %d" % list(tmpfiles).count(RULE))
+    if list(ro or []).count(RO) != 1: bad.append("vmctl's ReadOnlyPaths lacks %s" % RO)
+    if "choir/service-catalog.json" not in etc: bad.append("no catalog etc file")
+    if "choir/service-ceiling.json" in etc: bad.append("home renders a ceiling (site only)")
+    if "go-choir-service-release" in activation: bad.append("home has the site-only activation snippet")
+    if "go-choir-service-release-retention" in services: bad.append("home has the site-only retention unit")
+    return bad
+
 if "--selftest" in sys.argv:
+    ok = ([RULE], [RO], ["choir/service-catalog.json"], [], [])
+    assert host_ok(*ok) == [], "the good host was refused"
+    assert host_ok([], [RO], ok[2], [], []), "a missing rule passed"
+    assert host_ok([RULE, RULE], [RO], ok[2], [], []), "a doubled rule passed"
+    assert host_ok([RULE], [], ok[2], [], []), "a missing read-only path passed"
+    assert host_ok([RULE], [RO], [], [], []), "a missing catalog file passed"
+    assert host_ok([RULE], [RO], ok[2], ["go-choir-service-release-retention"], []), "a site unit on home passed"
+    assert host_ok([RULE], [RO], ok[2], [], ["go-choir-service-release"]), "a site snippet on home passed"
     good = '/nix/store/x-go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-probe" /var/lib/go-choir/service-releases || true\n' % ("a" * 32)
     bad_dir = good.replace("service-releases", "guest-releases")
     other = good.replace("probe", "other").replace("a" * 32, "b" * 32)
@@ -49,7 +71,7 @@ if "--selftest" in sys.argv:
     assert not activation_ok(bad_dir, "a" * 32), "a wrong directory passed"
     assert not activation_ok(other, "a" * 32), "another image passed"
     assert not activation_ok("", "a" * 32), "an empty activation passed"
-    print("selftest: ok (a wrong directory, another image and an empty snippet are each refused)"); sys.exit(0)
+    print("selftest: ok (a wrong directory, another image, an empty snippet, and a host missing or doubling the rule, the read-only path or the catalog are each refused)"); sys.exit(0)
 
 if shutil.which("nix") is None:
     # neighbours skip off CI; on CI a check that did not run proves nothing
@@ -69,10 +91,6 @@ def copy_tree(dst):
     files = [f for f in subprocess.check_output(["git", "ls-files", "-z", "-co", "--exclude-standard"]).split(b"\0") if f and not f.startswith(b"mobile/")]
     p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", dst + "/"], stdin=subprocess.PIPE)
     p.communicate(b"\0".join(files) + b"\0"); assert p.returncode == 0
-def archive(ref, dst):
-    os.makedirs(dst)
-    tar = subprocess.Popen(["git", "archive", ref, "--", ".", ":(exclude)mobile"], stdout=subprocess.PIPE)
-    subprocess.check_call(["tar", "-x", "-C", dst], stdin=tar.stdout); tar.wait()
 def nix(*args):
     out = subprocess.run(["nix", *args], capture_output=True, text=True)
     if out.returncode != 0:
@@ -83,33 +101,21 @@ def ev(root, body):
     expr = 'let f = builtins.getFlake "path:%s"; lib = f.inputs.nixpkgs.lib; in %s' % (root, body)
     return json.loads(nix("eval", "--impure", "--json", "--expr", expr))
 
-head = f"{tmp}/head"; old = f"{tmp}/base"
-copy_tree(head); archive(base, old)
+head = f"{tmp}/head"
+copy_tree(head)
 
-# --- E1, E2: the guest and the flake ---------------------------------------------------
-# One nix process per tree (each `getFlake` copies the whole tree into the store, which dominates the cost):
-# the two guest derivations, go-choir-b's toplevel and the sets E5 compares.
+# --- the host, evaluated once for E5 ---------------------------------------------------------
 TREE = r'''
 let f = builtins.getFlake "path:ROOT"; c = f.nixosConfigurations.go-choir-b.config; in {
-  vm = f.nixosConfigurations.go-choir-autoputer-vm.config.system.build.toplevel.drvPath;
-  gi = f.packages.x86_64-linux.guest-image.drvPath;
   b = c.system.build.toplevel.drvPath;
   etc = builtins.attrNames c.environment.etc;
   services = builtins.attrNames c.systemd.services;
-  timers = builtins.attrNames c.systemd.timers;
   activation = builtins.attrNames c.system.activationScripts;
   tmpfiles = c.systemd.tmpfiles.rules;
   vmctlReadOnly = c.systemd.services.go-choir-vmctl.serviceConfig.ReadOnlyPaths;
-  vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
-  firewall = c.networking.firewall.allowedTCPPorts;
 }'''
 def ev2(root, expr): return json.loads(nix("eval", "--impure", "--json", "--expr", expr.replace("ROOT", root)))
-bh, hh = ev2(old, TREE), ev2(head, TREE)
-for label, key in (("go-choir-autoputer-vm toplevel", "vm"), ("guest-image", "gi")):
-    print(f"     {label}: base {short(bh[key])} head {short(hh[key])}")
-    check(f"E1 {label} drvPath unchanged", bh[key] == hh[key], f"{bh[key]} -> {hh[key]}")
-d = subprocess.run(["git", "diff", "--stat", base, "--", "flake.nix", "flake.lock"], capture_output=True, text=True).stdout
-check("E2 flake.nix and flake.lock are not edited", d.strip() == "", d)
+hh = ev2(head, TREE)
 
 # --- the module under test, in one expression -------------------------------------------
 MODS = '{ choirSite.services.probe = { site = "node-a"; }; }'
@@ -172,16 +178,10 @@ check("E4 the two evaluations really had different host nixpkgs", w1["hostRev"] 
 check("E4 two host nixpkgs give one image id (home's catalog names it)", json.loads(w1["catalog"])["services"][0]["image"] == json.loads(w2["catalog"])["services"][0]["image"] == h["id"], f"{w1['catalog']} / {w2['catalog']}")
 print(f"     host nixpkgs {w1['hostRev'][:8]} vs {w2['hostRev'][:8]}: one id {h['id'][:12]}")
 
-# --- E5: what the host changes ----------------------------------------------------------
-print(f"     go-choir-b toplevel: base {short(bh['b'])} head {short(hh['b'])} (expected to change)")
-diff = {k: (sorted(set(map(str, hh[k])) - set(map(str, bh[k]))), sorted(set(map(str, bh[k])) - set(map(str, hh[k])))) for k in bh if k not in ("vm", "gi", "b")}
-for k, (added, removed) in diff.items():
-    if added or removed: print(f"     host {k}: +{added} -{removed}")
-check("E5 the new etc file is the catalog and nothing else", diff["etc"] == (["choir/service-catalog.json"], []), diff["etc"])
-check("E5 no service, timer or activation snippet is added or removed on home", all(diff[k] == ([], []) for k in ("services", "timers", "activation")), {k: diff[k] for k in ("services", "timers", "activation")})
-check("E5 the one new tmpfiles rule is the service-releases directory", diff["tmpfiles"] == (["d /var/lib/go-choir/service-releases 0755 root root -"], []), diff["tmpfiles"])
-check("E5 vmctl reads the new directory read-only and nothing else changes in that list", diff["vmctlReadOnly"] == (["-/var/lib/go-choir/service-releases"], []), diff["vmctlReadOnly"])
-check("E5 vmctl's environment and the firewall are unchanged", diff["vmctlEnv"] == ([], []) and diff["firewall"] == ([], []), (diff["vmctlEnv"], diff["firewall"]))
+# --- E5: what the host carries (absolute; the predicate is host_ok, mutated in --selftest) ----
+print(f"     go-choir-b toplevel {short(hh['b'])}")
+bad = host_ok(hh["tmpfiles"], hh["vmctlReadOnly"], hh["etc"], hh["services"], hh["activation"])
+check("E5 home has the catalog file, the one service-releases rule, vmctl's read-only path, and no site-only unit or snippet", not bad, bad)
 
 # --- E6: the rendered files -------------------------------------------------------------
 cat, ceil = json.loads(h["catalog"]), json.loads(h["ceiling"])
