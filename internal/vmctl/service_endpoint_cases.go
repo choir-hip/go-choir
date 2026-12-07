@@ -194,6 +194,18 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 			withAfter(CaseStep{Do: "status", Epoch: 1}, up),
 			withAfter(CaseStep{Do: "stop", Epoch: 2}, &CaseStatus{Name: "probe", BootEpoch: 1, ObeyedEpoch: 2, StoppedAt: 2, StatusEpoch: 2}),
 			start(p, 3, 2, "")}},
+		// S7a, the ordering the operator's stop and start rely on (design case 26): a stop
+		// at the epoch of the start is accepted and floors it; a stop behind the obeyed
+		// epoch is refused stale (so a late stop cannot undo a newer start); a start at
+		// the floor's epoch is below the floor.
+		{Name: "a stop at the epoch of the start is accepted, and a start at that epoch is then below the floor", Steps: []CaseStep{
+			start(p, 1, 1, ""),
+			withAfter(CaseStep{Do: "stop", Epoch: 1}, &CaseStatus{Name: "probe", BootEpoch: 1, ObeyedEpoch: 1, StoppedAt: 1, StatusEpoch: 1}),
+			start(p, 1, 2, sc.CodeBelowStopFloor)}},
+		{Name: "a stop behind a newer start is stale and changes nothing", Steps: []CaseStep{
+			start(p, 2, 1, ""),
+			{Do: "stop", Epoch: 1, WantCode: sc.CodeStaleEpoch},
+			withAfter(CaseStep{Do: "status", Epoch: 2}, &CaseStatus{Name: "probe", Running: true, BootEpoch: 1, ObeyedEpoch: 2, RunningImage: caseImageProbe, StatusEpoch: 2})}},
 		{Name: "a stop is idempotent", Steps: []CaseStep{
 			start(p, 1, 1, ""), {Do: "stop", Epoch: 1}, withAfter(CaseStep{Do: "stop", Epoch: 1}, &CaseStatus{Name: "probe", BootEpoch: 1, ObeyedEpoch: 1, StoppedAt: 1, StatusEpoch: 1})}},
 		{Name: "a stop of a service never started leaves a floor", Steps: []CaseStep{
@@ -418,11 +430,14 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 			// a valid service id with a malformed body name: the id check still comes first
 			{Do: "stop_body", ID: "service:probe", Launch: sc.ServiceLaunch{Name: "Probe"}, Epoch: 1, WantCode: sc.CodePrincipalVMMismatch},
 			{Do: "restart_body", ID: "service:probe", Launch: sc.ServiceLaunch{Name: "Probe"}, Epoch: 1, Boot: 1, WantCode: sc.CodePrincipalVMMismatch}}},
-		{Name: "liveness the table refuses: starting+up, running+untracked, stopped+up", Steps: []CaseStep{
+		{Name: "liveness the table refuses: starting+up, running+untracked, stopped+up (a restart of another boot); the restart of the record's boot reaps it with no floor", Steps: []CaseStep{
 			{Do: "die_mid_start", Launch: p, Epoch: 1, Boot: 1}, {Do: "live", Launch: sc.ServiceLaunch{Name: "probe"}, Live: sc.LiveUp}, start(p, 1, 1, sc.CodeStarting),
 			{Do: "live", Launch: sc.ServiceLaunch{Name: "probe"}, Live: sc.LiveDown}, {Do: "restart", Epoch: 1, Boot: 1},
 			{Do: "live", Launch: sc.ServiceLaunch{Name: "probe"}, Live: sc.LiveUp}, replace(p, 1, 2, 1, sc.CodeNotProvenDown),
-			{Do: "restart", Epoch: 1, Boot: 1, WantCode: sc.CodeNotProvenDown}}},
+			{Do: "restart", Epoch: 1, Boot: 9, WantCode: sc.CodeNotProvenDown},
+			// S7a: the restart that names the record's boot reaps the process with no floor.
+			{Do: "restart", Epoch: 1, Boot: 1},
+			withAfter(CaseStep{Do: "status", Epoch: 1}, &CaseStatus{Name: "probe", Running: false, BootEpoch: 1, ObeyedEpoch: 1, StoppedAt: 0, StatusEpoch: 1, Phase: sc.PhaseStopped})}},
 	}
 }
 

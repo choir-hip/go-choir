@@ -302,7 +302,7 @@ func (f *FakeServiceEndpoint) statusLocked(id, name string, placementEpoch int64
 	st.Site, st.Kind, st.ObeyedEpoch, st.StoppedAt = f.cfg.ID, sc.KindService, f.obeyed[name], f.floors[name]
 	st.Phase = f.phaseLocked(name)
 	live := f.liveLocked(name)
-	st.Unknown = live == sc.LiveUnknown
+	st.Unknown, st.Live = live == sc.LiveUnknown, live
 	if f.cfg.Ceiling != nil {
 		st.CeilingImage = f.cfg.Ceiling.Services[name].Image
 	}
@@ -560,4 +560,14 @@ func (f *FakeServiceEndpoint) RestartWithBody(_ context.Context, id, bodyName st
 	}
 	f.raiseLocked(name, placementEpoch)
 	return nil
+}
+
+// RestartForTest brings a service's record to `stopped` with no floor and the
+// process as it is: the state a controller crash leaves beside an orphan.
+func (f *FakeServiceEndpoint) RestartForTest(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r := f.recs[name]; r != nil {
+		r.phase = sc.PhaseStopped
+	}
 }

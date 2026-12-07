@@ -211,7 +211,8 @@ func ph(p ...string) []string { return p }
 //     nothing_to_restart: service_restart first writes the record's epoch
 //     (EffRecordEpoch), so the sequence restart, start{Restart} recovers.
 //  6. service_restart of a stopped record that is up or untracked is
-//     not_proven_down.
+//     not_proven_down, unless it names the record's boot: then it reaps the
+//     process with no floor (S7a), the same stop half a running record gets.
 var StateMachine = []SMRow{
 	// service_start
 	{Op: SMStart, Why: "a boot is in flight (the service's lock is held): answered at once, without effect", InFlight: Yes, Answer: CodeStarting},
@@ -246,7 +247,8 @@ var StateMachine = []SMRow{
 	{Op: SMRestart, Why: "any | any | F >= E", Floor: Yes, Answer: CodeBelowStopFloor},
 	{Op: SMRestart, Why: "none | any | any", Phases: ph(PhaseNone), Answer: CodeNothingToRestart},
 	{Op: SMRestart, Why: "any | unknown | any", Live: ph(LiveUnknown), Answer: CodeNotProvenDown},
-	{Op: SMRestart, Why: "stopped | up/untracked", Phases: ph(PhaseStopped), Live: ph(LiveUp, LiveUntracked), Answer: CodeNotProvenDown},
+	{Op: SMRestart, Why: "stopped | up/untracked with rec.boot == b: reap the process, no floor (S7a: a controller crash leaves an orphan beside a stopped record; only a stop with no floor lets the ordinary start follow)", Phases: ph(PhaseStopped), Live: ph(LiveUp, LiveUntracked), BootMatches: Yes, Answer: "", Effect: EffStopNoFloor},
+	{Op: SMRestart, Why: "stopped | up/untracked with another boot", Phases: ph(PhaseStopped), Live: ph(LiveUp, LiveUntracked), BootMatches: No, Answer: CodeNotProvenDown},
 	{Op: SMRestart, Why: "running | up with process epoch != b", Live: ph(LiveUp, LiveUntracked), BootMatches: No, Answer: CodeStaleEpoch},
 	{Op: SMRestart, Why: "starting, running | up/untracked with epoch == b: stop, no floor", Live: ph(LiveUp, LiveUntracked), BootMatches: Yes, Answer: "", Effect: EffStopNoFloor},
 	{Op: SMRestart, Why: "starting, running, stopped | down: already down, the recovery path: the record becomes stopped at E", Live: ph(LiveDown), Answer: "", Effect: EffRecordEpoch},

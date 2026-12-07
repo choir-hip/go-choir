@@ -2,7 +2,6 @@ package vmctl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -11,22 +10,19 @@ import (
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
 
-// Home's placer (build plan I0.7 rules 2 and 3, I0.9, S5a1).
+// Home's placer (build plan I0.7 rules 2 and 3, I0.9, S5a1; S7a).
 //
-// Apply turns one catalog reading into placement rows and nothing else. It
-// sends a site only `service_status` and `service_stop`, and only for a
-// removal; it never starts or restarts anything (the supervisor, S5a2, does,
-// and only for placed rows). Its rules:
+// Apply turns one catalog reading into placement rows and NOTHING ELSE: it makes
+// no call to any site. The supervisor's tick keeps the sites matching the rows
+// (its down pass stops every removed or operator-stopped service every tick, with
+// no memory), so a stop no longer depends on what a reading says. Its rules:
 //
 //   - only an authoritative reading acts (a missing, unreadable or corrupt file
 //     says nothing about what is wanted);
 //   - EnsureService for each entry, at the site it names, never bumping an
 //     existing placed row; a site change is the store's typed
 //     site_change_refused, reported and left alone;
-//   - an entry that left the catalog is tombstoned (never deleted) and stopped
-//     once, at the row's epoch; a stop that did not land is retried by the
-//     sweep of every later Apply (each start of vmctl) for each tombstone
-//     whose site does not yet hold the floor;
+//   - an entry that left the catalog is tombstoned (never deleted);
 //   - a row that failed to load protects its name from removal; a failed row
 //     whose name cannot be read protects every service for this pass.
 
@@ -35,8 +31,6 @@ type ServicePlacer struct {
 	mu sync.Mutex // serializes Apply
 
 	Store ServiceStore
-	// Endpoints returns the site as the placer reaches it (NewServiceSiteEndpoints).
-	Endpoints func(siteID string) (ServiceEndpoint, error)
 	// Logf logs a line; nil discards.
 	Logf func(format string, args ...any)
 	// HomeID is home's own site id: an entry naming it is refused (a home
@@ -44,10 +38,8 @@ type ServicePlacer struct {
 	HomeID string
 
 	// Under mu: the last line logged per key (a pass that finds nothing new logs
-	// nothing) and the tombstones whose floor was seen held at their epoch (the
-	// floor is durable at the site, so they are not read again by this process).
+	// nothing). It only suppresses repeats of a log line.
 	logged map[string]string
-	held   map[string]bool
 }
 
 // SiteSilence is the set of sites that failed or timed out earlier in one
@@ -106,15 +98,12 @@ type PlacerRefusal struct {
 	Err  error
 }
 
-// RemovedService is a service the catalog no longer names (Removed) or a
-// tombstone found with its site not holding the floor (Swept).
+// RemovedService is a service the catalog no longer names and the placer tombstoned.
 type RemovedService struct {
 	Name       string
 	SiteID     string
 	Epoch      int64
 	Tombstoned bool
-	Stopped    bool
-	StopErr    error
 }
 
 // PlacerReport is what one Apply did.
@@ -122,7 +111,6 @@ type PlacerReport struct {
 	Placed  []PlacedService
 	Refused []PlacerRefusal
 	Removed []RemovedService
-	Swept   []RemovedService
 	// Note says why a whole class of action was not taken.
 	Note string
 }
@@ -152,15 +140,6 @@ func (p *ServicePlacer) note(key, format string, args ...any) {
 // overlapping passes with an older and a newer catalog would otherwise let the
 // older one remove what the newer one just placed.
 func (p *ServicePlacer) Apply(ctx context.Context, r ServiceCatalogReading) PlacerReport {
-	return p.ApplyPass(ctx, r, NewSiteSilence())
-}
-
-// ApplyPass is Apply with the pass's silent sites: a site in the set is not
-// called, and a site that fails or times out here is added to it.
-func (p *ServicePlacer) ApplyPass(ctx context.Context, r ServiceCatalogReading, silent *SiteSilence) PlacerReport {
-	if silent == nil {
-		silent = NewSiteSilence()
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var rep PlacerReport
@@ -197,16 +176,13 @@ func (p *ServicePlacer) ApplyPass(ctx context.Context, r ServiceCatalogReading, 
 		rep.Placed = append(rep.Placed, PlacedService{Entry: e, Placement: row, Created: created})
 	}
 
-	stoppedNow := map[string]bool{}
-	p.removeLeft(ctx, r, wanted, &rep, stoppedNow, silent)
-	p.sweep(ctx, &rep, stoppedNow, silent)
+	p.removeLeft(ctx, r, wanted, &rep)
 	return rep
 }
 
-// removeLeft tombstones and stops the placed services the catalog no longer
-// names. Only this loop is limited by what a bad row protects: the sweep that
-// follows is not, because a bad row cannot revive a tombstone.
-func (p *ServicePlacer) removeLeft(ctx context.Context, r ServiceCatalogReading, wanted map[string]bool, rep *PlacerReport, stoppedNow map[string]bool, silent *SiteSilence) {
+// removeLeft tombstones the placed services the catalog no longer names. The
+// stop is not sent here: the supervisor's down pass stops every tombstone.
+func (p *ServicePlacer) removeLeft(ctx context.Context, r ServiceCatalogReading, wanted map[string]bool, rep *PlacerReport) {
 	// Names that are not removed: wanted, or named by a row that failed to load.
 	protected := map[string]bool{}
 	for n := range wanted {
@@ -240,96 +216,7 @@ func (p *ServicePlacer) removeLeft(ctx context.Context, r ServiceCatalogReading,
 		if !changed {
 			continue
 		}
-		rm := RemovedService{Name: name, SiteID: row.SiteID, Epoch: row.Epoch, Tombstoned: true}
-		rm.StopErr = p.stop(ctx, row, silent)
-		rm.Stopped = rm.StopErr == nil
-		stoppedNow[name] = true
-		rep.Removed = append(rep.Removed, rm)
-		p.logf("vmctl: service placer: %s removed from the catalog: tombstoned at epoch %d, stop at %s: %v", name, row.Epoch, row.SiteID, rm.StopErr)
+		rep.Removed = append(rep.Removed, RemovedService{Name: name, SiteID: row.SiteID, Epoch: row.Epoch, Tombstoned: true})
+		p.logf("vmctl: service placer: %s removed from the catalog: tombstoned at epoch %d (the supervisor stops it at %s)", name, row.Epoch, row.SiteID)
 	}
-}
-
-// sweep reads, at the row's epoch, every tombstone not stopped in this pass and
-// stops one that is running or whose floor is below the row's epoch; a refusal
-// or transport failure is retried by the next pass. Every tombstone, whatever
-// the catalog says about its name: a row that is still removed after the
-// ensure loop was not revived (a bad row cannot revive it and a re-add at
-// another site is refused), and its old copy must not run on.
-func (p *ServicePlacer) sweep(ctx context.Context, rep *PlacerReport, stoppedNow map[string]bool, silent *SiteSilence) {
-	all, err := p.Store.ListServices(ctx, true)
-	if err != nil {
-		p.note("sweeplist", "vmctl: service placer: the sweep could not list tombstones: %v", err)
-		return
-	}
-	for _, row := range all {
-		name, err := sc.ServiceName(row.ComputerID)
-		if err != nil || row.State != placement.StateRemoved || stoppedNow[name] {
-			continue
-		}
-		key := fmt.Sprintf("%s@%d", name, row.Epoch)
-		if p.held[key] {
-			continue // the floor is durable at the site: read once
-		}
-		rm := RemovedService{Name: name, SiteID: row.SiteID, Epoch: row.Epoch, Tombstoned: true}
-		held, err := p.floorHeld(ctx, row, silent)
-		if err != nil {
-			rm.StopErr = err
-			rep.Swept = append(rep.Swept, rm)
-			p.note("sweep:"+name, "vmctl: service placer: tombstone %s: site %s not read: %v", name, row.SiteID, err)
-			continue
-		}
-		if held {
-			if p.held == nil {
-				p.held = map[string]bool{}
-			}
-			p.held[key] = true
-			delete(p.logged, "sweep:"+name)
-			continue
-		}
-		rm.StopErr = p.stop(ctx, row, silent)
-		rm.Stopped = rm.StopErr == nil
-		rep.Swept = append(rep.Swept, rm)
-		p.note("sweep:"+name, "vmctl: service placer: tombstone %s still not held at %s: stop: %v", name, row.SiteID, rm.StopErr)
-	}
-}
-
-func (p *ServicePlacer) stop(ctx context.Context, row placement.Placement, silent *SiteSilence) error {
-	if silent.Silent(row.SiteID) {
-		return fmt.Errorf("site %s was silent earlier in this pass", row.SiteID)
-	}
-	ep, err := p.Endpoints(row.SiteID)
-	if err != nil {
-		silent.Mark(row.SiteID)
-		return err
-	}
-	cctx, cancel := context.WithTimeout(ctx, serviceStopTimeout)
-	defer cancel()
-	err = ep.Stop(cctx, row.ComputerID, row.Epoch)
-	silent.MarkIfTransport(row.SiteID, err)
-	return err
-}
-
-// floorHeld reports whether the site already holds the stop floor for the
-// tombstone's epoch and nothing runs. An answer that cannot say (Unknown) is an
-// error, never "held".
-func (p *ServicePlacer) floorHeld(ctx context.Context, row placement.Placement, silent *SiteSilence) (bool, error) {
-	if silent.Silent(row.SiteID) {
-		return false, fmt.Errorf("site %s was silent earlier in this pass", row.SiteID)
-	}
-	ep, err := p.Endpoints(row.SiteID)
-	if err != nil {
-		silent.Mark(row.SiteID)
-		return false, err
-	}
-	cctx, cancel := context.WithTimeout(ctx, serviceStatusTimeout)
-	defer cancel()
-	st, err := ep.Status(cctx, row.ComputerID, row.Epoch)
-	if err != nil {
-		silent.MarkIfTransport(row.SiteID, err)
-		return false, err
-	}
-	if st.Unknown {
-		return false, errors.New("the site cannot read its process table")
-	}
-	return !st.Running && st.StoppedAt >= row.Epoch, nil
 }

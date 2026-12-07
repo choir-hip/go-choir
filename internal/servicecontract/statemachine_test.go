@@ -89,6 +89,9 @@ func TestStateMachineAgainstThePlanTable(t *testing.T) {
 		{"restart running down", SMRestart, inp(PhaseRunning, LiveDown, nil), "", EffRecordEpoch},
 		{"restart starting down (F8 recovery)", SMRestart, inp(PhaseStarting, LiveDown, nil), "", EffRecordEpoch},
 		{"restart stopped down", SMRestart, inp(PhaseStopped, LiveDown, nil), "", EffRecordEpoch},
+		{"restart stopped untracked b: the reap, no floor", SMRestart, inp(PhaseStopped, LiveUntracked, nil), "", EffStopNoFloor},
+		{"restart stopped up b: the reap, no floor", SMRestart, inp(PhaseStopped, LiveUp, nil), "", EffStopNoFloor},
+		{"restart stopped untracked other boot", SMRestart, inp(PhaseStopped, LiveUntracked, func(i *SMInput) { i.BootMatches = false }), CodeNotProvenDown, ""},
 		{"restart unknown", SMRestart, inp(PhaseRunning, LiveUnknown, nil), CodeNotProvenDown, ""},
 	}
 	for _, c := range cases {
