@@ -17,3 +17,5 @@ ci-required-jobs
 .github/workflows/ci.yml
 .github/scripts/ci-impact-classify
 .github/scripts/ci-docs-like-paths
+.github/scripts/ci-workflow-contract-test
+.github/scripts/ci-nix-job-contract-test
