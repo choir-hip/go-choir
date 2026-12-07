@@ -1,8 +1,11 @@
 // Package dbxtest gives tests a fresh SQLite or PostgreSQL database.
 //
-// Postgres starts one throwaway cluster per test binary (initdb and pg_ctl
+// Postgres starts one throwaway cluster per test binary (initdb and postgres
 // from PATH, a unix socket in a temp dir, no TCP) and creates one database
-// per test. Call Main from TestMain so the cluster is stopped at exit:
+// per test. The server runs under a watchdog that stops it and removes its
+// directory when the test process is gone, however it went (see cluster.go),
+// so a kill, a timeout or a panic cannot leave a server behind. Call Main
+// from TestMain to stop the cluster promptly at a normal exit:
 //
 //	func TestMain(m *testing.M) { os.Exit(dbxtest.Main(m)) }
 //
@@ -11,19 +14,15 @@
 package dbxtest
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 )
@@ -45,6 +44,9 @@ var (
 	clusterErr  error
 	clusterStop func()
 )
+
+// watchdogPoll is how often the watchdog looks at the owner process.
+const watchdogPoll = "1"
 
 // Main runs the tests and stops the cluster Postgres started, if any.
 func Main(m interface{ Run() int }) int {
@@ -96,61 +98,22 @@ func adminDSN(t testing.TB) string {
 	if dsn := strings.TrimSpace(os.Getenv("CHOIR_TEST_PG_DSN")); dsn != "" {
 		return dsn
 	}
-	clusterOnce.Do(startCluster)
-	if clusterErr != nil {
-		t.Skipf("dbxtest: no PostgreSQL available (%v); install postgresql or set CHOIR_TEST_PG_DSN", clusterErr)
-	}
-	return clusterDSN
-}
-
-func startCluster() {
-	initdb, err := exec.LookPath("initdb")
-	if err != nil {
-		clusterErr = err
-		return
-	}
-	pgctl, err := exec.LookPath("pg_ctl")
-	if err != nil {
-		clusterErr = err
-		return
-	}
-	// Unix socket paths are limited to ~100 bytes; use a short dir.
-	dir, err := os.MkdirTemp("", "pgt")
-	if err != nil {
-		clusterErr = err
-		return
-	}
-	data := filepath.Join(dir, "data")
-	out, err := exec.Command(initdb, "-D", data, "-U", "postgres", "-A", "trust", "--no-sync", "-E", "UTF8", "--locale=C").CombinedOutput()
-	if err != nil {
-		clusterErr = fmt.Errorf("initdb: %v: %s", err, lastLine(out))
-		_ = os.RemoveAll(dir)
-		return
-	}
-	opts := fmt.Sprintf("-k %s -c listen_addresses='' -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200", dir)
-	out, err = exec.Command(pgctl, "-D", data, "-o", opts, "-l", filepath.Join(dir, "log"), "-w", "-t", "60", "start").CombinedOutput()
-	if err != nil {
-		clusterErr = fmt.Errorf("pg_ctl start: %v: %s", err, lastLine(out))
-		_ = os.RemoveAll(dir)
-		return
-	}
-	clusterDSN = fmt.Sprintf("host=%s user=postgres dbname=postgres sslmode=disable", dir)
-	clusterStop = func() {
-		_ = exec.Command(pgctl, "-D", data, "-m", "immediate", "-w", "stop").Run()
-		_ = os.RemoveAll(dir)
-	}
-	// Wait for accept.
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		db, err := dbx.OpenPostgres(clusterDSN, dbx.PGOptions{MaxOpenConns: 1})
-		if err == nil {
-			_ = db.PingContext(context.Background())
-			_ = db.Close()
+	clusterOnce.Do(func() {
+		SweepStale(os.TempDir())
+		c, err := startClusterFor(os.Getpid(), watchdogPoll)
+		if err != nil {
+			clusterErr = err
 			return
 		}
-		time.Sleep(200 * time.Millisecond)
+		clusterDSN = c.DSN
+		clusterStop = c.Stop
+	})
+	if clusterErr != nil {
+		// A database test that cannot run is a failure, never a skip: a skip
+		// reads as a pass.
+		t.Fatalf("dbxtest: no PostgreSQL available: %v; install postgresql or set CHOIR_TEST_PG_DSN", clusterErr)
 	}
-	clusterErr = fmt.Errorf("postgres did not accept connections")
+	return clusterDSN
 }
 
 func withDatabase(dsn, name string) string {
@@ -175,12 +138,4 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-func lastLine(b []byte) string {
-	s := strings.TrimSpace(string(b))
-	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
-		return s[i+1:]
-	}
-	return s
 }

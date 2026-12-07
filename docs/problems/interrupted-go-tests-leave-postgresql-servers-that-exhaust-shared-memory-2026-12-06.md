@@ -27,15 +27,38 @@ pass unless the reader counts skips.
 
 ## Belief
 
-The fixture starts the server detached (it is reparented at once), and
-cleanup runs only when the test function returns. A `go test` timeout, a
-killed builder or a closed terminal skips the cleanup. Not confirmed by
-reading the fixture.
+Confirmed by reading `internal/dbx/dbxtest` (2026-12-06). The fixture started
+the server with `pg_ctl start`, which daemonizes it at once, and stopped it
+only in `dbxtest.Main`, after `m.Run()` returns. Three ways around that: a
+SIGKILL, a `-timeout` panic or a closed terminal never reaches the stop;
+`cmd/vmctl` runs database tests with no `TestMain` that calls `Main`, so it
+leaked on every run; and a start that failed for lack of shared memory made
+the tests `t.Skipf`, which read as a pass.
+
+## Fix (yellow, internal/dbx/dbxtest)
+
+- The server runs in the foreground of a supervising shell in its own session
+  (no `pg_ctl`). The shell polls the test process by pid and start time every
+  second and, when it is gone, stops the server (fast shutdown, then kill) and
+  removes the directory. It works on macOS and Linux; it does not use
+  PR_SET_PDEATHSIG.
+- Each cluster directory holds a marker (owner pid and start time). Before a
+  test binary starts a cluster, a sweeper stops and removes marked clusters
+  whose owner is gone, only when the pid in `postmaster.pid` is a postgres on
+  that very data directory. A foreign postgres, an unmarked directory and a
+  live owner are left alone.
+- A database test that cannot get a server now fails, naming the cause ("no
+  SysV shared memory segment free: N test clusters running" when the log says
+  so).
+- Tests: a helper test binary killed with SIGKILL and one ended by a `-timeout`
+  expiry each leave no postgres and no directory; the sweeper's identification
+  rule; a missing `initdb` fails.
+- Not done: one shared cluster per `go test` invocation. Each package still
+  starts its own; the watchdog makes that safe, and it is a larger change.
 
 ## Remaining error
 
-The fixture's code has not been read, so the fix is not chosen: a server
-that exits when its parent's pipe closes, a sweeper at fixture start that
-stops servers whose test directory's owner process is gone, or a shared
-server per `go test` run. Until then the limit will be reached again, and a
-skipped database suite must be read as a failure.
+Servers leaked before this change (including dev-shell ones) are not marked
+and are never swept; they need a hand stop by pid. A watchdog shell killed
+with SIGKILL together with its owner leaves the server until the next test
+run's sweeper. Not yet proved over a week with no orphan.
