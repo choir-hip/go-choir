@@ -36,6 +36,11 @@
 #   S10 any RESTIC_* or AWS_* variable of the caller (not only the ones the wrapper
 #      knows by name) reaches restic
 #   S11 a credential value with a trailing space is accepted
+#   S12 a message ends with the exit code (die echoed all its arguments)
+#   S13 a credentials value with an unterminated quote is accepted or reshaped
+#   S14 a proxy or trust-store variable of the caller (HTTP(S)_PROXY, ALL_PROXY, NO_PROXY,
+#       SSL_CERT_FILE, SSL_CERT_DIR) reaches restic
+#   S15 an AWS_SESSION_TOKEN that restic names in its own failure message is printed
 #   S9 a repository file that is not exactly one line RESTIC_REPOSITORY=<value> (a bare
 #      string, another name, a repeat, a second line, an empty value, quotes, a carriage
 #      return) is accepted, or its message holds the value
@@ -227,6 +232,40 @@ check "S10 only the variables the wrapper sets reach restic" '[ "$(tr "\n" " " <
 new_dir tsp; printf 'AWS_ACCESS_KEY_ID=%s \nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.tsp/s3-credentials"
 FAKE_MODE=ok run "$root/s.tsp" --probe
 check "S11 a trailing space in a credentials value is refused, naming the file and no value" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "s3-credentials" "$root/out" && no_values'
+
+# S12 messages carry no exit code
+FAKE_MODE=ok run "$root/s.ok" forget
+check "S12 a refusal message does not end with the exit code" '! grep -qE " [0-9]+$" "$root/out"'
+new_dir miss12; rm "$root/s.miss12/repository"; FAKE_MODE=ok run "$root/s.miss12" --probe
+check "S12 a missing-file message does not end with the exit code" '! grep -qE " [0-9]+$" "$root/out"'
+
+# S13 unterminated quotes
+for q in '"abc' 'abc"' "'abc" 'abc'"'"; do
+  new_dir q13; printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$q" >"$root/s.q13/s3-credentials"
+  FAKE_MODE=ok run "$root/s.q13" --probe
+  check "S13 an unterminated quote ($q) is refused, restic not started, no value printed" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "s3-credentials" "$root/out" && ! grep -qF -- "abc" "$root/out"'
+done
+
+# S14 proxy and trust-store variables
+cat >"$root/bin/restic-env2" <<'ENVFAKE'
+#!/usr/bin/env bash
+env | grep -iE '^(http_proxy|https_proxy|all_proxy|no_proxy|ssl_cert_file|ssl_cert_dir)=' | sed 's/=.*//' >"$FAKE_RECORD"
+ENVFAKE
+chmod +x "$root/bin/restic-env2"; rm -f "$root/rec"
+HTTP_PROXY=x HTTPS_PROXY=x http_proxy=x https_proxy=x ALL_PROXY=x all_proxy=x NO_PROXY=x no_proxy=x SSL_CERT_FILE=/x SSL_CERT_DIR=/x \
+  FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.ok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-env2" "$script" snapshots >"$root/out" 2>&1
+check "S14 no proxy or trust-store variable reaches restic" '[ -e "$root/rec" ] && [ ! -s "$root/rec" ]'
+
+# S15 a session token restic names is redacted
+TOKEN='fakeSessionTokenValue987'
+new_dir tok; printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_SESSION_TOKEN=%s\n' "$KEYID" "$SECRET" "$TOKEN" >"$root/s.tok/s3-credentials"
+cat >"$root/bin/restic-tok" <<'TOKFAKE'
+#!/usr/bin/env bash
+echo "Fatal: denied for token $AWS_SESSION_TOKEN and key $AWS_ACCESS_KEY_ID" >&2; exit 10
+TOKFAKE
+chmod +x "$root/bin/restic-tok"
+FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.tok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-tok" "$script" --probe >"$root/out" 2>&1; rc=$?
+check "S15 the probe fails and prints neither the token nor the key id" '[ $rc != 0 ] && ! grep -qF "$TOKEN" "$root/out" && ! grep -qF "$KEYID" "$root/out" && grep -qF "denied for token" "$root/out"'
 
 # no arguments
 FAKE_MODE=ok run "$root/s.ok"
