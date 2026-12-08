@@ -401,48 +401,167 @@ func TestAFormPostIsNotANavigation(t *testing.T) {
 	}
 }
 
+// The probe's decision is one Go function the script is generated from, so it
+// is gated on every run with no JS engine: only a 2xx reloads, 401/407 is sign-in,
+// everything else (404, 3xx, 403, 5xx, 429) is "not yet".
+func TestTheProbeDecisionTable(t *testing.T) {
+	want := map[int]string{
+		100: probeWait, 200: probeReload, 204: probeReload, 299: probeReload, 301: probeWait, 304: probeWait,
+		400: probeWait, 401: probeSignIn, 403: probeWait, 404: probeWait, 407: probeSignIn, 409: probeWait,
+		429: probeWait, 500: probeWait, 502: probeWait, 503: probeWait, 504: probeWait,
+	}
+	for status, w := range want {
+		if got := noticeProbeAction(status); got != w {
+			t.Errorf("status %d = %s, want %s", status, got, w)
+		}
+	}
+	for _, c := range []string{"s>=200&&s<=299", "s===401||s===407", "MAX_RELOADS=3", "STALE_MS=1800000"} {
+		if !strings.Contains(computerNoticeRetryScript, c) {
+			t.Errorf("the script is not built from the Go constants: lacks %q", c)
+		}
+	}
+	if strings.Contains(computerNoticeRetryScript, "@") {
+		t.Error("an unreplaced placeholder is left in the script")
+	}
+}
+
+// The probe route is the person's computer's, through the same forward as the
+// page: with the computer down it gets the typed refusal (which the script reads
+// as "not yet"), and with it up, its own 200.
+func TestTheProbeRouteIsAnsweredByTheComputerThroughTheSameForward(t *testing.T) {
+	e := noticeEnv(t)
+	e.placeOnSite("amy")
+	probe := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := e.req("amy", "/api/shell/bootstrap")
+		r.Header.Set("Accept", "application/json")
+		e.h.HandleAPI(w, r)
+		return w
+	}
+	for _, k := range []struct {
+		status int
+		kind   string
+		stale  bool
+	}{{503, siteforward.KindUnavailable, false}, {503, siteforward.KindStarting, false}, {409, siteforward.KindStale, true}} {
+		e.siteSays(k.status, k.kind, 5, k.stale)
+		w := probe()
+		if noticeProbeAction(w.Code) != probeWait || !strings.Contains(w.Body.String(), `"kind"`) {
+			t.Fatalf("down (%s): probe = %d %s, must be a typed non-2xx", k.kind, w.Code, w.Body)
+		}
+	}
+	e.siteIsDown()
+	if w := probe(); noticeProbeAction(w.Code) != probeWait {
+		t.Fatalf("dead tunnel: probe = %d", w.Code)
+	}
+	// Up: the site's guest answers, and only then is it a 2xx.
+	e.h.placementRouter().siteHTTP.DialContext = e.siteDial
+	e.h.placementRouter().siteHTTP.CloseIdleConnections()
+	if w := probe(); noticeProbeAction(w.Code) != probeReload || body(w)["from"] != "site-a" {
+		t.Fatalf("up: probe = %d %s, want the site guest's 200", w.Code, w.Body)
+	}
+	// A person with no session is told to sign in, not retried.
+	w := httptest.NewRecorder()
+	e.h.HandleAPI(w, httptest.NewRequest(http.MethodGet, "/api/shell/bootstrap", nil))
+	if noticeProbeAction(w.Code) != probeSignIn {
+		t.Fatalf("no session: probe = %d", w.Code)
+	}
+}
+
+// A 401 JSON on a navigation is a sign-in, not "not available"; other JSON
+// types leak nothing; a transient 4xx retries; a refused permanent kind with no
+// shell is not a retrying "starting" page; the rendered block has no format
+// leftovers.
+func TestRefusalClassesOnANavigation(t *testing.T) {
+	e := noticeEnv(t)
+	guestStatus, guestType := 401, "application/json"
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", guestType)
+		w.WriteHeader(guestStatus)
+		_, _ = fmt.Fprint(w, `{"error":"x"}`)
+	}))
+	defer guest.Close()
+	e.homeURLOverride(guest.URL)
+	e.setRows(routerSites, row("computer-amy", "node-b", "placed", 1))
+	e.refresh()
+	e.h.placementRouter().ids.put("amy", "primary", "computer-amy")
+
+	w := e.surface("amy", "/", asNavigation)
+	requireNotice(t, "401", w, "public-front-page", true)
+	if !strings.Contains(w.Body.String(), "Your session has ended.") {
+		t.Fatalf("401 is not a sign-in: %s", w.Body)
+	}
+	guestStatus, guestType = 409, "application/problem+json"
+	requireNotice(t, "409 problem+json", e.surface("amy", "/", asNavigation), "public-front-page", false)
+	guestStatus, guestType = 408, "application/json"
+	requireNotice(t, "408", e.surface("amy", "/", asNavigation), "public-front-page", false)
+
+	if strings.Contains(w.Body.String(), "%!") {
+		t.Fatalf("a format leftover in the notice: %s", w.Body)
+	}
+
+	// No shell configured: a permanent refusal is a plain page, not a retry.
+	e.h.cfg.PlatformShellRoot = ""
+	guestStatus, guestType = 404, "application/json"
+	f := e.surface("amy", "/", asNavigation)
+	if f.Code != http.StatusOK || strings.Contains(f.Body.String(), "http-equiv") || strings.Contains(f.Body.String(), "starting up") || f.Header().Get("Retry-After") != "" {
+		t.Fatalf("permanent refusal without a shell = %d %s", f.Code, f.Body)
+	}
+}
+
 // TestTheNoticeScriptRuns executes the page's script under node with a stub
-// document, fetch and timers: the waits honour the server and back off, a 5xx
-// or 429 is not an answer, anything else reloads, a dismissed notice never
-// retries, and it gives up after maxAttempts. node is not in the Go dev shell
-// (flake.nix), so where it is absent this is skipped and says so.
+// document, fetch, timers, sessionStorage and history. It is an extra: node is
+// not in the nix dev shell (flake.nix), and the decisions it checks are gated in
+// Go by TestTheProbeDecisionTable, so where node is absent it skips and says so.
 func TestTheNoticeScriptRuns(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not on PATH (not in the nix dev shell): the notice script was not executed")
 	}
 	harness := `
-function run(name, statuses, opts) {
-  opts = opts || {};
-  const delays = []; let reloaded = 0, fetched = [], i = 0, hidden = false, clicks = [], text = '';
+function run(name, statuses, o) {
+  o = o || {};
+  const delays = []; let reloaded = 0, assigned = '', fetched = [], i = 0, hidden = false, clicks = [], text = '', replaced = null;
   const st = { set textContent(v) { text = v; }, get textContent() { return text; } };
-  const box = { get hidden() { return hidden; }, set hidden(v) { hidden = v; }, getAttribute: () => String(opts.retry === undefined ? 3 : opts.retry), querySelector: () => st };
-  const btn = { addEventListener(_, f) { clicks.push(f); } };
+  const box = { get hidden() { return hidden; }, set hidden(v) { hidden = v; }, getAttribute: () => String(o.retry === undefined ? 3 : o.retry), querySelector: () => st };
+  const act = { hidden: true, textContent: '', onclick: null };
+  const dismiss = { addEventListener(_, f) { clicks.push(f); } };
+  const store = o.store === null ? null : Object.assign({}, o.store || {});
+  const sessionStorage = store === null ? { setItem() { throw new Error('denied'); }, getItem() { throw new Error('denied'); }, removeItem() {} }
+    : { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } };
   const timers = [];
   const g = {
-    document: { getElementById: id => id === 'choir-computer-notice' ? box : btn, addEventListener() {} },
-    location: { reload() { reloaded++; } },
+    document: { getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener() {} },
+    location: { reload() { reloaded++; }, assign(u) { assigned = u; } },
+    history: { state: o.histState || null, replaceState(s) { replaced = s; } },
+    sessionStorage, Date, JSON,
     setTimeout: (f, ms) => { delays.push(ms); timers.push(f); },
-    fetch: async (url, o) => { fetched.push(url + ' ' + o.method + ' ' + o.headers.Accept); const s = statuses[Math.min(i++, statuses.length - 1)]; return { status: s, headers: { get: () => opts.retryAfter ? String(opts.retryAfter) : null } }; },
+    fetch: async (url, x) => { fetched.push(url + ' ' + x.method + ' ' + x.headers.Accept); const s = statuses[Math.min(i++, statuses.length - 1)]; return { status: s, headers: { get: () => o.retryAfter ? String(o.retryAfter) : null } }; },
     parseInt, Math,
   };
   new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
   return (async () => {
     for (let n = 0; n < 40 && timers.length; n++) {
-      if (opts.dismissAfter === n) clicks[0]();
+      if (o.dismissAfter === n) clicks[0]();
       const f = timers.shift(); f(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
     }
-    return { name, delays, reloaded, fetched, text, hidden };
+    return { name, delays, reloaded, assigned, fetched, text, hidden, action: act.hidden ? '' : act.textContent, store, replaced };
   })();
 }
 (async () => {
   const out = {};
+  const fresh = JSON.stringify({ n: 0, t: Date.now() });
   out.answers = await run('answers', [503, 503, 200]);
-  out.refuses = await run('429', [429, 200]);
+  out.refuses = await run('429', [429, 404, 301, 200]);
   out.neverUp = await run('never', [503]);
   out.dismissed = await run('dismissed', [503], { dismissAfter: 1 });
   out.retryAfter = await run('retry-after', [503, 200], { retry: 3, retryAfter: 25 });
-  out.slow = await run('floor', [200], { retry: 0 });
+  out.noHint = await run('floor', [200], { retry: 0 });
+  out.signin = await run('401', [503, 401]);
+  out.exhausted = await run('exhausted', [200], { store: { 'choir.computer-notice': JSON.stringify({ n: 3, t: Date.now() }) } });
+  out.stale = await run('stale', [200], { store: { 'choir.computer-notice': JSON.stringify({ n: 3, t: Date.now() - 31 * 60 * 1000 }) } });
+  out.counted = await run('counted', [200], { store: { 'choir.computer-notice': JSON.stringify({ n: 2, t: Date.now() }) } });
+  out.noStore = await run('nostore', [200], { store: null });
+  out.noStoreAgain = await run('nostore-again', [200], { store: null, histState: { choirNoticeReload: 1 } });
   console.log(JSON.stringify(out));
 })();
 `
@@ -457,25 +576,30 @@ function run(name, statuses, opts) {
 		t.Fatalf("node: %v\n%s", err, outb)
 	}
 	type result struct {
-		Delays   []int    `json:"delays"`
-		Reloaded int      `json:"reloaded"`
-		Fetched  []string `json:"fetched"`
-		Hidden   bool     `json:"hidden"`
-		Text     string   `json:"text"`
+		Delays   []int             `json:"delays"`
+		Reloaded int               `json:"reloaded"`
+		Assigned string            `json:"assigned"`
+		Fetched  []string          `json:"fetched"`
+		Hidden   bool              `json:"hidden"`
+		Text     string            `json:"text"`
+		Action   string            `json:"action"`
+		Store    map[string]string `json:"store"`
+		Replaced map[string]any    `json:"replaced"`
 	}
 	var got map[string]result
 	if err := json.Unmarshal(outb, &got); err != nil {
 		t.Fatalf("%v: %s", err, outb)
 	}
+	key := "choir.computer-notice"
 	if a := got["answers"]; a.Reloaded != 1 || len(a.Fetched) != 3 || a.Delays[0] != 3000 || a.Delays[1] <= a.Delays[0] || a.Delays[2] <= a.Delays[1] ||
-		a.Fetched[0] != "/api/shell/bootstrap GET application/json" {
-		t.Fatalf("a computer that answers on the third look: %+v", a)
+		a.Fetched[0] != "/api/shell/bootstrap GET application/json" || !strings.Contains(a.Store[key], `"n":1`) {
+		t.Fatalf("a computer that answers on the third look reloads once and counts it: %+v", a)
 	}
-	if r := got["refuses"]; r.Reloaded != 1 || len(r.Fetched) != 2 {
-		t.Fatalf("429 is not an answer, then 200 is: %+v", r)
+	if r := got["refuses"]; r.Reloaded != 1 || len(r.Fetched) != 4 {
+		t.Fatalf("429, 404 and a 301 are not answers; a 200 is: %+v", r)
 	}
-	if n := got["neverUp"]; n.Reloaded != 0 || len(n.Fetched) != 20 || !strings.Contains(n.Text, "Reload this page") {
-		t.Fatalf("a computer that never answers: %d looks, reloaded %d, text %q", len(n.Fetched), n.Reloaded, n.Text)
+	if n := got["neverUp"]; n.Reloaded != 0 || len(n.Fetched) != 20 || !strings.Contains(n.Text, "Reload this page") || n.Action != "Reload" {
+		t.Fatalf("a computer that never answers: %d looks, reloaded %d, text %q action %q", len(n.Fetched), n.Reloaded, n.Text, n.Action)
 	}
 	for _, d := range got["neverUp"].Delays {
 		if d > 30000 || d < 2000 {
@@ -488,7 +612,25 @@ function run(name, statuses, opts) {
 	if r := got["retryAfter"]; len(r.Delays) < 2 || r.Delays[1] != 25000 {
 		t.Fatalf("the server's Retry-After is the floor of the next wait: %v", r.Delays)
 	}
-	if s := got["slow"]; s.Delays[0] != 5000 {
+	if s := got["noHint"]; s.Delays[0] != 5000 {
 		t.Fatalf("no hint is five seconds: %v", s.Delays)
+	}
+	if s := got["signin"]; s.Reloaded != 0 || s.Action != "Sign in" || !strings.Contains(s.Text, "session has ended") || len(s.Fetched) != 2 {
+		t.Fatalf("a 401 is a sign-in, never a reload: %+v", s)
+	}
+	if e := got["exhausted"]; e.Reloaded != 0 || len(e.Fetched) != 0 || e.Action != "Reload" {
+		t.Fatalf("three reloads already made: the bound holds across reloads: %+v", e)
+	}
+	if e := got["stale"]; e.Reloaded != 1 || !strings.Contains(e.Store[key], `"n":1`) {
+		t.Fatalf("a stored count older than 30 minutes is cleared: %+v", e)
+	}
+	if e := got["counted"]; e.Reloaded != 1 || !strings.Contains(e.Store[key], `"n":3`) {
+		t.Fatalf("the third automatic reload is allowed and counted: %+v", e)
+	}
+	if e := got["noStore"]; e.Reloaded != 1 || e.Replaced["choirNoticeReload"] == nil {
+		t.Fatalf("without storage: one reload, marked in history.state: %+v", e)
+	}
+	if e := got["noStoreAgain"]; e.Reloaded != 0 || e.Action != "Reload" {
+		t.Fatalf("without storage, a second automatic reload: %+v", e)
 	}
 }

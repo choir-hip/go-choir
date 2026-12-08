@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 )
@@ -79,6 +81,7 @@ const (
 	// reaching it (an unknown 4xx); kindUpstreamUnavailable is an unknown 5xx,
 	// 429 or a connection that failed.
 	kindNotAvailable        = "not_available"
+	kindSignedOut           = "signed_out"
 	kindUpstreamUnavailable = "upstream_unavailable"
 )
 
@@ -101,7 +104,8 @@ func (e *computerNoticeError) Error() string { return "computer unavailable: " +
 //	forbidden       "This page is not available on your computer." no retry
 //	bad_path        "This address is not valid." no retry
 //	computer_removed "This computer was removed." no retry
-//	not_available (an unknown 4xx other than 429) "This page is not available." no retry
+//	not_available (an unknown 4xx other than 401, 407, 408, 409, 425, 429) "This page is not available." no retry
+//	signed_out (401, 407) "Your session has ended." no retry
 func noticeForKind(kind string, retry int) computerNotice {
 	n := computerNotice{Title: "Your computer cannot be reached right now.", Detail: noticeDetail, Retry: retry}
 	switch kind {
@@ -117,6 +121,8 @@ func noticeForKind(kind string, retry int) computerNotice {
 		n.Title, n.Detail, n.Permanent = "This computer was removed.", noticeDetailPermanent, true
 	case kindNotAvailable:
 		n.Title, n.Detail, n.Permanent = "This page is not available.", noticeDetailPermanent, true
+	case kindSignedOut:
+		n.Title, n.Detail, n.Permanent = "Your session has ended.", "Sign in again from the public page below.", true
 	}
 	return n
 }
@@ -133,7 +139,7 @@ func noticeFromJSONRefusal(resp *http.Response) (*computerNoticeError, bool) {
 	if resp == nil || resp.Request == nil || !isDocumentNavRequest(resp.Request) || resp.StatusCode < 400 {
 		return nil, false
 	}
-	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
+	if !isJSONContentType(resp.Header.Get("Content-Type")) {
 		return nil, false
 	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody+1))
@@ -151,14 +157,31 @@ func noticeFromJSONRefusal(resp *http.Response) (*computerNoticeError, bool) {
 	kind := parsed.Kind
 	if !knownRefusalKinds[kind] {
 		kind = kindUpstreamUnavailable
-		if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
-			kind = kindNotAvailable
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusProxyAuthRequired:
+			kind = kindSignedOut
+		case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooEarly, http.StatusTooManyRequests:
+			// transient: a retry may succeed
+		default:
+			if resp.StatusCode < 500 {
+				kind = kindNotAvailable
+			}
 		}
 	}
 	if parsed.Retry <= 0 {
 		parsed.Retry, _ = strconv.Atoi(resp.Header.Get("Retry-After"))
 	}
 	return &computerNoticeError{Kind: kind, Retry: parsed.Retry}, true
+}
+
+// isJSONContentType is application/json, text/json and any +json type
+// (application/problem+json).
+func isJSONContentType(v string) bool {
+	mt, _, err := mime.ParseMediaType(v)
+	if err != nil {
+		return false
+	}
+	return mt == "application/json" || mt == "text/json" || strings.HasSuffix(mt, "+json")
 }
 
 // knownRefusalKinds are the kinds a site's controller and home's router answer
@@ -209,9 +232,15 @@ func (h *Handler) serveComputerNotice(w http.ResponseWriter, r *http.Request, n 
 	page, ok := h.publicPageBytes(r)
 	if !ok {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusServiceUnavailable)
+		status, refresh := http.StatusServiceUnavailable, fmt.Sprintf(`<meta http-equiv="refresh" content="%d">`, retry)
+		if n.Permanent {
+			// Retrying will not change it: no refresh, and not a server fault.
+			status, refresh = http.StatusOK, ""
+			w.Header().Del("Retry-After")
+		}
+		w.WriteHeader(status)
 		if r.Method != http.MethodHead {
-			_, _ = fmt.Fprintf(w, computerStartingPage, retry, html.EscapeString(n.Title), html.EscapeString(n.Detail))
+			_, _ = fmt.Fprintf(w, computerStartingPage, refresh, html.EscapeString(n.Title), html.EscapeString(n.Detail))
 		}
 		return
 	}
@@ -245,11 +274,36 @@ func (h *Handler) publicPageBytes(r *http.Request) ([]byte, bool) {
 			}
 		}
 	}
-	b, err := os.ReadFile(target)
+	return h.shellBytes(target)
+}
+
+// shellBytes reads a shell page, kept until the file's mtime or size changes,
+// so a wide outage is not a disk read and a copy per refused request.
+func (h *Handler) shellBytes(path string) ([]byte, bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return nil, false
+	}
+	h.shellMu.Lock()
+	defer h.shellMu.Unlock()
+	if c, ok := h.shellCache[path]; ok && c.mod.Equal(info.ModTime()) && c.size == info.Size() {
+		return c.b, true
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
+	if h.shellCache == nil || len(h.shellCache) > 64 {
+		h.shellCache = map[string]shellEntry{}
+	}
+	h.shellCache[path] = shellEntry{b: b, mod: info.ModTime(), size: info.Size()}
 	return b, true
+}
+
+type shellEntry struct {
+	b    []byte
+	mod  time.Time
+	size int64
 }
 
 func injectNotice(page []byte, n computerNotice) []byte {
@@ -258,7 +312,11 @@ func injectNotice(page []byte, n computerNotice) []byte {
 		status, script = "", computerNoticeDismissScript
 	}
 	block := []byte(fmt.Sprintf(computerNoticeBlock, n.Retry, html.EscapeString(n.Title), html.EscapeString(n.Detail), status, script))
-	if i := bytes.LastIndex(bytes.ToLower(page), []byte("</body>")); i >= 0 {
+	i := bytes.LastIndex(page, []byte("</body>"))
+	if i < 0 {
+		i = bytes.LastIndex(page, []byte("</BODY>"))
+	}
+	if i >= 0 {
 		out := make([]byte, 0, len(page)+len(block))
 		out = append(out, page[:i]...)
 		out = append(out, block...)
@@ -283,6 +341,7 @@ const computerNoticeBlock = `
 <div id="choir-computer-notice" role="dialog" aria-modal="true" aria-labelledby="choir-computer-notice-title" data-retry="%d">
 <div class="card"><h2 id="choir-computer-notice-title">%s</h2><p>%s</p>
 <p aria-live="polite" data-notice-status>%s</p>
+<button type="button" id="choir-computer-notice-action" hidden></button>
 <button type="button" id="choir-computer-notice-dismiss">Keep reading the public page</button></div></div>
 <script>%s</script>
 `
@@ -298,27 +357,85 @@ const computerNoticeDismissScript = `
 })();
 `
 
-// computerNoticeRetryScript waits what the server said (never under two
-// seconds), backs off by half again up to thirty, stops after maxAttempts, and
-// probes with a GET of the computer's cheap shell route asking for JSON: while
-// the computer is down the proxy answers that with a typed refusal (a 5xx or
-// 429), so any other status means it answered, and only then the page reloads.
-// Dismissing the notice stops the retries, so the reader is never reloaded under.
-const computerNoticeRetryScript = `
+// The probe's decision, one place for Go and the script: the script is built
+// from these constants and a Go table test pins the function.
+const (
+	probeReload = "reload"
+	probeSignIn = "signin"
+	probeWait   = "wait"
+
+	// noticeMaxReloads bounds the automatic reloads of one tab session; the
+	// count lives in sessionStorage, so a reload cannot reset it. A stored
+	// count older than noticeStaleMinutes is cleared at the start of a notice.
+	noticeMaxReloads   = 3
+	noticeStaleMinutes = 30
+)
+
+// noticeProbeAction is what the script does with the probe's status. The probe
+// is a GET of /api/shell/bootstrap, which the proxy forwards to the person's
+// computer through the same route as the page (HandleBootstrap: resolve,
+// beginRoute, the site forward), so a down computer answers it with the typed
+// refusal (503, or 502/504/429) and only the computer's own 2xx is an answer.
+func noticeProbeAction(status int) string {
+	switch {
+	case status >= 200 && status < 300:
+		return probeReload
+	case status == http.StatusUnauthorized || status == http.StatusProxyAuthRequired:
+		return probeSignIn
+	default:
+		return probeWait
+	}
+}
+
+var computerNoticeRetryScript = strings.NewReplacer(
+	"@OK_MIN@", "200", "@OK_MAX@", "299", "@SIGNIN_A@", "401", "@SIGNIN_B@", "407",
+	"@MAX_RELOADS@", strconv.Itoa(noticeMaxReloads), "@STALE_MS@", strconv.Itoa(noticeStaleMinutes*60*1000),
+).Replace(computerNoticeRetryScriptTemplate)
+
+// computerNoticeRetryScriptTemplate waits what the server said (never under two
+// seconds), backs off by half again up to thirty, stops after maxAttempts looks,
+// and probes with a GET asking for JSON. Only a 2xx reloads, and the page
+// reloads at most @MAX_RELOADS@ times per tab session (sessionStorage; without
+// storage, once, marked in history.state; failing that, never): then it says so
+// and offers a manual reload. A 401 or 407 means the session ended: it stops and
+// offers the public page to sign in from. Any other status is "not yet".
+// Dismissing stops the retries, so the reader is never reloaded under.
+const computerNoticeRetryScriptTemplate = `
 (function(){
   var box=document.getElementById('choir-computer-notice');
   if(!box) return;
+  var KEY='choir.computer-notice', MAX_RELOADS=@MAX_RELOADS@, STALE_MS=@STALE_MS@;
   var wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
   var maxAttempts=20, attempts=0, stopped=false;
   var status=box.querySelector('[data-notice-status]');
+  var act=document.getElementById('choir-computer-notice-action');
   function say(t){ if(status) status.textContent=t; }
+  function offer(label,fn){ if(!act) return; act.textContent=label; act.hidden=false; act.onclick=fn; }
   function stop(){ stopped=true; box.hidden=true; }
   document.getElementById('choir-computer-notice-dismiss').addEventListener('click',stop);
   document.addEventListener('keydown',function(e){ if(e.key==='Escape') stop(); });
+  var haveStore=false, state=null, now=Date.now();
+  try{ sessionStorage.setItem(KEY+'.p','1'); sessionStorage.removeItem(KEY+'.p'); haveStore=true; }catch(e){}
+  if(haveStore){
+    try{ state=JSON.parse(sessionStorage.getItem(KEY)||'null'); }catch(e){ state=null; }
+    if(!state||typeof state.n!=='number'||typeof state.t!=='number'||now-state.t>STALE_MS) state={n:0,t:now};
+    try{ sessionStorage.setItem(KEY,JSON.stringify(state)); }catch(e){ haveStore=false; }
+  }
+  function mayReload(){
+    if(haveStore) return state.n<MAX_RELOADS;
+    try{ return !(history.state&&history.state.choirNoticeReload); }catch(e){ return false; }
+  }
+  function reload(){ location.reload(); }
+  function autoReload(){
+    if(haveStore){ state.n++; state.t=Date.now(); try{ sessionStorage.setItem(KEY,JSON.stringify(state)); }catch(e){} }
+    else { try{ history.replaceState({choirNoticeReload:1},''); }catch(e){} }
+    reload();
+  }
+  function giveUp(){ stopped=true; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
   function again(floor){
     if(stopped) return;
     wait=Math.min(30,Math.max(floor||0,Math.ceil(wait*1.5)));
-    if(attempts>=maxAttempts){ say('Still not reachable. Reload this page to try again.'); return; }
+    if(attempts>=maxAttempts){ giveUp(); return; }
     setTimeout(probe,wait*1000);
   }
   function probe(){
@@ -326,10 +443,17 @@ const computerNoticeRetryScript = `
     attempts++;
     fetch('/api/shell/bootstrap',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
       if(stopped) return;
-      if(res.status<500 && res.status!==429){ say('Your computer answered. Loading it.'); location.reload(); return; }
+      var s=res.status;
+      if(s>=@OK_MIN@&&s<=@OK_MAX@){
+        if(mayReload()){ say('Your computer answered. Loading it.'); autoReload(); }
+        else { stopped=true; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
+        return;
+      }
+      if(s===@SIGNIN_A@||s===@SIGNIN_B@){ stopped=true; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
       again(parseInt(res.headers.get('Retry-After'),10)||0);
     }).catch(function(){ again(0); });
   }
+  if(!mayReload()&&haveStore){ giveUp(); return; }
   setTimeout(probe,wait*1000);
 })();
 `

@@ -203,6 +203,10 @@ type Handler struct {
 	// testWakingResolverHook runs whenever the waking resolver is called (tests).
 	testWakingResolverHook func()
 
+	// shellCache holds the public shell's pages for the notice (see shellBytes).
+	shellMu    sync.Mutex
+	shellCache map[string]shellEntry
+
 	cfg          *Config
 	pubKey       ed25519.PublicKey
 	reverseProxy *httputil.ReverseProxy

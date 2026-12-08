@@ -45,7 +45,7 @@ func (h *Handler) writeComputerSurfaceResolveError(w http.ResponseWriter, r *htt
 const computerStartingPage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="%d">
+%s
 <title>Choir</title>
 <style>
 :root{--bg:#f7f7f5;--fg:#1d1d1b;--muted:#6b6b66}
