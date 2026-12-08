@@ -103,7 +103,7 @@ HOME_ONLY = sorted([
     "go-choir-auth", "go-choir-proxy", "go-choir-maild", "go-choir-corpusd",
     "go-choir-gateway", "go-choir-checkpointd", "go-choir-front-importance",
     "go-choir-goproxy", "go-choir-pkgmirror", "go-choir-digest",
-    "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck",
+    "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck", "go-choir-site-computer-unsure",
     "go-choir-paper-liveness-probe", "go-choir-growth-meter", "go-choir-disk-forecast",
     "go-choir-memory-meter", "go-choir-home-ingress",
 ])

@@ -68,7 +68,9 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 	// The watch over computers placed on other sites: one that dies there is
 	// restarted in place (vmctl.SiteWatcher). It runs for the life of this
 	// process and does nothing while no computer is placed on a site.
-	go (&vmctl.SiteWatcher{Mover: mover}).Run(context.Background())
+	watcher := &vmctl.SiteWatcher{Mover: mover}
+	h.SetSiteWatcher(watcher) // /health counts the computers it cannot settle; an alert unit reads it
+	go watcher.Run(context.Background())
 }
 
 // instructionKeyPath is where home's instruction key is: the environment's

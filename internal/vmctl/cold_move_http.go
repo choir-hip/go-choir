@@ -31,6 +31,38 @@ import (
 // SetMover gives the handler the home's mover.
 func (h *Handler) SetMover(m *Mover) { h.mover = m }
 
+// SetSiteWatcher gives the health route and the unsure route the watcher whose
+// looks they report.
+func (h *Handler) SetSiteWatcher(w *SiteWatcher) { h.siteWatch = w }
+
+// siteComputersUnsure is the health route's count (from the watcher's last
+// tick; no query).
+func (h *Handler) siteComputersUnsure() int {
+	if h.siteWatch == nil {
+		return 0
+	}
+	return len(h.siteWatch.Unsure())
+}
+
+// HandleSiteComputersUnsure lists the computers placed on a site that the site
+// neither says are up nor proves down, on SiteUnsureLooks looks in a row: the
+// alert unit names them. Internal callers only.
+func (h *Handler) HandleSiteComputersUnsure(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeVMCTLJSON(w, http.StatusMethodNotAllowed, vmctlErrorResponse{Error: "method not allowed"})
+		return
+	}
+	if !isInternalCaller(r) || placement.Relayed(r) {
+		writeVMCTLJSON(w, http.StatusForbidden, vmctlErrorResponse{Error: "vmctl control endpoints are not publicly accessible"})
+		return
+	}
+	rows := []SiteUnsure{}
+	if h.siteWatch != nil {
+		rows = append(rows, h.siteWatch.Unsure()...)
+	}
+	writeVMCTLJSON(w, http.StatusOK, map[string]any{"unsure": rows, "count": len(rows), "looks": SiteUnsureLooks})
+}
+
 type moveRequestBody struct {
 	ExpectedEpoch int64  `json:"expected_epoch,omitempty"`
 	TargetSite    string `json:"target_site"`

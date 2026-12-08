@@ -66,16 +66,20 @@ type vmctlHealthResponse struct {
 	// ColdMoveIncapable counts computers PLACED on a site whose relay is closed to
 	// routes their class needs (-1: could not be read). Their ids are on the
 	// internal stuck-moves route, not here.
-	ColdMoveIncapable int                   `json:"cold_move_incapable,omitempty"`
-	Status            string                `json:"status"`
-	Service           string                `json:"service"`
-	ActiveVMs         int                   `json:"active_vms"`
-	TotalOwnerships   int                   `json:"total_ownerships"`
-	IdleEligible      int                   `json:"idle_eligible"`
-	ByState           map[string]int        `json:"by_state,omitempty"`
-	ByKind            map[string]int        `json:"by_kind,omitempty"`
-	Reclaim           PressureReclaimPlan   `json:"reclaim"`
-	Warmness          WarmnessHealthSummary `json:"warmness"`
+	ColdMoveIncapable int `json:"cold_move_incapable,omitempty"`
+	// SiteComputersUnsure counts computers placed on a site that the site
+	// neither says are up nor proves down, on SiteUnsureLooks looks in a row
+	// (the site watcher's); their ids are on the internal route.
+	SiteComputersUnsure int                   `json:"site_computers_unsure,omitempty"`
+	Status              string                `json:"status"`
+	Service             string                `json:"service"`
+	ActiveVMs           int                   `json:"active_vms"`
+	TotalOwnerships     int                   `json:"total_ownerships"`
+	IdleEligible        int                   `json:"idle_eligible"`
+	ByState             map[string]int        `json:"by_state,omitempty"`
+	ByKind              map[string]int        `json:"by_kind,omitempty"`
+	Reclaim             PressureReclaimPlan   `json:"reclaim"`
+	Warmness            WarmnessHealthSummary `json:"warmness"`
 	// Processes is the latest reconcile pass: live guests outside the
 	// registry (waiting to reattach), wedged stops, orphan reaps.
 	Processes VMProcessReconcileResult `json:"processes"`
@@ -228,6 +232,8 @@ type Handler struct {
 	incAt   time.Time
 	incN    int
 	incBusy bool
+	// siteWatch is home's watch over the computers placed on sites (nil: none).
+	siteWatch *SiteWatcher
 
 	registry               *OwnershipRegistry
 	routeAuthority         *RouteAuthority
@@ -333,6 +339,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		Memory:              vmctlMemoryHealth{CacheReturn: h.registry.GuestCacheReturnSummary()},
 		ColdMoveStuck:       h.coldMoveStuck(r.Context()),
 		ColdMoveIncapable:   h.coldMoveIncapable(r.Context()),
+		SiteComputersUnsure: h.siteComputersUnsure(),
 	})
 }
 

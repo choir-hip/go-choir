@@ -80,11 +80,15 @@ move is abandoned or run again, which is named in COLD-MOVE.md. Still not
 checked: what the unowned guest wrote in its two and a half hours, and earlier
 deploys.
 
-Fixes owed, in order: the site ends a VM whose record is `starting` with no
-address at reconcile and reports the computer down (so the watcher restarts
-it); home waits for the site to finish following a release before it
-refreshes computers there; a failed unit when a site computer is neither
-up nor proven down for more than two looks; the proxy serves the page with
-a notice when a signed-in person's computer is unavailable (built, not
-deployed: lane `unavailable-page`,
-`docs/changes/2026-12-08-a-down-computer-shows-the-public-page-with-a-notice.md`).
+Built 2026-12-08 (C, in this lane; not deployed): five looks in a row at
+which the site neither says a computer runs nor proves it down put it in
+`/health` as `site_computers_unsure` and fail
+`go-choir-site-computer-unsure.service`. Not covered: a guest that runs but
+does not serve (the site says up).
+
+Fixes owed: A and C above are built and not deployed. Held in their own lane:
+home waits for the site to finish following a release before it refreshes
+computers there (B). Landed separately: the proxy serves the page with a notice when a signed-in
+person's computer is unavailable
+(`docs/changes/2026-12-08-a-down-computer-shows-the-public-page-with-a-notice.md`).
+Still owed: the deployed drill named in the standing line.

@@ -524,6 +524,24 @@ reads down, and a `resume` of the start at the same placement epoch is still
 refused ("already started ... a new epoch is needed", as it was while the
 process lived); `abandon` starts the source again, or the move is run again.
 
+**The alert for a computer the site cannot settle.** The watcher counts, for
+each computer simply placed on a site, the looks in a row at which the site
+neither says it runs nor proves it down (the site says "unknown", or does not
+answer, or home has no endpoint for it). One look that says up or proven down
+clears the count. At five looks (`SiteUnsureLooks`: the watcher acts on two, a
+site's controller restart takes about one) the computer is counted in home's
+vmctl `/health` as `site_computers_unsure`, the watcher logs
+`SITE-COMPUTER-UNSURE` once, and `go-choir-site-computer-unsure.service`
+(a oneshot on a one-minute timer, `scripts/node-b-site-computer-unsure`, the
+same shape as the stuck-move unit) fails while the count is above zero, naming
+the computers, sites, epochs, looks and reasons from
+`GET /internal/vmctl/site-computers/unsure`; the host alert sweep mails a failed
+unit. An unreachable vmctl keeps the previous result. It reports a computer
+that is not proven down: a computer proven down is the restart rule's, and
+`SITE-COMPUTER-DOWN` is logged when the watcher gives up on it. The whole site
+silent for five minutes counts every computer on it. Read it with
+`journalctl -u go-choir-site-computer-unsure`.
+
 ## A new release for a computer that runs on a site: refresh it in place
 
 A site boots the release it holds now, so a restart there delivers it. The
