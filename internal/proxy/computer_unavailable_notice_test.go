@@ -147,10 +147,10 @@ func requireNotice(t *testing.T, label string, w *httptest.ResponseRecorder, wan
 		t.Fatalf("%s: Cache-Control = %q, want no-store", label, w.Header().Get("Cache-Control"))
 	}
 	if permanent {
-		if w.Header().Get("Retry-After") != "" || strings.Contains(body, "setTimeout(probe") || strings.Contains(body, "Retrying") {
+		if w.Header().Get("Retry-After") != "" || strings.Contains(body, "schedule(wait*1000)") || strings.Contains(body, "Retrying") {
 			t.Fatalf("%s: a permanent refusal is retried: %.300s", label, body)
 		}
-	} else if w.Header().Get("Retry-After") == "" || !strings.Contains(body, "setTimeout(probe") {
+	} else if w.Header().Get("Retry-After") == "" || !strings.Contains(body, "schedule(wait*1000)") {
 		t.Fatalf("%s: a transient refusal has no Retry-After or no retry", label)
 	}
 	if !strings.Contains(strings.ToLower(w.Header().Get("Vary")), "cookie") {
@@ -541,8 +541,9 @@ function run(name, statuses0, o) {
   const shows = []; const win0 = o.nameThrows ? { set name(v) { throw new Error('denied'); }, get name() { return nameVal; } } : { set name(v) { nameVal = v; replaced = v; }, get name() { return nameVal; } };
   const win = Object.defineProperty(win0, 'addEventListener', { value: (ev, f) => { if (ev === 'pageshow') shows.push(f); } });
   const timers = [];
+  const docL = {}; const doc = { hidden: !!o.docHidden, getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener(ev, f) { docL[ev] = f; } };
   const g = {
-    document: { getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener() {} },
+    document: doc,
     location: { reload() { reloaded++; }, assign(u) { assigned = u; } },
     window: win,
     sessionStorage, Date, JSON,
@@ -552,16 +553,18 @@ function run(name, statuses0, o) {
   };
   new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
   return (async () => {
-    for (let n = 0; n < 40 && timers.length; n++) {
+    const drain = async (max) => { for (let n = 0; n < max && timers.length; n++) {
       if (o.dismissAfter === n) clicks[0]();
-      const f = timers.shift(); f(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
-    }
+      const f = timers.shift(); f(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); } };
+    await drain(o.max || 40);
+    if (o.hiddenThenShown) { const before = fetched.length; doc.hidden = false; docL.visibilitychange(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); o.fetchedWhileHidden = before; }
+    if (o.thenDismiss) { statuses = o.thenDismiss; i = 0; clicks[0](); await drain(o.max || 40); }
     if (o.pageshow) {
       statuses = o.pageshow; i = 0;
       shows[0]({ persisted: true });
       for (let n = 0; n < 5; n++) { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); }
     }
-    return { name, delays, reloaded, assigned, fetched, text, hidden, action: act.hidden ? '' : act.textContent, store, replaced };
+    return { name, delays, reloaded, assigned, fetched, text, hidden, fetchedWhileHidden: o.fetchedWhileHidden, action: act.hidden ? '' : act.textContent, store, replaced };
   })();
 }
 (async () => {
@@ -574,6 +577,9 @@ function run(name, statuses0, o) {
   out.dismissedThenUp = await run('dismissed-up', [503, 200], { dismissAfter: 0 });
   out.dismissedExhausted = await run('dismissed-exhausted', [200], { dismissAfter: 0, store: null, name: 'app-window' });
   out.pageshow = await run('pageshow', [503], { pageshow: [200] });
+  out.dismissedLong = await run('dismissed-long', [...Array(45).fill(503), 200], { dismissAfter: 0, max: 100 });
+  out.giveUpThenDismiss = await run('giveup-then-dismiss', [503], { thenDismiss: [503, 503, 200], max: 100 });
+  out.hiddenTab = await run('hidden-tab', [200], { docHidden: true, hiddenThenShown: true });
   out.retryAfter = await run('retry-after', [503, 200], { retry: 3, retryAfter: 25 });
   out.noHint = await run('floor', [200], { retry: 0 });
   out.signin = await run('401', [503, 401]);
@@ -603,16 +609,17 @@ function run(name, statuses0, o) {
 		t.Fatalf("node: %v\n%s", err, outb)
 	}
 	type result struct {
-		Delays    []int             `json:"delays"`
-		Reloaded  int               `json:"reloaded"`
-		Assigned  string            `json:"assigned"`
-		Fetched   []string          `json:"fetched"`
-		Hidden    bool              `json:"hidden"`
-		Text      string            `json:"text"`
-		Action    string            `json:"action"`
-		Store     map[string]string `json:"store"`
-		Replaced  string            `json:"replaced"`
-		KeptFirst bool              `json:"keptFirst"`
+		Delays             []int             `json:"delays"`
+		Reloaded           int               `json:"reloaded"`
+		Assigned           string            `json:"assigned"`
+		Fetched            []string          `json:"fetched"`
+		FetchedWhileHidden int               `json:"fetchedWhileHidden"`
+		Hidden             bool              `json:"hidden"`
+		Text               string            `json:"text"`
+		Action             string            `json:"action"`
+		Store              map[string]string `json:"store"`
+		Replaced           string            `json:"replaced"`
+		KeptFirst          bool              `json:"keptFirst"`
 	}
 	var got map[string]result
 	if err := json.Unmarshal(outb, &got); err != nil {
@@ -633,6 +640,18 @@ function run(name, statuses0, o) {
 		if d > 30000 || d < 2000 {
 			t.Fatalf("a wait outside [2s,30s]: %v", got["neverUp"].Delays)
 		}
+	}
+	if d := got["dismissedLong"]; d.Reloaded != 1 || !d.Hidden || len(d.Fetched) != 46 || d.Delays[len(d.Delays)-2] != 60000 {
+		t.Fatalf("dismissed, 45 refusals then a 2xx: it keeps looking, once a minute after twenty, and reloads once: %d looks reloaded %d last waits %v", len(d.Fetched), d.Reloaded, d.Delays[len(d.Delays)-3:])
+	}
+	if d := got["giveUpThenDismiss"]; d.Reloaded != 1 || !d.Hidden {
+		t.Fatalf("undismissed gave up; dismissing resumes the quiet looks and the 2xx reloads: %+v", d)
+	}
+	if d := got["hiddenTab"]; d.FetchedWhileHidden != 0 || d.Reloaded != 1 || len(d.Fetched) != 1 {
+		t.Fatalf("a hidden tab makes no look; shown, it looks at once: %+v", d)
+	}
+	if n := got["neverUp"]; n.Hidden {
+		t.Fatalf("an undismissed notice that gave up is not visible: %+v", n)
 	}
 	if d := got["dismissed"]; d.Reloaded != 0 || !d.Hidden || len(d.Fetched) < 3 {
 		t.Fatalf("a dismissed notice stops looking: the reader is stranded when the computer returns: %+v", d)
