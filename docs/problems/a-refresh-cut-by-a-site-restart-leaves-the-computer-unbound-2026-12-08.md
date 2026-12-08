@@ -36,6 +36,24 @@ The code: internal/vmctl/cold_move.go, the refresh's upNote path, returns
 the error; the restart in place binds a running computer
 (cold_move.go, the "already running" branch). Nothing calls it on its own.
 
+Second occurrence, the second drill, 11:12Z on 58c082c53, with the
+owner's leave for a few minutes of interruption:
+
+- 11:12:10 home: a deploy refresh retry, in flight on the site, starts the
+  refresh in place of computer-648295f0.
+- 11:12:15 the drill restarts the site's controller, after the drill
+  computer's new process appeared.
+- 11:12:20 the site: computer-648295f0 started under its placement. Home:
+  that refresh in place failed, and the site did not answer for another
+  computer.
+- At +300 s computer-648295f0 runs but has no bound address. The lead
+  bound it by the restart in place at 11:17:40 ("already running"). It was
+  unreachable for about five and a half minutes.
+- The drill computer itself healed with no act. Home's site watch found it
+  down and restarted it in place 65 s after the cut, and it was bound at
+  83 s. A start the controller restart cut heals itself; a refresh in
+  place the restart cut does not.
+
 ## Belief
 
 The self-healing change (site-cut-ac) ends a cut start and starts the
