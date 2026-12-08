@@ -123,3 +123,24 @@ backups is now held by the owner as well as on the servers. The owner also
 approved the lead's use of the Mac's administrator AWS profile for three
 steps only (a private bucket, a bucket-only identity for the servers, the
 backup password), which were done on 2026-12-08.
+
+## The third place is a small witness, not a third server (2026-12-08)
+
+The owner, on finding no server stock in the region: "another idea is that
+maybe we dont need a full third server, but a micro aws box for routing
+plus s3 for cold storage???" and then: "This seems like a workable
+architecture. And yeah, to the extent that memory and CPU become the
+bottleneck, that would mean that we have many active concurrent users. And
+then that's a good problem... very happy to scale up infrastructure as we
+get more users." On SQLite: "this is kind of a solved problem. There's
+multiple established open source methods for replicating SQLite."
+
+The lead's reading: two servers run computers; a small rented machine
+outside them watches both, witnesses a promotion, and holds a third copy of
+the small sign-in and mail data; S3 holds the cold copy of everything.
+Capacity is added when people use it, not before. SQLite files are copied
+with an established tool where one fits, and nothing is hand-built that an
+established tool does. The witness does not carry traffic.
+
+On its size, the owner: "maybe not the absolute smallest, but a little bit
+of room to grow so that we're not in a pinch immediately."
