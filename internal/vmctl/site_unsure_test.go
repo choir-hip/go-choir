@@ -166,7 +166,7 @@ func TestTheUnsureRouteNamesTheComputersAndRefusesOthers(t *testing.T) { // C7
 	}
 }
 
-func TestAWatcherThatCannotActReportsNothing(t *testing.T) { // C8
+func TestAWatcherThatCannotActKeepsItsCountsAcrossTheBadTick(t *testing.T) { // C8
 	w, sw := watchWorld(t)
 	makeUntracked(w)
 	tickN(sw, SiteUnsureLooks)
@@ -174,9 +174,14 @@ func TestAWatcherThatCannotActReportsNothing(t *testing.T) { // C8
 		t.Fatal("not reported")
 	}
 	w.mover.Ready = func() error { return context.DeadlineExceeded }
+	tickN(sw, 2)
+	if got := sw.Unsure(); len(got) != 1 {
+		t.Fatalf("a tick that learned nothing changed the count: %+v", got)
+	}
+	w.mover.Ready = nil
 	tickN(sw, 1)
-	if got := sw.Unsure(); len(got) != 0 {
-		t.Fatalf("unsure while home cannot act: %+v", got)
+	if got := sw.Unsure(); len(got) != 1 || got[0].Looks != SiteUnsureLooks+1 {
+		t.Fatalf("after the bad ticks: %+v", got)
 	}
 }
 
@@ -219,5 +224,49 @@ func TestAComputerTheWatcherGaveUpOnIsCountedWithItsReason(t *testing.T) { // C1
 	sw.Tick(ctx)
 	if got := sw.Unsure(); len(got) != 0 {
 		t.Fatalf("after a restart: %+v", got)
+	}
+}
+
+func TestAGaveUpComputerThatAnOperatorStopsIsNoLongerCounted(t *testing.T) { // C11
+	w, sw := watchWorld(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	w.mover.Now = func() time.Time { return now }
+	sw.MaxRestarts, sw.Window = 1, time.Hour
+	w.siteH.die(testVM)
+	sw.Tick(ctx)
+	sw.Tick(ctx) // restarted
+	w.siteH.die(testVM)
+	sw.Tick(ctx)
+	sw.Tick(ctx) // gave up
+	if len(sw.Unsure()) != 1 {
+		t.Fatalf("not counted after giving up: %+v", sw.Unsure())
+	}
+	if err := w.client.Stop(ctx, w.comp, w.row().Epoch); err != nil {
+		t.Fatal(err)
+	}
+	sw.Tick(ctx)
+	if got := sw.Unsure(); len(got) != 0 {
+		t.Fatalf("stopped by instruction but still counted: %+v", got)
+	}
+}
+
+func TestAGaveUpComputerWhoseSiteGoesSilentStaysCounted(t *testing.T) { // C11
+	w, sw := watchWorld(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	w.mover.Now = func() time.Time { return now }
+	sw.MaxRestarts, sw.Window = 1, time.Hour
+	w.siteH.die(testVM)
+	sw.Tick(ctx)
+	sw.Tick(ctx)
+	w.siteH.die(testVM)
+	sw.Tick(ctx)
+	sw.Tick(ctx) // gave up
+	w.srv.Close()
+	sw.Tick(ctx)
+	got := sw.Unsure()
+	if len(got) != 1 || !strings.Contains(got[0].Why, "stopped restarting") {
+		t.Fatalf("a silent site cleared the give-up: %+v", got)
 	}
 }

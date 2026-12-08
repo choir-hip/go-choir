@@ -33,6 +33,15 @@ health="$(curl -fsS -m 10 "$vmctl/health" 2>/dev/null)" || {
   [ "$prev" = "1" ] && exit 1
   exit 0
 }
+# A vmctl that answers but does not say it is ok (degraded) is not a reading:
+# keep the previous result, as for an unreachable one.
+hstatus="$(printf '%s' "$health" | jq -r '.status // "ok"' 2>/dev/null)" || hstatus=""
+if [ -n "$hstatus" ] && [ "$hstatus" != "ok" ]; then
+  prev="$(cat "$state" 2>/dev/null || echo 0)"
+  echo "<4>site-computer-unsure: vmctl says its status is $hstatus; this unit keeps its previous result ($prev)"
+  [ "$prev" = "1" ] && exit 1
+  exit 0
+fi
 count="$(printf '%s' "$health" | jq -r '.site_computers_unsure // 0' 2>/dev/null)" || count=""
 case "$count" in
   ''|*[!0-9]*)

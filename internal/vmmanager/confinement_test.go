@@ -973,6 +973,7 @@ func TestFirecrackerPIDsForVMMatchesTheIDExactly(t *testing.T) {
 		{pid: 12, data: []byte(strings.Join([]string{"/usr/bin/firecracker", "--id=vm1-old"}, "\x00"))},
 		{pid: 13, data: []byte(strings.Join([]string{"/usr/bin/firecracker", "--id=vm1"}, "\x00"))},
 		{pid: 14, data: []byte(strings.Join([]string{"/bin/sh", "--id", "vm1"}, "\x00"))},
+		{pid: 15, data: []byte(strings.Join([]string{"/bin/sh", "-c", "/usr/bin/firecracker", "--id", "vm1"}, "\x00"))},
 	}
 	got := firecrackerPIDsForVMFromEntries(entries, "vm1")
 	if len(got) != 2 || got[0] != 10 || got[1] != 13 {

@@ -35,7 +35,7 @@ case "$url" in
   */health)
     [ -n "${FAKE_HEALTH_FAIL:-}" ] && exit 7
     [ -n "${FAKE_HEALTH_GARBAGE:-}" ] && { echo "<html>not json"; exit 0; }
-    echo "{\"status\":\"ok\",\"site_computers_unsure\":${FAKE_UNSURE:-0}}" ;;
+    echo "{\"status\":\"${FAKE_STATUS:-ok}\",\"site_computers_unsure\":${FAKE_UNSURE:-0}}" ;;
   */internal/vmctl/site-computers/unsure)
     [ -n "${FAKE_PLACEMENTS_FAIL:-}" ] && exit 7
     cat <<JSON
@@ -70,6 +70,12 @@ check "S5 and says vmctl's own unit is what the sweep reports" "printf '%s' \"\$
 out="$(FAKE_UNSURE=2 run)"; rc=$?
 out="$(FAKE_HEALTH_FAIL=1 run)"; rc=$?
 check "S5 an unreachable vmctl after a failed minute stays failed (no flapping across a restart)" "[ $rc -ne 0 ]"
+out="$(FAKE_UNSURE=2 run)"; rc=$?
+out="$(FAKE_STATUS=degraded FAKE_UNSURE=0 run)"; rc=$?
+check "S5 a degraded vmctl after a failed minute keeps the failed result" "[ $rc -ne 0 ] && printf '%s' \"\$out\" | grep -q 'degraded'"
+out="$(FAKE_UNSURE=0 run)"; rc=$?
+out="$(FAKE_STATUS=degraded FAKE_UNSURE=3 run)"; rc=$?
+check "S5 a degraded vmctl after a good minute keeps the good result" "[ $rc -eq 0 ]"
 out="$(FAKE_HEALTH_GARBAGE=1 run)"; rc=$?
 check "S5 a 200 body that cannot be parsed FAILS the unit" "[ $rc -ne 0 ] && printf '%s' \"\$out\" | grep -qi 'cannot parse'"
 out="$(FAKE_UNSURE=0 run)"; rc=$?

@@ -196,8 +196,9 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	defer w.publishUnsure()
 	if m.Ready != nil && m.Ready() != nil {
 		// Home cannot act on a placement now; what was seen before is stale.
+		// The counts are kept across a tick that learns nothing: wiping them would
+		// send a false "recovered" and a re-fire.
 		w.seenDown = map[string]int64{}
-		w.unsure, w.gaveUp = map[string]*SiteUnsure{}, map[string]*SiteUnsure{}
 		return nil
 	}
 	lctx, lcancel := context.WithTimeout(ctx, call)
@@ -205,7 +206,6 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	lcancel()
 	if err != nil {
 		w.seenDown = map[string]int64{}
-		w.unsure, w.gaveUp = map[string]*SiteUnsure{}, map[string]*SiteUnsure{}
 		m.logf("site watch: the placements cannot be read: %v", err)
 		return nil
 	}
@@ -271,7 +271,9 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			w.lookUnsure(p, "") // up, or proven down: the site can say
 		}
 		if st.Unknown || st.Running {
-			delete(w.gaveUp, p.ComputerID)
+			if st.Running {
+				delete(w.gaveUp, p.ComputerID) // it runs again; a silent site or an unreadable table keeps the count
+			}
 			delete(w.seenDown, p.ComputerID)
 			if a, ok := w.refresh(ctx, p, st, actTimeout); ok {
 				acts = append(acts, a)
@@ -283,6 +285,7 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			// Down by instruction: not dead, not ours to start, not an alarm.
 			// Said once for each epoch it is seen at.
 			delete(w.seenDown, p.ComputerID)
+			delete(w.gaveUp, p.ComputerID) // an operator's stop ends the give-up
 			if w.stopped[p.ComputerID] != p.Epoch {
 				w.stopped[p.ComputerID] = p.Epoch
 				act.Act = "stopped by instruction"

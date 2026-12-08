@@ -2819,6 +2819,11 @@ func (m *Manager) cleanupOrphanedFirecrackerLocked(vmID, cause string) {
 	tapName := tapNameForVMID(vmID)
 	if len(pids) > 0 {
 		for _, pid := range pids {
+			// Read again immediately before the signal: a pid that exited and was
+			// taken by another process since the listing is not signalled.
+			if !firecrackerCmdlineMatchesVM(pid, vmID) {
+				continue
+			}
 			log.Printf("vmmanager: killing orphaned Firecracker process for VM %s (pid=%d) before restart", vmID, pid)
 			if proc, err := os.FindProcess(pid); err == nil {
 				m.killProcessWithReceipt(proc, DestructionReceipt{VMID: vmID, Cause: cause + ":orphan"})
@@ -3028,14 +3033,9 @@ func firecrackerCmdlineBytesMatchVM(data []byte, vmID string) bool {
 	if len(args) == 0 || isJailerCmdline(args) {
 		return false
 	}
-	hasFirecracker := false
-	for _, arg := range args {
-		if strings.Contains(filepath.Base(arg), "firecracker") {
-			hasFirecracker = true
-			break
-		}
-	}
-	if !hasFirecracker {
+	// As the live-process view (firecrackerVMIDFromCmdline): the program itself
+	// must be the firecracker binary, not an argument that names one.
+	if !strings.Contains(filepath.Base(args[0]), "firecracker") {
 		return false
 	}
 	for i, arg := range args {
