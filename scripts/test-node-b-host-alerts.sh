@@ -54,14 +54,15 @@
 #  F1  a unit failed over 5 sweeps with a new timestamp each sweep mails more
 #      than once, or mails "recovered" while it is failing
 #  F2  the reminder does not come at the 24 h cadence on such a streak
-#  F3  a recovery (listed no more, inactive with Result=success) sends not
+#  F3  a recovery (listed no more, inactive) sends not
 #      exactly one recovered mail
 #  F4  fail, recover, fail is not two incidents (two alerts, one recovered)
-#  F5  a sweep that catches the unit activating closes the streak (recovered then
-#      a new alert); or a unit an operator stopped after it failed (inactive with
-#      the failure Result kept), or a removed unit (LoadState=not-found), keeps
-#      its incident and its 24 h reminder for ever
-#  F6  a unit whose ActiveState cannot be read closes its incident
+#  F5  a sweep that catches the unit activating (not listed failed) closes the
+#      streak (a recovered mail, then a new alert); or a unit an operator
+#      stopped after it failed (inactive, failure Result kept), or a removed unit
+#      (LoadState=not-found), does NOT close it and reminds for ever
+#  F6  a unit whose state cannot be read closes its incident, or does not raise
+#      the exit status and log at err
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/node-b-host-alerts"
