@@ -86,6 +86,8 @@ ci_deploy_script_path() {
     scripts/updater-prune-unit-nix-test.sh) return 0 ;;
     # Read into the host system (nix/choir-host.nix); run by scripts/test-choir-follow-home.sh, which scripts/gates runs.
     scripts/choir-follow-home|scripts/choir-follow-command|scripts/choir-follow-journal) return 0 ;;
+    # Read into the host system (nix/choir-s3-backup.nix); run by scripts/test-choir-s3-restic.sh, which scripts/gates runs.
+    scripts/choir-s3-restic) return 0 ;;
     # Read by a gate CI runs (check-jev-entry).
     scripts/jev-entry-baseline.txt) return 0 ;;
     # Read by a gate scripts/gates runs (check-autoradio-native-boundary).

@@ -814,3 +814,6 @@ The backup holds an account until it ages out: the daily set keeps `auth.db`, `m
 
 **Owner residual:** the ledger lives on Node B, so a host lost with its disks loses it. A copy of it kept somewhere else (it holds hashes only) is what makes step 1 possible after a total loss; nothing in the repository does that copy. Until it exists, a restore after a total loss cannot know which accounts to delete again.
 
+## The S3 repository, a second third place (2026-12-08, station B1)
+
+A private versioned S3 bucket holds a second restic repository, created by the owner outside the repository. It is not the repository of this record: that one is the append-only rest-server on Node A, written nightly by `offHostBackup`, and it is unchanged. Both servers now carry the same restic, the same wrapper (`choir-s3-restic`, which refuses forget, prune and rewrite) and the same check unit (`go-choir-s3-backup-check`, `nix/choir-s3-backup.nix`), which fails when the server cannot open the S3 repository. Nothing is backed up to it yet (station B2), and **a restore from it has not been drilled** (station B3): until that drill passes it is an unproved copy.

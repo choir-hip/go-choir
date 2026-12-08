@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# The third place's restic wrapper (nix/choir-s3-backup.nix; test:
+# scripts/test-choir-s3-restic.sh). One program for both servers:
+#
+#   choir-s3-restic --probe      prove from THIS server that the S3 repository
+#                                opens (`restic cat config`, bounded by a timeout);
+#                                this is what the go-choir-s3-backup-check unit runs
+#   choir-s3-restic <restic args>   run restic against the repository, unchanged
+#
+# It loads the repository, the credentials and the password from the secrets
+# directory and never prints any of them. Nothing here deletes: forget, prune
+# and rewrite are refused (station B1 of docs/definitions/choir-durable-hosts-
+# 2026-12-08.md: nothing in S3 is deleted by this module).
+#
+# THE FORMAT ASSUMPTION, in one place. The directory is
+# $CHOIR_S3_SECRETS_DIR (the unit sets it to its credentials directory; by hand
+# it is /var/lib/go-choir/secrets/s3-backup, root only). Files:
+#   repository      one non-empty line: the restic repository string (s3:...)
+#   restic-password the repository's password, read by restic as a FILE
+#   s3-credentials  lines NAME=value, no `export`, no spaces around `=`; blank
+#                   lines and lines starting with # are skipped; one pair of
+#                   matching quotes round a value is removed; no carriage
+#                   returns. Allowed names: AWS_ACCESS_KEY_ID and
+#                   AWS_SECRET_ACCESS_KEY (both required), AWS_SESSION_TOKEN,
+#                   AWS_DEFAULT_REGION, AWS_REGION. Anything else, a repeat or
+#                   an empty value is refused. The file is parsed, never
+#                   sourced: no value is ever run as shell.
+#   bucket          not read in B1 (the repository string carries the bucket)
+# A missing, unreadable or empty file, or a credentials file that does not
+# parse, fails at once with a message that names the file (and the line number),
+# never a value. Whatever restic itself says is shown with every value of the
+# four files replaced by <redacted>.
+set -u
+dir="${CHOIR_S3_SECRETS_DIR:-/var/lib/go-choir/secrets/s3-backup}"
+restic_bin="${CHOIR_S3_RESTIC_BIN:-restic}"
+probe_timeout="${CHOIR_S3_PROBE_TIMEOUT:-90}"
+
+die() { echo "choir-s3-restic: $*" >&2; exit "${2:-1}"; }
+
+[ $# -ge 1 ] || die "usage: choir-s3-restic --probe | choir-s3-restic <restic arguments>" 2
+
+# Nothing the caller's environment says about restic or AWS reaches restic.
+unset RESTIC_REPOSITORY RESTIC_REPOSITORY_FILE RESTIC_PASSWORD RESTIC_PASSWORD_FILE \
+  RESTIC_PASSWORD_COMMAND RESTIC_KEY_HINT RESTIC_FROM_REPOSITORY \
+  AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
+  AWS_DEFAULT_REGION AWS_REGION AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE
+
+# Refuse what deletes, before anything is read.
+for a in "$@"; do
+  case "$a" in
+    forget|prune|rewrite) die "'$a' is refused: this wrapper never deletes from the S3 repository" 3 ;;
+  esac
+done
+
+need_file() { # name: readable and holding something other than blanks
+  local f="$dir/$1"
+  [ -f "$f" ] || die "$1: file is missing (expected in the secrets directory)"
+  [ -r "$f" ] || die "$1: file is not readable"
+  grep -q '[^[:space:]]' "$f" 2>/dev/null || die "$1: file is empty"
+}
+
+need_file repository
+need_file restic-password
+need_file s3-credentials
+
+repo=""
+n=0
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+  n=$((n + 1))
+  [ "$n" = 1 ] || die "repository: more than one line"
+  repo="${line#"${line%%[![:space:]]*}"}"; repo="${repo%"${repo##*[![:space:]]}"}"
+done <"$dir/repository"
+[ -n "$repo" ] || die "repository: no repository string"
+
+key_id=""; secret=""; token=""; region=""
+seen=" "
+ln=0
+while IFS= read -r line || [ -n "$line" ]; do
+  ln=$((ln + 1))
+  case "$line" in *$'\r'*) die "s3-credentials: line $ln has a carriage return" ;; esac
+  case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+  case "$line" in \#*) continue ;; esac
+  if [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then
+    name="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+  else
+    die "s3-credentials: line $ln is not NAME=value"
+  fi
+  case "$val" in
+    \"?*\") val="${val#\"}"; val="${val%\"}" ;;
+    \'?*\') val="${val#\'}"; val="${val%\'}" ;;
+  esac
+  [ -n "$val" ] || die "s3-credentials: line $ln has an empty value"
+  case "$name" in
+    AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_DEFAULT_REGION|AWS_REGION) ;;
+    *) die "s3-credentials: line $ln names a variable that is not one of the five allowed" ;;
+  esac
+  case "$seen" in *" $name "*) die "s3-credentials: line $ln repeats a name" ;; esac
+  seen="$seen$name "
+  case "$name" in
+    AWS_ACCESS_KEY_ID) key_id="$val" ;;
+    AWS_SECRET_ACCESS_KEY) secret="$val" ;;
+    AWS_SESSION_TOKEN) token="$val" ;;
+    AWS_DEFAULT_REGION|AWS_REGION) region="$val" ;;
+  esac
+done <"$dir/s3-credentials"
+[ -n "$key_id" ] || die "s3-credentials: AWS_ACCESS_KEY_ID is missing"
+[ -n "$secret" ] || die "s3-credentials: AWS_SECRET_ACCESS_KEY is missing"
+
+password=""
+IFS= read -r password <"$dir/restic-password" || true
+
+export RESTIC_REPOSITORY="$repo"
+export RESTIC_PASSWORD_FILE="$dir/restic-password"
+export AWS_ACCESS_KEY_ID="$key_id" AWS_SECRET_ACCESS_KEY="$secret"
+[ -z "$token" ] || export AWS_SESSION_TOKEN="$token"
+[ -z "$region" ] || export AWS_DEFAULT_REGION="$region"
+
+if [ "$1" != "--probe" ]; then
+  exec "$restic_bin" "$@"
+fi
+[ $# = 1 ] || die "usage: choir-s3-restic --probe" 2
+
+redact() { # stdin to stdout, every held value replaced
+  local l v
+  while IFS= read -r l || [ -n "$l" ]; do
+    for v in "$repo" "$key_id" "$secret" "$token" "$password"; do
+      [ -n "$v" ] && l="${l//"$v"/<redacted>}"
+    done
+    printf '%s\n' "${l:0:400}"
+  done
+}
+
+err="$(mktemp)" || die "cannot make a temporary file"
+trap 'rm -f "$err"' EXIT
+timeout -k 5 "$probe_timeout" "$restic_bin" --no-cache cat config >/dev/null 2>"$err"
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "choir-s3-restic: the S3 repository opens from this server"
+  exit 0
+fi
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+  echo "choir-s3-restic: restic timed out after ${probe_timeout}s opening the S3 repository" >&2
+else
+  echo "choir-s3-restic: restic failed (exit $rc) opening the S3 repository" >&2
+fi
+tail -n 10 "$err" | redact >&2
+exit 1
