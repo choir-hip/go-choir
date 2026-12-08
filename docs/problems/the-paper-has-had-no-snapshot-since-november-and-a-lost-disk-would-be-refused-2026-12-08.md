@@ -184,6 +184,7 @@ one untried hop (site to home).
   about 2.8 GiB. A graceful stop (SIGTERM) during a boot restore cancels the restore's context and is reported as a base refusal (`base_unavailable`), not as a stop; the next boot starts the restore again from the beginning (nothing partial is installed). Not proved: that a real host's probe sees the gate through
   the VM's network path, and any restore of this size. The drill: restore a copy of the paper's snapshot on d@e's
   account at boot, timed, with the host's readiness probe watching.
+- The alarm for the first fix owed is built (2026-12-08, `changes/2026-12-08-snapshot-currency-alarm.md`) and not deployed: until it has run on home and mailed, it is unproved. It names the computer and its tail, not the reason; the guest's refusal reason has no channel to the host (the guest reports no producer status on any route the relay carries), so the console is still where the reason is read. It does not make the paper's capture possible; the other two fixes owed stand.
 
 Fixes owed, in order: the host alerts when a computer's newest root is
 further from its tape head than the bound (or half of it), from tables it

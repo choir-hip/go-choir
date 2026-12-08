@@ -198,12 +198,18 @@ Each computer has one `state.db`. Writes go through the appender
 (`internal/computerevent/appender.go`): pin the payload on the host,
 stage local rows, compare-and-swap the head on corpusd, verify the receipt,
 finalize. If the projection head differs from the host head the append
-refuses. A snapshot producer ticks every 10 minutes; a snapshot is cut into
-4 MiB chunks, sealed and uploaded, and bounds a rebuild's replay to at
-most 720,000 tail events, only while its captures succeed. A capture streams
-the pages of one read transaction to the host and writes no copy of the store
-on the guest's disk (2026-12-08, built, not deployed); it needs 4 GiB free,
-not the store's size.
+refuses. A snapshot producer asks every 10 minutes whether one is due (a
+tail of 540,000 events, 7 days, or a replay estimate over 4 minutes); a
+snapshot is cut into 4 MiB chunks, sealed and uploaded, and bounds a
+rebuild's replay to at most 720,000 tail events, only while its captures
+succeed. A capture streams the pages of one read transaction to the host and
+writes no copy of the store on the guest's disk (2026-12-08, built, not
+deployed); it needs 4 GiB free, not the store's size. Until that deploys, a
+store over about half its volume can never be copied, and the paper's has not
+been since 2026-11-26. Snapshot currency is alarmed (2026-12-08): corpusd
+`/health` `snapshots_overdue` (tail over 630,000), `snapshots_unrecoverable`
+(over 720,000) and `snapshots_ahead`, and the unit
+`go-choir-snapshot-currency` fails on any of the three.
 
 Key paths: `internal/store/`, `internal/computerevent/`,
 `internal/snapshot/`, `internal/agentcore/snapshot_producer.go`,
@@ -464,10 +470,11 @@ Each is open. Both readings are given.
    `graph` Store B; [2] and current-architecture say Store B is deleted
    (`vector_store.go` still says it is the authority). Open: the names in
    use today.
-5. Checkpointing of the paper. [2] could not tell whether the paper
-   checkpoints automatically (`checkpoint_cadence.go` "compiles off" by its
-   own comment); [1] shows a checkpointd timer running. Open: the paper's
-   `computer_checkpoints` rows.
+5. Checkpointing of the paper. Closed 2026-12-08: the guest compiles the
+   cadence off and the host turns it on only for the drill computer and
+   `class:test` (`nix/choir-home.nix`), so the paper's zero
+   `computer_checkpoints` rows are the configuration. A checkpoint is not a
+   rebuild input; a snapshot is.
 6. Podcast worker. [4] says built, whether running unknown; [7] saw 0
    workers on Node B and says it runs only while a Mac session runs.
    Open: whether the Mac session runs now.
