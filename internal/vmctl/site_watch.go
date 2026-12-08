@@ -413,12 +413,18 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 // "unbound": nothing is done. The act is Mover.BindInPlace, which takes the
 // computer's lock (a move or refresh in flight is waited for, not raced),
 // reads the site again, and binds only at the epoch it read under the lock.
+// Fencing residual: the site's status carries no VM id, so the bound VM id is
+// the registry's, read under the computer's lock, and safety rests on that and
+// on BindSiteGuest's keys (the placement epoch, read FOR SHARE, and the
+// address's holder). The watch never writes a row for a computer whose row is
+// marked, moving, recovering or at home, and never while another act holds it.
 // A refused bind is asked again at the next look (a minute later), said once
 // for each reason. ok is false when there was nothing to do.
 func (w *SiteWatcher) bind(ctx context.Context, p placement.Placement, c MoveComputer, st EndpointStatus, actTimeout time.Duration) (SiteWatchAct, bool) {
 	m := w.Mover
 	act := SiteWatchAct{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch}
 	if st.Unknown || !st.Running || st.StartedAtMove != p.Epoch || st.GuestAddress == "" {
+		delete(w.bindErr, p.ComputerID)
 		return act, false
 	}
 	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -430,9 +436,13 @@ func (w *SiteWatcher) bind(ctx context.Context, p placement.Placement, c MoveCom
 			delete(w.bindErr, p.ComputerID)
 			return act, false
 		}
+		// A row for this computer at another epoch or VM id, or for a computer
+		// that no longer holds the address: BindSiteGuest decides (it refuses
+		// an address a live computer holds, and rewrites this computer's own).
 	case errors.Is(err, placement.ErrNotFound):
 	default:
-		m.logf("site watch: the binding of %s on %s cannot be read: %v", p.ComputerID, p.SiteID, err)
+		// Not read: not "unbound". Nothing is done; said once for each reason.
+		w.sayBind(p.ComputerID, "<3>", fmt.Sprintf("site watch: the binding of %s on %s cannot be read, nothing done: %v", p.ComputerID, p.SiteID, err))
 		return act, false
 	}
 	actx, acancel := context.WithTimeout(ctx, actTimeout)
@@ -444,17 +454,26 @@ func (w *SiteWatcher) bind(ctx context.Context, p placement.Placement, c MoveCom
 		act.Act = "bound"
 		m.logf("site watch: %s runs on %s at placement epoch %d with no address bound: bound it", p.ComputerID, p.SiteID, p.Epoch)
 	case errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrHomeDegraded) || errors.Is(err, ErrSiteNotRunning):
-		// Held by another act, or the row or the site moved on since the look:
-		// nothing was written; the next look decides.
+		// Held by another act, a move's mark is on the row, or the row or the
+		// site moved on since the look: nothing was written; the next look
+		// decides. Said once for each reason, so a no-op that does not clear
+		// is not silent.
 		act.Act, act.Err = "bind waits", err
+		w.sayBind(p.ComputerID, "", fmt.Sprintf("site watch: %s on %s runs with no address bound and the bind waits: %v", p.ComputerID, p.SiteID, err))
 	default:
 		act.Act, act.Err = "bind failed", err
-		if msg := err.Error(); w.bindErr[p.ComputerID] != msg {
-			w.bindErr[p.ComputerID] = msg
-			m.logf("<3>site watch: %s runs on %s with no address bound and the bind failed (tried again at the next look): %v", p.ComputerID, p.SiteID, err)
-		}
+		w.sayBind(p.ComputerID, "<3>", fmt.Sprintf("site watch: %s runs on %s with no address bound and the bind failed (tried again at the next look): %v", p.ComputerID, p.SiteID, err))
 	}
 	return act, true
+}
+
+// sayBind logs msg unless it is the last thing said about this computer's bind.
+func (w *SiteWatcher) sayBind(id, level, msg string) {
+	if w.bindErr[id] == msg {
+		return
+	}
+	w.bindErr[id] = msg
+	w.Mover.logf("%s%s", level, msg)
 }
 
 // refresh gives a running computer home's release when that would deliver
