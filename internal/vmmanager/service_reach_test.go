@@ -27,6 +27,7 @@ package vmmanager
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"testing"
@@ -241,19 +242,14 @@ mangle/CHOIR-SVC-<S>
   -m comment --comment go-choir-vm-<S> -j DROP
 `
 	got := f.reachSnapshot()
-	// The guest address of the fixture is a /30 whose network address prints as the masquerade's subnet.
-	got = strings.ReplaceAll(got, "-s <SG>/30 ! -d <SG>/30", "-s <SG>/30 ! -d <SG>/30")
-	norm := func(s string) string {
-		var out []string
-		for _, l := range strings.Split(s, "\n") {
-			if strings.Contains(l, "MASQUERADE") {
-				l = "  -s <NET>/30 ! -d <NET>/30 -m comment --comment go-choir-vm-<S> -j MASQUERADE"
-			}
-			out = append(out, l)
-		}
-		return strings.Join(out, "\n")
+	// The masquerade names the guest's /30 by its network address: pin it, for this tap only.
+	sg, _ := f.mgr.guestAndHostIP(f.hostPortOf(t))
+	_, subnet, err := net.ParseCIDR(sg + "/30")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if norm(got) != norm(want) {
+	want = strings.ReplaceAll(want, "-s <SG>/30 ! -d <SG>/30", "-s "+subnet.String()+" ! -d "+subnet.String())
+	if got != want {
 		t.Fatalf("compiled set:\n%s\nwant\n%s", got, want)
 	}
 	// Names with no dns: only the tcp ports, no udp rule anywhere.
@@ -306,26 +302,24 @@ func TestReachW1EachLayerAlone(t *testing.T) {
 		return f, f.answers()
 	}
 	tap := tapNameForVMID("service-probe")
-	t.Run("filter layer alone: the mangle jump deleted", func(t *testing.T) {
+	t.Run("filter layer alone: the whole mangle layer deleted", func(t *testing.T) {
 		f, before := base()
-		var jump string
+		// The whole mangle layer goes: the jump and the reply drop.
 		for _, r := range f.mangleChainRules("FORWARD") {
-			if strings.HasSuffix(r, "-j "+serviceChainName(tap)) {
-				jump = r
+			if strings.Contains(r, tap) {
+				if _, err := f.nf.run("iptables", append([]string{"-t", "mangle", "-D", "FORWARD"}, strings.Fields(r)...)...); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
-		if jump == "" {
-			t.Fatal("no jump")
-		}
-		if _, err := f.nf.run("iptables", append([]string{"-t", "mangle", "-D", "FORWARD"}, strings.Fields(jump)...)...); err != nil {
-			t.Fatal(err)
+		if len(f.mangleChainRules("FORWARD")) != 0 {
+			t.Fatalf("mangle FORWARD = %v", f.mangleChainRules("FORWARD"))
 		}
 		for i, a := range f.answers() {
-			// The unconditional-state mangle layer is gone, so only filter decides: the
-			// answers for every packet from or to the tap must equal the full policy's.
+			// Only the filter layer decides now: the answers must equal the full policy's.
 			if a != before[i] {
 				pk, _, _ := f.forwardBattery()
-				t.Errorf("without the jump %+v = %s, with it %s", pk[i], a, before[i])
+				t.Errorf("without the mangle layer %+v = %s, with it %s", pk[i], a, before[i])
 			}
 		}
 	})
@@ -542,6 +536,27 @@ func TestReachW1FailureAtEveryStep(t *testing.T) {
 	}
 }
 
+// The close that follows a failed install can fail too: that is said, not hidden.
+func TestReachW1ACloseThatAlsoFailsIsReported(t *testing.T) {
+	f := newReachFixture(t, workerReach)
+	tap := tapNameForVMID("service-probe")
+	g, _ := f.mgr.guestAndHostIP(9301)
+	n := 0
+	from := func(call string) bool {
+		if !reachCall(call, tap) {
+			return false
+		}
+		n++
+		return n >= 6 // the install fails at its sixth call and every call after fails too
+	}
+	f.ipt.fail = func(a []string) bool { return from(strings.Join(a, " ")) }
+	f.nf.fail = from
+	err := f.mgr.net().ensureServiceTapReach(tap, g, 8085, workerReach)
+	if err == nil || !strings.Contains(err.Error(), "total close") {
+		t.Fatalf("err = %v, want the failed total close named", err)
+	}
+}
+
 func TestReachW1FailedLaunchBootsNothing(t *testing.T) {
 	total := countReachCalls(t)
 	for k := 1; k <= total; k++ {
@@ -636,6 +651,9 @@ func TestReachW1InvalidAndMissingRecordsAreClosed(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		f.assertNoReachStands(name)
+		if in := f.serviceRulesIn("filter", "INPUT"); len(in) != 1 || !strings.HasSuffix(in[0], "-j DROP") {
+			t.Fatalf("%s: INPUT = %v, want the one total drop", name, in)
+		}
 		if v := f.reachVerdict(fakePacket{in: tap, src: g, dst: reachPublic, proto: "tcp", dport: "443"}); v != "DROP" {
 			t.Fatalf("%s: forwarded (%s)", name, v)
 		}
