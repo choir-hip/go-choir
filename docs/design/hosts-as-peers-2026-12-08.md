@@ -1,192 +1,199 @@
 # Hosts as peers: one writer, a second copy, and a number (2026-12-08)
 
-Standing: undecided | kind: wanted | settled-by: the owner's verdict on section 10 and the deployed proofs of steps 1 to 4 in section 8
+Standing: undecided | kind: wanted | settled-by: the owner's verdict on the decisions section and the deployed proofs of the route's first five steps
 
-Revision 2, after two design reviews and the owner's rulings in [the direction](owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md). Not yet reviewed in this form.
+Revision 3, after two rounds of design review and the owner's rulings in [the direction](owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md). The bucket's server key can delete objects but not old versions; versions are kept 30 days.
 
 
-**[V]** = I read it at the place cited. **[S1]** = the code-reading reviewer read it; I did not re-read. **[B]** = belief. Estimates are in agent time: each step is hours of building once the design is accepted.
+Read-only, at origin/main. **[V]** = I read it at the place cited. **[B]** = belief. Estimates are in agent time: each step is hours of building once the design is accepted.
 
 ## The recommendation
 
-**One mechanism, used everywhere: a writer, a second copy, and a number.** Every piece of state that matters is a *unit* (a folder of SQLite and files) with one writer host, a *follower* (another server holding a live copy) and an *epoch* (a number that only rises). A write is acknowledged only when the follower has it. The follower refuses anything sent under a lower epoch. To fail over, a person promotes the follower, which raises the epoch. No clock, no vote, no consensus system, no leader.
+**One mechanism, used everywhere: a log of records, copied down a chain of servers, with a number that only rises.**
 
-Three kinds of thing use it:
+- A **unit** is one thing's durable state: a computer, sign-in and mail, or a corpus. Its truth is an append-only **log** of records, each naming the digest (fingerprint) of the one before. SQLite files are **projections**: tables built by applying the log. They are never copied between servers.
+- One server is the unit's **writer**. The others are **followers** in a fixed order. A write is **acknowledged** (promised to the caller) only when the last follower has it on disk.
+- The **epoch** is a signed record saying who the writer is. To fail over, a person **promotes** a follower: a new epoch record is issued and every server refuses the old writer from then on.
 
-1. **Each computer's unit**: a current snapshot plus the tape after it. The full tape is cold, in S3.
-2. **One identity unit**: sign-in, mail and the rotating provider token. This is all that is left of home: 1 to 2 GiB.
-3. **The corpus**: the captured world, in four parts, none of them a computer's state.
+No clock decides safety. No vote, no consensus system, no leader, no copying of live database files.
 
-Published stories become signed records any server can serve.
+Servers are configured alike (owner ruling). Each runs every service. What differs is data: which units a server writes.
 
-**The paper first.** It has had no snapshot for eleven days and a lost disk would be refused today [V] `docs/problems/the-paper-has-had-no-snapshot-since-november-and-a-lost-disk-would-be-refused-2026-12-08.md`. Steps 1 and 2 fix that before any host work.
+**Order of work:** the paper gets a snapshot now (being built). Then the smallest slice of the mechanism is built and tested with no VM (section 7). Then ordinary computers are copied. The paper is replicated only after its store is cut down.
 
-## 1. Today → after, for each noun
+## 1. The mechanism
 
-| Noun | Today | After |
+**Topology.** Two servers: writer → one follower. Three: a chain, writer → f1 → f2; f1 forwards before answering, and the acknowledgement comes from the end. Each copy is a prefix of the one before it, so "which copy is promoted" has one answer. Two followers acknowledging separately would need a vote; rejected.
+
+**Promotion by containment, never length.** Copies exchange (sequence, chain digest). A copy may be promoted only if every other reachable copy's log is a prefix of it. If neither contains the other, refuse and call a person.
+
+**The epoch record.** `{unit, epoch, writer, the sequence and digest it starts from}`, signed. Every server, the front door and the gateway verify it and refuse writes, model calls and publishes under an older one, as the gateway does for a stale epoch today [V] `internal/placement/fence.go:9-15`.
+
+**Who signs it.** The reviewer proposed the offline root key. That puts the root device in a person's hand at every failure. **Position: three keys.**
+
+| Key | Held by | Signs |
 | --- | --- | --- |
-| Host | home does everything; a site runs VMs on home's orders | every server runs computers, the tape service, a gateway and the front door |
-| Computer's working copy | disk image on its host; snapshot chunks, tape, heads and receipts on home | image, newest snapshots, tape tail, head and receipts in its unit on its host; a follower copy on another server |
-| Full tape | 141.6 GiB hot on home | cold in S3 through restic; servers keep the tail only |
-| Append | a serializable PostgreSQL transaction in corpusd on home [V] `internal/platform/computer_events.go:267-271` | a SQLite transaction in the unit, on the host that runs the computer (section 2) |
-| Signer | one central key signs every head receipt [V] same file `:320` | a key per host, certified by a platform root (owner ruling) |
-| Receipts | 29 GiB in PostgreSQL; the replay index [V] `internal/platform/receipt_compaction.go:3-7` | compact rows for the tail in the unit; older ones sealed and cold |
-| Epoch | a row in home's database, read inside the append [V] `computer_events.go:276-289` | held in the unit and on the follower; the directory is a cache of hosts' claims |
-| Owner acts | a log on home, consumed inside the append [V] `internal/platform/owner_acts.go:312-317` | a signed message delivered into the unit |
-| Identity, mail, token | SQLite files on home | the identity unit: one writer, followers on the other servers |
-| Published graph | rows in one database, one writer | signed immutable records; each server builds its own tables from them |
-| Corpus | one pool of bodies by hash, readable by any guest [V] `internal/platform/captures.go:170-172`; rows and vectors in the graph database; no custodian [S1] | four parts, four custodians, one pool per scope (section 4) |
-| The paper's store | one 82 GiB `state.db`, growing 2 GiB a day | a small live core plus closed daily files that go cold |
-| Cold store | a nightly backup whose password lives on one host | S3 through restic, client-side encrypted; password and escrow key held in more than one place |
-| Front door | one server | all three; one public name |
+| root | the owner, offline | certificates for servers and for the promotion key; nothing else |
+| promotion key | the identity unit's writer, and the owner | epoch records |
+| tape key (`platform-control`) | every server | head receipts |
 
-## 2. The append path, from the real one
+A computer's promotion is a record written into the identity unit's own log, so promotions are ordered by one log and a cut-off server cannot issue one (its write is never acknowledged). If the lost server was the identity writer, the owner first promotes the identity unit with their own copy of the key, then the rest. One person, two commands, no root device. A stolen promotion key is revoked by the root.
 
-**What the transaction does today** [V] `computer_events.go:222-345`: takes a per-computer lock and the tombstone gate; validates the pins; returns the old receipt on a retry; then in one serializable transaction reads the placement epoch, reads the head, runs the reducer, admits an owner act for `effect_accepted`, signs the head receipt, swaps the head, inserts the receipt, and joins a lifecycle receipt.
+**A cut-off writer.** Three rules:
+1. Everything it shows is stamped "epoch N, last acknowledged sequence S".
+2. The disk image is fenced: promotion starts a new image generation; the old server's VM is stopped, and its uploads under the old generation are refused.
+3. **Effects wait for the acknowledgement.** Effects leave a computer through three doors today: the gateway (model calls, search, fetch, spend) [V] `internal/siterelay/routes.go:71-78`, the publish route [V] same file `:61-63`, and mail. The computer first appends an intent record carrying an idempotency key; only when that is acknowledged does the door act, and it checks the epoch. A replay re-drives with the same key, so nothing is sent twice. Cost: one append round trip per effect, milliseconds [B, round trip unmeasured], against model calls that take seconds.
 
-**After: the same steps as one SQLite transaction in the unit's `unit.db`,** run by the tape service on the computer's host. SQLite allows one writer per file, so it is serializable by construction.
+**Two servers, follower down.** Appends continue and are acknowledged as **unprotected** (this disk only). The computer and the operator page show it. Mail sends, publishes and spending grants are refused unless the owner overrides with a recorded act; model calls continue. **Re-attachment:** a returning follower with the same epoch and a log that is a prefix of the writer's is sent the missing range; both check the chain digest before it acknowledges. If it is not a prefix, it is wiped and reseeded. A returning server holding a *higher* epoch was promoted meanwhile: its line wins; the old writer's unprotected tail is discarded.
 
-| Check | Where its data lives after | How the host learns it |
-| --- | --- | --- |
-| epoch | `unit.db`, and the follower's copy | it changes only by promotion or a planned handoff, both written into the unit |
-| tombstone (computer deleted) | `unit.db` | account deletion is an owner act (below) |
-| owner act | an `owner_acts` table in `unit.db` | the identity unit, where the owner is signed in, signs the act with the owner-act key; the front door delivers it to the computer's host; the host verifies and stores it; the append marks it consumed in the same transaction |
-| lifecycle receipt (start, stop, restart) | `unit.db` | the host's own vmctl writes it; it is already local to the host that runs the VM |
-| idempotency and replay | compact receipt rows in `unit.db` | local |
+## 2. What is shipped: records, not database files
 
-**Who signs.** Each host has its own tape key. A platform root key signs a certificate for it: host, public key, first valid sequence, status. A unit carries the certificates of every host that ever signed for it, so its receipts verify anywhere, offline. Rotation is a new certificate; revocation is a root-signed record with a first invalid point. The per-computer key history table already has this shape [V] `computer_events.go:55-72`. The receipt's fields do not change; a guest verifies them with an exact count [V] same file `:315-319`.
+Revision 2 shipped SQLite's write-ahead log. **Dropped.** A follower that opens such a copy changes it, and the writer's checkpoints rewrite pages the follower never sees.
 
-**What a receipt becomes.** Two thirds of the 1.5 KB body respells the row's own columns, and a lossless compact form exists [V] `receipt_compaction.go:7-11`. The unit stores the compact form for the tail. When a segment is sealed its receipts are written beside it and go cold with it. A snapshot's head receipt vouches for the chain before it.
+**A computer's unit** ships what it already fsyncs: tape records (event, payload, pin receipt [V] `internal/tapestore/format.go:33-37`), head receipts and chunks. The follower's `unit.db` is an index built from them. The computer's `state.db` is not on the follower; it is rebuilt from a snapshot plus the tail at promotion.
 
-**The acknowledgement contract.**
+**The identity unit has no log today. It gets one.** In plain words: every change to sign-in or mail becomes "write a record, wait for the acknowledgement, then apply it to SQLite". The record is the committed transaction: its statements and values, chained by digest, taken at one point where transactions commit, not at each call site. Each server applies the same records to its own `auth.db` and `mail.db`. **SQLite stays SQLite** for every read and for the file format; what changes is that the file is no longer the truth, the log is. Mail bodies travel as chunks. A test refuses statements whose result depends on the clock or chance.
 
-1. The host fsyncs the event and commits the unit transaction.
-2. It sends the event, its receipt row and **every chunk the event references** to the follower.
-3. The follower refuses if the sender's epoch is below the one it holds. Otherwise it fsyncs and answers.
-4. Only then is the append acknowledged to the computer.
+The alternative is LiteFS, which copies SQLite synchronously. It needs a special file mount and its own primary election in the sign-in path. Rejected: a second mechanism where one will do.
 
-Promotion raises the epoch on the follower's copy. From that instant the old host can never be acknowledged again, so anything it writes afterwards was never promised to anyone. Safety rests on what the follower holds, not on time. If the follower cannot be reached, appends wait while a new follower is seeded from snapshot plus tail. Appends are batched per fsync, so the cost is one round trip between servers per batch; the busiest computer makes about two a second [V] `docs/problems/tape-append-receipts-are-two-thirds-of-the-control-database-2026-12-06.md:24-26`.
+## 3. Keys and receipts
 
-## 3. The working copy: snapshot plus tail
+**Read now, not deferred:** the guest accepts exactly one tape key id; any other is refused [V] `internal/selfdev/credentials.go:836-847`. The host side already resolves several keys, each valid for a range of sequences [V] `internal/platform/control_keys.go:33-71`. So per-server tape keys would break every running guest. **Position: all servers share the one tape key** (owner ruling: it may live on every host; servers alike). No guest change at the append move. The guest learns a key set only before a personal machine may write.
 
-**What exists** [V] `internal/snapshot/snapshot.go:8-31`: the guest reads every page of `state.db` in one read transaction into a scratch copy on its own disk, then cuts the copy into 4 MiB chunks, seals and uploads them. Sealing is deterministic, so unchanged page ranges are not uploaded again. The scratch copy is what broke the paper: a store over half its volume can never be copied.
+**Revocation.** A receipt is valid if its key was valid at its sequence and no revocation with an earlier point exists. The key list carries a version; a receipt names the lowest list version it may be checked against, so an old list cannot revive a key. Receipts between a suspected compromise and the revocation are marked **suspect**; checkpoints, owner acts and publications in that window need a second signature. Keys retired before the oldest hot receipt go cold with their segments.
 
-**The snapshot that does not need a second copy.** A second record format already exists: a running digest over the pages in order, taken while streaming [V] `snapshot.go:77-80, 149-156`. Only its reader has landed [V] `docs/system-map.md` section 3. Finish the writer: stream pages from the read transaction straight to the sealer and uploader. The transaction stays open for the upload, about 4 minutes at 51 GiB against 7 for the copy [V] `docs/system-map.md` section 3.
+The append transaction, its checks and the compact receipt are as in revision 2, from the real code [V] `internal/platform/computer_events.go:222-345`.
 
-**Truly incremental.** Closed daily partition files are never rewritten, so their chunks are identical in every snapshot [V] `internal/store/telemetry_partition.go:3-11`. Today only tool results are partitioned [V] same file, "Classes". Section 4 moves the rest of the closed history there.
+## 4. Snapshot plus tail
 
-**Cadence as a guarantee.** Rule per computer: newest verified snapshot within 270,000 events and 7 days of the head. The host holds both numbers and alarms at the rule; past 540,000 the computer is marked *not durable* on the operator page. "Verified" means a rebuild was run from it on the other server and the page digest matched. Restore finds the snapshot from the unit's root pointer, not by scanning the tape from zero [V] problem record, "What a lost disk costs".
+- The snapshot's head sequence is read as the first statement **inside** the read transaction [V] `internal/snapshot/snapshot.go:8-10, 424-426`. No gap or duplicate on restore.
+- Closed partition files are each read in their own short transaction [V] same file `:22-23`. Only the live core needs the long one.
+- **Constraint on the streaming writer:** it keeps today's chunk and root format, so reverting it loses nothing.
+- **The paper can have a snapshot now.** The log that grows while the read is held is megabytes. Home has 175 GiB free for about 55 GiB of new chunks.
+- The guarantee: newest verified snapshot within 270,000 events and 7 days of the head; alarm at that; *not durable* past 540,000.
+- Loss: no acknowledged event. Rebuild: 15 to 40 minutes at the bound; zero tail on a planned move.
 
-**Where they go.** Snapshot chunks and the tail: to the follower under the contract above, and to S3 through restic on a loop. Segments older than the older kept snapshot are removed from the servers only after restic confirms them.
+## 5. The paper and the corpus
 
-**Bound on loss.** Acknowledged events: none. File changes not yet referenced by an event: up to two minutes [V] `docs/computer-ontology.md:175-176`. **Bound on rebuild time:** the tail at 113 to 298 events a second; 270,000 events is 15 to 40 minutes. A planned move takes a snapshot at the stop, so its tail is zero.
+**Cut A first:** the paper's store is "mostly the machinery's own log" [V] `docs/changes.md:615`. Closed run memory, event bodies, commands and settled records move to daily partition files, which exist today for tool results only [V] `internal/store/telemetry_partition.go:3-11`. The paper is replicated after this, not before.
 
-## 4. The paper as a pattern
+**The corpus is units too.** One capture unit per scope (the public corpus; each organisation's): writer, followers, epoch. A capture is a record; its body is a chunk; rows, text index and vectors are projections each server builds. No database with standbys. Copies follow the chain, so every server holds every public body: 53.2 GiB each.
 
-**What the 82 GiB holds.** Measured at 49.7 GiB on 2026-11-23: object bodies 15.7 GiB (events 3.6, Texture revisions 1.8, lifecycle commands 1.7, source references 1.6, records between desks 1.3, runs 1.2), run memory 7.3, headers 5.6, and about 20 GiB of index and page overhead for 8 million small objects. "The store is mostly the machinery's own log" [V] `docs/changes.md:615`. The captured world is already outside it: bodies in the host pool, rows and vectors in the graph database. So the store is not a corpus. It is an editor that never closes its books.
+**Private scopes.** Each scope has its own pool, its own file naming key and its own **encryption key, kept in the identity unit**. A grant to read is a grant of the key; revoking is rotating it. The price: the same document held by two scopes is stored twice. The public pool is unaffected; the cost is each private scope's own bytes [B, not sized].
 
-**Cut A, inside the computer: live core and closed history.** The core is current stories, open work, schedules and settings. Run memory, event bodies, commands and settled records move to daily partition files once closed. They are snapshotted once, then go cold with the tape. Nothing is lost: the store is a projection of the tape. Target [B]: a core under 10 GiB.
+**Published records.**
+- A retraction names the hash of the version it retracts and is applied even if it arrives first.
+- A server does not announce a story's newest version until it holds the whole chain.
+- Scores are computed by a scorer with a version number; only a human action is a new signed record.
 
-**Cut B, outside the computer: the corpus, four parts.**
-
-| Part | What | Custodian | Copies |
-| --- | --- | --- | --- |
-| Bodies | immutable files by hash | the body store, a host service; registered as a system custodian, which the custody code allows [V] `internal/objectgraph/custody.go:47-50` | two servers and S3 |
-| Rows | capture records, sources, labels | the capture service: one writer database with standbys | three |
-| Index and vectors | derived from rows and bodies | the index builder; the text index is rebuilt per host, vectors travel with the rows | with the rows |
-| Scope and grants | who may read which corpus | the identity unit | with it |
-
-The paper's desks are clients of the capture service. The paper can move without the corpus, and the corpus can fail over without the paper. This is new: no custodian of captures exists today [S1]. It is a stated exception to "one CAS per computer for owner bytes" [V] `docs/choir-doctrine.md:477-478`: captures are world bytes.
-
-**An organisation's paper** is the same: an editor, its own corpus, its own edition, on its own servers [V] `docs/roadmap-2026-10-31.md:90-95`. **Each scope has its own pool, and file names are keyed per scope**, so the same document has different names in two pools and nobody can test whether a private document exists. Reads flow down by grant. The only way up is the publish act.
-
-**The published graph as signed records.** A published version is already an immutable payload, chained by the previous manifest's hash and signed [V] `internal/platform/publication_versions.go:13-17, 61-67`. Today it is stored as rows by one writer. After: the record is a file, signed by the publishing host's key, copied to every server; each server builds its own tables (front, entities, related, search) from the records. A retraction is a new record. Scores and verdicts become records or derived tables. One writer per story remains: its computer, fenced by its epoch.
-
-## 5. The smallest single place
-
-The identity unit: `auth.db`, mail, and the rotating provider token. SQLite stays SQLite; its write-ahead log is sent to the followers under the same contract. Minting or revoking a session, accepting a mail and refreshing the token are writes: no acknowledgement from a follower, no write. A cut-off old writer can still check existing sessions but cannot mint, accept or refresh. With three servers there are two followers and one acknowledgement is enough. **Promotion is a person's command on a follower**; it refuses unless it can see the other follower and takes the longer log. The token is refreshed only after an "about to refresh" record is acknowledged, so the follower always holds a usable token; a crash between the provider's answer and the commit is the one case that needs the owner to sign in again.
+Versions are already immutable, chained and signed [V] `internal/platform/publication_versions.go:13-17, 61-67`.
 
 ## 6. A person's own machine
 
-Another realization of the same computer (owner ruling). It is the writer and a server is its follower, under the same contract. It holds its computer's key and nothing else: no other unit, no provider credential, no signing key but its own, certified for that one computer. Credits are paid for hours it served as writer, proved by the follower's acknowledgements, capped at the server cost avoided. Holding a backup earns none.
+Another realization of the same computer (owner ruling). It is the writer; servers follow. Offline, the default is **pause, which freezes the VM**, not only the tape. It holds its computer's key and a tape key certified for that computer only. Credits are for hours served as writer, proved by the followers' acknowledgements.
 
-## 7. Bytes
+## 7. The smallest slice, built first
 
-| | Size | Copies | Total |
-| --- | --- | --- | --- |
-| ordinary units (29) | up to 2 GiB each [B] | 2 | 120 GiB |
-| the paper, until Cut A | 82 GiB store plus its snapshot chunks | 2 | about 330 GiB [B] |
-| corpus bodies | 53.2 | 2 | 106 |
-| corpus rows, vectors, published tables | 21.7 | 3 | 65 |
-| identity unit | 1 to 2 | 3 | 5 |
-| cold, S3 | 141.6 tape now, plus backups | 1 | grows with the paper |
+**Package `internal/unitlog`; binary `cmd/unitlog-drill`.** No VM, no database, no guest. Two processes on one machine through a proxy that can cut the link; then the same binaries on the two servers; a third process tests the chain.
+
+**On disk, per unit:** tapestore segments (the existing record format and fsync rules), plus a `head` file `{epoch, seq, chain}` replaced by rename, plus `epoch.rec`, plus `chunks/<digest>`. `chain(n) = SHA-256(chain(n-1), seq, item digests)`.
+
+**Wire:** length-prefixed frames on one TCP connection; a JSON header, then bodies.
+
+| Message | Fields |
+| --- | --- |
+| `HELLO` | unit, epoch record, seq, chain |
+| `HELLO_OK` | epoch, seq, chain |
+| `CHUNK` | unit, digest, bytes |
+| `APPEND` | unit, epoch, seq, prev chain, items `[{ns, digest, len}]`, chunk refs, bodies |
+| `ACK` | unit, epoch, seq, chain, signature |
+| `REFUSE` | code: `lower_epoch`, `bad_epoch_record`, `gap`, `prefix_mismatch`, `bad_digest`, `missing_chunk`, `unknown_unit`; with the follower's epoch record |
+| `FETCH` | unit, from seq, to seq |
+| `EPOCH` | an epoch record |
+
+**The follower's checks, in order:** (1) the unit is known; (2) the epoch record's signature verifies; a lower epoch than held is refused; a higher one is stored; (3) `seq` is last + 1; an equal earlier seq with the same chain is acknowledged again; a different chain is `prefix_mismatch`; a later one is `gap`; (4) prev chain equals its own; (5) each body hashes to its digest; (6) every referenced chunk is held; (7) in a chain, forward and wait for the next `ACK`; (8) write, fsync the segment, replace `head`, fsync; (9) `ACK`.
+
+**The writer:** `Append` returns `protected` only after the `ACK`. With no follower it returns `unprotected` only if the unit is in two-server mode, and `EffectAllowed()` is then false unless an override record exists.
+
+**Promotion:** `promote <unit>` on a follower takes a signed epoch record for epoch + 1 starting at its own (seq, chain); it first asks every reachable copy for (seq, chain) and refuses unless each is a prefix of its own. It then sends `EPOCH` to all.
+
+**Re-attachment:** on `HELLO`, the writer compares the follower's (seq, chain) with its own chain at that seq. Equal: it sends the range after it. Unequal: the follower is wiped and reseeded. If the other side shows a higher epoch, the writer stops and becomes the one reseeded.
+
+**Tests, written first:**
+1. Link cut mid-append: every `protected` append is on the follower; the cut one was not reported `protected`.
+2. After promotion, the old writer's next append gets `lower_epoch`.
+3. A follower sent seq + 2 answers `gap` and writes nothing.
+4. Two logs of equal length that differ: promotion refused.
+5. A longer log with a different prefix: promotion refused.
+6. An append naming a chunk the follower lacks: `missing_chunk`.
+7. Two-server mode, follower down: `unprotected`, shown; `EffectAllowed()` false; true after an override.
+8. Re-attachment with a prefix: range replayed, chains equal.
+9. Re-attachment after a promotion: old writer's tail discarded, reseeded.
+10. Chain of three: the middle process is killed; nothing is `protected` without the end.
+11. Follower killed between segment fsync and `head`: it restarts, repairs, and acknowledges the resend.
+12. A forged epoch record: `bad_epoch_record`.
 
 ## 8. The route
 
 | # | Step | Class | Deployed proof | Rollback |
 | --- | --- | --- | --- | --- |
-| 1 | Snapshot alarm; with it publish, disk and replication alarms and a prober outside the servers | yellow | it fires for the paper today | revert |
-| 2 | Streaming snapshot (the page-digest writer). Drill computer, then the owner's, then the paper. Read the host's free disk first | red | a new root for the paper within 540,000 events; the alarm clears | revert; old snapshots still read |
-| 3 | Per computer: snapshot chunks, roots, tail and its database rows to the second server and to S3 by restic; password and escrow key in two places | orange | digests match on both; `restic check`; lag shown | stop it, delete the copies |
-| 4 | Rebuild the drill computer and the owner's on the other server from snapshot plus tail; then a copy of the paper's store on the drill account | yellow | page digest matches; timed | delete the scratch computers |
-| 5 | The append path moves: tape service per host, `unit.db`, host keys under the root, the contract | red, two seats | a lower epoch refused by the follower; a host killed mid-append and nothing acknowledged is missing | head written back to the database row, kept in shadow one release |
-| 6 | Promote a follower (drill computer) | red | it serves from the other server | start it on the old host |
-| 7 | Cut A, then per-scope pools and the capture service, then publication records | red | the paper's core size; a private hash not findable in the public pool; a server serving stories from records alone | per cut |
-| 8 | The identity unit | red | a cut-off writer cannot mint a session | file back in place |
-| 9 | Third server: second followers, reseeding, certificates by DNS challenge, deploys one server at a time | red | one server off; nothing acknowledged lost | remove it |
-| 10 | A person's machine | red | a handoff there and back | hand back |
+| 1 | Snapshot alarm, with publish, disk and copy alarms (being built) | yellow | fires for the paper | revert |
+| 2 | Streaming snapshot (being built): drill computer, the owner's, then the paper | red | a new root for the paper | revert; format unchanged |
+| 3 | The slice, section 7 | yellow | the twelve tests on the two servers | delete it |
+| 4 | Ordinary computers: snapshot chunks, tail and receipts to the other server over the slice's protocol, after the fact, not yet gating appends; everything, the paper included, to S3 by restic | orange | chains equal on both; `restic check` | stop, delete copies |
+| 5 | Rebuild the drill computer and the owner's on the other server; then a paper-sized store on the drill account | yellow | page digest matches, timed | delete the scratch computers |
+| 6 | Cut A | red | the paper's core size; its snapshot time | partitions folded back by replay |
+| 7 | The append path moves; effects gated; the paper replicated | red, two seats | tests 1, 2 and 7 against real computers | see below |
+| 8 | Promote a follower (drill computer) | red | it serves from the other server | promote back |
+| 9 | The identity unit's log | red | a cut-off writer cannot mint a session; projections equal on both | old write path, files in place |
+| 10 | Capture units per scope; published records | red | a private body unreadable without its key; stories served from records alone | per part |
+| 11 | Third server: chains of three, certificates by DNS challenge, deploys one server at a time | red | one server off, nothing acknowledged lost | remove it |
+| 12 | A person's machine | red | a handoff there and back | hand back |
 
-Steps 1 to 4 need two servers and can start today. **Retired:** `internal/stateship`, the state-move program, the planned home switch. About 12 relay rows go at step 5; credentials, escrow, checkpoints and certificates stay until step 8 [S1].
+**Step 7's rollback, honestly.** Once a computer's appends are acknowledged by a follower, the old central row is behind. Going back means importing the follower's acknowledged log into the central database with a tool built and tested before the step, then re-enrolling. The shadow row covers only the hours before the first acknowledgement. Each computer crosses in ring order, drill first.
 
-## 9. The reviews' blocking points
+**The front door** sends writes only to a server that shows the current epoch record and a reachable follower. **Retired:** `internal/stateship`, the state-move program, the planned home switch.
 
-| Point | Answer |
-| --- | --- |
-| Seat 1: section 2 rested on false claims about the append | **Adopted.** Section 2 is rebuilt from the real transaction |
-| Seat 1: receipts are the replay index, not in the segment | **Adopted** |
-| Seat 1: the folder lock is one machine only; a timed grant weakens the fence | **Adopted.** The follower is the fence |
-| Seat 1: stateship cannot ship per computer | **Adopted.** Retired |
-| Seat 1: the sha256 tree is part per computer, part shared | **Adopted.** Chunks and snapshots go with units; graph bodies and loose payloads with the records |
-| Seat 1: no custodian of captures exists | **Adopted.** Stated as new |
-| Seat 1: snapshot currency not guaranteed or alarmed | **Adopted.** Steps 1 and 2 |
-| Seat 1: about 12 relay rows go, not 22 | **Adopted** |
-| Seat 1: a live SQLite file must not be copied as a file | **Adopted.** Log frames under the contract |
-| Seat 1: keep the personal machine a follower until the ontology says otherwise | **Rejected.** The owner ruled it another realization |
-| Seat 2: safety on data, not time; no hand-rolled vote | **Adopted.** No lease, no vote, no observer |
-| Seat 2: the leader is home renamed | **Adopted.** No leader; one identity unit |
-| Seat 2: `auth.db` and mail split-brain | **Adopted.** Section 5 |
-| Seat 2: the token needs a human | **Adopted in part.** One narrow crash case remains |
-| Seat 2: identity as a journal in PostgreSQL | **Rejected.** SQLite stays SQLite; the contract gives the fence |
-| Seat 2: the acknowledgement contract and the chunk ordering | **Adopted.** Section 2 |
-| Seat 2: the corpus is four things; per-scope pools | **Adopted.** Section 4 |
-| Seat 2: cold tier, key custody, byte budget | **Adopted.** S3 by restic; step 3; section 7 |
-| Seat 2: first step is a snapshot drill, not a tape copy | **Adopted.** Steps 1 to 4 |
-| Seat 2: credits are gameable | **Adopted.** Paid for writer hours only |
-| Seat 2: edge, deploys, alarms missing | **Adopted in outline**, steps 1 and 9 |
-| Seat 2: adopt Patroni or etcd for automatic promotion | **Rejected for now.** A person promotes |
+## 9. What the owner would notice
 
-## 10. Decisions for the owner
+| Stage | A person using their computer | The paper's readers | One server lost |
+| --- | --- | --- | --- |
+| Today | nothing | nothing | if home: everything stops; the paper could not be rebuilt |
+| After steps 1 to 5 | nothing | nothing | the paper and each computer can be rebuilt from S3 or the other server, by hand, in under an hour each; up to a day of the paper could be lost |
+| After 6 to 8 | each action is a few milliseconds slower; a banner when their computer is "unprotected" | nothing | a person promotes; computers return in minutes; nothing acknowledged is lost. With only two servers the survivors run unprotected: mail and publishing wait for the owner's override |
+| After 9 and 10 | sign-in continues after a promotion; no sign-in again except in one rare token case | stories load from any server; a retraction reaches every server | sign-in, mail and reading survive |
+| After 11 | no banner in a single outage | nothing | nothing waits for an override; one command restores full protection |
+| After 12 | may run their computer at home and earn credits; it freezes when offline | nothing | their machine lost: a server takes over from the last acknowledged record |
+
+## 10. Rejected, and why
+
+- **The offline root signs every promotion** (seat 2). A person would need the device at every failure. The promotion key does this; the root certifies it.
+- **A tape key per server now** (revision 2, seat 2). The guest accepts one key id. Deferred to step 12.
+- **Write-ahead-log shipping and LiteFS.** Section 2.
+- **"The host has no room for the paper's snapshot"** (seat 2). 175 GiB free against 55. Adopted for replication: after Cut A.
+- **Splitting the cold-store password by default** (seat 2). Offered, section 11.
+- **Patroni or etcd; a personal machine as follower only; identity in PostgreSQL.** As in revision 2.
+
+Every other point of the three reviews is adopted in the text above.
+
+## 11. Decisions for the owner
 
 | Decision | Default |
 | --- | --- |
-| No second copy reachable and nowhere to seed one (the two-server weeks): wait, or run on one copy with that shown | run on one copy, shown, until the third server; then wait |
-| A personal computer's own web captures: public pool as today, or private until cited in a publication | private until cited |
-| Where the platform root key lives | with the owner, offline; used when a host is enrolled |
-| Escrow key and restic password: how many places | all three servers and the owner |
-| A person's machine offline: pause, or work on with those events marked local-only | pause |
+| The cold store's password and the escrow key are held by the owner and both servers, as today. Anyone who takes over a server can read every computer's history in S3. Keep, or split so that no single server can | keep until an organisation's scope exists; split then |
+| While there are two servers and one is down: which acts need the owner's override | mail and spending wait; the paper's publishing gets a standing override, recorded once |
+| A person's own web captures: public pool as today, or private until cited | private until cited |
+| The promotion key on the identity writer and with the owner; the root offline | as stated |
 | Edge: health-checked DNS or a floating address | health-checked DNS, one name |
 
-The owner said "AWS CLI" for S3; the brief says restic. I took restic to S3, because it encrypts before upload.
-
-## 11. Not determined
+## 12. Not determined
 
 | Unknown | What settles it |
 | --- | --- |
-| Whether the host has room for the paper's new snapshot chunks | read free disk before step 2 |
-| Whether a guest accepts receipts from several signer keys | read the guest verifier before step 5 |
-| The store's composition at 82 GiB | rerun the store reading |
-| The published share of the 21.7 GiB graph | counts by kind and owner |
+| Whether the bucket key can delete: a taken-over server could then destroy the cold store | read the key's policy; turn on versioning |
+| Round trip between the servers | step 3 measures it |
+| How many places commit a transaction in the sign-in and mail code | count before step 9 |
+| The store's composition at 82 GiB; the published share of the graph | rerun the store reading; counts by kind |
 | Whether cold tape events need corpus bodies to replay | read the replay of capture events |
-| Round trip time between the servers | measure |
-| Share of model calls that need the rotating token | one day of the gateway log |
-| Whether streaming holds the read transaction acceptably at 82 GiB | step 2 on the drill copy |
+| Share of model calls on the rotating token | one day of the gateway log |
+| The size of what private scopes will store twice | first organisation |
