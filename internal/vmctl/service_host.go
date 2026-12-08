@@ -677,6 +677,7 @@ func (h *HostController) settleFailedBoot(svch ServiceHost, id, vmID, name strin
 		log.Printf("vmctl: host %s: service %s failed to boot and cannot be proven down (%v): its record stays starting", h.siteLabel(), clipID(name), err)
 		return sc.Refuse(sc.CodeStarting, "%s; the process could NOT be proven down (%v): the record stays starting, unproven", cause, err)
 	}
+	svch.RemoveServiceSecretsDisk(vmID) // proven down: no disk of a failed boot outlives it (W2)
 	h.finishService(id, vmID, starting, sc.PhaseStopped, "")
 	return sc.Refuse(sc.CodeBootFailed, "%s", cause)
 }

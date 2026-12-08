@@ -8,7 +8,7 @@ package vmmanager
 // VM_MKFS_EXT4_BIN), loop-mounts it read-only and checks the label, that exactly
 // the named files are there, owner root, mode 0400, the root directory's mode,
 // and that the mount refuses a write. Without the variable it does nothing: it
-// needs root, a loop device and mkfs.ext4, which the Mac lacks.
+// needs root, a loop device, mkfs.ext4, blkid and setpriv, which the Mac lacks.
 
 import (
 	"os"
@@ -70,7 +70,28 @@ func TestW2RealMkfsDisk(t *testing.T) {
 		}
 	}
 	rootInfo, _ := os.Stat(mnt)
-	t.Logf("root directory mode of the image: %v (the guest mounts it under a 0700 mount point; the files are 0400)", rootInfo.Mode().Perm())
+	rst := rootInfo.Sys().(*syscall.Stat_t)
+	// The decision: the image's root is 0700 root (what the staging directory is),
+	// and the guest's health responder runs as root (nix/service-guest.nix, E12), so
+	// the two agree; a non-root user can read nothing.
+	if rootInfo.Mode().Perm() != 0o700 || rst.Uid != 0 || rst.Gid != 0 {
+		t.Errorf("root directory of the image: mode %v uid %d gid %d, want 0700 root", rootInfo.Mode().Perm(), rst.Uid, rst.Gid)
+	}
+	for _, n := range names {
+		p := filepath.Join(mnt, n)
+		if out, err := exec.Command("cat", p).CombinedOutput(); err != nil || !strings.Contains(string(out), w2Canary) {
+			t.Errorf("root cannot read %s: %v", n, err)
+		}
+		for _, who := range [][]string{{"--reuid=65534", "--regid=65534", "--clear-groups"}} {
+			args := append(append([]string{}, who...), "cat", p)
+			if out, err := exec.Command("setpriv", args...).CombinedOutput(); err == nil || strings.Contains(string(out), w2Canary) {
+				t.Errorf("a non-root user read %s (err %v)", n, err)
+			}
+		}
+	}
+	if out, err := exec.Command("setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "ls", mnt).CombinedOutput(); err == nil {
+		t.Errorf("a non-root user listed the secrets root: %s", out)
+	}
 	if err := os.WriteFile(filepath.Join(mnt, "new"), []byte("x"), 0o600); err == nil {
 		t.Fatal("the read-only mount accepted a write")
 	}
