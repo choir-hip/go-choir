@@ -192,13 +192,14 @@ func TestStartServiceBesideEveryNonServiceForm(t *testing.T) {
 	}
 }
 
-// A claimed record that carries a reach (no stored record can: Validate refuses
-// it, so the claim is built by hand) goes through the refusal launch uses: the
-// same code, a Start error, and the tap closed, never left as it was.
-func TestStartRefusesAServiceClaimCarryingAReach(t *testing.T) {
+// A claimed record that carries an INVALID reach (no stored record can: Validate
+// refuses it, so the claim is built by hand) goes through the refusal launch
+// uses: the same code, a Start error, and the tap closed, never left as it was.
+// (A valid reach is installed: service_reach_test.go.)
+func TestStartRefusesAServiceClaimCarryingAnInvalidReach(t *testing.T) {
 	f := newSvcFixture(t)
 	rec := f.cfg.Service.Record()
-	rec.Reach.DNS = true
+	rec.Reach.PublicUDP = []int{53}
 	tap := tapNameForVMID("service-probe")
 	f.ip.links[tap] = "10.200.7.1/30"
 	h := f.mgr.hostNet

@@ -501,13 +501,6 @@ func (h *HostController) StartService(spec sc.ServiceStartSpec, in SiteInstructi
 	if err := c.CheckSizes(l); err != nil {
 		return err
 	}
-	// Until station W1 compiles a tap's reach, a non-zero reach is refused HERE,
-	// before any record, epoch or disk, and not at the boot (where
-	// applyServiceTapPolicy would fail it after the effect and burn a restart
-	// slot). W1 deletes this refusal; applyServiceTapPolicy's stays.
-	if !l.Reach.IsZero() {
-		return sc.Refuse(sc.CodeReachNotSupported, "this site compiles no tap reach yet (station W1): a launch's reach must be empty")
-	}
 	if err := svch.ServiceJailerReady(vmID); err != nil {
 		return typedOr(err, sc.CodeJailerRequired)
 	}
