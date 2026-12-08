@@ -140,11 +140,20 @@ FAILED=0
 
 esc_re() { printf '%s' "$1" | sed 's/[][\.*^$|/&]/\\&/g'; }
 
+REDACT_ARGS_SET=0
+REDACT_ARGS=()
+# init_redact builds the sed arguments once, in the main shell (redact runs in
+# pipelines, where a cache would be lost): a spawn per record line made the selftest take minutes.
+init_redact() {
+	local a="${PROOF_NODE_A:-}" h="${PROOF_HOME:-}"
+	REDACT_ARGS=()
+	[ -n "$a" ] && REDACT_ARGS+=(-e "s/$(esc_re "$a")/<node-a>/g")
+	[ -n "$h" ] && REDACT_ARGS+=(-e "s/$(esc_re "$h")/<home>/g")
+	REDACT_ARGS_SET=1
+}
 redact() {
-	local a="${PROOF_NODE_A:-}" h="${PROOF_HOME:-}" args=()
-	[ -n "$a" ] && args+=(-e "s/$(esc_re "$a")/<node-a>/g")
-	[ -n "$h" ] && args+=(-e "s/$(esc_re "$h")/<home>/g")
-	sed -E ${args[@]+"${args[@]}"} \
+	[ "$REDACT_ARGS_SET" = 1 ] || init_redact
+	sed -E ${REDACT_ARGS[@]+"${REDACT_ARGS[@]}"} \
 		-e 's/[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*/<ip>/g' \
 		-e 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ip>/g' \
 		-e 's/([0-9A-Fa-f]{4})[0-9A-Fa-f]{12,}/<id:\1>/g'
@@ -154,7 +163,8 @@ out() { printf '%s\n' "$*" | redact; }
 now() { date -u +%Y-%m-%dT%H%M%SZ; }
 # now_s: epoch seconds; PROOF_CLOCK_CMD names another command (the selftest's steady clock).
 now_s() { ${PROOF_CLOCK_CMD:-date +%s}; }
-flat() { printf '%s' "$*" | tr '\n\r\t' '   ' | cut -c1-700; }
+# flat: one line of at most 700 characters, with no spawn (bash 3.2 parameter expansion)
+flat() { local v="$*"; v=${v//$'\n'/ }; v=${v//$'\r'/ }; v=${v//$'\t'/ }; printf '%s' "${v:0:700}"; }
 
 usage() {
 	sed -n '2,/^set -uo/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -176,14 +186,13 @@ finish() {
 record() {
 	local step=$1 did=$2 exp=$3 obs=$4 pass=$5 label
 	case "$pass" in true) label=PASS ;; skip) label=SKIP ;; *) label=FAIL ;; esac
-	out "STEP $step: $did"
-	out "  expected: $exp"
-	out "  observed: $(flat "$obs")"
-	out "  $label"
+	local fo
+	fo=$(flat "$obs")
+	# one redaction for the four printed lines, one for the three result fields
+	printf 'STEP %s: %s\n  expected: %s\n  observed: %s\n  %s\n' "$step" "$did" "$exp" "$fo" "$label" | redact
 	if [ -n "$OUT" ] && [ -d "$OUT" ]; then
-		jq -cn --arg s "$step" --arg d "$(printf '%s' "$did" | redact)" --arg e "$(printf '%s' "$exp" | redact)" \
-			--arg o "$(flat "$obs" | redact)" --arg t "$(now)" --arg m "$MODE" --arg p "$pass" \
-			'{step:$s,time:$t,mode:$m,did:$d,expectation:$e,observed:$o,pass:($p=="true"),skipped:($p=="skip")}' \
+		printf '%s\n%s\n%s\n' "$(flat "$did")" "$(flat "$exp")" "$fo" | redact | jq -cRn --arg s "$step" --arg t "$(now)" --arg m "$MODE" --arg p "$pass" \
+			'[inputs] as $f | {step:$s,time:$t,mode:$m,did:$f[0],expectation:$f[1],observed:$f[2],pass:($p=="true"),skipped:($p=="skip")}' \
 			>>"$OUT/result.jsonl"
 	fi
 	if [ "$pass" = false ]; then
@@ -990,26 +999,60 @@ selftest() {
 	export PROOF_HOME_SQL=fixture-sql PROOF_SERVICE_GUEST_URL=http://10.77.0.2:8085
 	export PATH="$fx/bin:$PATH" PROOF_DIGEST_CMD="$fx/bin/digest"
 
-	# run_case NAME WANT_EXIT ARGS...; the case's setup (CASE_SETUP) runs in the world directory $w
+	# run_case NAME WANT_EXIT ARGS...: the case's world is set up here (CASE_PRE and
+	# CASE_SETUP run in the world directory $w), then the script runs in the
+	# background with its own SVW_WORLD, at most JOBS at a time. wait_case reports
+	# its verdict; expect_out and expect_no wait for the case first. Cases share
+	# nothing but the read-only fixtures, so the verdicts are those of serial runs.
+	JOBS=${SELFTEST_JOBS:-8}
+	PIDS=""
 	run_case() {
-		local cname=$1 want=$2 w="$tmp/$1"
+		local cname=$1 want=$2 w="$tmp/$1" rules
 		shift 2
-		SVW_WORLD=$w
-		export SVW_WORLD
+		while [ "$(printf '%s' "$PIDS" | wc -w | tr -d ' ')" -ge "$JOBS" ]; do
+			wait_oldest
+		done
 		mkdir -p "$w/out"
 		cp "$fx"/world/* "$w/"
-		export PROOF_EXPECT_RULES=${CASE_RULES-$w/expect_rules.txt}
+		rules=${CASE_RULES-$w/expect_rules.txt}
 		[ -n "${CASE_PRE:-}" ] && eval "$CASE_PRE"
 		[ -n "${CASE_SETUP:-}" ] && eval "$CASE_SETUP"
-		bash "$SELF" "$@" --out "$w/out" >"$w/stdout" 2>&1
-		rc=$?
-		if [ "$rc" = "$want" ]; then echo "ok   $cname (exit $rc)"; else echo "FAIL $cname: exit $rc, wanted $want"; tail -8 "$w/stdout"; fails=$((fails + 1)); fi
+		echo "$want" >"$w/want"
+		( export SVW_WORLD=$w PROOF_EXPECT_RULES=$rules; bash "$SELF" "$@" --out "$w/out" >"$w/stdout" 2>&1; echo $? >"$w/rc" ) &
+		echo $! >"$w/pid"
+		PIDS="$PIDS $!"
 	}
-	expect_out() {
-		if grep -q -- "$2" "$tmp/$1/stdout"; then echo "ok   $1 output has: $2"; else echo "FAIL $1 output lacks: $2"; tail -6 "$tmp/$1/stdout"; fails=$((fails + 1)); fi
+	wait_oldest() {
+		local first=${PIDS# }
+		first=${first%% *}
+		wait "$first" 2>/dev/null
+		PIDS=${PIDS# }
+		PIDS=${PIDS#"$first"}
 	}
-	expect_no() {
-		if grep -q -- "$2" "$tmp/$1/stdout" "$tmp/$1/out/result.jsonl" 2>/dev/null; then echo "FAIL $1 output has: $2"; fails=$((fails + 1)); else echo "ok   $1 output has no: $2"; fi
+	wait_case() { # NAME: wait for the case and report it once
+		local w="$tmp/$1" rc want
+		[ -e "$w/reported" ] && return 0
+		wait "$(cat "$w/pid")" 2>/dev/null
+		rc=$(cat "$w/rc" 2>/dev/null || echo none); want=$(cat "$w/want")
+		: >"$w/reported"
+		if [ "$rc" = "$want" ]; then echo "ok   $1 (exit $rc)"; else echo "FAIL $1: exit $rc, wanted $want"; tail -8 "$w/stdout"; fails=$((fails + 1)); fi
+	}
+	wait_all() { local d; for d in "$tmp"/*/; do [ -f "$d/pid" ] && wait_case "$(basename "$d")"; done; }
+	# expectations are queued and checked after every case has been launched
+	EXPECTS=()
+	expect_out() { EXPECTS+=("out|$1|$2"); }
+	expect_no() { EXPECTS+=("no|$1|$2"); }
+	check_expects() {
+		local e kind name pat
+		for e in ${EXPECTS[@]+"${EXPECTS[@]}"}; do
+			kind=${e%%|*}; e=${e#*|}; name=${e%%|*}; pat=${e#*|}
+			wait_case "$name"
+			if [ "$kind" = out ]; then
+				if grep -q -- "$pat" "$tmp/$name/stdout"; then echo "ok   $name output has: $pat"; else echo "FAIL $name output lacks: $pat"; tail -6 "$tmp/$name/stdout"; fails=$((fails + 1)); fi
+			else
+				if grep -q -- "$pat" "$tmp/$name/stdout" "$tmp/$name/out/result.jsonl" 2>/dev/null; then echo "FAIL $name output has: $pat"; fails=$((fails + 1)); else echo "ok   $name output has no: $pat"; fi
+			fi
+		done
 	}
 	FULL="--full --mac-worker-stopped --old-key-file $tmp/oldkey"
 	printf 'old-key-value-that-must-never-print\n' >"$tmp/oldkey"
@@ -1021,7 +1064,6 @@ selftest() {
 	expect_out allpass "RESULT: PASS"
 	expect_out allpass "engine parakeet, audio 590"
 	expect_out allpass "VM process peak 1800 MiB"
-	jq -e -s 'map(select(.step != null)) | length >= 25 and all(.[]; has("step") and has("expectation") and has("observed") and has("pass"))' "$tmp/allpass/out/result.jsonl" >/dev/null && echo "ok   allpass result file is JSON lines with the four keys" || { echo "FAIL allpass result file"; fails=$((fails + 1)); }
 
 	# F1: a missing or unreadable answer is a FAIL, never a verdict
 	CASE_SETUP="touch \$w/knob.record_missing"; run_case f1-record-missing 1 --observe
@@ -1124,7 +1166,8 @@ selftest() {
 	if [ "$DEFAULT_TAP" = "$want_tap" ]; then echo "ok   the default tap is $want_tap"; else echo "FAIL the default tap is $DEFAULT_TAP, derived $want_tap"; fails=$((fails + 1)); fi
 
 	# F13: redaction, and the key never printed
-	for name in observe allpass f2-reach-open f10-old-key-refused; do
+	for name in observe allpass f2-reach-open f10-rotation; do
+		wait_case "$name"
 		if grep -E '203\.0\.113|198\.51\.100|2001:db8|10\.77\.|fixture-node-a|fixture-home|[0-9a-f]{16}|old-key-value' "$tmp/$name/stdout" "$tmp/$name/out/result.jsonl" 2>/dev/null | head -3 | grep -q .; then
 			echo "FAIL $name leaked an address, an alias, a long id or the key"
 			grep -E '203\.0\.113|198\.51\.100|2001:db8|10\.77\.|fixture-node-a|fixture-home|[0-9a-f]{16}|old-key-value' "$tmp/$name/stdout" "$tmp/$name/out/result.jsonl" | head -3
@@ -1136,6 +1179,10 @@ selftest() {
 	if printf 'x 203.0.113.9 y 2001:db8::9 z 0123456789abcdef0123 k %s\n' "$PROOF_NODE_A" | redact | grep -E '203|2001|0123456789|fixture-node-a'; then
 		echo "FAIL redact unit"; fails=$((fails + 1))
 	else echo "ok   redact unit"; fi
+	wait_all
+	check_expects
+	wait_case allpass
+	jq -e -s 'map(select(.step != null)) | length >= 25 and all(.[]; has("step") and has("expectation") and has("observed") and has("pass"))' "$tmp/allpass/out/result.jsonl" >/dev/null && echo "ok   allpass result file is JSON lines with the four keys" || { echo "FAIL allpass result file"; fails=$((fails + 1)); }
 	if [ "$fails" = 0 ]; then echo "service-worker.sh selftest: all cases passed"; exit 0; fi
 	echo "service-worker.sh selftest: $fails failed"
 	exit 1
@@ -1172,6 +1219,7 @@ command -v jq >/dev/null 2>&1 || { echo "needs jq on PATH" >&2; exit 2; }
 [ -n "${PROOF_NODE_A:-}" ] && [ -n "${PROOF_HOME:-}" ] || { echo "PROOF_NODE_A and PROOF_HOME (ssh aliases) are required" >&2; exit 2; }
 mkdir -p "$OUT" || exit 2
 
+init_redact
 out "service worker proof, mode $MODE, $(now)"
 if [ "$MODE" = observe ]; then
 	observe
