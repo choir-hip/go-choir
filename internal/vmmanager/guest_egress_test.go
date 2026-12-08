@@ -3,6 +3,7 @@ package vmmanager
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -87,6 +88,30 @@ func (f *fakeNetfilter) apply(bin string, args []string) ([]byte, error) {
 	if len(args) >= 2 && args[0] == "-t" {
 		table, args = args[1], args[2:]
 	}
+	if len(args) == 1 && args[0] == "-S" { // the whole table, as iptables -S prints it
+		var b strings.Builder
+		prefix := bin + "/" + table + "/"
+		var names []string
+		for key := range f.chains {
+			if strings.HasPrefix(key, prefix) {
+				names = append(names, strings.TrimPrefix(key, prefix))
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if name == strings.ToUpper(name) && (name == "PREROUTING" || name == "FORWARD" || name == "INPUT" || name == "OUTPUT" || name == "POSTROUTING") {
+				fmt.Fprintf(&b, "-P %s ACCEPT\n", name)
+			} else {
+				fmt.Fprintf(&b, "-N %s\n", name)
+			}
+		}
+		for _, name := range names {
+			for _, r := range f.chains[prefix+name] {
+				fmt.Fprintf(&b, "-A %s %s\n", name, r)
+			}
+		}
+		return []byte(b.String()), nil
+	}
 	if len(args) < 2 {
 		return nil, fmt.Errorf("bad args %v", args)
 	}
@@ -152,6 +177,25 @@ func (f *fakeNetfilter) apply(bin string, args []string) ([]byte, error) {
 			return nil, fmt.Errorf("no chain %s", key)
 		}
 		f.chains[key] = []string{}
+	case "-X": // a user chain: it must exist, be empty and not be jumped to
+		if !exists {
+			return []byte("iptables: No chain/target/match by that name."), fmt.Errorf("exit status 1")
+		}
+		if len(rules) > 0 {
+			return []byte("iptables: Directory not empty."), fmt.Errorf("exit status 1")
+		}
+		prefix := bin + "/" + table + "/"
+		for k, rs := range f.chains {
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			for _, r := range rs {
+				if strings.HasSuffix(r, "-j "+chain) {
+					return []byte("iptables: Too many links."), fmt.Errorf("exit status 1")
+				}
+			}
+		}
+		delete(f.chains, key)
 	default:
 		return nil, fmt.Errorf("fake does not support %s", op)
 	}

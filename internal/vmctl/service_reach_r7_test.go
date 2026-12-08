@@ -51,7 +51,6 @@ func startSpec(e sc.CatalogEntry) sc.ServiceStartSpec {
 
 func TestR7SiteRefusesReachBeyondTheCeilingBeforeAnyEffect(t *testing.T) {
 	cfg := ServiceCaseSite()
-	cfg.ReachCompiled = true // the tap compiler of station W1 is assumed
 	site := NewFakeServiceEndpoint(cfg)
 	ctx := context.Background()
 	e := workerEntry()
@@ -188,7 +187,6 @@ func TestR7SkewSendsNothingToASiteThatDoesNotNameTheImage(t *testing.T) {
 
 func TestR7TheWorkersLaunchStartsThroughTheSupervisor(t *testing.T) {
 	r := newSupRig(t, NewFakeServiceStore(), workerEntry())
-	r.site.cfg.ReachCompiled = true
 	grant(r.site, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}, "api-key")
 	r.site.SetSecret("probe", "api-key", true)
 	if got := r.tick(); got != SupStarted {

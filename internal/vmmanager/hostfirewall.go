@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
 
 // Host firewall for guest taps (S1a boundary).
@@ -180,6 +182,17 @@ func tapForwardAcceptSpec(tap, guestIP string) []string {
 	return []string{"-s", guestIP + "/32", "-i", tap, "-m", "comment", "--comment", tapComment(tap), "-j", "ACCEPT"}
 }
 
+// tapMasqueradeSpec is the first rule of tapNATSpecs: guest traffic leaving
+// its /30 is masqueraded so replies route back. A reach service has it too
+// (W1, service_tap.go); a zero-reach one has no nat rule at all.
+func tapMasqueradeSpec(tap, guestIP string) []string {
+	subnet := guestIP + "/30"
+	if _, n, err := net.ParseCIDR(subnet); err == nil {
+		subnet = n.String()
+	}
+	return []string{"-s", subnet, "!", "-d", subnet, "-m", "comment", "--comment", tapComment(tap), "-j", "MASQUERADE"}
+}
+
 type natRuleSpec struct {
 	chain string
 	spec  []string
@@ -189,13 +202,9 @@ type natRuleSpec struct {
 // address port 53, to the host resolver on 127.0.0.1:dnsPort (SEC-10).
 func tapNATSpecs(tap, hostIP, guestIP string, hostPort, guestPort, dnsPort int) []natRuleSpec {
 	comment := tapComment(tap)
-	subnet := guestIP + "/30"
-	if _, n, err := net.ParseCIDR(subnet); err == nil {
-		subnet = n.String()
-	}
 	specs := []natRuleSpec{
 		// Masquerade guest traffic leaving its /30 so replies route back.
-		{"POSTROUTING", []string{"-s", subnet, "!", "-d", subnet, "-m", "comment", "--comment", comment, "-j", "MASQUERADE"}},
+		{"POSTROUTING", tapMasqueradeSpec(tap, guestIP)},
 		// 127.0.0.1:hostPort -> guest:guestPort, so host processes reach the guest.
 		{"OUTPUT", []string{"-d", "127.0.0.1/32", "-p", "tcp", "-m", "tcp", "--dport", fmt.Sprintf("%d", hostPort),
 			"-m", "comment", "--comment", comment, "-j", "DNAT", "--to-destination", fmt.Sprintf("%s:%d", guestIP, guestPort)}},
@@ -256,7 +265,7 @@ func ruleOptions(spec []string) (opts map[string]string, extra []string) {
 			continue
 		}
 		switch tok {
-		case "-s", "-d", "-i", "-o", "-p", "--dport", "--sport", "--comment", "-j", "--to-destination", "--ctstate":
+		case "-s", "-d", "-i", "-o", "-p", "--dport", "--dports", "--sport", "--comment", "-j", "--to-destination", "--ctstate":
 			if i+1 >= len(spec) {
 				extra = append(extra, tok)
 				continue
@@ -825,7 +834,7 @@ func (h *hostNet) reconcileComputersAtStart(serviceTaps, stuckLegacy map[string]
 		for tap := range serviceTaps {
 			if addressed[tap] == "" {
 				errs = append(errs, h.claimedErr(len(serviceTaps), "service tap "+tap+" is live but has no address in the guest pool: it cannot be filtered", nil))
-				if err := h.ensureServiceTapLocked(tap, "", 0); err != nil {
+				if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}); err != nil {
 					errs = append(errs, fmt.Errorf("total close of %s: %w", tap, err))
 				}
 			}
@@ -874,7 +883,7 @@ func (h *hostNet) reconcileComputersAtStart(serviceTaps, stuckLegacy map[string]
 func (h *hostNet) closeServiceTapsLocked(serviceTaps map[string]bool) []error {
 	var errs []error
 	for tap := range serviceTaps {
-		if err := h.ensureServiceTapLocked(tap, "", 0); err != nil {
+		if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}); err != nil {
 			errs = append(errs, fmt.Errorf("total close of service tap %s: %w", tap, err))
 		}
 	}
