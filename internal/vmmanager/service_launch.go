@@ -301,7 +301,15 @@ func (m *Manager) CreateServiceDataImage(cfg VMConfig) error {
 	}
 	unlock := m.lockVMOperation(cfg.VMID)
 	defer unlock()
-	return m.createServiceDataImage(svc)
+	// W2: the secrets are checked first (secret_missing, nothing created), the
+	// disk is built after the data image, and every boot builds it afresh.
+	if err := m.checkServiceSecretSources(svc); err != nil {
+		return err
+	}
+	if err := m.createServiceDataImage(svc); err != nil {
+		return err
+	}
+	return m.refreshServiceSecretsDisk(svc)
 }
 
 func (m *Manager) createServiceDataImage(svc ServiceConfig) error {
@@ -739,16 +747,20 @@ func (m *Manager) buildServiceFirecrackerConfig(svc ServiceConfig, rel guestRele
 		fmt.Sprintf("epoch=%d", svc.BootEpoch),
 		fmt.Sprintf("ip=%s::%s:255.255.255.252::eth0:off", guestIP, hostIP),
 	}
+	drives := []map[string]interface{}{
+		{"drive_id": "store", "path_on_host": rel.StoreDisk, "is_root_device": false, "is_read_only": true},
+		{"drive_id": "data", "path_on_host": m.serviceDataImagePath(vmID), "is_root_device": false, "is_read_only": false},
+	}
+	if len(svc.Secrets) > 0 { // W2: the third drive, read-only, only when the ceiling names a secret
+		drives = append(drives, map[string]interface{}{"drive_id": serviceSecretsDriveID, "path_on_host": m.serviceSecretsImagePath(vmID), "is_root_device": false, "is_read_only": true})
+	}
 	return map[string]interface{}{
 		"boot-source": map[string]interface{}{
 			"kernel_image_path": rel.Kernel,
 			"initrd_path":       rel.Initrd,
 			"boot_args":         strings.Join(args, " "),
 		},
-		"drives": []map[string]interface{}{
-			{"drive_id": "store", "path_on_host": rel.StoreDisk, "is_root_device": false, "is_read_only": true},
-			{"drive_id": "data", "path_on_host": m.serviceDataImagePath(vmID), "is_root_device": false, "is_read_only": false},
-		},
+		"drives": drives,
 		"machine-config": map[string]interface{}{
 			"vcpu_count":   svc.VCPU,
 			"mem_size_mib": svc.MemMiB,
@@ -768,7 +780,7 @@ func (m *Manager) buildServiceFirecrackerConfig(svc ServiceConfig, rel guestRele
 // bootServiceVM launches a service. It is reached from bootVM only. KIND
 // BRANCH (the launch half). Every refusal that can be made without touching
 // the disk is made first, so a refused launch leaves nothing behind.
-func (m *Manager) bootServiceVM(cfg VMConfig) (*VMInstance, error) {
+func (m *Manager) bootServiceVM(cfg VMConfig) (_ *VMInstance, bootErr error) {
 	svc, err := checkServiceVMConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -789,6 +801,13 @@ func (m *Manager) bootServiceVM(cfg VMConfig) (*VMInstance, error) {
 	if inst, err := m.runningServiceConflict(svc); inst != nil || err != nil {
 		return inst, err
 	}
+	// W2: from here the boot owns the secrets disk the image step built: a
+	// failure removes it (a running service's answer, above, never reaches here).
+	defer func() {
+		if bootErr != nil && sc.CodeOf(bootErr) != sc.CodeNotProvenDown && sc.CodeOf(bootErr) != sc.CodeAlreadyRunning {
+			m.removeServiceSecretsDisk(vmID)
+		}
+	}()
 	if err := m.checkServiceDataImage(svc); err != nil {
 		return nil, err
 	}
@@ -842,6 +861,12 @@ func (m *Manager) bootServiceVM(cfg VMConfig) (*VMInstance, error) {
 	// and the right size and NEVER creates: image_create_failed cannot arrive
 	// with a record present. From here on every failure is boot_failed.
 	if err := m.requireServiceDataImage(svc); err != nil {
+		if m.nextPort == hostPort+1 {
+			m.nextPort = hostPort
+		}
+		return nil, bootFailed(err)
+	}
+	if err := m.requireServiceSecretsDisk(svc); err != nil {
 		if m.nextPort == hostPort+1 {
 			m.nextPort = hostPort
 		}
@@ -1199,7 +1224,7 @@ func (m *Manager) reattachServiceConfig(vmID string, epoch int64, overrides VMCo
 	svc := ServiceConfig{
 		Name: rec.Name, ImageID: rec.ImageID, VCPU: rec.VCPU, MemMiB: rec.MemMiB, DiskGiB: rec.DiskGiB,
 		GuestPort: rec.GuestPort, Reach: rec.Reach, LaunchDigest: rec.LaunchDigest,
-		PlacementEpoch: rec.PlacementEpoch, BootEpoch: rec.BootEpoch,
+		PlacementEpoch: rec.PlacementEpoch, BootEpoch: rec.BootEpoch, Secrets: rec.Secrets,
 	}
 	return VMConfig{VMID: vmID, Service: &svc, Epoch: svc.BootEpoch, GuestPort: svc.GuestPort,
 		MachineCPUCount: svc.VCPU, MachineMemSizeMib: svc.MemMiB}, nil

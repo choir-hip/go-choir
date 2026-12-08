@@ -94,6 +94,26 @@ start=$(date +%s)
 [ "$(cat "$root/took")" -le 8 ] || bad "H5: a stalled client held the handler past its read timeout ($(cat "$root/took")s)"
 [ $fail -eq $f0 ] && ok "a stalled client does not hold the handler past the read timeout"
 
+# W2-8 (the handler's half): with secrets named, /health is 503 while any named
+# file is missing or empty under the secrets directory, and 200 once all are there
+f0=$fail
+mkdir -p "$root/sec"
+echo active >"$root/state/w.service"
+asks() { # like ask, with the secrets environment
+	printf 'GET /health HTTP/1.1\r\nHost: x\r\n\r\n' \
+		| env PATH="$root/bin:$PATH" STATE="$root/state" CHOIR_SERVICE_SECRETS="alpha-key beta-key" CHOIR_SERVICE_SECRETS_DIR="$root/sec" bash "$handler" w.service | head -1 | tr -d '\r'
+}
+[ "$(asks)" = "HTTP/1.1 503 Service Unavailable" ] || bad "W2-8: no drive (no files) but not 503"
+echo v >"$root/sec/alpha-key"
+[ "$(asks)" = "HTTP/1.1 503 Service Unavailable" ] || bad "W2-8: one of two files missing but not 503"
+: >"$root/sec/beta-key"
+[ "$(asks)" = "HTTP/1.1 503 Service Unavailable" ] || bad "W2-8: an empty file but not 503"
+echo v >"$root/sec/beta-key"
+[ "$(asks)" = "HTTP/1.1 200 OK" ] || bad "W2-8: every file present and the unit active but not 200"
+echo failed >"$root/state/w.service"
+[ "$(asks)" = "HTTP/1.1 503 Service Unavailable" ] || bad "W2-8: files present but the unit failed, not 503"
+[ $fail -eq $f0 ] && ok "W2-8: /health is 503 while a named secret file is missing, and follows the unit once they are all there"
+
 # the Content-Length is the body's length (a client reads exactly that)
 echo active >"$root/state/w.service"
 ask GET /health >/dev/null

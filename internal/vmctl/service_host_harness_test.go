@@ -58,6 +58,11 @@ type svcFakeHost struct {
 	onImage func(name string)
 	// onRelease runs inside CheckServiceRelease, before it answers.
 	onRelease func(name string)
+	// secrets are the secret files the site holds, "<service>/<name>" (the
+	// manager's secret_missing, modelled; the manager's own tests prove the real one).
+	secrets map[string]bool
+	// secretNames are the names the last boot config carried per service.
+	secretsBuilt map[string][]string
 }
 
 func newSvcFakeHost() *svcFakeHost {
@@ -114,6 +119,15 @@ func (h *svcFakeHost) CreateServiceDataImage(cfg VMManagerConfig) error {
 	h.smu.Lock()
 	defer h.smu.Unlock()
 	h.event("create_image")
+	for _, sn := range cfg.Service.Secrets {
+		if !h.secrets[name+"/"+sn] {
+			return sc.Refuse(sc.CodeSecretMissing, "secret %q of %s is not held", sn, name)
+		}
+	}
+	if h.secretsBuilt == nil {
+		h.secretsBuilt = map[string][]string{}
+	}
+	h.secretsBuilt[name] = append([]string(nil), cfg.Service.Secrets...)
 	if h.failImg[name] {
 		delete(h.failImg, name)
 		return sc.Refuse(sc.CodeImageCreateFailed, "mkfs failed")
@@ -126,6 +140,15 @@ func (h *svcFakeHost) CreateServiceDataImage(cfg VMManagerConfig) error {
 	}
 	h.images[name] = cfg.Service.DiskGiB
 	return nil
+}
+
+func (h *svcFakeHost) RemoveServiceSecretsDisk(vmID string) {
+	h.smu.Lock()
+	defer h.smu.Unlock()
+	h.event("remove_secrets")
+	if name, ok := svcNameOf(vmID); ok {
+		delete(h.secretsBuilt, name)
+	}
 }
 
 func (h *svcFakeHost) ServiceProvenDown(name string) (bool, error) {
@@ -521,6 +544,15 @@ func (r *realServiceRig) FailNextImageCreate(name string) {
 	r.host.smu.Lock()
 	defer r.host.smu.Unlock()
 	r.host.failImg[name] = true
+}
+
+func (r *realServiceRig) SetSecret(service, name string, held bool) {
+	r.host.smu.Lock()
+	defer r.host.smu.Unlock()
+	if r.host.secrets == nil {
+		r.host.secrets = map[string]bool{}
+	}
+	r.host.secrets[service+"/"+name] = held
 }
 
 func (r *realServiceRig) HoldNextBoot(name string) BootHold {

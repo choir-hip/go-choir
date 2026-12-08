@@ -81,6 +81,8 @@ type ServiceCaseHarness interface {
 	// FailNextImageCreate: the next creation of the service's data image fails
 	// (image_create_failed, a pre-effect refusal).
 	FailNextImageCreate(name string)
+	// SetSecret: the site now holds (or no longer holds) the secret file <name> of the service.
+	SetSecret(service, name string, held bool)
 	// HoldNextBoot arms the next accepted boot of the service to wait in flight
 	// (record written, per-service lock held) until Release.
 	HoldNextBoot(name string) BootHold
@@ -109,6 +111,8 @@ type CaseStep struct {
 	Restart  bool
 	Replaces int64
 	Live     string
+	Secret   string // "secret": the secret file name; Launch.Name is the service
+	Held     bool
 	WantCode string // "" = success
 	// After, if non-nil, is checked against a status read after the step.
 	After *CaseStatus
@@ -310,13 +314,16 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 		{Name: "a reach within the ceiling is refused until the tap compiler exists", Tweak: grantProbeReach(sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), Steps: []CaseStep{
 			withAfter(start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), 1, 1, sc.CodeReachNotSupported), &CaseStatus{Name: "probe", StatusEpoch: 1}),
 			start(p, 1, 1, "")}},
-		// Until station W2 a ceiling naming a secret is refused, pre-effect, on every
-		// site: a service is never booted without the secret its ceiling names.
-		{Name: "a ceiling naming a secret refuses the start until the secrets disk exists", Tweak: grantProbeSecrets("api-key"), Steps: []CaseStep{
-			withAfter(start(p, 1, 1, sc.CodeSecretMissing), &CaseStatus{Name: "probe", StatusEpoch: 1})}},
 		{Name: "a ceiling that grants less than the launch asks refuses it", Tweak: grantProbeReach(sc.ServiceReach{PublicTCP: []int{443}}), Steps: []CaseStep{
 			start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{443}}), 1, 1, sc.CodeServiceCeilingExceeded),
 			start(withReach(p, sc.ServiceReach{PublicTCP: []int{80, 443}}), 1, 1, sc.CodeServiceCeilingExceeded),
+			start(p, 1, 1, "")}},
+		// Revision 7 / W2: a secret the ceiling names and the site does not hold is
+		// secret_missing, pre-effect (no record, no epoch); the same start boots once
+		// the file is held.
+		{Name: "a secret the site does not hold is secret_missing", Tweak: grantProbeSecrets("api-key"), Steps: []CaseStep{
+			withAfter(start(p, 1, 1, sc.CodeSecretMissing), &CaseStatus{Name: "probe", StatusEpoch: 1}),
+			{Do: "secret", Launch: sc.ServiceLaunch{Name: "probe"}, Secret: "api-key", Held: true},
 			start(p, 1, 1, "")}},
 		{Name: "an invalid launch is refused", Steps: []CaseStep{start(caseLaunch("probe", caseImageProbe, 0, 256, 1), 1, 1, sc.CodeInvalidLaunch)}},
 		{Name: "the jailer must be ready", Tweak: func(c *FakeServiceSite) { c.JailerMissing = true }, Steps: []CaseStep{
@@ -539,6 +546,8 @@ func RunServiceEndpointCase(ctx context.Context, h ServiceCaseHarness, c Service
 			h.FailNextBoot(name)
 		case "fail_next_stop":
 			h.FailNextStop(name)
+		case "secret":
+			h.SetSecret(name, s.Secret, s.Held)
 		case "fail_next_image":
 			h.FailNextImageCreate(name)
 		case "hold_next_boot":

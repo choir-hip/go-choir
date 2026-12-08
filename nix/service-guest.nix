@@ -38,6 +38,19 @@ in
       type = lib.types.strMatching "[A-Za-z0-9_.@-]+\\.service";
       description = "The systemd unit whose being active is the service being healthy: /health answers 200 only while it is.";
     };
+    secrets = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[a-z][a-z0-9-]{1,30}");
+      default = [ ];
+      description = ''
+        Names of the secret files the SITE puts on the third drive of this service
+        (design 6.2; the site's ceiling names the same list). When non-empty the
+        guest mounts the filesystem labelled CHOIR_SVCSEC read-only (nodev, nosuid,
+        noexec) at /run/choir-secrets (mode 0700, root), each name is a file there,
+        and /health answers 503 while any named file is missing: a guest booted
+        without its drive is not healthy. A workload reads a file as root (systemd
+        LoadCredential) and hands it to its process only. Nothing here holds a value.
+      '';
+    };
     reachProgram = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -165,6 +178,21 @@ EOF
         esac
         exec socat TCP-LISTEN:"$port",reuseaddr,fork,max-children=8 EXEC:"${handlerCommand}"
       '';
+    };
+
+    # W2: the secrets drive. wantedBy (not requiredBy) local-fs: a guest booted
+    # without the drive still boots, and its /health says 503 (the handler checks
+    # for each named file).
+    systemd.mounts = lib.mkIf (cfg.secrets != [ ]) [{
+      what = "/dev/disk/by-label/CHOIR_SVCSEC";
+      where = "/run/choir-secrets";
+      type = "ext4";
+      options = "ro,nodev,nosuid,noexec";
+      mountConfig.DirectoryMode = "0700";
+      wantedBy = [ "local-fs.target" ];
+    }];
+    systemd.services.choir-service-health.environment = lib.mkIf (cfg.secrets != [ ]) {
+      CHOIR_SERVICE_SECRETS = lib.concatStringsSep " " cfg.secrets;
     };
 
     # What this image is, for a person on a console; the manager reads
