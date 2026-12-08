@@ -2,8 +2,8 @@
 # recogniser it runs, parakeet.cpp's CLI, and the worker itself. Plain
 # functions of a package set and the Go toolchain, so that the module
 # (nix/podcast-worker.nix) and a build by hand (nix/podcast-worker-build.nix)
-# use the same text. Read by nix/podcast-worker.nix, which Node B's host system
-# imports; by no guest image.
+# use the same text. Read by nix/podcast-worker.nix, which a service VM's guest
+# configuration imports (no host does; no computer's guest image does).
 #
 # Built on Node B on 2026-12-06: parakeet.cpp with this derivation's patch step
 # and flags, and the three binaries of lane commit 6748f8136 (podcast-worker,

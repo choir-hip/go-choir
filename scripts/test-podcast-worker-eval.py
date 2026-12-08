@@ -75,9 +75,9 @@ import json, os, re, shlex, shutil, subprocess, sys, tempfile
 repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 os.chdir(repo)
 if shutil.which("nix") is None:
-    # The same as scripts/test-home-instruction-eval.sh and the other nix
-    # gates: a visible skip with status 0 (scripts/gates names them "needs nix").
-    print("SKIP: nix is not installed; the podcast worker evaluation test did NOT run", file=sys.stderr); sys.exit(0)
+    # Tagged `gate_tag nix` in scripts/gates: the lane's nix job has nix, a runner without it
+    # does not run this check, and a missing nix is a failure here, never a pass.
+    print("FAIL: nix is not installed; the podcast worker evaluation test could not run (a nix check never passes by skipping)", file=sys.stderr); sys.exit(1)
 base_ref = os.environ.get("BASE", "origin/main")
 tmp = tempfile.mkdtemp(prefix="podcast-worker-eval-")
 fails = []
@@ -333,7 +333,12 @@ check("P5 every assertion of go-choir-b holds and its system derivation is ident
 named = [f for f in ("nix/node-b.nix", "nix/home.nix", "nix/choir-host.nix", "nix/choir-home.nix", "flake.nix") if re.search(r"podcast-worker(-packages|-build)?\.nix", open(os.path.join(head, f)).read())]
 check("P5 no host module or the flake imports the podcast worker's nix", not named, named)
 mod = open(os.path.join(head, "nix", "podcast-worker.nix")).read()
-check("P5 the module's header does not call it host-only or Node B's import (a service VM imports it unchanged)", "HOST-ONLY" not in mod and "imports it (nix/node-b.nix)" not in mod and "service VM" in mod.split("{ config, lib, pkgs, choirGo")[0], "")
+stale = re.compile(r"HOST-ONLY|host-only \(Node B\)|imports it \(nix/node-b\.nix\)|Node B's host system\s+#?\s*imports|imported by `?nix/node-b\.nix|imports? (it )?in nix/node-b\.nix", re.I)
+texts = {f: open(os.path.join(head, f)).read() for f in ("nix/podcast-worker.nix", "nix/podcast-worker-packages.nix", "nix/podcast-worker-build.nix", "docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md", "docs/changes/2026-12-06-podcast-worker-service-unit.md", "scripts/proofs/podcast-worker-host.sh")}
+bad_texts = [f for f, t in texts.items() if stale.search(t)]
+check("I2 no text of the module, its packages, the problem record, the change entry or the proof script calls the module host-only or Node B's import (a service VM imports it unchanged)", not bad_texts and "service VM" in mod.split("{ config, lib, pkgs, choirGo")[0], bad_texts)
+check("I2 the header says an importing guest must set spoolFloorGiB and dnsAddresses", "MUST SET `spoolFloorGiB`" in mod and "`dnsAddresses`" in mod, "")
+check("I2 the feeds unit never allows AF_UNIX (the worker is CGO_ENABLED=0), resolved or not", "services.resolved" not in mod, "")
 
 # P12: the host proof script is a tool, not a gate, and it undoes what it does on every exit path
 ph = open(os.path.join(head, "scripts", "proofs", "podcast-worker-host.sh")).read()

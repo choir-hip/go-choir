@@ -31,6 +31,12 @@
 # not resized). The feeds unit's own state (match state, fingerprint tracks,
 # the in-flight marker) is small and is bounded by the worker's own pruning.
 #
+# AN IMPORTING GUEST MUST SET `spoolFloorGiB` (the default, 60, is Node B's: its database
+# lives on /var/lib; a small service VM disk needs a lower floor or the spool is refused),
+# `dnsAddresses` (the default, none, assumes public resolvers as on Node B; a tap host's
+# resolver is private and must be listed), and may set `ownAddressTcpPorts` (the default,
+# 443, assumes the site's name resolves to the machine's own address, as on Node B).
+#
 # WHERE IT IS IMPORTED. By a NixOS configuration that runs the worker: a service
 # VM's guest configuration (station W3 of the service VM worker slice imports it
 # unchanged) and nothing else. No host imports it: not Node B's and not Node A's
@@ -120,8 +126,10 @@
 # a resolver on loopback or a private range must be listed in `dnsAddresses`
 # (IPAddressAllow, by address and not by port, and the fence accepts only port
 # 53 to it). Node B's resolvers are public addresses (checked by the lead).
-# AF_UNIX is not allowed in the feeds unit unless systemd-resolved runs here
-# (its nss module talks over a socket).
+# AF_UNIX is never allowed in the feeds unit: the worker is a CGO_ENABLED=0 Go build,
+# which reads /etc/resolv.conf and never speaks to systemd-resolved's nss module over a
+# socket. Where resolved runs, resolv.conf names its stub on loopback, which the fence and
+# IPAddressDeny refuse unless `dnsAddresses` lists it.
 #
 # Every local listener on tcp 443 is reachable by the feeds user (the fence
 # accepts 443 on every address the machine owns); no other local 443 listener is
@@ -620,7 +628,7 @@ in
         ProtectKernelTunables = true;
         ProtectControlGroups = true;
         CapabilityBoundingSet = "";
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ] ++ lib.optional config.services.resolved.enable "AF_UNIX";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
         RestrictNamespaces = true;
         LockPersonality = true;
         MemoryDenyWriteExecute = true;
@@ -663,7 +671,7 @@ in
         MemoryMax = "1G";
         ProcSubset = "pid";
         # No AF_UNIX unless systemd-resolved is here (see the header); no netlink, no packet.
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ] ++ lib.optional config.services.resolved.enable "AF_UNIX";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
         # No reach to anything local; only the resolver (dnsAddresses) is let back in.
         IPAddressDeny = deniedRanges;
         IPAddressAllow = cfg.dnsAddresses;
