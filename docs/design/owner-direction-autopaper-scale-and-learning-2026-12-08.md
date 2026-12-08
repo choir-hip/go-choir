@@ -155,3 +155,101 @@ The lead's reading: the three missions authored from this day's direction
 [learning and trust](../definitions/choir-learning-trust-2026-12-08.md))
 come before the return to app and product work. The campaign carries the
 ruling.
+
+## Later the same day: the paper's desktop, deduplication and the graph first
+
+Added 2026-12-08 night. The words below were given after the sections above
+and are appended without changing any of them. Where a reading here differs from
+an earlier one, the owner's words govern and the earlier reading is superseded
+in the two mission files named at the end of this section.
+
+### The paper's computer as a desktop, and deduplication in the graph
+
+The owner, 2026-12-08, on whether two paper computers may sit on one account:
+"hmm, currently we dont have the autopaper computer linked to my account...
+maybe it should be, that would basically show a desktop for autopaper,
+giving autopaper app effectively a gui admin panel.... we can make apps for
+controlling eg model config and other autopaper parameters (later)"; "then
+any user can have those apps control their autopaper edition parameters with
+the same thing. and indeed, as we are making autopaper a continuous learning
+system, showing all these parameters and statistics in the desktop and
+accessible agentically (in-repl, they can be used by arbitrary agent desks)
+is key."
+
+On dividing sources between newsrooms: "and how exactly are we divvying up
+the sources? having multiple desks shouldnt increase duplicate stories
+because deduping is an object graph level concern".
+
+The lead's reading: a paper computer is reachable as a desktop by its owner,
+so Autopaper's parameters and statistics are apps in that desktop, and the
+same apps serve any person's edition. They are also modules a desk can call.
+Whether two events or stories are the same one is decided in the Autopaper
+object graph, by its custodian, for every newsroom at once. Today it is
+decided inside each computer: an event's id is made from the computer's id
+and its opening capture (internal/agentcore/event_layer.go), so two
+computers cannot agree. Moving that identity to the graph comes before, or
+with, the second paper computer; then how sources are divided is a matter of
+load only.
+
+On the paper's account: "we already have linked accounts/ multiple sign on.
+so linking a paper account to a users account is natural."
+
+The lead's reading: the paper has its own account, held in the owner's set
+of signed-in accounts (internal/auth/account_set_store.go); every newsroom
+computer belongs to that account. A durable grant ("these people may
+administer this paper") is a later question.
+
+### The corpus graph is primary; the learning is graph learning
+
+The owner, 2026-12-08: "hmm, i realize that for the learning really we are
+doing graph learning. we need to think of it that way. the autopaper is
+really to be thought of as secondary to the corpus graph. the corpus graph
+is evolving towards nowcasting and forecasting the world. we learn
+dependability of entities, sources, and claims".
+
+The lead's reading: the system's primary object is the corpus graph, not
+the paper. The graph's job is to say what is happening now and what will
+happen. What is learned sits on the graph: the dependability of each
+entity, each source and each claim. A paper, an edition and a newsroom are
+readers of the graph and contributors to it. Missions are organised around
+the graph, with the papers as its clients.
+
+### Accelerate: prerequisites, then the object graph and trust, then scale
+
+The owner, 2026-12-08, about 23:15Z: "lets accelerate scaling the paper. the
+prerequisites are important. its all about the "object graph" -- learning
+trust. then we can scale tokens and sources and. yes, start another
+orchestrator. and note that i think our token bottleneck can temporarily
+grow, since we can keep running swe-2-flash while adding opencode new
+temporary free models muse-ember-1.1-free and subq-savant-1.4-free (test that
+they work first ofc; then we have to learn their limits so we dont overuse
+them)".
+
+The lead's reading (a reading; the sentence ends at "and." and the owner's
+list after it is not complete in the words):
+
+- Order: first the prerequisites, then the object graph and trust learning,
+  then scaling tokens and sources. "The prerequisites" is read as the work
+  that cuts the paper's own writes and keeps its store small: run memory
+  written once a turn, source references written only when they change, and
+  retention as tape operations. The words do not name them; the measurement
+  of the same day does.
+- "its all about the object graph -- learning trust" is read with the
+  ruling above that the corpus graph is primary: the missions are drawn
+  around the graph and trust, and the newsroom's computers are its clients.
+- Several paper computers are the way sources are scaled, so the second
+  paper computer sits in the third step; it still needs graph-level event
+  identity from the second (see the deduplication ruling above).
+- "Start another orchestrator" is a process act of the lead and changes no
+  mission.
+- The two named free models are a temporary source of tokens in the third
+  step. "Test that they work first" and "learn their limits so we dont
+  overuse them" are read as gates on any use. Nothing in the owner's words
+  says the vendor's terms allow the use; that is a separate question the
+  newsroom mission records as a gate and as a decision.
+
+These words are carried by two missions: [the Autopaper object graph and
+trust](../definitions/choir-learning-trust-2026-12-08.md) (identity,
+attribution, dependability, nowcast and forecast) and [the newsroom at
+scale](../definitions/choir-autopaper-at-scale-2026-12-08.md) (prerequisites,
+several paper computers, the paper's desktop, then tokens and sources).
