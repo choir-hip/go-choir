@@ -51,13 +51,17 @@
 #   R5 (fourth send-back) /dev/shm and SysV IPC are private to each unit (PrivateIPC), a
 #      unit over its memory limit is killed rather than swapped (MemorySwapMax=0); the
 #      spool creation cleans up its half-made image, asks for no copy-on-write and
-#      compares in MiB; the module is host-only and says so
-# On Node B and elsewhere, as before:
-#   P5 Node B's other units are unchanged: the unit names differ by exactly the new
-#      units, and every pre-existing unit's text (or, where it has none, its
-#      derivation) is the same as on this tree without the change; every etc entry's
-#      content and every user's fields too (the new users aside); every assertion of
-#      go-choir-b holds and its system derivation evaluates
+#      compares in MiB (the host-only claim of this round is replaced by I2)
+# The fifth round (K6 station S1: the module is one a service VM's guest configuration imports
+# unchanged, and no host imports it; every unit below is read from a minimal NixOS configuration that
+# imports the module, not from Node B):
+#   I1 Node B has no podcast option or unit, its units, etc, users and system derivation are the
+#      same with and without this change, and no host module or the flake names the module (P5)
+#   I2 the module's header no longer says host-only or names Node B's import
+#   I3 (P12) the host proof script, kept as a tool and run by no gate, undoes what it did on EXIT,
+#      INT, TERM and HUP, uses a unit name unique to its run, never changes the mode of a caller's
+#      file, gives every refusal a control, and its own selftest passes; PrivateIPC and the swap cap
+#      are in both units
 #   P6 a minimal NixOS configuration gets the same units; P7 apiKeyFile is checked
 #      (store path refused by the assertion that names it, none fails evaluation)
 #   P8 go-choir-autoputer-vm's derivation is identical with and without the nix
@@ -111,6 +115,17 @@ for f in ("podcast-worker.nix", "podcast-worker-packages.nix", "podcast-worker-b
     os.remove(os.path.join(without, "nix", f))
 shutil.copy(os.path.join(base, "nix", "node-b.nix"), os.path.join(without, "nix", "node-b.nix"))
 
+# A service VM's guest configuration stands in as a minimal NixOS configuration that imports the module
+# and sets only the key's path (and, for the checks that say so, more): the module is imported by no host.
+MIN = r"""
+let f = builtins.getFlake "path:ROOT"; nixpkgs = f.inputs.nixpkgs;
+  mk = extra: nixpkgs.lib.nixosSystem { system = "x86_64-linux";
+    specialArgs = { choirGo = f.packages.x86_64-linux.choir-go; };
+    modules = [ ROOT_MODULE { boot.loader.grub.enable = false; fileSystems."/" = { device = "x"; fsType = "ext4"; }; system.stateVersion = "25.05"; } extra ]; };
+in EXPR"""
+def minimal(expr, root=head):
+    return MIN.replace("ROOT_MODULE", root + "/nix/podcast-worker.nix").replace("EXPR", expr)
+
 FEEDS = "go-choir-podcast-worker"
 DECODE = "go-choir-podcast-decode"
 SPOOLG = "go-choir-podcast-spool"
@@ -120,7 +135,7 @@ MODELS = "/var/lib/go-choir-podcast-models"
 KEY = "/var/lib/go-choir/secrets/podcast-worker-api-key"
 FLAG = "/run/go-choir-podcast-fence.ok"
 UNITS_EXPR = r"""
-let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; s = c.systemd.services;
+let c = (mk { choirPodcastWorker.apiKeyFile = "/var/lib/go-choir/secrets/podcast-worker-api-key"; }).config; s = c.systemd.services;
   one = n: let v = s.${n}; in {
     sc = builtins.removeAttrs v.serviceConfig [ "ExecStart" "ExecStop" ];
     exec = v.serviceConfig.ExecStart; stop = v.serviceConfig.ExecStop or null;
@@ -135,7 +150,7 @@ in {
   rules = c.choirPodcastWorker.fenceRules; ec = c.choirPodcastWorker;
   users = { feeds = c.users.users.go-choir-podcast-worker; decode = c.users.users.go-choir-podcast-decode; models = c.users.users.go-choir-podcast-models; };
 }"""
-raw = ev(head, UNITS_EXPR)
+raw = ev(head, minimal(UNITS_EXPR))
 for k in ("feeds", "decode", "models"):
     u = raw["users"][k]
     raw["users"][k] = {x: u[x] for x in ("group", "extraGroups", "isSystemUser")}
@@ -143,8 +158,8 @@ U = raw
 
 def script_of(name):
     # the start scripts are derivations: read their text through a second evaluation
-    e = 'let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; in c.systemd.services.%s.serviceConfig.ExecStart.text' % name
-    return ev(head, e)
+    e = 'let c = (mk { choirPodcastWorker.apiKeyFile = "%s"; }).config; in c.systemd.services.%s.serviceConfig.ExecStart.text' % (KEY, name)
+    return ev(head, minimal(e))
 
 common = {
     "Type": "simple", "ProtectSystem": "strict", "ProtectHome": True, "PrivateIPC": True, "MemorySwapMax": "0", "PrivateDevices": True, "NoNewPrivileges": True,
@@ -241,7 +256,10 @@ def run_models_script():
     # second ends the script (kill its parent: the script's own shell)
     tool("sleep", 'n=$(cat "%s/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "%s/n"; if [ $n = 1 ]; then echo damaged > "%s/silero-vad-f16.gguf"; elif [ $n -ge 2 ]; then kill -9 $PPID; fi' % (work, work, mdir))
     open(os.path.join(work, "script.sh"), "w").write("#!/bin/bash\n" + text)
-    env = dict(os.environ, PATH=bindir + ":" + os.environ["PATH"])
+    # no BASH_ENV: the dev shell's direnv hook, run by every non-interactive bash, puts the real
+    # `sleep` back in front of the fakes and the run hangs for the whole timeout
+    env = {k: v for k, v in os.environ.items() if k != "BASH_ENV" and not k.startswith("DIRENV")}
+    env["PATH"] = bindir + ":" + os.environ["PATH"]
     subprocess.run(["bash", os.path.join(work, "script.sh")], env=env, capture_output=True, timeout=60)
     log = open(os.path.join(work, "curl.log")).read().split() if os.path.exists(os.path.join(work, "curl.log")) else []
     ok_files = all(open(os.path.join(mdir, n), "rb").read() == d for n, d in files.items())
@@ -296,46 +314,40 @@ check("S8 the key reaches the feeds unit only; a missing key skips its start and
       and all("LoadCredential" not in U[k]["sc"] for k in ("decode", "spool", "fence", "watch", "models")) and U["ec"]["apiKeyFile"] == KEY, (U["feeds"]["cond"], U["pathUnit"]))
 check("S8 feeds and decode are wanted by multi-user.target", U["feeds"]["wb"] == ["multi-user.target"] and U["decode"]["wb"] == ["multi-user.target"], "")
 
-# P5: Node B's other units, etc, users, assertions
+# P5 (the host import is gone): Node B's system is the same with and without this change, and
+# neither host names the module. The module is imported by no host: a service VM's guest configuration
+# imports it (station W3); a host unit, if one existed, is removed by W4.
 UNITS = r"""
 let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; in {
   units = builtins.mapAttrs (n: x: if x.text != null then x.text else x.unit.drvPath) c.systemd.units;
   etc = builtins.mapAttrs (n: x: if x.text != null then x.text else builtins.unsafeDiscardStringContext (toString x.source)) c.environment.etc;
   users = builtins.mapAttrs (n: x: { inherit (x) uid group isSystemUser home extraGroups description; shell = toString x.shell; }) c.users.users;
   assertions = map (x: x.assertion) c.assertions;
-  packages = (builtins.getFlake "path:ROOT").inputs.nixpkgs.lib.unique (map (p: p.drvPath or "") c.environment.systemPackages);
   toplevel = c.system.build.toplevel.drvPath;
+  opt = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.options ? choirPodcastWorker;
 }"""
 hu, bu = ev(head, UNITS), ev(without, UNITS)
-added = sorted(set(hu["units"]) - set(bu["units"])); removed = sorted(set(bu["units"]) - set(hu["units"]))
-changed = sorted(n for n in set(bu["units"]) & set(hu["units"]) if bu["units"][n] != hu["units"][n])
-expected_units = sorted(["go-choir-podcast-decode.service", "go-choir-podcast-models.service", "go-choir-podcast-spool.service", FEEDS + "-fence.service", FEEDS + "-fence-watch.service", FEEDS + "-fence-watch.timer", FEEDS + ".path", FEEDS + ".service"])
-check("P5 unit names differ by exactly the new units", added == expected_units and not removed, (added, removed))
-# Adding a user makes NixOS list its `shadow` package once more in environment.systemPackages: the same
-# derivation twice, which changes the text of system.path and so of what is built from it (dbus-broker.service
-# and the etc entries dbus-1, systemd/user and terminfo). Those four are accepted only while the set of
-# system packages is the same set.
-FROM_PATH = {"dbus-broker.service", "dbus-1", "systemd/user", "terminfo"}
-same_pkgs = sorted(hu["packages"]) == sorted(bu["packages"])
-check("P5 the set of system packages is the same (a duplicate entry aside)", same_pkgs, set(hu["packages"]) ^ set(bu["packages"]))
-changed = [n for n in changed if not (same_pkgs and n in FROM_PATH)]
-check("P5 no pre-existing unit changed", not changed, changed)
-# systemd/system is the directory of every unit file: it differs by the new units and nothing else (the unit comparison above)
-etc_changed = sorted(n for n in set(hu["etc"]) | set(bu["etc"]) if n != "systemd/system" and not (same_pkgs and n in FROM_PATH) and hu["etc"].get(n) != bu["etc"].get(n))
-check("P5 every other etc entry's content is the same", not etc_changed and "systemd/system" in hu["etc"], etc_changed)
-users_changed = sorted(n for n in set(hu["users"]) | set(bu["users"]) if hu["users"].get(n) != bu["users"].get(n))
-check("P5 users differ by exactly the three new system users", users_changed == sorted([FEEDS, DECODE, "go-choir-podcast-models"]) and FEEDS not in bu["users"], users_changed)
-check("P5 every assertion of go-choir-b holds and its system derivation evaluates", all(hu["assertions"]) and hu["toplevel"].endswith(".drv") and hu["toplevel"] != bu["toplevel"], (hu["assertions"], hu["toplevel"]))
+check("P5 Node B has no podcast option and no podcast unit (nothing imports the module on a host)", hu["opt"] is False and not [n for n in hu["units"] if "podcast" in n], [n for n in hu["units"] if "podcast" in n])
+check("P5 Node B's units, etc entries and users are the same as on this tree without the change", hu["units"] == bu["units"] and hu["etc"] == bu["etc"] and hu["users"] == bu["users"], sorted(n for n in set(hu["units"]) | set(bu["units"]) if hu["units"].get(n) != bu["units"].get(n)))
+check("P5 every assertion of go-choir-b holds and its system derivation is identical with and without the change", all(hu["assertions"]) and hu["toplevel"].endswith(".drv") and hu["toplevel"] == bu["toplevel"], (hu["assertions"], hu["toplevel"], bu["toplevel"]))
+named = [f for f in ("nix/node-b.nix", "nix/home.nix", "nix/choir-host.nix", "nix/choir-home.nix", "flake.nix") if re.search(r"podcast-worker(-packages|-build)?\.nix", open(os.path.join(head, f)).read())]
+check("P5 no host module or the flake imports the podcast worker's nix", not named, named)
+mod = open(os.path.join(head, "nix", "podcast-worker.nix")).read()
+check("P5 the module's header does not call it host-only or Node B's import (a service VM imports it unchanged)", "HOST-ONLY" not in mod and "imports it (nix/node-b.nix)" not in mod and "service VM" in mod.split("{ config, lib, pkgs, choirGo")[0], "")
+
+# P12: the host proof script is a tool, not a gate, and it undoes what it does on every exit path
+ph = open(os.path.join(head, "scripts", "proofs", "podcast-worker-host.sh")).read()
+check("P12 the proof script cleans up on EXIT, INT, TERM and HUP, idempotently", all(x in ph for x in ["trap cleanup EXIT", "trap 'exit 130' INT", "trap 'exit 143' TERM", "trap 'exit 129' HUP", "[ \"$cleaned\" = 1 ] && return"]), "")
+check("P12 the proof script's unit names are unique per run, and it never changes the mode of a caller's file (the audio is copied)",
+      'RUN=proof-$$' in ph and 'name="$RUN-$unitn"' in ph and 'unit=proof-podcast' not in ph and re.search(r'chmod [0-7]+ "\$audio_in"', ph) is None and 'cp "$audio_in" "$audio"' in ph, "")
+check("P12 every refusal in the proof script is a pair with a control (no bare expect_fail or fast_refusal)", "expect_fail" not in ph and "fast_refusal" not in ph and ph.count("pair_fast ") + ph.count("pair ") >= 20, "")
+sh = subprocess.run(["bash", "-n", os.path.join(head, "scripts", "proofs", "podcast-worker-host.sh")], capture_output=True, text=True)
+check("P12 the proof script parses (bash -n)", sh.returncode == 0, sh.stderr)
+st = subprocess.run(["bash", os.path.join(head, "scripts", "proofs", "podcast-worker-host.sh"), "--selftest"], capture_output=True, text=True)
+check("P12 the proof script's own selftest passes (a vacuous check fails in it)", st.returncode == 0 and "0 failed" in st.stdout, st.stdout[-300:])
+check("P12 the proof script checks PrivateIPC against the host's /dev/shm and the swap cap is in both units", 'decode_off PrivateIPC' in ph and U["feeds"]["sc"].get("MemorySwapMax") == "0" and U["decode"]["sc"].get("MemorySwapMax") == "0" and U["decode"]["sc"].get("PrivateIPC") is True, "")
 
 # P6, P7: a minimal NixOS configuration of its own
-MIN = r"""
-let f = builtins.getFlake "path:ROOT"; nixpkgs = f.inputs.nixpkgs;
-  mk = extra: nixpkgs.lib.nixosSystem { system = "x86_64-linux";
-    specialArgs = { choirGo = f.packages.x86_64-linux.choir-go; };
-    modules = [ ROOT_MODULE { boot.loader.grub.enable = false; fileSystems."/" = { device = "x"; fsType = "ext4"; }; system.stateVersion = "25.05"; } extra ]; };
-in EXPR"""
-def minimal(expr, root=head):
-    return MIN.replace("ROOT_MODULE", root + "/nix/podcast-worker.nix").replace("EXPR", expr)
 mexpr = 'let c = (mk { choirPodcastWorker.apiKeyFile = "/etc/choir/key"; choirPodcastWorker.dnsAddresses = [ "10.1.2.3/32" ]; }).config; in { sc = builtins.removeAttrs c.systemd.services.go-choir-podcast-worker.serviceConfig [ "ExecStart" ]; cond = c.systemd.services.go-choir-podcast-worker.unitConfig; }'
 m = ev(head, minimal(mexpr))
 exp = dict(want_feeds)
