@@ -28,6 +28,9 @@
 #   E10 home's toplevel references a service image it never runs (the catalog names its id), or the site's does not
 #   E9  a service on a home host, a size above its ceiling, a bad name or a missing image file is not refused; the
 #       checked-in fixtures the Go tests read differ from what nix renders
+#   E11 (K6 S1, 2026-12-08) the host modules declare the probe: go-choir-b's catalog names it, a
+#       site stand-in's ceiling names it with the same image id, home's vmctl is told where its catalog
+#       is (VMCTL_SERVICE_CATALOG, which nothing set, so home read an empty catalog) and a site's is not
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -55,6 +58,29 @@ def host_ok(tmpfiles, ro, etc, services, activation):
     if "go-choir-service-release-retention" in services: bad.append("home has the site-only retention unit")
     return bad
 
+CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
+def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a"):
+    """Problems with what the host modules declare (empty is good): home's catalog and the site's ceiling
+    name the service with one image id, and only home's vmctl is told where its catalog is."""
+    bad = []
+    rows = [r for r in json.loads(catalog)["services"] if r["name"] == services]
+    cs = json.loads(ceiling)["services"].get(services)
+    if len(rows) != 1: bad.append("home's catalog does not name %s exactly once" % services)
+    if cs is None: bad.append("the site's ceiling does not name %s" % services)
+    if len(rows) == 1 and cs is not None:
+        r = rows[0]
+        if r["image"] != cs["image"]: bad.append("the catalog and the ceiling name different images")
+        # every fact the two files share: the sizes the catalog asks for are the ceiling's maxima
+        # (the default), and the rest of the row is the slice-1 shape
+        if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (cs["max_vcpu"], cs["max_mem_mib"], cs["max_disk_gib"]): bad.append("the catalog's sizes are not the ceiling's maxima")
+        if r["site"] != site: bad.append("the catalog row names site %s, not %s" % (r["site"], site))
+        if (r["persistence"], r["desired"], r["reach"]) != ("cache", "running", {}): bad.append("the row is not cache, running, no reach")
+        if r["guest_port"] != 8085: bad.append("the guest port is not 8085")
+        if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (1, 256, 1): bad.append("the probe is not 1 vCPU, 256 MiB, 1 GiB")
+    if home_env.count(CATALOG_ENV) != 1: bad.append("home's vmctl is not told where its catalog is")
+    if any(e.startswith("VMCTL_SERVICE_CATALOG=") for e in site_env): bad.append("a site's vmctl is told a catalog path")
+    return bad
+
 if "--selftest" in sys.argv:
     ok = ([RULE], [RO], ["choir/service-catalog.json"], [], [])
     assert host_ok(*ok) == [], "the good host was refused"
@@ -71,6 +97,20 @@ if "--selftest" in sys.argv:
     assert not activation_ok(bad_dir, "a" * 32), "a wrong directory passed"
     assert not activation_ok(other, "a" * 32), "another image passed"
     assert not activation_ok("", "a" * 32), "an empty activation passed"
+    row = {"name": "probe", "image": "a" * 32, "site": "node-a", "vcpu": 1, "mem_mib": 256, "disk_gib": 1, "guest_port": 8085, "persistence": "cache", "reach": {}, "desired": "running"}
+    cat = json.dumps({"services": [row]}); cei = json.dumps({"services": {"probe": {"image": "a" * 32, "max_vcpu": 1, "max_mem_mib": 256, "max_disk_gib": 1}}})
+    def with_(**kw): return json.dumps({"services": [dict(row, **kw)]})
+    assert declared_ok(with_(site="node-b"), cei, [CATALOG_ENV], []), "another site passed"
+    assert declared_ok(with_(mem_mib=512), cei, [CATALOG_ENV], []), "another size passed"
+    assert declared_ok(with_(mem_mib=512), json.dumps({"services": {"probe": {"image": "a" * 32, "max_vcpu": 1, "max_mem_mib": 512, "max_disk_gib": 1}}}), [CATALOG_ENV], []), "a bigger probe passed"
+    assert declared_ok(with_(desired="stopped"), cei, [CATALOG_ENV], []), "desired stopped passed"
+    assert declared_ok(with_(guest_port=9000), cei, [CATALOG_ENV], []), "another port passed"
+    assert declared_ok(cat, cei, [CATALOG_ENV], []) == [], "the good declaration was refused"
+    assert declared_ok(json.dumps({"services": []}), cei, [CATALOG_ENV], []), "an empty catalog passed"
+    assert declared_ok(cat, json.dumps({"services": {}}), [CATALOG_ENV], []), "an empty ceiling passed"
+    assert declared_ok(cat, json.dumps({"services": {"probe": {"image": "b" * 32, "max_vcpu": 1, "max_mem_mib": 256, "max_disk_gib": 1}}}), [CATALOG_ENV], []), "two images passed"
+    assert declared_ok(cat, cei, [], []), "home with no catalog path passed"
+    assert declared_ok(cat, cei, [CATALOG_ENV], [CATALOG_ENV]), "a site with a catalog path passed"
     print("selftest: ok (a wrong directory, another image, an empty snippet, and a host missing or doubling the rule, the read-only path or the catalog are each refused)"); sys.exit(0)
 
 if shutil.which("nix") is None:
@@ -125,7 +165,17 @@ FACTS = r'''
 let
   home = f.nixosConfigurations.go-choir-b.extendModules { modules = [ MODS ]; };
   site = f.nixosConfigurations.go-choir-b.extendModules { modules = [ MODS SITE ]; };
-  empty = f.nixosConfigurations.go-choir-b.extendModules { modules = [ SITE ]; };
+  empty = f.nixosConfigurations.go-choir-b.extendModules { modules = [ SITE { choirSite.services = lib.mkForce { }; } ]; };
+  headSite = f.nixosConfigurations.go-choir-b.extendModules { modules = [ SITE ]; };
+  # Node A's real configuration is private; its follow build imports from go-choir exactly
+  # nix/choir-site.nix, choir-site-pins.nix and choir-site-seam.nix (read on the host, 2026-12-08), never
+  # nix/choir-host.nix. This stand-in imports those three and nothing else.
+  nodeA = lib.nixosSystem {
+    system = "x86_64-linux";
+    specialArgs = { guestImage = null; guestImageLayered = null; choirNixpkgsKernel = f.inputs.nixpkgs-kernel; choirNixpkgsBase = f.inputs.nixpkgs; };
+    modules = [ (f.outPath + "/nix/choir-site.nix") (f.outPath + "/nix/choir-site-pins.nix") (f.outPath + "/nix/choir-site-seam.nix")
+      { boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = { device = "none"; fsType = "tmpfs"; }; system.stateVersion = "25.11"; } SITE ];
+  };
   im = import (f.outPath + "/nix/service-images.nix") { };
   p = im.probe;
   hc = home.config; sc = site.config;
@@ -142,6 +192,17 @@ in {
   retentionUnit = sc.systemd.services.go-choir-service-release-retention.serviceConfig.ExecStart;
   homeTop = hc.system.build.toplevel.drvPath;
   siteTop = sc.system.build.toplevel.drvPath;
+  nodeACeiling = nodeA.config.environment.etc."choir/service-ceiling.json".text;
+  nodeAActivation = nodeA.config.system.activationScripts.go-choir-service-release;
+  nodeAHasHostModule = nodeA.config ? choirHost;
+  nodeASiteEnv = nodeA.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+  nodeASiteId = nodeA.config.choirSite.siteId;
+  nodeBCeiling = (nodeA.extendModules { modules = [ { choirSite.siteId = lib.mkOverride 40 "node-b"; } ]; }).config.environment.etc."choir/service-ceiling.json".text;
+  nodeAHasCatalog = nodeA.config.environment.etc ? "choir/service-catalog.json";
+  headCatalog = f.nixosConfigurations.go-choir-b.config.environment.etc."choir/service-catalog.json".text;
+  headCeiling = headSite.config.environment.etc."choir/service-ceiling.json".text;
+  headHomeEnv = f.nixosConfigurations.go-choir-b.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+  headSiteEnv = headSite.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
   hostNixpkgs = lib.version;
   hostPkgsPath = toString f.inputs.nixpkgs.outPath;
 }
@@ -200,6 +261,19 @@ check("E6 only home renders the catalog and only a site the ceiling", not h["hom
 e = json.loads(h["emptyCeiling"])
 check("E6 a site that declares nothing still renders a valid, empty ceiling", e["schema"] == 1 and e["services"] == {}, e)
 
+# --- E11: the host modules declare the probe, both sides from the one declaration -----------
+bad = declared_ok(h["headCatalog"], h["headCeiling"], h["headHomeEnv"], h["headSiteEnv"])
+check("E11 the host modules (no extra module) declare the probe: catalog, ceiling and the catalog path agree", not bad, bad)
+check("E11 that image id is the one the image expression computes", json.loads(h["headCatalog"])["services"][0]["image"] == h["id"], h["headCatalog"][:200])
+
+bad = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["nodeASiteEnv"], site=h["nodeASiteId"])
+check("E11 home's catalog row and Node A's ceiling (the three-file stand-in) agree on every shared fact: image, site, sizes, port, cache, running", not bad, bad)
+check("E11 a site that is not named in the declaration renders a ceiling without the probe (why the host check reads /etc/choir/site-id)", json.loads(h["nodeBCeiling"])["services"] == {}, h["nodeBCeiling"])
+nceil = json.loads(h["nodeACeiling"])["services"]
+check("E11 a Node A that imports only choir-site.nix, the pins and the seam (not choir-host.nix) has a ceiling that names the probe, with home's image id",
+      h["nodeAHasHostModule"] is False and not h["nodeAHasCatalog"] and list(nceil) == ["probe"] and nceil["probe"]["image"] == json.loads(h["headCatalog"])["services"][0]["image"] == h["id"], (h["nodeAHasHostModule"], nceil))
+check("E11 and it materializes exactly the probe image into service-releases", activation_ok(h["nodeAActivation"], h["id"]), h["nodeAActivation"])
+
 # --- E7: the image ---------------------------------------------------------------------
 f = h["facts"]
 LAUNCH_OWNED = {"vm_id", "epoch", "guest_port", "ip", "persistent"}
@@ -233,6 +307,7 @@ SCEN = {
     "size": '{ choirSite.services.probe = { site = "node-a"; vcpu = 2; maxVcpu = 1; }; }',
     "name": '{ choirSite.services.x = { site = "node-a"; }; }',
     "nosuch": '{ choirSite.services.nosuch = { site = "node-a"; }; }',
+    "badsite": '{ choirSite.services.probe = lib.mkForce { site = "node-z"; }; }',
     "control": MODS,
 }
 body = "{ " + " ".join(
@@ -244,6 +319,7 @@ check("E9 a service whose site is the home host's own site id is an evaluation e
 check("E9 a size above its ceiling is an evaluation error", any("at most the matching max" in x for x in fl["size"]), fl["size"])
 check("E9 a one-character service name (ServiceNameRE needs 2 to 31) is refused", any("2 to 31 characters" in x for x in fl["name"]), fl["name"])
 check("E9 a service with no nix/services file is refused", any("no nix/services/nosuch.nix" in x for x in fl["nosuch"]), fl["nosuch"])
+check("E9 a service at a site that is not node-a or node-b is refused, naming the site", any("site node-z is not a known site" in x for x in fl["badsite"]), fl["badsite"])
 check("E9 the control declaration passes every assertion", fl["control"] == [], fl["control"])
 r = subprocess.run([sys.executable, "-I", "scripts/render-service-fixtures", "--check", "--root", head], capture_output=True, text=True)
 check("E9 the fixtures the Go tests read are what nix renders", r.returncode == 0, (r.stdout + r.stderr)[-600:])

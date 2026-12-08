@@ -332,6 +332,18 @@ in
   };
 
   config = lib.mkMerge [
+    # The probe service (station S6 of docs/design/service-vm-build-plan-
+    # 2026-12-06.md): a workload that does nothing, so the service VM kind is
+    # proved on staging without a tenant. It is declared HERE because this file
+    # is the one both hosts import: Node B from node-b.nix and Node A, by path
+    # from the go-choir input, together with nix/choir-site-pins.nix and
+    # nix/choir-site-seam.nix (Node A's own configuration is private and does
+    # not import nix/choir-host.nix). One declaration renders home's catalog
+    # (on home) and the site's ceiling and image (on node-a), so the two cannot
+    # disagree and Node A's configuration needs no edit. Transcription waits on
+    # the service VM working (owner, 2026-12-08). node-a is a site while
+    # nix/home.nix names node-b; a home runs no service yet (S5b).
+    { choirSite.services.probe = { site = "node-a"; }; }
     {
       assertions = [{
         assertion = cfg.isHome || cfg.siteId != null;
@@ -611,6 +623,11 @@ in
         "VM_HOST_BASE_PORT=9000"
         # Which site this is, when it is named.
       ] ++ [ "VMCTL_ROLE=${if cfg.isHome then "home" else "site"}" ]
+      # Home reads its catalog at start from this variable and from nowhere else
+      # (cmd/vmctl/service_home.go; unset is an empty catalog, "status=unset"),
+      # and nothing set it, so a catalog on disk was never read. A site reads
+      # its ceiling from a default path at every request and needs no variable.
+      ++ lib.optional cfg.isHome "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
       ++ lib.optional (cfg.siteId != null) "VMCTL_SITE_ID=${cfg.siteId}"
       ++ cfg.vmctl.environmentTail;
     };
@@ -871,6 +888,13 @@ in
       }) declared ++ lib.mapAttrsToList (name: s: {
         assertion = !(cfg.isHome && cfg.siteId != null && s.site == cfg.siteId);
         message = "choirSite.services.${name}: this host is home and its own site id is ${toString cfg.siteId}, so it would only be in the catalog, never run (no ceiling file, no image, no retention): a service on a home host arrives with a later station (S5b); name another site.";
+      }) declared ++ lib.mapAttrsToList (name: s: {
+        # The names the sites table holds (nix/home.nix and choirHost.name use the same two). A
+        # typo here renders a catalog row no site's ceiling will ever name. Whether the real
+        # Node A calls itself node-a is checked on the host: scripts/proofs/service-vm.sh
+        # compares /etc/choir/site-id with the catalog row and reads home's sites table.
+        assertion = lib.elem s.site [ "node-a" "node-b" ];
+        message = "choirSite.services.${name}: site ${s.site} is not a known site (node-a or node-b, the ids of the sites table).";
       }) declared ++ lib.mapAttrsToList (name: s: {
         assertion = s.vcpu <= maxOf s.vcpu s.maxVcpu && s.memMiB <= maxOf s.memMiB s.maxMemMiB && s.diskGiB <= maxOf s.diskGiB s.maxDiskGiB;
         message = "choirSite.services.${name}: vcpu, memMiB and diskGiB must each be at most the matching max (the site's ceiling).";
