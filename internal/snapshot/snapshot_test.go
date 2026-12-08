@@ -212,17 +212,18 @@ func newFixture(t *testing.T, bytesApprox int) *fixture {
 			Head: func(context.Context, *sql.Tx) (*computerevent.Head, error) {
 				return &computerevent.Head{ComputerID: testComputer, Sequence: 41, CanonicalEventHead: strings.Repeat("e", 64)}, nil
 			},
-			Witness:    witnessOf,
-			ScratchDir: filepath.Join(t.TempDir(), "snapshot-tmp"),
-			Cipher:     cipher,
-			Chunks:     chunks,
-			Appender:   tape,
+			Cipher:   cipher,
+			Chunks:   chunks,
+			Appender: tape,
 		},
 	}
 }
 
 func (f *fixture) restoreConfig(dest string) RestoreConfig {
-	return RestoreConfig{ComputerID: testComputer, DestPath: dest, Source: f.tape, Chunks: f.chunks, Cipher: f.cipher}
+	return RestoreConfig{ComputerID: testComputer, DestPath: dest, Source: f.tape, Chunks: f.chunks, Cipher: f.cipher,
+		// The fixture's head is a constant, not a row in the file; the head tie
+		// is exercised against a real head table in snapshot_stream_test.go.
+		Verify: func(context.Context, Record, string) error { return nil }}
 }
 
 func TestSnapshotRoundTripAcrossChunks(t *testing.T) {
@@ -244,12 +245,8 @@ func TestSnapshotRoundTripAcrossChunks(t *testing.T) {
 	if event.EventKind != computerevent.EventSnapshotRecorded || event.PayloadCommitment != ref.ArtifactDigest || event.PrivacyClass != "private" {
 		t.Fatalf("unexpected event %+v", event)
 	}
-	live, err := witnessOf(ctx, f.db.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ref.Record.StoreHeadSequence != 41 || ref.Record.WitnessRoot != live.ContentRoot || ref.Record.SchemaHash != live.SchemaHash {
-		t.Fatalf("record does not capture head and witness: %+v", ref.Record)
+	if ref.Record.StoreHeadSequence != 41 || ref.Record.Version != VersionPageDigest || ref.Record.PageDigest == "" {
+		t.Fatalf("record does not capture head and page digest: %+v", ref.Record)
 	}
 	// The store's pages may still be in its WAL, so compare with the data
 	// written rather than with the main file.
@@ -257,9 +254,9 @@ func TestSnapshotRoundTripAcrossChunks(t *testing.T) {
 		t.Fatalf("plaintext size %d for a store of about %d bytes", ref.Record.PlaintextSize, 2*ChunkSize+ChunkSize/2)
 	}
 
-	// The record is sealed: the envelope does not contain the witness root.
-	if bytes.Contains(f.tape.payloads[ref.ArtifactDigest], []byte(ref.Record.WitnessRoot)) {
-		t.Fatal("the sealed record exposes its witness root")
+	// The record is sealed: the envelope does not contain the page digest.
+	if bytes.Contains(f.tape.payloads[ref.ArtifactDigest], []byte(ref.Record.PageDigest)) {
+		t.Fatal("the sealed record exposes its page digest")
 	}
 	// Another computer's key does not open it.
 	other := testCipher(t, testComputer)
@@ -268,6 +265,10 @@ func TestSnapshotRoundTripAcrossChunks(t *testing.T) {
 	}
 
 	// Restore installs a file with the live witness.
+	live, err := witnessOf(ctx, f.db.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dest := filepath.Join(t.TempDir(), "state.db")
 	record, err := Restore(ctx, f.restoreConfig(dest))
 	if err != nil {
@@ -317,7 +318,7 @@ func TestRestorePrefersTheNewestAndFallsBackWhenItIsUnusable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Record.WitnessRoot == second.Record.WitnessRoot {
+	if first.Record.PageDigest == second.Record.PageDigest {
 		t.Fatal("test premise: the two snapshots should differ")
 	}
 
@@ -326,7 +327,7 @@ func TestRestorePrefersTheNewestAndFallsBackWhenItIsUnusable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.WitnessRoot != second.Record.WitnessRoot {
+	if record.PageDigest != second.Record.PageDigest {
 		t.Fatal("Restore did not take the newest snapshot")
 	}
 
@@ -347,7 +348,7 @@ func TestRestorePrefersTheNewestAndFallsBackWhenItIsUnusable(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	if record.WitnessRoot != first.Record.WitnessRoot {
+	if record.PageDigest != first.Record.PageDigest {
 		t.Fatal("Restore did not fall back to the older snapshot")
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(dest2)); len(entries) != 1 {

@@ -1,7 +1,7 @@
-// Package snapshot is snapshot version 1: the guest SQLite store streamed page
-// by page from one read snapshot, sealed under the computer's key, stored
-// chunk by chunk in the platform's file content store, and named on the tape
-// by a synchronous snapshot_recorded event
+// Package snapshot is the guest SQLite store streamed page by page from one
+// read snapshot, sealed under the computer's key, stored chunk by chunk in the
+// platform's file content store, and named on the tape by a synchronous
+// snapshot_recorded event
 // (docs/design/data-system-build-sheet-2026-10-30.md, decision 7). It replaces
 // the projection bases.
 //
@@ -9,18 +9,13 @@
 // the event head as its first statement, so the head belongs to the
 // transaction's WAL snapshot. It then reads every database page of that
 // snapshot through SQLite's sqlite_dbpage virtual table (pages as the snapshot
-// sees them, WAL included) into a scratch copy on the data volume
-// (docs/design/capture-static-copy-2026-11-15.md) and ends the transaction: the
-// pin on the WAL lasts the copy, not the witness. The copy is tied to the head
-// before anything is witnessed (page size, page count and every column of the
-// head row read from the opened copy equal the transaction's), the witness v3 is
-// computed on the static copy, and the chunks are cut, sealed and uploaded from
-// the copy; a digest taken while writing is checked while uploading, so the
-// bytes uploaded are the bytes witnessed. The scratch is removed right after
-// the upload and on every error path. Writers and appends never wait for the
-// copy, but the open transaction pins the WAL until it ends, so the capture has
-// a time budget. The telemetry partitions are streamed afterwards, each from
-// its own read transaction, without a copy.
+// sees them, WAL included), keeps a running page digest, and hands the pages
+// to the chunker as they arrive: nothing is copied to the guest's disk, so the
+// capture needs no free space beside the store. The transaction ends when the
+// last page has been read; writers and appends never wait for it, but it pins
+// the WAL until then, so the capture has a time budget and a bound on the
+// log's growth (Config.WALGrowthLimit). The telemetry partitions are streamed
+// afterwards, each from its own read transaction.
 //
 // Storage reuses the file CAS: the page stream is cut into chunks of a fixed
 // number of pages (ChunkSize / page size, so 1024 pages of 4 KiB: chunk i is
@@ -28,13 +23,17 @@
 // key and plaintext, so a range of pages that did not change yields the same
 // sealed bytes and the same digest) and PUT under the computer's chunk
 // namespace unless the host already holds that digest. The chunks concatenated
-// are exactly the SQLite file, byte for byte as a size-ChunkSize cut of it, so
-// a record needs no new format: page size, page count and pages per chunk are
-// extra fields an old reader ignores. The manifest of chunk digests, with the
-// store head sequence, the file-tree root and the witness v3 root, is the
-// private payload of the snapshot_recorded event
-// (computerevent.PrivateArtifactCipher), so the sealed artifact digest on the
-// tape names the snapshot and nothing readable leaves the computer.
+// are exactly the SQLite file, byte for byte as a size-ChunkSize cut of it.
+// The manifest of chunk digests, with the store head sequence, the file-tree
+// root and the page digest, is the private payload of the snapshot_recorded
+// event (computerevent.PrivateArtifactCipher), so the sealed artifact digest on
+// the tape names the snapshot and nothing readable leaves the computer.
+//
+// Records are of two versions. Version 2 (VersionPageDigest) is what Capture
+// writes: the page digest and the head row, checked by the restore as the
+// pages are written and when the file is opened. Version 1 (Version), made by
+// the capture that copied the store to a scratch file and witnessed the copy,
+// is still read and verified by its witness.
 //
 // Boot reads the computer's own disk. A missing disk is rebuilt by Restore:
 // the newest snapshot_recorded on the tape is fetched and unsealed, installed
@@ -43,8 +42,6 @@
 package snapshot
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -55,7 +52,6 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,19 +60,20 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
-	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/filecas"
-	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
 )
 
 const (
-	// Version is the snapshot format version of a record that carries the
-	// logical witness (WitnessRoot, SchemaHash) and no page digest.
+	// Version is the format version of a record that carries the logical
+	// witness (WitnessRoot, SchemaHash) and no page digest: the records of the
+	// capture that copied the store to a scratch file. They are read, never
+	// written.
 	Version = 1
 	// VersionPageDigest is the format version of a record that carries a
-	// PageDigest and no witness. A binary that does not know it refuses the
-	// record (restoreOne) and restores an older snapshot.
+	// PageDigest and no witness: what the capture writes. A binary that does
+	// not know it refuses the record (restoreOne) and restores an older
+	// snapshot.
 	VersionPageDigest = 2
 	// RecordMediaType is the media type of the sealed snapshot record.
 	RecordMediaType = "application/vnd.choir.snapshot-record+json"
@@ -94,9 +91,9 @@ const (
 	uploadWorkers = 4
 )
 
-// ErrTimeBudget means the copy, the witness and the upload did not finish
-// within Config.MaxDuration. The read transaction is rolled back, the scratch
-// is removed, nothing is registered and no event is appended.
+// ErrTimeBudget means the stream and the upload did not finish within
+// Config.MaxDuration. The read transaction is rolled back, nothing is
+// registered and no event is appended.
 var ErrTimeBudget = errors.New("snapshot: exceeded the time budget")
 
 // ErrNoSnapshot means the tape holds no usable snapshot_recorded event.
@@ -229,36 +226,16 @@ type Stats struct {
 	// chunks are in the counts above.
 	PartitionFiles int
 	// PinTime is the interval with an open reader on the state store, timed
-	// from the transaction's start to its release and independently of
-	// CopyTime, the page loop alone. WitnessTime is the witness on the copy,
-	// UploadTime the upload of the state file from the copy, ScratchBytes the
-	// copy's size, PinWALStart and PinWALEnd the WAL file's size at both ends of
-	// the pin (Config.WALBytes), PinEvents the events appended during it
-	// (filled by the producer).
-	PinTime, CopyTime, WitnessTime, UploadTime time.Duration
-	ScratchBytes                               int64
-	PinWALStart, PinWALEnd                     int64
-	PinEvents                                  uint64
+	// from the transaction's start to its release; StreamTime is the page
+	// stream (the same span, as the stream ends the pin) and UploadTime what
+	// the uploads still needed after the last page was read. PinWALStart and
+	// PinWALEnd are the WAL file's size at both ends of the pin
+	// (Config.WALBytes), PinEvents the events appended during it (filled by the
+	// producer).
+	PinTime, StreamTime, UploadTime time.Duration
+	PinWALStart, PinWALEnd          int64
+	PinEvents                       uint64
 }
-
-// ErrCopyHeadMismatch means the copy's page geometry or head row is not the
-// read transaction's.
-var ErrCopyHeadMismatch = errors.New("snapshot: the copy is not the transaction's head")
-
-// ErrCopyDigest means the bytes read for the upload are not the bytes written
-// to the copy.
-var ErrCopyDigest = errors.New("snapshot: the copy changed between the write and the upload")
-
-// scratchWriter is what the copy writes through; a test injects ENOSPC and EIO.
-type scratchWriter interface {
-	io.Writer
-	Sync() error
-	Close() error
-}
-
-// scratchSyncBytes is how much of the copy is written between syncs, cache
-// drops and free-space checks.
-var scratchSyncBytes int64 = sourceDropBytes
 
 // Ref names a recorded snapshot.
 type Ref struct {
@@ -310,12 +287,9 @@ type Config struct {
 	// Head reads the event head inside tx. It is the FIRST statement of the
 	// read transaction, which fixes the transaction's WAL snapshot at the
 	// state the head names (the projection head commits with the rows it
-	// summarizes). It returns nil for an empty store.
+	// summarizes). It returns nil for an empty store. The restore reads the
+	// head row of the installed file and compares it with this one.
 	Head func(ctx context.Context, tx *sql.Tx) (*computerevent.Head, error)
-	// Witness computes the witness v3 on the copy's own read-only DB, with the
-	// same extractor configuration the restore check uses on the reassembled
-	// file.
-	Witness func(ctx context.Context, db *sql.DB) (selfdevprotocol.VMLocalContentWitness, error)
 	// FileTreeRoot optionally names the Files tree root to record.
 	FileTreeRoot func(ctx context.Context) (string, error)
 	// Partitions, when set, adds the store's telemetry partitions.
@@ -328,12 +302,19 @@ type Config struct {
 	// ErrTimeBudget, which leaves no root and no event.
 	MaxDuration time.Duration
 	// FreeSpace, when set, is checked every FreeSpaceEvery (default a minute)
-	// while the capture runs and, during the copy, every scratchSyncBytes
-	// written: the pinned WAL and the scratch grow on the guest's disk. A
-	// non-nil result ends the capture with that error as its cause, so a
-	// snapshot cannot push the guest to ENOSPC.
+	// while the capture runs and every sourceDropBytes of the stream: the
+	// pinned WAL grows on the guest's disk. A non-nil result ends the capture
+	// with that error as its cause, so a snapshot cannot push the guest to
+	// ENOSPC.
 	FreeSpace      func() error
 	FreeSpaceEvery time.Duration
+	// WALBytes reports the state store's WAL file size, for the pin's growth.
+	WALBytes func() int64
+	// WALGrowthLimit, when positive and WALBytes is set, is the most the WAL
+	// file may grow beyond its size at the start of the pin: the capture ends
+	// with ErrWALBound once it has, or once the growth so far projects past it
+	// at the end of the stream. The producer sets it from the free space.
+	WALGrowthLimit int64
 	// Now overrides the clock in tests.
 	Now func() time.Time
 
@@ -341,26 +322,13 @@ type Config struct {
 	// commit writes in the middle of the stream).
 	pageHook func(pgno int64)
 
-	// ScratchDir is the directory the copy lives in (required). The producer
-	// removes it before the attempt; the capture creates it and removes it
-	// again on every path.
-	ScratchDir string
 	// ReadReleased runs once, from the transaction's release, on every path
 	// (success, error, cancellation, budget). It runs in its own goroutine with
 	// a context the caller cannot cancel and, when MaxDuration is positive, a
-	// fresh MaxDuration deadline; the witness does not wait for it and the
-	// capture joins it before returning. A timeout is the hook's own concern: it
-	// never fails the attempt.
+	// fresh MaxDuration deadline; the stream does not wait for it and the
+	// capture joins it before returning. A timeout is the hook's own concern:
+	// it never fails the attempt.
 	ReadReleased func(ctx context.Context)
-	// ScratchRemoved runs once, after the scratch is removed, on every path.
-	ScratchRemoved func()
-	// WALBytes reports the state store's WAL file size, for the pin's growth.
-	WALBytes func() int64
-
-	afterCopy    func(path string)
-	afterWitness func(path string)
-	newHash      func() hash.Hash
-	openScratch  func(path string) (scratchWriter, error)
 }
 
 func (c Config) validate() error {
@@ -369,10 +337,8 @@ func (c Config) validate() error {
 		return errors.New("snapshot: computer id is required")
 	case c.DB == nil:
 		return errors.New("snapshot: store is required")
-	case c.Head == nil || c.Witness == nil:
-		return errors.New("snapshot: head and witness readers are required")
-	case strings.TrimSpace(c.ScratchDir) == "":
-		return errors.New("snapshot: a scratch directory is required")
+	case c.Head == nil:
+		return errors.New("snapshot: a head reader is required")
 	case c.Cipher == nil || c.Chunks == nil || c.Appender == nil:
 		return errors.New("snapshot: cipher, chunk store and appender are required")
 	}
@@ -409,15 +375,14 @@ func TakeSnapshot(ctx context.Context, cfg Config) (Ref, error) {
 		return Ref{}, fmt.Errorf("snapshot: build manifest: %w", err)
 	}
 	record := Record{
-		Version:       Version,
+		Version:       VersionPageDigest,
 		ComputerID:    cfg.ComputerID,
 		CreatedAt:     now().UTC().Format(time.RFC3339Nano),
 		PlaintextSize: entry.Size,
 		PageSize:      got.pageSize,
 		PageCount:     got.pageCount,
 		PagesPerChunk: got.pagesPerChunk,
-		WitnessRoot:   got.witness.ContentRoot,
-		SchemaHash:    got.witness.SchemaHash,
+		PageDigest:    got.pageDigest,
 		Manifest:      *manifest,
 		Partitions:    got.partitions,
 	}
@@ -471,7 +436,7 @@ func TakeSnapshot(ctx context.Context, cfg Config) (Ref, error) {
 // captured is what the read transaction yields.
 type captured struct {
 	head          *computerevent.Head
-	witness       selfdevprotocol.VMLocalContentWitness
+	pageDigest    string
 	entry         filecas.FileEntry
 	pageSize      int
 	pageCount     int64
@@ -780,28 +745,53 @@ func (g *byteGate) release(n int) {
 }
 
 // put uploads one chunk the host does not hold.
+//
+// A refused or failed PUT is retried with the same sealed bytes, which are
+// still in memory: the page stream is never read again for a retry (it would
+// be another transaction), and the run's deadline bounds the whole.
 func (u *chunkUploader) put(ctx context.Context, digest string, sealed []byte) error {
-	if err := u.cfg.Chunks.PutChunk(ctx, digest, sealed); err != nil {
+	var err error
+	for attempt := 0; attempt < putAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(putBackoff << (attempt - 1)):
+			case <-ctx.Done():
+				return nil
+			}
+		}
+		if err = u.cfg.Chunks.PutChunk(ctx, digest, sealed); err == nil {
+			u.uploaded.Add(1)
+			u.bytesUploaded.Add(int64(len(sealed)))
+			return nil
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
-		return fmt.Errorf("snapshot: store chunk %s: %w", digest, err)
 	}
-	u.uploaded.Add(1)
-	u.bytesUploaded.Add(int64(len(sealed)))
-	return nil
+	return fmt.Errorf("snapshot: store chunk %s (after %d attempts): %w", digest, putAttempts, err)
 }
 
-// scratchFileName is the copy's file inside Config.ScratchDir.
-const scratchFileName = "state.db"
+// putAttempts and putBackoff are the PUT of one sealed chunk's retries: the
+// backoff after a provider's real refusal, doubling. Vars so a test is fast.
+var (
+	putAttempts = 4
+	putBackoff  = 2 * time.Second
+)
 
-// copyBufferBytes is the writer's buffer.
-const copyBufferBytes = 4 << 20
-
-// capture opens the one read transaction, takes the head (first statement), the
-// page geometry and the partition list, copies every page of the transaction's
-// snapshot to the scratch file and ends the transaction. Everything after that
-// runs on the static copy: the tie to the head, the witness, the upload.
+// capture opens the one read transaction, takes the head (first statement) and
+// the partition list, streams every page of the transaction's snapshot from
+// sqlite_dbpage straight into the chunker, the sealer and the uploader with a
+// running page digest, and ends the transaction the moment the last page is in
+// memory. No byte of the store is written to the guest's disk: the pin lasts
+// the page stream (a chunk is read only when a sealing worker is free, so a
+// slow upload slows the reader, and the pin, with it), not the upload's tail.
+//
+// The retry of a chunk reads nothing again: a sealed chunk is held in memory
+// until the host has confirmed it (PutChunk retries the same bytes), and a
+// capture that cannot confirm a chunk aborts whole. The record is built only
+// after the stream, every chunk, and the page count agree; the page digest it
+// carries is taken over exactly the bytes handed to the sealer, and every
+// restore recomputes it over the unsealed chunks.
 func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr error) {
 	budgetCtx := ctx
 	if cfg.MaxDuration > 0 {
@@ -851,20 +841,6 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 		release := cfg.Partitions.Hold()
 		defer release()
 	}
-
-	// The scratch is removed on every path (once), and its hook fires once.
-	var removeOnce sync.Once
-	removeScratch := func() {
-		removeOnce.Do(func() {
-			if err := os.RemoveAll(cfg.ScratchDir); err != nil {
-				log.Printf("snapshot: could not remove the scratch directory %s (the next attempt fails closed until it can): %v", cfg.ScratchDir, err)
-			}
-			if cfg.ScratchRemoved != nil {
-				cfg.ScratchRemoved()
-			}
-		})
-	}
-	defer removeScratch()
 
 	// The read-released hook is joined before capture returns. This defer is
 	// registered before the rollback's, so it runs after it.
@@ -925,69 +901,43 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 		}
 	}
 
-	pageSize, pageCount, err := storeGeometry(runCtx, tx, cause)
-	if err != nil {
-		return out, err
-	}
-
-	// The copy: every page of the snapshot to the scratch file, then the pin
-	// ends. Nothing after this holds the WAL.
-	copyStart := time.Now()
-	scratchPath, digest, copyErr := copyPages(runCtx, cfg, tx, pageSize, pageCount, cause)
-	out.stats.CopyTime = time.Since(copyStart)
-	rollback()
-	if copyErr != nil {
-		return out, copyErr
-	}
-	out.stats.ScratchBytes = int64(pageSize) * pageCount
-	if cfg.afterCopy != nil {
-		cfg.afterCopy(scratchPath)
-	}
-
-	// The tie, then the witness, on the static copy.
-	copyDB, err := dbx.OpenSQLite(scratchPath, dbx.SQLiteOptions{ReadOnly: true, ReadConns: 1})
-	if err != nil {
-		return out, fmt.Errorf("%w: open the copy: %v", ErrCopyHeadMismatch, err)
-	}
-	closeCopy := func() {
-		if copyDB != nil {
-			_ = copyDB.Close()
-			copyDB = nil
+	// The guard runs after every chunk: the pinned WAL's growth against its
+	// bound, and the volume's free space every sourceDropBytes.
+	var lastFreeCheck int64
+	guard := func(pages, total int64, pageSize int) error {
+		if err := walGrowthWithinBound(cfg, out.stats.PinWALStart, pages, total); err != nil {
+			return err
 		}
-	}
-	defer closeCopy()
-	if err := crossCheckCopy(runCtx, cfg, copyDB.Read, scratchPath, pageSize, pageCount, out.head, cause); err != nil {
-		return out, err
-	}
-	witnessStart := time.Now()
-	if out.witness, err = cfg.Witness(runCtx, copyDB.Read); err != nil {
-		return out, fmt.Errorf("snapshot: witness of the snapshot: %w", cause(err))
-	}
-	out.stats.WitnessTime = time.Since(witnessStart)
-	closeCopy()
-	// The whole copy's cache goes now: the upload re-reads it from disk, which
-	// is also what makes its digest check mean something.
-	dropSourceCache(scratchPath, 0, 0)
-	if cfg.afterWitness != nil {
-		cfg.afterWitness(scratchPath)
+		if cfg.FreeSpace != nil {
+			if read := pages * int64(pageSize); read-lastFreeCheck >= sourceDropBytes {
+				lastFreeCheck = read
+				if err := cfg.FreeSpace(); err != nil {
+					return fmt.Errorf("snapshot: stream aborted after %d of %d pages: %w", pages, total, err)
+				}
+			}
+		}
+		return nil
 	}
 
-	uploadStart := time.Now()
-	fs, err := streamScratch(runCtx, cfg, dek, cancel, cause, scratchPath, pageSize, pageCount, digest)
+	streamStart := time.Now()
+	fs, err := streamFile(runCtx, cfg, dek, cancel, cause, tx, streamOpts{pageDigest: true, guard: guard})
+	out.stats.StreamTime = time.Since(streamStart)
+	// The pin ends here: every page of the snapshot is in memory or sealed.
+	// What remains is the upload of chunks already cut.
+	rollback()
 	if err != nil {
 		return out, err
 	}
-	out.stats.UploadTime = time.Since(uploadStart)
+	uploadStart := time.Now()
 	if err := fs.finish(runCtx); err != nil {
 		return out, err
 	}
-	if fs.digestErr != nil {
-		return out, fs.digestErr
+	out.stats.UploadTime = time.Since(uploadStart)
+	if err := fs.confirmed(); err != nil {
+		return out, err
 	}
-	// The scratch is no longer needed: remove it before the partitions, the
-	// manifest and the append.
-	removeScratch()
 	out.pageSize, out.pageCount, out.pagesPerChunk = fs.pageSize, fs.pageCount, fs.pagesPerChunk
+	out.pageDigest = fs.pageDigest
 	out.entry = filecas.FileEntry{Path: StateFileName, Mode: 0o600, Size: int64(fs.pageSize) * fs.pageCount, Chunks: fs.up.digests}
 	out.stats.Pages = fs.pageCount
 	out.stats.PageSize = fs.pageSize
@@ -1010,242 +960,37 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 	return out, nil
 }
 
-// storeGeometry reads the page size and count of tx's snapshot and refuses a
-// geometry the cut cannot use, before any byte is written.
-func storeGeometry(runCtx context.Context, tx *sql.Tx, cause func(error) error) (pageSize int, pageCount int64, err error) {
-	if err := tx.QueryRowContext(runCtx, `PRAGMA page_size`).Scan(&pageSize); err != nil {
-		return 0, 0, fmt.Errorf("snapshot: page size: %w", cause(err))
-	}
-	if err := tx.QueryRowContext(runCtx, `PRAGMA page_count`).Scan(&pageCount); err != nil {
-		return 0, 0, fmt.Errorf("snapshot: page count: %w", cause(err))
-	}
-	if pageSize <= 0 || pageSize > ChunkSize || ChunkSize%pageSize != 0 || pageCount <= 0 {
-		return 0, 0, fmt.Errorf("snapshot: unusable store geometry: %d pages of %d bytes", pageCount, pageSize)
-	}
-	return pageSize, pageCount, nil
-}
+// ErrWALBound means the write-ahead log, which the capture's read transaction
+// keeps from being checkpointed, grew (or was on course to grow) past
+// Config.WALGrowthLimit. The transaction is rolled back, the checkpoint that
+// follows every release resumes, nothing is registered and no event is appended.
+var ErrWALBound = errors.New("snapshot: the pinned write-ahead log outgrew its bound")
 
-// osScratch opens the scratch file; an existing file is an error.
-func osScratch(path string) (scratchWriter, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-}
+// walProjectFromFraction is the share of the stream (one in this many pages)
+// read before the log's growth is extrapolated to the end of the stream.
+const walProjectFromFraction = 20
 
-// copyPages writes every page of tx's snapshot to Config.ScratchDir/state.db and
-// returns its path and the SHA-256 of the bytes written. Every scratchSyncBytes
-// it flushes the buffer, syncs the file (fsync), drops the written range from the page
-// cache and checks free space. The hash is inline on the same bytes.
-func copyPages(runCtx context.Context, cfg Config, tx *sql.Tx, pageSize int, pageCount int64, cause func(error) error) (path string, sum []byte, err error) {
-	if err := os.MkdirAll(cfg.ScratchDir, 0o700); err != nil {
-		return "", nil, fmt.Errorf("snapshot: create the scratch directory: %w", err)
-	}
-	path = filepath.Join(cfg.ScratchDir, scratchFileName)
-	open := cfg.openScratch
-	if open == nil {
-		open = osScratch
-	}
-	w, err := open(path)
-	if err != nil {
-		return path, nil, fmt.Errorf("snapshot: create the scratch copy: %w", err)
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = w.Close()
-		}
-	}()
-	bw := bufio.NewWriterSize(w, copyBufferBytes)
-	newHash := cfg.newHash
-	if newHash == nil {
-		newHash = sha256.New
-	}
-	h := newHash()
-
-	rows, err := tx.QueryContext(runCtx, `SELECT pgno, data FROM sqlite_dbpage`)
-	if err != nil {
-		return path, nil, fmt.Errorf("snapshot: read pages: %w", cause(err))
-	}
-	defer rows.Close()
-	started := time.Now()
-	var pages, syncedTo int64
-	progress := func(err error) error {
-		return fmt.Errorf("%w (%d of %d pages copied, %s into the copy)", cause(err), pages, pageCount, time.Since(started).Round(time.Second))
-	}
-	for rows.Next() {
-		if err := runCtx.Err(); err != nil {
-			return path, nil, fmt.Errorf("snapshot: copy pages: %w", progress(err))
-		}
-		var pgno int64
-		var data sql.RawBytes
-		if err := rows.Scan(&pgno, &data); err != nil {
-			return path, nil, fmt.Errorf("snapshot: scan page: %w", progress(err))
-		}
-		if pgno != pages+1 || len(data) != pageSize {
-			return path, nil, fmt.Errorf("snapshot: page stream out of order or short: got page %d of %d bytes after %d pages (page size %d)", pgno, len(data), pages, pageSize)
-		}
-		if cfg.pageHook != nil {
-			cfg.pageHook(pgno)
-		}
-		if _, err := h.Write(data); err != nil {
-			return path, nil, fmt.Errorf("snapshot: hash page %d: %w", pgno, err)
-		}
-		if _, err := bw.Write(data); err != nil {
-			return path, nil, fmt.Errorf("snapshot: write the scratch copy: %w", err)
-		}
-		pages++
-		if written := pages * int64(pageSize); written-syncedTo >= scratchSyncBytes {
-			// Flush before the sync, so the sync covers every byte handed over.
-			if err := bw.Flush(); err != nil {
-				return path, nil, fmt.Errorf("snapshot: write the scratch copy: %w", err)
-			}
-			if err := w.Sync(); err != nil {
-				return path, nil, fmt.Errorf("snapshot: sync the scratch copy: %w", err)
-			}
-			dropSourceCache(path, syncedTo, written-syncedTo)
-			syncedTo = written
-			if cfg.FreeSpace != nil {
-				if err := cfg.FreeSpace(); err != nil {
-					return path, nil, fmt.Errorf("snapshot: copy aborted after %d of %d pages: %w", pages, pageCount, err)
-				}
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return path, nil, fmt.Errorf("snapshot: read pages: %w", progress(err))
-	}
-	if pages != pageCount {
-		return path, nil, fmt.Errorf("snapshot: the page stream held %d pages, the snapshot has %d", pages, pageCount)
-	}
-	if err := bw.Flush(); err != nil {
-		return path, nil, fmt.Errorf("snapshot: write the scratch copy: %w", err)
-	}
-	if err := w.Sync(); err != nil {
-		return path, nil, fmt.Errorf("snapshot: sync the scratch copy: %w", err)
-	}
-	closed = true
-	if err := w.Close(); err != nil {
-		return path, nil, fmt.Errorf("snapshot: close the scratch copy: %w", err)
-	}
-	return path, h.Sum(nil), nil
-}
-
-// crossCheckCopy ties the opened copy to the transaction before it is
-// witnessed: the file size, the page size and count, and EVERY field of the
-// head row (nil equals nil and nothing else) equal the transaction's. The head
-// is read with cfg.Head on a read transaction of the copy's own DB.
-func crossCheckCopy(ctx context.Context, cfg Config, db *sql.DB, path string, pageSize int, pageCount int64, want *computerevent.Head, cause func(error) error) error {
-	// A read that fails because the run ended (the budget, a cancel, a worker's
-	// failure) is that cause, not a mismatch: the producer says "aborted at the
-	// time budget" only if the budget is what the error carries.
-	readErr := func(what string, err error) error {
-		if ctx.Err() != nil {
-			return fmt.Errorf("snapshot: cross-check of the copy: %s: %w", what, cause(err))
-		}
-		return fmt.Errorf("%w: %s: %w", ErrCopyHeadMismatch, what, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return readErr("stat the copy", err)
-	}
-	if info.Size() != int64(pageSize)*pageCount {
-		return fmt.Errorf("%w: the copy is %d bytes, the transaction had %d pages of %d", ErrCopyHeadMismatch, info.Size(), pageCount, pageSize)
-	}
-	var gotSize int
-	var gotCount int64
-	if err := db.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&gotSize); err != nil {
-		return readErr("page size of the copy", err)
-	}
-	if err := db.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&gotCount); err != nil {
-		return readErr("page count of the copy", err)
-	}
-	if gotSize != pageSize || gotCount != pageCount {
-		return fmt.Errorf("%w: the copy has %d pages of %d bytes, the transaction had %d of %d", ErrCopyHeadMismatch, gotCount, gotSize, pageCount, pageSize)
-	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return readErr("read the copy's head", err)
-	}
-	defer tx.Rollback()
-	got, err := cfg.Head(ctx, tx)
-	if err != nil {
-		return readErr("read the copy's head", err)
-	}
-	switch {
-	case got == nil && want == nil:
+// walGrowthWithinBound is the WAL bound. The log grows by what writers commit
+// while the transaction pins it, so its growth is roughly linear in time, and
+// the stream's time is roughly linear in pages: after a twentieth of the pages
+// it extrapolates the growth so far to the whole stream and ends the capture
+// at once if the total would pass the limit, instead of after hours of
+// reading; at any point it ends the capture when the growth so far has passed
+// the limit.
+func walGrowthWithinBound(cfg Config, walStart, pages, total int64) error {
+	if cfg.WALBytes == nil || cfg.WALGrowthLimit <= 0 || pages <= 0 {
 		return nil
-	case got == nil || want == nil:
-		return fmt.Errorf("%w: the copy's head is %v, the transaction's is %v", ErrCopyHeadMismatch, got, want)
-	case *got != *want:
-		return fmt.Errorf("%w: the copy's head is %+v, the transaction's is %+v", ErrCopyHeadMismatch, *got, *want)
+	}
+	grown := cfg.WALBytes() - walStart
+	if grown > cfg.WALGrowthLimit {
+		return fmt.Errorf("%w: it grew %d bytes after %d of %d pages, the bound is %d", ErrWALBound, grown, pages, total, cfg.WALGrowthLimit)
+	}
+	if pages*walProjectFromFraction >= total {
+		if projected := float64(grown) * float64(total) / float64(pages); projected > float64(cfg.WALGrowthLimit) {
+			return fmt.Errorf("%w: it grew %d bytes in the first %d of %d pages, on course for %.0f, the bound is %d", ErrWALBound, grown, pages, total, projected, cfg.WALGrowthLimit)
+		}
 	}
 	return nil
-}
-
-// streamScratch reads the copy in ChunkSize cuts of whole pages, hashes what it
-// reads and hands each cut to a new uploader. The digest must equal the one
-// taken while the copy was written (fileStream.digestErr, ErrCopyDigest). On an
-// error it stops and drains the uploader itself; on success the caller finishes
-// it (fileStream.finish).
-func streamScratch(runCtx context.Context, cfg Config, dek []byte, cancel context.CancelCauseFunc, cause func(error) error, path string, pageSize int, pageCount int64, want []byte) (*fileStream, error) {
-	fs := &fileStream{pageSize: pageSize, pageCount: pageCount}
-	fs.pagesPerChunk = ChunkSize / pageSize
-	fs.chunkCount = int((pageCount + int64(fs.pagesPerChunk) - 1) / int64(fs.pagesPerChunk))
-	up := newChunkUploader(cfg, dek, ChunkSize, fs.chunkCount, cancel)
-	up.start(runCtx)
-	fs.up = up
-	fail := func(err error) (*fileStream, error) {
-		cancel(err)
-		up.finish()
-		return nil, err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return fail(fmt.Errorf("snapshot: open the copy for upload: %w", err))
-	}
-	defer f.Close()
-	newHash := cfg.newHash
-	if newHash == nil {
-		newHash = sha256.New
-	}
-	h := newHash()
-	total := int64(pageSize) * pageCount
-	chunkBytes := int64(fs.pagesPerChunk) * int64(pageSize)
-	var read, dropFrom int64
-	chunkIndex := 0
-	buf := <-up.free
-	for read < total {
-		n := min(chunkBytes, total-read)
-		buf = buf[:n]
-		if _, err := io.ReadFull(f, buf); err != nil {
-			return fail(fmt.Errorf("snapshot: read the copy: %w (after %d of %d bytes)", cause(err), read, total))
-		}
-		if _, err := h.Write(buf); err != nil {
-			return fail(fmt.Errorf("snapshot: hash the copy: %w", err))
-		}
-		read += n
-		if read-dropFrom >= sourceDropBytes {
-			dropSourceCache(path, dropFrom, read-dropFrom)
-			dropFrom = read
-		}
-		select {
-		case up.jobs <- chunkJob{index: chunkIndex, data: buf}:
-		case <-runCtx.Done():
-			return fail(fmt.Errorf("snapshot: %w", cause(runCtx.Err())))
-		}
-		chunkIndex++
-		if read < total {
-			select {
-			case buf = <-up.free:
-			case <-runCtx.Done():
-				return fail(fmt.Errorf("snapshot: %w", cause(runCtx.Err())))
-			}
-		}
-	}
-	dropSourceCache(path, 0, 0)
-	fs.cut = chunkIndex
-	if !bytes.Equal(h.Sum(nil), want) {
-		fs.digestErr = fmt.Errorf("%w (%d bytes read for the upload)", ErrCopyDigest, read)
-	}
-	return fs, nil
 }
 
 // sourceDropBytes is how much of the page stream is read between drops of the
@@ -1293,15 +1038,24 @@ type fileStream struct {
 	pagesPerChunk int
 	chunkCount    int
 	cut           int
-	// digestErr is set when the bytes read for the upload are not the bytes
-	// written to the copy (streamScratch).
-	digestErr error
+	// pageDigest is the running digest of the pages as they were handed to
+	// the sealer (streamOpts.pageDigest), lowercase hex.
+	pageDigest string
+}
+
+// streamOpts are what the state file's stream adds to a partition's.
+type streamOpts struct {
+	// pageDigest takes the page digest over the stream (the state file's).
+	pageDigest bool
+	// guard runs after every chunk is handed over, with the pages read so far;
+	// an error ends the stream.
+	guard func(pages, total int64, pageSize int) error
 }
 
 // streamFile reads every page of tx's database snapshot (a telemetry partition's)
 // into chunks handed to a new uploader. On an error it stops and drains the uploader itself; on
 // success the caller finishes it (fileStream.finish).
-func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.CancelCauseFunc, cause func(error) error, tx *sql.Tx) (*fileStream, error) {
+func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.CancelCauseFunc, cause func(error) error, tx *sql.Tx, opts streamOpts) (*fileStream, error) {
 	fs := &fileStream{}
 	if err := tx.QueryRowContext(runCtx, `PRAGMA page_size`).Scan(&fs.pageSize); err != nil {
 		return nil, fmt.Errorf("snapshot: page size: %w", cause(err))
@@ -1315,6 +1069,10 @@ func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.C
 	}
 	fs.pagesPerChunk = ChunkSize / pageSize
 	fs.chunkCount = int((fs.pageCount + int64(fs.pagesPerChunk) - 1) / int64(fs.pagesPerChunk))
+	var digest *PageDigest
+	if opts.pageDigest {
+		digest = NewPageDigest(pageSize, fs.pageCount)
+	}
 
 	up := newChunkUploader(cfg, dek, ChunkSize, fs.chunkCount, cancel)
 	up.start(runCtx)
@@ -1368,7 +1126,13 @@ func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.C
 			_ = rows.Close()
 			return fail(fmt.Errorf("snapshot: page stream out of order or short: got page %d of %d bytes after %d pages (page size %d)", pgno, len(data), pages, pageSize))
 		}
+		if digest != nil && cfg.pageHook != nil {
+			cfg.pageHook(pgno)
+		}
 		buf = append(buf, data...)
+		if digest != nil {
+			_, _ = digest.Write(data)
+		}
 		pages++
 		if read := pages * int64(pageSize); src != "" && read-dropFrom >= sourceDropBytes {
 			dropSourceCache(src, dropFrom, read-dropFrom)
@@ -1378,6 +1142,12 @@ func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.C
 			if err := flush(); err != nil {
 				_ = rows.Close()
 				return fail(fmt.Errorf("snapshot: %w", progress(err)))
+			}
+			if opts.guard != nil {
+				if err := opts.guard(pages, fs.pageCount, pageSize); err != nil {
+					_ = rows.Close()
+					return fail(err)
+				}
 			}
 		}
 	}
@@ -1395,7 +1165,25 @@ func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.C
 		}
 	}
 	fs.cut = chunkIndex
+	if digest != nil {
+		fs.pageDigest = digest.Sum()
+	}
 	return fs, nil
+}
+
+// confirmed is the last check before a root can be recorded: the stream cut
+// every chunk, and every chunk has a digest (a sealed chunk the host holds or
+// has accepted: a failed or unconfirmed one ends the run before this).
+func (fs *fileStream) confirmed() error {
+	if fs.cut != fs.chunkCount || len(fs.up.digests) != fs.chunkCount {
+		return fmt.Errorf("snapshot: cut %d chunks, expected %d", fs.cut, fs.chunkCount)
+	}
+	for i, d := range fs.up.digests {
+		if d == "" {
+			return fmt.Errorf("snapshot: chunk %d was never sealed", i)
+		}
+	}
+	return nil
 }
 
 // finish waits for the uploader and checks the cut.
@@ -1439,7 +1227,7 @@ func capturePartition(runCtx context.Context, cfg Config, dek []byte, cancel con
 		_ = ptx.Rollback()
 		return capturedPartition{}, fmt.Errorf("snapshot: read %s: %w", part.Path, cause(err))
 	}
-	fs, err := streamFile(runCtx, cfg, dek, cancel, cause, ptx)
+	fs, err := streamFile(runCtx, cfg, dek, cancel, cause, ptx, streamOpts{})
 	_ = ptx.Rollback()
 	if err != nil {
 		return capturedPartition{}, fmt.Errorf("%s: %w", part.Path, err)

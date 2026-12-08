@@ -16,11 +16,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/computerversion"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
-	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 	"github.com/yusefmosiah/go-choir/internal/recoveryplan"
 	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
@@ -182,6 +182,28 @@ func writePrivacyKey(t *testing.T, computerID string) string {
 	return path
 }
 
+// snapshotSourceStore is a real store holding the given tables and a
+// projection head at sequence 7: a version 2 snapshot is tied to the head row
+// inside its own pages, so the head the capture names must be the head the
+// file holds.
+func snapshotSourceStore(t *testing.T, notes string) *choirstore.Store {
+	t.Helper()
+	store, err := choirstore.OpenFresh(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.DB().Exec(notes); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Repeat("b", 64)
+	if _, err := store.DB().Exec(`INSERT INTO computer_event_projection_heads (computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, desired_state_commitment, effective_state_commitment, reducer_version, credential_revocation_epoch, updated_at) VALUES (?, 7, ?, ?, ?, ?, ?, ?, 0, ?)`,
+		"computer-restore", head, head, head, head, head, computerevent.ReducerVersionV1, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
 // TestMaterializeRestoresTheNewestSnapshotWhenTheDiskIsMissing is the boot
 // path of snapshot v1: a computer whose disk is gone gets its state file back
 // from the tape's snapshot_recorded event, and the plan replays only the tail.
@@ -196,10 +218,7 @@ func TestMaterializeRestoresTheNewestSnapshotWhenTheDiskIsMissing(t *testing.T) 
 	}
 
 	// The computer's former store, snapshotted at sequence 7.
-	source := dbxtest.SQLite(t)
-	if _, err := source.Write.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'kept'), (2, 'also kept')`); err != nil {
-		t.Fatal(err)
-	}
+	source := snapshotSourceStore(t, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'kept'), (2, 'also kept')`)
 	platform := newBootServer(&computerevent.Head{ComputerID: computerID, Sequence: 12, CanonicalEventHead: strings.Repeat("c", 64)})
 	server := httptest.NewServer(platform)
 	defer server.Close()
@@ -211,15 +230,13 @@ func TestMaterializeRestoresTheNewestSnapshotWhenTheDiskIsMissing(t *testing.T) 
 		return selfdevprotocol.WitnessFromDigests(digests)
 	}
 	ref, err := snapshot.TakeSnapshot(ctx, snapshot.Config{
-		ComputerID: computerID, DB: source.Read,
-		Head: func(context.Context, *sql.Tx) (*computerevent.Head, error) {
-			return &computerevent.Head{ComputerID: computerID, Sequence: 7, CanonicalEventHead: strings.Repeat("b", 64)}, nil
+		ComputerID: computerID, DB: source.ReadDB(),
+		Head: func(ctx context.Context, tx *sql.Tx) (*computerevent.Head, error) {
+			return source.HeadTx(ctx, tx, computerID)
 		},
-		Witness:    witnessOf,
-		ScratchDir: filepath.Join(t.TempDir(), "snapshot-tmp"),
-		Cipher:     cipher,
-		Chunks:     snapshot.HTTPChunks{BaseURL: server.URL, ComputerID: computerID, Capability: testCapability},
-		Appender:   &snapshotTape{platform: platform},
+		Cipher:   cipher,
+		Chunks:   snapshot.HTTPChunks{BaseURL: server.URL, ComputerID: computerID, Capability: testCapability},
+		Appender: &snapshotTape{platform: platform},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -242,48 +259,44 @@ func TestMaterializeRestoresTheNewestSnapshotWhenTheDiskIsMissing(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ContentRoot != ref.Record.WitnessRoot {
-		t.Fatalf("restored witness root %s, the snapshot recorded %s", got.ContentRoot, ref.Record.WitnessRoot)
+	want, err := witnessOf(ctx, source.ReadDB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ContentRoot != want.ContentRoot {
+		t.Fatalf("restored witness root %s, the store it was taken from has %s", got.ContentRoot, want.ContentRoot)
+	}
+	if ref.Record.Version != snapshot.VersionPageDigest || ref.Record.PageDigest == "" {
+		t.Fatalf("the boot restore must be proved on what the capture now writes: %+v", ref.Record)
 	}
 }
 
-// A snapshot whose recorded witness disagrees with its own pages is refused
-// at boot, though its chunks open under the computer key: the seal proves
-// who wrote it, not that the producer recorded the right witness.
-func TestMaterializeRefusesASnapshotWhosePagesDisagreeWithItsWitness(t *testing.T) {
+// A snapshot whose recorded head disagrees with the head row inside its own
+// pages is refused at boot, though its chunks open under the computer key and
+// its page digest holds: the seal proves who wrote it, not that the producer
+// recorded the right head.
+func TestMaterializeRefusesASnapshotWhoseHeadDisagreesWithItsPages(t *testing.T) {
 	ctx := context.Background()
-	const computerID = "computer-restore-bad-witness"
+	const computerID = "computer-restore"
 	keyPath := writePrivacyKey(t, computerID)
 	t.Setenv("CHOIR_PRIVACY_KEY_FILE", keyPath)
 	cipher, err := computerevent.LoadGuestPrivateArtifactCipher(keyPath, computerID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := dbxtest.SQLite(t)
-	if _, err := source.Write.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'kept')`); err != nil {
-		t.Fatal(err)
-	}
+	source := snapshotSourceStore(t, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'kept')`)
 	platform := newBootServer(&computerevent.Head{ComputerID: computerID, Sequence: 12, CanonicalEventHead: strings.Repeat("c", 64)})
 	server := httptest.NewServer(platform)
 	defer server.Close()
 	if _, err := snapshot.TakeSnapshot(ctx, snapshot.Config{
-		ComputerID: computerID, DB: source.Read,
+		ComputerID: computerID, DB: source.ReadDB(),
+		// A producer bug: a head the pages do not hold.
 		Head: func(context.Context, *sql.Tx) (*computerevent.Head, error) {
-			return &computerevent.Head{ComputerID: computerID, Sequence: 7, CanonicalEventHead: strings.Repeat("b", 64)}, nil
+			return &computerevent.Head{ComputerID: computerID, Sequence: 7, CanonicalEventHead: strings.Repeat("d", 64)}, nil
 		},
-		// A producer bug: the witness of other content under the same schema.
-		Witness: func(ctx context.Context, db *sql.DB) (selfdevprotocol.VMLocalContentWitness, error) {
-			digests, err := computerversion.SQLiteStateExtractor{DB: db, Database: "texture"}.Digests(ctx)
-			if err != nil {
-				return selfdevprotocol.VMLocalContentWitness{}, err
-			}
-			digests.Tables["notes"] = strings.Repeat("d", 64)
-			return selfdevprotocol.WitnessFromDigests(digests)
-		},
-		ScratchDir: filepath.Join(t.TempDir(), "snapshot-tmp"),
-		Cipher:     cipher,
-		Chunks:     snapshot.HTTPChunks{BaseURL: server.URL, ComputerID: computerID, Capability: testCapability},
-		Appender:   &snapshotTape{platform: platform},
+		Cipher:   cipher,
+		Chunks:   snapshot.HTTPChunks{BaseURL: server.URL, ComputerID: computerID, Capability: testCapability},
+		Appender: &snapshotTape{platform: platform},
 	}); err != nil {
 		t.Fatal(err)
 	}

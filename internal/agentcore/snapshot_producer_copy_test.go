@@ -49,9 +49,14 @@ func dueHarness(t *testing.T, kind string) (*producerHarness, *snapshotProducer,
 	return h, p, now
 }
 
-// Failure 17: one rule, S + floor, for every trigger kind.
-func TestEveryTriggerKindNeedsTheStoreSizePlusTheFloor(t *testing.T) {
-	need := uint64(copyTestStoreBytes) + snapshotFreeFloor
+// Failure 17: one rule for every trigger kind, and it does not grow with the
+// store: the reserve (the floor plus room for the pinned log), not S + floor.
+// The 10 GiB test store is streamed, not copied.
+func TestEveryTriggerKindNeedsOnlyTheStreamReserveWhateverTheStoreSize(t *testing.T) {
+	need := snapshotStreamReserve
+	if need >= uint64(copyTestStoreBytes) {
+		t.Fatalf("test premise: the reserve %d must be far under the %d-byte store", need, copyTestStoreBytes)
+	}
 	for _, kind := range []string{"first", "interval", "ceiling", "replay"} {
 		t.Run(kind, func(t *testing.T) {
 			h, p, now := dueHarness(t, kind)
@@ -78,7 +83,7 @@ func TestEveryTriggerKindNeedsTheStoreSizePlusTheFloor(t *testing.T) {
 // Failure 18: a leftover scratch is removed BEFORE the free-space measurement.
 func TestALeftoverScratchIsRemovedBeforeFreeSpaceIsMeasured(t *testing.T) {
 	h, p, now := dueHarness(t, "first")
-	need := uint64(copyTestStoreBytes) + snapshotFreeFloor
+	need := snapshotStreamReserve
 	leftover := filepath.Join(h.deps.DataDir, snapshotScratchDirName)
 	if err := os.MkdirAll(leftover, 0o700); err != nil {
 		t.Fatal(err)
@@ -199,7 +204,7 @@ func TestTheTokenIsReleasedOnEveryReturn(t *testing.T) {
 // the staged copy and its sidecar are byte-identical afterwards.
 func TestAStagedCopyIsNamedInTheRefusalAndNeverRemoved(t *testing.T) {
 	h, p, now := dueHarness(t, "first")
-	need := uint64(copyTestStoreBytes) + snapshotFreeFloor
+	need := snapshotStreamReserve
 	marker := filepath.Join(h.deps.DataDir, "store") // StateDBPath(marker) is DataDir/state.db
 	staged := filepath.Join(h.deps.DataDir, "state.db.compact")
 	sidecar := filepath.Join(h.deps.DataDir, "state.db.compact.json")
@@ -287,20 +292,20 @@ func TestThePersistedCaptureDurationIsTheWholeCapture(t *testing.T) {
 // longer calls the pin a "read transaction".
 func TestTheStatusReportsThePinAndThePhases(t *testing.T) {
 	h, p, now := dueHarness(t, "first")
-	if st := p.status(now); st.LastPinSeconds != 0 || st.LastScratchBytes != 0 {
+	if st := p.status(now); st.LastPinSeconds != 0 || st.LastStreamSeconds != 0 {
 		t.Fatalf("fields before the first capture: %+v", st)
 	}
 	h.deps.Take = func(context.Context, time.Duration) (snapshot.Ref, error) {
 		return snapshot.Ref{EventID: "e", Record: snapshot.Record{StoreHeadSequence: h.head, PlaintextSize: 99},
-			Stats: snapshot.Stats{PinTime: 2 * time.Second, CopyTime: time.Second, WitnessTime: 3 * time.Second, UploadTime: 4 * time.Second,
-				ScratchBytes: 99, PinWALStart: 10, PinWALEnd: 110, PinEvents: 7}}, nil
+			Stats: snapshot.Stats{PinTime: 2 * time.Second, StreamTime: time.Second, UploadTime: 4 * time.Second,
+				PinWALStart: 10, PinWALEnd: 110, PinEvents: 7}}, nil
 	}
 	if outcome, _ := h.run(p, now); outcome != snapshotTaken {
 		t.Fatal(outcome)
 	}
 	st := p.status(now)
-	if st.LastPinSeconds != 2 || st.LastCopySeconds != 1 || st.LastWitnessSeconds != 3 || st.LastUploadSeconds != 4 ||
-		st.LastScratchBytes != 99 || st.LastPinWALGrowthBytes != 100 || st.LastPinEvents != 7 {
+	if st.LastPinSeconds != 2 || st.LastStreamSeconds != 1 || st.LastUploadSeconds != 4 ||
+		st.LastPinWALGrowthBytes != 100 || st.LastPinEvents != 7 {
 		t.Fatalf("status %+v", st)
 	}
 	if !strings.Contains(st.LastDetail, "pin ") || strings.Contains(st.LastDetail, "read transaction") {
@@ -369,5 +374,24 @@ func TestTheProductionConstructorWiresEveryHook(t *testing.T) {
 	release()
 	if n, err := deps.StoreBytes(context.Background()); err != nil || n <= 0 {
 		t.Fatalf("store bytes %d, %v", n, err)
+	}
+}
+
+// The log's bound is half of what is free above the floor, and nothing when
+// nothing is.
+func TestTheWALGrowthLimitIsHalfOfTheFreeSpaceAboveTheFloor(t *testing.T) {
+	for _, tc := range []struct {
+		free uint64
+		want int64
+	}{
+		{snapshotFreeFloor, 0},
+		{snapshotFreeFloor - 1, 0},
+		{snapshotFreeFloor + 2<<30, 1 << 30},
+		{snapshotStreamReserve, 1 << 30},
+		{36 << 30, 17 << 30}, // the paper's free space on 2026-12-08: (36 - 2) / 2 GiB
+	} {
+		if got := snapshotWALGrowthLimit(tc.free); got != tc.want {
+			t.Errorf("limit(%d) = %d, want %d", tc.free, got, tc.want)
+		}
 	}
 }

@@ -63,7 +63,19 @@ func newV2Case(t *testing.T) *v2Case {
 	if len(plain) != int(ref.Record.PlaintextSize) || len(plain) < 2*ChunkSize+20*int(ref.Record.PageSize) {
 		t.Fatalf("test premise: %d bytes of plaintext for %d recorded", len(plain), ref.Record.PlaintextSize)
 	}
-	return &v2Case{f: f, base: ref.Record, plain: plain}
+	// The capture writes version 2; the tape holds its record as a version 1
+	// (the old capture's form: the witness of the file, no digest), which the
+	// restore must still read.
+	live, err := witnessOf(context.Background(), f.db.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := ref.Record
+	base.Version, base.PageDigest = Version, ""
+	base.WitnessRoot, base.SchemaHash = live.ContentRoot, live.SchemaHash
+	c := &v2Case{f: f, base: base, plain: plain}
+	c.only(t, base)
+	return c
 }
 
 func (c *v2Case) digestOf(plain []byte, pageSize int, pageCount int64) string {
@@ -310,7 +322,9 @@ func TestVersionTwoRecordIsRefusedWhenThereIsNoVerify(t *testing.T) {
 	c := newV2Case(t)
 	c.only(t, c.v2(t, c.plain, c.plain))
 	dest := filepath.Join(t.TempDir(), "state.db")
-	_, err := Restore(context.Background(), c.f.restoreConfig(dest)) // Verify is nil
+	cfg := c.f.restoreConfig(dest)
+	cfg.Verify = nil
+	_, err := Restore(context.Background(), cfg)
 	if err == nil || !strings.Contains(err.Error(), "needs a Verify") {
 		t.Fatalf("a version 2 record installed with no Verify: %v", err)
 	}
@@ -319,7 +333,9 @@ func TestVersionTwoRecordIsRefusedWhenThereIsNoVerify(t *testing.T) {
 	}
 	// Version 1 with no Verify installs as before.
 	c.only(t, c.base)
-	if _, err := Restore(context.Background(), c.f.restoreConfig(filepath.Join(t.TempDir(), "state.db"))); err != nil {
+	cfg1 := c.f.restoreConfig(filepath.Join(t.TempDir(), "state.db"))
+	cfg1.Verify = nil
+	if _, err := Restore(context.Background(), cfg1); err != nil {
 		t.Fatalf("version 1 with no Verify: %v", err)
 	}
 }

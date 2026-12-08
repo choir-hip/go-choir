@@ -151,9 +151,15 @@ one untried hop (site to home).
   the refusal lines; what fills the other 10 GB beside the 87.7 GB store
   (WAL, scratch left over, other files) was not looked at.
 - Tape bytes of the paper's tail and the whole-tape scan time are estimates.
-- Whether a smaller capture is possible (a capture that streams pages out
-  without the scratch copy, or a larger data volume for the paper) was not
-  designed here.
+- A capture that streams pages out without the scratch copy is built
+  (2026-12-08, `changes/2026-12-08-the-snapshot-streams-the-store-and-copies-nothing.md`):
+  it needs 4 GiB free instead of 87.7 GB plus 2 GiB, and so the paper's
+  36 GB would be enough. Not deployed, and not run on a store of the paper's
+  size: how long the read transaction is held at 82 GiB, how fast the log
+  grows meanwhile (it may take half the free space above 2 GiB, 17 GiB at
+  36 GB free, and the capture ends without a record past that), and the
+  host's room for the new chunks are open. The log's growth in bytes per
+  event was not measured here.
 - The site-to-home delivery of a snapshot root and chunks has not run.
 
 Fixes owed, in order: the host alerts when a computer's newest root is

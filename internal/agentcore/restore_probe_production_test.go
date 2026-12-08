@@ -15,9 +15,7 @@ import (
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
-	"github.com/yusefmosiah/go-choir/internal/computerversion"
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
-	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 )
 
@@ -143,17 +141,9 @@ func TestProductionRestoreTapeSkipsAPrunedCandidateWithoutDownloadingIt(t *testi
 		Head: func(context.Context, *sql.Tx) (*computerevent.Head, error) {
 			return &computerevent.Head{ComputerID: computerID, Sequence: seq, CanonicalEventHead: strings.Repeat("e", 64)}, nil
 		},
-		Witness: func(ctx context.Context, db *sql.DB) (selfdevprotocol.VMLocalContentWitness, error) {
-			digests, err := computerversion.SQLiteStateExtractor{DB: db, Database: "texture"}.Digests(ctx)
-			if err != nil {
-				return selfdevprotocol.VMLocalContentWitness{}, err
-			}
-			return selfdevprotocol.WitnessFromDigests(digests)
-		},
-		ScratchDir: filepath.Join(t.TempDir(), "snapshot-tmp"),
-		Cipher:     cipher,
-		Chunks:     tape, // the production type takes the snapshot too
-		Appender:   hostAppender{host},
+		Cipher:   cipher,
+		Chunks:   tape, // the production type takes the snapshot too
+		Appender: hostAppender{host},
 	}
 	first, err := snapshot.TakeSnapshot(ctx, cfg)
 	if err != nil {
@@ -192,6 +182,8 @@ func TestProductionRestoreTapeSkipsAPrunedCandidateWithoutDownloadingIt(t *testi
 	rcfg := snapshot.RestoreConfig{
 		ComputerID: computerID, DestPath: filepath.Join(t.TempDir(), "state.db"),
 		Source: tape, Chunks: tape, Cipher: cipher,
+		// The head of this fixture is a constant, not a row in its file.
+		Verify: func(context.Context, snapshot.Record, string) error { return nil },
 	}
 	record, err := snapshot.Install(ctx, rcfg, candidates)
 	if err != nil || record.StoreHeadSequence != 40 {

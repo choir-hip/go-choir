@@ -200,7 +200,10 @@ stage local rows, compare-and-swap the head on corpusd, verify the receipt,
 finalize. If the projection head differs from the host head the append
 refuses. A snapshot producer ticks every 10 minutes; a snapshot is cut into
 4 MiB chunks, sealed and uploaded, and bounds a rebuild's replay to at
-most 720,000 tail events.
+most 720,000 tail events, only while its captures succeed. A capture streams
+the pages of one read transaction to the host and writes no copy of the store
+on the guest's disk (2026-12-08, built, not deployed); it needs 4 GiB free,
+not the store's size.
 
 Key paths: `internal/store/`, `internal/computerevent/`,
 `internal/snapshot/`, `internal/agentcore/snapshot_producer.go`,
@@ -216,13 +219,18 @@ Numbers, the paper [2]; store composition is later [CH]:
   GiB receipt table, about 12 live), 41 GiB capture bodies [2].
 - Capture of 2026-11-22: 51.3 GiB, 66 min (copy 7 min, whole-store witness
   55 min, upload 4 min); 79% of chunks new a day later [2].
+  That was the copying capture. The streaming one has no witness phase and
+  no copy; its pin lasts the whole stream, estimated at about 4 minutes at
+  51 GiB, not measured [2].
 - Recovery proved only on the drill account: lost-disk rebuild 2026-10-30
   (1,007 of 1,007 files); in-place rematerialize 2026-11-15, witness
   matched, 283 s; its store is about 1.1 GB [2].
 
 Not true, though a reader would assume it:
-- No capture writes the page-digest (v2) record; only the reader landed
-  (`9e3e2060f`). Capture still writes v1 [2][CH].
+- The capture writes the page-digest (v2) record since 2026-12-08 (built on
+  a lane, not deployed; until it is, the deployed capture still copies the
+  store to a scratch file and writes v1). The reader landed in `9e3e2060f`;
+  version 1 records still restore [2][CH].
 - There is no "superseded versions" history in the guest store; a rewrite
   overwrites the row [2]. The reading found 0 superseded objects [CH].
 - The weekly layout compaction trigger is deleted (`06c49c1b8`); compaction

@@ -35,26 +35,27 @@ import (
 //     (the local computer_event_index answers it);
 //  3. two snapshots run at once, or one runs during a boot, a maintenance
 //     hold, a self-development apply or while an engineering capsule is live;
-//  4. the scratch copy of the store (a store-sized file on the data volume,
-//     docs/design/capture-static-copy-2026-11-15.md) is left behind by a crash
-//     or an abort and wedges the producer, or is removed after the free-space
-//     measurement instead of before it, or is written while a compaction
-//     writes its own store-sized copy (the attempt takes the store-copy token
-//     first, then removes what an earlier attempt left, then measures; boot
-//     removes the scratch before anything else needs the space);
+//  4. the capture writes a second copy of the store on the data volume (it
+//     streams the pages of one read transaction to the host and writes none,
+//     internal/snapshot), or runs while a compaction writes its own
+//     store-sized copy (the attempt takes the store-copy token first, then
+//     removes what an older binary's capture left (the snapshot-tmp scratch),
+//     then measures; boot removes it before anything else needs the space);
 //  5. a long read transaction pins the WAL and the volume fills with WAL while
-//     it runs (the pin lasts the copy only; the producer refuses under the
-//     store's size plus a free-space floor, the copy checks free space every
-//     64 MiB, and the whole capture has a time budget,
+//     it runs (the capture needs snapshotStreamReserve free, the log may grow
+//     by half of what is free above the floor and the capture ends without a
+//     record when it has or is on course to, the stream checks free space
+//     every 64 MiB, and the whole capture has a time budget,
 //     CHOIR_SNAPSHOT_MAX_DURATION, after which it aborts and says why);
 //  6. a snapshot that crashes the computer is retried at every boot (a crash
 //     loop: the attempt guard closes it after snapshotAttemptLimit starts);
 //  7. a refusal is read as success, or the producer waits forever on one
 //     (every refusal is logged with its reason and retried at the next tick).
 //
-// There is no size cap, but a capture needs the store's size free on the data
-// volume for its scratch copy, plus the floor; the host stores only the chunks
-// it does not already hold. The producer ships ON for every
+// There is no size cap, and no free space that grows with the store: a capture
+// needs snapshotStreamReserve free on the data volume for the log its read
+// transaction pins; the host stores only the chunks it does not already hold.
+// The producer ships ON for every
 // computer. A free-space or busy refusal is a correctness refusal, not an off
 // switch; CHOIR_SNAPSHOT_DISABLE=1 is the emergency override only.
 const (
@@ -74,13 +75,11 @@ const (
 	// tick). Not half: each of the paper's snapshots writes about 25 GB of new
 	// chunks to the host, and at half it would take two a day.
 	snapshotDefaultTailEvents = recoveryplan.MaxRecoveryTailEvents / 4 * 3
-	// The capture is bounded as a whole: the copy (which pins the WAL), the
-	// witness on the copy and the upload; past this the attempt aborts with a
-	// logged reason and the next attempt waits out its backoff. The witness
-	// alone measured 22 to 35 minutes on the paper's 21 GiB store (2026-11-12);
-	// the pin is now the copy only, and the free-space guard every 64 MiB of the
-	// copy is the real bound on the WAL it pins. This is a deadline, not a
-	// switch.
+	// The capture is bounded as a whole: the page stream (which pins the WAL)
+	// and the uploads; past this the attempt aborts with a logged reason and
+	// the next attempt waits out its backoff. The WAL growth bound and the
+	// free-space guard are the real bounds on the log the pin holds. This is a
+	// deadline, not a switch.
 	snapshotDefaultMaxDuration = 90 * time.Minute
 	// After a failed attempt the next one waits snapshotBackoffFloor, doubling
 	// per consecutive failure up to snapshotBackoffCeiling; a success resets
@@ -92,10 +91,18 @@ const (
 	// a call limit.
 	snapshotBackoffFloor   = 2 * snapshotTickEvery
 	snapshotBackoffCeiling = 3 * time.Hour
-	// The WAL grows while the copy pins it, and the copy itself is as large as
-	// the store. A capture needs the store's size plus this floor free on the
-	// data volume; the copy checks it every 64 MiB it writes.
-	snapshotFreeFloor = uint64(2) << 30
+	// The capture streams the store's pages to the host and writes none of
+	// them to the guest's disk (internal/snapshot): the only thing it grows
+	// there is the write-ahead log, which its read transaction keeps from being
+	// checkpointed. snapshotFreeFloor is the free space the guest must keep
+	// whatever happens (the stream ends when free space falls under it);
+	// snapshotStreamReserve is what a capture needs free to start: the floor
+	// plus at least 2 GiB for the log to grow into. The log may take
+	// snapshotWALShare of what is free above the floor (snapshotWALGrowthLimit),
+	// and the capture ends, cleanly and with nothing recorded, when it has.
+	snapshotFreeFloor     = uint64(2) << 30
+	snapshotStreamReserve = uint64(4) << 30
+	snapshotWALShare      = 2 // the log may use one half of the free space above the floor
 
 	// The restore request is one blocking request of ten minutes (proxy
 	// PROXY_REPLAY_COMPLETENESS_TIMEOUT, nix/node-b.nix; the guest's write
@@ -543,7 +550,7 @@ func (p *snapshotProducer) evaluate(ctx context.Context, d snapshotDeps, set sna
 	}
 	release, holder, ok := d.HoldCopy()
 	if !ok {
-		return snapshotRefused, fmt.Sprintf("the store-copy token is held by %s: its store-sized copy and this capture's scratch copy are not written together (retrying at the next tick)", holder)
+		return snapshotRefused, fmt.Sprintf("the store-copy token is held by %s: its store-sized copy and this capture's pin on the log are not held together (retrying at the next tick)", holder)
 	}
 	// Every return from here gives the token back; release is idempotent.
 	defer release()
@@ -563,23 +570,24 @@ func (p *snapshotProducer) evaluate(ctx context.Context, d snapshotDeps, set sna
 	} else if why != "" {
 		return snapshotRefused, why
 	}
-	storeBytes, err := d.StoreBytes(ctx)
-	if err != nil {
-		return snapshotRefused, "cannot read the store's size (fails closed): " + err.Error()
+	storeBytes, sizeErr := d.StoreBytes(ctx) // for the refusal line only: the store is streamed, not copied
+	if sizeErr != nil {
+		storeBytes = -1
 	}
 	free, err := d.FreeBytes(d.DataDir)
 	if err != nil {
 		return snapshotRefused, "cannot measure free space (fails closed): " + err.Error()
 	}
-	// One rule for every kind of capture: every capture copies. The staged compact
-	// copy needs no term: its bytes are already missing from free.
-	need := uint64(storeBytes) + snapshotFreeFloor
+	// One rule for every kind of capture: every capture streams, so it needs the
+	// reserve and nothing that grows with the store. The staged compact copy
+	// needs no term: its bytes are already missing from free.
+	need := snapshotStreamReserve
 	if free < need {
 		staged := ""
 		if n := d.StagedCopyBytes(); n > 0 {
 			staged = fmt.Sprintf("; a staged compact copy of %d bytes (state.db.compact) is on the volume and a capture never removes it", n)
 		}
-		return snapshotRefused, fmt.Sprintf("free space %d bytes on the data volume is under the %d bytes this capture needs: the store's %d bytes for the scratch copy plus the %d-byte floor%s", free, need, storeBytes, snapshotFreeFloor, staged)
+		return snapshotRefused, fmt.Sprintf("free space %d bytes on the data volume is under the %d bytes this capture needs: the %d-byte floor plus room for the pinned write-ahead log to grow while the store's %d bytes are streamed (nothing is copied)%s", free, need, snapshotFreeFloor, storeBytes, staged)
 	}
 
 	// A snapshot that crashes the computer is not retried forever.
@@ -644,10 +652,10 @@ func (p *snapshotProducer) evaluate(ctx context.Context, d snapshotDeps, set sna
 		}
 	}
 	st := ref.Stats
-	return snapshotTaken, fmt.Sprintf("%s snapshot at head %d: %d bytes (%d pages of %d) in %s, event %s; %d chunks, %d uploaded (%d bytes sealed), %d already held, %d repeated, %d probe errors; copy %s (%.0f pages/s), pin %s, witness %s, upload %s",
+	return snapshotTaken, fmt.Sprintf("%s snapshot at head %d: %d bytes (%d pages of %d) in %s, event %s; %d chunks, %d uploaded (%d bytes sealed), %d already held, %d repeated, %d probe errors; stream %s (%.0f pages/s), pin %s, upload tail %s",
 		reason, ref.Record.StoreHeadSequence, ref.Record.PlaintextSize, st.Pages, st.PageSize, took.Round(time.Millisecond), ref.EventID,
 		st.Chunks, st.ChunksUploaded, st.BytesUploaded, st.ChunksHeld, st.ChunksRepeated, st.ProbeErrors,
-		st.CopyTime.Round(time.Millisecond), pagesPerSecond(st), st.PinTime.Round(time.Millisecond), st.WitnessTime.Round(time.Millisecond), st.UploadTime.Round(time.Millisecond))
+		st.StreamTime.Round(time.Millisecond), pagesPerSecond(st), st.PinTime.Round(time.Millisecond), st.UploadTime.Round(time.Millisecond))
 }
 
 // forget makes the next evaluation read the newest snapshot, the head and the
@@ -742,10 +750,8 @@ type snapshotProducerStatus struct {
 	// over the pin and the events appended during it normalise it by the write
 	// rate. Zero before the first capture of this process.
 	LastPinSeconds        float64 `json:"last_pin_seconds"`
-	LastCopySeconds       float64 `json:"last_copy_seconds"`
-	LastWitnessSeconds    float64 `json:"last_witness_seconds"`
+	LastStreamSeconds     float64 `json:"last_stream_seconds"`
 	LastUploadSeconds     float64 `json:"last_upload_seconds"`
-	LastScratchBytes      int64   `json:"last_scratch_bytes"`
 	LastPinWALGrowthBytes int64   `json:"last_pin_wal_growth_bytes"`
 	LastPinEvents         uint64  `json:"last_pin_events"`
 }
@@ -765,9 +771,8 @@ func (p *snapshotProducer) status(_ time.Time) snapshotProducerStatus {
 	}
 	if p.haveCapture {
 		ls := p.lastStats
-		st.LastPinSeconds, st.LastCopySeconds = ls.PinTime.Seconds(), ls.CopyTime.Seconds()
-		st.LastWitnessSeconds, st.LastUploadSeconds = ls.WitnessTime.Seconds(), ls.UploadTime.Seconds()
-		st.LastScratchBytes, st.LastPinEvents = ls.ScratchBytes, ls.PinEvents
+		st.LastPinSeconds, st.LastStreamSeconds = ls.PinTime.Seconds(), ls.StreamTime.Seconds()
+		st.LastUploadSeconds, st.LastPinEvents = ls.UploadTime.Seconds(), ls.PinEvents
 		st.LastPinWALGrowthBytes = ls.PinWALEnd - ls.PinWALStart
 	}
 	if ev.Rate == 0 {
@@ -796,13 +801,24 @@ func (p *snapshotProducer) status(_ time.Time) snapshotProducerStatus {
 	return st
 }
 
-// pagesPerSecond is the copy's rate: the state file's pages (the scratch's size
-// over the page size; Stats.Pages also counts the partitions) over the page loop.
+// pagesPerSecond is the stream's rate: the state file's pages over the page
+// stream. Stats.Pages also counts the partitions, so the rate is the state
+// file's pages as the stream saw them (the pin is the stream).
 func pagesPerSecond(st snapshot.Stats) float64 {
-	if st.CopyTime <= 0 || st.PageSize <= 0 {
+	if st.StreamTime <= 0 || st.PageSize <= 0 {
 		return 0
 	}
-	return float64(st.ScratchBytes/int64(st.PageSize)) / st.CopyTime.Seconds()
+	return float64(st.Pages) / st.StreamTime.Seconds()
+}
+
+// snapshotWALGrowthLimit is how far the pinned write-ahead log may grow during
+// one capture: 1/snapshotWALShare of the free space above the floor, measured
+// when the capture starts. Zero when nothing is above the floor.
+func snapshotWALGrowthLimit(free uint64) int64 {
+	if free <= snapshotFreeFloor {
+		return 0
+	}
+	return int64((free - snapshotFreeFloor) / snapshotWALShare)
 }
 
 // snapshotDepsForRuntime binds the producer to this runtime. It returns false
@@ -820,7 +836,6 @@ func (rt *Runtime) snapshotDepsForRuntime() (snapshotDeps, bool) {
 	chunks := snapshot.HTTPChunks{BaseURL: client.BaseURL(), ComputerID: computerID, Capability: client.Capability()}
 	store := rt.store
 	dataDir := filepath.Dir(store.StatePath())
-	scratchDir := filepath.Join(dataDir, snapshotScratchDirName)
 	return snapshotDeps{
 		ComputerID: computerID,
 		StorePath:  rt.cfg.StorePath,
@@ -870,36 +885,44 @@ func (rt *Runtime) snapshotDepsForRuntime() (snapshotDeps, bool) {
 			// releasedHead is the head sequence when the read transaction ended,
 			// for the events appended during the pin.
 			var releasedHead atomic.Uint64
+			// The log's bound is a share of the free space now, so a computer
+			// with little room is bounded tighter than one with a lot.
+			var walLimit int64
+			if free, err := freeBytesOnVolume(dataDir); err == nil {
+				walLimit = snapshotWALGrowthLimit(free)
+			}
+			if walLimit <= 0 {
+				return snapshot.Ref{}, fmt.Errorf("snapshot: no free space above the %d-byte floor for the pinned log to grow into", snapshotFreeFloor)
+			}
 			ref, err := snapshot.TakeSnapshot(ctx, snapshot.Config{
 				ComputerID: computerID,
 				DB:         store.ReadDB(),
-				// The head is the first statement of the read transaction that copies
-				// the pages, and is read again from the copy before the witness.
+				// The head is the first statement of the read transaction that
+				// streams the pages; the restore reads the head row of the
+				// installed file and compares it with this one.
 				Head: func(ctx context.Context, tx *sql.Tx) (*computerevent.Head, error) {
 					return store.HeadTx(ctx, tx, computerID)
 				},
-				// The witness runs on the static copy, outside the read transaction.
-				Witness: LiveStoreWitness,
-				// The pin on the WAL ends when the copy does; the bound backfills it
-				// then (on every path), not when the whole capture returns.
+				// The pin on the WAL ends when the page stream does; the bound
+				// backfills it then (on every path), not when the whole capture
+				// returns.
 				ReadReleased: func(ctx context.Context) {
 					if head, err := store.Head(ctx, computerID); err == nil && head != nil {
 						releasedHead.Store(head.Sequence)
 					}
 					store.CheckpointAfterLongRead(ctx, "snapshot capture")
 				},
-				WALBytes:   func() int64 { return store.WALStats().WALBytes },
-				ScratchDir: scratchDir,
-				// The scratch copy and the WAL it pins grow on the data volume; the
-				// copy checks this every 64 MiB it writes and the capture every
-				// minute.
+				WALBytes:       func() int64 { return store.WALStats().WALBytes },
+				WALGrowthLimit: walLimit,
+				// The pinned WAL grows on the data volume; the stream checks this
+				// every 64 MiB and the capture every minute.
 				FreeSpace: func() error {
 					free, err := freeBytesOnVolume(dataDir)
 					if err != nil {
 						return fmt.Errorf("snapshot: cannot measure free space during the capture (fails closed): %w", err)
 					}
 					if free < snapshotFreeFloor {
-						return fmt.Errorf("snapshot: free space %d bytes on the data volume fell under the %d-byte floor during the capture (the scratch copy and the pinned WAL)", free, snapshotFreeFloor)
+						return fmt.Errorf("snapshot: free space %d bytes on the data volume fell under the %d-byte floor during the capture (the pinned WAL)", free, snapshotFreeFloor)
 					}
 					return nil
 				},

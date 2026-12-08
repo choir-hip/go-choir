@@ -110,8 +110,8 @@ func TestStreamedFileIsAValidStoreWithTheRecordedWitness(t *testing.T) {
 	if err := selfdevprotocol.WitnessContentMatches(got, live); err != nil {
 		t.Fatalf("restored witness differs from the live store: %v", err)
 	}
-	if rec.WitnessRoot != got.ContentRoot || rec.SchemaHash != got.SchemaHash {
-		t.Fatalf("the recorded witness %s is not what restore recomputes %s", rec.WitnessRoot, got.ContentRoot)
+	if rec.Version != VersionPageDigest || rec.WitnessRoot != "" || rec.PageDigest == "" {
+		t.Fatalf("the capture must write a page-digest record, got version %d, witness %q, digest %q", rec.Version, rec.WitnessRoot, rec.PageDigest)
 	}
 	// The transaction ended: the WAL can be truncated.
 	assertWALReleased(t, f)
@@ -203,14 +203,10 @@ func TestWritesInsideTheStreamStayOutOfTheSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ContentRoot != ref.Record.WitnessRoot {
-		t.Fatalf("restored witness %s differs from the recorded %s", got.ContentRoot, ref.Record.WitnessRoot)
+	if got.ContentRoot != liveBefore.ContentRoot {
+		t.Fatalf("restored witness %s, the store at the snapshot point had %s", got.ContentRoot, liveBefore.ContentRoot)
 	}
-	// The recorded witness is the pre-write state, not the live one.
-	if ref.Record.WitnessRoot != liveBefore.ContentRoot {
-		t.Fatalf("recorded witness %s, the store at the snapshot point had %s", ref.Record.WitnessRoot, liveBefore.ContentRoot)
-	}
-	if liveNow := liveWitness(t, f); liveNow.ContentRoot == ref.Record.WitnessRoot {
+	if liveNow := liveWitness(t, f); liveNow.ContentRoot == got.ContentRoot {
 		t.Fatal("test premise: the live store should have moved on")
 	}
 	assertWALReleased(t, f)
@@ -500,13 +496,6 @@ func TestRestoreRefusesGeometryThatContradictsTheManifest(t *testing.T) {
 func TestTheTimeBudgetAbortsTheStreamAndRecordsNothing(t *testing.T) {
 	f := newFixture(t, ChunkSize*3)
 	f.cfg.MaxDuration = 100 * time.Millisecond
-	// The witness runs before the pages; with the real one the budget can end
-	// inside it (a slow race build), which TestABudgetAbortInTheWitness
-	// covers. Here the stream is what runs out.
-	fixed := liveWitness(t, f)
-	f.cfg.Witness = func(context.Context, *sql.DB) (selfdevprotocol.VMLocalContentWitness, error) {
-		return fixed, nil
-	}
 	f.cfg.pageHook = func(pgno int64) {
 		if pgno%16 == 0 {
 			time.Sleep(2 * time.Millisecond)
@@ -517,7 +506,7 @@ func TestTheTimeBudgetAbortsTheStreamAndRecordsNothing(t *testing.T) {
 	if !errors.Is(err, ErrTimeBudget) {
 		t.Fatalf("err = %v, want ErrTimeBudget", err)
 	}
-	if !strings.Contains(err.Error(), "pages copied") {
+	if !strings.Contains(err.Error(), "pages read") {
 		t.Fatalf("the abort does not say how far it got: %v", err)
 	}
 	if time.Since(started) > 10*time.Second {
@@ -629,7 +618,11 @@ func TestPageSizesOtherThan4096RoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.ContentRoot != ref.Record.WitnessRoot {
+			live, err := witnessOf(ctx, db.Read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ContentRoot != live.ContentRoot {
 				t.Fatal("restored witness differs")
 			}
 			var check string
@@ -650,7 +643,7 @@ func TestSnapshotRegistersItsChunksBeforeTheEvent(t *testing.T) {
 	if len(f.chunks.roots) != 1 || !equalStrings(f.chunks.roots[0], ref.Record.Manifest.Files[0].Chunks) {
 		t.Fatalf("registered roots %v", f.chunks.roots)
 	}
-	if ref.Stats.UploadTime <= 0 || ref.Stats.PinTime < ref.Stats.CopyTime || ref.Stats.CopyTime <= 0 || ref.Stats.Pages != ref.Record.PageCount {
+	if ref.Stats.UploadTime < 0 || ref.Stats.PinTime < ref.Stats.StreamTime || ref.Stats.StreamTime <= 0 || ref.Stats.Pages != ref.Record.PageCount {
 		t.Fatalf("stats %+v", ref.Stats)
 	}
 	if !bytes.Equal([]byte(ref.Record.Manifest.ComputerID), []byte(testComputer)) {

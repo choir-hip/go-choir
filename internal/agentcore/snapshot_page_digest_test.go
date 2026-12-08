@@ -135,13 +135,23 @@ func TestVersionOneRecordIsStillVerifiedByItsWitness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The capture writes version 2 now; the version 1 record of the same
+	// pages, with the witness the old capture computed on its copy.
+	live, err := LiveStoreWitness(context.Background(), store.ReadDB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2Of(t, tape, cipher, ref, func(r *snapshot.Record) {
+		r.Version, r.PageDigest = snapshot.Version, ""
+		r.WitnessRoot, r.SchemaHash = live.ContentRoot, live.SchemaHash
+	})
 	if _, _, err := installV2(t, tape, cipher); err != nil {
 		t.Fatalf("version 1: %v", err)
 	}
 	// A record naming another witness refuses.
 	v2Of(t, tape, cipher, ref, func(r *snapshot.Record) {
 		r.Version, r.PageDigest = snapshot.Version, ""
-		r.WitnessRoot, r.SchemaHash = strings.Repeat("a", 64), ref.Record.SchemaHash
+		r.WitnessRoot, r.SchemaHash = strings.Repeat("a", 64), live.SchemaHash
 	})
 	if _, _, err := installV2(t, tape, cipher); err == nil || !strings.Contains(err.Error(), "witness root") {
 		t.Fatalf("a version 1 record with another witness restored or failed otherwise: %v", err)
