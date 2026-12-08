@@ -156,6 +156,14 @@ stations:
     depends_on: []
     carrier: lane podcast-service (9f98ffb10); the service VM kind on main, not proved on staging
     status: working
+  - id: A4
+    name: a refresh cut by a site restart binds itself
+    scope: 'when home''s bind after a refresh in place (or a restart) fails because the site''s controller restarted, the computer runs on the site with no address bound and nothing retries (docs/problems/a-refresh-cut-by-a-site-restart-leaves-the-computer-unbound-2026-12-08.md); the site watch binds a running, placed, unbound computer on its next look, as the restart in place already does by hand'
+    class: red (vmctl)
+    review: two seats
+    depends_on: []
+    carrier: none yet
+    status: pending
   - id: B0
     name: the same tools on both servers
     scope: 'the operator toolset (jq, python3, sqlite3, restic, lsof and the rest) moves out of nix/node-b.nix into a module that both servers import through nix/choir-site.nix (Node A''s private configuration imports choir-site.nix, its pins and its seam, and not nix/choir-host.nix); what stays on Node B alone carries a one-line reason; an eval test shows the same set on each server in each role'
@@ -348,6 +356,10 @@ owner_rulings:
     decision: both servers carry the operator's tools
     said: node a should have all appropriate tools in its nixos config ... both nodes should be
     read_as: 'station B0. Read with the ruling "Node A should have the same configuration as Node B": what both servers carry is reachable from nix/choir-site.nix, which Node A''s private configuration imports; it does not import nix/choir-host.nix (read on the host 2026-12-08), so station B1 imports its module from choir-site.nix too'
+  - 'on': '2026-12-08'
+    decision: a drill may interrupt other accounts' computers for a few minutes
+    said: A few minutes Interruption to computers are fine.
+    read_as: 'the interface''s reading, recorded as a reading: a drill that restarts a host service on Node A may interrupt other accounts'' computers on that host for a few minutes; it is not leave for a longer outage, for risk to data, or for drills on the paper or the owner''s computers. Before it, no drill that restarts a host service or acts host-wide runs while another account''s computer is on that host unless the owner agrees (interface rule, 2026-12-08).'
 now:
   status: working
   slice: A1, A2 and A3 (reviewed in their lanes, landing next); B1, C1, D1, R1 and N1 have no dependency and may start in parallel lanes
