@@ -17,9 +17,17 @@
 #      paths, the six backup paths, the retention and meter units' records directory
 #   S4 the tmpfiles rules hold one rule twice
 #   S5 go-choir-autoputer-vm's toplevel or .#guest-image differs from the base with only the
-#      Go files of this change applied (a git-free copy of each tree): the ONE guard that a
+#      guest inputs of this change applied (a git-free copy of each tree): the ONE guard that a
 #      change reaches the guest only through its Go source (the service image script's old E1
 #      was the same rule and is deleted in favour of this)
+#      (S5 applies EVERY file of the change that is guest content, not only Go: the
+#      frontend bundle is embedded by the guest surface, so a frontend/ change reaches the guest
+#      by a declared input. Guest content is what scripts/guest-content-digest --list lists,
+#      plus all of frontend/ (the flake's frontend filter takes frontend/tests/*.js, which the
+#      digest leaves out). A host-only nix file is not applied, so a host-state change that
+#      reached the guest still fails S5. `--selftest` and check S5a prove the path rule without nix.)
+#   S5a (--selftest) frontend/src/App.svelte, frontend/tests/*.js, a nix guest file and a guest
+#      signer script are guest inputs; a host-only nix file, docs and a non-guest script are not
 #   Deleted, with why: "no unit appears or goes", "every changed unit differs only by the named
 #   settings", "timers/hidden paths/firewall unchanged" and the two station-S4 allowances were
 #   the proof of the landing that introduced the settings; with the base now carrying them
@@ -30,6 +38,37 @@ import json, os, shutil, subprocess, sys, tempfile
 
 repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 os.chdir(repo)
+
+# What the guest is built from besides Go: the paths scripts/guest-content-digest lists for a
+# revision (its fixed list: go.mod, flake files, frontend, skills, the guest nix files and signer
+# scripts, minus the host-only nix files), and all of frontend/ because the flake's frontend
+# filter takes test .js files that the digest leaves out.
+def guest_digest_paths(rev="HEAD"):
+    out = subprocess.run(["scripts/guest-content-digest", "--list", rev], capture_output=True, text=True)
+    if out.returncode != 0:
+        print("FAIL: scripts/guest-content-digest --list failed; S5 cannot tell guest content:\n" + out.stderr[-1500:]); sys.exit(2)
+    paths = {l.split("\t", 1)[1].encode() for l in out.stdout.splitlines() if "\t" in l}
+    if not paths:
+        print("FAIL: scripts/guest-content-digest --list returned no path"); sys.exit(2)
+    return paths
+
+def guest_input(f, digest_paths):
+    return (f.endswith(b".go") or f in (b"go.mod", b"go.sum")
+            or (f.startswith((b"cmd/", b"internal/")) and not f.endswith(b"_test.go"))
+            or f.startswith(b"frontend/") or f in digest_paths)
+
+def guest_input_rule_failures():
+    dp = guest_digest_paths()
+    cases = [(b"frontend/src/App.svelte", True), (b"frontend/tests/computer-down-public-page.spec.js", True),
+             (b"nix/autoputer-vm.nix", True), (b"scripts/guest-signer-state-migrate", True), (b"flake.nix", True),
+             (b"internal/proxy/x.go", True), (b"nix/node-b.nix", False), (b"nix/choir-home-paths.nix", False),
+             (b"docs/changes.md", False), (b"scripts/test-state-paths-eval.py", False)]
+    return [(f.decode(), want) for f, want in cases if guest_input(f, dp) != want]
+
+if "--selftest" in sys.argv:
+    bad = guest_input_rule_failures()
+    print("FAIL S5a guest-input rule: %s" % bad if bad else "state paths eval selftest: all checks pass")
+    sys.exit(1 if bad else 0)
 base = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
 if shutil.which("nix") is None:
     print("FAIL: nix is not installed; no check ran"); sys.exit(1)
@@ -41,21 +80,22 @@ subprocess.check_call(["tar", "-x", "-C", f"{tmp}/basego"], stdin=tar.stdout); t
 files = [f for f in subprocess.check_output(["git", "ls-files", "-z", "-co", "--exclude-standard"]).split(b"\0") if f and not f.startswith(b"mobile/")]
 p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", f"{tmp}/head/"], stdin=subprocess.PIPE)
 p.communicate(b"\0".join(files) + b"\0"); assert p.returncode == 0
-# base + this change's Go files only (S5): the .go files and go.mod/go.sum of head over the base
-# The guest builds its services from goServicesSrc (flake.nix), which takes every file under cmd/
+# base + this change's guest inputs only (S5): head's Go source and every other guest input over the
+# base. The guest builds its services from goServicesSrc (flake.nix), which takes every file under cmd/
 # and internal/ that is not a _test.go, so a non-Go file there (an embedded asset, a testdata
-# file such as cmd/vmctl/testdata/*.json) is Go source to the guest too and is allowed here.
+# file such as cmd/vmctl/testdata/*.json) is Go source to the guest too. See guest_input above for
+# the rest (frontend/, the guest nix files, flake files, signer scripts).
+_digest_paths = guest_digest_paths()
 def _go_input(f):
-    return (f.endswith(b".go") or f in (b"go.mod", b"go.sum")
-            or (f.startswith((b"cmd/", b"internal/")) and not f.endswith(b"_test.go")))
+    return guest_input(f, _digest_paths)
 gofiles = [f for f in files if _go_input(f)]
 p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", f"{tmp}/basego/"], stdin=subprocess.PIPE)
 p.communicate(b"\0".join(gofiles) + b"\0"); assert p.returncode == 0
-# A file the head deleted under cmd/ or internal/ is deleted from the base copy too, and the
+# A file the head deleted under cmd/, internal/ or frontend/ is deleted from the base copy too, and the
 # directories that empty with it (the guest's source filter copies an empty directory): a change
 # that removes a package would otherwise differ from "base plus head's Go files" by the package.
 _all = set(files)
-for _top in ("cmd", "internal"):
+for _top in ("cmd", "internal", "frontend"):
     for _dp, _dn, _fn in os.walk(f"{tmp}/basego/{_top}", topdown=False):
         for _f in _fn:
             _rel = os.path.relpath(os.path.join(_dp, _f), f"{tmp}/basego").encode()
@@ -143,6 +183,7 @@ check("S2 CORPUSD_KEY_DIR is set and equals CORPUSD_ARTIFACTS_ROOT",
       co_env.get("CORPUSD_KEY_DIR") == f"{D}/platform-artifacts" and co_env.get("CORPUSD_ARTIFACTS_ROOT") == f"{D}/platform-artifacts", co_env)
 
 # S5
+check("S5a which paths are guest inputs (frontend, guest nix files, flake files yes; host-only nix, docs no)", not guest_input_rule_failures(), guest_input_rule_failures())
 def drv(root, attr):
     out = subprocess.run(["nix", "eval", "--impure", "--raw", "--expr", '(builtins.getFlake "path:%s").%s.drvPath' % (root, attr)], capture_output=True, text=True)
     if out.returncode != 0:
@@ -150,7 +191,7 @@ def drv(root, attr):
     return out.stdout.strip()
 for label, attr in (("go-choir-autoputer-vm", "nixosConfigurations.go-choir-autoputer-vm.config.system.build.toplevel"), ("guest-image", "packages.x86_64-linux.guest-image")):
     d_basego, d_head = drv(f"{tmp}/basego", attr), drv(f"{tmp}/head", attr)
-    check(f"S5 {label} is the base's with this change's Go files, nothing else", d_basego == d_head, f"{d_basego} vs {d_head}")
+    check(f"S5 {label} is the base's with this change's guest inputs, nothing else", d_basego == d_head, f"{d_basego} vs {d_head}")
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
     print("FAILED: " + ", ".join(fail)); sys.exit(1)
