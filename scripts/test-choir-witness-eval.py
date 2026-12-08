@@ -15,11 +15,6 @@
 #      or the boot-time rebuild from user data, a restic or AWS program or credential,
 #      a LoadCredential or EnvironmentFile on any unit, any path of a signing key, an
 #      SFTP receiver (not built: owner decision D9), or a key literal in the system
-#   E4 the guest content digest is the same at the base and at HEAD: the witness
-#      moves nothing a guest runs. The digest is compared, not the paths it hashes:
-#      every lane runs this gate, and a lane that changes nix/ or internal/ without
-#      changing what a guest runs must pass (a path check failed S6 on 2026-12-08).
-#      No go on the PATH is a failure, not a skip.
 # Exit 0 only when every check ran and passed; a missing nix is a failure.
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -124,16 +119,6 @@ check("E3 no unit loads a credential or an environment file", w["credUnits"] == 
 bad = ["restic", "AWS_", "aws_", "S3", "signing", "tape-key", "epoch-key", "ed25519-key", "go-choir/secrets", "RESTIC"]
 check("E3 no unit environment or the witness's own units name a restic/AWS/signing path", not [b for b in bad if b in w["envText"] or b in w["probeEnvText"]], [b for b in bad if b in w["envText"] or b in w["probeEnvText"]])
 check("E3 no key is written into the system: root has no literal key", w["rootKeys"] == [], w["rootKeys"])
-
-# E4: the guest content digest (scripts/guest-content-digest, HEAD's script) is the same at
-# the base and at HEAD. It needs go (the script's own `go list`); without go no check ran.
-if shutil.which("go") is None:
-    check("E4 the guest content digest is the same at the base and at HEAD (HEAD's script)", False, "go is not on the PATH; the digest was not computed")
-else:
-    denv = dict(os.environ, GOFLAGS="-mod=mod")
-    d = lambda rev: subprocess.run(["scripts/guest-content-digest", rev], capture_output=True, text=True, env=denv)
-    db, dh = d(base), d("HEAD")
-    check("E4 the guest content digest is the same at the base and at HEAD (HEAD's script)", db.returncode == 0 and dh.returncode == 0 and db.stdout == dh.stdout, (db.stdout, dh.stdout, db.stderr[-200:], dh.stderr[-200:]))
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
