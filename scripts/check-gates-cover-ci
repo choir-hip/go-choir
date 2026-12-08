@@ -63,7 +63,7 @@ import os
 import re
 import sys
 
-PROG_RE = re.compile(r"^(?:\.github/scripts|frontend/scripts|scripts)/[A-Za-z0-9_][A-Za-z0-9._-]*$")
+PROG_RE = re.compile(r"^(?:\.github/scripts|frontend/scripts|scripts(?:/proofs)?)/[A-Za-z0-9_][A-Za-z0-9._-]*$")
 REPO_LIKE_RE = re.compile(r"(?<![\w.-])(?:\.github/scripts/|frontend/scripts/|scripts/|\./cmd/)[A-Za-z0-9_*?]")
 GLOB_RE = re.compile(r"^(?:\.github/scripts|frontend/scripts|scripts)/[A-Za-z0-9_.*?-]*[*?][A-Za-z0-9_.*?-]*$")
 VARPFX_RE = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/")

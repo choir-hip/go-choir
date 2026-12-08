@@ -132,12 +132,15 @@ func serviceTapPolicy(tap, guestIP string, guestPort int, reach sc.ServiceReach)
 	c := tapComment(tap)
 	var rs tapRuleSet
 	switch {
-	case guestIP == "":
+	case guestIP == "" || reach.Validate() != nil:
+		// The total close: no address, so every packet in from the tap is
+		// dropped (an invalid reach gets it too: the health flow is not kept
+		// for a record that cannot be honored).
 		rs.input = [][]string{{"-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"}}
 	default:
 		rs.input = serviceTapInputSpecs(tap, guestIP, guestPort)
 	}
-	if guestIP == "" || guestPort <= 0 || reach.IsZero() || reach.Validate() != nil {
+	if len(rs.input) == 1 || guestPort <= 0 || reach.IsZero() {
 		rs.filterFwd = serviceTapForwardSpecs(tap)
 		rs.mangleFwd = serviceForwardSpecs(tap)
 		return rs
@@ -245,6 +248,13 @@ func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int, rea
 		if ip := net.ParseIP(guestIP); ip == nil || ip.To4() == nil {
 			return fmt.Errorf("refuse firewall rules for %s: bad guest IP %q", tap, guestIP)
 		}
+	}
+	if verr := reach.Validate(); verr != nil {
+		// Never partly honored: the total close, and the refusal.
+		if cerr := h.installServiceTapLocked(tap, serviceTapPolicy(tap, "", 0, sc.ServiceReach{})); cerr != nil {
+			return errors.Join(verr, fmt.Errorf("and the total close of %s failed: %w", tap, cerr))
+		}
+		return verr
 	}
 	pol := serviceTapPolicy(tap, guestIP, guestPort, reach)
 	err := h.installServiceTapLocked(tap, pol)
@@ -430,12 +440,6 @@ type serviceClaim struct {
 // does not validate (a stored record cannot carry one, but a claim is built by
 // hand) is refused, never partly honored, and the tap is closed.
 func (h *hostNet) applyServiceTapPolicy(tap, guestIP string, rec ServiceLaunchRecord) error {
-	if err := rec.Reach.Validate(); err != nil {
-		if cerr := h.ensureServiceTap(tap, guestIP, 0); cerr != nil {
-			return errors.Join(err, fmt.Errorf("and the close of %s failed: %w", tap, cerr))
-		}
-		return err
-	}
 	return h.ensureServiceTapReach(tap, guestIP, rec.GuestPort, rec.Reach)
 }
 

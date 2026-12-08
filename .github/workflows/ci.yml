@@ -467,6 +467,71 @@ jobs:
             doccheck-report.md
             doccheck.json
 
+  # The proofs that need root and the kernel's own netfilter: the service reach
+  # in throwaway network namespaces (station W1) and, once its test exists, the
+  # real mkfs of the secrets disk (station W2). Nothing here touches the runner's
+  # own rules (the Go test refuses the host's namespace). Their logs are kept.
+  linux-root-proofs:
+    name: Linux Root Proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: plan
+    if: needs.plan.outputs.go == 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install the tools the proofs run
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq iproute2 iptables e2fsprogs python3 gawk procps
+          mkdir -p "$RUNNER_TEMP/proof-logs"
+
+      - name: Service reach in network namespaces (W1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -o /tmp/vmmanager.test ./internal/vmmanager
+          log="$RUNNER_TEMP/proof-logs/service-reach-netns.log"
+          set +e
+          sudo scripts/proofs/service-reach-netns.sh /tmp/vmmanager.test 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" = 0 ] || { echo "the proof exited $rc" >&2; exit 1; }
+          [ "$(tail -n 1 "$log")" = "W1 NETNS PROOF OK" ] || { echo "the proof's last line is not W1 NETNS PROOF OK" >&2; exit 1; }
+
+      - name: Secrets disk with the real mkfs (W2, when its test exists)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f internal/vmmanager/service_secrets_realfs_test.go ]; then
+            echo "no internal/vmmanager/service_secrets_realfs_test.go in this commit: nothing to run"
+            exit 0
+          fi
+          log="$RUNNER_TEMP/proof-logs/w2-real-mkfs.log"
+          set +e
+          sudo -E env "PATH=$PATH" CHOIR_W2_REAL_MKFS=1 go test ./internal/vmmanager -run TestW2RealMkfsDisk -count=1 -v 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" = 0 ] || { echo "the test exited $rc" >&2; exit 1; }
+          grep -q -- '--- PASS: TestW2RealMkfsDisk' "$log" || { echo "TestW2RealMkfsDisk did not pass" >&2; exit 1; }
+          if grep -q -- '--- SKIP' "$log"; then echo "a test skipped: a skip is a failure" >&2; exit 1; fi
+
+      - name: Upload the proof logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-root-proofs
+          path: ${{ runner.temp }}/proof-logs
+          if-no-files-found: ignore
+
   heresy-detector:
     name: Heresy Detector
     runs-on: ubuntu-latest
@@ -926,7 +991,7 @@ jobs:
   check:
     name: Go Vet + Test + Build
     runs-on: ubuntu-latest
-    needs: [plan, go-vet-build, go-test, go-test-runtime, go-test-scale, doccheck, heresy-detector, v1-inventory, guest-floor-commit-free, receipts-index-swap, boot-prune-unit, autoradio-shared-tests, build-frontend, package-modularity, desk-protocol, base-packages-listed]
+    needs: [plan, go-vet-build, go-test, go-test-runtime, go-test-scale, linux-root-proofs, doccheck, heresy-detector, v1-inventory, guest-floor-commit-free, receipts-index-swap, boot-prune-unit, autoradio-shared-tests, build-frontend, package-modularity, desk-protocol, base-packages-listed]
     if: always()
     steps:
       - name: Confirm selected CI gates passed
@@ -986,6 +1051,7 @@ jobs:
           require_go_lane go-test "${{ needs.go-test.result }}"
           require_go_lane go-test-runtime "${{ needs.go-test-runtime.result }}"
           require_go_lane go-test-scale "${{ needs.go-test-scale.result }}"
+          require_if_run linux-root-proofs "${{ needs.linux-root-proofs.result }}"
           require_success "${{ needs.plan.outputs.non_docs }}" heresy-detector "${{ needs.heresy-detector.result }}"
           require_success "${{ needs.plan.outputs.non_docs }}" v1-inventory "${{ needs.v1-inventory.result }}"
           require_if_run guest-floor-commit-free "${{ needs.guest-floor-commit-free.result }}"

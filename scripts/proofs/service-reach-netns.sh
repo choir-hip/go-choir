@@ -39,9 +39,6 @@ probe() { # probe <name> <pass|block> <command...>
   else echo "FAIL [$PHASE] $name: got $got, want $expect"; fail=$((fail+1)); fi
 }
 # The probe table: the one place that says what a reach tap may and may not do.
-# $1 = "full" (every probe) or "layer" (those the mangle layer alone decides:
-# the global chain's own drops, which a broad filter ACCEPT cannot be checked
-# against, are left out).
 run_probes() {
   probe "guest -> outside $OUT_IP:443" pass $GX $NET tcp - $OUT_IP 443
   probe "guest -> outside $OUT_IP:80" pass $GX $NET tcp - $OUT_IP 80
@@ -124,10 +121,12 @@ must() { "$@" || die "$*"; }
 
 cat > "$WORK/net.py" <<'PY'
 import socket, sys
-def serve(proto, port):
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if proto == "udp" else socket.SOCK_STREAM)
+def serve(proto, port, v6=False):
+    s = socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_DGRAM if proto == "udp" else socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("0.0.0.0", port))
+    if v6:  # so the v4 listener on the same port still binds
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    s.bind(("::" if v6 else "0.0.0.0", port))
     if proto == "tcp":
         s.listen(8)
     print("LISTENING", flush=True)
@@ -158,7 +157,7 @@ def tcp6(ifname, dst, port):
     s.connect((dst, port, 0, socket.if_nametoindex(ifname))); sys.exit(0 if s.recv(10) == b"ok" else 1)
 cmd, a = sys.argv[1], sys.argv[2:]
 try:
-    if cmd == "serve": serve(a[0], int(a[1]))
+    if cmd == "serve": serve(a[0], int(a[1]), len(a) > 2 and a[2] == "6")
     elif cmd == "tcp": tcp(a[0], a[1], int(a[2]))
     elif cmd == "udp": udp(a[1], int(a[2]))
     elif cmd == "icmp": icmp(a[0])
@@ -196,9 +195,9 @@ must $HX ip route add $BLOCKED_IP/32 via $OUT_NET_O
 for ifc in all default eth0; do must $OX sysctl -qw net.ipv4.conf.$ifc.rp_filter=0; must $G2X sysctl -qw net.ipv4.conf.$ifc.rp_filter=0; done
 
 n=0
-start() { # start <ns> <proto> <port>
+start() { # start <ns> <proto> <port> [6]
   n=$((n+1)); local log="$WORK/srv-$n.log"
-  ip netns exec "$1" python3 "$WORK/net.py" serve "$2" "$3" >"$log" 2>&1 &
+  ip netns exec "$1" python3 "$WORK/net.py" serve "$2" "$3" ${4:-} >"$log" 2>&1 &
   local pid=$!; PIDS="$PIDS $pid"
   for _ in $(seq 1 50); do
     grep -q LISTENING "$log" 2>/dev/null && return 0
@@ -209,6 +208,7 @@ start() { # start <ns> <proto> <port>
 }
 for p in 22 80 443 8082 8083 8084 8085 8086 8087; do start "$H" tcp $p; done
 start "$H" udp 53
+start "$H" tcp 22 6   # the IPv6 probe's listener: without it the control could not pass
 start "$G" tcp 8085
 for p in 22 25 53 80 443 8080; do start "$O" tcp $p; done
 start "$O" udp 53; start "$O" udp 123; start "$O" udp 443
@@ -221,6 +221,7 @@ for _ in $(seq 1 50); do
   [ -n "${LL:-}" ] && break; sleep 0.1
 done
 [ -n "${LL:-}" ] || die "no IPv6 link-local address on $TAP"
+$GX $NET tcp6 eth0 "$LL" 22 || die "the IPv6 listener does not answer from the guest before the policy"
 
 PHASE=before; run_probes
 if [ $fail != 0 ]; then echo "CONTROLS FAILED: with no policy every probe must pass; nothing below would prove anything" >&2; exit 3; fi
