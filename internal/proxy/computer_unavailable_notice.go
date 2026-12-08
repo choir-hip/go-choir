@@ -325,12 +325,17 @@ func injectNotice(page []byte, n computerNotice) []byte {
 	return append(append([]byte(nil), page...), block...)
 }
 
-// computerNoticeBlock is laid before </body>: markup, style and script, all
-// inline (the deployed public page sets no Content-Security-Policy; a test reads
+// computerNoticeBlock is laid before </body>: a flag the shell reads before it
+// boots (the module script is deferred, so this runs first): the computer is
+// down, so start as the public page and do not boot the signed-in app, which
+// would ask the refused computer for its bootstrap and show an error over an
+// empty field (frontend/src/App.svelte checkSession). Then markup, style and
+// script, all inline (the deployed public page sets no Content-Security-Policy; a test reads
 // the real shell and the web server's configuration so a future policy fails).
 const computerNoticeBlock = `
+<script>window.__choirComputerDown=true</script>
 <style>
-#choir-computer-notice{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.45);font:16px/1.5 system-ui,-apple-system,sans-serif}
+#choir-computer-notice{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.15);font:16px/1.5 system-ui,-apple-system,sans-serif}
 #choir-computer-notice[hidden]{display:none}
 #choir-computer-notice .card{max-width:26rem;width:100%%;box-sizing:border-box;padding:1.25rem;border-radius:12px;background:#f7f7f5;color:#1d1d1b;box-shadow:0 8px 32px rgba(0,0,0,.35)}
 #choir-computer-notice h2{font-size:1.1rem;font-weight:600;margin:0 0 .5rem}
