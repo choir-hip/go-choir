@@ -670,7 +670,7 @@ in
         MemoryHigh = "800M";
         MemoryMax = "1G";
         ProcSubset = "pid";
-        # No AF_UNIX unless systemd-resolved is here (see the header); no netlink, no packet.
+        # No AF_UNIX at all (see the header: the worker is CGO_ENABLED=0 and never talks to resolved); no netlink, no packet.
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
         # No reach to anything local; only the resolver (dnsAddresses) is let back in.
         IPAddressDeny = deniedRanges;
@@ -706,6 +706,9 @@ in
         # No network at all: a network namespace with nothing in it, and no
         # socket family a decoder could use to reach a host socket.
         PrivateNetwork = true;
+        # decode never needs AF_UNIX: ffmpeg and the C++ recogniser read files and write files in the spool,
+        # talk to no daemon (no syslog, no D-Bus, no resolver: PrivateNetwork leaves them no network), and
+        # the deny list names every family so no socket can be made at all.
         RestrictAddressFamilies = "~AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_VSOCK AF_BLUETOOTH AF_ALG AF_KEY";
         # Not the feeds unit's state or credentials (also unreadable by uid).
         InaccessiblePaths = commonSandbox.InaccessiblePaths ++ [ "-${stateDir}" "-/run/credentials" ];

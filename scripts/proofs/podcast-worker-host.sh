@@ -148,7 +148,7 @@ cleanup() { # idempotent: safe to run twice, from any signal
     for i in 1 2 3; do umount "$SP" >/dev/null 2>&1 && break; sleep 1; done
     mountpoint -q "$SP" 2>/dev/null && umount -l "$SP" >/dev/null 2>&1
   fi
-  rm -rf --one-file-system "$tmp"
+  rm -rf --one-file-system "$tmp"   # GNU rm: this tool runs as root on a Linux host; --selftest never reaches cleanup
   rm -f "/dev/shm/$RUN-"* "/tmp/$RUN-"* 2>/dev/null
 }
 trap cleanup EXIT
