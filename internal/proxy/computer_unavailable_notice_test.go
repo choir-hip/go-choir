@@ -147,10 +147,10 @@ func requireNotice(t *testing.T, label string, w *httptest.ResponseRecorder, wan
 		t.Fatalf("%s: Cache-Control = %q, want no-store", label, w.Header().Get("Cache-Control"))
 	}
 	if permanent {
-		if w.Header().Get("Retry-After") != "" || strings.Contains(body, "schedule(wait*1000)") || strings.Contains(body, "Retrying") {
+		if w.Header().Get("Retry-After") != "" || strings.Contains(body, "kick(wait*1000)") || strings.Contains(body, "Retrying") {
 			t.Fatalf("%s: a permanent refusal is retried: %.300s", label, body)
 		}
-	} else if w.Header().Get("Retry-After") == "" || !strings.Contains(body, "schedule(wait*1000)") {
+	} else if w.Header().Get("Retry-After") == "" || !strings.Contains(body, "kick(wait*1000)") {
 		t.Fatalf("%s: a transient refusal has no Retry-After or no retry", label)
 	}
 	if !strings.Contains(strings.ToLower(w.Header().Get("Vary")), "cookie") {
@@ -540,14 +540,15 @@ function run(name, statuses0, o) {
   let nameVal = o.name || '';
   const shows = []; const win0 = o.nameThrows ? { set name(v) { throw new Error('denied'); }, get name() { return nameVal; } } : { set name(v) { nameVal = v; replaced = v; }, get name() { return nameVal; } };
   const win = Object.defineProperty(win0, 'addEventListener', { value: (ev, f) => { if (ev === 'pageshow') shows.push(f); } });
-  const timers = [];
+  const timers = []; let tid = 0;
   const docL = {}; const doc = { hidden: !!o.docHidden, getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener(ev, f) { docL[ev] = f; } };
   const g = {
     document: doc,
     location: { reload() { reloaded++; }, assign(u) { assigned = u; } },
     window: win,
     sessionStorage, Date, JSON,
-    setTimeout: (f, ms) => { delays.push(ms); timers.push(f); },
+    setTimeout: (f, ms) => { delays.push(ms); const id = ++tid; timers.push({ id, f }); return id; },
+    clearTimeout: (id) => { const k = timers.findIndex(t => t.id === id); if (k >= 0) timers.splice(k, 1); },
     fetch: async (url, x) => { fetched.push(url + ' ' + x.method + ' ' + x.headers.Accept); const s = statuses[Math.min(i++, statuses.length - 1)]; return { status: s, headers: { get: () => o.retryAfter ? String(o.retryAfter) : null } }; },
     parseInt, Math,
   };
@@ -555,20 +556,84 @@ function run(name, statuses0, o) {
   return (async () => {
     const drain = async (max) => { for (let n = 0; n < max && timers.length; n++) {
       if (o.dismissAfter === n) clicks[0]();
-      const f = timers.shift(); f(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); } };
+      const t = timers.shift(); t.f(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); } };
     await drain(o.max || 40);
-    if (o.hiddenThenShown) { const before = fetched.length; doc.hidden = false; docL.visibilitychange(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); o.fetchedWhileHidden = before; }
+    if (o.hiddenThenShown) { const before = fetched.length; doc.hidden = false; docL.visibilitychange(); o.fetchedWhileHidden = before; await drain(o.max || 40); }
     if (o.thenDismiss) { statuses = o.thenDismiss; i = 0; clicks[0](); await drain(o.max || 40); }
     if (o.pageshow) {
       statuses = o.pageshow; i = 0;
       shows[0]({ persisted: true });
-      for (let n = 0; n < 5; n++) { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); }
+      await drain(o.max || 40);
     }
     return { name, delays, reloaded, assigned, fetched, text, hidden, fetchedWhileHidden: o.fetchedWhileHidden, action: act.hidden ? '' : act.textContent, store, replaced };
   })();
 }
+
+// The loop's invariant as a property: at most one timer and one request at any
+// instant, whatever order dismiss, hide, show, pageshow, timers and answers come in.
+function fuzz(seed, steps) {
+  let x = seed >>> 0;
+  const rnd = () => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return x / 4294967296; };
+  let hiddenBox = false, reloaded = 0, outstanding = [], tid = 0, maxTimers = 0, maxInflight = 0, flight = [];
+  const box = { get hidden() { return hiddenBox; }, set hidden(v) { hiddenBox = v; }, getAttribute: () => '3', querySelector: () => ({ set textContent(v) {} }) };
+  const act = { hidden: true, textContent: '', onclick: null };
+  let dismissFn = null; const docL = {}; const shows = [];
+  const doc = { hidden: false, getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : { addEventListener(_, f) { dismissFn = f; } }, addEventListener(ev, f) { docL[ev] = f; } };
+  const store = {};
+  const g = {
+    document: doc, location: { reload() { reloaded++; }, assign() {} },
+    window: { name: '', addEventListener(ev, f) { if (ev === 'pageshow') shows.push(f); } },
+    sessionStorage: { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } },
+    Date, JSON, parseInt, Math,
+    setTimeout: (f) => { const id = ++tid; outstanding.push({ id, f }); maxTimers = Math.max(maxTimers, outstanding.length); return id; },
+    clearTimeout: (id) => { const k = outstanding.findIndex(t => t.id === id); if (k >= 0) outstanding.splice(k, 1); },
+    fetch: () => new Promise(res => { flight.push(res); maxInflight = Math.max(maxInflight, flight.length); }),
+  };
+  new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
+  return (async () => {
+    for (let n = 0; n < steps && !reloaded; n++) {
+      const r = rnd();
+      if (r < 0.12) dismissFn && dismissFn();
+      else if (r < 0.22) doc.hidden = true;
+      else if (r < 0.34) { doc.hidden = false; docL.visibilitychange(); }
+      else if (r < 0.44) shows[0]({ persisted: true });
+      else if (r < 0.50) shows[0]({ persisted: false });
+      else if (r < 0.58) docL.keydown && docL.keydown({ key: 'Escape' });
+      else if (r < 0.80 && outstanding.length) { const k = Math.floor(rnd() * outstanding.length); const t = outstanding.splice(k, 1)[0]; t.f(); }
+      else if (flight.length) { const k = Math.floor(rnd() * flight.length); const res = flight.splice(k, 1)[0]; const q = rnd(); res({ status: q < 0.85 ? 503 : q < 0.93 ? 429 : q < 0.97 ? 401 : 200, headers: { get: () => null } }); await new Promise(r => setImmediate(r)); }
+      maxTimers = Math.max(maxTimers, outstanding.length); maxInflight = Math.max(maxInflight, flight.length);
+    }
+    return { maxTimers, maxInflight };
+  })();
+}
+// The named case: a dismissed notice with a backoff timer outstanding, then a
+// back/forward-cache restore: one timer, and exactly one look per round.
+async function bfcacheCase() {
+  const timers = []; let tid = 0, fetches = 0, hiddenBox = false; const shows = []; let dismissFn = null;
+  const box = { get hidden() { return hiddenBox; }, set hidden(v) { hiddenBox = v; }, getAttribute: () => '3', querySelector: () => ({ set textContent(v) {} }) };
+  const doc = { hidden: false, getElementById: id => id === 'choir-computer-notice' ? box : { hidden: true, addEventListener(_, f) { dismissFn = f; } }, addEventListener() {} };
+  const store = {};
+  const g = { document: doc, location: { reload() {}, assign() {} }, window: { name: '', addEventListener(ev, f) { if (ev === 'pageshow') shows.push(f); } },
+    sessionStorage: { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } }, Date, JSON, parseInt, Math,
+    setTimeout: (f) => { const id = ++tid; timers.push({ id, f }); return id; }, clearTimeout: (id) => { const k = timers.findIndex(t => t.id === id); if (k >= 0) timers.splice(k, 1); },
+    fetch: async () => { fetches++; return { status: 503, headers: { get: () => null } }; } };
+  new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
+  const settle = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
+  dismissFn();
+  const rounds = [];
+  for (let k = 0; k < 4; k++) {
+    shows[0]({ persisted: true });           // restore: the frozen timer must be cancelled
+    const timersAfterRestore = timers.length;
+    const before = fetches;
+    const t = timers.shift(); t.f(); await settle();   // fire the one timer
+    rounds.push({ timersAfterRestore, looks: fetches - before, outstanding: timers.length });
+  }
+  return rounds;
+}
 (async () => {
   const out = {};
+  out.fuzz = []; for (let seed = 1; seed <= 60; seed++) out.fuzz.push(await fuzz(seed, 3000));
+  out.bfcache = await bfcacheCase();
   const fresh = JSON.stringify({ n: 0, t: Date.now() });
   out.answers = await run('answers', [503, 503, 200]);
   out.refuses = await run('429', [429, 404, 301, 200]);
@@ -621,9 +686,43 @@ function run(name, statuses0, o) {
 		Replaced           string            `json:"replaced"`
 		KeptFirst          bool              `json:"keptFirst"`
 	}
-	var got map[string]result
-	if err := json.Unmarshal(outb, &got); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(outb, &raw); err != nil {
 		t.Fatalf("%v: %s", err, outb)
+	}
+	got := map[string]result{}
+	for k, v := range raw {
+		if k == "fuzz" || k == "bfcache" {
+			continue
+		}
+		var r result
+		if err := json.Unmarshal(v, &r); err != nil {
+			t.Fatalf("%s: %v", k, err)
+		}
+		got[k] = r
+	}
+	// The loop's invariant: at most one timer and one request at any instant,
+	// over sixty scripted random orders of dismiss, hide, show, pageshow,
+	// timers firing and answers arriving.
+	var fz []struct{ MaxTimers, MaxInflight int }
+	if err := json.Unmarshal(raw["fuzz"], &fz); err != nil || len(fz) != 60 {
+		t.Fatalf("fuzz: %v %s", err, raw["fuzz"])
+	}
+	for seed, f := range fz {
+		if f.MaxTimers > 1 || f.MaxInflight > 1 {
+			t.Fatalf("seed %d: %d timers, %d requests outstanding at once", seed+1, f.MaxTimers, f.MaxInflight)
+		}
+	}
+	// A dismissed notice, a backoff timer outstanding, a bfcache restore: each
+	// round has one timer after the restore and exactly one look.
+	var bf []struct{ TimersAfterRestore, Looks, Outstanding int }
+	if err := json.Unmarshal(raw["bfcache"], &bf); err != nil || len(bf) != 4 {
+		t.Fatalf("bfcache: %v %s", err, raw["bfcache"])
+	}
+	for k, r := range bf {
+		if r.TimersAfterRestore != 1 || r.Looks != 1 || r.Outstanding != 1 {
+			t.Fatalf("round %d after a restore: %+v (one timer, one look, one timer left)", k+1, r)
+		}
 	}
 	key := "choir.computer-notice"
 	if a := got["answers"]; a.Reloaded != 1 || len(a.Fetched) != 3 || a.Delays[0] != 3000 || a.Delays[1] <= a.Delays[0] || a.Delays[2] <= a.Delays[1] ||

@@ -423,21 +423,74 @@ const computerNoticeRetryScriptTemplate = `
   var RULES=@RULES@;
   function decide(s){ for(var i=0;i<RULES.length;i++){ if(s>=RULES[i][0]&&s<=RULES[i][1]) return RULES[i][2]; } return 'wait'; }
   var KEY='choir.computer-notice', MAX_RELOADS=@MAX_RELOADS@, STALE_MS=@STALE_MS@;
-  var wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
-  var maxAttempts=20, attempts=0, stopped=false, dismissed=false, gaveUp=false, pending=false;
+  var FIRST=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
+  var wait=FIRST, maxAttempts=20, attempts=0;
   var status=box.querySelector('[data-notice-status]');
   var act=document.getElementById('choir-computer-notice-action');
   function say(t){ if(status) status.textContent=t; }
   function offer(label,fn){ if(!act) return; act.textContent=label; act.hidden=false; act.onclick=fn; }
-  // Dismissing hides the card and keeps reading the public page; the looks go on
-  // (see the rule below), so a person is not stranded there when the computer
-  // comes back.
-  function stop(){
-    dismissed=true; box.hidden=true;
-    if(gaveUp){ gaveUp=false; stopped=false; wait=60; schedule(wait*1000); }
+
+  // THE LOOP. State: stopped (terminal until a pageshow or a dismiss resumes it),
+  // dismissed, gaveUp, pending (a look was due while the tab was hidden), timer
+  // (the one timer handle), inflight (the one request flag). INVARIANT: at any
+  // instant there is at most one timer and at most one request. kick(ms) is the
+  // ONLY way a look is scheduled: it cancels the timer and clears pending first,
+  // so a restart (pageshow, dismiss, visibility) can never leave a second chain
+  // behind. probe() returns at once while a request is out, and the timer's
+  // callback returns if the loop is stopped.
+  var stopped=false, dismissed=false, gaveUp=false, pending=false, timer=null, inflight=false;
+  function kick(ms){
+    if(timer!==null){ clearTimeout(timer); timer=null; }
+    pending=false;
+    if(stopped) return;
+    timer=setTimeout(fire,ms);
   }
-  document.getElementById('choir-computer-notice-dismiss').addEventListener('click',stop);
-  document.addEventListener('keydown',function(e){ if(e.key==='Escape') stop(); });
+  function fire(){
+    timer=null;
+    if(stopped) return;
+    if(document.hidden){ pending=true; return; }
+    probe();
+  }
+  // Undismissed: backed-off looks, at most maxAttempts, then a visible card with
+  // a Reload button and the loop stops. Dismissed: the looks never end (once a
+  // minute after maxAttempts), none while the tab is hidden, one when it is shown.
+  // The only bound on what a look can do is the reload rule: a 2xx, at most
+  // MAX_RELOADS per window.
+  function giveUp(){ stopped=true; gaveUp=true; box.hidden=false; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
+  function again(floor){
+    if(stopped) return;
+    wait=Math.min(30,Math.max(floor||0,Math.ceil(wait*1.5)));
+    if(attempts>=maxAttempts){
+      if(!dismissed){ giveUp(); return; }
+      wait=60;
+    }
+    kick(wait*1000);
+  }
+  function probe(){
+    if(inflight||stopped) return;
+    inflight=true; attempts++;
+    fetch('/api/shell/bootstrap',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
+      inflight=false;
+      if(stopped) return;
+      var s=res.status, d=decide(s);
+      if(d==='reload'){
+        if(mayReload()){ say('Your computer answered. Loading it.'); autoReload(); }
+        else { stopped=true; box.hidden=false; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
+        return;
+      }
+      if(d==='signin'){ stopped=true; box.hidden=false; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
+      again(parseInt(res.headers.get('Retry-After'),10)||0);
+    },function(){ inflight=false; again(0); });
+  }
+
+  // Dismissing hides the card and keeps reading the public page; the loop goes on.
+  function dismiss(){
+    dismissed=true; box.hidden=true;
+    if(gaveUp){ gaveUp=false; stopped=false; wait=60; kick(wait*1000); }
+  }
+  document.getElementById('choir-computer-notice-dismiss').addEventListener('click',dismiss);
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') dismiss(); });
+
   var haveStore=false, state=null, now=Date.now();
   try{ sessionStorage.setItem(KEY+'.p','1'); sessionStorage.removeItem(KEY+'.p'); haveStore=true; }catch(e){}
   if(haveStore){
@@ -453,7 +506,7 @@ const computerNoticeRetryScriptTemplate = `
   function reload(){ location.reload(); }
   // Reload only once the bound is recorded where a reload keeps it; if it
   // cannot be recorded (storage refused, window.name taken or unwritable), do
-  // not reload: give up and offer the manual button.
+  // not reload: stop and offer the manual button.
   function autoReload(){
     var marked=false;
     if(haveStore){
@@ -465,53 +518,20 @@ const computerNoticeRetryScriptTemplate = `
     }
     if(marked) reload(); else { stopped=true; box.hidden=false; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
   }
-  // One rule for looking again. Undismissed: backed-off looks, at most
-  // maxAttempts, then the card says so with a Reload button and the chain ends.
-  // Dismissed: the looks never end (a person is not left on the public page when
-  // the computer returns later) but slow to once a minute after maxAttempts, and
-  // a hidden tab makes none: it looks once when it is shown again. The only bound
-  // on what a look can do is the reload rule: 2xx only, MAX_RELOADS per window.
-  function giveUp(){ stopped=true; gaveUp=true; box.hidden=false; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
-  function schedule(ms){
-    setTimeout(function(){ if(document.hidden){ pending=true; return; } probe(); },ms);
-  }
-  function again(floor){
-    if(stopped) return;
-    wait=Math.min(30,Math.max(floor||0,Math.ceil(wait*1.5)));
-    if(attempts>=maxAttempts){
-      if(!dismissed){ giveUp(); return; }
-      wait=60;
-    }
-    schedule(wait*1000);
-  }
-  function probe(){
-    if(stopped) return;
-    attempts++;
-    fetch('/api/shell/bootstrap',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
-      if(stopped) return;
-      var s=res.status, d=decide(s);
-      if(d==='reload'){
-        if(mayReload()){ say('Your computer answered. Loading it.'); autoReload(); }
-        else { stopped=true; box.hidden=false; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
-        return;
-      }
-      if(d==='signin'){ stopped=true; box.hidden=false; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
-      again(parseInt(res.headers.get('Retry-After'),10)||0);
-    }).catch(function(){ again(0); });
-  }
+
   // A page restored from the back/forward cache is this same document with its
-  // timers frozen: look again at once, under the same bounds.
+  // timer frozen: start over through kick, which cancels that timer.
   if(window.addEventListener) window.addEventListener('pageshow',function(e){
     if(!e.persisted) return;
-    stopped=false; gaveUp=false; attempts=0; wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
+    stopped=false; gaveUp=false; attempts=0; wait=FIRST;
     if(!dismissed&&!mayReload()&&haveStore){ giveUp(); return; }
-    probe();
+    kick(0);
   });
   // A tab shown again after being hidden looks at once.
   document.addEventListener('visibilitychange',function(){
-    if(!document.hidden&&pending&&!stopped){ pending=false; probe(); }
+    if(!document.hidden&&pending&&!stopped) kick(0);
   });
   if(!mayReload()&&haveStore){ giveUp(); return; }
-  schedule(wait*1000);
+  kick(wait*1000);
 })();
 `
