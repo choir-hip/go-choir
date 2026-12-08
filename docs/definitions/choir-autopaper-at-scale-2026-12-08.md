@@ -25,6 +25,8 @@ start:
     - 'Read again by the author of the 2026-12-08 restructure, at origin/main f5621382c: a computer''s account is held in an account set, which is one browser''s set of signed-in accounts, each member tied to its refresh session (internal/auth/account_set_store.go, types AccountSet and AccountMember). Whether the paper computer has an account of its own that could sit in such a set is not read here and is unknown. The owner, 2026-12-08: "currently we dont have the autopaper computer linked to my account".'
     - 'Read again at the same ref: the gateway''s default model lists carry swe-2-flash under the provider devin (cmd/gateway/main.go:224; internal/modelcatalog/catalog.go:288), not under OpenCode; the catalog comment gives its promotional end as 2026-12-04, which has passed (catalog.go:276-279). The same list also names one OpenCode model today, muse-spark-1.3-contributor-free (main.go:220); whether it is routed was not read.'
     - 'From the free-models investigator, read raw on 2026-12-08 in the vendor''s Zen documentation, Endpoints section, and not re-read by the author of this restructure: "Free-tier chat models require OpenCode; use paid models or Go from other clients." No live call was made and nothing is wired. The two named models, muse-ember-1.1-free and subq-savant-1.4-free, are therefore refused by the vendor''s own terms on the first check (station N12).'
+    - 'From a second investigator''s read of the gateway''s journal (counts only, 2026-12-08, not re-read by the author of this restructure): since 05:26Z the devin provider has refused with "403 permission_denied (session or plan refused)", about 244 refusals since 05:00, and its breaker has re-tripped with doubling cooldowns all day; no gateway, catalog or provider change on origin/main in three days explains it, and pacing is not the cause. The paper''s calls went down the default pool''s fallback chain to the paid tail: at 23:00Z the gateway''s own line read Bedrock $21.14 of the owner''s $40 a day and River $3.18 of $10; another paid member (Synthetic, estimated about $21) has no cap. The free members were also refusing (circuit open). Why devin refuses is UNVERIFIED (a revoked session or an ended plan are the two readings).'
+    - 'The first free-models investigator flagged, and this file carries as a flag and not a finding, that the devin lane is, in the catalog''s own comment, "one person''s Devin CLI session, an unofficial client of a private API" (internal/modelcatalog/catalog.go:487-488), which may be in the same risk class as the 2026-11-17 suspension. The same journal read found the logged cache share on devin miscounted: that provider''s input figure excludes cached tokens, so cached over input is inflated (about 9 to 12 percent true on 2026-12-01 to 2026-12-04 against the reported figure; an investigator''s reading, not re-read).'
   worktrees:
     - path: the primary checkout
       status: unknown
@@ -168,12 +170,17 @@ stations:
     status: pending
   - id: N7
     name: 'phase 0: a second paper computer'
-    scope: a second paper computer under the platform's owner on a disjoint slice of about 20 sources, rehearsed first on the drill account; 72 hours; the duplicate rate measured by one offline Jev call over the window and a hand sample; write waits, memory and disk per newsroom read beside it. It waits for graph-level event identity (the graph mission's G1) so that two computers do not mint two events and duplicate stories for one occurrence, and for the snapshot currency and disk alarms of the durable hosts mission (its station A2) to be live
+    scope: 'a second paper computer under the platform''s owner on a disjoint slice of about 20 sources, rehearsed first on the drill account; 72 hours; the duplicate rate measured by one offline Jev call over the window and a hand sample; write waits, memory and disk per newsroom read beside it. It waits for the prerequisites N1, N2 and N3, because nothing is scaled before the paper''s own writes are cut (owner, 2026-12-08: "the prerequisites are important"); for N6, because every newsroom computer belongs to the paper''s linked account; and for graph-level event identity (the graph mission''s G1) so that two computers do not mint two events and duplicate stories for one occurrence. OUTSIDE DEPENDENCY, in another file and not a station here: the snapshot currency and disk alarms of the durable hosts mission (docs/definitions/choir-durable-hosts-2026-12-08.md, station A2) must be live before the second computer is created'
     class: red (vmctl; a second public_platform computer), and the owner's act for the paper
     review: two seats for any code; none for the run
     depends_on:
+      - N1
+      - N2
+      - N3
       - N4
+      - N6
       - G1
+      - durable-hosts A2 (outside this mission)
     carrier: none yet
     status: pending
   - id: N8
@@ -211,17 +218,19 @@ stations:
     status: pending
   - id: N11
     name: more sources and more token supply (last)
-    scope: 'scaling past 253 sources and the token supply it needs, only after the prerequisites, the graph''s identity, attribution and do-say, and the mailbox: more sources arrive by adding paper computers, each on a slice, as clients of the graph. Token supply is whatever the owner then allows. Every station that adds a model route goes through the gateway''s catalog with its own review; no limit is placed on our own calls, and a provider''s real refusal is backed off from (CLAUDE.md, Delivery). Measured first: the price of a model call since the free session ended, the day''s calls by model, and how many captures a paper computer can take on its present supply'
+    scope: 'scaling past 253 sources and the token supply it needs, only after the prerequisites, the graph''s identity, attribution and do-say, and the mailbox: more sources arrive by adding paper computers, each on a slice, as clients of the graph. Token supply is whatever the owner then allows. Every station that adds a model route goes through the gateway''s catalog with its own review; no limit is placed on our own calls, and a provider''s real refusal is backed off from (CLAUDE.md, Delivery). Measured first: what the paper''s model supply is today (the devin lane has been refusing since 2026-12-08 05:26Z and the paper''s calls have gone down the fallback chain to paid members; see the start receipt), what each member costs per day and which of them has no cap, the price of a model call since the free session ended, the day''s calls by model, and how many captures a paper computer can take on its present supply. Also measured first: whether the devin cache share that status-paper-usage reports is right; it is not on the figures read, because that provider''s input count excludes cached tokens, so the share is inflated (investigator''s reading, journal counts of 2026-12-08, not re-read here)'
     class: red (gateway and provider calls where a route is added)
     review: two seats
     depends_on:
+      - N1
+      - N2
       - N8
       - G3
     carrier: none yet
     status: pending
   - id: N12
     name: 'temporary free models: muse-ember-1.1-free and subq-savant-1.4-free'
-    scope: 'the owner, 2026-12-08 about 23:15Z, wanted these two OpenCode models added beside swe-2-flash, tested first and their limits learned. Gates, in order: (1) a reading of the vendor''s terms, (2) a test that they work through the route the gateway would use, (3) learning their limits so they are not overused. Gate 1 failed on the first check: the vendor''s Zen documentation says, read raw 2026-12-08 by the investigator, "Free-tier chat models require OpenCode; use paid models or Go from other clients." Our gateway is another client. So there is no wiring and no live call, and gates 2 and 3 are not reached. The station is closed by the vendor''s terms, not by a failed test, and reopens only if the terms change or the owner decides after decision ND10. The 2026-11-17 suspension of a third-party use of a product''s free tier is the reason not to try. swe-2-flash keeps running under the provider devin (cmd/gateway/main.go:224); its promotional end of 2026-12-04 has passed (internal/modelcatalog/catalog.go), so what it now costs is a number to read in N11 and not to assume'
+    scope: 'the owner, 2026-12-08 about 23:15Z, wanted these two OpenCode models added beside swe-2-flash, tested first and their limits learned. Gates, in order: (1) a reading of the vendor''s terms, (2) a test that they work through the route the gateway would use, (3) learning their limits so they are not overused. What was established, read raw on 2026-12-08 in the vendor''s Zen documentation by the investigator and not re-read by the author of this file: "Free-tier chat models require OpenCode; use paid models or Go from other clients." and, for Muse Ember 1.1 Free, that it is "free on OpenCode for a limited time. It''s only available in certain regions and has its own daily request limit." The wording about SubQ Savant and any quotation from the vendor''s terms of service came from a summarised fetch and are UNVERIFIED. Our gateway is a client other than OpenCode. NO LIVE CALL WAS MADE, so the owner''s "test that they work first" was NOT run: the general sentence was taken as sufficient reason to stop at gate 1, and gates 2 and 3 were not reached. Nothing is wired. The station is closed by the vendor''s stated terms, not by a failed test, and reopens only if the terms change or the owner decides after decision ND10. The 2026-11-17 suspension of a third-party use of a product''s free tier is the reason not to try. About swe-2-flash, which the owner expected to keep running: it is carried by the provider devin (cmd/gateway/main.go:224), its promotional end of 2026-12-04 has passed, and since 2026-12-08 05:26Z the gateway has logged that provider refusing (start receipt), so the premise that it keeps running does not hold today'
     class: red (gateway and provider calls), not started
     review: none while closed; two seats if reopened
     depends_on:
@@ -233,7 +242,7 @@ decisions_for_the_owner:
     question: What is the first structural step?
     why: The data architecture draft's default was intake out of the computer; the same day's measurement and both reviews say it relieves almost nothing. The owner's later words put identity in the graph and the paper's own exhaust first.
     options: a second paper computer on a source slice; intake out; the edition first
-    default: the prerequisites (N1 to N3) first, then graph-level event identity, then a second paper computer; intake is station N10, later
+    default: the prerequisites (N1 to N3) first, then the paper's linked account (N6) and graph-level event identity (G1), then a second paper computer (N7); tokens and sources last; intake is station N10, later
   - id: ND2
     question: May a second paper computer be created under the platform's owner, and when?
     why: It adds a store, a tape and snapshots to a server whose disk is the standing risk, and its desks spend on model calls.
@@ -275,10 +284,10 @@ decisions_for_the_owner:
     options: after retention, the write reductions and the second paper, from a verified snapshot proved by a restore; keep the file
     default: yes, in that order; the old file is archived and its deletion waits for a separate word
   - id: ND10
-    question: What replaces the free models for token supply?
-    why: The vendor's terms refuse the two named free models to a client other than its own, so the owner's plan for a temporary supply cannot be carried out as worded. A paid substitute is spending, and third-party use of a product's free tier is the conduct behind the 2026-11-17 suspension.
-    options: nothing; a paid model; the vendor's Go plan
-    default: nothing is added and nothing is spent until the owner says
+    question: What is the paper's token supply now, and what replaces the free models?
+    why: The vendor's terms refuse the two named free models to a client other than its own, so the owner's plan for a temporary supply cannot be carried out as worded; and the premise that swe-2-flash keeps running does not hold today (the devin provider has refused since 2026-12-08 05:26Z and the paper's calls are on paid members, one of them uncapped). A paid substitute is spending, and third-party use of a product's free tier is the conduct behind the 2026-11-17 suspension; the devin lane may be in the same class.
+    options: nothing; a paid model; the vendor's Go plan; restore the devin session if it was revoked; cap the uncapped paid member
+    default: no change to production model configuration and nothing new is spent until the owner says
   - id: ND11
     question: Who may administer the paper through its desktop, beyond the owner's own account?
     why: Linking the paper's account to the owner's makes it reachable from the owner's sign-in; a durable grant to other people is a different act with its own risk.
@@ -323,7 +332,7 @@ owner_rulings:
     read_as: 'the lead''s reading (about 23:15Z): the prerequisites are stations N1 to N3; the graph mission (docs/definitions/choir-learning-trust-2026-12-08.md) is the second step; scaling tokens and sources is N11, last. The sentence ends at "and." in the words. The two free models are station N12, gated on the vendor''s terms, a test and their limits; the first gate failed (decision ND10).'
 now:
   status: working
-  slice: 'N1, N2 and N3 (the prerequisites) are in motion in lanes k7-run-memory, k7-source-refs and k7-retention, started 2026-12-08 and not landed; N4, N5 and N6 have no dependency and may start in parallel lanes. N7 waits for the graph mission''s G1'
+  slice: 'N1, N2 and N3 (the prerequisites) are in motion in lanes k7-run-memory, k7-source-refs and k7-retention, started 2026-12-08 and not landed; N4, N5 and N6 have no dependency and may start in parallel lanes. N7 waits for N1 to N3, N6 and the graph mission''s G1'
   source_ref: origin/main f5621382c
   deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown
   candidate:
@@ -416,7 +425,7 @@ P1, G1, X0, X1, F1, I1; decisions D1 to D12).
 | P1 snapshot says it started | N4 | the same station |
 | G1 one accepted design | N5 | now also says the paper is a client of the graph |
 | (new) | N6 | the paper's computer as a desktop through a linked account |
-| X0 second paper | N7 | now depends on the graph mission's G1 |
+| X0 second paper | N7 | now depends on N1, N2, N3, N6 and the graph mission's G1, and names durable-hosts A2 as an outside dependency |
 | X1 mailbox | N8 | now also depends on G1 |
 | F1 fresh start | N9 | the same station |
 | I1 intake out | N10 | the same station |
@@ -436,12 +445,15 @@ file as G8, G9 and G10. The ruling on the root Texture, once here, is there.
 ## Order and what runs in parallel
 
 - **Now, in parallel:** N1, N2, N3 (in motion), N4, N5, N6.
+- **Ids beginning with G are stations of the graph mission; the same
+  rule holds in both files, a cross-file dependency is written in
+  `depends_on` with the other file's id.**
 - **Graph step, in the other file:** G1 (event and story identity), G2
   (attribution), then G3 (do-say). N7 and N8 wait for G1.
-- **Then:** N7 after N4 and G1, and once the alarms of the
-  [durable hosts mission](choir-durable-hosts-2026-12-08.md) are live.
+- **Then:** N7 after N1, N2, N3, N4, N6 and G1, and once the alarms of the
+  [durable hosts mission](choir-durable-hosts-2026-12-08.md) (its station A2, an outside dependency) are live.
 - **Then:** N8 after N5, N7, N3 and G1; N9 after N3, N1, N2 and N7.
-- **Last:** N11 after N8 and G3 (more sources and tokens); N12 is closed.
+- **Last:** N11 after N1, N2, N8 and G3 (more sources and tokens); N12 is closed.
 - **Later, named:** N10 after N8.
 
 The paper's learning (identity, attribution, do-say scores, the front

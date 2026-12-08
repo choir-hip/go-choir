@@ -51,13 +51,13 @@ metamission:
     readiness: drafted
     status: working
     depends_on: []
-    note: 'the newsroom: the paper''s own writes cut down first (run memory, source references and retention, three prerequisite lanes started 2026-12-08), then several paper computers as clients of the graph, the paper''s computer as a desktop through a linked account, and tokens and sources last. Was "Autopaper at scale". The owner, 2026-12-08: "scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms"; "the prerequisites are important". Its second paper waits for K8''s event identity (G1) and for K6''s alarms; its free-model station is closed by the vendor''s terms.'
+    note: 'the newsroom: the paper''s own writes cut down first (run memory, source references and retention, three prerequisite lanes started 2026-12-08), then several paper computers as clients of the graph, the paper''s computer as a desktop through a linked account, and tokens and sources last. Was "Autopaper at scale". The owner, 2026-12-08: "scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms"; "the prerequisites are important". Its second paper waits for its prerequisites N1 to N3, the paper''s linked account (N6), K8''s event identity (G1) and K6''s alarms (A2); its free-model station is closed by the vendor''s stated terms (no live call was made), and the devin lane has been refusing since 2026-12-08 05:26Z.'
   - id: K8
     path: docs/definitions/choir-learning-trust-2026-12-08.md
     readiness: drafted
     status: working
     depends_on: []
-    note: 'the Autopaper object graph: identity, attribution and trust. Event and story identity in the graph and not per computer, attribution edges, do-say dependability of sources, then entities and claims, nowcast and forecast, the front scored on the same table; the radio desk, the edition and the message kinds learn on it beside. Was "learning and trust". The owner, 2026-12-08: "the autopaper is really to be thought of as secondary to the corpus graph"; "we learn dependability of entities, sources, and claims". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its G5 waits for K7''s design of the root.'
+    note: 'the Autopaper object graph: identity, attribution and trust. Event and story identity in the graph and not per computer, attribution edges, do-say dependability of sources, then entities and claims, nowcast and forecast, the front scored on the same table; the radio desk, the edition and the message kinds learn on it beside. Was "learning and trust". The owner, 2026-12-08: "the autopaper is really to be thought of as secondary to the corpus graph"; "we learn dependability of entities, sources, and claims". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its G5 waits for K7''s N5, the design of the root, written in its depends_on.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:

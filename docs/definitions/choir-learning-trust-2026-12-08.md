@@ -157,11 +157,12 @@ stations:
     status: pending
   - id: G5
     name: nowcast and forecast on the graph
-    scope: the graph's reading of what is being carried now, and the paper's root Texture stating forecasts of which events will be carried by many sources and how prominently, as precommitment records that host code settles from the G3 table; it is custodian of those forecasts and of nothing else, and sees totals, not captures. It follows the answer the design gives to what the root is across computers (decisions GD4 and GD9; station N5 of the newsroom mission)
+    scope: the graph's reading of what is being carried now, and the paper's root Texture stating forecasts of which events will be carried by many sources and how prominently, as precommitment records that host code settles from the G3 table; it is custodian of those forecasts and of nothing else, and sees totals, not captures. It follows the answer the design gives to what the root is across computers (decisions GD4 and GD9); that answer is station N5 of the newsroom mission, a station in the other file and so a cross-file dependency, written in depends_on with its id as the newsroom file does for G1
     class: red
     review: two seats
     depends_on:
       - G4
+      - N5
     carrier: none yet
     status: pending
   - id: G6
@@ -407,8 +408,8 @@ before it is built.
   G9. E1's page logic (G9) is Exact and its native builds stay with the lead
   under the one build lock.
 - **Then:** G3 after G1 and G2; G4 after G3; G5 after G4 and after the
-  newsroom mission's design (N5) has answered what the root is across
-  computers; G10 after G7.
+  newsroom mission's N5 (a cross-file dependency, listed in depends_on) has
+  answered what the root is across computers; G10 after G7.
 - **Later, named:** G6 (claims and entity do-say in shadow) after G3.
 
 Where this mission stands against the owner's order of 2026-12-08 night:
