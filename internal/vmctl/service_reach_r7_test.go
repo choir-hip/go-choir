@@ -50,7 +50,9 @@ func startSpec(e sc.CatalogEntry) sc.ServiceStartSpec {
 }
 
 func TestR7SiteRefusesReachBeyondTheCeilingBeforeAnyEffect(t *testing.T) {
-	site := NewFakeServiceEndpoint(ServiceCaseSite())
+	cfg := ServiceCaseSite()
+	cfg.ReachCompiled = true // the tap compiler of station W1 is assumed
+	site := NewFakeServiceEndpoint(cfg)
 	ctx := context.Background()
 	e := workerEntry()
 	if got := sc.CodeOf(site.Start(ctx, 1, startSpec(e))); got != sc.CodeServiceCeilingExceeded {
@@ -186,6 +188,7 @@ func TestR7SkewSendsNothingToASiteThatDoesNotNameTheImage(t *testing.T) {
 
 func TestR7TheWorkersLaunchStartsThroughTheSupervisor(t *testing.T) {
 	r := newSupRig(t, NewFakeServiceStore(), workerEntry())
+	r.site.cfg.ReachCompiled = true
 	grant(r.site, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}, "api-key")
 	r.site.SetSecret("probe", "api-key", true)
 	if got := r.tick(); got != SupStarted {
@@ -194,5 +197,30 @@ func TestR7TheWorkersLaunchStartsThroughTheSupervisor(t *testing.T) {
 	r.mustBeRunning("probe", 1)
 	if st := r.status("probe", 1); st.LaunchDigest != workerEntry().Launch().Digest() {
 		t.Errorf("the site records the launch it was sent: %s", st.LaunchDigest)
+	}
+}
+
+// The contract's state machine comes first: a start that is already_running at
+// its own boot is a no-effect success even after the secret file is gone (the
+// check is a boot's pre-effect step), exactly as on a real host.
+func TestR7SecretIsCheckedOnlyForABoot(t *testing.T) {
+	site := NewFakeServiceEndpoint(ServiceCaseSite())
+	ctx := context.Background()
+	grant(site, sc.ServiceReach{}, "api-key")
+	site.SetSecret("probe", "api-key", true)
+	spec := startSpec(entry("probe", "node-a"))
+	if err := site.Start(ctx, 1, spec); err != nil {
+		t.Fatal(err)
+	}
+	site.SetSecret("probe", "api-key", false)
+	if err := site.Start(ctx, 1, spec); err != nil {
+		t.Fatalf("the idempotent start of a running service: %v", err)
+	}
+	// a stop-floored start is refused by the state machine before the secret
+	if err := site.Stop(ctx, "service:probe", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := sc.CodeOf(site.Start(ctx, 1, spec)); got != sc.CodeBelowStopFloor {
+		t.Fatalf("the state machine is first: %q", got)
 	}
 }

@@ -162,6 +162,15 @@ func grantProbeReach(r sc.ServiceReach) func(*FakeServiceSite) {
 	}
 }
 
+// grantProbeSecrets is a Tweak that makes the probe's ceiling name secrets.
+func grantProbeSecrets(names ...string) func(*FakeServiceSite) {
+	return func(c *FakeServiceSite) {
+		svc := c.Ceiling.Services["probe"]
+		svc.Secrets = names
+		c.Ceiling.Services["probe"] = svc
+	}
+}
+
 func caseLaunch(name, image string, vcpu, mem, disk int) sc.ServiceLaunch {
 	return sc.ServiceLaunch{Name: name, ImageID: image, VCPU: vcpu, MemMiB: mem, DiskGiB: disk, GuestPort: 8085}
 }
@@ -296,13 +305,19 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 			start(withReach(p, sc.ServiceReach{PublicUDP: []int{123}}), 1, 1, sc.CodeReachNotSupported),
 			start(withReach(p, sc.ServiceReach{PublicTCP: []int{22}}), 1, 1, sc.CodeReachNotSupported),
 			start(withReach(p, sc.ServiceReach{PublicTCP: []int{443, 80}}), 1, 1, sc.CodeReachNotSupported)}},
-		{Name: "a reach within the ceiling starts", Tweak: grantProbeReach(sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), Steps: []CaseStep{
-			start(withReach(p, sc.ServiceReach{PublicTCP: []int{8080}}), 1, 1, sc.CodeReachNotSupported),
-			start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), 1, 1, "")}},
+		// Until station W1 a granted reach is still refused, pre-effect, on every
+		// site (no record, no epoch); W1 turns this case into one that starts.
+		{Name: "a reach within the ceiling is refused until the tap compiler exists", Tweak: grantProbeReach(sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), Steps: []CaseStep{
+			withAfter(start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), 1, 1, sc.CodeReachNotSupported), &CaseStatus{Name: "probe", StatusEpoch: 1}),
+			start(p, 1, 1, "")}},
+		// Until station W2 a ceiling naming a secret is refused, pre-effect, on every
+		// site: a service is never booted without the secret its ceiling names.
+		{Name: "a ceiling naming a secret refuses the start until the secrets disk exists", Tweak: grantProbeSecrets("api-key"), Steps: []CaseStep{
+			withAfter(start(p, 1, 1, sc.CodeSecretMissing), &CaseStatus{Name: "probe", StatusEpoch: 1})}},
 		{Name: "a ceiling that grants less than the launch asks refuses it", Tweak: grantProbeReach(sc.ServiceReach{PublicTCP: []int{443}}), Steps: []CaseStep{
 			start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{443}}), 1, 1, sc.CodeServiceCeilingExceeded),
 			start(withReach(p, sc.ServiceReach{PublicTCP: []int{80, 443}}), 1, 1, sc.CodeServiceCeilingExceeded),
-			start(withReach(p, sc.ServiceReach{PublicTCP: []int{443}}), 1, 1, "")}},
+			start(p, 1, 1, "")}},
 		{Name: "an invalid launch is refused", Steps: []CaseStep{start(caseLaunch("probe", caseImageProbe, 0, 256, 1), 1, 1, sc.CodeInvalidLaunch)}},
 		{Name: "the jailer must be ready", Tweak: func(c *FakeServiceSite) { c.JailerMissing = true }, Steps: []CaseStep{
 			start(p, 1, 1, sc.CodeJailerRequired)}},
