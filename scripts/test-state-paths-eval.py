@@ -51,15 +51,18 @@ def _go_input(f):
 gofiles = [f for f in files if _go_input(f)]
 p = subprocess.Popen(["rsync", "-a", "--from0", "--files-from=-", "./", f"{tmp}/basego/"], stdin=subprocess.PIPE)
 p.communicate(b"\0".join(gofiles) + b"\0"); assert p.returncode == 0
-# A Go input the head deleted is deleted from the base copy too (a change that removes a package
-# would otherwise differ from "base plus head's Go files" by the package it removed).
-_kept = set(gofiles)
+# A file the head deleted under cmd/ or internal/ is deleted from the base copy too, and the
+# directories that empty with it (the guest's source filter copies an empty directory): a change
+# that removes a package would otherwise differ from "base plus head's Go files" by the package.
+_all = set(files)
 for _top in ("cmd", "internal"):
-    for _dp, _dn, _fn in os.walk(f"{tmp}/basego/{_top}"):
+    for _dp, _dn, _fn in os.walk(f"{tmp}/basego/{_top}", topdown=False):
         for _f in _fn:
             _rel = os.path.relpath(os.path.join(_dp, _f), f"{tmp}/basego").encode()
-            if _go_input(_rel) and _rel not in _kept:
+            if _rel not in _all:
                 os.remove(os.path.join(_dp, _f))
+        if not os.listdir(_dp):
+            os.rmdir(_dp)
 
 def ev(expr, root):
     out = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", expr.replace("ROOT", root)], capture_output=True, text=True)
