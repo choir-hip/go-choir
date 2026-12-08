@@ -305,11 +305,9 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 			start(withReach(p, sc.ServiceReach{PublicUDP: []int{123}}), 1, 1, sc.CodeReachNotSupported),
 			start(withReach(p, sc.ServiceReach{PublicTCP: []int{22}}), 1, 1, sc.CodeReachNotSupported),
 			start(withReach(p, sc.ServiceReach{PublicTCP: []int{443, 80}}), 1, 1, sc.CodeReachNotSupported)}},
-		// Until station W1 a granted reach is still refused, pre-effect, on every
-		// site (no record, no epoch); W1 turns this case into one that starts.
-		{Name: "a reach within the ceiling is refused until the tap compiler exists", Tweak: grantProbeReach(sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), Steps: []CaseStep{
-			withAfter(start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), 1, 1, sc.CodeReachNotSupported), &CaseStatus{Name: "probe", StatusEpoch: 1}),
-			start(p, 1, 1, "")}},
+		// A reach within the ceiling starts (station W1 compiles it into the tap).
+		{Name: "a reach within the ceiling starts and runs", Tweak: grantProbeReach(sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), Steps: []CaseStep{
+			withAfter(start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), 1, 1, ""), up)}},
 		// Until station W2 a ceiling naming a secret is refused, pre-effect, on every
 		// site: a service is never booted without the secret its ceiling names.
 		{Name: "a ceiling naming a secret refuses the start until the secrets disk exists", Tweak: grantProbeSecrets("api-key"), Steps: []CaseStep{

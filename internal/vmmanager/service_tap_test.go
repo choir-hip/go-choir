@@ -706,9 +706,9 @@ func TestReattachReconcileOfABrokenRecordIsClosed(t *testing.T) {
 			t.Errorf("closed FORWARD %+v = %s", p, v)
 		}
 	}
-	// A record with reach is refused, never partly honored.
+	// A record with an invalid reach is refused, never partly honored.
 	bad := f.cfg.Service.Record()
-	bad.Reach = sc.ServiceReach{DNS: true}
+	bad.Reach = sc.ServiceReach{PublicUDP: []int{53}}
 	if err := f.mgr.applyServiceTapPolicy(tapNameForVMID("service-probe"), g, h, bad); sc.CodeOf(err) != sc.CodeReachNotSupported {
 		t.Fatalf("reach: %v", err)
 	}

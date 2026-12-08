@@ -6,6 +6,8 @@ import (
 	"log"
 	"net"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
@@ -30,7 +32,7 @@ import (
 //	  1  -i <tap>                                         DROP  nowhere, tap to tap included
 //	  2  -o <tap>                                         DROP  nothing is forwarded to it
 //
-// There is no ACCEPT in this policy, no nat rule, no DNS, no egress entry in
+// For a ZERO reach there is no ACCEPT in this policy, no nat rule, no DNS, no egress entry in
 // CHOIR-GUEST-TAPS. A tap whose launch record is missing or invalid gets the
 // closed variant: rule 1, every INPUT packet dropped, and the FORWARD drops.
 //
@@ -70,10 +72,129 @@ func serviceTapForwardSpecs(tap string) [][]string {
 	}
 }
 
+// --- reach (station W1) -------------------------------------------------------
+//
+// A service whose launch record names a reach (ServiceReach: dns, public_tcp
+// 80 and 443; docs/design/service-vm-worker-slice-2026-12-07.md section 5)
+// gets the S3b rules plus a narrowing, in two independent layers, so no order
+// of the filter rules can widen it:
+//
+//	filter INPUT            unchanged: the guest reaches no host socket
+//	mangle CHOIR-SVC-<tap>  ! -s <guest> DROP; tcp --dports <P> RETURN;
+//	                        [dns] udp --dport 53 RETURN; DROP
+//	mangle FORWARD          -i <tap> -> CHOIR-SVC-<tap>;
+//	                        -o <tap> ! RELATED,ESTABLISHED DROP
+//	filter CHOIR-GUEST-TAPS -s <guest> -i <tap> tcp --dports <P> ACCEPT;
+//	                        [dns] udp --dport 53 ACCEPT
+//	nat POSTROUTING         -s <subnet> ! -d <subnet> MASQUERADE
+//
+// <P> is public_tcp plus 53 when dns, sorted. S3b's two filter FORWARD drops
+// and its two unconditional mangle drops are absent for a reach tap (they would
+// forward nothing). Every rule carries the tap's ownership comment, so stop, a
+// failed launch and the orphan sweep remove it with what removes a computer's;
+// the chain is found by its name (serviceChainName) and removed with its jump.
+// A zero reach compiles to exactly S3b's set.
+
+// serviceChainPrefix names the mangle chain of a reach tap: prefix + tap, 25
+// characters (iptables allows 28).
+const serviceChainPrefix = "CHOIR-SVC-"
+
+func serviceChainName(tap string) string { return serviceChainPrefix + tap }
+
+// serviceChainTap is the tap a chain name says it belongs to: only a chain of
+// the exact form CHOIR-SVC-<service tap name> is a service's.
+func serviceChainTap(chain string) (string, bool) {
+	tap := strings.TrimPrefix(chain, serviceChainPrefix)
+	if tap == chain || !serviceTapNamePattern.MatchString(tap) {
+		return "", false
+	}
+	return tap, true
+}
+
+// tapRuleSet is everything a service tap owns, by table and chain, in order.
+type tapRuleSet struct {
+	input      [][]string // filter INPUT; the first is the anti-spoof drop (or the only drop of the total close)
+	filterFwd  [][]string // filter FORWARD drops (no reach)
+	guestTaps  [][]string // filter CHOIR-GUEST-TAPS accepts (reach)
+	masq       [][]string // nat POSTROUTING (reach)
+	mangleFwd  [][]string // mangle FORWARD, in order
+	chain      string     // the mangle chain ("" when the tap has none)
+	chainRules [][]string // its rules, in order
+}
+
+func (r tapRuleSet) hasReach() bool { return r.chain != "" }
+
+// serviceTapPolicy compiles a launch record's port and reach to the rules of
+// one tap (pure). guestIP "" is the total close; guestPort <= 0 the closed
+// variant; a zero or invalid reach is S3b's set, byte for byte. An invalid
+// reach is never honored in part (callers refuse it before: applyServiceTapPolicy).
+func serviceTapPolicy(tap, guestIP string, guestPort int, reach sc.ServiceReach) tapRuleSet {
+	c := tapComment(tap)
+	var rs tapRuleSet
+	switch {
+	case guestIP == "":
+		rs.input = [][]string{{"-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"}}
+	default:
+		rs.input = serviceTapInputSpecs(tap, guestIP, guestPort)
+	}
+	if guestIP == "" || guestPort <= 0 || reach.IsZero() || reach.Validate() != nil {
+		rs.filterFwd = serviceTapForwardSpecs(tap)
+		rs.mangleFwd = serviceForwardSpecs(tap)
+		return rs
+	}
+	ports := make([]int, 0, len(reach.PublicTCP)+1)
+	ports = append(ports, reach.PublicTCP...)
+	if reach.DNS {
+		ports = append(ports, 53)
+	}
+	sort.Ints(ports)
+	list := make([]string, len(ports))
+	for i, p := range ports {
+		list[i] = strconv.Itoa(p)
+	}
+	dports := strings.Join(list, ",")
+	comment := []string{"-m", "comment", "--comment", c}
+	with := func(parts ...[]string) []string {
+		var out []string
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	rs.chain = serviceChainName(tap)
+	rs.chainRules = [][]string{
+		with([]string{"!", "-s", guestIP + "/32"}, comment, []string{"-j", "DROP"}),
+		with([]string{"-p", "tcp", "-m", "multiport", "--dports", dports}, comment, []string{"-j", "RETURN"}),
+	}
+	rs.guestTaps = [][]string{
+		with([]string{"-s", guestIP + "/32", "-i", tap, "-p", "tcp", "-m", "multiport", "--dports", dports}, comment, []string{"-j", "ACCEPT"}),
+	}
+	if reach.DNS {
+		rs.chainRules = append(rs.chainRules, with([]string{"-p", "udp", "-m", "udp", "--dport", "53"}, comment, []string{"-j", "RETURN"}))
+		rs.guestTaps = append(rs.guestTaps, with([]string{"-s", guestIP + "/32", "-i", tap, "-p", "udp", "-m", "udp", "--dport", "53"}, comment, []string{"-j", "ACCEPT"}))
+	}
+	rs.chainRules = append(rs.chainRules, with(comment, []string{"-j", "DROP"}))
+	rs.masq = [][]string{tapMasqueradeSpec(tap, guestIP)}
+	rs.mangleFwd = [][]string{
+		with([]string{"-i", tap}, comment, []string{"-j", rs.chain}),
+		with([]string{"-o", tap, "-m", "conntrack", "!", "--ctstate", "RELATED,ESTABLISHED"}, comment, []string{"-j", "DROP"}),
+	}
+	return rs
+}
+
 // ensureServiceTap installs a service tap's policy from its record's guest
-// port (0: closed). Idempotent; it converges a tap that held anything else
-// (a computer's egress ACCEPT, a DNAT) to exactly this.
+// port (0: closed) and no reach: the S3b rules. Idempotent; it converges a tap
+// that held anything else (a computer's egress ACCEPT, a DNAT, a reach) to
+// exactly this.
 func (h *hostNet) ensureServiceTap(tap, guestIP string, guestPort int) error {
+	return h.ensureServiceTapReach(tap, guestIP, guestPort, sc.ServiceReach{})
+}
+
+// ensureServiceTapReach is ensureServiceTap with the record's reach. Any
+// failure is an error, and a reach tap whose rules did not all install (or
+// verify) is closed totally before it returns: no reach rule or chain of the
+// tap stands.
+func (h *hostNet) ensureServiceTapReach(tap, guestIP string, guestPort int, reach sc.ServiceReach) error {
 	if !isOwnedTapName(tap) {
 		return fmt.Errorf("refuse firewall rules for %q: not a guest tap name", tap)
 	}
@@ -97,12 +218,12 @@ func (h *hostNet) ensureServiceTap(tap, guestIP string, guestPort int) error {
 		if floorErr != nil {
 			gate = fmt.Errorf("guest egress policy: %w", floorErr)
 		}
-		if err := h.ensureServiceTapLocked(tap, "", 0); err != nil {
+		if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}); err != nil {
 			return errors.Join(gate, fmt.Errorf("and the total close of %s failed: %w", tap, err))
 		}
 		return gate
 	}
-	return h.ensureServiceTapLocked(tap, guestIP, guestPort)
+	return h.ensureServiceTapLocked(tap, guestIP, guestPort, reach)
 }
 
 // totalCloseServiceTap drops everything in from the tap and forwarded either
@@ -114,23 +235,35 @@ func (h *hostNet) totalCloseServiceTap(tap string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.ensureServiceTapLocked(tap, "", 0)
+	return h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{})
 }
 
-func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int) error {
+func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int, reach sc.ServiceReach) error {
 	// guestIP "" is the total close: no address to bind to, so every packet
 	// in from the tap and every one forwarded either way is dropped.
-	total := guestIP == ""
-	if !total {
+	if guestIP != "" {
 		if ip := net.ParseIP(guestIP); ip == nil || ip.To4() == nil {
 			return fmt.Errorf("refuse firewall rules for %s: bad guest IP %q", tap, guestIP)
 		}
 	}
-	var input [][]string
-	if total {
-		input = [][]string{{"-i", tap, "-m", "comment", "--comment", tapComment(tap), "-j", "DROP"}}
-	} else {
-		input = serviceTapInputSpecs(tap, guestIP, guestPort)
+	pol := serviceTapPolicy(tap, guestIP, guestPort, reach)
+	err := h.installServiceTapLocked(tap, pol)
+	if err == nil || !pol.hasReach() {
+		return err
+	}
+	// The reach did not install or verify: nothing of it may stand.
+	if cerr := h.installServiceTapLocked(tap, serviceTapPolicy(tap, "", 0, sc.ServiceReach{})); cerr != nil {
+		return errors.Join(err, fmt.Errorf("and the total close of %s failed: %w", tap, cerr))
+	}
+	return err
+}
+
+// installServiceTapLocked converges the tap to the rule set. The order is the
+// design's (5.3), fixed: what only narrows goes first, what lets a packet
+// through last.
+func (h *hostNet) installServiceTapLocked(tap string, pol tapRuleSet) error {
+	if h.egress == nil {
+		return fmt.Errorf("guest egress installer missing: the forward drops of %s cannot be installed", tap)
 	}
 	// Drops first, each set inserted so the first spec ends at position 1
 	// (the anti-spoof rule is the first rule of INPUT for this tap).
@@ -141,36 +274,83 @@ func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int) err
 		}
 		return out
 	}
-	if err := h.reconcileTapChainLocked("filter", "INPUT", tap, reversed(input)); err != nil {
+	appended := func(specs [][]string) []desiredRule {
+		out := make([]desiredRule, 0, len(specs))
+		for _, s := range specs {
+			out = append(out, desiredRule{spec: s})
+		}
+		return out
+	}
+	if pol.hasReach() {
+		// The mangle chain is built complete, then its jump and the reply drop.
+		if err := h.egress.ensureServiceReachMangle(tap, pol.mangleFwd, pol.chain, pol.chainRules); err != nil {
+			return err
+		}
+	}
+	if err := h.reconcileTapChainLocked("filter", "INPUT", tap, reversed(pol.input)); err != nil {
 		return err
 	}
-	if err := h.antiSpoofFirstLocked(tap, input[0]); err != nil {
+	if err := h.antiSpoofFirstLocked(tap, pol.input[0]); err != nil {
 		return err
 	}
-	if err := h.reconcileTapChainLocked("filter", "FORWARD", tap, reversed(serviceTapForwardSpecs(tap))); err != nil {
+	if !pol.hasReach() {
+		if err := h.reconcileTapChainLocked("filter", "FORWARD", tap, reversed(pol.filterFwd)); err != nil {
+			return err
+		}
+		// Forwarding to and from the tap is also dropped in the MANGLE table's
+		// FORWARD chain, which runs before the filter table: no order of the
+		// filter FORWARD rules (the base jumps re-inserted above the drops, a
+		// flush, a computer's broad ACCEPT) can let a packet through. By
+		// construction, not by position.
+		if err := h.egress.ensureServiceForward(tap); err != nil {
+			return err
+		}
+		// A reach the tap held before is taken out only after the drops stand.
+		if err := h.egress.removeServiceReachMangle(tap); err != nil {
+			return err
+		}
+	}
+	// Only after the narrowing stands: the ACCEPTs of a reach (none otherwise:
+	// nothing of a computer's remains for this tap) and the nat rule.
+	if err := h.reconcileTapChainLocked("filter", guestTapsChain, tap, appended(pol.guestTaps)); err != nil {
 		return err
 	}
-	// Forwarding to and from the tap is also dropped in the MANGLE table's
-	// FORWARD chain, which runs before the filter table: no order of the filter
-	// FORWARD rules (the base jumps re-inserted above the drops, a flush, a
-	// computer's broad ACCEPT) can let a packet through. By construction, not by
-	// position.
-	if h.egress == nil {
-		return fmt.Errorf("guest egress installer missing: the forward drops of %s cannot be installed", tap)
-	}
-	if err := h.egress.ensureServiceForward(tap); err != nil {
+	if err := h.reconcileTapChainLocked("nat", "POSTROUTING", tap, appended(pol.masq)); err != nil {
 		return err
 	}
-	// Only after the drops stand: nothing of a computer's remains for this tap.
-	if err := h.reconcileTapChainLocked("filter", guestTapsChain, tap, nil); err != nil {
-		return err
-	}
-	for _, chain := range []string{"PREROUTING", "OUTPUT", "POSTROUTING"} {
+	for _, chain := range []string{"PREROUTING", "OUTPUT"} {
 		if err := h.reconcileTapChainLocked("nat", chain, tap, nil); err != nil {
 			return err
 		}
 	}
+	if pol.hasReach() {
+		// Last: S3b's filter FORWARD drops go, and the reach is open.
+		if err := h.reconcileTapChainLocked("filter", "FORWARD", tap, nil); err != nil {
+			return err
+		}
+		return h.verifyServiceTapLocked(tap, pol)
+	}
 	return nil
+}
+
+// verifyServiceTapLocked checks every rule of a reach tap present (-C), in all
+// four tables: a rule the kernel does not hold is a Start error.
+func (h *hostNet) verifyServiceTapLocked(tap string, pol tapRuleSet) error {
+	for _, c := range []struct {
+		table, chain string
+		specs        [][]string
+	}{
+		{"filter", "INPUT", pol.input},
+		{"filter", guestTapsChain, pol.guestTaps},
+		{"nat", "POSTROUTING", pol.masq},
+	} {
+		for _, spec := range c.specs {
+			if _, err := h.ipt(c.table, append([]string{"-C", c.chain}, spec...)...); err != nil {
+				return fmt.Errorf("verify %s/%s rule of %s %v: %w", c.table, c.chain, tap, spec, err)
+			}
+		}
+	}
+	return h.egress.verifyServiceReachMangle(tap, pol.mangleFwd, pol.chain, pol.chainRules)
 }
 
 // antiSpoofFirstLocked makes the tap's first INPUT rule the first spec of
@@ -246,13 +426,17 @@ type serviceClaim struct {
 
 // applyServiceTapPolicy installs a service tap's rules from its launch record:
 // the one refusal and the one installation that launch, reattach and vmctl's
-// start all reach. Reach is zero in slice 1; a record carrying any is refused,
-// never partly honored.
+// start all reach. The record's reach is compiled by serviceTapPolicy; one that
+// does not validate (a stored record cannot carry one, but a claim is built by
+// hand) is refused, never partly honored, and the tap is closed.
 func (h *hostNet) applyServiceTapPolicy(tap, guestIP string, rec ServiceLaunchRecord) error {
-	if !rec.Reach.IsZero() {
-		return sc.Refuse(sc.CodeReachNotSupported, "service %s records a reach: not supported in slice 1", rec.Name)
+	if err := rec.Reach.Validate(); err != nil {
+		if cerr := h.ensureServiceTap(tap, guestIP, 0); cerr != nil {
+			return errors.Join(err, fmt.Errorf("and the close of %s failed: %w", tap, cerr))
+		}
+		return err
 	}
-	return h.ensureServiceTap(tap, guestIP, rec.GuestPort)
+	return h.ensureServiceTapReach(tap, guestIP, rec.GuestPort, rec.Reach)
 }
 
 // tapClaimsFromState reads the launch records of the services, by tap name
@@ -320,17 +504,23 @@ func (g *guestEgressInstaller) ensureServiceForward(tap string) error {
 	return nil
 }
 
-// removeServiceForward deletes every mangle FORWARD rule the tap owns, decided
-// from the kernel's listing (a service started before a vmctl restart is taken
-// out as well as one this process installed). A listing or deletion failure is
-// returned, never read as "nothing there".
+// removeServiceForward deletes every mangle FORWARD rule the tap owns, then its
+// reach chain (the jump is gone by then), decided from the kernel's listing (a
+// service started before a vmctl restart is taken out as well as one this
+// process installed). A listing or deletion failure is returned, never read as
+// "nothing there".
 func (g *guestEgressInstaller) removeServiceForward(tap string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.deleteMangleForwardLocked(func(owner string) bool { return owner == tap })
+	err := g.deleteMangleForwardLocked(func(owner string) bool { return owner == tap })
+	return errors.Join(err, g.deleteServiceChainsLocked(func(owner string) bool { return owner == tap }))
 }
 
 func (g *guestEgressInstaller) deleteMangleForwardLocked(match func(owner string) bool) error {
+	return g.deleteMangleForwardWhereLocked(func(owner string, _ []string) bool { return match(owner) })
+}
+
+func (g *guestEgressInstaller) deleteMangleForwardWhereLocked(match func(owner string, spec []string) bool) error {
 	// SERVICE-ONLY: only a service tap's name is ever matched, so a computer's
 	// mangle rule survives its own teardown and every sweep.
 	out, err := g.run(g.ipt, "-t", "mangle", "-S", "FORWARD")
@@ -339,7 +529,7 @@ func (g *guestEgressInstaller) deleteMangleForwardLocked(match func(owner string
 	}
 	var firstErr error
 	for _, r := range parseListedRules(out) {
-		if owner := ruleOwnerTap(r.spec); owner != "" && serviceTapNamePattern.MatchString(owner) && match(owner) {
+		if owner := ruleOwnerTap(r.spec); owner != "" && serviceTapNamePattern.MatchString(owner) && match(owner, r.spec) {
 			if dout, err := g.run(g.ipt, append([]string{"-t", "mangle", "-D", "FORWARD"}, r.spec...)...); err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("delete a mangle forward rule of %s: %v (%s)", owner, err, strings.TrimSpace(string(dout)))
 			}
@@ -348,9 +538,57 @@ func (g *guestEgressInstaller) deleteMangleForwardLocked(match func(owner string
 	return firstErr
 }
 
-// sweepServiceForward removes the mangle FORWARD drops of taps that no longer
-// exist (a crash left them), as sweepOrphans does for the filter and nat rules.
-// A listing or deletion failure is returned.
+// listMangleLocked reads the whole mangle table: the chains that exist and the
+// rules of each. A failure is an error, never "no chains".
+func (g *guestEgressInstaller) listMangleLocked() (chains map[string]bool, rules map[string][]listedRule, err error) {
+	out, err := g.run(g.ipt, "-t", "mangle", "-S")
+	if err != nil {
+		return nil, nil, fmt.Errorf("list the mangle table: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	chains, rules = map[string]bool{}, map[string][]listedRule{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && (f[0] == "-N" || f[0] == "-P") {
+			chains[f[1]] = true
+		}
+	}
+	for _, r := range parseListedRules(out) {
+		rules[r.chain] = append(rules[r.chain], r)
+	}
+	return chains, rules, nil
+}
+
+// deleteServiceChainsLocked flushes and deletes the reach chains whose tap
+// matches. ONLY a chain named CHOIR-SVC-<service tap name> is ever touched.
+// The jumps must be gone first (the kernel refuses a referenced chain: an error).
+func (g *guestEgressInstaller) deleteServiceChainsLocked(match func(tap string) bool) error {
+	chains, _, err := g.listMangleLocked()
+	if err != nil {
+		return err
+	}
+	var names []string
+	for name := range chains {
+		if tap, ok := serviceChainTap(name); ok && match(tap) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	var firstErr error
+	for _, name := range names {
+		for _, op := range []string{"-F", "-X"} {
+			if out, err := g.run(g.ipt, "-t", "mangle", op, name); err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("mangle %s %s: %v (%s)", op, name, err, strings.TrimSpace(string(out)))
+				}
+				break
+			}
+		}
+	}
+	return firstErr
+}
+
+// sweepServiceForward removes the mangle FORWARD drops, jumps and reach chains
+// of taps that no longer exist (a crash left them), as sweepOrphans does for
+// the filter and nat rules. A listing or deletion failure is returned.
 func (h *hostNet) sweepServiceForward(live map[string]bool) error {
 	if h.egress == nil || len(live) == 0 {
 		return nil
@@ -358,7 +596,129 @@ func (h *hostNet) sweepServiceForward(live map[string]bool) error {
 	g := h.egress
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.deleteMangleForwardLocked(func(owner string) bool { return !live[owner] })
+	err := g.deleteMangleForwardLocked(func(owner string) bool { return !live[owner] })
+	return errors.Join(err, g.deleteServiceChainsLocked(func(tap string) bool { return !live[tap] }))
+}
+
+// ensureServiceReachMangle installs the mangle half of a reach tap: its chain,
+// built complete BEFORE anything jumps to it (a chain that exists but differs
+// is rebuilt behind a DROP guard, so it is never open while it changes), then
+// the tap's mangle FORWARD rules (the jump, the reply drop) on top, and then
+// every other FORWARD rule the tap owns (S3b's unconditional drops, which would
+// drop what the chain returns) is removed. Idempotent: an intact install runs
+// no mutation.
+func (g *guestEgressInstaller) ensureServiceReachMangle(tap string, forward [][]string, chain string, chainRules [][]string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	chains, rules, err := g.listMangleLocked()
+	if err != nil {
+		return err
+	}
+	mangle := func(args ...string) error {
+		if out, err := g.run(g.ipt, append([]string{"-t", "mangle"}, args...)...); err != nil {
+			return fmt.Errorf("mangle %s: %v (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if !chains[chain] {
+		if err := mangle("-N", chain); err != nil {
+			return err
+		}
+	}
+	current := rules[chain]
+	if !sameRules(current, chainRules) {
+		guard := chainRules[len(chainRules)-1] // the chain's own last rule: a DROP
+		guarded := len(current) > 0
+		if guarded {
+			if err := mangle(append([]string{"-I", chain, "1"}, guard...)...); err != nil {
+				return err
+			}
+			for range current {
+				if err := mangle("-D", chain, "2"); err != nil {
+					return fmt.Errorf("clear %s (the guard stays, the chain drops): %w", chain, err)
+				}
+			}
+		}
+		for _, spec := range chainRules {
+			if err := mangle(append([]string{"-A", chain}, spec...)...); err != nil {
+				return fmt.Errorf("fill %s (a partial chain is not jumped to): %w", chain, err)
+			}
+		}
+		if guarded {
+			if err := mangle(append([]string{"-D", chain}, guard...)...); err != nil {
+				return fmt.Errorf("remove the rebuild guard of %s: %w", chain, err)
+			}
+		}
+	}
+	// The tap's mangle FORWARD rules are exactly forward, in order.
+	owned := func(list []listedRule) (keys []string, numbers []int) {
+		for i, r := range list {
+			if ruleOwnerTap(r.spec) == tap {
+				keys, numbers = append(keys, ruleKey(r.spec)), append(numbers, i+1)
+			}
+		}
+		return keys, numbers
+	}
+	want := make([]string, len(forward))
+	for i, spec := range forward {
+		want[i] = ruleKey(spec)
+	}
+	keys, _ := owned(rules["FORWARD"])
+	if strings.Join(keys, "\n") == strings.Join(want, "\n") {
+		return nil
+	}
+	for i := len(forward) - 1; i >= 0; i-- { // the new set stands on top before any old rule goes
+		if err := mangle(append([]string{"-I", "FORWARD", "1"}, forward[i]...)...); err != nil {
+			return err
+		}
+	}
+	out, err := g.run(g.ipt, "-t", "mangle", "-S", "FORWARD")
+	if err != nil {
+		return fmt.Errorf("list the mangle forward chain: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	keys, numbers := owned(parseListedRules(out))
+	for i := len(keys) - 1; i >= len(forward); i-- { // highest number first: the others do not shift
+		if err := mangle("-D", "FORWARD", strconv.Itoa(numbers[i])); err != nil {
+			return fmt.Errorf("remove an older mangle forward rule of %s: %w", tap, err)
+		}
+	}
+	return nil
+}
+
+// removeServiceReachMangle takes out what a reach tap held in mangle when it
+// becomes a zero-reach or closed one: the jump and the reply drop (every
+// mangle FORWARD rule of the tap but S3b's two drops) and then its chain. The
+// drops stand first (the caller installed them), so nothing opens meanwhile.
+func (g *guestEgressInstaller) removeServiceReachMangle(tap string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	keep := map[string]bool{}
+	for _, spec := range serviceForwardSpecs(tap) {
+		keep[ruleKey(spec)] = true
+	}
+	err := g.deleteMangleForwardWhereLocked(func(owner string, spec []string) bool { return owner == tap && !keep[ruleKey(spec)] })
+	if err != nil {
+		return err
+	}
+	return g.deleteServiceChainsLocked(func(owner string) bool { return owner == tap })
+}
+
+// verifyServiceReachMangle checks (-C) the chain's rules and the tap's mangle
+// FORWARD rules present.
+func (g *guestEgressInstaller) verifyServiceReachMangle(tap string, forward [][]string, chain string, chainRules [][]string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, c := range []struct {
+		chain string
+		specs [][]string
+	}{{"FORWARD", forward}, {chain, chainRules}} {
+		for _, spec := range c.specs {
+			if out, err := g.run(g.ipt, append([]string{"-t", "mangle", "-C", c.chain}, spec...)...); err != nil {
+				return fmt.Errorf("verify mangle/%s rule of %s %v: %v (%s)", c.chain, tap, spec, err, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	return nil
 }
 
 // removeLegacyTapIfPresent deletes an interface of the pre-name-rule form of a
