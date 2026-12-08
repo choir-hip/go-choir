@@ -4,6 +4,8 @@
 # with --check):
 #   scripts/fixtures/service-nix/catalog-ceiling/{service-catalog,service-ceiling}.json
 #       the files nix/choir-site.nix renders for the probe service declared on a site
+#   scripts/fixtures/service-nix/catalog-ceiling-reach/{service-catalog,service-ceiling}.json
+#       the same for the probe declared with a reach and a secret (contract revision 7)
 #   scripts/fixtures/service-nix/release/{service.json,release.json,
 #       build.json,kernel-params,guest-image-manifest}
 #       the text files nix/service-images.nix writes into the probe image
@@ -27,14 +29,20 @@ SITE = ('{ choirSite.isHome = lib.mkForce false; choirSite.siteId = lib.mkForce 
         ' choirSite.guestLayeredComputers = [ ]; choirSite.guestToolProfile = "x"; choirSite.jailerOnly = "class:test";'
         ' choirSite.vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; }')
 MODS = '{ choirSite.services.probe = { site = "node-a"; }; }'
+# revision 7: ports given out of order render sorted
+MODS_R = '{ choirSite.services.probe = { site = "node-a"; reach = { dns = true; publicTcp = [ 443 80 ]; }; secrets = [ "podcast-api-key" ]; }; }'
 EXPR = '''
 let f = builtins.getFlake "path:%s"; lib = f.inputs.nixpkgs.lib;
     home = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s ]; };
     site = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s %s ]; };
+    homeR = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s ]; };
+    siteR = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s %s ]; };
     im = (import (f.outPath + "/nix/service-images.nix") { }).probe;
-in { id = im.id; catalog = home.config.environment.etc."choir/service-catalog.json".text;
+in { id = im.id;
+     catalogR = homeR.config.environment.etc."choir/service-catalog.json".text;
+     ceilingR = siteR.config.environment.etc."choir/service-ceiling.json".text; catalog = home.config.environment.etc."choir/service-catalog.json".text;
      ceiling = site.config.environment.etc."choir/service-ceiling.json".text; texts = im.texts; }
-''' % (root, MODS, MODS, SITE)
+''' % (root, MODS, MODS, SITE, MODS_R, MODS_R, SITE)
 r = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", EXPR], capture_output=True, text=True)
 if r.returncode != 0:
     print(r.stderr[-3000:]); sys.exit(2)
@@ -46,6 +54,8 @@ def norm(text):
 files = {
     "scripts/fixtures/service-nix/catalog-ceiling/service-catalog.json": norm(v["catalog"]),
     "scripts/fixtures/service-nix/catalog-ceiling/service-ceiling.json": norm(v["ceiling"]),
+    "scripts/fixtures/service-nix/catalog-ceiling-reach/service-catalog.json": norm(v["catalogR"]),
+    "scripts/fixtures/service-nix/catalog-ceiling-reach/service-ceiling.json": norm(v["ceilingR"]),
 }
 for name, text in v["texts"].items():
     files["scripts/fixtures/service-nix/release/" + name] = norm(text)

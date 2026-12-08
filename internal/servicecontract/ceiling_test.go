@@ -9,7 +9,7 @@ import (
 // Failure list, ceiling file (I0.6): schema other than 1; an unknown or
 // duplicate field; a budget with a zero or negative memory or disk or a
 // negative minimum free disk; a service name that is not ServiceNameRE; a
-// ceiling at 0 or above the I0.2 maxima; a non-zero reach; a missing file is
+// ceiling at 0 or above the I0.2 maxima; a reach outside revision 7 or a bad secret name (reach_r7_test.go); a missing file is
 // the caller's "no service may start". Admission: a name not declared; vcpu,
 // memory or disk above its ceiling; a sum over the budget (memory with the
 // overhead, virtual disk), or free disk below the minimum after the start;
@@ -52,7 +52,7 @@ func TestDecodeCeiling(t *testing.T) {
 		"mem too high":     rep(`"max_mem_mib":512`, `"max_mem_mib":8193`),
 		"mem too low":      rep(`"max_mem_mib":512`, `"max_mem_mib":127`),
 		"disk too high":    rep(`"max_disk_gib":4`, `"max_disk_gib":257`),
-		"reach declared":   rep(`"max_disk_gib":4`, `"max_disk_gib":4,"reach":{}`),
+		"reach unknown":    rep(`"max_disk_gib":4`, `"max_disk_gib":4,"reach":{"host_ports":[1]}`),
 		"no image":         rep(`"image":"`+goodImage+`",`, ``),
 		"bad image":        rep(goodImage, `../etc/passwd`),
 		"trailing":         goodCeiling + `{}`,

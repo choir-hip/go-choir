@@ -110,7 +110,7 @@ func TestCatalogBadRowsAreSkippedAndReportedOthersLoad(t *testing.T) {
 		"low port":      strings.Replace(catRow("lowport"), `"guest_port":8085`, `"guest_port":80`, 1),
 		"kept":          strings.Replace(catRow("keptone"), `"cache"`, `"kept"`, 1),
 		"inactive site": strings.Replace(catRow("elsewhere"), `"node-a"`, `"node-z"`, 1),
-		"reach":         strings.Replace(catRow("reachy"), `"reach":{}`, `"reach":{"dns":true}`, 1),
+		"reach":         strings.Replace(catRow("reachy"), `"reach":{}`, `"reach":{"public_udp":[123]}`, 1),
 		"bad image":     strings.Replace(catRow("badimage"), catImage, "short", 1),
 		"bad desired":   strings.Replace(catRow("baddesired"), `"running"`, `"maybe"`, 1),
 	}

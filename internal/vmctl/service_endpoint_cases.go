@@ -148,6 +148,20 @@ type ServiceEndpointCase struct {
 	Steps []CaseStep
 }
 
+func withReach(l sc.ServiceLaunch, r sc.ServiceReach) sc.ServiceLaunch {
+	l.Reach = r
+	return l
+}
+
+// grantProbeReach is a Tweak that gives the probe's ceiling a reach.
+func grantProbeReach(r sc.ServiceReach) func(*FakeServiceSite) {
+	return func(c *FakeServiceSite) {
+		svc := c.Ceiling.Services["probe"]
+		svc.Reach = r
+		c.Ceiling.Services["probe"] = svc
+	}
+}
+
 func caseLaunch(name, image string, vcpu, mem, disk int) sc.ServiceLaunch {
 	return sc.ServiceLaunch{Name: name, ImageID: image, VCPU: vcpu, MemMiB: mem, DiskGiB: disk, GuestPort: 8085}
 }
@@ -271,8 +285,24 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 		{Name: "the data image is never resized", Steps: []CaseStep{
 			start(p, 1, 1, ""), {Do: "restart", Epoch: 1, Boot: 1},
 			replace(caseLaunch("probe", caseImageProbe, 1, 256, 2), 1, 2, 1, sc.CodeDiskShrink)}},
-		{Name: "reach is not supported yet", Steps: []CaseStep{
-			start(func() sc.ServiceLaunch { l := p; l.Reach.DNS = true; return l }(), 1, 1, sc.CodeReachNotSupported)}},
+		// Revision 7: a reach is checked against the ceiling after the sizes
+		// (service_ceiling_exceeded); a reach the contract does not carry at all is
+		// reach_not_supported, before anything else of the site is read. Neither
+		// leaves a record.
+		{Name: "a reach the ceiling does not grant is refused", Steps: []CaseStep{
+			withAfter(start(withReach(p, sc.ServiceReach{DNS: true}), 1, 1, sc.CodeServiceCeilingExceeded), &CaseStatus{Name: "probe", StatusEpoch: 1}),
+			start(withReach(p, sc.ServiceReach{PublicTCP: []int{443}}), 1, 1, sc.CodeServiceCeilingExceeded)}},
+		{Name: "a reach the contract does not carry is not supported", Steps: []CaseStep{
+			start(withReach(p, sc.ServiceReach{PublicUDP: []int{123}}), 1, 1, sc.CodeReachNotSupported),
+			start(withReach(p, sc.ServiceReach{PublicTCP: []int{22}}), 1, 1, sc.CodeReachNotSupported),
+			start(withReach(p, sc.ServiceReach{PublicTCP: []int{443, 80}}), 1, 1, sc.CodeReachNotSupported)}},
+		{Name: "a reach within the ceiling starts", Tweak: grantProbeReach(sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), Steps: []CaseStep{
+			start(withReach(p, sc.ServiceReach{PublicTCP: []int{8080}}), 1, 1, sc.CodeReachNotSupported),
+			start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{80, 443}}), 1, 1, "")}},
+		{Name: "a ceiling that grants less than the launch asks refuses it", Tweak: grantProbeReach(sc.ServiceReach{PublicTCP: []int{443}}), Steps: []CaseStep{
+			start(withReach(p, sc.ServiceReach{DNS: true, PublicTCP: []int{443}}), 1, 1, sc.CodeServiceCeilingExceeded),
+			start(withReach(p, sc.ServiceReach{PublicTCP: []int{80, 443}}), 1, 1, sc.CodeServiceCeilingExceeded),
+			start(withReach(p, sc.ServiceReach{PublicTCP: []int{443}}), 1, 1, "")}},
 		{Name: "an invalid launch is refused", Steps: []CaseStep{start(caseLaunch("probe", caseImageProbe, 0, 256, 1), 1, 1, sc.CodeInvalidLaunch)}},
 		{Name: "the jailer must be ready", Tweak: func(c *FakeServiceSite) { c.JailerMissing = true }, Steps: []CaseStep{
 			start(p, 1, 1, sc.CodeJailerRequired)}},

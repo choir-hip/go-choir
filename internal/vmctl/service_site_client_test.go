@@ -347,7 +347,7 @@ func TestServiceClientRefusesToSignWhatIsWrong(t *testing.T) {
 	ctx := context.Background()
 	good := caseLaunch("probe", caseImageProbe, 1, 256, 1)
 	bad := good
-	bad.Reach = sc.ServiceReach{DNS: true}
+	bad.Reach = sc.ServiceReach{PublicUDP: []int{123}}
 	over := good
 	over.VCPU = 99
 	bads := map[string]error{

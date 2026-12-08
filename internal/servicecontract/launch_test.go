@@ -15,8 +15,8 @@ import (
 //	name: every hostile name; image id: empty, 31 and 33 characters, uppercase,
 //	  a letter nix never uses (e, o, u, t), a path separator, a prefix of a
 //	  longer hash; vcpu 0, -1, 9; mem 127, 8193, 0, negative; disk 0, 257;
-//	  guest port 0, 1023, 65536, negative; any non-zero reach is
-//	  reach_not_supported (not invalid_launch) once the rest is valid;
+//	  guest port 0, 1023, 65536, negative; a reach outside revision 7 (see
+//	  reach_r7_test.go) is reach_not_supported (not invalid_launch) once the rest is valid;
 //	  a valid launch with the zero reach passes at every minimum and maximum.
 
 const goodImage = "abcdfghijklmnpqrsvwxyz0123456789"
@@ -92,9 +92,9 @@ func TestLaunchValidateRefusals(t *testing.T) {
 	}
 }
 
-func TestLaunchReachNotSupportedInSlice1(t *testing.T) {
+func TestLaunchReachOutsideRevision7IsNotSupported(t *testing.T) {
 	for _, r := range []ServiceReach{
-		{DNS: true}, {PublicTCP: []int{443}}, {PublicUDP: []int{123}}, {PublicTCP: []int{}, PublicUDP: []int{1}},
+		{PublicUDP: []int{123}}, {PublicTCP: []int{}, PublicUDP: []int{1}}, {PublicTCP: []int{25}}, {PublicTCP: []int{443, 80}},
 	} {
 		l := goodLaunch()
 		l.Reach = r
@@ -107,7 +107,7 @@ func TestLaunchReachNotSupportedInSlice1(t *testing.T) {
 	// thing wrong in a fixed order (name, image, bounds, then reach).
 	l := goodLaunch()
 	l.VCPU = 0
-	l.Reach = ServiceReach{DNS: true}
+	l.Reach = ServiceReach{PublicUDP: []int{123}}
 	if CodeOf(l.Validate()) != CodeInvalidLaunch {
 		t.Error("bounds are checked before reach")
 	}
@@ -275,7 +275,7 @@ func TestStartSpecValidate(t *testing.T) {
 		}
 	}
 	reach := good
-	reach.Launch.Reach.DNS = true
+	reach.Launch.Reach.PublicUDP = []int{123}
 	if CodeOf(reach.Validate()) != CodeReachNotSupported {
 		t.Error("reach code passes through")
 	}

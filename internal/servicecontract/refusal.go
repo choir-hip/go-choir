@@ -39,6 +39,11 @@ const (
 	CodeImageCreateFailed = "image_create_failed"
 	CodeJailerRequired    = "jailer_required"
 	CodeImageNotCurrent   = "image_not_current"
+	// CodeSecretMissing (revision 7): the site's ceiling names a secret of the
+	// service whose file is absent or fails the site's checks. PRE-EFFECT:
+	// nothing booted, no record, no epoch raised. Home's supervisor treats it
+	// as a wait. The detail names the secret and never any content.
+	CodeSecretMissing     = "secret_missing"
 	CodeAlreadyRunning    = "already_running"
 	CodeRestartRequired   = "restart_required"
 	CodeNothingToRestart  = "nothing_to_restart"
@@ -85,6 +90,7 @@ var RefusalTable = []struct {
 	{CodeDiskShrink, http.StatusConflict},
 	{CodeJailerRequired, http.StatusConflict},
 	{CodeImageNotCurrent, http.StatusConflict},
+	{CodeSecretMissing, http.StatusConflict},
 	{CodeAlreadyRunning, http.StatusConflict},
 	{CodeRestartRequired, http.StatusConflict},
 	{CodeNothingToRestart, http.StatusConflict},

@@ -1,0 +1,1 @@
+{"schema":1,"services":[{"desired":"running","disk_gib":1,"guest_port":8085,"image":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mem_mib":256,"name":"probe","persistence":"cache","reach":{"dns":true,"public_tcp":[80,443]},"site":"node-a","vcpu":1}]}
