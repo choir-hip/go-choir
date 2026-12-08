@@ -2,9 +2,13 @@
 # docs/definitions/choir-durable-hosts-2026-12-08.md; owner, 2026-12-08: "Node A
 # should have the same configuration as Node B").
 #
-# ONE module for both servers. It is imported by nix/choir-host.nix, which Node B
-# (nix/node-b.nix) and Node A (its own configuration, by path from the go-choir
-# input) both import, so neither host can carry a copy of its own. It has no
+# ONE module for both servers. It is imported by nix/choir-site.nix, the one file
+# both servers import (Node B through nix/node-b.nix and nix/choir-home.nix; Node
+# A's private configuration imports exactly choir-site.nix, choir-site-pins.nix
+# and choir-site-seam.nix, read on the host 2026-12-08, and NOT choir-host.nix),
+# so neither host can carry a copy of its own. The file's name matches
+# nix/choir-site*.nix, which the guest content digest and the deploy classifier
+# both treat as a host-only site module. It has no
 # option and no condition: a host that imports it has all of it, as a home and as
 # a site. Evaluated for both by scripts/test-s3-backup-eval.py.
 #
@@ -13,8 +17,10 @@
 #   `choir-s3-restic`, the wrapper (scripts/choir-s3-restic) that loads the S3
 #     repository, the credentials and the password from the secrets directory
 #     below and runs restic against that repository, never printing a secret;
-#     it refuses forget, prune and rewrite (nothing in S3 is deleted by this
-#     module);
+#     it runs only an allowlist of read verbs (snapshots,
+#     check, ls, stats, cat, find, diff) and refuses every option that redirects the
+#     repository or the password, so no snapshot, pack, index or key in S3 is
+#     changed or deleted through it (restic's own lock files aside);
 #   go-choir-s3-backup-check, a oneshot on a timer that proves from THIS server
 #     that the repository opens (`restic cat config`, bounded by a timeout) and
 #     FAILS otherwise. A failed oneshot is what the host alert sweep mails
@@ -82,6 +88,14 @@ in
       ProtectKernelModules = true;
       ProtectKernelTunables = true;
       ProtectControlGroups = true;
+      # Added for a root process that talks to the network and needs nothing else
+      # (seat 1 of the B1 review). No system-call filter: not provable here.
+      PrivateDevices = true;
+      ProtectKernelLogs = true;
+      CapabilityBoundingSet = "";
+      RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+      LockPersonality = true;
+      RestrictNamespaces = true;
     };
   };
 

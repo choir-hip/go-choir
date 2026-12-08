@@ -2,9 +2,10 @@
 # Station B1 of docs/definitions/choir-durable-hosts-2026-12-08.md: restic on both
 # servers, alike. Evaluates Node B (go-choir-b, the real configuration) and a stand-in
 # for Node A (Node A's own configuration is private; the stand-in imports
-# nix/choir-host.nix as Node A does, and says the facts a host must say, as
-# scripts/test-host-module-eval.py does), each as a home and as a site, and asserts
-# that the S3 backup module (nix/choir-s3-backup.nix) gives all four the same unit,
+# exactly what Node A's private configuration imports from go-choir: nix/choir-site.nix and
+# nix/choir-site-seam.nix (and the pins, which this test does not need), NOT
+# nix/choir-host.nix; its site facts are set as scripts/test-home-role-eval.py sets them), each as a home and as a site, and asserts
+# that the S3 backup module (nix/choir-site-s3-backup.nix) gives all four the same unit,
 # timer, wrapper and restic package. Evaluation only; nothing is built or run.
 #
 #   python3 -I scripts/test-s3-backup-eval.py
@@ -66,19 +67,6 @@ let
   b = flake.nixosConfigurations.go-choir-b;
   args = b._module.specialArgs;
 '''
-FACTS = {"edge": "external", "roomReserveGiB": 100, "snapshotBudgetGiB": 48,
-         "guestResolver": "my-resolver", "vm": {"cpuCount": 2, "memMib": 4096, "interactiveCpuCount": 4, "interactiveMemMib": 8192},
-         "pressure": {"minMemoryAvailableMiB": 4096, "minStateDirAvailableMiB": 32768},
-         "gatewayMemoryGiB": 8, "guestDnsPort": 8053}
-HOSTPARTS = r'''
-      systemd.services.my-resolver = { wantedBy = [ "multi-user.target" ]; serviceConfig.ExecStart = "/bin/true"; };
-      services.journald.settings.Journal.MaxRetentionSec = "21day";
-      systemd.services.go-choir-log-age = { serviceConfig.ExecStart = "/bin/true"; };
-      systemd.timers.go-choir-log-age = { wantedBy = [ "timers.target" ]; timerConfig.OnCalendar = "daily"; };
-      services.logrotate.enable = true;
-      services.logrotate.settings = lib.genAttrs [ "/var/log/btmp" "/var/log/wtmp" ] (_: { maxage = 21; });
-      systemd.timers.logrotate.timerConfig.Persistent = true;
-'''
 # What the test reads from a system `c`. Everything is JSON-safe: derivations are
 # their store paths, lists of attribute values are strings.
 VIEW = r'''{
@@ -97,23 +85,16 @@ VIEW = r'''{
 }'''
 def node_b(root):
     return ev(PRE + "  c = b.config;\nin " + VIEW, root)
-def stand(root, extra=""):
+def stand(root, is_home):
+    site = "" if is_home else 'siteId = "node-x"; vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; snapshotReleaseRetain = false; guestLayeredComputers = [ ]; guestToolProfile = "x"; jailerOnly = "class:test";'
     return ev(PRE + f'''
   sys = lib.nixosSystem {{
     system = "x86_64-linux";
     specialArgs = {{ inherit (args) goChoirPackages choirGo; guestImage = null; guestImageLayered = null; }};
-    modules = [ ROOT/nix/choir-host.nix ({{ lib, config, pkgs, ... }}: {{
+    modules = [ ROOT/nix/choir-site.nix ROOT/nix/choir-site-seam.nix ({{ lib, ... }}: {{
       boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = {{ device = "none"; fsType = "tmpfs"; }};
       system.stateVersion = "25.11";
-      {HOSTPARTS}
-      choirHost.follow.authorizedKeys = config.choirHost.ciKeys;
-      choirHost.name = "node-a";
-      choirHost.follow.homeUrl = "https://home.example";
-      choirHost.follow.build = "/bin/true";
-      choirHost.site.vmctlPort = 8093;
-      choirHost.site.vmctlPackage = args.goChoirPackages.vmctl;
-      choirHome = builtins.fromJSON ''{json.dumps(FACTS)}'';
-      {extra}
+      choirSite = {{ isHome = {"true" if is_home else "false"}; {site} }};
     }}) ];
   }};
   c = sys.config;
@@ -122,8 +103,8 @@ in ''' + VIEW, root)
 systems = {
     "Node B (home, node-b)": node_b("head"),
     "Node B (a site, node-a home)": node_b("headA"),
-    "stand-in Node A (a site, node-b home)": stand("head"),
-    "stand-in Node A (home, node-a)": stand("headA"),
+    "stand-in Node A (a site: choir-site.nix and the seam only)": stand("head", False),
+    "stand-in Node A (home: choir-site.nix and the seam only)": stand("head", True),
 }
 ref_name, ref = next(iter(systems.items()))
 for name, s in systems.items():
@@ -139,13 +120,14 @@ check("E4 a oneshot, with a start timeout and a deploy that does not kill a run"
 check("E4 the three files are loaded as credentials from the secrets directory, and no other",
       sorted(sc["LoadCredential"]) == sorted([f"repository:{D}/repository", f"s3-credentials:{D}/s3-credentials", f"restic-password:{D}/restic-password"]), sc["LoadCredential"])
 exec_ = sc["ExecStart"]
-modsrc = "\n".join(l for l in open("nix/choir-s3-backup.nix").read().splitlines() if not l.lstrip().startswith("#"))
+modsrc = "\n".join(l for l in open("nix/choir-site-s3-backup.nix").read().splitlines() if not l.lstrip().startswith("#"))
 check("E4 it runs a store script that execs the wrapper with --probe and nothing else, and the module (comments aside) names no deleting command",
       isinstance(exec_, str) and exec_.startswith("/nix/store/") and exec_.endswith("-go-choir-s3-backup-check")
       and "exec ${wrapper}/bin/choir-s3-restic --probe\n" in modsrc and not re.search(r"forget|prune|rewrite", modsrc), exec_)
 check("E4 hardening of the off-host backup unit: no new privileges, strict system, private tmp, hidden home, kernel and cgroup protection",
       all(sc.get(k) == v for k, v in {"NoNewPrivileges": "1", "ProtectSystem": "strict", "PrivateTmp": "1", "ProtectHome": "tmpfs",
-                                    "ProtectKernelModules": "1", "ProtectKernelTunables": "1", "ProtectControlGroups": "1"}.items()), sc)
+                                    "ProtectKernelModules": "1", "ProtectKernelTunables": "1", "ProtectControlGroups": "1",
+                                    "PrivateDevices": "1", "ProtectKernelLogs": "1", "CapabilityBoundingSet": "", "LockPersonality": "1", "RestrictNamespaces": "1"}.items()), sc)
 check("E4 it waits for the network", "network-online.target" in u["after"] and "network-online.target" in u["wants"], (u["after"], u["wants"]))
 check("E4 it has a memory ceiling and idle priority", sc.get("MemoryMax") and sc.get("Nice") == "19", sc)
 t = ref["timer"]; tc = t["timerConfig"]
@@ -157,7 +139,7 @@ text = open("scripts/choir-s3-restic").read()
 check("E6 the wrapper script holds no key id or repository string", not re.search(r"AKIA[0-9A-Z]{8}|s3\.amazonaws|s3:[a-z0-9.-]+/[a-z0-9-]+", text.split("set -u", 1)[1]))
 for name, s in systems.items():
     print(f"NOTE {name}: the host alert sweep (go-choir-host-alerts) is {'present' if s['hasAlertSweep'] else 'ABSENT: a failed go-choir-s3-backup-check here is seen by nobody (named residual, station A2 owns a site alert)'}")
-check("E7 the sweep runs where a home is: both homes have it", systems["Node B (home, node-b)"]["hasAlertSweep"] and systems["stand-in Node A (home, node-a)"]["hasAlertSweep"])
+check("E7 the sweep runs on Node B as home", systems["Node B (home, node-b)"]["hasAlertSweep"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:

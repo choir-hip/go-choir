@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Behavioural test for scripts/choir-s3-restic (the wrapper and the probe the
-# go-choir-s3-backup-check unit runs; nix/choir-s3-backup.nix). It drives the
+# go-choir-s3-backup-check unit runs; nix/choir-site-s3-backup.nix). It drives the
 # real script against a fake restic named by CHOIR_S3_RESTIC_BIN and a
 # temporary secrets directory. No nix, no network, no root.
 #
@@ -26,14 +26,23 @@
 #      arguments through unchanged
 #   S6 no value of any of the four files appears in the output of any case, on
 #      stdout or stderr
-#   S7 the wrapper starts restic with forget, prune or rewrite (nothing in the
-#      repository is deleted by this module)
+#   S7 the wrapper starts restic with any verb outside the allowlist (snapshots, check,
+#      ls, stats, cat, find, diff; and --probe), including forget, prune, rewrite, key,
+#      unlock, tag, repair, migrate, copy, init, backup, restore, debug, self-update; or
+#      with a verb that is not the FIRST argument; or with any option that redirects
+#      the repository or the password or the options (-r, --repo, --repository-file,
+#      --password-file, --password-command, --key-hint, -o, --option, --from-*, and a
+#      short cluster holding r or o), in any position, in any spelling (`--repo=x`)
+#   S10 any RESTIC_* or AWS_* variable of the caller (not only the ones the wrapper
+#      knows by name) reaches restic
+#   S11 a credential value with a trailing space is accepted
 #   S9 a repository file that is not exactly one line RESTIC_REPOSITORY=<value> (a bare
 #      string, another name, a repeat, a second line, an empty value, quotes, a carriage
 #      return) is accepted, or its message holds the value
 #   S8 an ambient RESTIC_PASSWORD or AWS_PROFILE of the caller reaches restic
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+command -v timeout >/dev/null 2>&1 || { echo "FAIL: this test needs GNU timeout on PATH (Linux, or the nix dev shell); nothing ran"; exit 1; }
 script="$here/choir-s3-restic"
 fail=0; pass=0
 check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  condition: $2"; fi; }
@@ -176,17 +185,48 @@ check "S4 a hanging restic fails the probe, naming the timeout" '[ $rc != 0 ] &&
 check "S4 and within the timeout plus a small grace, not the 60 s of the fake" '[ $took -lt 20 ]'
 check "S6 the timeout message holds no value" 'no_values'
 
-# S7 nothing is deleted
-for sub in forget prune rewrite; do
-  FAKE_MODE=ok run "$root/s.ok" "$sub" --keep-last 1
-  check "S7 $sub is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "$sub" "$root/out"'
+# S7 an allowlist of verbs, no repository or password options
+for ok in "snapshots --json" "check" "ls latest" "stats --mode raw-data" "cat config" "find foo" "diff a b" "snapshots -c -H host"; do
+  FAKE_MODE=ok run "$root/s.ok" $ok
+  check "S7 allowed: $ok" '[ $rc = 0 ] && grep -qxF "args:$ok" "$root/rec"'
 done
+for verb in forget prune rewrite key unlock tag repair migrate copy init backup restore debug self-update mount dump list generate recover rebuild-index cache version help; do
+  FAKE_MODE=ok run "$root/s.ok" $verb --x
+  check "S7 verb $verb is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "$verb" "$root/out"'
+done
+FAKE_MODE=ok run "$root/s.ok" key remove abc
+check "S7 key remove is refused" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+FAKE_MODE=ok run "$root/s.ok" unlock --remove-all
+check "S7 unlock --remove-all is refused" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
 FAKE_MODE=ok run "$root/s.ok" --repo-x forget
-check "S7 forget anywhere among the arguments is refused" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+check "S7 a first argument that is not an allowed verb is refused, whatever follows" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+FAKE_MODE=ok run "$root/s.ok" -o s3.foo=bar snapshots
+check "S7 a global option before the verb is refused (the verb must come first)" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+for opt in "-r other" "-rother" "--repo other" "--repo=other" "--repository-file f" "--repository-file=f" "--password-file f" "--password-file=f" "--password-command c" "--password-command=c" "--key-hint k" "-o x=y" "-ox=y" "--option x=y" "--option=x=y" "--from-repo r" "--from-repository-file f" "--from-password-file f" "-cr" "-co"; do
+  FAKE_MODE=ok run "$root/s.ok" snapshots $opt
+  check "S7 option '$opt' is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+  check "S6 option '$opt': the refusal echoes no value" 'no_values && ! grep -qF "other" "$root/out"'
+done
 
 # S8 the caller's environment
 RESTIC_PASSWORD=ambientpw AWS_PROFILE=ambientprofile FAKE_MODE=ok run "$root/s.ok" --probe
 check "S8 an ambient RESTIC_PASSWORD or AWS_PROFILE does not reach restic" '[ $rc = 0 ] && grep -qxF "pwenv:" "$root/rec" && grep -qxF "profile:" "$root/rec"'
+
+# S10 any RESTIC_* or AWS_* of the caller is cleared, whatever its name
+cat >"$root/bin/restic-env" <<'ENVFAKE'
+#!/usr/bin/env bash
+env | grep -E '^(RESTIC_|AWS_)' | sed 's/=.*//' | sort >"$FAKE_RECORD"
+ENVFAKE
+chmod +x "$root/bin/restic-env"
+rm -f "$root/rec"
+RESTIC_FROM_PASSWORD_COMMAND=x RESTIC_CACHE_DIR=/tmp/x RESTIC_PACK_SIZE=1 AWS_CA_BUNDLE=/x AWS_ENDPOINT_URL=http://x RESTIC_FROM_KEY_HINT=k \
+  FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.ok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-env" "$script" snapshots >"$root/out" 2>&1
+check "S10 only the variables the wrapper sets reach restic" '[ "$(tr "\n" " " <"$root/rec")" = "AWS_ACCESS_KEY_ID AWS_DEFAULT_REGION AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD_FILE RESTIC_REPOSITORY " ]'
+
+# S11 a trailing space in a value
+new_dir tsp; printf 'AWS_ACCESS_KEY_ID=%s \nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.tsp/s3-credentials"
+FAKE_MODE=ok run "$root/s.tsp" --probe
+check "S11 a trailing space in a credentials value is refused, naming the file and no value" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "s3-credentials" "$root/out" && no_values'
 
 # no arguments
 FAKE_MODE=ok run "$root/s.ok"

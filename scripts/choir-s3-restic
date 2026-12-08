@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The third place's restic wrapper (nix/choir-s3-backup.nix; test:
+# The third place's restic wrapper (nix/choir-site-s3-backup.nix; test:
 # scripts/test-choir-s3-restic.sh). One program for both servers:
 #
 #   choir-s3-restic --probe      prove from THIS server that the S3 repository
@@ -8,9 +8,10 @@
 #   choir-s3-restic <restic args>   run restic against the repository, unchanged
 #
 # It loads the repository, the credentials and the password from the secrets
-# directory and never prints any of them. Nothing here deletes: forget, prune
-# and rewrite are refused (station B1 of docs/definitions/choir-durable-hosts-
-# 2026-12-08.md: nothing in S3 is deleted by this module).
+# directory and never prints any of them. Only read verbs run (an allowlist, below;
+# station B1 of docs/definitions/choir-durable-hosts-2026-12-08.md): no snapshot,
+# pack, index or key in S3 is changed or deleted through this wrapper. Restic's own
+# short-lived lock files are the exception it makes itself.
 #
 # THE FORMAT ASSUMPTION, in one place. The directory is
 # $CHOIR_S3_SECRETS_DIR (the unit sets it to its credentials directory; by hand
@@ -34,8 +35,10 @@
 # string carries the bucket.
 # A missing, unreadable or empty file, or a credentials file that does not
 # parse, fails at once with a message that names the file (and the line number),
-# never a value. Whatever restic itself says is shown with every value of the
-# four files replaced by <redacted>.
+# never a value. Whatever restic itself says is shown with each WHOLE value of
+# the files (the repository string, the key id, the secret, the token, the
+# password) replaced by <redacted>; a part of the repository string (its bucket
+# or host) that restic names alone is not recognised.
 set -u
 dir="${CHOIR_S3_SECRETS_DIR:-/var/lib/go-choir/secrets/s3-backup}"
 restic_bin="${CHOIR_S3_RESTIC_BIN:-restic}"
@@ -45,18 +48,31 @@ die() { echo "choir-s3-restic: $*" >&2; exit "${2:-1}"; }
 
 [ $# -ge 1 ] || die "usage: choir-s3-restic --probe | choir-s3-restic <restic arguments>" 2
 
-# Nothing the caller's environment says about restic or AWS reaches restic.
-unset RESTIC_REPOSITORY RESTIC_REPOSITORY_FILE RESTIC_PASSWORD RESTIC_PASSWORD_FILE \
-  RESTIC_PASSWORD_COMMAND RESTIC_KEY_HINT RESTIC_FROM_REPOSITORY \
-  AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN \
-  AWS_DEFAULT_REGION AWS_REGION AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE
+# Nothing the caller's environment says about restic or AWS reaches restic: every
+# RESTIC_* and AWS_* variable is cleared, whatever its name.
+# (${!PREFIX@} is a builtin expansion: compgen is missing from a bash built without readline)
+for v in "${!RESTIC_@}" "${!AWS_@}"; do unset "$v"; done
 
-# Refuse what deletes, before anything is read.
-for a in "$@"; do
-  case "$a" in
-    forget|prune|rewrite) die "'$a' is refused: this wrapper never deletes from the S3 repository" 3 ;;
+# An allowlist, checked before anything is read. The verb must be the first
+# argument. Only read verbs run: this station and the next need nothing else
+# (backup and restore come with station B2, which widens the list). Nothing that
+# changes or deletes a snapshot, pack, index or key is allowed, and no option
+# that points restic at another repository, password, or option set.
+if [ "$1" != "--probe" ]; then
+  case "$1" in
+    snapshots|check|ls|stats|cat|find|diff) ;;
+    *) die "'$1' is not an allowed restic verb here (allowed first argument: --probe, snapshots, check, ls, stats, cat, find, diff)" 3 ;;
   esac
-done
+  for a in "$@"; do
+    case "$a" in
+      --) die "'--' is refused" 3 ;;
+      -r|-r*|--repo|--repo=*|--repository-file|--repository-file=*|--password-file|--password-file=*|--password-command|--password-command=*|--key-hint|--key-hint=*|--option|--option=*|--from-*|--cacert|--cacert=*|--tls-client-cert|--tls-client-cert=*|--insecure-tls)
+        die "an option that redirects the repository, the password or restic's options is refused" 3 ;;
+      -[!-]*[ro]*) die "a short option cluster holding r or o is refused (it may redirect the repository)" 3 ;;
+      -o*) die "an option that redirects the repository, the password or restic's options is refused" 3 ;;
+    esac
+  done
+fi
 
 need_file() { # name: readable and holding something other than blanks
   local f="$dir/$1"
@@ -101,6 +117,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     \'?*\') val="${val#\'}"; val="${val%\'}" ;;
   esac
   [ -n "$val" ] || die "s3-credentials: line $ln has an empty value"
+  case "$val" in *[[:space:]]) die "s3-credentials: line $ln has trailing white space in its value" ;; esac
   case "$name" in
     AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_DEFAULT_REGION|AWS_REGION) ;;
     *) die "s3-credentials: line $ln names a variable that is not one of the five allowed" ;;

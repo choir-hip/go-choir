@@ -199,7 +199,7 @@ follow_test_output="$(run_classifier "scripts/test-choir-follow-home.sh")"
 assert_contains "$follow_test_output" "deploy_needed=false"
 
 # The S3 repository wrapper (station B1) is read into the host system: host OS only; its tests are tooling.
-s3_output="$(run_classifier "nix/choir-s3-backup.nix" "scripts/choir-s3-restic")"
+s3_output="$(run_classifier "nix/choir-site-s3-backup.nix" "scripts/choir-s3-restic")"
 assert_contains "$s3_output" "deploy_needed=true"
 assert_contains "$s3_output" "deploy_host_os=true"
 assert_contains "$s3_output" "deploy_active_vm_refresh=false"
