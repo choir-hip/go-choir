@@ -527,6 +527,7 @@ assert_contains "$real_frontend" "deploy_active_vm_refresh=true"
   echo 'site' >nix/choir-site.nix
   echo 'seam' >nix/choir-site-seam.nix
   echo 'pins' >nix/choir-site-pins.nix
+  echo 'state ship' >nix/choir-state-ship.nix
   echo 'rules' >nix/site-tunnel-rules.sh
   git add -A
   git_t commit -q -m services-only
@@ -550,7 +551,7 @@ test "$(real_digest hostonly)" = "$(real_digest svconly)" || { echo "guest diges
 test "$(real_digest svconly)" = "$(real_digest svconly2)" || { echo "guest digest moved when a service definition changed" >&2; exit 1; }
 test "$(real_digest svconly2)" != "$(real_digest guestnix)" || { echo "guest digest held still on a guest-imported nix file" >&2; exit 1; }
 test "$(real_digest svconly2)" != "$(real_digest both)" || { echo "guest digest held still on a service plus guest file change" >&2; exit 1; }
-svc_paths=(nix/services/probe.nix nix/service-guest.nix nix/service-images.nix nix/choir-site.nix nix/choir-site-seam.nix nix/choir-site-pins.nix nix/site-tunnel-rules.sh)
+svc_paths=(nix/services/probe.nix nix/service-guest.nix nix/service-images.nix nix/choir-site.nix nix/choir-site-seam.nix nix/choir-site-pins.nix nix/choir-state-ship.nix nix/site-tunnel-rules.sh)
 # digest equal (the real script): no refresh, host OS and a vmctl restart only
 svc_only="$(real_gate svconly "${svc_paths[@]}")"
 assert_contains "$svc_only" "deploy_active_vm_refresh=false"
