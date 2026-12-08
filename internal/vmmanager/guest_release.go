@@ -40,6 +40,8 @@ const (
 	snapshotReasonReleaseOutOfSupport   = "release_out_of_support"
 )
 
+var contentDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 var releaseIDPattern = regexp.MustCompile(`^[0-9a-df-np-sv-z]{32}$`)
 
 // releasePolicy is a release's release.json, built into the guest image.
@@ -343,6 +345,9 @@ func (m *Manager) ReleaseContentKey(id string) string {
 	rel, err := m.releaseByID(id)
 	if err != nil {
 		return ""
+	}
+	if !contentDigestPattern.MatchString(rel.Policy.ContentDigest) {
+		return "" // absent or malformed: unknown, never a key
 	}
 	return rel.Policy.ContentDigest
 }

@@ -219,3 +219,4 @@ internal/vmrecords
 internal/vocabmigrate
 internal/workitem
 internal/yaegikernel
+cmd/choir-tool

@@ -43,7 +43,10 @@ if ! git rev-parse --verify --quiet "$rev^{tree}" >/dev/null; then
 	exit 1
 fi
 
-guest_commands="./cmd/autoputer ./cmd/desk-worker ./cmd/choir-updater ./cmd/capsule-broker ./cmd/choir-receipt-signer ./cmd/choir-delegate"
+# Every command the guest installs (scripts/check-guest-floor-paths --content derives the
+# list from nix/autoputer-vm.nix and fails when this line lacks one; choir-tool runs in the
+# guest as the idle-eviction timer).
+guest_commands="./cmd/autoputer ./cmd/desk-worker ./cmd/choir-updater ./cmd/capsule-broker ./cmd/choir-receipt-signer ./cmd/choir-delegate ./cmd/choir-tool"
 
 if [ -n "${GUEST_DIGEST_DIRS:-}" ]; then
 	dirs=$GUEST_DIGEST_DIRS
