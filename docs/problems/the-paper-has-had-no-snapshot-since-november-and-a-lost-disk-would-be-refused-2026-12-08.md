@@ -169,14 +169,20 @@ one untried hop (site to home).
   is about 40 minutes at 82 GiB before the tail replay; the network between the
   host and a guest is not in that number. The boot's deadline for it is now
   the snapshot's size over 20 MiB/s above 30 minutes (100 minutes at 82 GiB,
-  `snapshot.RestoreDeadline`), under the host's 90 minute boot window only
-  because the guest answers `/health` 503 "replaying" with a progress that
-  advances during the restore (the host extends the window while progress
-  moves and fails a stall of 25 minutes, `VM_REPLAY_STALL_TIMEOUT=1500s`,
-  `nix/choir-home.nix`); before this the server did not listen during the
-  restore and the host's 90 minute window (20 s in the code's default) was the
-  limit. The in-place rematerialize (ten minutes) refuses a snapshot over
-  about 4.7 GiB. The drill: restore a copy of the paper's snapshot on d@e's
+  `snapshot.RestoreDeadline`), longer than the host's 90 minute boot window
+  (`nix/choir-home.nix:1410`; the code's default is 20 s,
+  `internal/vmmanager/manager.go:534`) because the host extends the window
+  while the guest reports progress: `waitForGuestReady` compares
+  `ReplaySequence` and `ReplayProgress` of the 503 "replaying" answer, resets
+  its stall clock on a change and fails only a replay unchanged for
+  `ReplayStallTimeout` (25 minutes, `nix/choir-home.nix:1422`). Before this
+  change the server did not listen during the restore, so the host saw
+  connection refused and only the boot window applied; the guest now answers
+  with a gate whose `progress` advances with real work (tape events scanned,
+  chunks written, a heartbeat while the integrity check runs under its own
+  deadline). The in-place rematerialize (ten minutes) refuses a snapshot over
+  about 2.8 GiB. Not proved: that a real host's probe sees the gate through
+  the VM's network path, and any restore of this size. The drill: restore a copy of the paper's snapshot on d@e's
   account at boot, timed, with the host's readiness probe watching.
 
 Fixes owed, in order: the host alerts when a computer's newest root is

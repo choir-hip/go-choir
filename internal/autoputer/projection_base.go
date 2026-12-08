@@ -177,7 +177,16 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 			defer end()
 		}
 	}
-	candidates, err := snapshot.Scan(ctx, events, computerID, nil)
+	// The scan reads the tape from sequence zero (16.6 million events on the
+	// paper): a step of progress for each 1,024 events, so the gate shows work.
+	var scanned int64
+	candidates, err := snapshot.Scan(ctx, events, computerID, func(computerevent.DurableEvent) bool {
+		scanned++
+		if restoreProgress != nil && scanned%1024 == 0 {
+			restoreProgress(snapshot.RestoreProgress{Phase: "scan", Done: scanned})
+		}
+		return false
+	})
 	if err != nil {
 		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, err.Error(), 0)
 	}

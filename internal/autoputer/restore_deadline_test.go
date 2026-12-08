@@ -3,6 +3,9 @@ package autoputer
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 )
@@ -30,11 +34,11 @@ import (
 func TestRearmBootstrapGivesTheLaterStepsAFreshBudgetOnlyAfterALongStep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute) // what was left
 	defer cancel()
-	same, _ := rearmBootstrap(ctx, cancel, time.Minute)
+	same, _ := rearmBootstrap(context.Background(), ctx, cancel, time.Minute)
 	if same != ctx {
 		t.Fatal("a short step replaced the bootstrap's context")
 	}
-	fresh, freshCancel := rearmBootstrap(ctx, cancel, 80*time.Minute)
+	fresh, freshCancel := rearmBootstrap(context.Background(), ctx, cancel, 80*time.Minute)
 	defer freshCancel()
 	if fresh == ctx {
 		t.Fatal("a long step left the later steps the bootstrap's spent budget")
@@ -48,11 +52,8 @@ func TestRearmBootstrapGivesTheLaterStepsAFreshBudgetOnlyAfterALongStep(t *testi
 	}
 }
 
-func TestTheRestoreGateNamesItsPhaseAndAdvances(t *testing.T) {
-	prev := splitGateTickEvery
-	splitGateTickEvery = 20 * time.Millisecond
-	t.Cleanup(func() { splitGateTickEvery = prev })
-	g, err := startGate("127.0.0.1:0", restoreGatePhase)
+func TestTheRestoreGateNamesItsPhase(t *testing.T) {
+	g, err := startGate("127.0.0.1:0", restoreGatePhase, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,15 +62,16 @@ func TestTheRestoreGateNamesItsPhaseAndAdvances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("the gate answered %d", resp.StatusCode)
+	defer resp.Body.Close()
+	var body struct {
+		Status, Phase string
+		Sequence      int
 	}
-	_, p1 := probeSplitGate(t, g.tcp.Addr().String())
-	time.Sleep(100 * time.Millisecond)
-	_, p2 := probeSplitGate(t, g.tcp.Addr().String())
-	if p1.Status != "replaying" || p2.Progress <= p1.Progress {
-		t.Fatalf("the gate did not advance: %+v then %+v", p1, p2)
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || body.Status != "replaying" || body.Phase != "snapshot_restore" || body.Sequence != 0 {
+		t.Fatalf("the gate answered %d %+v", resp.StatusCode, body)
 	}
 }
 
@@ -140,5 +142,84 @@ func TestABootRestorePastItsDeadlineLeavesNoStateFile(t *testing.T) {
 	}
 	if _, statErr := os.Stat(choirstore.StateDBPath(storePath)); statErr == nil {
 		t.Fatal("a restore past its deadline left a state file")
+	}
+}
+
+// The gate's progress is real: it does not advance on its own, only when the
+// restore reports a step, so a stuck restore stops advancing for the host.
+func TestTheRestoreGateAdvancesOnlyWhenTheRestoreDoes(t *testing.T) {
+	prev := splitGateTickEvery
+	splitGateTickEvery = 10 * time.Millisecond
+	t.Cleanup(func() { splitGateTickEvery = prev })
+	g, err := startGate("127.0.0.1:0", restoreGatePhase, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.close()
+	addr := g.tcp.Addr().String()
+	_, p1 := probeSplitGate(t, addr)
+	time.Sleep(150 * time.Millisecond)
+	_, p2 := probeSplitGate(t, addr)
+	if p2.Progress != p1.Progress {
+		t.Fatalf("the gate advanced by itself: %d then %d", p1.Progress, p2.Progress)
+	}
+	g.bump()
+	_, p3 := probeSplitGate(t, addr)
+	if p3.Progress != p1.Progress+1 {
+		t.Fatalf("a reported step moved progress from %d to %d", p1.Progress, p3.Progress)
+	}
+}
+
+// The gate's socket is the server's: Start takes it by SetListenerSource, with
+// no unbound moment, whether the boot goes on or serves a refusal.
+func TestTheServerStartAdoptsTheRestoreGateSocket(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
+	_ = ln.Close()
+	t.Setenv("SERVER_HOST", "127.0.0.1")
+	s := server.NewServer("autoputer-test", port)
+	sink, _ := beginRestoreGate(s)()
+	if sink == nil {
+		t.Fatal("the gate could not bind a free port")
+	}
+	addr := s.ListenAddress()
+	if status, p := probeSplitGate(t, addr); status != http.StatusServiceUnavailable || p.Status != "replaying" {
+		t.Fatalf("the gate answered %d %+v", status, p)
+	}
+	// A refusal server (the failure path) and a normal start both call Start.
+	s.SetHealthHandler(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	go s.Start()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp, err := http.Get("http://" + addr + "/health")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server never answered on the gate's address: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.Shutdown()
+}
+
+func TestTheBootRestoreReportsDownloadAndVerify(t *testing.T) {
+	storePath, url, finish := restoreFixture(t)
+	defer finish()
+	phases := map[string]int{}
+	begin := func() (func(snapshot.RestoreProgress), func()) {
+		return func(p snapshot.RestoreProgress) { phases[p.Phase]++ }, nil
+	}
+	if _, _, err := materializeProjectionBaseIfNeeded(context.Background(), storePath, "computer-restore", url, testCapability, nil, withRestoreGate(begin)); err != nil {
+		t.Fatal(err)
+	}
+	if phases["download"] == 0 || phases["verify"] == 0 {
+		t.Fatalf("phases reported: %v", phases)
 	}
 }

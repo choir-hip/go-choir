@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/filecas"
+	"github.com/yusefmosiah/go-choir/internal/recoveryplan"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 )
@@ -280,20 +282,36 @@ func TestAStoreOverOneGiBCrossesTheLockBytePageAndRestoresByteIdentical(t *testi
 
 // The in-place rematerialize is one ten-minute request: it refuses, before any
 // download and with the size and the estimate, a snapshot it cannot install in
-// what the request leaves; it never runs one under a scaled deadline.
+// what the request leaves, with the safety factor; it never runs one under a
+// scaled deadline. Its callers (Rematerialize, ReplayCompleteness) stage in a
+// disposable workspace, so a refusal is a 409 and the live store is untouched.
 func TestInPlaceRematerializeRefusesASnapshotItsRequestCannotHold(t *testing.T) {
 	const gib = int64(1) << 30
 	if d, err := inPlaceInstallBudget(gib); err != nil || d != inPlaceInstallAllowance {
 		t.Fatalf("a 1 GiB snapshot: %s, %v", d, err)
 	}
-	_, err := inPlaceInstallBudget(82 * gib)
+	if _, err := inPlaceInstallBudget(5 * gib / 2); err != nil { // 2.5 GiB: 128 s x 1.7 = 3m37s
+		t.Fatalf("a 2.5 GiB snapshot is inside the allowance with the factor: %v", err)
+	}
+	// 4 GiB would have passed without the factor (205 s) and does not with it.
+	_, err := inPlaceInstallBudget(4 * gib)
+	if !errors.Is(err, snapshot.ErrRestoreTooLarge) {
+		t.Fatalf("a 4 GiB snapshot: %v, want ErrRestoreTooLarge", err)
+	}
+	_, err = inPlaceInstallBudget(82 * gib)
 	if !errors.Is(err, snapshot.ErrRestoreTooLarge) {
 		t.Fatalf("an 82 GiB snapshot: %v, want ErrRestoreTooLarge", err)
 	}
-	for _, want := range []string{"88046829568-byte", "rebuild it at boot"} {
+	for _, want := range []string{"88046829568-byte", "rebuild it at boot", "safety factor"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q does not say %q", err, want)
 		}
+	}
+	// As the staged install reports it: a conflict the operator reads, not a
+	// server error to retry.
+	wrapped := fmt.Errorf("%w: install snapshot: %w", recoveryplan.ErrBaseRefused, err)
+	if got := rematerializeRefusalStatus(wrapped); got != 409 || !errors.Is(wrapped, snapshot.ErrRestoreTooLarge) {
+		t.Fatalf("status %d, ErrRestoreTooLarge visible %v", got, errors.Is(wrapped, snapshot.ErrRestoreTooLarge))
 	}
 	if inPlaceInstallAllowance != 4*time.Minute {
 		t.Errorf("the allowance is %s, want the request minus the replay bound and two minutes (4m)", inPlaceInstallAllowance)

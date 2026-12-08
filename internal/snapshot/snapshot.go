@@ -129,13 +129,50 @@ const (
 )
 
 // RestoreDeadline is the time a restore of a size-byte state file may take.
+// size is the record's PlaintextSize, which restoreOne has checked equals the
+// manifest entry's and (for a version 2 record) page size times page count, the
+// geometry the page digest covers; the record itself is sealed under the
+// computer's key. The size is clamped before the multiply so no size can
+// overflow the arithmetic.
 func RestoreDeadline(size int64) time.Duration {
-	if size < 0 {
-		size = 0
-	}
+	size = min(max(size, 0), restoreCeilingBytes)
 	d := RestoreDeadlineFloor + time.Duration(size/RestoreAssumedRate)*time.Second
 	return min(d, RestoreDeadlineCeiling)
 }
+
+// restoreCeilingBytes is the size at which the deadline reaches its ceiling.
+const restoreCeilingBytes = int64(RestoreDeadlineCeiling-RestoreDeadlineFloor) / int64(time.Second) * RestoreAssumedRate
+
+// RestoreVerifyRate is the rate the integrity check of the restored file is
+// given: 25 MiB/s against the 76 MB/s PRAGMA quick_check measured on a 1.3 GB
+// store (2026-12-08), a safety factor of 3. RestoreVerifyFloor is its fixed
+// allowance. The check has its own deadline, RestoreVerifyDeadline(size), and
+// reports a heartbeat only while it runs inside it, so a hung check stops
+// advancing the host's liveness and ends at that deadline: at 82 GiB it is
+// 10 m + 56 m, at 200 GiB 10 m + 2 h 16 m.
+const (
+	RestoreVerifyRate  = 25 << 20
+	RestoreVerifyFloor = 10 * time.Minute
+)
+
+// RestoreVerifyDeadline is the time the integrity check of a size-byte file may take.
+func RestoreVerifyDeadline(size int64) time.Duration {
+	size = min(max(size, 0), restoreCeilingBytes)
+	return min(RestoreVerifyFloor+time.Duration(size/RestoreVerifyRate)*time.Second, RestoreDeadlineCeiling)
+}
+
+// RestoreStepTimeout bounds each remote step of a restore that is not a
+// download of a whole chunk set: the record fetch, the held-chunks probe and
+// each chunk GET. A host that accepts a request and never answers ends the
+// restore here, not at the deadline of the whole.
+const RestoreStepTimeout = 5 * time.Minute
+
+// The restore reads these as variables so a test can shorten them.
+var (
+	restoreStepTimeout = RestoreStepTimeout
+	restoreCeiling     = RestoreDeadlineCeiling
+	verifyDeadlineFor  = RestoreVerifyDeadline
+)
 
 // ErrRestoreDeadline means a restore ran past RestoreDeadline (or the budget
 // RestoreConfig.Budget gave it). The staging file is removed and no state file
@@ -1395,12 +1432,22 @@ type RestoreConfig struct {
 
 // RestoreProgress is one report of a restore in progress.
 type RestoreProgress struct {
-	Phase      string // "download", "verify"
+	// Phase is "scan" (Done events seen), "download" (Done bytes written),
+	// "verify" (the check began) or "verify-beat" (the check is still running,
+	// inside its own deadline). Every report is real work done: nothing
+	// reports on a timer while the work it names has stopped.
+	Phase      string
 	Done, Size int64
 }
 
+// report logs a report and passes it on.
 func (c RestoreConfig) report(p RestoreProgress) {
-	log.Printf("snapshot: restore %s: %d of %d bytes", p.Phase, p.Done, p.Size)
+	log.Printf("snapshot: restore %s: %d of %d", p.Phase, p.Done, p.Size)
+	c.notify(p)
+}
+
+// notify passes a report on without logging it (one per chunk).
+func (c RestoreConfig) notify(p RestoreProgress) {
 	if c.Progress != nil {
 		c.Progress(p)
 	}
@@ -1437,6 +1484,11 @@ func Install(ctx context.Context, cfg RestoreConfig, candidates []Candidate) (Re
 	if len(candidates) == 0 {
 		return Record{}, ErrNoSnapshot
 	}
+	// One ceiling around every candidate: the per-candidate deadline scales with
+	// its size, but however many candidates are tried the whole is bounded.
+	var stopCeiling context.CancelFunc
+	ctx, stopCeiling = context.WithTimeoutCause(ctx, restoreCeiling, fmt.Errorf("%w: the %s ceiling over every candidate", ErrRestoreDeadline, restoreCeiling))
+	defer stopCeiling()
 	var failures []error
 	began := time.Now()
 	for i := len(candidates) - 1; i >= 0; i-- {
@@ -1449,9 +1501,12 @@ func Install(ctx context.Context, cfg RestoreConfig, candidates []Candidate) (Re
 			return record, nil
 		}
 		if ctx.Err() != nil {
+			if c := context.Cause(ctx); errors.Is(c, ErrRestoreDeadline) {
+				return Record{}, c
+			}
 			return Record{}, ctx.Err()
 		}
-		if errors.Is(err, ErrRestoreDeadline) {
+		if errors.Is(err, ErrRestoreDeadline) || errors.Is(err, ErrRestoreTooLarge) {
 			return Record{}, fmt.Errorf("snapshot event %s (sequence %d): %w", candidates[i].EventID, candidates[i].Sequence, err)
 		}
 		failures = append(failures, fmt.Errorf("snapshot event %s (sequence %d): %w", candidates[i].EventID, candidates[i].Sequence, err))
@@ -1554,7 +1609,9 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 			}
 		}
 	}()
-	envelope, err := cfg.Source.FetchPayload(ctx, cfg.ComputerID, f.Digest)
+	fetchCtx, stopFetch := context.WithTimeout(ctx, restoreStepTimeout)
+	envelope, err := cfg.Source.FetchPayload(fetchCtx, cfg.ComputerID, f.Digest)
+	stopFetch()
 	if err != nil {
 		return Record{}, fmt.Errorf("fetch record: %w", err)
 	}
@@ -1621,7 +1678,10 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 
 	// A snapshot the host has pruned fails here, before a chunk is downloaded:
 	// the restore tries the next older one, which may be a root the host keeps.
-	if err := probeChunksBatch(ctx, cfg.Chunks, recordChunkDigests(record)); err != nil {
+	probeCtx, stopProbe := context.WithTimeout(ctx, restoreStepTimeout)
+	err = probeChunksBatch(probeCtx, cfg.Chunks, recordChunkDigests(record))
+	stopProbe()
+	if err != nil {
 		return Record{}, err
 	}
 
@@ -1675,7 +1735,8 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 	}
 	if cfg.Verify != nil {
 		cfg.report(RestoreProgress{Phase: "verify", Done: entry.Size, Size: entry.Size})
-		if err := cfg.Verify(ctx, record, tempPath); err != nil {
+		verifyErr := verifyWithHeartbeat(ctx, cfg, record, tempPath, entry.Size)
+		if err := verifyErr; err != nil {
 			return Record{}, fmt.Errorf("verify: %w", err)
 		}
 	}
@@ -1798,7 +1859,9 @@ func assemble(ctx context.Context, cfg RestoreConfig, dek []byte, chunks []strin
 			lastReport = time.Now()
 			cfg.report(RestoreProgress{Phase: "download", Done: written, Size: size})
 		}
-		sealed, err := cfg.Chunks.GetChunk(ctx, digest)
+		stepCtx, stopStep := context.WithTimeout(ctx, restoreStepTimeout)
+		sealed, err := cfg.Chunks.GetChunk(stepCtx, digest)
+		stopStep()
 		if err != nil {
 			return fmt.Errorf("fetch chunk %s: %w", digest, err)
 		}
@@ -1822,6 +1885,7 @@ func assemble(ctx context.Context, cfg RestoreConfig, dek []byte, chunks []strin
 		if err != nil {
 			return fmt.Errorf("write %s: %w", w.Name(), err)
 		}
+		cfg.notify(RestoreProgress{Phase: "download", Done: written, Size: size})
 	}
 	if written != size {
 		return fmt.Errorf("restored %d bytes, the manifest has %d", written, size)
@@ -1869,4 +1933,41 @@ func installPartitions(ctx context.Context, cfg RestoreConfig, dek []byte, parts
 		_ = d.Close()
 	}
 	return nil
+}
+
+// verifyHeartbeatEvery paces the verify heartbeat (a var for tests).
+var verifyHeartbeatEvery = 5 * time.Second
+
+// verifyWithHeartbeat runs cfg.Verify under RestoreVerifyDeadline(size) and
+// reports a "verify-beat" every verifyHeartbeatEvery for as long as the check
+// runs inside that deadline and not a moment longer: the beat is tied to the
+// check being alive, so a check that hangs stops the host's liveness and ends
+// at its deadline.
+func verifyWithHeartbeat(ctx context.Context, cfg RestoreConfig, record Record, path string, size int64) error {
+	vctx, stop := context.WithTimeout(ctx, verifyDeadlineFor(size))
+	defer stop()
+	done := make(chan struct{})
+	beats := make(chan struct{})
+	go func() {
+		defer close(beats)
+		t := time.NewTicker(verifyHeartbeatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-vctx.Done():
+				return
+			case <-t.C:
+				cfg.notify(RestoreProgress{Phase: "verify-beat", Done: size, Size: size})
+			}
+		}
+	}()
+	err := cfg.Verify(vctx, record, path)
+	close(done)
+	<-beats
+	if err != nil && vctx.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("the integrity check ran past its %s deadline: %w", verifyDeadlineFor(size), err)
+	}
+	return err
 }

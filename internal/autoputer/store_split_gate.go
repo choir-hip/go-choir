@@ -58,11 +58,14 @@ type splitGate struct {
 
 // startSplitGate binds addr and serves the gate on it for the store split.
 func startSplitGate(addr string) (*splitGate, error) {
-	return startGate(addr, "store_header_body_split")
+	return startGate(addr, "store_header_body_split", true)
 }
 
 // startGate binds addr and serves the gate on it, naming phase in its answers.
-func startGate(addr, phase string) (*splitGate, error) {
+// selfTick makes the gate advance its progress on a timer (the split, whose
+// single long statements have no row count); a gate without it advances only
+// when the work reports (bump), so a stuck piece of work is seen by the host.
+func startGate(addr, phase string, selfTick bool) (*splitGate, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
@@ -85,7 +88,9 @@ func startGate(addr, phase string) (*splitGate, error) {
 		defer close(g.served)
 		_ = g.srv.Serve(&splitGateListener{g: g})
 	}()
-	go g.ticker()
+	if selfTick {
+		go g.ticker()
+	}
 	log.Printf("autoputer: store split gate listening on %s", tcp.Addr())
 	return g, nil
 }
@@ -116,6 +121,10 @@ func (g *splitGate) setRows(n uint64) {
 		}
 	}
 }
+
+// bump records one real step of work (a chunk written, a heartbeat of a check
+// that is running, a page of the tape read).
+func (g *splitGate) bump() { g.rows.Add(1) }
 
 // progress is the liveness counter the host and the updater read.
 func (g *splitGate) progress() uint64 { return g.rows.Load() + g.tick.Load() }
@@ -266,23 +275,32 @@ const restoreGatePhase = "snapshot_restore"
 
 // beginRestoreGate holds the guest listen address while the computer's disk is
 // rebuilt from a snapshot, as the split does for its migration: the host reads
-// 503 "replaying" with a progress that advances (a tick every few seconds and
-// the MiB restored), so a restore of an 82 GiB store, which the host's 90
-// minute boot window and 25 minute stall window would otherwise kill at its
-// first silent hour (connection refused: the server is not listening during
-// bootstrap), is alive to it. The gate keeps ticking until the server takes
-// its socket at Start (the steps between are bounded by the bootstrap budget).
-// It returns the progress sink and the function that ends the use of the gate;
-// when the address cannot be bound the restore runs without one, as the split
-// does.
+// 503 "replaying" with `progress` advancing, so a restore of an 82 GiB store is
+// alive to it. The host's readiness loop (internal/vmmanager waitForGuestReady)
+// resets its stall clock when ReplaySequence or ReplayProgress changes and,
+// while it does, waits past BootReadyTimeout; this gate holds the sequence at 0
+// and advances `progress`. Before this the server was not listening during the
+// restore and the host's BootReadyTimeout (90 minutes deployed, 20 s in the
+// code's default) was the limit.
+//
+// The progress is REAL, not a timer: one step for each page of tape events
+// scanned, each chunk written, and each heartbeat of the integrity check while
+// it runs inside its own deadline (snapshot.verifyWithHeartbeat). A restore
+// that hangs stops advancing, and the host's stall rule
+// (VM_REPLAY_STALL_TIMEOUT, 25 minutes deployed) ends the boot. The gate is
+// never closed on a failure: the process serves the typed refusal through
+// server.Start, which takes the gate's socket (SetListenerSource), or exits
+// and releases it; closing it would leave the refusal server unable to bind.
+// It returns the progress sink; when the address cannot be bound the restore
+// runs without one, as the split does.
 func beginRestoreGate(s *server.Server) func() (func(snapshot.RestoreProgress), func()) {
 	return func() (func(snapshot.RestoreProgress), func()) {
-		gate, err := startGate(s.ListenAddress(), restoreGatePhase)
+		gate, err := startGate(s.ListenAddress(), restoreGatePhase, false)
 		if err != nil {
 			log.Printf("autoputer: restore gate: %v (the restore runs without one)", err)
 			return nil, nil
 		}
 		s.SetListenerSource(gate.handoff)
-		return func(p snapshot.RestoreProgress) { gate.setRows(uint64(p.Done >> 20)) }, nil
+		return func(p snapshot.RestoreProgress) { gate.bump() }, nil
 	}
 }

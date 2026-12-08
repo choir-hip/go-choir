@@ -56,12 +56,12 @@ const bootstrapBudget = 30 * time.Minute
 // install of a large snapshot): the later steps (escrow, genesis, replay) were
 // budgeted for a bootstrap that did not include it. A step that took less
 // leaves the context as it was.
-func rearmBootstrap(ctx context.Context, cancel context.CancelFunc, took time.Duration) (context.Context, context.CancelFunc) {
+func rearmBootstrap(parent, ctx context.Context, cancel context.CancelFunc, took time.Duration) (context.Context, context.CancelFunc) {
 	if took <= bootstrapBudget/4 {
 		return ctx, cancel
 	}
 	cancel()
-	fresh, freshCancel := context.WithTimeout(context.Background(), bootstrapBudget)
+	fresh, freshCancel := context.WithTimeout(parent, bootstrapBudget)
 	log.Printf("autoputer: the bootstrap's own %s budget starts again after a step of %s", bootstrapBudget, took.Round(time.Second))
 	return fresh, freshCancel
 }
@@ -355,7 +355,11 @@ func Run() {
 		platformURL := strings.TrimSpace(os.Getenv("CHOIR_PLATFORM_URL"))
 		restartHandoffPath := strings.TrimSpace(os.Getenv("CHOIR_RESTART_CREDENTIAL_HANDOFF"))
 		recoveryHandoffPath := strings.TrimSpace(os.Getenv("CHOIR_REVOCATION_CREDENTIAL_HANDOFF"))
-		bootstrapCtx, cancel := context.WithTimeout(context.Background(), bootstrapBudget)
+		// bootRoot is the parent of every bootstrap context: the server's
+		// graceful stop cancels it, so a restore in progress is not orphaned.
+		bootRoot, stopBootRoot := context.WithCancel(context.Background())
+		s.AddShutdownHook(func(context.Context) { stopBootRoot() })
+		bootstrapCtx, cancel := context.WithTimeout(bootRoot, bootstrapBudget)
 		var credentials *selfdev.GuestCredentials
 		var restoredPath string
 		var err error
@@ -451,13 +455,14 @@ func Run() {
 				}
 			}
 		}
-		// The install of a snapshot has its own deadline, from the snapshot's
-		// size (snapshot.RestoreDeadline), so it runs on a context that does
-		// not carry the bootstrap's 30 minutes; whatever it takes, the steps
-		// after it get a fresh budget (rearmBootstrap).
+		// The install of a snapshot has its own deadlines (snapshot.Install: the
+		// snapshot's own from its size, and one ceiling over every candidate),
+		// so it runs on bootRoot, which does not carry the bootstrap's 30
+		// minutes but does carry a shutdown; whatever it takes, the steps after
+		// it get a fresh budget (rearmBootstrap).
 		restoreStarted := time.Now()
-		recoveryPlan, materialized, baseErr := materializeProjectionBaseIfNeeded(context.WithoutCancel(bootstrapCtx), rtCfg.StorePath, computerID, platformURL, credentials.Capability, db, withRestoreGate(beginRestoreGate(s)))
-		bootstrapCtx, cancel = rearmBootstrap(bootstrapCtx, cancel, time.Since(restoreStarted))
+		recoveryPlan, materialized, baseErr := materializeProjectionBaseIfNeeded(bootRoot, rtCfg.StorePath, computerID, platformURL, credentials.Capability, db, withRestoreGate(beginRestoreGate(s)))
+		bootstrapCtx, cancel = rearmBootstrap(bootRoot, bootstrapCtx, cancel, time.Since(restoreStarted))
 		if baseErr != nil {
 			cancel()
 			// Typed refusal surface: the planner refused to proceed. The host

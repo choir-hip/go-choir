@@ -168,7 +168,7 @@ func (rt *Runtime) openStagedStore(ctx context.Context, tape restoreTape, stagin
 		PartitionDir: choirstore.TelemetryPartitionDir(marker),
 	}, plan.candidates)
 	if err != nil {
-		return nil, snapshot.Record{}, fmt.Errorf("%w: install snapshot: %v", recoveryplan.ErrBaseRefused, err)
+		return nil, snapshot.Record{}, fmt.Errorf("%w: install snapshot: %w", recoveryplan.ErrBaseRefused, err)
 	}
 	staged, err := choirstore.Open(marker)
 	if err != nil {
@@ -391,19 +391,31 @@ func quickCheckSnapshot(ctx context.Context, db *sql.DB) error {
 // flip and margin.
 const inPlaceInstallAllowance = restoreRequestBudget - snapshotReplayBound - 2*time.Minute
 
+// inPlaceSafetyFactor multiplies the estimate: snapshot.RestoreAssumedRate
+// already holds a factor of 1.7 against the measured 36 MB/s for the
+// network and a loaded host, which is not a bound; a snapshot is refused
+// unless it fits the allowance with that much again to spare (about 2.8 GiB).
+const inPlaceSafetyFactor = 1.7
+
 // inPlaceInstallBudget is the rematerialize's choice for a large store: it
 // REFUSES, before anything is downloaded, a snapshot that cannot be installed
-// in the allowance at snapshot.RestoreAssumedRate, rather than running it
-// under a scaled deadline. The request is one blocking ten-minute call whose
-// staged workspace the flip replaces; a restore that outlasts it would be cut
-// off mid-install with the request already abandoned. The refusal names the
-// size and the estimate; the rebuild of a store this size is the boot's (a
-// lost disk), whose restore has a deadline scaled to the snapshot and a
-// liveness gate for the host.
+// in the allowance with the safety factor, rather than running it under a
+// scaled deadline. The request is one blocking ten-minute call; a restore
+// that outlasted it would be cut off mid-install with the request already
+// abandoned. The refusal (ErrRestoreTooLarge inside recoveryplan.ErrBaseRefused:
+// a 409 with the reason) names the size and the estimate. Its callers are
+// Runtime.Rematerialize (internal/agentcore/rematerialize.go: removes its
+// staging root and returns the error; the live store is untouched until the
+// flip) and Runtime.ReplayCompleteness (replay_completeness.go: a read-only
+// diagnostic over a disposable workspace); neither has touched the live
+// computer when this refuses, and Install stops at it rather than trying an
+// older snapshot. The rebuild of a store this size is the boot's (a lost
+// disk), whose restore has a deadline scaled to the snapshot and a liveness
+// gate for the host.
 func inPlaceInstallBudget(size int64) (time.Duration, error) {
-	estimate := time.Duration(size/snapshot.RestoreAssumedRate) * time.Second
+	estimate := time.Duration(float64(size/snapshot.RestoreAssumedRate)*inPlaceSafetyFactor) * time.Second
 	if estimate > inPlaceInstallAllowance {
-		return 0, fmt.Errorf("%w: a %d-byte snapshot needs an estimated %s to install (at %d MiB/s), the in-place rematerialize request leaves %s; rebuild it at boot", snapshot.ErrRestoreTooLarge, size, estimate.Round(time.Second), snapshot.RestoreAssumedRate>>20, inPlaceInstallAllowance)
+		return 0, fmt.Errorf("%w: a %d-byte snapshot needs an estimated %s to install (at %d MiB/s with a safety factor of %.1f), the in-place rematerialize request leaves %s; rebuild it at boot", snapshot.ErrRestoreTooLarge, size, estimate.Round(time.Second), snapshot.RestoreAssumedRate>>20, inPlaceSafetyFactor, inPlaceInstallAllowance)
 	}
 	return inPlaceInstallAllowance, nil
 }
