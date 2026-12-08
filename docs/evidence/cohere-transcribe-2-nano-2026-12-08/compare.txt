@@ -1,0 +1,11 @@
+# compare (word disagreement and start-time difference against parakeet.cpp 110m q8, 6 threads), Mac M1, 2026-12-08
+## upfirst
+reference upfirst.parakeet-110m-q8.t6.json: 2841 words
+upfirst.cohere-q4_k.t6.json: words 2829 disagree 0.052 (sub 77 ins 30 del 42) matched 2722 start-delta s median 0.10 p90 0.22 p99 0.34
+upfirst.cohere-q5_k.t6.json: words 2837 disagree 0.048 (sub 71 ins 30 del 34) matched 2736 start-delta s median 0.10 p90 0.22 p99 0.34
+upfirst.cohere-q8_0.t6.json: words 2829 disagree 0.052 (sub 76 ins 30 del 42) matched 2723 start-delta s median 0.10 p90 0.23 p99 0.34
+## planetmoney
+reference planetmoney.parakeet-110m-q8.t6.json: 5145 words
+planetmoney.cohere-q4_k.t6.json: words 5233 disagree 0.081 (sub 116 ins 194 del 106) matched 4923 start-delta s median 0.11 p90 0.23 p99 0.35
+planetmoney.cohere-q5_k.t6.json: words 5231 disagree 0.081 (sub 118 ins 193 del 107) matched 4920 start-delta s median 0.11 p90 0.23 p99 0.35
+planetmoney.cohere-q8_0.t6.json: words 5232 disagree 0.081 (sub 117 ins 193 del 106) matched 4922 start-delta s median 0.11 p90 0.23 p99 0.35
