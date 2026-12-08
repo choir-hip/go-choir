@@ -241,7 +241,7 @@ func TestTheRestoreProbeKeepsEarlierBatchesAnswersWhenALaterBatchFails(t *testin
 		func(d []string) (map[string]bool, error) { m := allOf(d); delete(m, d[3]); return m, nil },
 		func([]string) (map[string]bool, error) { return nil, boom },
 	}}
-	if err := probeChunksBatch(context.Background(), miss, digests); !errors.Is(err, errChunkPruned) {
+	if err := probeChunksBatch(context.Background(), miss, digests, nil); !errors.Is(err, errChunkPruned) {
 		t.Fatalf("a miss in batch 1 then an error: %v, want the root pruned", err)
 	}
 	// all held, an error, all held: unknown, the download decides
@@ -250,7 +250,7 @@ func TestTheRestoreProbeKeepsEarlierBatchesAnswersWhenALaterBatchFails(t *testin
 		func([]string) (map[string]bool, error) { return nil, boom },
 		func(d []string) (map[string]bool, error) { return allOf(d), nil },
 	}}
-	if err := probeChunksBatch(context.Background(), unknown, digests); err != nil || unknown.calls != 3 {
+	if err := probeChunksBatch(context.Background(), unknown, digests, nil); err != nil || unknown.calls != 3 {
 		t.Fatalf("an unanswered batch: %v after %d calls, want nil after 3", err, unknown.calls)
 	}
 	// a cancelled context is an error, not unknown
@@ -259,7 +259,7 @@ func TestTheRestoreProbeKeepsEarlierBatchesAnswersWhenALaterBatchFails(t *testin
 	cancelled := &groupStore{groups: []func([]string) (map[string]bool, error){
 		func([]string) (map[string]bool, error) { return nil, ctx.Err() },
 	}}
-	if err := probeChunksBatch(ctx, cancelled, digests); !errors.Is(err, context.Canceled) {
+	if err := probeChunksBatch(ctx, cancelled, digests, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled context: %v, want the cancellation", err)
 	}
 }

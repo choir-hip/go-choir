@@ -181,7 +181,7 @@ one untried hop (site to home).
   with a gate whose `progress` advances with real work (tape events scanned,
   chunks written, a heartbeat while the integrity check runs under its own
   deadline). The in-place rematerialize (ten minutes) refuses a snapshot over
-  about 2.8 GiB. Not proved: that a real host's probe sees the gate through
+  about 2.8 GiB. A graceful stop (SIGTERM) during a boot restore cancels the restore's context and is reported as a base refusal (`base_unavailable`), not as a stop; the next boot starts the restore again from the beginning (nothing partial is installed). Not proved: that a real host's probe sees the gate through
   the VM's network path, and any restore of this size. The drill: restore a copy of the paper's snapshot on d@e's
   account at boot, timed, with the host's readiness probe watching.
 

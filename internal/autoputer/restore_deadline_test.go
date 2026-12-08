@@ -223,3 +223,28 @@ func TestTheBootRestoreReportsDownloadAndVerify(t *testing.T) {
 		t.Fatalf("phases reported: %v", phases)
 	}
 }
+
+// After the restore returns, the steps up to the server's start do no countable
+// work: the gate ticks, for a bounded time, and not longer.
+func TestTheRestoreGateTicksForABoundedTimeAfterTheRestoreEnds(t *testing.T) {
+	prev := splitGateTickEvery
+	splitGateTickEvery = 10 * time.Millisecond
+	t.Cleanup(func() { splitGateTickEvery = prev })
+	g, err := startGate("127.0.0.1:0", restoreGatePhase, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.close()
+	g.tickFor(200 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	during := g.progress()
+	if during == 0 {
+		t.Fatal("the gate did not tick after the restore")
+	}
+	time.Sleep(300 * time.Millisecond)
+	after := g.progress()
+	time.Sleep(100 * time.Millisecond)
+	if g.progress() != after {
+		t.Fatal("the gate is still ticking past its budget")
+	}
+}

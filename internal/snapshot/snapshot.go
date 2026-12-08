@@ -169,6 +169,8 @@ const RestoreStepTimeout = 5 * time.Minute
 
 // The restore reads these as variables so a test can shorten them.
 var (
+	chunkGetAttempts   = 2 // one retry
+	chunkGetBackoff    = 2 * time.Second
 	restoreStepTimeout = RestoreStepTimeout
 	restoreCeiling     = RestoreDeadlineCeiling
 	verifyDeadlineFor  = RestoreVerifyDeadline
@@ -1433,9 +1435,10 @@ type RestoreConfig struct {
 // RestoreProgress is one report of a restore in progress.
 type RestoreProgress struct {
 	// Phase is "scan" (Done events seen), "download" (Done bytes written),
-	// "verify" (the check began) or "verify-beat" (the check is still running,
-	// inside its own deadline). Every report is real work done: nothing
-	// reports on a timer while the work it names has stopped.
+	// "probe" (a batch of the held-chunks question answered), "retry" (a chunk
+	// GET is being tried again), "verify" (the check began) or "verify-beat"
+	// (the check has not returned and is inside its own deadline: a timer, not
+	// work observed). Every other report is work done.
 	Phase      string
 	Done, Size int64
 }
@@ -1678,9 +1681,10 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 
 	// A snapshot the host has pruned fails here, before a chunk is downloaded:
 	// the restore tries the next older one, which may be a root the host keeps.
-	probeCtx, stopProbe := context.WithTimeout(ctx, restoreStepTimeout)
-	err = probeChunksBatch(probeCtx, cfg.Chunks, recordChunkDigests(record))
-	stopProbe()
+	// One request per filecas.HeldChunksBatch (1,024) digests, one after the
+	// other: 21 requests for the paper's 20,992 chunks, 0.5 s at 25 ms a round
+	// trip. Each has its own step timeout and counts as progress.
+	err = probeChunksBatch(ctx, cfg.Chunks, recordChunkDigests(record), func() { cfg.notify(RestoreProgress{Phase: "probe"}) })
 	if err != nil {
 		return Record{}, err
 	}
@@ -1811,7 +1815,7 @@ var errChunkPruned = errors.New("the host no longer holds a chunk the root names
 // before a miss is "unknown", as a failed per-chunk probe always was: the
 // download decides, and a transient fault does not drop the restore to an
 // older snapshot.
-func probeChunksBatch(ctx context.Context, store ChunkStore, chunks []string) error {
+func probeChunksBatch(ctx context.Context, store ChunkStore, chunks []string, onBatch func()) error {
 	unique := make([]string, 0, len(chunks))
 	seen := make(map[string]struct{}, len(chunks))
 	for _, c := range chunks {
@@ -1825,7 +1829,12 @@ func probeChunksBatch(ctx context.Context, store ChunkStore, chunks []string) er
 			return err
 		}
 		group := unique[start:min(start+filecas.HeldChunksBatch, len(unique))]
-		held, err := store.HoldsChunks(ctx, group)
+		stepCtx, stopStep := context.WithTimeout(ctx, restoreStepTimeout)
+		held, err := store.HoldsChunks(stepCtx, group)
+		stopStep()
+		if onBatch != nil {
+			onBatch()
+		}
 		if err != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return cerr
@@ -1859,9 +1868,27 @@ func assemble(ctx context.Context, cfg RestoreConfig, dek []byte, chunks []strin
 			lastReport = time.Now()
 			cfg.report(RestoreProgress{Phase: "download", Done: written, Size: size})
 		}
-		stepCtx, stopStep := context.WithTimeout(ctx, restoreStepTimeout)
-		sealed, err := cfg.Chunks.GetChunk(stepCtx, digest)
-		stopStep()
+		// One retry of a GET that failed or timed out: a single network stall
+		// must not discard a restore that is nearly done and fall back a
+		// snapshot generation. The retry is progress the host can see.
+		var sealed []byte
+		var err error
+		for attempt := 0; attempt < chunkGetAttempts; attempt++ {
+			if attempt > 0 {
+				cfg.notify(RestoreProgress{Phase: "retry", Done: written, Size: size})
+				select {
+				case <-time.After(chunkGetBackoff):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			stepCtx, stopStep := context.WithTimeout(ctx, restoreStepTimeout)
+			sealed, err = cfg.Chunks.GetChunk(stepCtx, digest)
+			stopStep()
+			if err == nil || ctx.Err() != nil {
+				break
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("fetch chunk %s: %w", digest, err)
 		}
@@ -1939,10 +1966,13 @@ func installPartitions(ctx context.Context, cfg RestoreConfig, dek []byte, parts
 var verifyHeartbeatEvery = 5 * time.Second
 
 // verifyWithHeartbeat runs cfg.Verify under RestoreVerifyDeadline(size) and
-// reports a "verify-beat" every verifyHeartbeatEvery for as long as the check
-// runs inside that deadline and not a moment longer: the beat is tied to the
-// check being alive, so a check that hangs stops the host's liveness and ends
-// at its deadline.
+// reports a "verify-beat" every verifyHeartbeatEvery until the check returns
+// or that deadline passes. The beat is deadline-bounded, NOT tied to the
+// check making progress: the pure-Go SQLite driver (modernc.org/sqlite
+// v1.49.0) offers no progress handler to beat from, so a check that hangs
+// keeps the host's liveness until its own deadline ends it, the worst being
+// RestoreVerifyDeadline: 1 h 6 m at 82 GiB, 2 h 26 m at 200 GiB. The host's
+// 25-minute stall rule does not catch a hung check; the deadline does.
 func verifyWithHeartbeat(ctx context.Context, cfg RestoreConfig, record Record, path string, size int64) error {
 	vctx, stop := context.WithTimeout(ctx, verifyDeadlineFor(size))
 	defer stop()

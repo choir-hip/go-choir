@@ -413,7 +413,9 @@ const inPlaceSafetyFactor = 1.7
 // disk), whose restore has a deadline scaled to the snapshot and a liveness
 // gate for the host.
 func inPlaceInstallBudget(size int64) (time.Duration, error) {
-	estimate := time.Duration(float64(size/snapshot.RestoreAssumedRate)*inPlaceSafetyFactor) * time.Second
+	// Clamped as snapshot.RestoreDeadline is: no claimed size overflows the estimate.
+	clamped := min(max(size, 0), int64(inPlaceInstallAllowance/time.Second)*snapshot.RestoreAssumedRate*8)
+	estimate := time.Duration(float64(clamped/snapshot.RestoreAssumedRate)*inPlaceSafetyFactor) * time.Second
 	if estimate > inPlaceInstallAllowance {
 		return 0, fmt.Errorf("%w: a %d-byte snapshot needs an estimated %s to install (at %d MiB/s with a safety factor of %.1f), the in-place rematerialize request leaves %s; rebuild it at boot", snapshot.ErrRestoreTooLarge, size, estimate.Round(time.Second), snapshot.RestoreAssumedRate>>20, inPlaceSafetyFactor, inPlaceInstallAllowance)
 	}

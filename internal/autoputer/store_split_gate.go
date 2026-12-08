@@ -122,6 +122,34 @@ func (g *splitGate) setRows(n uint64) {
 	}
 }
 
+// tickFor makes the gate advance on a timer for at most d from now: the steps
+// between the end of a restore and the server's start (the store reopen, the
+// key and escrow checks, the runtime's construction) do no work the gate can
+// count. It stops by itself at d, so a boot stuck there is found by the host's
+// stall rule after d, and at the handoff.
+func (g *splitGate) tickFor(d time.Duration) {
+	go func() {
+		t := time.NewTicker(splitGateTickEvery)
+		defer t.Stop()
+		end := time.NewTimer(d)
+		defer end.Stop()
+		for {
+			select {
+			case <-g.stopTick:
+				return
+			case <-end.C:
+				return
+			case <-t.C:
+				g.tickMu.Lock()
+				if !g.stopped {
+					g.tick.Add(1)
+				}
+				g.tickMu.Unlock()
+			}
+		}
+	}()
+}
+
 // bump records one real step of work (a chunk written, a heartbeat of a check
 // that is running, a page of the tape read).
 func (g *splitGate) bump() { g.rows.Add(1) }
@@ -273,6 +301,11 @@ func splitFinalizeHandler(storePath string) http.HandlerFunc {
 // restoreGatePhase names the restore in the gate's answers.
 const restoreGatePhase = "snapshot_restore"
 
+// postRestoreTickBudget is how long the gate ticks on a timer after the
+// restore and its store reopen have returned, until the server takes the
+// socket: the bootstrap's own budget (30 minutes).
+const postRestoreTickBudget = bootstrapBudget
+
 // beginRestoreGate holds the guest listen address while the computer's disk is
 // rebuilt from a snapshot, as the split does for its migration: the host reads
 // 503 "replaying" with `progress` advancing, so a restore of an 82 GiB store is
@@ -301,6 +334,6 @@ func beginRestoreGate(s *server.Server) func() (func(snapshot.RestoreProgress), 
 			return nil, nil
 		}
 		s.SetListenerSource(gate.handoff)
-		return func(p snapshot.RestoreProgress) { gate.bump() }, nil
+		return func(p snapshot.RestoreProgress) { gate.bump() }, func() { gate.tickFor(postRestoreTickBudget) }
 	}
 }

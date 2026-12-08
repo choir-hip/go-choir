@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,7 +147,7 @@ func TestARestoreReportsItsPhasesAndBytes(t *testing.T) {
 	if _, err := Restore(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(phases) < 3 || phases[0] != "download" || phases[len(phases)-1] != "verify" || lastDone == 0 {
+	if len(phases) < 3 || phases[0] != "probe" || phases[1] != "download" || phases[len(phases)-1] != "verify" || lastDone == 0 {
 		t.Fatalf("phases %v, last bytes done %d", phases, lastDone)
 	}
 }
@@ -283,4 +284,96 @@ func TestTheIntegrityCheckHasItsOwnDeadlineAndBeatsOnlyWhileItRuns(t *testing.T)
 	if lastBeat.Load() > verifyEnded.Load() {
 		t.Fatal("a heartbeat was reported after the check ended")
 	}
+}
+
+// flakyGet fails the first `failures` downloads, then serves.
+type flakyGet struct {
+	*memChunks
+	failures atomic.Int32
+	gets     atomic.Int32
+}
+
+func (c *flakyGet) GetChunk(ctx context.Context, d string) ([]byte, error) {
+	c.gets.Add(1)
+	if c.failures.Add(-1) >= 0 {
+		return nil, errors.New("connection reset")
+	}
+	return c.memChunks.GetChunk(ctx, d)
+}
+
+func TestAChunkDownloadThatFailsOnceIsRetriedAndNoGenerationIsLost(t *testing.T) {
+	f := twoSnapshots(t)
+	prev := chunkGetBackoff
+	chunkGetBackoff = time.Millisecond
+	t.Cleanup(func() { chunkGetBackoff = prev })
+	want, err := Restore(context.Background(), f.restoreConfig(filepath.Join(t.TempDir(), "want.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky := &flakyGet{memChunks: f.chunks}
+	flaky.failures.Store(1)
+	var retries atomic.Int32
+	cfg := f.restoreConfig(filepath.Join(t.TempDir(), "state.db"))
+	cfg.Chunks = flaky
+	cfg.Progress = func(p RestoreProgress) {
+		if p.Phase == "retry" {
+			retries.Add(1)
+		}
+	}
+	rec, err := Restore(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("a single failed GET discarded the restore: %v", err)
+	}
+	if rec.PageDigest != want.PageDigest || retries.Load() != 1 {
+		t.Fatalf("restored %s after %d retries, want the newest snapshot %s after one", rec.PageDigest, retries.Load(), want.PageDigest)
+	}
+	// Two failures in a row on one chunk: the candidate is abandoned.
+	flaky.failures.Store(1 << 20)
+	if _, err := Restore(context.Background(), RestoreConfig{ComputerID: testComputer, DestPath: filepath.Join(t.TempDir(), "s.db"), Source: f.tape, Chunks: flaky, Cipher: f.cipher, Verify: cfg.Verify}); err == nil {
+		t.Fatal("a chunk that never downloads was restored")
+	}
+}
+
+// slowHolds answers each batch of the held question after a delay.
+type slowHolds struct {
+	*memChunks
+	calls atomic.Int32
+	delay time.Duration
+}
+
+func (s *slowHolds) HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	s.calls.Add(1)
+	time.Sleep(s.delay)
+	out := make(map[string]bool, len(digests))
+	for _, d := range digests {
+		out[d] = true
+	}
+	return out, nil
+}
+
+// At the paper's size the probe is 21 serial batches, each with its own
+// timeout, each reporting progress; it is not one 5-minute request over every
+// digest.
+func TestTheHeldChunksProbeOf21000DigestsIsBatchedWithAProgressStepEach(t *testing.T) {
+	digests := make([]string, 21000)
+	for i := range digests {
+		digests[i] = fmt.Sprintf("%064x", i)
+	}
+	prev := restoreStepTimeout
+	restoreStepTimeout = 2 * time.Second // each batch's own timeout; the whole takes longer
+	t.Cleanup(func() { restoreStepTimeout = prev })
+	slow := &slowHolds{memChunks: newMemChunks(), delay: 150 * time.Millisecond}
+	var steps int
+	started := time.Now()
+	if err := probeChunksBatch(context.Background(), slow, digests, func() { steps++ }); err != nil {
+		t.Fatal(err)
+	}
+	want := (21000 + 1023) / 1024 // 21
+	if int(slow.calls.Load()) != want || steps != want {
+		t.Fatalf("%d requests and %d progress steps for 21,000 digests, want %d of each", slow.calls.Load(), steps, want)
+	}
+	if took := time.Since(started); took < time.Duration(want)*150*time.Millisecond || took > 20*time.Second {
+		t.Fatalf("the probe took %s", took)
+	}
+	// Worst case at 25 ms a round trip: 21 requests, 0.5 s, far under one step timeout.
 }
