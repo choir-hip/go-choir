@@ -28,6 +28,9 @@
 #      stdout or stderr
 #   S7 the wrapper starts restic with forget, prune or rewrite (nothing in the
 #      repository is deleted by this module)
+#   S9 a repository file that is not exactly one line RESTIC_REPOSITORY=<value> (a bare
+#      string, another name, a repeat, a second line, an empty value, quotes, a carriage
+#      return) is accepted, or its message holds the value
 #   S8 an ambient RESTIC_PASSWORD or AWS_PROFILE of the caller reaches restic
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -71,10 +74,9 @@ chmod +x "$root/bin/restic"
 
 new_dir() { # a good secrets directory
   d="$root/s.$1"; rm -rf "$d"; mkdir -p "$d"
-  printf '%s\n' "$REPO" >"$d/repository"
+  printf 'RESTIC_REPOSITORY=%s\n' "$REPO" >"$d/repository"
   printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_DEFAULT_REGION=%s\n' "$KEYID" "$SECRET" "$REGION" >"$d/s3-credentials"
   printf '%s\n' "$PASS" >"$d/restic-password"
-  printf 'SECRETBUCKETNAME\n' >"$d/bucket"
 }
 # run <dir> <args...>: output in $root/out, status in $rc, restic's record in $root/rec
 run() {
@@ -139,6 +141,23 @@ check "S2 a command substitution in a value is a value, never run" '[ ! -e "$roo
 new_dir okforms; printf '# comment\n\nAWS_ACCESS_KEY_ID="%s"\nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.okforms/s3-credentials"
 FAKE_MODE=ok run "$root/s.okforms" --probe
 check "S2 control: comments, blank lines, quotes and no region parse; the quotes are stripped" '[ $rc = 0 ] && grep -qxF "key:$KEYID" "$root/rec" && grep -qxF "region:" "$root/rec"'
+
+# S9 the repository file is exactly one line RESTIC_REPOSITORY=<value>
+repo_case() { # name, content
+  new_dir "r$1"; printf '%b' "$2" >"$root/s.r$1/repository"
+  FAKE_MODE=ok run "$root/s.r$1" --probe
+  check "S9 repository ($1): refused, restic not started, repository named" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "repository" "$root/out"'
+  check "S6 repository ($1): no value printed" 'no_values'
+}
+repo_case bare "$REPO\n"
+repo_case othername "RESTIC_REPOSITORY_FILE=$REPO\n"
+repo_case repeat "RESTIC_REPOSITORY=$REPO\nRESTIC_REPOSITORY=$REPO\n"
+repo_case second "RESTIC_REPOSITORY=$REPO\nAWS_REGION=x\n"
+repo_case emptyval "RESTIC_REPOSITORY=\n"
+repo_case quoted "RESTIC_REPOSITORY=\"$REPO\"\n"
+repo_case export "export RESTIC_REPOSITORY=$REPO\n"
+repo_case crlf "RESTIC_REPOSITORY=$REPO\r\n"
+repo_case spaced "RESTIC_REPOSITORY = $REPO\n"
 
 # S3 restic fails
 new_dir fail

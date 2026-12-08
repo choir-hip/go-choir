@@ -15,9 +15,14 @@
 # THE FORMAT ASSUMPTION, in one place. The directory is
 # $CHOIR_S3_SECRETS_DIR (the unit sets it to its credentials directory; by hand
 # it is /var/lib/go-choir/secrets/s3-backup, root only). Files:
-#   repository      one non-empty line: the restic repository string (s3:...)
+#   repository      exactly one line, RESTIC_REPOSITORY=<value>, the value being the
+#                   restic repository string (s3:...), non-empty, no quotes, no
+#                   carriage return; anything else (another name, a bare string, a
+#                   second line) is refused. Read on both servers 2026-12-08 (values
+#                   masked): this is the shape of the real file
 #   restic-password the repository's password, read by restic as a FILE
-#   s3-credentials  lines NAME=value, no `export`, no spaces around `=`; blank
+#   s3-credentials  (the real file has exactly two lines, AWS_ACCESS_KEY_ID and
+#                   AWS_SECRET_ACCESS_KEY; the parser also allows the rest) lines NAME=value, no `export`, no spaces around `=`; blank
 #                   lines and lines starting with # are skipped; one pair of
 #                   matching quotes round a value is removed; no carriage
 #                   returns. Allowed names: AWS_ACCESS_KEY_ID and
@@ -25,7 +30,8 @@
 #                   AWS_DEFAULT_REGION, AWS_REGION. Anything else, a repeat or
 #                   an empty value is refused. The file is parsed, never
 #                   sourced: no value is ever run as shell.
-#   bucket          not read in B1 (the repository string carries the bucket)
+# There is no `bucket` file on either server and none is read; the repository
+# string carries the bucket.
 # A missing, unreadable or empty file, or a credentials file that does not
 # parse, fails at once with a message that names the file (and the line number),
 # never a value. Whatever restic itself says is shown with every value of the
@@ -66,10 +72,14 @@ need_file s3-credentials
 repo=""
 n=0
 while IFS= read -r line || [ -n "$line" ]; do
-  case "$line" in *[![:space:]]*) ;; *) continue ;; esac
   n=$((n + 1))
   [ "$n" = 1 ] || die "repository: more than one line"
-  repo="${line#"${line%%[![:space:]]*}"}"; repo="${repo%"${repo##*[![:space:]]}"}"
+  case "$line" in *$'\r'*) die "repository: the line has a carriage return" ;; esac
+  case "$line" in
+    RESTIC_REPOSITORY=[\"\']*|RESTIC_REPOSITORY=*[[:space:]]*) die "repository: the value has quotes or spaces" ;;
+    RESTIC_REPOSITORY=?*) repo="${line#RESTIC_REPOSITORY=}" ;;
+    *) die "repository: the line is not RESTIC_REPOSITORY=<non-empty value>" ;;
+  esac
 done <"$dir/repository"
 [ -n "$repo" ] || die "repository: no repository string"
 
