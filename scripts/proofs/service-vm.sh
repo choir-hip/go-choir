@@ -350,8 +350,16 @@ supervisor_log() { # SINCE
 # shaped: name|held|reason). Prints "held" or "free"; fails if unreadable.
 held_row() {
 	[ -n "${PROOF_HOME_SQL:-}" ] || return 1
-	local row
-	row=$(rsh home held_row "printf \"SELECT name, held_at IS NOT NULL, held_reason FROM service_state WHERE name = '$SVC_NAME'\n\" | $PROOF_HOME_SQL") || return 1
+	local row sql="SELECT name, held_at IS NOT NULL, held_reason FROM service_state WHERE name = '$SVC_NAME'"
+	# the only statement ever sent is the constant SELECT above, and the command
+	# that receives it is one plain program with arguments: no shell operator,
+	# quote, substitution or newline (on home it is e.g. sudo -u postgres psql -At -d control,
+	# run as a role that can only read)
+	case "$sql" in "SELECT "*) ;; *) return 3 ;; esac
+	case "$PROOF_HOME_SQL" in
+	*[\;\&\|\`\$\<\>\"\'\\]* | *$'\n'*) out "REFUSED: PROOF_HOME_SQL holds a shell operator, quote or newline"; return 3 ;;
+	esac
+	row=$(rsh home held_row "printf '%s\n' \"$sql\" | $PROOF_HOME_SQL") || return 1
 	case "$row" in
 	"$SVC_NAME|t|"*) echo held ;;
 	"$SVC_NAME|f|"* | "") echo free ;;
@@ -903,6 +911,11 @@ selftest() {
 	if [ -n "$want_tap" ] && [ "$DEFAULT_TAP" = "$want_tap" ]; then echo "ok   the default tap is $want_tap"; else echo "FAIL the default tap is $DEFAULT_TAP, the netns proof names ${want_tap:-nothing}"; fails=$((fails + 1)); fi
 	# the journal start is read as UTC (the Mac's date -u is UTC, the host's journal may not be)
 	if grep -q ' UTC' "$tmp/allpass/sup_log.script" 2>/dev/null; then echo "ok   the default --since names UTC"; else echo "FAIL the default --since names no zone"; fails=$((fails + 1)); fi
+
+	# 4c. PROOF_HOME_SQL is one plain command: an operator or a quote in it is refused, so step 6
+	# cannot read the row and fails (it never reaches the kills)
+	PROOF_HOME_SQL='fixture-sql; touch x' CASE_SETUP="" run_case sql-operator 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out sql-operator "readable and not held"
 
 	# 5. the guard refuses another id
 	if bash "$SELF" --guard-check service:other >"$tmp/guard.out" 2>&1; then echo "FAIL guard accepted another id"; fails=$((fails + 1)); else echo "ok   guard refuses service:other"; fi
