@@ -34,7 +34,7 @@ func TestReconcileNeverKillsWhatItCannotAdoptAndRefusesOperationsOnIt(t *testing
 	f.imageFor("vm-a", 2)
 	f.ctl.hc.st.Bound["vm-a"] = "c1"
 	f.ctl.hc.st.VMs["vm-a"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-a", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "running"}
-	f.ctl.hc.st.VMs["vm-b"] = &siteVMRecord{ComputerID: "c2", VMID: "vm-b", PlacementEpoch: 2, BootEpoch: 5, Phase: "starting"}
+	f.ctl.hc.st.VMs["vm-b"] = &siteVMRecord{ComputerID: "c2", VMID: "vm-b", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://y", Phase: "running"}
 	f.host.orphans["vm-a"], f.host.orphans["vm-b"] = true, true
 	f.host.reattachErr = errors.New("the VMM socket does not answer yet")
 	lines := strings.Join(f.ctl.Reconcile(), "\n")

@@ -1145,8 +1145,8 @@ func (h *HostController) restoreRecordLocked(vmID string, prev *siteVMRecord) {
 }
 
 // Reconcile is run once when the host's vmctl starts, before it serves. It
-// starts nothing and KILLS NOTHING: a surviving process may be the rightful
-// current copy, and killing it is a guess. For each VM the host recorded as
+// starts nothing and kills nothing that could be the rightful current copy
+// (the one exception is a start its predecessor cut: see the case below). For each VM the host recorded as
 // started that is still a live process it tries to re-adopt it; where it cannot,
 // and for a live process it has no record of, the VM is left running and
 // unproven: every operation on it answers 409 until a signed stop instruction
@@ -1186,6 +1186,24 @@ func (h *HostController) Reconcile() []string {
 		switch {
 		case !known || rec.Phase == "stopped":
 			out = append(out, fmt.Sprintf("VM %s runs as pids %v and this host has no running record of it: left alone, unproven", vmID, pids))
+		case rec.HostURL == "" && rec.Phase == "starting":
+			// A start this controller's predecessor did not finish (the
+			// controller restarted between the record and the boot's end). Nothing
+			// holds its VMM address, so it can never serve, and left running it
+			// makes the site unable to say the computer is down: home's watcher
+			// and the operator's restart both refuse, with no exit but a hand on
+			// the host (2026-12-08). It is ended through the same path a stop
+			// instruction uses (stopVM: the manager, then the reap of this VM id's
+			// Firecracker processes, whose command line names the id), and the
+			// record becomes stopped WITHOUT a stop floor: home did not instruct
+			// this stop, so the watcher may restart the computer in place.
+			if err := h.stopVM(vmID); err != nil {
+				out = append(out, fmt.Sprintf("VM %s of %s runs as pids %v, its start was cut (record %s, no VMM address), and it could not be ended (%v): left alone, unproven", vmID, rec.ComputerID, pids, rec.Phase, err))
+			} else if err := h.markStopped(vmID, false, rec.ComputerID, 0); err != nil {
+				out = append(out, fmt.Sprintf("VM %s of %s: its cut start was ended but the record could not be saved (%v)", vmID, rec.ComputerID, err))
+			} else {
+				out = append(out, fmt.Sprintf("VM %s of %s: a start the last controller did not finish (pids %v, no VMM address) was ended; the computer reads down with no stop floor", vmID, rec.ComputerID, pids))
+			}
 		case rec.HostURL == "":
 			out = append(out, fmt.Sprintf("VM %s of %s runs as pids %v and its record (%s) names no VMM address: it cannot be re-adopted; left alone, unproven", vmID, rec.ComputerID, pids, rec.Phase))
 		default:

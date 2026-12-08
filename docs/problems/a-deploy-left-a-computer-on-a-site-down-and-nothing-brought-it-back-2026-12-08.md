@@ -70,6 +70,16 @@ happen to a restart in place or to a move's start on the site; how many
 earlier deploys left a computer in this state and for how long (the site's
 log would show the reconcile line).
 
+Built 2026-12-08 (A, in this lane; not deployed): the site's reconcile ends a
+VM whose record is `starting` with no address and marks it stopped with no
+floor. Reading the code for the other two cases asked above: a restart in
+place (`Restart` true) boots from the `stopped` record and is unharmed; a
+move's start on the target is ended the same way and a `resume` of that start
+at the same epoch is refused as before (a repeat is not a restart), so the
+move is abandoned or run again, which is named in COLD-MOVE.md. Still not
+checked: what the unowned guest wrote in its two and a half hours, and earlier
+deploys.
+
 Fixes owed, in order: the site ends a VM whose record is `starting` with no
 address at reconcile and reports the computer down (so the watcher restarts
 it); home waits for the site to finish following a release before it
