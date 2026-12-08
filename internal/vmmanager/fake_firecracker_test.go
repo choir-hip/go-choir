@@ -64,6 +64,17 @@ func TestFirecrackerVMIDFromArgsForEveryRealForm(t *testing.T) {
 		{"no id", []string{"/usr/bin/firecracker", "--api-sock", "/s"}, ""},
 		{"id flag last", []string{"/usr/bin/firecracker", "--id"}, ""},
 		{"empty", nil, ""},
+		{"a program in a firecracker-named directory", []string{"/opt/firecracker-tools/sleep", "--id", "vm-a"}, ""},
+		// Contains, not equality, as the live view always did: the launched build's
+		// name is configured (VM_FIRECRACKER_NEXT_*), and only the jailed binary is
+		// required to be named like the direct one, so an exact basename is not
+		// safe to demand.
+		{"a binary whose name contains firecracker", []string{"/opt/bin/firecracker-helper", "--id", "vm-a"}, "vm-a"},
+		{"a jailer whose name contains firecracker", []string{"/opt/bin/firecracker-jailer", "--id", "vm-a", "--exec-file", "/x/firecracker"}, ""},
+		{"a suffix id", []string{"/usr/bin/firecracker", "--id", "xvm-a"}, "xvm-a"},
+		// VM ids never carry spaces (they are file and tap names); the value is
+		// trimmed, so surrounding space around an id is not another id.
+		{"padded id value", []string{"/usr/bin/firecracker", "--id= vm-a "}, "vm-a"},
 	}
 	for _, c := range cases {
 		if got := firecrackerVMIDFromArgs(c.args); got != c.want {
@@ -81,5 +92,25 @@ func TestFirecrackerVMIDFromArgsForEveryRealForm(t *testing.T) {
 	raw := []byte(strings.Join([]string{"/usr/bin/firecracker", "--id", "vm-a1"}, "\x00"))
 	if firecrackerCmdlineBytesMatchVM(raw, "vm-a") || !firecrackerCmdlineBytesMatchVM(raw, "vm-a1") {
 		t.Error("the id is not compared whole")
+	}
+}
+
+// The jailer term of the matcher cannot fire on a real jailed Firecracker: its
+// argv is "/firecracker --id <vm> <timing flags> <jailFirecrackerLaunchArgs>",
+// which carries no --exec-file (that is the jailer's own flag) and whose
+// argv[0] is not a jailer.
+func TestAJailedFirecrackersArgvIsNeverTakenForTheJailer(t *testing.T) {
+	for _, api := range []bool{true, false} {
+		args := append([]string{"/firecracker", "--id", "vm-a", "--start-time-us", "1", "--start-time-cpu-us", "2", "--parent-cpu-time-us", "3"}, jailFirecrackerLaunchArgs(api)...)
+		if isJailerCmdline(args) {
+			t.Fatalf("a jailed firecracker (api %v) reads as the jailer: %v", api, args)
+		}
+		if got := firecrackerVMIDFromArgs(args); got != "vm-a" {
+			t.Fatalf("jailed firecracker (api %v) id = %q", api, got)
+		}
+	}
+	restore := append([]string{"/firecracker", "--id", "vm-a"}, jailFirecrackerRestoreArgs()...)
+	if isJailerCmdline(restore) || firecrackerVMIDFromArgs(restore) != "vm-a" {
+		t.Fatalf("jailed restore form: %v", restore)
 	}
 }
