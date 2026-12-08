@@ -1989,6 +1989,16 @@ func verifyWithHeartbeat(ctx context.Context, cfg RestoreConfig, record Record, 
 			case <-vctx.Done():
 				return
 			case <-t.C:
+				// A tick and the end of the check can be ready together, and
+				// select picks one at random: a beat must not be reported for
+				// a check that is already over (done) or past its deadline.
+				select {
+				case <-done:
+					return
+				case <-vctx.Done():
+					return
+				default:
+				}
 				cfg.notify(RestoreProgress{Phase: "verify-beat", Done: size, Size: size})
 			}
 		}

@@ -20,16 +20,16 @@ restore verifying 4235264 of 4235264 bytes, then the failure at 0.94 s.
 
 ## Belief
 
-Not settled:
-
-- Either the restore's heartbeat goroutine can send one more beat after the
-  check has returned, which would be a real defect against "beats only
-  while it runs";
-- or the test compares two clocks that are read without ordering.
-
-The code decides which. Until it is fixed, any lane whose CI runs this
-shard may fail on it.
+A real defect, in the code (`verifyWithHeartbeat`, `internal/snapshot/snapshot.go`):
+the ticker goroutine's `select` chose at random between a tick and the end of
+the check (`done` or the check's deadline context), so when both were ready it
+could report one more `verify-beat` after the deadline had passed and the
+check had begun to return. The join (`<-beats`) kept it from outliving the
+function, but not from beating after the check's end. Reproduced locally:
+45 failures in 300 runs under -race. Fixed by re-checking `done` and the
+deadline after a tick, before reporting; 0 failures in 300 runs afterwards.
+Not yet seen on CI.
 
 ## Remaining error
 
-One failure has been seen; the rate is unknown.
+Two CI failures were seen; locally 15% before the fix. A beat already past the check at the instant of that re-check is still possible in principle (the check and the report are not one step); the test did not see one in 300 runs.
