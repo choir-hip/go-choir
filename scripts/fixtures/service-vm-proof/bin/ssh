@@ -31,8 +31,14 @@ host_state|read_catalog|read_ceiling)
 placements)
 	j=$(cat "$W/placements.json")
 	if knob site_inactive; then j=$(printf '%s' "$j" | jq -c '(.sites[] | select(.site_id == "node-a") | .state) = "draining"'); fi
-	if knob stale_service_row; then j=$(printf '%s' "$j" | jq -c '.placements += [{"computer_id":"service:old","site_id":"node-a","epoch":1,"state":"active","kind":"service"}]'); fi
 	printf '%s\n' "$j" ;;
+service_rows)
+	# what psql -At prints for the constant SELECT the script sends (the script's own read of home's control database)
+	printf '%s\n' "$script" | grep -q "WHERE kind = 'service'" || { echo "fake ssh: service_rows asked for another query" >&2; exit 1; }
+	if knob sql_unreadable; then echo "psql: connection refused" >&2; exit 1; fi
+	if ! knob no_probe_row; then echo "service:probe|node-a|placed|3"; fi
+	if knob stale_service_row; then echo "service:old|node-a|placed|1"; fi
+	if knob removed_service_row; then echo "service:gone|node-a|removed|2"; fi ;;
 site_id) if knob site_id_mismatch; then echo node-x; else echo node-a; fi ;;
 deploy_plan) cat "$W/deploy_plan.json" ;;
 tap_rules)
