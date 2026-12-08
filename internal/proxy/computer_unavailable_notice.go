@@ -365,30 +365,38 @@ const (
 	probeWait   = "wait"
 
 	// noticeMaxReloads bounds the automatic reloads of one tab session; the
-	// count lives in sessionStorage, so a reload cannot reset it. A stored
-	// count older than noticeStaleMinutes is cleared at the start of a notice.
+	// count lives in sessionStorage, so a reload cannot reset it. The count's
+	// window starts at its FIRST reload and is not refreshed by later ones: at
+	// most noticeMaxReloads per noticeStaleMinutes. A count whose window has
+	// passed is cleared at the start of a notice.
 	noticeMaxReloads   = 3
 	noticeStaleMinutes = 30
 )
 
-// noticeProbeAction is what the script does with the probe's status. The probe
-// is a GET of /api/shell/bootstrap, which the proxy forwards to the person's
-// computer through the same route as the page (HandleBootstrap: resolve,
-// beginRoute, the site forward), so a down computer answers it with the typed
-// refusal (503, or 502/504/429) and only the computer's own 2xx is an answer.
+// probeRules is the one table of the probe's decisions: the Go function and the
+// generated script both read it, so they cannot drift. A status in no rule is
+// "not yet". The probe is a GET of /api/shell/bootstrap, which the proxy
+// forwards to the person's computer by the same route as the page
+// (HandleBootstrap: resolve, beginRoute, the site forward, or the home guest),
+// so a down computer answers it with the typed refusal (503, or 502/504/429)
+// and only the computer's own 2xx is an answer.
+var probeRules = [][3]any{
+	{200, 299, probeReload},
+	{401, 401, probeSignIn},
+	{407, 407, probeSignIn},
+}
+
 func noticeProbeAction(status int) string {
-	switch {
-	case status >= 200 && status < 300:
-		return probeReload
-	case status == http.StatusUnauthorized || status == http.StatusProxyAuthRequired:
-		return probeSignIn
-	default:
-		return probeWait
+	for _, r := range probeRules {
+		if status >= r[0].(int) && status <= r[1].(int) {
+			return r[2].(string)
+		}
 	}
+	return probeWait
 }
 
 var computerNoticeRetryScript = strings.NewReplacer(
-	"@OK_MIN@", "200", "@OK_MAX@", "299", "@SIGNIN_A@", "401", "@SIGNIN_B@", "407",
+	"@RULES@", func() string { b, _ := json.Marshal(probeRules); return string(b) }(),
 	"@MAX_RELOADS@", strconv.Itoa(noticeMaxReloads), "@STALE_MS@", strconv.Itoa(noticeStaleMinutes*60*1000),
 ).Replace(computerNoticeRetryScriptTemplate)
 
@@ -396,7 +404,7 @@ var computerNoticeRetryScript = strings.NewReplacer(
 // seconds), backs off by half again up to thirty, stops after maxAttempts looks,
 // and probes with a GET asking for JSON. Only a 2xx reloads, and the page
 // reloads at most @MAX_RELOADS@ times per tab session (sessionStorage; without
-// storage, once, marked in history.state; failing that, never): then it says so
+// storage, once, marked in window.name; failing that, never): then it says so
 // and offers a manual reload. A 401 or 407 means the session ended: it stops and
 // offers the public page to sign in from. Any other status is "not yet".
 // Dismissing stops the retries, so the reader is never reloaded under.
@@ -404,6 +412,8 @@ const computerNoticeRetryScriptTemplate = `
 (function(){
   var box=document.getElementById('choir-computer-notice');
   if(!box) return;
+  var RULES=@RULES@;
+  function decide(s){ for(var i=0;i<RULES.length;i++){ if(s>=RULES[i][0]&&s<=RULES[i][1]) return RULES[i][2]; } return 'wait'; }
   var KEY='choir.computer-notice', MAX_RELOADS=@MAX_RELOADS@, STALE_MS=@STALE_MS@;
   var wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
   var maxAttempts=20, attempts=0, stopped=false;
@@ -418,18 +428,28 @@ const computerNoticeRetryScriptTemplate = `
   try{ sessionStorage.setItem(KEY+'.p','1'); sessionStorage.removeItem(KEY+'.p'); haveStore=true; }catch(e){}
   if(haveStore){
     try{ state=JSON.parse(sessionStorage.getItem(KEY)||'null'); }catch(e){ state=null; }
-    if(!state||typeof state.n!=='number'||typeof state.t!=='number'||now-state.t>STALE_MS) state={n:0,t:now};
+    if(!state||typeof state.n!=='number'||typeof state.t!=='number'||(state.n>0&&now-state.t>STALE_MS)) state={n:0,t:now};
     try{ sessionStorage.setItem(KEY,JSON.stringify(state)); }catch(e){ haveStore=false; }
   }
+  var NAME='choirNoticeReload:';
   function mayReload(){
     if(haveStore) return state.n<MAX_RELOADS;
-    try{ return !(history.state&&history.state.choirNoticeReload); }catch(e){ return false; }
+    try{ return String(window.name||'').indexOf(NAME)!==0; }catch(e){ return false; }
   }
   function reload(){ location.reload(); }
+  // Reload only once the bound is recorded where a reload keeps it; if it
+  // cannot be recorded (storage refused, window.name taken or unwritable), do
+  // not reload: give up and offer the manual button.
   function autoReload(){
-    if(haveStore){ state.n++; state.t=Date.now(); try{ sessionStorage.setItem(KEY,JSON.stringify(state)); }catch(e){} }
-    else { try{ history.replaceState({choirNoticeReload:1},''); }catch(e){} }
-    reload();
+    var marked=false;
+    if(haveStore){
+      if(state.n===0) state.t=Date.now();
+      state.n++;
+      try{ sessionStorage.setItem(KEY,JSON.stringify(state)); marked=true; }catch(e){}
+    } else {
+      try{ if(!window.name||String(window.name).indexOf(NAME)===0){ window.name=NAME+Date.now(); marked=String(window.name).indexOf(NAME)===0; } }catch(e){}
+    }
+    if(marked) reload(); else { stopped=true; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
   }
   function giveUp(){ stopped=true; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
   function again(floor){
@@ -443,13 +463,13 @@ const computerNoticeRetryScriptTemplate = `
     attempts++;
     fetch('/api/shell/bootstrap',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
       if(stopped) return;
-      var s=res.status;
-      if(s>=@OK_MIN@&&s<=@OK_MAX@){
+      var s=res.status, d=decide(s);
+      if(d==='reload'){
         if(mayReload()){ say('Your computer answered. Loading it.'); autoReload(); }
         else { stopped=true; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
         return;
       }
-      if(s===@SIGNIN_A@||s===@SIGNIN_B@){ stopped=true; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
+      if(d==='signin'){ stopped=true; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
       again(parseInt(res.headers.get('Retry-After'),10)||0);
     }).catch(function(){ again(0); });
   }

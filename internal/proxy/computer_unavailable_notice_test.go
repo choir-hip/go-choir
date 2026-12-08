@@ -415,7 +415,12 @@ func TestTheProbeDecisionTable(t *testing.T) {
 			t.Errorf("status %d = %s, want %s", status, got, w)
 		}
 	}
-	for _, c := range []string{"s>=200&&s<=299", "s===401||s===407", "MAX_RELOADS=3", "STALE_MS=1800000"} {
+	for _, status := range []int{-1, 0, 99, 150, 199, 300, 400, 402, 406, 408, 600, 1000} {
+		if got := noticeProbeAction(status); got != probeWait {
+			t.Errorf("status %d outside every rule = %s, want wait", status, got)
+		}
+	}
+	for _, c := range []string{`[[200,299,"reload"],[401,401,"signin"],[407,407,"signin"]]`, "MAX_RELOADS=3", "STALE_MS=1800000"} {
 		if !strings.Contains(computerNoticeRetryScript, c) {
 			t.Errorf("the script is not built from the Go constants: lacks %q", c)
 		}
@@ -528,11 +533,13 @@ function run(name, statuses, o) {
   const store = o.store === null ? null : Object.assign({}, o.store || {});
   const sessionStorage = store === null ? { setItem() { throw new Error('denied'); }, getItem() { throw new Error('denied'); }, removeItem() {} }
     : { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } };
+  let nameVal = o.name || '';
+  const win = o.nameThrows ? { set name(v) { throw new Error('denied'); }, get name() { return nameVal; } } : { set name(v) { nameVal = v; replaced = v; }, get name() { return nameVal; } };
   const timers = [];
   const g = {
     document: { getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener() {} },
     location: { reload() { reloaded++; }, assign(u) { assigned = u; } },
-    history: { state: o.histState || null, replaceState(s) { replaced = s; } },
+    window: win,
     sessionStorage, Date, JSON,
     setTimeout: (f, ms) => { delays.push(ms); timers.push(f); },
     fetch: async (url, x) => { fetched.push(url + ' ' + x.method + ' ' + x.headers.Accept); const s = statuses[Math.min(i++, statuses.length - 1)]; return { status: s, headers: { get: () => o.retryAfter ? String(o.retryAfter) : null } }; },
@@ -561,7 +568,14 @@ function run(name, statuses, o) {
   out.stale = await run('stale', [200], { store: { 'choir.computer-notice': JSON.stringify({ n: 3, t: Date.now() - 31 * 60 * 1000 }) } });
   out.counted = await run('counted', [200], { store: { 'choir.computer-notice': JSON.stringify({ n: 2, t: Date.now() }) } });
   out.noStore = await run('nostore', [200], { store: null });
-  out.noStoreAgain = await run('nostore-again', [200], { store: null, histState: { choirNoticeReload: 1 } });
+  out.noStoreAgain = await run('nostore-again', [200], { store: null, name: 'choirNoticeReload:1' });
+  out.noStoreUnwritable = await run('nostore-unwritable', [200], { store: null, nameThrows: true });
+  out.noStoreTaken = await run('nostore-taken', [200], { store: null, name: 'app-window' });
+  // The window of the count starts at its first reload and later ones do not extend it.
+  const first = Date.now() - 25 * 60 * 1000;
+  const w = await run('window', [200], { store: { 'choir.computer-notice': JSON.stringify({ n: 1, t: first }) } });
+  out.window = w; out.window.keptFirst = JSON.parse(w.store['choir.computer-notice']).t === first;
+  out.status = await run('status', [150, 600, 199, 300, 200]);
   console.log(JSON.stringify(out));
 })();
 `
@@ -576,15 +590,16 @@ function run(name, statuses, o) {
 		t.Fatalf("node: %v\n%s", err, outb)
 	}
 	type result struct {
-		Delays   []int             `json:"delays"`
-		Reloaded int               `json:"reloaded"`
-		Assigned string            `json:"assigned"`
-		Fetched  []string          `json:"fetched"`
-		Hidden   bool              `json:"hidden"`
-		Text     string            `json:"text"`
-		Action   string            `json:"action"`
-		Store    map[string]string `json:"store"`
-		Replaced map[string]any    `json:"replaced"`
+		Delays    []int             `json:"delays"`
+		Reloaded  int               `json:"reloaded"`
+		Assigned  string            `json:"assigned"`
+		Fetched   []string          `json:"fetched"`
+		Hidden    bool              `json:"hidden"`
+		Text      string            `json:"text"`
+		Action    string            `json:"action"`
+		Store     map[string]string `json:"store"`
+		Replaced  string            `json:"replaced"`
+		KeptFirst bool              `json:"keptFirst"`
 	}
 	var got map[string]result
 	if err := json.Unmarshal(outb, &got); err != nil {
@@ -627,10 +642,78 @@ function run(name, statuses, o) {
 	if e := got["counted"]; e.Reloaded != 1 || !strings.Contains(e.Store[key], `"n":3`) {
 		t.Fatalf("the third automatic reload is allowed and counted: %+v", e)
 	}
-	if e := got["noStore"]; e.Reloaded != 1 || e.Replaced["choirNoticeReload"] == nil {
-		t.Fatalf("without storage: one reload, marked in history.state: %+v", e)
+	if e := got["noStore"]; e.Reloaded != 1 || !strings.HasPrefix(e.Replaced, "choirNoticeReload:") {
+		t.Fatalf("without storage: one reload, marked in window.name: %+v", e)
 	}
 	if e := got["noStoreAgain"]; e.Reloaded != 0 || e.Action != "Reload" {
 		t.Fatalf("without storage, a second automatic reload: %+v", e)
+	}
+	if e := got["noStoreUnwritable"]; e.Reloaded != 0 || e.Action != "Reload" {
+		t.Fatalf("storage refused and the marker cannot be written: it reloaded anyway: %+v", e)
+	}
+	if e := got["noStoreTaken"]; e.Reloaded != 0 || e.Replaced != "" {
+		t.Fatalf("window.name belongs to the app: do not overwrite it, do not reload: %+v", e)
+	}
+	if e := got["window"]; e.Reloaded != 1 || !strings.Contains(e.Store[key], `"n":2`) || !e.KeptFirst {
+		t.Fatalf("a later reload moved the start of the window: %+v", e)
+	}
+	if e := got["status"]; e.Reloaded != 1 || len(e.Fetched) != 5 {
+		t.Fatalf("statuses outside every rule are not answers: %+v", e)
+	}
+}
+
+// (c) A computer on home: the probe route reaches its guest the same way, so
+// automatic recovery fires there too; down, it is the typed non-2xx.
+func TestTheProbeRouteReachesAHomeComputersGuest(t *testing.T) {
+	e := noticeEnv(t)
+	up := true
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, `{"error":"x","kind":"computer_unavailable"}`)
+			return
+		}
+		if r.URL.Path != "/api/shell/bootstrap" {
+			t.Errorf("the guest was probed at %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"from":"home-guest"}`)
+	}))
+	defer guest.Close()
+	e.homeURLOverride(guest.URL)
+	e.setRows(routerSites, row("computer-amy", "node-b", "placed", 1))
+	e.refresh()
+	e.h.placementRouter().ids.put("amy", "primary", "computer-amy")
+	probe := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := e.req("amy", "/api/shell/bootstrap")
+		r.Header.Set("Accept", "application/json")
+		e.h.HandleAPI(w, r)
+		return w
+	}
+	if w := probe(); noticeProbeAction(w.Code) != probeReload || body(w)["from"] != "home-guest" {
+		t.Fatalf("up: %d %s", w.Code, w.Body)
+	}
+	up = false
+	if w := probe(); noticeProbeAction(w.Code) != probeWait {
+		t.Fatalf("down: %d %s", w.Code, w.Body)
+	}
+}
+
+// (d) The sign-in link is "/". For a person whose session ended, "/" is the
+// public shell whatever host their computer is on: authentication fails before
+// any computer is resolved, so no notice and no forward.
+func TestSlashForAnEndedSessionIsThePublicShellForAnyComputer(t *testing.T) {
+	e := noticeEnv(t)
+	e.placeOnSite("amy")
+	e.siteSays(503, siteforward.KindUnavailable, 5, false)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Cookie", "choir_access=not-a-valid-token")
+	r.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	e.h.HandleComputerSurface(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "public-front-page") || strings.Contains(w.Body.String(), "choir-computer-notice") {
+		t.Fatalf("/ with a lapsed session = %d %s", w.Code, w.Body)
 	}
 }
