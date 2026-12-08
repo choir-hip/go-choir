@@ -317,7 +317,7 @@ open_unit_incident() {
 }
 
 sweep() {
-  local ex props astate result cont
+  local ex props astate lstate cont
   local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev
   local units_ok=1 payment_ok=1
   t="$(now)"
@@ -390,28 +390,37 @@ sweep() {
     printf 'key=%s\nkind=unit\nname=%s\nsince=%s\n' "$key" "$u" "$ts" >"$cur/$(state_name "$key")"
   done <<<"$list"
 
-  # 1a. an open unit incident whose unit is not listed failed: a timer-driven
-  # oneshot is caught between runs. systemctl show -p ActiveState -p SubState
-  # -p Result: "activating" (SubState start: running now), or "inactive" with a
-  # Result other than success, or "failed", means the streak goes on and the
-  # incident is carried. "inactive" with Result=success is a recovery. A unit
-  # that cannot be read closes nothing.
+  # 1a. an open unit incident whose unit is not listed failed. Read on the real
+  # host (2026-12-08): a oneshot that failed stays ActiveState=failed
+  # (SubState=failed, Result=exit-code) between its timer's runs, so it is
+  # listed; a oneshot that last succeeded is inactive/dead with Result=success.
+  # The one moment a failing timer-driven oneshot is not listed is while its next
+  # run is starting: ActiveState=activating (or reloading). So, from
+  # systemctl show -p ActiveState -p SubState -p Result -p LoadState:
+  #   activating | reloading | failed (a listing race)  -> the streak goes on
+  #   inactive (whatever the preserved Result: an operator stopped it, or it
+  #     succeeded), LoadState not-found (the unit was removed) -> the streak is
+  #     over: one recovered mail, no endless reminders for a unit systemd no
+  #     longer reports failed.
+  # A unit that cannot be read closes nothing, and raises the exit status as
+  # step 1 does.
   while IFS= read -r st; do
     [ -e "$st" ] || continue
     [ "$(field "$st" kind)" = unit ] || continue
     n="$(field "$st" name)"
     grep -Fqx "$n" "$cur/listed" 2>/dev/null && continue
-    if ! props="$(systemctl show -p ActiveState -p SubState -p Result "$n" 2>/dev/null)" || [ -z "$props" ]; then
+    if ! props="$(systemctl show -p ActiveState -p SubState -p Result -p LoadState "$n" 2>/dev/null)" || [ -z "$props" ]; then
+      err "cannot read the state of $n; leaving its incident as it is this tick"
       printf '%s\n' "$n" >>"$cur/skipped"
+      rc=1
       continue
     fi
     astate="$(printf '%s\n' "$props" | sed -n 's/^ActiveState=//p')"
-    result="$(printf '%s\n' "$props" | sed -n 's/^Result=//p')"
-    case "$astate" in
-      activating|reloading|failed) cont=1 ;;
-      inactive) if [ -n "$result" ] && [ "$result" != success ]; then cont=1; else cont=0; fi ;;
-      *) cont=0 ;;
-    esac
+    lstate="$(printf '%s\n' "$props" | sed -n 's/^LoadState=//p')"
+    cont=0
+    if [ "$lstate" != not-found ]; then
+      case "$astate" in activating|reloading|failed) cont=1 ;; esac
+    fi
     if [ "$cont" = 1 ]; then
       printf 'key=%s\nkind=unit\nname=%s\nsince=%s\ncarried=1\n' "$(field "$st" key)" "$n" "$(field "$st" since)" >"$cur/$(basename "$st")"
     fi

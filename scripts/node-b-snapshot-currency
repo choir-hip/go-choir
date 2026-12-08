@@ -76,7 +76,7 @@ prev="$(cat "$state" 2>/dev/null || echo 0)"
 record 1
 echo "<3>SNAPSHOT-CURRENCY: $overdue computer(s) overdue (of which $unrecoverable past the bound a lost-disk rebuild would be refused at), $ahead with a snapshot root above the tape head (docs/problems/the-paper-has-had-no-snapshot-since-november-and-a-lost-disk-would-be-refused-2026-12-08.md: read the guest's console for the snapshot refusal)"
 rows="$(curl -fsS -m 10 -H 'X-Internal-Caller: true' "${auth[@]}" "$corpusd/internal/platform/snapshots/currency" 2>/dev/null \
-  | jq -r '.computers[]? | "computer=\(.computer_id) head=\(.head_sequence) snapshot_head=\(.snapshot_head_sequence) tail=\(.tail_events) snapshot_age_days=\(if .snapshot_age_seconds == null then "none" else (.snapshot_age_seconds / 86400 | floor) end) state=\(if .ahead then "ahead" elif .unrecoverable then "unrecoverable" else "overdue" end)"' 2>/dev/null)" || rows=""
+  | jq -r '.computers[]? | "computer=\(.computer_id) head=\(.head_sequence) snapshot_head=\(.snapshot_head_sequence) tail=\(.tail_events) snapshot_age_days=\(if .snapshot_age_seconds == null then "none" else (.snapshot_age_seconds / 86400 | floor) end) state=\(if .ahead then "ahead" elif .unrecoverable then "unrecoverable" else "overdue" end) newest_root_head=\(.newest_root_head_sequence // 0)"' 2>/dev/null)" || rows=""
 if [ -z "$rows" ]; then
   echo "<3>SNAPSHOT-CURRENCY: the names cannot be read (corpusd's snapshot list did not answer); the counts above stand"
 else

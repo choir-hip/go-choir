@@ -57,9 +57,10 @@
 #  F3  a recovery (listed no more, inactive with Result=success) sends not
 #      exactly one recovered mail
 #  F4  fail, recover, fail is not two incidents (two alerts, one recovered)
-#  F5  a sweep that catches the unit activating (not listed failed) closes the
-#      streak: a recovered mail and then a new alert; or inactive with a Result
-#      other than success does the same
+#  F5  a sweep that catches the unit activating closes the streak (recovered then
+#      a new alert); or a unit an operator stopped after it failed (inactive with
+#      the failure Result kept), or a removed unit (LoadState=not-found), keeps
+#      its incident and its 24 h reminder for ever
 #  F6  a unit whose ActiveState cannot be read closes its incident
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -84,10 +85,10 @@ case "$1" in
     [ -f "$R/systemctl-warn" ] && echo "Warning: The unit file changed on disk" >&2
     cat "$R/failed" 2>/dev/null; exit 0 ;;
   show)
-    if [ "$2" = "-p" ] && [ "$3" = "ActiveState" ] && [ "$4" = "-p" ] && [ "$5" = "SubState" ] && [ "$6" = "-p" ] && [ "$7" = "Result" ]; then
+    if [ "$2" = "-p" ] && [ "$3" = "ActiveState" ] && [ "$4" = "-p" ] && [ "$5" = "SubState" ] && [ "$6" = "-p" ] && [ "$7" = "Result" ] && [ "$8" = "-p" ] && [ "$9" = "LoadState" ]; then
       for a in "$@"; do u="$a"; done
       [ -f "$R/props-fail.$u" ] && exit 1
-      if [ -f "$R/props.$u" ]; then cat "$R/props.$u"; else printf 'ActiveState=inactive\nSubState=dead\nResult=success\n'; fi
+      if [ -f "$R/props.$u" ]; then cat "$R/props.$u"; else printf 'ActiveState=inactive\nSubState=dead\nResult=success\nLoadState=loaded\n'; fi
       exit 0
     fi
     [ "$2" = "-p" ] && [ "$3" = "StateChangeTimestamp" ] && has --value "$@" || { echo "fake systemctl: bad show flags: $*" >&2; exit 64; }
@@ -245,19 +246,28 @@ expect "F4 alert, recovered, alert" 3 "$(sent)"
 case "$(subj 1)|$(subj 2)|$(subj 3)" in *"|recovered"*"|"*) ok ;; *) bad "F4 order: $(subj 1)|$(subj 2)|$(subj 3)" ;; esac
 expect "F4 one state file" 1 "$(states)"
 
-# F5 caught activating (or inactive after a failed result) mid-streak
+# F5 caught activating mid-streak is the same incident; a unit stopped by an
+# operator after failing (inactive, Result still exit-code) or removed closes it
 reset; failed_unit t.service "T0"; run $NOW
-rm "$root/failed"; printf 'ActiveState=activating\nSubState=start\nResult=success\n' >"$root/props.t.service"
+rm "$root/failed"; printf 'ActiveState=activating\nSubState=start\nResult=success\nLoadState=loaded\n' >"$root/props.t.service"
 run $((NOW + 300)); expect "F5 activating is not a recovery" 1 "$(sent)"; expect "F5 state kept" 1 "$(states)"
-printf 'ActiveState=inactive\nSubState=dead\nResult=exit-code\n' >"$root/props.t.service"
-run $((NOW + 600)); expect "F5 inactive after a failed result continues" 1 "$(sent)"
-failed_unit t.service "T5"; rm -f "$root/props.t.service"; run $((NOW + 900)); expect "F5 failed again, same incident" 1 "$(sent)"
-rm "$root/failed"; run $((NOW + 1200)); expect "F5 inactive success recovers once" 2 "$(sent)"
+failed_unit t.service "T5"; rm -f "$root/props.t.service"; run $((NOW + 600)); expect "F5 failed again, same incident" 1 "$(sent)"
+rm "$root/failed"; run $((NOW + 900)); expect "F5 inactive success recovers once" 2 "$(sent)"
 case "$(subj 2)" in recovered*) ok ;; *) bad "F5 subject: $(subj 2)" ;; esac
+reset; failed_unit t.service "T0"; run $NOW; rm "$root/failed"
+printf 'ActiveState=inactive\nSubState=dead\nResult=exit-code\nLoadState=loaded\n' >"$root/props.t.service"
+run $((NOW + 300)); expect "F5 stopped by an operator after failing: closed, one recovered" 2 "$(sent)"
+case "$(subj 2)" in recovered*) ok ;; *) bad "F5 stopped subject: $(subj 2)" ;; esac
+expect "F5 stopped: state gone" 0 "$(states)"
+run $((NOW + 86400 * 3)); expect "F5 stopped: no reminder for ever" 2 "$(sent)"
+reset; failed_unit t.service "T0"; run $NOW; rm "$root/failed"
+printf 'ActiveState=inactive\nSubState=dead\nResult=exit-code\nLoadState=not-found\n' >"$root/props.t.service"
+run $((NOW + 300)); expect "F5 a removed unit closes its incident" 2 "$(sent)"; expect "F5 removed: state gone" 0 "$(states)"
 
 # F6 an unreadable ActiveState closes nothing
 reset; failed_unit t.service "T0"; run $NOW; rm "$root/failed"; touch "$root/props-fail.t.service"
-run $((NOW + 300)); expect "F6 nothing mailed" 1 "$(sent)"; expect "F6 state kept" 1 "$(states)"
+run $((NOW + 300)); expect "F6 nothing mailed" 1 "$(sent)"; expect "F6 state kept" 1 "$(states)"; expect "F6 raises the exit status" 1 $rc
+case "$out" in *"<3>"*"cannot read the state of t.service"*) ok ;; *) bad "F6 not logged at err: $out" ;; esac
 
 # B9
 reset; echo "2026-12-01T10:00:00+0000 host gateway[1]: gateway: the Jev judgment provider refused payment (402, insufficient credits); held until 2026-12-01T11:00:00Z" >"$root/gateway-journal"
