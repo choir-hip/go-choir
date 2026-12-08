@@ -148,6 +148,14 @@ stations:
     depends_on: []
     carrier: lane notice-behind (0af136555), reviewed, not landed
     status: working
+  - id: S1
+    name: podcast transcription as the first real service VM
+    scope: 'the service VM kind proved on staging first (scripts/proofs/service-vm.sh and the remaining stations of its build plan); then the podcast worker (lane podcast-service, 9f98ffb10: two units, the operator key apart from the decoders) packaged as a guest module and run by the service VM kind on Node A, transcribing new episodes and posting timed transcripts with its current engine; proved by Autoradio again having podcast segments for new episodes. Beside it, word timings added to tstt (Parakeet TDT/CTC frame alignment; upstream in tstt''s style, MIT, or a thin fork) and measured against our parakeet.cpp word timings on two real episodes; then a recommendation on the worker''s engine, with no switch until the numbers and the timings hold'
+    class: red (vmctl, guest launch, a credential to post transcripts)
+    review: two seats
+    depends_on: []
+    carrier: lane podcast-service (9f98ffb10); the service VM kind on main, not proved on staging
+    status: working
   - id: B1
     name: restic on both servers, alike
     scope: the restic package, the repository settings and the backup unit are one module both servers import; Node A gains what Node B has; a nix evaluation of both systems shows the same unit
@@ -324,6 +332,10 @@ owner_rulings:
     decision: established SQLite replication
     said: this is kind of a solved problem. There's multiple established open source methods for replicating SQLite.
     read_as: 'Litestream is tried first (the experiment of 2026-12-08); the hand-built log of revision 3 is dropped in revision 4. Not read as accepting a loss window: that is decision D1.'
+  - 'on': '2026-12-08'
+    decision: podcast transcription is key and comes with this mission, on the service VM
+    said: 'where are we with the podcast transcription service? thats key. ... also, found this great low-resource transcriber. should be very useful https://github.com/spelabs-ai/tstt ... yes, transcription requires the service vm working. and yeah, we should see about getting word timings with tstt'
+    read_as: 'station S1, among builders ahead of B, C and D: the service VM proved on staging, then the podcast worker in it with its current engine; tstt''s word timings measured beside it, a switch of engine only on the numbers. It follows docs/big-picture.md (the podcast transcription service is the first of the app work because it is infrastructure) and the ruling of 2026-12-06: "We just need to accelerate running arbitrary VMs in the Choir platform on Node A and Node B. I don''t want a special case. We just need to build the general case." The owner earlier: "right now we''re actually not playing podcasts in auto radio, but I need to get the podcast segments working back".'
 now:
   status: working
   slice: A1, A2 and A3 (reviewed in their lanes, landing next); B1, C1, D1, R1 and N1 have no dependency and may start in parallel lanes
@@ -374,8 +386,9 @@ which station D1 revises.
 
 ## Order and what runs in parallel
 
-- **Now, in parallel:** A1, A2, A3 land (each already reviewed); B1, C1, D1,
-  R1 and N1 start in their own lanes.
+- **Now, in parallel:** A1, A2, A3 land (each already reviewed); S1 (the
+  service VM proved, then podcast transcription in it) comes first among the
+  builders, owner 2026-12-08; B1, C1, D1, R1 and N1 start in their own lanes.
 - **Then:** B2 after B1; B3 after B2 and A2; E1 after D1.
 - **Then:** U1 after D1, E1 and C1; U2 after U1 and B3.
 - **Later, named:** T1 (deploys one server at a time) and P1 (a person's
