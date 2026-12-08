@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The follow program: how a host that is not home takes home's release
-# (docs/design/planned-home-switch-2026-12-06.md, 3.3 and 8.3; station B3).
+# (station B3; the planned switch of home it was designed with was retired on 2026-12-08, the follow program continues).
 # It is the behaviour Node A's own follow unit has run since 2026-12-06, made
 # the repository's, with the freeze added.
 #
@@ -80,7 +80,7 @@ else
 fi
 [ "$#" -eq 0 ] || refuse "the follow program takes no argument"
 
-# 1. The freeze (planned-home-switch 3.3). Fail closed: unfrozen only when the
+# 1. The freeze (an operator hold). Fail closed: unfrozen only when the
 # directory is a searchable directory that lists no such name. Checked again
 # immediately before the profile is touched.
 freeze_check() {

@@ -447,22 +447,6 @@ run python3 -I scripts/test-service-image-eval.py
 gate_tag serial
 gate_tag nix
 run python3 -I scripts/test-state-paths-eval.py
-# the one-time state move's check and rehearsal modes: tier A and B anywhere, tier C (a loop-mounted
-# btrfs image) only on Linux as root, with one SKIPPED line otherwise
-run bash scripts/test-home-state-move.sh
-# state shipping (nix/choir-state-ship.nix): role none adds nothing, a source and a replica have exactly the
-# keys, sudo rules, units and timers the specification names, incoherent settings are refused;
-# needs nix and python3
-# it evaluates nixosConfigurations with nix: the lane's Nix Evaluation Gates job runs it
-gate_tag nix
-gate_tag serial
-run python3 -I scripts/test-state-ship-eval.sh
-# the real tier of state shipping (real btrfs and PostgreSQL in a loop-mounted scratch directory): runs only
-# where STATESHIP_REAL_SCRATCH is set, on Linux, as root; otherwise it prints SKIPPED and exits 0
-# local-only: needs root and btrfs
-gate_tag local
-gate_tag serial
-run bash scripts/test-state-ship-real.sh --if-configured
 # the follow command (station B3), on fakes: the freeze, the nightly window, the lock, the
 # unreadable commit, the failed build and the failed switch
 run bash scripts/test-choir-follow-home.sh

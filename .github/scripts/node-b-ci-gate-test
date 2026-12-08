@@ -398,7 +398,7 @@ for verb in prebuild deploy; do
   "$gate" --print-plan "$request" >/dev/null || fail "ci.yml ${verb} request does not parse: $request"
 done
 
-# The freeze (station B3; planned-home-switch 3.3): while the file exists the
+# The freeze (station B3, an operator hold): while the file exists the
 # gate refuses, and the refusal names the file. A dangling link counts as
 # existing; an absent file does not refuse. Fails if the check is removed, if
 # it tests only regular files, or if the message drops the path.

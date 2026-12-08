@@ -68,7 +68,7 @@ excluded='(_test\.go$|(^|/)testdata/|^frontend/(tests|playwright-report|test-res
 # by a guest, and a site's modules (nix/choir-site*.nix and its tunnel rules) are
 # imported by Node A's and Node B's host systems only. scripts/test-guest-digest-closure-eval.sh
 # proves by evaluation that no guest closure reads any excluded path.
-excluded_services='^nix/(services/.+|service-guest\.nix|service-images\.nix|choir-site[^/]*\.nix|choir-state-ship\.nix|site-tunnel-rules\.sh)$'
+excluded_services='^nix/(services/.+|service-guest\.nix|service-images\.nix|choir-site[^/]*\.nix|site-tunnel-rules\.sh)$'
 
 # shellcheck disable=SC2086
 lines=$(git ls-tree -r "$rev" -- $dirs $fixed | EXCLUDED="$excluded|$excluded_services" awk -F'\t' '$2 ~ ENVIRON["EXCLUDED"] { next } { print }' | LC_ALL=C sort -t$'\t' -k2)

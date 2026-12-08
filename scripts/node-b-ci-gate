@@ -47,7 +47,7 @@ floor_file=/var/lib/go-choir/ci-gate-floor
 bootstrap_file=/var/lib/go-choir/ci-gate-floor-bootstrap
 lock_wait=3600
 max_request=2048
-# The freeze (docs/design/planned-home-switch-2026-12-06.md, 3.3; station B3):
+# The freeze (an operator hold, station B3; the planned switch it was built for was retired on 2026-12-08):
 # while this file exists no automatic path changes the host's system, so the
 # gate refuses every verb. The lead writes the file; nothing here removes it.
 freeze_file=/var/lib/choir-role/freeze

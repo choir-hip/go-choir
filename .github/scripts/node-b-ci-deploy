@@ -20,7 +20,7 @@
   phase_started_at=$deploy_started_at
   deploy_shell_pid=$BASHPID
   deploy_completed=false
-  # The freeze (planned-home-switch 3.3): the gate checked it at entry; a freeze
+  # The freeze (an operator hold, station B3): the gate checked it at entry; a freeze
   # written during the build must stop the activation too, so this runs
   # immediately before each step that begins to change the host (the NixOS switch, the service pointers' install; the pointer sync after a switch completes that switch and is not refused). An absent role directory
   # is not frozen (a host before this change); a present one that cannot be read
