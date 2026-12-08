@@ -21,7 +21,7 @@ var planStatus = map[string]int{ // I0.3, copied by hand from the plan
 	"image_not_a_service": 409, "image_name_mismatch": 409, "launch_digest_mismatch": 409, "stale_epoch": 409,
 	"below_stop_floor": 409, "boot_epoch_held": 409, "not_proven_down": 409, "disk_shrink": 409, "jailer_required": 409,
 	"kept_not_supported": 400, "image_not_current": 409, "already_running": 409, "restart_required": 409,
-	"nothing_to_restart": 409, "starting": 409, "site_change_refused": 409, "stopped_not_supported": 400, "boot_failed": 500, "image_create_failed": 503,
+	"nothing_to_restart": 409, "starting": 409, "site_change_refused": 409, "stopped_not_supported": 400, "boot_failed": 500, "image_create_failed": 503, "secret_missing": 409,
 }
 
 func TestRefusalTableMatchesThePlanAndTheConstants(t *testing.T) {

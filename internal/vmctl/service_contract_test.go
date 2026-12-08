@@ -246,7 +246,8 @@ func TestFakeServiceEndpointStatusAndBudgetView(t *testing.T) {
 // shared cases at least once, and each Code* of I0.3 has an owner: a case or
 // the home-side store.
 func TestEveryI03CodeHasACase(t *testing.T) {
-	covered := map[string]bool{sc.CodeSiteChangeRefused: true /* the store test */, sc.CodeKeptNotSupported: true /* the catalog test */, sc.CodeStoppedNotSupported: true /* the catalog test */, sc.CodePrincipalVMMismatch: true /* the ids test */}
+	covered := map[string]bool{sc.CodeSiteChangeRefused: true /* the store test */, sc.CodeKeptNotSupported: true /* the catalog test */, sc.CodeStoppedNotSupported: true /* the catalog test */, sc.CodePrincipalVMMismatch: true, /* the ids test */
+		sc.CodeSecretMissing: true /* service_reach_r7_test.go: the fake site and the supervisor; the real host produces it in station W2, which adds its shared case */}
 	for _, c := range ServiceEndpointCases() {
 		for _, s := range c.Steps {
 			if s.WantCode != "" {

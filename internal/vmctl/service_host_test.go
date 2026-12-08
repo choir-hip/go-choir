@@ -217,7 +217,7 @@ func TestStaleStopAndReachAreTyped(t *testing.T) {
 		t.Fatalf("a stale stop changed the service: %+v", st)
 	}
 	spec := svcSpec(1)
-	spec.Launch.Reach.DNS = true
+	spec.Launch.Reach.PublicUDP = []int{123}
 	err = rig.Start(ctx, 2, spec)
 	if sc.CodeOf(err) != sc.CodeReachNotSupported || !asRefusal(err, &r) || r.Status != http.StatusBadRequest {
 		t.Fatalf("reach = %v, want a typed 400", err)

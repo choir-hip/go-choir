@@ -25,8 +25,10 @@ const (
 
 // ServiceLaunch is what home asks a host to run. It is the catalog entry as
 // home resolved it for one placement and is the body of a service start. It
-// carries NO VM id (derived), NO path, NO secret, NO credential, NO site (the
-// verified instruction names the site) and NO class of reach in slice 1.
+// carries NO VM id (derived), NO path, NO secret (revision 7: the SITE's
+// ceiling names the secrets of a service; a launch that names one is refused by
+// the strict decoder), NO credential and NO site (the verified instruction
+// names the site).
 type ServiceLaunch struct {
 	Name      string       `json:"name"`       // ServiceNameRE; the VM id and directory derive from it
 	ImageID   string       `json:"image_id"`   // ReleaseIDRE; the site must hold it AND it must be built for Name
@@ -34,22 +36,69 @@ type ServiceLaunch struct {
 	MemMiB    int          `json:"mem_mib"`    // bounds above, and <= the site's ceiling
 	DiskGiB   int          `json:"disk_gib"`   // bounds above, <= ceiling, and EQUAL to an existing image's size (disk_shrink: slice 1 neither shrinks nor grows)
 	GuestPort int          `json:"guest_port"` // MinServiceGuestPort..MaxServiceGuestPort; /health answers here
-	Reach     ServiceReach `json:"reach"`      // slice 1: must be the zero value
+	Reach     ServiceReach `json:"reach"`      // revision 7: see ServiceReach.Validate; the site's ceiling must grant it (ServiceReach.Within)
 }
 
-// ServiceReach names destination classes a service may reach. Slice 1: only
-// the zero value is accepted anywhere (home's catalog validation, the site's
-// StartService, the manager); a non-zero value is reach_not_supported. S7
-// lifts that refusal and adds HostPorts (additive) after U5.
+// ServiceReach names destination classes a service may reach (revision 7).
+// The type is unchanged since slice 1; what changed is which values are
+// accepted, anywhere: home's catalog validation, the site's StartService and
+// the manager. HostPorts is a later, additive change (after plan U5).
 type ServiceReach struct {
-	DNS       bool  `json:"dns,omitempty"`        // S7: resolver on the tap host address, UDP and TCP 53
-	PublicTCP []int `json:"public_tcp,omitempty"` // S7: ports 1..65535 except 25, 465, 587 and 53; sorted, unique
-	PublicUDP []int `json:"public_udp,omitempty"` // S7: ports except 53; sorted, unique
+	DNS       bool  `json:"dns,omitempty"`        // TCP and UDP port 53 forwarded to public addresses (no resolver on the host)
+	PublicTCP []int `json:"public_tcp,omitempty"` // only 80 and 443; sorted, unique
+	PublicUDP []int `json:"public_udp,omitempty"` // must be empty in revision 7
 }
 
 // IsZero reports the zero reach: nothing. An empty non-nil list is zero.
 func (r ServiceReach) IsZero() bool {
 	return !r.DNS && len(r.PublicTCP) == 0 && len(r.PublicUDP) == 0
+}
+
+// Validate refuses, as reach_not_supported, a reach this revision does not
+// carry: any public_udp, a TCP port other than 80 or 443, a repeat, or a list
+// that is not sorted. The zero value is valid. D-W3: widening the accepted
+// ports is a contract change with its own review.
+func (r ServiceReach) Validate() error {
+	if len(r.PublicUDP) != 0 {
+		return Refuse(CodeReachNotSupported, "public_udp is not supported: it must be empty")
+	}
+	prev := 0
+	for _, p := range r.PublicTCP {
+		if p != 80 && p != 443 {
+			return Refuse(CodeReachNotSupported, "public_tcp port %d is not supported: only 80 and 443", p)
+		}
+		if p <= prev {
+			return Refuse(CodeReachNotSupported, "public_tcp must be sorted and unique")
+		}
+		prev = p
+	}
+	return nil
+}
+
+// Within reports whether r asks nothing the ceiling c does not grant: DNS
+// needs c.DNS, and every port of r's lists is in c's. The zero reach is within
+// every ceiling. It does not validate either side.
+func (r ServiceReach) Within(c ServiceReach) bool {
+	if r.DNS && !c.DNS {
+		return false
+	}
+	return subsetInts(r.PublicTCP, c.PublicTCP) && subsetInts(r.PublicUDP, c.PublicUDP)
+}
+
+func subsetInts(a, of []int) bool {
+	for _, x := range a {
+		found := false
+		for _, y := range of {
+			if x == y {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // Validate checks every field (name, image, bounds, then reach, in that
@@ -75,10 +124,7 @@ func (l ServiceLaunch) Validate() error {
 			return Refuse(CodeInvalidLaunch, "%s %d is outside %d..%d", b.what, b.v, b.lo, b.hi)
 		}
 	}
-	if !l.Reach.IsZero() {
-		return Refuse(CodeReachNotSupported, "reach is not supported yet: it must be empty")
-	}
-	return nil
+	return l.Reach.Validate()
 }
 
 // digestVersion is the first line of the canonical encoding: a change of the
@@ -96,8 +142,8 @@ const digestVersion = "choir-service-launch-v1\n"
 // Any new field of ServiceLaunch or ServiceReach without omitempty changes
 // every digest: bump digestVersion in the same change. TestDigestGolden pins
 // two digests so that this is checked, not remembered. A list is sorted but
-// not de-duplicated here: Validate (S7) must refuse duplicates before a
-// non-zero reach is accepted.
+// not de-duplicated here: ServiceReach.Validate refuses duplicates and
+// an unsorted list, so a valid launch has one canonical form.
 func (l ServiceLaunch) Digest() string {
 	c := l
 	c.Reach = ServiceReach{

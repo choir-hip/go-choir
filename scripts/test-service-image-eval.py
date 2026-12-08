@@ -28,6 +28,10 @@
 #   E10 home's toplevel references a service image it never runs (the catalog names its id), or the site's does not
 #   E9  a service on a home host, a size above its ceiling, a bad name or a missing image file is not refused; the
 #       checked-in fixtures the Go tests read differ from what nix renders
+#   E11 (revision 7, station R7) a declaration with a reach and a secret renders the reach into
+#       both home's catalog row and the site's ceiling (sorted, unique, only what is asked) and the
+#       secret NAME into the ceiling only; a declaration with neither renders no reach and no secrets
+#       key in the ceiling (byte for byte the file it was) and `reach: {}` in the catalog
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -247,6 +251,14 @@ check("E9 a service with no nix/services file is refused", any("no nix/services/
 check("E9 the control declaration passes every assertion", fl["control"] == [], fl["control"])
 r = subprocess.run([sys.executable, "-I", "scripts/render-service-fixtures", "--check", "--root", head], capture_output=True, text=True)
 check("E9 the fixtures the Go tests read are what nix renders", r.returncode == 0, (r.stdout + r.stderr)[-600:])
+
+# --- E11: reach and secrets (the fixtures were just checked equal to what nix renders) -----------
+def fixture(rel): return json.load(open(f"{head}/scripts/fixtures/service-nix/{rel}"))
+rc, rk = fixture("catalog-ceiling-reach/service-catalog.json"), fixture("catalog-ceiling-reach/service-ceiling.json")
+check("E11 the catalog row carries the declared reach, sorted, and no secret", rc["services"][0]["reach"] == {"dns": True, "public_tcp": [80, 443]} and "secrets" not in rc["services"][0], rc)
+check("E11 the ceiling carries the same reach and the secret's name, nothing else new", rk["services"]["probe"]["reach"] == {"dns": True, "public_tcp": [80, 443]} and rk["services"]["probe"]["secrets"] == ["podcast-api-key"]
+      and set(rk["services"]["probe"]) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib", "reach", "secrets"}, rk)
+check("E11 a declaration with no reach and no secret renders neither key in the ceiling and an empty reach in the catalog", "reach" not in c and "secrets" not in c and row["reach"] == {}, (c, row))
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:

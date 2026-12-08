@@ -72,6 +72,13 @@ let
   onThisSite = lib.filterAttrs (_: s: cfg.siteId != null && s.site == cfg.siteId) declared;
   imageId = name: serviceImages.${name}.id;
   maxOf = v: m: if m == null then v else m;
+  # The reach of a declaration as the contract's JSON (internal/servicecontract
+  # ServiceReach, revision 7): only what is asked, ports sorted and unique, and
+  # {} for none. One declaration renders home's catalog row and the site's
+  # ceiling alike, so the two cannot disagree.
+  reachOf = s:
+    lib.optionalAttrs s.reach.dns { dns = true; }
+    // lib.optionalAttrs (s.reach.publicTcp != [ ]) { public_tcp = lib.unique (lib.sort builtins.lessThan s.reach.publicTcp); };
   # The site's own ceiling file (VMCTL_SERVICE_CEILING, default
   # /etc/choir/service-ceiling.json; internal/servicecontract.ServiceCeilingFile),
   # rendered from the option set home's catalog is rendered from.
@@ -88,7 +95,11 @@ let
       max_vcpu = maxOf s.vcpu s.maxVcpu;
       max_mem_mib = maxOf s.memMiB s.maxMemMiB;
       max_disk_gib = maxOf s.diskGiB s.maxDiskGiB;
-    }) onThisSite;
+    }
+    # Omitted when empty: the file of a site that declares only the probe is
+    # byte for byte what it was before revision 7.
+    // lib.optionalAttrs (reachOf s != { }) { reach = reachOf s; }
+    // lib.optionalAttrs (s.secrets != [ ]) { secrets = lib.unique (lib.sort builtins.lessThan s.secrets); }) onThisSite;
   };
   # Home's catalog (internal/servicecontract.CatalogFile): every field is
   # required in every row.
@@ -103,7 +114,7 @@ let
       disk_gib = s.diskGiB;
       guest_port = s.guestPort;
       persistence = "cache";
-      reach = { };
+      reach = reachOf s;
       desired = "running";
     }) declared;
   };
@@ -227,6 +238,20 @@ in
           maxVcpu = lib.mkOption { type = lib.types.nullOr (lib.types.ints.between 1 8); default = null; description = "The site's ceiling; null is vcpu."; };
           maxMemMiB = lib.mkOption { type = lib.types.nullOr (lib.types.ints.between 128 8192); default = null; description = "The site's ceiling; null is memMiB."; };
           maxDiskGiB = lib.mkOption { type = lib.types.nullOr (lib.types.ints.between 1 256); default = null; description = "The site's ceiling; null is diskGiB."; };
+          reach = {
+            dns = lib.mkOption { type = lib.types.bool; default = false; description = "TCP and UDP port 53 forwarded to public addresses (contract revision 7). Rendered into the catalog row and, as the ceiling, into the site's file."; };
+            publicTcp = lib.mkOption { type = lib.types.listOf (lib.types.enum [ 80 443 ]); default = [ ]; description = "Public TCP ports the service may reach: only 80 and 443 in revision 7 (internal/servicecontract ServiceReach.Validate)."; };
+          };
+          secrets = lib.mkOption {
+            type = lib.types.listOf (lib.types.strMatching "[a-z][a-z0-9-]{1,30}");
+            default = [ ];
+            description = ''
+              Names of the secrets the SITE holds for this service, under
+              /var/lib/go-choir/service-secrets/<service>/<name> (design 6.1).
+              Names only: rendered into the site's ceiling file and never into
+              home's catalog, and never a value.
+            '';
+          };
         };
       });
     };

@@ -40,6 +40,20 @@ type FakeServiceSite struct {
 	MemAvailableMiB int
 	// JailerMissing: the jailer is off, unprepared or the VM slice is missing.
 	JailerMissing bool
+	// SecretsHeld is the secret files the site holds, as "<service>/<name>"
+	// (revision 7). A name in the service's ceiling that is not held is
+	// secret_missing, pre-effect, after the budget.
+	SecretsHeld map[string]bool
+}
+
+// SetSecret adds or removes one secret file of the fake site.
+func (f *FakeServiceEndpoint) SetSecret(service, name string, held bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cfg.SecretsHeld == nil {
+		f.cfg.SecretsHeld = map[string]bool{}
+	}
+	f.cfg.SecretsHeld[service+"/"+name] = held
 }
 
 type fakeServiceRecord struct {
@@ -420,6 +434,13 @@ func (f *FakeServiceEndpoint) StartWithID(_ context.Context, id string, placemen
 	}
 	if err := f.cfg.Ceiling.Budget.Admit(f.recordsLocked(name), l, f.cfg.FreeDiskGiB, f.cfg.MemAvailableMiB, r == nil); err != nil {
 		return err
+	}
+	// (12, revision 7) the site's secrets: the files the ceiling names must all be
+	// held. Pre-effect: no record, no epoch, nothing charged.
+	for _, sn := range ceil.Secrets {
+		if !f.cfg.SecretsHeld[l.Name+"/"+sn] {
+			return sc.Refuse(sc.CodeSecretMissing, "secret %q of %s is not held by this site", sn, l.Name)
+		}
 	}
 	// The order of a boot: admission (above), then the idempotent creation of the
 	// data image, THEN the record. A failed image creation is a pre-effect refusal.

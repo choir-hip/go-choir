@@ -1,5 +1,7 @@
 package servicecontract
 
+import "regexp"
+
 // ServiceCeilingFile is the site's own declaration of what it will ever run
 // (I0.6), rendered by the SITE's nix (VMCTL_SERVICE_CEILING, default
 // /etc/choir/service-ceiling.json) from the same option set home's catalog is
@@ -20,14 +22,23 @@ type ServiceBudget struct {
 	MinFreeMemMiB  int `json:"min_free_mem_mib"`  // MemAvailable that must remain after this start and every other starting service's charge (I0.7.8)
 }
 
+// SecretNameRE is the name of a service secret: the file name under the
+// site's own secrets directory and the name in a ceiling's Secrets. One path
+// component, never a separator or a dot (design 6.1).
+var SecretNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+
 // ServiceCeiling is what one declared service may ask at most, and which
-// image of it the site considers current. The ceiling has no reach in slice 1
-// (a service's reach is zero; S7 adds it additively when a class exists).
+// image of it the site considers current. Revision 7 adds the most the site
+// lets the service reach and the names of the secrets the site holds for it;
+// both are omitted when empty, so the file of a site that declares only the
+// probe is byte for byte what it was.
 type ServiceCeiling struct {
-	Image      string `json:"image"` // the release id the SITE's own configuration names for this service (ReleaseIDRE)
-	MaxVCPU    int    `json:"max_vcpu"`
-	MaxMemMiB  int    `json:"max_mem_mib"`
-	MaxDiskGiB int    `json:"max_disk_gib"`
+	Image      string       `json:"image"` // the release id the SITE's own configuration names for this service (ReleaseIDRE)
+	MaxVCPU    int          `json:"max_vcpu"`
+	MaxMemMiB  int          `json:"max_mem_mib"`
+	MaxDiskGiB int          `json:"max_disk_gib"`
+	Reach      ServiceReach `json:"reach,omitzero"`    // the most this site lets the service reach (ServiceReach.Within)
+	Secrets    []string     `json:"secrets,omitempty"` // names only (SecretNameRE), sorted, unique; the site resolves each under its own directory; never a value
 }
 
 // DecodeCeiling reads and validates a ceiling file (strict: unknown fields,
@@ -58,6 +69,19 @@ func (f *ServiceCeilingFile) Validate() error {
 		if !ReleaseIDRE.MatchString(c.Image) {
 			return Refuse(CodeInvalidLaunch, "ceiling file: image of %s is not a 32-character release id", name)
 		}
+		if err := c.Reach.Validate(); err != nil {
+			return Refuse(CodeInvalidLaunch, "ceiling file: reach of %s: %v", name, err)
+		}
+		prevSecret := ""
+		for _, sn := range c.Secrets {
+			if !SecretNameRE.MatchString(sn) {
+				return Refuse(CodeInvalidLaunch, "ceiling file: secret name %q of %s is not %s", clip(sn), name, SecretNameRE)
+			}
+			if sn <= prevSecret {
+				return Refuse(CodeInvalidLaunch, "ceiling file: secrets of %s must be sorted and unique", name)
+			}
+			prevSecret = sn
+		}
 		for _, b := range []struct {
 			what      string
 			v, lo, hi int
@@ -80,7 +104,7 @@ func (f *ServiceCeilingFile) Validate() error {
 // Validate (invalid_launch, reach_not_supported); (4) the placement epoch is at
 // least 1 and not behind the obeyed epoch (stale_epoch); (5) Declared; (6)
 // CheckImage; (7) the release is held and is this service's (release_missing,
-// image_not_a_service, image_name_mismatch); (8) CheckSizes; (9) the jailer
+// image_not_a_service, image_name_mismatch); (8) CheckSizes (sizes, then reach: revision 7); (9) the jailer
 // (jailer_required); (10) the state machine (Decide); (11) after a boot
 // decision, the data image's size equals the launch's (disk_shrink), then the
 // budget (Admit). service_stop, service_restart and service_status do (1), (2)
@@ -122,8 +146,9 @@ func (c ServiceCeiling) CheckImage(l ServiceLaunch) error {
 	return nil
 }
 
-// CheckSizes: every size within the ceiling (service_ceiling_exceeded). A
-// non-zero reach is the launch's own Validate (reach_not_supported).
+// CheckSizes: every size, then the reach, within the ceiling
+// (service_ceiling_exceeded). A reach this revision does not carry at all is
+// the launch's own Validate (reach_not_supported), which runs before.
 func (c ServiceCeiling) CheckSizes(l ServiceLaunch) error {
 	switch {
 	case l.VCPU > c.MaxVCPU:
@@ -132,6 +157,8 @@ func (c ServiceCeiling) CheckSizes(l ServiceLaunch) error {
 		return Refuse(CodeServiceCeilingExceeded, "mem_mib %d is above this site's ceiling %d", l.MemMiB, c.MaxMemMiB)
 	case l.DiskGiB > c.MaxDiskGiB:
 		return Refuse(CodeServiceCeilingExceeded, "disk_gib %d is above this site's ceiling %d", l.DiskGiB, c.MaxDiskGiB)
+	case !l.Reach.Within(c.Reach):
+		return Refuse(CodeServiceCeilingExceeded, "reach asks for more than this site's ceiling grants")
 	}
 	return nil
 }

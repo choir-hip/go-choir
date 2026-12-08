@@ -86,6 +86,7 @@ const (
 	SupRestarted       = "restarted"         // service_restart then service_start{Restart}
 	SupHeld            = "held"              // the crash-loop bound
 	SupWaitBoot        = "wait_boot"         // a boot is in flight at the site (`starting`)
+	SupWaitSecret      = "wait_secret"       // the site's ceiling names a secret it does not hold (secret_missing): nothing counted, one probe per serviceWaitRetry
 	SupFailed          = "failed"            // a typed refusal or a transport failure on a mutating call
 	SupNotInCatalog    = "not_in_catalog"    // a placed row the reading does not name: not supervised
 	SupHomePlaced      = "home_placed"       // placed on the home site: refused until S5b
@@ -187,6 +188,7 @@ type supWait struct {
 	snap    waitSnap
 	snapped bool
 	inBoot  bool // the wait is for a boot in flight
+	secret  bool // the wait is for a secret file the site lacks (secret_missing)
 	at      time.Time
 	resume  *sc.ServiceStartSpec // the start half of a restart that already ran its stop half; nil for a first start or a refused restart
 }
@@ -566,6 +568,9 @@ func (s *ServiceSupervisor) supervise(ctx context.Context, p *pass, state *supSt
 			if w.inBoot {
 				return SupWaitBoot, nil
 			}
+			if w.secret {
+				return SupWaitSecret, nil
+			}
 			return SupWaitImage, nil
 		}
 		state.wait = nil
@@ -668,7 +673,7 @@ func (s *ServiceSupervisor) waitImage(state *supState, name, site, siteImage, ho
 }
 
 func isWaitCode(code string) bool {
-	return code == sc.CodeImageNotCurrent || code == sc.CodeReleaseMissing || code == sc.CodeStarting
+	return code == sc.CodeImageNotCurrent || code == sc.CodeReleaseMissing || code == sc.CodeStarting || code == sc.CodeSecretMissing
 }
 
 // waited turns a wait-class answer into the remembered wait.
@@ -676,7 +681,12 @@ func (s *ServiceSupervisor) waited(state *supState, name string, row placement.P
 	state.looks = 0
 	// The snapshot is the status read BEFORE the refused call, so a change the
 	// call itself caused (or one that came after) is seen at the next look.
-	state.wait = &supWait{snap: snapOf(st), snapped: true, at: s.now(), resume: resume, inBoot: sc.CodeOf(err) == sc.CodeStarting}
+	state.wait = &supWait{snap: snapOf(st), snapped: true, at: s.now(), resume: resume, inBoot: sc.CodeOf(err) == sc.CodeStarting, secret: sc.CodeOf(err) == sc.CodeSecretMissing}
+	if sc.CodeOf(err) == sc.CodeSecretMissing {
+		// The refusal's detail names the secret (never a content); it is a wait, not a crash.
+		state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: SERVICE-SECRET-WAIT %s at %s: %v", name, row.SiteID, err))
+		return SupWaitSecret, nil
+	}
 	if sc.CodeOf(err) == sc.CodeStarting {
 		state.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s at %s has a boot in flight: waiting", name, row.SiteID))
 		return SupWaitBoot, nil
