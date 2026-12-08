@@ -183,6 +183,13 @@ Numbers: ring-walk history has 380 walks started, 292 complete, 2 rolled
 back; 294 `expedited` events (77%) [1]. 267 files in `deploy-failures/`,
 unclassified [1]. Node B disk: 160 G free of 476 G (66% used) on 11-23 [1].
 
+The witness (station C1; defined, not deployed): a small arm64 NixOS definition
+in its own flake (`witness/`, outside the guest digests) for a rented machine
+outside both servers: a prober and a chained, append-only record; no Choir service, no
+traffic, no signing key, no copy of the data (a receiver is not built, owner
+decision D9). No such machine runs it yet; a failed look mails no one.
+`docs/reference/WITNESS.md`.
+
 Not true, though a reader would assume it:
 - "Automatic rollback" is true for guest releases (the ring walk), not for
   host services or the frontend; those keep `*-previous` directories only

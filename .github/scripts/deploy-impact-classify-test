@@ -88,6 +88,27 @@ done
 assert_not_contains "$service_tooling_output" "unknown deployed path"
 assert_not_contains "$service_tooling_output" "deploy_active_vm_refresh=true"
 
+# station C1: the witness machine (its own flake in witness/, outside every input of the guest
+# digests), its prober script and their tests deploy nothing and move no guest digest
+witness_output="$(
+  run_classifier \
+    "witness/flake.nix" \
+    "witness/flake.lock" \
+    "witness/choir-witness.nix" \
+    "scripts/choir-witness-probe" \
+    "scripts/choir-witness-verify" \
+    "scripts/test-choir-witness-probe.sh" \
+    "scripts/test-choir-witness-eval.py"
+)"
+assert_contains "$witness_output" "deploy_needed=false"
+assert_contains "$witness_output" "deploy_host_os=false"
+assert_contains "$witness_output" "deploy_active_vm_refresh=false"
+assert_contains "$witness_output" "witness/flake.nix -> ignored (the witness machine"
+assert_not_contains "$witness_output" "unknown deployed path"
+# the ignore is for the witness's own files only: a new file under witness/ is not silently ignored
+witness_new="$(run_classifier "witness/imported-by-a-host.nix")"
+assert_not_contains "$witness_new" "-> ignored (the witness machine"
+
 doccheck_tooling_output="$(
   run_classifier \
     ".gitignore" \

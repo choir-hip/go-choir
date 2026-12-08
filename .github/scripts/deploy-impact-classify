@@ -187,6 +187,10 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> host OS activation and immutable service-pointer synchronization"
       continue
       ;;
+    witness/flake.nix|witness/flake.lock|witness/choir-witness.nix|scripts/choir-witness-probe|scripts/choir-witness-verify|scripts/test-choir-witness-probe.sh|scripts/test-choir-witness-eval.py)
+      add_explanation "$path -> ignored (the witness machine: its own flake outside the guest digests, in no host or guest closure)"
+      continue
+      ;;
     scripts/node-b-nix-retention|scripts/node-b-host-disk-alarm|scripts/node-b-btrfs-headroom|scripts/node-b-growth-meter|scripts/node-b-guest-release-materialize|scripts/node-b-guest-release-retention|scripts/node-b-service-release-retention|scripts/node-b-log-age)
       mark_host_os_only
       add_explanation "$path -> host OS activation (a host unit script read into the system closure)"
