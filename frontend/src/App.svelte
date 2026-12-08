@@ -93,6 +93,7 @@
   }
 
   function startAuthenticatedPrewarm() {
+    if (computerDownPublicBoot) return;
     const now = Date.now();
     if (now - lastPrewarmStartedAt < 5000) return;
     lastPrewarmStartedAt = now;
@@ -103,9 +104,16 @@
   // notice over it, when the signed-in person's computer cannot be reached.
   // Booting the signed-in app then would ask that computer for its bootstrap and
   // show an error over an empty field, so the shell starts as the public page.
-  // The flag holds until a sign-in begins; the notice's retry reloads the page
-  // (the flag is not on the page the computer answers).
+  // The flag holds until a sign-in SUCCEEDS (a cancelled or failed ceremony with
+  // the computer still down must not boot the signed-in app); the notice's own
+  // script reloads the page when the computer answers (the flag is not on the
+  // page the computer serves), including after "Keep reading" and after a
+  // back/forward-cache restore.
   let computerDownPublicBoot = typeof window !== 'undefined' && window.__choirComputerDown === true;
+  function leaveComputerDownBoot() {
+    computerDownPublicBoot = false;
+    if (typeof window !== 'undefined') window.__choirComputerDown = false;
+  }
 
   async function checkSession() {
     if (computerDownPublicBoot) {
@@ -291,7 +299,6 @@
 
   async function handleAuthBegin(event) {
     const { email, type, code } = event.detail;
-    computerDownPublicBoot = false;
     passkeyError = '';
     ceremonyInProgress = true;
 
@@ -302,6 +309,8 @@
         await loginPasskey(email);
       }
 
+      // The ceremony succeeded: the person is signed in, so leave the public boot.
+      leaveComputerDownBoot();
       startAuthenticatedPrewarm();
 
       // Ceremony succeeded — re-check session to transition to
@@ -347,6 +356,7 @@
   /** The email code was accepted: the session cookies are set. Same landing as a passkey sign-in. */
   async function handleEmailSignedIn() {
     passkeyError = '';
+    leaveComputerDownBoot();
     startAuthenticatedPrewarm();
     const session = await settleSessionAfterSignIn(await checkSession());
     if (session?.authenticated) {

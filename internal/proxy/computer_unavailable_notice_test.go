@@ -526,7 +526,8 @@ func TestTheNoticeScriptRuns(t *testing.T) {
 		t.Skip("node is not on PATH (not in the nix dev shell): the notice script was not executed")
 	}
 	harness := `
-function run(name, statuses, o) {
+function run(name, statuses0, o) {
+  let statuses = statuses0;
   o = o || {};
   const delays = []; let reloaded = 0, assigned = '', fetched = [], i = 0, hidden = false, clicks = [], text = '', replaced = null;
   const st = { set textContent(v) { text = v; }, get textContent() { return text; } };
@@ -537,7 +538,8 @@ function run(name, statuses, o) {
   const sessionStorage = store === null ? { setItem() { throw new Error('denied'); }, getItem() { throw new Error('denied'); }, removeItem() {} }
     : { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } };
   let nameVal = o.name || '';
-  const win = o.nameThrows ? { set name(v) { throw new Error('denied'); }, get name() { return nameVal; } } : { set name(v) { nameVal = v; replaced = v; }, get name() { return nameVal; } };
+  const shows = []; const win0 = o.nameThrows ? { set name(v) { throw new Error('denied'); }, get name() { return nameVal; } } : { set name(v) { nameVal = v; replaced = v; }, get name() { return nameVal; } };
+  const win = Object.defineProperty(win0, 'addEventListener', { value: (ev, f) => { if (ev === 'pageshow') shows.push(f); } });
   const timers = [];
   const g = {
     document: { getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener() {} },
@@ -554,6 +556,11 @@ function run(name, statuses, o) {
       if (o.dismissAfter === n) clicks[0]();
       const f = timers.shift(); f(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
     }
+    if (o.pageshow) {
+      statuses = o.pageshow; i = 0;
+      shows[0]({ persisted: true });
+      for (let n = 0; n < 5; n++) { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); }
+    }
     return { name, delays, reloaded, assigned, fetched, text, hidden, action: act.hidden ? '' : act.textContent, store, replaced };
   })();
 }
@@ -564,6 +571,9 @@ function run(name, statuses, o) {
   out.refuses = await run('429', [429, 404, 301, 200]);
   out.neverUp = await run('never', [503]);
   out.dismissed = await run('dismissed', [503], { dismissAfter: 1 });
+  out.dismissedThenUp = await run('dismissed-up', [503, 200], { dismissAfter: 0 });
+  out.dismissedExhausted = await run('dismissed-exhausted', [200], { dismissAfter: 0, store: null, name: 'app-window' });
+  out.pageshow = await run('pageshow', [503], { pageshow: [200] });
   out.retryAfter = await run('retry-after', [503, 200], { retry: 3, retryAfter: 25 });
   out.noHint = await run('floor', [200], { retry: 0 });
   out.signin = await run('401', [503, 401]);
@@ -624,8 +634,17 @@ function run(name, statuses, o) {
 			t.Fatalf("a wait outside [2s,30s]: %v", got["neverUp"].Delays)
 		}
 	}
-	if d := got["dismissed"]; d.Reloaded != 0 || !d.Hidden || len(d.Fetched) > 1 {
-		t.Fatalf("a dismissed notice kept retrying: %+v", d)
+	if d := got["dismissed"]; d.Reloaded != 0 || !d.Hidden || len(d.Fetched) < 3 {
+		t.Fatalf("a dismissed notice stops looking: the reader is stranded when the computer returns: %+v", d)
+	}
+	if d := got["dismissedThenUp"]; d.Reloaded != 1 || !d.Hidden {
+		t.Fatalf("dismissed, the computer returns: one quiet reload: %+v", d)
+	}
+	if d := got["dismissedExhausted"]; d.Reloaded != 0 || d.Hidden || d.Action != "Reload" {
+		t.Fatalf("dismissed, answered, but the reload bound is spent: the card comes back with a Reload button: %+v", d)
+	}
+	if d := got["pageshow"]; d.Reloaded != 1 || len(d.Fetched) != 21 {
+		t.Fatalf("a page restored from the bfcache looks again at once: %+v", d)
 	}
 	if r := got["retryAfter"]; len(r.Delays) < 2 || r.Delays[1] != 25000 {
 		t.Fatalf("the server's Retry-After is the floor of the next wait: %v", r.Delays)
@@ -750,32 +769,76 @@ func TestTheNoticeTellsTheShellToBootPublicAndIsALightScrim(t *testing.T) {
 }
 
 // What the notice says for a wake that did not finish (the resolve path's
-// computerWakeError, whose API body has no kind): a failed wake is not "starting
-// up". Each state of the computer before the wake reads as what it is.
+// computerWakeError, whose API body has no kind): each state reads as what it
+// shows, title and detail, and the state wins over how the request ended.
 func TestTheNoticeWordsAFailedWakeByTheComputersState(t *testing.T) {
 	cases := []struct {
-		state, cause string
-		title        string
-		permanent    bool
+		state string
+		err   error
+		title string
+		// detail must contain; never must not appear anywhere on the page.
+		detail string
 	}{
-		{"stopped", "the computer is not the joined, active realization after the wake", "Your computer did not start.", false},
-		{"hibernated", "the computer is not the joined, active realization after the wake", "Your computer did not start.", false},
-		{"failed", "the wake failed", "Your computer stopped unexpectedly.", false},
-		{"degraded", "the wake failed", "Your computer stopped unexpectedly.", false},
-		{"booting", "x", "Your computer is starting.", false},
-		{"stopping", "x", "Your computer is shutting down.", false},
-		{"", "computer lifecycle authority unavailable", "Your computer cannot be reached right now.", false},
-		{"stopped", "the request ended while waiting for the computer to wake", "Your computer is starting.", false},
+		{"stopped", errors.New("boom"), "Your computer did not start.", "Waking it has not worked yet."},
+		{"hibernated", errors.New("boom"), "Your computer did not start.", "Waking it has not worked yet."},
+		{"stopped", context.Canceled, "Your computer did not start.", "Waking it has not worked yet."},
+		{"failed", errors.New("boom"), "Your computer stopped unexpectedly.", "Starting it again has not worked yet."},
+		{"failed", context.DeadlineExceeded, "Your computer stopped unexpectedly.", "Starting it again has not worked yet."},
+		{"degraded", errors.New("boom"), "Your computer is not answering well.", "It is running but not healthy."},
+		{"booting", errors.New("boom"), "Your computer is starting.", "reload by itself"},
+		{"stopping", context.Canceled, "Your computer is shutting down.", "This page keeps trying."},
+		{"", context.Canceled, "Your computer is taking a while to answer.", "This page keeps trying."},
+		{"", errors.New("lifecycle authority unavailable"), "Your computer cannot be reached right now.", "This page keeps trying."},
 	}
 	h := &Handler{cfg: &Config{}}
 	for _, c := range cases {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.Header.Set("Accept", "text/html")
 		w := httptest.NewRecorder()
-		h.writeComputerSurfaceResolveError(w, r, &computerWakeError{ComputerID: "c", State: c.state, Cause: c.cause, Err: wakeErr(c.cause)})
-		if !strings.Contains(w.Body.String(), c.title) || strings.Contains(w.Body.String(), "starting up") && c.title != "Your computer is starting." {
-			t.Errorf("state %q cause %q: %s, want %q", c.state, c.cause, w.Body, c.title)
+		h.writeComputerSurfaceResolveError(w, r, &computerWakeError{ComputerID: "c", State: c.state, Cause: "x", Err: c.err})
+		body := w.Body.String()
+		if !strings.Contains(body, c.title) || !strings.Contains(body, c.detail) {
+			t.Errorf("state %q err %v: want %q / %q in %s", c.state, c.err, c.title, c.detail, body)
 		}
+		for _, never := range []string{"starts again by itself", "starting up", "restarts by itself"} {
+			if strings.Contains(body, never) {
+				t.Errorf("state %q: the page promises %q: %s", c.state, never, body)
+			}
+		}
+	}
+}
+
+// The flag must run before the shell boots. The shell's own scripts are module
+// scripts (deferred until the document is parsed), so a flag script anywhere in
+// the body runs first. This reads the REAL shell source and fails if it ever
+// carries a classic or async script ahead of the flag.
+func TestTheFlagScriptRunsBeforeEveryShellScript(t *testing.T) {
+	shell, err := os.ReadFile("../../frontend/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(injectNotice(shell, noticeForKind(siteforward.KindUnavailable, 5)))
+	flag := strings.Index(out, "window.__choirComputerDown=true")
+	if flag < 0 {
+		t.Fatal("no flag")
+	}
+	tags := regexp.MustCompile(`<script[^>]*>`).FindAllStringIndex(out, -1)
+	seen := 0
+	for _, ix := range tags {
+		if ix[0] > flag {
+			continue
+		}
+		tag := out[ix[0]:ix[1]]
+		if ix[1] == flag { // the notice's own flag script
+			continue
+		}
+		seen++
+		if !strings.Contains(tag, `type="module"`) && !strings.Contains(tag, "defer") || strings.Contains(tag, "async") {
+			t.Fatalf("a shell script that runs before the flag: %s", tag)
+		}
+	}
+	if seen == 0 {
+		t.Fatal("found no shell script ahead of the flag: the check proves nothing")
 	}
 }
 
@@ -847,11 +910,4 @@ new Function(...Object.keys(g),SCRIPT)(...Object.values(g));
 	if got.Reloaded != 1 || len(got.Seen) != 3 || got.Seen[0] != 0 || got.Seen[1] != 0 || got.Seen[2] != 1 {
 		t.Fatalf("the page reloads exactly when the computer answers: %s", out)
 	}
-}
-
-func wakeErr(cause string) error {
-	if strings.Contains(cause, "request ended") {
-		return context.Canceled
-	}
-	return errors.New("boom")
 }

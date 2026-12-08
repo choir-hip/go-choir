@@ -26,15 +26,37 @@ async function mockSignedInButDown(page, calls) {
   });
 }
 
-test('with the computer-down flag the shell boots as the public page and calls no protected route', async ({ page }) => {
+// What the public desktop itself asks for, measured: a signed-out boot (no session).
+async function signedOutBootCalls(browser) {
+  const page = await browser.newPage();
   const calls = [];
+  await page.route('**/auth/session', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"authenticated":false}' }));
+  await page.route('**/api/**', (route) => { calls.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }); });
+  await page.goto('http://localhost:4173/');
+  await expect(page.locator('[data-desktop]')).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.close();
+  return new Set(calls);
+}
+
+test('with the computer-down flag the shell boots as the public page and asks for nothing a signed-out visitor would not', async ({ page, browser }) => {
+  const baseline = await signedOutBootCalls(browser);
+  const calls = [];
+  const sessionCalls = [];
   await mockSignedInButDown(page, calls);
+  page.on('request', (r) => { if (new URL(r.url()).pathname === '/auth/session') sessionCalls.push(1); });
   await page.addInitScript(() => { window.__choirComputerDown = true; });
   await page.goto('http://localhost:4173/');
   await expect(page.locator('[data-desktop]')).toBeVisible();
   await expect(page.locator('.app-root')).toHaveAttribute('data-auth-state', 'signed_out');
   await expect(page.getByText('BOOTSTRAP FAILED')).toHaveCount(0);
-  expect(calls.filter((p) => p.startsWith('/api/shell/') || p === '/api/ws')).toEqual([]);
+  await page.waitForTimeout(1500);
+  // Allowlist: every call the flagged boot made is one the signed-out boot makes.
+  // The session read is skipped on purpose (a valid cookie must not boot the
+  // signed-in app), so /auth/session is not asked for either.
+  const extra = calls.filter((p) => !baseline.has(p));
+  expect(extra).toEqual([]);
+  expect(sessionCalls).toEqual([]);
 });
 
 test('without the flag a signed-in cookie boots the signed-in app, as before', async ({ page }) => {
