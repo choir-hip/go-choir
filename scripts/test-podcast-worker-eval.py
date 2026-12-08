@@ -333,7 +333,7 @@ check("P5 every assertion of go-choir-b holds and its system derivation is ident
 named = [f for f in ("nix/node-b.nix", "nix/home.nix", "nix/choir-host.nix", "nix/choir-home.nix", "flake.nix") if re.search(r"podcast-worker(-packages|-build)?\.nix", open(os.path.join(head, f)).read())]
 check("P5 no host module or the flake imports the podcast worker's nix", not named, named)
 mod = open(os.path.join(head, "nix", "podcast-worker.nix")).read()
-stale = re.compile(r"HOST-ONLY\. This module|[Tt]his module is host-only|module is a host module|is a HOST module|host-only \(Node B\)|imports it \(nix/node-b\.nix\)|Node B's host system\s+#?\s*imports|imported by `?nix/node-b\.nix")
+stale = re.compile(r"HOST-ONLY\. This module|[Tt]his module is host-only|module is a host module|is a HOST module|host-only \(Node B\)|imports it \(nix/node-b\.nix\)|Node B's host system\s+#?\s*imports|imported by `?nix/node-b\.nix|unless systemd-resolved")
 texts = {f: open(os.path.join(head, f)).read() for f in ("nix/podcast-worker.nix", "nix/podcast-worker-packages.nix", "nix/podcast-worker-build.nix", "docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md", "docs/changes/2026-12-06-podcast-worker-service-unit.md", "scripts/proofs/podcast-worker-host.sh")}
 bad_texts = [f for f, t in texts.items() if stale.search(t)]
 check("I2 no text of the module, its packages, the problem record, the change entry or the proof script calls the module host-only or Node B's import (a service VM imports it unchanged)", not bad_texts and "service VM" in mod.split("{ config, lib, pkgs, choirGo")[0], bad_texts)
