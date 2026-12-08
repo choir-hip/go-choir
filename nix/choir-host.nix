@@ -1,6 +1,6 @@
 # What a host says about itself, and what follows from which site is home
-# (docs/design/planned-home-switch-2026-12-06.md, 8.3; docs/design/home-
-# switch-remaining-path-2026-12-07.md, station B3).
+# (station B3 of the retired multi-host mission; the planned switch of home it
+# was designed with was retired on 2026-12-08, see docs/changes/2026-12-08-the-shipping-code-is-removed.md).
 #
 # Imported by every host that can be home or a site: Node B (nix/node-b.nix)
 # and Node A (its own configuration, by path from the go-choir input). The
@@ -19,8 +19,7 @@
 # Both channels' programs refuse while /var/lib/choir-role/freeze exists
 # (scripts/node-b-ci-gate, scripts/choir-follow-home), and refuse when they
 # cannot tell. The directory /var/lib/choir-role (root, 0755) is made here, on
-# either side, because the freeze file lives in it; the handoff files the
-# switch program's design puts there are not made here.
+# either side, because the freeze file lives in it.
 #
 # Nothing here is a switch: which side a host is on is a function of one
 # line in nix/home.nix. A host fact with no default (the follow channel's

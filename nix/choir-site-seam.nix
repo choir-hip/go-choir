@@ -266,8 +266,7 @@ in
       description = ''
         TCP ports, besides home's ingress and the database, that the peer may
         reach on this host's tunnel address and no other interface may.
-        nix/choir-state-ship.nix sets the ssh port on a source. Empty (the
-        default) changes nothing.
+        Empty (the default) changes nothing.
       '';
     };
     go = lib.mkOption {

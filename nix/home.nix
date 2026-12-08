@@ -1,5 +1,5 @@
-# Which site is home: the one line the switch commit changes (docs/design/
-# planned-home-switch-2026-12-06.md, section 1: "the role is a commit").
+# Which site is home: the one line that says which host is home (a planned
+# switch of home was designed on this line and retired on 2026-12-08).
 #
 # Read by nix/choir-host.nix, which sets choirSite.isHome on a host whose
 # choirHost.name equals this value, and by nothing else. The names are the
