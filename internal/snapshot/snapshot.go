@@ -91,6 +91,12 @@ const (
 	uploadWorkers = 4
 )
 
+// DefaultWALWatchEvery is the default period of the WAL watchdog: 10 seconds,
+// so the log can pass its bound by at most ten seconds of writes (the paper's
+// estimated 5 to 12 MB/s is 50 to 120 MB against a bound of GiB) before the
+// capture ends.
+const DefaultWALWatchEvery = 10 * time.Second
+
 // ErrTimeBudget means the stream and the upload did not finish within
 // Config.MaxDuration. The read transaction is rolled back, nothing is
 // registered and no event is appended.
@@ -308,6 +314,12 @@ type Config struct {
 	// ENOSPC.
 	FreeSpace      func() error
 	FreeSpaceEvery time.Duration
+	// WALWatchEvery is the period of the watchdog that checks the WAL's growth
+	// against WALGrowthLimit whatever the stream is doing (default
+	// DefaultWALWatchEvery). A stalled uploader stops the page stream and its
+	// guard, and the log keeps growing; the watchdog does not wait for it. The
+	// worst overshoot of the bound is the log's growth in one period.
+	WALWatchEvery time.Duration
 	// WALBytes reports the state store's WAL file size, for the pin's growth.
 	WALBytes func() int64
 	// WALGrowthLimit, when positive and WALBytes is set, is the most the WAL
@@ -756,7 +768,7 @@ func (u *chunkUploader) put(ctx context.Context, digest string, sealed []byte) e
 			select {
 			case <-time.After(putBackoff << (attempt - 1)):
 			case <-ctx.Done():
-				return nil
+				return context.Cause(ctx)
 			}
 		}
 		if err = u.cfg.Chunks.PutChunk(ctx, digest, sealed); err == nil {
@@ -765,7 +777,7 @@ func (u *chunkUploader) put(ctx context.Context, digest string, sealed []byte) e
 			return nil
 		}
 		if ctx.Err() != nil {
-			return nil
+			return context.Cause(ctx)
 		}
 	}
 	return fmt.Errorf("snapshot: store chunk %s (after %d attempts): %w", digest, putAttempts, err)
@@ -801,16 +813,27 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 	}
 	runCtx, cancel := context.WithCancelCause(budgetCtx)
 	defer cancel(nil)
-	if cfg.FreeSpace != nil {
-		every := cfg.FreeSpaceEvery
-		if every <= 0 {
-			every = time.Minute
+	// The watchdog runs independently of page progress: upload back-pressure
+	// blocks the reader, and with it the stream's guard. It checks the log's
+	// growth against its bound every WALWatchEvery and the volume's free space
+	// every FreeSpaceEvery (default a minute).
+	var pinnedWALStart atomic.Int64
+	var pinned atomic.Bool
+	if cfg.FreeSpace != nil || (cfg.WALBytes != nil && cfg.WALGrowthLimit > 0) {
+		watchEvery := cfg.WALWatchEvery
+		if watchEvery <= 0 {
+			watchEvery = DefaultWALWatchEvery
+		}
+		freeEvery := cfg.FreeSpaceEvery
+		if freeEvery <= 0 {
+			freeEvery = time.Minute
 		}
 		guardDone := make(chan struct{})
 		defer close(guardDone)
 		go func() {
-			tick := time.NewTicker(every)
+			tick := time.NewTicker(watchEvery)
 			defer tick.Stop()
+			lastFree := time.Now()
 			for {
 				select {
 				case <-guardDone:
@@ -818,9 +841,18 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 				case <-runCtx.Done():
 					return
 				case <-tick.C:
-					if err := cfg.FreeSpace(); err != nil {
-						cancel(err)
-						return
+					if pinned.Load() && cfg.WALBytes != nil && cfg.WALGrowthLimit > 0 {
+						if grown := cfg.WALBytes() - pinnedWALStart.Load(); grown > cfg.WALGrowthLimit {
+							cancel(fmt.Errorf("%w: it grew %d bytes, the bound is %d (seen by the watchdog while the stream made no progress or none was needed)", ErrWALBound, grown, cfg.WALGrowthLimit))
+							return
+						}
+					}
+					if cfg.FreeSpace != nil && time.Since(lastFree) >= freeEvery {
+						lastFree = time.Now()
+						if err := cfg.FreeSpace(); err != nil {
+							cancel(err)
+							return
+						}
 					}
 				}
 			}
@@ -852,9 +884,6 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 		return out, fmt.Errorf("snapshot: begin read transaction: %w", cause(err))
 	}
 	pinStart := time.Now()
-	if cfg.WALBytes != nil {
-		out.stats.PinWALStart = cfg.WALBytes()
-	}
 	txOpen := true
 	// rollback is the one place the transaction ends, on every return. It takes
 	// PinTime first, then starts the hook, so the hook is outside the timed span.
@@ -889,6 +918,14 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 	if out.head, err = cfg.Head(runCtx, tx); err != nil {
 		return out, fmt.Errorf("snapshot: read head: %w", cause(err))
 	}
+	// The pin is in force once the head is read (the first read fixes the
+	// snapshot), so the log's baseline is taken here: sampled before, a
+	// checkpoint in between would start the growth negative.
+	if cfg.WALBytes != nil {
+		out.stats.PinWALStart = cfg.WALBytes()
+		pinnedWALStart.Store(out.stats.PinWALStart)
+	}
+	pinned.Store(true)
 	var parts []PartitionFile
 	if cfg.Partitions != nil && cfg.Partitions.List != nil {
 		if parts, err = cfg.Partitions.List(runCtx, tx); err != nil {
@@ -904,8 +941,9 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 	// The guard runs after every chunk: the pinned WAL's growth against its
 	// bound, and the volume's free space every sourceDropBytes.
 	var lastFreeCheck int64
+	overProjected := 0
 	guard := func(pages, total int64, pageSize int) error {
-		if err := walGrowthWithinBound(cfg, out.stats.PinWALStart, pages, total); err != nil {
+		if err := walGrowthWithinBound(cfg, out.stats.PinWALStart, pages, total, &overProjected); err != nil {
 			return err
 		}
 		if cfg.FreeSpace != nil {
@@ -933,7 +971,7 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 		return out, err
 	}
 	out.stats.UploadTime = time.Since(uploadStart)
-	if err := fs.confirmed(); err != nil {
+	if err := fs.confirmed(runCtx, cause); err != nil {
 		return out, err
 	}
 	out.pageSize, out.pageCount, out.pagesPerChunk = fs.pageSize, fs.pageCount, fs.pagesPerChunk
@@ -970,14 +1008,16 @@ var ErrWALBound = errors.New("snapshot: the pinned write-ahead log outgrew its b
 // read before the log's growth is extrapolated to the end of the stream.
 const walProjectFromFraction = 20
 
-// walGrowthWithinBound is the WAL bound. The log grows by what writers commit
-// while the transaction pins it, so its growth is roughly linear in time, and
-// the stream's time is roughly linear in pages: after a twentieth of the pages
-// it extrapolates the growth so far to the whole stream and ends the capture
-// at once if the total would pass the limit, instead of after hours of
-// reading; at any point it ends the capture when the growth so far has passed
-// the limit.
-func walGrowthWithinBound(cfg Config, walStart, pages, total int64) error {
+// walGrowthWithinBound is the stream guard's WAL bound. The log grows by what
+// writers commit while the transaction pins it, so its growth is roughly
+// linear in time, and the stream's time is roughly linear in pages. The exact
+// check is immediate: growth so far past the limit ends the capture. The
+// projection ends it early, but only after two consecutive checks (the first
+// at a twentieth of the pages or later, the second at a tenth or later) both
+// project the growth so far past the limit at the end of the stream: one cold
+// first chunk must not refuse a capture that would fit. over counts the
+// consecutive projections over the limit.
+func walGrowthWithinBound(cfg Config, walStart, pages, total int64, over *int) error {
 	if cfg.WALBytes == nil || cfg.WALGrowthLimit <= 0 || pages <= 0 {
 		return nil
 	}
@@ -985,10 +1025,17 @@ func walGrowthWithinBound(cfg Config, walStart, pages, total int64) error {
 	if grown > cfg.WALGrowthLimit {
 		return fmt.Errorf("%w: it grew %d bytes after %d of %d pages, the bound is %d", ErrWALBound, grown, pages, total, cfg.WALGrowthLimit)
 	}
-	if pages*walProjectFromFraction >= total {
-		if projected := float64(grown) * float64(total) / float64(pages); projected > float64(cfg.WALGrowthLimit) {
-			return fmt.Errorf("%w: it grew %d bytes in the first %d of %d pages, on course for %.0f, the bound is %d", ErrWALBound, grown, pages, total, projected, cfg.WALGrowthLimit)
-		}
+	if pages*walProjectFromFraction < total {
+		return nil
+	}
+	projected := float64(grown) * float64(total) / float64(pages)
+	if projected <= float64(cfg.WALGrowthLimit) {
+		*over = 0
+		return nil
+	}
+	*over++
+	if *over >= 2 && pages*10 >= total {
+		return fmt.Errorf("%w: it grew %d bytes in the first %d of %d pages, on course for %.0f at two checks in a row, the bound is %d", ErrWALBound, grown, pages, total, projected, cfg.WALGrowthLimit)
 	}
 	return nil
 }
@@ -1171,10 +1218,15 @@ func streamFile(runCtx context.Context, cfg Config, dek []byte, cancel context.C
 	return fs, nil
 }
 
-// confirmed is the last check before a root can be recorded: the stream cut
-// every chunk, and every chunk has a digest (a sealed chunk the host holds or
-// has accepted: a failed or unconfirmed one ends the run before this).
-func (fs *fileStream) confirmed() error {
+// confirmed is the last check before a root can be recorded. The run must not
+// have been cancelled (a cancelled PUT is not an upload), the stream cut every
+// chunk, every chunk has a digest, and every chunk is accounted for: uploaded
+// by this run, already held by the host, or a repeat of one that was. A chunk
+// a cancelled worker dropped is none of the three.
+func (fs *fileStream) confirmed(runCtx context.Context, cause func(error) error) error {
+	if err := runCtx.Err(); err != nil {
+		return fmt.Errorf("snapshot: the run ended before every chunk was confirmed: %w", cause(err))
+	}
 	if fs.cut != fs.chunkCount || len(fs.up.digests) != fs.chunkCount {
 		return fmt.Errorf("snapshot: cut %d chunks, expected %d", fs.cut, fs.chunkCount)
 	}
@@ -1182,6 +1234,9 @@ func (fs *fileStream) confirmed() error {
 		if d == "" {
 			return fmt.Errorf("snapshot: chunk %d was never sealed", i)
 		}
+	}
+	if got := fs.up.uploaded.Load() + fs.up.held.Load() + fs.up.repeated.Load(); got != int64(fs.chunkCount) {
+		return fmt.Errorf("snapshot: %d of %d chunks are confirmed on the host", got, fs.chunkCount)
 	}
 	return nil
 }

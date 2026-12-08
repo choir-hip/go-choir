@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -302,15 +303,17 @@ func TestAWALGrowthThatProjectsPastTheBoundEndsTheCaptureEarly(t *testing.T) {
 	var read atomic.Int64
 	f.cfg.pageHook = func(pgno int64) { read.Store(pgno) }
 	// The log grows 10 bytes a page: at the first chunk (1024 of about 3100
-	// pages) it is 10 KiB, which is under the 20 KB limit, and on course for 31 KB.
+	// pages) it is 10 KiB, which is under the 25 KB limit, and on course for 31 KB.
 	f.cfg.WALBytes = func() int64 { return 1000 + 10*read.Load() }
-	f.cfg.WALGrowthLimit = 20_000
+	f.cfg.WALGrowthLimit = 25_000
 	_, err := TakeSnapshot(context.Background(), f.cfg)
 	if !errors.Is(err, ErrWALBound) || !strings.Contains(err.Error(), "on course") {
 		t.Fatalf("err = %v, want ErrWALBound by projection", err)
 	}
-	if got := read.Load(); got > 1100 {
-		t.Fatalf("the capture read %d pages before it noticed; it should stop at the first chunk (1024)", got)
+	// Two over-projections in a row are needed: the first at the first chunk
+	// (1024 pages), the second at the next (2048).
+	if got := read.Load(); got > 2100 || got < 2000 {
+		t.Fatalf("the capture read %d pages before it noticed; it should stop at the second chunk (2048)", got)
 	}
 	nothingLeft(t, f, released)
 
@@ -445,5 +448,293 @@ func TestTheRootIsRegisteredOnlyWhenEveryChunkItNamesIsOnTheHost(t *testing.T) {
 	}
 	if len(f.chunks.roots) != 1 {
 		t.Fatalf("%d roots registered", len(f.chunks.roots))
+	}
+}
+
+// peakHeapBound is the most heap a capture may hold over its start while the
+// uploader is stalled, whatever the store's size: 9 page buffers of 4 MiB, the
+// sealed bytes behind the byte gate (128 MiB), the sealed chunks workers hold
+// while waiting on it (4 x 4 MiB) and one batch (64 MiB and one chunk), about
+// 260 MiB; the bound leaves room for the runtime's own garbage.
+const peakHeapBound = 400 << 20
+
+// S11: a stalled uploader blocks the reader and memory stays bounded.
+func TestAStalledUploaderBlocksTheReaderAndHeapStaysUnderItsBound(t *testing.T) {
+	f := newFixture(t, 400<<20)
+	f.cfg.Chunks = hangChunks{f.chunks}
+	f.cfg.MaxDuration = 3 * time.Second
+	var pagesRead atomic.Int64
+	f.cfg.pageHook = func(pgno int64) { pagesRead.Store(pgno) }
+	var total int64
+	if err := f.db.Read.QueryRow(`PRAGMA page_count`).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	base := ms.HeapAlloc
+	var peak atomic.Uint64
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				if m.HeapAlloc > peak.Load() {
+					peak.Store(m.HeapAlloc)
+				}
+			}
+		}
+	}()
+	_, err := TakeSnapshot(context.Background(), f.cfg)
+	close(stop)
+	<-done
+	if !errors.Is(err, ErrTimeBudget) {
+		t.Fatalf("err = %v, want ErrTimeBudget", err)
+	}
+	if got := pagesRead.Load(); got >= total {
+		t.Fatalf("the reader read all %d pages with every PUT stalled: it did not block", total)
+	}
+	grown := int64(peak.Load()) - int64(base)
+	t.Logf("reader stopped at page %d of %d; peak heap %d MiB over its start (bound %d MiB)", pagesRead.Load(), total, grown>>20, peakHeapBound>>20)
+	if grown > peakHeapBound {
+		t.Fatalf("heap grew %d MiB over its start with a stalled uploader, bound %d MiB", grown>>20, peakHeapBound>>20)
+	}
+}
+
+// S12: one cold first chunk must not refuse a capture that would fit.
+func TestASingleOverProjectionDoesNotRefuseTheCapture(t *testing.T) {
+	f := newFixture(t, ChunkSize*3)
+	headsFixture(t, f)
+	var read, calls atomic.Int64
+	f.cfg.pageHook = func(pgno int64) { read.Store(pgno) }
+	// The first guard check sees a spike (as if the first chunk were cold), the
+	// later ones the steady rate, which fits.
+	f.cfg.WALBytes = func() int64 {
+		if calls.Add(1) <= 2 { // the baseline and the first check
+			return 1000 + 40*read.Load()*boolToInt(calls.Load() == 2)
+		}
+		return 1000 + 5*read.Load()
+	}
+	f.cfg.WALGrowthLimit = 50_000
+	if _, err := TakeSnapshot(context.Background(), f.cfg); err != nil {
+		t.Fatalf("a single over-projection refused the capture: %v", err)
+	}
+}
+
+func boolToInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// S13: the WAL bound holds while the uploader is stalled and the stream makes
+// no progress: the watchdog, not the stream's guard, ends the capture.
+func TestTheWatchdogEndsACaptureWhoseUploadIsStalledWhileTheLogGrows(t *testing.T) {
+	f := newFixture(t, 400<<20)
+	headsFixture(t, f)
+	released := releasedCounter(f)
+	f.cfg.Chunks = hangChunks{f.chunks}
+	f.cfg.MaxDuration = time.Minute
+	f.cfg.WALBytes = func() int64 { return walSize(f) }
+	f.cfg.WALGrowthLimit = 1 << 20
+	f.cfg.WALWatchEvery = 100 * time.Millisecond
+	var pagesRead atomic.Int64
+	var lastMove atomic.Int64
+	f.cfg.pageHook = func(pgno int64) { pagesRead.Store(pgno); lastMove.Store(time.Now().UnixNano()) }
+	stop := make(chan struct{})
+	writerDone := make(chan struct{})
+	go func() { // starts only once the reader has been still for a while
+		defer close(writerDone)
+		for time.Since(time.Unix(0, lastMove.Load())) < 500*time.Millisecond || lastMove.Load() == 0 {
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		stalledAt := pagesRead.Load()
+		_ = stalledAt
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := f.db.Write.Exec(`INSERT INTO blobs (id, body, note) VALUES (?, randomblob(65536), 'w')`, 900000+i); err != nil {
+				return
+			}
+		}
+	}()
+	started := time.Now()
+	_, err := TakeSnapshot(context.Background(), f.cfg)
+	close(stop)
+	<-writerDone
+	if !errors.Is(err, ErrWALBound) || !strings.Contains(err.Error(), "watchdog") {
+		t.Fatalf("err = %v, want ErrWALBound from the watchdog", err)
+	}
+	if took := time.Since(started); took > 40*time.Second {
+		t.Fatalf("the capture ended after %s; the watchdog period is 100ms", took)
+	}
+	nothingLeft(t, f, released)
+}
+
+// S14: a chunk no worker confirmed is not a confirmed capture, whatever the
+// digests say.
+func TestConfirmedRejectsACancelledRunAndAnUnaccountedChunk(t *testing.T) {
+	mk := func() *fileStream {
+		return &fileStream{chunkCount: 2, cut: 2, up: &chunkUploader{digests: []string{"a", "b"}}}
+	}
+	cause := func(err error) error { return err }
+	fs := mk()
+	fs.up.uploaded.Store(1)
+	if err := fs.confirmed(context.Background(), cause); err == nil || !strings.Contains(err.Error(), "1 of 2 chunks") {
+		t.Fatalf("one of two chunks accounted for was confirmed: %v", err)
+	}
+	fs = mk()
+	fs.up.uploaded.Store(1)
+	fs.up.held.Store(1)
+	if err := fs.confirmed(context.Background(), cause); err != nil {
+		t.Fatalf("every chunk accounted for was refused: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := fs.confirmed(ctx, cause); err == nil {
+		t.Fatal("a cancelled run was confirmed")
+	}
+}
+
+// S15: state that lives only in the WAL is streamed. wal_autocheckpoint=0 on
+// the one write connection keeps the pages out of the main file.
+func TestPagesThatLiveOnlyInTheWALAreStreamedAndRestoreByteIdentical(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, 1<<10)
+	headsFixture(t, f)
+	if _, err := f.db.Write.Exec(`PRAGMA wal_autocheckpoint=0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Write.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		if _, err := f.db.Write.Exec(`INSERT INTO blobs (id, body, note) VALUES (?, randomblob(60000), 'wal only')`, 70000+i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pageSize, pageCount int64
+	_ = f.db.Read.QueryRow(`PRAGMA page_size`).Scan(&pageSize)
+	_ = f.db.Read.QueryRow(`PRAGMA page_count`).Scan(&pageCount)
+	main, err := os.Stat(f.db.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main.Size() >= pageSize*pageCount || walSize(f) == 0 {
+		t.Fatalf("test premise: the pages must live in the WAL: main file %d bytes, %d pages of %d, WAL %d", main.Size(), pageCount, pageSize, walSize(f))
+	}
+	var seen []byte
+	head := f.cfg.Head
+	f.cfg.Head = func(ctx context.Context, tx *sql.Tx) (*computerevent.Head, error) {
+		h, err := head(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		seen, err = pagesOf(ctx, tx)
+		return h, err
+	}
+	if _, err := TakeSnapshot(ctx, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "state.db")
+	cfg := f.restoreConfig(dest)
+	cfg.Verify = headRowVerify
+	if _, err := Restore(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(got)) != pageSize*pageCount || !bytes.Equal(got, seen) {
+		t.Fatalf("the restored file (%d bytes) is not the %d pages the transaction saw, WAL pages included", len(got), pageCount)
+	}
+}
+
+// S16: an incrementally vacuumed store (free pages, auto_vacuum=2) captures and
+// restores byte-identical.
+func TestAnIncrementallyVacuumedStoreCapturesAndRestores(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "vac.db")
+	seed, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed.SetMaxOpenConns(1)
+	for _, q := range []string{`PRAGMA auto_vacuum=2`, `CREATE TABLE blobs (id INTEGER PRIMARY KEY, body BLOB NOT NULL, note TEXT)`} {
+		if _, err := seed.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 60; i++ {
+		if _, err := seed.Exec(`INSERT INTO blobs (id, body, note) VALUES (?, randomblob(100000), 'x')`, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := seed.Exec(`DELETE FROM blobs WHERE id % 2 = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Exec(`PRAGMA incremental_vacuum(10)`); err != nil {
+		t.Fatal(err)
+	}
+	var free int
+	if err := seed.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil || free == 0 {
+		t.Fatalf("test premise: freelist_count %d, %v", free, err)
+	}
+	_ = seed.Close()
+	db, err := dbx.OpenSQLite(path, dbx.SQLiteOptions{ReadConns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f := newFixture(t, 1<<10)
+	f.db, f.cfg.DB = db, db.Read
+	var seen []byte
+	f.cfg.Head = func(ctx context.Context, tx *sql.Tx) (*computerevent.Head, error) {
+		var err error
+		seen, err = pagesOf(ctx, tx)
+		return &computerevent.Head{ComputerID: testComputer, Sequence: 1, CanonicalEventHead: strings.Repeat("a", 64)}, err
+	}
+	if _, err := TakeSnapshot(ctx, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "state.db")
+	if _, err := Restore(ctx, f.restoreConfig(dest)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(dest)
+	if !bytes.Equal(got, seen) {
+		t.Fatal("the restored vacuumed store is not the transaction's view")
+	}
+}
+
+// S17: an empty store (no head) records head 0 and an empty head, and restores.
+func TestAnEmptyStoreRecordsNoHeadAndRestores(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, 1<<10)
+	f.cfg.Head = func(context.Context, *sql.Tx) (*computerevent.Head, error) { return nil, nil }
+	ref, err := TakeSnapshot(ctx, f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.Record.StoreHeadSequence != 0 || ref.Record.StoreHead != "" {
+		t.Fatalf("a nil head recorded %d %q", ref.Record.StoreHeadSequence, ref.Record.StoreHead)
+	}
+	if _, err := Restore(ctx, f.restoreConfig(filepath.Join(t.TempDir(), "state.db"))); err != nil {
+		t.Fatal(err)
 	}
 }

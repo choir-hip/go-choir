@@ -159,7 +159,9 @@ one untried hop (site to home).
   grows meanwhile (it may take half the free space above 2 GiB, 17 GiB at
   36 GB free, and the capture ends without a record past that), and the
   host's room for the new chunks are open. The log's growth in bytes per
-  event was not measured here.
+  event was not measured here. The capture's time budget is fixed at 90 minutes
+  and its time at 82 GiB is unmeasured; chunks already uploaded persist on the
+  host, so a retried capture makes progress.
 - The site-to-home delivery of a snapshot root and chunks has not run.
 
 Fixes owed, in order: the host alerts when a computer's newest root is

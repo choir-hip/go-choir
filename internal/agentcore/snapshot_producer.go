@@ -44,8 +44,10 @@ import (
 //  5. a long read transaction pins the WAL and the volume fills with WAL while
 //     it runs (the capture needs snapshotStreamReserve free, the log may grow
 //     by half of what is free above the floor and the capture ends without a
-//     record when it has or is on course to, the stream checks free space
-//     every 64 MiB, and the whole capture has a time budget,
+//     record when it has or is on course to; a watchdog checks the log every
+//     10 seconds even when a stalled upload has stopped the stream, and the
+//     stream checks free space after each 64 MiB it hands over; the whole
+//     capture has a time budget,
 //     CHOIR_SNAPSHOT_MAX_DURATION, after which it aborts and says why);
 //  6. a snapshot that crashes the computer is retried at every boot (a crash
 //     loop: the attempt guard closes it after snapshotAttemptLimit starts);
@@ -570,9 +572,11 @@ func (p *snapshotProducer) evaluate(ctx context.Context, d snapshotDeps, set sna
 	} else if why != "" {
 		return snapshotRefused, why
 	}
-	storeBytes, sizeErr := d.StoreBytes(ctx) // for the refusal line only: the store is streamed, not copied
-	if sizeErr != nil {
-		storeBytes = -1
+	// The store's size is for the refusal line only: the store is streamed, not
+	// copied, so an unreadable size refuses nothing.
+	storeText := "of the store"
+	if storeBytes, sizeErr := d.StoreBytes(ctx); sizeErr == nil {
+		storeText = fmt.Sprintf("of the store's %d bytes", storeBytes)
 	}
 	free, err := d.FreeBytes(d.DataDir)
 	if err != nil {
@@ -587,7 +591,7 @@ func (p *snapshotProducer) evaluate(ctx context.Context, d snapshotDeps, set sna
 		if n := d.StagedCopyBytes(); n > 0 {
 			staged = fmt.Sprintf("; a staged compact copy of %d bytes (state.db.compact) is on the volume and a capture never removes it", n)
 		}
-		return snapshotRefused, fmt.Sprintf("free space %d bytes on the data volume is under the %d bytes this capture needs: the %d-byte floor plus room for the pinned write-ahead log to grow while the store's %d bytes are streamed (nothing is copied)%s", free, need, snapshotFreeFloor, storeBytes, staged)
+		return snapshotRefused, fmt.Sprintf("free space %d bytes on the data volume is under the %d bytes this capture needs: the %d-byte floor plus room for the pinned write-ahead log to grow while the pages %s are streamed (nothing is copied)%s", free, need, snapshotFreeFloor, storeText, staged)
 	}
 
 	// A snapshot that crashes the computer is not retried forever.
@@ -915,7 +919,8 @@ func (rt *Runtime) snapshotDepsForRuntime() (snapshotDeps, bool) {
 				WALBytes:       func() int64 { return store.WALStats().WALBytes },
 				WALGrowthLimit: walLimit,
 				// The pinned WAL grows on the data volume; the stream checks this
-				// every 64 MiB and the capture every minute.
+				// after each 64 MiB it hands over, and the capture's watchdog every
+				// minute whatever the stream is doing.
 				FreeSpace: func() error {
 					free, err := freeBytesOnVolume(dataDir)
 					if err != nil {

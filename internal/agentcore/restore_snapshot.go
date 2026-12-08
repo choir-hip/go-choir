@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -221,6 +222,14 @@ func VerifySnapshotFile(ctx context.Context, record snapshot.Record, path string
 		}
 		return nil
 	case snapshot.VersionPageDigest:
+		// The page digest proves the file is the pages the capture read, not
+		// that those pages were a sound database: the witness of a version 1
+		// record would have failed on a store already corrupt at capture, and
+		// nothing else replaces it. quick_check(1) walks every b-tree and stops
+		// at the first fault; it reads the whole file once (O(size)).
+		if err := quickCheckSnapshot(ctx, db.Read); err != nil {
+			return err
+		}
 		head, err := choirstore.ProjectionHeadOf(ctx, db.Read, record.ComputerID)
 		if err != nil {
 			return fmt.Errorf("read the head row of the unsealed snapshot: %w", err)
@@ -358,3 +367,19 @@ func (o *restoreReplayObserver) tailReceipt(watermarkSequence uint64, targetSequ
 }
 
 var _ computerevent.ReplayObserver = (*restoreReplayObserver)(nil)
+
+// quickCheckSnapshot runs PRAGMA quick_check(1) on the restored file and
+// refuses anything but "ok". Its time is logged: it is the one restore step
+// that grows with the store.
+func quickCheckSnapshot(ctx context.Context, db *sql.DB) error {
+	started := time.Now()
+	var result string
+	if err := db.QueryRowContext(ctx, `PRAGMA quick_check(1)`).Scan(&result); err != nil {
+		return fmt.Errorf("integrity check of the unsealed snapshot: %w", err)
+	}
+	log.Printf("restore: quick_check of the unsealed snapshot took %s", time.Since(started).Round(time.Millisecond))
+	if result != "ok" {
+		return fmt.Errorf("unsealed snapshot fails quick_check (the store was corrupt when it was captured): %s", result)
+	}
+	return nil
+}
