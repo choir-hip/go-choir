@@ -506,6 +506,24 @@ After three restarts of one computer in an hour it stops for that computer
 and logs `SITE-COMPUTER-DOWN` each minute; the operator's call above still
 works.
 
+**A start the site's own controller restart cut.** A site's controller that
+restarts between recording a start (`starting`) and the end of its boot leaves
+a live VM process whose record has no VMM address. Nothing holds that address,
+so the VM can never serve. At boot, before it serves, the site's reconcile ENDS
+such a VM: the same path a stop instruction takes (the manager, then the reap
+of that VM id's Firecracker processes, which are found by `--id` on their
+command line), and it marks the record `stopped` with NO stop floor, because
+home did not instruct the stop. The site's status then says down, and the
+watcher (or the operator's call above) restarts the computer in place. What
+reconcile still leaves alone, unproven: a record with an address (re-adopted as
+before), a service's VM, a live process with no record or a `stopped` record, a
+record that disagrees with itself, and any VM it cannot end (the reap fails or
+the process table cannot be read). A move's start on the target is cut the same
+way (its row is `moving`; the watcher does not touch it): the VM is ended and
+reads down, and a `resume` of the start at the same placement epoch is still
+refused ("already started ... a new epoch is needed", as it was while the
+process lived); `abandon` starts the source again, or the move is run again.
+
 ## A new release for a computer that runs on a site: refresh it in place
 
 A site boots the release it holds now, so a restart there delivers it. The
