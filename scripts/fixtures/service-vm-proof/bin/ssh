@@ -13,6 +13,16 @@ hs() {
 		jq -c '.stop_floor={"service:probe":5} | .epochs["service:probe"]=5' "$W/host_state.json"
 	else cat "$W/host_state.json"; fi
 }
+# the hold as home shows it: never (hold_never), or only from its third look (hold_late: the
+# supervisor decides after two looks on ticks), else as soon as the fourth kill is made
+held_visible() {
+	[ -e "$W/held" ] || return 1
+	knob hold_never && return 1
+	if knob hold_late; then
+		c=$(( $(cat "$W/hold_polls" 2>/dev/null || echo 0) + 1 )); echo $c >"$W/hold_polls"
+		[ $c -ge 3 ]
+	fi
+}
 case "$tag" in
 host_state|read_catalog|read_ceiling)
 	# The host holds exactly the files the real controllers write: a read of any
@@ -53,6 +63,8 @@ retention)
 	else printf 'Result=success\nActiveState=inactive\nExecMainStatus=0\nExecMainStartTimestamp=Tue 2026-12-08 06:30:00 UTC\n'; fi ;;
 service_live)
 	if knob status_unknown; then echo "PGREP rc=2 pids="; echo "HEALTH err"
+	elif knob restart_in_wait && [ "$(state)" = stopped ] && c=$(( $(cat "$W/stopped_looks" 2>/dev/null || echo 0) + 1 )) && echo $c >"$W/stopped_looks" && [ $c -ge 3 ]; then
+		echo "PGREP rc=0 pids=$(cat "$W/pid")"; echo "HEALTH 200"
 	elif knob stopped_service || [ "$(state)" = stopped ]; then echo "PGREP rc=1 pids="; echo "HEALTH err"
 	else echo "PGREP rc=0 pids=$(cat "$W/pid")"; echo "HEALTH 200"; fi ;;
 kill_service)
@@ -70,11 +82,11 @@ ctl_restart_a)
 		jq -c '.vms["computer-00000000000000000000000000000001"].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
 	fi ;;
 ctl_restart_home) : ;;
-held_row) if [ -e "$W/held" ]; then echo "probe|t|restart bound"; else echo "probe|f|"; fi ;;
+held_row) if held_visible; then echo "probe|t|restart bound"; else echo "probe|f|"; fi ;;
 sup_log)
 	printf '%s\n' "$script" >"$W/sup_log.script"
 	echo "2026-12-06T10:00:00+0000 home vmctl: vmctl: service supervisor: SERVICE-IMAGE-WAIT site=node-a site_image=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa home_image=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	[ -e "$W/held" ] && echo "2026-12-06T10:30:00+0000 home vmctl: vmctl: service supervisor: SERVICE-HELD probe at node-a: 3 restarts"
+	held_visible && echo "2026-12-06T10:30:00+0000 home vmctl: vmctl: service supervisor: SERVICE-HELD probe at node-a: 3 restarts"
 	exit 0 ;;
 *) echo "fake ssh: unknown tag '$tag'" >&2; exit 1 ;;
 esac

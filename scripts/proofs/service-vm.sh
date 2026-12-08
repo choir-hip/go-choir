@@ -50,6 +50,7 @@
 #   PROOF_HOME_SQL   a command on home that reads SQL from stdin read-only (for
 #     the service_state row); without it step 6 cannot read the row and fails
 #   PROOF_POLL_MAX (default 120) and PROOF_POLL_SLEEP (default 5)
+#   PROOF_HOLD_WAIT seconds to wait for the hold, and to watch it persist (default 150)
 #
 # Exit: 0 all steps passed, 1 a step failed (it stopped there), 2 usage.
 set -uo pipefail
@@ -738,6 +739,39 @@ kill -KILL \"\$pid\" && echo KILLED
 " | grep -q KILLED
 }
 
+# hold_iters: how many looks cover PROOF_HOLD_WAIT seconds (default 150, at least three
+# supervisor ticks: it decides after two looks on 30 s ticks, so a hold lands about a
+# minute after the fourth kill). With a zero sleep (the selftest) it is PROOF_POLL_MAX.
+hold_iters() {
+	local sl=${PROOF_POLL_SLEEP:-5} w=${PROOF_HOLD_WAIT:-150}
+	if [ "$sl" -gt 0 ] 2>/dev/null; then echo $(((w + sl - 1) / sl)); else echo "${PROOF_POLL_MAX:-120}"; fi
+}
+
+# watch_stopped WANT [until-hold]: look at the probe once per poll for the whole wait. Every
+# look must find it stopped (not unknown) at BootEpoch WANT: a restart is the failure, never
+# something to wait through. With until-hold the wait ends at the first look that finds
+# both a SERVICE-HELD line in home's log and the service_state row held; without it the
+# wait runs to the end and the row must be held at the last look. Sets STATUS, HOLD_LOG,
+# HOLD_ROW. Returns 0 (held, stayed stopped), 1 (the hold never appeared) or 2 (it moved).
+watch_stopped() {
+	local want=$1 mode=${2:-} i=0 max
+	max=$(hold_iters)
+	HOLD_LOG="" HOLD_ROW=unreadable
+	while [ "$i" -lt "$max" ]; do
+		STATUS=$(read_service_status)
+		if [ "$(jqs "$STATUS" '.running')" != false ] || [ "$(jqs "$STATUS" '.unknown // false')" != false ] || [ "$(jqs "$STATUS" '.boot_epoch')" != "$want" ]; then
+			return 2
+		fi
+		HOLD_LOG=$(supervisor_log "$SINCE") || HOLD_LOG=""
+		HOLD_ROW=$(held_row 2>/dev/null) || HOLD_ROW=unreadable
+		if [ "$mode" = until-hold ] && [ "$HOLD_ROW" = held ] && printf '%s\n' "$HOLD_LOG" | grep -q 'SERVICE-HELD'; then return 0; fi
+		i=$((i + 1))
+		sleep "${PROOF_POLL_SLEEP:-5}"
+	done
+	if [ "$mode" != until-hold ] && [ "$HOLD_ROW" = held ]; then return 0; fi
+	return 1
+}
+
 step_6() {
 	local k t0 t1 pid want held log nheld stop_seen
 	load_service_base 6
@@ -787,14 +821,20 @@ step_6() {
 	else
 		record 6 "read the service after the fourth kill" "exactly three restarts (BootEpoch $want), left stopped (not unknown)" "$(status_line)" false
 	fi
-	log=$(supervisor_log "$SINCE") || log=""
+	# the supervisor decides after two looks on 30 s ticks: wait for the hold, and fail on any
+	# restart during the wait
+	local wrc=0
+	watch_stopped "$want" until-hold || wrc=$?
+	log=$HOLD_LOG held=$HOLD_ROW
 	nheld=$(printf '%s\n' "$log" | grep -c 'SERVICE-HELD' || true)
+	if [ "$wrc" = 2 ]; then
+		record 6 "waited for the hold with the service stopped" "stopped at BootEpoch $want for the whole wait" "it moved: $(status_line)" false
+	fi
 	if [ "$nheld" -ge 1 ]; then
 		record 6 "read home's log" "a SERVICE-HELD line" "$nheld line(s): $(printf '%s\n' "$log" | grep SERVICE-HELD | head -1)" true
 	else
-		record 6 "read home's log" "a SERVICE-HELD line" "none since $SINCE" false
+		record 6 "read home's log" "a SERVICE-HELD line" "none since $SINCE, after $(hold_iters) looks" false
 	fi
-	held=$(held_row 2>/dev/null) || held=unreadable
 	if [ "$held" = held ]; then
 		record 6 "read the service_state row" "held_at set" "$held" true
 	else
@@ -811,13 +851,15 @@ step_6() {
 		i=$((i + 1))
 		sleep "${PROOF_POLL_SLEEP:-5}"
 	done
-	# two supervisor ticks and the NotBefore window pass before the look
-	sleep "${PROOF_POLL_SLEEP:-5}"
-	STATUS=$(read_service_status)
-	if [ "$held" = held ] && [ "$(jqs "$STATUS" '.running')" = false ] && [ "$(jqs "$STATUS" '.unknown // false')" = false ] && [ "$(jqs "$STATUS" '.boot_epoch')" = "$want" ]; then
+	# two supervisor ticks and the NotBefore window must pass with the service still stopped
+	# and held: every look in the whole wait is one, a restart at any look is the failure
+	wrc=0
+	watch_stopped "$want" || wrc=$?
+	held=$HOLD_ROW
+	if [ "$wrc" = 0 ]; then
 		record 6 "read the service after home's controller restarted" "still held and stopped, BootEpoch $want (the supervisor did not restart it)" "row=$held; $(status_line)" true
 	else
-		record 6 "read the service after home's controller restarted" "still held and stopped, BootEpoch $want" "row=$held; $(status_line)" false
+		record 6 "read the service after home's controller restarted" "still held and stopped, BootEpoch $want, at every look in $(hold_iters) looks" "row=$held; $(status_line)" false
 	fi
 	assert_computers_same 6 "after home's controller restart"
 	out "NOTE: the probe is left held. Clearing a hold is an operator act (S7a); this script does not change configuration or state."
@@ -1027,6 +1069,18 @@ selftest() {
 	CASE_SETUP="touch \$w/knob.removed_service_row"
 	run_case stale-removed-row-ok 0 --observe
 	expect_no stale-removed-row-ok "service:gone"
+
+	# 4d3. the hold is waited for (the supervisor decides after two looks on 30 s ticks), and a
+	# restart during the wait is a failure
+	CASE_SETUP="touch \$w/knob.hold_late"
+	run_case hold-late 0 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out hold-late "SERVICE-HELD"
+	CASE_SETUP="touch \$w/knob.hold_never"
+	run_case hold-never 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out hold-never "none since"
+	CASE_SETUP="touch \$w/knob.restart_in_wait"
+	run_case restart-in-wait 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out restart-in-wait "it moved"
 
 	# 4e. a tap with no rule is "no rule names the tap", not every rule (the fake answers only for the name asked)
 	PROOF_SERVICE_TAP=vm-0zzzzzzzzzzz CASE_SETUP="" run_case tap-without-rules 1 --observe
