@@ -1,19 +1,14 @@
 package proxy
 
-import (
-	"fmt"
-	"html"
-	"net/http"
-	"strconv"
-	"strings"
-)
+import "net/http"
 
 // writeComputerSurfaceResolveError answers a desktop page load whose
 // computer is starting, recovering or briefly blocked. A browser gets a
-// small page in plain words that retries itself; API callers keep the
+// public page with a notice over it that retries itself (the small standalone
+// page when no public page is configured); API callers keep the
 // structured JSON (docs/archive/problems/recovering-computer-shows-raw-json-2026-10-09.md).
-func writeComputerSurfaceResolveError(w http.ResponseWriter, r *http.Request, err error) {
-	if !wantsHTMLPage(r) {
+func (h *Handler) writeComputerSurfaceResolveError(w http.ResponseWriter, r *http.Request, err error) {
+	if !isDocumentNavigation(r) {
 		writeResolveError(w, err)
 		return
 	}
@@ -44,24 +39,7 @@ func writeComputerSurfaceResolveError(w http.ResponseWriter, r *http.Request, er
 			detail = "This page will keep checking."
 		}
 	}
-	if retry <= 0 {
-		retry = 5
-	}
-	if retry > 30 {
-		retry = 30
-	}
-	w.Header().Set("Retry-After", strconv.Itoa(retry))
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	_, _ = fmt.Fprintf(w, computerStartingPage, retry, html.EscapeString(message), html.EscapeString(detail))
-}
-
-func wantsHTMLPage(r *http.Request) bool {
-	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
-		return false
-	}
-	return strings.Contains(r.Header.Get("Accept"), "text/html")
+	h.serveComputerNotice(w, r, computerNotice{Title: message, Detail: detail, Retry: retry})
 }
 
 const computerStartingPage = `<!doctype html>

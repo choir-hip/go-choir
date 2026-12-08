@@ -40,6 +40,7 @@ func (h *Handler) HandleComputerSurface(w http.ResponseWriter, r *http.Request) 
 	}
 
 	authStarted := time.Now()
+	r = markDocumentNavigation(r)
 	authResult, err := h.authenticate(r)
 	if err != nil {
 		h.lifecycle.record("surface.auth", "unauthorized", time.Since(authStarted))
@@ -75,7 +76,7 @@ func (h *Handler) HandleComputerSurface(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		log.Printf("proxy: failed to resolve computer surface for owner %s desktop %s: %v", authResult.UserID, desktopID, err)
-		writeComputerSurfaceResolveError(w, r, err)
+		h.writeComputerSurfaceResolveError(w, r, err)
 		h.lifecycle.record("surface.resolve", "error", time.Since(resolveStarted))
 		h.lifecycle.record("surface.total", "resolve_error", time.Since(started))
 		return
@@ -89,7 +90,11 @@ func (h *Handler) HandleComputerSurface(w http.ResponseWriter, r *http.Request) 
 
 	r, endRoute, ref := h.beginRoute(r, route)
 	if ref != nil {
-		writeRouteRefusal(w, ref)
+		if isDocumentNavRequest(r) {
+			h.serveComputerNotice(w, r, noticeForKind(ref.Kind, ref.RetryAfterSeconds))
+		} else {
+			writeRouteRefusal(w, ref)
+		}
 		h.lifecycle.record("surface.total", "route_refused", time.Since(started))
 		return
 	}

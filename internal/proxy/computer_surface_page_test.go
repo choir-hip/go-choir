@@ -19,7 +19,7 @@ func TestComputerSurfaceResolveErrorIsAPageForBrowsers(t *testing.T) {
 	page := httptest.NewRequest(http.MethodGet, "/", nil)
 	page.Header.Set("Accept", "text/html,application/xhtml+xml")
 	rec := httptest.NewRecorder()
-	writeComputerSurfaceResolveError(rec, page, refusal)
+	(&Handler{cfg: &Config{}}).writeComputerSurfaceResolveError(rec, page, refusal)
 	body := rec.Body.String()
 	if rec.Code != http.StatusServiceUnavailable || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("browser refusal: status=%d type=%q", rec.Code, rec.Header().Get("Content-Type"))
@@ -32,7 +32,7 @@ func TestComputerSurfaceResolveErrorIsAPageForBrowsers(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	writeComputerSurfaceResolveError(rec, page, context.DeadlineExceeded)
+	(&Handler{cfg: &Config{}}).writeComputerSurfaceResolveError(rec, page, context.DeadlineExceeded)
 	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), `content="5"`) {
 		t.Fatalf("browser timeout page: type=%q body=%s", rec.Header().Get("Content-Type"), rec.Body.String())
 	}
@@ -40,7 +40,7 @@ func TestComputerSurfaceResolveErrorIsAPageForBrowsers(t *testing.T) {
 	api := httptest.NewRequest(http.MethodGet, "/", nil)
 	api.Header.Set("Accept", "application/json")
 	rec = httptest.NewRecorder()
-	writeComputerSurfaceResolveError(rec, api, refusal)
+	(&Handler{cfg: &Config{}}).writeComputerSurfaceResolveError(rec, api, refusal)
 	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") || !strings.Contains(rec.Body.String(), "projection_base_missing") {
 		t.Fatalf("API caller lost the structured refusal: type=%q body=%s", rec.Header().Get("Content-Type"), rec.Body.String())
 	}
@@ -53,7 +53,7 @@ func TestComputerSurfaceUnansweringComputerRestartsByItself(t *testing.T) {
 	page := httptest.NewRequest(http.MethodGet, "/", nil)
 	page.Header.Set("Accept", "text/html")
 	rec := httptest.NewRecorder()
-	writeComputerSurfaceResolveError(rec, page, &vmctl.RecoveryRefusalError{Kind: "guest_reattach_pending", RetryAfterSeconds: 15})
+	(&Handler{cfg: &Config{}}).writeComputerSurfaceResolveError(rec, page, &vmctl.RecoveryRefusalError{Kind: "guest_reattach_pending", RetryAfterSeconds: 15})
 	body := rec.Body.String()
 	if strings.Contains(body, "<button") || strings.Contains(body, "/lifecycle/") {
 		t.Fatalf("unanswering computer page asks the owner to act: %s", body)

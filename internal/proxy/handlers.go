@@ -299,11 +299,27 @@ func NewHandler(cfg *Config, pubKey ed25519.PublicKey) (*Handler, error) {
 	// instead of wedging behind the stale target for the TTL window. The
 	// resolved URL is stashed in the request context because the Director
 	// strips the header before the upstream request is issued.
+	var self *Handler
 	proxy.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
 		if resolved, ok := req.Context().Value(resolvedAutoputerURLContextKey).(string); ok && resolved != "" {
 			if invalidator, ok := req.Context().Value(routeInvalidatorContextKey).(func(string)); ok {
 				invalidator(resolved)
 			}
+		}
+		if isDocumentNavRequest(req) {
+			// A page load never gets a JSON body: the public page with a
+			// notice over it (computer_unavailable_notice.go).
+			n := noticeForKind("upstream_unavailable", 0)
+			var ne *computerNoticeError
+			if errors.As(err, &ne) {
+				n = noticeForKind(ne.Kind, ne.Retry)
+			} else if ref := cutCause(req.Context()); ref != nil {
+				n = noticeForKind(ref.Kind, ref.RetryAfterSeconds)
+			} else {
+				log.Printf("proxy: upstream transport error path=%s err=%v", req.URL.Path, err)
+			}
+			self.serveComputerNotice(w, req, n)
+			return
 		}
 		if ref := cutCause(req.Context()); ref != nil {
 			// The placement moved while this request was in flight: tell the
@@ -503,6 +519,7 @@ func NewHandler(cfg *Config, pubKey ed25519.PublicKey) (*Handler, error) {
 		h.apiKeyValidator = authStore
 	}
 	siteRT.h = h
+	self = h
 	return h, nil
 }
 

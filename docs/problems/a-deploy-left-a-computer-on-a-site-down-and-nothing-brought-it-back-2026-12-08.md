@@ -75,4 +75,6 @@ address at reconcile and reports the computer down (so the watcher restarts
 it); home waits for the site to finish following a release before it
 refreshes computers there; a failed unit when a site computer is neither
 up nor proven down for more than two looks; the proxy serves the page with
-a notice when a signed-in person's computer is unavailable.
+a notice when a signed-in person's computer is unavailable (built, not
+deployed: lane `unavailable-page`,
+`docs/changes/2026-12-08-a-down-computer-shows-the-public-page-with-a-notice.md`).
