@@ -937,6 +937,9 @@ selftest() {
 	CASE_SETUP="touch \$w/knob.record_missing"
 	run_case record-missing 1 --observe
 	expect_out record-missing "unreadable"
+	# a records directory the host does not use reads as unreadable, never as an empty record
+	PROOF_RECORDS_DIR=/var/lib/elsewhere CASE_SETUP="" run_case records-dir-elsewhere 1 --observe
+	expect_out records-dir-elsewhere "unreadable"
 	CASE_SETUP="touch \$w/knob.record_null_vm"
 	run_case record-null-vm 1 --observe
 	CASE_SETUP="touch \$w/knob.retention_never_ran"

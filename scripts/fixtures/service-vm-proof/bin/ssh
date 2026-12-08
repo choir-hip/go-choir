@@ -19,7 +19,11 @@ host_state|read_catalog|read_ceiling)
 	# other name is what cat does on a host without it (nothing, status 1).
 	path=$(printf '%s\n' "$script" | sed -n "s/^cat '\(.*\)'\$/\1/p" | head -1)
 	case "$tag:${path##*/}" in
-	host_state:.site-instructions.json) if knob record_missing; then exit 1; fi; if knob record_null_vm; then hs | jq -c '.vms["vm-null"]=null'; else hs; fi ;;
+	host_state:.site-instructions.json)
+		# the host keeps its records in VMCTL_RECORDS_DIR when it sets one, else in its state
+		# directory (unset on staging): a read of the file in any other directory is a cat of nothing
+		[ "${path%/*}" = "${VMCTL_RECORDS_DIR:-/var/lib/go-choir/vm-state}" ] || { echo "cat: $path: No such file or directory" >&2; exit 1; }
+		if knob record_missing; then exit 1; fi; if knob record_null_vm; then hs | jq -c '.vms["vm-null"]=null'; else hs; fi ;;
 	read_catalog:service-catalog.json) cat "$W/catalog.json" ;;
 	read_ceiling:service-ceiling.json) cat "$W/ceiling.json" ;;
 	*) echo "cat: $path: No such file or directory" >&2; exit 1 ;;
