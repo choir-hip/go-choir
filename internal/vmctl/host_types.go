@@ -75,6 +75,17 @@ type EndpointStatus struct {
 	// ring walk holds boots an earlier one. A running guest is behind exactly
 	// when RunningRelease differs from it.
 	LaunchRelease string `json:"launch_release,omitempty"`
+	// RunningContent and LaunchContent are what those two releases run,
+	// without the commit their images were built from (vmmanager
+	// ReleaseContentKey: release.json's content_digest, a hash of the guest's
+	// whole fileset, kernel, initrd, layers and policy numbers; NOT
+	// floor_digest, which leaves out autoputer, the frontend and skills). Release ids
+	// are store-path hashes of an image that embeds the build commit, so a
+	// deploy that changes no guest content still mints a new id; two ids with
+	// the same non-empty content are the same guest. "" is unknown, and
+	// unknown is never equal to anything (see runsLaunchContent).
+	RunningContent string `json:"running_content,omitempty"`
+	LaunchContent  string `json:"launch_content,omitempty"`
 	// StoppedAt is the site's stop floor for the computer: the placement epoch
 	// at or below which it was told to stop and will start nothing (0: never
 	// told). A computer down at or below it is down by instruction, not dead.
@@ -95,6 +106,19 @@ type EndpointStatus struct {
 	// LaunchDigest is a service's Launch.Digest() at its running boot ("" for a
 	// computer).
 	LaunchDigest string `json:"launch_digest,omitempty"`
+}
+
+// runsLaunchRelease is true when the running guest is not behind a boot of its
+// computer: it runs that release, or one with the same guest content under
+// another id (a deploy that changed no guest content). It is the one test the
+// site watch and RefreshInPlace share. Content is compared only when both
+// sides say it; an unknown on either side falls back to the ids alone, so the
+// guest is refreshed as it was before contents were carried.
+func (st EndpointStatus) runsLaunchRelease() bool {
+	if st.RunningRelease == st.LaunchRelease {
+		return true
+	}
+	return st.RunningContent != "" && st.RunningContent == st.LaunchContent
 }
 
 // PreflightNeed is what a computer needs of a target.

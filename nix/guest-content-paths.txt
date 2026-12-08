@@ -1,0 +1,221 @@
+# The guest content: everything a guest runs, as the fileset flake.nix hashes
+# into content_digest in a guest image's release.json (the commit stamp is not
+# in it; checks.x86_64-linux.guest-floor-commit-free proves that). The site
+# watch and the in-place refresh read it to decide whether a running computer
+# is behind (internal/vmmanager ReleaseContentKey): a deploy whose content is
+# equal leaves it running. It is the fileset scripts/guest-content-digest
+# hashes (every package the guest commands import, plus the fixed paths), and
+# it over-approximates on purpose: a wrongly counted change costs one planned
+# refresh, a missed one leaves a computer on old code (the defect).
+# scripts/check-guest-floor-paths --content fails CI when a package a guest
+# command imports is not covered. Add a path here in the commit that makes the
+# guest depend on it.
+#
+# One repo-relative path per line; a directory covers everything under it.
+# A line starting with ! excludes a path (a trailing * makes it a prefix); the
+# nix files only a host reads are excluded, as in scripts/guest-content-digest.
+# Tests (*_test.go) and testdata/ are left out by flake.nix.
+
+# build recipe and pins
+flake.nix
+flake.lock
+go.mod
+go.sum
+
+# the guest NixOS modules, tool lists and the scripts they read
+nix
+scripts/guest-signer-state-migrate
+scripts/guest-signer-state-project
+
+# the surfaces the guest embeds
+frontend
+skills
+
+# host-only nix files, and the service VM definitions
+!nix/node-b.nix
+!nix/home.nix
+!nix/choir-host.nix
+!nix/choir-home.nix
+!nix/choir-home-paths.nix
+!nix/hardware.nix
+!nix/disks.nix
+!nix/node-a-choir-backup-target.nix
+!nix/postgresql.nix
+!nix/embedder.nix
+!nix/snapshot-vault.nix
+!nix/deploy-mail-creds.sh
+!nix/deploy-provider-creds.sh
+!nix/guest-release-policy.md
+!nix/guest-security-surfaces.txt
+!nix/services
+!nix/service-guest.nix
+!nix/service-images.nix
+!nix/choir-site*
+!nix/choir-state-ship.nix
+!nix/site-tunnel-rules.sh
+!frontend/tests
+!frontend/playwright-report
+!frontend/test-results
+!frontend/node_modules
+
+# every Choir package the guest commands import
+# (GOOS=linux go list -deps over cmd/autoputer, cmd/desk-worker and the four
+# floor commands)
+cmd/autoputer
+cmd/capsule-broker
+cmd/choir-delegate
+cmd/choir-receipt-signer
+cmd/choir-updater
+cmd/desk-worker
+internal/actgate
+internal/actor
+internal/actorruntime
+internal/agentcore
+internal/agentprofile
+internal/algorithm2
+internal/apihandler
+internal/appdesk
+internal/apppackage
+internal/autoputer
+internal/autoradioqueue
+internal/base/blob
+internal/base/journal
+internal/base/model
+internal/base/tree
+internal/basemanifest
+internal/builder
+internal/buildinfo
+internal/bundle
+internal/calibration
+internal/capfloor
+internal/capsule
+internal/capsule/transaction
+internal/capsulejob
+internal/capturefts
+internal/captureterms
+internal/childthread
+internal/claudedelegate
+internal/coagentpacket
+internal/committer
+internal/computerevent
+internal/computertiers
+internal/computerversion
+internal/content
+internal/datavolume
+internal/dbcred
+internal/dbx
+internal/decisionpolicy
+internal/deskmanifest
+internal/deskprotocol
+internal/desktopstate
+internal/deskworker
+internal/disclosure
+internal/doctool
+internal/editiondoc
+internal/embedder
+internal/entitytext
+internal/events
+internal/filecas
+internal/frontrank
+internal/gatewaycapprobe
+internal/gatewayruntime
+internal/gomemlimit
+internal/gomodule
+internal/guestident
+internal/guestmem
+internal/holdlock
+internal/hostauth
+internal/hostboot
+internal/hostbuild
+internal/hostfetch
+internal/hostlink
+internal/hostroom
+internal/imageblob
+internal/installreview
+internal/jevbudget
+internal/jevrecord
+internal/kernel
+internal/kernelservice
+internal/keyescrow
+internal/lease
+internal/llmcost
+internal/maildesk
+internal/markdownstructure
+internal/mediastate
+internal/mirrorgrant
+internal/modelcatalog
+internal/modelpolicy
+internal/normtext
+internal/notebook
+internal/objectgraph
+internal/outlet
+internal/owneract
+internal/ownerfiles
+internal/packagepath
+internal/persistentdisk
+internal/pkgrelease
+internal/pkgruntime
+internal/placement
+internal/platform
+internal/platformrelease
+internal/podcastfp
+internal/promptroute
+internal/promptspec
+internal/promptstore
+internal/provider
+internal/provideriface
+internal/publicsite
+internal/purgeguard
+internal/quotematch
+internal/receiptsigner
+internal/recoveryplan
+internal/release
+internal/researchtools
+internal/routekinds
+internal/routeledger
+internal/rssfall
+internal/runsheet
+internal/runtimeprompts
+internal/search
+internal/searchquery
+internal/sectionlist
+internal/selfdev
+internal/selfdevprotocol
+internal/server
+internal/servicecontract
+internal/shot
+internal/shotsandbox
+internal/siteforward
+internal/siterelay
+internal/snapshot
+internal/sourceapi
+internal/sourcecontract
+internal/sourcefetch
+internal/sourcegraph
+internal/sourceproj
+internal/sources
+internal/speechsplit
+internal/steptrace
+internal/store
+internal/storecomposition
+internal/storeschema
+internal/storetables
+internal/styleguide
+internal/tapestore
+internal/texturedoc
+internal/textureowner
+internal/textureprompts
+internal/texturewrite
+internal/themedoc
+internal/toolregistry
+internal/toolresidency
+internal/trust
+internal/types
+internal/updater
+internal/verifierprotocol
+internal/vmctl
+internal/vmmanager
+internal/vmrecords
+internal/vocabmigrate
+internal/workitem
+internal/yaegikernel

@@ -15,19 +15,29 @@
 #   - the file cannot be read or lists nothing.
 #
 #   scripts/check-guest-floor-paths [--paths FILE]
+#   scripts/check-guest-floor-paths --content
+#
+# --content checks nix/guest-content-paths.txt (the fileset behind
+# content_digest) against every guest command (autoputer and desk-worker as well
+# as the floor commands); its "!" lines are exclusions and are not listed paths.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 paths=nix/guest-floor-paths.txt
+content=false
 while [ $# -gt 0 ]; do
 	case $1 in
 	--paths) paths=$2; shift 2 ;;
+	--content) paths=nix/guest-content-paths.txt; content=true; shift ;;
 	*) echo "usage: $0 [--paths FILE]" >&2; exit 2 ;;
 	esac
 done
 
 floor_commands="./cmd/choir-updater ./cmd/capsule-broker ./cmd/choir-receipt-signer ./cmd/choir-delegate"
+if [ "$content" = true ]; then
+	floor_commands="./cmd/autoputer ./cmd/desk-worker $floor_commands"
+fi
 required="flake.nix flake.lock go.mod go.sum nix/autoputer-vm.nix scripts/guest-signer-state-migrate scripts/guest-signer-state-project"
 module=github.com/yusefmosiah/go-choir
 
@@ -35,7 +45,7 @@ if [ ! -r "$paths" ]; then
 	echo "guest-floor-paths: FAIL: cannot read $paths" >&2
 	exit 1
 fi
-listed=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$paths" | grep -v '^$' | sed 's|/*$||' || true)
+listed=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$paths" | grep -v '^$' | grep -v '^!' | sed 's|/*$||' || true)
 if [ -z "$listed" ]; then
 	echo "guest-floor-paths: FAIL: $paths lists no paths" >&2
 	exit 1
@@ -75,7 +85,7 @@ else
 fi
 
 if [ "$fails" -ne 0 ]; then
-	echo "guest-floor-paths: $fails problem(s). Add the path to nix/guest-floor-paths.txt in the same commit." >&2
+	echo "guest-floor-paths: $fails problem(s). Add the path to $paths in the same commit." >&2
 	exit 1
 fi
 echo "guest-floor-paths: ok ($(printf '%s\n' "$pkgs" | grep -c .) floor packages covered by $(printf '%s\n' "$listed" | grep -c .) listed paths)"

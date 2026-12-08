@@ -31,9 +31,20 @@ computer that is behind it. It is not yet known which input does it.
 
 ## Remaining error
 
-- The input that changed the release is not named.
+- The input is named (read in code, 2026-12-08): the release id is the
+  store-path hash of `guest-image`, which embeds the build commit, so any
+  commit that rebuilds the host closure mints a new id, while
+  `floor_digest` is commit-free. The site watch and `RefreshInPlace`
+  compared `RunningRelease` with `LaunchRelease` by id. Fixed by comparing
+  the releases' `content_digest` (a new release.json field, the whole guest
+  fileset without the commit stamp; not `floor_digest`, which leaves out
+  autoputer, frontend and skills) when both are known; not yet proved on
+  staging.
 - Whether the 18:05Z restarts were owed (the snapshot fix's code) is not
   checked.
-- Until this is fixed, every landing that rebuilds the guest release
-  interrupts each Node A computer for about 12 seconds. The owner allows
-  a few minutes' interruption, so landings continue.
+- A release whose `content_digest` cannot be read on either side (every
+  release built before the field) is still refreshed on an id change (an
+  unknown is not "the same").
+- The home-side deploy refresh (`internal/vmctl/deploy_refresh_retry.go:573`)
+  still compares ids and commits; it has not been shown to restart
+  computers whose content did not change.
