@@ -15,9 +15,11 @@
 #      or the boot-time rebuild from user data, a restic or AWS program or credential,
 #      a LoadCredential or EnvironmentFile on any unit, any path of a signing key, an
 #      SFTP receiver (not built: owner decision D9), or a key literal in the system
-#   E4 no input of the guest digests moved: none of the paths scripts/guest-content-digest
-#      hashes (go.mod, go.sum, flake.nix, flake.lock, frontend, skills, nix, the signer
-#      scripts, cmd and internal) differs between the base and the head
+#   E4 the guest content digest is the same at the base and at HEAD: the witness
+#      moves nothing a guest runs. The digest is compared, not the paths it hashes:
+#      every lane runs this gate, and a lane that changes nix/ or internal/ without
+#      changing what a guest runs must pass (a path check failed S6 on 2026-12-08).
+#      No go on the PATH is a failure, not a skip.
 # Exit 0 only when every check ran and passed; a missing nix is a failure.
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -123,25 +125,15 @@ bad = ["restic", "AWS_", "aws_", "S3", "signing", "tape-key", "epoch-key", "ed25
 check("E3 no unit environment or the witness's own units name a restic/AWS/signing path", not [b for b in bad if b in w["envText"] or b in w["probeEnvText"]], [b for b in bad if b in w["envText"] or b in w["probeEnvText"]])
 check("E3 no key is written into the system: root has no literal key", w["rootKeys"] == [], w["rootKeys"])
 
-# E4: no input of the guest digests moved. The digest (scripts/guest-content-digest) hashes the
-# listed fixed paths, the Choir packages the guest commands import (all under cmd/ and internal/),
-# and nothing else; the witness lives in witness/ and scripts/, which it does not hash. The
-# digest itself needs go; this checks its inputs by path.
-DIGEST_INPUTS = ["go.mod", "go.sum", "flake.nix", "flake.lock", "frontend", "skills", "nix", "cmd", "internal",
-                 "scripts/guest-signer-state-migrate", "scripts/guest-signer-state-project"]
-changed = subprocess.check_output(["git", "diff", "--name-only", base, "HEAD", "--"] + DIGEST_INPUTS, text=True).split()
-untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "--"] + DIGEST_INPUTS, text=True).split()
-dirty = subprocess.check_output(["git", "diff", "--name-only", "HEAD", "--"] + DIGEST_INPUTS, text=True).split()
-check("E4 no path the guest digests hash differs between the base and the head", not (changed or untracked or dirty), (changed, untracked, dirty))
-
-# The digest itself, when go is here (it is the script's own `go list`): both with HEAD's script.
-if shutil.which("go"):
+# E4: the guest content digest (scripts/guest-content-digest, HEAD's script) is the same at
+# the base and at HEAD. It needs go (the script's own `go list`); without go no check ran.
+if shutil.which("go") is None:
+    check("E4 the guest content digest is the same at the base and at HEAD (HEAD's script)", False, "go is not on the PATH; the digest was not computed")
+else:
     denv = dict(os.environ, GOFLAGS="-mod=mod")
     d = lambda rev: subprocess.run(["scripts/guest-content-digest", rev], capture_output=True, text=True, env=denv)
     db, dh = d(base), d("HEAD")
     check("E4 the guest content digest is the same at the base and at HEAD (HEAD's script)", db.returncode == 0 and dh.returncode == 0 and db.stdout == dh.stdout, (db.stdout, dh.stdout, db.stderr[-200:], dh.stderr[-200:]))
-else:
-    print("     E4: the digest itself was not computed here (no go on PATH); the path check above stands")
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
