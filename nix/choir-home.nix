@@ -607,7 +607,6 @@ in
                 { match = "*"; upstream = "127.0.0.1:8082"; }
               ];
             };
-            "choir-ip.com" = { redirect = "https://choir.news{uri}"; permanent = true; };
           };
           # What Caddy does that the text above does not say and a server that
           # replaces it must do too.
@@ -635,7 +634,7 @@ in
                 { file = "internal/maild/api.go"; use = "host-internal routes are admitted only from a loopback peer"; }
               ];
             };
-            httpToHttps = "Caddy listens on port 80 and redirects it to HTTPS for both names; an external edge must do the same.";
+            httpToHttps = "Caddy listens on port 80 and redirects it to HTTPS; an external edge must do the same.";
             certificates = "Caddy obtains and renews a certificate for each name itself (automatic HTTPS, no tls directive); an external edge must hold valid certificates for both names.";
             forwardedHeaders = {
               statement = "Caddy's reverse_proxy sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host from the connection (with no trusted proxies configured it does not believe the client's) and passes Host unchanged. An external edge must do the same: the last X-Forwarded-For entry must be the real peer, X-Forwarded-Proto must be https.";
@@ -730,7 +729,7 @@ in
     # rate limit would drop them.
       systemd.services.caddy.serviceConfig.LogRateLimitIntervalSec = 0;
     # Caddy reverse proxy (TLS termination → Go services + frontend)
-    # Primary public/staging host is choir.news; old domains redirect here.
+    # Primary public/staging host is choir.news; choir-ip.com redirects at Cloudflare, not here.
     services.caddy = {
       enable = true;
       virtualHosts."choir.news" = {
@@ -799,19 +798,6 @@ in
             # Host frontend-current is platform-shell chrome only (unsigned).
             reverse_proxy 127.0.0.1:8082
           }
-        '';
-      };
-      virtualHosts."choir-ip.com" = {
-        # The access log holds visitors' addresses. It goes to the journal,
-        # not to a file: one mechanism bounds its age (the journal settings
-        # above), and no file is left for Caddy to roll or forget. Read it with
-        # `journalctl -u caddy -o cat`.
-        logFormat = ''
-          output stderr
-          format json
-        '';
-        extraConfig = ''
-          redir https://choir.news{uri} permanent
         '';
       };
     };

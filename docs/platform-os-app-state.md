@@ -104,8 +104,8 @@ platform docs record the common baseline and the desired divergence semantics.
 - **Deploy model:** GitHub Actions deploys tracked platform changes to Node B.
   Documentation-only commits intentionally skip CI/CD.
 - **Legacy domains:** old pre-`choir.news` hostnames are not acceptance targets.
-  `choir-ip.com` is legacy DNS and still needs Cloudflare authority/credentials
-  before it can redirect reliably to the current primary domain.
+  `choir-ip.com` redirects at Cloudflare (301, path and query kept) to the
+  current primary domain; Node B declares no virtual host or certificate for it.
 - **Runtime shape:** Go proxy/runtime services, Svelte frontend, `vmctl`, NixOS
   host services, Firecracker-backed user computers, and per-user SQLite
   (`state.db`) for runtime/control product state, with host PostgreSQL (control and graph databases) for platform state (updated 2026-10-30).
@@ -341,8 +341,8 @@ Recent deployed platform proof for the primary-domain cutover:
   and observed a virtual authenticator credential for RP ID `choir.news`;
 - auth database backup before the hard reset:
   `/var/lib/go-choir/auth/auth.db.pre-choir-news-20260526T084548Z`;
-- residual blocker: `choir-ip.com` remains pointed at legacy DNS until
-  Cloudflare credentials/record authority are available.
+- (2026-05 blocker, closed 2026-12-08) `choir-ip.com` now redirects to
+  `choir.news` at Cloudflare; Node B serves nothing for it.
 
 Recent deployed platform proof for live multi-device computer sync:
 

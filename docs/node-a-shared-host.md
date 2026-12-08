@@ -8,9 +8,12 @@ project, which will also run NixOS.
 
 ## The machine
 
-- Address 51.81.93.94 (`eno1`, DHCP). choir-ip.com (147.135.24.51) also
+- Address 51.81.93.94 (`eno1`, DHCP). choir-ip.com also
   reached it through the provider's front address; that site was the old
-  Choir mirror and was taken down on 2026-10-09 (owner-approved).
+  Choir mirror and was taken down on 2026-10-09 (owner-approved). Since
+  2026-12-08 choir-ip.com answers at Cloudflare with a 301 redirect to
+  https://choir.news (path and query kept); neither Node A nor Node B serves
+  it.
 - 12 cores, 31 GiB RAM, ~950 GB btrfs on software RAID (`/` and `/data`
   subvolumes; `nix/node-a-disks.nix`, `nix/node-a-hardware.nix`).
 - NixOS config: managed by the other project from 2026-10-09 (owner).

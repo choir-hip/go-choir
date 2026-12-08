@@ -135,11 +135,7 @@ let
         output ${upstreams.accessLog.output}
         format ${upstreams.accessLog.format}
       '';
-      extraConfig =
-        if h ? redirect then ''
-          redir ${h.redirect}${lib.optionalString h.permanent " permanent"}
-        ''
-        else mainHostText h.routes;
+      extraConfig = mainHostText h.routes;
     };
 in
 {

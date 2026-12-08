@@ -266,7 +266,7 @@ in {view}'''.replace("ROOT/nix", "ROOT/nix")
 # the unit-names / users view
 SA = r'''{ drv = c.system.build.toplevel.drvPath; names = builtins.attrNames c.systemd.services; users = builtins.attrNames c.users.users;
   sudoUsers = lib.concatMap (r: r.users or []) c.security.sudo.extraRules; isHome = c.choirSite.isHome;
-  caddyText = (c.services.caddy.virtualHosts."choir.news".extraConfig or ""); redirText = (c.services.caddy.virtualHosts."choir-ip.com".extraConfig or "");
+  caddyText = (c.services.caddy.virtualHosts."choir.news".extraConfig or ""); vhostNames = builtins.attrNames c.services.caddy.virtualHosts; acmeNames = builtins.attrNames (c.security.acme.certs or {});
   caddyOn = c.services.caddy.enable; deployKeys = c.users.users.choir-deploy.openssh.authorizedKeys.keys or [];
   followKeys = c.users.users.choir-follow.openssh.authorizedKeys.keys or []; }'''
 sa_home = ev(stand(view=SA), "headA")
@@ -274,10 +274,11 @@ check("H4 the stand-in is home and has all of home's units", sa_home["isHome"] i
 check("H4 the stand-in has the deploy user and its rule, and no follow user", "choir-deploy" in sa_home["users"] and [u for u in sa_home["sudoUsers"] if u != "root"] == ["choir-deploy"] and "choir-follow" not in sa_home["users"], (sa_home["users"], sa_home["sudoUsers"]))
 check("H4 the stand-in has a Caddy", sa_home["caddyOn"] and "caddy" in sa_home["names"])
 def norm(t): return re.sub(r"\s+", " ", "\n".join(l for l in t.splitlines() if not l.strip().startswith("#"))).strip()
-nb_home = ev(PRE + 'in { t = b.config.services.caddy.virtualHosts."choir.news".extraConfig; r = b.config.services.caddy.virtualHosts."choir-ip.com".extraConfig; }', "head")
+nb_home = ev(PRE + 'in { t = b.config.services.caddy.virtualHosts."choir.news".extraConfig; v = builtins.attrNames b.config.services.caddy.virtualHosts; a = builtins.attrNames (b.config.security.acme.certs or {}); }', "head")
 check("H4 the stand-in's route text equals the text choir-home.nix writes for Node B (comments aside)", norm(sa_home["caddyText"]) == norm(nb_home["t"]),
       f"\n--- stand-in\n{norm(sa_home['caddyText'])}\n--- node b\n{norm(nb_home['t'])}")
-check("H4 the redirect block equals too", norm(sa_home["redirText"]) == norm(nb_home["r"]), (sa_home["redirText"], nb_home["r"]))
+check("H4 Node B and the stand-in declare no virtual host and no ACME certificate for choir-ip.com (it redirects at Cloudflare)",
+      "choir-ip.com" not in nb_home["v"] and "choir-ip.com" not in nb_home["a"] and "choir-ip.com" not in sa_home["vhostNames"] and "choir-ip.com" not in sa_home["acmeNames"], (nb_home["v"], nb_home["a"], sa_home["vhostNames"], sa_home["acmeNames"]))
 check("H8 the follow user and the deploy user take the same two keys, each with its own forced command",
       len(sa_home["deployKeys"]) == 2 and all("ci-deploy-forced-command" in k for k in sa_home["deployKeys"]), sa_home["deployKeys"])
 

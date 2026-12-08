@@ -310,12 +310,6 @@ def model_vhost(text):
             raise Unmodelled("unknown directive: " + st)
     return routes, enc
 
-def model_redirect(text):
-    t = tree(text)
-    need(len(t) == 1 and t[0][1] is None, "redirect vhost: " + str(t))
-    m = re.fullmatch(r"redir (\S+) permanent", t[0][0]); need(m, "redirect vhost: " + t[0][0])
-    return m.group(1)
-
 def model_log(text):
     t = tree(text); d = {}
     for st, k in t:
@@ -338,7 +332,6 @@ try:
         need(v["aliases"] == [] and v["listen"] == [] and v["acme"] is None, f"{n}: serverAliases, listenAddresses or useACMEHost set: {v}")
     need(home["gextra"] == "" and home["email"] is None and home["acmeCA"] is None, "global extraConfig, email or acmeCA set")
     routes, enc = model_vhost(vh["choir.news"]["text"])
-    redirect = model_redirect(vh["choir-ip.com"]["text"])
     glob = model_global(home["global"])
     logs = {n: model_log(v["log"]) for n, v in vh.items()}
     modelled = True
@@ -366,7 +359,7 @@ if modelled:
         enc = {"types": [], "encodings": []}
     check("F8 the compression content types equal the Caddy text's, as lists", enc is not None and enc["types"] == c["contentTypes"], (enc, c))
     check("F8 the encodings equal the Caddy text's", enc["encodings"] == c["encodings"], (enc, c))
-    check("F8 the redirect equals the Caddy text's", up["hosts"]["choir-ip.com"] == {"redirect": redirect, "permanent": True}, (redirect, up["hosts"]))
+    check("F8 Node B serves nothing for choir-ip.com (it redirects at Cloudflare): no virtual host, no exported host", "choir-ip.com" not in vh and "choir-ip.com" not in up["hosts"] and set(vh) == {"choir.news"}, (set(vh), set(up["hosts"])))
     check("F12 the access log and Caddy's own log level are the Caddy text's", all(l == {"output": up["accessLog"]["output"], "format": up["accessLog"]["format"]} for l in logs.values())
           and glob == {"level": up["caddyLog"]["level"]}, (logs, glob, up["accessLog"], up["caddyLog"]))
     check("F12 the exported access-log text states no number of this machine's", not re.search(r"\d", json.dumps(up["accessLog"])), up["accessLog"])
