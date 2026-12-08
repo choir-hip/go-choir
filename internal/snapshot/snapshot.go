@@ -1974,8 +1974,32 @@ var verifyHeartbeatEvery = 5 * time.Second
 // RestoreVerifyDeadline: 1 h 6 m at 82 GiB, 2 h 26 m at 200 GiB. The host's
 // 25-minute stall rule does not catch a hung check; the deadline does.
 func verifyWithHeartbeat(ctx context.Context, cfg RestoreConfig, record Record, path string, size int64) error {
-	vctx, stop := context.WithTimeout(ctx, verifyDeadlineFor(size))
-	defer stop()
+	// The check ends in exactly three ways: it returns, its deadline passes,
+	// or the caller's context ends. Each of them first sets stopped under mu
+	// and only then lets the check see its context end (cancel), and a beat
+	// is reported with mu held. So every beat completes before the check can
+	// observe the end of its context, and no beat starts after stopped is
+	// set: "no beat after the check ended" is an ordering, not a timing.
+	// cfg.notify must not take mu or call back here (the one consumer sets an
+	// atomic counter; internal/autoputer/store_split_gate.go bump).
+	deadline := verifyDeadlineFor(size)
+	vctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	var mu sync.Mutex
+	var stopped, timedOut bool
+	stop := func(pastDeadline bool) {
+		mu.Lock()
+		if pastDeadline && !stopped {
+			timedOut = true
+		}
+		stopped = true
+		mu.Unlock()
+		cancel()
+	}
+	timer := time.AfterFunc(deadline, func() { stop(true) })
+	defer timer.Stop()
+	unhook := context.AfterFunc(ctx, func() { stop(false) })
+	defer unhook()
+	defer cancel()
 	done := make(chan struct{})
 	beats := make(chan struct{})
 	go func() {
@@ -1989,25 +2013,29 @@ func verifyWithHeartbeat(ctx context.Context, cfg RestoreConfig, record Record, 
 			case <-vctx.Done():
 				return
 			case <-t.C:
-				// A tick and the end of the check can be ready together, and
-				// select picks one at random: a beat must not be reported for
-				// a check that is already over (done) or past its deadline.
-				select {
-				case <-done:
+				mu.Lock()
+				if stopped {
+					mu.Unlock()
 					return
-				case <-vctx.Done():
-					return
-				default:
 				}
 				cfg.notify(RestoreProgress{Phase: "verify-beat", Done: size, Size: size})
+				mu.Unlock()
 			}
 		}
 	}()
+	// Every way out of this function, a panic of Verify included, ends the
+	// beat first and joins its goroutine.
+	defer func() {
+		stop(false)
+		close(done)
+		<-beats
+	}()
 	err := cfg.Verify(vctx, record, path)
-	close(done)
-	<-beats
-	if err != nil && vctx.Err() != nil && ctx.Err() == nil {
-		return fmt.Errorf("the integrity check ran past its %s deadline: %w", verifyDeadlineFor(size), err)
+	mu.Lock()
+	late := timedOut
+	mu.Unlock()
+	if err != nil && late {
+		return fmt.Errorf("the integrity check ran past its %s deadline: %w", deadline, err)
 	}
 	return err
 }
