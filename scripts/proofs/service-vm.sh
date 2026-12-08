@@ -367,6 +367,29 @@ held_row() {
 	esac
 }
 
+# service_rows: home's service placements, one "computer_id|site_id|state|epoch" line per
+# row. No route lists them (GET /internal/vmctl/placements lists computers only), so this
+# reads the control database through PROOF_HOME_SQL, as held_row does, with the same
+# guards: a constant SELECT and one plain command. Fails (never an empty answer) when
+# PROOF_HOME_SQL is unset, refused, or the read fails; an empty answer is a real "no rows".
+service_rows() {
+	[ -n "${PROOF_HOME_SQL:-}" ] || return 1
+	local rows line sql="SELECT computer_id, site_id, state, epoch FROM placements WHERE kind = 'service' ORDER BY computer_id"
+	case "$sql" in "SELECT "*) ;; *) return 3 ;; esac
+	case "$PROOF_HOME_SQL" in
+	*[\;\&\|\`\$\<\>\"\'\\]* | *$'\n'*) out "REFUSED: PROOF_HOME_SQL holds a shell operator, quote or newline"; return 3 ;;
+	esac
+	rows=$(rsh home service_rows "printf '%s\n' \"$sql\" | $PROOF_HOME_SQL") || return 1
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		case "$line" in
+		service:*"|"*"|"*"|"[0-9]*) ;;
+		*) return 1 ;;
+		esac
+	done <<<"$rows"
+	printf '%s' "$rows"
+}
+
 deploy_plan_empty() { # prints the candidate count; success when 0
 	local raw n
 	raw=$(rsh home deploy_plan "choir_internal_curl 'http://127.0.0.1:8083/internal/vmctl/deploy-refresh' -fsS --max-time 30" lib) || return 2
@@ -535,6 +558,7 @@ step_preconditions() { # shared by step 1 and observe
 		record "$step" "compared home's declared image with the site's ceiling" "the same image id" "home=$img_c site=$img_s" false
 	fi
 	CATALOG_IMAGE=$img_c
+	CATALOG_SITE=$site
 	# the site's own id is the one the catalog names (the declaration's site is a
 	# string in nix/choir-site.nix; the site's id is its private configuration's
 	# choirSite.siteId, written to /etc/choir/site-id), and home's sites table has
@@ -559,11 +583,18 @@ step_preconditions() { # shared by step 1 and observe
 step_1() {
 	local pl epoch
 	step_preconditions 1
-	pl=$(placements_json | jq -c --arg id "$SVC_ID" '[.placements[]? | select(.computer_id == $id)] | first // empty' 2>/dev/null) || pl=""
-	if [ -z "$pl" ]; then
-		record 1 "read the probe's placement through home" "a placement row for the probe" "none (home has not placed it yet)" false
+	# the placements route lists computers only; the probe's row is read from home's control database
+	local rows rid rsite rstate repoch
+	if ! rows=$(service_rows); then
+		record 1 "read the probe's placement through home" "a placed row for the probe at the catalog's site" "unreadable (set PROOF_HOME_SQL to a read-only command on home)" false
 	fi
-	epoch=$(jqs "$pl" '.epoch')
+	epoch=""
+	while IFS='|' read -r rid rsite rstate repoch; do
+		[ "$rid" = "$SVC_ID" ] && [ "$rsite" = "$CATALOG_SITE" ] && [ "$rstate" = placed ] && epoch=$repoch
+	done <<<"$rows"
+	if [ -z "$epoch" ]; then
+		record 1 "read the probe's placement through home" "a placed row for the probe at the catalog's site" "none (home has not placed it yet)" false
+	fi
 	if poll_status ".running == true and (.unknown // false) == false and .healthy == true and .boot_epoch == 1 and .obeyed_epoch == ${epoch:-0} and .running_image == \"$CATALOG_IMAGE\""; then
 		record 1 "waited for the probe to be placed and started" "healthy, RunningImage the declared id, BootEpoch 1, ObeyedEpoch the placement epoch ${epoch:-?}" "$(status_line)" true
 	else
@@ -829,10 +860,17 @@ observe() {
 	# Read BEFORE the deploy that gives home its catalog: the first authoritative catalog home
 	# reads tombstones and then stops any service row it does not name, so after that deploy a
 	# stale row is already gone and cannot be reported. Run --observe before it.
-	local pj stale
-	pj=$(placements_json) || pj=""
-	stale=$(printf '%s' "$pj" | jq -r --arg id "$SVC_ID" '[.placements[]? | select(.kind == "service" and .computer_id != $id) | .computer_id] | join(",")' 2>/dev/null) || stale="unreadable"
-	if [ -n "$pj" ] && [ -z "$stale" ]; then
+	# the placements route lists computers only, so the service rows are read from the control database
+	local rows stale rid rsite rstate repoch
+	if rows=$(service_rows); then
+		stale=""
+		while IFS='|' read -r rid rsite rstate repoch; do
+			[ -n "$rid" ] && [ "$rid" != "$SVC_ID" ] && [ "$rstate" != removed ] && stale="${stale:+$stale,}$rid"
+		done <<<"$rows"
+	else
+		stale="unreadable"
+	fi
+	if [ -z "$stale" ]; then
 		record observe.stale "read the service placements for rows the catalog does not name" "none (a row the catalog does not name is stopped when home first reads it)" "none" true
 	else
 		record observe.stale "read the service placements for rows the catalog does not name" "none" "${stale:-unreadable}" false
@@ -954,7 +992,8 @@ selftest() {
 	# 4c. PROOF_HOME_SQL is one plain command: an operator or a quote in it is refused, so step 6
 	# cannot read the row and fails (it never reaches the kills)
 	PROOF_HOME_SQL='fixture-sql; touch x' CASE_SETUP="" run_case sql-operator 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
-	expect_out sql-operator "readable and not held"
+	expect_out sql-operator "unreadable (set PROOF_HOME_SQL"
+	expect_no sql-operator "STEP 6"
 
 	# 4d. the declaration must agree with the host (K6 S1): Node A's own site id is the catalog's site,
 	# home's sites table has it active, and no stale service row waits to be stopped
@@ -967,6 +1006,27 @@ selftest() {
 	CASE_SETUP="touch \$w/knob.stale_service_row"
 	run_case stale-service-row 1 --observe
 	expect_out stale-service-row "service:old"
+
+	# 4d2. the service rows are read from the control database (the placements route lists
+	# computers only): step 1 needs the probe's placed row, observe.stale a placed row that is
+	# not the probe's, and neither passes when the rows are unreadable
+	CASE_SETUP="touch \$w/knob.observe_ready"
+	run_case row-present 0 --full --steps 0,1 --base-ref HEAD --head-ref HEAD
+	expect_out row-present "waited for the probe to be placed and started"
+	expect_no row-present "home has not placed it yet"
+	CASE_SETUP="touch \$w/knob.no_probe_row"
+	run_case row-absent 1 --full --steps 0,1 --base-ref HEAD --head-ref HEAD
+	expect_out row-absent "home has not placed it yet"
+	CASE_SETUP="" PROOF_HOME_SQL="" run_case row-sql-unset-step1 1 --full --steps 0,1 --base-ref HEAD --head-ref HEAD
+	expect_out row-sql-unset-step1 "unreadable (set PROOF_HOME_SQL"
+	CASE_SETUP="touch \$w/knob.sql_unreadable"
+	run_case row-sql-fails-step1 1 --full --steps 0,1 --base-ref HEAD --head-ref HEAD
+	expect_out row-sql-fails-step1 "unreadable (set PROOF_HOME_SQL"
+	CASE_SETUP="" PROOF_HOME_SQL="" run_case stale-unreadable 1 --observe
+	expect_out stale-unreadable "observed: unreadable"
+	CASE_SETUP="touch \$w/knob.removed_service_row"
+	run_case stale-removed-row-ok 0 --observe
+	expect_no stale-removed-row-ok "service:gone"
 
 	# 4e. a tap with no rule is "no rule names the tap", not every rule (the fake answers only for the name asked)
 	PROOF_SERVICE_TAP=vm-0zzzzzzzzzzz CASE_SETUP="" run_case tap-without-rules 1 --observe
