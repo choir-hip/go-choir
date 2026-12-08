@@ -31,18 +31,22 @@
 # not resized). The feeds unit's own state (match state, fingerprint tracks,
 # the in-flight marker) is small and is bounded by the worker's own pruning.
 #
-# HOST-ONLY. This module is for a host system: Node B's machine imports it
-# (nix/node-b.nix). It is not imported by any guest (a computer's guest image or
-# a service VM): its three nix files are excluded from the guest content digest
-# on that footing (scripts/guest-content-digest, the classifier's host-only
-# list), so a guest that imported it would not be refreshed when it changed.
-# scripts/test-guest-digest-closure-eval.sh derives its excluded set from the
-# digest script and fails when a guest closure reads any of the names. The
-# service VM image will be a separate station (W3) with its own module and its
-# own refresh path; nothing here claims to be reusable there. What this module
-# needs of the host: the `choirGo` module argument (the repo's Go), a key file
-# at `apiKeyFile`, loop mounts and nf_tables in the kernel, and the public
-# internet on 80 and 443. Imported means on: no enable option.
+# WHERE IT IS IMPORTED. By a NixOS configuration that runs the worker: a service
+# VM's guest configuration (station W3 of the service VM worker slice imports it
+# unchanged) and nothing else. No host imports it: not Node B's and not Node A's
+# (nix/node-b.nix does not name it), and a host that ran the worker would be a
+# second worker to remove. Its three nix files stay excluded from the guest content
+# digest (scripts/guest-content-digest, the classifier's host-only list): a change to
+# them does not refresh any computer's guest; it reaches a service VM only through
+# the service supervisor's own image path, never a computer's refresh.
+# scripts/test-guest-digest-closure-eval.sh derives its excluded set from the digest
+# script and fails when a computer's guest closure reads any of the names.
+# What the importer must give: the `choirGo` module argument (the repo's Go; flake.nix
+# passes it to its guest and service builders), a key
+# file at `apiKeyFile`, loop mounts and nf_tables in the kernel, and the public internet
+# on 80 and 443. Imported means on: no enable option. Later paragraphs say "Node B" where
+# the module was first proved on that machine (2026-12-06) or where a number is its
+# own (its resolvers, its Caddy); the module does not depend on that host.
 #
 # A full spool: the decode side keeps a 4 MiB reserve in work/ and frees it when
 # a write fails for lack of space, so a result (an error one, flagged low_disk)
@@ -134,7 +138,7 @@
 # unit can write anything within the spool (bounded) and read what the group
 # can; MemoryDenyWriteExecute is on for both after a live parakeet run.
 #
-# Rollback: remove the import in nix/node-b.nix and deploy. The spool image and
+# Rollback: remove the import from the importer's configuration. The spool image and
 # /var/lib/go-choir-podcast-worker (match state, tracks), and the models, are
 # left in place.
 { config, lib, pkgs, choirGo, ... }:
