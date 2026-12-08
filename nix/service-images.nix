@@ -15,7 +15,7 @@
 #
 # Host-only for the content digest and the classifiers (scripts/
 # guest-content-digest excluded_services).
-{ lockFile ? ../flake.lock, system ? "x86_64-linux" }:
+{ lockFile ? ../flake.lock, system ? "x86_64-linux", extraModules ? [ ] }:
 let
   lock = builtins.fromJSON (builtins.readFile lockFile);
   pin = input:
@@ -43,7 +43,7 @@ let
           ./service-guest.nix
           (./services + "/${name}.nix")
           { boot.kernelPackages = kernelPackages; choirService.name = name; }
-        ];
+        ] ++ extraModules;
       };
       cfg = sys.config;
       initrdFile = cfg.system.boot.loader.initrdFile;
@@ -76,6 +76,11 @@ let
       # snippet, which interpolates the image itself.
       id = builtins.unsafeDiscardStringContext (builtins.substring 0 32 (builtins.baseNameOf (toString image)));
       toplevel = cfg.system.build.toplevel;
+      # what the guest's own options rendered (the evaluation tests read it; nothing builds it)
+      guest = {
+        mounts = map (m: { inherit (m) what where type options; mountConfig = m.mountConfig or { }; }) cfg.systemd.mounts;
+        healthEnvironment = cfg.systemd.services.choir-service-health.environment;
+      };
       facts = {
         kernelVersion = cfg.boot.kernelPackages.kernel.version;
         kernelParams = kernelParams;

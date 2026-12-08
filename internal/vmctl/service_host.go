@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
@@ -42,6 +41,9 @@ type ServiceHost interface {
 	// ServiceProvenDown is the manager's proof that the service has no process:
 	// (true, nil) is down, (false, nil) alive, an error is "cannot say".
 	ServiceProvenDown(name string) (bool, error)
+	// RemoveServiceSecretsDisk removes the secrets disk CreateServiceDataImage
+	// built, for a start that failed before the boot (W2). Idempotent.
+	RemoveServiceSecretsDisk(vmID string)
 }
 
 // VMManagerService is VMManagerConfig.Service: what the manager needs of a
@@ -58,6 +60,8 @@ type VMManagerService struct {
 	LaunchDigest   string
 	PlacementEpoch int64
 	BootEpoch      int64
+	// Secrets are the NAMES the site's ceiling gives the service (W2); never a value.
+	Secrets []string
 }
 
 // siteServiceState is what a service record keeps beyond a computer's: the
@@ -105,12 +109,12 @@ func smRefusal(op string, d sc.SMDecision) error {
 	return sc.Refuse(d.Code, "%s: %s", op, why)
 }
 
-func serviceBootConfig(l sc.ServiceLaunch, placementEpoch, bootEpoch int64) VMManagerConfig {
+func serviceBootConfig(l sc.ServiceLaunch, placementEpoch, bootEpoch int64, secrets []string) VMManagerConfig {
 	return VMManagerConfig{
 		VMID: sc.ServiceVMPrefix + l.Name,
 		Service: &VMManagerService{
 			Name: l.Name, ImageID: l.ImageID, VCPU: l.VCPU, MemMiB: l.MemMiB, DiskGiB: l.DiskGiB, GuestPort: l.GuestPort,
-			Reach: l.Reach, LaunchDigest: l.Digest(), PlacementEpoch: placementEpoch, BootEpoch: bootEpoch,
+			Reach: l.Reach, LaunchDigest: l.Digest(), PlacementEpoch: placementEpoch, BootEpoch: bootEpoch, Secrets: secrets,
 		},
 	}
 }
@@ -494,7 +498,7 @@ func (h *HostController) StartService(spec sc.ServiceStartSpec, in SiteInstructi
 	if err := c.CheckImage(l); err != nil {
 		return err
 	}
-	bootCfg := serviceBootConfig(l, epoch, spec.BootEpoch)
+	bootCfg := serviceBootConfig(l, epoch, spec.BootEpoch, c.Secrets)
 	if err := svch.CheckServiceRelease(bootCfg); err != nil {
 		return typedOr(err, sc.CodeReleaseMissing)
 	}
@@ -571,14 +575,6 @@ func (h *HostController) StartService(spec sc.ServiceStartSpec, in SiteInstructi
 		if err := budget.Admit(h.serviceEntriesLocked(name, liveOthers), l, h.freeDiskGiB(vmID), h.memAvailableMiB(), rec == nil); err != nil {
 			return false, err
 		}
-		// Until station W2 builds a secrets disk, a ceiling that names a secret of
-		// this service cannot be honored: refused here, pre-effect (no pending
-		// reservation, no record, no epoch, no disk), never booted without it. The
-		// detail names the secrets, never a value. W2 replaces this with the
-		// disk build and its own secret_missing for an absent or unsafe file.
-		if len(c.Secrets) > 0 {
-			return false, sc.Refuse(sc.CodeSecretMissing, "this site builds no secrets disk yet (station W2): the ceiling names %s of %s", strings.Join(c.Secrets, ", "), name)
-		}
 		if h.svcPending == nil {
 			h.svcPending = map[string]sc.ServiceLaunch{}
 		}
@@ -624,6 +620,9 @@ func (h *HostController) StartService(spec sc.ServiceStartSpec, in SiteInstructi
 		})
 	}()
 	released = true
+	if err != nil {
+		svch.RemoveServiceSecretsDisk(vmID) // no boot follows: no disk outlives the attempt (W2)
+	}
 	if sc.CodeOf(err) == sc.CodeStaleEpoch {
 		return err
 	}
