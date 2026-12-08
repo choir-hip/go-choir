@@ -119,6 +119,7 @@ func runSiteMode(siteID string) {
 		},
 		CurrentRelease: func() string { cur, _ := mgr.CurrentGuestReleaseInfo(); return cur },
 		LaunchRelease:  mgr.LaunchReleaseID,
+		ReleaseContent: mgr.ReleaseContentKey,
 		StateFile:      vmrecords.SiteInstructions(mgrCfg.StateDir),
 		ServiceCeiling: serviceCeilingLoader(os.Getenv),
 	})

@@ -113,6 +113,10 @@ type SiteConfig struct {
 	// LaunchRelease is the release a boot of the computer would use now
 	// (vmmanager.Manager.LaunchReleaseID); nil when the site cannot say.
 	LaunchRelease func(computerID string) string
+	// ReleaseContent is what a release runs, without its build commit
+	// (vmmanager.Manager.ReleaseContentKey); "" when it cannot say. Nil: the
+	// site never says, and a computer on an older release id is refreshed.
+	ReleaseContent func(releaseID string) string
 	// Marker asks a running guest for its planned-restart marker before the
 	// site stops it (default: the HTTP call home's own vmctl makes).
 	Marker guestPlannedRestartMarker
@@ -303,6 +307,14 @@ func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteI
 	st.StoppedAt = s.hc.StopFloorOf(in.ComputerID)
 	if s.cfg.LaunchRelease != nil {
 		st.LaunchRelease = s.cfg.LaunchRelease(in.ComputerID)
+	}
+	if s.cfg.ReleaseContent != nil {
+		if st.RunningRelease != "" {
+			st.RunningContent = s.cfg.ReleaseContent(st.RunningRelease)
+		}
+		if st.LaunchRelease != "" {
+			st.LaunchContent = s.cfg.ReleaseContent(st.LaunchRelease)
+		}
 	}
 	if s.cfg.CurrentRelease != nil {
 		st.GuestRelease = s.cfg.CurrentRelease()

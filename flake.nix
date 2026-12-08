@@ -689,6 +689,13 @@
           cp ${toolLayerPaths.${n}} $out/tools/${n}-paths
           echo "${n} ${toolLayer.${n}} ${toolEmpty.${n}}" >> $out/tool-layers
         '') toolNames;
+        # The layout and layer store paths content_digest hashes (not the app
+        # layer: it is the guest's own code, covered by the source fileset).
+        layeredReleaseLayers = {
+          layout = "layered";
+          base = "${baseLayer}";
+          tools = map (n: { name = n; layer = "${toolLayer.${n}}"; empty = "${toolEmpty.${n}}"; }) toolNames;
+        };
         layersJson = builtins.toJSON {
           schema = 1;
           base = "${baseLayer}";
@@ -743,7 +750,7 @@ EOF
 ${builtins.concatStringsSep " " vmConfig.microvm.kernelParams}
 EOF
         cp ${vmConfig.environment.etc."choir-guest-image-manifest".source} $out/guest-image-manifest
-        cp ${pkgs.writeText "release.json" (guestReleaseJsonFor buildCommit vmConfig)} $out/release.json
+        cp ${pkgs.writeText "release.json" (guestReleaseJsonFor buildCommit vmConfig layeredReleaseLayers)} $out/release.json
       '';
       };
       x86GuestLayered = mkGuestLayered {
@@ -803,15 +810,59 @@ EOF
       };
       guestFloorDigest = vmConfig:
         "sha256:" + builtins.hashString "sha256" (builtins.toJSON (guestFloorInputs vmConfig));
-      guestReleaseJsonFor = commit: vmConfig: builtins.toJSON {
+      # content_digest: everything the guest runs, without the commit stamp.
+      # floor_digest covers only the floor (kernel, initrd, the floor commands
+      # and what they import) and deliberately leaves out autoputer, the
+      # frontend, skills and the tool layers, so it cannot say that a running
+      # computer is current. content_digest hashes the guest's whole fileset
+      # (nix/guest-content-paths.txt: every package the guest commands import,
+      # the frontend, skills and the guest nix files), everything floor_digest
+      # hashes, the layout and the layers' store paths (the layered base, the
+      # tool layers and their placeholders: the app layer holds the code and is
+      # covered by the source), and the policy numbers. Over-approximate on
+      # purpose; checks.x86_64-linux.guest-floor-commit-free proves it carries
+      # no commit stamp. A release built before this field has none, and vmctl
+      # then reads it as unknown (refresh).
+      guestContentLines =
+        let
+          lines = pkgs.lib.splitString "\n" (builtins.readFile ./nix/guest-content-paths.txt);
+        in
+          builtins.filter (l: l != "") (map (l: pkgs.lib.trim (pkgs.lib.head (pkgs.lib.splitString "#" l))) lines);
+      guestContentPaths = map (pkgs.lib.removeSuffix "/") (builtins.filter (l: !(pkgs.lib.hasPrefix "!" l)) guestContentLines);
+      guestContentExcluded = map (l: pkgs.lib.removeSuffix "/" (pkgs.lib.removePrefix "!" l)) (builtins.filter (l: pkgs.lib.hasPrefix "!" l) guestContentLines);
+      guestContentSrc = pkgs.lib.cleanSourceWith {
+        name = "guest-content-source";
+        src = ./.;
+        filter = path: type:
+          let
+            full = toString path;
+            rel = relPath path;
+            isTestOnly = pkgs.lib.hasSuffix "_test.go" rel || pkgs.lib.hasInfix "/testdata/" ("/" + rel + "/");
+            under = e: rel == e || pkgs.lib.hasPrefix (e + "/") rel;
+            above = e: type == "directory" && pkgs.lib.hasPrefix (rel + "/") e;
+            excluded = e:
+              if pkgs.lib.hasSuffix "*" e then pkgs.lib.hasPrefix (pkgs.lib.removeSuffix "*" e) rel
+              else under e;
+          in
+            full == rootPath || (!isTestOnly && !(pkgs.lib.any excluded guestContentExcluded) && pkgs.lib.any (e: under e || above e) guestContentPaths);
+      };
+      # layers: { layout = "single"; } or the layered release's store paths.
+      guestContentDigest = vmConfig: layers:
+        "sha256:" + builtins.hashString "sha256" (builtins.toJSON (guestFloorInputs vmConfig // {
+          contentSource = "${guestContentSrc}";
+          inherit layers;
+          policy = guestReleasePolicy;
+        }));
+      guestReleaseJsonFor = commit: vmConfig: layers: builtins.toJSON {
         schema = 1;
         floor_digest = guestFloorDigest vmConfig;
+        content_digest = guestContentDigest vmConfig layers;
         security_epoch = guestReleasePolicy.security_epoch;
         guest_abi = guestReleasePolicy.guest_abi;
         guest_abi_min = guestReleasePolicy.guest_abi_min;
         build_commit = commit;
       };
-      guestReleaseJson = guestReleaseJsonFor buildCommit guestVmConfig;
+      guestReleaseJson = guestReleaseJsonFor buildCommit guestVmConfig { layout = "single"; };
 
       mkGuestImage = name: vmConfig:
         let
@@ -842,7 +893,7 @@ EOF
 ${builtins.concatStringsSep " " vmConfig.microvm.kernelParams}
 EOF
         cp ${vmConfig.environment.etc."choir-guest-image-manifest".source} $out/guest-image-manifest
-        cp ${pkgs.writeText "release.json" (guestReleaseJsonFor buildCommit vmConfig)} $out/release.json
+        cp ${pkgs.writeText "release.json" (guestReleaseJsonFor buildCommit vmConfig { layout = "single"; })} $out/release.json
       '';
 
       # Convenience package that bundles the canonical guest artifacts.
@@ -922,10 +973,12 @@ EOF
         guest-store-base-layer = aarch64Guest.baseLayer;
         guest-kernel = aarch64Guest.layeredVmConfig.system.build.kernel;
         guest-kernel-config = aarch64Guest.layeredVmConfig.boot.kernelPackages.kernel.configfile;
-        guest-release-json = aarch64Pkgs.writeText "release.json" (guestReleaseJsonFor buildCommit aarch64Guest.layeredVmConfig);
+        guest-release-json = aarch64Pkgs.writeText "release.json" (guestReleaseJsonFor buildCommit aarch64Guest.layeredVmConfig aarch64Guest.layeredReleaseLayers);
       };
 
       lib.guestReleaseJson = guestReleaseJson;
+      # The layered x86_64 release's release.json, for evaluation tests.
+      lib.guestLayeredReleaseJson = guestReleaseJsonFor buildCommit guestLayeredVmConfig x86GuestLayered.layeredReleaseLayers;
 
       # D2 S1 test: the floor digest does not move on a commit-only change.
       # Evaluates the guest under two different commit stamps; a difference in
@@ -935,7 +988,14 @@ EOF
           a = guestFloorInputs (mkGuestVm "0000000000000000000000000000000000000001").config;
           b = guestFloorInputs (mkGuestVm "0000000000000000000000000000000000000002").config;
           moved = builtins.filter (k: a.${k} != b.${k}) (builtins.attrNames a);
+          # content_digest too: the source fileset, the policy and the layout
+          # must carry no stamp either (the layered release's layer paths are
+          # compared by scripts/test-guest-floor-commit-free at two commits).
+          contentA = guestContentDigest (mkGuestVm "0000000000000000000000000000000000000001").config { layout = "single"; };
+          contentB = guestContentDigest (mkGuestVm "0000000000000000000000000000000000000002").config { layout = "single"; };
         in
+          assert pkgs.lib.assertMsg (contentA == contentB)
+            "the guest content_digest moves with the commit stamp: ${contentA} vs ${contentB}. Something in nix/guest-content-paths.txt or the digest inputs carries the commit.";
           assert pkgs.lib.assertMsg (moved == [ ])
             "the guest floor digest moves with the commit stamp: ${builtins.toJSON moved} differ between two buildCommit values. Take an input that carries the commit out of the digest and record why (docs/design/density-d2-snapshots-survive-deploys-2026-10-26.md 3.1, S1 test 2).";
           pkgs.runCommand "guest-floor-commit-free" { } "echo ${builtins.toJSON a} > $out";

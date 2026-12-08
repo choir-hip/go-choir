@@ -376,6 +376,7 @@ run python3 -I scripts/check-shared-code-tests --selftest
 # the guest floor list covers what the floor commands import (CI: Vocabulary
 # Gates); a new package imported by guest code fails here, not after the push
 run scripts/check-guest-floor-paths
+run scripts/check-guest-floor-paths --content
 run scripts/selftest-guest-floor-paths
 run bash scripts/test-status-scripts.sh
 # CI's plan job fails when a script that CI, Go or a kept script names is still

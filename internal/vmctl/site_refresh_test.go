@@ -487,3 +487,65 @@ func TestNoRefreshWhenTheSiteDoesNotSayWhatItWouldBoot(t *testing.T) {
 		t.Fatalf("the computer was touched: %+v", st)
 	}
 }
+
+// contentOf makes the site say what each release runs (the manager's
+// ReleaseContentKey): ids with the same key are the same guest content.
+func (w *moveWorld) contentOf(keys map[string]string) {
+	w.site.cfg.ReleaseContent = func(id string) string { return keys[id] }
+}
+
+// A deploy that changes no guest content mints a new release id (the id is
+// the store path of an image that embeds the build commit). A computer on the
+// older id runs the same content as the one a boot would use: the watcher and
+// the operator's act leave it running (2026-12-08: five computers restarted
+// for a deploy whose content digest had not moved).
+func TestAComputerOnAReleaseWithTheSameContentIsNotRefreshed(t *testing.T) {
+	w := refreshWorld(t)
+	ctx := context.Background()
+	w.contentOf(map[string]string{"old": "floor-a", "release-test": "floor-a"})
+	st := w.siteStatus()
+	if st.RunningContent != "floor-a" || st.LaunchContent != "floor-a" {
+		t.Fatalf("the status does not carry the contents: %+v", st)
+	}
+	boots := w.siteH.bootCount()
+	sw := &SiteWatcher{Mover: w.mover}
+	for i := 0; i < 3; i++ {
+		if got := actsOf(sw.Tick(ctx)); got != "" {
+			t.Fatalf("the watcher, tick %d: %q", i, got)
+		}
+	}
+	rc, err := w.mover.RefreshInPlace(ctx, testComputer, w.row().Epoch, false)
+	if err != nil || rc.Outcome != "already current" {
+		t.Fatalf("the operator's act = %q, %v", rc.Outcome, err)
+	}
+	if st := w.siteStatus(); !st.Running || st.RunningRelease != "old" || w.siteH.bootCount() != boots {
+		t.Fatalf("the computer was touched: %+v, %d boots", st, w.siteH.bootCount()-boots)
+	}
+}
+
+// A release with other content is still delivered, and so is one whose
+// content either side cannot say: an unknown is never read as "the same".
+func TestAComputerWhoseReleaseContentDiffersOrIsUnknownIsRefreshed(t *testing.T) {
+	cases := map[string]map[string]string{
+		"content moved":        {"old": "floor-a", "release-test": "floor-b"},
+		"running side unknown": {"release-test": "floor-a"},
+		"launch side unknown":  {"old": "floor-a"},
+		"both unknown":         {},
+		"site cannot say":      nil,
+	}
+	for name, keys := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := refreshWorld(t)
+			if keys != nil {
+				w.contentOf(keys)
+			}
+			sw := &SiteWatcher{Mover: w.mover}
+			if got := actsOf(sw.Tick(context.Background())); got != "refreshed;" {
+				t.Fatalf("the watcher: %q", got)
+			}
+			if st := w.siteStatus(); st.RunningRelease != "release-test" {
+				t.Fatalf("after: %+v", st)
+			}
+		})
+	}
+}

@@ -1196,7 +1196,7 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	if st.LaunchRelease == "" {
 		return MoveReceipt{}, fmt.Errorf("%w: %s does not say which release it would boot for this computer", ErrSiteLacksRelease, p.SiteID)
 	}
-	if st.RunningRelease == st.LaunchRelease {
+	if st.runsLaunchRelease() {
 		run.rc.Outcome = "already current"
 		run.rc.FinishedAt = m.now()
 		return run.rc, nil

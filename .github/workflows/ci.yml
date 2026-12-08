@@ -623,6 +623,7 @@ jobs:
         shell: bash
         run: |
           scripts/check-guest-floor-paths
+          scripts/check-guest-floor-paths --content
           scripts/selftest-guest-floor-paths
           bash scripts/test-node-b-guest-release-retention.sh
           bash scripts/test-node-b-service-release-retention.sh

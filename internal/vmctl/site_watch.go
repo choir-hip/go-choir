@@ -401,7 +401,7 @@ func (w *SiteWatcher) refresh(ctx context.Context, p placement.Placement, st End
 	// Behind means: not on the release a boot of this computer would use now
 	// (EndpointStatus.LaunchRelease), which for a layered-ring or held
 	// computer is not the site's current release.
-	if target == "" || st.GuestRelease != target || st.RunningRelease == "" || st.LaunchRelease == "" || st.RunningRelease == st.LaunchRelease {
+	if target == "" || st.GuestRelease != target || st.RunningRelease == "" || st.LaunchRelease == "" || st.runsLaunchRelease() {
 		return act, false
 	}
 	// One try for each release this computer would boot, under each release

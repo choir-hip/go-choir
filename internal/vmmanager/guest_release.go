@@ -46,6 +46,9 @@ var releaseIDPattern = regexp.MustCompile(`^[0-9a-df-np-sv-z]{32}$`)
 type releasePolicy struct {
 	Schema        int    `json:"schema"`
 	FloorDigest   string `json:"floor_digest"`
+	// ContentDigest hashes everything the guest runs without the commit stamp
+	// (flake.nix guestContentDigest). Releases built before it have none.
+	ContentDigest string `json:"content_digest,omitempty"`
 	SecurityEpoch int64  `json:"security_epoch"`
 	GuestABI      int    `json:"guest_abi"`
 	GuestABIMin   int    `json:"guest_abi_min"`
@@ -321,6 +324,27 @@ func (m *Manager) LaunchReleaseID(computerID string) string {
 		return ""
 	}
 	return rel.ID
+}
+
+// ReleaseContentKey is the release's content_digest from its release.json: a
+// hash of everything the guest runs (the guest source fileset, the kernel,
+// initrd, layers, policy numbers) with the commit stamp left out. A deploy that
+// changes no guest content mints a new release id (the id is the image's store
+// path, and the image embeds the build commit) but leaves this key where it
+// was, so a running guest on the older id is not behind. It is NOT floor_digest:
+// that one leaves out autoputer, the frontend, skills and the tool layers on
+// purpose. "" when the release cannot be read, is not on this site, has no
+// content_digest (built before the field), or the switch is off: an unknown is
+// never a key.
+func (m *Manager) ReleaseContentKey(id string) string {
+	if id == "" || !m.releaseRetainOn() {
+		return ""
+	}
+	rel, err := m.releaseByID(id)
+	if err != nil {
+		return ""
+	}
+	return rel.Policy.ContentDigest
 }
 
 // refreshLaunchArtifacts re-chooses the boot artifacts and kernel parameters of

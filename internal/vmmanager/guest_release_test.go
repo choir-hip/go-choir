@@ -26,6 +26,7 @@ type testRelPolicy struct {
 	Epoch    int64
 	ABI      int
 	ABIMin   int
+	Content  string // content_digest; "" writes none (a release built before the field)
 	FirstAge time.Duration // first_current_at = now - FirstAge
 }
 
@@ -48,7 +49,11 @@ func writeTestRelease(t *testing.T, dir, id string, p testRelPolicy) {
 	if err := os.WriteFile(filepath.Join(rd, "kernel-params"), []byte("root=fstab init=/nix/store/"+id+"-nixos-system/init\n"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	rel := fmt.Sprintf(`{"schema":1,"floor_digest":%q,"security_epoch":%d,"guest_abi":%d,"guest_abi_min":%d,"build_commit":"c-%s"}`, p.Digest, p.Epoch, p.ABI, p.ABIMin, id[:4])
+	content := ""
+	if p.Content != "" {
+		content = fmt.Sprintf(`"content_digest":%q,`, p.Content)
+	}
+	rel := fmt.Sprintf(`{"schema":1,"floor_digest":%q,%s"security_epoch":%d,"guest_abi":%d,"guest_abi_min":%d,"build_commit":"c-%s"}`, p.Digest, content, p.Epoch, p.ABI, p.ABIMin, id[:4])
 	if err := os.WriteFile(filepath.Join(rd, "release.json"), []byte(rel), 0o444); err != nil {
 		t.Fatal(err)
 	}
@@ -641,4 +646,43 @@ func TestGuestReleaseHealthReadsUnderTheManagerLock(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+// ReleaseContentKey is the release's content_digest, not its floor_digest: two
+// releases with the same floor and different content (an autoputer, frontend
+// or skills change, which the floor leaves out on purpose) have different
+// keys, and two ids with the same content have the same key whatever their
+// build commits. A release without the field is unknown.
+func TestReleaseContentKeyIsTheContentDigest(t *testing.T) {
+	f := newSnapshotFixture(t)
+	f.mgr.cfg.SnapshotReleaseRetain = true
+	f.mgr.cfg.GuestReleasesDir = filepath.Join(f.mgr.cfg.StateDir, "guest-releases")
+	dir := f.mgr.cfg.GuestReleasesDir
+	base := defaultRelPolicy(time.Hour)
+	base.Content = "sha256:content-a"
+	writeTestRelease(t, dir, relR1, base)
+	writeTestRelease(t, dir, relR2, base) // another id, another build_commit
+	moved := base
+	moved.Content = "sha256:content-b" // the same floor, other guest content
+	writeTestRelease(t, dir, relR3, moved)
+	old := base
+	old.Content = "" // built before the field
+	const relR4, relR6 = "44444444444444444444444444444444", "66666666666666666666666666666666"
+	writeTestRelease(t, dir, relR4, old)
+	k1, k2, k3 := f.mgr.ReleaseContentKey(relR1), f.mgr.ReleaseContentKey(relR2), f.mgr.ReleaseContentKey(relR3)
+	if k1 != "sha256:content-a" || k1 != k2 {
+		t.Fatalf("same content, other id and commit: %q vs %q", k1, k2)
+	}
+	if k3 != "sha256:content-b" {
+		t.Fatalf("same floor digest, other content: key %q, want the content digest", k3)
+	}
+	for name, id := range map[string]string{"a release with no content_digest": relR4, "a release not on the site": relR6, "a malformed id": "not-a-release", "an empty id": ""} {
+		if got := f.mgr.ReleaseContentKey(id); got != "" {
+			t.Fatalf("%s: %q, want unknown", name, got)
+		}
+	}
+	f.mgr.cfg.SnapshotReleaseRetain = false
+	if got := f.mgr.ReleaseContentKey(relR1); got != "" {
+		t.Fatalf("with release retention off: %q", got)
+	}
 }
