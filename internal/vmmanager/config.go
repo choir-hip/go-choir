@@ -64,6 +64,9 @@ func LoadConfigFromEnv() ManagerConfig {
 	if v := strings.TrimSpace(os.Getenv("VM_SERVICE_RELEASES_DIR")); v != "" {
 		cfg.ServiceReleasesDir = v
 	}
+	if v := strings.TrimSpace(os.Getenv("VMCTL_SERVICE_SECRETS_DIR")); v != "" {
+		cfg.ServiceSecretsDir = v
+	}
 	if v := strings.TrimSpace(os.Getenv("VM_GUEST_BASES_DIR")); v != "" {
 		cfg.GuestBasesDir = v
 	}

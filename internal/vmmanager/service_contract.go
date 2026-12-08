@@ -41,6 +41,10 @@ type ServiceConfig struct {
 	LaunchDigest   string          // ServiceLaunch.Digest() of the launch these fields describe
 	PlacementEpoch int64
 	BootEpoch      int64 // the reserved boot epoch; ServiceLaunchRecord.BootEpoch is this
+	// Secrets are the NAMES of the secret files the site's ceiling gives this
+	// service (revision 7, W2). Not part of the launch digest (home never names
+	// one); the manager resolves each under its own secrets directory.
+	Secrets []string
 }
 
 // launch is the ServiceLaunch the fields describe.
@@ -83,7 +87,7 @@ func (c ServiceConfig) Validate(vmID string) error {
 // Record is the launch record of this config's boot.
 func (c ServiceConfig) Record() ServiceLaunchRecord {
 	return ServiceLaunchRecord{Name: c.Name, ImageID: c.ImageID, LaunchDigest: c.LaunchDigest, VCPU: c.VCPU, MemMiB: c.MemMiB,
-		DiskGiB: c.DiskGiB, GuestPort: c.GuestPort, Reach: c.Reach, PlacementEpoch: c.PlacementEpoch, BootEpoch: c.BootEpoch}
+		DiskGiB: c.DiskGiB, GuestPort: c.GuestPort, Reach: c.Reach, PlacementEpoch: c.PlacementEpoch, BootEpoch: c.BootEpoch, Secrets: c.Secrets}
 }
 
 // ServiceLaunchRecord is launchRecord.Service (guest-release.json, beside
@@ -103,6 +107,7 @@ type ServiceLaunchRecord struct {
 	Reach          sc.ServiceReach `json:"reach"`
 	PlacementEpoch int64           `json:"placement_epoch"`
 	BootEpoch      int64           `json:"boot_epoch"`
+	Secrets        []string        `json:"secrets,omitempty"` // the names on the drive at this boot; never a value, never a hash
 }
 
 // Validate checks the record against the state directory name it was read

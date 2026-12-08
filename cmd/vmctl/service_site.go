@@ -25,7 +25,7 @@ func toManagerServiceConfig(cfg vmctl.VMManagerConfig) vmmanager.VMConfig {
 		VMID: cfg.VMID,
 		Service: &vmmanager.ServiceConfig{
 			Name: s.Name, ImageID: s.ImageID, VCPU: s.VCPU, MemMiB: s.MemMiB, DiskGiB: s.DiskGiB, GuestPort: s.GuestPort,
-			Reach: s.Reach, LaunchDigest: s.LaunchDigest, PlacementEpoch: s.PlacementEpoch, BootEpoch: s.BootEpoch,
+			Reach: s.Reach, LaunchDigest: s.LaunchDigest, PlacementEpoch: s.PlacementEpoch, BootEpoch: s.BootEpoch, Secrets: s.Secrets,
 		},
 	}
 }
@@ -39,6 +39,8 @@ func (h siteHost) ServiceJailerReady(vmID string) error { return h.mgr.ServiceJa
 func (h siteHost) CreateServiceDataImage(cfg vmctl.VMManagerConfig) error {
 	return h.mgr.CreateServiceDataImage(toManagerServiceConfig(cfg))
 }
+
+func (h siteHost) RemoveServiceSecretsDisk(vmID string) { h.mgr.RemoveServiceSecretsDisk(vmID) }
 
 func (h siteHost) ServiceProvenDown(name string) (bool, error) {
 	return h.mgr.ServiceProvenDown(name)

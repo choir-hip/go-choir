@@ -10,7 +10,9 @@
 # started its workload, not merely a guest that has booted. GET /reach, when a
 # REACH_PROGRAM is configured (the probe service has one), runs it with the
 # query string and returns what it prints as JSON; otherwise it is 404. Every
-# other path is 404 and every other method 405. Nothing else is read or
+# other path is 404 and every other method 405. When CHOIR_SERVICE_SECRETS (names,
+# space separated) is set, /health also answers 503 while any of those files is
+# missing or empty under /run/choir-secrets (CHOIR_SERVICE_SECRETS_DIR in tests). Nothing else is read or
 # written: no file, no state.
 unit="${1:-}"
 reach="${2:-}"
@@ -46,7 +48,11 @@ fi
 
 case "$path" in
 /health)
-	if [ -n "$unit" ] && systemctl is-active --quiet -- "$unit" 2>/dev/null; then
+	secrets_ok=1
+	for n in ${CHOIR_SERVICE_SECRETS:-}; do
+		[ -s "${CHOIR_SERVICE_SECRETS_DIR:-/run/choir-secrets}/$n" ] || secrets_ok=0
+	done
+	if [ "$secrets_ok" = 1 ] && [ -n "$unit" ] && systemctl is-active --quiet -- "$unit" 2>/dev/null; then
 		reply 200 OK text/plain "ok
 "
 	else

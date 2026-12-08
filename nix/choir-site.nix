@@ -175,6 +175,9 @@ let
       # Service VM images (station S4): beside, never inside, guest-releases, on
       # the same filesystem (the materialize script copies by reflink).
       "d /var/lib/go-choir/service-releases 0755 root root -"
+      # The site's own service secrets (station W2, design 6.1): put there by the
+      # owner, read by vmctl alone (read-only), never in the repository.
+      "d /var/lib/go-choir/service-secrets 0700 root root -"
     ];
     # KSM off (SEC-09; review N4): merged pages across guests are a
     # cross-tenant side channel. 2 stops ksmd and unmerges what it merged.
@@ -539,7 +542,7 @@ in
       # vmctl route, before anything irreversible) pauses the purge with the
       # account whole and cancellable. Do not widen this to ReadWritePaths:
       # vmctl runs the VMs.
-      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "${guestLinkOptional}/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/service-releases" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
+      ReadOnlyPaths = cfg.vmctl.extraReadOnlyPaths ++ [ "/var/lib/go-choir/services" "${guestLinkOptional}/var/lib/go-choir/guest" "-/var/lib/go-choir/guest-releases" "-/var/lib/go-choir/service-releases" "-/var/lib/go-choir/service-secrets" "-/var/lib/go-choir/guest-bases" "-/var/lib/go-choir/guest-tools" "-/var/lib/go-choir/guest-layered" ];
       LoadCredential = cfg.vmctl.loadCredential ++ siteCredential;
       # Computer tiers (paid accounts, platform computers) are not host
       # configuration: they live in internal/computertiers/computer-tiers.json,

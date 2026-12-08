@@ -338,6 +338,10 @@ type ManagerConfig struct {
 	// inside, GuestReleasesDir: computer release retention keeps the newest
 	// other release as its rollback target.
 	ServiceReleasesDir string
+	// ServiceSecretsDir is VMCTL_SERVICE_SECRETS_DIR, the SITE's own directory of
+	// service secrets (<dir>/<service>/<name>, service_secrets.go). Empty means
+	// DefaultServiceSecretsDir. Home never names a path in it.
+	ServiceSecretsDir string
 	// GuestBasesDir is VM_GUEST_BASES_DIR, the layered images' base layers
 	// (<id>/storedisk-base.erofs). Empty means guest-bases beside the
 	// releases directory.
@@ -605,6 +609,9 @@ type Manager struct {
 	// jailSharedMu serializes building, linking and sweeping the shared
 	// read-only artifacts under <jail base>/.shared (jail_shared.go).
 	jailSharedMu sync.Mutex
+	// serviceSecretsOwnerUID is the uid a service secret and its directory must
+	// belong to: 0 (root). A field only so a test, which is not root, can name itself.
+	serviceSecretsOwnerUID int
 	// launchedVMMs is the VMM build each VM last launched with, mirrored in
 	// its state dir (vmm_next.go).
 	launchedMu   sync.Mutex
@@ -1409,6 +1416,9 @@ func (m *Manager) StopVM(vmID string) error {
 	m.killFirecrackerProcess(inst, "stop")
 	inst.State = StateStopped
 	inst.Healthy = false
+	if m.vmIsService(vmID) {
+		m.removeServiceSecretsDisk(vmID) // W2: no secrets disk outlives its service
+	}
 
 	log.Printf("vmmanager: stopped VM %s", vmID)
 	return nil
