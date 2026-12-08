@@ -162,8 +162,8 @@ stations:
     class: red (vmctl)
     review: two seats
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: lane a4-bind-cut-refresh
+    status: working
   - id: B0
     name: the same tools on both servers
     scope: 'the operator toolset (jq, python3, sqlite3, restic, lsof and the rest) moves out of nix/node-b.nix into a module that both servers import through nix/choir-site.nix (Node A''s private configuration imports choir-site.nix, its pins and its seam, and not nix/choir-host.nix); what stays on Node B alone carries a one-line reason; an eval test shows the same set on each server in each role'
