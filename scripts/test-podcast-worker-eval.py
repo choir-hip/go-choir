@@ -333,7 +333,7 @@ check("P5 every assertion of go-choir-b holds and its system derivation is ident
 named = [f for f in ("nix/node-b.nix", "nix/home.nix", "nix/choir-host.nix", "nix/choir-home.nix", "flake.nix") if re.search(r"podcast-worker(-packages|-build)?\.nix", open(os.path.join(head, f)).read())]
 check("P5 no host module or the flake imports the podcast worker's nix", not named, named)
 mod = open(os.path.join(head, "nix", "podcast-worker.nix")).read()
-stale = re.compile(r"HOST-ONLY\. This module|[Tt]his module is host-only|module is a host module|is a HOST module|host-only \(Node B\)|imports it \(nix/node-b\.nix\)|Node B's host system\s+#?\s*imports|imported by `?nix/node-b\.nix|unless systemd-resolved")
+stale = re.compile(r"HOST-ONLY\. This module|[Tt]his module is host-only|module is a host module|is a HOST module|host-only \(Node B\)|imports it \(nix/node-b\.nix\)|Node B's host system\s+#?\s*imports|imported by `?nix/node-b\.nix|unless systemd-resolved|names every family|never (talks|speaks) to (systemd-)?resolved|--selftest never reaches cleanup")
 texts = {f: open(os.path.join(head, f)).read() for f in ("nix/podcast-worker.nix", "nix/podcast-worker-packages.nix", "nix/podcast-worker-build.nix", "docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md", "docs/changes/2026-12-06-podcast-worker-service-unit.md", "scripts/proofs/podcast-worker-host.sh")}
 bad_texts = [f for f, t in texts.items() if stale.search(t)]
 check("I2 no text of the module, its packages, the problem record, the change entry or the proof script calls the module host-only or Node B's import (a service VM imports it unchanged)", not bad_texts and "service VM" in mod.split("{ config, lib, pkgs, choirGo")[0], bad_texts)
@@ -350,6 +350,14 @@ sh = subprocess.run(["bash", "-n", os.path.join(head, "scripts", "proofs", "podc
 check("P12 the proof script parses (bash -n)", sh.returncode == 0, sh.stderr)
 st = subprocess.run(["bash", os.path.join(head, "scripts", "proofs", "podcast-worker-host.sh"), "--selftest"], capture_output=True, text=True)
 check("P12 the proof script's own selftest passes (a vacuous check fails in it)", st.returncode == 0 and "0 failed" in st.stdout, st.stdout[-300:])
+fam = lambda u: U[u]["sc"]["RestrictAddressFamilies"]
+check("Q1 the feeds unit's address families are exactly AF_INET and AF_INET6 (an allowlist; no AF_UNIX), also with resolved on", fam("feeds") == ["AF_INET", "AF_INET6"] and "services.resolved" not in mod, fam("feeds"))
+dfam = fam("decode").split()
+check("Q2 decode: PrivateNetwork is the network boundary, and the deny list is exactly the families listed (it does not name AF_TIPC, AF_XDP, AF_CAN or AF_NFC, and nothing says it does)",
+      U["decode"]["sc"]["PrivateNetwork"] is True and dfam[0] == "~AF_UNIX" and sorted(dfam[1:]) == sorted(["AF_INET", "AF_INET6", "AF_NETLINK", "AF_PACKET", "AF_VSOCK", "AF_BLUETOOTH", "AF_ALG", "AF_KEY"])
+      and not any(x in fam("decode") for x in ("AF_TIPC", "AF_XDP", "AF_CAN", "AF_NFC")), fam("decode"))
+check("Q3 the proof script's cleanup is portable (no GNU-only rm flag), runs before the traps, and its selftest runs it: it removes the tree when the spool is unmounted and leaves it when it is still a mount point",
+      "--one-file-system" not in ph and ph.index("cleanup() {") < ph.index('"--selftest"') and "cleanup removes the tree once the spool is unmounted" in st.stdout and "cleanup leaves the tree alone while the spool is still a mount point" in st.stdout, st.stdout[-400:])
 check("P12 the proof script checks PrivateIPC against the host's /dev/shm and the swap cap is in both units", 'decode_off PrivateIPC' in ph and U["feeds"]["sc"].get("MemorySwapMax") == "0" and U["decode"]["sc"].get("MemorySwapMax") == "0" and U["decode"]["sc"].get("PrivateIPC") is True, "")
 
 # P6, P7: a minimal NixOS configuration of its own

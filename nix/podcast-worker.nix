@@ -126,10 +126,8 @@
 # a resolver on loopback or a private range must be listed in `dnsAddresses`
 # (IPAddressAllow, by address and not by port, and the fence accepts only port
 # 53 to it). Node B's resolvers are public addresses (checked by the lead).
-# AF_UNIX is never allowed in the feeds unit: the worker is a CGO_ENABLED=0 Go build,
-# which reads /etc/resolv.conf and never speaks to systemd-resolved's nss module over a
-# socket. Where resolved runs, resolv.conf names its stub on loopback, which the fence and
-# IPAddressDeny refuse unless `dnsAddresses` lists it.
+# The feeds unit's address families are exactly AF_INET and AF_INET6 (no AF_UNIX); the
+# evaluation test pins that (Q1). `dnsAddresses` lists a loopback or private resolver.
 #
 # Every local listener on tcp 443 is reachable by the feeds user (the fence
 # accepts 443 on every address the machine owns); no other local 443 listener is
@@ -670,7 +668,7 @@ in
         MemoryHigh = "800M";
         MemoryMax = "1G";
         ProcSubset = "pid";
-        # No AF_UNIX at all (see the header: the worker is CGO_ENABLED=0 and never talks to resolved); no netlink, no packet.
+        # Exactly these two families (pinned by the evaluation test, Q1).
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
         # No reach to anything local; only the resolver (dnsAddresses) is let back in.
         IPAddressDeny = deniedRanges;
@@ -706,9 +704,8 @@ in
         # No network at all: a network namespace with nothing in it, and no
         # socket family a decoder could use to reach a host socket.
         PrivateNetwork = true;
-        # decode never needs AF_UNIX: ffmpeg and the C++ recogniser read files and write files in the spool,
-        # talk to no daemon (no syslog, no D-Bus, no resolver: PrivateNetwork leaves them no network), and
-        # the deny list names every family so no socket can be made at all.
+        # A deny list of the families named here; the network boundary is PrivateNetwork, not this
+        # list (it omits AF_TIPC, AF_XDP, AF_CAN, AF_NFC; the evaluation test, Q2, pins both facts).
         RestrictAddressFamilies = "~AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_VSOCK AF_BLUETOOTH AF_ALG AF_KEY";
         # Not the feeds unit's state or credentials (also unreadable by uid).
         InaccessiblePaths = commonSandbox.InaccessiblePaths ++ [ "-${stateDir}" "-/run/credentials" ];

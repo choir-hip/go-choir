@@ -55,6 +55,21 @@ pass=0 failn=0 cleaned=0
 ok() { printf 'ok   %s\n' "$1"; pass=$((pass + 1)); }
 bad() { printf 'FAIL %s\n' "$1"; failn=$((failn + 1)); }
 skip() { printf 'skip %s\n' "$1"; }
+cleaned=0 units=() addrs=() RUN=proof-$$ TABLE=choir-podcast-worker-proof tmp= SP=
+cleanup() { # idempotent: safe to run twice, from any signal
+  [ "$cleaned" = 1 ] && return; cleaned=1
+  local u a i
+  for u in "${units[@]:-}"; do [ -n "$u" ] && systemctl stop "$u.service" >/dev/null 2>&1; done
+  nft delete table inet $TABLE >/dev/null 2>&1
+  for a in "${addrs[@]:-}"; do [ -n "$a" ] && ip addr del "$a/32" dev lo >/dev/null 2>&1; done
+  if mountpoint -q "$SP" 2>/dev/null; then
+    for i in 1 2 3; do umount "$SP" >/dev/null 2>&1 && break; sleep 1; done
+    mountpoint -q "$SP" 2>/dev/null && umount -l "$SP" >/dev/null 2>&1
+  fi
+  # never remove the tree while the spool is still a mount point (rm would delete the spool's files); plain rm: portable
+  if mountpoint -q "$SP" 2>/dev/null; then echo "cleanup: $SP is still a mount point; $tmp left in place" >&2; else rm -rf "$tmp"; fi
+  rm -f "/dev/shm/$RUN-"* "/tmp/$RUN-"* 2>/dev/null
+}
 now_ms() { local t; t=$(date +%s%N); echo $((t / 1000000)); }
 
 # --- the harness: every refusal is a pair, a control that must succeed and a refusal that must fail
@@ -93,6 +108,18 @@ if [ "${1:-}" = "--selftest" ]; then
   [ "$got" = "MemoryMax=2G;PrivateNetwork=yes;RestrictAddressFamilies=~AF_UNIX AF_INET;" ] && ok "selftest: properties convert, drops apply, empty lists vanish" || bad "selftest: properties convert (got: $got)"
   rm -f "$tmpj"
   a=$(now_ms); sleep 0.2; b=$(now_ms); [ $((b - a)) -ge 150 ] && [ $((b - a)) -lt 600 ] && ok "selftest: the millisecond clock" || bad "selftest: the millisecond clock ($((b - a)) ms)"
+  st=$(mktemp -d); mkdir "$st/bin"
+  for t in systemctl nft ip sleep; do printf '#!/bin/sh\nexit 0\n' > "$st/bin/$t"; done
+  printf '#!/bin/sh\n[ "$(cat "%s/mounted")" = yes ]\n' "$st" > "$st/bin/mountpoint"
+  printf '#!/bin/sh\n[ -e "%s/stubborn" ] && exit 1\necho no > "%s/mounted"\n' "$st" "$st" > "$st/bin/umount"
+  chmod +x "$st"/bin/*
+  for mode in free stubborn; do
+    t="$st/t-$mode"; mkdir -p "$t/spool"; echo x > "$t/spool/f"; echo yes > "$st/mounted"; rm -f "$st/stubborn"; [ "$mode" = stubborn ] && : > "$st/stubborn"
+    ( PATH="$st/bin:$PATH"; tmp=$t; SP=$t/spool; cleaned=0; units=(u); addrs=(1.2.3.4); cleanup ) >/dev/null 2>&1
+    if [ "$mode" = free ]; then [ ! -e "$t" ] && ok "selftest: cleanup removes the tree once the spool is unmounted" || bad "selftest: cleanup removes the tree once the spool is unmounted"
+    else [ -e "$t/spool/f" ] && ok "selftest: cleanup leaves the tree alone while the spool is still a mount point" || bad "selftest: cleanup leaves the tree alone while the spool is still a mount point"; fi
+  done
+  rm -rf "$st"
   printf '\n%s ok, %s failed (a selftest passes when every line above is ok)\n' "$pass" "$failn"
   [ "$failn" = 0 ]; exit $?
 fi
@@ -138,19 +165,6 @@ chmod 755 "$tmp"
 SP="$tmp/spool"
 units=() addrs=() unitn=0
 
-cleanup() { # idempotent: safe to run twice, from any signal
-  [ "$cleaned" = 1 ] && return; cleaned=1
-  local u a i
-  for u in "${units[@]:-}"; do [ -n "$u" ] && systemctl stop "$u.service" >/dev/null 2>&1; done
-  nft delete table inet $TABLE >/dev/null 2>&1
-  for a in "${addrs[@]:-}"; do [ -n "$a" ] && ip addr del "$a/32" dev lo >/dev/null 2>&1; done
-  if mountpoint -q "$SP" 2>/dev/null; then
-    for i in 1 2 3; do umount "$SP" >/dev/null 2>&1 && break; sleep 1; done
-    mountpoint -q "$SP" 2>/dev/null && umount -l "$SP" >/dev/null 2>&1
-  fi
-  rm -rf --one-file-system "$tmp"   # GNU rm: this tool runs as root on a Linux host; --selftest never reaches cleanup
-  rm -f "/dev/shm/$RUN-"* "/tmp/$RUN-"* 2>/dev/null
-}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
