@@ -112,7 +112,7 @@ boundaries:
     - adversarial drills run on the drill account only, never on the paper or the owner's computers
   excluded:
     - a third full server, until people use the capacity (owner, 2026-12-08)
-    - replicating the paper's store before it is small (docs/definitions/choir-autopaper-at-scale-2026-12-08.md, station F1); until then the paper is covered by snapshot plus tail in S3
+    - replicating the paper's store before it is small (docs/definitions/choir-autopaper-at-scale-2026-12-08.md, station N9, which was F1 before 2026-12-08); until then the paper is covered by snapshot plus tail in S3
     - 'automatic promotion of a writer (nothing promotes by itself); the one automatic act is the witness''s flip of the public name to a server holding a valid signed epoch record (W-DNS)'
     - any change to the phone app
   protected_surfaces:

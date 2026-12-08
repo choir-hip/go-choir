@@ -306,6 +306,21 @@ Key paths: `internal/agentcore/source_schedule.go`,
 `internal/sources/registry.json`; `internal/platform/publication_front.go`;
 `internal/frontimportance/`.
 
+Where the paper track stands (2026-12-08; two drafted missions, nothing of
+them built): the owner made the corpus graph primary and the paper a view of
+it, so the order is (1) the newsroom's prerequisites, (2) the graph and trust,
+(3) tokens and sources. (1) is
+`docs/definitions/choir-autopaper-at-scale-2026-12-08.md`: run memory once a
+turn (40% of the paper's tape writes), source references only when they change
+(28 rows a revision) and retention as tape operations; three builders started
+in lanes `k7-run-memory`, `k7-source-refs` and `k7-retention`, nothing landed.
+(2) is `docs/definitions/choir-learning-trust-2026-12-08.md`: event identity
+in the graph, then attribution edges and do-say scores. Today an event's id
+hashes the computer's id with its opening capture (`event_layer.go:296`), so
+a second paper computer would split events and duplicate stories; identity
+(G1) comes before it. (3) comes last; the two named free models are refused
+by the vendor's own terms and nothing is wired.
+
 Not true, though a reader would assume it:
 - No durable record joins a capture's id to management's choice for it on main: the choice is a console line (about two hours kept). Lane `decision-record` (not deployed) writes one `choir.decision_record` row per capture and stage, read at `GET /api/decisions`.
 - The redesign (subjects, mentions, predictions that name a subject) is a
@@ -526,8 +541,8 @@ One line each; source in brackets.
   research runs had no objective; web searches did not fall [4][CH].
 - Publishing is held mostly by the 2-outlet rule (about 84 of 173 holds)
   [4]. Three mechanisms ask which story a capture belongs to [4][D4].
-- The paper runs on one unofficial vendor session, free until 2026-12-04
-  [3]. Entities: 29% not entities, 24% duplicates [4].
+- The paper runs on one unofficial vendor session; its free window ended
+  2026-12-04 and what it costs now is unread [3]. Entities: 29% not entities, 24% duplicates [4].
 - Switches and limits against the repo's rules: Jev limiter (15/s, burst
   30, 32 in flight), 12 slots, 120 wakes an hour, 11 of 20 computer
   settings default off, `CHOIR_SNAPSHOT_DISABLE`, nix allowlists

@@ -49,15 +49,15 @@ metamission:
   - id: K7
     path: docs/definitions/choir-autopaper-at-scale-2026-12-08.md
     readiness: drafted
-    status: pending
+    status: working
     depends_on: []
-    note: 'Autopaper at scale: the paper as several small computers that speak precommitment records. Less exhaust per desk turn, a second paper computer on its own sources, a mailbox with one record kind each way, the 82 GiB file replaced. The owner, 2026-12-08: "scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms". Its second paper waits for K6''s alarms; nothing else in it waits on K6.'
+    note: 'the newsroom: the paper''s own writes cut down first (run memory, source references and retention, three prerequisite lanes started 2026-12-08), then several paper computers as clients of the graph, the paper''s computer as a desktop through a linked account, and tokens and sources last. Was "Autopaper at scale". The owner, 2026-12-08: "scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms"; "the prerequisites are important". Its second paper waits for K8''s event identity (G1) and for K6''s alarms; its free-model station is closed by the vendor''s terms.'
   - id: K8
     path: docs/definitions/choir-learning-trust-2026-12-08.md
     readiness: drafted
-    status: pending
+    status: working
     depends_on: []
-    note: 'learning and trust: every message a learning signal; trust as do-say scores. The radio desk''s trust stroke, the edition, attribution as edges of the object graph, do-say for sources, the front page scored on the same table, the root''s forecasts, the message kinds. The owner, 2026-12-08: "the goal is to learn do-say scores for entities and sources. thats basically the ''trust'' which gets learned for everything". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its station P4 waits for K7''s design of the root.'
+    note: 'the Autopaper object graph: identity, attribution and trust. Event and story identity in the graph and not per computer, attribution edges, do-say dependability of sources, then entities and claims, nowcast and forecast, the front scored on the same table; the radio desk, the edition and the message kinds learn on it beside. Was "learning and trust". The owner, 2026-12-08: "the autopaper is really to be thought of as secondary to the corpus graph"; "we learn dependability of entities, sources, and claims". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its G5 waits for K7''s design of the root.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -150,7 +150,7 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K6 (train 1 is landing; S6 landed 7bb14086d; P1, design revision 7 and the witness install are in builders; the transcription stations are in review or build; the owner ruled D1 to D9 on 2026-12-08). K7 and K8 are drafted and their first stations need nothing from K6'
+  slice: 'K6 (train 1 is landing; S6 landed 7bb14086d; P1, design revision 7 and the witness install are in builders; the transcription stations are in review or build; the owner ruled D1 to D9 on 2026-12-08). K7''s prerequisites N1 to N3 are in motion in lanes k7-run-memory, k7-source-refs and k7-retention (started 2026-12-08, not landed); K8''s G1 (event identity) is being read and designed; their first stations need nothing from K6'
   source_ref: origin/main ae96e596f
   deploy_identity: 'the paper''s guest on 2a7d6aadf (read 2026-12-08 04:26Z); home''s and the site''s host services unknown'
   candidate:
@@ -181,7 +181,7 @@ now:
     main_uncertainty: 'whether the owner accepts the three files'' decisions as defaulted, and where K4''s unfinished stations stand now that K6 takes backups in a third place'
     next_observation: 'the drill of K6''s A1 on staging; the owner''s verdict on the designs each of K6, K7 and K8 revises'
   blocker_or_risk: 'the loss of Node B still stops everything, and the paper''s volume has about two weeks of room at its present growth'
-  next_action: 'K6: land A1, A2 and A3 and run their drills, and start B1 and D1. Beside it, K7''s R1, W1 and G1 and K8''s T1, each in its own lane. App and product work waits behind these three on the owner''s word of 2026-12-08'
+  next_action: 'K6: land A1, A2 and A3 and run their drills, and start B1 and D1. Beside it, K7''s N1 to N3 (in motion) and N5, and K8''s G1, G2 and G7, each in its own lane. App and product work waits behind these three on the owner''s word of 2026-12-08'
 receipts: []
 ---
 
@@ -219,8 +219,11 @@ repository, and the two workstations that hold account data are decided.
 **The stage of 2026-12-08.** The owner's direction of that day
 ([hosts](../design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md),
 [Autopaper and learning](../design/owner-direction-autopaper-scale-and-learning-2026-12-08.md))
-is authored as three stations: K6 durable hosts, K7 Autopaper at scale and
-K8 learning and trust. Rows below that they cover are annotated in place and
+is authored as three stations: K6 durable hosts, K7 the newsroom (was Autopaper
+at scale) and K8 the Autopaper object graph (was learning and trust). Redrawn
+on the night of 2026-12-08 after the owner made the corpus graph primary:
+prerequisites (K7), then the graph and trust (K8), then tokens and sources (K7,
+last). Rows below that they cover are annotated in place and
 kept, because each is covered in part. Not covered by any of them and still
 rows: intake out of the paper's computers beyond K7's later station, capture
 bodies to object storage as the truth, publisher feeds and an
@@ -253,7 +256,7 @@ organisation's private scope.
 | 1.8 | agentic red teaming | all |
 | now | the people's credentials vault, ported from Mike to Go as a host service (owner, 2026-12-01, the same words) | host |
 | 1.9 | an MCP client in the computer, driving a computer from outside | host and server |
-| 1.10; in part K8 since 2026-12-08 (every message between desks passes the four checks, its station M1; the same rule across computers is K7's mailbox). The engine in self-development and in documents is not yet a mission | the learning engine in everything | all |
+| 1.10; in part K8 since 2026-12-08 (every message between desks passes the four checks, its station G10; the same rule across computers is K7's mailbox, N8). The engine in self-development and in documents is not yet a mission | the learning engine in everything | all |
 | 1.11 | recalibration: a sample of what the document filter hides, read against outcomes | docs |
 
 The second-host design starts early, in host-side lanes, because it is the
