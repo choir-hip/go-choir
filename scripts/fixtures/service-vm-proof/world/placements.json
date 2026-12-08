@@ -1,1 +1,1 @@
-{"placements": [{"computer_id": "service:probe", "site_id": "node-a", "epoch": 3, "state": "active"}]}
+{"site_id": "node-b", "sites": [{"site_id": "node-b", "state": "active"}, {"site_id": "node-a", "state": "active"}], "placements": [{"computer_id": "service:probe", "site_id": "node-a", "epoch": 3, "state": "active", "kind": "service"}]}

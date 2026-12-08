@@ -25,7 +25,7 @@
 #   unit, never a computer). Before and after every mutating act each of the
 #   six computers must have the boot epoch and running release it had at step 0.
 #   Steps the script cannot do itself (a deploy, the restart of a computer, a
-#   commit of desired: stopped) are checks of what the lead did: name them with
+#   commit that removes the probe's entry: desired "stopped" is refused in slice 1, a removal is the stop) are checks of what the lead did: name them with
 #   --steps. The default is 0,1,2,6 (what the script completes alone); 3, 4, 5
 #   and 7 are run after the lead's act. Steps always run in ascending order.
 # Never: a computer is stopped or restarted, data is deleted, configuration
@@ -511,6 +511,11 @@ step_0() {
 	fi
 }
 
+# placements_json: home's /internal/vmctl/placements ({site_id, sites, placements}).
+placements_json() {
+	rsh home placements "choir_internal_curl 'http://127.0.0.1:8083/internal/vmctl/placements' -fsS --max-time 30" lib | jq -c 'if (.placements | type) == "array" and (.sites | type) == "array" then . else error("not a placements answer") end' 2>/dev/null
+}
+
 step_preconditions() { # shared by step 1 and observe
 	local step=$1 cat ceil st img_c img_s site
 	cat=$(rsh home read_catalog "cat '$SERVICE_CATALOG_FILE'" | jq -c --arg n "$SVC_NAME" '.services[]? | select(.name == $n)' 2>/dev/null) || cat=""
@@ -530,12 +535,31 @@ step_preconditions() { # shared by step 1 and observe
 		record "$step" "compared home's declared image with the site's ceiling" "the same image id" "home=$img_c site=$img_s" false
 	fi
 	CATALOG_IMAGE=$img_c
+	# the site's own id is the one the catalog names (the declaration's site is a
+	# string in nix/choir-site.nix; the site's id is its private configuration's
+	# choirSite.siteId, written to /etc/choir/site-id), and home's sites table has
+	# it active (home reads that table ONCE, at its start: a site not active then is
+	# skipped and the probe is not placed until home's vmctl restarts)
+	local sid pj st
+	sid=$(rsh a site_id "cat /etc/choir/site-id" | tr -d ' \r\n') || sid=""
+	if [ -n "$sid" ] && [ "$sid" = "$site" ]; then
+		record "$step" "compared Node A's own site id with the catalog's site for the probe" "equal" "equal $sid" true
+	else
+		record "$step" "compared Node A's own site id with the catalog's site for the probe" "equal" "node a says '${sid:-unreadable}', the catalog says '$site'" false
+	fi
+	pj=$(placements_json) || pj=""
+	st=$(printf '%s' "$pj" | jq -r --arg s "$site" '[.sites[]? | select(.site_id == $s)] | if length == 1 then .[0].state else "none" end' 2>/dev/null) || st=""
+	if [ "$st" = active ] && [ "$site" != "$(printf '%s' "$pj" | jq -r '.site_id // ""' 2>/dev/null)" ]; then
+		record "$step" "read the site's state in home's sites table" "active, and not home itself" "$site is active" true
+	else
+		record "$step" "read the site's state in home's sites table" "active, and not home itself" "state '${st:-unreadable}' for $site" false
+	fi
 }
 
 step_1() {
 	local pl epoch
 	step_preconditions 1
-	pl=$(rsh home placements "choir_internal_curl 'http://127.0.0.1:8083/internal/vmctl/placements' -fsS --max-time 30" lib | jq -c --arg id "$SVC_ID" '[.placements[]? | select(.computer_id == $id)] | first // empty' 2>/dev/null) || pl=""
+	pl=$(placements_json | jq -c --arg id "$SVC_ID" '[.placements[]? | select(.computer_id == $id)] | first // empty' 2>/dev/null) || pl=""
 	if [ -z "$pl" ]; then
 		record 1 "read the probe's placement through home" "a placement row for the probe" "none (home has not placed it yet)" false
 	fi
@@ -773,9 +797,9 @@ step_7() {
 	local sf
 	sf=$(jqs "$STATUS" '.stopped_at // 0')
 	if [ "$(jqs "$STATUS" '.running')" = false ] && [ "$(jqs "$STATUS" '.unknown // false')" = false ] && [ "${sf:-0}" -ge "$(jqs "$STATUS" '.obeyed_epoch // 0')" ] && [ "${sf:-0}" -gt 0 ]; then
-		record 7 "read the service after desired: stopped" "stopped (not unknown) with a floor, StoppedAt >= ObeyedEpoch" "$(status_line)" true
+		record 7 "read the service after the entry was removed (the stop)" "stopped (not unknown) with a floor, StoppedAt >= ObeyedEpoch" "$(status_line)" true
 	else
-		record 7 "read the service after desired: stopped" "stopped (not unknown) with a floor, StoppedAt >= ObeyedEpoch" "$(status_line)" false
+		record 7 "read the service after the entry was removed (the stop)" "stopped (not unknown) with a floor, StoppedAt >= ObeyedEpoch" "$(status_line)" false
 	fi
 	if [ -f "$OUT/s7.stamp" ]; then
 		if [ "$(cat "$OUT/s7.stamp")" = "$(jqs "$STATUS" '"\(.boot_epoch) \(.stopped_at)"')" ]; then
@@ -824,7 +848,17 @@ observe() {
 		fi ;;
 	*) record observe.retention "read the retention unit's last result" "Result=success" "${ret:-unreadable}" false ;;
 	esac
-	local plan
+	local plan pj stale
+	step_preconditions observe.declaration
+	# The first authoritative catalog home reads removes (tombstones, then stops) any
+	# service row it does not name: a stale service placement would be stopped by the deploy.
+	pj=$(placements_json) || pj=""
+	stale=$(printf '%s' "$pj" | jq -r --arg id "$SVC_ID" '[.placements[]? | select(.kind == "service" and .computer_id != $id) | .computer_id] | join(",")' 2>/dev/null) || stale="unreadable"
+	if [ -n "$pj" ] && [ -z "$stale" ]; then
+		record observe.stale "read the service placements for rows the catalog does not name" "none (a row the catalog does not name is stopped when home first reads it)" "none" true
+	else
+		record observe.stale "read the service placements for rows the catalog does not name" "none" "${stale:-unreadable}" false
+	fi
 	if plan=$(deploy_plan_empty); then
 		record observe.plan "read the refresh plan" "no computer in it" "candidates $plan" true
 	else
@@ -916,6 +950,18 @@ selftest() {
 	# cannot read the row and fails (it never reaches the kills)
 	PROOF_HOME_SQL='fixture-sql; touch x' CASE_SETUP="" run_case sql-operator 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
 	expect_out sql-operator "readable and not held"
+
+	# 4d. the declaration must agree with the host (K6 S1): Node A's own site id is the catalog's site,
+	# home's sites table has it active, and no stale service row waits to be stopped
+	CASE_SETUP="touch \$w/knob.site_id_mismatch"
+	run_case site-id-mismatch 1 --observe
+	expect_out site-id-mismatch "node a says 'node-x'"
+	CASE_SETUP="touch \$w/knob.site_inactive"
+	run_case site-inactive 1 --observe
+	expect_out site-inactive "state 'draining'"
+	CASE_SETUP="touch \$w/knob.stale_service_row"
+	run_case stale-service-row 1 --observe
+	expect_out stale-service-row "service:old"
 
 	# 5. the guard refuses another id
 	if bash "$SELF" --guard-check service:other >"$tmp/guard.out" 2>&1; then echo "FAIL guard accepted another id"; fails=$((fails + 1)); else echo "ok   guard refuses service:other"; fi

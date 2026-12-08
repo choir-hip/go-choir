@@ -24,7 +24,12 @@ host_state|read_catalog|read_ceiling)
 	read_ceiling:service-ceiling.json) cat "$W/ceiling.json" ;;
 	*) echo "cat: $path: No such file or directory" >&2; exit 1 ;;
 	esac ;;
-placements) cat "$W/placements.json" ;;
+placements)
+	j=$(cat "$W/placements.json")
+	if knob site_inactive; then j=$(printf '%s' "$j" | jq -c '(.sites[] | select(.site_id == "node-a") | .state) = "draining"'); fi
+	if knob stale_service_row; then j=$(printf '%s' "$j" | jq -c '.placements += [{"computer_id":"service:old","site_id":"node-a","epoch":1,"state":"active","kind":"service"}]'); fi
+	printf '%s\n' "$j" ;;
+site_id) if knob site_id_mismatch; then echo node-x; else echo node-a; fi ;;
 deploy_plan) cat "$W/deploy_plan.json" ;;
 tap_rules)
 	# the rules the host holds for the tap the script asks about, as grep -F gives them
