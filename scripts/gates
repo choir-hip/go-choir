@@ -391,6 +391,9 @@ run bash scripts/test-node-b-service-release-retention.sh
 run bash scripts/test-service-health-handler.sh
 # the eval test's own predicate (a wrong directory in the activation snippet is refused); no nix
 run python3 -I scripts/test-service-image-eval.py --selftest
+# the worker image's two copies (its Go source list against go list -deps, its Go toolchain text against flake.nix); the selftest needs no go
+run python3 -I scripts/check-service-worker-image-inputs --selftest
+run python3 -I scripts/check-service-worker-image-inputs
 run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
 # the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)

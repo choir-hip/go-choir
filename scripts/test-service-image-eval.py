@@ -38,6 +38,19 @@
 #   E12 (W2) the host carries the 0700 service-secrets directory and vmctl reads it read-only; a service
 #       that names secrets mounts CHOIR_SVCSEC read-only (nodev,nosuid,noexec) at /run/choir-secrets mode
 #       0700 and its health responder is given the names; one that names none mounts and is told nothing
+#   W3-1 (station W3, design 8) the worker image's OUTPUT path (never its .drv: the vendor derivation is
+#       a fixed-output input, so the .drv moves with every Go commit) is equal across a docs-only change and
+#       across a Go change outside the listed directories, and DIFFERS across a change inside one (the test
+#       can fail); two host nixpkgs cannot matter (service-images.nix reads no host input) and E4 shows it
+#   W3-2 the gate scripts/check-service-worker-image-inputs (its own --selftest in scripts/gates)
+#   W3-3 flake.nix, nix/podcast-worker.nix and the autoputer guest are unchanged: the guest content digest
+#       (scripts/guest-content-digest, compared in the change entry) and test-state-paths-eval.py S5
+#   W3-4 evaluation of the worker guest: feeds has LoadCredential from /run/choir-secrets and decode has none
+#       and no network, /var/lib is the bind mount of the data disk, public nameservers and no resolved,
+#       every assertion holds, the secrets mount and the health responder's names are those of probe's
+#       option, the workload is the decode unit, the users have fixed ids
+#   W3-5, W3-6 deployed proof only (boot with loop and nf_tables and the CPU flags; a kill during an
+#       episode): scripts/proofs/service-worker.sh of station W4. Not covered here.
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -367,6 +380,53 @@ hs = g1["healthServiceConfig"]
 check("E12 the health responder runs as root (no User, no DynamicUser): the secrets root is 0700 root, so a check as anyone else would be 503 for ever",
       "User" not in hs and "Group" not in hs and not hs.get("DynamicUser", False), hs)
 check("E12 the health responder is given exactly the names", g1["healthEnvironment"].get("CHOIR_SERVICE_SECRETS") == "alpha-key beta-key", g1["healthEnvironment"])
+
+# --- W3: the podcast worker's image --------------------------------------------------------------
+WIMG = 'let w = (import (f.outPath + "/nix/service-images.nix") { })."podcast-worker"; in { out = w.image.outPath; drv = w.image.drvPath; id = w.id; }'
+w0 = ev(head, WIMG)
+def wvariant(name, rel, text):
+    d = f"{tmp}/{name}"; shutil.copytree(head, d, symlinks=True)
+    with open(f"{d}/{rel}", "a") as fh: fh.write(text)
+    return ev(d, WIMG)
+wd, wg, wl = wvariant("wdocs2", "docs/system-map.md", "\nA docs-only change.\n"), wvariant("wgo", "internal/proxy/handlers.go", "\n// An unrelated change.\n"), wvariant("wlisted", "internal/podcastmatch/" + sorted(f for f in os.listdir("internal/podcastmatch") if f.endswith(".go") and not f.endswith("_test.go"))[0], "\n// A change inside a listed directory.\n")
+check("W3-1 the worker image's output path and id are equal across a docs-only change", wd["out"] == w0["out"] and wd["id"] == w0["id"], (short(w0["out"]), short(wd["out"])))
+check("W3-1 the worker image's output path and id are equal across a Go change outside the listed directories", wg["out"] == w0["out"] and wg["id"] == w0["id"], (short(w0["out"]), short(wg["out"])))
+check("W3-1 control: a change inside a listed directory moves the worker image's output path (the check can fail)", wl["out"] != w0["out"], short(wl["out"]))
+check("W3-1 the .drv does move with the unrelated Go change (why the gate reads the output path)", wg["drv"] != w0["drv"], short(wg["drv"]))
+print(f"     service image podcast-worker: id {w0['id'][:12]} out {short(w0['out'])}")
+
+WCFG = r'''
+let
+  c = (import (f.outPath + "/nix/service-images.nix") { })."podcast-worker".config;
+  s = c.systemd.services;
+  feeds = s.go-choir-podcast-worker.serviceConfig; decode = s.go-choir-podcast-decode.serviceConfig;
+in {
+  feedsCred = feeds.LoadCredential or null;
+  decodeCred = decode.LoadCredential or null;
+  decodeNet = decode.PrivateNetwork or null;
+  decodeScriptNamesKey = builtins.match ".*(podcast-api-key|CREDENTIALS_DIRECTORY|choir-secrets).*" s.go-choir-podcast-decode.script != null;
+  failed = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  mounts = map (m: { inherit (m) what where type options; }) c.systemd.mounts;
+  nameservers = c.networking.nameservers; resolved = c.services.resolved.enable;
+  nftables = c.networking.nftables.enable;
+  workload = c.choirService.workloadUnit; secrets = c.choirService.secrets;
+  threads = c.choirPodcastWorker.threads; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
+  uids = map (n: c.users.users.${n}.uid) [ "go-choir-podcast-worker" "go-choir-podcast-decode" "go-choir-podcast-models" ];
+  sourceDirs = c.nixpkgs.pkgs.choirPodcastWorkerSourceDirs;
+  health = c.systemd.services.choir-service-health.environment;
+}
+'''
+wc = ev(head, WCFG)
+check("W3-4 the feeds unit loads the key from /run/choir-secrets and the decode unit has no credential, no key path and no network",
+      wc["feedsCred"] == "podcast-api-key:/run/choir-secrets/podcast-api-key" and wc["decodeCred"] is None and wc["decodeNet"] is True and wc["decodeScriptNamesKey"] is False, wc)
+check("W3-4 every assertion of the guest holds and there is no nftables manager", wc["failed"] == [] and wc["nftables"] is False, wc["failed"])
+vl = [m for m in wc["mounts"] if m["where"] == "/var/lib"]
+check("W3-4 /var/lib is the bind mount of /mnt/persistent/var-lib", len(vl) == 1 and vl[0]["what"] == "/mnt/persistent/var-lib" and vl[0]["options"] == "bind", wc["mounts"])
+check("W3-4 the secrets drive is mounted for the key's name and the health responder is given it", any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in wc["mounts"]) and wc["secrets"] == ["podcast-api-key"] and wc["health"].get("CHOIR_SERVICE_SECRETS") == "podcast-api-key", (wc["mounts"], wc["health"]))
+check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2 and wc["resolved"] is False, wc["nameservers"])
+check("W3-4 the workload is the decode unit; two threads, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["threads"], wc["spool"], wc["floor"]) == (2, 4, 1), wc)
+check("W3-4 the module's users have fixed ids", all(isinstance(u, int) for u in wc["uids"]) and len(set(wc["uids"])) == 3, wc["uids"])
+check("W3-4 the listed source directories reach the package set (the narrow source is in use)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
