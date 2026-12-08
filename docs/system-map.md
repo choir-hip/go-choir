@@ -321,14 +321,19 @@ it, so the order is (1) the newsroom's prerequisites, (2) the graph and trust,
 (3) tokens and sources. (1) is
 `docs/definitions/choir-autopaper-at-scale-2026-12-08.md`: run memory once a
 turn (40% of the paper's tape writes), source references only when they change
-(28 rows a revision) and retention as tape operations; three builders started
-in lanes `k7-run-memory`, `k7-source-refs` and `k7-retention`, nothing landed.
+(28 rows a revision) and retention as tape operations; the orchestrator
+started builders in lanes `k7-run-memory`, `k7-source-refs` and `k7-retention`
+on 2026-12-08; no commit of theirs exists yet.
 (2) is `docs/definitions/choir-learning-trust-2026-12-08.md`: event identity
 in the graph, then attribution edges and do-say scores. Today an event's id
 hashes the computer's id with its opening capture (`event_layer.go:296`), so
 a second paper computer would split events and duplicate stories; identity
-(G1) comes before it. (3) comes last; the two named free models are refused
-by the vendor's own terms and nothing is wired.
+(G1) and (1) come before it. (3) comes last. The two free models the owner
+named: the vendor's docs say free-tier chat models "require OpenCode", and
+no live call was made, so the owner's "test first" was not run; nothing is
+wired. The devin lane (swe-2-flash) has been refused by its vendor since
+2026-12-08 05:26Z (journal read, unverified why) and the paper's calls are
+on paid members.
 
 Not true, though a reader would assume it:
 - No durable record joins a capture's id to management's choice for it on main: the choice is a console line (about two hours kept). Lane `decision-record` (not deployed) writes one `choir.decision_record` row per capture and stage, read at `GET /api/decisions`.
@@ -551,7 +556,8 @@ One line each; source in brackets.
 - Publishing is held mostly by the 2-outlet rule (about 84 of 173 holds)
   [4]. Three mechanisms ask which story a capture belongs to [4][D4].
 - The paper runs on one unofficial vendor session; its free window ended
-  2026-12-04 and what it costs now is unread [3]. Entities: 29% not entities, 24% duplicates [4].
+  2026-12-04, it has been refused since 2026-12-08 05:26Z, and the paid
+  fallback's cost is read only in the gateway's daily line [3]. Entities: 29% not entities, 24% duplicates [4].
 - Switches and limits against the repo's rules: Jev limiter (15/s, burst
   30, 32 in flight), 12 slots, 120 wakes an hour, 11 of 20 computer
   settings default off, `CHOIR_SNAPSHOT_DISABLE`, nix allowlists
