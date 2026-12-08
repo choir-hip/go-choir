@@ -430,15 +430,26 @@ const computerNoticeRetryScriptTemplate = `
   function say(t){ if(status) status.textContent=t; }
   function offer(label,fn){ if(!act) return; act.textContent=label; act.hidden=false; act.onclick=fn; }
 
-  // THE LOOP. State: stopped (terminal until a pageshow or a dismiss resumes it),
-  // dismissed, gaveUp, pending (a look was due while the tab was hidden), timer
-  // (the one timer handle), inflight (the one request flag). INVARIANT: at any
-  // instant there is at most one timer and at most one request. kick(ms) is the
-  // ONLY way a look is scheduled: it cancels the timer and clears pending first,
-  // so a restart (pageshow, dismiss, visibility) can never leave a second chain
-  // behind. probe() returns at once while a request is out, and the timer's
-  // callback returns if the loop is stopped.
-  var stopped=false, dismissed=false, gaveUp=false, pending=false, timer=null, inflight=false;
+  // THE LOOP. State: stopped (terminal until a pageshow or a dismiss resumes it;
+  // every stop shows a button, so "stopped" is visible), dismissed, gaveUp,
+  // pending (a look was due while the tab was hidden), timer (the one retry
+  // timer handle), inflight (the one request flag), gen (the request's
+  // generation) and dl (the one deadline timer handle of the live request).
+  //
+  // SAFETY: at any instant there is at most one retry timer and at most one live
+  // request (with its one deadline timer). kick(ms) is the ONLY way a look is
+  // scheduled: it cancels the retry timer first, so a restart (pageshow, dismiss,
+  // visibility) can never leave a second chain behind; probe() returns at once
+  // while a live request is out; the timer's callback returns if stopped.
+  //
+  // LIVENESS: while the loop is not stopped and the tab is visible there is
+  // always a retry timer or a live request, and a live request always has a
+  // deadline (DEADLINE ms, an AbortController abort where there is one, and a
+  // generation check everywhere): a request that never settles counts as a
+  // failed look and schedules the next through kick; a late settlement of an
+  // abandoned request (timed out, or left behind by a bfcache freeze) is ignored,
+  // so it can neither reload a second time nor flip state.
+  var DEADLINE=10000, stopped=false, dismissed=false, gaveUp=false, pending=false, timer=null, inflight=false, gen=0, dl=null, ac=null;
   function kick(ms){
     if(timer!==null){ clearTimeout(timer); timer=null; }
     pending=false;
@@ -451,12 +462,18 @@ const computerNoticeRetryScriptTemplate = `
     if(document.hidden){ pending=true; return; }
     probe();
   }
+  function abandon(){
+    gen++; inflight=false;
+    if(dl!==null){ clearTimeout(dl); dl=null; }
+    if(ac){ try{ ac.abort(); }catch(e){} ac=null; }
+  }
   // Undismissed: backed-off looks, at most maxAttempts, then a visible card with
   // a Reload button and the loop stops. Dismissed: the looks never end (once a
   // minute after maxAttempts), none while the tab is hidden, one when it is shown.
   // The only bound on what a look can do is the reload rule: a 2xx, at most
   // MAX_RELOADS per window.
   function giveUp(){ stopped=true; gaveUp=true; box.hidden=false; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
+  function resume(){ stopped=false; gaveUp=false; if(act) act.hidden=true; }
   function again(floor){
     if(stopped) return;
     wait=Math.min(30,Math.max(floor||0,Math.ceil(wait*1.5)));
@@ -469,8 +486,13 @@ const computerNoticeRetryScriptTemplate = `
   function probe(){
     if(inflight||stopped) return;
     inflight=true; attempts++;
-    fetch('/api/shell/bootstrap',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
-      inflight=false;
+    var my=++gen;
+    var opts={method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}};
+    try{ if(typeof AbortController!=='undefined'){ ac=new AbortController(); opts.signal=ac.signal; } }catch(e){ ac=null; }
+    dl=setTimeout(function(){ dl=null; if(my!==gen) return; abandon(); again(0); },DEADLINE);
+    fetch('/api/shell/bootstrap',opts).then(function(res){
+      if(my!==gen) return;
+      abandon();
       if(stopped) return;
       var s=res.status, d=decide(s);
       if(d==='reload'){
@@ -480,13 +502,13 @@ const computerNoticeRetryScriptTemplate = `
       }
       if(d==='signin'){ stopped=true; box.hidden=false; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
       again(parseInt(res.headers.get('Retry-After'),10)||0);
-    },function(){ inflight=false; again(0); });
+    },function(){ if(my!==gen) return; abandon(); again(0); });
   }
 
   // Dismissing hides the card and keeps reading the public page; the loop goes on.
   function dismiss(){
     dismissed=true; box.hidden=true;
-    if(gaveUp){ gaveUp=false; stopped=false; wait=60; kick(wait*1000); }
+    if(gaveUp){ resume(); wait=60; kick(wait*1000); }
   }
   document.getElementById('choir-computer-notice-dismiss').addEventListener('click',dismiss);
   document.addEventListener('keydown',function(e){ if(e.key==='Escape') dismiss(); });
@@ -523,7 +545,7 @@ const computerNoticeRetryScriptTemplate = `
   // timer frozen: start over through kick, which cancels that timer.
   if(window.addEventListener) window.addEventListener('pageshow',function(e){
     if(!e.persisted) return;
-    stopped=false; gaveUp=false; attempts=0; wait=FIRST;
+    abandon(); resume(); attempts=0; wait=FIRST;
     if(!dismissed&&!mayReload()&&haveStore){ giveUp(); return; }
     kick(0);
   });
