@@ -446,6 +446,9 @@ type jailFile struct {
 	// Writable files are hard links of the host file owned by the VMM uid;
 	// the rest are copies (reflinks where the filesystem allows) vmctl owns.
 	Writable bool
+	// Private files are never the shared copy: a 0400 copy owned by the VMM uid
+	// (the service secrets disk, W2).
+	Private bool
 }
 
 var driveIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
@@ -493,7 +496,7 @@ func rewriteFirecrackerConfigForJail(host map[string]interface{}) (map[string]in
 		}
 		readOnly, _ := drive["is_read_only"].(bool)
 		name := id + ".img"
-		files = append(files, jailFile{HostPath: path, Name: name, Writable: !readOnly})
+		files = append(files, jailFile{HostPath: path, Name: name, Writable: !readOnly, Private: id == serviceSecretsDriveID})
 		drive["path_on_host"] = "/" + name
 	}
 	return cfg, files, nil
@@ -692,6 +695,19 @@ func (m *Manager) prepareJail(vmID string, uid int, files []jailFile, config []b
 				return nil, fmt.Errorf("chmod %s: %w", dst, err)
 			}
 			notes = append(notes, f.Name+"=hardlink")
+			continue
+		}
+		if f.Private {
+			if _, err := placeReadOnlyCopy(f.HostPath, dst); err != nil {
+				return nil, fmt.Errorf("place %s in the jail: %w", f.Name, err)
+			}
+			if err := m.chownFn(dst, uid, uid); err != nil {
+				return nil, fmt.Errorf("chown %s to VMM uid %d: %w", dst, uid, err)
+			}
+			if err := os.Chmod(dst, 0o400); err != nil {
+				return nil, fmt.Errorf("chmod %s: %w", dst, err)
+			}
+			notes = append(notes, f.Name+"=private")
 			continue
 		}
 		method, err := m.linkSharedReadOnly(f.HostPath, dst)

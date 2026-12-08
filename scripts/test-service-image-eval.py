@@ -35,6 +35,9 @@
 #       both home's catalog row and the site's ceiling (sorted, unique, only what is asked) and the
 #       secret NAME into the ceiling only; a declaration with neither renders no reach and no secrets
 #       key in the ceiling (byte for byte the file it was) and `reach: {}` in the catalog
+#   E12 (W2) the host carries the 0700 service-secrets directory and vmctl reads it read-only; a service
+#       that names secrets mounts CHOIR_SVCSEC read-only (nodev,nosuid,noexec) at /run/choir-secrets mode
+#       0700 and its health responder is given the names; one that names none mounts and is told nothing
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -343,6 +346,19 @@ check("E11r the catalog row carries the declared reach, sorted, and no secret", 
 check("E11r the ceiling carries the same reach and the secret's name, nothing else new", rk["services"]["probe"]["reach"] == {"dns": True, "public_tcp": [80, 443]} and rk["services"]["probe"]["secrets"] == ["podcast-api-key"]
       and set(rk["services"]["probe"]) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib", "reach", "secrets"}, rk)
 check("E11r a declaration with no reach and no secret renders neither key in the ceiling and an empty reach in the catalog", "reach" not in c and "secrets" not in c and row["reach"] == {}, (c, row))
+
+# --- E12 (W2): the secrets drive in the guest and on the host ------------------------------------
+SECROOT = "/var/lib/go-choir/service-secrets"
+check("E12 the host has the service-secrets directory rule (0700 root) exactly once and vmctl reads it read-only",
+      list(hh["tmpfiles"]).count("d %s 0700 root root -" % SECROOT) == 1 and list(hh["vmctlReadOnly"]).count("-" + SECROOT) == 1, [t for t in hh["tmpfiles"] if "secrets" in t])
+g0 = ev(head, 'let p = (import (f.outPath + "/nix/service-images.nix") { }).probe; in p.guest')
+g1 = ev(head, 'let p = (import (f.outPath + "/nix/service-images.nix") { extraModules = [ { choirService.secrets = [ "alpha-key" "beta-key" ]; } ]; }).probe; in p.guest')
+check("E12 a service with no secret mounts nothing and the health responder is told no name", [m for m in g0["mounts"] if m["where"] == "/run/choir-secrets"] == [] and "CHOIR_SERVICE_SECRETS" not in g0["healthEnvironment"], g0)
+mnt = [m for m in g1["mounts"] if m["where"] == "/run/choir-secrets"]
+check("E12 choirService.secrets mounts the CHOIR_SVCSEC label read-only, nodev,nosuid,noexec, at /run/choir-secrets, mode 0700",
+      len(mnt) == 1 and mnt[0]["what"] == "/dev/disk/by-label/CHOIR_SVCSEC" and mnt[0]["where"] == "/run/choir-secrets" and mnt[0]["type"] == "ext4"
+      and mnt[0]["options"] == "ro,nodev,nosuid,noexec" and mnt[0]["mountConfig"].get("DirectoryMode") == "0700", mnt)
+check("E12 the health responder is given exactly the names", g1["healthEnvironment"].get("CHOIR_SERVICE_SECRETS") == "alpha-key beta-key", g1["healthEnvironment"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
