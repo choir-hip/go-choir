@@ -45,10 +45,11 @@ type Service struct {
 
 	// snapshotCurrency* cache the snapshot currency answer for a short age
 	// (snapshot_currency.go); the clock is a test seam.
-	snapshotCurrencyMu    sync.Mutex
-	snapshotCurrencyAt    time.Time
-	snapshotCurrencyLast  SnapshotCurrencyReport
-	snapshotCurrencyClock func() time.Time
+	snapshotCurrencyMu     sync.Mutex
+	snapshotCurrencyAt     time.Time
+	snapshotCurrencyLast   SnapshotCurrencyReport
+	snapshotCurrencyClock  func() time.Time
+	snapshotCurrencyFlight *snapshotCurrencyFlight
 
 	artifactsRoot string
 	signingKey    *SigningKey

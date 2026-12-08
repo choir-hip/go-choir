@@ -15,15 +15,19 @@
 # has no channel to the host for it (docs/changes/2026-12-08-snapshot-currency-alarm.md).
 # The names say which computer to read the console of.
 #
-# Three answers are told apart, and the last result is kept in
+# Four answers are told apart, and the last result is kept in
 # $STATE_DIRECTORY/last (0 ok, 1 failing) so that none of them flaps the unit:
 #   corpusd unreachable (no answer): the unit keeps its previous result and says so;
 #     corpusd's own unit is what the sweep reports then, and a restart during a
 #     deploy must neither mail nor clear an alert.
+#   corpusd answers with an HTTP error (5xx): FAILS at once; keeping the last good
+#     result would hide a degraded corpusd behind it.
 #   a 200 answer without the counts or that cannot be parsed: FAILS the unit
 #     (corpusd leaves the counts out when its query fails; a quiet pass would be
 #     the defect this unit exists for).
-#   counts: both zero is success, either above zero is failure.
+#   counts: all three (overdue, unrecoverable, ahead) zero is success, any above
+#     zero is failure. The names go to the log on the first failure and when the set
+#     changes (the host sweep captures this unit's log when it first sees it fail).
 # Tests: scripts/test-node-b-snapshot-currency.sh
 set -u
 corpusd="${CORPUSD_URL:-http://127.0.0.1:8086}"
@@ -36,34 +40,54 @@ if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/choir-i
 fi
 record() { printf '%s\n' "$1" >"$state" 2>/dev/null; }
 
-health="$(curl -fsS -m 10 "$corpusd/health" 2>/dev/null)" || {
+health="$(curl -fsS -m 10 "$corpusd/health" 2>/dev/null)"
+crc=$?
+if [ "$crc" -eq 22 ]; then
+  # corpusd ANSWERED with an HTTP error (a degraded 5xx): the check cannot be
+  # trusted, and keeping the last good result would hide a broken corpusd
+  # behind it. Fail at once.
+  echo "<3>SNAPSHOT-CURRENCY: corpusd answered its health with an HTTP error, so the snapshot counts are unknown; failing so this is seen"
+  record 1
+  exit 1
+elif [ "$crc" -ne 0 ]; then
   prev="$(cat "$state" 2>/dev/null || echo 0)"
   echo "<4>snapshot-currency: corpusd is unreachable; this unit keeps its previous result ($prev). corpusd's own unit is what the sweep reports now"
   [ "$prev" = "1" ] && exit 1
   exit 0
-}
-overdue="$(printf '%s' "$health" | jq -r 'if (.snapshots_overdue|type)=="number" then .snapshots_overdue else "" end' 2>/dev/null)" || overdue=""
-unrecoverable="$(printf '%s' "$health" | jq -r 'if (.snapshots_unrecoverable|type)=="number" then .snapshots_unrecoverable else "" end' 2>/dev/null)" || unrecoverable=""
-case "$overdue$unrecoverable" in
-  ''|*[!0-9]*)
-    echo "<3>SNAPSHOT-CURRENCY: corpusd answered its health and the answer cannot parse as the snapshot counts (its query may have failed); failing so this is seen"
-    record 1
-    exit 1 ;;
-esac
-case "$overdue" in ''|*[!0-9]*) overdue=-1 ;; esac
-case "$unrecoverable" in ''|*[!0-9]*) unrecoverable=-1 ;; esac
-if [ "$overdue" -eq 0 ] && [ "$unrecoverable" -eq 0 ]; then
+fi
+count() { printf '%s' "$health" | jq -r --arg k "$1" 'if (.[$k]|type)=="number" then .[$k] else "" end' 2>/dev/null; }
+overdue="$(count snapshots_overdue)"; unrecoverable="$(count snapshots_unrecoverable)"; ahead="$(count snapshots_ahead)"
+missing=""
+for kv in "snapshots_overdue=$overdue" "snapshots_unrecoverable=$unrecoverable" "snapshots_ahead=$ahead"; do
+  case "${kv#*=}" in ''|*[!0-9]*) missing="$missing ${kv%%=*}" ;; esac
+done
+if [ -n "$missing" ]; then
+  echo "<3>SNAPSHOT-CURRENCY: corpusd answered its health and the answer cannot parse as the snapshot counts (missing or not a number:$missing; its query may have failed); failing so this is seen"
+  record 1
+  exit 1
+fi
+if [ "$overdue" -eq 0 ] && [ "$unrecoverable" -eq 0 ] && [ "$ahead" -eq 0 ]; then
   record 0
+  rm -f "$state_dir/names" 2>/dev/null
   exit 0
 fi
 
+prev="$(cat "$state" 2>/dev/null || echo 0)"
 record 1
-echo "<3>SNAPSHOT-CURRENCY: $overdue computer(s) overdue, $unrecoverable past the bound a lost-disk rebuild would be refused at (docs/problems/the-paper-has-had-no-snapshot-since-november-and-a-lost-disk-would-be-refused-2026-12-08.md: read the guest's console for the snapshot refusal)"
+echo "<3>SNAPSHOT-CURRENCY: $overdue computer(s) overdue (of which $unrecoverable past the bound a lost-disk rebuild would be refused at), $ahead with a snapshot root above the tape head (docs/problems/the-paper-has-had-no-snapshot-since-november-and-a-lost-disk-would-be-refused-2026-12-08.md: read the guest's console for the snapshot refusal)"
 rows="$(curl -fsS -m 10 -H 'X-Internal-Caller: true' "${auth[@]}" "$corpusd/internal/platform/snapshots/currency" 2>/dev/null \
-  | jq -r '.computers[]? | "computer=\(.computer_id) head=\(.head_sequence) snapshot_head=\(.snapshot_head_sequence) tail=\(.tail_events) snapshot_age_days=\(if .snapshot_age_seconds == null then "none" else (.snapshot_age_seconds / 86400 | floor) end) state=\(if .unrecoverable then "unrecoverable" else "overdue" end)"' 2>/dev/null)" || rows=""
+  | jq -r '.computers[]? | "computer=\(.computer_id) head=\(.head_sequence) snapshot_head=\(.snapshot_head_sequence) tail=\(.tail_events) snapshot_age_days=\(if .snapshot_age_seconds == null then "none" else (.snapshot_age_seconds / 86400 | floor) end) state=\(if .ahead then "ahead" elif .unrecoverable then "unrecoverable" else "overdue" end)"' 2>/dev/null)" || rows=""
 if [ -z "$rows" ]; then
   echo "<3>SNAPSHOT-CURRENCY: the names cannot be read (corpusd's snapshot list did not answer); the counts above stand"
 else
-  printf '%s\n' "$rows" | while IFS= read -r line; do echo "<3>SNAPSHOT-CURRENCY: $line"; done
+  # The unit runs every minute for as long as this stands. The names are logged
+  # on the first failure and whenever the set changes, not every minute.
+  sig="$(printf '%s\n' "$rows" | cut -d' ' -f1,6 | cksum)"
+  if [ "$prev" != "1" ] || [ "$(cat "$state_dir/names" 2>/dev/null)" != "$sig" ]; then
+    printf '%s\n' "$rows" | while IFS= read -r line; do echo "<3>SNAPSHOT-CURRENCY: $line"; done
+    printf '%s\n' "$sig" >"$state_dir/names" 2>/dev/null
+  else
+    echo "<3>SNAPSHOT-CURRENCY: the same computers as the last run (names are logged when they change)"
+  fi
 fi
 exit 1

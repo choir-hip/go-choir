@@ -94,6 +94,7 @@ func TestEveryKindTheTableLeavesOutIsRefusedAtTheDoor(t *testing.T) {
 		{"account purge", 8086, "POST", "/internal/platform/account/purge"},
 		{"artifact gc", 8086, "POST", "/internal/platform/artifact-gc"},
 		{"vector import", 8086, "POST", "/internal/platform/vectors/import"},
+		{"snapshot currency", 8086, "GET", "/internal/platform/snapshots/currency"},
 		{"publication proposal write", 8086, "POST", "/internal/platform/publications/p-1/accept"},
 		{"gateway spend", 8084, "GET", "/provider/v1/spend"},
 		{"gateway breakers reset", 8084, "POST", "/provider/v1/breakers/reset"},

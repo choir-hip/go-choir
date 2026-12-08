@@ -30,13 +30,25 @@ const (
 	// alarm reads it every minute; /health is also hit by probes.
 	snapshotCurrencyCacheAge = 30 * time.Second
 	// snapshotCurrencyActiveWindow: a computer that has not appended in this
-	// long is idle, its tail does not grow, and it is not alarmed.
+	// long is idle and its tail does not grow, so it is not called OVERDUE (an
+	// early warning that nothing is producing). It is never excused from
+	// UNRECOVERABLE or AHEAD: idleness does not bring the base closer, and a
+	// lost disk is refused the same. The escape hatch for a retired computer is
+	// its tape tombstone. computer_event_heads.updated_at moves on every head
+	// compare-and-swap (computer_events.go: the UPDATE sets updated_at=now with
+	// the new sequence, and the first append INSERTs it), so it is the time of
+	// the last append.
 	snapshotCurrencyActiveWindow = 7 * 24 * time.Hour
 	// snapshotCurrencyListMax bounds the answer. Past it the counts still say
 	// how many (they are taken before the cut) and the list is a prefix, the
 	// worst tails first.
 	snapshotCurrencyListMax = 200
 )
+
+// snapshotCurrencyQueryTimeout bounds the query: /health is on the deploy and
+// liveness path and must not wait on a stalled database. A variable so a test
+// can shorten it.
+var snapshotCurrencyQueryTimeout = 3 * time.Second
 
 // SnapshotCurrencyEntry is one computer whose newest snapshot is overdue.
 type SnapshotCurrencyEntry struct {
@@ -48,6 +60,11 @@ type SnapshotCurrencyEntry struct {
 	SnapshotAgeSeconds *int64 `json:"snapshot_age_seconds"`
 	// Unrecoverable: the tail is past the bound a rebuild refuses.
 	Unrecoverable bool `json:"unrecoverable"`
+	// Ahead: a snapshot root names a head above the tape head, which cannot
+	// be (a rolled-back heads row, or a bad root). The tail above is measured
+	// from the newest root at or below the head.
+	Ahead                  bool  `json:"ahead"`
+	NewestRootHeadSequence int64 `json:"newest_root_head_sequence"`
 }
 
 // SnapshotCurrencyReport is the list route's answer and the source of the
@@ -55,6 +72,7 @@ type SnapshotCurrencyEntry struct {
 type SnapshotCurrencyReport struct {
 	Overdue            int                     `json:"overdue"`
 	Unrecoverable      int                     `json:"unrecoverable"`
+	Ahead              int                     `json:"ahead"`
 	DueTailEvents      int64                   `json:"due_tail_events"`
 	OverdueTailEvents  int64                   `json:"overdue_tail_events"`
 	RefusalBoundEvents int64                   `json:"refusal_bound_events"`
@@ -67,27 +85,59 @@ type SnapshotCurrencyReport struct {
 // computer_id; the 17-million-row append receipts table is not touched) and,
 // for each, takes the newest root by head with one backward index probe of
 // idx_computer_snapshot_roots_computer_head (computer_id, head_sequence,
-// created_at); the tombstone check is a primary-key probe. Overdue means a tail
-// over recoveryplan.SnapshotOverdueTailEvents; a computer with no root has
-// tail = head. A computer with a tombstone (tape archived or being deleted) or
-// no append for seven days is left out.
+// created_at), at or below the head (a root above the head is not a base, and
+// is reported as its own state, ahead); the tombstone check is a primary-key
+// probe. A computer with no usable root has tail = head. Unrecoverable (tail
+// over the bound) and ahead count whatever the computer's activity; overdue
+// (tail over recoveryplan.SnapshotOverdueTailEvents) counts computers that
+// appended in the last seven days, and every unrecoverable one. A computer with
+// a tombstone (tape archived or being deleted) is left out.
 func (s *Service) SnapshotCurrency(ctx context.Context) (SnapshotCurrencyReport, error) {
 	now := time.Now
 	if s.snapshotCurrencyClock != nil {
 		now = s.snapshotCurrencyClock
 	}
 	s.snapshotCurrencyMu.Lock()
-	defer s.snapshotCurrencyMu.Unlock()
 	at := now()
 	if age := at.Sub(s.snapshotCurrencyAt); !s.snapshotCurrencyAt.IsZero() && age >= 0 && age < snapshotCurrencyCacheAge {
-		return s.snapshotCurrencyLast, nil
+		report := s.snapshotCurrencyLast
+		s.snapshotCurrencyMu.Unlock()
+		return report, nil
 	}
-	report, err := s.store.snapshotCurrency(ctx, at)
-	if err != nil {
-		return SnapshotCurrencyReport{}, err
+	if f := s.snapshotCurrencyFlight; f != nil {
+		// single flight: one query serves every caller that arrives meanwhile
+		s.snapshotCurrencyMu.Unlock()
+		select {
+		case <-f.done:
+			return f.report, f.err
+		case <-ctx.Done():
+			return SnapshotCurrencyReport{}, ctx.Err()
+		}
 	}
-	s.snapshotCurrencyAt, s.snapshotCurrencyLast = at, report
-	return report, nil
+	f := &snapshotCurrencyFlight{done: make(chan struct{})}
+	s.snapshotCurrencyFlight = f
+	s.snapshotCurrencyMu.Unlock()
+
+	// The query runs outside the lock, under its own deadline, so a stalled
+	// database costs a caller at most snapshotCurrencyQueryTimeout.
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotCurrencyQueryTimeout)
+	f.report, f.err = s.store.snapshotCurrency(qctx, at)
+	cancel()
+
+	s.snapshotCurrencyMu.Lock()
+	if f.err == nil {
+		s.snapshotCurrencyAt, s.snapshotCurrencyLast = at, f.report
+	}
+	s.snapshotCurrencyFlight = nil
+	s.snapshotCurrencyMu.Unlock()
+	close(f.done)
+	return f.report, f.err
+}
+
+type snapshotCurrencyFlight struct {
+	done   chan struct{}
+	report SnapshotCurrencyReport
+	err    error
 }
 
 func (st *Store) snapshotCurrency(ctx context.Context, now time.Time) (SnapshotCurrencyReport, error) {
@@ -97,17 +147,22 @@ func (st *Store) snapshotCurrency(ctx context.Context, now time.Time) (SnapshotC
 		RefusalBoundEvents: int64(recoveryplan.MaxRecoveryTailEvents),
 		Computers:          []SnapshotCurrencyEntry{},
 	}
-	rows, err := st.db.QueryContext(ctx, `SELECT h.computer_id, h.sequence, COALESCE(r.head_sequence, 0), r.created_at
+	rows, err := st.db.QueryContext(ctx, `SELECT h.computer_id, h.sequence, COALESCE(r.head_sequence, 0), r.created_at,
+  COALESCE((SELECT MAX(a.head_sequence) FROM computer_snapshot_roots a WHERE a.computer_id = h.computer_id), 0)
 FROM computer_event_heads h
 LEFT JOIN LATERAL (
   SELECT head_sequence, created_at FROM computer_snapshot_roots s
-  WHERE s.computer_id = h.computer_id ORDER BY s.head_sequence DESC LIMIT 1
+  WHERE s.computer_id = h.computer_id AND s.head_sequence <= h.sequence
+  ORDER BY s.head_sequence DESC LIMIT 1
 ) r ON TRUE
-WHERE h.updated_at > ?
-  AND h.sequence - COALESCE(r.head_sequence, 0) > ?
-  AND NOT EXISTS (SELECT 1 FROM computer_tape_tombstones t WHERE t.computer_id = h.computer_id)
+WHERE NOT EXISTS (SELECT 1 FROM computer_tape_tombstones t WHERE t.computer_id = h.computer_id)
+  AND (
+    h.sequence - COALESCE(r.head_sequence, 0) > ?
+    OR (h.sequence - COALESCE(r.head_sequence, 0) > ? AND h.updated_at > ?)
+    OR EXISTS (SELECT 1 FROM computer_snapshot_roots b WHERE b.computer_id = h.computer_id AND b.head_sequence > h.sequence)
+  )
 ORDER BY h.sequence - COALESCE(r.head_sequence, 0) DESC, h.computer_id`,
-		now.Add(-snapshotCurrencyActiveWindow), report.OverdueTailEvents)
+		report.RefusalBoundEvents, report.OverdueTailEvents, now.Add(-snapshotCurrencyActiveWindow))
 	if err != nil {
 		return SnapshotCurrencyReport{}, fmt.Errorf("snapshot currency: %w", err)
 	}
@@ -115,7 +170,7 @@ ORDER BY h.sequence - COALESCE(r.head_sequence, 0) DESC, h.computer_id`,
 	for rows.Next() {
 		var e SnapshotCurrencyEntry
 		var made *time.Time
-		if err := rows.Scan(&e.ComputerID, &e.HeadSequence, &e.SnapshotHeadSequence, &made); err != nil {
+		if err := rows.Scan(&e.ComputerID, &e.HeadSequence, &e.SnapshotHeadSequence, &made, &e.NewestRootHeadSequence); err != nil {
 			return SnapshotCurrencyReport{}, fmt.Errorf("snapshot currency: %w", err)
 		}
 		e.TailEvents = e.HeadSequence - e.SnapshotHeadSequence
@@ -124,7 +179,13 @@ ORDER BY h.sequence - COALESCE(r.head_sequence, 0) DESC, h.computer_id`,
 			age := int64(now.Sub(*made).Seconds())
 			e.SnapshotAgeSeconds = &age
 		}
-		report.Overdue++
+		e.Ahead = e.NewestRootHeadSequence > e.HeadSequence
+		if e.Ahead {
+			report.Ahead++
+		}
+		if e.TailEvents > report.OverdueTailEvents {
+			report.Overdue++
+		}
 		if e.Unrecoverable {
 			report.Unrecoverable++
 		}

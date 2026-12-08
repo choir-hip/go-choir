@@ -90,6 +90,8 @@ type healthResponse struct {
 	// fails instead of reading a quiet zero. Cached for 30 s.
 	SnapshotsOverdue       *int `json:"snapshots_overdue,omitempty"`
 	SnapshotsUnrecoverable *int `json:"snapshots_unrecoverable,omitempty"`
+	// SnapshotsAhead counts computers with a snapshot root above their tape head.
+	SnapshotsAhead *int `json:"snapshots_ahead,omitempty"`
 }
 
 type apiError struct {
@@ -171,7 +173,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		if report, err := h.service.SnapshotCurrency(r.Context()); err != nil {
 			log.Printf("corpusd: health: %v", err)
 		} else {
-			resp.SnapshotsOverdue, resp.SnapshotsUnrecoverable = &report.Overdue, &report.Unrecoverable
+			resp.SnapshotsOverdue, resp.SnapshotsUnrecoverable, resp.SnapshotsAhead = &report.Overdue, &report.Unrecoverable, &report.Ahead
 		}
 	}
 	if h != nil && h.packageBaseStatus != nil {

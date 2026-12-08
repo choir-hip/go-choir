@@ -18,8 +18,11 @@
 #      found the drive unmounted or Node A unreachable is not failed: it shows
 #      only as age. If $DRIVE_DIR does not exist the check is not set up and
 #      says nothing. If the Mac stops reporting, the age alert fires by itself.
-# Each is an incident with a key: "unit:<name>:<time it entered failed>" (a new
-# failure of the same unit is a new incident) or "payment", "drive:stale", "drive:failed". THE STATE FILE IS
+# Each is an incident with a key: "unit:<name>:<time it entered failed>" (an
+# incident for a unit is one unbroken streak of sweeps that saw it failed or
+# between runs; a timer-driven oneshot that keeps failing re-enters failed with a
+# new timestamp every run, which does not start a new incident; a sweep that sees
+# it not failed ends the streak) or "payment", "drive:stale", "drive:failed". THE STATE FILE IS
 # THE INCIDENT. One file per incident under $ALERT_STATE_DIR, named by the
 # sha256 of its key, holding key, kind, name, since, first, last_seen and
 # mailed (0 until maild accepts the first alert, then the time of the last
@@ -303,7 +306,18 @@ mail_incident() {
   send_mail "$(incident_title "$1" "$2")" "$(incident_body "$1" "$2")"
 }
 
+# open_unit_incident NAME: the state file of an open incident for the unit, if any.
+open_unit_incident() {
+  local st
+  while IFS= read -r st; do
+    [ -e "$st" ] || continue
+    if [ "$(field "$st" kind)" = unit ] && [ "$(field "$st" name)" = "$1" ]; then printf '%s' "$st"; return 0; fi
+  done <"$cur/states"
+  return 0
+}
+
 sweep() {
+  local ex props astate result cont
   local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev
   local units_ok=1 payment_ok=1
   t="$(now)"
@@ -317,7 +331,7 @@ sweep() {
   trap 'exit 143' TERM
   trap 'exit 130' INT
   T0=$SECONDS; BUDGET_NOTED=0
-  : >"$cur/skipped"
+  : >"$cur/skipped"; : >"$cur/listed"
 
   # 0. tidy and validate the state directory. Stale temp files and evidence with
   # no state file are swept (the lock means nothing else is writing). A state
@@ -357,15 +371,51 @@ sweep() {
       "$SELF_UNIT") continue ;;
     esac
     case "$u" in *[!A-Za-z0-9:_.@\\-]*) continue ;; esac
-    if ! ts="$(systemctl show -p StateChangeTimestamp --value "$u" 2>/dev/null)" || [ -z "$ts" ]; then
-      err "cannot read when $u entered failed; leaving its incident as it is this tick"
-      printf '%s\n' "$u" >>"$cur/skipped"
-      rc=1
-      continue
+    printf '%s\n' "$u" >>"$cur/listed"
+    # A unit that is on file as an open incident and is failed now was failed at
+    # the previous sweep: one streak, one incident, whatever StateChangeTimestamp
+    # says (a timer-driven oneshot re-enters failed every run with a new one).
+    ex="$(open_unit_incident "$u")"
+    if [ -n "$ex" ]; then
+      key="$(field "$ex" key)"; ts="$(field "$ex" since)"
+    else
+      if ! ts="$(systemctl show -p StateChangeTimestamp --value "$u" 2>/dev/null)" || [ -z "$ts" ]; then
+        err "cannot read when $u entered failed; leaving its incident as it is this tick"
+        printf '%s\n' "$u" >>"$cur/skipped"
+        rc=1
+        continue
+      fi
+      key="unit:$u:$ts"
     fi
-    key="unit:$u:$ts"
     printf 'key=%s\nkind=unit\nname=%s\nsince=%s\n' "$key" "$u" "$ts" >"$cur/$(state_name "$key")"
   done <<<"$list"
+
+  # 1a. an open unit incident whose unit is not listed failed: a timer-driven
+  # oneshot is caught between runs. systemctl show -p ActiveState -p SubState
+  # -p Result: "activating" (SubState start: running now), or "inactive" with a
+  # Result other than success, or "failed", means the streak goes on and the
+  # incident is carried. "inactive" with Result=success is a recovery. A unit
+  # that cannot be read closes nothing.
+  while IFS= read -r st; do
+    [ -e "$st" ] || continue
+    [ "$(field "$st" kind)" = unit ] || continue
+    n="$(field "$st" name)"
+    grep -Fqx "$n" "$cur/listed" 2>/dev/null && continue
+    if ! props="$(systemctl show -p ActiveState -p SubState -p Result "$n" 2>/dev/null)" || [ -z "$props" ]; then
+      printf '%s\n' "$n" >>"$cur/skipped"
+      continue
+    fi
+    astate="$(printf '%s\n' "$props" | sed -n 's/^ActiveState=//p')"
+    result="$(printf '%s\n' "$props" | sed -n 's/^Result=//p')"
+    case "$astate" in
+      activating|reloading|failed) cont=1 ;;
+      inactive) if [ -n "$result" ] && [ "$result" != success ]; then cont=1; else cont=0; fi ;;
+      *) cont=0 ;;
+    esac
+    if [ "$cont" = 1 ]; then
+      printf 'key=%s\nkind=unit\nname=%s\nsince=%s\ncarried=1\n' "$(field "$st" key)" "$n" "$(field "$st" since)" >"$cur/$(basename "$st")"
+    fi
+  done <"$cur/states"
 
   # 1b. the drive copy's report. An unreadable or malformed report is stale, not silence.
   if [ -d "$DRIVE_DIR" ]; then
