@@ -11,9 +11,12 @@
 # reachable from nix/choir-site.nix (which imports nix/choir-site-tools.nix).
 # "A site" below is a stand-in: those modules plus the facts a host must say.
 #
-# FAILURE LIST (the checks that failed on origin/main, where the tools were
-# declared in nix/node-b.nix alone and a site had none from go-choir: T1, T2b
-# and T6; the others hold on origin/main too and stand as guards):
+# FAILURE LIST. Seen failing: T1, T2b and T6 on the first version of the module
+# (T1 and T2b before the tools were moved; T6 while node-b.nix still declared them).
+# EXPECTED to fail on origin/main, not run there: T7 for Node B (node-b.nix's plain
+# postgresql_17 beside the server's postgresql-and-plugins: two builds) and T7 for a site
+# with no database (no PostgreSQL build at all). The others hold on origin/main too and
+# stand as guards:
 #   T1 a site (isHome = false, seam on, no choir-home.nix) lacks one of the
 #      operator tools: jq, python3, sqlite, restic, ripgrep, psql, ...
 #   T2 Node B lacks an operator tool
