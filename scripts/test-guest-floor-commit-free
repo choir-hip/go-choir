@@ -60,6 +60,7 @@ fi
 #   a frontend file changed          -> another one (the floor leaves it out);
 #   a guest package (autoputer)      -> another one (the floor leaves it out);
 #   a skills file changed            -> another one;
+#   an internal/toolresidency file   -> another one (choir-tool runs in every guest);
 #   a host-only command (cmd/vmctl)  -> the same one (no guest runs it).
 # The layered release is compared at the same-tree pair and the autoputer one.
 # Needs HEAD committed (it archives HEAD). Evaluation only; several minutes.
@@ -84,13 +85,15 @@ if git rev-parse --verify --quiet HEAD >/dev/null; then
 	f_frontend=$(cd "$work" && git ls-files frontend/src | grep -E '\.(js|ts|svelte)$' | head -1)
 	f_guest=$(cd "$work" && git ls-files internal/autoputer | grep -E '\.go$' | grep -v _test | head -1)
 	f_skills=$(cd "$work" && git ls-files skills | grep -E '\.md$' | head -1)
+	f_tool=$(cd "$work" && git ls-files internal/toolresidency | grep -E '\.go$' | grep -v _test | head -1)
 	f_host=cmd/vmctl/main.go
-	for f in "$f_frontend" "$f_guest" "$f_skills" "$f_host"; do
+	for f in "$f_frontend" "$f_guest" "$f_skills" "$f_tool" "$f_host"; do
 		[ -n "$f" ] && [ -f "$work/$f" ] || fail "content test: no file to change (got '$f')"
 	done
 	rev_frontend=$(touch_commit frontend "$f_frontend")
 	rev_guest=$(touch_commit guest "$f_guest")
 	rev_skills=$(touch_commit skills "$f_skills")
+	rev_tool=$(touch_commit tool "$f_tool")
 	rev_host=$(touch_commit host "$f_host")
 	content_of() { # ATTR REV
 		nix eval --raw "git+file://$work?rev=$2#lib.$1" 2>"${TMPDIR:-/tmp}/gfcf.err" | jq -r .content_digest
@@ -107,6 +110,7 @@ if git rev-parse --verify --quiet HEAD >/dev/null; then
 	same_of "single image, a frontend file changed" guestReleaseJson "$rev_base" "$rev_frontend" differ
 	same_of "single image, an autoputer file changed" guestReleaseJson "$rev_base" "$rev_guest" differ
 	same_of "single image, a skills file changed" guestReleaseJson "$rev_base" "$rev_skills" differ
+	same_of "single image, an internal/toolresidency file (choir-tool) changed" guestReleaseJson "$rev_base" "$rev_tool" differ
 	same_of "single image, a cmd/vmctl file (host only) changed" guestReleaseJson "$rev_base" "$rev_host" same
 	same_of "layered image, same tree under another commit" guestLayeredReleaseJson "$rev_base" "$rev_same" same
 	same_of "layered image, an autoputer file changed" guestLayeredReleaseJson "$rev_base" "$rev_guest" differ

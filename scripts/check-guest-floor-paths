@@ -36,7 +36,43 @@ done
 
 floor_commands="./cmd/choir-updater ./cmd/capsule-broker ./cmd/choir-receipt-signer ./cmd/choir-delegate"
 if [ "$content" = true ]; then
-	floor_commands="./cmd/autoputer ./cmd/desk-worker $floor_commands"
+	# The guest's commands are what the guest installs, not a hand-picked
+	# list: every goChoirPackages.<attr> that nix/autoputer-vm.nix and the
+	# other guest nix files name, mapped through flake.nix's mkGoService
+	# block of that attr to its subPackage and extraBins (cmd/<name>).
+	if ! installed=$(python3 -I - <<'PY'
+import re, sys, glob
+flake = open("flake.nix").read()
+blocks = {}
+for m in re.finditer(r'^\s+(\w+) = mkGoService \{(.*?)^\s+\};', flake, re.S | re.M):
+    body = m.group(2)
+    cmds = re.findall(r'subPackage = "(cmd/[^"]+)"', body)
+    for eb in re.findall(r'extraBins = \[([^\]]*)\]', body):
+        cmds += ["cmd/" + x for x in re.findall(r'"([^"]+)"', eb)]
+    blocks[m.group(1)] = cmds
+attrs = set()
+for f in ["nix/autoputer-vm.nix"] + sorted(glob.glob("nix/guest-*.nix")):
+    attrs |= set(re.findall(r'goChoirPackages\.(\w+)', open(f).read()))
+out = []
+for a in sorted(attrs):
+    if a in blocks:
+        out += blocks[a]
+    elif a not in ("frontendDeps", "frontend"):
+        print("guest nix names goChoirPackages." + a + " but flake.nix has no mkGoService block for it", file=sys.stderr)
+        sys.exit(1)
+if not out:
+    sys.exit(1)
+print(" ".join("./" + c for c in sorted(set(out))))
+PY
+	); then
+		echo "guest-floor-paths: FAIL: cannot derive the guest's installed commands from nix/autoputer-vm.nix and flake.nix" >&2
+		exit 1
+	fi
+	floor_commands="$installed $floor_commands"
+	# scripts/guest-content-digest (the deploy classifier) must hash the same commands.
+	for c in $installed; do
+		grep -q "^guest_commands=.*$c\b" scripts/guest-content-digest || { echo "guest-floor-paths: FAIL: scripts/guest-content-digest's guest_commands lacks $c, a command the guest installs" >&2; exit 1; }
+	done
 fi
 required="flake.nix flake.lock go.mod go.sum nix/autoputer-vm.nix scripts/guest-signer-state-migrate scripts/guest-signer-state-project"
 module=github.com/yusefmosiah/go-choir

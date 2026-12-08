@@ -659,21 +659,28 @@ func TestReleaseContentKeyIsTheContentDigest(t *testing.T) {
 	f.mgr.cfg.GuestReleasesDir = filepath.Join(f.mgr.cfg.StateDir, "guest-releases")
 	dir := f.mgr.cfg.GuestReleasesDir
 	base := defaultRelPolicy(time.Hour)
-	base.Content = "sha256:content-a"
+	base.Content = testContentDigest("a")
 	writeTestRelease(t, dir, relR1, base)
 	writeTestRelease(t, dir, relR2, base) // another id, another build_commit
 	moved := base
-	moved.Content = "sha256:content-b" // the same floor, other guest content
+	moved.Content = testContentDigest("b") // the same floor, other guest content
 	writeTestRelease(t, dir, relR3, moved)
 	old := base
 	old.Content = "" // built before the field
 	const relR4, relR6 = "44444444444444444444444444444444", "66666666666666666666666666666666"
 	writeTestRelease(t, dir, relR4, old)
+	bad := base
+	bad.Content = "sha256:content-a" // not 64 hex digits
+	const relR7 = "77777777777777777777777777777777"
+	writeTestRelease(t, dir, relR7, bad)
+	if got := f.mgr.ReleaseContentKey(relR7); got != "" {
+		t.Fatalf("a malformed content_digest: %q, want unknown", got)
+	}
 	k1, k2, k3 := f.mgr.ReleaseContentKey(relR1), f.mgr.ReleaseContentKey(relR2), f.mgr.ReleaseContentKey(relR3)
-	if k1 != "sha256:content-a" || k1 != k2 {
+	if k1 != testContentDigest("a") || k1 != k2 {
 		t.Fatalf("same content, other id and commit: %q vs %q", k1, k2)
 	}
-	if k3 != "sha256:content-b" {
+	if k3 != testContentDigest("b") {
 		t.Fatalf("same floor digest, other content: key %q, want the content digest", k3)
 	}
 	for name, id := range map[string]string{"a release with no content_digest": relR4, "a release not on the site": relR6, "a malformed id": "not-a-release", "an empty id": ""} {
@@ -686,3 +693,5 @@ func TestReleaseContentKeyIsTheContentDigest(t *testing.T) {
 		t.Fatalf("with release retention off: %q", got)
 	}
 }
+
+func testContentDigest(c string) string { return "sha256:" + strings.Repeat(c, 64) }
