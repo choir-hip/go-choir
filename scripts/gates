@@ -429,10 +429,10 @@ gate_tag serial
 gate_tag nix
 run python3 -I scripts/test-home-instruction-eval.sh
 # the podcast worker's unit (hardening values, flags, state layout, the key as a credential, a start that cannot fail
-# or stall a deploy) and that Node B's other units and the guest system are unchanged by it; needs nix, go and python3
-# local-only: it evaluates both nixosConfigurations
+# or stall a deploy) and that Node B and the guest system are unchanged by it; needs nix, go and python3
+# it evaluates the module in a minimal configuration and Node B and the guest, so it needs nix
 gate_tag serial
-gate_tag local
+gate_tag nix
 run python3 -I scripts/test-podcast-worker-eval.py
 # what home's module does on a host that is not home, what a home must say, and the edge table
 # against the real Caddy text, on the evaluated systems; needs nix and python3, and fails (not

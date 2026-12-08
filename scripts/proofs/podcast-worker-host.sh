@@ -148,7 +148,7 @@ cleanup() { # idempotent: safe to run twice, from any signal
     for i in 1 2 3; do umount "$SP" >/dev/null 2>&1 && break; sleep 1; done
     mountpoint -q "$SP" 2>/dev/null && umount -l "$SP" >/dev/null 2>&1
   fi
-  rm -rf "$tmp"
+  rm -rf --one-file-system "$tmp"
   rm -f "/dev/shm/$RUN-"* "/tmp/$RUN-"* 2>/dev/null
 }
 trap cleanup EXIT
@@ -163,7 +163,7 @@ runas() {
   local args=() line name
   while IFS= read -r line; do args+=(-p "$line"); done < <(props "$f" ${drop//,/ })
   unitn=$((unitn + 1)); name="$RUN-$unitn"; units+=("$name")
-  timeout 120 systemd-run --quiet --wait --pipe --collect --unit="$name" -p "User=$uid" -p "Group=$uid" -p "SupplementaryGroups=$sgid" -p DynamicUser=no \
+  timeout "${RUNTO:-120}" systemd-run --quiet --wait --pipe --collect --unit="$name" -p "User=$uid" -p "Group=$uid" -p "SupplementaryGroups=$sgid" -p DynamicUser=no \
     -p "ReadWritePaths=$tmp /dev/shm /tmp" "${EXTRA[@]}" "${args[@]}" -- "$@"
 }
 EXTRA=()
@@ -275,7 +275,7 @@ systemd-run --quiet --collect --unit="$D" -p "User=$duid" -p "Group=$duid" -p "S
   --model "$model" --vad-model "$vad" --poll 1s
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -e "$SP/out/alive" ] && break; sleep 1; done
 [ -e "$SP/out/alive" ] && ok "the decode side's heartbeat appears" || bad "the decode side's heartbeat appears"
-out=$(DROP="IPAddressDeny,IPAddressAllow,RestrictAddressFamilies" feeds "$check_bin" --spool-dir "$SP" --audio "$audio" --timeout 300s 2>"$tmp/check.err")
+out=$(RUNTO=330 DROP="IPAddressDeny,IPAddressAllow,RestrictAddressFamilies" feeds "$check_bin" --spool-dir "$SP" --audio "$audio" --timeout 300s 2>"$tmp/check.err")
 rc=$?
 if [ $rc -eq 0 ] && printf '%s' "$out" | jq -e '.track_bytes > 0 and .file_seconds > 0 and (.engine | length) > 0' >/dev/null 2>&1; then
   ok "a job went feeds-side -> spool -> decode -> spool -> feeds-side (result: $out)"
