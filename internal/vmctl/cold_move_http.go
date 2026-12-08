@@ -299,7 +299,7 @@ func acceptedBody(body map[string]any, seen MoveReceipt) map[string]any {
 // writeActResult answers an act's end or refusal: the refusals that mean "not
 // now, nothing was done" are 409; the rest are the mover's.
 func writeActResult(w http.ResponseWriter, rc MoveReceipt, err error) {
-	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrSiteNotDown) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrHomeReleaseUnknown) || errors.Is(err, ErrComputerBusy) || errors.Is(err, placement.ErrAddressHeld) {
+	if errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrSiteNotDown) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrSiteFollowing) || errors.Is(err, ErrHomeReleaseUnknown) || errors.Is(err, ErrComputerBusy) || errors.Is(err, placement.ErrAddressHeld) {
 		writeVMCTLJSON(w, http.StatusConflict, vmctlErrorResponse{Error: err.Error()})
 		return
 	}

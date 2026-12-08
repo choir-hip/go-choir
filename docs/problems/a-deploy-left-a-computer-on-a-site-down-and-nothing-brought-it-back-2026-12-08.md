@@ -80,6 +80,13 @@ move is abandoned or run again, which is named in COLD-MOVE.md. Still not
 checked: what the unowned guest wrote in its two and a half hours, and earlier
 deploys.
 
+Built 2026-12-08 (B, in this lane; not deployed): a refresh in place waits
+until the site's status reports a controller build equal to home's
+(`controller_commit`). Only the refresh waits. Not covered: a second release
+followed by the site during a refresh that began on the first; a move's start
+on a target site is not gated (a move is the operator's act, and the target's
+reconcile now ends a cut start).
+
 Fixes owed, in order: the site ends a VM whose record is `starting` with no
 address at reconcile and reports the computer down (so the watcher restarts
 it); home waits for the site to finish following a release before it

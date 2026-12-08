@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/buildinfo"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
@@ -118,9 +119,12 @@ func runSiteMode(siteID string) {
 			return cur != "" && cur == id
 		},
 		CurrentRelease: func() string { cur, _ := mgr.CurrentGuestReleaseInfo(); return cur },
-		LaunchRelease:  mgr.LaunchReleaseID,
-		StateFile:      vmrecords.SiteInstructions(mgrCfg.StateDir),
-		ServiceCeiling: serviceCeilingLoader(os.Getenv),
+		// This controller's own build: home waits for it to be home's before it
+		// refreshes a computer here (the site follows a release by restarting it).
+		ControllerCommit: buildinfo.Commit,
+		LaunchRelease:    mgr.LaunchReleaseID,
+		StateFile:        vmrecords.SiteInstructions(mgrCfg.StateDir),
+		ServiceCeiling:   serviceCeilingLoader(os.Getenv),
 	})
 	if err != nil {
 		log.Fatalf("vmctl (site): %v", err)

@@ -58,6 +58,12 @@ type EndpointStatus struct {
 	StartedAtMove int64     `json:"started_at_placement_epoch"` // the placement epoch it was started under
 	Image         ImageInfo `json:"image"`
 	GuestRelease  string    `json:"guest_release,omitempty"`
+	// ControllerCommit is the build of the site's own controller (the commit
+	// stamped into its binary): "" when the controller predates the field or
+	// is unstamped. Home compares it with its own build to tell a site whose
+	// controller has taken a release from one that holds the release and has
+	// not yet restarted onto it (2026-12-08).
+	ControllerCommit string `json:"controller_commit,omitempty"`
 	// GuestAddress is the guest's own address on the site, once it runs (station R1:
 	// home binds it for the relayed identity).
 	GuestAddress string `json:"guest_address,omitempty"`

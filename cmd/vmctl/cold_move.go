@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/buildinfo"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 	"github.com/yusefmosiah/go-choir/internal/vmrecords"
@@ -58,6 +59,7 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 		Class:       vmctl.RegistryClass(registry),
 		Endpoints:   vmctl.NewSiteEndpoints(store, siteID, local, signer),
 		HomeRelease: func() string { return currentGuestRelease(registry) },
+		HomeCommit:  func() string { return buildinfo.Commit },
 	}
 	h.SetMover(mover)
 	go func() {

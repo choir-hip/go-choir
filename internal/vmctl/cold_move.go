@@ -119,6 +119,10 @@ var (
 	// ErrSiteLacksRelease: the site does not boot the release home is on, so a
 	// restart there would not deliver it.
 	ErrSiteLacksRelease = errors.New("the site does not boot home's guest release; nothing was stopped")
+	// ErrSiteFollowing: the site holds home's release but its controller is
+	// not yet home's build (it has not restarted onto the release). A refresh
+	// would be cut by that restart.
+	ErrSiteFollowing = errors.New("the site's controller is not yet on home's build (it is still following the release); nothing was stopped")
 	// errUnverifiable: nothing could be compared, so nothing is accepted.
 	errUnverifiable = errors.New("the image on the target cannot be compared with the source's")
 )
@@ -269,6 +273,15 @@ type Mover struct {
 	// anything changes when the site does not hold it: a site never boots "its own
 	// current release" for a computer home recorded on another. Nil is "cannot say".
 	HomeRelease func() string
+
+	// HomeCommit is the build of home's own controller (the commit stamped into
+	// its binary; "" or "local" when unstamped or unknown). A refresh in place
+	// waits until the site's controller reports the same build: the site holds
+	// a release before its controller restarts onto it, and a restart in the
+	// middle of a refresh cuts the start (2026-12-08). Nil is "cannot say":
+	// nothing is compared. Only a refresh waits; a restart of a computer the
+	// site proves down never does.
+	HomeCommit func() string
 
 	// Ready says whether home can act on a move at all: nil, or why not (its host
 	// controller is degraded). A move, a resume and an abandon are refused while it
@@ -1129,6 +1142,19 @@ type restartStopper interface {
 	StopForRestart(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64, target string, allowBusy bool) error
 }
 
+// homeCommit is home's own build, "" when it cannot be compared (unset, or the
+// unstamped "local" of a build outside the flake).
+func (m *Mover) homeCommit() string {
+	if m.HomeCommit == nil {
+		return ""
+	}
+	c := strings.TrimSpace(m.HomeCommit())
+	if c == "local" {
+		return ""
+	}
+	return c
+}
+
 // RefreshInPlace gives a computer that runs on a site the guest release home
 // is on, without moving it: a planned stop there (the guest writes its
 // planned-restart marker; a busy guest is refused unless allowBusy) and a
@@ -1188,6 +1214,14 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	}
 	if st.GuestRelease != target {
 		return MoveReceipt{}, fmt.Errorf("%w: %s boots %q, home is on %q", ErrSiteLacksRelease, p.SiteID, st.GuestRelease, target)
+	}
+	// The site holds the release, but its controller may not have restarted
+	// onto it yet: its own follow of the release restarts it, and a restart in
+	// the middle of this refresh cuts the start (2026-12-08). Wait for the
+	// controller to report home's build. Home that cannot name its build, or
+	// is unstamped, has nothing to compare.
+	if home := m.homeCommit(); home != "" && strings.TrimSpace(st.ControllerCommit) != home {
+		return MoveReceipt{}, fmt.Errorf("%w: %s reports controller build %q, home is on %q", ErrSiteFollowing, p.SiteID, st.ControllerCommit, home)
 	}
 	// What a restart there would boot for THIS computer: not always the
 	// site's current release (the layered ring, the ring walk's hold). A site

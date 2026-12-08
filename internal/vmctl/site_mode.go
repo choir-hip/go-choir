@@ -110,6 +110,9 @@ type SiteConfig struct {
 	FreeMemMiB     func() (int, error)
 	HasRelease     func(id string) bool // is this guest release on this site
 	CurrentRelease func() string
+	// ControllerCommit is the build of this controller (buildinfo.Commit),
+	// reported in every status so home can tell it from the build home runs.
+	ControllerCommit string
 	// LaunchRelease is the release a boot of the computer would use now
 	// (vmmanager.Manager.LaunchReleaseID); nil when the site cannot say.
 	LaunchRelease func(computerID string) string
@@ -307,6 +310,7 @@ func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteI
 	if s.cfg.CurrentRelease != nil {
 		st.GuestRelease = s.cfg.CurrentRelease()
 	}
+	st.ControllerCommit = s.cfg.ControllerCommit
 	writeVMCTLJSON(w, http.StatusOK, st)
 }
 

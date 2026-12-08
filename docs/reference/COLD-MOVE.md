@@ -539,6 +539,14 @@ curl -X POST -H "X-Choir-Internal-Token: $T" -d '{"expected_epoch":N}' \
 boot of that computer would use on the site, which for a computer in the
 layered ring is not the site's current release id). It refuses, with nothing stopped, when
 the site does not boot home's release yet (re-pin the site first), when the
+site's controller is not yet home's build (`409`, "still following the release":
+the site holds a release before its controller restarts onto it, and that restart
+cuts a refresh's start; the site's status says its controller's own `controller_commit`,
+the commit stamped into its binary, and home compares it with its own; a controller
+that says nothing counts as not yet, and home with no stamped build compares nothing;
+home's watcher asks again each minute and logs the wait once; **only the refresh
+waits**: a computer the site proves down is restarted on the second look, and a site
+that never follows gets no refresh and every restart), when the
 guest is busy (`"allow_busy":true` overrides), or when the computer does
 not run there. A refusal leaves the guest running and reachable. The stop
 names the one boot it is for, so a repeated instruction does not stop the

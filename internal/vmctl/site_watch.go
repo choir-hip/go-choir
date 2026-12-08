@@ -312,7 +312,7 @@ func (w *SiteWatcher) refresh(ctx context.Context, p placement.Placement, st End
 		delete(w.waiting, p.ComputerID)
 		act.Act = rc.Outcome
 		m.logf("site watch: %s on %s: %s (release %s; home is on %s)", p.ComputerID, p.SiteID, rc.Outcome, st.LaunchRelease, target)
-	case errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrHomeDegraded) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrHomeReleaseUnknown):
+	case errors.Is(err, ErrComputerBusy) || errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrHomeDegraded) || errors.Is(err, ErrSiteNotRunning) || errors.Is(err, ErrSiteLacksRelease) || errors.Is(err, ErrSiteFollowing) || errors.Is(err, ErrHomeReleaseUnknown):
 		// Refused before anything was stopped: asked again next tick, said once.
 		act.Act, act.Err = "refresh waits", err
 		if w.waiting[p.ComputerID] != key {
