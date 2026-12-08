@@ -108,3 +108,18 @@ The lead's reading:
 - Cold storage and a computer's backup go to object storage (S3). Which
   account, bucket and credentials, and the spending, are the owner's.
 - Estimates are in agent time: the design is the hard part.
+
+## Later the same day
+
+The owner, 2026-12-08: "Node A should have the same configuration as Node B"
+(the transcript continues "lest they concluded"; the lead reads this as
+"restic included", after being told that Node A has no restic). And: "I
+saved the key in my password manager."
+
+The lead's reading: the servers are configured alike. A tool or service one
+server has, the other has; a difference between them needs a stated reason.
+The first case is restic on Node A. The password that encrypts the S3
+backups is now held by the owner as well as on the servers. The owner also
+approved the lead's use of the Mac's administrator AWS profile for three
+steps only (a private bucket, a bucket-only identity for the servers, the
+backup password), which were done on 2026-12-08.
