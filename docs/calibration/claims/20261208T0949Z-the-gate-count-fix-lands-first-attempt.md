@@ -6,7 +6,11 @@ kind: landing
 p: 0.65
 settle_by: 2026-12-09T12:00Z
 evidence_source: the lane CI run of lane/gates-count on its rebased HEAD; the lander's log (land8.sh, one attempt); main's CI run
-status: open
+status: settled
+settled: 2026-12-08T10:27Z
+outcome: true
+evidence: lane run 48033504947 green on 27100c2de; land-queue attempts 1, pushes 1, landed 1, set aside 0; main CI run 48037986567 green, Deploy to Staging (Node B) success, staging serves 27100c2de2
+brier: 0.1225
 ---
 
 The change that makes the gate runner's self-test count nix-tagged checks

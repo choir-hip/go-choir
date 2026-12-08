@@ -5,7 +5,7 @@ Standing: governing | kind: happened | settled-by: five landings in a row whose 
 ## Problem
 
 On 2026-12-08 no first landing attempt in mission K6 passed the local gates
-(0 of 5), and each failed attempt cost about 25 minutes of the one lander.
+(0 of 6), and each failed attempt cost about 25 minutes of the one lander.
 Five of the six failures were in the lane's own change or in a gate. The
 lane's own CI run on GitHub runs the same `scripts/gates --ci` and would
 have shown them first, but the lead's landing wrapper did not wait for it.
