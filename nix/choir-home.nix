@@ -1987,6 +1987,44 @@ in
     };
   };
 
+  # A computer placed on a site that is neither up nor proven down for five looks
+  # in a row pages through the same path as a failed unit: this oneshot reads
+  # vmctl's health every minute and FAILS while any such computer exists, naming
+  # the computers, looks and why in its log; the host alert sweep above
+  # mails a failed unit and says recovered when it succeeds again. No mail code.
+  # scripts/node-b-site-computer-unsure; tests: scripts/test-node-b-site-computer-unsure.sh.
+  systemd.services.go-choir-site-computer-unsure = {
+    description = "go-choir site computer check (fails while a computer on a site is neither up nor proven down)";
+    after = [ "go-choir-vmctl.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 1;
+      MemoryMax = "64M";
+      TimeoutStartSec = "30s";
+      # the last result, so an unreachable vmctl does not flap the unit
+      StateDirectory = "go-choir-site-computer-unsure";
+      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      ExecStart = pkgs.writeShellScript "go-choir-site-computer-unsure" ''
+        export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.jq ]}:$PATH"
+        ${builtins.readFile ../scripts/node-b-site-computer-unsure}
+      '';
+    };
+  };
+
+  systemd.timers.go-choir-site-computer-unsure = {
+    description = "go-choir site computer check every minute";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "3min";
+      OnUnitActiveSec = "1min";
+      AccuracySec = "10s";
+      # a missed check is not replayed; the next one sees the same state
+      Persistent = false;
+    };
+  };
+
   systemd.timers.go-choir-host-alerts = {
     description = "go-choir host alerts sweep every 5 minutes";
     wantedBy = [ "timers.target" ];

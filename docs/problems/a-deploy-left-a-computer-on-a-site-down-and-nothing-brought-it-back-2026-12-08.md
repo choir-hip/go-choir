@@ -87,9 +87,14 @@ followed by the site during a refresh that began on the first; a move's start
 on a target site is not gated (a move is the operator's act, and the target's
 reconcile now ends a cut start).
 
-Fixes owed, in order: the site ends a VM whose record is `starting` with no
-address at reconcile and reports the computer down (so the watcher restarts
-it); home waits for the site to finish following a release before it
-refreshes computers there; a failed unit when a site computer is neither
-up nor proven down for more than two looks; the proxy serves the page with
-a notice when a signed-in person's computer is unavailable.
+Built 2026-12-08 (C, in this lane; not deployed): five looks in a row at
+which the site neither says a computer runs nor proves it down put it in
+`/health` as `site_computers_unsure` and fail
+`go-choir-site-computer-unsure.service`. Not covered: a computer proven down
+that the watcher cannot restart (`SITE-COMPUTER-DOWN`, a log line only); a
+guest that runs but does not serve (the site says up).
+
+Fixes owed: A, B and C above are built in one lane and not deployed; still
+owed are the proxy serving the page with a notice when a signed-in person's
+computer is unavailable (another lane), and the deployed drill named in the
+standing line.

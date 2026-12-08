@@ -54,18 +54,18 @@ def check(name, ok, detail=""):
     print(("ok   " if ok else "FAIL ") + name + ("" if ok else ": " + str(detail)[:600]))
     if not ok: fail.append(name)
 
-# The 26 units that exist only on a home.
+# The 27 units that exist only on a home.
 HOME_ONLY = sorted([
     "caddy", "searx", "searx-init", "postgresql", "postgresql-setup",
     "go-choir-postgresql-roles", "go-choir-embedder", "go-choir-embedder-query",
     "go-choir-auth", "go-choir-proxy", "go-choir-maild", "go-choir-corpusd",
     "go-choir-gateway", "go-choir-checkpointd", "go-choir-front-importance",
     "go-choir-goproxy", "go-choir-pkgmirror", "go-choir-digest",
-    "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck",
+    "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck", "go-choir-site-computer-unsure",
     "go-choir-paper-liveness-probe", "go-choir-growth-meter", "go-choir-disk-forecast",
     "go-choir-memory-meter", "go-choir-home-ingress",
 ])
-assert len(HOME_ONLY) == 26
+assert len(HOME_ONLY) == 27
 # What a home must say. Every leaf here is an option with no default.
 FACTS = {"edge": "caddy", "roomReserveGiB": 100, "snapshotBudgetGiB": 48,
          "guestResolver": "my-resolver", "vm": {"cpuCount": 2, "memMib": 4096, "interactiveCpuCount": 4, "interactiveMemMib": 8192},
@@ -202,7 +202,7 @@ check("F5 a site that imports the module and sets no fact evaluates, and reads c
 check("F13 on a site the module sets no choirSeam.ingress", with_home["ingress"] == {"environment": [], "loadCredential": [], "after": [], "requires": []}, with_home["ingress"])
 check("F18 a site's vmctl has no VMCTL_RECORDS_DIR (its records stay in VM_STATE_DIR) and no extra writable path",
       not [e for e in with_home["vmctlEnv"] if e.startswith("VMCTL_RECORDS_DIR")] and with_home["vmctlRW"] == ["/var/lib/go-choir", "/var/lib/go-choir/vm-state"], (with_home["vmctlEnv"], with_home["vmctlRW"]))
-check("F5 none of home's 26 units exists on it", not (set(with_home["names"]) & set(HOME_ONLY)), sorted(set(with_home["names"]) & set(HOME_ONLY)))
+check("F5 none of home's 27 units exists on it", not (set(with_home["names"]) & set(HOME_ONLY)), sorted(set(with_home["names"]) & set(HOME_ONLY)))
 check("F5 no Caddy, no PostgreSQL server", with_home["caddy"] is False and with_home["pg"] is False)
 for k in ("names", "tmpfiles", "tcp", "users", "etc"):
     check(f"F5 importing the module changes nothing in {k}", with_home[k] == without_home[k], f"{with_home[k]} != {without_home[k]}")
@@ -213,14 +213,14 @@ check("F5 importing the module changes no unit's text but the relay's build (cho
       changed == ["go-choir-home-relay.service"] and set(with_home["units"]) == set(without_home["units"]), changed)
 
 # A site that imports the home module AND is the database standby (seam role "standby"):
-# PostgreSQL runs there, and of home's 26 units only the three nix/postgresql.nix defines.
+# PostgreSQL runs there, and of home's 27 units only the three nix/postgresql.nix defines.
 # postgresql and postgresql-setup are the cluster; go-choir-postgresql-roles exists because
 # the file defines it for every cluster, and it does nothing while the server is in recovery
 # (the seam's guard), so it makes the role and databases on promotion with no rebuild.
 PG3 = {"postgresql", "postgresql-setup", "go-choir-postgresql-roles"}
 sbv = ev(fresh(False, None, role="standby") + SITEVIEW + "}")
 check("F16 a site that imports the home module with role standby runs PostgreSQL", sbv["pg"] is True, sbv["pg"])
-check("F16 and of home's 26 units only the three of nix/postgresql.nix exist there", set(sbv["names"]) & set(HOME_ONLY) == PG3, sorted(set(sbv["names"]) & set(HOME_ONLY)))
+check("F16 and of home's 27 units only the three of nix/postgresql.nix exist there", set(sbv["names"]) & set(HOME_ONLY) == PG3, sorted(set(sbv["names"]) & set(HOME_ONLY)))
 check("F16 and no Caddy", sbv["caddy"] is False)
 nov = ev(fresh(False, None, role="none") + SITEVIEW + "}")
 check("F16 with role none the same site has no PostgreSQL", nov["pg"] is False and not (set(nov["names"]) & set(HOME_ONLY)))

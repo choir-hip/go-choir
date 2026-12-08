@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Node B site-computer alert. Every minute the go-choir-site-computer-unsure timer
+# runs this oneshot. It reads vmctl's /health, whose site_computers_unsure is the
+# count of computers placed on a site that the site neither says are up nor proves
+# down, on five looks in a row (the site watcher's, one a minute: internal/vmctl/
+# site_watch.go, SiteUnsureLooks). Zero: it exits 0, which also resets the unit if
+# it had failed. Above zero: it names every such computer, its site, epoch, looks
+# and why in log lines (priority err), read from vmctl's internal list, and EXITS
+# NONZERO, so the unit ends failed and the host alert sweep (scripts/node-b-host-alerts)
+# mails the owner through the path it already has. No mail code lives here.
+#
+# Three answers are told apart, and the last result is kept in
+# $STATE_DIRECTORY/last (0 ok, 1 unsure) so that none of them flaps the unit:
+#   vmctl unreachable (no answer): the unit keeps its previous result and says so;
+#     a vmctl that is down is the sweep's report of vmctl's OWN unit, not of this one.
+#   a 200 answer that cannot be parsed: FAILS the unit.
+#   a count: zero is success, above zero is failure.
+# Tests: scripts/test-node-b-site-computer-unsure.sh
+set -u
+vmctl="${VMCTL_URL:-http://127.0.0.1:8083}"
+state_dir="${STATE_DIRECTORY:-/var/lib/go-choir/site-computer-unsure}"
+state="$state_dir/last"
+mkdir -p "$state_dir" 2>/dev/null
+auth=()
+if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/choir-internal-token.header" ]; then
+  auth=(-H "@${CREDENTIALS_DIRECTORY}/choir-internal-token.header")
+fi
+record() { printf '%s\n' "$1" >"$state" 2>/dev/null; }
+
+health="$(curl -fsS -m 10 "$vmctl/health" 2>/dev/null)" || {
+  prev="$(cat "$state" 2>/dev/null || echo 0)"
+  echo "<4>site-computer-unsure: vmctl is unreachable; this unit keeps its previous result ($prev). vmctl's own unit is what the sweep reports now"
+  [ "$prev" = "1" ] && exit 1
+  exit 0
+}
+count="$(printf '%s' "$health" | jq -r '.site_computers_unsure // 0' 2>/dev/null)" || count=""
+case "$count" in
+  ''|*[!0-9]*)
+    echo "<3>SITE-COMPUTER-UNSURE: vmctl answered its health and the answer cannot parse as the unsure count; failing so this is seen"
+    record 1
+    exit 1 ;;
+esac
+if [ "$count" -eq 0 ]; then
+  record 0
+  exit 0
+fi
+
+record 1
+echo "<3>SITE-COMPUTER-UNSURE: $count computer(s) placed on a site are neither up nor proven down (docs/reference/COLD-MOVE.md: look at the site; a VM nobody owns is ended by a stop, or by the site's controller restart)"
+rows="$(curl -fsS -m 10 -H 'X-Internal-Caller: true' "${auth[@]}" "$vmctl/internal/vmctl/site-computers/unsure" 2>/dev/null \
+  | jq -r '.unsure[]? | "computer=\(.computer_id) site=\(.site) epoch=\(.epoch) looks=\(.looks) why=\(.why)"' 2>/dev/null)" || rows=""
+if [ -z "$rows" ]; then
+  echo "<3>SITE-COMPUTER-UNSURE: the names cannot be read (vmctl's list did not answer); the count above stands"
+else
+  printf '%s\n' "$rows" | while IFS= read -r line; do echo "<3>SITE-COMPUTER-UNSURE: $line"; done
+fi
+exit 1
