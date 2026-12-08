@@ -186,16 +186,7 @@ func TestBootAndDestroyRefuseOverLiveUntrackedFirecracker(t *testing.T) {
 	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
 		t.Skip("needs /proc")
 	}
-	dir := t.TempDir()
-	script := filepath.Join(dir, "firecracker")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 60\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("/bin/sh", script, "--id", "vm-live-untracked")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	cmd := startFakeFirecracker(t, "vm-live-untracked")
 	deadline := time.Now().Add(5 * time.Second)
 	for len(firecrackerPIDsForVM("vm-live-untracked")) == 0 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)

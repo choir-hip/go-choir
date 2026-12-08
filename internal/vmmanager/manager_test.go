@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -817,23 +816,7 @@ func TestReattachVMAdoptsByIdentity(t *testing.T) {
 	}
 
 	fake := func(vmID string) int {
-		script := filepath.Join(t.TempDir(), "firecracker")
-		if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 60\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command("/bin/sh", script, "--id", vmID)
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-		// Start returns after the fork; wait for the exec, whose cmdline
-		// names the VM (problems/reattach-test-reads-cmdline-before-exec-2026-10-11.md).
-		for deadline := time.Now().Add(5 * time.Second); !firecrackerCmdlineMatchesVM(cmd.Process.Pid, vmID); {
-			if time.Now().After(deadline) {
-				t.Fatalf("fake firecracker for %s never exec'd", vmID)
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+		cmd := startFakeFirecracker(t, vmID)
 		if err := mgr.savePID(vmID, cmd.Process.Pid); err != nil {
 			t.Fatal(err)
 		}

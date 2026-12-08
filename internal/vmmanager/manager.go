@@ -3026,27 +3026,34 @@ func firecrackerPIDsForVMFromEntries(entries []procCmdlineEntry, vmID string) []
 
 func firecrackerCmdlineBytesMatchVM(data []byte, vmID string) bool {
 	vmID = strings.TrimSpace(vmID)
-	if vmID == "" {
-		return false
-	}
-	args := processCmdlineArgs(data)
-	if len(args) == 0 || isJailerCmdline(args) {
-		return false
-	}
-	// As the live-process view (firecrackerVMIDFromCmdline): the program itself
-	// must be the firecracker binary, not an argument that names one.
-	if !strings.Contains(filepath.Base(args[0]), "firecracker") {
-		return false
+	return vmID != "" && firecrackerVMIDFromArgs(processCmdlineArgs(data)) == vmID
+}
+
+// firecrackerVMIDFromArgs is the one reading of a process's argv as a VM's
+// Firecracker: the VM id it names, or "" when the process is not one. The
+// live-process view (firecrackerVMIDFromCmdline) and the reap and identity
+// matchers (firecrackerCmdlineBytesMatchVM) are both this, so they cannot
+// drift. The forms the manager really launches, all with the firecracker
+// program itself at argv[0]: a direct exec (startFirecrackerProcess:
+// exec.Command(bin, args...), bin the pinned binary's path or the bare name),
+// and the jailer's exec of the jailed binary (argv[0] "/firecracker", see
+// confinement_test.go). The id is the token after `--id` or the value of
+// `--id=`, compared whole. Not a VM's Firecracker: the jailer's own process, a
+// process whose argv[0] is an interpreter or other program that merely names
+// firecracker later in its arguments.
+func firecrackerVMIDFromArgs(args []string) string {
+	if len(args) == 0 || isJailerCmdline(args) || !strings.Contains(filepath.Base(args[0]), "firecracker") {
+		return ""
 	}
 	for i, arg := range args {
-		if arg == "--id" && i+1 < len(args) && args[i+1] == vmID {
-			return true
+		if arg == "--id" && i+1 < len(args) {
+			return strings.TrimSpace(args[i+1])
 		}
-		if strings.TrimPrefix(arg, "--id=") != arg && strings.TrimPrefix(arg, "--id=") == vmID {
-			return true
+		if v, ok := strings.CutPrefix(arg, "--id="); ok {
+			return strings.TrimSpace(v)
 		}
 	}
-	return false
+	return ""
 }
 
 // isJailerCmdline reports the jailer's own process: its command line names

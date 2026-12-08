@@ -61,19 +61,7 @@ func firecrackerVMIDsFromEntries(entries []procCmdlineEntry) map[string][]int {
 }
 
 func firecrackerVMIDFromCmdline(data []byte) string {
-	args := processCmdlineArgs(data)
-	if len(args) == 0 || !strings.Contains(filepath.Base(args[0]), "firecracker") {
-		return ""
-	}
-	for i, arg := range args {
-		if arg == "--id" && i+1 < len(args) {
-			return strings.TrimSpace(args[i+1])
-		}
-		if v, ok := strings.CutPrefix(arg, "--id="); ok {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	return firecrackerVMIDFromArgs(processCmdlineArgs(data))
 }
 
 // ReapUnmanagedVM powers off the Firecracker process of a VM this manager

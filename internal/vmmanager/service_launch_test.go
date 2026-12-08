@@ -1011,21 +1011,7 @@ func TestReattachLiveService(t *testing.T) {
 	f.mustBoot(f.cfg)
 	vm := "service-probe"
 	// A process that identifies as this VM's Firecracker.
-	script := filepath.Join(t.TempDir(), "firecracker")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 60\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("/bin/sh", script, "--id", vm)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	for deadline := time.Now().Add(5 * time.Second); !firecrackerCmdlineMatchesVM(cmd.Process.Pid, vm); {
-		if time.Now().After(deadline) {
-			t.Fatal("fake firecracker never exec'd")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	cmd := startFakeFirecracker(t, vm)
 	if err := f.mgr.savePID(vm, cmd.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
