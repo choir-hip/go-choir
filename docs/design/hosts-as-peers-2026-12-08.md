@@ -1,6 +1,6 @@
 # Hosts as peers: one writer, a second copy, and a number (2026-12-08)
 
-Standing: proposal | kind: design | settled-by: the owner's verdict on section 10 and the deployed proofs of steps 1 to 4 in section 8
+Standing: undecided | kind: wanted | settled-by: the owner's verdict on section 10 and the deployed proofs of steps 1 to 4 in section 8
 
 Revision 2, after two design reviews and the owner's rulings in [the direction](owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md). Not yet reviewed in this form.
 
