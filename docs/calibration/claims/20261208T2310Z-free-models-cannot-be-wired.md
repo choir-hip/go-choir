@@ -9,7 +9,7 @@ evidence_source: the free-models investigator's quoted terms text and raw probe 
 status: settled
 settled: 2026-12-08T23:23Z
 outcome: true
-evidence: the vendor's Zen documentation (opencode.ai/docs/zen, Endpoints), read raw on 2026-12-08 by the free-models investigator, says "Free-tier chat models require OpenCode; use paid models or Go from other clients." This settles the terms clause. The probe clause was not exercised because no call was made. Terms-of-service quotations are UNVERIFIED. Settled by the orchestrator on 2026-12-09 from the investigator's report, not by the writer of this file.
+evidence: the vendor's Zen documentation (opencode.ai/docs/zen, Endpoints), read raw on 2026-12-08 by the free-models investigator, says "Free-tier chat models require OpenCode; use paid models or Go from other clients." This settles the terms clause. The probe clause was not exercised because no call was made. Terms-of-service quotations are UNVERIFIED. Settled by the orchestrator on 2026-12-08 from the investigator's report, not by the writer of this file.
 brier: 0.1225
 ---
 
