@@ -540,15 +540,15 @@ function run(name, statuses0, o) {
   let nameVal = o.name || '';
   const shows = []; const win0 = o.nameThrows ? { set name(v) { throw new Error('denied'); }, get name() { return nameVal; } } : { set name(v) { nameVal = v; replaced = v; }, get name() { return nameVal; } };
   const win = Object.defineProperty(win0, 'addEventListener', { value: (ev, f) => { if (ev === 'pageshow') shows.push(f); } });
-  const timers = []; let tid = 0;
+  const timers = [], deadlines = []; let tid = 0;
   const docL = {}; const doc = { hidden: !!o.docHidden, getElementById: id => id === 'choir-computer-notice' ? box : id === 'choir-computer-notice-action' ? act : dismiss, addEventListener(ev, f) { docL[ev] = f; } };
   const g = {
     document: doc,
     location: { reload() { reloaded++; }, assign(u) { assigned = u; } },
     window: win,
     sessionStorage, Date, JSON,
-    setTimeout: (f, ms) => { delays.push(ms); const id = ++tid; timers.push({ id, f }); return id; },
-    clearTimeout: (id) => { const k = timers.findIndex(t => t.id === id); if (k >= 0) timers.splice(k, 1); },
+    setTimeout: (f, ms) => { const id = ++tid; if (ms === 10000) { deadlines.push({ id, f }); return id; } delays.push(ms); timers.push({ id, f }); return id; },
+    clearTimeout: (id) => { for (const l of [timers, deadlines]) { const k = l.findIndex(t => t.id === id); if (k >= 0) l.splice(k, 1); } },
     fetch: async (url, x) => { fetched.push(url + ' ' + x.method + ' ' + x.headers.Accept); const s = statuses[Math.min(i++, statuses.length - 1)]; return { status: s, headers: { get: () => o.retryAfter ? String(o.retryAfter) : null } }; },
     parseInt, Math,
   };
@@ -569,12 +569,17 @@ function run(name, statuses0, o) {
   })();
 }
 
-// The loop's invariant as a property: at most one timer and one request at any
-// instant, whatever order dismiss, hide, show, pageshow, timers and answers come in.
-function fuzz(seed, steps) {
+// The loop's invariants as a property, over scripted random orders of dismiss,
+// hide, show, pageshow, timers firing and answers arriving, with fetches that
+// never settle and late settlements of abandoned requests. SAFETY: at most one
+// retry timer, one deadline timer and (with AbortController) one live request at
+// any instant. LIVENESS: not stopped and visible means a retry timer or a live
+// request with a deadline. A stop shows a button, so act.hidden === false is
+// "stopped". A late 200 of an abandoned request must not reload or change state.
+function fuzz(seed, steps, withAbort) {
   let x = seed >>> 0;
   const rnd = () => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return x / 4294967296; };
-  let hiddenBox = false, reloaded = 0, outstanding = [], tid = 0, maxTimers = 0, maxInflight = 0, flight = [];
+  let hiddenBox = false, reloaded = 0, retry = [], deadlines = [], tid = 0, max = { retry: 0, deadline: 0, live: 0 }, flight = [], liveness = 0, lateFlip = 0;
   const box = { get hidden() { return hiddenBox; }, set hidden(v) { hiddenBox = v; }, getAttribute: () => '3', querySelector: () => ({ set textContent(v) {} }) };
   const act = { hidden: true, textContent: '', onclick: null };
   let dismissFn = null; const docL = {}; const shows = [];
@@ -585,26 +590,68 @@ function fuzz(seed, steps) {
     window: { name: '', addEventListener(ev, f) { if (ev === 'pageshow') shows.push(f); } },
     sessionStorage: { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } },
     Date, JSON, parseInt, Math,
-    setTimeout: (f) => { const id = ++tid; outstanding.push({ id, f }); maxTimers = Math.max(maxTimers, outstanding.length); return id; },
-    clearTimeout: (id) => { const k = outstanding.findIndex(t => t.id === id); if (k >= 0) outstanding.splice(k, 1); },
-    fetch: () => new Promise(res => { flight.push(res); maxInflight = Math.max(maxInflight, flight.length); }),
+    setTimeout: (f, ms) => { const id = ++tid; (ms === 10000 ? deadlines : retry).push({ id, f }); return id; },
+    clearTimeout: (id) => { for (const l of [retry, deadlines]) { const k = l.findIndex(t => t.id === id); if (k >= 0) l.splice(k, 1); } },
+    fetch: (url, o) => new Promise(res => { flight.push({ res, signal: o.signal }); }),
   };
+  if (withAbort) g.AbortController = class { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } };
   new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
+  const live = () => withAbort ? flight.filter(f => !f.signal.aborted).length : 0;
   return (async () => {
     for (let n = 0; n < steps && !reloaded; n++) {
       const r = rnd();
-      if (r < 0.12) dismissFn && dismissFn();
-      else if (r < 0.22) doc.hidden = true;
-      else if (r < 0.34) { doc.hidden = false; docL.visibilitychange(); }
-      else if (r < 0.44) shows[0]({ persisted: true });
-      else if (r < 0.50) shows[0]({ persisted: false });
-      else if (r < 0.58) docL.keydown && docL.keydown({ key: 'Escape' });
-      else if (r < 0.80 && outstanding.length) { const k = Math.floor(rnd() * outstanding.length); const t = outstanding.splice(k, 1)[0]; t.f(); }
-      else if (flight.length) { const k = Math.floor(rnd() * flight.length); const res = flight.splice(k, 1)[0]; const q = rnd(); res({ status: q < 0.85 ? 503 : q < 0.93 ? 429 : q < 0.97 ? 401 : 200, headers: { get: () => null } }); await new Promise(r => setImmediate(r)); }
-      maxTimers = Math.max(maxTimers, outstanding.length); maxInflight = Math.max(maxInflight, flight.length);
+      if (r < 0.10) dismissFn && dismissFn();
+      else if (r < 0.18) doc.hidden = true;
+      else if (r < 0.30) { doc.hidden = false; docL.visibilitychange(); }
+      else if (r < 0.38) shows[0]({ persisted: true });
+      else if (r < 0.42) shows[0]({ persisted: false });
+      else if (r < 0.46) docL.keydown && docL.keydown({ key: 'Escape' });
+      else if (r < 0.62 && retry.length) { const k = Math.floor(rnd() * retry.length); retry.splice(k, 1)[0].f(); }
+      else if (r < 0.72 && deadlines.length) { const k = Math.floor(rnd() * deadlines.length); deadlines.splice(k, 1)[0].f(); }
+      else if (flight.length && rnd() < 0.75) {   // a fetch that never settles is one we leave alone
+        const k = Math.floor(rnd() * flight.length); const f = flight.splice(k, 1)[0];
+        const q = rnd(); const status = q < 0.7 ? 503 : q < 0.8 ? 429 : q < 0.85 ? 401 : 200;
+        const before = reloaded, abandoned = withAbort && f.signal.aborted;
+        const wasHidden = act.hidden;
+        f.res({ status, headers: { get: () => null } }); await new Promise(r => setImmediate(r));
+        if (abandoned && (reloaded !== before || act.hidden !== wasHidden)) lateFlip++;
+      }
+      max.retry = Math.max(max.retry, retry.length); max.deadline = Math.max(max.deadline, deadlines.length); max.live = Math.max(max.live, live());
+      const stopped = act.hidden === false;
+      if (!reloaded && !stopped && !doc.hidden && retry.length === 0 && !(withAbort ? live() > 0 && deadlines.length > 0 : deadlines.length > 0)) liveness++;
     }
-    return { maxTimers, maxInflight };
+    return { maxRetry: max.retry, maxDeadline: max.deadline, maxLive: max.live, liveness, lateFlip };
   })();
+}
+// A request that never settles has a deadline: it counts as a failed look and the
+// next is scheduled; a late 200 of that request, and of one left behind by a
+// restore, is ignored.
+async function timeoutCase() {
+  const retry = [], dls = []; let tid = 0, reloaded = 0; const fl = []; const shows = []; let hiddenBox = false;
+  const box = { get hidden() { return hiddenBox; }, set hidden(v) { hiddenBox = v; }, getAttribute: () => '3', querySelector: () => ({ set textContent(v) {} }) };
+  const doc = { hidden: false, getElementById: id => id === 'choir-computer-notice' ? box : { hidden: true, addEventListener() {} }, addEventListener() {} };
+  const store = {};
+  const g = { document: doc, location: { reload() { reloaded++; }, assign() {} }, window: { name: '', addEventListener(ev, f) { if (ev === 'pageshow') shows.push(f); } },
+    sessionStorage: { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } }, Date, JSON, parseInt, Math,
+    setTimeout: (f, ms) => { const id = ++tid; (ms === 10000 ? dls : retry).push({ id, f, ms }); return id; },
+    clearTimeout: (id) => { for (const l of [retry, dls]) { const k = l.findIndex(t => t.id === id); if (k >= 0) l.splice(k, 1); } },
+    fetch: () => new Promise(res => fl.push(res)) };
+  new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
+  const settle = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
+  retry.shift().f(); await settle();                       // look 1, never settles
+  const afterFirst = { fetches: fl.length, deadlines: dls.length, retry: retry.length };
+  dls.shift().f(); await settle();                          // its deadline: a failed look, next scheduled
+  const afterDeadline = { deadlines: dls.length, retry: retry.length };
+  fl[0]({ status: 200, headers: { get: () => null } }); await settle();   // late 200 of the timed-out look
+  const afterLate = { reloaded, retry: retry.length };
+  retry.shift().f(); await settle();                        // look 2, in flight
+  shows[0]({ persisted: true }); await settle();            // restore: look 2 is abandoned
+  const afterRestore = { retry: retry.length, deadlines: dls.length };
+  fl[1]({ status: 200, headers: { get: () => null } }); await settle();   // late 200 of the abandoned look
+  const afterLate2 = { reloaded };
+  retry.shift().f(); await settle();                        // look 3 after the restore
+  fl[2]({ status: 200, headers: { get: () => null } }); await settle();   // the live look answers
+  return { afterFirst, afterDeadline, afterLate, afterRestore, afterLate2, reloaded };
 }
 // The named case: a dismissed notice with a backoff timer outstanding, then a
 // back/forward-cache restore: one timer, and exactly one look per round.
@@ -615,7 +662,7 @@ async function bfcacheCase() {
   const store = {};
   const g = { document: doc, location: { reload() {}, assign() {} }, window: { name: '', addEventListener(ev, f) { if (ev === 'pageshow') shows.push(f); } },
     sessionStorage: { setItem: (k, v) => { store[k] = String(v); }, getItem: k => (k in store ? store[k] : null), removeItem: k => { delete store[k]; } }, Date, JSON, parseInt, Math,
-    setTimeout: (f) => { const id = ++tid; timers.push({ id, f }); return id; }, clearTimeout: (id) => { const k = timers.findIndex(t => t.id === id); if (k >= 0) timers.splice(k, 1); },
+    setTimeout: (f, ms) => { const id = ++tid; if (ms !== 10000) timers.push({ id, f }); return id; }, clearTimeout: (id) => { const k = timers.findIndex(t => t.id === id); if (k >= 0) timers.splice(k, 1); },
     fetch: async () => { fetches++; return { status: 503, headers: { get: () => null } }; } };
   new Function(...Object.keys(g), SCRIPT)(...Object.values(g));
   const settle = async () => { await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); };
@@ -632,7 +679,8 @@ async function bfcacheCase() {
 }
 (async () => {
   const out = {};
-  out.fuzz = []; for (let seed = 1; seed <= 60; seed++) out.fuzz.push(await fuzz(seed, 3000));
+  out.fuzz = []; for (let seed = 1; seed <= 60; seed++) out.fuzz.push(await fuzz(seed, 3000, seed % 2 === 0));
+  out.timeout = await timeoutCase();
   out.bfcache = await bfcacheCase();
   const fresh = JSON.stringify({ n: 0, t: Date.now() });
   out.answers = await run('answers', [503, 503, 200]);
@@ -692,7 +740,7 @@ async function bfcacheCase() {
 	}
 	got := map[string]result{}
 	for k, v := range raw {
-		if k == "fuzz" || k == "bfcache" {
+		if k == "fuzz" || k == "bfcache" || k == "timeout" {
 			continue
 		}
 		var r result
@@ -704,14 +752,38 @@ async function bfcacheCase() {
 	// The loop's invariant: at most one timer and one request at any instant,
 	// over sixty scripted random orders of dismiss, hide, show, pageshow,
 	// timers firing and answers arriving.
-	var fz []struct{ MaxTimers, MaxInflight int }
+	var fz []struct{ MaxRetry, MaxDeadline, MaxLive, Liveness, LateFlip int }
 	if err := json.Unmarshal(raw["fuzz"], &fz); err != nil || len(fz) != 60 {
 		t.Fatalf("fuzz: %v %s", err, raw["fuzz"])
 	}
 	for seed, f := range fz {
-		if f.MaxTimers > 1 || f.MaxInflight > 1 {
-			t.Fatalf("seed %d: %d timers, %d requests outstanding at once", seed+1, f.MaxTimers, f.MaxInflight)
+		if f.MaxRetry > 1 || f.MaxDeadline > 1 || f.MaxLive > 1 {
+			t.Fatalf("seed %d: %+v: more than one timer, deadline or live request at once", seed+1, f)
 		}
+		if f.Liveness != 0 {
+			t.Fatalf("seed %d: %d steps with the loop not stopped, the tab visible and neither a retry timer nor a live request with a deadline", seed+1, f.Liveness)
+		}
+		if f.LateFlip != 0 {
+			t.Fatalf("seed %d: a late settlement of an abandoned request changed state", seed+1)
+		}
+	}
+	var to struct {
+		AfterFirst    struct{ Fetches, Deadlines, Retry int }
+		AfterDeadline struct{ Deadlines, Retry int }
+		AfterLate     struct{ Reloaded, Retry int }
+		AfterRestore  struct{ Retry, Deadlines int }
+		AfterLate2    struct{ Reloaded int }
+		Reloaded      int
+	}
+	if err := json.Unmarshal(raw["timeout"], &to); err != nil {
+		t.Fatalf("timeout: %v %s", err, raw["timeout"])
+	}
+	if to.AfterFirst.Fetches != 1 || to.AfterFirst.Deadlines != 1 || to.AfterFirst.Retry != 0 ||
+		to.AfterDeadline.Deadlines != 0 || to.AfterDeadline.Retry != 1 ||
+		to.AfterLate.Reloaded != 0 || to.AfterLate.Retry != 1 ||
+		to.AfterRestore.Retry != 1 || to.AfterRestore.Deadlines != 0 ||
+		to.AfterLate2.Reloaded != 0 || to.Reloaded != 1 {
+		t.Fatalf("a request that never settles has a deadline and a late settlement is ignored: %+v", to)
 	}
 	// A dismissed notice, a backoff timer outstanding, a bfcache restore: each
 	// round has one timer after the restore and exactly one look.
@@ -1002,14 +1074,14 @@ func TestSelfReloadWithACookieSessionFixture(t *testing.T) {
 	script, _ := json.Marshal(page[i+len("<script>") : j])
 	sj, _ := json.Marshal(statuses)
 	js := `const SCRIPT=` + string(script) + `;const statuses=` + string(sj) + `;
-let reloaded=0,i=0,timers=[],text='';
+let reloaded=0,i=0,timers=[],text='',tid=0;
 const box={hidden:false,getAttribute:()=>'5',querySelector:()=>({set textContent(v){text=v}})};
 const el={addEventListener(){},hidden:true};
 const g={document:{getElementById:id=>id==='choir-computer-notice'?box:el,addEventListener(){}},location:{reload(){reloaded++},assign(){}},
  window:{name:''},sessionStorage:(()=>{const s={};return{setItem:(k,v)=>{s[k]=String(v)},getItem:k=>k in s?s[k]:null,removeItem:k=>{delete s[k]}}})(),Date,JSON,parseInt,Math,
- setTimeout:(f)=>timers.push(f),fetch:async()=>({status:statuses[i++],headers:{get:()=>null}})};
+ setTimeout:(f,ms)=>{const id=++tid;if(ms!==10000)timers.push({id,f});return id},clearTimeout:(id)=>{const k=timers.findIndex(t=>t.id===id);if(k>=0)timers.splice(k,1)},fetch:async()=>({status:statuses[i++],headers:{get:()=>null}})};
 new Function(...Object.keys(g),SCRIPT)(...Object.values(g));
-(async()=>{const seen=[];for(let n=0;n<10&&timers.length;n++){timers.shift()();await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));seen.push(reloaded);}console.log(JSON.stringify({seen,reloaded}));})();`
+(async()=>{const seen=[];for(let n=0;n<10&&timers.length;n++){timers.shift().f();await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));seen.push(reloaded);}console.log(JSON.stringify({seen,reloaded}));})();`
 	path := filepath.Join(t.TempDir(), "selfreload.js")
 	if err := os.WriteFile(path, []byte(js), 0o644); err != nil {
 		t.Fatal(err)
