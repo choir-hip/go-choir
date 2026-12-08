@@ -14,14 +14,26 @@ hs() {
 	else cat "$W/host_state.json"; fi
 }
 case "$tag" in
-host_state) hs ;;
-read_catalog) cat "$W/catalog.json" ;;
-read_ceiling) cat "$W/ceiling.json" ;;
+host_state|read_catalog|read_ceiling)
+	# The host holds exactly the files the real controllers write: a read of any
+	# other name is what cat does on a host without it (nothing, status 1).
+	path=$(printf '%s\n' "$script" | sed -n "s/^cat '\(.*\)'\$/\1/p" | head -1)
+	case "$tag:${path##*/}" in
+	host_state:.site-instructions.json) if knob record_missing; then exit 1; fi; if knob record_null_vm; then hs | jq -c '.vms["vm-null"]=null'; else hs; fi ;;
+	read_catalog:service-catalog.json) cat "$W/catalog.json" ;;
+	read_ceiling:service-ceiling.json) cat "$W/ceiling.json" ;;
+	*) echo "cat: $path: No such file or directory" >&2; exit 1 ;;
+	esac ;;
 placements) cat "$W/placements.json" ;;
 deploy_plan) cat "$W/deploy_plan.json" ;;
-tap_rules) cat "$W/rules.txt"; echo END ;;
+tap_rules)
+	# the rules the host holds for the tap the script asks about, as grep -F gives them
+	tap=$(printf '%s\n' "$script" | sed -n "s/.*grep -F -- '\([^']*\)'.*/\1/p" | head -1)
+	grep -F -- "$tap" "$W/rules.txt"; echo END ;;
 reach) cat "$W/reach.json" ;;
-retention) printf 'Result=success\nActiveState=inactive\nExecMainStatus=0\n' ;;
+retention)
+	if knob retention_never_ran; then printf 'Result=success\nActiveState=inactive\nExecMainStatus=0\nExecMainStartTimestamp=\n'
+	else printf 'Result=success\nActiveState=inactive\nExecMainStatus=0\nExecMainStartTimestamp=Tue 2026-12-08 06:30:00 UTC\n'; fi ;;
 service_live)
 	if knob status_unknown; then echo "PGREP rc=2 pids="; echo "HEALTH err"
 	elif knob stopped_service || [ "$(state)" = stopped ]; then echo "PGREP rc=1 pids="; echo "HEALTH err"
@@ -43,6 +55,7 @@ ctl_restart_a)
 ctl_restart_home) : ;;
 held_row) if [ -e "$W/held" ]; then echo "probe|t|restart bound"; else echo "probe|f|"; fi ;;
 sup_log)
+	printf '%s\n' "$script" >"$W/sup_log.script"
 	echo "2026-12-06T10:00:00+0000 home vmctl: vmctl: service supervisor: SERVICE-IMAGE-WAIT site=node-a site_image=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa home_image=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	[ -e "$W/held" ] && echo "2026-12-06T10:30:00+0000 home vmctl: vmctl: service supervisor: SERVICE-HELD probe at node-a: 3 restarts"
 	exit 0 ;;

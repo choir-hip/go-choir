@@ -36,7 +36,7 @@
 #   --out DIR            where result.jsonl and the baseline files go (required)
 #   --steps LIST         for --full: e.g. 0,1,2 or 5
 #   --base-ref/--head-ref REV   revisions for scripts/guest-content-digest (steps 0 and 5)
-#   --since TS           journal start for steps 5 and 6 (journalctl --since)
+#   --since TS           journal start for steps 5 and 6 (journalctl --since; name the zone, e.g. "2026-12-08 07:00:00 UTC")
 #   --expect-commit SHA  step 0: the deployed commit the public health header names
 # Environment: PROOF_NODE_A PROOF_HOME CHOIR_HOST (optional, the public site)
 #   PROOF_STATE_DIR (default /var/lib/go-choir/vm-state)
@@ -60,9 +60,10 @@ SELF=$ROOT/scripts/proofs/service-vm.sh
 SVC_ID=service:probe
 SVC_VMID=service-probe
 SVC_NAME=probe
-# tapNameForVMID("service-probe"), as scripts/proofs/service-tap-netns.sh (S3b)
-# names it; PROOF_SERVICE_TAP overrides if the derivation ever changes.
-DEFAULT_TAP=vm-ifwzuy5rmuwh
+# tapNameForVMID("service-probe") (internal/vmmanager/manager.go: a service's
+# tap is "vm-0" + 11 characters), as scripts/proofs/service-tap-netns.sh names it
+# (the selftest compares the two); PROOF_SERVICE_TAP overrides if the derivation ever changes.
+DEFAULT_TAP=vm-0ifwzuy5rmuw
 DIGEST_CMD=${PROOF_DIGEST_CMD:-$ROOT/scripts/guest-content-digest} # the selftest stubs it
 SERVICE_UNIT_RETENTION=go-choir-service-release-retention # nix/choir-site.nix (S4)
 SERVICE_CEILING_FILE=/etc/choir/service-ceiling.json      # nix/choir-site.nix (S4)
@@ -180,6 +181,11 @@ STATE_DIR=${PROOF_STATE_DIR:-/var/lib/go-choir/vm-state}
 # where the host keeps its records: the host's VMCTL_RECORDS_DIR when it sets one
 # (name it in PROOF_RECORDS_DIR), else the state directory
 RECORDS_DIR=${PROOF_RECORDS_DIR:-$STATE_DIR}
+# A SITE's controller keeps its record in vmrecords.SiteInstructions, a hidden
+# file (a plain ls does not show it); host-ops-state.json is HOME's own file
+# (cmd/vmctl/host_guard.go) and a site never writes it. Node A has no jq and no
+# python: every remote body is plain sh and the parsing is done here.
+SITE_RECORD=.site-instructions.json
 UNIT_VMCTL=${PROOF_UNIT_VMCTL:-go-choir-vmctl}
 TAP=${PROOF_SERVICE_TAP:-$DEFAULT_TAP}
 
@@ -187,12 +193,13 @@ TAP=${PROOF_SERVICE_TAP:-$DEFAULT_TAP}
 # Each reader prints JSON or text on stdout and returns non-zero when it could
 # not read. A failed read is never "empty" and never "stopped".
 
-# host_state: the site's host-ops-state.json (internal/vmrecords: hostOpsStateName),
-# the record of every VM it started: boot_epoch, guest_release, phase, kind,
+# host_state: the site's .site-instructions.json (internal/vmrecords:
+# siteInstructionsName; cmd/vmctl/site_mode.go gives it to the site controller as
+# its StateFile), the record of every VM it started under an instruction: boot_epoch, guest_release, phase, kind,
 # service{launch,launch_digest,started_at_placement_epoch}; epochs; stop_floor.
 host_state() {
 	safe_word "$RECORDS_DIR" || return 3
-	rsh a host_state "cat '$RECORDS_DIR/host-ops-state.json'" | jq -c . 2>/dev/null
+	rsh a host_state "cat '$RECORDS_DIR/$SITE_RECORD'" | jq -c 'if (.vms | type) == "object" then . else error("no vms object") end' 2>/dev/null
 }
 
 # computers_snapshot: sorted "id boot_epoch running_release phase" of every
@@ -201,7 +208,9 @@ computers_snapshot() {
 	local st
 	st=$(host_state) || return 1
 	[ -n "$st" ] || return 1
-	printf '%s' "$st" | jq -r '.vms // {} | to_entries[]
+	# a record that is not an object (null) or a state with no vms object is
+	# refused, never counted as a computer or as none
+	printf '%s' "$st" | jq -r '.vms | (if all(.[]; type == "object") then . else error("a null record") end) | to_entries[]
 		| select((.value.kind // "computer") != "service")
 		| "\(.key) \(.value.boot_epoch // 0) \(.value.guest_release // "-") \(.value.phase // "-")"' | LC_ALL=C sort
 }
@@ -669,7 +678,7 @@ kill -KILL \"\$pid\" && echo KILLED
 step_6() {
 	local k t0 t1 pid want held log nheld stop_seen
 	load_service_base 6
-	[ -n "$SINCE" ] || SINCE=$(date -u -v-5M '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -u -d '5 minutes ago' '+%Y-%m-%d %H:%M:%S')
+	[ -n "$SINCE" ] || SINCE=$(date -u -v-5M '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u -d '5 minutes ago' '+%Y-%m-%d %H:%M:%S UTC')
 	STATUS=$(read_service_status)
 	if [ "$(jqs "$STATUS" '.running')" != true ] || [ "$(jqs "$STATUS" '.unknown // false')" != false ] || [ "$(jqs "$STATUS" '.healthy')" != true ]; then
 		record 6 "read the service before the kills" "running and healthy" "$(status_line)" false
@@ -796,9 +805,15 @@ observe() {
 	rn=$(printf '%s\n' "$rules" | grep -c .)
 	record observe.rules "read the service tap's firewall rules" "rules naming the tap" "$rn rules: $(printf '%s\n' "$rules" | tr '\n' ';')" "$([ "$rn" -gt 0 ] && echo true || echo false)"
 	check_reach observe.reach
-	ret=$(rsh a retention "systemctl show '$SERVICE_UNIT_RETENTION.service' -p Result -p ActiveState -p ExecMainStatus" 2>/dev/null | tr '\n' ' ')
+	ret=$(rsh a retention "systemctl show '$SERVICE_UNIT_RETENTION.service' -p Result -p ActiveState -p ExecMainStatus -p ExecMainStartTimestamp" 2>/dev/null | tr '\n' ' ')
+	# a oneshot that has not run yet reports Result=success: a run is a start time
 	case "$ret" in
-	*"Result=success"*) record observe.retention "read the retention unit's last result" "Result=success" "$ret" true ;;
+	*"Result=success"*)
+		if printf '%s' "$ret" | grep -q 'ExecMainStartTimestamp=[^ ]'; then
+			record observe.retention "read the retention unit's last result" "Result=success after a run" "$ret" true
+		else
+			record observe.retention "read the retention unit's last result" "Result=success after a run" "never ran: $ret" false
+		fi ;;
 	*) record observe.retention "read the retention unit's last result" "Result=success" "${ret:-unreadable}" false ;;
 	esac
 	local plan
@@ -871,6 +886,23 @@ selftest() {
 	expect_out unknown-not-stopped "UNKNOWN\|unknown=true"
 	CASE_SETUP="touch \$w/knob.stopped_service"
 	run_case stopped 0 --full --steps 0,7
+
+	# 4b. each reader reads what the deployed hosts really hold (K6 S1): the site's
+	# record is .site-instructions.json; a missing one, or a record that is null,
+	# is a failure, never an empty list of computers
+	CASE_SETUP="touch \$w/knob.record_missing"
+	run_case record-missing 1 --observe
+	expect_out record-missing "unreadable"
+	CASE_SETUP="touch \$w/knob.record_null_vm"
+	run_case record-null-vm 1 --observe
+	CASE_SETUP="touch \$w/knob.retention_never_ran"
+	run_case retention-never-ran 1 --observe
+	expect_out retention-never-ran "never ran"
+	# the default tap is the one the service tap netns proof names (the Go test checks that one)
+	want_tap=$(sed -n 's/^TAP=\([a-z0-9-]*\).*/\1/p' "$ROOT/scripts/proofs/service-tap-netns.sh" | head -1)
+	if [ -n "$want_tap" ] && [ "$DEFAULT_TAP" = "$want_tap" ]; then echo "ok   the default tap is $want_tap"; else echo "FAIL the default tap is $DEFAULT_TAP, the netns proof names ${want_tap:-nothing}"; fails=$((fails + 1)); fi
+	# the journal start is read as UTC (the Mac's date -u is UTC, the host's journal may not be)
+	if grep -q ' UTC' "$tmp/allpass/sup_log.script" 2>/dev/null; then echo "ok   the default --since names UTC"; else echo "FAIL the default --since names no zone"; fails=$((fails + 1)); fi
 
 	# 5. the guard refuses another id
 	if bash "$SELF" --guard-check service:other >"$tmp/guard.out" 2>&1; then echo "FAIL guard accepted another id"; fails=$((fails + 1)); else echo "ok   guard refuses service:other"; fi
