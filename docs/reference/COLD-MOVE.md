@@ -523,6 +523,15 @@ way (its row is `moving`; the watcher does not touch it): the VM is ended and
 reads down, and a `resume` of the start at the same placement epoch is still
 refused ("already started ... a new epoch is needed", as it was while the
 process lived); `abandon` starts the source again, or the move is run again.
+What proves the end: the reap re-reads `/proc` and matches the id token-exactly
+(`--id X` or `--id=X` on a firecracker argv; `vm1` never matches `vm10`) in the
+same call that signals (`cleanupOrphanedFirecrackerLocked`, which works with the
+manager's table empty, as after a restart), waits up to five seconds for the
+pids to go, and `stopVM` reads the process table again (`provenDown`) before
+the record is marked `stopped`; a process that survives leaves the record
+`starting` and the VM unproven. The cost, named: the VM that is ended may
+already have consumed its planned-restart marker, so the boot after the kill is a
+crash boot, and that boot's in-flight work is closed as interrupted.
 
 **The alert for a computer the site cannot settle.** The watcher counts, for
 each computer simply placed on a site, the looks in a row at which the site
@@ -538,9 +547,17 @@ the computers, sites, epochs, looks and reasons from
 `GET /internal/vmctl/site-computers/unsure`; the host alert sweep mails a failed
 unit. An unreachable vmctl keeps the previous result. It reports a computer
 that is not proven down: a computer proven down is the restart rule's, and
-`SITE-COMPUTER-DOWN` is logged when the watcher gives up on it. The whole site
-silent for five minutes counts every computer on it. Read it with
-`journalctl -u go-choir-site-computer-unsure`.
+`SITE-COMPUTER-DOWN` is logged when the watcher gives up on it. A computer proven down that
+the watcher has given up on (three restarts in an hour) is counted at once with
+that reason. The whole site silent for five minutes counts every computer on it. Read it with
+`journalctl -u go-choir-site-computer-unsure`. The reason says which case it
+is: the process table cannot be read, a process runs that the site's controller
+does not own, or the process is up and its health probe fails (a hung guest).
+Limits: the count is in home's vmctl memory, so a home vmctl restart (a deploy)
+resets it, the unit passes ("recovered") and the same computer fires again five
+looks later; it is not pre-seeded after a restart because a deploy legitimately
+overlaps the site's own restart. A tick that runs a restart can take minutes, so
+five looks may be more than five minutes.
 
 ## A new release for a computer that runs on a site: refresh it in place
 

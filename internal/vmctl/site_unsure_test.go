@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 )
@@ -176,5 +177,47 @@ func TestAWatcherThatCannotActReportsNothing(t *testing.T) { // C8
 	tickN(sw, 1)
 	if got := sw.Unsure(); len(got) != 0 {
 		t.Fatalf("unsure while home cannot act: %+v", got)
+	}
+}
+
+func TestAComputerDownByInstructionIsNotUnsure(t *testing.T) { // C10
+	w, sw := watchWorld(t)
+	ctx := context.Background()
+	if err := w.client.Stop(ctx, w.comp, w.row().Epoch); err != nil {
+		t.Fatal(err)
+	}
+	tickN(sw, SiteUnsureLooks+2)
+	if got := sw.Unsure(); len(got) != 0 {
+		t.Fatalf("a computer stopped by instruction is counted: %+v", got)
+	}
+}
+
+func TestAComputerTheWatcherGaveUpOnIsCountedWithItsReason(t *testing.T) { // C11
+	w, sw := watchWorld(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	w.mover.Now = func() time.Time { return now }
+	sw.MaxRestarts, sw.Window = 2, time.Hour
+	for i := 0; i < 2; i++ {
+		w.siteH.die(testVM)
+		sw.Tick(ctx)
+		sw.Tick(ctx)
+		now = now.Add(time.Minute)
+	}
+	w.siteH.die(testVM)
+	sw.Tick(ctx)
+	if got := actsOf(sw.Tick(ctx)); got != "gave up;" {
+		t.Fatalf("acts = %q", got)
+	}
+	u := sw.Unsure()
+	if len(u) != 1 || u[0].ComputerID != testComputer || !strings.Contains(u[0].Why, "stopped restarting") {
+		t.Fatalf("after giving up: %+v", u)
+	}
+	// Once the window has passed the watcher restarts it and the entry goes.
+	now = now.Add(2 * time.Hour)
+	sw.Tick(ctx)
+	sw.Tick(ctx)
+	if got := sw.Unsure(); len(got) != 0 {
+		t.Fatalf("after a restart: %+v", got)
 	}
 }

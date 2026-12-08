@@ -83,7 +83,7 @@ check "S6 on a timer" "grep -q 'systemd.timers.go-choir-site-computer-unsure' '$
 check "S6 reads the checked-in script" "grep -q 'scripts/node-b-site-computer-unsure' '$nixfile'"
 unit="$(sed -n '/systemd.services.go-choir-site-computer-unsure/,/^  };/p' "$nixfile")"
 check "S6 oneshot" "printf '%s' \"\$unit\" | grep -q 'Type = \"oneshot\"'"
-check "S6 state directory" "printf '%s' \"\$unit\" | grep -q 'StateDirectory'"
+check "S6 state directory is the one the script defaults to and HOME-STATE-LAYOUT names" "printf '%s' \"\$unit\" | grep -q 'StateDirectory = \"go-choir/site-computer-unsure\"' && grep -q 'var/lib/go-choir/site-computer-unsure' '$script'"
 check "S6 credential" "printf '%s' \"\$unit\" | grep -q 'LoadCredential'"
 check "S6 timeout and idle priority" "printf '%s' \"\$unit\" | grep -q 'TimeoutStartSec' && printf '%s' \"\$unit\" | grep -q 'Nice = 19'"
 

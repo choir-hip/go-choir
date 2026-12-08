@@ -3,6 +3,7 @@ package vmctl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ type SiteWatcher struct {
 	tried    map[string]string      // computer -> the release a refresh in place was last tried for (done, or failed past a retry)
 	homeErr  string                 // the last error reading home, logged once
 	waiting  map[string]string      // computer -> the release its refresh was last logged as waiting for (busy)
+	gaveUp   map[string]*SiteUnsure // computer -> proven down, and the watcher has stopped restarting it (the cap)
 	unsure   map[string]*SiteUnsure // computer -> consecutive looks at which the site neither said up nor proved down
 
 	pubMu     sync.Mutex
@@ -95,6 +97,9 @@ func (w *SiteWatcher) publishUnsure() {
 		if u.Looks >= SiteUnsureLooks {
 			out = append(out, *u)
 		}
+	}
+	for _, u := range w.gaveUp {
+		out = append(out, *u)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ComputerID < out[j].ComputerID })
 	w.pubMu.Lock()
@@ -185,11 +190,14 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	if w.unsure == nil {
 		w.unsure = map[string]*SiteUnsure{}
 	}
+	if w.gaveUp == nil {
+		w.gaveUp = map[string]*SiteUnsure{}
+	}
 	defer w.publishUnsure()
 	if m.Ready != nil && m.Ready() != nil {
 		// Home cannot act on a placement now; what was seen before is stale.
 		w.seenDown = map[string]int64{}
-		w.unsure = map[string]*SiteUnsure{}
+		w.unsure, w.gaveUp = map[string]*SiteUnsure{}, map[string]*SiteUnsure{}
 		return nil
 	}
 	lctx, lcancel := context.WithTimeout(ctx, call)
@@ -197,7 +205,7 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	lcancel()
 	if err != nil {
 		w.seenDown = map[string]int64{}
-		w.unsure = map[string]*SiteUnsure{}
+		w.unsure, w.gaveUp = map[string]*SiteUnsure{}, map[string]*SiteUnsure{}
 		m.logf("site watch: the placements cannot be read: %v", err)
 		return nil
 	}
@@ -254,11 +262,16 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			continue
 		}
 		if st.Unknown {
-			w.lookUnsure(p, "the site says it cannot tell whether the computer runs")
+			why := "the site says it cannot tell whether the computer runs"
+			if st.UnknownWhy != "" {
+				why += ": " + st.UnknownWhy
+			}
+			w.lookUnsure(p, why)
 		} else {
 			w.lookUnsure(p, "") // up, or proven down: the site can say
 		}
 		if st.Unknown || st.Running {
+			delete(w.gaveUp, p.ComputerID)
 			delete(w.seenDown, p.ComputerID)
 			if a, ok := w.refresh(ctx, p, st, actTimeout); ok {
 				acts = append(acts, a)
@@ -298,10 +311,13 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			// Two fresh looks are needed again once the window has passed.
 			delete(w.seenDown, p.ComputerID)
 			act.Act = "gave up"
+			w.gaveUp[p.ComputerID] = &SiteUnsure{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch, Looks: len(recent),
+				Why: fmt.Sprintf("proven down on the site after %d restarts in %s: the watcher has stopped restarting it (SITE-COMPUTER-DOWN); restart it in place by hand", len(recent), window)}
 			m.logf("<3>SITE-COMPUTER-DOWN computer=%s site=%s epoch=%d: down again after %d restarts in %s; the watcher has stopped for it: look at the site, then restart it in place (docs/reference/COLD-MOVE.md)", p.ComputerID, p.SiteID, p.Epoch, len(recent), window)
 			acts = append(acts, act)
 			continue
 		}
+		delete(w.gaveUp, p.ComputerID)
 		m.logf("site watch: %s is down on %s at placement epoch %d: restarting it in place", p.ComputerID, p.SiteID, p.Epoch)
 		actx, acancel := context.WithTimeout(ctx, actTimeout)
 		rc, err := m.RestartInPlace(actx, p.ComputerID, p.Epoch)
@@ -343,6 +359,11 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	for id := range w.waiting {
 		if !watched[id] {
 			delete(w.waiting, id)
+		}
+	}
+	for id := range w.gaveUp {
+		if !watched[id] {
+			delete(w.gaveUp, id)
 		}
 	}
 	for id := range w.unsure {

@@ -29,6 +29,11 @@ import (
 
 // ---- A1 ---------------------------------------------------------------------
 
+// Narrowed 2026-12-08: a record `starting` with NO address and a live process is
+// a start the last controller did not finish, and reconcile ends it
+// (host_cut_start_test.go). Everything else it cannot adopt it still never kills:
+// a record with an address (this test, and TestAStartingRecordWithAnAddressIsNeverKilled
+// for the `starting` phase), a service, an unrecorded or stopped VM.
 func TestReconcileNeverKillsWhatItCannotAdoptAndRefusesOperationsOnIt(t *testing.T) {
 	f := newSiteFixture(t)
 	f.imageFor("vm-a", 2)

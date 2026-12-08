@@ -32,6 +32,22 @@ import (
 //	   the move) is ended too and reads down; the plain start at that epoch is
 //	   refused as before (a restart in place, not a repeat, starts it)
 //	A8 only the VM named by the record is ended; a second live VM is untouched
+//	A9 a reap that answers but leaves the process in the table does NOT mark
+//	   the record stopped (the site never says "down" over a live process)
+//	A10 a starting record WITH an address is never killed (the intent of
+//	   host_start_guard_test.go, whose fixture was narrowed)
+//	A11 a VM id that is a prefix of a live neighbour's: only the cut one
+//	   (here with the manager's table EMPTY, as after a restart; the real
+//	   argv matcher is tested in internal/vmmanager)
+//
+// Failure list for C's pins (the site's own status path, not the watcher's):
+//	C9  before reconcile, and when the end FAILS, the cut start reads UNKNOWN
+//	    (cannot say) with a reason, so the alert counts it
+//	C10 a computer down by instruction (stop floor) is not counted unsure
+//	C11 a computer proven down that the watcher has given up on (the cap of
+//	    restarts in the window) is counted, with a reason, at once
+//	C12 an unknown status says which case: process table, a process the
+//	    controller does not own, a hung guest
 
 func cutStartFixture(t *testing.T) *siteFixture {
 	t.Helper()
@@ -174,5 +190,56 @@ func TestAMovesCutStartIsEndedAndReadsDown(t *testing.T) { // A7
 	}
 	if f.host.bootCount() != 0 {
 		t.Fatal("a plain repeat booted")
+	}
+}
+
+func TestAReapThatLeavesTheProcessDoesNotMarkTheRecordStopped(t *testing.T) { // A9
+	f := cutStartFixture(t)
+	f.host.reapKeeps = true
+	lines := strings.Join(f.ctl.Reconcile(), "\n")
+	if rec := f.ctl.hc.st.VMs["vm1"]; rec.Phase != "starting" {
+		t.Fatalf("record = %+v: marked over a live process\n%s", rec, lines)
+	}
+	if st := statusOfFixture(t, f); !st.Running {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestACutStartReadsCannotSayWithAReasonBeforeAndAfterAFailedEnd(t *testing.T) { // C9
+	f := cutStartFixture(t)
+	before := statusOfFixture(t, f)
+	if !before.Running || !before.Unknown || !strings.Contains(before.UnknownWhy, "does not own") {
+		t.Fatalf("before reconcile: %+v", before)
+	}
+	f.host.reapErr = errors.New("pid still running")
+	f.ctl.Reconcile()
+	after := statusOfFixture(t, f)
+	if !after.Unknown || after.UnknownWhy == "" {
+		t.Fatalf("after a failed end: %+v", after)
+	}
+}
+
+// The guard of host_start_guard_test.go (reconcile never kills what it cannot
+// adopt) holds for a `starting` record too, once it has an address: only a
+// start with NO address is a cut one.
+func TestAStartingRecordWithAnAddressIsNeverKilled(t *testing.T) { // A4 (the original A1 intent)
+	f := newSiteFixture(t)
+	f.ctl.hc.st.VMs["vm-a"] = &siteVMRecord{ComputerID: "c1", VMID: "vm-a", PlacementEpoch: 2, BootEpoch: 5, HostURL: "http://x", Phase: "starting"}
+	f.host.orphans["vm-a"] = true
+	f.host.reattachErr = errors.New("the VMM socket does not answer yet")
+	lines := strings.Join(f.ctl.Reconcile(), "\n")
+	if len(f.host.reaped) != 0 || !f.host.orphans["vm-a"] || !strings.Contains(lines, "unproven") {
+		t.Fatalf("a starting record with an address was touched: reaped %v\n%s", f.host.reaped, lines)
+	}
+}
+
+// A VM id that is a prefix of another's: only the id the record names is ended.
+func TestTheEndOfACutVMNeverTouchesALongerIDItIsAPrefixOf(t *testing.T) { // A8
+	f := cutStartFixture(t) // vm1 is cut
+	f.host.orphans["vm10"] = true
+	f.host.orphans["vm1-other"] = true
+	f.ctl.Reconcile()
+	if len(f.host.reaped) != 1 || f.host.reaped[0] != "vm1" || !f.host.orphans["vm10"] || !f.host.orphans["vm1-other"] {
+		t.Fatalf("reaped %v, orphans %v", f.host.reaped, f.host.orphans)
 	}
 }

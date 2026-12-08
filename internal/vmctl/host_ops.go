@@ -623,11 +623,15 @@ func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) En
 	}
 	up, unknown := h.liveState(vmID)
 	st.Running, st.Unknown = up, unknown
+	if unknown {
+		st.UnknownWhy = "the process table cannot be read"
+	}
 	host := h.host()
 	if st.Running && h.trackedUp(vmID) == nil {
 		// Running, and nothing here has adopted it: its health is not known, and
 		// "not healthy" would be a fabricated answer.
 		st.Unknown = true
+		st.UnknownWhy = "a process runs that this site's controller does not own"
 	}
 	if vm := h.trackedUp(vmID); vm != nil {
 		st.Healthy = vm.Healthy
@@ -643,6 +647,7 @@ func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) En
 		if ok, err := host.CheckHealth(vmID); err != nil {
 			// A probe that errors says nothing: not the last value, not healthy.
 			st.Healthy, st.Unknown = false, true
+			st.UnknownWhy = "the process is up and its health probe fails (a hung guest)"
 		} else {
 			st.Healthy = ok
 		}

@@ -16,7 +16,10 @@ type fakeSiteHost struct {
 	failBoot error
 	liveErr  error
 	reapErr  error
-	reattach []string
+	// reapKeeps: ReapVM answers nil but the process is still in the table (a
+	// signal that did not take within the wait).
+	reapKeeps bool
+	reattach  []string
 	// reattachErr makes ReattachVM fail; reaped records every ReapVM call;
 	// afterReserve runs inside ReserveBootEpoch; afterBoot after a boot.
 	reattachErr  error
@@ -104,7 +107,9 @@ func (h *fakeSiteHost) ReapVM(vmID string) error {
 	if h.reapErr != nil {
 		return h.reapErr
 	}
-	delete(h.orphans, vmID)
+	if !h.reapKeeps {
+		delete(h.orphans, vmID)
+	}
 	return nil
 }
 func (h *fakeSiteHost) ReattachVM(vmID, hostURL string, epoch int64) (*VMInstanceInfo, error) {

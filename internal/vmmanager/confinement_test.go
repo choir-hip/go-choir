@@ -962,3 +962,23 @@ func TestPrepareJailSharesReadOnlyArtifacts(t *testing.T) {
 		t.Fatalf("shared dir = %v, %v; want a 0700 directory", base, err)
 	}
 }
+
+// A boot-time reap of a cut start finds a VM's processes by the id-exact match
+// on the argv: `vm1` never matches the process of `vm10` or `vm1-old`
+// (host-side reconcile of a site, internal/vmctl/host_cut_start_test.go).
+func TestFirecrackerPIDsForVMMatchesTheIDExactly(t *testing.T) {
+	entries := []procCmdlineEntry{
+		{pid: 10, data: []byte(strings.Join([]string{"/usr/bin/firecracker", "--id", "vm1", "--api-sock", "/x"}, "\x00"))},
+		{pid: 11, data: []byte(strings.Join([]string{"/usr/bin/firecracker", "--id", "vm10"}, "\x00"))},
+		{pid: 12, data: []byte(strings.Join([]string{"/usr/bin/firecracker", "--id=vm1-old"}, "\x00"))},
+		{pid: 13, data: []byte(strings.Join([]string{"/usr/bin/firecracker", "--id=vm1"}, "\x00"))},
+		{pid: 14, data: []byte(strings.Join([]string{"/bin/sh", "--id", "vm1"}, "\x00"))},
+	}
+	got := firecrackerPIDsForVMFromEntries(entries, "vm1")
+	if len(got) != 2 || got[0] != 10 || got[1] != 13 {
+		t.Fatalf("pids for vm1 = %v, want [10 13]", got)
+	}
+	if got := firecrackerPIDsForVMFromEntries(entries, "vm10"); len(got) != 1 || got[0] != 11 {
+		t.Fatalf("pids for vm10 = %v", got)
+	}
+}

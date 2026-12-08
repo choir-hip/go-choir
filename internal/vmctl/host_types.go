@@ -52,7 +52,10 @@ type EndpointStatus struct {
 	// Unknown: the site cannot say whether the VM is up (its process table is
 	// unreadable, or a process runs that it does not track). "Not running" is
 	// believed only when Unknown is false.
-	Unknown       bool      `json:"unknown,omitempty"`
+	Unknown bool `json:"unknown,omitempty"`
+	// UnknownWhy says which of the cases Unknown is, for the alert that names
+	// the computer (it is not read for any decision).
+	UnknownWhy    string    `json:"unknown_why,omitempty"`
 	Healthy       bool      `json:"healthy"`
 	BootEpoch     int64     `json:"boot_epoch"`
 	StartedAtMove int64     `json:"started_at_placement_epoch"` // the placement epoch it was started under

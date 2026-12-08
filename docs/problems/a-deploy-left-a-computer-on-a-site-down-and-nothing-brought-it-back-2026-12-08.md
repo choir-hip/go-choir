@@ -73,7 +73,7 @@ log would show the reconcile line).
 Built 2026-12-08 (A, in this lane; not deployed): the site's reconcile ends a
 VM whose record is `starting` with no address and marks it stopped with no
 floor. Reading the code for the other two cases asked above: a restart in
-place (`Restart` true) boots from the `stopped` record and is unharmed; a
+place (`Restart` true) boots from the `stopped` record; a
 move's start on the target is ended the same way and a `resume` of that start
 at the same epoch is refused as before (a repeat is not a restart), so the
 move is abandoned or run again, which is named in COLD-MOVE.md. Still not
@@ -83,8 +83,9 @@ deploys.
 Built 2026-12-08 (C, in this lane; not deployed): five looks in a row at
 which the site neither says a computer runs nor proves it down put it in
 `/health` as `site_computers_unsure` and fail
-`go-choir-site-computer-unsure.service`. Not covered: a guest that runs but
-does not serve (the site says up).
+`go-choir-site-computer-unsure.service`; a computer proven down that the
+watcher has given up on counts too. Not covered: a guest that runs but does not
+serve (the site says up).
 
 Fixes owed: A and C above are built and not deployed. Held in their own lane:
 home waits for the site to finish following a release before it refreshes

@@ -2004,7 +2004,7 @@ in
       MemoryMax = "64M";
       TimeoutStartSec = "30s";
       # the last result, so an unreachable vmctl does not flap the unit
-      StateDirectory = "go-choir-site-computer-unsure";
+      StateDirectory = "go-choir/site-computer-unsure";
       LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
       ExecStart = pkgs.writeShellScript "go-choir-site-computer-unsure" ''
         export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.jq ]}:$PATH"
