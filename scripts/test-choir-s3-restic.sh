@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Behavioural test for scripts/choir-s3-restic (the wrapper and the probe the
+# go-choir-s3-backup-check unit runs; nix/choir-s3-backup.nix). It drives the
+# real script against a fake restic named by CHOIR_S3_RESTIC_BIN and a
+# temporary secrets directory. No nix, no network, no root.
+#
+#   env -u BASH_ENV bash scripts/test-choir-s3-restic.sh
+#
+# FAILURE LIST (written before the script; each failed while it did not exist,
+# and each names the change that makes its test fail):
+#   S1 a missing repository, s3-credentials or restic-password file, or an
+#      empty one, does not fail (exit 0, or restic runs), or the message does
+#      not name the file; restic must not be started
+#   S2 an s3-credentials file that does not parse (a line that is not NAME=value,
+#      an `export` prefix, a name outside the five allowed, a duplicate, an empty
+#      value, a carriage return, a missing AWS_ACCESS_KEY_ID or
+#      AWS_SECRET_ACCESS_KEY) does not fail, or its message holds a value
+#   S3 restic failing makes the probe fail, with its exit status; restic's own
+#      stderr may name the repository, the key id or the secret: the output holds
+#      none of them
+#   S4 a restic that hangs past the probe's timeout does not fail the probe
+#      within the timeout (and says "timed out"), or leaves the probe waiting
+#   S5 on success the probe exits 0 and restic received exactly: the repository
+#      string, the key id, the secret, the region, the password FILE (never the
+#      password) and the arguments `cat config`; the wrapper passes its own
+#      arguments through unchanged
+#   S6 no value of any of the four files appears in the output of any case, on
+#      stdout or stderr
+#   S7 the wrapper starts restic with forget, prune or rewrite (nothing in the
+#      repository is deleted by this module)
+#   S8 an ambient RESTIC_PASSWORD or AWS_PROFILE of the caller reaches restic
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+script="$here/choir-s3-restic"
+fail=0; pass=0
+check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  condition: $2"; fi; }
+
+root="$(mktemp -d)"
+trap 'rm -rf "$root"' EXIT
+REPO='s3:s3.example.invalid/SECRETBUCKETNAME/prefix'
+KEYID='AKIAFAKEKEYIDVALUE'
+SECRET='fake/SecretAccessKey+Value1234'
+PASS='fakeResticPasswordValue'
+REGION='xx-fake-1'
+ALLVALUES=("$REPO" "$KEYID" "$SECRET" "$PASS" "SECRETBUCKETNAME")
+
+mkdir -p "$root/bin"
+# The fake restic: records what it was given (environment names it should see
+# and its arguments) and behaves as FAKE_MODE says. Its failure message names
+# the secrets on purpose: the wrapper must not pass them on.
+cat >"$root/bin/restic" <<'FAKE'
+#!/usr/bin/env bash
+{
+  echo "args:$*"
+  echo "repo:${RESTIC_REPOSITORY:-}"
+  echo "key:${AWS_ACCESS_KEY_ID:-}"
+  echo "secret:${AWS_SECRET_ACCESS_KEY:-}"
+  echo "region:${AWS_DEFAULT_REGION:-}"
+  echo "pwfile:${RESTIC_PASSWORD_FILE:-}"
+  echo "pwenv:${RESTIC_PASSWORD:-}"
+  echo "profile:${AWS_PROFILE:-}"
+  [ -n "${RESTIC_PASSWORD_FILE:-}" ] && echo "pwcontent:$(cat "$RESTIC_PASSWORD_FILE" 2>/dev/null)"
+} >"$FAKE_RECORD"
+case "${FAKE_MODE:-ok}" in
+  ok) echo '{"version":2,"id":"fakeid"}' ;;
+  fail) echo "Fatal: unable to open config file: Stat: The specified key does not exist. repo=$RESTIC_REPOSITORY key=$AWS_ACCESS_KEY_ID secret=$AWS_SECRET_ACCESS_KEY" >&2; exit 10 ;;
+  hang) exec sleep 60 ;;
+esac
+FAKE
+chmod +x "$root/bin/restic"
+
+new_dir() { # a good secrets directory
+  d="$root/s.$1"; rm -rf "$d"; mkdir -p "$d"
+  printf '%s\n' "$REPO" >"$d/repository"
+  printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_DEFAULT_REGION=%s\n' "$KEYID" "$SECRET" "$REGION" >"$d/s3-credentials"
+  printf '%s\n' "$PASS" >"$d/restic-password"
+  printf 'SECRETBUCKETNAME\n' >"$d/bucket"
+}
+# run <dir> <args...>: output in $root/out, status in $rc, restic's record in $root/rec
+run() {
+  local d="$1"; shift
+  rm -f "$root/rec"
+  FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$d" CHOIR_S3_RESTIC_BIN="$root/bin/restic" \
+    CHOIR_S3_PROBE_TIMEOUT="${PROBE_TIMEOUT:-3}" "$script" "$@" >"$root/out" 2>&1
+  rc=$?
+}
+no_values() { # S6: none of the values in the output
+  local v
+  for v in "${ALLVALUES[@]}"; do grep -qF -- "$v" "$root/out" && return 1; done
+  return 0
+}
+
+# S5 success, probe and passthrough
+new_dir ok
+FAKE_MODE=ok run "$root/s.ok" --probe
+check "S5 probe succeeds" '[ $rc = 0 ]'
+check "S5 restic got the repository, key id, secret and region" 'grep -qxF "repo:$REPO" "$root/rec" && grep -qxF "key:$KEYID" "$root/rec" && grep -qxF "secret:$SECRET" "$root/rec" && grep -qxF "region:$REGION" "$root/rec"'
+check "S5 restic got the password FILE, whose content is the password, and no password in its environment" 'grep -qxF "pwfile:$root/s.ok/restic-password" "$root/rec" && grep -qxF "pwcontent:$PASS" "$root/rec" && grep -qxF "pwenv:" "$root/rec"'
+check "S5 the probe asks restic for cat config and nothing else" 'grep -q "^args:.*cat config" "$root/rec" && ! grep -qE "^args:.*(forget|prune|rewrite|backup)" "$root/rec"'
+check "S6 success prints no value" 'no_values'
+FAKE_MODE=ok run "$root/s.ok" snapshots --json
+check "S5 the wrapper passes its arguments through" '[ $rc = 0 ] && grep -qxF "args:snapshots --json" "$root/rec"'
+check "S6 passthrough prints no value of its own (the fake restic prints none)" 'no_values'
+
+# S1 a missing or empty file
+for f in repository s3-credentials restic-password; do
+  new_dir "m$f"; rm "$root/s.m$f/$f"
+  FAKE_MODE=ok run "$root/s.m$f" --probe
+  check "S1 missing $f: fails, names it, restic not started" '[ $rc != 0 ] && grep -qF "$f" "$root/out" && [ ! -e "$root/rec" ]'
+  check "S6 missing $f: no value printed" 'no_values'
+  new_dir "e$f"; : >"$root/s.e$f/$f"
+  FAKE_MODE=ok run "$root/s.e$f" --probe
+  check "S1 empty $f: fails, names it, restic not started" '[ $rc != 0 ] && grep -qF "$f" "$root/out" && [ ! -e "$root/rec" ]'
+done
+rm -rf "$root/s.nodir"
+FAKE_MODE=ok run "$root/s.nodir" --probe
+check "S1 a missing directory fails and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+
+# S2 unparsable credentials
+creds_case() { # name, content
+  new_dir "c$1"; printf '%b' "$2" >"$root/s.c$1/s3-credentials"
+  FAKE_MODE=ok run "$root/s.c$1" --probe
+  check "S2 credentials ($1): fails, restic not started, s3-credentials named" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "s3-credentials" "$root/out"'
+  check "S6 credentials ($1): no value printed" 'no_values'
+}
+creds_case garbage "this is $SECRET not a pair\n"
+creds_case export "export AWS_ACCESS_KEY_ID=$KEYID\nexport AWS_SECRET_ACCESS_KEY=$SECRET\n"
+creds_case spaces "AWS_ACCESS_KEY_ID = $KEYID\nAWS_SECRET_ACCESS_KEY=$SECRET\n"
+creds_case unknown "AWS_ACCESS_KEY_ID=$KEYID\nAWS_SECRET_ACCESS_KEY=$SECRET\nLD_PRELOAD=$SECRET\n"
+creds_case dup "AWS_ACCESS_KEY_ID=$KEYID\nAWS_ACCESS_KEY_ID=$KEYID\nAWS_SECRET_ACCESS_KEY=$SECRET\n"
+creds_case emptyval "AWS_ACCESS_KEY_ID=\nAWS_SECRET_ACCESS_KEY=$SECRET\n"
+creds_case crlf "AWS_ACCESS_KEY_ID=$KEYID\r\nAWS_SECRET_ACCESS_KEY=$SECRET\r\n"
+creds_case nokeyid "AWS_SECRET_ACCESS_KEY=$SECRET\n"
+creds_case nosecret "AWS_ACCESS_KEY_ID=$KEYID\n"
+new_dir shell; printf 'AWS_ACCESS_KEY_ID=$(touch %s/pwned)\nAWS_SECRET_ACCESS_KEY=%s\n' "$root" "$SECRET" >"$root/s.shell/s3-credentials"
+FAKE_MODE=ok run "$root/s.shell" --probe
+check "S2 a command substitution in a value is a value, never run" '[ ! -e "$root/pwned" ] && grep -qF "key:\$(touch" "$root/rec"'
+# accepted forms: comments, blank lines, one pair of quotes, no region
+new_dir okforms; printf '# comment\n\nAWS_ACCESS_KEY_ID="%s"\nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.okforms/s3-credentials"
+FAKE_MODE=ok run "$root/s.okforms" --probe
+check "S2 control: comments, blank lines, quotes and no region parse; the quotes are stripped" '[ $rc = 0 ] && grep -qxF "key:$KEYID" "$root/rec" && grep -qxF "region:" "$root/rec"'
+
+# S3 restic fails
+new_dir fail
+FAKE_MODE=fail run "$root/s.fail" --probe
+check "S3 a failing restic fails the probe and says its exit status" '[ $rc != 0 ] && grep -qF "10" "$root/out"'
+check "S3 the message says it is restic that failed" 'grep -qi "restic" "$root/out"'
+check "S6 the failure message holds none of the values restic named" 'no_values'
+check "S3 restics own reason is still shown (the text around the values)" 'grep -qF "unable to open config file" "$root/out"'
+
+# S4 a hang
+new_dir hang
+start=$(date +%s)
+PROBE_TIMEOUT=2 FAKE_MODE=hang run "$root/s.hang" --probe
+took=$(( $(date +%s) - start ))
+check "S4 a hanging restic fails the probe, naming the timeout" '[ $rc != 0 ] && grep -qi "timed out" "$root/out"'
+check "S4 and within the timeout plus a small grace, not the 60 s of the fake" '[ $took -lt 20 ]'
+check "S6 the timeout message holds no value" 'no_values'
+
+# S7 nothing is deleted
+for sub in forget prune rewrite; do
+  FAKE_MODE=ok run "$root/s.ok" "$sub" --keep-last 1
+  check "S7 $sub is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "$sub" "$root/out"'
+done
+FAKE_MODE=ok run "$root/s.ok" --repo-x forget
+check "S7 forget anywhere among the arguments is refused" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+
+# S8 the caller's environment
+RESTIC_PASSWORD=ambientpw AWS_PROFILE=ambientprofile FAKE_MODE=ok run "$root/s.ok" --probe
+check "S8 an ambient RESTIC_PASSWORD or AWS_PROFILE does not reach restic" '[ $rc = 0 ] && grep -qxF "pwenv:" "$root/rec" && grep -qxF "profile:" "$root/rec"'
+
+# no arguments
+FAKE_MODE=ok run "$root/s.ok"
+check "no arguments: usage and a failure, restic not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qi usage "$root/out"'
+
+echo "choir-s3-restic test: $pass passed, $fail failed"
+[ "$fail" = 0 ]

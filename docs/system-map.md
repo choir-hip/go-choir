@@ -514,7 +514,9 @@ One line each; source in brackets.
 - Restore is transient: no forward event, appends refuse until repair [2].
 - One store costs about three on the host; Node B fell to 44 GiB free on
   11-22 and refused deploys and wakes [2][1]. No off-host copy of tape or
-  snapshots is confirmed (section 10) [2].
+  snapshots is confirmed (section 10) [2]. Since B1 (built, not
+  deployed) both servers carry a check that they can open a private S3
+  repository; nothing is backed up there and no restore from it has run.
 - Most deploys expedite (77% of walks), so soak floors rarely apply [1][8].
 - The dispatcher's 12 slots saturate (12/12, 33 agents due; waits to
   15m39s) [3][CH]. One host runs everything, no failover [1].

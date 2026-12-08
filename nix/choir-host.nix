@@ -146,7 +146,8 @@ in
   # choir-home.nix brings the site and seam modules with it (and does nothing
   # on a host that is not home); a host that imports this file needs no other.
   # A host that also imports choir-home.nix itself gets it once.
-  imports = [ ./choir-home.nix ];
+  # The S3 backup module is the same on every host that imports this file.
+  imports = [ ./choir-home.nix ./choir-s3-backup.nix ];
 
   options.choirHost = {
     name = lib.mkOption {

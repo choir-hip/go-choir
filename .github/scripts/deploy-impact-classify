@@ -177,6 +177,11 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> host OS only (the CI deploy gate, builtins.readFile input of nix/node-b.nix)"
       continue
       ;;
+    scripts/choir-s3-restic)
+      mark_host_os_only
+      add_explanation "$path -> host OS only (the S3 repository wrapper and probe, a builtins.readFile input of nix/choir-s3-backup.nix)"
+      continue
+      ;;
     scripts/choir-follow-home|scripts/choir-follow-command)
       mark_host_os_only
       add_explanation "$path -> host OS only (the follow program and its forced command, builtins.readFile inputs of nix/choir-host.nix)"
@@ -204,7 +209,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
-    scripts/check-*.sh|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-choir-follow-home.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
+    scripts/check-*.sh|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-choir-follow-home.sh|scripts/test-choir-s3-restic.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
@@ -404,7 +409,7 @@ for path in "${changed[@]}"; do
       mark_guest_boot_contract
       add_explanation "$path -> host OS + canonical guest image (shared Nix input)"
       ;;
-    nix/node-b.nix|nix/hardware.nix|nix/disks.nix|nix/home.nix|nix/choir-host.nix)
+    nix/node-b.nix|nix/hardware.nix|nix/disks.nix|nix/home.nix|nix/choir-host.nix|nix/choir-s3-backup.nix)
       mark_host_os_only
       add_explanation "$path -> host OS only"
       ;;

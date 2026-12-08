@@ -402,6 +402,8 @@ run bash scripts/test-node-b-site-computer-unsure.sh
 run bash scripts/test-node-b-snapshot-currency.sh
 # the witness machine's prober (station C1): fake curl; looks, the append-only record, errors never read as up or down
 run bash scripts/test-choir-witness-probe.sh
+# the S3 repository wrapper and probe (fake restic; no nix): missing files, unparsable credentials, failure, hang, success, nothing echoed, nothing deleted
+run bash scripts/test-choir-s3-restic.sh
 run bash scripts/selftest-drive-backup-sync
 # The nix evaluation checks (tag `nix`): each evaluates the flake or the guest closures, so the Linux runner of the
 # "Landing Gates" job (no nix) cannot run them under --ci. The lane's "Nix Evaluation Gates" job runs exactly these with
@@ -467,6 +469,10 @@ run python3 -I scripts/test-host-module-eval.py
 gate_tag serial
 gate_tag nix
 run python3 -I scripts/test-choir-witness-eval.py
+# restic on both servers, alike (station B1): the same S3 check unit, timer, wrapper and restic on Node B and a stand-in Node A, as home and as site; needs nix
+gate_tag nix
+gate_tag serial
+run python3 -I scripts/test-s3-backup-eval.py
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).

@@ -198,6 +198,15 @@ assert_contains "$host_module_output" "scripts/choir-follow-command -> host OS o
 follow_test_output="$(run_classifier "scripts/test-choir-follow-home.sh")"
 assert_contains "$follow_test_output" "deploy_needed=false"
 
+# The S3 repository wrapper (station B1) is read into the host system: host OS only; its tests are tooling.
+s3_output="$(run_classifier "nix/choir-s3-backup.nix" "scripts/choir-s3-restic")"
+assert_contains "$s3_output" "deploy_needed=true"
+assert_contains "$s3_output" "deploy_host_os=true"
+assert_contains "$s3_output" "deploy_active_vm_refresh=false"
+assert_contains "$s3_output" "scripts/choir-s3-restic -> host OS only"
+s3_test_output="$(run_classifier "scripts/test-choir-s3-restic.sh" "scripts/test-s3-backup-eval.py")"
+assert_contains "$s3_test_output" "deploy_needed=false"
+
 # The gate's on-host probe is operator tooling.
 ci_probe_output="$(run_classifier "scripts/node-b-ci-gate-probe")"
 assert_contains "$ci_probe_output" "deploy_needed=false"

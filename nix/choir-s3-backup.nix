@@ -1,0 +1,98 @@
+# The third place: restic on both servers, alike (station B1 of
+# docs/definitions/choir-durable-hosts-2026-12-08.md; owner, 2026-12-08: "Node A
+# should have the same configuration as Node B").
+#
+# ONE module for both servers. It is imported by nix/choir-host.nix, which Node B
+# (nix/node-b.nix) and Node A (its own configuration, by path from the go-choir
+# input) both import, so neither host can carry a copy of its own. It has no
+# option and no condition: a host that imports it has all of it, as a home and as
+# a site. Evaluated for both by scripts/test-s3-backup-eval.py.
+#
+# What it gives each server:
+#   restic on the system path;
+#   `choir-s3-restic`, the wrapper (scripts/choir-s3-restic) that loads the S3
+#     repository, the credentials and the password from the secrets directory
+#     below and runs restic against that repository, never printing a secret;
+#     it refuses forget, prune and rewrite (nothing in S3 is deleted by this
+#     module);
+#   go-choir-s3-backup-check, a oneshot on a timer that proves from THIS server
+#     that the repository opens (`restic cat config`, bounded by a timeout) and
+#     FAILS otherwise. A failed oneshot is what the host alert sweep mails
+#     (scripts/node-b-host-alerts, `systemctl list-units --failed`), where the
+#     sweep runs: today only on a home (nix/choir-home.nix). On a host that is
+#     not home the failure is seen by `systemctl --failed` and the journal only:
+#     a named residual of B1 (a site alert is station A2's).
+#
+# What it does not do: back anything up. Station B2 adds what is backed up, to
+# this module. Nor has a restore from the repository been drilled (station B3).
+# The existing nightly backup to the other server's append-only rest-server
+# (nix/node-b.nix, offHostBackup) is unchanged and independent.
+#
+# The secrets (outside git; made by the owner, the same on both servers):
+#   /var/lib/go-choir/secrets/s3-backup/{bucket,repository,s3-credentials,restic-password}
+# The format the wrapper assumes of them is written in one place, the header of
+# scripts/choir-s3-restic. They are read at run time through the unit's
+# LoadCredential; nothing of them is ever in the store. `bucket` is not read in B1.
+{ config, lib, pkgs, ... }:
+let
+  secretsDir = "/var/lib/go-choir/secrets/s3-backup";
+
+  wrapper = pkgs.writeShellScriptBin "choir-s3-restic" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep ]}
+    export CHOIR_S3_RESTIC_BIN=${pkgs.restic}/bin/restic
+    ${builtins.readFile ../scripts/choir-s3-restic}
+  '';
+  check = pkgs.writeShellScript "go-choir-s3-backup-check" ''
+    set -eu
+    export CHOIR_S3_SECRETS_DIR="$CREDENTIALS_DIRECTORY"
+    exec ${wrapper}/bin/choir-s3-restic --probe
+  '';
+in
+{
+  environment.systemPackages = [ pkgs.restic wrapper ];
+
+  systemd.services.go-choir-s3-backup-check = {
+    description = "go-choir S3 repository check (fails when this server cannot open the third place)";
+    # A deploy must not cut a check in flight, and a check is never resumed.
+    restartIfChanged = false;
+    stopIfChanged = false;
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${check}";
+      # restic is given 90 s by the wrapper (then killed 5 s later); this is the
+      # unit's own line above that.
+      TimeoutStartSec = "3min";
+      LoadCredential = [
+        "repository:${secretsDir}/repository"
+        "s3-credentials:${secretsDir}/s3-credentials"
+        "restic-password:${secretsDir}/restic-password"
+      ];
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 10;
+      MemoryMax = "512M";
+      # The off-host backup unit's hardening (nix/node-b.nix, offHostBackupUnit).
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      ProtectHome = "tmpfs";
+      ProtectSystem = "strict";
+      ProtectKernelModules = true;
+      ProtectKernelTunables = true;
+      ProtectControlGroups = true;
+    };
+  };
+
+  systemd.timers.go-choir-s3-backup-check = {
+    description = "go-choir S3 repository check, every 6 hours";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "15min";
+      OnUnitActiveSec = "6h";
+      AccuracySec = "1min";
+      # A missed check is not replayed at boot (CLAUDE.md, Restarts); the next one is current.
+      Persistent = false;
+    };
+  };
+}
