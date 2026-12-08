@@ -99,7 +99,20 @@
     prewarmAuthenticatedComputer().catch(() => {});
   }
 
+  // The proxy sets window.__choirComputerDown on the page it serves, with a
+  // notice over it, when the signed-in person's computer cannot be reached.
+  // Booting the signed-in app then would ask that computer for its bootstrap and
+  // show an error over an empty field, so the shell starts as the public page.
+  // The flag holds until a sign-in begins; the notice's retry reloads the page
+  // (the flag is not on the page the computer answers).
+  let computerDownPublicBoot = typeof window !== 'undefined' && window.__choirComputerDown === true;
+
   async function checkSession() {
+    if (computerDownPublicBoot) {
+      authState = 'signed_out';
+      currentUser = null;
+      return { authenticated: false };
+    }
     const seq = ++sessionCheckSeq;
     const isCurrentCheck = () => seq === sessionCheckSeq;
     try {
@@ -278,6 +291,7 @@
 
   async function handleAuthBegin(event) {
     const { email, type, code } = event.detail;
+    computerDownPublicBoot = false;
     passkeyError = '';
     ceremonyInProgress = true;
 

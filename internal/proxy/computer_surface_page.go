@@ -1,6 +1,12 @@
 package proxy
 
-import "net/http"
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
+)
 
 // writeComputerSurfaceResolveError answers a desktop page load whose
 // computer is starting, recovering or briefly blocked. A browser gets a
@@ -39,6 +45,10 @@ func (h *Handler) writeComputerSurfaceResolveError(w http.ResponseWriter, r *htt
 			detail = "This page will keep checking."
 		}
 	}
+	var wake *computerWakeError
+	if routeRefusalFromError(err) == nil && recoveryRefusalFromError(err) == nil && errors.As(err, &wake) {
+		message, detail = wakeNoticeWords(wake)
+	}
 	h.serveComputerNotice(w, r, computerNotice{Title: message, Detail: detail, Retry: retry})
 }
 
@@ -57,3 +67,32 @@ p{margin:0;color:var(--muted)}
 </style></head>
 <body><main><h1>%s</h1><p>%s</p></main></body></html>
 `
+
+// wakeNoticeWords is what a wake that did not finish reads as, by the state the
+// computer was in before it. The API body of this refusal ("computer_waking_failed",
+// state, cause) has no kind and no consumer needs one (no frontend code reads
+// it); the words come from the state here.
+//
+//	stopped, hibernated      "Your computer did not start."          waking it has not worked yet
+//	failed, degraded         "Your computer stopped unexpectedly."   starting it again has not worked yet
+//	booting                  "Your computer is starting."
+//	stopping                 "Your computer is shutting down."       it starts again by itself
+//	the request ended        "Your computer is starting."            the wake goes on without it
+//	anything else            "Your computer cannot be reached right now."
+func wakeNoticeWords(wake *computerWakeError) (title, detail string) {
+	keep := "This page keeps trying."
+	if errors.Is(wake.Err, context.Canceled) || errors.Is(wake.Err, context.DeadlineExceeded) {
+		return "Your computer is starting.", "This page will reload by itself."
+	}
+	switch wake.State {
+	case string(vmctl.VMStateStopped), string(vmctl.VMStateHibernated):
+		return "Your computer did not start.", "Waking it has not worked yet. " + keep
+	case string(vmctl.VMStateFailed), string(vmctl.VMStateDegraded):
+		return "Your computer stopped unexpectedly.", "Starting it again has not worked yet. " + keep
+	case string(vmctl.VMStateBooting):
+		return "Your computer is starting.", "This page will reload by itself."
+	case string(vmctl.VMStateStopping):
+		return "Your computer is shutting down.", "It starts again by itself. " + keep
+	}
+	return "Your computer cannot be reached right now.", keep
+}

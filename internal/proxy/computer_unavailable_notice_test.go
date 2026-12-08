@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -716,4 +719,139 @@ func TestSlashForAnEndedSessionIsThePublicShellForAnyComputer(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "public-front-page") || strings.Contains(w.Body.String(), "choir-computer-notice") {
 		t.Fatalf("/ with a lapsed session = %d %s", w.Code, w.Body)
 	}
+}
+
+// The public page must be BEHIND the notice, not a blank field. The shell boots
+// as the signed-in app when it sees the person's cookie, asks the computer for
+// its bootstrap, and shows "bootstrap failed" over nothing (reproduced in a
+// browser, see the change entry). The notice tells the shell, before it boots,
+// to start as the public page; and its scrim is light enough to read through.
+func TestTheNoticeTellsTheShellToBootPublicAndIsALightScrim(t *testing.T) {
+	e := noticeEnv(t)
+	e.placeOnSite("amy")
+	e.siteSays(503, siteforward.KindUnavailable, 5, false)
+	body := e.surface("amy", "/", asNavigation).Body.String()
+	flag := strings.Index(body, "window.__choirComputerDown=true")
+	if flag < 0 {
+		t.Fatalf("the notice does not tell the shell to start as the public page: %.400s", body)
+	}
+	// The permanent variant too: the shell must not boot the signed-in app.
+	e.siteSays(403, siteforward.KindForbidden, 0, false)
+	if !strings.Contains(e.surface("amy", "/", asNavigation).Body.String(), "window.__choirComputerDown=true") {
+		t.Fatal("a permanent refusal leaves the shell booting the signed-in app")
+	}
+	m := regexp.MustCompile(`#choir-computer-notice\{[^}]*background:rgba\(0,0,0,([0-9.]+)\)`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no scrim found")
+	}
+	if a, _ := strconv.ParseFloat(m[1], 64); a > 0.2 {
+		t.Fatalf("scrim alpha %v: the public page behind is not readable", a)
+	}
+}
+
+// What the notice says for a wake that did not finish (the resolve path's
+// computerWakeError, whose API body has no kind): a failed wake is not "starting
+// up". Each state of the computer before the wake reads as what it is.
+func TestTheNoticeWordsAFailedWakeByTheComputersState(t *testing.T) {
+	cases := []struct {
+		state, cause string
+		title        string
+		permanent    bool
+	}{
+		{"stopped", "the computer is not the joined, active realization after the wake", "Your computer did not start.", false},
+		{"hibernated", "the computer is not the joined, active realization after the wake", "Your computer did not start.", false},
+		{"failed", "the wake failed", "Your computer stopped unexpectedly.", false},
+		{"degraded", "the wake failed", "Your computer stopped unexpectedly.", false},
+		{"booting", "x", "Your computer is starting.", false},
+		{"stopping", "x", "Your computer is shutting down.", false},
+		{"", "computer lifecycle authority unavailable", "Your computer cannot be reached right now.", false},
+		{"stopped", "the request ended while waiting for the computer to wake", "Your computer is starting.", false},
+	}
+	h := &Handler{cfg: &Config{}}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		h.writeComputerSurfaceResolveError(w, r, &computerWakeError{ComputerID: "c", State: c.state, Cause: c.cause, Err: wakeErr(c.cause)})
+		if !strings.Contains(w.Body.String(), c.title) || strings.Contains(w.Body.String(), "starting up") && c.title != "Your computer is starting." {
+			t.Errorf("state %q cause %q: %s, want %q", c.state, c.cause, w.Body, c.title)
+		}
+	}
+}
+
+// Self-reload, with the real proxy and a cookie session: the computer is down
+// and a navigation gets the notice; the probe gets typed non-2xx answers; the
+// computer comes back and the probe gets its 2xx; the notice page's own script,
+// given exactly those statuses, calls location.reload() once and not before.
+// (Skips where node is absent; the status sequence is asserted in Go either way.)
+func TestSelfReloadWithACookieSessionFixture(t *testing.T) {
+	e := noticeEnv(t)
+	e.placeOnSite("amy")
+	e.siteSays(503, siteforward.KindUnavailable, 5, false)
+	nav := e.surface("amy", "/", asNavigation)
+	requireNoticePage(t, "down", nav, "public-front-page")
+	probe := func() int {
+		w := httptest.NewRecorder()
+		r := e.req("amy", "/api/shell/bootstrap")
+		r.Header.Set("Accept", "application/json")
+		e.h.HandleAPI(w, r)
+		return w.Code
+	}
+	var statuses []int
+	statuses = append(statuses, probe(), probe())
+	e.h.placementRouter().siteHTTP.DialContext = e.siteDial
+	e.h.placementRouter().siteHTTP.CloseIdleConnections()
+	statuses = append(statuses, probe())
+	for i, s := range statuses[:2] {
+		if noticeProbeAction(s) != probeWait {
+			t.Fatalf("look %d with the computer down = %d", i, s)
+		}
+	}
+	if noticeProbeAction(statuses[2]) != probeReload {
+		t.Fatalf("with the computer up the probe = %d, want a 2xx", statuses[2])
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH: the page's script was not run against these statuses")
+	}
+	// The script as the page carries it (the second <script> block).
+	page := nav.Body.String()
+	i := strings.LastIndex(page, "<script>")
+	j := strings.LastIndex(page, "</script>")
+	script, _ := json.Marshal(page[i+len("<script>") : j])
+	sj, _ := json.Marshal(statuses)
+	js := `const SCRIPT=` + string(script) + `;const statuses=` + string(sj) + `;
+let reloaded=0,i=0,timers=[],text='';
+const box={hidden:false,getAttribute:()=>'5',querySelector:()=>({set textContent(v){text=v}})};
+const el={addEventListener(){},hidden:true};
+const g={document:{getElementById:id=>id==='choir-computer-notice'?box:el,addEventListener(){}},location:{reload(){reloaded++},assign(){}},
+ window:{name:''},sessionStorage:(()=>{const s={};return{setItem:(k,v)=>{s[k]=String(v)},getItem:k=>k in s?s[k]:null,removeItem:k=>{delete s[k]}}})(),Date,JSON,parseInt,Math,
+ setTimeout:(f)=>timers.push(f),fetch:async()=>({status:statuses[i++],headers:{get:()=>null}})};
+new Function(...Object.keys(g),SCRIPT)(...Object.values(g));
+(async()=>{const seen=[];for(let n=0;n<10&&timers.length;n++){timers.shift()();await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));seen.push(reloaded);}console.log(JSON.stringify({seen,reloaded}));})();`
+	path := filepath.Join(t.TempDir(), "selfreload.js")
+	if err := os.WriteFile(path, []byte(js), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	var got struct {
+		Seen     []int `json:"seen"`
+		Reloaded int   `json:"reloaded"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got.Reloaded != 1 || len(got.Seen) != 3 || got.Seen[0] != 0 || got.Seen[1] != 0 || got.Seen[2] != 1 {
+		t.Fatalf("the page reloads exactly when the computer answers: %s", out)
+	}
+}
+
+func wakeErr(cause string) error {
+	if strings.Contains(cause, "request ended") {
+		return context.Canceled
+	}
+	return errors.New("boom")
 }
