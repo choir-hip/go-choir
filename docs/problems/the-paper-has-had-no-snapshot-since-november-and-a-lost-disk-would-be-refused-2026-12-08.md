@@ -163,6 +163,21 @@ one untried hop (site to home).
   and its time at 82 GiB is unmeasured; chunks already uploaded persist on the
   host, so a retried capture makes progress.
 - The site-to-home delivery of a snapshot root and chunks has not run.
+- The restore of an 82 GiB store has never been run, anywhere. Estimated:
+  write and digest about 36 MB/s plus `quick_check` about 76 MB/s, measured
+  on the Mac on a 1.3 GB store with the chunks in memory (36 s in all), which
+  is about 40 minutes at 82 GiB before the tail replay; the network between the
+  host and a guest is not in that number. The boot's deadline for it is now
+  the snapshot's size over 20 MiB/s above 30 minutes (100 minutes at 82 GiB,
+  `snapshot.RestoreDeadline`), under the host's 90 minute boot window only
+  because the guest answers `/health` 503 "replaying" with a progress that
+  advances during the restore (the host extends the window while progress
+  moves and fails a stall of 25 minutes, `VM_REPLAY_STALL_TIMEOUT=1500s`,
+  `nix/choir-home.nix`); before this the server did not listen during the
+  restore and the host's 90 minute window (20 s in the code's default) was the
+  limit. The in-place rematerialize (ten minutes) refuses a snapshot over
+  about 4.7 GiB. The drill: restore a copy of the paper's snapshot on d@e's
+  account at boot, timed, with the host's readiness probe watching.
 
 Fixes owed, in order: the host alerts when a computer's newest root is
 further from its tape head than the bound (or half of it), from tables it

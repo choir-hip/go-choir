@@ -92,7 +92,11 @@ func projectionBaseRefusalKind(watermarkSeq, targetSeq uint64) string {
 // Returns the recovery plan and whether the store was materialized; the
 // caller mints the genesis event when the plan is RecoveryGenesis. The name is
 // historical: there are no projection bases.
-func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerID, platformURL string, capability func(context.Context) (string, error), live *choirstore.Store) (recoveryplan.RecoveryPlan, bool, error) {
+func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerID, platformURL string, capability func(context.Context) (string, error), live *choirstore.Store, opts ...baseOption) (recoveryplan.RecoveryPlan, bool, error) {
+	var o baseOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	storePath = filepath.Clean(storePath)
 	storeDir := filepath.Dir(storePath)
 	computerID = strings.TrimSpace(computerID)
@@ -162,6 +166,17 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, err.Error(), 0)
 	}
 	chunks := snapshot.HTTPChunks{BaseURL: platformURL, ComputerID: computerID, Capability: capability}
+	// From here the computer's disk is being rebuilt: the scan of the tape and
+	// the install are silent for minutes to hours. The host is told it is
+	// alive (the restore gate) before either starts.
+	var restoreProgress func(snapshot.RestoreProgress)
+	if o.beginRestore != nil {
+		var end func()
+		restoreProgress, end = o.beginRestore()
+		if end != nil {
+			defer end()
+		}
+	}
 	candidates, err := snapshot.Scan(ctx, events, computerID, nil)
 	if err != nil {
 		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, err.Error(), 0)
@@ -187,7 +202,7 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: clear empty state before snapshot restore: %w", err)
 		}
 	}
-	record, err := snapshot.Install(ctx, snapshot.RestoreConfig{
+	rcfg := snapshot.RestoreConfig{
 		ComputerID: computerID, DestPath: statePath, Source: events, Chunks: chunks, Cipher: cipher,
 		MaxSequence: targetSeq,
 		// The store's partitions: emptied, then the snapshot's installed.
@@ -198,7 +213,14 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 		// itself, and the install refuses a version 2 record with no Verify). A
 		// snapshot that fails falls back to the next older one.
 		Verify: agentcore.VerifySnapshotFile,
-	}, candidates)
+		// The deadline is the snapshot's own (snapshot.RestoreDeadline), not
+		// the rest of the bootstrap's.
+		Progress: restoreProgress,
+	}
+	if o.restoreConfig != nil {
+		o.restoreConfig(&rcfg)
+	}
+	record, err := snapshot.Install(ctx, rcfg, candidates)
 	if err != nil {
 		if live != nil {
 			_ = live.Reopen(storePath)
@@ -262,4 +284,23 @@ func sweepStagingArtifacts(dir string) {
 			_ = os.RemoveAll(filepath.Join(dir, name))
 		}
 	}
+}
+
+// baseOption changes how materializeProjectionBaseIfNeeded runs.
+type baseOption func(*baseOptions)
+
+type baseOptions struct {
+	// beginRestore runs when the computer's disk is found missing, before the
+	// tape is scanned; it returns the progress sink and a function that ends it.
+	beginRestore func() (func(snapshot.RestoreProgress), func())
+	// restoreConfig adjusts the install's configuration (tests).
+	restoreConfig func(*snapshot.RestoreConfig)
+}
+
+func withRestoreGate(begin func() (func(snapshot.RestoreProgress), func())) baseOption {
+	return func(o *baseOptions) { o.beginRestore = begin }
+}
+
+func withRestoreConfig(f func(*snapshot.RestoreConfig)) baseOption {
+	return func(o *baseOptions) { o.restoreConfig = f }
 }

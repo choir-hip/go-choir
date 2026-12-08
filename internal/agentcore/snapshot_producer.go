@@ -920,7 +920,8 @@ func (rt *Runtime) snapshotDepsForRuntime() (snapshotDeps, bool) {
 				WALGrowthLimit: walLimit,
 				// The pinned WAL grows on the data volume; the stream checks this
 				// after each 64 MiB it hands over, and the capture's watchdog every
-				// minute whatever the stream is doing.
+				// minute whatever the stream is doing (the log's own bound is the
+				// watchdog's every 10 seconds).
 				FreeSpace: func() error {
 					free, err := freeBytesOnVolume(dataDir)
 					if err != nil {

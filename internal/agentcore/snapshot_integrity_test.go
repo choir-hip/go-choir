@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,4 +276,26 @@ func TestAStoreOverOneGiBCrossesTheLockBytePageAndRestoresByteIdentical(t *testi
 		t.Fatalf("quick_check = %q, %v", res, err)
 	}
 	t.Logf("quick_check alone on the restored %d-byte file: %s", ref.Record.PlaintextSize, time.Since(qc).Round(time.Millisecond))
+}
+
+// The in-place rematerialize is one ten-minute request: it refuses, before any
+// download and with the size and the estimate, a snapshot it cannot install in
+// what the request leaves; it never runs one under a scaled deadline.
+func TestInPlaceRematerializeRefusesASnapshotItsRequestCannotHold(t *testing.T) {
+	const gib = int64(1) << 30
+	if d, err := inPlaceInstallBudget(gib); err != nil || d != inPlaceInstallAllowance {
+		t.Fatalf("a 1 GiB snapshot: %s, %v", d, err)
+	}
+	_, err := inPlaceInstallBudget(82 * gib)
+	if !errors.Is(err, snapshot.ErrRestoreTooLarge) {
+		t.Fatalf("an 82 GiB snapshot: %v, want ErrRestoreTooLarge", err)
+	}
+	for _, want := range []string{"88046829568-byte", "rebuild it at boot"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q does not say %q", err, want)
+		}
+	}
+	if inPlaceInstallAllowance != 4*time.Minute {
+		t.Errorf("the allowance is %s, want the request minus the replay bound and two minutes (4m)", inPlaceInstallAllowance)
+	}
 }

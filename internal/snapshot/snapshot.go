@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +102,50 @@ const DefaultWALWatchEvery = 10 * time.Second
 // Config.MaxDuration. The read transaction is rolled back, nothing is
 // registered and no event is appended.
 var ErrTimeBudget = errors.New("snapshot: exceeded the time budget")
+
+// The restore's deadline scales with the snapshot: a fixed 30 minutes cannot
+// install an 82 GiB store, and a deadline that is too long only delays the
+// failure of a restore that has stopped (the host watches liveness separately).
+//
+//	deadline = RestoreDeadlineFloor + size / RestoreAssumedRate, at most
+//	RestoreDeadlineCeiling.
+//
+// RestoreDeadlineFloor is the boot's own budget before this change (30
+// minutes), kept for a small store. RestoreAssumedRate is 20 MiB/s: a restore
+// downloads, unseals, hashes and writes every chunk and then reads the whole
+// file once more for PRAGMA quick_check. Measured on the Mac, with the chunks
+// in memory and the machine loaded (2026-12-08, a 1.3 GB store): the write and
+// digest took 19 s and quick_check 17 s, 36 s in all, 36 MB/s. 20 MiB/s is
+// about 0.6 of that, a safety factor of 1.7 for a real network, which is not
+// measured (the capture's upload measured 213 MB/s on 2026-11-22). At that
+// rate the deadline is 30 m + 51 s for 1 GiB, 100 minutes for 82 GiB (the
+// estimate at the measured rate is 40) and 7.6 hours for 500 GiB.
+// RestoreDeadlineCeiling is 12 hours: generous, but a restore that has not
+// finished by then is stuck. It is a deadline, not a retry cap.
+const (
+	RestoreDeadlineFloor   = 30 * time.Minute
+	RestoreAssumedRate     = 20 << 20 // bytes per second
+	RestoreDeadlineCeiling = 12 * time.Hour
+)
+
+// RestoreDeadline is the time a restore of a size-byte state file may take.
+func RestoreDeadline(size int64) time.Duration {
+	if size < 0 {
+		size = 0
+	}
+	d := RestoreDeadlineFloor + time.Duration(size/RestoreAssumedRate)*time.Second
+	return min(d, RestoreDeadlineCeiling)
+}
+
+// ErrRestoreDeadline means a restore ran past RestoreDeadline (or the budget
+// RestoreConfig.Budget gave it). The staging file is removed and no state file
+// is installed; Install does not go on to an older snapshot, which would be
+// another download of the same size.
+var ErrRestoreDeadline = errors.New("snapshot: the restore ran past its deadline")
+
+// ErrRestoreTooLarge means RestoreConfig.Budget refused a snapshot before any
+// download: it cannot be installed in the time the caller has.
+var ErrRestoreTooLarge = errors.New("snapshot: too large to install in the time available")
 
 // ErrNoSnapshot means the tape holds no usable snapshot_recorded event.
 var ErrNoSnapshot = errors.New("snapshot: no snapshot on the tape")
@@ -892,6 +937,7 @@ func capture(ctx context.Context, cfg Config, dek []byte) (out captured, retErr 
 			return
 		}
 		txOpen = false
+		pinned.Store(false) // nothing pins the log after this: the watchdog has nothing to bound
 		_ = tx.Rollback()
 		out.stats.PinTime = time.Since(pinStart)
 		if cfg.WALBytes != nil {
@@ -1335,6 +1381,29 @@ type RestoreConfig struct {
 	// list of failures must not use the request the replay needs. The candidate
 	// being installed is never cut off by it.
 	CandidateBudget time.Duration
+	// Budget, when set, decides the time a snapshot of size bytes may take to
+	// install, or refuses it (ErrRestoreTooLarge) before anything is downloaded.
+	// Nil: RestoreDeadline(size). A caller with a shorter request (the in-place
+	// rematerialize) refuses what its request cannot hold.
+	Budget func(size int64) (time.Duration, error)
+	// Progress, when set, is told the phase and the bytes done at most every
+	// ProgressEvery (default 30 s) and at each phase's start; the restore also
+	// logs it, so a long restore is not mistaken for a hang.
+	Progress      func(RestoreProgress)
+	ProgressEvery time.Duration
+}
+
+// RestoreProgress is one report of a restore in progress.
+type RestoreProgress struct {
+	Phase      string // "download", "verify"
+	Done, Size int64
+}
+
+func (c RestoreConfig) report(p RestoreProgress) {
+	log.Printf("snapshot: restore %s: %d of %d bytes", p.Phase, p.Done, p.Size)
+	if c.Progress != nil {
+		c.Progress(p)
+	}
 }
 
 // Candidate is a snapshot_recorded event seen on the tape.
@@ -1381,6 +1450,9 @@ func Install(ctx context.Context, cfg RestoreConfig, candidates []Candidate) (Re
 		}
 		if ctx.Err() != nil {
 			return Record{}, ctx.Err()
+		}
+		if errors.Is(err, ErrRestoreDeadline) {
+			return Record{}, fmt.Errorf("snapshot event %s (sequence %d): %w", candidates[i].EventID, candidates[i].Sequence, err)
 		}
 		failures = append(failures, fmt.Errorf("snapshot event %s (sequence %d): %w", candidates[i].EventID, candidates[i].Sequence, err))
 	}
@@ -1473,7 +1545,15 @@ func scan(ctx context.Context, src Source, computerID string, limit int, visit f
 	}
 }
 
-func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (Record, error) {
+func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record, retErr error) {
+	var deadlineCtx context.Context
+	defer func() {
+		if retErr != nil && deadlineCtx != nil {
+			if c := context.Cause(deadlineCtx); errors.Is(c, ErrRestoreDeadline) {
+				retErr = fmt.Errorf("%w (%v)", c, retErr)
+			}
+		}
+	}()
 	envelope, err := cfg.Source.FetchPayload(ctx, cfg.ComputerID, f.Digest)
 	if err != nil {
 		return Record{}, fmt.Errorf("fetch record: %w", err)
@@ -1524,6 +1604,20 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (Record, er
 		}
 		chunkBytes = int64(record.PageSize) * int64(record.PagesPerChunk)
 	}
+
+	// The deadline is the snapshot's own: known now, before anything is
+	// downloaded. A shorter caller context still wins.
+	budget := RestoreDeadline(entry.Size)
+	if cfg.Budget != nil {
+		var err error
+		if budget, err = cfg.Budget(entry.Size); err != nil {
+			return Record{}, err
+		}
+	}
+	var stopDeadline context.CancelFunc
+	ctx, stopDeadline = context.WithTimeoutCause(ctx, budget, fmt.Errorf("%w: %s for a %d-byte snapshot", ErrRestoreDeadline, budget, entry.Size))
+	defer stopDeadline()
+	deadlineCtx = ctx
 
 	// A snapshot the host has pruned fails here, before a chunk is downloaded:
 	// the restore tries the next older one, which may be a root the host keeps.
@@ -1580,6 +1674,7 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (Record, er
 		return Record{}, errors.New("the restored pages do not match the record's page digest")
 	}
 	if cfg.Verify != nil {
+		cfg.report(RestoreProgress{Phase: "verify", Done: entry.Size, Size: entry.Size})
 		if err := cfg.Verify(ctx, record, tempPath); err != nil {
 			return Record{}, fmt.Errorf("verify: %w", err)
 		}
@@ -1689,9 +1784,19 @@ func probeChunksBatch(ctx context.Context, store ChunkStore, chunks []string) er
 // the cut, and syncs and closes w.
 func assemble(ctx context.Context, cfg RestoreConfig, dek []byte, chunks []string, size, chunkBytes int64, pageSize int, w *os.File, sum io.Writer) error {
 	var written int64
+	every := cfg.ProgressEvery
+	if every <= 0 {
+		every = 30 * time.Second
+	}
+	cfg.report(RestoreProgress{Phase: "download", Size: size})
+	lastReport := time.Now()
 	for i, digest := range chunks {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if time.Since(lastReport) >= every {
+			lastReport = time.Now()
+			cfg.report(RestoreProgress{Phase: "download", Done: written, Size: size})
 		}
 		sealed, err := cfg.Chunks.GetChunk(ctx, digest)
 		if err != nil {

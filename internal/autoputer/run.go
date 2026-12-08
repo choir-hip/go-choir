@@ -47,6 +47,25 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
+// bootstrapBudget is the time the steps of the bootstrap (credential exchange,
+// head, key delivery, base, escrow, genesis, replay) have between them.
+const bootstrapBudget = 30 * time.Minute
+
+// rearmBootstrap gives the rest of the bootstrap its own budget after a step
+// that has its own deadline took more than a quarter of the bootstrap's (the
+// install of a large snapshot): the later steps (escrow, genesis, replay) were
+// budgeted for a bootstrap that did not include it. A step that took less
+// leaves the context as it was.
+func rearmBootstrap(ctx context.Context, cancel context.CancelFunc, took time.Duration) (context.Context, context.CancelFunc) {
+	if took <= bootstrapBudget/4 {
+		return ctx, cancel
+	}
+	cancel()
+	fresh, freshCancel := context.WithTimeout(context.Background(), bootstrapBudget)
+	log.Printf("autoputer: the bootstrap's own %s budget starts again after a step of %s", bootstrapBudget, took.Round(time.Second))
+	return fresh, freshCancel
+}
+
 // replayHealthGate serves the guest /health surface while the computer event
 // tape replay is running. During replay it reports 503 ReplayInProgress with the
 // applied and durably committed sequence so the host wait-for-ready probe can
@@ -336,7 +355,7 @@ func Run() {
 		platformURL := strings.TrimSpace(os.Getenv("CHOIR_PLATFORM_URL"))
 		restartHandoffPath := strings.TrimSpace(os.Getenv("CHOIR_RESTART_CREDENTIAL_HANDOFF"))
 		recoveryHandoffPath := strings.TrimSpace(os.Getenv("CHOIR_REVOCATION_CREDENTIAL_HANDOFF"))
-		bootstrapCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		bootstrapCtx, cancel := context.WithTimeout(context.Background(), bootstrapBudget)
 		var credentials *selfdev.GuestCredentials
 		var restoredPath string
 		var err error
@@ -432,7 +451,13 @@ func Run() {
 				}
 			}
 		}
-		recoveryPlan, materialized, baseErr := materializeProjectionBaseIfNeeded(bootstrapCtx, rtCfg.StorePath, computerID, platformURL, credentials.Capability, db)
+		// The install of a snapshot has its own deadline, from the snapshot's
+		// size (snapshot.RestoreDeadline), so it runs on a context that does
+		// not carry the bootstrap's 30 minutes; whatever it takes, the steps
+		// after it get a fresh budget (rearmBootstrap).
+		restoreStarted := time.Now()
+		recoveryPlan, materialized, baseErr := materializeProjectionBaseIfNeeded(context.WithoutCancel(bootstrapCtx), rtCfg.StorePath, computerID, platformURL, credentials.Capability, db, withRestoreGate(beginRestoreGate(s)))
+		bootstrapCtx, cancel = rearmBootstrap(bootstrapCtx, cancel, time.Since(restoreStarted))
 		if baseErr != nil {
 			cancel()
 			// Typed refusal surface: the planner refused to proceed. The host

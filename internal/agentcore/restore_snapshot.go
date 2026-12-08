@@ -162,6 +162,7 @@ func (rt *Runtime) openStagedStore(ctx context.Context, tape restoreTape, stagin
 		// candidate the host pruned costs a record fetch and a probe that stops
 		// at the first missing chunk (8 concurrent HEADs), not a download.
 		CandidateBudget: restoreCandidateBudget,
+		Budget:          inPlaceInstallBudget,
 		Verify:          VerifySnapshotFile,
 		// The staged workspace's partitions: the flip moves them with it.
 		PartitionDir: choirstore.TelemetryPartitionDir(marker),
@@ -382,4 +383,27 @@ func quickCheckSnapshot(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("unsealed snapshot fails quick_check (the store was corrupt when it was captured): %s", result)
 	}
 	return nil
+}
+
+// inPlaceInstallAllowance is the time a snapshot may take to install inside
+// the ten-minute rematerialize request: what is left after the replay bound
+// (snapshotReplayBound, four minutes) and two minutes for the witness, the
+// flip and margin.
+const inPlaceInstallAllowance = restoreRequestBudget - snapshotReplayBound - 2*time.Minute
+
+// inPlaceInstallBudget is the rematerialize's choice for a large store: it
+// REFUSES, before anything is downloaded, a snapshot that cannot be installed
+// in the allowance at snapshot.RestoreAssumedRate, rather than running it
+// under a scaled deadline. The request is one blocking ten-minute call whose
+// staged workspace the flip replaces; a restore that outlasts it would be cut
+// off mid-install with the request already abandoned. The refusal names the
+// size and the estimate; the rebuild of a store this size is the boot's (a
+// lost disk), whose restore has a deadline scaled to the snapshot and a
+// liveness gate for the host.
+func inPlaceInstallBudget(size int64) (time.Duration, error) {
+	estimate := time.Duration(size/snapshot.RestoreAssumedRate) * time.Second
+	if estimate > inPlaceInstallAllowance {
+		return 0, fmt.Errorf("%w: a %d-byte snapshot needs an estimated %s to install (at %d MiB/s), the in-place rematerialize request leaves %s; rebuild it at boot", snapshot.ErrRestoreTooLarge, size, estimate.Round(time.Second), snapshot.RestoreAssumedRate>>20, inPlaceInstallAllowance)
+	}
+	return inPlaceInstallAllowance, nil
 }

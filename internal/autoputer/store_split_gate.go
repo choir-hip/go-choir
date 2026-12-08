@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	"github.com/yusefmosiah/go-choir/internal/store"
 )
 
@@ -39,10 +40,11 @@ var splitGateTickEvery = 5 * time.Second
 
 // splitGate holds the guest listen address while the split runs.
 type splitGate struct {
-	tcp  *net.TCPListener
-	srv  *http.Server
-	rows atomic.Uint64
-	tick atomic.Uint64
+	tcp   *net.TCPListener
+	phase string
+	srv   *http.Server
+	rows  atomic.Uint64
+	tick  atomic.Uint64
 
 	handedOff atomic.Bool
 	served    chan struct{}
@@ -54,8 +56,13 @@ type splitGate struct {
 	stopped bool
 }
 
-// startSplitGate binds addr and serves the gate on it.
+// startSplitGate binds addr and serves the gate on it for the store split.
 func startSplitGate(addr string) (*splitGate, error) {
+	return startGate(addr, "store_header_body_split")
+}
+
+// startGate binds addr and serves the gate on it, naming phase in its answers.
+func startGate(addr, phase string) (*splitGate, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
@@ -65,11 +72,11 @@ func startSplitGate(addr string) (*splitGate, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("split gate: %s is not a TCP listener", addr)
 	}
-	g := &splitGate{tcp: tcp, served: make(chan struct{}), stopTick: make(chan struct{})}
+	g := &splitGate{tcp: tcp, phase: phase, served: make(chan struct{}), stopTick: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", g.serveHealth)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeSplitGateJSON(w, map[string]any{"status": "migrating", "phase": "store_header_body_split"})
+		writeSplitGateJSON(w, map[string]any{"status": "migrating", "phase": g.phase})
 	})
 	g.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	// One response per connection: nothing the gate served outlives it.
@@ -134,7 +141,7 @@ func (g *splitGate) serveHealth(w http.ResponseWriter, r *http.Request) {
 		"sequence":           0,
 		"committed_sequence": 0,
 		"progress":           g.progress(),
-		"phase":              "store_header_body_split",
+		"phase":              g.phase,
 	})
 }
 
@@ -251,5 +258,31 @@ func splitFinalizeHandler(storePath string) http.HandlerFunc {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"removed": freed > 0, "freed_bytes": freed})
+	}
+}
+
+// restoreGatePhase names the restore in the gate's answers.
+const restoreGatePhase = "snapshot_restore"
+
+// beginRestoreGate holds the guest listen address while the computer's disk is
+// rebuilt from a snapshot, as the split does for its migration: the host reads
+// 503 "replaying" with a progress that advances (a tick every few seconds and
+// the MiB restored), so a restore of an 82 GiB store, which the host's 90
+// minute boot window and 25 minute stall window would otherwise kill at its
+// first silent hour (connection refused: the server is not listening during
+// bootstrap), is alive to it. The gate keeps ticking until the server takes
+// its socket at Start (the steps between are bounded by the bootstrap budget).
+// It returns the progress sink and the function that ends the use of the gate;
+// when the address cannot be bound the restore runs without one, as the split
+// does.
+func beginRestoreGate(s *server.Server) func() (func(snapshot.RestoreProgress), func()) {
+	return func() (func(snapshot.RestoreProgress), func()) {
+		gate, err := startGate(s.ListenAddress(), restoreGatePhase)
+		if err != nil {
+			log.Printf("autoputer: restore gate: %v (the restore runs without one)", err)
+			return nil, nil
+		}
+		s.SetListenerSource(gate.handoff)
+		return func(p snapshot.RestoreProgress) { gate.setRows(uint64(p.Done >> 20)) }, nil
 	}
 }
