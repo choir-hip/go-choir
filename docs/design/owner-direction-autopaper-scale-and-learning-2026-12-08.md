@@ -1,0 +1,143 @@
+# The owner's direction: Autopaper at scale, the protocol between computers, and what the paper learns (2026-12-08)
+
+Standing: governing | kind: wanted | settled-by: designs the owner accepts for Autopaper's data architecture, the desk protocol across computers and the learning plan; drafts are docs/design/autopaper-data-architecture-2026-12-08.md, docs/design/desk-protocol-across-computers-2026-12-08.md and docs/design/learning-paper-edition-radio-2026-12-08.md
+
+The owner's words of 2026-12-08, in the order given, each with the lead's
+reading. The words are the authority; a reading is the lead's and may be
+wrong. The same day's rulings on hosts are in
+[owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md](owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md).
+
+## Autopaper is its own system, designed for a million times today's scale
+
+The owner, 2026-12-08: "I want to note cognitively the importance of this
+work right now, that improving the data architecture of the auto paper is
+essential. Now, I've kind of been making a mistake, we could call it an
+intentional mistake, to try to keep auto paper relatively similar
+structurally to the user VMs. And it's not true at all, right? It should be
+designed specifically, but that was just because I wanted to build a kind of
+arbitrary or flexible system. And auto paper is like the test of autoputer
+in that sense. But now that we're thinking about it, really, we've long had
+the intention to scale up auto paper, not just 10x, but like 1,000,000x over
+time, right? This is meant to be this global OSINT system for the people.
+And auto radio is like free access for everyone running on models on their
+device. And then if you want to contribute your voice, give your own take,
+then you could publish. And I think strategically I want to bundle
+publishing with having your VM in the cloud, just so that everyone's on the
+same tier. And then, of course, we can let people run VMs on their own Macs,
+and that can be a way to, like, you can get credits. So however much it
+costs, you can then basically have more token compute credits if you're
+running your VM on your own desktop rather than on our infrastructure. And
+of course, we'll still be synchronizing a state on our platform so that if
+the user's desktop goes down, we can still serve them as well. And then they
+have backup, they have durability, they have access from other devices like
+their phone. And they can use their phone to drive computer use, right? They
+can do computer use on their local device and have a residential IP."
+
+Earlier the same day, on the paper's 82 GiB store: "shouldn't the paper VM
+be slim, and then most of the data just goes into Postgres eventually, and
+then we have the tape as cold storage, and then we just have a recent
+segment of the tape." On captured data: "put all the captured data in ...
+S3"; then, on learning the captures are already outside the VM: "we don't
+need to rush about moving the capture data to S3 then." On restoring the
+paper's store: "restore doesn't need to work at 82 gigabytes ... the current
+situation is something that we can just deal with as a special case, as we
+then create a permanent, durable solution where we're never needing to
+restore 82 gigabytes."
+
+The lead's reading:
+
+- Autopaper is not a user's computer with more data. It is the platform's
+  own data system and is designed as one, for growth of six orders of
+  magnitude. Keeping it shaped like a user's computer was a deliberate test
+  of the general system; that test has given its answer.
+- Autoradio is the free tier: models on the listener's device.
+- Publishing comes with a computer in the cloud; everyone who publishes is
+  on that one tier.
+- A person may run their computer on their own desktop and earn credits
+  toward model use for doing so. The platform still keeps their state in
+  sync, so it can serve them when the desktop is off, from any device.
+- A phone can drive computer use on the person's own desktop, which has a
+  residential address.
+
+Later the same day, on how the paper scales: "perhaps scaling should be done
+with multiple vms and the right protocol for desk-to-desk comms across vms.
+this is how users agents would interact as well".
+
+The lead's reading: the paper grows by adding computers, not by becoming a
+different kind of system. What is missing is one protocol by which a desk in
+one computer talks to a desk in another. The same protocol carries the
+paper's own newsrooms and people's agents talking to each other and to the
+paper, so it is designed once, for strangers as well as for our own
+computers.
+
+On the protocol and on learning, the same day: "the precommitment records
+protocol is of course correct. philosophically it includes other terms like
+psa and now 'four stroke learning engine'. every message must be a learning
+signal". And: "the paper itself needs an upgrade on its learning process...
+do we have docs for a plan for this? and user edition and autoradio desk
+learning needs to improve as well".
+
+The lead's reading: the protocol between computers is the precommitment
+record, not a new thing. Every message that crosses is a forecast that some
+outcome later settles, so no message is only traffic. The paper's learning,
+the listener's edition and the Autoradio desk each need a plan to run all
+four strokes.
+
+On what the paper learns: "for the paper, the goal is to learn do-say scores
+for entities and sources. thats basically the 'trust' which gets learned for
+everything. indeed, the point is to learn trust. thats 4 stroke learning
+theory".
+
+The lead's reading: the paper's product of learning is a do-say score for
+each entity and each source: how far what it says matches what then happens
+or what it then does. That score is the trust stroke. Forecast, outcome and
+lesson exist to produce it. The same holds for every other actor: a desk, a
+publisher, another computer.
+
+On prediction and the root: "likewise, we should learn to predict what news
+is coming next, which stories will be prominent. this type of stuff is owned
+by the autopaper root texture, right? well, what does root texture mean with
+multiple autopaper vms?"
+
+Open question, the owner's, to be answered by the design: what the root
+Texture is when the paper is several computers.
+
+On scoring prominence: "the paper chooses the front page, but not randomly.
+we must beat the market for news front pages. and that means tracking the
+worlds events. so we can absolutely use the corpus ('the front page' is a
+filter on the corpus) to score prominence."
+
+The lead's reading: the corpus is the teacher for prominence. The world's
+front pages are in it, or must be. The paper forecasts which stories will be
+prominent; the corpus later shows what the world's front pages carried. The
+goal is to beat that market: to have the story first and to rank it right.
+The paper's own front page is a filter over the same corpus, so it is scored
+by the same measure as everyone else's.
+
+Correcting the lead, who had raised "chasing the herd" as a risk: "what i
+mean is, of course we are measuring things over time. the autopaper front
+page is a commitment to cover the world's key events. the reason its all
+osint is its all stuff that is common knowledge. if we show wacky or boring
+stories on the front page why are we even doing it? so, we arent chasing the
+herd (other sources), we are following what is heard around the world. as we
+scale up we will be capturing more and more of the osint universe, but the
+key is that everything has multiple sources covering it"; "i think youre
+trying to solve for a bias which isnt there".
+
+The lead's reading: the front page is a commitment to cover the world's key
+events, and a key event is one many sources cover. Agreement with what the
+world's sources carry is the goal, not a bias to correct. The measures are
+coverage of what is heard around the world, and how early, tracked over
+time. No term in the score penalises agreement.
+
+On attribution: "many of our current sources are themselves aggregators";
+"indeed, we actually need to do a better job of extracting sources from
+sources"; and, when the lead filed that as a later tactical item: "well, it
+actually isnt. its key for attribution and trust learning"; "and for
+structuring the object graph".
+
+The lead's reading: attribution is structure. The chain from a capture to
+its original publisher, to the entity quoted and to the document cited is
+the edges of the Autopaper object graph. Do-say scores sit on source and
+entity nodes, and a settled claim moves the originator's score, never the
+relay's.
