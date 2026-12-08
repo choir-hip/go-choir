@@ -76,7 +76,7 @@ const (
 	// the snapshot due here fails for a third as long again (it retries every
 	// tick). Not half: each of the paper's snapshots writes about 25 GB of new
 	// chunks to the host, and at half it would take two a day.
-	snapshotDefaultTailEvents = recoveryplan.MaxRecoveryTailEvents / 4 * 3
+	snapshotDefaultTailEvents = recoveryplan.SnapshotDueTailEvents
 	// The capture is bounded as a whole: the page stream (which pins the WAL)
 	// and the uploads; past this the attempt aborts with a logged reason and
 	// the next attempt waits out its backoff. The WAL growth bound and the

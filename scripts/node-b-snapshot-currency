@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Snapshot currency alert. Every minute the go-choir-snapshot-currency timer runs
+# this oneshot. It reads corpusd's /health, whose snapshots_overdue and
+# snapshots_unrecoverable are (cached 30 s) counts of live computers whose newest
+# snapshot root trails their tape head: overdue is a tail past
+# recoveryplan.SnapshotOverdueTailEvents (the producer is failing, not merely
+# late), unrecoverable is a tail past the bound a lost-disk rebuild refuses
+# (recoveryplan.MaxRecoveryTailEvents). Both zero: exit 0, which also resets the
+# unit if it had failed. Either above zero: it names every such computer in log
+# lines (priority err), read from corpusd's own list, and EXITS NONZERO, so the
+# unit ends failed and the host alert sweep (scripts/node-b-host-alerts) mails the
+# owner through the path it already has. No mail code lives here.
+#
+# Why a snapshot is missing is not here: the guest logs it in its console only and
+# has no channel to the host for it (docs/changes/2026-12-08-snapshot-currency-alarm.md).
+# The names say which computer to read the console of.
+#
+# Three answers are told apart, and the last result is kept in
+# $STATE_DIRECTORY/last (0 ok, 1 failing) so that none of them flaps the unit:
+#   corpusd unreachable (no answer): the unit keeps its previous result and says so;
+#     corpusd's own unit is what the sweep reports then, and a restart during a
+#     deploy must neither mail nor clear an alert.
+#   a 200 answer without the counts or that cannot be parsed: FAILS the unit
+#     (corpusd leaves the counts out when its query fails; a quiet pass would be
+#     the defect this unit exists for).
+#   counts: both zero is success, either above zero is failure.
+# Tests: scripts/test-node-b-snapshot-currency.sh
+set -u
+corpusd="${CORPUSD_URL:-http://127.0.0.1:8086}"
+state_dir="${STATE_DIRECTORY:-/var/lib/go-choir/snapshot-currency}"
+state="$state_dir/last"
+mkdir -p "$state_dir" 2>/dev/null
+auth=()
+if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/choir-internal-token.header" ]; then
+  auth=(-H "@${CREDENTIALS_DIRECTORY}/choir-internal-token.header")
+fi
+record() { printf '%s\n' "$1" >"$state" 2>/dev/null; }
+
+health="$(curl -fsS -m 10 "$corpusd/health" 2>/dev/null)" || {
+  prev="$(cat "$state" 2>/dev/null || echo 0)"
+  echo "<4>snapshot-currency: corpusd is unreachable; this unit keeps its previous result ($prev). corpusd's own unit is what the sweep reports now"
+  [ "$prev" = "1" ] && exit 1
+  exit 0
+}
+overdue="$(printf '%s' "$health" | jq -r 'if (.snapshots_overdue|type)=="number" then .snapshots_overdue else "" end' 2>/dev/null)" || overdue=""
+unrecoverable="$(printf '%s' "$health" | jq -r 'if (.snapshots_unrecoverable|type)=="number" then .snapshots_unrecoverable else "" end' 2>/dev/null)" || unrecoverable=""
+case "$overdue$unrecoverable" in
+  ''|*[!0-9]*)
+    echo "<3>SNAPSHOT-CURRENCY: corpusd answered its health and the answer cannot parse as the snapshot counts (its query may have failed); failing so this is seen"
+    record 1
+    exit 1 ;;
+esac
+case "$overdue" in ''|*[!0-9]*) overdue=-1 ;; esac
+case "$unrecoverable" in ''|*[!0-9]*) unrecoverable=-1 ;; esac
+if [ "$overdue" -eq 0 ] && [ "$unrecoverable" -eq 0 ]; then
+  record 0
+  exit 0
+fi
+
+record 1
+echo "<3>SNAPSHOT-CURRENCY: $overdue computer(s) overdue, $unrecoverable past the bound a lost-disk rebuild would be refused at (docs/problems/the-paper-has-had-no-snapshot-since-november-and-a-lost-disk-would-be-refused-2026-12-08.md: read the guest's console for the snapshot refusal)"
+rows="$(curl -fsS -m 10 -H 'X-Internal-Caller: true' "${auth[@]}" "$corpusd/internal/platform/snapshots/currency" 2>/dev/null \
+  | jq -r '.computers[]? | "computer=\(.computer_id) head=\(.head_sequence) snapshot_head=\(.snapshot_head_sequence) tail=\(.tail_events) snapshot_age_days=\(if .snapshot_age_seconds == null then "none" else (.snapshot_age_seconds / 86400 | floor) end) state=\(if .unrecoverable then "unrecoverable" else "overdue" end)"' 2>/dev/null)" || rows=""
+if [ -z "$rows" ]; then
+  echo "<3>SNAPSHOT-CURRENCY: the names cannot be read (corpusd's snapshot list did not answer); the counts above stand"
+else
+  printf '%s\n' "$rows" | while IFS= read -r line; do echo "<3>SNAPSHOT-CURRENCY: $line"; done
+fi
+exit 1

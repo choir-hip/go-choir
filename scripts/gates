@@ -398,6 +398,8 @@ run bash scripts/test-node-b-host-alerts.sh
 run bash scripts/test-node-b-cold-move-stuck.sh
 # the site-computer alert unit: a computer on a site neither up nor proven down fails a oneshot the same way
 run bash scripts/test-node-b-site-computer-unsure.sh
+# the snapshot currency alert unit: an overdue or unrecoverable snapshot fails a oneshot so the sweep mails it
+run bash scripts/test-node-b-snapshot-currency.sh
 run bash scripts/selftest-drive-backup-sync
 # The nix evaluation checks (tag `nix`): each evaluates the flake or the guest closures, so the Linux runner of the
 # "Landing Gates" job (no nix) cannot run them under --ci. The lane's "Nix Evaluation Gates" job runs exactly these with

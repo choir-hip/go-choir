@@ -43,6 +43,13 @@ type Service struct {
 	// askRefreshHook runs where the keyword half starts (tests).
 	askRefreshHook func()
 
+	// snapshotCurrency* cache the snapshot currency answer for a short age
+	// (snapshot_currency.go); the clock is a test seam.
+	snapshotCurrencyMu    sync.Mutex
+	snapshotCurrencyAt    time.Time
+	snapshotCurrencyLast  SnapshotCurrencyReport
+	snapshotCurrencyClock func() time.Time
+
 	artifactsRoot string
 	signingKey    *SigningKey
 	writeMu       sync.Mutex

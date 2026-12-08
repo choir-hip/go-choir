@@ -121,4 +121,5 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/platform/artifact-gc/tape", h.HandleTapeSweep)
 	s.HandleFunc("/internal/platform/artifact-gc/tape/extra-refs", h.HandleTapeExtraRefs)
 	s.HandleFunc("/internal/platform/vectors/import", h.HandleVectorImport)
+	s.HandleFunc(SnapshotCurrencyPath, h.HandleSnapshotCurrency)
 }

@@ -106,6 +106,7 @@ HOME_ONLY = sorted([
     "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck", "go-choir-site-computer-unsure",
     "go-choir-paper-liveness-probe", "go-choir-growth-meter", "go-choir-disk-forecast",
     "go-choir-memory-meter", "go-choir-home-ingress",
+    "go-choir-snapshot-currency",
 ])
 BACKUP = ["go-choir-offhost-backup", "go-choir-offhost-backup-verify", "go-choir-offhost-backup-prune", "go-choir-offhost-backup-freshness"]
 

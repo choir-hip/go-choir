@@ -21,6 +21,18 @@ var ErrBaseRefused = errors.New("projection base refused")
 // only. Restate it when the paper's own rate is measured.
 const MaxRecoveryTailEvents uint64 = 720000
 
+// SnapshotDueTailEvents is the tail at which a computer's guest takes a
+// snapshot: three quarters of the bound (a tail reaches the bound only if the
+// snapshot due here fails for a third as long again). The guest's producer and
+// the host's currency alarm read the same constant.
+const SnapshotDueTailEvents = MaxRecoveryTailEvents / 4 * 3
+
+// SnapshotOverdueTailEvents is the tail past which the host calls a snapshot
+// overdue: seven eighths of the bound, 630,000. Past due, a producer that is
+// merely between attempts (its backoff ceiling adds about 65,000 events) is
+// still under it; a producer that is failing crosses it and then the bound.
+const SnapshotOverdueTailEvents = MaxRecoveryTailEvents / 8 * 7
+
 // RecoveryAction is the boot/refresh/rematerialize decision for one retained
 // store, advertised watermark, and frozen target head.
 type RecoveryAction int

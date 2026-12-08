@@ -64,6 +64,7 @@ HOME_ONLY = sorted([
     "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck", "go-choir-site-computer-unsure",
     "go-choir-paper-liveness-probe", "go-choir-growth-meter", "go-choir-disk-forecast",
     "go-choir-memory-meter", "go-choir-home-ingress",
+    "go-choir-snapshot-currency",
 ])
 assert len(HOME_ONLY) == 27
 # What a home must say. Every leaf here is an option with no default.

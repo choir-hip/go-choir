@@ -2025,6 +2025,44 @@ in
     };
   };
 
+  # A computer whose newest snapshot trails its tape (a lost-disk rebuild refuses
+  # a base too far behind) pages the same way: this oneshot reads corpusd's health
+  # every minute and FAILS while any live computer's snapshot is overdue or past
+  # the rebuild's bound, naming the computers in its log; the host alert sweep
+  # mails a failed unit. No mail code.
+  # scripts/node-b-snapshot-currency; tests: scripts/test-node-b-snapshot-currency.sh.
+  systemd.services.go-choir-snapshot-currency = {
+    description = "go-choir snapshot currency check (fails while a computer's newest snapshot is overdue)";
+    after = [ "go-choir-corpusd.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 1;
+      MemoryMax = "64M";
+      TimeoutStartSec = "30s";
+      # the last result, so an unreachable corpusd does not flap the unit
+      StateDirectory = "go-choir-snapshot-currency";
+      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
+      ExecStart = pkgs.writeShellScript "go-choir-snapshot-currency" ''
+        export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.jq ]}:$PATH"
+        ${builtins.readFile ../scripts/node-b-snapshot-currency}
+      '';
+    };
+  };
+
+  systemd.timers.go-choir-snapshot-currency = {
+    description = "go-choir snapshot currency check every minute";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "4min";
+      OnUnitActiveSec = "1min";
+      AccuracySec = "10s";
+      # a missed check is not replayed; the next one sees the same state
+      Persistent = false;
+    };
+  };
+
   systemd.timers.go-choir-host-alerts = {
     description = "go-choir host alerts sweep every 5 minutes";
     wantedBy = [ "timers.target" ];

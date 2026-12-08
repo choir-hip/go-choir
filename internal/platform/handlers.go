@@ -83,6 +83,13 @@ type healthResponse struct {
 	// Packages is the Library's base-parent store and its shallow flag
 	// (S2, docs/design/library-package-propagation-2026-10-26.md 3.2).
 	Packages *PackageBaseStatus `json:"packages,omitempty"`
+	// SnapshotsOverdue and SnapshotsUnrecoverable count live computers whose
+	// newest snapshot root trails the tape head by more than the overdue
+	// threshold and by more than the rebuild's refusal bound
+	// (snapshot_currency.go). Left out when the query fails, so the alarm unit
+	// fails instead of reading a quiet zero. Cached for 30 s.
+	SnapshotsOverdue       *int `json:"snapshots_overdue,omitempty"`
+	SnapshotsUnrecoverable *int `json:"snapshots_unrecoverable,omitempty"`
 }
 
 type apiError struct {
@@ -159,6 +166,13 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	if h != nil && h.service != nil && h.service.store != nil {
 		fence := h.service.store.placementFenceHealth(r.Context())
 		resp.PlacementFence = &fence
+	}
+	if h != nil && h.service != nil && h.service.store != nil {
+		if report, err := h.service.SnapshotCurrency(r.Context()); err != nil {
+			log.Printf("corpusd: health: %v", err)
+		} else {
+			resp.SnapshotsOverdue, resp.SnapshotsUnrecoverable = &report.Overdue, &report.Unrecoverable
+		}
 	}
 	if h != nil && h.packageBaseStatus != nil {
 		status := *h.packageBaseStatus

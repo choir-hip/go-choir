@@ -43,6 +43,7 @@ unit go-choir-pkgmirror
 unit go-choir-postgresql-roles
 unit go-choir-proxy
 unit go-choir-site-computer-unsure
+unit go-choir-snapshot-currency
 unit go-choir-tunnel-fence
 unit go-choir-tunnel-key
 unit go-choir-tunnel-peer
