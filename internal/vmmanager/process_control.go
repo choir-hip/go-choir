@@ -85,6 +85,7 @@ func (m *Manager) ReapUnmanagedVM(vmID string) error {
 	for {
 		pids := firecrackerPIDsForVM(vmID)
 		if len(pids) == 0 {
+			m.removeServiceSecretsDiskIfService(vmID) // W2: a reaped service leaves no disk
 			return nil
 		}
 		if time.Now().After(deadline) {

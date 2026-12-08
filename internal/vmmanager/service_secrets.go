@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -76,6 +77,10 @@ func (m *Manager) openServiceSecrets(service string, names []string) (srcs []sec
 			srcs = nil
 		}
 	}()
+	names = uniqueSecretNames(names)
+	if len(names) == 0 {
+		return nil, secretMissing(service, "-", "no secret is named")
+	}
 	// every name is checked before any file is touched
 	for _, n := range names {
 		if !sc.ValidSecretName(n) {
@@ -85,11 +90,18 @@ func (m *Manager) openServiceSecrets(service string, names []string) (srcs []sec
 	if !sc.ServiceNameRE.MatchString(service) {
 		return nil, secretMissing(service, "-", "service name is not valid")
 	}
-	base, e := syscall.Open(m.serviceSecretsBase(), syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	base, e := syscall.Open(m.serviceSecretsBase(), syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, secretMissing(service, names[0], "the site's secrets directory cannot be opened ("+errnoText(e)+")")
 	}
 	defer syscall.Close(base)
+	var bst syscall.Stat_t
+	if e := syscall.Fstat(base, &bst); e != nil {
+		return nil, secretMissing(service, names[0], "the site's secrets directory cannot be read ("+errnoText(e)+")")
+	}
+	if int(bst.Uid) != m.serviceSecretsOwnerUID || uint32(bst.Mode)&0o077 != 0 {
+		return nil, secretMissing(service, names[0], "the site's secrets directory is not root's or is accessible to a group or others")
+	}
 	dfd, e := openatDir(base, service)
 	if e != nil {
 		return nil, secretMissing(service, names[0], "the service's secrets directory cannot be opened ("+errnoText(e)+")")
@@ -134,6 +146,21 @@ func (m *Manager) openServiceSecrets(service string, names []string) (srcs []sec
 	return srcs, nil
 }
 
+// uniqueSecretNames is the names sorted, each once: a name repeated is one
+// file on the disk, never a failed image.
+func uniqueSecretNames(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	j := 0
+	for i, n := range out {
+		if i == 0 || n != out[j-1] {
+			out[j] = n
+			j++
+		}
+	}
+	return out[:j]
+}
+
 func openatDir(dirfd int, name string) (int, error) {
 	return unix.Openat(dirfd, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 }
@@ -173,12 +200,38 @@ func (m *Manager) refreshServiceSecretsDisk(svc ServiceConfig) error {
 	if len(svc.Secrets) == 0 {
 		return nil
 	}
-	if _, err := m.buildServiceSecretsDisk(vmID, svc.Name, svc.Secrets); err != nil {
+	if _, err := m.buildServiceSecretsDisk(vmID, svc.Name, uniqueSecretNames(svc.Secrets)); err != nil {
 		m.removeServiceSecretsDisk(vmID)
 		if sc.CodeOf(err) != "" {
 			return err
 		}
 		return sc.Refuse(sc.CodeImageCreateFailed, "secrets disk for service %s: %v", svc.Name, err)
+	}
+	// The disk is bound to THIS boot: a sidecar names the boot epoch and the
+	// names (never a value), and BootVM refuses a disk built for another.
+	if err := writeFileAtomic(m.serviceSecretsStampPath(vmID), []byte(secretsStamp(svc)), 0o600); err != nil {
+		m.removeServiceSecretsDisk(vmID)
+		return sc.Refuse(sc.CodeImageCreateFailed, "secrets disk stamp for service %s: %v", svc.Name, err)
+	}
+	return nil
+}
+
+func (m *Manager) serviceSecretsStampPath(vmID string) string {
+	return filepath.Join(m.vmStateDir(vmID), serviceSecretsImageName+".boot")
+}
+
+func secretsStamp(svc ServiceConfig) string {
+	return fmt.Sprintf("%d %s\n", svc.BootEpoch, strings.Join(uniqueSecretNames(svc.Secrets), ","))
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
 	}
 	return nil
 }
@@ -283,13 +336,17 @@ func (m *Manager) requireServiceSecretsDisk(svc ServiceConfig) error {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != serviceSecretsImageMiB<<20 {
 		return fmt.Errorf("the secrets disk is missing or not the expected file (the image step comes first)")
 	}
+	stamp, err := os.ReadFile(m.serviceSecretsStampPath(vmIDOfService(svc)))
+	if err != nil || string(stamp) != secretsStamp(svc) {
+		return fmt.Errorf("the secrets disk was not built for this boot (boot epoch or names differ)")
+	}
 	return nil
 }
 
 // removeServiceSecretsDisk removes the disk and the jail's copy of it. A
 // removal that fails is logged and never read as success of anything.
 func (m *Manager) removeServiceSecretsDisk(vmID string) {
-	paths := []string{m.serviceSecretsImagePath(vmID)}
+	paths := []string{m.serviceSecretsImagePath(vmID), m.serviceSecretsStampPath(vmID)}
 	if validJailerID(vmID) {
 		paths = append(paths, filepath.Join(m.jailRoot(vmID), serviceSecretsImageName))
 	}
@@ -305,10 +362,58 @@ func (m *Manager) removeServiceSecretsDisk(vmID string) {
 func (m *Manager) RemoveServiceSecretsDisk(vmID string) {
 	unlock := m.lockVMOperation(vmID)
 	defer unlock()
+	m.removeServiceSecretsDiskIfService(vmID)
+}
+
+// removeServiceSecretsDiskIfDown removes the disk only when no process of the
+// service is alive AND that is proven: an error reading the process table, or a
+// live process, leaves it (a running service's disk is never taken away).
+func (m *Manager) removeServiceSecretsDiskIfDown(vmID string) {
+	alive, err := m.serviceAlive(vmID)
+	if err != nil {
+		log.Printf("vmmanager: the secrets disk of %s is kept: cannot prove it down: %v", vmID, err)
+		return
+	}
+	if alive {
+		return
+	}
 	m.removeServiceSecretsDisk(vmID)
+}
+
+// removeServiceSecretsDiskIfService is removeServiceSecretsDiskIfDown for a VM
+// id that may be a computer's: only a service has a secrets disk.
+func (m *Manager) removeServiceSecretsDiskIfService(vmID string) {
+	if m.vmIsService(vmID) {
+		m.removeServiceSecretsDiskIfDown(vmID)
+	}
 }
 
 func execMkfs(bin string, args ...string) (string, error) {
 	out, err := exec.Command(bin, args...).CombinedOutput()
 	return string(out), err
+}
+
+// placePrivateCopy copies src to dst created 0400 and never wider (the secrets
+// disk in the jail: no instant at 0444, never the shared copy).
+func placePrivateCopy(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", src)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o400)
+	if err != nil {
+		return err
+	}
+	if err := cloneFile(out, in); err != nil {
+		if _, err := io.Copy(out, in); err != nil {
+			_ = out.Close()
+			return err
+		}
+	}
+	return out.Close()
 }

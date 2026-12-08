@@ -274,6 +274,9 @@ mnt = [m for m in g1["mounts"] if m["where"] == "/run/choir-secrets"]
 check("E12 choirService.secrets mounts the CHOIR_SVCSEC label read-only, nodev,nosuid,noexec, at /run/choir-secrets, mode 0700",
       len(mnt) == 1 and mnt[0]["what"] == "/dev/disk/by-label/CHOIR_SVCSEC" and mnt[0]["where"] == "/run/choir-secrets" and mnt[0]["type"] == "ext4"
       and mnt[0]["options"] == "ro,nodev,nosuid,noexec" and mnt[0]["mountConfig"].get("DirectoryMode") == "0700", mnt)
+hs = g1["healthServiceConfig"]
+check("E12 the health responder runs as root (no User, no DynamicUser): the secrets root is 0700 root, so a check as anyone else would be 503 for ever",
+      "User" not in hs and "Group" not in hs and not hs.get("DynamicUser", False), hs)
 check("E12 the health responder is given exactly the names", g1["healthEnvironment"].get("CHOIR_SERVICE_SECRETS") == "alpha-key beta-key", g1["healthEnvironment"])
 
 shutil.rmtree(tmp, ignore_errors=True)

@@ -1406,19 +1406,19 @@ func (m *Manager) StopVM(vmID string) error {
 
 	inst, ok := m.vms[vmID]
 	if !ok {
+		m.removeServiceSecretsDiskIfService(vmID) // W2: a service the manager no longer tracks leaves no disk
 		return fmt.Errorf("vm %s not found", vmID)
 	}
 
 	if inst.State != StateRunning && inst.State != StateFailed {
+		m.removeServiceSecretsDiskIfService(vmID)
 		return nil // already stopped or hibernated
 	}
 
 	m.killFirecrackerProcess(inst, "stop")
 	inst.State = StateStopped
 	inst.Healthy = false
-	if m.vmIsService(vmID) {
-		m.removeServiceSecretsDisk(vmID) // W2: no secrets disk outlives its service
-	}
+	m.removeServiceSecretsDiskIfService(vmID) // W2: no secrets disk outlives its service
 
 	log.Printf("vmmanager: stopped VM %s", vmID)
 	return nil

@@ -22,6 +22,13 @@ package vmmanager
 //	     remove secrets.img (state and jail); a controller restart with a running
 //	     service leaves it; a ceiling that dropped its secrets leaves no stale disk.
 //	     Fails if any removal is missing.
+//	W2-4b Review round 1: the disk is also removed by a refusal before the running-
+//	     service check (release missing, jailer required), by a stop of a service the
+//	     manager no longer tracks or that is already stopped, by a reap, and a disk
+//	     built for another boot epoch is refused; none of them takes a RUNNING
+//	     service's disk. Fails if any removal or the epoch binding is missing.
+//	W2-9 Duplicate names are one file; a secrets directory that is a symlink or
+//	     accessible to others is secret_missing.
 //	W2-5 No log line, error text, launch record, jail file, launch argument or
 //	     refusal detail contains a byte of a secret (a canary).
 //	     Fails if any message interpolates a content or a hash of one.
@@ -118,7 +125,6 @@ func (s *secFix) staged() []string {
 	}
 	return out
 }
-
 
 func driveList(t *testing.T, f *svcFixture) []map[string]interface{} {
 	t.Helper()
@@ -273,7 +279,7 @@ func TestW2DiskHoldsExactlyTheNamedFilesAndIsThirdAndReadOnly(t *testing.T) {
 	if !strings.Contains(string(mk), "-L CHOIR_SVCSEC") {
 		t.Fatalf("the filesystem is not labelled CHOIR_SVCSEC: %s", mk)
 	}
-	if entries, _ := filepath.Glob(filepath.Join(s.mgr.vmStateDir("service-probe"), "secrets.*")); len(entries) != 1 || filepath.Base(entries[0]) != "secrets.img" {
+	if entries, _ := filepath.Glob(filepath.Join(s.mgr.vmStateDir("service-probe"), "secrets.*")); len(entries) != 2 || filepath.Base(entries[0]) != "secrets.img" || filepath.Base(entries[1]) != "secrets.img.boot" {
 		t.Fatalf("a staging file or directory was left: %v", entries)
 	}
 	info, err := os.Stat(s.imgPath())
@@ -529,4 +535,126 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// W2-4b
+func TestW2RefusalsBeforeTheRunningCheckRemoveTheDisk(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	cfg := s.cfgWith("api-key")
+	if err := s.mgr.CreateServiceDataImage(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// the release the config names is not held
+	gone := s.cfgWith("api-key")
+	gone.Service.ImageID = "cccccccccccccccccccccccccccccccc"
+	gone.Service.LaunchDigest = gone.Service.launch().Digest()
+	if _, err := s.mgr.BootVM(gone); err == nil {
+		t.Fatal("an unheld release booted")
+	}
+	if exists(s.imgPath()) {
+		t.Fatal("a release_missing refusal left the disk")
+	}
+	// the jailer is not available
+	if err := s.mgr.CreateServiceDataImage(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.mgr.cfg.Jailer.Enabled = false
+	if _, err := s.mgr.BootVM(cfg); refusalCode(err) != sc.CodeJailerRequired {
+		t.Fatalf("no jailer: %v", err)
+	}
+	if exists(s.imgPath()) {
+		t.Fatal("a jailer_required refusal left the disk")
+	}
+}
+
+func TestW2StopOfAStoppedOrUntrackedServiceAndAReapRemoveTheDisk(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	plant := func() {
+		if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.mustBoot(s.cfgWith("api-key"))
+	// while it RUNS, an untracked manager's stop and reap take nothing
+	m2 := s.restart()
+	if err := m2.StopVM("service-probe"); err == nil {
+		t.Fatal("stop of an untracked VM said nothing")
+	}
+	if !exists(s.imgPath()) || !exists(s.jailImg()) {
+		t.Fatal("a stop by a manager that does not track a RUNNING service removed its disk")
+	}
+	s.kill()
+	// down now: the untracked stop removes it
+	if err := m2.StopVM("service-probe"); err == nil {
+		t.Fatal("untracked stop")
+	}
+	if exists(s.imgPath()) {
+		t.Fatal("a stop of an untracked, dead service left the disk")
+	}
+	// already stopped (tracked)
+	if err := s.mgr.StopVM("service-probe"); err != nil {
+		t.Fatal(err)
+	}
+	plant()
+	if err := s.mgr.StopVM("service-probe"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(s.imgPath()) {
+		t.Fatal("a stop of an already stopped service left the disk")
+	}
+	// a reap
+	plant()
+	if err := s.mgr.ReapUnmanagedVM("service-probe"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(s.imgPath()) {
+		t.Fatal("a reap left the disk")
+	}
+}
+
+func TestW2ADiskBuiltForAnotherBootEpochIsRefused(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); err != nil {
+		t.Fatal(err)
+	}
+	next := s.cfgWith("api-key")
+	next.Service.BootEpoch = 2
+	if _, err := s.mgr.BootVM(next); refusalCode(err) != sc.CodeBootFailed {
+		t.Fatalf("a disk of boot 1 booted boot 2: %v", err)
+	}
+	if exists(s.imgPath()) || s.launches() != 0 {
+		t.Fatal("the stale disk stayed or a process started")
+	}
+}
+
+// W2-9
+func TestW2DuplicateNamesAndUnsafeSecretsDirectory(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key", "api-key")); err != nil {
+		t.Fatalf("a repeated name: %v", err)
+	}
+	if got := s.staged(); len(got) != 1 {
+		t.Fatalf("staged %v", got)
+	}
+	if err := os.Chmod(s.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); refusalCode(err) != sc.CodeSecretMissing {
+		t.Fatalf("a world-readable secrets directory: %v", err)
+	}
+	if err := os.Chmod(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := s.dir + "-link"
+	if err := os.Symlink(s.dir, link); err != nil {
+		t.Fatal(err)
+	}
+	s.mgr.cfg.ServiceSecretsDir = link
+	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); refusalCode(err) != sc.CodeSecretMissing {
+		t.Fatalf("a symlinked secrets directory: %v", err)
+	}
 }

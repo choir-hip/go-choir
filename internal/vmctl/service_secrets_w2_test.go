@@ -99,6 +99,22 @@ func TestW2AStartThatDiesBeforeTheBootRemovesTheDisk(t *testing.T) {
 	}
 }
 
+func TestW2AFailedBootRemovesTheDiskAfterProvenDown(t *testing.T) {
+	r := w2Rig(t, "api-key")
+	r.SetSecret("probe", "api-key", true)
+	r.FailNextBoot("probe")
+	if err := w2Start(r, 1); sc.CodeOf(err) != sc.CodeBootFailed {
+		t.Fatalf("start: %v, want boot_failed", err)
+	}
+	var removed bool
+	for _, e := range r.host.eventsCopy() {
+		removed = removed || e == "remove_secrets"
+	}
+	if !removed {
+		t.Fatal("a failed boot did not remove the secrets disk")
+	}
+}
+
 func TestW2ALaunchBodyThatNamesASecretIsRefused(t *testing.T) {
 	r := w2Rig(t, "api-key")
 	r.SetSecret("probe", "api-key", true)

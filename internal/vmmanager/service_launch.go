@@ -786,6 +786,14 @@ func (m *Manager) bootServiceVM(cfg VMConfig) (_ *VMInstance, bootErr error) {
 		return nil, err
 	}
 	vmID := cfg.VMID
+	// W2: the boot owns the secrets disk the image step built, from its first
+	// refusal: any failure removes it, but never while a process of the service
+	// is alive or cannot be proven gone (removeServiceSecretsDiskIfDown).
+	defer func() {
+		if bootErr != nil {
+			m.removeServiceSecretsDiskIfDown(vmID)
+		}
+	}()
 	rel, err := m.serviceReleaseFor(svc)
 	if err != nil {
 		return nil, err
@@ -801,13 +809,6 @@ func (m *Manager) bootServiceVM(cfg VMConfig) (_ *VMInstance, bootErr error) {
 	if inst, err := m.runningServiceConflict(svc); inst != nil || err != nil {
 		return inst, err
 	}
-	// W2: from here the boot owns the secrets disk the image step built: a
-	// failure removes it (a running service's answer, above, never reaches here).
-	defer func() {
-		if bootErr != nil && sc.CodeOf(bootErr) != sc.CodeNotProvenDown && sc.CodeOf(bootErr) != sc.CodeAlreadyRunning {
-			m.removeServiceSecretsDisk(vmID)
-		}
-	}()
 	if err := m.checkServiceDataImage(svc); err != nil {
 		return nil, err
 	}
