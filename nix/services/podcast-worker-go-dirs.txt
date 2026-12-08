@@ -1,0 +1,6 @@
+# The repository packages the podcast worker image builds from (nix/podcast-worker-packages.nix sourceDirs).
+# scripts/check-service-worker-image-inputs compares this list with `go list -deps` of the worker commands.
+internal/podcastexec
+internal/podcastfp
+internal/podcastmatch
+internal/podcastworker

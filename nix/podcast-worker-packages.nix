@@ -14,7 +14,17 @@
 # flake.nix edit that refreshes every computer, so it is not done). Without it
 # the hash is read from flake.nix by vendorHashFrom, which stops evaluation
 # with a message unless there is exactly one definition, in commonGoArgs.
-{ pkgs, choirGo, repoRoot ? ../., vendorHash ? null }:
+#
+# sourceDirs (station W3, design D-W9): null, the default, builds from every production file of
+# internal/ (a host that imports the module, if one ever did). A list of repository-relative
+# directories builds from go.mod, go.sum, the worker's commands and exactly those directories, so
+# that an unrelated Go commit does not move the worker's output path (and so a service image's id).
+# The vendor derivation keeps the wide source (overrideModAttrs), so the shared vendorHash holds.
+# The module does not pass it (nix/podcast-worker.nix is not edited by the image station): a
+# service image gives it as the package set's `choirPodcastWorkerSourceDirs` (an overlay in
+# nix/services/podcast-worker.nix), and scripts/check-service-worker-image-inputs compares the list
+# with `go list -deps`.
+{ pkgs, choirGo, repoRoot ? ../., vendorHash ? null, sourceDirs ? (pkgs.choirPodcastWorkerSourceDirs or null) }:
 let
   inherit (pkgs) lib;
 
@@ -141,7 +151,8 @@ let
   rel = path: lib.removePrefix (rootStr + "/") (toString path);
   # podcast-spoolcheck is the host proof's feeds-side helper (the podcast worker host proof script (scripts/proofs)); nothing runs it as a service
   workerCmds = [ "cmd/podcast-worker" "cmd/podcast-feeds" "cmd/podcast-decode" "cmd/podcast-spoolcheck" ];
-  workerSrc = lib.cleanSourceWith {
+  under = dirs: r: lib.any (d: r == d || lib.hasPrefix (d + "/") r) dirs;
+  mkSrc = internalFilter: lib.cleanSourceWith {
     src = repoRoot;
     filter = path: type:
       let
@@ -149,20 +160,25 @@ let
         isProductionFile = !(lib.hasSuffix "_test.go" path);
         inCmd = lib.any (c: r == c || lib.hasPrefix (c + "/") r) workerCmds;
       in
-      (type == "directory" && (toString path == rootStr || r == "cmd" || inCmd || r == "internal" || lib.hasPrefix "internal/" r)) ||
+      (type == "directory" && (toString path == rootStr || r == "cmd" || inCmd || r == "internal" || internalFilter r)) ||
       r == "go.mod" || r == "go.sum" ||
       (type != "directory" && inCmd && isProductionFile) ||
-      (type != "directory" && lib.hasPrefix "internal/" r && isProductionFile);
+      (type != "directory" && lib.hasPrefix "internal/" r && isProductionFile && internalFilter r);
   };
-  worker = (pkgs.buildGoModule.override { go = choirGo; }) {
+  workerSrc = mkSrc (r: lib.hasPrefix "internal/" r);
+  narrowSrc = mkSrc (under (if sourceDirs == null then [ ] else sourceDirs));
+  worker = (pkgs.buildGoModule.override { go = choirGo; }) ({
     pname = "podcast-worker";
     version = "0-unstable";
-    src = workerSrc;
+    src = if sourceDirs == null then workerSrc else narrowSrc;
     vendorHash = vendorHashUsed;
     subPackages = workerCmds;
     env.CGO_ENABLED = "0";
     doCheck = false; # tests run in CI
     meta.mainProgram = "podcast-worker";
-  };
+  } // lib.optionalAttrs (sourceDirs != null) {
+    # the vendor step sees the wide source whatever the build sees (design W-U3)
+    overrideModAttrs = _: { src = workerSrc; };
+  });
 in
 { inherit parakeet worker vendorHashFrom parakeetRev; vendorHash = vendorHashUsed; }

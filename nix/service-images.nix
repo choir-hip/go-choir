@@ -76,6 +76,8 @@ let
       # snippet, which interpolates the image itself.
       id = builtins.unsafeDiscardStringContext (builtins.substring 0 32 (builtins.baseNameOf (toString image)));
       toplevel = cfg.system.build.toplevel;
+      # the evaluated guest, for the evaluation tests (nothing builds it)
+      config = cfg;
       # what the guest's own options rendered (the evaluation tests read it; nothing builds it)
       guest = {
         mounts = map (m: { inherit (m) what where type options; mountConfig = m.mountConfig or { }; }) cfg.systemd.mounts;

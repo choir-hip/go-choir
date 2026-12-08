@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+# Station W3 (docs/design/service-vm-worker-slice-2026-12-07.md section 8, W3-2): the two
+# copies the worker's service image keeps are compared with their originals.
+#
+#   1. nix/services/podcast-worker-go-dirs.txt is the Go source set of the worker's image
+#      (nix/podcast-worker-packages.nix `sourceDirs`). It must equal, exactly, the
+#      repository's own packages `go list -deps` gives for the worker's commands (the
+#      module's `workerCmds`), as CGO_ENABLED=0 on linux/amd64 builds them. A package
+#      imported and not listed would be missing from the image's source (a build failure,
+#      late); a package listed and not imported would move the image's id for nothing.
+#   2. nix/services/lib/choir-go.nix is flake.nix's `choirGoRelease` and `mkChoirGo`, copied
+#      because flake.nix is on the guest floor and cannot be imported or edited. The copy's
+#      version, hash and function text must equal the flake's (comments and whitespace
+#      apart).
+#
+#   scripts/check-service-worker-image-inputs              (needs go and the repository's modules)
+#   scripts/check-service-worker-image-inputs --selftest   (no go; mutates both inputs)
+import os, re, subprocess, sys
+
+MODULE = "github.com/yusefmosiah/go-choir/"
+DIRS_FILE = "nix/services/podcast-worker-go-dirs.txt"
+COPY_FILE = "nix/services/lib/choir-go.nix"
+PACKAGES_FILE = "nix/podcast-worker-packages.nix"
+FLAKE_FILE = "flake.nix"
+
+
+def parse_dirs(text):
+    """The listed directories: one repository-relative path per line, `#` starts a comment, none empty twice."""
+    out = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def worker_commands(packages_text):
+    m = re.search(r"workerCmds = \[([^\]]*)\];", packages_text)
+    if not m:
+        raise ValueError("no `workerCmds = [ ... ];` in " + PACKAGES_FILE)
+    cmds = re.findall(r'"([^"]+)"', m.group(1))
+    if not cmds or not all(c.startswith("cmd/") for c in cmds):
+        raise ValueError("workerCmds is empty or names something that is not a cmd/ directory: %r" % cmds)
+    return cmds
+
+
+def imported_dirs(go_list_output, commands):
+    """From `go list -deps -f {{.ImportPath}}` lines: the repository's packages outside cmd/ (the commands are in the source anyway)."""
+    dirs = set()
+    for line in go_list_output.split():
+        if not line.startswith(MODULE):
+            continue
+        rel = line[len(MODULE):]
+        if rel in commands:
+            continue
+        if rel.startswith("cmd/"):
+            return None, "a worker command imports another command: " + rel
+        dirs.add(rel)
+    return dirs, None
+
+
+def compare_dirs(listed, imported):
+    """Problems, as a list (empty is good)."""
+    bad = []
+    if len(listed) != len(set(listed)):
+        bad.append("%s lists a directory twice" % DIRS_FILE)
+    if listed != sorted(listed):
+        bad.append("%s is not sorted (one order, so a diff is a change)" % DIRS_FILE)
+    missing = sorted(imported - set(listed))
+    extra = sorted(set(listed) - imported)
+    if missing:
+        bad.append("imported by a worker command and not listed in %s: %s" % (DIRS_FILE, ", ".join(missing)))
+    if extra:
+        bad.append("listed in %s and imported by no worker command: %s" % (DIRS_FILE, ", ".join(extra)))
+    return bad
+
+
+def _normal(text):
+    kept = [l for l in text.splitlines() if not l.strip().startswith("#")]
+    return " ".join(" ".join(kept).split())
+
+
+def flake_choirgo(flake_text):
+    """The text of flake.nix from `choirGoRelease = {` to (not including) the first `choirGo = mkChoirGo pkgs;`."""
+    start = flake_text.find("choirGoRelease = {")
+    end = flake_text.find("choirGo = mkChoirGo pkgs;")
+    if start < 0 or end < 0 or end < start:
+        raise ValueError("flake.nix no longer has choirGoRelease followed by `choirGo = mkChoirGo pkgs;`; update this check")
+    return flake_text[start:end]
+
+
+def copy_choirgo(copy_text):
+    """The text of the copy between its `let` and its `in`."""
+    m = re.search(r"^let\n(.*?)^in\n", copy_text, re.S | re.M)
+    if not m:
+        raise ValueError(COPY_FILE + " is not `let ... in ...`")
+    return m.group(1)
+
+
+def fields(text):
+    v = re.search(r'version = "([^"]+)";', text)
+    h = re.search(r'hash = "(sha256-[A-Za-z0-9+/=]+)";', text)
+    return (v.group(1) if v else None, h.group(1) if h else None)
+
+
+def compare_choirgo(flake_text, copy_text):
+    bad = []
+    try:
+        a, b = flake_choirgo(flake_text), copy_choirgo(copy_text)
+    except ValueError as e:
+        return [str(e)]
+    fa, fb = fields(a), fields(b)
+    if None in fa:
+        bad.append("flake.nix: no version and hash found in choirGoRelease; update this check")
+    if fa != fb:
+        bad.append("the Go version or hash differs: flake.nix %s, %s %s" % (fa, COPY_FILE, fb))
+    if _normal(a) != _normal(b):
+        bad.append("%s is not flake.nix's choirGoRelease and mkChoirGo (text differs apart from comments and whitespace)" % COPY_FILE)
+    return bad
+
+
+def selftest():
+    cmds = ["cmd/podcast-worker", "cmd/podcast-feeds"]
+    out = "\n".join(MODULE + p for p in ["cmd/podcast-worker", "cmd/podcast-feeds", "internal/a", "internal/b/c"]) + "\nfmt\ngithub.com/other/x\n"
+    imp, err = imported_dirs(out, cmds)
+    assert err is None and imp == {"internal/a", "internal/b/c"}, (imp, err)
+    good = ["internal/a", "internal/b/c"]
+    assert compare_dirs(good, imp) == [], "the good list was refused"
+    assert compare_dirs(["internal/a"], imp), "an imported directory missing from the list passed"
+    assert compare_dirs(good + ["internal/z"], imp), "a listed directory nothing imports passed"
+    assert compare_dirs(["internal/b/c", "internal/a"], imp), "an unsorted list passed"
+    assert compare_dirs(["internal/a", "internal/a", "internal/b/c"], imp), "a duplicate passed"
+    assert parse_dirs("# c\ninternal/a # x\n\ninternal/b/c\n") == good
+    _, err = imported_dirs(MODULE + "cmd/other\n", cmds)
+    assert err, "a command importing another command passed"
+    assert worker_commands('workerCmds = [ "cmd/a" "cmd/b" ];') == ["cmd/a", "cmd/b"]
+    try:
+        worker_commands("nothing"); raise AssertionError("no workerCmds passed")
+    except ValueError:
+        pass
+    flake = '''      # a comment
+      choirGoRelease = {
+        version = "1.26.10";
+        hash = "sha256-AAAA=";
+      };
+      mkChoirGo = p:
+        if p.lib.versionAtLeast p.go_1_26.version choirGoRelease.version then p.go_1_26
+        else p.go_1_26.overrideAttrs (_: { inherit (choirGoRelease) version; });
+      choirGo = mkChoirGo pkgs;
+    '''
+    copy = '''# the copy
+let
+  choirGoRelease = {
+    version = "1.26.10";
+    hash = "sha256-AAAA=";
+  };
+  mkChoirGo = p:
+    # a comment of the copy's
+    if p.lib.versionAtLeast p.go_1_26.version choirGoRelease.version then p.go_1_26
+    else p.go_1_26.overrideAttrs (_: { inherit (choirGoRelease) version; });
+in
+mkChoirGo
+'''
+    assert compare_choirgo(flake, copy) == [], compare_choirgo(flake, copy)
+    assert compare_choirgo(flake, copy.replace("1.26.10", "1.26.11")), "a different version passed"
+    assert compare_choirgo(flake, copy.replace("AAAA", "BBBB")), "a different hash passed"
+    assert compare_choirgo(flake, copy.replace("then p.go_1_26", "then p.go_1_25")), "a different function body passed"
+    assert compare_choirgo(flake.replace("1.26.10", "1.26.11"), copy), "a flake bump the copy did not follow passed"
+    assert compare_choirgo(flake.replace("choirGo = mkChoirGo pkgs;", ""), copy), "a flake without the marker passed"
+    assert compare_choirgo(flake, copy.replace("in\nmkChoirGo", "")), "a copy that is not let-in passed"
+    print("selftest: ok (a missing, an extra, an unsorted and a duplicate directory, a command importing a command, "
+          "and a Go version, hash or function text that differs between flake.nix and the copy are each refused)")
+
+
+def main():
+    if "--selftest" in sys.argv:
+        selftest(); return 0
+    repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+    os.chdir(repo)
+    read = lambda p: open(p).read()
+    bad = []
+    cmds = worker_commands(read(PACKAGES_FILE))
+    env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
+    r = subprocess.run(["go", "list", "-deps", "-f", "{{.ImportPath}}"] + ["./" + c for c in cmds], capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        print("FAIL: go list failed (an error is not read as an empty set):\n" + r.stderr[-1500:]); return 1
+    imp, err = imported_dirs(r.stdout, cmds)
+    if err:
+        bad.append(err)
+    else:
+        bad += compare_dirs(parse_dirs(read(DIRS_FILE)), imp)
+    bad += compare_choirgo(read(FLAKE_FILE), read(COPY_FILE))
+    if bad:
+        print("FAIL: the worker image's inputs differ from their originals:")
+        for b in bad: print("  - " + b)
+        return 1
+    print("ok: %s equals the packages the %d worker commands import; %s equals flake.nix's choirGoRelease and mkChoirGo" % (DIRS_FILE, len(cmds), COPY_FILE))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
