@@ -44,6 +44,10 @@ type FakeServiceSite struct {
 	// (revision 7). A name in the service's ceiling that is not held is
 	// secret_missing, pre-effect, after the budget.
 	SecretsHeld map[string]bool
+	// ReachCompiled: the site honors a non-zero reach. The real host does not
+	// until station W1, so the shared cases run with it false; the tests that
+	// need a reach to start set it. W1 deletes the field.
+	ReachCompiled bool
 }
 
 // SetSecret adds or removes one secret file of the fake site.
@@ -406,6 +410,9 @@ func (f *FakeServiceEndpoint) StartWithID(_ context.Context, id string, placemen
 	}
 	if err := ceil.CheckSizes(l); err != nil {
 		return err
+	}
+	if !l.Reach.IsZero() && !f.cfg.ReachCompiled {
+		return sc.Refuse(sc.CodeReachNotSupported, "this site compiles no tap reach yet (station W1): a launch's reach must be empty")
 	}
 	if f.cfg.JailerMissing {
 		return sc.Refuse(sc.CodeJailerRequired, "the jailer is not ready")

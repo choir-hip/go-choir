@@ -22,10 +22,13 @@ type ServiceBudget struct {
 	MinFreeMemMiB  int `json:"min_free_mem_mib"`  // MemAvailable that must remain after this start and every other starting service's charge (I0.7.8)
 }
 
-// SecretNameRE is the name of a service secret: the file name under the
+// secretNameRE is the name of a service secret: the file name under the
 // site's own secrets directory and the name in a ceiling's Secrets. One path
 // component, never a separator or a dot (design 6.1).
-var SecretNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+var secretNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
+
+// ValidSecretName reports whether name is a secret name (see secretNameRE).
+func ValidSecretName(name string) bool { return secretNameRE.MatchString(name) }
 
 // ServiceCeiling is what one declared service may ask at most, and which
 // image of it the site considers current. Revision 7 adds the most the site
@@ -74,8 +77,8 @@ func (f *ServiceCeilingFile) Validate() error {
 		}
 		prevSecret := ""
 		for _, sn := range c.Secrets {
-			if !SecretNameRE.MatchString(sn) {
-				return Refuse(CodeInvalidLaunch, "ceiling file: secret name %q of %s is not %s", clip(sn), name, SecretNameRE)
+			if !ValidSecretName(sn) {
+				return Refuse(CodeInvalidLaunch, "ceiling file: secret name %q of %s is not a secret name (a-z, 0-9 and hyphen, 2 to 31 characters, starting with a letter)", clip(sn), name)
 			}
 			if sn <= prevSecret {
 				return Refuse(CodeInvalidLaunch, "ceiling file: secrets of %s must be sorted and unique", name)

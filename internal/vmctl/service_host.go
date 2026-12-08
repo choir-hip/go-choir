@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
@@ -500,6 +501,13 @@ func (h *HostController) StartService(spec sc.ServiceStartSpec, in SiteInstructi
 	if err := c.CheckSizes(l); err != nil {
 		return err
 	}
+	// Until station W1 compiles a tap's reach, a non-zero reach is refused HERE,
+	// before any record, epoch or disk, and not at the boot (where
+	// applyServiceTapPolicy would fail it after the effect and burn a restart
+	// slot). W1 deletes this refusal; applyServiceTapPolicy's stays.
+	if !l.Reach.IsZero() {
+		return sc.Refuse(sc.CodeReachNotSupported, "this site compiles no tap reach yet (station W1): a launch's reach must be empty")
+	}
 	if err := svch.ServiceJailerReady(vmID); err != nil {
 		return typedOr(err, sc.CodeJailerRequired)
 	}
@@ -562,6 +570,14 @@ func (h *HostController) StartService(spec sc.ServiceStartSpec, in SiteInstructi
 		}
 		if err := budget.Admit(h.serviceEntriesLocked(name, liveOthers), l, h.freeDiskGiB(vmID), h.memAvailableMiB(), rec == nil); err != nil {
 			return false, err
+		}
+		// Until station W2 builds a secrets disk, a ceiling that names a secret of
+		// this service cannot be honored: refused here, pre-effect (no pending
+		// reservation, no record, no epoch, no disk), never booted without it. The
+		// detail names the secrets, never a value. W2 replaces this with the
+		// disk build and its own secret_missing for an absent or unsafe file.
+		if len(c.Secrets) > 0 {
+			return false, sc.Refuse(sc.CodeSecretMissing, "this site builds no secrets disk yet (station W2): the ceiling names %s of %s", strings.Join(c.Secrets, ", "), name)
 		}
 		if h.svcPending == nil {
 			h.svcPending = map[string]sc.ServiceLaunch{}

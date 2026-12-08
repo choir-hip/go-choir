@@ -31,7 +31,7 @@ import (
 //	R7-7  secret_missing is a typed code with status 409 and is not an applied failure.
 //	R7-8  A catalog row carries the worker's reach into the launch; a launch body that
 //	      names `secrets` is refused by the strict decoder (home cannot name one).
-//	R7-9  SecretNameRE is the name the ceiling and the site's directory use.
+//	R7-9  ValidSecretName is the name the ceiling and the site's directory use.
 
 func workerLaunch() ServiceLaunch {
 	l := goodLaunch()
@@ -262,14 +262,14 @@ func TestR7CatalogCarriesTheWorkersReachAndHomeCannotNameASecret(t *testing.T) {
 	}
 }
 
-func TestR7SecretNameRE(t *testing.T) {
+func TestR7ValidSecretName(t *testing.T) {
 	for _, ok := range []string{"ab", "podcast-api-key", "a1", "a" + strings.Repeat("b", 30)} {
-		if !SecretNameRE.MatchString(ok) {
+		if !ValidSecretName(ok) {
 			t.Errorf("%q refused", ok)
 		}
 	}
 	for _, bad := range []string{"", "a", "A1", "1a", "-a", "a_b", "a/b", "..", "a.b", "a\n", "a b", "a" + strings.Repeat("b", 31)} {
-		if SecretNameRE.MatchString(bad) {
+		if ValidSecretName(bad) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
