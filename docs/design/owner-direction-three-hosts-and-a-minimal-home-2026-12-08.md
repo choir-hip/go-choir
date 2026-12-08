@@ -71,3 +71,40 @@ Tape segments 141.6 GiB, of which the paper 114.7 (81%), the owner's
 computer 9.9, the drill computer 8.4, the other 26 computers 8.6 together.
 Capture bodies 53.2 GiB and content objects 52.7 GiB are pools keyed by
 content hash, with no split by computer in their layout.
+
+## Rulings of the same day, on the first design review's questions
+
+The owner, 2026-12-08: "Yes, sign and key may live on every host. Yes,
+receipts may be compacted or re-derived. Yes, a personal machine may be a
+writer. I don't know what the fork rule means exactly, so let's look into
+what you mean by that. The nightly off-host backup is the cold tier, but
+you know what we should do is, I think we can just back up the computer to
+S3. We can use AWS CLI for that."
+
+And earlier the same day: "This is not weeks of work. You have to remember
+we're in agent time, not human time. once we design what needs to be done,
+it's really hours to actually implement it. The hard part is figuring out
+the right design. In terms of rebuilding the paper from tape, don't we have
+checkpoints? Like the full tape is just meant as like a cold storage.
+Really, the right architecture is not to have that on node A and node B,
+whatever."
+
+The lead's reading:
+
+- The key that signs tape heads may be on every host that runs computers.
+- Head receipts may be stored in a compact form or derived again; a
+  computer's own unit does not have to carry them at today's size.
+- A person's own machine may be the writer of their computer. This does
+  not break the ontology's rule about forks: a forked computer is a new
+  computer with its own id whose results return only by publication
+  (docs/computer-ontology.md, "Naming Rules"). A person's machine running
+  their computer is another realization of the same computer, which the
+  ontology already allows ("the user should not have to care which
+  realization serves the computer"), provided one realization writes at a
+  time.
+- The full tape is cold storage. The working copy of a computer is a
+  current snapshot and the tail after it. The servers do not keep every
+  computer's whole tape hot.
+- Cold storage and a computer's backup go to object storage (S3). Which
+  account, bucket and credentials, and the spending, are the owner's.
+- Estimates are in agent time: the design is the hard part.
