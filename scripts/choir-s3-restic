@@ -5,10 +5,11 @@
 #   choir-s3-restic --probe      prove from THIS server that the S3 repository
 #                                opens (`restic cat config`, bounded by a timeout);
 #                                this is what the go-choir-s3-backup-check unit runs
-#   choir-s3-restic <restic args>   run restic against the repository, unchanged
+#   choir-s3-restic <restic args>   run an allowed read verb of restic against the repository
+#                                   (its arguments as given, after the allowlist below)
 #
 # It loads the repository, the credentials and the password from the secrets
-# directory and never prints any of them. Only read verbs run (an allowlist, below;
+# directory and never prints any of them. Only read verbs run (an allowlist, below: snapshots, check, ls, stats, find, diff and `cat config` only;
 # station B1 of docs/definitions/choir-durable-hosts-2026-12-08.md): no snapshot,
 # pack, index or key in S3 is changed or deleted through this wrapper. Restic's own
 # short-lived lock files are the exception it makes itself.
@@ -63,12 +64,15 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy
 # that points restic at another repository, password, or option set.
 if [ "$1" != "--probe" ]; then
   case "$1" in
-    snapshots|check|ls|stats|cat|find|diff) ;;
-    *) die "'$1' is not an allowed restic verb here (allowed first argument: --probe, snapshots, check, ls, stats, cat, find, diff)" 3 ;;
+    snapshots|check|ls|stats|find|diff) ;;
+    cat) # only `cat config`: `cat masterkey` and `cat key <id>` print key material
+      [ $# = 2 ] && [ "$2" = config ] || die "'cat' is allowed only as 'cat config' (other targets print key material)" 3 ;;
+    *) die "'$1' is not an allowed restic verb here (allowed first argument: --probe, snapshots, check, ls, stats, find, diff, and 'cat config')" 3 ;;
   esac
   for a in "$@"; do
     case "$a" in
       --) die "'--' is refused" 3 ;;
+      --repair|--repair=*|--repair-*) die "a --repair option is refused (it rewrites the repository)" 3 ;;
       -r|-r*|--repo|--repo=*|--repository-file|--repository-file=*|--password-file|--password-file=*|--password-command|--password-command=*|--key-hint|--key-hint=*|--option|--option=*|--from-*|--cacert|--cacert=*|--tls-client-cert|--tls-client-cert=*|--insecure-tls)
         die "an option that redirects the repository, the password or restic's options is refused" 3 ;;
       -[!-]*[ro]*) die "a short option cluster holding r or o is refused (it may redirect the repository)" 3 ;;
@@ -121,6 +125,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   esac
   [ -n "$val" ] || die "s3-credentials: line $ln has an empty value"
   case "$val" in [\"\']*|*[\"\']) die "s3-credentials: line $ln has an unterminated or doubled quote" ;; esac
+  case "$val" in [[:space:]]*) die "s3-credentials: line $ln has leading white space in its value" ;; esac
   case "$val" in *[[:space:]]) die "s3-credentials: line $ln has trailing white space in its value" ;; esac
   case "$name" in
     AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_DEFAULT_REGION|AWS_REGION) ;;
@@ -164,14 +169,16 @@ redact() { # stdin to stdout, every held value replaced
 
 err="$(mktemp)" || die "cannot make a temporary file"
 trap 'rm -f "$err"' EXIT
-timeout -k 5 "$probe_timeout" "$restic_bin" --no-cache cat config >/dev/null 2>"$err"
+timeout -k 5 "$probe_timeout" "$restic_bin" --no-lock --no-cache cat config >/dev/null 2>"$err"
 rc=$?
 if [ "$rc" = 0 ]; then
   echo "choir-s3-restic: the S3 repository opens from this server"
   exit 0
 fi
-if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+if [ "$rc" = 124 ]; then
   echo "choir-s3-restic: restic timed out after ${probe_timeout}s opening the S3 repository" >&2
+elif [ "$rc" = 137 ]; then
+  echo "choir-s3-restic: restic was killed (by the timeout's kill after its grace, or by the memory limit) opening the S3 repository" >&2
 else
   echo "choir-s3-restic: restic failed (exit $rc) opening the S3 repository" >&2
 fi
