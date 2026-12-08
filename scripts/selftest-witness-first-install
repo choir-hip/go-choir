@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The witness install script's selftest (a fake ssh, nixos-rebuild and nix; touches
+# nothing real), under a name scripts/gates can run.
+set -euo pipefail
+exec "$(dirname "$0")/witness-first-install" --selftest

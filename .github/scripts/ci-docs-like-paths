@@ -43,6 +43,8 @@ ci_go_script_path() {
     scripts/node-b-growth-meter) return 0 ;;
     # Read by witness/choir-witness.nix (the witness machine, station C1); its tests run in CI.
     scripts/choir-witness-probe|scripts/choir-witness-verify) return 0 ;;
+    # The witness install script (operator-run); its selftest is run by scripts/gates through scripts/selftest-witness-first-install.
+    scripts/witness-first-install|scripts/selftest-witness-first-install) return 0 ;;
     # Named by a Go test (internal/vmmanager service_tap_netns_linux_test.go),
     # which the script runs inside its own network namespaces.
     scripts/proofs/service-tap-netns.sh|scripts/proofs/service-reach-netns.sh) return 0 ;;

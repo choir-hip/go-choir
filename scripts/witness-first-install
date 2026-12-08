@@ -1,0 +1,536 @@
+#!/usr/bin/env bash
+# The first install of the witness machine (station C1 of
+# docs/definitions/choir-durable-hosts-2026-12-08.md), as an operator script for the
+# lead to read first and then run by hand from the Mac. It turns the install steps of
+# docs/reference/WITNESS.md into steps that each print what they will do, do one
+# thing, and check it. bash 3.2 and jq are enough on the Mac; the instance needs only
+# what a NixOS install has.
+#
+#   scripts/witness-first-install --dry-run              print every step; run nothing
+#   scripts/witness-first-install                        steps 0 to 10, then 12 (stops at the first refusal)
+#   scripts/witness-first-install --only 4,5             named steps only (always ascending)
+#   scripts/witness-first-install --only 11 --confirm-remove-launch-key
+#   scripts/witness-first-install --selftest             a fake ssh; touches nothing real
+#
+# Step 11 (removing the launch key) never runs without --only 11 and the flag: it is
+# the one step that changes who can log in, and it is run after steps 0 to 10 pass and
+# a login by the operator key has been seen from a second session.
+#
+# OWNER-NEEDS (what the lead must get from the owner before running this; none is a
+# secret and none is written in the repository). Per the interface's read-only look
+# (2026-12-08): the instance is stock NixOS, aarch64 (t4g.small), reachable as root
+# through a jump host with the operator's key. So the owner needs to give nothing
+# for access; the lead needs only these, all of which are the lead's own:
+#   1. WITNESS_ADDR  the instance's address (kept in a private file on the lead's
+#      Mac, never echoed: every printed line is redacted of it).
+#   2. WITNESS_JUMP  the ssh alias of a server the instance admits SSH from.
+#   3. WITNESS_KEY   the identity file of the operator key that logs in as root.
+#   4. WITNESS_OPERATOR_KEYS  a local file of the PEOPLE's public keys that may log in
+#      to the witness as root, which must include WITNESS_KEY's public half (step 0
+#      refuses otherwise). Never a server's key.
+#   5. WITNESS_TARGETS  the two servers' public https health URLs, whitespace-separated.
+#   6. Only if step 11 is wanted: WITNESS_LAUNCH_KEY_FP, the SHA256 fingerprint of a
+#      launch key still in /root/.ssh/authorized_keys that is not an operator key.
+#   If the instance were not NixOS or not aarch64 the script refuses at step 1: a
+#   conversion is the owner's decision and nothing here converts.
+#   NO credential is needed by the watcher and none is used: no DNS credential (later
+#   station), no S3 or restic key, no mail credential, no AWS call. The instance's IAM
+#   role was emptied by the owner (no policies); step 12 reports whether instance
+#   credentials are still reachable from the box, as a finding, and does not use them.
+#
+# Environment (host values come only from here):
+#   WITNESS_ADDR WITNESS_JUMP WITNESS_KEY   as above; ssh is
+#                         ssh -o BatchMode=yes -o IdentitiesOnly=yes -i KEY -J JUMP root@ADDR
+#   WITNESS_TARGETS       the two https health URLs, whitespace-separated
+#   WITNESS_OPERATOR_KEYS local file of public keys, one per line
+#   WITNESS_LAUNCH_KEY_FP SHA256:... (step 11 only, see 6 above)
+#   WITNESS_SRC           the checkout the flake is taken from (default: this one);
+#                         must be HEAD == origin/main with witness/ clean
+#   WITNESS_NIXOS_REBUILD the command (default nixos-rebuild; e.g. "nix run nixpkgs#nixos-rebuild --")
+#   NIX_SSHOPTS           extra ssh options for nixos-rebuild are appended after the above
+#   WITNESS_POLL_MAX/WITNESS_POLL_SLEEP  wait for the first look (default 24 x 10 s)
+# Output: IPv4/IPv6 addresses, URLs, 16 or more hex digits and the aliases are redacted.
+# No step prints a key, a target URL or an address. Nothing is written in the repository.
+#
+# Not done here, named: converting a non-NixOS instance; the automatic DNS flip (later
+# station); the receiver (D9: watcher, no data); a path for alerts to the owner; keeping
+# a later line's hash elsewhere; the instance's console settings (security group, role).
+# Exit: 0 every step run passed, 1 a step refused (it stopped there), 2 usage.
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SELF=$ROOT/scripts/witness-first-install
+BASE=/var/lib/choir-witness
+TARGETS_F=$BASE/targets
+KEYS_F=$BASE/keys/operator
+RECORD_F=$BASE/record/witness.jsonl
+DRY=0
+ONLY=""
+CONFIRM_KEY=0
+SRC=${WITNESS_SRC:-$ROOT}
+NIXRB=${WITNESS_NIXOS_REBUILD:-nixos-rebuild}
+POLL_MAX=${WITNESS_POLL_MAX:-24}
+POLL_SLEEP=${WITNESS_POLL_SLEEP:-10}
+TMP=""
+
+cleanup() { [ -n "$TMP" ] && rm -rf "$TMP"; }
+trap cleanup EXIT
+
+esc() { printf '%s' "$1" | sed -e 's/[][\\.*^$#|()+?{}\/]/\\&/g'; }
+redact() {
+	local args=() v
+	for v in "${WITNESS_ADDR:-}" "${WITNESS_JUMP:-}"; do
+		[ -n "$v" ] && args+=(-e "s#$(esc "$v")#<redacted>#g")
+	done
+	sed -E -e "s#[A-Za-z][A-Za-z0-9+.-]*://[^ \"']+#<url>#g" \
+		-e 's#[0-9]{1,3}(\.[0-9]{1,3}){3}#<ip>#g' \
+		-e 's#([0-9a-fA-F]{0,4}:){3,}[0-9a-fA-F]{0,4}#<ip>#g' \
+		-e 's#[0-9a-fA-F]{16,}#<id>#g' ${args[@]+"${args[@]}"}
+}
+say() { printf '%s\n' "$*" | redact; }
+refuse() { say "REFUSED: $*"; return 1; }
+
+# One remote command on the instance. $1 is a tag the selftest's fake ssh answers by.
+# stdin passes through. stderr is shown redacted; BatchMode so nothing prompts.
+R() {
+	local tag=$1; shift
+	ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i "$WITNESS_KEY" -J "$WITNESS_JUMP" "root@$WITNESS_ADDR" ": $tag; $*" 2> >(redact >&2)
+}
+# a fresh, separate connection (no multiplexing): the "second session" check
+RO() {
+	local tag=$1; shift
+	ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -i "$WITNESS_KEY" -J "$WITNESS_JUMP" "root@$WITNESS_ADDR" ": $tag; $*" 2> >(redact >&2)
+}
+
+need_env() {
+	local v
+	for v in "$@"; do
+		eval "[ -n \"\${$v:-}\" ]" || { refuse "environment variable $v is not set (see OWNER-NEEDS in this script's header)"; return 1; }
+	done
+}
+
+targets_text() { printf '%s\n' $WITNESS_TARGETS; }
+keys_text() { grep -v -E '^[[:space:]]*(#|$)' "$WITNESS_OPERATOR_KEYS"; }
+
+# ---------------------------------------------------------------- steps
+
+# Each stepN_what prints what the step will do (also used by --dry-run).
+s0_what() { say "validate the local side: tools, environment, the targets (https only), the operator keys file (public keys only), and that $SRC is at origin/main with witness/ and the probe committed and clean"; }
+s0() {
+	local t
+	for t in ssh git jq nix ssh-keygen; do command -v "$t" >/dev/null 2>&1 || { refuse "$t is not installed here"; return 1; }; done
+	set -- $NIXRB
+	command -v "$1" >/dev/null 2>&1 || { refuse "$1 (WITNESS_NIXOS_REBUILD) is not installed here; set it, e.g. to 'nix run nixpkgs#nixos-rebuild --'"; return 1; }
+	need_env WITNESS_ADDR WITNESS_JUMP WITNESS_KEY WITNESS_TARGETS WITNESS_OPERATOR_KEYS || return 1
+	[ -f "$WITNESS_KEY" ] || { refuse "WITNESS_KEY is not a file"; return 1; }
+	local n=0 u
+	for u in $WITNESS_TARGETS; do
+		case "$u" in https://?*) n=$((n+1)) ;; *) refuse "a target is not an https URL (targets must be https: a plain-http answer can be forged on the path)"; return 1 ;; esac
+	done
+	[ "$n" = 2 ] || { refuse "WITNESS_TARGETS must name exactly the two servers' health URLs, got $n"; return 1; }
+	[ -r "$WITNESS_OPERATOR_KEYS" ] || { refuse "WITNESS_OPERATOR_KEYS is not a readable file"; return 1; }
+	grep -q 'PRIVATE KEY' "$WITNESS_OPERATOR_KEYS" && { refuse "the operator keys file holds a private key; it must hold public keys only"; return 1; }
+	n=0
+	while IFS= read -r t; do
+		printf '%s\n' "$t" | ssh-keygen -l -f - >/dev/null 2>&1 || { refuse "a line of the operator keys file is not a public key (line $((n+1)) of the key lines)"; return 1; }
+		n=$((n+1))
+	done < <(keys_text)
+	[ "$n" -ge 1 ] || { refuse "the operator keys file holds no key"; return 1; }
+	local kfp
+	if [ -r "$WITNESS_KEY.pub" ]; then kfp=$(ssh-keygen -lf "$WITNESS_KEY.pub" 2>/dev/null | awk '{print $2}')
+	else kfp=$(ssh-keygen -y -P '' -f "$WITNESS_KEY" 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}'); fi
+	[ -n "$kfp" ] || { refuse "cannot read WITNESS_KEY's public half (no $WITNESS_KEY.pub, and the key has a passphrase)"; return 1; }
+	keys_text | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' | grep -qxF "$kfp" || { refuse "WITNESS_KEY is not among the operator keys: after the switch sshd would read only the operator file and the default file, and your login must not depend on a key outside the file"; return 1; }
+	say "ok: $n operator key(s), 2 https targets, tools present"
+	[ -d "$SRC/witness" ] && [ -f "$SRC/scripts/choir-witness-probe" ] || { refuse "$SRC has no witness/ or scripts/choir-witness-probe"; return 1; }
+	local head origin
+	head=$(git -C "$SRC" rev-parse HEAD 2>/dev/null) || { refuse "$SRC is not a git checkout (the flake must be used as a subdirectory flake of one, files committed)"; return 1; }
+	origin=$(git -C "$SRC" rev-parse origin/main 2>/dev/null) || { refuse "no origin/main in $SRC; run git fetch"; return 1; }
+	[ "$head" = "$origin" ] || { refuse "HEAD is not origin/main (HEAD $(printf %s "$head" | cut -c1-9), origin/main $(printf %s "$origin" | cut -c1-9)): install from origin/main"; return 1; }
+	[ -z "$(git -C "$SRC" status --porcelain -- witness scripts/choir-witness-probe)" ] || { refuse "witness/ or the probe has uncommitted changes in $SRC"; return 1; }
+	say "ok: $SRC at origin/main $(printf %s "$head" | cut -c1-9), witness files clean"
+}
+
+s1_what() { say "log in to the instance (jump host, operator key) and read: user is root, OS is NixOS, machine is aarch64. Anything else is a refusal (a conversion is the owner's decision)"; }
+s1() {
+	local o
+	[ "$(R id id -u)" = 0 ] || { refuse "cannot log in as root through WITNESS_ADDR/JUMP/KEY (or it is not root)"; return 1; }
+	o=$(R osrel '. /etc/os-release; echo "$ID"') || return 1
+	[ "$o" = nixos ] || { refuse "the instance's OS is not NixOS (os-release id: '$o'). This script does not convert it. OWNER-NEEDS 3"; return 1; }
+	o=$(R arch 'uname -m') || return 1
+	[ "$o" = aarch64 ] || { refuse "the instance is '$o', not aarch64; the witness flake is arm64"; return 1; }
+	say "ok: root, NixOS, aarch64"
+}
+
+s2_what() { say "check the disk layout amazon-image.nix assumes (root is ext4 with /dev/disk/by-label/nixos present) and that chattr +a works on the root filesystem (set and cleared on a scratch file in /var/tmp, removed)"; }
+s2() {
+	local o
+	o=$(R rootfs 'echo "$(findmnt -n -o FSTYPE /) $([ -e /dev/disk/by-label/nixos ] && echo label || echo nolabel)"') || return 1
+	[ "$o" = "ext4 label" ] || { refuse "root filesystem is '$o', the module assumes 'ext4 label' (ext4, label nixos). WITNESS.md open point"; return 1; }
+	o=$(R chattr 'd=$(mktemp -d /var/tmp/witness-chattr.XXXXXX) || exit 1; f=$d/t; : >"$f"; r=fail; if chattr +a "$f" 2>/dev/null && lsattr "$f" | cut -d" " -f1 | grep -q a; then r=ok; fi; chattr -a "$f" 2>/dev/null; rm -rf "$d"; echo $r') || return 1
+	[ "$o" = ok ] || { refuse "chattr +a does not work on the root filesystem (the prober's unit would fail before writing a line). WITNESS.md open point"; return 1; }
+	say "ok: ext4 with label nixos; chattr +a works"
+}
+
+s3_what() { say "compare the instance's clock with this Mac's (refuse over 60 s apart) and print whether it reports NTP synchronised; the record's times are only as good as this"; }
+s3() {
+	local r l d s
+	r=$(R clock 'date +%s') || return 1
+	l=$(date +%s)
+	d=$((r - l)); [ "$d" -lt 0 ] && d=$((-d))
+	[ "$d" -le 60 ] || { refuse "the instance's clock differs from this Mac's by $d s"; return 1; }
+	s=$(R ntp 'timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown') || return 1
+	say "ok: clock within $d s of this Mac; NTPSynchronized=$s (a pre-switch reading; step 9 checks again after the switch)"
+}
+
+put_file() { # name remote-path mode; desired content on stdin
+	local name=$1 path=$2 want have
+	want=$(cat)
+	have=$(R "get_$name" "if [ -e $path ]; then echo PRESENT; cat $path; else echo ABSENT; fi") || return 1
+	if [ "$have" = "ABSENT" ]; then :
+	elif [ "$have" = "$(printf 'PRESENT\n%s' "$want")" ]; then say "ok: $name already holds exactly the intended content; nothing to do"; return 0
+	else refuse "$name exists on the instance with different content; this script does not overwrite it (inspect it, then move it aside by hand)"; return 1; fi
+	printf '%s\n' "$want" | R "put_$name" "umask 022; mkdir -p $(dirname "$path") && cat > $path.new && chmod 0644 $path.new && chown root:root $path.new && mv $path.new $path" || { refuse "writing $name failed"; return 1; }
+	have=$(R "back_$name" "cat $path") || return 1
+	[ "$have" = "$want" ] || { refuse "$name read back different from what was written"; return 1; }
+	say "ok: $name written (0644 root) and read back"
+}
+s4_what() { say "put the targets file ($TARGETS_F) on the instance: the two https URLs, one per line (content never printed); an existing file with other content is a refusal"; }
+s4() { targets_text | put_file targets "$TARGETS_F"; }
+s5_what() { say "put the operator keys file ($KEYS_F) on the instance: the people's public keys (0644 root); an existing file with other content is a refusal. The launch key stays in /root/.ssh/authorized_keys until step 11"; }
+s5() { keys_text | put_file keys "$KEYS_F"; }
+
+s6_what() { say "evaluate the witness flake locally (nix eval of the toplevel derivation path, nothing built): proves the flake in $SRC evaluates before anything is sent"; }
+s6() {
+	local o
+	o=$(nix --extra-experimental-features 'nix-command flakes' eval --raw "git+file://$SRC?dir=witness#nixosConfigurations.choir-witness.config.system.build.toplevel.drvPath" 2>&1) || { refuse "the witness flake does not evaluate: $(printf %s "$o" | tail -3)"; return 1; }
+	case "$o" in /nix/store/*.drv) say "ok: evaluates ($(basename "$o" | cut -c1-12)...)" ;; *) refuse "unexpected evaluation output"; return 1 ;; esac
+}
+
+s7_what() { say "switch the instance to the witness flake: nixos-rebuild switch with the build on the instance (the first switch enables nix-command and flakes on the install's own nix). Skipped when the instance already runs it (hostname choir-witness and the probe timer present)"; }
+s7() {
+	local o
+	o=$(R switched 'echo "$(hostname) $(systemctl is-enabled choir-witness-probe.timer 2>/dev/null || echo none)"') || return 1
+	if [ "$o" = "choir-witness enabled" ]; then say "ok: already on the witness configuration; skipped (re-run with --only 7 after removing nothing: a switch is repeatable)"; return 0; fi
+	say "running nixos-rebuild switch (output below is redacted)"
+	# shellcheck disable=SC2086
+	NIX_SSHOPTS="-o BatchMode=yes -o IdentitiesOnly=yes -i $WITNESS_KEY -J $WITNESS_JUMP ${NIX_SSHOPTS:-}" \
+	$NIXRB switch --option experimental-features 'nix-command flakes' \
+		--flake "git+file://$SRC?dir=witness#choir-witness" \
+		--target-host "root@$WITNESS_ADDR" --build-host "root@$WITNESS_ADDR" 2>&1 | redact | tail -25
+	[ "${PIPESTATUS[0]}" = 0 ] || { refuse "nixos-rebuild switch failed; your login still works (nothing removed a key)"; return 1; }
+	o=$(R switched 'echo "$(hostname) $(systemctl is-enabled choir-witness-probe.timer 2>/dev/null || echo none)"') || return 1
+	[ "$o" = "choir-witness enabled" ] || { refuse "after the switch the instance reports '$o', not 'choir-witness enabled'"; return 1; }
+	say "ok: switched; hostname choir-witness, probe timer enabled"
+}
+
+s8_what() { say "wait for the first look, then read the record: append-only flag set, first look-end present, the chain intact (verified on this Mac by scripts/choir-witness-verify over a copy), and the results per target (all unresolvable/unreachable with curl_exit 6 or 7 is a refusal: the witness's own network or resolver)"; }
+s8() {
+	local o i=0 rec
+	o=$(R lsattr "lsattr $RECORD_F 2>&1 | cut -d' ' -f1") || return 1
+	case "$o" in *a*) ;; *) refuse "the record does not carry the append-only flag (lsattr: '$(printf %s "$o" | cut -c1-30)'); the unit's pre-start step may not have run: is the timer firing? (OnBootSec 1min)"; return 1 ;; esac
+	TMP=${TMP:-$(mktemp -d "${TMPDIR:-/tmp}/witness-install.XXXXXX")}
+	rec=$TMP/record.jsonl
+	while [ "$i" -lt "$POLL_MAX" ]; do
+		R record "cat $RECORD_F" >"$rec" 2>/dev/null
+		jq -e -s 'any(.[]; .kind == "look-end" or .type == "look-end" or .event == "look-end")' "$rec" >/dev/null 2>&1 && break
+		i=$((i+1)); [ "$i" -lt "$POLL_MAX" ] && sleep "$POLL_SLEEP"
+	done
+	[ "$i" -lt "$POLL_MAX" ] || { refuse "no look-end in the record after $((POLL_MAX*POLL_SLEEP)) s: check 'systemctl status choir-witness-probe' and the journal on the instance"; return 1; }
+	"$ROOT/scripts/choir-witness-verify" "$rec" 2>&1 | redact
+	[ "${PIPESTATUS[0]}" = 0 ] || { refuse "the record's chain is not intact"; return 1; }
+	o=$(jq -r -s '[.[] | select((.kind // .type // .event) == "observation")] | map(.result) | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$rec")
+	say "observations so far: $o"
+	jq -e -s '[.[] | select((.kind // .type // .event) == "observation")] | length > 0 and all(.[]; (.result == "unresolvable" or .result == "unreachable") and ((.curl_exit // 0) == 6 or (.curl_exit // 0) == 7))' "$rec" >/dev/null 2>&1 \
+		&& { refuse "every target is unresolvable/unreachable with curl_exit 6 or 7: the witness's own resolver or network (WITNESS.md step 4), not the servers"; return 1; }
+	say "ok: append-only, chain intact, first look recorded. Read the results above: a server 'unhealthy' or 'unreachable' is information, not an install failure"
+}
+
+s9_what() { say "check time sync after the switch: NTPSynchronized=yes and which service keeps time (timesyncd or chrony); refuse when it is not synchronised"; }
+s9() {
+	local s w
+	s=$(R ntp 'timedatectl show -p NTPSynchronized --value') || return 1
+	w=$(R ntpsvc 'for u in systemd-timesyncd chronyd ntpd; do systemctl is-active $u >/dev/null 2>&1 && echo $u; done | tr "\n" " "') || return 1
+	[ "$s" = yes ] || { refuse "NTPSynchronized=$s (time service: ${w:-none}); the record's times cannot be trusted. WITNESS.md open point"; return 1; }
+	say "ok: synchronised by ${w:-an unnamed service}"
+	say "NOTE (WITNESS.md open point, not decidable from here): amazon-image.nix names the hypervisor time server as the source; whether that is acceptable is the owner's"
+}
+
+s10_what() { say "check ssh on the instance: effective sshd settings (key-only, root by prohibit-password, operator keys file read, strict modes), file modes, only port 22 listening, no failed units; and a fresh second login with the operator key"; }
+s10() {
+	local o
+	o=$(R sshd 'sshd -T 2>/dev/null | grep -E "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|strictmodes|authorizedkeysfile) " | sort') || return 1
+	printf '%s\n' "$o" | grep -q '^passwordauthentication no$' || { refuse "sshd allows password authentication"; return 1; }
+	printf '%s\n' "$o" | grep -q '^kbdinteractiveauthentication no$' || { refuse "sshd allows keyboard-interactive"; return 1; }
+	printf '%s\n' "$o" | grep -q '^permitrootlogin prohibit-password$' || { refuse "permitrootlogin is not prohibit-password"; return 1; }
+	printf '%s\n' "$o" | grep -q '^strictmodes yes$' || { refuse "strictmodes is not yes"; return 1; }
+	printf '%s\n' "$o" | grep '^authorizedkeysfile ' | grep -q "$KEYS_F" || { refuse "sshd does not read $KEYS_F (authorizedkeysfile)"; return 1; }
+	o=$(R modes "stat -c '%U %a' $BASE $BASE/keys $KEYS_F | tr '\\n' ',' ") || return 1
+	[ "$o" = "root 755,root 755,root 644," ] || { refuse "unexpected owners/modes on the key path ('$o'); StrictModes needs root-owned, not group/world-writable"; return 1; }
+	o=$(R ports "ss -ltnH | awk '{print \$4}' | sed 's/.*://' | sort -u | tr '\\n' ' '") || return 1
+	[ "$o" = "22 " ] || { refuse "listening TCP ports are not only 22 ('$o')"; return 1; }
+	o=$(R failed 'systemctl --failed --no-legend | wc -l | tr -d " "') || return 1
+	[ "$o" = 0 ] || { refuse "$o failed unit(s) on the instance ('systemctl --failed')"; return 1; }
+	say "ok: sshd settings, key-path modes, port 22 only, no failed units"
+	[ "$(RO opid id -u)" = 0 ] || { refuse "a fresh second login as root with WITNESS_KEY fails after the switch: do NOT run step 11"; return 1; }
+	say "ok: a fresh, separate login with the operator key works (WITNESS_KEY is in the operator file; step 0 checked it)"
+}
+
+s11_what() { say "remove from /root/.ssh/authorized_keys any key that is not an operator key: only the one named by WITNESS_LAUNCH_KEY_FP, and refuse if another stranger remains; needs --only 11 --confirm-remove-launch-key and a fresh operator-key login first. Nothing to remove (every key there is an operator key) is a pass"; }
+s11() {
+	[ "$CONFIRM_KEY" = 1 ] && [ -n "$ONLY" ] || { refuse "step 11 runs only as: --only 11 --confirm-remove-launch-key"; return 1; }
+	[ "$(RO opid id -u)" = 0 ] || { refuse "a fresh login with the operator key does not work; removing a key could lock you out"; return 1; }
+	local o k strangers=""
+	o=$(R launchkeys 'f=/root/.ssh/authorized_keys; [ -e "$f" ] && ssh-keygen -lf "$f" | awk "{print \$2}"; true') || return 1
+	for k in $o; do
+		keys_text | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' | grep -qxF "$k" || strangers="$strangers $k"
+	done
+	if [ -z "$strangers" ]; then say "ok: every key in /root/.ssh/authorized_keys is an operator key; nothing to remove"
+	else
+		need_env WITNESS_LAUNCH_KEY_FP || return 1
+		case "$WITNESS_LAUNCH_KEY_FP" in SHA256:?*) ;; *) refuse "WITNESS_LAUNCH_KEY_FP must be a SHA256:... fingerprint"; return 1 ;; esac
+		for k in $strangers; do [ "$k" = "$WITNESS_LAUNCH_KEY_FP" ] || { refuse "another key remains in /root/.ssh/authorized_keys that is neither an operator key nor the named launch key (fingerprint $k): decide by hand"; return 1; }; done
+		R rmkey "f=/root/.ssh/authorized_keys; FP='$WITNESS_LAUNCH_KEY_FP'; : > \$f.new; while IFS= read -r l; do [ -z \"\$l\" ] && continue; fp=\$(printf '%s\\n' \"\$l\" | ssh-keygen -lf - 2>/dev/null | awk '{print \$2}'); [ \"\$fp\" = \"\$FP\" ] || printf '%s\\n' \"\$l\" >> \$f.new; done < \$f; chmod 600 \$f.new; mv \$f.new \$f" || { refuse "removal failed"; return 1; }
+		o=$(R launchkeys 'f=/root/.ssh/authorized_keys; [ -e "$f" ] && ssh-keygen -lf "$f" | awk "{print \$2}"; true') || return 1
+		printf '%s\n' "$o" | grep -qxF "$WITNESS_LAUNCH_KEY_FP" && { refuse "the launch key is still in the file"; return 1; }
+		say "ok: launch key line removed"
+	fi
+	[ "$(RO opid id -u)" = 0 ] || { refuse "after the removal the operator-key login fails"; return 1; }
+	say "ok: the operator-key login still works"
+	o=$(R ec2fetch 'systemctl cat fetch-ec2-metadata.service >/dev/null 2>&1 && echo present || echo absent') || return 1
+	[ "$o" = absent ] && say "ok: no boot-time metadata key fetcher" || say "WARNING (named residual, UNVERIFIED): fetch-ec2-metadata.service is present; in nixpkgs' EC2 image it can put the launch key back in /root/.ssh/authorized_keys at boot. Re-run step 11 after the next reboot; the owner decides whether a module change should disable it (not made here)"
+}
+
+s12_what() { say "report whether instance (cloud) credentials are reachable from the box, as a finding: the witness has no AWS access (the owner emptied the role) and this script makes no AWS call and never uses or prints a credential, role, bucket or instance id; then print the manual steps that remain"; }
+s12() {
+	local o
+	o=$(R imds 't=$(curl -s -m 5 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) || t=; curl -s -m 5 -o /dev/null -w "%{http_code}" -H "X-aws-ec2-metadata-token: $t" http://169.254.169.254/latest/meta-data/iam/security-credentials/ || true') || return 1
+	case "$o" in
+	404) say "FINDING: no instance role is attached (metadata lists none). The witness has no AWS access." ;;
+	200) say "FINDING: instance credentials ARE reachable from the box (a role is attached; its name is not printed). The owner emptied its policies, so every action should be denied; this script did not call AWS to test that and did not read the credentials. Design input: detach the role entirely (owner's act) so there is nothing to reach" ;;
+	000) say "FINDING: instance metadata did not answer (blocked or unreachable): credentials are not reachable from the box by this route (unverified beyond that)" ;;
+	*) say "FINDING: instance metadata answered an unexpected status ($o) to a role listing; unclassified" ;;
+	esac
+	say "MANUAL STEPS (named, not done by this script):"
+	say "  M1 pin the witness's host key at the servers out of band: read it on the machine (run 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' on the box over ssh); ssh-keyscan from a server is not proof"
+	say "  M2 the security group allows inbound 22 only (console; the instance's own firewall already does)"
+	say "  M3 nothing reaches the owner when a look fails (WITNESS.md residual: the owner chooses the alert path)"
+	say "  M4 keep a later line's hash elsewhere so cut-off lines are visible (nothing does yet)"
+	say "  M5 D9: the witness holds no copy of anyone's data (watcher); the receiver is not built. The automatic DNS flip is a later station: it reads the signed epoch record from the servers over HTTPS and verifies it (design revision 7), so the witness gets no AWS access"
+	say "  M6 reading the record when a promotion is asked for: see WITNESS.md 'Reading the record'"
+}
+
+# ---------------------------------------------------------------- driver
+
+STEP_TITLES=("preflight (local)" "the instance: root, NixOS, arm64" "disk layout and chattr +a" "clock" "targets file" "operator keys file" "local evaluation of the flake" "switch to the witness flake" "the first look and the record" "time sync" "ssh and ports" "remove the launch key (only with --only 11)" "cloud role and the manual steps")
+
+in_list() { case ",$1," in *",$2,"*) return 0 ;; *) return 1 ;; esac; }
+
+run_all() {
+	local n
+	n=0
+	while [ "$n" -le 12 ]; do
+		if [ -n "$ONLY" ]; then in_list "$ONLY" "$n" || { n=$((n+1)); continue; }
+		else [ "$n" = 11 ] && { n=$((n+1)); continue; }; fi
+		say ""
+		say "== step $n: ${STEP_TITLES[$n]}"
+		"s${n}_what" | sed 's/^/   will: /'
+		if [ "$DRY" = 1 ]; then n=$((n+1)); continue; fi
+		"s$n" || { say "STOPPED at step $n. Nothing after it was run. Fix the named cause and re-run: finished steps are skipped or repeat harmlessly."; return 1; }
+		n=$((n+1))
+	done
+	[ "$DRY" = 1 ] && say "(dry run: nothing was run, nothing was sent)"
+	[ "$DRY" = 1 ] || say "done. Step 11 is separate: --only 11 --confirm-remove-launch-key, after you have seen the operator-key login work."
+	return 0
+}
+
+# ---------------------------------------------------------------- selftest
+
+selftest() {
+	local fails=0 W B S out rc
+	W=$(mktemp -d "${TMPDIR:-/tmp}/witness-first-install.selftest.XXXXXX")
+	trap 'rm -rf "$W"' EXIT
+	B=$W/bin; mkdir -p "$B" "$W/world"
+	S=$W/src; mkdir -p "$S/witness" "$S/scripts"
+	: >"$S/witness/flake.nix"; cp "$ROOT/scripts/choir-witness-probe" "$S/scripts/"
+	( cd "$S" && git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm x && git update-ref refs/remotes/origin/main HEAD ) >/dev/null 2>&1
+	cp "$ROOT/scripts/choir-witness-verify" "$W/verify-unused" 2>/dev/null
+	# a fake ssh: the remote command is ": TAG; ..." ; the world dir holds the instance's state
+	cat >"$B/ssh" <<'FAKE'
+#!/usr/bin/env bash
+W=${FW:?}
+host=${@: -2:1}
+cmd=${@: -1}
+tag=$(printf '%s' "$cmd" | sed -n 's/^: \([a-z0-9_]*\);.*/\1/p')
+echo "$host $tag" >>"$W/calls"
+k() { [ -e "$W/knob.$1" ]; }
+[ "$tag" = opid ] && { k op_broken && exit 255; echo 0; exit 0; }
+k unreachable && { echo "ssh: connect to host 203.0.113.9 port 22: timed out" >&2; exit 255; }
+state() { cat "$W/world/$1" 2>/dev/null; }
+case "$tag" in
+id) echo 0 ;;
+osrel) k notnixos && echo ubuntu || echo nixos ;;
+arch) k x86 && echo x86_64 || echo aarch64 ;;
+rootfs) k badroot && echo "xfs nolabel" || echo "ext4 label" ;;
+chattr) k nochattr && echo fail || echo ok ;;
+clock) k skew && echo $(( $(date +%s) + 3600 )) || date +%s ;;
+ntp) if k switched_done && ! k notsync; then echo yes; else echo no; fi ;;
+ntpsvc) echo "systemd-timesyncd " ;;
+get_targets) if [ -e "$W/world/targets" ]; then echo PRESENT; cat "$W/world/targets"; else echo ABSENT; fi ;;
+get_keys) if [ -e "$W/world/keys" ]; then echo PRESENT; cat "$W/world/keys"; else echo ABSENT; fi ;;
+back_targets) cat "$W/world/targets" ;;
+back_keys) cat "$W/world/keys" ;;
+put_targets) cat >"$W/world/targets" ;;
+put_keys) cat >"$W/world/keys" ;;
+switched) if [ -e "$W/world/switched" ]; then echo "choir-witness enabled"; else echo "bare none"; fi ;;
+lsattr) k noattr && echo "--------------e-------" || echo "-----a--------e-------" ;;
+record) if [ -e "$W/world/switched" ]; then cat "$W/record"; fi ;;
+sshd) printf '%s\n' "authorizedkeysfile /var/lib/choir-witness/keys/operator" "kbdinteractiveauthentication no" "passwordauthentication no" "permitrootlogin prohibit-password" "strictmodes yes" ;;
+modes) echo "root 755,root 755,root 644," ;;
+ports) echo "22 " ;;
+failed) k failedunit && echo 1 || echo 0 ;;
+launchkeys) ssh-keygen -lf "$W/world/authkeys" | awk '{print $2}' ;;
+rmkey) grep -v " launch$" "$W/world/authkeys" >"$W/world/a.new"; mv "$W/world/a.new" "$W/world/authkeys" ;;
+ec2fetch) echo absent ;;
+imds) k role && echo 200 || echo 404 ;;
+*) echo "fake ssh: unknown tag '$tag'" >&2; exit 99 ;;
+esac
+FAKE
+	cat >"$B/nixos-rebuild" <<'FAKE'
+#!/usr/bin/env bash
+: >"$FW/world/switched"; touch "$FW/knob.switched_done"; echo "switched"; echo "$*" >>"$FW/rebuild-args"
+FAKE
+	cat >"$B/nix" <<'FAKE'
+#!/usr/bin/env bash
+[ -e "$FW/knob.noeval" ] && { echo "error: boom" >&2; exit 1; }
+printf '/nix/store/abcdefghijklmnopqrstuvwxyz012345-nixos-system.drv'
+FAKE
+	chmod +x "$B/ssh" "$B/nixos-rebuild" "$B/nix"
+	# a record the fake instance serves: begin, two observations, end; chained
+	local p=genesis l n=0 line
+	: >"$W/record"
+	for line in '{"kind":"look-begin"}' '{"kind":"observation","result":"up"}' '{"kind":"observation","result":"unhealthy"}' '{"kind":"look-end","looked":2}'; do
+		n=$((n+1)); l=$(printf '%s' "$line" | jq -c --argjson s "$n" --arg p "$p" '. + {seq:$s, prev:$p}')
+		printf '%s\n' "$l" >>"$W/record"; p=$(printf '%s' "$l" | shasum -a 256 | cut -d' ' -f1)
+	done
+	ssh-keygen -q -t ed25519 -N '' -C op@test -f "$W/opkey" >/dev/null
+	ssh-keygen -q -t ed25519 -N '' -C launch -f "$W/launchk" >/dev/null
+	ssh-keygen -q -t ed25519 -N '' -C stranger -f "$W/strangerk" >/dev/null
+	cp "$W/opkey.pub" "$W/opkeys"; cp "$W/launchk.pub" "$W/launchkey"; cp "$W/strangerk.pub" "$W/stranger"
+	local LFP
+	LFP=$(ssh-keygen -lf "$W/launchkey" | awk '{print $2}')
+
+	reset() { rm -rf "$W/world" "$W"/knob.* "$W/calls" "$W/rebuild-args"; mkdir -p "$W/world"; cat "$W/launchkey" "$W/opkeys" >"$W/world/authkeys"; }
+	run() { # extra args...; env for the child
+		out=$(env PATH="$B:$PATH" FW="$W" LAUNCHFP="$LFP" WITNESS_ADDR=203.0.113.9 WITNESS_JUMP=jumphost-x WITNESS_KEY="$W/opkey" \
+			WITNESS_TARGETS="https://a.example/health https://b.example/health" WITNESS_OPERATOR_KEYS="$W/opkeys" \
+			WITNESS_LAUNCH_KEY_FP="$LFP" WITNESS_SRC="$S" WITNESS_POLL_MAX=2 WITNESS_POLL_SLEEP=0 \
+			"$SELF" "$@" 2>&1); rc=$?
+	}
+	chk() { # name, condition result
+		if [ "$2" = 1 ]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails+1)); printf '%s\n' "$out" | tail -8 | sed 's/^/       /'; fi
+	}
+	has() { printf '%s' "$out" | grep -qF -- "$1" && echo 1 || echo 0; }
+	hasnt() { printf '%s' "$out" | grep -qF -- "$1" && echo 0 || echo 1; }
+
+	# T1 the whole run, steps 0-10 and 12
+	reset; run
+	chk "T1 full run passes" "$([ $rc = 0 ] && echo 1 || echo 0)"
+	chk "T1 targets written, keys written" "$([ -s "$W/world/targets" ] && [ -s "$W/world/keys" ] && echo 1 || echo 0)"
+	chk "T1 nixos-rebuild got the witness flake and both hosts" "$(grep -q 'dir=witness#choir-witness' "$W/rebuild-args" && grep -q -- '--build-host root@203.0.113.9' "$W/rebuild-args" && echo 1 || echo 0)"
+	chk "T1 the launch key is not removed by a default run" "$(grep -q launch "$W/world/authkeys" && echo 1 || echo 0)"
+	chk "T1 the manual steps are named" "$(has 'M5 D9')"
+	chk "T1 output holds no URL, address or alias" "$([ "$(printf '%s' "$out" | grep -cE 'a\.example|b\.example|203\.0\.113|jumphost-x')" = 0 ] && echo 1 || echo 0)"
+	chk "T1 output prints no key text" "$(hasnt AAAAC3Nz)"
+
+	# T2 idempotent: a second run changes nothing and skips the switch
+	: >"$W/calls"; rm -f "$W/rebuild-args"; run
+	chk "T2 second run passes" "$([ $rc = 0 ] && echo 1 || echo 0)"
+	chk "T2 second run does not switch again" "$([ ! -e "$W/rebuild-args" ] && echo 1 || echo 0)"
+	chk "T2 second run writes nothing" "$([ "$(grep -c 'put_' "$W/calls")" = 0 ] && echo 1 || echo 0)"
+
+	# T3 dry run runs nothing
+	reset; run --dry-run
+	chk "T3 dry run exits 0 and prints the steps" "$([ $rc = 0 ] && [ "$(has '== step 7')" = 1 ] && echo 1 || echo 0)"
+	chk "T3 dry run makes no ssh call and sends nothing" "$([ ! -e "$W/calls" ] && [ ! -e "$W/world/targets" ] && [ ! -e "$W/rebuild-args" ] && echo 1 || echo 0)"
+	chk "T3 dry run does not list step 11 as run" "$(hasnt '== step 11')"
+
+	# T4 refusals, each stopping at its step
+	reset; touch "$W/knob.notnixos"; run
+	chk "T4 not NixOS: refused at step 1, nothing written" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 1')" = 1 ] && [ ! -e "$W/world/targets" ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.x86"; run
+	chk "T4 x86: refused at step 1" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 1')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.badroot"; run
+	chk "T4 odd root filesystem: refused at step 2" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 2')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.nochattr"; run
+	chk "T4 chattr fails: refused at step 2" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 2')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.skew"; run
+	chk "T4 clock skew: refused at step 3" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 3')" = 1 ] && echo 1 || echo 0)"
+	reset; printf 'other\n' >"$W/world/targets"; run
+	chk "T4 a different targets file is never overwritten" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 4')" = 1 ] && [ "$(cat "$W/world/targets")" = other ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.noeval"; run
+	chk "T4 flake does not evaluate: refused at step 6, no switch" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 6')" = 1 ] && [ ! -e "$W/rebuild-args" ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.noattr"; run
+	chk "T4 no append-only flag: refused at step 8" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 8')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.notsync"; run
+	chk "T4 time not synchronised: refused at step 9" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 9')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.op_broken"; run
+	chk "T4 operator login broken: refused at step 10" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 10')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.role"; run
+	chk "T4 a reachable cloud role is a finding, not a refusal, and is not named" "$([ $rc = 0 ] && [ "$(has 'FINDING: instance credentials ARE reachable')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.unreachable"; run
+	chk "T4 unreachable instance: refused at step 1, address redacted" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 1')" = 1 ] && [ "$(hasnt 203.0.113)" = 1 ] && echo 1 || echo 0)"
+
+	# T5 local refusals
+	reset; out=$(env PATH="$B:$PATH" FW="$W" WITNESS_SRC="$S" WITNESS_TARGETS="http://a.example/h https://b.example/h" WITNESS_ADDR=198.51.100.7 WITNESS_JUMP=jumphost-x WITNESS_KEY="$W/opkey" WITNESS_OPERATOR_KEYS="$W/opkeys" "$SELF" --only 0 2>&1); rc=$?
+	chk "T5 a plain-http target is refused" "$([ $rc = 1 ] && [ "$(has 'not an https URL')" = 1 ] && echo 1 || echo 0)"
+	printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nxx\n' >"$W/badkeys"
+	reset; out=$(env PATH="$B:$PATH" FW="$W" WITNESS_SRC="$S" WITNESS_TARGETS="https://a.example/h https://b.example/h" WITNESS_ADDR=198.51.100.7 WITNESS_JUMP=jumphost-x WITNESS_KEY="$W/opkey" WITNESS_OPERATOR_KEYS="$W/badkeys" "$SELF" --only 0 2>&1); rc=$?
+	chk "T5 a private key in the keys file is refused" "$([ $rc = 1 ] && [ "$(has 'private key')" = 1 ] && echo 1 || echo 0)"
+	( cd "$S" && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m y )
+	reset; run --only 0
+	chk "T5 HEAD ahead of origin/main is refused" "$([ $rc = 1 ] && [ "$(has 'HEAD is not origin/main')" = 1 ] && echo 1 || echo 0)"
+	( cd "$S" && git update-ref refs/remotes/origin/main HEAD )
+
+	reset; out=$(env PATH="$B:$PATH" FW="$W" WITNESS_SRC="$S" WITNESS_TARGETS="https://a.example/h https://b.example/h" WITNESS_ADDR=198.51.100.7 WITNESS_JUMP=jumphost-x WITNESS_KEY="$W/strangerk" WITNESS_OPERATOR_KEYS="$W/opkeys" "$SELF" --only 0 2>&1); rc=$?
+	chk "T5 a login key outside the operator file is refused" "$([ $rc = 1 ] && [ "$(has 'not among the operator keys')" = 1 ] && echo 1 || echo 0)"
+
+	# T6 step 11
+	reset; run --only 11
+	chk "T6 step 11 without the confirm flag is refused" "$([ $rc = 1 ] && [ "$(has 'confirm-remove-launch-key')" = 1 ] && grep -q launch "$W/world/authkeys" && echo 1 || echo 0)"
+	reset; run --only 11 --confirm-remove-launch-key
+	chk "T6 step 11 removes only the launch key" "$([ $rc = 0 ] && ! grep -q launch "$W/world/authkeys" && grep -q 'op@test' "$W/world/authkeys" && echo 1 || echo 0)"
+	reset; touch "$W/knob.op_broken"; run --only 11 --confirm-remove-launch-key
+	chk "T6 step 11 refuses when the operator login is broken (no lock-out)" "$([ $rc = 1 ] && grep -q launch "$W/world/authkeys" && echo 1 || echo 0)"
+	reset; cat "$W/stranger" >>"$W/world/authkeys"; run --only 11 --confirm-remove-launch-key
+	chk "T6 step 11 refuses when an unknown key remains" "$([ $rc = 1 ] && [ "$(has 'neither an operator key')" = 1 ] && echo 1 || echo 0)"
+	reset; cp "$W/opkeys" "$W/world/authkeys"; run --only 11 --confirm-remove-launch-key
+	chk "T6 step 11 with only operator keys has nothing to remove" "$([ $rc = 0 ] && [ "$(has 'nothing to remove')" = 1 ] && echo 1 || echo 0)"
+	reset; run --only 99
+	chk "T7 a bad --only list is usage (exit 2)" "$([ $rc = 2 ] && echo 1 || echo 0)"
+
+	if [ "$fails" = 0 ]; then echo "witness-first-install selftest: all cases passed"; exit 0; fi
+	echo "witness-first-install selftest: $fails failed"; exit 1
+}
+
+# ---------------------------------------------------------------- main
+
+MODE=run
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--dry-run) DRY=1 ;;
+	--only) shift; ONLY=${1:-}; [ -n "$ONLY" ] || { echo "usage: --only needs a list" >&2; exit 2; } ;;
+	--confirm-remove-launch-key) CONFIRM_KEY=1 ;;
+	--selftest) MODE=selftest ;;
+	-h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+	*) echo "usage: $0 [--dry-run] [--only LIST] [--confirm-remove-launch-key] | --selftest" >&2; exit 2 ;;
+	esac
+	shift
+done
+[ "$MODE" = selftest ] && selftest
+if [ -n "$ONLY" ]; then
+	case "$ONLY" in *[!0-9,]*) echo "usage: --only takes step numbers 0 to 12, comma-separated" >&2; exit 2 ;; esac
+	for x in $(printf '%s' "$ONLY" | tr ',' ' '); do [ "$x" -le 12 ] 2>/dev/null || { echo "usage: step $x does not exist (0 to 12)" >&2; exit 2; }; done
+fi
+if [ "$DRY" = 0 ] && [ -z "${WITNESS_ADDR:-}" ]; then echo "WITNESS_ADDR is not set (see OWNER-NEEDS in the header)" >&2; exit 2; fi
+run_all
