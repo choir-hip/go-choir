@@ -698,14 +698,11 @@ func (m *Manager) prepareJail(vmID string, uid int, files []jailFile, config []b
 			continue
 		}
 		if f.Private {
-			if _, err := placeReadOnlyCopy(f.HostPath, dst); err != nil {
+			if err := placePrivateCopy(f.HostPath, dst); err != nil {
 				return nil, fmt.Errorf("place %s in the jail: %w", f.Name, err)
 			}
 			if err := m.chownFn(dst, uid, uid); err != nil {
 				return nil, fmt.Errorf("chown %s to VMM uid %d: %w", dst, uid, err)
-			}
-			if err := os.Chmod(dst, 0o400); err != nil {
-				return nil, fmt.Errorf("chmod %s: %w", dst, err)
 			}
 			notes = append(notes, f.Name+"=private")
 			continue

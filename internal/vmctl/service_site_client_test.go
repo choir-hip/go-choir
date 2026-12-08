@@ -431,7 +431,7 @@ func (h clientHarness) SetLive(name, live string)          { h.fake.SetLive(name
 func (h clientHarness) FailNextBoot(name string)           { h.fake.FailNextBoot(name) }
 func (h clientHarness) FailNextStop(name string)           { h.fake.FailNextStop(name) }
 func (h clientHarness) FailNextImageCreate(name string)    { h.fake.FailNextImageCreate(name) }
-func (h clientHarness) SetSecret(s, n string, held bool)  { h.fake.SetSecret(s, n, held) }
+func (h clientHarness) SetSecret(s, n string, held bool)   { h.fake.SetSecret(s, n, held) }
 func (h clientHarness) HoldNextBoot(name string) BootHold  { return h.fake.HoldNextBoot(name) }
 
 func (h clientHarness) raw(ctx context.Context, op, id string, epoch int64, body []byte) error {
