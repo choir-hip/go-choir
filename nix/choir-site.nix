@@ -183,6 +183,10 @@ let
   };
 in
 {
+  # The S3 repository check: the same restic, wrapper and unit on every host that
+  # imports this file, which both servers do (station B1).
+  imports = [ ./choir-site-s3-backup.nix ];
+
   options.choirSite = {
     isHome = lib.mkOption {
       type = lib.types.bool;

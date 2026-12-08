@@ -2,8 +2,10 @@
 # (station B3 of the retired multi-host mission; the planned switch of home it
 # was designed with was retired on 2026-12-08, see docs/changes/2026-12-08-the-shipping-code-is-removed.md).
 #
-# Imported by every host that can be home or a site: Node B (nix/node-b.nix)
-# and Node A (its own configuration, by path from the go-choir input). The
+# Imported by Node B (nix/node-b.nix). Node A's own configuration (private; by
+# path from the go-choir input) imports only nix/choir-site.nix, nix/choir-site-
+# pins.nix and nix/choir-site-seam.nix, NOT this file (read on the host,
+# 2026-12-08): what Node A must share with Node B belongs in choir-site.nix. The
 # host says who it is (choirHost.name); nix/home.nix says who is home; this
 # module sets choirSite.isHome from the two and adds what the role needs:
 #
@@ -146,8 +148,7 @@ in
   # choir-home.nix brings the site and seam modules with it (and does nothing
   # on a host that is not home); a host that imports this file needs no other.
   # A host that also imports choir-home.nix itself gets it once.
-  # The S3 backup module is the same on every host that imports this file.
-  imports = [ ./choir-home.nix ./choir-s3-backup.nix ];
+  imports = [ ./choir-home.nix ];
 
   options.choirHost = {
     name = lib.mkOption {
