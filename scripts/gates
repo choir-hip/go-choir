@@ -429,6 +429,12 @@ run python3 -I scripts/test-home-instruction-eval.sh
 gate_tag nix
 gate_tag serial
 run python3 -I scripts/test-home-role-eval.py
+# both servers carry the same operator tools (nix/choir-site-tools.nix): Node B and a stand-in site
+# from choir-site.nix and the seam alone; home-only tools only on Node B; one PostgreSQL build in the
+# system path; no tool twice with two builds; needs nix and python3
+gate_tag nix
+gate_tag serial
+run python3 -I scripts/test-site-tools-eval.py
 # nothing the guest content digest leaves out (service VM definitions, the host-only site
 # modules, node-b's own files) is read by a guest closure: the guest drvPaths hold with every
 # excluded file poisoned, and the test fails when a guest-imported path is excluded; needs nix

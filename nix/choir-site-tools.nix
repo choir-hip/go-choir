@@ -15,13 +15,13 @@
 # What stays in node-b.nix is what only home uses: maildctl and demo-account
 # (they open home's mail and auth databases), and the build toolchain (go,
 # gcc, gnumake, pkg-config, nodejs), which home needs for work done on the
-# host; a site builds its system with nix and compiles nothing. psql is here
-# because a site holds the PostgreSQL standby (choirSeam.databasePeer.role =
-# "standby"), and an operator reads its replication state with it.
+# host; a site builds its system with nix and compiles nothing. psql is on
+# both because a site holds the PostgreSQL standby (choirSeam.databasePeer.role
+# = "standby"), and an operator reads its replication state with it.
 #
 # Packages are a list, merged with what the host and other modules add; a
 # package named twice is harmless. Tested by scripts/test-site-tools-eval.py.
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 {
   environment.systemPackages = with pkgs; [
     bash
@@ -35,7 +35,6 @@
     htop
     jq
     lsof
-    postgresql_17 # psql, pg_dump; version pinned as nix/postgresql.nix pins it
     procps
     python3
     # Off-host backup by hand (keygen, init, a supervised run, the restore
@@ -47,5 +46,12 @@
     sqlite
     strace
     vim
-  ];
+  ]
+  # psql and pg_dump. Where PostgreSQL runs (home, or a site's standby) the
+  # server's own package, with its extensions, is already in the system path
+  # (the NixOS module adds services.postgresql.finalPackage; nix/postgresql.nix
+  # sets postgresql_17), and a second postgresql beside it would put two
+  # builds' binaries on one path. Where it does not run, the same major version
+  # the server would run.
+  ++ lib.optional (!config.services.postgresql.enable) pkgs.postgresql_17;
 }

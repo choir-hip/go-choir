@@ -11,18 +11,25 @@
 # reachable from nix/choir-site.nix (which imports nix/choir-site-tools.nix).
 # "A site" below is a stand-in: those modules plus the facts a host must say.
 #
-# FAILURE LIST (each failed on origin/main, where the tools were declared in
-# nix/node-b.nix alone and a site had none from go-choir):
+# FAILURE LIST (the checks that failed on origin/main, where the tools were
+# declared in nix/node-b.nix alone and a site had none from go-choir: T1, T2b
+# and T6; the others hold on origin/main too and stand as guards):
 #   T1 a site (isHome = false, seam on, no choir-home.nix) lacks one of the
-#      operator tools: jq, python3, sqlite, restic, rsync, ripgrep, psql, ...
-#   T2 Node B lacks an operator tool, or its operator tools differ from the
-#      site's (the same set on each server)
-#   T3 a stand-in home that imports only the site modules differs from the
-#      site's toolset (the role changes no tool)
+#      operator tools: jq, python3, sqlite, restic, ripgrep, psql, ...
+#   T2 Node B lacks an operator tool
+#   T2b Node B's operator tools differ from the site's (the same set on each)
+#   T3 the role changes a tool (a stand-in home vs the site)
 #   T4 a home-only tool (maildctl, demo-account, the build toolchain) is
 #      present on a site
 #   T5 a home-only tool is missing on Node B
-#   T6 an operator tool is declared again in node-b.nix (read from its text), so the lists drift apart again
+#   T6 an operator tool is declared again in node-b.nix (read from its text),
+#      so the lists drift apart again
+#   T7 more than one PostgreSQL build in Node B's system path, or one that is
+#      not the build the server runs (services.postgresql.finalPackage); the
+#      same on a site with no database (the plain postgresql_17) and on a site
+#      holding the standby
+#   T8 two builds of one operator tool in the system path (a shadow: the buildEnv
+#      would collide or hide one), on Node B and on a site
 # Exit 0 only when every check ran and passed; a missing nix is a failure.
 import json, os, shutil, subprocess, sys
 
@@ -47,8 +54,6 @@ OPERATOR = sorted(["bash-interactive", "btrfs-progs", "coreutils", "curl", "fire
                    "jq", "lsof", "postgresql", "procps", "python3", "restic", "ripgrep", "rsync", "sqlite", "strace", "vim"])
 # What only home carries.
 HOME_ONLY = sorted(["demo-account", "maildctl", "gcc-wrapper", "go", "gnumake", "nodejs", "pkg-config-wrapper"])
-# What the seam adds on every server that imports it (not an operator choice).
-SEAM = ["wireguard-tools"]
 
 PRE = r'''
 let
@@ -56,17 +61,20 @@ let
   lib = flake.inputs.nixpkgs.lib;
   b = flake.nixosConfigurations.go-choir-b;
   args = b._module.specialArgs;
-  names = c: map lib.getName c.environment.systemPackages;
+  names = c: map (p: let n = lib.getName p; in if lib.hasPrefix "postgresql" n then "postgresql" else n) c.system.path.paths;
+  builds = c: map (p: { n = lib.getName p; o = p.outPath; }) c.system.path.paths;
 '''
-def stand(is_home):
+STANDBY = 'choirSeam.databasePeer.role = "standby";'
+def stand(is_home, standby=False):
     site = "" if is_home else 'siteId = "node-x"; vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; snapshotReleaseRetain = false; guestLayeredComputers = [ ]; guestToolProfile = "x"; jailerOnly = "class:test";'
     return f'''
   sys = lib.nixosSystem {{
     system = "x86_64-linux";
     specialArgs = {{ inherit (args) goChoirPackages choirGo; guestImage = null; guestImageLayered = null; }};
-    modules = [ ROOT/nix/choir-site.nix ROOT/nix/choir-site-seam.nix ({{ lib, ... }}: {{
+    modules = [ ROOT/nix/choir-site.nix ROOT/nix/choir-site-seam.nix {("ROOT/nix/postgresql.nix" if standby else "")} ({{ lib, ... }}: {{
       boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = {{ device = "none"; fsType = "tmpfs"; }};
       system.stateVersion = "25.11";
+      {STANDBY if standby else ""}
       choirSite = {{ isHome = {"true" if is_home else "false"}; {site} }};
     }}) ];
   }};
@@ -96,6 +104,24 @@ words = set(re.findall(r"[A-Za-z][A-Za-z0-9_.-]*", "\n".join(l.split("#")[0] for
 SRC = {"bash-interactive": "bash", "postgresql": "postgresql_17"}
 again = sorted(n for n in OPERATOR if SRC.get(n, n) in words)
 check("T6 node-b.nix's systemPackages names no operator tool (declared once, in the shared module)", not again, again)
+
+# T7, T8: the system path holds one build of PostgreSQL and no operator tool twice.
+BUILDS = lambda expr: ev(PRE + expr)
+pg_of = lambda bs: sorted({b["o"] for b in bs if b["n"].startswith("postgresql")})
+b_builds = BUILDS("in builds b.config")
+b_final = ev(PRE + "in b.config.services.postgresql.finalPackage.outPath")
+check("T7 Node B's system path holds one PostgreSQL build, the one the server runs", pg_of(b_builds) == [b_final], (pg_of(b_builds), b_final))
+s_builds = BUILDS(stand(False) + "in builds sys.config")
+check("T7 a site with no database holds exactly one PostgreSQL build for its psql", len(pg_of(s_builds)) == 1, pg_of(s_builds))
+try:
+    st_builds = BUILDS(stand(False, standby=True) + "in builds sys.config")
+    st_final = ev(PRE + stand(False, standby=True) + "in sys.config.services.postgresql.finalPackage.outPath")
+    check("T7 a site holding the standby has one PostgreSQL build, the server's", pg_of(st_builds) == [st_final], (pg_of(st_builds), st_final))
+except SystemExit:
+    check("T7 a site holding the standby evaluates in the stand-in", False, "the stand-in did not evaluate")
+for label, bs in (("Node B", b_builds), ("a site", s_builds)):
+    clash = sorted({b["n"] for b in bs if b["n"] in OPERATOR and len({x["o"] for x in bs if x["n"] == b["n"]}) > 1})
+    check(f"T8 {label}: no operator tool has two builds in the system path", not clash, clash)
 
 print(f"\n{len(fail)} failed" if fail else "\nall checks passed")
 sys.exit(1 if fail else 0)
