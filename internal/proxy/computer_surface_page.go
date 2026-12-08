@@ -71,28 +71,33 @@ p{margin:0;color:var(--muted)}
 // wakeNoticeWords is what a wake that did not finish reads as, by the state the
 // computer was in before it. The API body of this refusal ("computer_waking_failed",
 // state, cause) has no kind and no consumer needs one (no frontend code reads
-// it); the words come from the state here.
+// it); the words come from the state here. Each sentence says only what the
+// state shows (internal/vmctl/ownership.go): it never promises a restart, and a
+// request that ended while waiting does not change what the state says.
 //
-//	stopped, hibernated      "Your computer did not start."          waking it has not worked yet
-//	failed, degraded         "Your computer stopped unexpectedly."   starting it again has not worked yet
-//	booting                  "Your computer is starting."
-//	stopping                 "Your computer is shutting down."       it starts again by itself
-//	the request ended        "Your computer is starting."            the wake goes on without it
-//	anything else            "Your computer cannot be reached right now."
+//	stopped, hibernated  "Your computer did not start."          "Waking it has not worked yet."
+//	failed               "Your computer stopped unexpectedly."   "Starting it again has not worked yet."
+//	degraded             "Your computer is not answering well."  "It is running but not healthy."
+//	booting              "Your computer is starting."
+//	stopping             "Your computer is shutting down."
+//	unknown state, request ended  "Your computer is taking a while to answer."
+//	unknown state        "Your computer cannot be reached right now."
 func wakeNoticeWords(wake *computerWakeError) (title, detail string) {
 	keep := "This page keeps trying."
-	if errors.Is(wake.Err, context.Canceled) || errors.Is(wake.Err, context.DeadlineExceeded) {
-		return "Your computer is starting.", "This page will reload by itself."
-	}
 	switch wake.State {
 	case string(vmctl.VMStateStopped), string(vmctl.VMStateHibernated):
 		return "Your computer did not start.", "Waking it has not worked yet. " + keep
-	case string(vmctl.VMStateFailed), string(vmctl.VMStateDegraded):
+	case string(vmctl.VMStateFailed):
 		return "Your computer stopped unexpectedly.", "Starting it again has not worked yet. " + keep
+	case string(vmctl.VMStateDegraded):
+		return "Your computer is not answering well.", "It is running but not healthy. " + keep
 	case string(vmctl.VMStateBooting):
 		return "Your computer is starting.", "This page will reload by itself."
 	case string(vmctl.VMStateStopping):
-		return "Your computer is shutting down.", "It starts again by itself. " + keep
+		return "Your computer is shutting down.", keep
+	}
+	if errors.Is(wake.Err, context.Canceled) || errors.Is(wake.Err, context.DeadlineExceeded) {
+		return "Your computer is taking a while to answer.", keep
 	}
 	return "Your computer cannot be reached right now.", keep
 }

@@ -412,7 +412,9 @@ var computerNoticeRetryScript = strings.NewReplacer(
 // storage, once, marked in window.name; failing that, never): then it says so
 // and offers a manual reload. A 401 or 407 means the session ended: it stops and
 // offers the public page to sign in from. Any other status is "not yet".
-// Dismissing stops the retries, so the reader is never reloaded under.
+// Dismissing hides the card and the probe goes on quietly under the same bounds
+// (a person with a valid session is not left on the public page when the
+// computer returns); only a bounded, 2xx-gated reload ever moves the page.
 const computerNoticeRetryScriptTemplate = `
 (function(){
   var box=document.getElementById('choir-computer-notice');
@@ -421,12 +423,15 @@ const computerNoticeRetryScriptTemplate = `
   function decide(s){ for(var i=0;i<RULES.length;i++){ if(s>=RULES[i][0]&&s<=RULES[i][1]) return RULES[i][2]; } return 'wait'; }
   var KEY='choir.computer-notice', MAX_RELOADS=@MAX_RELOADS@, STALE_MS=@STALE_MS@;
   var wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
-  var maxAttempts=20, attempts=0, stopped=false;
+  var maxAttempts=20, attempts=0, stopped=false, dismissed=false;
   var status=box.querySelector('[data-notice-status]');
   var act=document.getElementById('choir-computer-notice-action');
   function say(t){ if(status) status.textContent=t; }
   function offer(label,fn){ if(!act) return; act.textContent=label; act.hidden=false; act.onclick=fn; }
-  function stop(){ stopped=true; box.hidden=true; }
+  // Dismissing hides the card and keeps reading the public page; the probe goes
+  // on quietly under the same bounds, so a person is not stranded there when
+  // the computer comes back.
+  function stop(){ dismissed=true; box.hidden=true; }
   document.getElementById('choir-computer-notice-dismiss').addEventListener('click',stop);
   document.addEventListener('keydown',function(e){ if(e.key==='Escape') stop(); });
   var haveStore=false, state=null, now=Date.now();
@@ -454,7 +459,7 @@ const computerNoticeRetryScriptTemplate = `
     } else {
       try{ if(!window.name||String(window.name).indexOf(NAME)===0){ window.name=NAME+Date.now(); marked=String(window.name).indexOf(NAME)===0; } }catch(e){}
     }
-    if(marked) reload(); else { stopped=true; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
+    if(marked) reload(); else { stopped=true; box.hidden=false; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
   }
   function giveUp(){ stopped=true; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
   function again(floor){
@@ -471,13 +476,21 @@ const computerNoticeRetryScriptTemplate = `
       var s=res.status, d=decide(s);
       if(d==='reload'){
         if(mayReload()){ say('Your computer answered. Loading it.'); autoReload(); }
-        else { stopped=true; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
+        else { stopped=true; box.hidden=false; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
         return;
       }
-      if(d==='signin'){ stopped=true; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
+      if(d==='signin'){ stopped=true; box.hidden=false; say('Your session has ended. Sign in again from the public page.'); offer('Sign in',function(){ location.assign('/'); }); return; }
       again(parseInt(res.headers.get('Retry-After'),10)||0);
     }).catch(function(){ again(0); });
   }
+  // A page restored from the back/forward cache is this same document with its
+  // timers frozen: look again at once, under the same bounds.
+  if(window.addEventListener) window.addEventListener('pageshow',function(e){
+    if(!e.persisted) return;
+    stopped=false; attempts=0; wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
+    if(!mayReload()&&haveStore){ giveUp(); return; }
+    probe();
+  });
   if(!mayReload()&&haveStore){ giveUp(); return; }
   setTimeout(probe,wait*1000);
 })();
