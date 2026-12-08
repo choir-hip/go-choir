@@ -496,6 +496,14 @@ owner_rulings:
     decision: a new transcription model is worth investigating, for x86 and for iOS
     said: 'another new model emerged. its not as small but is said to be fast. i wonder if there is a quant that would be good for x86: [the HF quantized-models listing for CohereLabs/cohere-transcribe-2.0-nano, and the model page]. worth investigating. also plan to bring this to ios since it is new sota'
     read_as: 'an investigation inside S1: one worker, read-only plus a Mac benchmark, lane cohere-transcribe. It finds which x86 runtime and quant runs best on Node A (AVX2, no GPU), the accuracy on podcast audio, the licences pinned, and an iOS plan. No engine switch; it does not delay the service VM path, which ships with parakeet.cpp.'
+  - 'on': '2026-12-08'
+    decision: 'BV: the builder as a service VM, moved up from later'
+    said: 'this machine is often cpu pegged. we should be using service vms on nodes a and b to offload some compute'
+    read_as: 'station BV, high priority, in parallel with S1 (it shares R7, W1, W2). An investigator writes one page first. It replaces the old choir-agents VM, which is not revived. Until BV runs, at most one heavy local job at a time on the Mac, behind ~/.cache/choir-heavy.lock.'
+  - 'on': '2026-12-08'
+    decision: 'BV goes through the choir CLI'
+    said: 'should be doable with the choir cli'
+    read_as: 'a Mac-side agent hands compute to the servers through the choir CLI, not ssh to a host: either a run on a cloud computer today, or a small `choir service ...` family over the S7a service operator routes. The investigator answers both.'
 now:
   status: working
   slice: 'train 1 is landing (A3, B1, A4, land-run-by-sha, the proof-script fixes); S6 landed 7bb14086d and its probe service is running on Node A; in builders: P1 (the Postgres standby), design revision 7 (lane hap-rev7) and the witness install script; the transcription stations R7, W1, W2, W3, W4 and the podcast module are in review or build; the site-watch content-digest fix is in review, and until it lands every deploy restarts every Node A computer'
