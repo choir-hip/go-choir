@@ -170,6 +170,11 @@ assert_output mixed-script-and-docs $'scripts/land\ndocs/x.md\n' \
 assert_output ci-gate-script $'scripts/check-guest-security-epoch\n' \
   'docs_only=false' 'non_docs=true' 'flakehub=true'
 
+# The deploy gate is no longer named by a Go test (internal/handoff is removed); it is a deploy script
+# (ci_deploy_script_path, scripts/node-b-*), so a change to it is never docs-only.
+assert_output deploy-gate-script $'scripts/node-b-ci-gate\n' \
+  'docs_only=false' 'non_docs=true'
+
 assert_output ci-gate-support $'scripts/lib/choir_internal.sh\nscripts/testdata/desk-names/good/internal/x/a.go\nscripts/store-handles-allowlist.json\n' \
   'docs_only=false'
 
