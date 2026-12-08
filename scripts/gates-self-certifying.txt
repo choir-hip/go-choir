@@ -7,10 +7,12 @@
 gates
 gates-*
 lane-run-green
+gh-run-for-sha
 land
 land-*
 selftest-gates-*
 selftest-lane-run-green
+selftest-gh-run-for-sha
 check-gates-cover-ci
 ci-required-jobs
 .github/ci-required-jobs

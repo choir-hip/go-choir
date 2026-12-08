@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""scripts/gh-run-for-sha [--gh CMD] [--repo OWNER/REPO] [--workflow NAME] [--event E] [--branch B] [--pages N] [--per-page N] SHA|-
+
+The one place the land tooling finds a GitHub Actions run (problem record
+docs/problems/github-filtered-run-listing-is-stale-2026-12-08.md). GitHub's FILTERED run listings (gh run list
+--branch/--commit, the REST ?branch= and ?head_sha= forms) were seen on 2026-12-08 answering with runs from weeks
+earlier while the UNFILTERED list held the run of the commit just pushed. So this reads only the unfiltered list
+(repos/<repo>/actions/runs?per_page=N&page=P, newest first) and matches head_sha, workflow name, event and branch
+here, on the client. A filter is never sent to GitHub.
+
+SHA is a full head sha, or "-" for every run of the workflow (a listing). The repo is gh's own {owner}/{repo} (the
+current directory's remote) unless --repo is given. --workflow defaults to CI (the workflow's name, not its file).
+--pages (default 3) bounds the paging; with a SHA the paging stops at the first page that holds a match, so the
+newest page wins; a short page ends it.
+
+Prints one tab-separated line per matching run, newest first:
+  id  status  conclusion  head_sha  head_branch  event  attempt  url
+Exit 0: at least one run printed. Exit 1: gh answered every page it was asked and none matches (nothing printed).
+Exit 2: gh failed or answered with something that is not a run list (said on stderr, nothing printed): never to be
+read as "no run".
+"""
+import json
+import subprocess
+import sys
+
+
+def die(msg):
+    print("gh-run-for-sha: " + msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def main(argv):
+    opt = {"--gh": "gh", "--repo": "{owner}/{repo}", "--workflow": "CI", "--event": "", "--branch": "", "--pages": "3", "--per-page": "60"}
+    pos = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in opt:
+            if i + 1 >= len(argv):
+                die("usage: %s needs a value" % a)
+            opt[a] = argv[i + 1]
+            i += 2
+        elif a.startswith("--"):
+            die("usage: unknown option " + a)
+        else:
+            pos.append(a)
+            i += 1
+    if len(pos) != 1:
+        die("usage: gh-run-for-sha [options] SHA|-")
+    sha = pos[0]
+    for k in ("--pages", "--per-page"):
+        if not opt[k].isdigit() or int(opt[k]) < 1:
+            die("usage: %s must be a positive whole number" % k)
+    pages, per = int(opt["--pages"]), int(opt["--per-page"])
+    found = []
+    for page in range(1, pages + 1):
+        url = "repos/%s/actions/runs?per_page=%d&page=%d" % (opt["--repo"], per, page)
+        try:
+            p = subprocess.run([opt["--gh"], "api", url], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            die("could not run %s: %s" % (opt["--gh"], e))
+        if p.returncode != 0:
+            die("gh api failed (page %d): %s" % (page, (p.stderr.strip().splitlines() or ["no message"])[-1][:200]))
+        try:
+            doc = json.loads(p.stdout)
+            runs = doc["workflow_runs"]
+            assert isinstance(runs, list)
+        except (ValueError, KeyError, TypeError, AssertionError):
+            die("gh answered with something that is not a run list (page %d)" % page)
+        for r in runs:
+            if not isinstance(r, dict) or not isinstance(r.get("id"), int):
+                die("a run in page %d has no numeric id" % page)
+            if r.get("name") != opt["--workflow"]:
+                continue
+            if sha != "-" and r.get("head_sha") != sha:
+                continue
+            if opt["--event"] and r.get("event") != opt["--event"]:
+                continue
+            if opt["--branch"] and r.get("head_branch") != opt["--branch"]:
+                continue
+            found.append(r)
+        if (found and sha != "-") or len(runs) < per:
+            break
+    if not found:
+        sys.exit(1)
+    for r in found:
+        print("\t".join([str(r["id"]), r.get("status") or "", r.get("conclusion") or "", r.get("head_sha") or "",
+                         r.get("head_branch") or "", r.get("event") or "", str(r.get("run_attempt") or 1), r.get("html_url") or ""]))
+
+
+main(sys.argv[1:])

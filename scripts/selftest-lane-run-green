@@ -46,7 +46,7 @@ git init -q --bare -b main "$O" 2>/dev/null || git init -q --bare "$O"
 git clone -q "$O" "$W" 2>/dev/null; cd "$W" || exit 2
 G checkout -q -b main 2>/dev/null
 mkdir -p scripts .github/scripts
-cp "$root/scripts/$LRG" "$root/scripts/ci-required-jobs" scripts/
+cp "$root/scripts/$LRG" "$root/scripts/ci-required-jobs" "$root/scripts/$(printf "gh-run-for-%s" sha)" scripts/
 cp "$root/.github/scripts/ci-impact-classify" "$root/.github/scripts/ci-docs-like-paths" .github/scripts/
 cp "$root/.github/ci-required-jobs" .github/
 echo base >README.txt; G add -A; G commit -q -m base; G push -q origin main
@@ -57,10 +57,19 @@ export LAND_ACTIONS_GH=$T/fakegh
 cat >"$T/fakegh" <<'FAKE'
 #!/usr/bin/env bash
 case "$1" in
-  run) [ "$2" = list ] || exit 2
-       [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1; [ "${FAKE_JUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
-       echo "${FAKE_RUNS:-[]}" ;;
+  run) exit 2 ;;   # lane-run-green never asks `gh run list` (a filtered listing): only the unfiltered REST list below
   api) case "$*" in
+         *"actions/runs?"*) # the unfiltered list (the gh-run-for-sha helper); FAKE_RUNS keeps the shape the cases below build
+            case "$*" in *branch=*|*head_sha=*|*commit=*) echo "fake gh: a filtered listing was asked for" >&2; exit 2 ;; esac
+            [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1; [ "${FAKE_JUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
+            case "$*" in *page=1*) ;; *) echo '{"total_count":0,"workflow_runs":[]}'; exit 0 ;; esac
+            printf '%s' "${FAKE_RUNS:-[]}" | python3 -I -c "
+import json, sys
+out = []
+for r in json.load(sys.stdin):
+    out.append({'id': r['databaseId'], 'name': r.get('name', 'CI'), 'head_branch': r['headBranch'], 'head_sha': r['headSha'], 'status': r['status'],
+                'conclusion': r['conclusion'] or None, 'event': r.get('event', ''), 'run_attempt': r['attempt'], 'html_url': r['url']})
+print(json.dumps({'total_count': len(out), 'workflow_runs': out}))"; exit 0 ;;
          *"/jobs"*) ;;
          *"/actions/runs/"*) [ "${FAKE_RUNFAIL:-0}" = 1 ] && exit 1
             [ "${FAKE_RUNPATH-x}" = none ] && { echo '{}'; exit 0; }
@@ -215,7 +224,7 @@ FAKE_NIX=1 FAKE_SKIP="Vocabulary Gates" lrg "${N[@]}" c; expect "step-ok nix: a 
 # the run is bound to the workflow: an all-green run of ANOTHER workflow with the same job and step names proves nothing
 FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/zz.yml lrg "${N[@]}" c; expect "step-ok: a green run of another workflow with the same job names" 4 $rc
 case "$out" in *"zz.yml"*) ok "step-ok: the other workflow is named";; *) bad "other workflow named" "$out";; esac
-FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/zz.yml lrg c; expect "no --step-ok: the run list is trusted as before (the listing asks for ci.yml)" 0 $rc
+FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/zz.yml lrg c; expect "no --step-ok: the run list is trusted as before (the run list is the unfiltered one)" 0 $rc
 FAKE_NIX=1 FAKE_RUNPATH=none lrg "${N[@]}" c; expect "step-ok: a run with no workflow path is unknown" 5 $rc
 FAKE_NIX=1 FAKE_RUNFAIL=1 lrg "${N[@]}" c; expect "step-ok: gh cannot read the run" 5 $rc
 FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/ci.yml lrg "${N[@]}" c; expect "step-ok: the plain path form (no ref suffix) is ci.yml" 0 $rc

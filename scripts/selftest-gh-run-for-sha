@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Selftest for the gh-run-for-sha helper (the name is built, not written as a path: a path named here would make it a CI input), with RECORDED run listings (scripts/fixtures/gh-run-for-sha/) behind a fake gh
+# on PATH. Failure list (written before the helper), and the case that covers each:
+#   the run of a pushed commit is missed because it is not first on the page   "main run found, not first"
+#   a stale FILTERED page is read as "no run" (or as the answer)              the fake serves stale-filtered.json to any
+#                                                                             request that carries branch= or head_sha= or
+#                                                                             commit=: a helper that sends a filter finds
+#                                                                             nothing in "main run found", and "no filter
+#                                                                             is ever sent" names the call
+#   a stale page with only old runs is read as a run                          "stale only: absent"
+#   a lane branch run is not matched by its sha                               "lane run matched by sha"
+#   a run on page 2 is not found, or paging is unbounded                      "page 2", "--pages 1 stops", "absent after the bound"
+#   gh failing or answering junk is read as "no run" (exit 1)                 "gh fails", "page 2 fails", "junk", "not a list" -> 2
+#   another workflow's run of the same sha counts                             "other workflow ignored"
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P); root=$(cd "$here/.." && pwd -P)
+FIX=$root/scripts/fixtures/gh-run-for-sha
+T=$(mktemp -d "${TMPDIR:-/tmp}/ghrfs-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+pass=0; failn=0
+ok() { pass=$((pass+1)); echo "  ok   $1"; }
+bad() { failn=$((failn+1)); echo "  FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | sed 's/^/       /'; }
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want: $2" "got:  $3"; fi; }
+mkdir -p "$T/bin"
+cat >"$T/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$T/gh.calls"
+[ "${FAKE_FAIL:-0}" = 1 ] && { echo "gh: HTTP 502" >&2; exit 1; }
+[ "$1" = api ] || exit 2
+url=$2
+case "$url" in *branch=*|*head_sha=*|*commit=*|*event=*) cat "$FIX/stale-filtered.json"; exit 0 ;; esac
+page=$(printf '%s' "$url" | sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p')
+[ "${FAKE_STALE:-0}" = 1 ] && { cat "$FIX/stale-filtered.json"; exit 0; }
+[ "${FAKE_JUNK:-0}" = 1 ] && { echo "<html>"; exit 0; }
+[ "${FAKE_NOTLIST:-0}" = 1 ] && { echo '{"workflow_runs":{"a":1}}'; exit 0; }
+[ "${FAKE_PAGE2FAIL:-0}" = 1 ] && [ "$page" = 2 ] && { echo "gh: HTTP 502" >&2; exit 1; }
+case "$page" in 1) cat "$FIX/unfiltered-page1.json" ;; 2) cat "$FIX/unfiltered-page2.json" ;; *) echo '{"total_count":0,"workflow_runs":[]}' ;; esac
+FAKE
+chmod +x "$T/bin/gh"
+export T FIX PATH="$T/bin:$PATH"
+H=$root/scripts/$(printf "gh-run-for-%s" sha)
+run() { rm -f "$T/gh.calls"; out=$("$H" "$@" 2>"$T/err"); rc=$?; }
+shaof() { python3 -I -c '
+import json,sys
+for f in ("unfiltered-page1.json","unfiltered-page2.json"):
+    for r in json.load(open(sys.argv[1]+"/"+f))["workflow_runs"]:
+        if r["id"]==int(sys.argv[2]): print(r["head_sha"]); sys.exit()
+' "$FIX" "$1"; }
+MAIN_SHA=$(shaof 48054071820)        # main's CI run of the commit the stale listing hid, second-to-last on page 1
+LANE_SHA=$(shaof 48118658470)        # a lane's push run, first on page 1
+P2_SHA=$(shaof 48053965259)          # lane/a4-bind-cut-ref, first on page 2
+[ -n "$MAIN_SHA" ] && [ -n "$LANE_SHA" ] && [ -n "$P2_SHA" ] || { echo "selftest: fixture shas not found"; exit 2; }
+
+echo "gh-run-for-sha"
+run --per-page 8 "$MAIN_SHA"
+expect "main run found, not first" "48054071820	completed	success	$MAIN_SHA	main	push	1	https://github.com/choir-hip/go-choir/actions/runs/48054071820" "$out"; expect "  exit 0" 0 $rc
+run --per-page 8 --branch main --event push "$MAIN_SHA"; expect "branch and event filter are applied here, still found" 48054071820 "${out%%	*}"
+run --per-page 8 --branch lane/x "$MAIN_SHA"; expect "a branch it was not run on is absent" 1 $rc
+run --per-page 8 "$LANE_SHA"; expect "lane run matched by sha" "48118658470 queued lane/snapshot-beat-race" "$(printf '%s' "$out" | awk -F'\t' '{print $1" "$2" "$5}')"
+run --per-page 8 "$P2_SHA"; expect "page 2: found, id" 48053965259 "${out%%	*}"; expect "  paged twice" 2 "$(grep -c 'actions/runs' "$T/gh.calls")"
+run --per-page 8 --pages 1 "$P2_SHA"; expect "--pages 1 stops before page 2: absent" "1 " "$rc $out"; expect "  one call" 1 "$(grep -c 'actions/runs' "$T/gh.calls")"
+run --per-page 8 --pages 2 "$(printf 'e%.0s' $(seq 40))"; expect "absent after the bound: exit 1, nothing printed" "1 " "$rc $out"; expect "  two calls (the bound)" 2 "$(grep -c 'actions/runs' "$T/gh.calls")"
+run --per-page 8 --workflow DCO "$LANE_SHA"; expect "other workflow ignored (the sha has only a CI run)" 1 $rc
+run --per-page 8 --workflow DCO "$MAIN_SHA"; expect "the named workflow is the one matched" 48054071426 "${out%%	*}"
+FAKE_STALE=1 run "$MAIN_SHA"; expect "stale only: absent, exit 1, nothing printed" "1 " "$rc $out"
+run --per-page 8 "$MAIN_SHA"; if grep -qE 'branch=|head_sha=|commit=|event=|run list' "$T/gh.calls"; then bad "no filter is ever sent" "$(cat "$T/gh.calls")"; else ok "no filter is ever sent to GitHub"; fi
+run --per-page 8 --pages 2 -; expect "- lists every CI run of both pages, newest first" "48118658470 48118632614 48118574567 48054071820 48053965259 48053543908 48051218779 48049476578 48048859733 48048633554 48048403727" "$(printf '%s' "$out" | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
+FAKE_FAIL=1 run "$MAIN_SHA"; expect "gh fails: exit 2, not absent" "2 " "$rc $out"
+FAKE_JUNK=1 run "$MAIN_SHA"; expect "gh answers junk: exit 2" "2 " "$rc $out"
+FAKE_NOTLIST=1 run "$MAIN_SHA"; expect "workflow_runs is not a list: exit 2" "2 " "$rc $out"
+FAKE_PAGE2FAIL=1 run --per-page 8 "$P2_SHA"; expect "page 2 fails after an empty page 1: exit 2, not absent" "2 " "$rc $out"
+FAKE_PAGE2FAIL=1 run --per-page 8 "$MAIN_SHA"; expect "a match on page 1 does not need page 2" 0 $rc
+run; expect "no sha: usage, exit 2" 2 $rc
+run --pages 0 "$MAIN_SHA"; expect "--pages 0: usage, exit 2" 2 $rc
+echo "gh-run-for-sha: $pass passed, $failn failed"; [ "$failn" = 0 ]

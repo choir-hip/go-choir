@@ -109,7 +109,7 @@ SELF_DIR=$LAND_STAGE_DIR
 # and never reported later as "different".
 land_need_ci_files() {
   local f missing=""
-  for f in ci-required-jobs ci-required-jobs.tsv ci/ci-impact-classify ci/ci-docs-like-paths; do
+  for f in ci-required-jobs gh-run-for-sha ci-required-jobs.tsv ci/ci-impact-classify ci/ci-docs-like-paths; do
     [ -s "$SELF_DIR/$f" ] || missing="$missing $f"
   done
   [ -z "$missing" ] || { result "refused reason=stage"; die "this lander's stage (${SELF_DIR}) lacks${missing}, which the Actions verify judges by (a stale copy of scripts/land-queue, or a checkout without them); nothing pushed. Run scripts/land from a checkout that has them, or choose --verify vm or --local"; }
@@ -537,7 +537,7 @@ run_suites_remote() {
 # of that sha. Unknown (gh failing, no run, no finish in time) exits 5 with nothing pushed to main. Failure
 # returns 1 with the run's address.
 run_suites_actions() {
-  local gh=${LAND_ACTIONS_GH:-gh} sha short br appear wait t0 fails=0 maxid rid="" out line st concl url found vj
+  local gh=${LAND_ACTIONS_GH:-gh} sha short br appear wait t0 fails=0 maxid rid="" out line mx mrc grc st concl url found vj
   appear=${LAND_ACTIONS_APPEAR:-300}; wait=${LAND_ACTIONS_WAIT:-7200}
   case "$appear$wait" in *[!0-9]*|'') result "refused reason=usage"; die "LAND_ACTIONS_APPEAR and LAND_ACTIONS_WAIT must be whole seconds" ;; esac
   sha=$(git rev-parse HEAD); short=$(git rev-parse --short=10 HEAD); br="land-verify/$short-$$-$(date +%s)"
@@ -591,8 +591,15 @@ run_suites_actions() {
       esac
     done
   fi
-  maxid=$("$gh" run list --workflow ci.yml --branch "$br" --event push --limit 50 --json databaseId -q 'map(.databaseId)|max // 0' 2>/dev/null) \
-    || unknown "gh could not read the workflow runs (not installed, not logged in, or GitHub is unreachable)"
+  # Runs are found by head sha in GitHub's UNFILTERED run list (scripts/gh-run-for-sha), never by a branch or commit filter:
+  # the filtered listing answered with weeks-old runs on 2026-12-08. maxid is the newest run id there is now; the
+  # candidate's run is a later one. Exit 1 is an empty list (maxid 0); exit 2 is gh failing (unknown, never "none").
+  mx=$(python3 -I "$SELF_DIR/gh-run-for-sha" --gh "$gh" --pages 1 - 2>/dev/null); mrc=$?
+  case "$mrc" in
+    0) maxid=$(printf '%s\n' "$mx" | awk -F'\t' 'BEGIN{m=0} $1+0>m{m=$1+0} END{print m}') ;;
+    1) maxid=0 ;;
+    *) unknown "gh could not read the workflow runs (not installed, not logged in, GitHub is unreachable, or an unreadable answer)" ;;
+  esac
   case "$maxid" in ''|*[!0-9]*) unknown "gh answered with something that is not a run id ('$maxid')" ;; esac
   lt_step "suites: actions push"
   # A rebase after main moved makes a new candidate; the earlier one is finished with.
@@ -606,10 +613,11 @@ run_suites_actions() {
   lt_step "suites: actions appear"
   t0=$(date +%s); rid=""
   while [ -z "$rid" ]; do
-    if out=$("$gh" run list --workflow ci.yml --branch "$br" --event push --limit 20 --json databaseId,headSha -q '.[]|select((.headSha // "") != "")|(.databaseId|tostring)+" "+.headSha' 2>/dev/null); then
+    out=$(python3 -I "$SELF_DIR/gh-run-for-sha" --gh "$gh" --event push --branch "$br" "$sha" 2>/dev/null); grc=$?
+    if [ "$grc" = 0 ] || [ "$grc" = 1 ]; then
       fails=0
-      # a run with no headSha is not ours (the filter above drops it, so it can never match): it is waited out and ends as "no CI run appeared"
-      rid=$(printf '%s\n' "$out" | awk -v s="$sha" -v m="$maxid" 'BEGIN{best=0} $2==s && $1+0>m+0 && $1+0>best {best=$1+0} END{if(best)print best}')
+      # a run of another sha is never listed (matched on head_sha); only a run newer than maxid counts
+      rid=$(printf '%s\n' "$out" | awk -F'\t' -v m="$maxid" 'BEGIN{best=0} $1+0>m+0 && $1+0>best {best=$1+0} END{if(best)print best}')
     else fails=$((fails+1)); say "$(date +%H:%M:%S) gh poll failed ($fails/$POLL_FAILS)"; [ "$fails" -lt "$POLL_FAILS" ] || unknown "gh keeps failing; the run of $br is unknown"
     fi
     [ -n "$rid" ] && break

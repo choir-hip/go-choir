@@ -78,8 +78,18 @@ export LAND_ACTIONS_GH=$T/fakegh
 cat >"$T/fakegh" <<'FAKE'
 #!/usr/bin/env bash
 case "$1" in
-  run) [ "${FAKE_LISTFAIL:-0}" = 1 ] && { echo "HTTP 502 from the fake" >&2; exit 1; }; echo "${FAKE_RUNS:-[]}" ;;
-  api) case "$*" in *"/jobs"*) ;; *) printf '{"path":"%s"}\n' "${FAKE_RUNPATH:-.github/workflows/ci.yml}"; exit 0 ;; esac
+  run) exit 2 ;;   # the lane's run is read from the unfiltered list (the gh-run-for-sha helper), never `gh run list`
+  api) case "$*" in
+         *"actions/runs?"*) # FAKE_RUNS keeps the shape of the old `run list --json` answer; converted to the REST list
+            [ "${FAKE_LISTFAIL:-0}" = 1 ] && { echo "HTTP 502 from the fake" >&2; exit 1; }
+            case "$*" in *page=1*) ;; *) echo '{"total_count":0,"workflow_runs":[]}'; exit 0 ;; esac
+            printf '%s' "${FAKE_RUNS:-[]}" | python3 -I -c "
+import json, sys
+out = [{'id': r['databaseId'], 'name': 'CI', 'head_branch': r['headBranch'], 'head_sha': r['headSha'], 'status': r['status'], 'conclusion': r['conclusion'] or None,
+        'event': r.get('event', ''), 'run_attempt': r['attempt'], 'html_url': r['url']} for r in json.load(sys.stdin)]
+print(json.dumps({'total_count': len(out), 'workflow_runs': out}))"; exit 0 ;;
+       esac
+       case "$*" in *"/jobs"*) ;; *) printf '{"path":"%s"}\n' "${FAKE_RUNPATH:-.github/workflows/ci.yml}"; exit 0 ;; esac
        sha=$(git rev-parse HEAD)
        docs=()
        for n in "Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates"; do docs+=("{\"name\":\"$n\",\"head_sha\":\"$sha\",\"conclusion\":\"success\"}"); done

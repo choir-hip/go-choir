@@ -323,6 +323,7 @@ run scripts/selftest-gates-cover-ci
 run scripts/selftest-gates-runner
 run scripts/selftest-gates-covered
 run scripts/selftest-lane-run-green
+run scripts/selftest-gh-run-for-sha
 run scripts/selftest-check-gatefixture-imports
 # local-only: its local run reads the land script, which CI's verdict must not depend on
 gate_tag local

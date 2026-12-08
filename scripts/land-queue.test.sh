@@ -82,24 +82,29 @@ printf '%s\n' '#!/usr/bin/env bash' \
   'if ls *.marker >/dev/null 2>&1; then' \
   '  if [ -e "$T/move.once" ]; then rm -f "$T/move.once"; rm -rf "$T/mv"; git clone -q "$O" "$T/mv"; (cd "$T/mv"; echo moved >moved.txt; git add -A; git -c user.name=t -c user.email=t@example.com commit -q -m "main mover"; git push -q origin HEAD:main); fi' \
   '  echo "gate: marker present"; exit 1; fi' 'exit 0' >"$T/gate.sh"
-# fake gh: lists the runs of the last twelve commits on main, newest first: success, unless the commit
+# fake gh: answers GitHub's UNFILTERED run list (`gh api repos/{owner}/{repo}/actions/runs?...`, read by scripts/gh-run-for-sha) with
+# the runs of the last twelve commits on main, newest first: success, unless the commit
 # subject says LATERED (pending until a NORUN commit is on main, then failure), CIRED (failure), CANCELLED (cancelled) or NORUN (no run); flags: $T/gh.fail (gh errors),
-# $T/gh.pend (N polls of "in_progress"), $T/gh.skip (every run skipped), $T/noci (no runs). A -q that selects
-# one headSha gets only that sha's runs as "status conclusion"; any other -q gets "sha status conclusion".
+# $T/gh.pend (N polls of "in_progress"), $T/gh.skip (every run skipped), $T/noci (no runs), $T/gh.stale (every request that
+# carries a branch=, head_sha= or commit= filter gets only old runs of other commits, as GitHub's filtered listing did on 2026-12-08).
 mkdir -p "$T/bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gh $*" >>"$T/gh.calls"' \
-  'for a; do q=$a; done' \
-  'filter=$(printf "%s" "$q" | sed -n "s/.*headSha==\"\([0-9a-f]*\)\".*/\1/p")' \
   '[ ! -e "$T/gh.fail" ] || { echo "gh: auth failed" >&2; exit 1; }' \
+  '[ "$1" = api ] || { echo "fake gh: only the unfiltered run list is served" >&2; exit 2; }' \
+  'case "$2" in *branch=*|*head_sha=*|*commit=*) [ ! -e "$T/gh.stale" ] || { echo "{\"total_count\":1,\"workflow_runs\":[{\"id\":4480000001,\"name\":\"CI\",\"head_branch\":\"main\",\"head_sha\":\"$(printf "9%.0s" $(seq 40))\",\"status\":\"completed\",\"conclusion\":\"success\",\"event\":\"push\",\"run_attempt\":1,\"html_url\":\"u\"}]}"; exit 0; } ;; esac' \
   'pend=0; if [ -e "$T/gh.pend" ]; then n=$(cat "$T/gh.pend"); if [ "$n" -gt 0 ]; then echo $((n-1)) >"$T/gh.pend"; pend=1; fi; fi' \
-  '[ ! -e "$T/noci" ] || exit 0' \
-  'emit() { if [ -n "$filter" ]; then [ "$1" = "$filter" ] && echo "$2 $3"; else echo "$1 $2 $3"; fi; return 0; }' \
-  'git --git-dir="$O" log --format="%H %s" -n 12 main | while read -r sha subj; do' \
+  'case "$2" in *page=1*|*page=) ;; *) echo "{\"total_count\":0,\"workflow_runs\":[]}"; exit 0 ;; esac' \
+  'runs=""; id=5000' \
+  'emit() { id=$((id-1)); runs="${runs:+$runs,}{\"id\":$id,\"name\":\"CI\",\"head_branch\":\"main\",\"head_sha\":\"$1\",\"status\":\"$2\",\"conclusion\":\"$3\",\"event\":\"push\",\"run_attempt\":1,\"html_url\":\"u\"}"; }' \
+  'if [ ! -e "$T/noci" ]; then' \
+  'while read -r sha subj; do' \
   '  case "$subj" in *NORUN*) continue ;; esac' \
   '  if [ "$pend" = 1 ]; then emit "$sha" in_progress ""; continue; fi' \
   '  if [ -e "$T/gh.skip" ]; then emit "$sha" completed skipped; continue; fi' \
   '  case "$subj" in *LATERED*) if git --git-dir="$O" log --format=%s main | grep -q NORUN; then emit "$sha" completed failure; else emit "$sha" in_progress ""; fi ;; *CIRED*) emit "$sha" completed failure ;; *CANCELLED*) emit "$sha" completed cancelled ;; *) emit "$sha" completed success ;; esac' \
-  'done' >"$T/bin/gh"
+  'done < <(git --git-dir="$O" log --format="%H %s" -n 12 main)' \
+  'fi' \
+  'echo "{\"total_count\":0,\"workflow_runs\":[$runs]}"' >"$T/bin/gh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "curl $*" >>"$T/curl.calls"' \
   'if [ -e "$T/staging.child" ]; then rm -f "$T/staging.child"; rm -rf "$T/sc"; git clone -q "$O" "$T/sc"; (cd "$T/sc"; echo c >child.txt; git add -A; git -c user.name=t -c user.email=t@example.com commit -q -m child; git push -q origin HEAD:main); fi' \
   'if [ -e "$T/staging.partial" ]; then case "$*" in *health*) echo "{\"status\":\"ok\",\"platform\":{\"deployed_commit\":\"$(git --git-dir="$O" rev-parse main)\",\"source\":\"receipt.deployed_commit\"}}" ;; *) echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main~1)" ;; esac; exit 0; fi' \
@@ -257,7 +262,7 @@ has "fg2 is set aside for its gate" "set aside: fg2: failed step: gates" "$out"
 case "$(mainlog)" in *"fg1 "*) ok "fg1 landed" ;; *) bad "fg1 landed" "$(mainlog)" ;; esac
 
 echo "adversarial results from scripts/land"
-FK=$T/fake; mkdir -p "$FK"; cp "$QUEUE" "$FK/land-queue"
+FK=$T/fake; mkdir -p "$FK"; cp "$QUEUE" "$FK/land-queue"; cp "$here/$(printf "gh-run-for-%s" sha)" "$here/land-stage.sh" "$FK/"   # the queue reads its run list through the helper, which the stage step copies from beside it
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >>"$T/fakeland.calls"' \
   'case "$FAKE_MODE" in' \
   ' ghost) printf "conflict lane=ghost\n" >"$LAND_RESULT_FILE"; exit 1 ;;' \
@@ -515,7 +520,15 @@ rm -f "$T/gh.pend"
 expect "exit 0" 0 $rc
 main_sha=$(git --git-dir="$O" rev-parse main)
 has "green by wording" "CI on the last push ${main_sha:0:9}: green" "$out"
-expect "gh polled three times" 3 "$(grep -c 'run list' "$T/gh.calls")"
+expect "gh polled three times" 3 "$(grep -c 'actions/runs' "$T/gh.calls")"
+
+echo "a stale filtered listing is never asked"
+touch "$T/gh.stale"; lane st1 x/st1.txt 1
+LAND_QUEUE_CI_APPEAR=5 LAND_QUEUE_POLL=1 queue st1
+rm -f "$T/gh.stale"
+expect "exit 0 although every filtered request would have answered with weeks-old runs" 0 $rc
+has "green by wording" "CI on the last push" "$out"
+expect "no gh call carried a branch, commit or sha filter" 0 "$(grep -cE 'branch=|head_sha=|commit=|run list' "$T/gh.calls")"
 
 echo "a skipped run is not green"
 touch "$T/gh.skip"; lane sk1 x/sk1.txt 1

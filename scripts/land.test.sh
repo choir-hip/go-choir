@@ -330,33 +330,47 @@ case "$out" in *"land: landed: laneR1; remove it with: (cd /nonexistent && lane 
 case "$out" in *"laneS1 was not fully landed here"*"do not remove it"*) ok "a skipped lane gets a do-not-remove line";; *) bad "do-not-remove line" "$out";; esac
 expect "nothing was removed: the branch, the tree and its file are there" "laneR1 stray" "$(git -C "$M" rev-parse --verify -q laneR1 >/dev/null && echo laneR1) $(cat "$T/lw-r1/stray.txt")"
 
-# --verify actions: a fake gh stands in for GitHub. `run list --branch B` prints "<id> <sha of
-# origin's B>" once the branch exists (FAKE_NORUN=1: nothing; FAKE_OTHERSHA=1: a different sha;
+# --verify actions: a fake gh stands in for GitHub. the unfiltered run list shows a run of "<sha of
+# origin's B>" once the branch B exists (FAKE_NORUN=1: nothing; FAKE_OTHERSHA=1: a different sha;
 # FAKE_LISTFAIL=1: fails); `run view` answers FAKE_STATUS/FAKE_CONCL (FAKE_INPROG=N: N polls of in_progress first).
 echo "actions verify"
 cat >"$T/fakegh" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >>"$T/gh.calls"
 case "$1 $2" in
-  "run list")
+  "run list") echo "fake gh: scripts/land never asks a filtered 'run list' (GitHub's filtered listing was stale on 2026-12-08)" >&2; exit 2 ;;
+  "api repos/"*)
+    # GitHub's UNFILTERED run list (scripts/gh-run-for-sha): FAKE_LANE_RUN is one push run of the head sha on lane/x (an in-progress
+    # run turns green after FAKE_INPROG polls); every land-verify/* branch on origin has a CI run of its own sha, ids from 4242;
+    # FAKE_MAXID adds an older-looking run with that id; FAKE_NORUN: no candidate run; FAKE_OTHERSHA: the candidate's run is of another sha.
+    case "$*" in *branch=*|*head_sha=*|*commit=*) echo "fake gh: a filtered listing was asked for" >&2; exit 2 ;; esac
     [ "${FAKE_LISTFAIL:-0}" = 1 ] && exit 1
-    case "$*" in *" --commit "*)
-      c=""; prev=""; for a in "$@"; do [ "$prev" = --commit ] && c=$a; prev=$a; done
-      # scripts/lane-run-green asks for JSON (no -q): FAKE_LANE_RUN as one push run on lane/x; an in-progress run
-      # turns into a finished green one after FAKE_INPROG polls
-      case "$*" in *" -q "*) ;; *)
-        [ -n "${FAKE_LANE_RUN:-}" ] || { echo "[]"; exit 0; }
-        set -- $FAKE_LANE_RUN; stt=$1; con=${2:-}
-        if [ "$stt" = in_progress ]; then n=$(cat "$T/gh.inprog" 2>/dev/null || echo 0); if [ "$n" -lt "${FAKE_INPROG:-0}" ]; then echo $((n+1)) >"$T/gh.inprog"; else stt=completed; con=success; fi; fi
-        echo "[{\"databaseId\":4300,\"headBranch\":\"lane/x\",\"headSha\":\"$c\",\"status\":\"$stt\",\"conclusion\":\"$con\",\"event\":\"push\",\"attempt\":1,\"url\":\"https://example/runs/4300\"}]"; exit 0 ;; esac
-      [ -n "${FAKE_LANE_RUN:-}" ] || exit 0
-      echo "$c" >"$T/cand.sha"; echo "4300 $FAKE_LANE_RUN"; exit 0 ;; esac
-    case "$*" in *"max // 0"*) echo "${FAKE_MAXID:-0}"; exit 0 ;; esac
-    [ "${FAKE_NORUN:-0}" = 1 ] && exit 0
-    br=""; prev=""; for a in "$@"; do [ "$prev" = --branch ] && br=$a; prev=$a; done
-    sha=$(git --git-dir="$O" rev-parse -q --verify "refs/heads/$br" 2>/dev/null) || exit 0
-    [ "${FAKE_OTHERSHA:-0}" = 1 ] && sha=$(printf 'f%.0s' $(seq 40))
-    echo "$sha" >"$T/cand.sha"; echo "4242 $sha" ;;
+    case "$*" in *page=1*) ;; *) echo '{"total_count":0,"workflow_runs":[]}'; exit 0 ;; esac
+    runs=""
+    add() { runs="${runs:+$runs,}{\"id\":$1,\"name\":\"CI\",\"head_branch\":\"$2\",\"head_sha\":\"$3\",\"status\":\"$4\",\"conclusion\":\"$5\",\"event\":\"push\",\"run_attempt\":1,\"html_url\":\"https://example/runs/$1\"}"; }
+    if [ "${FAKE_NORUN:-0}" != 1 ]; then
+      # run ids grow with time and a finished run stays in the list after its branch is deleted: each land-verify/* branch gets
+      # the next id (4242, 4243, ...) the first time it is listed, recorded in $T/gh.ids with its sha; every recorded run is listed.
+      for ref in $(git --git-dir="$O" for-each-ref --format='%(refname:short)' 'refs/heads/land-verify/*'); do
+        grep -q " $ref " "$T/gh.ids" 2>/dev/null && continue
+        sha=$(git --git-dir="$O" rev-parse -q --verify "refs/heads/$ref") || continue
+        last=$(awk 'BEGIN{m=4241} $1+0>m{m=$1+0} END{print m}' "$T/gh.ids" 2>/dev/null || echo 4241)
+        echo "$((last+1)) $ref $sha" >>"$T/gh.ids"; echo "$sha" >"$T/cand.sha"
+      done
+      while read -r cid ref sha; do
+        [ "${FAKE_OTHERSHA:-0}" = 1 ] && sha=$(printf 'f%.0s' $(seq 40))
+        git --git-dir="$O" rev-parse -q --verify "refs/heads/$ref" >/dev/null && echo "cand-branch $ref" >>"$T/gh.calls"
+        add "$cid" "$ref" "$sha" completed success
+      done < <(cat "$T/gh.ids" 2>/dev/null)
+    fi
+    if [ -n "${FAKE_LANE_RUN:-}" ]; then
+      c=$(git rev-parse HEAD)
+      set -- $FAKE_LANE_RUN; stt=$1; con=${2:-}
+      if [ "$stt" = in_progress ]; then n=$(cat "$T/gh.inprog" 2>/dev/null || echo 0); if [ "$n" -lt "${FAKE_INPROG:-0}" ]; then echo $((n+1)) >"$T/gh.inprog"; else stt=completed; con=success; fi; fi
+      add 4100 lane/x "$c" "$stt" "$con"
+    fi
+    [ "${FAKE_MAXID:-0}" = 0 ] || add "$FAKE_MAXID" main "$(printf 'e%.0s' $(seq 40))" completed success
+    printf '{"total_count":0,"workflow_runs":[%s]}\n' "$runs"; exit 0 ;;
   "run view")
     case "$*" in *"select("*) echo "  job go-test: failure"; exit 0 ;; esac
     case "$*" in *jobs*)
@@ -407,7 +421,7 @@ after=$(git --git-dir="$O" rev-parse main)
 case "$out" in *"CI run 4242 succeeded"*) ok "green run named";; *) bad "green message" "$out";; esac
 expect "actions: main got exactly one commit" 1 "$(git --git-dir="$O" rev-list --count "$before..$after")"
 expect "actions: the sha on main is the sha CI ran" "$(cat "$T/cand.sha")" "$after"
-cb=$(sed -n 's/^run list .*--branch \(land-verify\/[^ ]*\) .*/\1/p' "$T/gh.calls" | head -1)
+cb=$(sed -n 's/^cand-branch \(land-verify\/[^ ]*\)$/\1/p' "$T/gh.calls" | head -1)
 case "$cb" in land-verify/[0-9a-f]*-[0-9]*-[0-9]*) ok "the candidate branch name carries the sha, the pid and the time";; *) bad "candidate branch name" "$cb";; esac
 expect "actions: the candidate branch is gone after the push" "" "$(cand_branches)"
 case "$out" in *"suites run: on GitHub Actions"*) ok "plan says where the suites run";; *) bad "plan line" "$out";; esac
@@ -469,8 +483,8 @@ expect "actions: --no-push pushed nothing to main" "$cur" "$(git --git-dir="$O" 
 expect "actions: --no-push asked gh for the run" "yes" "$(grep -q '^run view' "$T/gh.calls" && echo yes || echo no)"
 expect "actions: --no-push leaves no candidate branch" "" "$(cand_branches)"
 # two invocations never share a branch name
-act --verify actions --no-push laneAxU; b1=$(sed -n 's/^run list .*--branch \(land-verify\/[^ ]*\) .*/\1/p' "$T/gh.calls" | head -1)
-act --verify actions --no-push laneAxU; b2=$(sed -n 's/^run list .*--branch \(land-verify\/[^ ]*\) .*/\1/p' "$T/gh.calls" | head -1)
+act --verify actions --no-push laneAxU; b1=$(sed -n 's/^cand-branch \(land-verify\/[^ ]*\)$/\1/p' "$T/gh.calls" | head -1)
+act --verify actions --no-push laneAxU; b2=$(sed -n 's/^cand-branch \(land-verify\/[^ ]*\)$/\1/p' "$T/gh.calls" | head -1)
 [ -n "$b1" ] && [ "$b1" != "$b2" ] && ok "two runs of one commit use two branch names" || bad "branch names" "$b1" "$b2"
 # a kept branch of an unknown run is untouched by the next run
 FAKE_NORUN=1 act --verify actions laneAxU; kept=$(cand_branches)
@@ -487,14 +501,14 @@ expect "actions: a docs-only train never called gh" "" "$(cat "$T/gh.calls" 2>/d
 alane laneAxM1 71; resetmover
 out=$(cd "$W" && LAND_HOOK_AFTER_VERIFY="bash $T/mover.sh 1 docs/mv.md" "$LAND" --verify actions laneAxM1 2>&1); rc=$?
 expect "actions: main moves by docs only: lands" 0 $rc
-expect "actions: a docs-only move reruns on Actions too (the pushed sha is the verified sha)" 2 "$(printf '%s\n' "$out" | grep -c 'CI run 4242 succeeded')"
+expect "actions: a docs-only move reruns on Actions too (the pushed sha is the verified sha)" 2 "$(printf '%s\n' "$out" | grep -c 'CI run 42[0-9][0-9] succeeded')"
 git fetch -q origin main
 expect "actions: after a rebase the sha on main is the sha of the last CI run" "$(cat "$T/cand.sha")" "$(git --git-dir="$O" rev-parse main)"
 alane laneAxM2 72; resetmover
 out=$(cd "$W" && LAND_HOOK_AFTER_VERIFY="bash $T/mover.sh 1 a/a.go" "$LAND" --verify actions laneAxM2 2>&1); rc=$?
 expect "actions: main moves by code: lands" 0 $rc
 expect "actions: the sha on main is the sha of the last CI run (code move)" "$(cat "$T/cand.sha")" "$(git --git-dir="$O" rev-parse main)"
-expect "actions: a code move reruns on Actions (two green runs)" 2 "$(printf '%s\n' "$out" | grep -c 'CI run 4242 succeeded')"
+expect "actions: a code move reruns on Actions (two green runs)" 2 "$(printf '%s\n' "$out" | grep -c 'CI run 42[0-9][0-9] succeeded')"
 expect "actions: no candidate branch is left behind" "" "$(cand_branches)"
 
 

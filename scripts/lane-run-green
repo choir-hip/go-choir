@@ -77,30 +77,35 @@ fi
 git merge-base --is-ancestor "$base" "$sha" 2>/dev/null || {
   echo "lane-run-green: stale: $short does not contain origin/main ($(git rev-parse --short=10 "$base")); rebase the lane onto origin/main, push it, and wait for its new run" >&2; exit 3; }
 
-list=$("$gh" run list --workflow ci.yml --event push --commit "$sha" --limit 30 --json databaseId,headBranch,headSha,status,conclusion,url,event,attempt 2>"$errf") \
-  || unk "gh could not list the runs of $short (not installed, not logged in, or GitHub unreachable): $(why_failed)"
+# The runs of this sha come from scripts/gh-run-for-sha: the UNFILTERED run list matched on head_sha here, never GitHub's
+# branch/commit-filtered listing (it answered with weeks-old runs on 2026-12-08). Exit 1 there is a list with no run of
+# the sha; exit 2 is gh failing or answering junk, which is unknown, never "no run".
+rrc=0
+list=$(python3 -I "$here/gh-run-for-sha" --gh "$gh" --event push "$sha" 2>"$errf") || rrc=$?
+case "$rrc" in
+  0|1) ;;
+  *) unk "gh could not list the runs of $short (not installed, not logged in, GitHub unreachable, or an unreadable answer): $(why_failed)" ;;
+esac
 pick=$(printf '%s' "$list" | python3 -I -c '
-import json, sys
+import sys
 sha = sys.argv[1]
-try:
-    runs = json.load(sys.stdin)
-    assert isinstance(runs, list)
-except (ValueError, AssertionError):
-    sys.exit(3)
 best = None
-for r in runs:
-    b = r.get("headBranch") or ""
-    if r.get("event") != "push" or not b.startswith("lane/") or b.startswith("lane/land-") or r.get("headSha") != sha:
+for line in sys.stdin.read().splitlines():
+    f = line.split("\t")
+    if len(f) != 8 or not f[0].isdigit() or not f[6].isdigit():
+        sys.exit(3)
+    rid, st, concl, hsha, b, ev, att, url = f
+    if ev != "push" or not b.startswith("lane/") or b.startswith("lane/land-") or hsha != sha:
         continue
-    key = (r["databaseId"], r.get("attempt") or 1)
+    key = (int(rid), int(att))
     if best is None or key > best[0]:
-        best = (key, r)
+        best = (key, f)
 if best is None:
     print("none")
 else:
-    r = best[1]
-    print("\t".join([str(r["databaseId"]), r.get("status") or "", r.get("conclusion") or "", r.get("url") or "", r.get("headBranch") or "", str(r.get("attempt") or 1)]))
-' "$sha") || unk "gh answered with something that is not a run list"
+    rid, st, concl, hsha, b, ev, att, url = best[1]
+    print("\t".join([rid, st, concl, url, b, att]))
+' "$sha") || unk "gh-run-for-sha answered with something that is not a run list"
 [ "$pick" != none ] || { echo "lane-run-green: not green: no push run of $short on a lane/** branch; push the lane (git push origin <branch>:lane/<name>) and wait" >&2; exit 1; }
 IFS=$'\t' read -r rid st concl url rbranch attempt <<<"$pick"
 case "$rid" in ''|*[!0-9]*) unk "run id '$rid' is not a number" ;; esac
