@@ -113,8 +113,7 @@ boundaries:
   excluded:
     - a third full server, until people use the capacity (owner, 2026-12-08)
     - replicating the paper's store before it is small (docs/definitions/choir-autopaper-at-scale-2026-12-08.md, station F1); until then the paper is covered by snapshot plus tail in S3
-    - sign-in and mail in PostgreSQL
-    - automatic failover
+    - 'automatic promotion of a writer (nothing promotes by itself); the one automatic act is the witness''s flip of the public name to a server holding a valid signed epoch record (W-DNS)'
     - any change to the phone app
   protected_surfaces:
     - vmctl, the snapshot producer and the restore path
@@ -150,7 +149,7 @@ stations:
     status: working
   - id: S1
     name: podcast transcription as the first real service VM
-    scope: 'the service VM kind proved on staging first (scripts/proofs/service-vm.sh and the remaining stations of its build plan); then the podcast worker (lane podcast-service, 9f98ffb10: two units, the operator key apart from the decoders) packaged as a guest module and run by the service VM kind on Node A, transcribing new episodes and posting timed transcripts with its current engine; proved by Autoradio again having podcast segments for new episodes. Beside it, word timings added to tstt (Parakeet TDT/CTC frame alignment; upstream in tstt''s style, MIT, or a thin fork) and measured against our parakeet.cpp word timings on two real episodes; then a recommendation on the worker''s engine, with no switch until the numbers and the timings hold'
+    scope: 'the service VM kind proved on staging first (scripts/proofs/service-vm.sh and the remaining stations of its build plan); then the podcast worker (lane podcast-service, 9f98ffb10: two units, the operator key apart from the decoders) packaged as a guest module and run by the service VM kind on Node A, transcribing new episodes and posting timed transcripts with its current engine; proved by Autoradio again having podcast segments for new episodes. Beside it, word timings added to tstt (Parakeet TDT/CTC frame alignment; upstream in tstt''s style, MIT, or a thin fork) and measured against our parakeet.cpp word timings on two real episodes; then a recommendation on the worker''s engine, with no switch until the numbers and the timings hold; and the investigation of the owner''s ruling of 2026-12-08 ~23:10Z on a new transcription model (owner_rulings, "a new transcription model")'
     class: red (vmctl, guest launch, a credential to post transcripts)
     review: two seats
     depends_on: []
@@ -213,8 +212,8 @@ stations:
     class: green
     review: two design seats
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: lane hap-rev7 (design revision 7, in progress; the rulings D1 to D9 of 2026-12-08 ~23:00Z are its input)
+    status: working
   - id: E1
     name: the store issues no explicit checkpoint
     scope: the four places that issue a TRUNCATE, RESTART or FULL checkpoint (the open path, the telemetry partition, the header and body split, the replay durability check) are changed so that a replicator may own checkpointing, with the durability each one was there for proved another way
@@ -223,7 +222,7 @@ stations:
     depends_on:
       - D1
     carrier: none yet
-    status: pending
+    status: superseded pending design revision 7 (D5b moved sign-in and mail into PostgreSQL, so Litestream is not needed for them; kept, not deleted, until revision 7 says what the stores that stay SQLite need)
   - id: R1
     name: the shipping code is removed
     scope: internal/stateship, cmd/stateship and their routes leave main; the state-move program's lane and the site-form branch are dropped; every document and comment that cites them is repaired or redirected in the same change (standing question 3)
@@ -250,7 +249,7 @@ stations:
       - E1
       - C1
     carrier: none yet
-    status: pending
+    status: superseded pending design revision 7 (its Litestream replication of sign-in and mail is replaced by P1 and P2; the signed epoch, the promote command and the stale-epoch refusals are kept for revision 7 to place)
   - id: U2
     name: a lost server, drilled
     scope: with the write probe running, the writer's server is cut off, the follower promoted, the loss counted, the old writer's refusal read; first planned, then unplanned, on the drill account in a window the owner agrees
@@ -271,6 +270,43 @@ stations:
     carrier: none yet
     status: pending
   - id: P1
+    name: a PostgreSQL 17 standby on Node A and a WAL archive to S3
+    scope: 'a streaming standby of home''s PostgreSQL 17 (control and graph, about 51 GB together; read 2026-12-08 as wal_level=replica, archive_mode=off, no standby, synchronous_commit=on) on Node A, and a WAL archive to S3 (pgBackRest or WAL-G) for point-in-time restore; per-transaction synchronous commit for spend, mail sends and owner acts only; an outbox with idempotency keys for outward effects; the old primary rejoins as a standby under the epoch fence. Owner, D8: "Start now, in parallel"'
+    class: red
+    review: two seats
+    depends_on: []
+    carrier: builder started
+    status: working
+    proof: the standby streaming with a measured replication lag, and a point-in-time restore of a scratch database from S3
+  - id: P2
+    name: sign-in and mail state into PostgreSQL
+    scope: 'sign-in and mail state moves from SQLite into PostgreSQL so the survivor has it through the streaming standby, with no restore and no S3 read (owner, D5b). Each store is its own station with two seats; no data is deleted; the old SQLite stores are kept until a proved cutover. Stations authored when revision 7 names them'
+    class: red (auth and session; the mail store)
+    review: two seats for each of its stations
+    depends_on:
+      - P1
+      - D1
+    carrier: none yet (waits for P1 and design revision 7)
+    status: pending
+  - id: W-DNS
+    name: the witness flips the public name on a valid epoch record
+    scope: 'the witness flips choir.news to the server that holds a valid signed epoch record, verifying with the public key; it holds no signing key and no data. It holds a Cloudflare credential scoped to that one record, read at run time from a file on the witness, never in the repository. Built after the witness is installed and live. Owner, D4: "Install and build auto-DNS now"'
+    class: red (deploy routing; the public name)
+    review: two seats
+    depends_on:
+      - W-INSTALL
+      - C1
+    carrier: none yet
+    status: pending
+  - id: W-INSTALL
+    name: the witness install, an operator script run by the lead
+    scope: 'the install of the witness on the rented machine as an operator script that the lead runs (the instance exists; the steps of its WITNESS.md are unrun at 2026-12-08 ~23:00Z). Owner, D4 and D9: install now; the witness is a watcher with no data and no signing key'
+    class: red (a machine outside both servers)
+    review: two seats
+    depends_on: []
+    carrier: builder started
+    status: working
+  - id: M1
     name: a person's own machine as a host (later)
     scope: a Mac, Windows or Linux machine as one more realization of its owner's computer, writer or follower, with credits for hours served; named here so it is not lost, authored as its own file when U2 is proved
     class: red
@@ -285,41 +321,69 @@ decisions_for_the_owner:
     why: 'Litestream is asynchronous: the measured window is 0 to about 1.2 seconds. Nothing established acknowledges synchronously while the application keeps its own SQLite file.'
     options: accept the window, stated and counted by a probe; hold mail sends, publishes and spending until the replica confirms (built on Litestream's library, which its authors call unstable); move sign-in and mail behind a consensus server
     default: accept the stated window and build no gate; revision 4 says so in plain words and U2 counts it
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D1): accept the window once measured on the real servers; no gate. History kept: the options and default above were revisions 4 to 6's"
   - id: D2
     question: While one of the two servers is down, which acts need the owner's override?
     why: The survivor's writes have no second copy until the other returns.
     options: mail and spending wait and the paper's publishing gets a standing override recorded once; everything continues; everything that leaves a computer waits
     default: mail and spending wait; the paper's publishing gets a standing override, recorded once (the design's default)
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D2): replicate PostgreSQL by a streaming standby; residual default kept for an S3 restore only"
   - id: D3
     question: Who holds the key that signs an epoch record?
     why: It decides who can promote, and what a stolen server can do.
     options: the identity unit's writer and the owner, with a root key offline that certifies it; the offline root signs every promotion; the witness holds it
     default: the identity unit's writer and the owner; the root stays offline (the design's default)
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D3): home server and owner"
   - id: D4
     question: How does the public name follow a promotion?
     why: Readers and phones reach one name; a change at the DNS is the owner's act.
     options: health-checked DNS under one name; a floating address
     default: health-checked DNS, one name; nothing is changed at the DNS without the owner
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D4): install the witness now and build the automatic flip"
   - id: D5
     question: Is the cold store's password kept on both servers, or split so no single server can read every computer's history?
     why: Anyone who takes over a server can read what is in S3.
     options: keep; split now
     default: keep until an organisation's scope exists, then split (the design's default)
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D5a: keep on both until organisations; D5b: write-only for servers, sign-in and mail into PostgreSQL)"
   - id: D6
     question: What window may the unplanned-loss drill use, and on what?
     why: Cutting a real server off takes down whatever it writes for the minutes a promotion takes.
     options: the drill account only, on a night the owner names; a real server on a named night; never on the live system
     default: the drill account only; no real server is cut off until the owner names a window
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D6): synthetic, then the drill account"
   - id: D7
     question: When may the nightly backup repository on the other server be deleted?
     why: It is the only copy outside home until S3 has been restored from; deleting it is irreversible.
     options: after B3 passes; keep both for good
     default: keep it; ask again when B3 has passed twice
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D7): delete after the first proved restore"
+  - id: D8
+    question: Is the Postgres standby accepted now and when does it start?
+    why: Home's PostgreSQL has no standby and no WAL archive today.
+    options: accept now and build next; start now in parallel; wait for revision 7
+    default: accept now, build next
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D8, both steps): first accept now and build next, then start now in parallel (station P1)"
+  - id: D9
+    question: What does the witness do?
+    why: It decides what a taken-over witness could do.
+    options: watcher with no data; a receiver of a third copy; a router
+    default: watcher with no data
+    status: decided
+    ruling: "owner_rulings, 2026-12-08 ~23:00Z (D9): watcher, no data, with D4's addition that it also flips DNS on a verified record and holds no signing key"
 owner_rulings:
   - 'on': '2026-12-08'
     decision: 'the goal: resilient to downtime, durable for user data; people''s own machines later'
     said: We're going to, I think, by the end of the week or so, get a third server. And I think the point is that between those three servers, we should be able to be resilient to downtime and, durable with respect to user data. And then we're going to add on with the Mac, Windows, and Linux hosts, so users can replicate their VMs on their own PC. And we'll even give users credits, basically, for using their PC as their VM, keeping that on 24/7 and such.
-    read_as: the finish of this mission; people's own machines are station P1, later. The third server was replaced the same day by the witness and S3 (below).
+    read_as: the finish of this mission; people's own machines are station M1 (named P1 until the owner's rulings of 2026-12-08 ~23:00Z gave P1 to the Postgres standby), later. The third server was replaced the same day by the witness and S3 (below).
   - 'on': '2026-12-08'
     decision: home is removed or minimized; the tape does not travel; the paper is special
     said: But yeah, I wonder if the concept of home can just be gotten rid of entirely or really minimized. Because the point is definitely not to be like moving the tape back and forth between machines, per se. Like, we should be keeping the VMs as slim as possible, and you know, we can have like a backup of the tape as needed and also on the user's own machine if they enable that. And we need to recognize the specialness of the paper.
@@ -360,11 +424,83 @@ owner_rulings:
     decision: a drill may interrupt other accounts' computers for a few minutes
     said: A few minutes Interruption to computers are fine.
     read_as: 'the interface''s reading, recorded as a reading: a drill that restarts a host service on Node A may interrupt other accounts'' computers on that host for a few minutes; it is not leave for a longer outage, for risk to data, or for drills on the paper or the owner''s computers. Before it, no drill that restarts a host service or acts host-wide runs while another account''s computer is on that host unless the owner agrees (interface rule, 2026-12-08).'
+  - 'on': '2026-12-08'
+    decision: 'the rulings of ~23:00Z, taken by interview through the coordinator (the owner chose among options the coordinator wrote; typed words are quoted verbatim)'
+    read_as: 'the entries below, D1 to D9 and the rest, each with the question and the option chosen'
+  - 'on': '2026-12-08'
+    decision: 'D1: the loss window'
+    question: 'Is a loss of about a second of writes on a hard kill acceptable?'
+    chose: 'Accept, after measuring'
+    read_as: 'accept the window once measured on the real servers; build no gate; ask again if the real numbers are worse. Taken ~23:00Z by interview through the coordinator.'
+  - 'on': '2026-12-08'
+    decision: 'D2: acts after a restore'
+    question: 'Which acts wait for the owner after a loss?'
+    chose: 'a streaming standby, a WAL archive and an outbox (the coordinator''s patterns; no option chosen from a list)'
+    said: 'hmm, we need to accelerate replication of postgres, no? its not that big a disk... hmm, this is complex. what patterns should we implement?'
+    read_as: 'the coordinator answered: a streaming standby on Node A; a WAL archive to S3 (pgBackRest or WAL-G) for point-in-time restore; per-transaction synchronous commit for spend, mail sends and owner acts only; an outbox with idempotency keys for outward effects; the epoch fence, the old primary rejoining as a standby. Reading: after a failover to the standby nothing waits for the owner; "mail and spending wait" applies only to a restore from S3, where both copies are lost. Residual, not yet an explicit ruling: the default (mail and spending wait) is kept for the S3-restore case.'
+  - 'on': '2026-12-08'
+    decision: 'D3: who signs a promotion'
+    question: 'Who holds the key that signs an epoch record?'
+    chose: 'Home server and owner (not owner alone)'
+    read_as: 'the sign-in unit''s writer and the owner can sign; the root stays offline. This reverses the default of design revisions 5 and 6 and returns to the mission file''s.'
+  - 'on': '2026-12-08'
+    decision: 'D4: the public name'
+    question: 'How does the public name follow a promotion?'
+    chose: 'Install and build auto-DNS now'
+    said: 'we have a server running on aws since yesterday. that does the health check. and it should automate this, right?'
+    read_as: 'install the witness on the AWS box now and build the automatic DNS flip: the witness flips choir.news only to a server holding a valid signed epoch record (it verifies with the public key and holds no signing key). It holds a Cloudflare credential scoped to that one record, said in the design. Fact: the instance exists but the witness is not yet installed (the steps of WITNESS.md are unrun). Stations W-INSTALL and W-DNS.'
+  - 'on': '2026-12-08'
+    decision: 'D5a: the restic password'
+    question: 'Is the cold store''s password kept on both servers?'
+    chose: 'Keep on both until organisations'
+  - 'on': '2026-12-08'
+    decision: 'D5b: replica reads'
+    question: 'May a server read the replica?'
+    chose: 'Write-only for servers; then, shown that write-only blocks automatic failover of sign-in and mail under Litestream, Move sign-in and mail into Postgres'
+    read_as: 'the survivor has sign-in and mail through the streaming standby: no restore, no S3 read; Litestream is not needed for them. Stations P1 and P2; E1 and U1 superseded pending revision 7. This supersedes the ruling ''sign-in and mail stay SQLite'' above for these two stores.'
+  - 'on': '2026-12-08'
+    decision: 'D6: the loss drill'
+    question: 'What may the unplanned-loss drill use?'
+    chose: 'Synthetic, then drill account'
+    read_as: 'no real server is cut until the owner names a night.'
+  - 'on': '2026-12-08'
+    decision: 'D7: the old nightly repository on the other server'
+    question: 'When may it be deleted?'
+    chose: 'Delete after the first proved restore'
+    read_as: 'one proved S3 restore is the bar; still an owner-confirmed delete when the time comes.'
+  - 'on': '2026-12-08'
+    decision: 'D8: the Postgres standby'
+    question: 'Is the standby accepted and when does it start?'
+    chose: 'Accept now, build next; then, on the follow-up, Start now, in parallel'
+    read_as: 'station P1, builder started.'
+  - 'on': '2026-12-08'
+    decision: 'D9: the witness'
+    question: 'What does the witness do?'
+    chose: 'Watcher, no data'
+    read_as: 'with D4''s addition: it also flips DNS on a verified record; it still holds no data and no signing key.'
+  - 'on': '2026-12-08'
+    decision: 'tstt upstream'
+    question: 'Does the word-timings work in tstt go upstream?'
+    chose: 'Offer upstream once it works'
+    read_as: 'a pull request after it passes on two real episodes; ask the owner before it is opened, since it is outward-facing.'
+  - 'on': '2026-12-08'
+    decision: 'the build VM'
+    question: 'What carries builds?'
+    chose: 'CI now; builder as a service VM later'
+  - 'on': '2026-12-08'
+    decision: 'the Opus orchestrator'
+    question: 'Does the Opus orchestrator need replacing?'
+    chose: 'keep running'
+    said: 'i think the opus orchestrator is on autocompact. so it should be fine to keep running'
+  - 'on': '2026-12-08'
+    decision: a new transcription model is worth investigating, for x86 and for iOS
+    said: 'another new model emerged. its not as small but is said to be fast. i wonder if there is a quant that would be good for x86: [the HF quantized-models listing for CohereLabs/cohere-transcribe-2.0-nano, and the model page]. worth investigating. also plan to bring this to ios since it is new sota'
+    read_as: 'an investigation inside S1: one worker, read-only plus a Mac benchmark, lane cohere-transcribe. It finds which x86 runtime and quant runs best on Node A (AVX2, no GPU), the accuracy on podcast audio, the licences pinned, and an iOS plan. No engine switch; it does not delay the service VM path, which ships with parakeet.cpp.'
 now:
   status: working
-  slice: A1, A2 and A3 (reviewed in their lanes, landing next); B1, C1, D1, R1 and N1 have no dependency and may start in parallel lanes
-  source_ref: origin/main ae96e596f
-  deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown
+  slice: 'train 1 is landing (A3, B1, A4, land-run-by-sha, the proof-script fixes); S6 landed 7bb14086d and its probe service is running on Node A; in builders: P1 (the Postgres standby), design revision 7 (lane hap-rev7) and the witness install script; the transcription stations R7, W1, W2, W3, W4 and the podcast module are in review or build; the site-watch content-digest fix is in review, and until it lands every deploy restarts every Node A computer'
+  source_ref: origin/main 7bb14086d
+  deploy_identity: staging serves 7bb14086d6
   candidate:
     id: none
     state: none
@@ -393,7 +529,7 @@ now:
     main_uncertainty: whether Litestream beside a real computer's store, with our checkpoints removed, keeps the writer's latency and the store's durability; and what a second of lost writes means for an act that already left the computer
     next_observation: the drill of A1 on staging; the first restic snapshot of the drill computer in S3 and its restore, timed
   blocker_or_risk: until B3 passes, the only copy of home outside home is a nightly backup on the other server, and the S3 repository is unproved
-  next_action: land A1 through scripts/land and run its drill; in parallel start B1 and D1
+  next_action: 'land train 1 and run its drills; finish design revision 7 (lane hap-rev7) and place P2 under it; prove P1 (standby streaming with measured lag, and a point-in-time restore of a scratch database from S3); the lead runs the witness install, then W-DNS is built'
 ---
 
 # Durable hosts: a lost server loses no one's data
@@ -415,7 +551,7 @@ which station D1 revises.
   builders, owner 2026-12-08; B1, C1, D1, R1 and N1 start in their own lanes.
 - **Then:** B2 after B1; B3 after B2 and A2; E1 after D1.
 - **Then:** U1 after D1, E1 and C1; U2 after U1 and B3.
-- **Later, named:** T1 (deploys one server at a time) and P1 (a person's
+- **Later, named:** T1 (deploys one server at a time) and M1 (a person's
   own machine), each after U2.
 
 ## What the experiment changes

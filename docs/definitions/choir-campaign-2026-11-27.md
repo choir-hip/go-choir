@@ -150,7 +150,7 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K6 (its stations A1, A2 and A3 are reviewed in their lanes and land next; B1, C1, D1, R1 and N1 may start beside them). K7 and K8 are drafted and their first stations need nothing from K6'
+  slice: 'K6 (train 1 is landing; S6 landed 7bb14086d; P1, design revision 7 and the witness install are in builders; the transcription stations are in review or build; the owner ruled D1 to D9 on 2026-12-08). K7 and K8 are drafted and their first stations need nothing from K6'
   source_ref: origin/main ae96e596f
   deploy_identity: 'the paper''s guest on 2a7d6aadf (read 2026-12-08 04:26Z); home''s and the site''s host services unknown'
   candidate:
