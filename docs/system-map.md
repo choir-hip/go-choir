@@ -323,7 +323,7 @@ it, so the order is (1) the newsroom's prerequisites, (2) the graph and trust,
 turn (40% of the paper's tape writes), source references only when they change
 (28 rows a revision) and retention as tape operations; the orchestrator
 started builders in lanes `k7-run-memory`, `k7-source-refs` and `k7-retention`
-on 2026-12-08; no commit of theirs exists yet.
+on 2026-12-08; none had reported a commit when this was written.
 (2) is `docs/definitions/choir-learning-trust-2026-12-08.md`: event identity
 in the graph, then attribution edges and do-say scores. Today an event's id
 hashes the computer's id with its opening capture (`event_layer.go:296`), so
