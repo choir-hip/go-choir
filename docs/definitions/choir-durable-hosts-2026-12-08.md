@@ -20,7 +20,7 @@ start:
     - 'Node A had no restic when the owner ruled the servers alike. Whether any backup has yet been written to the S3 repository: unknown.'
     - 'Measured on 2026-12-08, Litestream 0.5.19 against our store settings (one writer, WAL, synchronous FULL, 300 transactions a second, a 4.56 GiB database, a file replica): a clean stop leaves an identical replica; a hard kill of writer and replicator loses 0 to about 350 transactions, about 1.2 seconds, with no gaps; each explicit TRUNCATE or RESTART checkpoint of ours stalled the writer for the full 30 second busy timeout beside it, and the store issues such checkpoints in four places; the first snapshot stages a full compressed copy on local disk, so it does not fit the paper''s store on the paper''s volume.'
     - 'No established tool found gives a synchronous acknowledgement while the application keeps opening its own SQLite file (survey of 2026-12-07 and 08: Litestream is asynchronous, LiteFS''s synchronous mode is only planned, rqlite and dqlite replace the file with a server or a C library).'
-    - 'On main and retired by the owner''s direction: the subvolume shipping code (internal/stateship, cmd/stateship) and its deployed routes. In lanes and retired: the state-move program (lane state-move) and the site form for the planned switch of home (branch home-role-site-form). The planned switch of home was never run.'
+    - 'Retired by the owner''s direction and removed from main by station R1 (lane r1-remove-shipping, not yet pushed when this was written): the subvolume shipping code (internal/stateship, cmd/stateship), the handoff file and switch model (internal/handoff, internal/homeswitch, cmd/choir-handoff) and their gates; no host imported them. In lanes and retired: the state-move program (lane state-move) and the site form for the planned switch of home (branch home-role-site-form). The planned switch of home was never run.'
     - The design is docs/design/hosts-as-peers-2026-12-08.md, revision 3, Standing undecided. It still names a third server and a hand-built log for sign-in and mail; the owner's later words replace both.
     - 'Tape segments on home, measured 2026-12-08: 141.6 GiB, the paper 114.7 of them. Capture bodies 53.2 GiB and content objects 52.7 GiB are pools keyed by content hash.'
     - 'Unknown: the round trip between the two servers; how many places in the sign-in and mail code commit a transaction; whether Litestream holds beside a computer''s store under real desk load; the witness''s size and what it costs a month; which of the multi-host mission''s lanes in motion on 2026-12-07 (train 3, the paper''s publication probe) have since landed.'
@@ -231,7 +231,7 @@ stations:
     review: two seats
     depends_on: []
     carrier: none yet
-    status: pending
+    status: landed
   - id: N1
     name: a server keeps itself clean
     scope: 'release retention on each server, the images a move left behind listed by an operator command, and an alert when a server fails to follow a deploy: the unbuilt parts of stations N1 and N2 of the multi-host mission'
