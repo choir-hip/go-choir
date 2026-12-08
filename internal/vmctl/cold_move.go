@@ -1121,6 +1121,56 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 	return run.rc, nil
 }
 
+// BindInPlace binds the address of a computer that runs on its site under the
+// current placement, and starts nothing. It is the "already running" half of
+// RestartInPlace on its own, for the site watch: a refresh in place (or a
+// restart) cut by the site's controller restarting leaves the guest running
+// with no address bound at home, and a watch that restarted a computer to bind
+// it could boot one that had just died. It acts only on what the site says now:
+// running, known, started under this placement epoch (ErrSiteNotRunning
+// otherwise, so a stale VM is never bound). The bind is idempotent and is made
+// at the epoch read under the computer's lock (BindSiteGuest refuses a row that
+// has moved on); a move or refresh holding the computer is refused as busy.
+func (m *Mover) BindInPlace(ctx context.Context, computerID string, expectedEpoch int64) (MoveReceipt, error) {
+	p, c, lk, done, err := m.enter(ctx, computerID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	defer done()
+	if p.Epoch != expectedEpoch {
+		return MoveReceipt{}, fmt.Errorf("%w (the row is at epoch %d, not %d)", ErrRowChanged, p.Epoch, expectedEpoch)
+	}
+	home, err := m.home(ctx)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == home {
+		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a bind in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
+	}
+	ep, err := m.Endpoints(p.SiteID)
+	if err != nil {
+		return MoveReceipt{}, err
+	}
+	run := &moveRun{m: m, c: c, row: p, lock: lk, src: ep}
+	run.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: c.ComputerID, Source: p.SiteID, EpochBefore: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
+	st, err := ep.Status(ctx, c, p.Epoch)
+	if err != nil {
+		return MoveReceipt{}, fmt.Errorf("the site's status cannot be read: %w", err)
+	}
+	if st.Unknown || !st.Running || st.StartedAtMove != p.Epoch {
+		return MoveReceipt{}, fmt.Errorf("%w (running %v, unknown %v, started under placement epoch %d, row at %d)", ErrSiteNotRunning, st.Running, st.Unknown, st.StartedAtMove, p.Epoch)
+	}
+	if err := run.alive(); err != nil {
+		return MoveReceipt{}, err
+	}
+	if err := run.bindGuestAt(ctx, p.SiteID, p.Epoch); err != nil {
+		return MoveReceipt{}, fmt.Errorf("the computer runs on %s but its address could not be bound: %w", p.SiteID, err)
+	}
+	run.rc.Outcome = "bound"
+	run.rc.FinishedAt = m.now()
+	return run.rc, nil
+}
+
 // restartStopper is an endpoint that can stop a computer for a restart in
 // place: a planned stop (the guest's marker first) that leaves no stop floor.
 // A site's client has it; home does not need it (its deploy refreshes its own

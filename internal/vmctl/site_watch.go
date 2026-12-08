@@ -32,6 +32,11 @@ import (
 // repeated; a restart of home's vmctl allows one more, which a deploy also
 // costs a computer at home.
 //
+// It also binds a running computer whose address home holds none for (a refresh
+// in place or a restart whose bind was cut by the site's controller restarting):
+// Mover.BindInPlace, which starts nothing, at the next look and every look after
+// until it takes.
+//
 // A computer the site was told to stop is not revived and is not an alarm:
 // every instructed stop leaves a stop floor on the site, the site's status
 // reports it, and a computer down at or below its floor is left alone (the
@@ -56,6 +61,7 @@ type SiteWatcher struct {
 	stopped  map[string]int64       // computer -> placement epoch it was last reported stopped by instruction at
 	tried    map[string]string      // computer -> the release a refresh in place was last tried for (done, or failed past a retry)
 	homeErr  string                 // the last error reading home, logged once
+	bindErr  map[string]string      // computer -> the last refused bind, logged once for each message
 	waiting  map[string]string      // computer -> the release its refresh was last logged as waiting for (busy)
 	gaveUp   map[string]*SiteUnsure // computer -> proven down, and the watcher has stopped restarting it (the cap)
 	unsure   map[string]*SiteUnsure // computer -> consecutive looks at which the site neither said up nor proved down
@@ -131,7 +137,7 @@ type SiteWatchAct struct {
 	ComputerID string
 	Site       string
 	Epoch      int64
-	Act        string // "seen down", "stopped by instruction", "restarted", "already running", "not restarted", "restart failed", "gave up", "refreshed", "already current", "refresh waits", "refresh failed"
+	Act        string // "seen down", "stopped by instruction", "restarted", "already running", "not restarted", "restart failed", "gave up", "refreshed", "already current", "refresh waits", "refresh failed", "bound", "bind waits", "bind failed"
 	Err        error
 }
 
@@ -186,6 +192,9 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	if w.seenDown == nil {
 		w.seenDown, w.restarts, w.stopped = map[string]int64{}, map[string][]time.Time{}, map[string]int64{}
 		w.tried, w.waiting = map[string]string{}, map[string]string{}
+	}
+	if w.bindErr == nil {
+		w.bindErr = map[string]string{}
 	}
 	if w.unsure == nil {
 		w.unsure = map[string]*SiteUnsure{}
@@ -275,6 +284,9 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 				delete(w.gaveUp, p.ComputerID) // it runs again; a silent site or an unreadable table keeps the count
 			}
 			delete(w.seenDown, p.ComputerID)
+			if a, ok := w.bind(ctx, p, c, st, actTimeout); ok {
+				acts = append(acts, a)
+			}
 			if a, ok := w.refresh(ctx, p, st, actTimeout); ok {
 				acts = append(acts, a)
 			}
@@ -359,6 +371,11 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			delete(w.tried, id)
 		}
 	}
+	for id := range w.bindErr {
+		if !watched[id] {
+			delete(w.bindErr, id)
+		}
+	}
 	for id := range w.waiting {
 		if !watched[id] {
 			delete(w.waiting, id)
@@ -385,6 +402,59 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		}
 	}
 	return acts
+}
+
+// bind gives a running computer its address when home holds none for it: the
+// refresh in place (or restart) that started it was cut before its bind (the
+// site's controller restarted), and nothing else would bind it. It looks at
+// what the site says now (running, known, started under this placement epoch,
+// a guest address) and at the table: bound means a row for this computer, at
+// this epoch, for the VM home's registry names. An unreadable table is not
+// "unbound": nothing is done. The act is Mover.BindInPlace, which takes the
+// computer's lock (a move or refresh in flight is waited for, not raced),
+// reads the site again, and binds only at the epoch it read under the lock.
+// A refused bind is asked again at the next look (a minute later), said once
+// for each reason. ok is false when there was nothing to do.
+func (w *SiteWatcher) bind(ctx context.Context, p placement.Placement, c MoveComputer, st EndpointStatus, actTimeout time.Duration) (SiteWatchAct, bool) {
+	m := w.Mover
+	act := SiteWatchAct{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch}
+	if st.Unknown || !st.Running || st.StartedAtMove != p.Epoch || st.GuestAddress == "" {
+		return act, false
+	}
+	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	g, err := m.Store.SiteGuestAt(rctx, p.SiteID, st.GuestAddress)
+	cancel()
+	switch {
+	case err == nil:
+		if g.ComputerID == p.ComputerID && g.Epoch == p.Epoch && g.VMID == c.VMID {
+			delete(w.bindErr, p.ComputerID)
+			return act, false
+		}
+	case errors.Is(err, placement.ErrNotFound):
+	default:
+		m.logf("site watch: the binding of %s on %s cannot be read: %v", p.ComputerID, p.SiteID, err)
+		return act, false
+	}
+	actx, acancel := context.WithTimeout(ctx, actTimeout)
+	_, err = m.BindInPlace(actx, p.ComputerID, p.Epoch)
+	acancel()
+	switch {
+	case err == nil:
+		delete(w.bindErr, p.ComputerID)
+		act.Act = "bound"
+		m.logf("site watch: %s runs on %s at placement epoch %d with no address bound: bound it", p.ComputerID, p.SiteID, p.Epoch)
+	case errors.Is(err, ErrMoveBusy) || errors.Is(err, ErrRowChanged) || errors.Is(err, ErrNothingToDo) || errors.Is(err, ErrHomeDegraded) || errors.Is(err, ErrSiteNotRunning):
+		// Held by another act, or the row or the site moved on since the look:
+		// nothing was written; the next look decides.
+		act.Act, act.Err = "bind waits", err
+	default:
+		act.Act, act.Err = "bind failed", err
+		if msg := err.Error(); w.bindErr[p.ComputerID] != msg {
+			w.bindErr[p.ComputerID] = msg
+			m.logf("<3>site watch: %s runs on %s with no address bound and the bind failed (tried again at the next look): %v", p.ComputerID, p.SiteID, err)
+		}
+	}
+	return act, true
 }
 
 // refresh gives a running computer home's release when that would deliver
