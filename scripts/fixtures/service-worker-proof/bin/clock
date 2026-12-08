@@ -1,0 +1,5 @@
+#!/bin/sh
+# a steady fake clock for the selftest: each call is ten seconds after the last
+f=${SVW_WORLD:?}/clock
+n=$(( $(cat "$f" 2>/dev/null || echo 1765000000) + 10 ))
+echo $n >"$f"; echo $n

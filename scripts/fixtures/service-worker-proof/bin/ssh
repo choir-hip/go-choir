@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# fake ssh for scripts/proofs/service-worker.sh --selftest. Reads the script sent
+# on stdin, answers by its "# TAG:" line from the world directory $SVW_WORLD.
+# Knobs are files named knob.NAME in the world directory.
+W=${SVW_WORLD:?}
+script=$(cat)
+tag=$(printf '%s\n' "$script" | sed -n 's/^# TAG: //p' | head -1)
+knob() { [ -e "$W/knob.$1" ]; }
+PN=service-podcast-worker
+bump() { local n=$(( $(cat "$W/$1" 2>/dev/null || echo 0) + 1 )); echo $n >"$W/$1"; echo $n; }
+case "$tag" in
+host_state|read_catalog|read_ceiling)
+	path=$(printf '%s\n' "$script" | sed -n "s/^cat '\(.*\)'\$/\1/p" | head -1)
+	case "$tag:${path##*/}" in
+	host_state:.site-instructions.json)
+		[ "${path%/*}" = "/var/lib/go-choir/vm-state" ] || { echo "cat: $path: No such file or directory" >&2; exit 1; }
+		if knob record_missing; then exit 1; fi
+		jq -c . "$W/host_state.json" ;;
+	read_catalog:service-catalog.json) cat "$W/catalog.json" ;;
+	read_ceiling:service-ceiling.json) cat "$W/ceiling.json" ;;
+	*) echo "cat: $path: No such file or directory" >&2; exit 1 ;;
+	esac ;;
+placements) cat "$W/placements.json" ;;
+site_id) echo node-a ;;
+deploy_plan) cat "$W/deploy_plan.json" ;;
+key_file)
+	if knob key_unreadable; then exit 1; fi
+	if knob key_absent; then echo ABSENT; exit 0; fi
+	if knob key_group_readable; then echo "PRESENT root 700 root 440 44 1765000000 77"; exit 0; fi
+	if knob key_rotated; then echo "PRESENT root 700 root 400 44 1765999999 78"; exit 0; fi
+	echo "PRESENT root 700 root 400 44 1765000000 77" ;;
+nodeb_units)
+	if knob nodeb_unreadable; then exit 1; fi
+	if knob nodeb_active; then echo "UNIT go-choir-podcast-worker ActiveState=active LoadState=loaded"
+	else echo "UNIT go-choir-podcast-worker ActiveState=inactive LoadState=loaded"; fi
+	echo "UNIT go-choir-podcast-decode ActiveState=inactive LoadState=loaded" ;;
+service_live)
+	if knob status_unknown; then echo "PGREP rc=2 pids="; echo "HEALTH err"
+	elif knob service_down; then echo "PGREP rc=1 pids="; echo "HEALTH err"
+	else echo "PGREP rc=0 pids=$(cat "$W/pid")"; echo "HEALTH 200"; fi ;;
+tap_rules)
+	tap=$(printf '%s\n' "$script" | sed -n "s/.*grep -F -- '\([^']*\)'.*/\1/p" | head -1)
+	[ -n "$tap" ] || { echo "fake ssh: tap_rules asked for no tap" >&2; exit 1; }
+	if knob rules_unreadable; then echo "RC v4filter 1"; echo END; exit 0; fi
+	for t in v4filter v4nat v6filter v6nat; do echo "RC $t 0"; done
+	grep -F -- "$tap" "$W/rules.txt" | sed 's/^/R /'
+	if knob rules_differ_after_ctl_restart && [ -e "$W/ctl_restarted" ]; then echo "R v4filter -A FORWARD -i $tap -j ACCEPT"; fi
+	echo END ;;
+reach)
+	q=$(printf '%s\n' "$script" | sed -n "s/.*reach?\([^']*\)'.*/\1/p" | head -1)
+	if knob reach_no_answer; then exit 1; fi
+	truth=$(cat "$W/reach_truth.json")
+	if knob reach_open; then truth=$(printf '%s' "$truth" | jq -c '.tcp["10.77.0.3:8080"]=true'); fi
+	printf '%s' "$q" | tr '&' '\n' | jq -Rn --argjson t "$truth" --arg omit "$(knob reach_omit && echo 192.0.2.10:443)" '
+		[inputs | split("=") | {k: .[0], v: .[1]}] as $items
+		| reduce $items[] as $i ({schema:1,tcp:{},gw:{},dns:{}};
+			if $i.v == $omit then . else
+			if $i.k == "tcp" then .tcp[$i.v] = ($t.tcp[$i.v] // false)
+			elif $i.k == "gw" then .gw[$i.v] = ($t.gw[$i.v] // false)
+			else .dns[$i.v] = ($t.dns[$i.v] // false) end end)' ;;
+episode_list)
+	if knob episodes_unreadable; then exit 1; fi
+	n=$(bump listcalls)
+	jq -c --argjson n "$n" --arg never "$(knob never_transcribes && echo y)" --arg none "$(knob no_pending && echo y)" '
+		.episodes |= map(
+			if $none == "y" then .has_transcript = true
+			elif $never == "y" then .
+			elif .episode_id == "ep1" and $n >= 3 then .has_transcript = true
+			elif .episode_id == "ep2" and $n >= 6 then .has_transcript = true
+			else . end)' "$W/episodes.json" ;;
+transcript)
+	if knob transcript_empty; then echo '{"episode":{},"source":"parakeet","verified":true,"blocks":[]}'; else cat "$W/transcript.json"; fi ;;
+vm_mem)
+	if knob mem_unreadable; then exit 1; fi
+	echo "VmHWM:	1843200 kB" ;;
+data_img)
+	if knob data_img_changes && [ -e "$W/killed" ]; then echo "DATA inode=999 size=8589934592"; else echo "DATA inode=555 size=8589934592"; fi ;;
+kill_service)
+	pid=$(printf '%s\n' "$script" | sed -n "s/^vmid='[^']*'; pid='\([0-9]*\)'.*/\1/p")
+	if [ "$pid" != "$(cat "$W/pid")" ]; then echo MISMATCH; exit 1; fi
+	echo $((pid + 1)) >"$W/pid"; : >"$W/killed"
+	jq -c --arg v "$PN" '.vms[$v].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
+	echo KILLED ;;
+ctl_restart_a)
+	: >"$W/ctl_restarted"
+	if knob computer_epoch_moves_on_ctl_restart; then
+		jq -c '.vms["computer-00000000000000000000000000000001"].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
+	fi ;;
+held_row) if knob held; then echo "podcast-worker|t|restart bound"; else echo "podcast-worker|f|"; fi ;;
+sup_log)
+	printf '%s\n' "$script" >"$W/sup_log.script"
+	if knob secret_wait; then echo "2026-12-08T10:00:00+0000 home vmctl: vmctl: service supervisor: SERVICE-SECRET-WAIT podcast-worker at node-a: secret_missing"; fi
+	if knob held; then echo "2026-12-08T10:30:00+0000 home vmctl: SERVICE-HELD podcast-worker at node-a: 3 restarts"; fi
+	exit 0 ;;
+*) echo "fake ssh: unknown tag '$tag'" >&2; exit 1 ;;
+esac

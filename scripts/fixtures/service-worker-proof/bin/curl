@@ -1,0 +1,8 @@
+#!/bin/sh
+# fake curl for scripts/proofs/service-worker.sh --selftest: the public health
+# headers (-I), and the status code of the old-key call (everything else; the
+# key arrives on stdin as a curl config and is never read here).
+case " $* " in
+*" -sI "*|*" -I "*) printf 'HTTP/2 200\r\nx-choir-build-commit: abc1234def5678\r\n\r\n' ;;
+*) cat >/dev/null; cat "${SVW_WORLD:?}/oldkey.code" 2>/dev/null || printf '401' ;;
+esac

@@ -338,6 +338,7 @@ run scripts/check-base-packages
 run go run ./cmd/lockscope -check cmd/lockscope/baseline.txt
 # the selftests CI has no step for but the repo keeps (1 s each)
 run scripts/selftest-service-vm-proof
+run scripts/selftest-service-worker-proof
 run scripts/selftest-store-schema-floor
 run scripts/selftest-land-timings
 run scripts/selftest-test-computer-create

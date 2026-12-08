@@ -1,0 +1,5 @@
+v4filter -A FORWARD -i vm-0xrl75vfdvk3 -p tcp -m multiport --dports 80,443 -j ACCEPT
+v4filter -A FORWARD -i vm-0xrl75vfdvk3 -j DROP
+v4filter -A FORWARD -o vm-0xrl75vfdvk3 -s 10.77.0.1/32 -j ACCEPT
+v6filter -A FORWARD -i vm-0xrl75vfdvk3 -j DROP
+v4nat -A POSTROUTING -s 10.77.0.2/32 -o eth0 -j MASQUERADE -m comment --comment vm-0xrl75vfdvk3

@@ -1,0 +1,1 @@
+{"episode": {"show": "S", "title": "T", "feed_url": "https://feeds.example.com/s1.xml", "guid": "g-1", "duration_seconds": 600.0}, "source": "parakeet", "verified": true, "blocks": [{"start": 0, "end": 30.5, "text": "a"}, {"start": 30.5, "end": 590.0, "text": "b"}]}

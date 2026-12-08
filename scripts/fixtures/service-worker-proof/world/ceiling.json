@@ -1,0 +1,1 @@
+{"schema": 1, "services": {"podcast-worker": {"image": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "secrets": ["podcast-api-key"], "reach": ["dns", "public_tcp"]}}}
