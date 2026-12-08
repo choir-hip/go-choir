@@ -128,14 +128,15 @@ stations:
   review: two seats
   depends_on: []
   carrier: none yet
-  status: pending
+  status: superseded
+  superseded_by: "station N1 of docs/definitions/choir-durable-hosts-2026-12-08.md (a server keeps itself clean); not built here"
 - id: N2
   name: Node A follows a deploy, proved
   scope: 'the deploy job''s last step seen green on a real deploy, and its failure seen by someone: a failed follow raises the same alert a failed deploy does'
   class: red
   review: two seats for the alert
   depends_on: []
-  carrier: 'd9bf7f3b2 (the step); seen green on the deploy of d4effca48 (claim 20261206T0020Z, true). The alert on a failed follow is not built'
+  carrier: 'd9bf7f3b2 (the step); seen green on the deploy of d4effca48 (claim 20261206T0020Z, true). The alert on a failed follow is not built; from 2026-12-08 it belongs to station N1 of docs/definitions/choir-durable-hosts-2026-12-08.md'
   status: landed
 - id: L1
   name: the loss of Node A, drilled
@@ -144,7 +145,8 @@ stations:
   review: two seats
   depends_on: []
   carrier: none yet
-  status: pending
+  status: superseded
+  superseded_by: "stations B3 and U2 of docs/definitions/choir-durable-hosts-2026-12-08.md: a computer rebuilt from S3 alone, and a lost server drilled with a promotion; the 'declare lost' act and the rebuild on Node B were not built here"
 - id: H1
   name: sessions and mail into PostgreSQL
   scope: 'the session store and the mail store move from files on Node B into the control database, so that replicating the database carries them'
@@ -152,7 +154,8 @@ stations:
   review: two seats
   depends_on: []
   carrier: none yet
-  status: pending
+  status: superseded
+  superseded_by: "none: the owner, 2026-12-08, 'it sounds better to keep the SQLite files as SQLite rather than moving them to Postgres'; the files are replicated as SQLite by station U1 of docs/definitions/choir-durable-hosts-2026-12-08.md"
 - id: H0
   name: one address for home
   scope: 'Node B''s own computers reach home''s services through the relay that Node A''s use, so home is one address that can point at either machine'
@@ -160,7 +163,8 @@ stations:
   review: two seats
   depends_on: []
   carrier: none yet
-  status: pending
+  status: superseded
+  superseded_by: "station D1 of docs/definitions/choir-durable-hosts-2026-12-08.md (revision 4 of hosts as peers, which removes home as one address); not built here"
 - id: H2
   name: the standby home and the switchover drill
   scope: 'PostgreSQL streaming replication to Node A; the tape and the file store copied continuously; a measured lag that is alerted on; one switchover command with its refusals; the planned switch there and back, then the unplanned promotion, drilled'
@@ -168,7 +172,8 @@ stations:
   review: two seats, and the owner for the drill window
   depends_on: [H3, H4, H5, H6, W2]
   carrier: 'none yet; the route is in docs/design/multi-host-2026-12-02.md, section "The route to Node A as home (2026-12-06)". H1 and H0 are no longer in its way: a planned switch copies the session and mail files while their services are stopped'
-  status: pending
+  status: superseded
+  superseded_by: "stations U1 and U2 of docs/definitions/choir-durable-hosts-2026-12-08.md (a unit with a follower and a signed epoch; a lost server drilled); the standby, the switchover command and the planned switch were not built or run. Its conjecture's claim 20261206T0210Z is settled lapsed"
 - id: H3
   name: the home site's id is configuration
   scope: 'placement.HomeSiteID is a constant, "node-b", used in the mover, the placement gate, the watcher, the site controller and the proxy; it becomes a value each controller is given, so that either machine can be home'
@@ -191,7 +196,7 @@ stations:
   class: red
   review: two seats
   depends_on: [H4]
-  carrier: 'lane home-role, in its fourth review: the module applies only on a home and takes the host''s facts as options. The site form of Node B and the switch plan are a draft on branch home-role-site-form, held by docs/problems/a-host-in-its-site-form-is-flipped-back-by-the-next-deploy-2026-12-06.md (the role stays fixed at build; each host is to carry both forms)'
+  carrier: 'lane home-role, in its fourth review: the module applies only on a home and takes the host''s facts as options. The site form of Node B and the switch plan are a draft on branch home-role-site-form, held by docs/problems/a-host-in-its-site-form-is-flipped-back-by-the-next-deploy-2026-12-06.md (the role stays fixed at build; each host is to carry both forms). From 2026-12-08 the site form and the switch plan are dropped with the planned switch of home; what landed stays'
   status: landed
 - id: H6
   name: the tunnel carries home either way
@@ -208,7 +213,8 @@ stations:
   review: two seats
   depends_on: [H2]
   carrier: none yet
-  status: pending
+  status: superseded
+  superseded_by: "station T1 of docs/definitions/choir-durable-hosts-2026-12-08.md (deploys one server at a time), later; not built here"
 decisions_for_the_owner:
 - id: D1
   question: When does the paper move to Node A?
@@ -303,11 +309,22 @@ owner_rulings:
   decision: the busy override for the paper's move back to home, and speed
   said: 'Yes, use the busy override and whatever else you need. We really need to accelerate and aggressively attack and achieve this. (and, earlier the same hour) make sure all this is documented, because we really need to make sure that we actually can move the paper to Node A.'
   read_as: 'the lead may use allow_busy to move the paper back to home after it published nothing for twenty hours on the site (docs/problems/the-paper-published-nothing-for-twenty-hours-on-a-site-2026-12-07.md), and making the paper able to live on a site is now first-rank work in this mission. Not read as leave to delete data, switch home, change DNS or touch mail.'
+- on: 2026-12-08
+  decision: this mission is superseded; home is removed or minimized and the tape does not travel
+  said: "I wonder if the concept of home can just be gotten rid of entirely or really minimized. Because the point is definitely not to be like moving the tape back and forth between machines, per se."
+  read_as: 'said after "In other words, is the home concept itself the problem?" and with "I think the point is that between those three servers, we should be able to be resilient to downtime and, durable with respect to user data" (docs/design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md). The finish of this file ("a standby of home on Node A ... with a switchover command") is no longer the wanted artifact: the planned switch of home, the one-time move of home''s state and the subvolume shipping stop. What was proved or landed here stays so. The successor is docs/definitions/choir-durable-hosts-2026-12-08.md.'
+- on: 2026-12-08
+  decision: H1 is not built
+  said: "it sounds better to keep the SQLite files as SQLite rather than moving them to Postgres."
+- on: 2026-12-08
+  decision: D4, the third vote
+  said: "another idea is that maybe we dont need a full third server, but a micro aws box for routing plus s3 for cold storage???"
+  read_as: 'then "This seems like a workable architecture". A small rented witness and object storage, not a third server. Promotion stays a person''s act in the successor.'
 now:
-  status: working
-  slice: 'Landed and deployed in two trains on 2026-12-07 (ed876a61f, 56dad82fe) - state shipping, the service image and service VM routes, publishing and the story, backup and release routes from a site, the move fixes G1, F1 and F2, the tap policy, the operator routes, evaluation in CI. In motion - train 3 (the host module and the home fact, the service VM proof script; lane train-3, lane run in progress); the relay replay memory per guest (lane relay-replay-cap, both seats accept, lane run green); guest file sync and snapshots asking once for many chunks (lane filesync-fewer-requests, in review); the one-time state move under the names-unchanged frame (design docs/design/home-switch-program-structural-assessment-2026-12-07.md - handoff file H1 in review, move program W1a being rebuilt); the paper publication probe (lane paper-publish-probe)'
-  source_ref: origin/main 56dad82fe
-  deploy_identity: home and site on 56dad82fe
+  status: superseded
+  slice: 'none. Superseded on 2026-12-08 by the owner''s direction (owner_rulings). Proved here and kept: W1, W2, H3, H4. Landed here and kept: N2, H5, H6. Superseded with a named successor: N1, L1, H1, H0, H2, R1. Work in motion on 2026-12-08 that the successor takes: lanes site-cut-ac, snapshot-alarm and notice-behind'
+  source_ref: origin/main ae96e596f
+  deploy_identity: 'the paper''s guest on 2a7d6aadf (read 2026-12-08 04:26Z); home''s and the site''s host services unknown'
   candidate:
     id: none
     state: none
@@ -322,24 +339,47 @@ now:
     test: the switchover drill of H2, there and back, with the tape head, a live session and the drill computer read before and after
     edge: missing_oracle
     delta_o: 'a write probe that appends to the drill account''s tape once a second across the switch and is read back from the new home: it turns "nothing seemed lost" into a count'
-    scope_if_supported: planned switches of home between the two present hosts; says nothing about an unplanned loss, which the fourth acceptance item tests
-    status: proposed
-    evidence_refs: []
+    scope_if_supported: none; the drill was never run
+    status: superseded
+    evidence_refs: ['the claim is settled lapsed: the owner stopped the switch before any standby existed']
   decision:
-    what: 'warm move first, then the standby; no automatic failover with two votes'
-    kind: architecture
-    status: proposal
-    evidence_ref: docs/design/multi-host-2026-12-02.md, sections 2.4 and 7.3
-    owner_ratification_ref: 'the owner''s rulings of 2026-12-02 in that design, and "I accept your recommendations" of 2026-12-06 for the warm move; the order of H1, H0, H2 is the lead''s and unratified'
+    what: 'stop: the mission''s identity changed. Hosts are peers, with a witness and object storage; home is removed or cut to the least that must be in one place'
+    kind: purpose
+    status: settled
+    evidence_ref: docs/design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md
+    owner_ratification_ref: 'the owner''s words of 2026-12-08 in owner_rulings'
   belief:
-    believed_state: 'five computers run on Node A; the paper is on Node B and publishes after each refresh (06:03 and 07:25 UTC on 2026-12-07); the drill computer moved between home and the site four times on the deployed code and is at home; publishing from a site is built and deployed but not proved on a deployment (no product path lets the lead cause a publication on the drill computer); after each deploy a site''s guests are refused for some minutes because the relay''s replay memory fills (problem record of 2026-12-07); home is one machine (Node B) with no standby'
-    main_uncertainty: 'what fills the replay memory - a cold file sync accounts for about a third of it by count, the rest is unmeasured until the per-minute line is deployed; and whether the one-time state move''s exchange and gate behave on Node B as they did on Node A''s scratch file system'
-    next_observation: 'the ingress''s per-minute counts in the ten minutes after the next deploy; the 21-line rehearsal list of the state move on scratch btrfs on both hosts'
-  blocker_or_risk: 'a standby on Node A shares a machine with Node B''s only backup (D3)'
-  next_action: land train 3, then the replay memory and file sync changes together and read the per-minute counts; finish H1 and W1a, build the gate (G0a, G0b), rehearse (T0, T1), then the pre-approved window on Node B outside 02:30 to 03:00 UTC
+    believed_state: 'two servers run computers and a computer can be moved between them warm (W1, W2); home is still one machine, Node B, with no standby; the paper went back to home on 2026-12-07 after publishing nothing for twenty hours on the site, and took its first snapshot in eleven days at 04:42Z on 2026-12-08; the shipping code (internal/stateship) is on main and no plan uses it'
+    main_uncertainty: 'whether train 3 and the paper''s publication probe, in motion on 2026-12-07, landed: unknown to the author of this settlement'
+    next_observation: 'none for this file; see the successor''s now card'
+  blocker_or_risk: none for this file; the loss of Node B still stops everything until the successor's stations U1 and U2 are proved
+  next_action: 'none; run docs/definitions/choir-durable-hosts-2026-12-08.md'
 ---
 
 # Multi-host: either machine can be lost
+
+Standing: superseded | kind: happened | scope: in part | settled-by: owner 2026-12-08, quoted in docs/design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md | replaced-by: docs/definitions/choir-durable-hosts-2026-12-08.md
+
+## Superseded on 2026-12-08
+
+The owner's direction of 2026-12-08 changed what this mission is for. It
+aimed at a standby of home on Node A and a switch of home between the two
+machines. The owner asked "is the home concept itself the problem?" and
+then directed that home be "gotten rid of entirely or really minimized",
+that the tape not travel between machines, and that the servers together be
+"resilient to downtime and, durable with respect to user data". Continuing
+here would build the wrong artifact, so this file is settled `superseded`,
+not complete: its last three acceptance items (the planned switch, the loss
+of Node A drilled, the loss of Node B survived) were never run.
+
+What stays true: the warm move (W1) and the paper's move (W2) are proved;
+which site is home is a row (H3) and home's services are a shared module
+(H4), both proved; Node A follows a deploy (N2), the role is data on the
+host (H5) and the tunnel carries home either way (H6), all landed. The six
+stations that were pending are each marked superseded with the station that
+takes the need over, in
+[durable hosts](choir-durable-hosts-2026-12-08.md). The text below is the
+mission as written on 2026-12-06 and is not revised.
 
 The design is [multi-host-2026-12-02](../design/multi-host-2026-12-02.md);
 this file is the mission that builds its later stations, with two additions

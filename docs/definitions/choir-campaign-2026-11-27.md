@@ -37,9 +37,27 @@ metamission:
   - id: K5
     path: docs/definitions/choir-multi-host-2026-12-06.md
     readiness: drafted
+    status: superseded
+    depends_on: []
+    note: 'multi-host: either machine can be lost, by a standby of home on Node A and a switch of home. Superseded on 2026-12-08: the owner asked "is the home concept itself the problem?" and directed that home be "gotten rid of entirely or really minimized". Proved and kept: the warm move, the paper''s move, the home site as a row, home''s services as a module. Its successor is K6; its unbuilt stations each name the K6 station that takes them.'
+  - id: K6
+    path: docs/definitions/choir-durable-hosts-2026-12-08.md
+    readiness: drafted
     status: working
     depends_on: []
-    note: 'multi-host: either machine can be lost. The warm move and the paper; a site that keeps itself clean and follows deploys; the loss of Node A drilled; sessions and mail into PostgreSQL, one address for home, the standby home on Node A with a switchover drill; the deploy as a two-host sequence. The owner, 2026-12-06: "I want to get the infra to a solid state before returning to the app"; "Yes, we should add multihost mission to the campaign". It takes over the row "1.6" of the table below. The first week on Node A (computers moved, restarted, refreshed, the site following deploys) is its start receipt.'
+    note: 'durable hosts: either server can be lost and no one''s data is lost beyond a stated window of seconds. Two servers alike, a small witness, object storage as the third copy, an established SQLite replicator, a signed epoch and a person''s promotion; the shipping code removed. The owner, 2026-12-08: "between those three servers, we should be able to be resilient to downtime and, durable with respect to user data"; "maybe we dont need a full third server, but a micro aws box for routing plus s3 for cold storage???". Three reviewed lanes are landing. It takes over the rows "1.2 backups in a third place" and "1.6" of the table below.'
+  - id: K7
+    path: docs/definitions/choir-autopaper-at-scale-2026-12-08.md
+    readiness: drafted
+    status: pending
+    depends_on: []
+    note: 'Autopaper at scale: the paper as several small computers that speak precommitment records. Less exhaust per desk turn, a second paper computer on its own sources, a mailbox with one record kind each way, the 82 GiB file replaced. The owner, 2026-12-08: "scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms". Its second paper waits for K6''s alarms; nothing else in it waits on K6.'
+  - id: K8
+    path: docs/definitions/choir-learning-trust-2026-12-08.md
+    readiness: drafted
+    status: pending
+    depends_on: []
+    note: 'learning and trust: every message a learning signal; trust as do-say scores. The radio desk''s trust stroke, the edition, attribution as edges of the object graph, do-say for sources, the front page scored on the same table, the root''s forecasts, the message kinds. The owner, 2026-12-08: "the goal is to learn do-say scores for entities and sources. thats basically the ''trust'' which gets learned for everything". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its station P4 waits for K7''s design of the root.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -104,6 +122,14 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-08
+  decision: 'order: core before product'
+  said: "i realize that we need all these infrastructural and core improvements before we return to product work. well, we got on the app store with the last architecture. now we need to build for scale"
+  read_as: 'K6, K7 and K8 come before the return to app and product work (K3''s remaining phone work, the rows for the app made nice, takes, discovery). It replaces, for these three, the order of 2026-12-01 and 2026-12-06 in which the app followed the infrastructure work alone. Not read as stopping M4 or any landing already in flight. Recorded in docs/design/owner-direction-autopaper-scale-and-learning-2026-12-08.md, "Order: core before product".'
+- on: 2026-12-08
+  decision: the next stage (K6, K7, K8)
+  said: "I think the point is that between those three servers, we should be able to be resilient to downtime and, durable with respect to user data."
+  read_as: 'with, the same day: "perhaps scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms. this is how users agents would interact as well" and "every message must be a learning signal". The owner''s words are in docs/design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md and docs/design/owner-direction-autopaper-scale-and-learning-2026-12-08.md. The lead authored three stations from them (K6, K7, K8) and marked K5 superseded. The owner did not say "add these to the campaign"; the station files are drafted and each carries its decisions with defaults.'
 - on: 2026-12-01
   decision: one plan
   said: "Yes, we should make the big picture replace active.md, the mission graph, and campaign reflect the standing metamission. And we will revise the big picture ofc."
@@ -124,9 +150,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: K4 (I1, I3 and I4, which need no purchase and no change of a host's role); K1's T9 done 2026-12-01
-  source_ref: origin/main 5844447d4
-  deploy_identity: staging on 774e87d2f
+  slice: 'K6 (its stations A1, A2 and A3 are reviewed in their lanes and land next; B1, C1, D1, R1 and N1 may start beside them). K7 and K8 are drafted and their first stations need nothing from K6'
+  source_ref: origin/main ae96e596f
+  deploy_identity: 'the paper''s guest on 2a7d6aadf (read 2026-12-08 04:26Z); home''s and the site''s host services unknown'
   candidate:
     id: none
     state: none
@@ -151,11 +177,11 @@ now:
     evidence_ref: none
     owner_ratification_ref: not_applicable
   belief:
-    believed_state: 'one plan since 2026-12-01: the big picture, with this file as the list of missions. K1''s closing pass and shortened loaded file wait on the owner. K3 is at the floor it reaches without the owner. K4 has its facts, a backup shown to restore both databases, and a service kind designed. Eight of the nine older missions were audited and closed on 2026-12-01; Android (M4) stays.'
-    main_uncertainty: whether the infrastructure work fits the twenty hours the owner gave it
-    next_observation: the first landing verified on GitHub Actions; the owner's revision of docs/big-picture.md
-  blocker_or_risk: none
-  next_action: 'K4: the stations that need no owner decision, in its own file''s order; K3''s remaining work when its decisions or a phone arrive'
+    believed_state: 'on 2026-12-08 the owner redirected the infrastructure work: hosts as peers with a witness and object storage, not a switch of home; the paper as several computers; trust as do-say scores. K5 is superseded with what it proved kept. K6, K7 and K8 are drafted from the owner''s words of that day and are not yet reviewed or ratified as files. On main that night: the page a person sees when their computer is down (cd6537810) and the streaming snapshot (2a7d6aadf), under which the paper took its first snapshot since 2026-11-26. In lanes, reviewed, not landed: site-cut-ac, snapshot-alarm, notice-behind. K1, K3, K4 and M4 were not read for this card and their own now cards are their authority.'
+    main_uncertainty: 'whether the owner accepts the three files'' decisions as defaulted, and where K4''s unfinished stations stand now that K6 takes backups in a third place'
+    next_observation: 'the drill of K6''s A1 on staging; the owner''s verdict on the designs each of K6, K7 and K8 revises'
+  blocker_or_risk: 'the loss of Node B still stops everything, and the paper''s volume has about two weeks of room at its present growth'
+  next_action: 'K6: land A1, A2 and A3 and run their drills, and start B1 and D1. Beside it, K7''s R1, W1 and G1 and K8''s T1, each in its own lane. App and product work waits behind these three on the owner''s word of 2026-12-08'
 receipts: []
 ---
 
@@ -190,34 +216,44 @@ role, [big-picture.md](../big-picture.md) names three things: the backup
 target moves to a third place, Node A's config moves out of the Mike
 repository, and the two workstations that hold account data are decided.
 
+**The stage of 2026-12-08.** The owner's direction of that day
+([hosts](../design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md),
+[Autopaper and learning](../design/owner-direction-autopaper-scale-and-learning-2026-12-08.md))
+is authored as three stations: K6 durable hosts, K7 Autopaper at scale and
+K8 learning and trust. Rows below that they cover are annotated in place and
+kept, because each is covered in part. Not covered by any of them and still
+rows: intake out of the paper's computers beyond K7's later station, capture
+bodies to object storage as the truth, publisher feeds and an
+organisation's private scope.
+
 | Needed by | Mission to author | Kind of work |
 | --- | --- | --- |
 | 1.1 | finish the move to Exact on the latest Exact, with a signed-out turn that completes on the phone | phone |
 | 1.1 | the app made nice, deeper on-device models, the onboarding interview | phone |
 | after infrastructure | the conversation logic beside the voice in Exact (turn policy, hands-free state, the turn pipeline, model choice, deck rules; the old X9 to X15), as later stations of the Exact mission | phone |
-| after infrastructure | the learning system for the paper and the radio: delegation as a protocol act, the capture desk in shadow and then in charge, the root as designed (the old G3 to G6); turn records, the measure and the offline results E4 and E5, which are on an unmerged lane (the old R1 to R3) | server |
+| after infrastructure; in part K8 since 2026-12-08 ([learning and trust](choir-learning-trust-2026-12-08.md) takes the radio desk's trust stroke, the edition and the paper's first scores; delegation as a protocol act and the capture desk are not in it) | the learning system for the paper and the radio: delegation as a protocol act, the capture desk in shadow and then in charge, the root as designed (the old G3 to G6); turn records, the measure and the offline results E4 and E5, which are on an unmerged lane (the old R1 to R3) | server |
 | after infrastructure | the voice pipeline's unbuilt parts: model end of turn, echo handling, the quick local decision, the served model list (the old V3 to V6, V10), and a phone proof of the models already on main | phone |
 | after infrastructure | testers and a release an agent runs (the old P7, P9) | phone, App Store |
 | when the disk next presses | a store budget: the snapshot captured in one pass, restore inside its budget, the deploy floor (the old S3 to S9) | host |
 | 1.2 | takes and social: record on a phone, publish from the person's computer, screen, respond, permalinks | phone and server |
 | 1.2 | a price and a way to pay | server, phone, App Store |
 | now | the platform's secrets vault (owner, 2026-12-01: "The vault is key infra. Choir needs that too anyway. Both vaults.") | host |
-| 1.2 | backups in a third place | host |
+| 1.2; a station since 2026-12-08: K6, [durable hosts](choir-durable-hosts-2026-12-08.md), stations B1 to B3 (restic to object storage from both servers, and a restore drill) | backups in a third place | host |
 | 1.3 | discovery: search, explore, podcast explore, the first recommender | phone and server |
 | now | alerts by mail to the owner when a provider refuses payment, a backup misses a night or a health check fails (owner, 2026-12-01) | host |
 | next iPhone build | alerts as push notifications in the app (owner, 2026-12-01) | phone and server |
 | 1.3 | monitoring as a desk, with public figures; the two monitoring apps in the Choir desktop rewritten as one, with the status view in it (owner, 2026-12-01: "We have 2 and they both suck") | server |
-| 1.3 | Autopaper's lesson and trust strokes: a kept model of the world that a settled claim adds to, and a per-source weight moved by outcomes that decides which sources enter the context (owner, 2026-11-27; start from docs/design/autopaper-learning-materiality-2026-11-04.md) | server |
+| 1.3; a station since 2026-12-08: K8, [learning and trust](choir-learning-trust-2026-12-08.md). The owner, 2026-12-08, named what is learned: "do-say scores for entities and sources". The kept model of the world that a settled claim adds to is its later station C1 | Autopaper's lesson and trust strokes: a kept model of the world that a settled claim adds to, and a per-source weight moved by outcomes that decides which sources enter the context (owner, 2026-11-27; start from docs/design/autopaper-learning-materiality-2026-11-04.md) | server |
 | 1.3 | the owner's statements routed from docs/inbox.md into the document that governs each subject, and each linked from the campaign row it bears on | docs |
 | 1.4 | service VMs; Node A as an independent host | host |
 | 1.4 | the transcription and pictures services | host |
 | 1.5 | the desktop app with computer use | desktop |
-| 1.6, brought forward by the owner's ruling of 2026-12-02 ("Yes multihost goes before app work"), so it follows the infrastructure work and precedes the app phase; earlier weighing (2026-12-01: "maybe we should accelerate multi host, both additional server hosts and also Mac workstation host. Since this will enable zero downtime deployments") | the second-host rearchitecture: host record, writer lease, host key, state that moves; a Mac as a host | host |
+| 1.6; a station since 2026-12-06 (K5, superseded 2026-12-08) and now K6, [durable hosts](choir-durable-hosts-2026-12-08.md); a person's own machine as a host is its later station P1. Brought forward by the owner's ruling of 2026-12-02 ("Yes multihost goes before app work"), so it follows the infrastructure work and precedes the app phase; earlier weighing (2026-12-01: "maybe we should accelerate multi host, both additional server hosts and also Mac workstation host. Since this will enable zero downtime deployments") | the second-host rearchitecture: host record, writer lease, host key, state that moves; a Mac as a host | host |
 | 1.7 | metering, one unit of account, credits | server |
 | 1.8 | agentic red teaming | all |
 | now | the people's credentials vault, ported from Mike to Go as a host service (owner, 2026-12-01, the same words) | host |
 | 1.9 | an MCP client in the computer, driving a computer from outside | host and server |
-| 1.10 | the learning engine in everything | all |
+| 1.10; in part K8 since 2026-12-08 (every message between desks passes the four checks, its station M1; the same rule across computers is K7's mailbox). The engine in self-development and in documents is not yet a mission | the learning engine in everything | all |
 | 1.11 | recalibration: a sample of what the document filter hides, read against outcomes | docs |
 
 The second-host design starts early, in host-side lanes, because it is the

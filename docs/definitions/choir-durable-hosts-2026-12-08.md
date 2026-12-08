@@ -1,0 +1,398 @@
+---
+definition_version: 7
+readiness: drafted
+authority: 'the owner, 2026-12-08 (docs/design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md): "I think the point is that between those three servers, we should be able to be resilient to downtime and, durable with respect to user data"; "I wonder if the concept of home can just be gotten rid of entirely or really minimized. Because the point is definitely not to be like moving the tape back and forth between machines, per se"; "another idea is that maybe we dont need a full third server, but a micro aws box for routing plus s3 for cold storage???"; "This seems like a workable architecture"; "this is kind of a solved problem. There''s multiple established open source methods for replicating SQLite."'
+review:
+  reviewer: none (drafted; it is reviewed before it authorises red work beyond what the owner's own words already cover)
+  frozen_ref: none
+  verdict: none
+  evidence_ref: none
+start:
+  captured_at: 2026-12-08T04:50Z
+  source:
+    canonical_ref: origin/main ae96e596f
+    deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown
+  what_is_true_now:
+    - 'Two servers run computers: Node B is home (sign-in, the proxy, the tape, PostgreSQL, the model gateway, mail) and Node A is a site. If Node B is lost everything stops. Nothing fails over by itself.'
+    - 'On main: the page a signed-in person gets when their computer is down (cd6537810) and the streaming snapshot (2a7d6aadf). Under 2a7d6aadf the paper took its first snapshot since 2026-11-26 at 04:42Z on 2026-12-08: 87.9 GB of store in 11 minutes 15 seconds, 20,968 chunks of which 17,918 were uploaded, and it kept publishing while the capture ran.'
+    - 'In lanes, reviewed and not landed: site-cut-ac (a site ends a start that was cut, so the computer comes back with no operator; claim 20261208T0445Z, open), snapshot-alarm (an alarm on how current each computer''s snapshot is, and a fix to the alert sweep), notice-behind (the public page really renders behind the notice).'
+    - 'Approved by the owner and in place: a private, versioned S3 bucket whose server key can delete objects but not old versions (kept 30 days); an identity for the servers that reaches that bucket only; a restic repository initialised in it, its password held by the owner and on the servers; a small NixOS machine rented outside both servers as the witness, bare.'
+    - 'Node A had no restic when the owner ruled the servers alike. Whether any backup has yet been written to the S3 repository: unknown.'
+    - 'Measured on 2026-12-08, Litestream 0.5.19 against our store settings (one writer, WAL, synchronous FULL, 300 transactions a second, a 4.56 GiB database, a file replica): a clean stop leaves an identical replica; a hard kill of writer and replicator loses 0 to about 350 transactions, about 1.2 seconds, with no gaps; each explicit TRUNCATE or RESTART checkpoint of ours stalled the writer for the full 30 second busy timeout beside it, and the store issues such checkpoints in four places; the first snapshot stages a full compressed copy on local disk, so it does not fit the paper''s store on the paper''s volume.'
+    - 'No established tool found gives a synchronous acknowledgement while the application keeps opening its own SQLite file (survey of 2026-12-07 and 08: Litestream is asynchronous, LiteFS''s synchronous mode is only planned, rqlite and dqlite replace the file with a server or a C library).'
+    - 'On main and retired by the owner''s direction: the subvolume shipping code (internal/stateship, cmd/stateship) and its deployed routes. In lanes and retired: the state-move program (lane state-move) and the site form for the planned switch of home (branch home-role-site-form). The planned switch of home was never run.'
+    - The design is docs/design/hosts-as-peers-2026-12-08.md, revision 3, Standing undecided. It still names a third server and a hand-built log for sign-in and mail; the owner's later words replace both.
+    - 'Tape segments on home, measured 2026-12-08: 141.6 GiB, the paper 114.7 of them. Capture bodies 53.2 GiB and content objects 52.7 GiB are pools keyed by content hash.'
+    - 'Unknown: the round trip between the two servers; how many places in the sign-in and mail code commit a transaction; whether Litestream holds beside a computer''s store under real desk load; the witness''s size and what it costs a month; which of the multi-host mission''s lanes in motion on 2026-12-07 (train 3, the paper''s publication probe) have since landed.'
+  worktrees:
+    - path: the primary checkout
+      status: unknown
+      class: user_wip
+      owner: the owner
+      touch: forbidden
+      recovery: leave in place
+    - path: .lane/trees/next-stage-goals
+      status: clean
+      class: goal_candidate
+      owner: the author of this file
+      touch: goal_owned
+      recovery: lane rm next-stage-goals after it lands
+    - path: .lane/trees/site-cut-ac, .lane/trees/snapshot-alarm, .lane/trees/notice-behind
+      status: clean
+      class: goal_candidate
+      owner: the lead of the session of 2026-12-08
+      touch: read_only
+      recovery: each lands through scripts/land or is dropped by its own decision
+    - path: lane state-move and branch home-role-site-form
+      status: unknown
+      class: goal_candidate
+      owner: the lead of the session of 2026-12-07
+      touch: read_only
+      recovery: kept until station R1 removes what is on main, then lane rm; nothing in them is deleted before R1's review
+    - path: every other lane under .lane/trees
+      status: unknown
+      class: other_agent_wip
+      owner: other agents and the lead of other sessions
+      touch: forbidden
+      recovery: leave in place
+finish:
+  deliver: Either server can be lost and every person's computer, sign-in and mail come back on the other by a rehearsed act, with no user data lost beyond a stated and measured window of seconds, and with a third copy of everything in object storage that has been restored from.
+  artifact: 'on main and deployed: restic backups of every computer''s snapshot plus tail and of the nightly backup in S3 from both servers; the witness''s NixOS definition running a prober, a witness and a receiver; one unit replicated to a follower under a signed epoch, with a promote command; the retired shipping code gone; and a drill report for a restore from S3 and for a lost server.'
+  acceptance:
+    - action: on the drill computer placed on the site, restart the site's controller while the computer's start is in flight, and read the computer's state two minutes later
+      proves: a computer whose start is cut comes back with no operator act
+      evidence_class: deployed proof on staging, drill account only; claim 20261208T0445Z
+    - action: hold back a snapshot on the drill computer past the alarm's bound and read the alert the owner would receive; then let it take one and read the alert close
+      proves: a computer whose snapshot has fallen behind is seen by someone within the bound
+      evidence_class: deployed proof on staging, drill account only
+    - action: run restic check against the S3 repository from each server, and read the newest snapshot per computer against that computer's tape head
+      proves: both servers write the same backups to the third place, and each computer's copy there is within the stated bound of its head
+      evidence_class: 'deployed proof on staging: the check''s output and a table of computer, snapshot head, tape head'
+    - action: with nothing read from either server's disks but the credentials, restore the drill computer from S3 onto the other server and read a page digest and the tape head
+      proves: a computer can be rebuilt from the third place alone, and how long it takes
+      evidence_class: deployed proof on staging, timed, with a rerunnable drill script
+    - action: from the witness, read both servers' health and the lag of the replicated unit; stop one server's service and read the witness's alert
+      proves: a machine outside both servers sees a lost server and a stale copy, and carries no Choir service
+      evidence_class: 'deployed proof: the witness''s log and the alert'
+    - action: with a probe writing to the replicated unit once a second, cut the writer's server off, promote the follower with a signed epoch, and read the probe's count on the new writer; then bring the old writer back and read its refusal
+      proves: a lost server is survived by one person's act in minutes, what was lost is counted in seconds, and the old writer cannot write under the old epoch
+      evidence_class: deployed proof on staging, drill account only, in a window the owner agrees; a rerunnable drill script
+    - action: search main for the shipping package, the state-move verbs and the switch plan's citers, and read the deploy after their removal
+      proves: the retired mechanism is gone and nothing still points at it
+      evidence_class: the search output, the CI run and the deploy
+  rollback: 'each station is its own landing and reverts alone. Backups to S3 are additive: stopping them deletes nothing, and the nightly backup to the other server stays until the restore drill passes. Replication is additive until a promotion; a promotion is undone by promoting back. The removal of the shipping code is a revert. Nothing in S3 and no image, backup or database is deleted without the owner.'
+  landing:
+    required: true
+    environment: staging
+    required_receipts:
+      - pushed_commit
+      - ci
+      - deploy
+      - deployed_acceptance
+value:
+  better_means: 'what a person loses, and for how long they are without their computer, when one server is lost goes down: today the loss of home stops everything, the only copy outside it is a nightly backup on the other server, and the paper could not have been rebuilt at all before 04:42Z on 2026-12-08'
+  goodharting_would_be: a bucket full of backups nobody has restored from; a follower nobody has promoted; a drill on an empty or idle computer called proof for a busy one; a loss window quoted from the tool's page and not counted by a probe; a witness that also carries traffic or runs Choir services; the shipping code left in place because nothing calls it; a third copy that one taken-over server can destroy
+homotopy:
+  realism_axis: 'the size and liveness of what is copied and promoted: the drill computer before the owner''s, an ordinary computer before sign-in and mail, a planned promotion before an unplanned one, the paper last and only after its store is small; the same epoch record and the same restic repository at every step'
+boundaries:
+  mutation_class: red for most stations (vmctl, auth and session, tape and evidence, host configuration that carries sign-in and mail data, deploy routing); green for the design revision; black for deleting any image, backup, bucket object version or database, for any change at the DNS, and for spending on machines, each of which is the owner's act
+  authority_sources:
+    - the owner's words in authority and owner_rulings, kept in docs/design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md
+    - docs/design/hosts-as-peers-2026-12-08.md as evidence, not authority, until the owner accepts its revision 4
+    - docs/computer-ontology.md, read before any change to VM, snapshot or persistent-state behaviour
+    - 'CLAUDE.md: Restarts, Delivery, Review, Safety and hygiene'
+  must_preserve:
+    - exactly one writer of a unit at an epoch; a stale epoch is refused at the gateway, the publish route and mail
+    - 'nothing promotes by itself: a person promotes, and the witness only watches and witnesses'
+    - no acknowledged tape append is lost by a backup, a restore or a planned promotion
+    - SQLite files stay SQLite; nothing is hand-built that an established tool does
+    - a crash restart never resumes work; a planned restart resumes once with a marker
+    - the servers are configured alike; a difference between them carries a stated reason
+    - no secret, token, host name, address, account id or bucket name in this repository or in output
+    - adversarial drills run on the drill account only, never on the paper or the owner's computers
+  excluded:
+    - a third full server, until people use the capacity (owner, 2026-12-08)
+    - replicating the paper's store before it is small (docs/definitions/choir-autopaper-at-scale-2026-12-08.md, station F1); until then the paper is covered by snapshot plus tail in S3
+    - sign-in and mail in PostgreSQL
+    - automatic failover
+    - any change to the phone app
+  protected_surfaces:
+    - vmctl, the snapshot producer and the restore path
+    - auth and session; the mail store
+    - the tape, its head receipts and the key that signs them
+    - the store's open and checkpoint path
+    - host configuration in nix/ and the deploy job
+    - the S3 repository and its credentials
+stations:
+  - id: A1
+    name: a site ends a cut start
+    scope: the site ends the process of a start that was cut and starts the computer again, so a deploy or a controller restart cannot leave a computer down; landed, then drilled on the drill computer
+    class: red
+    review: two seats, done in the lane; re-review only after a blocking finding
+    depends_on: []
+    carrier: lane site-cut-ac (b0f267bad), reviewed, not landed; claim 20261208T0445Z
+    status: working
+  - id: A2
+    name: the snapshot currency alarm
+    scope: an alarm when a computer's newest verified snapshot falls behind its bound, with the fix to the alert sweep; landed, then drilled by holding a snapshot back on the drill computer
+    class: red
+    review: two seats, done in the lane
+    depends_on: []
+    carrier: lane snapshot-alarm (f8f1e13b0), reviewed, not landed
+    status: working
+  - id: A3
+    name: the public page behind the notice
+    scope: a signed-in person whose computer is down sees the public page rendered behind the notice, with every look bounded
+    class: orange
+    review: one seat, done in the lane
+    depends_on: []
+    carrier: lane notice-behind (0af136555), reviewed, not landed
+    status: working
+  - id: B1
+    name: restic on both servers, alike
+    scope: the restic package, the repository settings and the backup unit are one module both servers import; Node A gains what Node B has; a nix evaluation of both systems shows the same unit
+    class: red (host configuration)
+    review: two seats
+    depends_on: []
+    carrier: none yet
+    status: pending
+  - id: B2
+    name: every computer and the nightly backup to S3
+    scope: each computer's newest verified snapshot plus the tape tail after it, and the nightly backup of the databases, keys and small files, are written to the S3 repository by restic from the server that holds them; a table of computer, snapshot head and tape head is readable by an operator route
+    class: red
+    review: two seats
+    depends_on:
+      - B1
+    carrier: none yet
+    status: pending
+  - id: B3
+    name: a restore drill from S3
+    scope: the drill computer rebuilt on the other server from S3 alone, timed, by a script that can be run again; then a restic check on a schedule whose failure raises the alert of A2
+    class: red
+    review: two seats
+    depends_on:
+      - B2
+      - A2
+    carrier: none yet
+    status: pending
+  - id: C1
+    name: the witness's definition
+    scope: 'a small NixOS definition for the rented machine: a prober of both servers'' health, a witness that records what it saw when a promotion is asked for, and a receiver for the third copy of the sign-in and mail data; no Choir service, no traffic, no key that signs'
+    class: red (it holds sign-in and mail data)
+    review: two seats
+    depends_on: []
+    carrier: none yet
+    status: pending
+  - id: D1
+    name: hosts as peers, revision 4
+    scope: 'the design revised to the owner''s later words: a witness plus S3 in place of a third server; Litestream in place of the hand-built log, with the measured loss window stated and what it means for effects (model calls, publishes, mail) decided; which unit is replicated first; the epoch record and who signs it kept from revision 3. Then both design seats and the owner''s verdict on its decisions'
+    class: green
+    review: two design seats
+    depends_on: []
+    carrier: none yet
+    status: pending
+  - id: E1
+    name: the store issues no explicit checkpoint
+    scope: the four places that issue a TRUNCATE, RESTART or FULL checkpoint (the open path, the telemetry partition, the header and body split, the replay durability check) are changed so that a replicator may own checkpointing, with the durability each one was there for proved another way
+    class: red (the store's durability)
+    review: two seats
+    depends_on:
+      - D1
+    carrier: none yet
+    status: pending
+  - id: R1
+    name: the shipping code is removed
+    scope: internal/stateship, cmd/stateship and their routes leave main; the state-move program's lane and the site-form branch are dropped; every document and comment that cites them is repaired or redirected in the same change (standing question 3)
+    class: red where it touches vmctl or deploy routing, orange otherwise
+    review: two seats
+    depends_on: []
+    carrier: none yet
+    status: pending
+  - id: N1
+    name: a server keeps itself clean
+    scope: 'release retention on each server, the images a move left behind listed by an operator command, and an alert when a server fails to follow a deploy: the unbuilt parts of stations N1 and N2 of the multi-host mission'
+    class: red
+    review: two seats
+    depends_on: []
+    carrier: none yet
+    status: pending
+  - id: U1
+    name: the first unit with a follower and a signed epoch
+    scope: 'the unit revision 4 names (default: the drill computer''s store, then sign-in and mail) replicated to the other server by Litestream, with a third copy at the witness or in S3; a signed epoch record that the gateway, the publish route and mail refuse when stale; a promote command with its refusals; a lag that is alerted on'
+    class: red
+    review: two seats, with the Security-Effect trailers where a guest path is touched
+    depends_on:
+      - D1
+      - E1
+      - C1
+    carrier: none yet
+    status: pending
+  - id: U2
+    name: a lost server, drilled
+    scope: with the write probe running, the writer's server is cut off, the follower promoted, the loss counted, the old writer's refusal read; first planned, then unplanned, on the drill account in a window the owner agrees
+    class: red
+    review: none beyond U1's; the drill is the proof
+    depends_on:
+      - U1
+      - B3
+    carrier: none yet
+    status: pending
+  - id: T1
+    name: deploys one server at a time (later)
+    scope: 'a deploy refreshes one server''s computers while the other serves: station R1 of the multi-host mission, taken up after a promotion is rehearsed'
+    class: red
+    review: two seats
+    depends_on:
+      - U2
+    carrier: none yet
+    status: pending
+  - id: P1
+    name: a person's own machine as a host (later)
+    scope: a Mac, Windows or Linux machine as one more realization of its owner's computer, writer or follower, with credits for hours served; named here so it is not lost, authored as its own file when U2 is proved
+    class: red
+    review: two seats
+    depends_on:
+      - U2
+    carrier: none yet
+    status: pending
+decisions_for_the_owner:
+  - id: D1
+    question: Is a loss of about a second of writes on a hard kill acceptable for sign-in and mail?
+    why: 'Litestream is asynchronous: the measured window is 0 to about 1.2 seconds. Nothing established acknowledges synchronously while the application keeps its own SQLite file.'
+    options: accept the window, stated and counted by a probe; hold mail sends, publishes and spending until the replica confirms (built on Litestream's library, which its authors call unstable); move sign-in and mail behind a consensus server
+    default: accept the stated window and build no gate; revision 4 says so in plain words and U2 counts it
+  - id: D2
+    question: While one of the two servers is down, which acts need the owner's override?
+    why: The survivor's writes have no second copy until the other returns.
+    options: mail and spending wait and the paper's publishing gets a standing override recorded once; everything continues; everything that leaves a computer waits
+    default: mail and spending wait; the paper's publishing gets a standing override, recorded once (the design's default)
+  - id: D3
+    question: Who holds the key that signs an epoch record?
+    why: It decides who can promote, and what a stolen server can do.
+    options: the identity unit's writer and the owner, with a root key offline that certifies it; the offline root signs every promotion; the witness holds it
+    default: the identity unit's writer and the owner; the root stays offline (the design's default)
+  - id: D4
+    question: How does the public name follow a promotion?
+    why: Readers and phones reach one name; a change at the DNS is the owner's act.
+    options: health-checked DNS under one name; a floating address
+    default: health-checked DNS, one name; nothing is changed at the DNS without the owner
+  - id: D5
+    question: Is the cold store's password kept on both servers, or split so no single server can read every computer's history?
+    why: Anyone who takes over a server can read what is in S3.
+    options: keep; split now
+    default: keep until an organisation's scope exists, then split (the design's default)
+  - id: D6
+    question: What window may the unplanned-loss drill use, and on what?
+    why: Cutting a real server off takes down whatever it writes for the minutes a promotion takes.
+    options: the drill account only, on a night the owner names; a real server on a named night; never on the live system
+    default: the drill account only; no real server is cut off until the owner names a window
+  - id: D7
+    question: When may the nightly backup repository on the other server be deleted?
+    why: It is the only copy outside home until S3 has been restored from; deleting it is irreversible.
+    options: after B3 passes; keep both for good
+    default: keep it; ask again when B3 has passed twice
+owner_rulings:
+  - 'on': '2026-12-08'
+    decision: 'the goal: resilient to downtime, durable for user data; people''s own machines later'
+    said: We're going to, I think, by the end of the week or so, get a third server. And I think the point is that between those three servers, we should be able to be resilient to downtime and, durable with respect to user data. And then we're going to add on with the Mac, Windows, and Linux hosts, so users can replicate their VMs on their own PC. And we'll even give users credits, basically, for using their PC as their VM, keeping that on 24/7 and such.
+    read_as: the finish of this mission; people's own machines are station P1, later. The third server was replaced the same day by the witness and S3 (below).
+  - 'on': '2026-12-08'
+    decision: home is removed or minimized; the tape does not travel; the paper is special
+    said: But yeah, I wonder if the concept of home can just be gotten rid of entirely or really minimized. Because the point is definitely not to be like moving the tape back and forth between machines, per se. Like, we should be keeping the VMs as slim as possible, and you know, we can have like a backup of the tape as needed and also on the user's own machine if they enable that. And we need to recognize the specialness of the paper.
+    read_as: the planned switch of home, the one-time move of home's state and the subvolume shipping that served them stop (the direction file, 'What stops and what continues'); station R1 removes their code. The lead reads 'retired' from these words and from that section; the owner did not use the word.
+  - 'on': '2026-12-08'
+    decision: sign-in and mail stay SQLite
+    said: it sounds better to keep the SQLite files as SQLite rather than moving them to Postgres.
+    read_as: station H1 of the multi-host mission is not built
+  - 'on': '2026-12-08'
+    decision: keys, receipts, a personal writer, cold storage
+    said: Yes, sign and key may live on every host. Yes, receipts may be compacted or re-derived. Yes, a personal machine may be a writer. I don't know what the fork rule means exactly, so let's look into what you mean by that. The nightly off-host backup is the cold tier, but you know what we should do is, I think we can just back up the computer to S3. We can use AWS CLI for that.
+    read_as: the tape key may be on every server; a computer's backup goes to S3. The owner named the AWS CLI; the lead uses restic over the same bucket, which the owner then saw initialised and whose password the owner saved (below). If the owner meant the AWS CLI and nothing else, B2 changes tool and nothing else.
+  - 'on': '2026-12-08'
+    decision: agent time; the full tape is cold storage
+    said: This is not weeks of work. You have to remember we're in agent time, not human time. once we design what needs to be done, it's really hours to actually implement it. The hard part is figuring out the right design. In terms of rebuilding the paper from tape, don't we have checkpoints? Like the full tape is just meant as like a cold storage. Really, the right architecture is not to have that on node A and node B, whatever.
+    read_as: effort is stated in agent-hours; a computer's working copy is a snapshot plus the tail after it
+  - 'on': '2026-12-08'
+    decision: the servers are configured alike
+    said: Node A should have the same configuration as Node B
+    read_as: 'station B1; restic on Node A is the first case. And, of the backup password: "I saved the key in my password manager."'
+  - 'on': '2026-12-08'
+    decision: a small witness and S3 in place of a third server
+    said: another idea is that maybe we dont need a full third server, but a micro aws box for routing plus s3 for cold storage???
+    read_as: 'then: "This seems like a workable architecture. And yeah, to the extent that memory and CPU become the bottleneck, that would mean that we have many active concurrent users. And then that''s a good problem... very happy to scale up infrastructure as we get more users." And on its size: "maybe not the absolute smallest, but a little bit of room to grow so that we''re not in a pinch immediately." The owner said ''for routing''; the lead''s reading in the direction file is that the witness does not carry traffic, and station C1 follows that reading until the owner says otherwise.'
+  - 'on': '2026-12-08'
+    decision: established SQLite replication
+    said: this is kind of a solved problem. There's multiple established open source methods for replicating SQLite.
+    read_as: 'Litestream is tried first (the experiment of 2026-12-08); the hand-built log of revision 3 is dropped in revision 4. Not read as accepting a loss window: that is decision D1.'
+now:
+  status: working
+  slice: A1, A2 and A3 (reviewed in their lanes, landing next); B1, C1, D1, R1 and N1 have no dependency and may start in parallel lanes
+  source_ref: origin/main ae96e596f
+  deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown
+  candidate:
+    id: none
+    state: none
+    ref: none
+    base: none
+    digest: none
+    scope: []
+  conjecture:
+    id: DH-1
+    calibration_claim: to be entered before execution
+    claim: established parts (restic to S3, Litestream once the store's explicit checkpoints are gone, a small witness, a signed epoch record) are enough for two servers to survive the loss of either with at most seconds of acknowledged writes lost, and nothing has to be hand-built to copy a database
+    test: 'U2''s drill: a probe writes once a second to the replicated unit, the writer''s server is cut off, the follower is promoted, and the probe''s count on the new writer is read against what was acknowledged'
+    edge: resource
+    delta_o: run the drill against a store grown to the largest ordinary computer's size under a scripted desk load, since the experiment that supports the claim used 4.56 GiB, a synthetic writer and a file replica
+    scope_if_supported: ordinary computers and the sign-in and mail files on the two present servers; says nothing about the paper's store until it is small, nor about a person's own machine
+    status: proposed
+    evidence_refs: []
+  decision:
+    what: restic and S3 for the cold copy; Litestream for the hot one; a witness and no third server; no automatic promotion
+    kind: architecture
+    status: proposal
+    evidence_ref: docs/design/hosts-as-peers-2026-12-08.md revision 3, to be replaced by revision 4 (station D1)
+    owner_ratification_ref: the owner's words of 2026-12-08 in owner_rulings cover the witness, S3 and an established replicator; the choice of Litestream, the loss window and the first unit are the lead's and unratified
+  belief:
+    believed_state: two servers, home on Node B; the paper has a snapshot four minutes old at capture and an eleven-day gap behind it; three reviewed lanes wait to land; the bucket, the restic repository and the witness machine exist and carry nothing yet as far as is known; the shipping code is on main and unused by any plan
+    main_uncertainty: whether Litestream beside a real computer's store, with our checkpoints removed, keeps the writer's latency and the store's durability; and what a second of lost writes means for an act that already left the computer
+    next_observation: the drill of A1 on staging; the first restic snapshot of the drill computer in S3 and its restore, timed
+  blocker_or_risk: until B3 passes, the only copy of home outside home is a nightly backup on the other server, and the S3 repository is unproved
+  next_action: land A1 through scripts/land and run its drill; in parallel start B1 and D1
+---
+
+# Durable hosts: a lost server loses no one's data
+
+Standing: undecided | kind: wanted | settled-by: nothing
+
+This mission replaces [multi-host](choir-multi-host-2026-12-06.md), which the
+owner's direction of 2026-12-08 superseded: the goal is no longer "Node A
+becomes home" but two servers, a witness and object storage that together
+survive the loss of either server. The owner's words are in
+[the direction](../design/owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md);
+the design is [hosts as peers](../design/hosts-as-peers-2026-12-08.md),
+which station D1 revises.
+
+## Order and what runs in parallel
+
+- **Now, in parallel:** A1, A2, A3 land (each already reviewed); B1, C1, D1,
+  R1 and N1 start in their own lanes.
+- **Then:** B2 after B1; B3 after B2 and A2; E1 after D1.
+- **Then:** U1 after D1, E1 and C1; U2 after U1 and B3.
+- **Later, named:** T1 (deploys one server at a time) and P1 (a person's
+  own machine), each after U2.
+
+## What the experiment changes
+
+Revision 3 of the design rejected shipping SQLite's write-ahead log and
+built its own log. The owner then said replication of SQLite is a solved
+problem. The experiment of 2026-12-08 found Litestream sound on our store
+settings with two conditions: the store must stop issuing its own explicit
+checkpoints (E1), and the loss on a hard kill is about a second, not zero
+(decision D1). It also found that Litestream's first snapshot needs a full
+local copy, so the paper is not replicated this way until its store is
+small; the paper's protection in this mission is its snapshot plus tail in
+S3.
+
+Effort, in agent-hours, estimated and not measured: the three landings and
+drills 3 to 6; B1 to B3 10 to 16; C1 4 to 8; D1 4 to 8 with its reviews; E1
+8 to 14; R1 4 to 8; N1 6 to 10; U1 20 to 30; U2 4 to 8.

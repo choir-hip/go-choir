@@ -141,3 +141,17 @@ its original publisher, to the entity quoted and to the document cited is
 the edges of the Autopaper object graph. Do-say scores sit on source and
 entity nodes, and a settled claim moves the originator's score, never the
 relay's.
+
+## Order: core before product
+
+The owner, 2026-12-08, on the order of the campaign: "i realize that we need
+all these infrastructural and core improvements before we return to product
+work. well, we got on the app store with the last architecture. now we need
+to build for scale".
+
+The lead's reading: the three missions authored from this day's direction
+([durable hosts](../definitions/choir-durable-hosts-2026-12-08.md),
+[Autopaper at scale](../definitions/choir-autopaper-at-scale-2026-12-08.md),
+[learning and trust](../definitions/choir-learning-trust-2026-12-08.md))
+come before the return to app and product work. The campaign carries the
+ruling.
