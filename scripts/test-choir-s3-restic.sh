@@ -40,6 +40,11 @@
 #   S13 a credentials value with an unterminated quote is accepted or reshaped
 #   S14 a proxy or trust-store variable of the caller (HTTP(S)_PROXY, ALL_PROXY, NO_PROXY,
 #       SSL_CERT_FILE, SSL_CERT_DIR) reaches restic
+#   S16 `cat` runs with any target but `config` (cat masterkey and cat key print key
+#       material), or with extra arguments; `--repair` (also `check --repair`) is accepted
+#   S17 a killed restic (exit 137, not a timeout) is called "timed out"
+#   S18 leading white space in a credentials value is accepted
+#   S19 the probe takes a repository lock (restic gets no --no-lock)
 #   S15 an AWS_SESSION_TOKEN that restic names in its own failure message is printed
 #   S9 a repository file that is not exactly one line RESTIC_REPOSITORY=<value> (a bare
 #      string, another name, a repeat, a second line, an empty value, quotes, a carriage
@@ -232,6 +237,37 @@ check "S10 only the variables the wrapper sets reach restic" '[ "$(tr "\n" " " <
 new_dir tsp; printf 'AWS_ACCESS_KEY_ID=%s \nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.tsp/s3-credentials"
 FAKE_MODE=ok run "$root/s.tsp" --probe
 check "S11 a trailing space in a credentials value is refused, naming the file and no value" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "s3-credentials" "$root/out" && no_values'
+
+# S16 cat is only `cat config`; --repair is refused
+for t in "cat masterkey" "cat key abc" "cat snapshot abc" "cat config extra" "cat" "cat config --repair"; do
+  FAKE_MODE=ok run "$root/s.ok" $t
+  check "S16 '$t' is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+done
+FAKE_MODE=ok run "$root/s.ok" cat config
+check "S16 cat config runs" '[ $rc = 0 ] && grep -qxF "args:cat config" "$root/rec"'
+for t in "check --repair" "check --repair-index" "snapshots --repair"; do
+  FAKE_MODE=ok run "$root/s.ok" $t
+  check "S16 '$t' is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+done
+
+# S17 a kill that is not the timeout
+new_dir kill
+cat >"$root/bin/restic-kill" <<'KILLFAKE'
+#!/usr/bin/env bash
+kill -KILL $$
+KILLFAKE
+chmod +x "$root/bin/restic-kill"
+FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.kill" CHOIR_S3_RESTIC_BIN="$root/bin/restic-kill" "$script" --probe >"$root/out" 2>&1; rc=$?
+check "S17 a restic that is killed is reported as killed, not as timed out" '[ $rc != 0 ] && grep -qi "killed" "$root/out" && ! grep -qi "timed out" "$root/out"'
+
+# S18 leading white space in a value
+new_dir lsp; printf 'AWS_ACCESS_KEY_ID= %s\nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.lsp/s3-credentials"
+FAKE_MODE=ok run "$root/s.lsp" --probe
+check "S18 leading white space in a credentials value is refused, naming the file and no value" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "s3-credentials" "$root/out" && no_values'
+
+# S19 the probe does not take a lock
+FAKE_MODE=ok run "$root/s.ok" --probe
+check "S19 the probe asks restic for --no-lock" 'grep -q "^args:.*--no-lock" "$root/rec"'
 
 # S12 messages carry no exit code
 FAKE_MODE=ok run "$root/s.ok" forget

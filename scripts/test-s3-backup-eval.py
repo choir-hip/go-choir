@@ -80,6 +80,9 @@ VIEW = r'''{
   wrapper = let w = lib.findFirst (p: (p.pname or p.name or "") == "choir-s3-restic" || lib.hasSuffix "choir-s3-restic" (p.name or "")) null c.environment.systemPackages; in
     if w == null then null else toString w;
   resticPkgs = map toString (lib.filter (p: (p.pname or "") == "restic") c.environment.systemPackages);
+  offhost = if c.systemd.services ? go-choir-offhost-backup-freshness
+    then builtins.mapAttrs (_: v: if builtins.isList v then map toString v else toString v) c.systemd.services.go-choir-offhost-backup-freshness.serviceConfig
+    else null;
   hasAlertSweep = c.systemd.services ? go-choir-host-alerts;
   isHome = c.choirSite.isHome;
 }'''
@@ -128,6 +131,10 @@ check("E4 hardening of the off-host backup unit: no new privileges, strict syste
       all(sc.get(k) == v for k, v in {"NoNewPrivileges": "1", "ProtectSystem": "strict", "PrivateTmp": "1", "ProtectHome": "tmpfs",
                                     "ProtectKernelModules": "1", "ProtectKernelTunables": "1", "ProtectControlGroups": "1",
                                     "PrivateDevices": "1", "ProtectKernelLogs": "1", "CapabilityBoundingSet": "", "LockPersonality": "1", "RestrictNamespaces": "1"}.items()), sc)
+off = ref["offhost"]
+check("E4 the hardening claim, proved: every protection the off-host backup unit sets that this unit also names is the same value here, and the extras are ones that unit does not set",
+      off is not None and all(sc.get(k) == off[k] for k in ("PrivateTmp", "NoNewPrivileges", "ProtectHome", "ProtectSystem", "ProtectKernelModules", "ProtectKernelTunables", "ProtectControlGroups", "Nice", "IOSchedulingClass", "CPUWeight"))
+      and not any(k in off for k in ("PrivateDevices", "ProtectKernelLogs", "CapabilityBoundingSet", "RestrictAddressFamilies", "LockPersonality", "RestrictNamespaces", "SystemCallFilter")), (off or {}).keys())
 check("E4 it waits for the network", "network-online.target" in u["after"] and "network-online.target" in u["wants"], (u["after"], u["wants"]))
 check("E4 it has a memory ceiling and idle priority", sc.get("MemoryMax") and sc.get("Nice") == "19", sc)
 t = ref["timer"]; tc = t["timerConfig"]
