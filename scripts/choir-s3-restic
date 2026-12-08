@@ -44,7 +44,7 @@ dir="${CHOIR_S3_SECRETS_DIR:-/var/lib/go-choir/secrets/s3-backup}"
 restic_bin="${CHOIR_S3_RESTIC_BIN:-restic}"
 probe_timeout="${CHOIR_S3_PROBE_TIMEOUT:-90}"
 
-die() { echo "choir-s3-restic: $*" >&2; exit "${2:-1}"; }
+die() { echo "choir-s3-restic: $1" >&2; exit "${2:-1}"; }
 
 [ $# -ge 1 ] || die "usage: choir-s3-restic --probe | choir-s3-restic <restic arguments>" 2
 
@@ -52,6 +52,9 @@ die() { echo "choir-s3-restic: $*" >&2; exit "${2:-1}"; }
 # RESTIC_* and AWS_* variable is cleared, whatever its name.
 # (${!PREFIX@} is a builtin expansion: compgen is missing from a bash built without readline)
 for v in "${!RESTIC_@}" "${!AWS_@}"; do unset "$v"; done
+# And what could send restic's traffic or its trust somewhere else: this host has
+# no need of a proxy to reach S3, so none is passed on.
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR
 
 # An allowlist, checked before anything is read. The verb must be the first
 # argument. Only read verbs run: this station and the next need nothing else
@@ -117,6 +120,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     \'?*\') val="${val#\'}"; val="${val%\'}" ;;
   esac
   [ -n "$val" ] || die "s3-credentials: line $ln has an empty value"
+  case "$val" in [\"\']*|*[\"\']) die "s3-credentials: line $ln has an unterminated or doubled quote" ;; esac
   case "$val" in *[[:space:]]) die "s3-credentials: line $ln has trailing white space in its value" ;; esac
   case "$name" in
     AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_DEFAULT_REGION|AWS_REGION) ;;
