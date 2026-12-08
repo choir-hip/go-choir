@@ -61,22 +61,27 @@ def host_ok(tmpfiles, ro, etc, services, activation):
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
 def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a"):
     """Problems with what the host modules declare (empty is good): home's catalog and the site's ceiling
-    name the service with one image id, and only home's vmctl is told where its catalog is."""
+    name the service with one image id and every shared fact, and only home's vmctl is told where its
+    catalog is. A key either file lost is named, never a KeyError."""
     bad = []
-    rows = [r for r in json.loads(catalog)["services"] if r["name"] == services]
-    cs = json.loads(ceiling)["services"].get(services)
+    rows = [r for r in json.loads(catalog).get("services", []) if r.get("name") == services]
+    cs = json.loads(ceiling).get("services", {}).get(services)
     if len(rows) != 1: bad.append("home's catalog does not name %s exactly once" % services)
     if cs is None: bad.append("the site's ceiling does not name %s" % services)
     if len(rows) == 1 and cs is not None:
         r = rows[0]
-        if r["image"] != cs["image"]: bad.append("the catalog and the ceiling name different images")
-        # every fact the two files share: the sizes the catalog asks for are the ceiling's maxima
-        # (the default), and the rest of the row is the slice-1 shape
-        if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (cs["max_vcpu"], cs["max_mem_mib"], cs["max_disk_gib"]): bad.append("the catalog's sizes are not the ceiling's maxima")
-        if r["site"] != site: bad.append("the catalog row names site %s, not %s" % (r["site"], site))
-        if (r["persistence"], r["desired"], r["reach"]) != ("cache", "running", {}): bad.append("the row is not cache, running, no reach")
-        if r["guest_port"] != 8085: bad.append("the guest port is not 8085")
-        if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (1, 256, 1): bad.append("the probe is not 1 vCPU, 256 MiB, 1 GiB")
+        lost = [("catalog", k) for k in ("image", "site", "vcpu", "mem_mib", "disk_gib", "guest_port", "persistence", "desired", "reach") if k not in r] \
+             + [("ceiling", k) for k in ("image", "max_vcpu", "max_mem_mib", "max_disk_gib") if k not in cs]
+        if lost: bad.append("schema drift: " + ", ".join("the %s lost %s" % x for x in lost))
+        else:
+            if r["image"] != cs["image"]: bad.append("the catalog and the ceiling name different images")
+            # every fact the two files share: the sizes the catalog asks for are the ceiling's maxima
+            # (the default), and the rest of the row is the slice-1 shape
+            if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (cs["max_vcpu"], cs["max_mem_mib"], cs["max_disk_gib"]): bad.append("the catalog's sizes are not the ceiling's maxima")
+            if r["site"] != site: bad.append("the catalog row names site %s, not %s" % (r["site"], site))
+            if (r["persistence"], r["desired"], r["reach"]) != ("cache", "running", {}): bad.append("the row is not cache, running, no reach")
+            if r["guest_port"] != 8085: bad.append("the guest port is not 8085")
+            if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (1, 256, 1): bad.append("the probe is not 1 vCPU, 256 MiB, 1 GiB")
     if home_env.count(CATALOG_ENV) != 1: bad.append("home's vmctl is not told where its catalog is")
     if any(e.startswith("VMCTL_SERVICE_CATALOG=") for e in site_env): bad.append("a site's vmctl is told a catalog path")
     return bad
@@ -100,6 +105,9 @@ if "--selftest" in sys.argv:
     row = {"name": "probe", "image": "a" * 32, "site": "node-a", "vcpu": 1, "mem_mib": 256, "disk_gib": 1, "guest_port": 8085, "persistence": "cache", "reach": {}, "desired": "running"}
     cat = json.dumps({"services": [row]}); cei = json.dumps({"services": {"probe": {"image": "a" * 32, "max_vcpu": 1, "max_mem_mib": 256, "max_disk_gib": 1}}})
     def with_(**kw): return json.dumps({"services": [dict(row, **kw)]})
+    nokey = {k: v for k, v in row.items() if k != "guest_port"}
+    assert any("schema drift" in b for b in declared_ok(json.dumps({"services": [nokey]}), cei, [CATALOG_ENV], [])), "a lost key was not named"
+    assert any("schema drift" in b for b in declared_ok(cat, json.dumps({"services": {"probe": {"image": "a" * 32}}}), [CATALOG_ENV], [])), "a lost ceiling key was not named"
     assert declared_ok(with_(site="node-b"), cei, [CATALOG_ENV], []), "another site passed"
     assert declared_ok(with_(mem_mib=512), cei, [CATALOG_ENV], []), "another size passed"
     assert declared_ok(with_(mem_mib=512), json.dumps({"services": {"probe": {"image": "a" * 32, "max_vcpu": 1, "max_mem_mib": 512, "max_disk_gib": 1}}}), [CATALOG_ENV], []), "a bigger probe passed"

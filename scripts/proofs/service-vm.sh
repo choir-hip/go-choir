@@ -826,6 +826,17 @@ observe() {
 	else
 		record observe.computers "read each computer's boot epoch and running release" "$(expect_computers) computers" "unreadable" false
 	fi
+	# Read BEFORE the deploy that gives home its catalog: the first authoritative catalog home
+	# reads tombstones and then stops any service row it does not name, so after that deploy a
+	# stale row is already gone and cannot be reported. Run --observe before it.
+	local pj stale
+	pj=$(placements_json) || pj=""
+	stale=$(printf '%s' "$pj" | jq -r --arg id "$SVC_ID" '[.placements[]? | select(.kind == "service" and .computer_id != $id) | .computer_id] | join(",")' 2>/dev/null) || stale="unreadable"
+	if [ -n "$pj" ] && [ -z "$stale" ]; then
+		record observe.stale "read the service placements for rows the catalog does not name" "none (a row the catalog does not name is stopped when home first reads it)" "none" true
+	else
+		record observe.stale "read the service placements for rows the catalog does not name" "none" "${stale:-unreadable}" false
+	fi
 	STATUS=$(read_service_status)
 	if [ "$(jqs "$STATUS" '.unknown // false')" = true ]; then
 		# unknown is reported as unknown; it is not a verdict of "stopped"
@@ -848,17 +859,8 @@ observe() {
 		fi ;;
 	*) record observe.retention "read the retention unit's last result" "Result=success" "${ret:-unreadable}" false ;;
 	esac
-	local plan pj stale
+	local plan
 	step_preconditions observe.declaration
-	# The first authoritative catalog home reads removes (tombstones, then stops) any
-	# service row it does not name: a stale service placement would be stopped by the deploy.
-	pj=$(placements_json) || pj=""
-	stale=$(printf '%s' "$pj" | jq -r --arg id "$SVC_ID" '[.placements[]? | select(.kind == "service" and .computer_id != $id) | .computer_id] | join(",")' 2>/dev/null) || stale="unreadable"
-	if [ -n "$pj" ] && [ -z "$stale" ]; then
-		record observe.stale "read the service placements for rows the catalog does not name" "none (a row the catalog does not name is stopped when home first reads it)" "none" true
-	else
-		record observe.stale "read the service placements for rows the catalog does not name" "none" "${stale:-unreadable}" false
-	fi
 	if plan=$(deploy_plan_empty); then
 		record observe.plan "read the refresh plan" "no computer in it" "candidates $plan" true
 	else
@@ -962,6 +964,10 @@ selftest() {
 	CASE_SETUP="touch \$w/knob.stale_service_row"
 	run_case stale-service-row 1 --observe
 	expect_out stale-service-row "service:old"
+
+	# 4e. a tap with no rule is "no rule names the tap", not every rule (the fake answers only for the name asked)
+	PROOF_SERVICE_TAP=vm-0zzzzzzzzzzz CASE_SETUP="" run_case tap-without-rules 1 --observe
+	expect_out tap-without-rules "observed: 0 rules"
 
 	# 5. the guard refuses another id
 	if bash "$SELF" --guard-check service:other >"$tmp/guard.out" 2>&1; then echo "FAIL guard accepted another id"; fails=$((fails + 1)); else echo "ok   guard refuses service:other"; fi

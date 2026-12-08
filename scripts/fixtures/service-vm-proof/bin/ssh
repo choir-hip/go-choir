@@ -34,6 +34,8 @@ deploy_plan) cat "$W/deploy_plan.json" ;;
 tap_rules)
 	# the rules the host holds for the tap the script asks about, as grep -F gives them
 	tap=$(printf '%s\n' "$script" | sed -n "s/.*grep -F -- '\([^']*\)'.*/\1/p" | head -1)
+	# an empty name would make grep -F match every rule: the fake refuses it, as a host would be wrong to answer
+	[ -n "$tap" ] || { echo "fake ssh: tap_rules asked for no tap" >&2; exit 1; }
 	grep -F -- "$tap" "$W/rules.txt"; echo END ;;
 reach) cat "$W/reach.json" ;;
 retention)
