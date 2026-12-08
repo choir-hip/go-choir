@@ -1,0 +1,5 @@
+on ZY22H5K8QR, 2026-12-08:
+$ adb shell locksettings get-disabled
+true
+$ adb shell dumpsys trust (user line)
+ User "Owner" (id=0, flags=0x4c13) (current): trusted=0, trustManaged=0, deviceLocked=0, isActiveUnlockRunning=0, strongAuthRequired=0x0

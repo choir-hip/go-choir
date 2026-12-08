@@ -32,5 +32,11 @@ authenticated Account data, sign-out, and a cold relaunch still signed out.
 `scripts/proofs/android-a1-account-boundary.py` is the fail-closed proof for
 that run. It needs the owner present for Android's passkey/biometric sheet: the
 Motorola had no enrolled fingerprint or face at the A0 read, so this is an
-owner action, not something `adb` may drive. The proof also has not yet been
-run, so no `summary.json` exists.
+owner action, not something `adb` may drive. On 2026-12-08 the phone's lock
+screen is also disabled (`adb shell locksettings get-disabled` answers `true`,
+`device-lock-state.txt`), so Credential Manager has no device credential to
+authenticate with even for a PIN. An owner must set a screen lock, enrol a
+fingerprint or face if the sheet is to use one, and run the proof with the
+`--confirm-owner-biometric` line. Until then no `summary.json` exists and A1's
+device half, A4's mail proof, A6's voice turn and A7's parity matrix cannot be
+accepted.
