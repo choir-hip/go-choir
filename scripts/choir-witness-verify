@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Checks the witness record's chain: every line has "seq" equal to its line number and
+# "prev" equal to the sha256 of the previous line's text (no newline; "genesis" for the
+# first). A line changed, removed or inserted breaks it and is named. It does NOT detect
+# a whole chain rewritten by someone who can write the file (root on the machine), nor
+# lines cut off the end: keep a later line's hash elsewhere to make that visible.
+#   choir-witness-verify [RECORD]      exit 0 intact, 1 broken (names the line), 2 unreadable
+# Tests: scripts/test-choir-witness-probe.sh
+set -u
+record="${1:-/var/lib/choir-witness/record/witness.jsonl}"
+[ -r "$record" ] || { echo "choir-witness-verify: cannot read $record" >&2; exit 2; }
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+n=0
+prev=genesis
+while IFS= read -r line || [ -n "$line" ]; do
+  n=$((n + 1))
+  gseq="$(printf '%s' "$line" | jq -r '.seq // empty' 2>/dev/null)" || gseq=""
+  gprev="$(printf '%s' "$line" | jq -r '.prev // empty' 2>/dev/null)" || gprev=""
+  if [ "$gseq" != "$n" ]; then echo "BROKEN at line $n: seq is '$gseq', want $n"; exit 1; fi
+  if [ "$gprev" != "$prev" ]; then echo "BROKEN at line $n: prev does not match the hash of line $((n - 1))"; exit 1; fi
+  prev="$(printf '%s' "$line" | sha)"
+done <"$record"
+echo "ok: $n lines, chain intact"

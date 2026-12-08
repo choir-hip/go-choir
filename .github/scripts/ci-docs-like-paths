@@ -41,6 +41,8 @@ ci_go_script_path() {
     # Named by Go code under internal/ (a test reads or runs them).
     scripts/off-host-restore-drill.sh) return 0 ;;
     scripts/node-b-growth-meter) return 0 ;;
+    # Read by witness/choir-witness.nix (the witness machine, station C1); its tests run in CI.
+    scripts/choir-witness-probe|scripts/choir-witness-verify) return 0 ;;
     # Named by a Go test (internal/vmmanager service_tap_netns_linux_test.go),
     # which the script runs inside its own network namespaces.
     scripts/proofs/service-tap-netns.sh) return 0 ;;

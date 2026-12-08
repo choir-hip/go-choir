@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# The witness's prober (station C1 of the durable hosts mission). One look at
+# every target in the targets file, one JSON line per look appended to the
+# witness record. It decides nothing, promotes nothing and signs nothing.
+#
+# Targets: one health URL per line, in $WITNESS_TARGETS (blank lines and lines
+# starting with # are ignored). The addresses live on the machine, never in the
+# repository.
+#
+# Record ($WITNESS_RECORD): JSON lines, one chain. The script only ever opens it
+# with >>; the unit makes the directory root-owned and sets the append-only attribute
+# on the file, so the prober's own user can append and cannot rewrite or unlink. Every
+# line carries "seq" (its line number, from 1) and "prev" (the sha256 of the previous
+# line's text without its newline, "genesis" for the first), so a line changed,
+# removed or inserted later breaks the chain: scripts/choir-witness-verify finds it.
+# What this does NOT hold: root on the machine can rewrite the whole chain, and a
+# server's answer is only what that URL returned. Lines:
+#   look-begin   {kind,t,epoch}                         first line of a run
+#   observation  {kind,t,epoch,target,result,...}       one per target, written
+#                the moment the look ends, before the next look starts
+#   look-error   {kind,t,epoch,detail}                  the prober could not look
+#                (no targets file, a line that is not a URL): says nothing about
+#                any server
+#   look-end     {kind,t,epoch,looked,not_up,errors}    written before the exit
+# A later station adds lines of kind "replica-lag" to this same record (what the
+# receiver's replicated unit lags by). Nothing here builds that.
+#
+# Results (a closed set; none of them is "down"; the record is a sample of what a URL
+# returned, not a proof of a server's health):
+#   up           HTTP 2xx and a JSON body whose .status is "ok"
+#   unhealthy    the server answered and said it is not well (non-2xx, or a JSON
+#                body whose status is not "ok"); http is recorded
+#   unreachable  no answer: curl's exit code is recorded, timeout true when the
+#                bound ended it. The witness cannot tell a dead server from its
+#                own network; the note says so
+#   unresolvable the name did not resolve (curl exit 6): the witness's resolver or
+#                the name, never a statement about the server
+#   malformed    a 2xx whose body is not a JSON object, or a body over the size bound
+# Exit: 0 every target up; 1 at least one target not up (a server was seen not
+# well); 2 the prober could not look or record (never read as 0 or 1).
+# Tests: scripts/test-choir-witness-probe.sh
+set -u
+targets="${WITNESS_TARGETS:-/var/lib/choir-witness/targets}"
+record="${WITNESS_RECORD:-${STATE_DIRECTORY:-/var/lib/choir-witness}/witness.jsonl}"
+bound="${WITNESS_TIMEOUT:-10}"
+case "$bound" in ''|*[!0-9]*) bound=10 ;; esac
+tmp="$(mktemp -d)" || { echo "<3>witness: cannot make a scratch directory" >&2; exit 2; }
+trap 'rm -rf "$tmp"' EXIT
+
+now_iso() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+now_epoch() { date -u '+%s'; }
+
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+
+# the chain's head: the line count and the hash of the last line (nothing is parsed, so
+# a damaged last line still chains)
+seq=0
+prev=genesis
+if [ -s "$record" ]; then
+  seq="$(wc -l <"$record" 2>/dev/null | tr -d ' ')" || seq=""
+  last="$(tail -n 1 "$record" 2>/dev/null)" || last=""
+  case "$seq" in ''|*[!0-9]*) echo "<3>witness: the record at $record cannot be read; nothing was recorded for this look" >&2; exit 2 ;; esac
+  [ -n "$last" ] || { echo "<3>witness: the record at $record cannot be read; nothing was recorded for this look" >&2; exit 2; }
+  prev="$(printf '%s' "$last" | sha)"
+fi
+
+# append one JSON object (the filter, built by jq from the arguments) as one chained line;
+# the exit status is the write's. Nothing else touches the record.
+emit() {
+  local filter="$1" line
+  shift
+  line="$(jq -cn --arg t "$(now_iso)" --argjson epoch "$(now_epoch)" --argjson seq "$((seq + 1))" --arg prev "$prev" \
+    "{seq:\$seq,prev:\$prev} + ($filter)" "$@")" || return 1
+  printf '%s\n' "$line" >>"$record" || return 1
+  seq=$((seq + 1))
+  prev="$(printf '%s' "$line" | sha)"
+}
+
+recfail() {
+  echo "<3>witness: the record at $record cannot be written; nothing was recorded for this look" >&2
+  exit 2
+}
+
+emit '{kind:"look-begin",t:$t,epoch:$epoch}' || recfail
+
+errors=0
+looked=0
+not_up=0
+lines=0
+
+fail_look() {
+  errors=$((errors + 1))
+  echo "<3>witness: look-error: $1" >&2
+  emit '{kind:"look-error",t:$t,epoch:$epoch,detail:$d}' --arg d "$1" || recfail
+}
+
+if [ ! -r "$targets" ]; then
+  fail_look "the targets file $targets is missing or unreadable; no server was looked at"
+else
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+    case "$trimmed" in ''|'#'*) continue ;; esac
+    lines=$((lines + 1))
+    case "$trimmed" in
+      http://*|https://*) ;;
+      *) fail_look "a targets line is not an http(s) URL: $trimmed"; continue ;;
+    esac
+    case "$trimmed" in *[[:space:]]*) fail_look "a targets line holds a space: $trimmed"; continue ;; esac
+
+    looked=$((looked + 1))
+    rm -f "$tmp/body" "$tmp/code" "$tmp/rc"
+    # The bound is curl's own and a watchdog's (a second kill, so a curl that
+    # ignores its own timer still ends). Only this script's own pids are killed.
+    curl -sS --proto '=http,https' --max-time "$bound" --max-filesize 65536 \
+      -o "$tmp/body" -w '%{http_code}' "$trimmed" >"$tmp/code" 2>/dev/null &
+    cpid=$!
+    rm -f "$tmp/done"
+    # A second bound for a curl that ignores its own timer: a loop of one-second sleeps
+    # (so no long sleep outlives it) that kills only while this look's curl has not been
+    # reaped. Only this script's own pids are killed.
+    (
+      n=0
+      while [ "$n" -lt $((bound + 2)) ] && [ ! -e "$tmp/done" ]; do sleep 1; n=$((n + 1)); done
+      [ -e "$tmp/done" ] || kill -TERM "$cpid" 2>/dev/null
+    ) &
+    wpid=$!
+    wait "$cpid"; crc=$?
+    : >"$tmp/done"
+    wait "$wpid" 2>/dev/null
+    timedout=false
+    { [ "$crc" -eq 28 ] || [ "$crc" -eq 143 ]; } && { timedout=true; crc=28; }
+
+    http="$(cat "$tmp/code" 2>/dev/null)"
+    result=""
+    note=""
+    if [ "$crc" -eq 6 ]; then
+      result=unresolvable
+      note="the name did not resolve; this is the witness's resolver or the name, not a statement about the server"
+    elif [ "$crc" -eq 63 ]; then
+      result=malformed
+      note="the answer was larger than the size bound"
+    elif [ "$crc" -ne 0 ]; then
+      result=unreachable
+      note="no answer; the witness cannot tell this server being down from its own network being down"
+    else
+      case "$http" in
+        2??)
+          if ! jq -e 'type == "object"' "$tmp/body" >/dev/null 2>&1; then
+            result=malformed; note="a 2xx whose body is not a JSON object"
+          elif [ "$(jq -r '.status // ""' "$tmp/body" 2>/dev/null)" = ok ]; then
+            result=up
+          else
+            result=unhealthy; note="the server answered with a status that is not ok"
+          fi ;;
+        [1-5]??) result=unhealthy; note="the server answered with a non-2xx status" ;;
+        *) result=malformed; note="curl succeeded but gave no readable http code" ;;
+      esac
+    fi
+    [ "$result" = up ] || not_up=$((not_up + 1))
+    # recorded now, before the next look
+    emit '{kind:"observation",t:$t,epoch:$epoch,target:$target,result:$result,http:($http|tonumber? // null),curl_exit:$crc,timeout:$to,note:$note}' \
+      --arg target "$trimmed" --arg result "$result" --arg http "${http:-}" --argjson crc "$crc" \
+      --argjson to "$timedout" --arg note "$note" || recfail
+    if [ "$result" = up ]; then echo "<6>witness: $trimmed up"; else echo "<3>witness: $trimmed $result http=${http:-none} curl_exit=$crc"; fi
+  done <"$targets"
+  if [ "$lines" -eq 0 ]; then
+    fail_look "the targets file $targets has no target; no server was looked at"
+  fi
+fi
+
+emit '{kind:"look-end",t:$t,epoch:$epoch,looked:$looked,not_up:$not_up,errors:$errors}' \
+  --argjson looked "$looked" --argjson not_up "$not_up" --argjson errors "$errors" || recfail
+[ "$errors" -gt 0 ] && exit 2
+[ "$not_up" -gt 0 ] && exit 1
+exit 0
