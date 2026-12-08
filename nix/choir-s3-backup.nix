@@ -29,10 +29,11 @@
 # (nix/node-b.nix, offHostBackup) is unchanged and independent.
 #
 # The secrets (outside git; made by the owner, the same on both servers):
-#   /var/lib/go-choir/secrets/s3-backup/{bucket,repository,s3-credentials,restic-password}
+#   /var/lib/go-choir/secrets/s3-backup/{repository,s3-credentials,restic-password}
+# (three files, root only, the same on both servers; there is no `bucket` file)
 # The format the wrapper assumes of them is written in one place, the header of
 # scripts/choir-s3-restic. They are read at run time through the unit's
-# LoadCredential; nothing of them is ever in the store. `bucket` is not read in B1.
+# LoadCredential; nothing of them is ever in the store.
 { config, lib, pkgs, ... }:
 let
   secretsDir = "/var/lib/go-choir/secrets/s3-backup";
