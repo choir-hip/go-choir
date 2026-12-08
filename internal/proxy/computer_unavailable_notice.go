@@ -412,9 +412,10 @@ var computerNoticeRetryScript = strings.NewReplacer(
 // storage, once, marked in window.name; failing that, never): then it says so
 // and offers a manual reload. A 401 or 407 means the session ended: it stops and
 // offers the public page to sign in from. Any other status is "not yet".
-// Dismissing hides the card and the probe goes on quietly under the same bounds
-// (a person with a valid session is not left on the public page when the
-// computer returns); only a bounded, 2xx-gated reload ever moves the page.
+// Dismissing hides the card and the looks go on quietly with no end (slowed to
+// once a minute after twenty, paused while the tab is hidden), so a person is not
+// left on the public page when the computer returns; only a 2xx-gated reload,
+// at most MAX_RELOADS per window, ever moves the page.
 const computerNoticeRetryScriptTemplate = `
 (function(){
   var box=document.getElementById('choir-computer-notice');
@@ -423,15 +424,18 @@ const computerNoticeRetryScriptTemplate = `
   function decide(s){ for(var i=0;i<RULES.length;i++){ if(s>=RULES[i][0]&&s<=RULES[i][1]) return RULES[i][2]; } return 'wait'; }
   var KEY='choir.computer-notice', MAX_RELOADS=@MAX_RELOADS@, STALE_MS=@STALE_MS@;
   var wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
-  var maxAttempts=20, attempts=0, stopped=false, dismissed=false;
+  var maxAttempts=20, attempts=0, stopped=false, dismissed=false, gaveUp=false, pending=false;
   var status=box.querySelector('[data-notice-status]');
   var act=document.getElementById('choir-computer-notice-action');
   function say(t){ if(status) status.textContent=t; }
   function offer(label,fn){ if(!act) return; act.textContent=label; act.hidden=false; act.onclick=fn; }
-  // Dismissing hides the card and keeps reading the public page; the probe goes
-  // on quietly under the same bounds, so a person is not stranded there when
-  // the computer comes back.
-  function stop(){ dismissed=true; box.hidden=true; }
+  // Dismissing hides the card and keeps reading the public page; the looks go on
+  // (see the rule below), so a person is not stranded there when the computer
+  // comes back.
+  function stop(){
+    dismissed=true; box.hidden=true;
+    if(gaveUp){ gaveUp=false; stopped=false; wait=60; schedule(wait*1000); }
+  }
   document.getElementById('choir-computer-notice-dismiss').addEventListener('click',stop);
   document.addEventListener('keydown',function(e){ if(e.key==='Escape') stop(); });
   var haveStore=false, state=null, now=Date.now();
@@ -461,12 +465,24 @@ const computerNoticeRetryScriptTemplate = `
     }
     if(marked) reload(); else { stopped=true; box.hidden=false; say('Your computer answered. Reload this page to load it.'); offer('Reload',reload); }
   }
-  function giveUp(){ stopped=true; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
+  // One rule for looking again. Undismissed: backed-off looks, at most
+  // maxAttempts, then the card says so with a Reload button and the chain ends.
+  // Dismissed: the looks never end (a person is not left on the public page when
+  // the computer returns later) but slow to once a minute after maxAttempts, and
+  // a hidden tab makes none: it looks once when it is shown again. The only bound
+  // on what a look can do is the reload rule: 2xx only, MAX_RELOADS per window.
+  function giveUp(){ stopped=true; gaveUp=true; box.hidden=false; say('Still not reachable. Reload this page to try again.'); offer('Reload',reload); }
+  function schedule(ms){
+    setTimeout(function(){ if(document.hidden){ pending=true; return; } probe(); },ms);
+  }
   function again(floor){
     if(stopped) return;
     wait=Math.min(30,Math.max(floor||0,Math.ceil(wait*1.5)));
-    if(attempts>=maxAttempts){ giveUp(); return; }
-    setTimeout(probe,wait*1000);
+    if(attempts>=maxAttempts){
+      if(!dismissed){ giveUp(); return; }
+      wait=60;
+    }
+    schedule(wait*1000);
   }
   function probe(){
     if(stopped) return;
@@ -487,11 +503,15 @@ const computerNoticeRetryScriptTemplate = `
   // timers frozen: look again at once, under the same bounds.
   if(window.addEventListener) window.addEventListener('pageshow',function(e){
     if(!e.persisted) return;
-    stopped=false; attempts=0; wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
-    if(!mayReload()&&haveStore){ giveUp(); return; }
+    stopped=false; gaveUp=false; attempts=0; wait=Math.max(2,Math.min(30,parseInt(box.getAttribute('data-retry'),10)||5));
+    if(!dismissed&&!mayReload()&&haveStore){ giveUp(); return; }
     probe();
   });
+  // A tab shown again after being hidden looks at once.
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden&&pending&&!stopped){ pending=false; probe(); }
+  });
   if(!mayReload()&&haveStore){ giveUp(); return; }
-  setTimeout(probe,wait*1000);
+  schedule(wait*1000);
 })();
 `
