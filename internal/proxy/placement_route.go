@@ -603,7 +603,7 @@ func modifyUpstreamResponse(resp *http.Response) error {
 		return nil
 	}
 	// A site's refusal of a page load becomes the notice, never its JSON.
-	if ne, ok := noticeFromSiteResponse(resp); ok {
+	if ne, ok := noticeFromJSONRefusal(resp); ok {
 		return ne
 	}
 	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {

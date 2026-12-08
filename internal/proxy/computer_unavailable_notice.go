@@ -63,16 +63,28 @@ func isDocumentNavigation(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-// computerNotice is what the person is told.
+// computerNotice is what the person is told. Permanent is a refusal that
+// retrying will not change: it gets a plain message and no retry script.
 type computerNotice struct {
 	Title, Detail string
 	Retry         int
+	Permanent     bool
 }
 
-const noticeDetail = "The public page is below while we keep trying. This page loads your computer by itself when it answers."
+const (
+	noticeDetail          = "The public page is below while we keep trying. This page loads your computer by itself when it answers."
+	noticeDetailPermanent = "The public page is below."
+
+	// kindNotAvailable is a refusal by the computer that is not a fault of
+	// reaching it (an unknown 4xx); kindUpstreamUnavailable is an unknown 5xx,
+	// 429 or a connection that failed.
+	kindNotAvailable        = "not_available"
+	kindUpstreamUnavailable = "upstream_unavailable"
+)
 
 // computerNoticeError is returned by the reverse proxy's response hook when a
-// site refused a document navigation, so its error hook serves the notice.
+// computer route answered a document navigation with a JSON refusal, so its
+// error hook serves the notice.
 type computerNoticeError struct {
 	Kind  string
 	Retry int
@@ -80,6 +92,16 @@ type computerNoticeError struct {
 
 func (e *computerNoticeError) Error() string { return "computer unavailable: " + e.Kind }
 
+// noticeForKind is what a navigation gets for each refusal kind:
+//
+//	computer_unavailable, site_starting, route_stale, computer_moving,
+//	computer_recovering, site_unavailable, site_not_configured,
+//	placement_disagreement, placement_hold_full, upstream_unavailable
+//	    the public page, the notice, retrying
+//	forbidden       "This page is not available on your computer." no retry
+//	bad_path        "This address is not valid." no retry
+//	computer_removed "This computer was removed." no retry
+//	not_available (an unknown 4xx other than 429) "This page is not available." no retry
 func noticeForKind(kind string, retry int) computerNotice {
 	n := computerNotice{Title: "Your computer cannot be reached right now.", Detail: noticeDetail, Retry: retry}
 	switch kind {
@@ -87,37 +109,34 @@ func noticeForKind(kind string, retry int) computerNotice {
 		n.Title = "Your computer is starting."
 	case siteforward.KindUnavailable:
 		n.Title = "Your computer is starting, or cannot be reached right now."
+	case siteforward.KindForbidden:
+		n.Title, n.Detail, n.Permanent = "This page is not available on your computer.", noticeDetailPermanent, true
+	case siteforward.KindBadPath:
+		n.Title, n.Detail, n.Permanent = "This address is not valid.", noticeDetailPermanent, true
+	case routeKindRemoved:
+		n.Title, n.Detail, n.Permanent = "This computer was removed.", noticeDetailPermanent, true
+	case kindNotAvailable:
+		n.Title, n.Detail, n.Permanent = "This page is not available.", noticeDetailPermanent, true
 	}
 	return n
 }
 
-// siteRefusalKinds are the kinds a site's controller answers a forward with.
-var siteRefusalKinds = map[string]bool{
-	siteforward.KindForbidden:   true,
-	siteforward.KindStarting:    true,
-	siteforward.KindStale:       true,
-	siteforward.KindUnavailable: true,
-	siteforward.KindBadPath:     true,
-}
+// maxRefusalBody bounds the JSON body read to classify a refusal.
+const maxRefusalBody = 256 << 10
 
-// noticeFromSiteResponse reads a site's refusal from a response meant for a
-// document navigation; ok is false for anything that is not one.
-func noticeFromSiteResponse(resp *http.Response) (*computerNoticeError, bool) {
-	if resp == nil || resp.Request == nil || !isDocumentNavRequest(resp.Request) {
-		return nil, false
-	}
-	if _, viaSite := resp.Request.Context().Value(siteRouteCtxKey{}).(*siteRoute); !viaSite {
-		return nil, false
-	}
-	switch resp.StatusCode {
-	case http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusServiceUnavailable:
-	default:
+// noticeFromJSONRefusal reads a computer route's answer to a document
+// navigation: any application/json error body (status 400 and up) is not for a
+// page. A body that names a known kind is that kind; otherwise a 4xx other than
+// 429 is a permanent "not available", and anything else (429, 5xx) is transient.
+// The body is put back when the answer is not a refusal.
+func noticeFromJSONRefusal(resp *http.Response) (*computerNoticeError, bool) {
+	if resp == nil || resp.Request == nil || !isDocumentNavRequest(resp.Request) || resp.StatusCode < 400 {
 		return nil, false
 	}
 	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
 		return nil, false
 	}
-	head, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusalBody+1))
 	resp.Body = struct {
 		io.Reader
 		io.Closer
@@ -126,13 +145,37 @@ func noticeFromSiteResponse(resp *http.Response) (*computerNoticeError, bool) {
 		Kind  string `json:"kind"`
 		Retry int    `json:"retry_after_seconds"`
 	}
-	if json.Unmarshal(head, &parsed) != nil || !siteRefusalKinds[parsed.Kind] {
-		return nil, false
+	if len(head) <= maxRefusalBody {
+		_ = json.Unmarshal(head, &parsed)
+	}
+	kind := parsed.Kind
+	if !knownRefusalKinds[kind] {
+		kind = kindUpstreamUnavailable
+		if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+			kind = kindNotAvailable
+		}
 	}
 	if parsed.Retry <= 0 {
 		parsed.Retry, _ = strconv.Atoi(resp.Header.Get("Retry-After"))
 	}
-	return &computerNoticeError{Kind: parsed.Kind, Retry: parsed.Retry}, true
+	return &computerNoticeError{Kind: kind, Retry: parsed.Retry}, true
+}
+
+// knownRefusalKinds are the kinds a site's controller and home's router answer
+// with; noticeForKind words each.
+var knownRefusalKinds = map[string]bool{
+	siteforward.KindForbidden:   true,
+	siteforward.KindStarting:    true,
+	siteforward.KindStale:       true,
+	siteforward.KindUnavailable: true,
+	siteforward.KindBadPath:     true,
+	routeKindMoving:             true,
+	routeKindRecovering:         true,
+	routeKindSiteDown:           true,
+	routeKindSiteUnset:          true,
+	routeKindHoldFull:           true,
+	routeKindRemoved:            true,
+	routeKindPlacementError:     true,
 }
 
 func markDocumentNavigation(r *http.Request) *http.Request {
@@ -157,7 +200,9 @@ func (h *Handler) serveComputerNotice(w http.ResponseWriter, r *http.Request, n 
 		retry = 30
 	}
 	n.Retry = retry
-	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	if !n.Permanent {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Cookie")
 
@@ -208,7 +253,11 @@ func (h *Handler) publicPageBytes(r *http.Request) ([]byte, bool) {
 }
 
 func injectNotice(page []byte, n computerNotice) []byte {
-	block := []byte(fmt.Sprintf(computerNoticeBlock, n.Retry, html.EscapeString(n.Title), html.EscapeString(n.Detail)))
+	status, script := "Retrying.", computerNoticeRetryScript
+	if n.Permanent {
+		status, script = "", computerNoticeDismissScript
+	}
+	block := []byte(fmt.Sprintf(computerNoticeBlock, n.Retry, html.EscapeString(n.Title), html.EscapeString(n.Detail), status, script))
 	if i := bytes.LastIndex(bytes.ToLower(page), []byte("</body>")); i >= 0 {
 		out := make([]byte, 0, len(page)+len(block))
 		out = append(out, page[:i]...)
@@ -219,12 +268,8 @@ func injectNotice(page []byte, n computerNotice) []byte {
 }
 
 // computerNoticeBlock is laid before </body>: markup, style and script, all
-// inline. Its script waits what the server said (never under two seconds),
-// backs off by half again each time up to thirty, stops after maxAttempts, and
-// probes with a HEAD fetch that asks for JSON: the proxy answers such a fetch
-// with the typed refusal while the computer is down, so a status that is not
-// one of those means it answered, and only then the page reloads. Dismissing
-// the notice stops the retries, so the reader is never reloaded under.
+// inline (the deployed public page sets no Content-Security-Policy; a test reads
+// the real shell and the web server's configuration so a future policy fails).
 const computerNoticeBlock = `
 <style>
 #choir-computer-notice{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.45);font:16px/1.5 system-ui,-apple-system,sans-serif}
@@ -237,9 +282,29 @@ const computerNoticeBlock = `
 </style>
 <div id="choir-computer-notice" role="dialog" aria-modal="true" aria-labelledby="choir-computer-notice-title" data-retry="%d">
 <div class="card"><h2 id="choir-computer-notice-title">%s</h2><p>%s</p>
-<p aria-live="polite" data-notice-status>Retrying.</p>
+<p aria-live="polite" data-notice-status>%s</p>
 <button type="button" id="choir-computer-notice-dismiss">Keep reading the public page</button></div></div>
-<script>
+<script>%s</script>
+`
+
+// computerNoticeDismissScript is all a permanent refusal runs: the dismiss.
+const computerNoticeDismissScript = `
+(function(){
+  var box=document.getElementById('choir-computer-notice');
+  if(!box) return;
+  function stop(){ box.hidden=true; }
+  document.getElementById('choir-computer-notice-dismiss').addEventListener('click',stop);
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') stop(); });
+})();
+`
+
+// computerNoticeRetryScript waits what the server said (never under two
+// seconds), backs off by half again up to thirty, stops after maxAttempts, and
+// probes with a GET of the computer's cheap shell route asking for JSON: while
+// the computer is down the proxy answers that with a typed refusal (a 5xx or
+// 429), so any other status means it answered, and only then the page reloads.
+// Dismissing the notice stops the retries, so the reader is never reloaded under.
+const computerNoticeRetryScript = `
 (function(){
   var box=document.getElementById('choir-computer-notice');
   if(!box) return;
@@ -259,13 +324,12 @@ const computerNoticeBlock = `
   function probe(){
     if(stopped) return;
     attempts++;
-    fetch(location.pathname+location.search,{method:'HEAD',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
+    fetch('/api/shell/bootstrap',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then(function(res){
       if(stopped) return;
-      if(res.status<500 && [400,403,409].indexOf(res.status)<0){ say('Your computer answered. Loading it.'); location.reload(); return; }
+      if(res.status<500 && res.status!==429){ say('Your computer answered. Loading it.'); location.reload(); return; }
       again(parseInt(res.headers.get('Retry-After'),10)||0);
     }).catch(function(){ again(0); });
   }
   setTimeout(probe,wait*1000);
 })();
-</script>
 `
