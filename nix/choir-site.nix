@@ -183,6 +183,8 @@ let
   };
 in
 {
+  imports = [ ./choir-site-tools.nix ];
+
   options.choirSite = {
     isHome = lib.mkOption {
       type = lib.types.bool;

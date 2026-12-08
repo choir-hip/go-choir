@@ -972,40 +972,19 @@ in
     persistent = true;
   };
 
-  # System packages
+  # System packages. The operator toolset every server carries is in
+  # nix/choir-site-tools.nix (imported by choir-site.nix); only what home alone
+  # uses is here.
   environment.systemPackages = with pkgs; [
-    bash
-    btrfs-progs
-    coreutils
-    curl
-    firecracker
+    # The build toolchain: work done on the host itself; a site compiles nothing.
     gcc
-    git
     choirGo # Go toolchain lane (flake.nix choirGo)
     gnumake
-    gnugrep
-    gnused
-    htop
-    jq
     nodejs
-    python3
     pkg-config
+    # Host commands that open home's own databases (mail, auth).
     goChoirPackages.maildctl
     goChoirPackages.demo-account
-    # PostgreSQL client tools for operators (psql, pg_dump).
-    postgresql_17
-    procps
-    lsof
-    strace
-    ripgrep
-    vim
-    # Off-host backup by hand (keygen, init, a supervised run, the restore
-    # drill): the units carry these on their own PATH, a root shell did not
-    # (docs/problems/no-off-host-backup-2026-10-20.md section 13 item 5).
-    # htpasswd stays out: it ships with the Apache web server, and keygen,
-    # run once, takes it from nix-shell.
-    restic
-    sqlite
   ];
 
   # Timezone
