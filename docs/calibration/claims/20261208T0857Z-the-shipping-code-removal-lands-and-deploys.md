@@ -6,7 +6,11 @@ kind: landing
 p: 0.6
 settle_by: 2026-12-09T12:00Z
 evidence_source: the lander's log for lane r1-remove-shipping; main's CI run and the staging deploy; then a search of origin/main for internal/stateship, cmd/stateship, internal/handoff, internal/homeswitch and scripts/home-state-move, and the deploy log's refresh plan (no computer refreshed)
-status: open
+status: settled
+settled: 2026-12-08T09:22Z
+outcome: false
+evidence: the lander set lane r1-remove-shipping aside on attempt 1 at the gates step (land-queue "set aside: r1-remove-shipping (failed step: gates)"): scripts/selftest-gates-runner still counted nine nix-tagged gate lines (got 8), and the three deleted gate scripts were still listed because land stages scripts/gates from origin/main, not from the lane
+brier: 0.36
 ---
 
 The removal of the retired shipping, handoff and switch-model code (lane

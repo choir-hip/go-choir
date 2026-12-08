@@ -6,7 +6,11 @@ kind: landing
 p: 0.55
 settle_by: 2026-12-09T08:30Z
 evidence_source: the lander's log for lane notice-behind (one run of land7.sh); main's CI run and its staging deploy; then on staging, the public front page fetched with no session answers 200 with the build commit of the landing
-status: open
+status: settled
+settled: 2026-12-08T09:22Z
+outcome: false
+evidence: the lander set lane notice-behind aside on attempt 1 at the gates step: test-state-paths-eval S5 refused because the lane changes frontend/ (guest content), which S5 did not apply to its base copy; the gate fix is commit 6e75f0d89 in the lane
+brier: 0.3025
 ---
 
 The public page behind the computer-down notice (lane `notice-behind`)
