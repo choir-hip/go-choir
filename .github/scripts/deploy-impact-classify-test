@@ -195,6 +195,13 @@ assert_contains "$host_module_output" "nix/home.nix -> host OS only"
 assert_contains "$host_module_output" "nix/choir-host.nix -> host OS only"
 assert_contains "$host_module_output" "scripts/choir-follow-home -> host OS only"
 assert_contains "$host_module_output" "scripts/choir-follow-command -> host OS only"
+# The P1 backup script is a builtins.readFile input of
+# nix/choir-site-pg-replication.nix: host OS only, never the unknown-path default.
+pg_backup_output="$(run_classifier "scripts/choir-pgbackrest-backup")"
+assert_contains "$pg_backup_output" "deploy_needed=true"
+assert_contains "$pg_backup_output" "deploy_host_os=true"
+assert_contains "$pg_backup_output" "deploy_active_vm_refresh=false"
+assert_contains "$pg_backup_output" "scripts/choir-pgbackrest-backup -> host OS only"
 follow_test_output="$(run_classifier "scripts/test-choir-follow-home.sh")"
 assert_contains "$follow_test_output" "deploy_needed=false"
 

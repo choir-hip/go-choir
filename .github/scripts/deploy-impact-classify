@@ -182,7 +182,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> host OS only (the S3 repository wrapper and probe, a builtins.readFile input of nix/choir-site-s3-backup.nix)"
       continue
       ;;
-    scripts/choir-archive-push|scripts/choir-pg-latency-probe|scripts/choir-pgbackrest-conf|scripts/choir-pg-replication-check|scripts/choir-pg-standby-seed|scripts/choir-pg-restore-drill)
+    scripts/choir-archive-push|scripts/choir-pg-latency-probe|scripts/choir-pgbackrest-conf|scripts/choir-pg-replication-check|scripts/choir-pg-standby-seed|scripts/choir-pg-restore-drill|scripts/choir-pgbackrest-backup)
       mark_host_os_only
       add_explanation "$path -> host OS only (the PostgreSQL standby and archive scripts, builtins.readFile inputs of nix/choir-site-pg-replication.nix)"
       continue
