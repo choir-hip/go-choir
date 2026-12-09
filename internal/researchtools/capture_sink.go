@@ -132,7 +132,8 @@ func (c *CorpusdCaptureSink) writeCaptureBatch(ctx context.Context, ownerID, com
 // ReadCapture returns one shared capture's metadata and, from block
 // fromBlock, as many blocks as fit in maxChars of text (a capture written
 // before Cut 2 returns its body text) from corpusd. Any bound computer may
-// read any capture.
+// read a world capture; corpusd answers 404 for an owner-private capture of
+// another owner.
 func (c *CorpusdCaptureSink) ReadCapture(ctx context.Context, captureID string, fromBlock, maxChars int) (json.RawMessage, error) {
 	if c == nil || c.BaseURL == "" {
 		return nil, fmt.Errorf("capture reader: corpusd URL is not configured")

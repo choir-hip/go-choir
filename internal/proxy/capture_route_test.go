@@ -22,8 +22,9 @@ import (
 // modes pinned: the capture routes are not forwarded; a guest writes
 // captures for another computer (corpusd trusts the proxy as an internal
 // caller, so the proxy must check); a bound guest cannot read a body; an
-// unbound caller reads one; a second computer cannot read a capture's
-// metadata and text.
+// unbound caller reads one; a second computer cannot read a world capture's
+// metadata and text (an owner-private one reads as not found to it:
+// capture_scope_test.go).
 func TestGuestCapturesCrossTheProxyToCorpusd(t *testing.T) {
 	mem := objectgraph.NewMemoryStore()
 	svc := objectgraph.NewService(objectgraph.Config{Memory: mem, Durable: mem})

@@ -87,10 +87,16 @@ func TestGuestCaptureReadsNameOnlyTheGuestsOwnOwnerAndComputer(t *testing.T) {
 		{"9d near GET other owner", "GET", p + "near?owner_id=reader-owner", "10.200.1.2", 403},
 		{"9e edges GET other computer", "GET", p + "edges?computer_id=computer-reader", "10.200.1.2", 403},
 		{"9f texts GET other owner", "GET", p + "texts?owner=reader-owner", "10.200.1.2", 403},
-		// The POST routes under the prefix (search, neighbours, page, near, edges,
-		// texts) are refused for a guest by the generic write rule, which
-		// TestGuestCannotWriteTheSharedGraphThroughGenericRoutes pins; they are
-		// not listed here because they do not exercise the capture read rule.
+		// The POST routes under the prefix are not in the proxy's guest write
+		// allowlist (the exact captures path and a few story paths are), so the
+		// generic write refusal answers 403 whatever they carry; these rows pin
+		// that corpusd is not reached, not the capture read rule.
+		{"9g search POST", "POST", p + "search", "10.200.1.2", 403},
+		{"9h neighbours POST", "POST", p + "neighbours", "10.200.1.2", 403},
+		{"9i page POST", "POST", p + "page", "10.200.1.2", 403},
+		{"9j near POST", "POST", p + "near", "10.200.1.2", 403},
+		{"9k edges POST", "POST", p + "edges", "10.200.1.2", 403},
+		{"9l texts POST", "POST", p + "texts", "10.200.1.2", 403},
 		{"10 by-url own owner and computer", "GET", p + "by-url?owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 200},
 		{"10b by-url, second guest, its own values", "GET", p + "by-url?owner=reader-owner&computer=computer-reader&" + u, "10.200.9.2", 200},
 		{"11 by-id, no names, second computer", "GET", p + "obj:choir.web_capture:x:y", "10.200.9.2", 200},

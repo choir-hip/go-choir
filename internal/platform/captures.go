@@ -26,8 +26,9 @@ import (
 // Autopaper captures are shared content (W1b2,
 // docs/archive/definitions/choir-autopaper-w1-content-in-the-graph-2026-10-11.md):
 // the paper's computer writes them here, into Store B, and any bound
-// computer reads them. Bodies live on host disk by sha256, never in Dolt
-// rows (the 104 G lesson).
+// computer reads a world capture by id or by hash; a capture labelled
+// owner-private is read by id only by the host and by guests of its owner.
+// Bodies live on host disk by sha256, never in Dolt rows (the 104 G lesson).
 const (
 	maxCaptureItemsPerRequest = 100
 	maxCaptureBodyBytes       = 1 << 20
@@ -458,8 +459,9 @@ func (h *ObjectGraphHandler) admitCaptureRead(r *http.Request) (captureReadCalle
 }
 
 // mayReadPrivateOf reports whether the caller may read what is owner-private
-// to ownerID. Anything unclear, an empty owner on either side included, is
-// refused.
+// to ownerID. The host may, whatever the capture's owner id. Any other caller
+// may only when its own owner is known and equals ownerID: an empty owner on
+// either side is refused.
 func (c captureReadCaller) mayReadPrivateOf(ownerID string) bool {
 	ownerID = strings.TrimSpace(ownerID)
 	return c.host || (c.owner != "" && c.owner == ownerID)

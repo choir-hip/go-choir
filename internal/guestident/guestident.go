@@ -69,7 +69,9 @@ const (
 	// it relays to corpusd for a guest it bound to a live computer: the
 	// owner id of that guest. corpusd sees such a request as host-internal
 	// and reads the header only from a host-internal caller. A client's own
-	// copy never reaches corpusd (the proxy builds a fresh request).
+	// copy never reaches corpusd through the proxy (it builds a fresh
+	// request); one sent to corpusd directly arrives there and is ignored,
+	// because only a host-internal caller's header is read.
 	HeaderBoundOwner = "X-Choir-Bound-Owner"
 )
 

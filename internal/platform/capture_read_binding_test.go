@@ -163,3 +163,87 @@ func TestCaptureReadOfAPrivateCaptureByARelayedGuest(t *testing.T) {
 		t.Fatalf("the owner's relayed guest: %d, want 200", rec.Code)
 	}
 }
+
+// editMetadata changes the capture record's metadata fields.
+func (f *captureReadFixture) editMetadata(t *testing.T, edit func(m map[string]json.RawMessage)) {
+	t.Helper()
+	obj, err := f.svc.GetObject(t.Context(), f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(obj.Metadata, &m); err != nil {
+		t.Fatal(err)
+	}
+	edit(m)
+	obj.Metadata, _ = json.Marshal(m)
+	if err := f.mem.PutObject(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A header only the proxy sets is ignored from every caller that is not the
+// host: a guest at the tap, or a guest relayed from a site, that sends it
+// (naming the capture's owner) reads as its own bound owner, and does not
+// become the host by sending it with the internal marker either.
+func TestCaptureReadIgnoresTheBoundOwnerHeaderFromAGuest(t *testing.T) {
+	f := newCaptureReadFixture(t)
+	f.setLabels(t, `["owner_private:capture"]`)
+	path := "/internal/platform/captures/" + f.id
+	withHeader := func(r *http.Request, marker bool) *http.Request {
+		r.Header.Set(guestident.HeaderBoundOwner, "paper-owner")
+		if marker {
+			r.Header.Set("X-Internal-Caller", "true")
+		}
+		return r
+	}
+	for name, req := range map[string]*http.Request{
+		"direct guest":                  withHeader(f.direct(f.id, "10.200.9.9"), false),
+		"direct guest, internal marker": withHeader(f.direct(f.id, "10.200.9.9"), true),
+		"relayed guest":                 withHeader(relayedRequest(http.MethodGet, path, "site-b", "10.200.0.2"), false),
+		"relayed guest, marker":         withHeader(relayedRequest(http.MethodGet, path, "site-b", "10.200.0.2"), true),
+	} {
+		if rec := f.read(req); rec.Code != http.StatusNotFound {
+			t.Errorf("%s sending the bound-owner header read a private capture: %d, want 404", name, rec.Code)
+		}
+	}
+	// The same guests still read their own owner's capture.
+	if rec := f.read(withHeader(f.direct(f.id, "10.200.1.2"), false)); rec.Code != http.StatusOK {
+		t.Errorf("the owner's own guest with the header: %d, want 200", rec.Code)
+	}
+}
+
+// The private check comes before anything that could fail differently: a
+// private capture whose record or body cannot be read still reads as not found
+// to another owner, and a label the raw-text test cannot see (an escaped
+// colon) still counts.
+func TestCaptureReadPrivateCheckPrecedesTheRecordAndBodyReads(t *testing.T) {
+	cases := map[string]func(t *testing.T, f *captureReadFixture){
+		"escaped label": func(t *testing.T, f *captureReadFixture) {
+			f.setLabels(t, `["owner_private`+"\\"+`u003acapture"]`)
+		},
+		"malformed record": func(t *testing.T, f *captureReadFixture) {
+			f.setLabels(t, `["owner_private:capture"]`)
+			f.editMetadata(t, func(m map[string]json.RawMessage) {
+				delete(m, "extracted_text_blob_id")
+				delete(m, "url")
+				delete(m, "fetched_at")
+			})
+		},
+		"missing body": func(t *testing.T, f *captureReadFixture) {
+			f.setLabels(t, `["owner_private:capture"]`)
+			missing := json.RawMessage(`"sha256:` + "00000000000000000000000000000000000000000000000000000000000000ab" + `"`)
+			f.editMetadata(t, func(m map[string]json.RawMessage) {
+				m["extracted_text_blob_id"] = missing
+				m["blocks_blob_id"] = missing
+			})
+		},
+	}
+	for name, setup := range cases {
+		f := newCaptureReadFixture(t)
+		setup(t, f)
+		if rec := f.read(f.direct(f.id, "10.200.9.9")); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: another owner's guest got %d %s, want 404", name, rec.Code, rec.Body)
+		}
+	}
+}
