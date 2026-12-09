@@ -117,6 +117,7 @@ internal/doctool
 internal/editiondoc
 internal/embedder
 internal/entitytext
+internal/eventid
 internal/events
 internal/filecas
 internal/frontrank
