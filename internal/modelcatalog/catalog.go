@@ -289,7 +289,9 @@ func SupportedModels() []ModelInfo {
 		// Inkling 2 Mini (owner 2026-12-09: "for synthetic we should use this
 		// model (after we prove it works)"). Synthetic's public GET
 		// /openai/v1/models, 2026-12-09: always on, Beta, context_length
-		// 1024000 (the models page says "1000k"), max_output_length 65536,
+		// 1024000 while the models page says "1000k"; the lower stated figure,
+		// 1000000, is stored (a request past the window is a 400, so the
+		// smaller number cannot overrun it), max_output_length 65536,
 		// text and image input, features tools, json_mode, structured_outputs
 		// and reasoning, reasoning efforts low, medium and xhigh only
 		// (syntheticReasoningEffortFor). Nothing on tool_choice or on cache
@@ -299,7 +301,7 @@ func SupportedModels() []ModelInfo {
 			DisplayName:         "Inkling 2 Mini (Synthetic)",
 			Provider:            "synthetic",
 			MaxOutputTokens:     65536,
-			ContextWindowTokens: 1024000,
+			ContextWindowTokens: 1000000,
 		},
 
 		// River (owner 2026-11-09: self-development while Synthetic DeepSeek

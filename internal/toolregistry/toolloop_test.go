@@ -1651,3 +1651,41 @@ func TestRunToolLoopResponseLineCarriesCallLatencyAndRequestShape(t *testing.T) 
 		t.Fatalf("the cost fields moved: %v", response)
 	}
 }
+
+// N15 (tool choice for providers that cannot force one: OpenRouter's Muse
+// Ember and Flint, OpenCode's SubQ). What the loop does with a turn that was
+// asked for a tool and answered in prose, decided by the RESPONSE and not by
+// what the provider sent:
+//   - an exact choice ("function:<name>", the form the loop itself sends for a
+//     required next tool): the prose turn is kept and the loop re-prompts, up
+//     to maxRequiredNextToolRetries (TestRunToolLoopExactInitialToolChoiceRetriesEndTurnWithoutTool
+//     pins the first retry);
+//   - the nameless "required" (or "any"): the prose turn ENDS the loop and is
+//     returned as the final text; nothing re-prompts. A provider that drops
+//     "required" therefore turns it into "auto" with no second chance.
+func TestRunToolLoopExactChoiceRepromptsUntilBoundThenFailsButBareRequiredAcceptsProse(t *testing.T) {
+	registry := NewToolRegistry()
+	if err := registry.Register(Tool{Name: "record_status", Description: "d", Parameters: map[string]any{"type": "object"},
+		Func: func(context.Context, json.RawMessage) (string, error) { return `{"status":"ok"}`, nil }}); err != nil {
+		t.Fatal(err)
+	}
+	prose := &provideriface.ToolLoopResponse{StopReason: "end_turn", Text: "I will do it later.", Usage: provideriface.TokenUsage{InputTokens: 1, OutputTokens: 1}, Model: "test-model"}
+	run := func(choice string) (string, []string, error) {
+		var choices []string
+		p := &capturingToolChoiceProvider{responses: []*provideriface.ToolLoopResponse{prose}, choices: &choices}
+		text, _, err := RunToolLoop(context.Background(), p, registry, []json.RawMessage{json.RawMessage(`{"role":"user","content":"record"}`)},
+			"sys", 0, func(types.EventKind, string, json.RawMessage) {}, nil, WithInitialToolChoice(choice))
+		return text, choices, err
+	}
+
+	// Bare "required": one call, the prose is the result, no error.
+	text, choices, err := run("required")
+	if err != nil || text != "I will do it later." || len(choices) != 1 {
+		t.Fatalf("bare required: text=%q calls=%d err=%v; want the prose accepted after one call", text, len(choices), err)
+	}
+	// Exact: the loop re-prompts on the response, then gives up with an error.
+	_, choices, err = run("function:record_status")
+	if err == nil || !strings.Contains(err.Error(), "required initial tool") || len(choices) != maxRequiredNextToolRetries+1 {
+		t.Fatalf("exact choice: calls=%d err=%v; want %d calls then a required-tool error", len(choices), err, maxRequiredNextToolRetries+1)
+	}
+}

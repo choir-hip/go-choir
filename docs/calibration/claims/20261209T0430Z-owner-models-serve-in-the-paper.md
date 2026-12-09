@@ -14,8 +14,8 @@ model as the SERVING model (not a fallback member) for that role. Per model:
 `openrouter/meta/muse-ember-1.1:free` 0.65 (listed free, tools and
 tool_choice auto, a gateway key present and working per M9; risk: the daily
 free allowance and the data-policy toggle); `openrouter/~recursive/flint-latest:free`
-0.55 (alias, no tool_choice or reasoning_effort listed, unknown whether the
-field we send is accepted); `synthetic/hf:thinkingmachines/Inkling-2-Mini`
+0.55 (alias, no tool_choice or reasoning_effort listed and neither sent; risk: the
+alias target changing under us); `synthetic/hf:thinkingmachines/Inkling-2-Mini`
 0.6 (listed always on and included; risk: the effort values, the Beta status,
 a credential check); `opencode-go/subq-savant-1.4-free` 0.5 (listed free and in the public Go list, but the Responses wire and its tool loop are untried here, and the account terms may refuse). The claim's p is the mean of the four, 0.575.
 

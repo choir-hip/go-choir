@@ -156,14 +156,19 @@ func TestPaidSpendSnapshotFields(t *testing.T) {
 }
 
 type spendStub struct {
-	name  string
-	calls int
-	usage provider.Usage
+	name   string
+	calls  int
+	usage  provider.Usage
+	served string // the model the vendor reports; empty echoes the request
 }
 
 func (p *spendStub) Call(ctx context.Context, req provider.LLMRequest) (*provider.LLMResponse, error) {
 	p.calls++
-	return &provider.LLMResponse{Text: "ok", Model: req.Model, Usage: p.usage}, nil
+	model := req.Model
+	if p.served != "" {
+		model = p.served
+	}
+	return &provider.LLMResponse{Text: "ok", Model: model, Usage: p.usage}, nil
 }
 func (p *spendStub) Stream(ctx context.Context, req provider.LLMRequest, on func(provider.StreamChunk)) (*provider.LLMResponse, error) {
 	return p.Call(ctx, req)
@@ -262,5 +267,36 @@ func TestRiverDailyBudgetIsTenDollars(t *testing.T) {
 	s := newPaidSpendFromGetenv(func(string) string { return "" })
 	if s.budgets["river"] != 10.0 {
 		t.Fatalf("river budget = %v", s.budgets["river"])
+	}
+}
+
+// N15: the vendor reports a different id than the request names (the Flint
+// alias resolves to recursive/flint-v1.1; Muse Ember may come back without
+// :free). The call is priced by what was asked when that is a free id, so it
+// counts as priced at $0 and not as "unpriced"; a paid Muse Ember request
+// (no :free) is not the free row and counts as unpriced. Through the wrapper
+// the gateway installs, not the pricing function alone.
+func TestPaidSpendPricesFreeRequestsByTheAskedIDNotTheServedID(t *testing.T) {
+	for _, c := range []struct {
+		provider, requested, served string
+		unpriced                    int64
+	}{
+		{"openrouter", "~recursive/flint-latest:free", "recursive/flint-v1.1", 0},
+		{"openrouter", "~recursive/flint-latest:free", "recursive/flint-v1.1:free", 0},
+		{"openrouter", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1", 0},
+		{"openrouter", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1:free", 0},
+		{"opencode-go", "subq-savant-1.4-free", "subq-savant-1.4", 0},
+		{"openrouter", "meta/muse-ember-1.1", "meta/muse-ember-1.1", 1}, // paid: not the free row
+	} {
+		clk := &spendClock{time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
+		s := newTestSpend(t, "", clk)
+		w := &paidSpendProvider{inner: &spendStub{name: c.provider, served: c.served, usage: provider.Usage{InputTokens: 1000, OutputTokens: 100}}, spend: s}
+		if _, err := w.Call(context.Background(), provider.LLMRequest{Model: c.requested}); err != nil {
+			t.Fatal(err)
+		}
+		d := s.Snapshot().Providers[c.provider]
+		if d.Calls != 1 || d.Unpriced != c.unpriced || d.USD != 0 {
+			t.Fatalf("%s asked %q served %q: %+v, want 1 call, %d unpriced, $0", c.provider, c.requested, c.served, d, c.unpriced)
+		}
 	}
 }

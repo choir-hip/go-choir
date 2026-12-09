@@ -297,7 +297,7 @@ func TestOwnerModelsCatalogued(t *testing.T) {
 	}{
 		{"openrouter", "meta/muse-ember-1.1:free", 1048576, 524288, true},
 		{"openrouter", "~recursive/flint-latest:free", 262144, 235929, false},
-		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", 1024000, 65536, true},
+		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", 1000000, 65536, true},
 	}
 	for _, c := range cases {
 		info, ok := Lookup(c.provider, c.id)
