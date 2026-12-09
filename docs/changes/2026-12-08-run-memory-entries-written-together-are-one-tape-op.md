@@ -1,0 +1,10 @@
+---
+date: 2026-12-08
+title: run-memory entries written together are one tape op
+class: red
+---
+What: the store's one run-memory writer (`appendRunMemoryTapeLocked`, through `runMemoryOps`) emits one `run_memory_entries_recorded` op for entries it is given together, 32 to an op; one entry is still the single-entry op. Callers that already wrote together get the gain: a run's opening messages, a rewarmed Texture run's carried conversation, and, new, runtime injections appended at one moment (`ToolLoopMemoryHooks.AfterAppendInjected`, called by the tool loop only when it appends several injections at once). Nothing is written later than before: the assistant's call is still written before its tool runs and the result after (a first design held the call until its result; it was dropped because the call is the only durable record before the effect that a tool was invoked). Measured at the tape, run-memory ops before and after: plain answer 1 and 1; one-tool turn 2 and 2; turn with parallel tools (one result message) 2 and 2; three injections 3 and 1; opening of 3 messages 3 and 1; a 40-message carried conversation 40 and 2.
+Why: run memory is 40.3 percent of the paper's tape ops (about 233,000 message rows a day) on a saturated single writer. The honest finding: only the share of those rows that is opening, carried conversation or multiple injections shrinks; a tool turn costs what it cost. That share is not measured in the evidence file; the paper's `run_memory_carry` counters hold it.
+Proof: store and agentcore tests (ops per turn table, rebuild across both forms, split at 32, numbering). Not proved on a computer. Claim `20261209T0003Z-run-memory-tape-ops-fall-on-the-paper`.
+Replaced: one op per entry for entries written together.
+Undo: revert the commit (the writer only). The reader landing stays and reads every tape written meanwhile. Deploy order: the reader landing (`the-tape-reads-a-batched-run-memory-op`) must be on every build that can replay the tape before this one deploys.

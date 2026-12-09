@@ -333,9 +333,10 @@ func latestRunMemoryCheckpointAndTail(entries []types.RunMemoryEntry) (string, [
 
 func (m *runMemoryManager) hooks() toolregistry.ToolLoopMemoryHooks {
 	return toolregistry.ToolLoopMemoryHooks{
-		BeforeProviderCall: m.beforeProviderCall,
-		AfterAppendMessage: m.afterAppendMessage,
-		OnProviderError:    m.onProviderError,
+		BeforeProviderCall:  m.beforeProviderCall,
+		AfterAppendMessage:  m.afterAppendMessage,
+		OnProviderError:     m.onProviderError,
+		AfterAppendInjected: m.afterAppendInjected,
 	}
 }
 
@@ -364,19 +365,38 @@ func (m *runMemoryManager) afterAppendMessage(ctx context.Context, role string, 
 		}
 		return err
 	}
-	if role == types.RunMemoryRoleRuntimeInjection && m.rec != nil {
-		// Preserve the legacy observational metadata only after the durable
-		// append succeeds. Injection dedupe and report authority never trust it.
-		seen, _ := lifecycleInjectionIDsFromRunMemory(m.rec, []types.RunMemoryEntry{{
-			RunID: m.rec.RunID, OwnerID: m.rec.OwnerID, AgentID: m.rec.AgentID,
-			Kind: types.RunMemoryEntryMessage, Role: role, Message: msg,
-		}})
-		ids := make([]string, 0, len(seen))
-		for id := range seen {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		appendCoagentUpdateIDsForRun(m.rec, ids)
+	m.noteInjection(role, msg)
+	return nil
+}
+
+// noteInjection keeps the legacy observational metadata of an injection, only
+// after its durable append succeeded. Injection dedupe and report authority
+// never trust it.
+func (m *runMemoryManager) noteInjection(role string, msg json.RawMessage) {
+	if role != types.RunMemoryRoleRuntimeInjection || m.rec == nil {
+		return
+	}
+	seen, _ := lifecycleInjectionIDsFromRunMemory(m.rec, []types.RunMemoryEntry{{
+		RunID: m.rec.RunID, OwnerID: m.rec.OwnerID, AgentID: m.rec.AgentID,
+		Kind: types.RunMemoryEntryMessage, Role: role, Message: msg,
+	}})
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	appendCoagentUpdateIDsForRun(m.rec, ids)
+}
+
+// afterAppendInjected writes injections appended at one moment as one write
+// (one tape op). The write is at the same point and under the same failure
+// as the one-at-a-time form: an error is ErrRuntimeInjectionAppendFailed.
+func (m *runMemoryManager) afterAppendInjected(ctx context.Context, role string, msgs []json.RawMessage) error {
+	if err := m.appendMessages(ctx, msgs, role); err != nil {
+		return fmt.Errorf("%w: %v", ErrRuntimeInjectionAppendFailed, err)
+	}
+	for _, msg := range msgs {
+		m.noteInjection(role, msg)
 	}
 	return nil
 }
@@ -434,11 +454,15 @@ func (m *runMemoryManager) messageEntry(role string, msg json.RawMessage) types.
 
 // appendMessages appends the run's opening messages as one write: one tape
 // event, durable before it returns.
-func (m *runMemoryManager) appendMessages(ctx context.Context, msgs []json.RawMessage) error {
+func (m *runMemoryManager) appendMessages(ctx context.Context, msgs []json.RawMessage, roleOverride ...string) error {
 	if len(msgs) > 1 {
 		batch := make([]types.RunMemoryEntry, 0, len(msgs))
 		for _, msg := range msgs {
-			batch = append(batch, m.messageEntry(runMemoryMessageRole(msg), msg))
+			role := runMemoryMessageRole(msg)
+			if len(roleOverride) > 0 {
+				role = roleOverride[0]
+			}
+			batch = append(batch, m.messageEntry(role, msg))
 		}
 		_, err := m.store.AppendRunMemoryEntries(ctx, batch)
 		if err == nil {
