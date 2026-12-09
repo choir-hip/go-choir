@@ -71,6 +71,8 @@ var builtin = []Manifest{
 		// Runs, agents, events and the work they leave.
 		"choir.agent", "choir.run", "choir.event", "choir.trajectory", "choir.work_item",
 		"choir.run_acceptance", "choir.run_continuation", "choir.run_memory_entry",
+		// The text of a system prompt, keyed by the sha256 loop.progress carries.
+		"choir.system_prompt",
 		// Messages, inboxes and the lifecycle of commands.
 		"choir.channel_message", "choir.coagent_mailbox", "choir.inbox_delivery", "choir.inbox_command",
 		"choir.inbox_cursor", "choir.inbox_head", "choir.conversation_head",
