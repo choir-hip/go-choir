@@ -264,24 +264,42 @@ func (o *ObjectGraphStore) GetObjects(ctx context.Context, ids []string) (map[st
 	if len(args) == 0 {
 		return out, nil
 	}
+	// One statement a chunk of ogGetObjectsChunk ids: the protocol allows
+	// 65,535 parameters, and an unchunked list past that fails.
+	for start := 0; start < len(args); start += ogGetObjectsChunk {
+		chunk := args[start:min(start+ogGetObjectsChunk, len(args))]
+		if err := graphHook("objects_get"); err != nil {
+			return nil, err
+		}
+		if err := o.getObjectsChunk(ctx, chunk, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ogGetObjectsChunk is how many ids one GetObjects statement names.
+const ogGetObjectsChunk = 1000
+
+func (o *ObjectGraphStore) getObjectsChunk(ctx context.Context, args []any, out map[string]objectgraph.Object) error {
 	rows, err := o.store.corpus().QueryContext(ctx,
 		`SELECT canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by
 		 FROM og_objects WHERE canonical_id IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("platform objectgraph: get objects: %w", err)
+		return fmt.Errorf("platform objectgraph: get objects: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		obj, bodyRef, err := scanObjectGraphObject(rows)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := o.hydrateBody(&obj, bodyRef); err != nil {
-			return nil, err
+			return err
 		}
 		out[obj.CanonicalID] = obj
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {

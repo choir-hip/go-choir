@@ -317,6 +317,14 @@ fail or slow the capture. A capture written before it, or one whose attribution
 write failed, reads "not attributed", which is not "unknown" (an address with no
 key). Nothing here counts toward any score.
 
+Event identity on the host (G1 step 1b, lane `g1-step1b`, not landed): corpusd
+has the export and read routes `/internal/platform/graph-events` and
+`.../read`, the kinds `choir.event_projection` and `choir.event_claim`, and the
+owner scope of the neighbours route. No guest sends to them yet (step 2), so
+the graph holds no event and an event's id still hashes the computer with its
+opening capture on the guest; the host recomputes it with `internal/eventid`.
+Corroboration reads "unavailable" until step 1c.
+
 Key paths: `internal/agentcore/source_schedule.go`,
 `intake_labels.go`, `intake_job.go`, `event_layer.go`,
 `management_tasks.go`, `research_digest.go`, `story_publish.go`,

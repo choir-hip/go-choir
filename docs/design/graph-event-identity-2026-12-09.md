@@ -2,7 +2,7 @@
 
 Standing: undecided | kind: wanted | settled-by: the design review's verdict and the owner's answers in section 11, then the deployed sequential drill of section 10
 
-**Status: a proposal, not built.** Station G1 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). No code.
+**Status: step 1b (the host) is built in lane `g1-step1b`, not landed; steps 1c and 2 are a proposal, not built.** Station G1 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). Step 1b follows the sameness design's `opened_by` ruling: the graph event object stores the opener capture, written once and never rewritten (a later export naming another opener is `refused:opener_changed`, the row untouched). A change entry: [graph-event-identity-host-side](../changes/2026-12-09-graph-event-identity-host-side.md).
 
 Revision 2 CUT revision 1 (history `1fab5725e`) to steps 1 and 2; merging is deferred (section 9). Revision 3 closed round 3. Revision 4 closes the delta round (seat 1 with file access, seat 2 text only) under the orchestrator's rulings A to G (section 13). It adds no mechanism beyond the rulings and the earlier rulings, and the list is complete, so each is seen:
 
@@ -217,7 +217,6 @@ Nothing about merging is registered, read or written here: no `merged_into` edge
 
 ### Step 1c (the count; orange)
 **Adds:** `internal/platform/graph_count.go` (the count of section 5 through `ReadAttribution`, chunked, set exclusion), replacing 1b's fixed answer in the stats `count` and in the per-event `corroboration` field. **Tests:** F7, F9, F10, F64, F73, F81 (the fixed answer is gone). **Proves alone:** the count over fixtures with every `ReadAttribution` result (`resolved`, `unknown`, `not_attributed`, own, error); it is the number the "two origins" clause reads, **proved with step 2** (the clause is `corroboration` >= 2). **Dependency:** 1b and G2a commit 2. **Class:** orange (a read and a number nothing decides on). **Guest-security trailers:** not triggered if the handler file is not edited (if `objectgraph_handlers.go` is touched, triggered). **Rollback:** revert; the read returns 1b's fixed answer; nothing else reads it.
-F10, F64, F73, F81 (the fixed answer is gone). **Proves alone:** the count over fixtures with every `ReadAttribution` result (`resolved`, `unknown`, `not_attributed`, own, error); it is the number the "two origins" clause reads, **proved with step 2** (the clause is two counted keys). **Dependency:** 1b and G2a commit 2. **Class:** orange (a read and a number nothing decides on). **Guest-security trailers:** not triggered if the handler file is not edited (the stats answer is in a new file; if `objectgraph_handlers.go` is touched, triggered). **Rollback:** revert; the stats read returns 1b's fixed answer; nothing else reads it.
 
 ### Step 2 (guest; red)
 **Adds:** section 6 in `internal/agentcore` (`event_layer.go` and a new export file), the sends in `internal/researchtools/capture_neighbours.go`, the neutral `eventID` use, and the relayed-guest entries: the two paths in `internal/siterelay/routes.go` (the 8086 list) and their rows in `routes_parity_test.go` `guestCalls` (section 8).

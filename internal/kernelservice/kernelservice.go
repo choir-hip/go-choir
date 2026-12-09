@@ -109,6 +109,8 @@ var builtin = []Manifest{
 		"choir.publication_check", "choir.support_judgement", "choir.entity", "choir.entity_review",
 		"choir.entity_stopword", "choir.podcast_episode", "choir.podcast_transcript", "choir.podcast_clip", "choir.podcast_feed", "choir.podcast_index", "choir.take", "choir.take_audio", "choir.take_outcome", "choir.software_release", "choir.package_release", "choir.release_listing",
 		"choir.package_force_request",
+		// Graph event identity (G1 step 1b): the event and the capture's claim.
+		"choir.event_projection", "choir.event_claim",
 		// The courier copy of the paper's op-ed verdict and the changelog
 		// notices corpusd derives at publish (autopaper contracts 2 and 3).
 		"choir.oped_verdict", "choir.changelog_notice", "choir.page_render_record",

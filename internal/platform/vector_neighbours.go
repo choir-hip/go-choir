@@ -55,12 +55,20 @@ type CaptureNeighboursRequest struct {
 	Ready      bool   `json:"ready,omitempty"`
 	ReadyLimit int    `json:"ready_limit,omitempty"`
 	ReadySince string `json:"ready_since,omitempty"`
+	// Scope is "" (this computer's captures, as always) or "owner" (the pool
+	// is every computer of the owner, and each neighbour carries its graph
+	// event; docs/design/graph-event-identity-2026-12-09.md section 4.2). Any
+	// other value is a 400.
+	Scope string `json:"scope,omitempty"`
 }
 
 // CaptureNeighbour is one nearby capture and its cosine similarity.
 type CaptureNeighbour struct {
 	CaptureID string  `json:"capture_id"`
 	Score     float64 `json:"score"`
+	// EventID is the neighbour's graph event (owner scope only), present when
+	// the neighbour has a complete membership.
+	EventID string `json:"event_id,omitempty"`
 }
 
 // CaptureNeighboursResponse answers each named capture that has a vector.
@@ -87,6 +95,13 @@ type CaptureNeighboursResponse struct {
 	// Ready is the ready list, present only when the request set Ready and
 	// this corpusd has one: its absence tells a new guest it has not.
 	Ready *CaptureReadyList `json:"ready,omitempty"`
+	// Owner scope only (a request with scope "owner"): the scope echoed (a
+	// guest that reads no echo is talking to an old corpusd), the asked ids the
+	// bounded answer did not reach (unknown to the guest, never "no
+	// neighbours"), and the graph events of the neighbours, by event id.
+	Scope         string                       `json:"scope,omitempty"`
+	IncompleteIDs []string                     `json:"incomplete_ids,omitempty"`
+	GraphEvents   map[string]GraphEventSummary `json:"graph_events,omitempty"`
 }
 
 var errBadNeighbours = errors.New("bad neighbours request")
@@ -132,6 +147,10 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 	if len(ids) > captureNeighboursMaxIDs {
 		return res, fmt.Errorf("%w: at most %d capture_ids", errBadNeighbours, captureNeighboursMaxIDs)
 	}
+	if req.Scope != "" && req.Scope != "owner" {
+		return res, fmt.Errorf("%w: scope %q is not owner", errBadNeighbours, req.Scope)
+	}
+	ownerPool := req.Scope == "owner"
 	var since time.Time
 	if v := strings.TrimSpace(req.Since); v != "" {
 		for _, layout := range []string{time.RFC3339, "2006-01-02"} {
@@ -180,8 +199,12 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 	}
 	// The same eligibility predicate in the count as in the query, so a scope
 	// full of ineligible vectors is not taken for a large list.
-	countQ := `SELECT COUNT(*) FROM ` + vecCaptureTable + ` v WHERE v.model = ? AND v.owner_id = ? AND v.computer_id = ?`
-	countArgs := []any{embedder.ModelHash, owner, computer}
+	countQ := `SELECT COUNT(*) FROM ` + vecCaptureTable + ` v WHERE v.model = ? AND v.owner_id = ?`
+	countArgs := []any{embedder.ModelHash, owner}
+	if !ownerPool {
+		countQ += ` AND v.computer_id = ?`
+		countArgs = append(countArgs, computer)
+	}
 	if sinceArg != "" {
 		countQ += ` AND v.day >= ?::date`
 		countArgs = append(countArgs, sinceArg)
@@ -212,7 +235,7 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 			}
 			continue
 		}
-		got, serr := s.neighbourStatement(ctx, owner, computer, sinceArg, group, limit, exact)
+		got, serr := s.neighbourStatement(ctx, owner, computer, sinceArg, group, limit, exact, ownerPool)
 		if serr != nil {
 			if ctx.Err() != nil || isStatementTimeout(serr) {
 				res.Cut += len(group)
@@ -244,7 +267,7 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 			// Only within the exact bounds: past them a full pool is a scan that
 			// meets the statement timeout, and the index's list stands.
 			if len(short) > 0 && neighbourRereadIsExact(len(short), filtered) {
-				again, aerr := s.neighbourStatement(ctx, owner, computer, sinceArg, short, limit, true)
+				again, aerr := s.neighbourStatement(ctx, owner, computer, sinceArg, short, limit, true, ownerPool)
 				if aerr != nil {
 					if ctx.Err() == nil && !isStatementTimeout(aerr) {
 						return res, aerr
@@ -365,7 +388,7 @@ func (s *Store) refusedCaptures(ctx context.Context, owner, computer string, obj
 // of their stored vectors against the same eligible, scoped, windowed rows as
 // every vector search. A named capture with no eligible vector gives no row; one
 // with no neighbour gives a row with none.
-func (s *Store) neighbourStatement(ctx context.Context, owner, computer, sinceArg string, ids []string, limit int, exact bool) ([]neighbourRow, error) {
+func (s *Store) neighbourStatement(ctx context.Context, owner, computer, sinceArg string, ids []string, limit int, exact, ownerPool bool) ([]neighbourRow, error) {
 	var b strings.Builder
 	args := []any{}
 	pool := vecCaptureTable
@@ -376,8 +399,12 @@ func (s *Store) neighbourStatement(ctx context.Context, owner, computer, sinceAr
 		// table, whose index orders the candidates; the predicate then runs on
 		// the candidates only.)
 		b.WriteString(`WITH pool AS MATERIALIZED (SELECT v.capture_id, v.embedding FROM ` + vecCaptureTable + ` v
-			WHERE v.model = ? AND v.owner_id = ? AND v.computer_id = ? AND v.embedding IS NOT NULL`)
-		args = append(args, embedder.ModelHash, owner, computer)
+			WHERE v.model = ? AND v.owner_id = ? AND v.embedding IS NOT NULL`)
+		args = append(args, embedder.ModelHash, owner)
+		if !ownerPool {
+			b.WriteString(` AND v.computer_id = ?`)
+			args = append(args, computer)
+		}
 		if sinceArg != "" {
 			b.WriteString(` AND v.day >= ?::date`)
 			args = append(args, sinceArg)
@@ -389,8 +416,12 @@ func (s *Store) neighbourStatement(ctx context.Context, owner, computer, sinceAr
 		SELECT v.capture_id, 1 - (v.embedding <=> q.embedding) AS score FROM ` + pool + ` v
 		WHERE v.capture_id <> q.capture_id`)
 	if !exact {
-		b.WriteString(` AND v.model = ? AND v.owner_id = ? AND v.computer_id = ? AND v.embedding IS NOT NULL`)
-		args = append(args, embedder.ModelHash, owner, computer)
+		b.WriteString(` AND v.model = ? AND v.owner_id = ? AND v.embedding IS NOT NULL`)
+		args = append(args, embedder.ModelHash, owner)
+		if !ownerPool {
+			b.WriteString(` AND v.computer_id = ?`)
+			args = append(args, computer)
+		}
 		if sinceArg != "" {
 			b.WriteString(` AND v.day >= ?::date`)
 			args = append(args, sinceArg)
@@ -473,6 +504,14 @@ func (h *ObjectGraphHandler) HandleCaptureNeighbours(w http.ResponseWriter, r *h
 		writeJSON(w, status, apiError{Error: msg})
 		return
 	}
+	if req.Scope != "" && req.Scope != "owner" {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "scope must be owner or absent"})
+		return
+	}
+	if req.Scope == "owner" && req.Ready {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "the ready list is a computer-scope answer"})
+		return
+	}
 	var res CaptureNeighboursResponse
 	var err error
 	if req.Ready && h.readyService != nil {
@@ -489,5 +528,25 @@ func (h *ObjectGraphHandler) HandleCaptureNeighbours(w http.ResponseWriter, r *h
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "capture neighbours failed"})
 		return
 	}
+	if req.Scope == "owner" {
+		if err := h.attachGraphEvents(r.Context(), strings.TrimSpace(req.OwnerID), uniqueIDs(req.CaptureIDs), &res); err != nil {
+			log.Printf("corpusd: capture neighbours graph events for %s: %v", req.ComputerID, err)
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "capture neighbours failed"})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// uniqueIDs is the trimmed, non-empty, first-seen-order ids.
+func uniqueIDs(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range in {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }

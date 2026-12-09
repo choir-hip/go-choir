@@ -12,6 +12,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // RegisterObjectGraphRoutes adds object graph API endpoints to the platform
@@ -31,6 +32,8 @@ func RegisterObjectGraphRoutes(s *server.Server, h *ObjectGraphHandler) {
 	s.HandleFunc("/internal/platform/captures/edges", h.HandleCorpusEdges)
 	s.HandleFunc("/internal/platform/captures/texts", h.HandleCorpusTexts)
 	s.HandleFunc("/internal/platform/captures/", h.HandleCaptureRead)
+	s.HandleFunc(types.GraphEventsPath, h.HandleGraphEvents)
+	s.HandleFunc(types.GraphEventsReadPath, h.HandleGraphEventsRead)
 	s.HandleFunc("/internal/platform/search-leads", h.HandleSearchLeads)
 	s.HandleFunc("/internal/platform/search-leads/tried", h.HandleSearchLeadsTried)
 	s.HandleFunc("/internal/platform/search-leads/by-capture", h.HandleSearchLeadsByCapture)

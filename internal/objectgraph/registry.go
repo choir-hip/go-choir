@@ -264,6 +264,15 @@ func DefaultRegistry() *Registry {
 		{Kind: "choir.take", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeRow"},
 		{Kind: "choir.take_audio", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeAudioRow"},
 		{Kind: "choir.take_outcome", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeOutcomeRow"},
+		// Graph event identity (G1 step 1b, docs/design/
+		// graph-event-identity-2026-12-09.md section 3): one event per
+		// occurrence, keyed by the guest's event id (the object stores the
+		// opener capture, written once), and the claim that attaches one
+		// capture to one event. corpusd writes both on a computer's export
+		// (internal/platform/graph_events.go), checks them mechanically and
+		// never judges sameness; append-only, deleted only by the owner's purge.
+		{Kind: "choir.event_projection", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd},
+		{Kind: "choir.event_claim", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd},
 		// A published software release record (P7). Retired: its routes are
 		// deleted and nothing writes one (docs/design/package-install-2026-11-04.md);
 		// the records it left stay readable.

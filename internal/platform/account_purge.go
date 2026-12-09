@@ -186,8 +186,13 @@ type AccountPurgeCounts struct {
 	AttributionSkipped int `json:"attribution_skipped"`
 	// AttributionNodesSkipped counts the nodes left in place because a resolution
 	// was skipped: its edges may still name them.
-	AttributionNodesSkipped int              `json:"attribution_nodes_skipped"`
-	ProjectionRows          map[string]int64 `json:"projection_rows,omitempty"`
+	AttributionNodesSkipped int `json:"attribution_nodes_skipped"`
+	// The graph event identity rows of the account (choir.event_claim,
+	// choir.event_projection and their in_event edges): all of them go.
+	GraphClaimsDeleted int              `json:"graph_claims_deleted"`
+	GraphEdgesDeleted  int64            `json:"graph_edges_deleted"`
+	GraphEventsDeleted int              `json:"graph_events_deleted"`
+	ProjectionRows     map[string]int64 `json:"projection_rows,omitempty"`
 	// TextureDocumentsDeleted and TextureRevisionsDeleted are the person's
 	// synced documents; nothing a published piece reads (a piece carries its
 	// own text), so they go.
@@ -295,6 +300,11 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 	n, err := s.detachPublicationAuthors(ctx, og, userID)
 	c.AuthorsDetached = n
 	if err != nil {
+		errs = append(errs, err)
+	}
+
+	// 2b. The graph event identity rows: edges, then claims, then events.
+	if err := s.purgeGraphEvents(ctx, og, userID, &c); err != nil {
 		errs = append(errs, err)
 	}
 
