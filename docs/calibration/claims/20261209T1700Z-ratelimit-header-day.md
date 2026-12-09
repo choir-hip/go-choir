@@ -9,9 +9,9 @@ evidence_source: the `provider: ratelimit` lines per provider, model and status 
 status: open
 ---
 In the first full UTC day after slice 1 deploys: (1) OpenRouter free-model
-429 lines (nemotron, flint) carry `reset` or `retry_after`; (2) Muse's lines
-carry a Limit or Reset tuple different from nemotron's and flint's, or nemotron
-and flint share one tuple; (3) iceman's 429 lines carry at least one header,
+429 lines (nemotron, flint) carry `reset` or `retry_after`; (2) Muse's lines carry a Limit or Reset tuple different from nemotron's and
+flint's, or all three share one tuple (the third outcome, no allow-listed 2xx
+tuple, leaves (2) unknown); (3) iceman's 429 lines carry at least one allow-listed header,
 and its first 2xx line after 00:00Z falls within 30 minutes of 00:00Z (a daily
 reset). The claim is true if (1) holds and at least one of (2) and (3) holds; false
 if (1) fails or neither (2) nor (3) holds. If OpenRouter sends no tuple on 2xx

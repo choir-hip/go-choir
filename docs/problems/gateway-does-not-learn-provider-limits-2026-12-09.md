@@ -34,7 +34,7 @@ lines unless marked heuristic.
   key is parked", `provider.go:1531-1533`). 23 of 23 subq and beam-free trips
   came within 75 seconds of an iceman 429; subq never received a 429 of its
   own and served 2,229 calls beside iceman's wall.
-- No rate-limit response header is logged for any provider.
+- No `Retry-After` or `X-RateLimit-*` response header is logged for any provider (`x-synthetic-quotas` is, by `syntheticQuotaSummary`).
   `logRejectedRequest` writes status and the body's reason, and one header,
   `X-Amzn-Errortype` (`internal/provider/rejected_request.go:22-36`). Headers
   are read only for Retry-After (`quota.go:102`) and Synthetic's
