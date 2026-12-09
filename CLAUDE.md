@@ -198,6 +198,11 @@ A commit subject ends with its class and rollback, for example
   backing off after a provider's real refusal, an owner-set spending cap,
   bounds on what strangers can cause, and deadlines. Log volume so a spike
   is seen.
+  **A limit we learned is not a limit we invented** (owner, 2026-12-09:
+  "we don't have arbitrary limits; but we can learn limits"). Pacing that
+  comes from a provider's observed refusals (the Devin pacer) stays; a
+  number with no provider observation behind it is the defect. A learned
+  limit names the observation it came from.
 - **Expedite everything until the owner says Autoradio is solid.** Every
   landing commit that is not docs-only carries `Ring-Expedite: <the defect it
   unblocks>`. The deploy also expedites, without a trailer, any release that

@@ -393,6 +393,20 @@ divergence of computers. thats the point of this architecture"). A grant
 that spends the owner's money (the Claude delegate) is an owner act on the
 tape, not a switch.
 
+**Learned limits are allowed; invented ones are not** (owner, 2026-12-09,
+about 12:20Z: "Btw the Devin pacer was learned based on Devin's swe-2-flash
+limits. My rule is we don't have arbitrary limits; but we can learn limits").
+The rule against limits on our own model calls forbids a bucket, cap, spacing
+or quota that we chose. It does not forbid pacing whose numbers come from a
+provider's observed refusals: the gateway's Devin pacer is of that kind and is
+not a violation. The ruling came up when a review found the model supply
+watcher counting the pacer's own answer as the model's refusal; the watcher
+now counts a pacing answer as neither a refusal nor a success
+(docs/changes/2026-12-09-model-supply-alerts.md). Open on that day: whether
+the pacer's learned numbers should reset when the model they were learned
+from is retired (swe-2-flash has been refused since 2026-12-08 and is out of
+the paper's pools).
+
 **Jev: one context, many questions** (owner, 2026-11-12, as CLAUDE.md
 Delivery states it: "the point was never to serialize calls, it is to reuse
 the context"). Every question about a state goes in the one call that carries
