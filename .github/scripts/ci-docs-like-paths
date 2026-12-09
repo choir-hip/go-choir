@@ -80,6 +80,8 @@ ci_deploy_script_path() {
     scripts/status-hourly|scripts/status-paper-usage|scripts/status-storage) return 0 ;;
     # Run (--selftest, through scripts/selftest-service-vm-proof) by scripts/gates, with fixtures under scripts/fixtures/service-vm-proof.
     scripts/proofs/service-vm.sh) return 0 ;;
+    # The podcast worker's host-side proof, run by scripts/test-podcast-worker-eval.py (and named by nix/podcast-worker.nix).
+    scripts/proofs/podcast-worker-host.sh) return 0 ;;
     # Run (--selftest, through scripts/selftest-service-worker-proof) by scripts/gates, with fixtures under scripts/fixtures/service-worker-proof.
     scripts/proofs/service-worker.sh) return 0 ;;
     # Run by scripts/selftest-e1, which scripts/gates runs.
