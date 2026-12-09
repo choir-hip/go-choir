@@ -30,6 +30,9 @@ secdir="${CHOIR_S3_SECRETS_DIR:-/var/lib/go-choir/secrets/s3-backup}"
 [ -d "$secdir" ] || die "no secrets directory $secdir"
 case "$base" in "$prod"|"$prod"/*|"") die "the drill repository path $base is the production path or inside it" ;; esac
 case "$base" in /*) ;; *) die "the drill repository path must be absolute" ;; esac
+# Lexical, so a dotted path cannot hide the production path: no "." or ".." component and no doubled slash, in either path.
+case "$base/" in */../*|*/./*|*//*) die "the drill repository path $base has a '.', '..' or '//' component" ;; esac
+case "$prod/" in */../*|*/./*) die "the production path $prod has a '.' or '..' component" ;; esac
 avail_kib="$(df -Pk "$workroot" | awk 'NR==2 {print $4}')"
 case "$avail_kib" in ""|*[!0-9]*) die "cannot read the free space under $workroot" ;; esac
 [ $(( avail_kib / 1048576 )) -ge "$need" ] || die "refusing: under $need GiB free under $workroot"

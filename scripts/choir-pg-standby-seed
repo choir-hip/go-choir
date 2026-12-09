@@ -6,27 +6,60 @@
 #
 #   choir-pg-standby-seed --confirm
 #
-# It refuses unless: --confirm is given; PostgreSQL is not running here; the data directory is absent or
-# empty; the replication password file (made on home, copied once by the operator) is present; and the free
-# space under the data directory is at least NEED + MARGIN GiB. Then, as the postgres user, it runs
-# pg_basebackup over the tunnel as the role "replicator" with the password read from the pgpass file (never
-# on a command line), creating the slot in the same step, streaming WAL, at a bounded rate; it writes
-# standby.signal (primary_conninfo and the slot name are in the server's own configuration, so -R is not used
-# and no password lands in postgresql.auto.conf) and only then starts PostgreSQL. A failed copy leaves no
-# standby.signal and starts nothing; the half-copied directory is the operator's to remove, and the slot on
-# home must then be dropped by hand (it is named in the message) or it retains WAL up to the bound.
+# It refuses unless: --confirm and --home-free-gib N are given (N: the free GiB under home's data directory, which the
+# operator reads on home with `df`; no replication connection can read a disk); PostgreSQL is not running here; the data
+# directory is absent or empty; the replication password file (made on home, copied once by the operator) is present (the
+# seed restarts the pgpass unit itself to render it from that file); home answers on the replication connection as a
+# primary (not in recovery), has no slot of the name already (a live standby's slot is never dropped), and has a bounded
+# max_slot_wal_keep_size (read from home) that fits in home's free space plus a margin; and the free space under this
+# data directory is at least NEED + MARGIN GiB. Then, as the postgres user, it runs pg_basebackup over the tunnel as the
+# role "replicator" with the password read from the pgpass file (never on a command line), creating the slot in the same
+# step, streaming WAL, at a bounded rate; it writes standby.signal (primary_conninfo and the slot name are in the
+# server's own configuration, so -R is not used and no password lands in postgresql.auto.conf) and only then starts
+# PostgreSQL. A failed or interrupted copy leaves no standby.signal, starts nothing and DROPS the slot it was creating
+# on home (so it cannot retain WAL there); the half-copied directory is the operator's to remove.
 #
 # Environment (set by the nix wrapper): CHOIR_PG_SEED_DATADIR, _HOST, _PGPASS, _SLOT, _NEED_GIB, _MARGIN_GIB,
-# _MAX_RATE (default 50M), _RUNAS (default "runuser -u postgres --").
+# _MAX_RATE (default 50M), _RUNAS (default "runuser -u postgres --"), _PGPASS_UNIT (default
+# go-choir-pg-replication-pgpass.service), _HOME_MARGIN_GIB (default 10).
 set -u
 datadir="${CHOIR_PG_SEED_DATADIR:?}"; host="${CHOIR_PG_SEED_HOST:?}"; pgpass="${CHOIR_PG_SEED_PGPASS:?}"
 slot="${CHOIR_PG_SEED_SLOT:?}"; need="${CHOIR_PG_SEED_NEED_GIB:?}"; margin="${CHOIR_PG_SEED_MARGIN_GIB:?}"
 rate="${CHOIR_PG_SEED_MAX_RATE:-50M}"; runas="${CHOIR_PG_SEED_RUNAS-runuser -u postgres --}"
+pgpass_unit="${CHOIR_PG_SEED_PGPASS_UNIT:-go-choir-pg-replication-pgpass.service}"; home_margin="${CHOIR_PG_SEED_HOME_MARGIN_GIB:-10}"
 die() { echo "choir-pg-standby-seed: $1" >&2; exit 1; }
-[ "${1:-}" = "--confirm" ] || die "refusing: run with --confirm after reading this script and docs/design/postgres-standby-and-wal-archive-2026-12-08.md"
+confirm=0; home_free=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --confirm) confirm=1; shift ;;
+    --home-free-gib) home_free="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+    --home-free-gib=*) home_free="${1#*=}"; shift ;;
+    *) die "unknown argument '$1'" ;;
+  esac
+done
+[ "$confirm" = 1 ] || die "refusing: run with --confirm --home-free-gib N after reading this script and docs/design/postgres-standby-and-wal-archive-2026-12-08.md"
+case "$home_free" in ""|*[!0-9]*) die "refusing: --home-free-gib N is required: the free GiB under home's PostgreSQL data directory (read it on home with df); the slot this seed creates can hold WAL up to max_slot_wal_keep_size there" ;; esac
 if systemctl is-active --quiet postgresql.service 2>/dev/null; then die "postgresql.service is running here; stop it first (this directory must be empty)"; fi
 if [ -d "$datadir" ] && [ -n "$(ls -A "$datadir" 2>/dev/null)" ]; then die "$datadir is not empty; remove it by hand if you are sure it holds nothing of value"; fi
-[ -s "$pgpass" ] || die "$pgpass is missing or empty: the replication password file has not been copied here and the pgpass unit has not run"
+# The pgpass is rendered at boot, before the operator has copied the password file; render it now.
+systemctl restart "$pgpass_unit" || die "$pgpass_unit failed: copy the primary's replication password file (/var/lib/go-choir/secrets/pg-replication-password) here, mode 0600, then run again"
+[ -s "$pgpass" ] || die "$pgpass is missing or empty after $pgpass_unit ran: copy the primary's replication password file (/var/lib/go-choir/secrets/pg-replication-password) here, mode 0600"
+# Home, over the replication connection (the password from the pgpass file): is it a primary, does it hold a slot of this name
+# already, and how much WAL may a slot retain there.
+rq() { env PGPASSFILE="$pgpass" $runas psql -X -At -d "host=$host port=5432 user=replicator replication=true connect_timeout=10" -c "$1"; }
+rec="$(rq 'SHOW in_hot_standby')" || die "cannot ask home ($host) over the replication connection (tunnel up? replicator password right?)"
+[ "$rec" = off ] || die "refusing: home answered '$rec' to in_hot_standby: the remote is in recovery, not a primary"
+existing="$(rq "READ_REPLICATION_SLOT $slot")" || die "cannot read the slots of home over the replication connection"
+case "$existing" in ""|"||") ;; *) die "refusing: a replication slot $slot already exists on home ('$existing'); if it is not a live standby's, drop it there by hand" ;; esac
+bound="$(rq 'SHOW max_slot_wal_keep_size')" || die "cannot read max_slot_wal_keep_size from home"
+if [[ "$bound" =~ ^([0-9]+)(B|kB|MB|GB|TB)$ ]]; then
+  n="${BASH_REMATCH[1]}"
+  case "${BASH_REMATCH[2]}" in B) kib=$(( (n + 1023) / 1024 )) ;; kB) kib=$n ;; MB) kib=$(( n * 1024 )) ;; GB) kib=$(( n * 1048576 )) ;; TB) kib=$(( n * 1073741824 )) ;; esac
+  bound_gib=$(( (kib + 1048575) / 1048576 ))
+elif [ "$bound" = 0 ]; then bound_gib=0
+else die "refusing: home's max_slot_wal_keep_size is '$bound': unbounded or unreadable, so the slot could fill home's disk"; fi
+home_want=$(( bound_gib + home_margin ))
+[ "$home_free" -ge "$home_want" ] || die "refusing: home has $home_free GiB free but the slot may retain $bound_gib GiB of WAL (max_slot_wal_keep_size $bound) plus a $home_margin GiB margin = $home_want GiB"
 probe="$datadir"; while [ ! -d "$probe" ]; do probe="$(dirname "$probe")"; done
 avail_kib="$(df -Pk "$probe" | awk 'NR==2 {print $4}')"
 case "$avail_kib" in ""|*[!0-9]*) die "cannot read the free space under $probe" ;; esac
@@ -36,9 +69,19 @@ want=$(( need + margin ))
 echo "choir-pg-standby-seed: $free_gib GiB free, $want GiB wanted; copying from $host into $datadir at up to $rate/s (slot $slot)"
 mkdir -p "$datadir" || die "cannot make $datadir"
 chown postgres:postgres "$datadir" && chmod 0700 "$datadir" || die "cannot own $datadir"
+slot_made=0
+cleanup() {
+  [ "$slot_made" = 1 ] || return 0
+  echo "choir-pg-standby-seed: the copy did not finish: dropping the slot $slot on home so it retains no WAL" >&2
+  rq "DROP_REPLICATION_SLOT $slot" >/dev/null 2>&1 || echo "choir-pg-standby-seed: COULD NOT DROP the slot $slot on home: drop it there by hand (pg_drop_replication_slot('$slot')) or it retains WAL up to max_slot_wal_keep_size" >&2
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+slot_made=1
 if ! env PGPASSFILE="$pgpass" $runas pg_basebackup -h "$host" -p 5432 -U replicator -D "$datadir" -X stream -C -S "$slot" --max-rate="$rate" --progress --verbose; then
-  die "pg_basebackup failed; $datadir is partial and has no standby.signal; if the slot $slot was created on home, drop it there"
+  die "pg_basebackup failed; $datadir is partial and has no standby.signal (the slot $slot is dropped on home)"
 fi
+slot_made=0   # the copy is whole: the slot is the standby's from here on
 $runas touch "$datadir/standby.signal" || die "cannot write standby.signal"
 systemctl start postgresql.service || die "pg_basebackup succeeded but postgresql.service did not start; read its journal"
 echo "choir-pg-standby-seed: seeded; PostgreSQL started as a standby. Watch go-choir-pg-replication-check and home's pg_stat_replication."

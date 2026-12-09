@@ -41,7 +41,7 @@ let
   lockDir = "/run/choir-pgbackrest-lock";
   stateDir = "/var/lib/choir-pgbackrest";
   gapFile = "${stateDir}/archive-gap";
-  archiveLimit = 1024; # segments of 16 MiB: 16 GiB of pg_wal at most while the archive is broken
+  archiveLimit = 1024; # segments of 16 MiB: the archive backlog is bounded at 16 GiB of pg_wal (the slot's own bound is max_slot_wal_keep_size, 32 GiB)
   conf = "${confDir}/pgbackrest.conf";
   pgDir = "/run/choir-pg";
   pgpass = "${pgDir}/pgpass";
@@ -73,6 +73,11 @@ let
   renderer = pkgs.writeShellScript "choir-pgbackrest-conf" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep ]}
     ${builtins.readFile ../scripts/choir-pgbackrest-conf}
+  '';
+  backupScript = pkgs.writeShellScript "go-choir-pgbackrest-backup" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.jq ]}
+    export CHOIR_PGB=${pgb}/bin/choir-pgbackrest CHOIR_GAP_FILE=${gapFile}
+    ${builtins.readFile ../scripts/choir-pgbackrest-backup}
   '';
   check = role: pkgs.writeShellScript "go-choir-pg-replication-check" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.jq pg ]}
@@ -108,9 +113,17 @@ let
     wantedBy = [ "multi-user.target" ];
     before = [ "postgresql.service" ];
     unitConfig.RequiresMountsFor = "/var/lib/go-choir";
+    # Bounded retry (B1): a secret that is not there at the first deploy (the owner's pgbackrest-cipher-pass, a region)
+    # fails the render; it is tried again every 30 s for fifteen minutes, so a secret made in that time is picked up
+    # with no act. After that the unit stays failed (the host alert sweep mails it) until a person has made the
+    # secret and run `systemctl restart go-choir-pgbackrest-conf go-choir-pgbackrest-stanza`.
+    startLimitIntervalSec = 3600;
+    startLimitBurst = 30;
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
+      Restart = "on-failure";
+      RestartSec = 30;
       User = "root";
       ExecStart = "${renderer} ${conf} ${repoPath} ${stanza} ${dataDir} ${sockDir} postgres";
       Environment = [ "CHOIR_S3_SECRETS_DIR=${s3Dir}" "CHOIR_PGB_LOCK_PATH=${lockDir}" ];
@@ -225,8 +238,10 @@ in
           description = "go-choir pgBackRest stanza (created once; fails when S3 cannot be reached)";
           wantedBy = [ "multi-user.target" ];
           after = [ "postgresql.service" "go-choir-pgbackrest-conf.service" "network-online.target" ];
-          wants = [ "network-online.target" ];
-          requires = [ "postgresql.service" "go-choir-pgbackrest-conf.service" ];
+          # The config unit is wanted, not required (B1): a failed render must not keep this unit from starting
+          # and retrying. Without the config the stanza-create fails by itself, and is tried again.
+          wants = [ "network-online.target" "go-choir-pgbackrest-conf.service" ];
+          requires = [ "postgresql.service" ];
           # Bounded retry: S3 or the secrets may not be ready at the first deploy. Ten tries a minute apart, then it
           # stays failed (the host alert sweep mails it) until a person acts.
           startLimitIntervalSec = 3600;
@@ -241,25 +256,14 @@ in
           };
         };
         systemd.services.go-choir-pgbackrest-backup = {
-          description = "go-choir pgBackRest backup to S3 (a full on Sundays, an incremental otherwise)";
+          description = "go-choir pgBackRest backup to S3 (a full when the stanza has none, on Sundays and after an archive gap; an incremental otherwise)";
           restartIfChanged = false;
           stopIfChanged = false;
           after = [ "go-choir-pgbackrest-stanza.service" ];
           requires = [ "go-choir-pgbackrest-stanza.service" ];
           serviceConfig = pgUser // {
             Type = "oneshot";
-            ExecStart = pkgs.writeShellScript "go-choir-pgbackrest-backup" ''
-              set -eu
-              started=$(${pkgs.coreutils}/bin/date +%s)
-              t=incr; [ "$(${pkgs.coreutils}/bin/date +%u)" = 7 ] && t=full
-              # A hole in the archive (the archive was broken past its bound) is covered only by a full backup.
-              if [ -e ${gapFile} ]; then t=full; fi
-              ${pgb}/bin/choir-pgbackrest --type=$t backup
-              if [ "$t" = full ] && [ -e ${gapFile} ] && [ "$(${pkgs.coreutils}/bin/stat -c %Y ${gapFile})" -lt "$started" ]; then
-                ${pkgs.coreutils}/bin/rm -f ${gapFile}
-                echo "go-choir-pgbackrest-backup: a full backup covers the archive gap; the latch is removed"
-              fi
-            '';
+            ExecStart = "${backupScript}";
             TimeoutStartSec = "12h";
             MemoryMax = "1G";
             CPUWeight = 10;

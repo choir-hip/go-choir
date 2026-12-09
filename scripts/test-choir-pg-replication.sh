@@ -90,8 +90,14 @@ sql="$*"
 case "$sql" in
   *pg_ls_archive_statusdir*) echo "${F_READY-0}" ;;
   *pg_is_in_recovery*) echo "${F_RECOVERY:-f}" ;;
-  *pg_stat_replication*) echo "${F_REPL-streaming|1000|2}" ;;
-  *pg_replication_slots*) echo "${F_SLOT-choir_standby|reserved}" ;;
+  *pg_stat_replication*)
+    # F_ONLY_BB: the only walsender is a pg_basebackup one (application_name pg_basebackup, a streaming WAL child on the
+    # slot). A query that does not ask for the standby by application name AND by an active slot of that name sees it.
+    if [ -n "${F_ONLY_BB:-}" ]; then
+      case "$sql" in *"application_name = 'choir_standby'"*"slot_name = 'choir_standby'"*"active"*) echo "" ;; *) echo "streaming|1000|2" ;; esac
+    else echo "${F_REPL-streaming|1000|2}"; fi ;;
+  *pg_replication_slots*) echo "${F_SLOT-choir_standby|reserved|t}" ;;
+  *pg_walfile_name_offset*) echo "${F_WALOFF-5000000}" ;;
   *pg_stat_archiver*) echo "${F_ARCH-0|60|"${F_NOFAIL:-}"}" ;;
   *pg_stat_wal_receiver*) echo "${F_RECV-streaming}" ;;
   *replay_backlog*) echo "${F_BACKLOG-1000}" ;;
@@ -114,9 +120,14 @@ o="$(runchk F_REPL='streaming|999999999999|2')"; r=$?; check "L2 byte lag over t
 o="$(runchk F_REPL='streaming|1000|900')"; r=$?; check "L2 replay lag over the bound fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'replay lag'"
 o="$(runchk F_REPL='streaming|1000|')"; r=$?; check "L2 an idle standby with no replay lag figure passes" "[ $r -eq 0 ]"
 o="$(runchk F_SLOT='choir_standby|lost')"; r=$?; check "L2 a lost slot fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'slot'"
+o="$(runchk F_SLOT='choir_standby|reserved|f')"; r=$?; check "L2 (B5) a slot that is not active fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'not active'"
+o="$(runchk F_ONLY_BB=1)"; r=$?; check "L2 (B5) a pg_basebackup walsender alone does not make the check green (the standby is asked for by name and an active slot)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'no streaming standby'"
 o="$(runchk F_SLOT=)"; r=$?; check "L2 a missing slot fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'slot'"
 o="$(runchk F_ARCH='5|60|120')"; r=$?; check "L3 an archiver whose last failure is newer than its last success fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
-o="$(runchk F_ARCH='0|7200|')"; r=$?; check "L3 a stale archive fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
+o="$(runchk F_ARCH='0|7200|')"; r=$?; check "L3 a stale archive fails when WAL has been written since the last switch" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
+o="$(runchk F_ARCH='0|7200|' F_WALOFF=100)"; r=$?; check "L3 (non-blocking 2) a stale archive on an IDLE primary (no WAL since the last switch) passes" "[ $r -eq 0 ]"
+o="$(runchk F_ARCH='0|7200|' F_WALOFF=100 F_READY=3)"; r=$?; check "L3 (non-blocking 2) a stale archive with a segment waiting still fails even when the current segment is idle" "[ $r -ne 0 ]"
+o="$(runchk F_ARCH='0||' F_WALOFF=100)"; r=$?; check "L3 (non-blocking 2) never-archived still fails on an idle primary" "[ $r -ne 0 ]"
 o="$(runchk F_ARCH='0||')"; r=$?; check "L3 a never-archived server fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
 o="$(runchk F_BACKUP_AGE=999999)"; r=$?; check "L3 an old backup fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backup'"
 o="$(runchk F_PGB_EMPTY=1)"; r=$?; check "L3 no backup at all fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backup'"
@@ -156,6 +167,17 @@ rm -f "$apd/gap"; mkready 3; o="$(AP_CONF=$apd/missing runap)"; r=$?; check "A5 
 echo old >"$apd/gap"; mkready 3; o="$(runap)"; r=$?; check "A6 a push that works never removes an existing latch" "[ $r -eq 0 ] && [ -e '$apd/gap' ]"
 rm -f "$apd/gap"; rm -rf "$apd/pg_wal/archive_status"; o="$(runap F_PGB_RC=1)"; r=$?; check "A7 an archive_status directory that is missing is not read as an empty backlog: the segment is kept, said so, and no latch is made" "[ $r -ne 0 ] && [ ! -e '$apd/gap' ]"
 
+mkdir -p "$apd/bin" "$apd/pg_wal/archive_status"
+cat >"$apd/bin/sync" <<'FAKE'
+#!/usr/bin/env bash
+echo "sync $*" >>"$APLOG.sync"
+exit "${F_SYNC_RC:-0}"
+FAKE
+chmod +x "$apd/bin/sync"
+rm -f "$apd/gap" "$apd/log.sync"; mkready 10; o="$(runap F_PGB_RC=1 PATH="$apd/bin:$PATH")"; r=$?; check "A9 (non-blocking 4) the gap latch is fsynced (the file and its directory) before the segment is given up" "[ $r -eq 0 ] && grep -q \"sync .*gap\" '$apd/log.sync' && grep -q \"sync $apd\\$\" '$apd/log.sync'"
+rm -f "$apd/gap" "$apd/log.sync"; mkready 10; o="$(runap F_PGB_RC=1 F_SYNC_RC=1 PATH="$apd/bin:$PATH")"; r=$?; check "A9 a latch that cannot be made durable keeps the segment (exit 1), it is not given up unrecorded" "[ $r -ne 0 ]"
+rm -f "$apd/gap"
+
 # ---------- the seed ----------
 seed="$here/choir-pg-standby-seed"
 fakebin="$root/fb"; mkdir -p "$fakebin"; calls="$root/calls"
@@ -163,7 +185,8 @@ for t in runuser pg_basebackup systemctl touch chown; do :; done
 cat >"$fakebin/systemctl" <<FAKE
 #!/usr/bin/env bash
 echo "systemctl \$*" >>"$calls"
-case "\$1" in is-active) [ -n "\${F_PG_ACTIVE:-}" ] && { echo active; exit 0; }; echo inactive; exit 3 ;; esac
+case "\$1" in is-active) [ -n "\${F_PG_ACTIVE:-}" ] && { echo active; exit 0; }; echo inactive; exit 3 ;;
+  restart) [ -n "\${F_PGPASS_UNIT_FAIL:-}" ] && exit 1; [ -n "\${F_PGPASS_MAKE:-}" ] && echo x >"$root/pgpass" ;; esac
 exit 0
 FAKE
 cat >"$fakebin/runuser" <<FAKE
@@ -179,6 +202,18 @@ echo "PGPASSFILE=\$PGPASSFILE" >>"$calls"
 for a in "\$@"; do case "\$a" in -D) :;; esac; done
 exit \${F_BB_RC:-0}
 FAKE
+cat >"$fakebin/psql" <<FAKE
+#!/usr/bin/env bash
+echo "psql \$*" >>"$calls"
+case "\$*" in
+  *"SHOW in_hot_standby"*) echo "\${F_HOT_STANDBY:-off}" ;;
+  *"SHOW max_slot_wal_keep_size"*) echo "\${F_SLOTBOUND:-32GB}" ;;
+  *READ_REPLICATION_SLOT*) echo "\${F_SLOTROW:-||}" ;;
+  *DROP_REPLICATION_SLOT*) exit 0 ;;
+esac
+[ -n "\${F_PSQL_RC:-}" ] && exit \$F_PSQL_RC
+exit 0
+FAKE
 cat >"$fakebin/df" <<FAKE
 #!/usr/bin/env bash
 echo "Filesystem 1024-blocks Used Available Capacity Mounted"
@@ -193,7 +228,7 @@ runseed() { rm -f "$calls"; env -i PATH="$fakebin:$PATH" CHOIR_PG_SEED_DATADIR="
   CHOIR_PG_SEED_SLOT=choir_standby CHOIR_PG_SEED_NEED_GIB=61 CHOIR_PG_SEED_MARGIN_GIB=20 CHOIR_PG_SEED_RUNAS="runuser -u postgres --" "$@" bash "$seed" $ARGS 2>&1; }
 rm -rf "$root/data"; echo 'x' >"$root/pgpass"
 ARGS=""; o="$(runseed)"; r=$?; check "S1 refuses without --confirm" "[ $r -ne 0 ] && [ ! -e '$calls' ]"
-ARGS="--confirm"; o="$(runseed F_PG_ACTIVE=1)"; r=$?; check "S1 refuses with postgres running" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+ARGS="--confirm --home-free-gib 200"; o="$(runseed F_PG_ACTIVE=1)"; r=$?; check "S1 refuses with postgres running" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
 mkdir -p "$root/data"; echo junk >"$root/data/PG_VERSION"
 o="$(runseed)"; r=$?; check "S1 refuses a non-empty data directory" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
 rm -rf "$root/data"
@@ -201,11 +236,25 @@ mv "$root/pgpass" "$root/pgpass.x"; o="$(runseed)"; r=$?; check "S1 refuses with
 o="$(runseed F_FREE_GIB=80)"; r=$?; check "S1 refuses at 80 GiB free (need 61 plus margin 20)" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && printf '%s' \"\$o\" | grep -qi 'free'"
 o="$(runseed F_FREE_GIB=81)"; r=$?; check "S1 seeds at exactly need plus margin" "[ $r -eq 0 ]"
 check "S1 creates the slot, streams WAL, bounds the rate, uses the password file" "grep -q -e '-C' '$calls' && grep -q 'choir_standby' '$calls' && grep -q -e '-X stream' '$calls' && grep -q -e '--max-rate' '$calls' && grep -q \"PGPASSFILE=$root/pgpass\" '$calls'"
+check "B3 the seed starts (restarts) the pgpass unit itself, before it needs the file" "grep -q 'systemctl restart go-choir-pg-replication-pgpass.service' '$calls' && [ \"\$(grep -n 'restart go-choir-pg-replication-pgpass' '$calls' | head -1 | cut -d: -f1)\" -lt \"\$(grep -n pg_basebackup '$calls' | head -1 | cut -d: -f1)\" ]"
 check "S1 never passes -R, --write-recovery-conf or a password" "! grep -q -e ' -R' -e 'write-recovery-conf' -e 'PGPASSWORD' '$calls'"
 check "S1 writes standby.signal" "[ -e '$root/data/standby.signal' ]"
 check "S1 starts postgres only after the copy" "[ \"\$(grep -n pg_basebackup '$calls' | head -1 | cut -d: -f1)\" -lt \"\$(grep -n 'systemctl start' '$calls' | head -1 | cut -d: -f1)\" ]"
 rm -rf "$root/data"; o="$(runseed F_BB_RC=1)"; r=$?
 check "S1 a failed copy fails, writes no standby.signal and starts nothing" "[ $r -ne 0 ] && [ ! -e '$root/data/standby.signal' ] && ! grep -q 'systemctl start' '$calls'"
+check "B2 a failed copy drops the slot it was creating, on home, by the replication connection" "[ $r -ne 0 ] && grep -q 'DROP_REPLICATION_SLOT choir_standby' '$calls'"
+rm -rf "$root/data"; o="$(runseed)"; r=$?; check "B2 a good copy does not drop the slot (the standby uses it)" "[ $r -eq 0 ] && ! grep -q DROP_REPLICATION_SLOT '$calls'"
+rm -rf "$root/data"; o="$(runseed F_SLOTROW='physical|0/3000000|1')"; r=$?; check "B2 an existing slot of that name is refused, never dropped (it may be a live standby's), and nothing is copied" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && ! grep -q DROP_REPLICATION_SLOT '$calls'"
+ARGS="--confirm"; rm -rf "$root/data"; o="$(runseed)"; r=$?; check "B2 refuses without --home-free-gib (home's free space is not readable over the replication connection)" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && printf '%s' \"\$o\" | grep -q 'home-free-gib'"
+ARGS="--confirm --home-free-gib 41"; rm -rf "$root/data"; o="$(runseed)"; r=$?; check "B2 refuses when home has less free than the slot's bound (read from home: 32GB) plus the margin (10 GiB): 41 GiB" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && printf '%s' \"\$o\" | grep -q '32 GiB'"
+ARGS="--confirm --home-free-gib 42"; rm -rf "$root/data"; o="$(runseed)"; r=$?; check "B2 seeds at exactly the bound plus the margin: 42 GiB" "[ $r -eq 0 ]"
+ARGS="--confirm --home-free-gib 69"; rm -rf "$root/data"; o="$(runseed F_SLOTBOUND=64GB)"; r=$?; check "B2 the bound is read from home, not hard-coded: 64GB needs 74 GiB, 69 refuses" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+ARGS="--confirm --home-free-gib 1000"; rm -rf "$root/data"; o="$(runseed F_SLOTBOUND=-1)"; r=$?; check "B2 an unbounded slot (max_slot_wal_keep_size -1) is refused" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+rm -rf "$root/data"; o="$(runseed F_SLOTBOUND=banana)"; r=$?; check "B2 an unreadable bound is refused" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+rm -rf "$root/data"; o="$(runseed F_PSQL_RC=2)"; r=$?; check "B2 a replication connection that fails refuses (nothing is read as fine)" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+rm -rf "$root/data"; o="$(runseed F_HOT_STANDBY=on)"; r=$?; check "B8 refuses when the remote is in recovery (not a primary): non-blocking 8" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && printf '%s' \"\$o\" | grep -qi 'recovery'"
+mv "$root/pgpass" "$root/pgpass.x"; rm -rf "$root/data"; o="$(runseed F_PGPASS_MAKE=1)"; r=$?; check "B3 the pgpass the unit renders is used: absent before, made by the unit, seed goes on" "[ $r -eq 0 ] && grep -q pg_basebackup '$calls'"; rm -f "$root/pgpass"; mv "$root/pgpass.x" "$root/pgpass"
+mv "$root/pgpass" "$root/pgpass.x"; rm -rf "$root/data"; o="$(runseed F_PGPASS_UNIT_FAIL=1)"; r=$?; check "B3 a pgpass unit that fails refuses, and the message names the password file to copy" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && printf '%s' \"\$o\" | grep -q 'pg-replication-password'"; mv "$root/pgpass.x" "$root/pgpass"
 
 # ---------- the drill ----------
 drill="$here/choir-pg-restore-drill"
@@ -269,6 +318,9 @@ o="$(rundrill F_BEFORE=999)"; r=$?; check "D2 fails when a row before the backup
 o="$(rundrill F_WINDOW=0)"; r=$?; check "D2 fails when the rows between backup and target are missing (WAL replay not proved)" "[ $r -ne 0 ]"
 o="$(rundrill CHOIR_S3_SECRETS_DIR="$root/nonesuch")"; r=$?; check "D1 refuses without credentials, before any command runs" "[ $r -ne 0 ] && [ ! -s '$dcalls' ]"
 REPO_BASE=/choir-pgbackrest o="$(REPO_BASE=/choir-pgbackrest rundrill CHOIR_PG_DRILL_REPO_BASE=/choir-pgbackrest)"; r=$?; check "D1 refuses a repository path equal to the production one" "[ $r -ne 0 ] && [ ! -s '$dcalls' ]"
+for evil in /choir-pgbackrest-x/../choir-pgbackrest /choir-pgbackrest//sub /tmp/./x /choir/../choir-pgbackrest/deep; do
+  o="$(rundrill CHOIR_PG_DRILL_REPO_BASE=$evil)"; r=$?; check "D1 (non-blocking 1) refuses the dotted or doubled path $evil, which resolves into the production path or hides it" "[ $r -ne 0 ] && [ ! -s '$dcalls' ]"
+done
 o="$(rundrill F_FREE_GIB=1)"; r=$?; check "D1 refuses with too little free disk" "[ $r -ne 0 ] && ! grep -q initdb '$dcalls'"
 o="$(rundrill F_PGB_RC=1)"; r=$?; check "D2 a failing pgbackrest fails the drill" "[ $r -ne 0 ]"
 
@@ -308,5 +360,33 @@ mkdir -p "$apd/pg_wal/archive_status"; rm -f "$apd/gap"; mkready 3; o="$(runap F
 rm -f "$apd/gap"; mkready 10; o="$(runap F_PGB_RC=200)"; r=$?; check "A8 a pgBackRest exit above 125 at the limit gives the segment up: exit 0 and the latch" "[ $r -eq 0 ] && [ -e '$apd/gap' ] && printf '%s' \"\$o\" | grep -q 'GAP'"
 printf '#!/usr/bin/env bash\necho "ping: unreachable" >&2; exit 1\n' >"$pb/ping"; chmod +x "$pb/ping"
 LARGS="--run 5 8"; o="$(runlp)"; r=$?; check "P1 a failing ping fails the probe before any load (the exit status of ping, not of tail)" "[ $r -ne 0 ] && ! grep -q pgbench '$plog' && ! grep -q 'CREATE DATABASE' '$plog'"
+
+# ---------- the backup unit's script (B4: the first backup is a full) ----------
+bk="$here/choir-pgbackrest-backup"; bkd="$root/bk"; mkdir -p "$bkd"
+cat >"$bkd/pgb" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$BKLOG"
+case "$*" in
+  *info*) [ -n "${F_INFO_FAIL:-}" ] && { echo "pgbackrest: info error" >&2; exit 1; }
+          if [ -n "${F_HAS_FULL:-}" ]; then echo '[{"name":"choir","backup":[{"type":"full","timestamp":{"stop":1}},{"type":"incr","timestamp":{"stop":2}}]}]'
+          elif [ -n "${F_ONLY_INCR:-}" ]; then echo '[{"name":"choir","backup":[{"type":"incr","timestamp":{"stop":2}}]}]'
+          else echo '[{"name":"choir","backup":[]}]'; fi ;;
+  *backup*) exit "${F_BACKUP_RC:-0}" ;;
+esac
+FAKE
+chmod +x "$bkd/pgb"
+runbk() { rm -f "$bkd/log"; env -i PATH="$PATH" BKLOG="$bkd/log" CHOIR_PGB="$bkd/pgb" CHOIR_GAP_FILE="$bkd/gap" "$@" bash "$bk" 2>&1; }
+rm -f "$bkd/gap"
+o="$(runbk CHOIR_BACKUP_DOW=3)"; r=$?; check "B4 a stanza with no backup gets a full on a Wednesday, never an incremental" "[ $r -eq 0 ] && grep -q -e '--type=full backup' '$bkd/log' && ! grep -q -e '--type=incr' '$bkd/log'"
+o="$(runbk CHOIR_BACKUP_DOW=3 F_ONLY_INCR=1)"; r=$?; check "B4 a stanza with only an incremental (no full) gets a full" "[ $r -eq 0 ] && grep -q -e '--type=full backup' '$bkd/log'"
+o="$(runbk CHOIR_BACKUP_DOW=3 F_HAS_FULL=1)"; r=$?; check "B4 a stanza with a full gets an incremental on a weekday" "[ $r -eq 0 ] && grep -q -e '--type=incr backup' '$bkd/log'"
+o="$(runbk CHOIR_BACKUP_DOW=7 F_HAS_FULL=1)"; r=$?; check "B4 a Sunday gets a full" "[ $r -eq 0 ] && grep -q -e '--type=full backup' '$bkd/log'"
+o="$(runbk CHOIR_BACKUP_DOW=3 F_INFO_FAIL=1)"; r=$?; check "B4 an info that fails fails the unit and takes no backup (never a guessed type)" "[ $r -ne 0 ] && ! grep -q 'backup' <(grep -v info '$bkd/log')"
+echo "gap" >"$bkd/gap"; sleep 1
+o="$(runbk CHOIR_BACKUP_DOW=3 F_HAS_FULL=1)"; r=$?; check "B4 a gap latch forces a full, and a successful full removes the latch" "[ $r -eq 0 ] && grep -q -e '--type=full backup' '$bkd/log' && [ ! -e '$bkd/gap' ]"
+echo "gap" >"$bkd/gap"
+o="$(runbk CHOIR_BACKUP_DOW=3 F_HAS_FULL=1 F_BACKUP_RC=1)"; r=$?; check "B4 a failed full leaves the latch" "[ $r -ne 0 ] && [ -e '$bkd/gap' ]"
+rm -f "$bkd/gap"
+
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

@@ -12,15 +12,19 @@
 #   E1 a home (Node B, and the stand-in as home) has archive_mode on, an archive_command that is pgBackRest's
 #      archive-push, role primary, the stanza unit, a backup unit and timer, the replication password unit, and
 #      NO primary_conninfo, no restore_command, no seed
-#   E2 a site (the stand-in) has role standby, wal_log_hints and archive_mode on with the home's archive_command, a primary_conninfo that names the home's tunnel address, the
+#   E2 a site (the stand-in) has role standby, wal_log_hints and archive_mode on with the home's archive_command (a promoted
+#      standby archives into the same stanza), a primary_conninfo that names the home's tunnel address, the
 #      replicator role and a passfile (never a password), primary_slot_name, hot_standby on, a restore_command
-#      that is archive-get, no archive_mode on, no archive_command, no stanza or backup unit, the pgpass unit,
-#      the seed and drill commands, and PostgreSQL held back until its data directory exists
+#      that is archive-get, no stanza or backup unit, the pgpass unit, the seed and drill commands, and
+#      PostgreSQL held back until its data directory exists (standby.signal)
 #   E3 both roles have the config-render unit, the check unit (with its role) and its timer, and wal_level
 #      replica; the check units differ only in role; PostgreSQL wants (does not require) the config unit
 #   E4 no credential reaches the store: no key id shape, no repository string, no password in any setting, unit
 #      or script of either role; the check, the seed and the drill carry no value
 #   E5 neither role contains a promotion command (promote, pg_ctl promote, pg_promote)
+#   E7 (review of P1, B1) the config renderer retries on failure with a bounded start limit, and the stanza unit
+#      WANTS it (does not require it), so a failed render never keeps the stanza unit from starting and retrying
+#   E8 (review of P1, B4) the backup unit runs scripts/choir-pgbackrest-backup, which takes a full when the stanza has none
 #   E6 the site's PostgreSQL is the home's package and the two roles carry the same replication settings the seam
 #      already set (the standby has at least the primary's)
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -105,6 +109,10 @@ for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA)):
     st = sv["go-choir-pgbackrest-stanza"]
     check(f"E1 {name}: the stanza unit retries on failure, with a delay, and the retry is bounded", st["sc"].get("Restart") == "on-failure" and st["sc"].get("RestartSec") not in (None, "", "0") and [str(x) for x in st.get("startLimit")] == ["3600", "10"], st.get("startLimit"))
     cf = sv["go-choir-pgbackrest-conf"]
+    check(f"E7 {name}: the config renderer retries on failure, with a delay, bounded", cf["sc"].get("Restart") == "on-failure" and cf["sc"].get("RestartSec") not in (None, "", "0") and [str(x) for x in cf.get("startLimit")] == ["3600", "30"], (cf["sc"].get("Restart"), cf.get("startLimit")))
+    check(f"E7 {name}: the stanza unit wants the config unit and does not require it (a failed render must not stop the stanza unit's own retry)", "go-choir-pgbackrest-conf.service" in st["wants"] and "go-choir-pgbackrest-conf.service" not in st["requires"] and "go-choir-pgbackrest-conf.service" in st["after"], (st["wants"], st["requires"]))
+    bu = sv["go-choir-pgbackrest-backup"]
+    check(f"E8 {name}: the backup unit runs the backup script, not an inline type", bu["sc"]["ExecStart"].endswith("-go-choir-pgbackrest-backup") and "t=incr" not in open("nix/choir-site-pg-replication.nix").read(), bu["sc"]["ExecStart"])
     check(f"E1 {name}: the config unit names a lock path, and PostgreSQL may write the lock directory and the gap latch's directory", any("CHOIR_PGB_LOCK_PATH=" in e for e in cf["sc"]["Environment"]) and any("choir-pgbackrest-lock" in x for x in sv["postgresql"]["sc"].get("ReadWritePaths", [])) and any("/var/lib/choir-pgbackrest" in x for x in sv["postgresql"]["sc"].get("ReadWritePaths", [])), (cf["sc"].get("Environment"), sv["postgresql"]["sc"].get("ReadWritePaths")))
     check(f"E1 {name}: THE PRIMARY'S CHECK RUNS: no condition on its unit (a standby.signal there would silence the alarm)", sv["go-choir-pg-replication-check"]["unitConfig"].get("ConditionPathExists") is None, sv["go-choir-pg-replication-check"]["unitConfig"])
     check(f"E1 {name}: the roles unit follows the password unit", "go-choir-pg-replication-password.service" in sv["go-choir-postgresql-roles"]["after"], sv["go-choir-postgresql-roles"]["after"])
@@ -145,7 +153,7 @@ for name, h in (("home", homeA), ("site", siteA)):
 check("E6 both roles run the same PostgreSQL package", homeA["pgPackage"] == siteA["pgPackage"] == homeB["pgPackage"], (homeA["pgPackage"], siteA["pgPackage"]))
 print("NOTE pgBackRest package in the pinned nixpkgs:", [n for n in homeA["packages"] if "pgbackrest" in n])
 # the scripts' own text: nothing in the repository promotes or holds a credential
-for f in ("scripts/choir-archive-push", "scripts/choir-pg-latency-probe", "scripts/choir-pgbackrest-conf", "scripts/choir-pg-replication-check", "scripts/choir-pg-standby-seed", "scripts/choir-pg-restore-drill", "nix/choir-site-pg-replication.nix"):
+for f in ("scripts/choir-archive-push", "scripts/choir-pg-latency-probe", "scripts/choir-pgbackrest-conf", "scripts/choir-pg-replication-check", "scripts/choir-pg-standby-seed", "scripts/choir-pg-restore-drill", "scripts/choir-pgbackrest-backup", "nix/choir-site-pg-replication.nix"):
     body = "\n".join(l for l in open(f).read().splitlines() if not l.lstrip().startswith("#"))
     check(f"E5 {f}: no promotion command", not re.search(r"pg_ctl[^\n]*promote|pg_promote\(", body.replace("--target-action=promote", "")), f)
     check(f"E4 {f}: no key id shape, repository string or host name", not re.search(r"AKIA[0-9A-Z]{12}|s3:https?://[a-z0-9.-]+\.[a-z]|\.amazonaws\.com", body), f)

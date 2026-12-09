@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# The pgBackRest backup unit's script (nix/choir-site-pg-replication.nix; test: scripts/test-choir-pg-replication.sh).
+# A full backup when the stanza has no full backup yet (an incremental or a differential needs one; the first backup
+# of a stanza must be a full, and the unit does not rely on pgBackRest changing the type itself), on Sundays, and
+# when the archive has a gap (a hole in the archive is covered only by a full backup); an incremental otherwise.
+# A full that has succeeded removes the gap latch it was started after. Anything it cannot read fails the unit.
+#
+# Environment (set by the nix wrapper): CHOIR_PGB (the pgbackrest wrapper), CHOIR_GAP_FILE, and for tests
+# CHOIR_BACKUP_DOW (the day of the week, 1 to 7; default today).
+set -eu
+pgb="${CHOIR_PGB:?}"; gap="${CHOIR_GAP_FILE:?}"; dow="${CHOIR_BACKUP_DOW:-$(date +%u)}"
+marker="$(mktemp)"; trap 'rm -f "$marker"' EXIT
+j="$("$pgb" info --output=json)" || { echo "go-choir-pgbackrest-backup: pgbackrest info failed; no backup type can be chosen" >&2; exit 1; }
+fulls="$(printf '%s' "$j" | jq -r '[.[].backup[]? | select(.type == "full")] | length')" || { echo "go-choir-pgbackrest-backup: pgbackrest info is not JSON this script can read" >&2; exit 1; }
+case "$fulls" in ""|*[!0-9]*) echo "go-choir-pgbackrest-backup: the number of full backups is unreadable ('$fulls')" >&2; exit 1 ;; esac
+t=incr
+[ "$dow" = 7 ] && t=full
+[ "$fulls" = 0 ] && { t=full; echo "go-choir-pgbackrest-backup: the stanza has no full backup; taking a full"; }
+[ -e "$gap" ] && t=full
+"$pgb" --type=$t backup
+if [ "$t" = full ] && [ -e "$gap" ] && [ "$gap" -ot "$marker" ]; then
+  rm -f "$gap"
+  echo "go-choir-pgbackrest-backup: a full backup covers the archive gap; the latch is removed"
+fi

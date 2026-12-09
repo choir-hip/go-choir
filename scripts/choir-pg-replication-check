@@ -4,7 +4,7 @@
 # failed unit where the sweep runs (a home). Every line it prints that begins PG-REPLICATION names one cause.
 # An answer it cannot read is a failure, never health.
 #
-#   primary (home): a standby is streaming; its byte lag and replay lag are inside the bounds; the slot
+#   primary (home): THE standby is streaming (a sender named as the slot, on that active slot; a base backup is not it); its byte lag and replay lag are inside the bounds; the slot
 #     exists and is neither lost nor unreserved; the archiver's last failure is not newer than its last
 #     success and its last success is recent; the newest backup in S3 is recent.
 #   standby (a site): the server is in recovery; the WAL receiver streams; the replay backlog is inside the bound.
@@ -17,8 +17,8 @@ role="${CHOIR_PG_CHECK_ROLE:?role}"
 psqlcmd="${CHOIR_PG_PSQL:-psql -X -At -F | -h /run/postgresql -d postgres}"
 pgb="${CHOIR_PGB:-}"
 lag_bytes="${LAG_MAX_BYTES:-268435456}"; lag_secs="${LAG_MAX_SECONDS:-300}"
-arch_age="${ARCHIVE_MAX_AGE:-3600}"; backup_age="${BACKUP_MAX_AGE:-129600}"; slot="${SLOT:-choir_standby}"; ready_max="${READY_MAX:-64}"
-bad=0
+arch_age="${ARCHIVE_MAX_AGE:-3600}"; backup_age="${BACKUP_MAX_AGE:-129600}"; slot="${SLOT:-choir_standby}"; ready_max="${READY_MAX:-64}"; idle_bytes="${IDLE_BYTES:-65536}"
+bad=0; stale=
 say() { echo "PG-REPLICATION $1"; bad=1; }
 q() { # sql -> global ans; a failed query ends the check (callers: q ... || exit 1; never inside $(...), where exit would only leave the subshell)
   local o; o="$($psqlcmd -c "$1" 2>&1)" || { echo "PG-REPLICATION the query failed ($psqlcmd): ${o:0:200}"; return 1; }
@@ -30,8 +30,11 @@ case "$role" in
 primary)
   q 'SELECT pg_is_in_recovery()' || exit 1; rec="$ans"
   [ "$rec" = f ] || { echo "PG-REPLICATION this server answered '$rec' to pg_is_in_recovery(), not f: not a primary"; exit 1; }
-  q "SELECT state, COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint, 0), COALESCE(extract(epoch FROM replay_lag)::bigint::text,'') FROM pg_stat_replication WHERE state = 'streaming' LIMIT 1" || exit 1; r="$ans"
-  if [ -z "$r" ]; then say "no streaming standby is connected"; else
+  # The standby is asked for by name (application_name, set by primary_conninfo) AND by its slot, which must be active and
+  # held by that very sender: a pg_basebackup walsender (application_name pg_basebackup, streaming WAL on the same slot while
+  # the seed runs, or an operator's base backup later) is not the standby and must not turn this green.
+  q "SELECT r.state, COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), r.replay_lsn)::bigint, 0), COALESCE(extract(epoch FROM r.replay_lag)::bigint::text,'') FROM pg_stat_replication r JOIN pg_replication_slots s ON s.active_pid = r.pid WHERE r.application_name = '$slot' AND s.slot_name = '$slot' AND s.active AND r.state = 'streaming' LIMIT 1" || exit 1; r="$ans"
+  if [ -z "$r" ]; then say "no streaming standby is connected (a sender named $slot on an active slot $slot; a base backup does not count)"; else
     IFS='|' read -r st bytes secs <<<"$r"
     isint "$bytes" || say "the standby's byte lag is unreadable ('$bytes')"
     if isint "$bytes" && [ "$bytes" -gt "$lag_bytes" ]; then say "the standby is $bytes bytes behind (bound $lag_bytes)"; fi
@@ -40,24 +43,38 @@ primary)
       if isint "$secs" && [ "$secs" -gt "$lag_secs" ]; then say "the standby's replay lag is $secs s (bound $lag_secs s)"; fi
     fi
   fi
-  q "SELECT slot_name, wal_status FROM pg_replication_slots WHERE slot_name = '$slot'" || exit 1; s="$ans"
+  q "SELECT slot_name, wal_status, active FROM pg_replication_slots WHERE slot_name = '$slot'" || exit 1; s="$ans"
   if [ -z "$s" ]; then say "replication slot $slot does not exist"; else
-    IFS='|' read -r _ ws <<<"$s"
+    IFS='|' read -r _ ws act <<<"$s"
     case "$ws" in reserved|extended) ;; *) say "replication slot $slot has wal_status '$ws' (reserved or extended wanted)" ;; esac
+    [ "$act" = t ] || say "replication slot $slot is not active (no sender holds it; it retains WAL on this disk up to max_slot_wal_keep_size)"
   fi
   q "SELECT failed_count, COALESCE(extract(epoch FROM now() - last_archived_time)::bigint::text,''), CASE WHEN last_failed_time > last_archived_time OR (last_failed_time IS NOT NULL AND last_archived_time IS NULL) THEN extract(epoch FROM now() - last_failed_time)::bigint::text ELSE '' END FROM pg_stat_archiver" || exit 1; a="$ans"
   IFS='|' read -r _ aage failing <<<"$a"
   if [ -n "$failing" ]; then say "archiving is failing: the last archive attempt failed $failing s ago and no archive has succeeded since"
   elif [ -z "$aage" ]; then say "no WAL segment has ever been archived"
   elif ! isint "$aage"; then say "the archiver's age is unreadable ('$aage')"
-  elif [ "$aage" -gt "$arch_age" ]; then say "the last archived WAL is $aage s old (bound $arch_age s)"; fi
+  elif [ "$aage" -gt "$arch_age" ]; then stale="$aage"; fi
   # A given-up segment (scripts/choir-archive-push): the archive has a hole, the check stays red until a full backup has covered it.
   if [ -n "${GAP_FILE:-}" ] && [ -e "$GAP_FILE" ]; then say "the archive has a GAP ($(tr '\n' ' ' <"$GAP_FILE" | cut -c1-160)): point-in-time restore across it is impossible until a full backup runs and removes $GAP_FILE"; fi
   # WAL waiting to be archived (a segment is .ready until pgBackRest has it): the early warning that comes long before
-  # pg_wal fills home's disk or pgBackRest's queue bound (16 GiB) makes it drop WAL and break point-in-time restore.
+  # pg_wal fills home's disk or the archive backlog bound (1024 segments, 16 GiB; scripts/choir-archive-push) makes it give WAL up and break point-in-time restore.
   q "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready'" || exit 1; ready="$ans"
   if ! isint "$ready"; then say "the archive backlog is unreadable ('$ready')"
   elif [ "$ready" -gt "$ready_max" ]; then say "$ready WAL segments are waiting to be archived (bound $ready_max): pg_wal is growing; is the pgBackRest config rendered and S3 reachable?"; fi
+  # An old last-archive time is a failure only if there is WAL that should have been archived: archive_timeout switches
+  # a segment only when WAL was written since the last switch, so an idle primary legitimately goes quiet for hours.
+  # Judged by a segment waiting (.ready), or by more than IDLE_BYTES written into the current segment (a fresh segment
+  # holds only its header and bookkeeping records). A broken archive that attempts nothing at all is not caught here;
+  # a failing one is (the failed-attempt line above), and so is any backlog.
+  if [ -n "$stale" ]; then
+    if isint "$ready" && [ "$ready" -gt 0 ]; then say "the last archived WAL is $stale s old (bound $arch_age s) and $ready segments are waiting"
+    else
+      q "SELECT file_offset FROM pg_walfile_name_offset(pg_current_wal_lsn())" || exit 1; off="$ans"
+      if ! isint "$off"; then say "the current WAL segment offset is unreadable ('$off'); the last archived WAL is $stale s old"
+      elif [ "$off" -gt "$idle_bytes" ]; then say "the last archived WAL is $stale s old (bound $arch_age s) and $off bytes of WAL sit in the current segment: archive_timeout has not switched it"; fi
+    fi
+  fi
   [ -n "$pgb" ] || { echo "PG-REPLICATION CHOIR_PGB is not set"; exit 1; }
   j="$($pgb info --output=json 2>&1)" || { echo "PG-REPLICATION pgbackrest info failed: ${j:0:200}"; exit 1; }
   stop="$(printf '%s' "$j" | jq -r '[.[].backup[]?.timestamp.stop] | max // empty' 2>&1)" || { echo "PG-REPLICATION pgbackrest info is not JSON this check can read"; exit 1; }
