@@ -37,6 +37,11 @@ import (
 // Mover.BindInPlace, which starts nothing, at the next look and every look after
 // until it takes.
 //
+// A computer under a maintenance hold (Held; an operator's or the crash-loop
+// bound's) is not refreshed and not restarted, and is not counted toward the
+// bound or the alarm. A bind is still done (see Tick). The operator's own acts
+// (Mover.RefreshInPlace, RestartInPlace) never read the hold.
+//
 // A computer the site was told to stop is not revived and is not an alarm:
 // every instructed stop leaves a stop floor on the site, the site's status
 // reports it, and a computer down at or below its floor is left alone (the
@@ -54,6 +59,7 @@ type SiteWatcher struct {
 	ActTimeout  time.Duration // one restart in place, start to bound address (default 15 minutes)
 	MaxRestarts int           // restarts of one computer inside Window (default 3)
 	Window      time.Duration // default one hour
+	Held        func(computerID string) bool // home's maintenance hold; nil: nothing is held
 
 	mu       sync.Mutex
 	seenDown map[string]int64       // computer -> placement epoch it was proven down at on the last tick
@@ -63,6 +69,7 @@ type SiteWatcher struct {
 	homeErr  string                 // the last error reading home, logged once
 	bindErr  map[string]string      // computer -> the last refused bind, logged once for each message
 	waiting  map[string]string      // computer -> the release its refresh was last logged as waiting for (busy)
+	heldSaid map[string]bool         // computer -> a hold was logged for it and has not lifted
 	gaveUp   map[string]*SiteUnsure // computer -> proven down, and the watcher has stopped restarting it (the cap)
 	unsure   map[string]*SiteUnsure // computer -> consecutive looks at which the site neither said up nor proved down
 
@@ -202,6 +209,9 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 	if w.gaveUp == nil {
 		w.gaveUp = map[string]*SiteUnsure{}
 	}
+	if w.heldSaid == nil {
+		w.heldSaid = map[string]bool{}
+	}
 	defer w.publishUnsure()
 	if m.Ready != nil && m.Ready() != nil {
 		// Home cannot act on a placement now; what was seen before is stale.
@@ -287,6 +297,14 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			if a, ok := w.bind(ctx, p, c, st, actTimeout); ok {
 				acts = append(acts, a)
 			}
+			// A maintenance hold stops what home does on its own: a refresh
+			// stops a computer and boots it again. The bind above is not that:
+			// it starts nothing, and a running computer with no address bound
+			// is unreachable, so the hold does not block it.
+			if w.held(p) {
+				acts = append(acts, SiteWatchAct{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch, Act: "held"})
+				continue
+			}
 			if a, ok := w.refresh(ctx, p, st, actTimeout); ok {
 				acts = append(acts, a)
 			}
@@ -304,6 +322,15 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 				acts = append(acts, act)
 				m.logf("site watch: %s is down on %s by instruction (stopped at placement epoch %d, placed at %d): left alone", p.ComputerID, p.SiteID, st.StoppedAt, p.Epoch)
 			}
+			continue
+		}
+		if w.held(p) {
+			// Not restarted, and nothing is counted: a hold is not a crash loop
+			// and not an alarm. Two fresh looks are needed once it lifts.
+			delete(w.seenDown, p.ComputerID)
+			delete(w.gaveUp, p.ComputerID)
+			act.Act = "held"
+			acts = append(acts, act)
 			continue
 		}
 		if at, ok := w.seenDown[p.ComputerID]; !ok || at != p.Epoch {
@@ -366,6 +393,11 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			delete(w.seenDown, id)
 		}
 	}
+	for id := range w.heldSaid {
+		if !watched[id] {
+			delete(w.heldSaid, id)
+		}
+	}
 	for id := range w.tried {
 		if !watched[id] {
 			delete(w.tried, id)
@@ -402,6 +434,22 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		}
 	}
 	return acts
+}
+
+// held reports whether home holds the computer under a maintenance hold, and
+// says so once for each hold. A skip for a hold writes nothing the watcher
+// remembers (not tried, not a restart, not a sighting), so the first look after
+// the hold lifts acts as it would have.
+func (w *SiteWatcher) held(p placement.Placement) bool {
+	if w.Held == nil || !w.Held(p.ComputerID) {
+		delete(w.heldSaid, p.ComputerID)
+		return false
+	}
+	if !w.heldSaid[p.ComputerID] {
+		w.heldSaid[p.ComputerID] = true
+		w.Mover.logf("site watch: %s on %s is under a maintenance hold: not refreshed or restarted until it lifts", p.ComputerID, p.SiteID)
+	}
+	return true
 }
 
 // bind gives a running computer its address when home holds none for it: the
@@ -523,4 +571,15 @@ func (w *SiteWatcher) refresh(ctx context.Context, p placement.Placement, st End
 		m.logf("<3>site watch: the refresh in place of %s on %s to release %s failed: %v", p.ComputerID, p.SiteID, target, err)
 	}
 	return act, true
+}
+
+// RegistryHeld is the SiteWatcher's Held: whether home's registry holds the
+// computer under a maintenance hold, an operator's or the crash-loop bound's
+// (both are one durable HoldStatus). An unknown computer is not held.
+func RegistryHeld(r *OwnershipRegistry) func(computerID string) bool {
+	return func(computerID string) bool {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		return r.byComputerIDLocked(computerID).IsHeld()
+	}
 }

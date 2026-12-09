@@ -18,9 +18,13 @@ import (
 // times inside crashLoopWindow until an owner start.
 //
 // The hold is the existing durable maintenance hold with HeldBy
-// CrashLoopHeldBy: every automatic lifecycle path already refuses a held
-// computer (resolve, recover, refresh, rescue, the always-on and platform
-// warms), so the bound needs no second set of refusals. An owner start clears
+// CrashLoopHeldBy: every automatic lifecycle path refuses a held computer
+// (resolve, recover, refresh, rescue, the always-on and platform warms, and
+// home's site watch for a computer placed on a site: SiteWatcher.Held), so the
+// bound needs no second set of refusals. The crash records are written only
+// for a guest on home's own host; a computer on a site is restarted by the
+// watch, which has its own bound (MaxRestarts), and an operator's hold is the
+// one that reaches it. An owner start clears
 // the history and only a hold this file set; an operator's maintenance hold is
 // never cleared by it.
 

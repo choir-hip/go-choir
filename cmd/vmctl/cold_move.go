@@ -68,7 +68,7 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 	// The watch over computers placed on other sites: one that dies there is
 	// restarted in place (vmctl.SiteWatcher). It runs for the life of this
 	// process and does nothing while no computer is placed on a site.
-	watcher := &vmctl.SiteWatcher{Mover: mover}
+	watcher := &vmctl.SiteWatcher{Mover: mover, Held: vmctl.RegistryHeld(registry)}
 	h.SetSiteWatcher(watcher) // /health counts the computers it cannot settle; an alert unit reads it
 	go watcher.Run(context.Background())
 }

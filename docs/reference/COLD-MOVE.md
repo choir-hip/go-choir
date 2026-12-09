@@ -501,7 +501,12 @@ Home also does this by itself: once a minute it asks each site about every
 computer simply placed there, and one the site proves down on two looks in a
 row is restarted in place (`internal/vmctl/site_watch.go`). It does nothing
 for a marked or moving row, when the site does not answer or cannot say, or
-for a computer the site was told to stop (the site reports its stop floor).
+for a computer the site was told to stop (the site reports its stop floor),
+or for a computer under home's maintenance hold (`POST /internal/vmctl/hold`, or
+the crash-loop hold): it is neither restarted nor refreshed, nothing is counted
+toward the three restarts or `SITE-COMPUTER-DOWN`, and the watch says so once.
+A bind of a running, unbound held computer still happens (it starts nothing).
+The operator's own refresh and restart ignore the hold.
 After three restarts of one computer in an hour it stops for that computer
 and logs `SITE-COMPUTER-DOWN` each minute; the operator's call above still
 works.
