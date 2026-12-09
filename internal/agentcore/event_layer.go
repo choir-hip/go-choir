@@ -2,8 +2,6 @@ package agentcore
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -13,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/eventid"
 	"github.com/yusefmosiah/go-choir/internal/jevbudget"
 	"github.com/yusefmosiah/go-choir/internal/jevrecord"
 	"github.com/yusefmosiah/go-choir/internal/outlet"
@@ -294,8 +293,7 @@ func (rt *Runtime) eventSummary(ctx context.Context, ownerID, computerID, eventI
 // eventID is a minted event's identity: its opening capture, so a retried
 // mint is the same event.
 func eventID(computerID, openingCaptureID string) string {
-	sum := sha256.Sum256([]byte(computerID + "\x00" + openingCaptureID))
-	return "ev-" + hex.EncodeToString(sum[:10])
+	return eventid.ID(computerID, openingCaptureID)
 }
 
 var wireTag = regexp.MustCompile(`(?i)\((reuters|ap|afp|bloomberg|dpa|upi|ansa|efe|xinhua|kyodo|yonhap|pti|ians|tass|anadolu)\)|^\s*(reuters|afp|ap)\s+[-—–]`)

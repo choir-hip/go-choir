@@ -71,6 +71,9 @@ var (
 	// can cause, not limits on any model call).
 	graphNeighboursMaxBytes  = 16 << 20
 	graphNeighboursMaxEvents = 5000
+	// graphNeighboursGroup is how many asked ids attachGraphEvents resolves
+	// per round of store reads before it checks the caps again.
+	graphNeighboursGroup = 100
 )
 
 func graphHook(op string) error {
@@ -181,7 +184,10 @@ func graphCaptureEligible(obj objectgraph.Object) bool {
 func runeLen(s string) int { return utf8.RuneCountInString(s) }
 
 // idOwner is the owner a canonical id names, read from the id alone (so a
-// foreign id is refused without any lookup and no existence oracle exists).
+// foreign id is refused without any lookup). That means no existence oracle
+// ACROSS owners; within one owner a guest can tell a present capture of
+// another computer (refused) from an absent one (pending): accepted, the same
+// principal already sees those captures through the owner scope.
 func idOwner(id string) (objectgraph.ObjectKind, string, bool) {
 	kind, owner, _, err := objectgraph.ParseCanonicalID(id)
 	return kind, owner, err == nil
@@ -504,7 +510,12 @@ func (h *ObjectGraphHandler) exportOneEvent(ctx context.Context, og *ObjectGraph
 	return graphSameEvent(got, e, computer), nil
 }
 
-// graphSameEvent compares an event row that exists with the item: the stored
+// graphSameEvent compares an event row that exists with the item. Through the
+// route "refused:opener_changed" cannot happen: another opener fails the id
+// formula first, and the minting computer is in the formula too. The check
+// keeps the guarantee on the stored row (opener and minter written once, never
+// rewritten) against a row made another way; a test reaches it by hand. It
+// compares: the stored
 // opener and minting computer are written once and never rewritten, so an item
 // that disagrees with them is refused and the row is left as it is.
 func graphSameEvent(existing objectgraph.Object, e GraphEventExport, computer string) string {
@@ -624,6 +635,8 @@ func (h *ObjectGraphHandler) HandleGraphEventsRead(w http.ResponseWriter, r *htt
 		writeJSON(w, http.StatusForbidden, apiError{Error: err.Error()})
 		return
 	}
+	// A repeated id is one id: dedupe before the limit counts them.
+	req.CaptureIDs, req.EventIDs = uniqueIDs(req.CaptureIDs), uniqueIDs(req.EventIDs)
 	if len(req.CaptureIDs)+len(req.EventIDs) > graphMaxReadIDs {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: fmt.Sprintf("at most %d ids a request", graphMaxReadIDs)})
 		return
@@ -749,101 +762,127 @@ func (h *ObjectGraphHandler) attachGraphEvents(ctx context.Context, owner string
 	if og == nil {
 		return errors.New("graph events unavailable")
 	}
-	seen := map[string]bool{}
-	var neighbourIDs []string
-	for _, list := range res.Neighbours {
-		for _, n := range list {
-			if !seen[n.CaptureID] {
-				seen[n.CaptureID] = true
-				neighbourIDs = append(neighbourIDs, n.CaptureID)
+	// Asked ids are resolved in groups, in request order, and the reads stop at
+	// the cut: a request that the caps will cut at its first ids costs the
+	// reads of those ids, not of every candidate it named (5,000 ids at limit
+	// 50 would be 250,000).
+	group := graphNeighboursGroup
+	if group <= 0 {
+		group = 100
+	}
+	eventOf := map[string]string{}            // neighbour capture id -> event object id
+	fetchedNeighbour := map[string]bool{}     //
+	summary := map[string]GraphEventSummary{} // by event object id, valid events only
+	fetchedEvent := map[string]bool{}
+	resolve := func(ids []string) error {
+		var fresh []string
+		for _, id := range ids {
+			for _, n := range res.Neighbours[id] {
+				if !fetchedNeighbour[n.CaptureID] {
+					fetchedNeighbour[n.CaptureID] = true
+					fresh = append(fresh, n.CaptureID)
+				}
 			}
 		}
-	}
-	edges, err := og.ListEdgesFromAnyChecked(ctx, neighbourIDs, edgeInEvent)
-	if err != nil {
-		return err
-	}
-	eventOf := map[string]string{}
-	var evObjIDs []string
-	seenEv := map[string]bool{}
-	for _, e := range edges {
-		if _, dup := eventOf[e.FromID]; dup {
-			continue
+		edges, err := og.ListEdgesFromAnyChecked(ctx, fresh, edgeInEvent)
+		if err != nil {
+			return err
 		}
-		eventOf[e.FromID] = e.ToID
-		if !seenEv[e.ToID] {
-			seenEv[e.ToID] = true
-			evObjIDs = append(evObjIDs, e.ToID)
+		var evIDs []string
+		for _, e := range edges {
+			if _, dup := eventOf[e.FromID]; dup {
+				continue
+			}
+			eventOf[e.FromID] = e.ToID
+			if !fetchedEvent[e.ToID] {
+				fetchedEvent[e.ToID] = true
+				evIDs = append(evIDs, e.ToID)
+			}
 		}
-	}
-	evObjs, err := og.GetObjects(ctx, evObjIDs)
-	if err != nil {
-		return err
-	}
-	var valid []string
-	for _, id := range evObjIDs {
-		if o, ok := evObjs[id]; ok && o.ObjectKind == ogKindEventProjection && o.OwnerID == owner && !o.Tombstone {
-			valid = append(valid, id)
+		evObjs, err := og.GetObjects(ctx, evIDs)
+		if err != nil {
+			return err
 		}
-	}
-	members, err := og.eventMembers(ctx, valid)
-	if err != nil {
-		return err
-	}
-	summary := map[string]GraphEventSummary{} // by event object id
-	for _, id := range valid {
-		m := decodeMeta(evObjs[id].Metadata)
-		s := GraphEventSummary{EventID: metaString(m, "event_id"), Headline: metaString(m, "headline"), FirstSeen: metaString(m, "first_seen"), Members: members[id].count}
-		if t := members[id].last; !t.IsZero() {
-			s.LastSeen = t.UTC().Format(time.RFC3339Nano)
+		var valid []string
+		for _, id := range evIDs {
+			// An edge can name any object: only this owner's live events count.
+			if o, ok := evObjs[id]; ok && o.ObjectKind == ogKindEventProjection && o.OwnerID == owner && !o.Tombstone {
+				valid = append(valid, id)
+			}
 		}
-		summary[id] = s
+		members, err := og.eventMembers(ctx, valid)
+		if err != nil {
+			return err
+		}
+		for _, id := range valid {
+			m := decodeMeta(evObjs[id].Metadata)
+			s := GraphEventSummary{EventID: metaString(m, "event_id"), Headline: metaString(m, "headline"), FirstSeen: metaString(m, "first_seen"), Members: members[id].count}
+			if t := members[id].last; !t.IsZero() {
+				s.LastSeen = t.UTC().Format(time.RFC3339Nano)
+			}
+			summary[id] = s
+		}
+		return nil
 	}
 
 	out := map[string][]CaptureNeighbour{}
 	events := map[string]GraphEventSummary{}
 	bytesUsed := 0
 	cut := false
-	for _, id := range asked {
-		list, ok := res.Neighbours[id]
-		if !ok {
-			continue
-		}
+	for start := 0; start < len(asked); start += group {
+		chunk := asked[start:min(start+group, len(asked))]
 		if cut {
-			res.IncompleteIDs = append(res.IncompleteIDs, id)
+			for _, id := range chunk {
+				if _, ok := res.Neighbours[id]; ok {
+					res.IncompleteIDs = append(res.IncompleteIDs, id)
+				}
+			}
 			continue
 		}
-		next := make([]CaptureNeighbour, len(list))
-		copy(next, list)
-		newEvents := map[string]GraphEventSummary{}
-		for i := range next {
-			if oid, ok := eventOf[next[i].CaptureID]; ok {
-				if s, ok := summary[oid]; ok {
-					next[i].EventID = s.EventID
-					if _, have := events[s.EventID]; !have {
-						newEvents[s.EventID] = s
+		if err := resolve(chunk); err != nil {
+			return err
+		}
+		for _, id := range chunk {
+			list, ok := res.Neighbours[id]
+			if !ok {
+				continue
+			}
+			if cut {
+				res.IncompleteIDs = append(res.IncompleteIDs, id)
+				continue
+			}
+			next := make([]CaptureNeighbour, len(list))
+			copy(next, list)
+			newEvents := map[string]GraphEventSummary{}
+			for i := range next {
+				if oid, ok := eventOf[next[i].CaptureID]; ok {
+					if s, ok := summary[oid]; ok {
+						next[i].EventID = s.EventID
+						if _, have := events[s.EventID]; !have {
+							newEvents[s.EventID] = s
+						}
 					}
 				}
 			}
-		}
-		size := 0
-		if raw, err := json.Marshal(next); err == nil {
-			size += len(raw) + len(id) + 8
-		}
-		for _, s := range newEvents {
-			if raw, err := json.Marshal(s); err == nil {
-				size += len(raw) + len(s.EventID) + 8
+			size := 0
+			if raw, err := json.Marshal(next); err == nil {
+				size += len(raw) + len(id) + 8
 			}
-		}
-		if len(events)+len(newEvents) > graphNeighboursMaxEvents || bytesUsed+size > graphNeighboursMaxBytes {
-			cut = true
-			res.IncompleteIDs = append(res.IncompleteIDs, id)
-			continue
-		}
-		bytesUsed += size
-		out[id] = next
-		for k, s := range newEvents {
-			events[k] = s
+			for _, s := range newEvents {
+				if raw, err := json.Marshal(s); err == nil {
+					size += len(raw) + len(s.EventID) + 8
+				}
+			}
+			if len(events)+len(newEvents) > graphNeighboursMaxEvents || bytesUsed+size > graphNeighboursMaxBytes {
+				cut = true
+				res.IncompleteIDs = append(res.IncompleteIDs, id)
+				continue
+			}
+			bytesUsed += size
+			out[id] = next
+			for k, s := range newEvents {
+				events[k] = s
+			}
 		}
 	}
 	res.Neighbours = out
@@ -855,7 +894,12 @@ func (h *ObjectGraphHandler) attachGraphEvents(ctx context.Context, owner string
 
 // ---- purge -----------------------------------------------------------------
 
-// purgeGraphEvents removes an owner's graph event rows, in this order, so that
+// purgeGraphEvents removes an owner's graph event rows. Its limits, all of
+// them: edges are found from the claims only, so an edge whose claim is gone is
+// not removed by a re-run; an export that arrives after the claim list is made
+// is not seen (its claim, edge and event can remain); it is safe only while the
+// owner's computers are stopped, which the account-delete flow does at the
+// request (design section 8, F82 pins the race). The rows go in this order: in this order, so that
 // a crash at any point leaves the claims listable and a rerun completes:
 // (1) list the owner's claims in pages, (2) delete the in_event edges leaving
 // the claims' captures, (3) delete the claims, (4) delete the events LAST.
