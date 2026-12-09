@@ -6,6 +6,21 @@ The owner, 2026-12-08: "we should be using service vms on nodes a and b to offlo
 
 **Trust model.** Submitters are the owner and the owner's agents (one operator roster) and trust each other; a job's *code* is unreviewed lane code and is the adversary. A builder result is **advisory**: never landing evidence; landing still reads lane CI.
 
+## 0. Estimate, and the three-day version
+
+**Estimate as written** (builder-days, one builder each, review rounds included): BV2 3 (a new database, corpusd routes and ticker, two scopes, five CLI commands, the proof script, two seats); BV3 4 to 5 (runner, job unit and polkit rule, image with a writable nix store, overlay caches, per-service weights, the declaration, W1 to W3 landed first); BV4 1 to 2. About 9 days: more than a week.
+
+**The three-day version** is the smallest builder a Mac agent can use (BV2 about 1.5 days, BV3 about 1.5, BV4's drills cut to two):
+
+- One builder, one job at a time. Submit names a commit already pushed to `lane/<branch>` (lanes are pushed for CI anyway); no bundle.
+- The lease and the corpusd ticker stay (they are the only writer of `lost` and `timed_out`); no other sweep.
+- No streaming: the runner posts the whole log once with the result (64 MiB bound, else its last 64 MiB); `--follow` polls the state and prints the log at the end.
+- Per job: the transient unit with a fresh uid, private `/tmp`, cgroup kill, a wiped workspace. No shared Go caches (each job builds cold); the nix store is kept, since jobs write it only through the daemon as untrusted users.
+- CPU weight: the owner's pick in Q5. Option A needs no code; B or C adds a per-service `cpu.weight` to BV3 (about half a day, inside the three).
+- Deferred: bundles and unpushed lanes, live logs, cache overlays, per-service `io.weight`, the other drills, a second builder.
+
+Red surfaces it still touches: auth (two scopes and their proxy tables), corpusd (the `jobs` database), the Node A service declaration and its secrets disk. Safety cost: cold Go builds make each job slower, not less safe; until per-service weights land, the builder competes for CPU as one more computer would (option A), bounded at 5 cores by `cpu.max`; only the key and reach drills are run before use.
+
 ## 1. The job queue
 
 **Custodian: corpusd, in a database of its own, `jobs`** (*new*), with corpusd its only reader and writer. Not `graph`: the podcast queue is stored as object-graph objects (`internal/platform/podcast.go:37-39`), and build jobs are not published objects. Not vmctl's `control`: it holds placements and the epoch fence. Desk custody (`docs/choir-doctrine.md:414`, I26) governs data inside a computer; a build job belongs to none, so its custodian is a host service.
@@ -45,7 +60,7 @@ The key holds one scope, **`service:builder`**, on the operator account. Both ne
 
 ## 5. Sizing and Node A safety
 
-Node A: 12 cores, 31 GiB (`docs/design/multi-host-2026-12-02.md:90`). The builder: 4 vCPU, 8192 MiB, a 96 GiB data disk (fixed-size image), `GATES_JOBS=4`; the runner runs `nix-collect-garbage` between jobs when the disk's free space falls under 20 GiB. Reused from every service: the jailer, `cpu.max` at vCPUs plus 1 (5 cores at most), `memory.high` at memory plus 1 GiB, swap 0, VMM `oom_score_adj` 900 against a computer's 500 (`internal/vmmanager/service_launch.go:51`). *New*: a per-service `cpu.weight` and `io.weight` of 25 (today one global `VMCTL_JAILER_CPU_WEIGHT`, `internal/vmmanager/config.go:273`), with a test. The 4:1 holds only between siblings under the jailer's cgroup parent; computers launched without the jailer are not its siblings, and BV4 reads the tree. `serviceBudget` rises to cover builder and podcast worker; `minFreeMemMiB` 4096 and `minFreeDiskGiB` 20 refuse a start that would cross them.
+Node A: 12 cores, 31 GiB (`docs/design/multi-host-2026-12-02.md:90`). The builder: 4 vCPU, 8192 MiB, a 96 GiB data disk (fixed-size image), `GATES_JOBS=4`; the runner runs `nix-collect-garbage` between jobs when the disk's free space falls under 20 GiB. Reused from every service: the jailer, `cpu.max` at vCPUs plus 1 (5 cores at most), `memory.high` at memory plus 1 GiB, swap 0, VMM `oom_score_adj` 900 against a computer's 500 (`internal/vmmanager/service_launch.go:51`). *New*: a per-service `cpu.weight` and `io.weight`, the value the owner's choice (Q5; today one global `VMCTL_JAILER_CPU_WEIGHT`, `internal/vmmanager/config.go:273`), with a test. Any ratio holds only between siblings under the jailer's cgroup parent; computers launched without the jailer are not its siblings, and BV4 reads the tree. `serviceBudget` rises to cover builder and podcast worker; `minFreeMemMiB` 4096 and `minFreeDiskGiB` 20 refuse a start that would cross them.
 
 ## 6. Reuse and new
 
@@ -63,12 +78,20 @@ Each red station needs a claim in `docs/calibration/claims/`, a `docs/changes/` 
 
 ## 8. Owner questions, each with a default
 
-- **Q1** Queue in corpusd's own `jobs` database. Default: yes.
-- **Q2** A second builder on Node B. Default: no for now; claim already serves two.
-- **Q3** Bounds: 16 MiB bundle, 64 MiB log, 20 GiB store, 6 h deadline, 14 days. Default: these.
-- **Q4** Uncommitted changes in a submit. Default: no.
-- **Q5** `cpu.weight` 25 for every service, the podcast worker too. Default: yes, measured in BV4.
-- **Q6** A per-job builder token in place of one key. Default: no until a key is seen misused.
+- **Q1** Queue in corpusd's own `jobs` database. Default stands (interface, 2026-12-09).
+- **Q2** A second builder on Node B. No for now. Default stands (interface, 2026-12-09).
+- **Q3** Bounds: 16 MiB bundle, 64 MiB log, 20 GiB store, 6 h deadline, 14 days. Default stands (interface, 2026-12-09).
+- **Q4** Uncommitted changes in a submit: no. Default stands (interface, 2026-12-09).
+- **Q6** A per-job builder token in place of one key: no until a key is seen misused. Default stands (interface, 2026-12-09).
+- **Q5, the owner's choice: how much CPU a service gets when Node A is busy.** It bounds how fast builds and transcription run. When Node A is not contended every option gives the builder its full 4 vCPU (5 cores with `cpu.max`) and the podcast worker its 2; weight decides shares only when demand passes Node A's 12 cores. Shares below are arithmetic for an example of five busy computers at weight 100 each and the builder busy, not measurements:
+
+  | Option | Service weight | Builder's share under full contention | A job's time then | Each busy computer's share |
+  |---|---|---|---|---|
+  | A | 100, as a computer (no new code) | 1/6 of 12 cores, about 2 cores | about 2 times its uncontended time | 1/6 (1/5 without the builder) |
+  | B | 50 | 50/550, about 1.1 cores | about 4 times | about 1/5.5 |
+  | C | 25 | 25/525, about 0.6 cores | about 7 times | about 1/5.25, nearly as if no builder ran |
+
+  Lean: C protects people's computers and keeps builds fast whenever Node A is idle, which today is most of the time; A is what the three-day version ships with no new code. No default is taken.
 
 ## 9. Review dispositions (seat 1 Sonnet, seat 2 DeepSeek, on e45167bf6)
 
