@@ -2,6 +2,8 @@
 
 package types
 
+import "time"
+
 // Paper contract, cluster C2 (ForecastCore): the proposed T4 record bodies as
 // real Go values. Nothing here is wired; with the tag off none of it exists.
 // Every name carries the PaperC2 prefix so another cluster's file in this
@@ -132,4 +134,21 @@ func PaperC2DelegationOutcome(answer CommitmentRecord) (outcome string, ok bool)
 		return "yes", true
 	}
 	return "no", true // deadline, cancelled, expired_in_queue, run_*, interrupted_by_restart, ...
+}
+
+// PaperC2DelegationSettle is the derivation DESIGN-FIX 3 asks for: the host's
+// settle outcome for one delegation from its answers and the horizon. An
+// answer settles yes or no through PaperC2DelegationOutcome; with no answer
+// the outcome is "expired" once now has reached the horizon, and ok is false
+// before it. Expired carries no probability, so it is never a surprise.
+func PaperC2DelegationSettle(answers []CommitmentRecord, horizon, now time.Time) (outcome string, ok bool) {
+	for _, a := range answers {
+		if o, answered := PaperC2DelegationOutcome(a); answered {
+			return o, true
+		}
+	}
+	if !now.Before(horizon) {
+		return "expired", true
+	}
+	return "", false
 }

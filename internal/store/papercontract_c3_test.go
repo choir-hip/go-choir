@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -75,6 +76,19 @@ func TestPaperContractC3CastToStoryNewFromTreeDesk(t *testing.T) {
 	if _, has := traj.SubjectRefs["parent"]; has {
 		t.Fatalf("subject refs %+v already carry a parent", traj.SubjectRefs)
 	}
+	// Inert as to the tree: the command wrote exactly one commitment record
+	// (the cast), none for a collision, a child forecast or a route.
+	all, err := s.ListCommitmentRecords(context.Background(), storyOwner, storyComputer, "", 100)
+	if err != nil || len(all) != 1 || all[0].RecordID != rec.RecordID {
+		t.Fatalf("records after the open = %d (%v), want only the cast", len(all), err)
+	}
+	// CHANGED-FACT: Body is not read by nothing. Directive.Body has generic
+	// readers (agentcore/desk_cast_judge.go:395-397 uses it as the objective
+	// when Objective is empty). The cast here sets Objective, so the OpenSpec
+	// JSON is not the objective the judge would score.
+	if stored[0].Directive.Objective == "" || stored[0].Directive.Objective == stored[0].Directive.Body {
+		t.Fatalf("objective %q must be set apart from the OpenSpec body", stored[0].Directive.Objective)
+	}
 }
 
 // A cast to beat:new is not intercepted: the planner matches only
@@ -109,8 +123,8 @@ func TestPaperContractC3NewSubtypesAreRefused(t *testing.T) {
 			t.Fatalf("%s is already a valid subtype", c.subtype)
 		}
 		msg := c3Refusal(t, s, "c3-sub-"+c.subtype, rec)
-		if !strings.Contains(msg, "requires a valid subtype") {
-			t.Fatalf("%s refusal = %q", c.subtype, msg)
+		if want := "inbox: directive record c3-" + c.subtype + " requires a valid subtype: inbox record refused"; msg != want {
+			t.Fatalf("%s refusal = %q, want %q", c.subtype, msg, want)
 		}
 	}
 }
@@ -158,14 +172,49 @@ func TestPaperContractC3RoutesDroppedByTodaysStruct(t *testing.T) {
 	if strings.Contains(c3JSON(t, old), "routes") {
 		t.Fatal("today's struct kept routes")
 	}
-	// The same holds for the typed field a new body would need on the record.
-	var rec types.CommitmentRecord
-	raw := `{"record_id":"x","open":{"slug":"tech-ai"}}`
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+	// The store's rewrite: a feed through the planner loads the capture's
+	// index object with today's struct and writes it back. Seed the object with
+	// the proposed Routes on disk, then let a second feed rewrite it.
+	s := openTestStore(t)
+	ctx := context.Background()
+	feed := func(id, to string) types.CommitmentRecord {
+		rec := inboxRecord(id, storyManagement(), to)
+		rec.Kind = types.CommitmentKindDirective
+		rec.Directive = &types.CommitmentDirective{Subtype: types.CommitmentDirectiveFeed, Body: "routed"}
+		rec.Disposition = &types.CommitmentDisposition{Kind: types.DispositionFeed, Captures: []string{"cap-1"}}
+		return rec
+	}
+	mustCommitInbox(t, s, "c3-routes-m1", nil, feed("c3-routes-m1", "texture:s1"))
+	prior, err := s.lifecycleGetObject(ctx, ogKindCaptureDisposition, storyOwner, storyComputer, "cap-1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(c3JSON(t, rec), `"open"`) {
-		t.Fatal("CommitmentRecord already has an open field")
+	var disp types.CaptureDisposition
+	if err := json.Unmarshal(prior.Body, &disp); err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(prior.Metadata, &meta); err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := lifecycleObject(ogKindCaptureDisposition, storyOwner, storyComputer, "cap-1",
+		types.CaptureDispositionWithRoutes{CaptureDisposition: disp, Routes: proposed.Routes}, meta, prior.CreatedAt, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ogStore.PutBatchConditional(ctx, []objectgraph.ObjectCondition{{CanonicalID: prior.CanonicalID, Exists: true, ExpectedContentHash: prior.ContentHash}}, objectgraph.Batch{Objects: []objectgraph.Object{seeded}}); err != nil {
+		t.Fatalf("seed routes: %v", err)
+	}
+	if got, _ := s.lifecycleGetObject(ctx, ogKindCaptureDisposition, storyOwner, storyComputer, "cap-1"); !strings.Contains(string(got.Body), `"routes":`) {
+		t.Fatalf("positive control: seeded body lacks routes: %s", got.Body)
+	}
+	mustCommitInbox(t, s, "c3-routes-m2", nil, feed("c3-routes-m2", "texture:s2"))
+	after, err := s.lifecycleGetObject(ctx, ogKindCaptureDisposition, storyOwner, storyComputer, "cap-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after.Body), `"routes":`) || !strings.Contains(string(after.Body), "texture:s2") {
+		t.Fatalf("store rewrite kept routes or did not rewrite: %s", after.Body)
 	}
 }
 
@@ -184,7 +233,10 @@ func TestPaperContractC3RetireWithForecast(t *testing.T) {
 	retire := inboxRecord("c3-retire", "beat:world", "texture:s1")
 	retire.Kind = types.CommitmentKindDirective
 	retire.Directive = &types.CommitmentDirective{Subtype: "retire", Body: `{"why":"quiet"}`, TargetRef: "texture:s1"}
-	c3Refusal(t, s, "c3-retire-cmd", retire, forecast("c3-retire-fc"))
+	msg := c3Refusal(t, s, "c3-retire-cmd", retire, forecast("c3-retire-fc"))
+	if want := "inbox: directive record c3-retire requires a valid subtype: inbox record refused"; msg != want {
+		t.Fatalf("combined retire+forecast refusal = %q, want %q", msg, want)
+	}
 	if head, _ := s.InboxHead(ctx, storyOwner, storyComputer, "ledger:beat:world"); head != 0 {
 		t.Fatalf("refused command left %d records in the ledger", head)
 	}
@@ -281,11 +333,20 @@ func TestPaperContractC3ArchiveIsNotAnInboxCommand(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 	before, _ := s.InboxHead(ctx, storyOwner, storyComputer, story)
+	recordsBefore, err := s.ListCommitmentRecords(ctx, storyOwner, storyComputer, "", 1000)
+	if err != nil || len(recordsBefore) != 1 {
+		t.Fatalf("records before the archive = %d, %v; want the opening cast only", len(recordsBefore), err)
+	}
 	if _, err := s.ArchiveTextureDocumentAuthority(ctx, docID, storyOwner, storyComputer); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 	if after, _ := s.InboxHead(ctx, storyOwner, storyComputer, story); after != before {
 		t.Fatalf("archive changed the story inbox head %d -> %d", before, after)
+	}
+	// All inboxes, not just the story's: no commitment record was written.
+	recordsAfter, err := s.ListCommitmentRecords(ctx, storyOwner, storyComputer, "", 1000)
+	if err != nil || len(recordsAfter) != len(recordsBefore) {
+		t.Fatalf("archive wrote commitment records: %d -> %d, %v", len(recordsBefore), len(recordsAfter), err)
 	}
 	obj, err := s.lifecycleGetObject(ctx, ogKindTexDoc, storyOwner, storyComputer, docID)
 	if err != nil {
@@ -314,5 +375,9 @@ func TestPaperContractC3OpeningIDs(t *testing.T) {
 	if d1 != d1b || t1 != t1b || s1 != s1b || d1 == d2 {
 		t.Fatal("opening ids are not a pure function of (owner, computer, command, record)")
 	}
-	t.Logf("route id form would be route:%s:<collision id>, child forecast child:%s", d1, d1)
+	// The ids are pure, so a route id form derived from them is too; no planner
+	// append of route:<doc>:<collision> or child:<doc> exists (OPEN in the result).
+	if r1, r2 := "route:"+d1+":coll-1", "route:"+d1b+":coll-1"; r1 != r2 || r1 == "route:"+d2+":coll-1" {
+		t.Fatal("derived route ids are not pure in the doc id")
+	}
 }

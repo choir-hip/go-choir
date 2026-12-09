@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -84,11 +85,15 @@ func TestPaperContractC5TrustAsNoticeBodyAdmitsButWakes(t *testing.T) {
 	rec.Directive = &types.CommitmentDirective{Subtype: types.CommitmentDirectiveNotice, Body: string(body)}
 	receipt, err := commitInbox(t, s, "cmd-notice", nil, rec)
 	if err != nil {
-		t.Logf("REFUSE (notice carrier): %v", err)
-		return
+		t.Fatalf("ADMIT expected for the notice carrier: %v", err)
+	}
+	if len(receipt.Records) != 1 {
+		t.Fatalf("receipt has %d records", len(receipt.Records))
 	}
 	got := receipt.Records[0]
-	t.Logf("ADMIT as notice; inbox %s seq %d wake_id %q", got.Inbox, got.InboxSeq, got.WakeID)
+	if got.Inbox != "ledger:texture:doc1" || got.InboxSeq != 1 {
+		t.Fatalf("admitted into %s seq %d; want ledger:texture:doc1 seq 1", got.Inbox, got.InboxSeq)
+	}
 	if !RecordWakesReader(rec) {
 		t.Fatal("expected RecordWakesReader true for an agent record to ledger: (documents the SPINE 3.1 gap)")
 	}
@@ -142,8 +147,16 @@ func TestPaperContractC5TrustStatsPure(t *testing.T) {
 		t.Fatalf("difference = %+v want 0.25 over 1", all)
 	}
 	slice := types.C5TrustStats(rows, "capture:o1", "collision", "src-1")
-	if slice.AccuracyN != 3 {
-		t.Fatalf("slice src-1 n = %d, want 3", slice.AccuracyN)
+	wantSlice := math.Exp((math.Log(0.5) + math.Log(0.25) + math.Log(0.01)) / 3)
+	if slice.AccuracyN != 3 || math.Abs(slice.Accuracy-wantSlice) > 1e-9 {
+		t.Fatalf("slice src-1 = %+v, want accuracy %v over 3", slice, wantSlice)
+	}
+	if slice.DifferenceN != 1 || math.Abs(slice.Difference-0.25) > 1e-9 {
+		t.Fatalf("slice src-1 difference = %+v, want 0.25 over 1", slice)
+	}
+	other := types.C5TrustStats(rows, "capture:o1", "collision", "src-2")
+	if other.AccuracyN != 1 || math.Abs(other.Accuracy-0.9) > 1e-9 || other.DifferenceN != 0 {
+		t.Fatalf("slice src-2 = %+v, want accuracy 0.9 over 1 and no difference", other)
 	}
 	// The bare trustee string "capture" matches nothing: the stored form must be the full address.
 	if bare := types.C5TrustStats(rows, "capture", "collision", ""); bare.AccuracyN != 0 {
@@ -175,12 +188,58 @@ func TestPaperContractC5TrustStatsFeedCost(t *testing.T) {
 			recs = nil
 		}
 	}
+	// The read is the closing command's, so it runs under the planner's lock.
 	start := time.Now()
+	watchdog := time.AfterFunc(60*time.Second, func() { panic("score feed read deadlocks under trajectoryMu") })
+	defer watchdog.Stop()
+	s.trajectoryMu.Lock()
 	got, err := s.ListInboxRecords(context.Background(), inboxTestOwner, inboxTestComputer, "capture:o1", 0, 0)
+	s.trajectoryMu.Unlock()
 	took := time.Since(start)
 	if err != nil || len(got) != n {
 		t.Fatalf("list = %d records, %v", len(got), err)
 	}
+	for i, r := range got {
+		if r.InboxSeq != int64(i+1) {
+			t.Fatalf("row %d has seq %d; the feed is the whole inbox in order", i, r.InboxSeq)
+		}
+	}
+	// A bounded read (afterSeq) changes the all-time definition of Accuracy:
+	// it returns a suffix, not the same set.
+	if tail, err := s.ListInboxRecords(context.Background(), inboxTestOwner, inboxTestComputer, "capture:o1", n-10, 0); err != nil || len(tail) != 10 {
+		t.Fatalf("tail read = %d, %v", len(tail), err)
+	}
+	// No stamp on the resolve body to compute Accuracy from: the target
+	// forecast must be loaded per row (N+1).
+	rt := reflect.TypeOf(types.CommitmentResolve{})
+	for i := 0; i < rt.NumField(); i++ {
+		switch f := strings.ToLower(rt.Field(i).Name); {
+		case strings.Contains(f, "prob"), strings.Contains(f, "author"), strings.Contains(f, "kind"), strings.Contains(f, "source"):
+			t.Fatalf("CommitmentResolve has a stamp field %s today", rt.Field(i).Name)
+		}
+	}
+	// The N+1: a score's target is reached only through ParentID and a read of
+	// that record.
+	fc := inboxAsk("cell-f:ask:a", "texture:d1", "capture:o2")
+	mustCommitInbox(t, s, "cmd-fc", nil, fc)
+	sc := inboxRecord("cell-f:score:a", "texture:d9", "capture:o2")
+	sc.Kind, sc.ParentID, sc.Resolve = types.CommitmentKindResolve, fc.RecordID, &types.CommitmentResolve{Verdict: "adds"}
+	mustCommitInbox(t, s, "cmd-sc", nil, sc)
+	scores, err := s.ListInboxRecords(context.Background(), inboxTestOwner, inboxTestComputer, "capture:o2", 0, 0)
+	if err != nil || len(scores) != 2 {
+		t.Fatalf("o2 inbox = %d, %v", len(scores), err)
+	}
+	for _, r := range scores {
+		if r.Resolve == nil {
+			continue
+		}
+		target, err := s.GetCommitmentRecord(context.Background(), inboxTestOwner, inboxTestComputer, r.ParentID)
+		if err != nil || target == nil || target.RecordID != fc.RecordID {
+			t.Fatalf("target read for %s: %+v %v", r.RecordID, target, err)
+		}
+	}
+	// 7,680 collisions a day for a year, and the per-row cost measured here, is
+	// a Logf only: a wall-clock assertion would be flaky (OPEN in the result).
 	perRow := took / n
 	t.Logf("read+decode %d score rows in %v (%v per row); 7,680 collisions/day is %d rows after one year, about %v per closing command",
 		n, took, perRow, 7680*365, perRow*time.Duration(7680*365))
@@ -188,6 +247,5 @@ func TestPaperContractC5TrustStatsFeedCost(t *testing.T) {
 		if r.Resolve == nil || r.Resolve.Verdict == "" {
 			t.Fatalf("score row without verdict: %+v", r)
 		}
-		// no probability, author or kind stamp to compute Accuracy from
 	}
 }

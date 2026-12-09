@@ -110,6 +110,9 @@ type C1Used struct {
 	CollisionID string
 	Uncertainty float64
 	Seq         int64
+	// CaptureID is the capture the collision was raised on, read by the
+	// planner from the collision record it already loads.
+	CaptureID string
 	// Exempt is set by the planner when the collision is already governed or
 	// expired, or its capture is known unreadable (DESIGN-FIX in C1.md).
 	Exempt bool
@@ -121,8 +124,12 @@ type C1ShareInput struct {
 	RecordID  string
 	Used      []C1Used
 	RawScored map[string]bool // collision ids with a raw: resolve staged in this command
-	Accuracy  float64         // trustee capture, kind collision
-	Floor     float64         // RawFloor
+	// RawCaptures, when non-nil, maps a collision id to the capture its staged
+	// raw: basis names; a raw score counts only when that capture is the
+	// collision's own (the one check on a forged raw basis the planner can make).
+	RawCaptures map[string]string
+	Accuracy    float64 // trustee capture, kind collision
+	Floor       float64 // RawFloor
 }
 
 // C1Share is max(floor, 1 - accuracy).
@@ -152,7 +159,11 @@ func C1CheckRawShare(in C1ShareInput) error {
 	scored := 0
 	var missing []C1Used
 	for _, u := range due {
-		if in.RawScored[u.CollisionID] {
+		counts := in.RawScored[u.CollisionID]
+		if counts && in.RawCaptures != nil && u.CaptureID != "" && in.RawCaptures[u.CollisionID] != u.CaptureID {
+			counts = false
+		}
+		if counts {
 			scored++
 		} else {
 			missing = append(missing, u)

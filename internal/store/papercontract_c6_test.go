@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -153,8 +154,12 @@ func TestPaperContractC6ClosureWithDeliveries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("closure with deliveries: %v", err)
 	}
-	if row.TaskID == "" || len(receipt.Records) != 3 {
+	if row.TaskID != "c6-a" || len(receipt.Records) != 3 {
 		t.Fatalf("receipt = %+v", receipt)
+	}
+	closed, err := s.GetManagementTask(ctx, inboxTestOwner, inboxTestComputer, "c6-a")
+	if err != nil || closed.State != types.ManagementTaskClosed {
+		t.Fatalf("task row after the closure = %+v, %v; want closed", closed, err)
 	}
 	for _, desk := range []string{"beat:world", "offbeat:front:" + c6Owner} {
 		recs, _ := s.ListInboxRecords(ctx, inboxTestOwner, inboxTestComputer, desk, 0, 0)
@@ -175,6 +180,18 @@ func TestPaperContractC6ClosureWithDeliveries(t *testing.T) {
 
 	// The planner computes nothing: the caller supplied both deliveries. The
 	// store would equally take a delivery to a desk the match never chose.
+	// Positive: a closure whose delivery names a desk the match never chose
+	// (nothing in this tree lists beat:unchosen) is admitted.
+	c6RunningTask(t, s, "c6-c", "cap-c")
+	stored3, _ := s.GetManagementTask(ctx, inboxTestOwner, inboxTestComputer, "c6-c")
+	closingC := taskClosing(stored3, types.TaskClosureDone, "")
+	stray := types.C6DeliveryRecord("c6-c", "beat:unchosen", types.C6Delivery{Reason: "match"})
+	if _, err := commitTaskRequest(t, s, types.CommitInboxRecordsRequest{CommandID: "task-closure:" + closingC.RecordID, Records: []types.CommitmentRecord{closingC, stray}}); err != nil {
+		t.Fatalf("a delivery to a desk the match did not choose: %v", err)
+	}
+	if recs, _ := s.ListInboxRecords(ctx, inboxTestOwner, inboxTestComputer, "beat:unchosen", 0, 0); len(recs) != 1 {
+		t.Fatalf("beat:unchosen inbox = %+v", recs)
+	}
 	// Atomic: a bad delivery refuses the closure with it, and the row stays running.
 	row2 := c6RunningTask(t, s, "c6-b", "cap-b")
 	stored2, _ := s.GetManagementTask(ctx, inboxTestOwner, inboxTestComputer, "c6-b")
@@ -215,9 +232,25 @@ func TestPaperContractC6BootClosureDelivery(t *testing.T) {
 	stored, _ := s.GetManagementTask(ctx, inboxTestOwner, inboxTestComputer, "c6-boot")
 	closing := taskClosing(stored, types.ClosureReasonInterruptedByRestart, "")
 	d := types.C6DeliveryRecord("c6-boot", "beat:world", types.C6Delivery{Reason: "match", Wake: true})
-	_, err := commitTaskRequest(t, s, types.CommitInboxRecordsRequest{CommandID: "task-closure:" + closing.RecordID, Records: []types.CommitmentRecord{closing, d}})
+	receipt, err := commitTaskRequest(t, s, types.CommitInboxRecordsRequest{CommandID: "task-closure:" + closing.RecordID, Records: []types.CommitmentRecord{closing, d}})
 	if err != nil {
 		t.Fatalf("boot closure with a delivery: %v", err)
+	}
+	// The delivery is listed in the desk's inbox with Wake still true in its
+	// body, and mints no wake (a system notice never wakes), whatever the body says.
+	if len(receipt.Records) != 2 || receipt.Records[1].WakeID != "" || receipt.Records[1].Inbox != "beat:world" {
+		t.Fatalf("receipt = %+v", receipt.Records)
+	}
+	listed, err := s.ListInboxRecords(ctx, inboxTestOwner, inboxTestComputer, "beat:world", 0, 0)
+	if err != nil || len(listed) != 1 || listed[0].RecordID != d.RecordID {
+		t.Fatalf("delivery not listed: %+v %v", listed, err)
+	}
+	var body types.C6Delivery
+	if err := json.Unmarshal([]byte(listed[0].Directive.Body), &body); err != nil || !body.Wake {
+		t.Fatalf("stored delivery body = %+v, %v; the crash close does not rewrite Wake today", body, err)
+	}
+	if got := wakesTo(t, s, "beat:world"); len(got) != 0 {
+		t.Fatalf("wakes to beat:world after a boot closure = %+v", got)
 	}
 	// ADMIT: a boot closure carries deliveries. The closing Report does not
 	// wake (management_tasks.go:142-146); the planner sees the stop reason in
@@ -267,6 +300,21 @@ func TestPaperContractC6CaptureArrivalAndTask(t *testing.T) {
 		t.Fatalf("RecordWakesReader(arrival at capture:) = false")
 	}
 
+	// The real host arrival is management's (capture_arrival.go:66,72): it
+	// wakes today unless it names started tasks, and then it does not.
+	hostArr := arrival
+	hostArr.RecordID, hostArr.Inbox, hostArr.Addressee = "c6-host-arrival", "management:"+c6Owner, "management:"+c6Owner
+	hostArr.SenderInbox = types.CaptureArrivalSenderInbox("rss:c6b")
+	hostArr.Captures = &types.CommitmentCaptures{SourceID: "rss:c6b", Items: []types.CaptureArrival{{CaptureID: "cap-y", Title: "t", URL: "https://x.example/y"}}}
+	if r := mustCommitInbox(t, s, "c6-host-arrival", nil, hostArr); r.Records[0].WakeID == "" {
+		t.Fatalf("a host arrival with no started tasks did not wake management")
+	}
+	started := hostArr
+	started.RecordID = "c6-host-arrival-2"
+	started.Captures = &types.CommitmentCaptures{SourceID: "rss:c6b", Items: []types.CaptureArrival{{CaptureID: "cap-z", Title: "t", URL: "https://x.example/z"}}, StartedTasks: []string{"ct-z"}}
+	if r := mustCommitInbox(t, s, "c6-host-arrival-2", nil, started); r.Records[0].WakeID != "" {
+		t.Fatalf("an arrival naming started tasks woke management: %+v", r.Records[0])
+	}
 	// REFUSE: a capture task row from capture:<owner> to capture-task:<id>.
 	row := types.ManagementTask{TaskID: "ct-1", OwnerID: inboxTestOwner, ComputerID: inboxTestComputer, Kind: types.ManagementTaskIntake,
 		Objective: "graph", ParentInbox: "capture:" + c6Owner, TaskInbox: "capture-task:ct-1",
@@ -307,6 +355,23 @@ func TestPaperContractC6Rollup(t *testing.T) {
 	if len(stamped.Stories) != 2 || stamped.Stories[0].Doc != "d2" || stamped.Stories[0].Expected1D != 12 {
 		t.Fatalf("stamped = %+v", stamped)
 	}
+	// Top ten: twelve stories with derived figures keep the ten largest.
+	var many types.C6Rollup
+	derived := map[string]float64{}
+	for i := 1; i <= 12; i++ {
+		doc := fmt.Sprintf("s%02d", i)
+		many.Stories = append(many.Stories, types.C6RollupStory{Doc: doc, Expected1D: 9999})
+		derived[doc] = float64(i)
+	}
+	top := types.C6StampRollup(many, derived)
+	if len(top.Stories) != 10 || top.Stories[0].Doc != "s12" || top.Stories[9].Doc != "s03" || top.Stories[0].Expected1D != 12 {
+		t.Fatalf("top ten = %+v", top.Stories)
+	}
+	for _, st := range top.Stories {
+		if st.Doc == "s01" || st.Doc == "s02" {
+			t.Fatalf("a bottom story survived: %+v", top.Stories)
+		}
+	}
 	// Precedent for the planner filling a body from the index: closeTask
 	// rewrites TaskOutcome.Dispositions and the Report claims from the
 	// capture index (management_tasks.go:486-566), discarding what the host
@@ -327,13 +392,13 @@ func TestPaperContractC6PostCommitApplyCursor(t *testing.T) {
 	// existing cursor object (inbox.go:972), CAS-advanced after the apply.
 	reader := "host:graph-apply"
 	head := mustInboxHead(t, s, src)
-	if head != 2 || mustReaderCursor(t, s, src) != 0 {
-		t.Fatalf("head %d", head)
+	if head != 2 || mustHostCursor(t, s, reader, src) != 0 {
+		t.Fatalf("head %d, host:graph-apply cursor %d", head, mustHostCursor(t, s, reader, src))
 	}
 	// A crash between commit and apply leaves the cursor at 0: a rerun reads both again.
 	again, _ := s.ListInboxRecords(ctx, inboxTestOwner, inboxTestComputer, src, mustHostCursor(t, s, reader, src), 0)
-	if len(again) != 2 {
-		t.Fatalf("unapplied records = %d", len(again))
+	if len(again) != 2 || again[0].RecordID != "c6-ga" || again[1].RecordID != "c6-gb" {
+		t.Fatalf("unapplied records = %+v", again)
 	}
 	adv := &types.InboxCursorAdvance{ReaderAgentID: reader, Inbox: src, ExpectedSeq: 0, Seq: 2}
 	mustCommitInbox(t, s, "c6-apply-1", adv)
@@ -345,6 +410,14 @@ func TestPaperContractC6PostCommitApplyCursor(t *testing.T) {
 	t.Logf("stale applier: %v", err)
 	if mustHostCursor(t, s, reader, src) != 2 {
 		t.Fatalf("cursor not advanced")
+	}
+	// Once advanced, a rerun reads nothing, and the inbox's own cursor (not
+	// the applier's) is untouched.
+	if rest, _ := s.ListInboxRecords(ctx, inboxTestOwner, inboxTestComputer, src, mustHostCursor(t, s, reader, src), 0); len(rest) != 0 {
+		t.Fatalf("records after the cursor = %d", len(rest))
+	}
+	if mustReaderCursor(t, s, src) != 0 {
+		t.Fatalf("the source inbox's own cursor moved")
 	}
 }
 
@@ -368,6 +441,13 @@ func TestPaperContractC6DeskWakeIdentity(t *testing.T) {
 		// itself, so the run's AgentID is the inbox address (inbox.go: actorWakeOutbox).
 		if len(w) != 1 {
 			t.Fatalf("wakes to %s = %+v", to, w)
+		}
+		if w[0].TargetAgentID != to || w[0].Kind != InboxRecordWakeKind || w[0].OwnerID != inboxTestOwner {
+			t.Fatalf("wake to %s = %+v", to, w[0])
+		}
+		// The wake's AgentID is the record's SenderInbox; the target is the inbox.
+		if w[0].AgentID != "capture:"+c6Owner {
+			t.Fatalf("wake AgentID = %q, want the SenderInbox", w[0].AgentID)
 		}
 	}
 	// What consumes the wake is outside the store: actorruntime handleInboxRecord
@@ -411,6 +491,40 @@ func TestPaperContractC6RecipientRules(t *testing.T) {
 	t.Logf("no-match recipient: dot-prefix=%s dot-prefix(unrelated)=%s same-kind(unrelated)=%s never=%s", dot, dotUnrelated, kind, never)
 	if dot != "offbeat:beat:cyber.ransom" || dotUnrelated != "offbeat:front:o" || kind != "offbeat:beat:cyber.ransom" || never != "offbeat:front:o" {
 		t.Fatalf("readings: %s %s %s %s", dot, dotUnrelated, kind, never)
+	}
+
+	// Depth ties: two beats at one depth with a partial match; the smaller
+	// address wins (the SPINE does not state it).
+	tie := types.C6Tree{
+		"front:o":  {Address: "front:o", Kind: "front", Open: true},
+		"beat:zzz": {Address: "beat:zzz", Parent: "front:o", Kind: "beat", Open: true, TopicKeys: []string{"topic:x"}},
+		"beat:aaa": {Address: "beat:aaa", Parent: "front:o", Kind: "beat", Open: true, TopicKeys: []string{"topic:x"}},
+	}
+	if got := tie.C6NoMatchRecipient("o", []string{"topic:x.y"}, types.C6PartialDotPrefix); got != "offbeat:beat:aaa" {
+		t.Fatalf("depth tie = %s, want the smaller address", got)
+	}
+	// Entity and event keys never partially match under the dot rule, even with
+	// the same prefix; the same-kind reading matches them.
+	ent := types.C6Tree{"beat:e": {Address: "beat:e", Parent: "front:o", Kind: "beat", Open: true, TopicKeys: []string{"entity:acme", "event:e1"}}}
+	for _, node := range []string{"entity:acme.inc", "event:e1.part"} {
+		if got := ent.C6NoMatchRecipient("o", []string{node}, types.C6PartialDotPrefix); got != "offbeat:front:o" {
+			t.Fatalf("%s partially matched under the dot rule: %s", node, got)
+		}
+	}
+	if got := ent.C6NoMatchRecipient("o", []string{"entity:other"}, types.C6PartialSameKind); got != "offbeat:beat:e" {
+		t.Fatalf("same-kind reading = %s", got)
+	}
+	// A beat or offbeat author maps to itself; a story author to its parent row.
+	for _, a := range []string{"beat:cyber", "offbeat:front:o"} {
+		if got := tree.C6ParentRow(a); got != a {
+			t.Fatalf("author %s maps to %s", a, got)
+		}
+	}
+	if got := tree.C6ParentRow("texture:s1"); got != "beat:cyber.ransom" {
+		t.Fatalf("story author maps to %s", got)
+	}
+	if got := tree.C6Matched([]string{"beat:cyber"}, nil); !reflect.DeepEqual(got, []string{"beat:cyber"}) {
+		t.Fatalf("a beat author matched %v", got)
 	}
 
 	// SPINE 10.2 wake.

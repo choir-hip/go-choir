@@ -98,14 +98,16 @@ func TestPaperContractC4BeatCastChunk(t *testing.T) {
 	}
 	receipt, err := commitInbox(t, s, "bootstrap-tree:c1:1", nil, recs...)
 	if err != nil {
-		t.Logf("REFUSE ten casts to beat:new: %v", err)
-		return
+		t.Fatalf("ADMIT expected for ten casts to beat:new: %v", err)
 	}
 	// Admitted: every record sits in the one fixed inbox beat:new. Nothing
 	// turns a beat:new cast into beat:<id>, and the cast has no Open body.
+	if len(receipt.Records) != 10 {
+		t.Fatalf("receipt has %d records", len(receipt.Records))
+	}
 	for i, r := range receipt.Records {
-		if r.Inbox != "beat:new" {
-			t.Fatalf("record %d landed in %s", i, r.Inbox)
+		if r.Inbox != "beat:new" || r.InboxSeq != int64(i+1) || r.WakeID == "" || r.OpenedStory {
+			t.Fatalf("record %d = %+v; want beat:new seq %d with a wake, no story opened", i, r, i+1)
 		}
 	}
 	for _, sec := range house.Sections {
@@ -180,7 +182,10 @@ func TestPaperContractC4ChunkRerunsAndPartialTree(t *testing.T) {
 	// The same record ids under a NEW command id (the skip-stored-ids rule
 	// not applied): what does the store do?
 	_, dupErr := commitInbox(t, s, "bootstrap-tree:c1:1b", nil, chunk1[0])
-	t.Logf("stored record id in a second command: %v", dupErr)
+	wantDup := "inbox: record adopt1:0 is already committed: inbox record refused"
+	if !errors.Is(dupErr, ErrInboxRefused) || dupErr.Error() != wantDup {
+		t.Fatalf("stored record id in a second command: %v, want %q", dupErr, wantDup)
+	}
 	// Chunk 2 has one bad record: the whole chunk 2 is refused, chunk 1 stays.
 	chunk2 := c4Chunk("adopt2", 5)
 	chunk2[3].Directive.Body = ""
@@ -192,15 +197,20 @@ func TestPaperContractC4ChunkRerunsAndPartialTree(t *testing.T) {
 	if seq, _ := s.InboxHead(ctx, inboxTestOwner, inboxTestComputer, "texture:doc-adopt1-0"); seq != 1 {
 		t.Fatalf("chunk 1 is not committed after chunk 2 refused: head %d", seq)
 	}
-	if seq, _ := s.InboxHead(ctx, inboxTestOwner, inboxTestComputer, "texture:doc-adopt2-0"); seq != 0 {
-		t.Fatalf("a refused chunk left a record: head %d", seq)
+	for i := 0; i < 5; i++ {
+		inbox := fmt.Sprintf("texture:doc-adopt2-%d", i)
+		if seq, _ := s.InboxHead(ctx, inboxTestOwner, inboxTestComputer, inbox); seq != 0 {
+			t.Fatalf("a refused chunk left a record in %s: head %d", inbox, seq)
+		}
+		if exists, err := s.CommitmentRecordExists(ctx, inboxTestOwner, inboxTestComputer, fmt.Sprintf("adopt2:%d", i)); err != nil || exists {
+			t.Fatalf("record adopt2:%d exists after the refusal: %v %v", i, exists, err)
+		}
 	}
 	// So a refused chunk k+1 leaves chunks 1..k committed: a partial tree.
 	// A 201-record chunk: is there a store size limit?
-	if _, err := commitInbox(t, s, "bootstrap-tree:c1:big", nil, c4Chunk("big", 201)...); err != nil {
-		t.Logf("201 records: %v", err)
-	} else {
-		t.Logf("201 records admitted: 200 is a design parameter, not a store limit")
+	big, err := commitInbox(t, s, "bootstrap-tree:c1:big", nil, c4Chunk("big", 201)...)
+	if err != nil || len(big.Records) != 201 {
+		t.Fatalf("201 records: %v (%d); 200 is a design parameter, not a store limit", err, len(big.Records))
 	}
 }
 

@@ -112,22 +112,49 @@ func TestPaperContractC2ProposedFieldsAndCarrier(t *testing.T) {
 	wire, _ := json.Marshal(types.PaperC2Precommit{
 		CommitmentPrecommit: types.CommitmentPrecommit{Question: "q", Distribution: map[string]float64{"yes": 1}, Resolver: "host:settle"},
 		ForecastKind:        types.PaperC2Prominence, Horizon: "7d", Uncertainty: &p,
-		Nodes: []types.PaperC2NodeRef{{Kind: "story", ID: "doc1"}},
+		Nodes:      []types.PaperC2NodeRef{{Kind: "story", ID: "doc1"}},
+		AuthorDesk: "texture:doc1", Basis: "raw:cap1", MeasureKind: types.PaperC2Read, SourceID: "src1",
+		Binds: []types.PaperC2Binding{{ForecastID: "f1", Conflict: 0.4}},
 	})
+	proposed := []string{"forecast_kind", "nodes", "horizon", "binds", "uncertainty", "author_desk", "basis", "measure_kind", "source_id"}
+	var wireKeys map[string]json.RawMessage
+	if err := json.Unmarshal(wire, &wireKeys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range proposed { // positive control: the proposed body does carry each field
+		if _, ok := wireKeys[k]; !ok {
+			t.Fatalf("proposed body lost %s before the typed round trip: %s", k, wire)
+		}
+	}
 	var today types.CommitmentPrecommit
 	if err := json.Unmarshal(wire, &today); err != nil {
 		t.Fatal(err)
 	}
 	back, _ := json.Marshal(today)
-	if strings.Contains(string(back), "forecast_kind") || strings.Contains(string(back), "nodes") {
-		t.Fatalf("today's CommitmentPrecommit kept proposed fields: %s", back)
+	var backKeys map[string]json.RawMessage
+	if err := json.Unmarshal(back, &backKeys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range proposed {
+		if _, ok := backKeys[k]; ok {
+			t.Fatalf("today's CommitmentPrecommit kept proposed field %s: %s", k, back)
+		}
+	}
+	if _, ok := backKeys["question"]; !ok {
+		t.Fatalf("round trip dropped today's own fields: %s", back)
 	}
 	rec := c2Forecast("cell1:forecast:p1", "texture:doc1", types.PaperC2Prominence, map[string]float64{"1": 1})
 	rec.Precommit.Resolver = ""
 	mustCommitInbox(t, s, "cmd-p1", nil, rec)
 	got, err := s.GetCommitmentRecord(ctx, inboxTestOwner, inboxTestComputer, rec.RecordID)
-	if err != nil || got == nil || got.SubjectRefs["forecast_kind"] != "prominence" || got.SubjectRefs["horizon"] != "7d" {
+	if err != nil || got == nil || got.SubjectRefs["forecast_kind"] != "prominence" || got.SubjectRefs["horizon"] != "7d" ||
+		got.SubjectRefs["author_desk"] != "texture:doc1" || got.SubjectRefs["node"] != "story:doc1" {
 		t.Fatalf("subject_refs carrier did not round trip: %+v %v", got, err)
+	}
+	// Only four of the proposed fields have a carrier; Basis, MeasureKind,
+	// SourceID, Uncertainty and Binds have none today.
+	if len(got.SubjectRefs) != 4 {
+		t.Fatalf("subject_refs = %v, want exactly the four carried keys", got.SubjectRefs)
 	}
 }
 
@@ -140,8 +167,15 @@ func TestPaperContractC2SupersedingPrecommit(t *testing.T) {
 	b := c2Forecast("cell2:forecast:a", "texture:doc1", types.PaperC2Prominence, d) // same author, node, kind, horizon
 	mustCommitInbox(t, s, "cmd-a", nil, a)
 	mustCommitInbox(t, s, "cmd-b", nil, b) // ADMIT: same-key forecast is not refused (matches close 3)
-	claims, _ := s.ListCommitmentClaimRecords(ctx, inboxTestOwner, inboxTestComputer, 50)
-	for _, rc := range types.ResolveCommitments(claims, time.Now()) {
+	claims, err := s.ListCommitmentClaimRecords(ctx, inboxTestOwner, inboxTestComputer, 50)
+	if err != nil || len(claims) != 2 {
+		t.Fatalf("claims = %d, err %v; want both forecasts open", len(claims), err)
+	}
+	resolved := types.ResolveCommitments(claims, time.Now())
+	if len(resolved) != 2 {
+		t.Fatalf("resolved claims = %d, want 2", len(resolved))
+	}
+	for _, rc := range resolved {
 		if rc.Discrepancy != types.DiscrepancyUnresolved || len(rc.Resolutions) != 0 {
 			t.Fatalf("%s unexpectedly resolved", rc.Act.RecordID)
 		}
@@ -152,7 +186,7 @@ func TestPaperContractC2SupersedingPrecommit(t *testing.T) {
 		t.Fatalf("a carries a supersede link: %+v", ga)
 	}
 	// A record id never goes into a second command (SPINE 6).
-	_, err := commitInbox(t, s, "cmd-a2", nil, a)
+	_, err = commitInbox(t, s, "cmd-a2", nil, a)
 	if !errors.Is(err, ErrInboxRefused) || !strings.Contains(err.Error(), "record cell1:forecast:a is already committed") {
 		t.Fatalf("re-sent id: %v", err)
 	}
@@ -181,9 +215,16 @@ func TestPaperContractC2Scores(t *testing.T) {
 	if r := mustCommitInbox(t, s, "cmd-s", nil, self); r.Records[0].WakeID == "" {
 		t.Fatal("self score to ledger: wakes today")
 	}
+	// DESIGN-FIX 1's carrier: read the stored self score back.
+	stored, err := s.GetCommitmentRecord(context.Background(), inboxTestOwner, inboxTestComputer, self.RecordID)
+	if err != nil || stored == nil || len(stored.Scores) != 1 || !stored.Scores[0].Self || stored.Scores[0].ScorerAgentID != "texture:doc1" ||
+		!reflect.DeepEqual(stored.Scores[0].Probabilities, d) || stored.Scores[0].ScoredAt != t0.Format(time.RFC3339Nano) ||
+		stored.Resolve == nil || stored.Resolve.Verdict != "no" || stored.ParentID != f.RecordID {
+		t.Fatalf("self score read back wrong: %+v %v", stored, err)
+	}
 	// self score with Inbox == SenderInbox: refused.
 	bad := c2Resolve("cell1:score:bad", "texture:doc1", "texture:doc1", f.RecordID, "no", types.DiscrepancyQualified, t0)
-	_, err := commitInbox(t, s, "cmd-bad", nil, bad)
+	_, err = commitInbox(t, s, "cmd-bad", nil, bad)
 	want := `inbox: record cell1:score:bad needs distinct desk:subject inbox and sender_inbox ("texture:doc1", "texture:doc1"): inbox record refused`
 	if err == nil || err.Error() != want {
 		t.Fatalf("self score refusal = %v", err)
@@ -224,6 +265,11 @@ func TestPaperContractC2HostSettle(t *testing.T) {
 	with := host("settle:"+f.RecordID, f.RecordID, "texture:doc1", "0")
 	with.Scores = []types.CommitmentScore{{ScorerAgentID: "host:settle", Probabilities: map[string]float64{"0": p}, ScoredAt: now.Format(time.RFC3339Nano)}}
 	r := mustCommitInbox(t, s, "settle-tick:1", nil, with)
+	gotWith, err := s.GetCommitmentRecord(ctx, inboxTestOwner, inboxTestComputer, with.RecordID)
+	if err != nil || gotWith == nil || len(gotWith.Scores) != 1 || gotWith.Scores[0].Probabilities["0"] != 0.05 ||
+		gotWith.Scores[0].ScorerAgentID != "host:settle" || gotWith.Resolve == nil || gotWith.Resolve.Verdict != "0" {
+		t.Fatalf("settle with p read back wrong: %+v %v", gotWith, err)
+	}
 	if r.Records[0].WakeID != "" {
 		t.Fatal("system resolve woke; today it cannot (so a surprise settle wakes no one)")
 	}
@@ -241,14 +287,15 @@ func TestPaperContractC2HostSettle(t *testing.T) {
 		t.Fatalf("stored settle = %+v", got)
 	}
 	// Retry: the same id in a later command is refused, never caught (SPINE 6).
-	_, err := commitInbox(t, s, "settle-tick:3", nil, with)
+	_, err = commitInbox(t, s, "settle-tick:3", nil, with)
 	if !errors.Is(err, ErrInboxRefused) || !strings.Contains(err.Error(), "record settle:cell1:forecast:f is already committed") {
 		t.Fatalf("settle retry: %v", err)
 	}
 	// Governing: host settle, external and self scores all join through resolve links.
 	// ResolveCommitments lets the latest ResolvedAt govern, so a later self score
-	// would govern over the host settle; T4 says self never governs.
+	// (Scores[0].Self) would govern over the host settle; T4 says self never governs.
 	self := c2Resolve("cell1:score:s", "texture:doc1", "ledger:texture:doc1", f.RecordID, "1", types.DiscrepancyConfirmed, now.Add(time.Hour))
+	self.Scores = []types.CommitmentScore{{ScorerAgentID: "texture:doc1", Self: true, Probabilities: d, ScoredAt: now.Format(time.RFC3339Nano)}}
 	mustCommitInbox(t, s, "cmd-self", nil, self)
 	var recs []types.CommitmentRecord
 	for _, id := range []string{f.RecordID, with.RecordID, self.RecordID} {
@@ -258,6 +305,13 @@ func TestPaperContractC2HostSettle(t *testing.T) {
 	res := types.ResolveCommitments(recs, now.Add(2*time.Hour))
 	if len(res) != 1 || res[0].Discrepancy != types.DiscrepancyConfirmed || !res[0].Disagreement {
 		t.Fatalf("ResolveCommitments governing = %+v", res)
+	}
+	if !recs[2].Scores[0].Self {
+		t.Fatalf("the governing resolve is not the self score: %+v", recs[2])
+	}
+	// Control: without the self score the host settle governs (Contradicted).
+	if only := types.ResolveCommitments(recs[:2], now.Add(2*time.Hour)); len(only) != 1 || only[0].Discrepancy != types.DiscrepancyContradicted {
+		t.Fatalf("host settle alone = %+v", only)
 	}
 }
 
@@ -278,6 +332,9 @@ func TestPaperContractC2DelegationFromReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(all) != 2 { // positive control: the ask and the reply are listed
+		t.Fatalf("committed records = %d, want ask and reply", len(all))
+	}
 	for _, r := range all {
 		if r.RecordKind() == types.CommitmentKindResolve {
 			t.Fatalf("a resolve exists after CommitInboxRecords: %s", r.RecordID)
@@ -289,6 +346,13 @@ func TestPaperContractC2DelegationFromReply(t *testing.T) {
 		if strings.EqualFold(rt.Field(i).Name, "verdict") || strings.EqualFold(rt.Field(i).Name, "outcome") {
 			t.Fatalf("CommitmentReport has %s", rt.Field(i).Name)
 		}
+	}
+	// CHANGED-FACT: the Settled elements do carry an Outcome (per hypothesis,
+	// commitment.go:536-538), though it settles a cast hypothesis and is not a
+	// delegation yes/no.
+	elem := reflect.TypeOf(types.CommitmentReport{}.Settled).Elem()
+	if f, ok := elem.FieldByName("Outcome"); !ok || f.Type.Kind() != reflect.String {
+		t.Fatalf("Settled element %v has no Outcome string", elem)
 	}
 	stored, _ := s.GetCommitmentRecord(ctx, inboxTestOwner, inboxTestComputer, reply.RecordID)
 	if stored.Report != nil {
@@ -322,9 +386,25 @@ func TestPaperContractC2DelegationFromReply(t *testing.T) {
 	// No reply by the horizon: expired, no probability.
 	ask2 := inboxAsk("cell3:ask:d2", "texture:doc1", "research:doc1")
 	mustCommitInbox(t, s, "cmd-ask2", nil, ask2)
-	exp := c2Resolve("settle:"+ask2.RecordID, "host:settle", "texture:doc1", ask2.RecordID, "expired", types.DiscrepancyUnresolved, time.Now().UTC())
+	// The outcome is derived, not typed in: no answer, and the horizon reached.
+	horizon := time.Now().UTC().Add(7 * 24 * time.Hour)
+	if _, ok := types.PaperC2DelegationSettle(nil, horizon, time.Now()); ok {
+		t.Fatal("settled before the horizon with no answer")
+	}
+	outcome2, ok := types.PaperC2DelegationSettle(nil, horizon, horizon)
+	if !ok || outcome2 != "expired" {
+		t.Fatalf("no answer at the horizon = %q %v", outcome2, ok)
+	}
+	if o, ok := types.PaperC2DelegationSettle([]types.CommitmentRecord{*stored}, horizon, horizon); !ok || o != "yes" {
+		t.Fatalf("an answer must beat expiry: %q %v", o, ok)
+	}
+	exp := c2Resolve("settle:"+ask2.RecordID, "host:settle", "texture:doc1", ask2.RecordID, outcome2, types.DiscrepancyUnresolved, time.Now().UTC())
 	exp.EmitterKind = types.CommitmentEmitterSystem
 	mustCommitInbox(t, s, "settle-tick:e", nil, exp)
+	gotExp, err := s.GetCommitmentRecord(ctx, inboxTestOwner, inboxTestComputer, exp.RecordID)
+	if err != nil || gotExp == nil || gotExp.Resolve.Verdict != "expired" || len(gotExp.Scores) != 0 {
+		t.Fatalf("expired settle read back wrong: %+v %v", gotExp, err)
+	}
 }
 
 // Row: RecordWakesReader today versus SPINE 3, as a table.
