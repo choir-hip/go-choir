@@ -1584,13 +1584,29 @@ func (p *OpenCodeProvider) buildResponsesRequestBody(req LLMRequest, modelID str
 		Instructions:    strings.TrimSpace(req.System),
 		Input:           convertOpenAIInput(req.Messages),
 		Tools:           convertOpenAITools(req.Tools),
-		ToolChoice:      openAIResponsesToolChoice(req.ToolChoice),
+		ToolChoice:      openCodeResponsesToolChoice(modelID, req.ToolChoice),
 		MaxOutputTokens: req.MaxTokens,
 		Store:           false,
 		// Responses parsing is event-stream based for both Call and Stream.
 		Stream: true,
 	}
 	return body
+}
+
+// openCodeResponsesToolChoice is the Responses tool_choice for an OpenCode
+// model. subq-savant-1.4-free lists tool choice "auto" and "none" only (the
+// vendor's public Go models list, 2026-12-09), so a forced choice is not sent;
+// the tool loop's required-tool re-prompt answers a turn that did not call
+// the tool it was asked to. Other models keep the choice as given.
+func openCodeResponsesToolChoice(modelID, choice string) any {
+	if strings.TrimSpace(modelID) == "subq-savant-1.4-free" {
+		switch c := strings.TrimSpace(choice); c {
+		case "auto", "none":
+			return c
+		}
+		return nil
+	}
+	return openAIResponsesToolChoice(choice)
 }
 
 func (p *OpenCodeProvider) buildMessagesRequestBody(req LLMRequest, modelID string) anthropicRequest {
@@ -1626,7 +1642,8 @@ func openCodeWireShapeForModel(modelID string) (openCodeWireShape, error) {
 		"cat-jam-free", "longcat-2.5-preview-free", "step-5-preview-free",
 		"iceman-contributor-free", "beam-free":
 		return openCodeChatCompletions, nil
-	case "muse-spark-1.3-contributor", "muse-spark-1.3-contributor-free":
+	case "muse-spark-1.3-contributor", "muse-spark-1.3-contributor-free",
+		"subq-savant-1.4-free":
 		return openCodeResponses, nil
 	case "qwen3.7-max":
 		return openCodeMessages, nil

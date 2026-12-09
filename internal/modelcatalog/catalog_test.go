@@ -317,3 +317,22 @@ func TestOwnerModelsCatalogued(t *testing.T) {
 		t.Fatal("flint-v1.0 dropped while a compiled pool names it")
 	}
 }
+
+// Owner ruling 2026-12-09 ("add subq as well; accept account risk"): SubQ
+// Savant 1.4 Free on the OpenCode Go route, from the vendor's public Go models
+// list (GET, no key) that day. beam-free answers 410 and stays catalogued.
+func TestSubQSavantCataloguedOnOpenCodeGo(t *testing.T) {
+	info, ok := Lookup("opencode-go", "subq-savant-1.4-free")
+	if !ok {
+		t.Fatal("subq-savant-1.4-free not catalogued")
+	}
+	if info.ContextWindowTokens != 4194304 || info.MaxOutputTokens != 4194304 || !SupportsImage(info.ID) {
+		t.Fatalf("subq = %+v", info)
+	}
+	if _, ok := Lookup("opencode-go", "beam-free"); !ok {
+		t.Fatal("beam-free dropped while a compiled pool names it")
+	}
+	if _, ok := Lookup("opencode-go", "iceman-contributor-free"); !ok {
+		t.Fatal("iceman dropped")
+	}
+}

@@ -1,6 +1,6 @@
 # OpenRouter free models and Synthetic's allowance
 
-Reference page (convention: [README.md](README.md)). Read before naming a `:free` OpenRouter model or Inkling 2 Mini in a policy.
+Reference page (convention: [README.md](README.md)); also the OpenCode Go free models. Read before naming a `:free` OpenRouter model or Inkling 2 Mini in a policy.
 
 What: the two routes the paper's owner chose its first models from (owner,
 2026-12-09: "free models first, then luna, then synthentic"). Observed
@@ -52,6 +52,25 @@ that day are the sources.
   efforts low, medium, xhigh only; list price $0.08 in, $0.02 cache read, $0.40
   out per million. Included in every subscription (M8). Cache reporting and
   tool_choice behaviour for this model: UNKNOWN.
+
+## OpenCode Go free models (owner ruling 2026-12-09, accepted risk)
+
+- `opencode-go/subq-savant-1.4-free`: the vendor's public Go models list
+  (plain GET, no key, 2026-12-09): 4,194,304 context and output, text, image
+  and PDF in, tools, efforts low, high, max, tool choice auto and none only,
+  Responses API, beta, price 0 ("free for a limited time", no end date), no
+  training, requests retained and may be reviewed. Served on the Responses
+  wire with no forced tool choice. UNPROVED by a call.
+- `opencode-go/iceman-contributor-free`: free in exchange for permission to
+  use prompts and completions to improve the model; listing 262,144 context,
+  131,072 output.
+- `opencode-go/beam-free`: 410 ModelDeprecated, "Use beam-contributor"; dead.
+- Terms (M5, relayed): Go is "designed for OpenCode and other coding agents";
+  the Zen page says free chat models require OpenCode; the terms limit use to
+  internal use, ban unattended processes and programmatic extraction, and
+  allow suspension and loss of credit. The owner accepted the account risk
+  (2026-12-09). Our requests send `User-Agent: choir-gateway/0.1` and
+  `x-opencode-session` on every call. Undo: remove the members from the policy.
 
 ## Synthetic's allowance (M8, 04:23Z)
 

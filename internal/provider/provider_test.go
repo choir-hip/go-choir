@@ -899,6 +899,7 @@ func TestOpenCodeProviderUsesFrozenWireShapesAndSessionHeaders(t *testing.T) {
 		{name: "step-5-preview-free", path: "/chat/completions"},
 		{name: "muse-spark-1.3-contributor", path: "/responses"},
 		{name: "muse-spark-1.3-contributor-free", path: "/responses"},
+		{name: "subq-savant-1.4-free", path: "/responses"},
 		{name: "qwen3.7-max", path: "/messages"},
 	}
 	for _, tt := range tests {
@@ -1101,5 +1102,27 @@ func TestRequiredOutputBudgetIsTheModelsMaximum(t *testing.T) {
 	huge := LLMRequest{Model: haiku45, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: strings.Repeat("a", window*4)}}}}}
 	if got := p.buildRequestBody(huge).MaxTokens; got != outputBudgetFloor {
 		t.Errorf("a prompt past the window: max_tokens = %d, want the floor %d", got, outputBudgetFloor)
+	}
+}
+
+// N15 (owner ruling 2026-12-09): SubQ Savant 1.4 Free on opencode-go is served
+// on the Responses wire (the vendor's Go list: recommended_api responses), and
+// its tool_choice is "auto" or "none" only, so a forced choice never reaches it.
+func TestOpenCodeSubQSavantResponsesWireAndToolChoice(t *testing.T) {
+	shape, err := openCodeWireShapeForModel("subq-savant-1.4-free")
+	if err != nil || shape != openCodeResponses {
+		t.Fatalf("shape = %v, err %v", shape, err)
+	}
+	p := &OpenCodeProvider{}
+	tools := []ToolDef{{Name: "t", Description: "d", InputSchema: map[string]any{"type": "object"}}}
+	for choice, want := range map[string]any{"required": nil, "function:t": nil, "any": nil, "": nil, "auto": "auto", "none": "none"} {
+		body := p.buildResponsesRequestBody(LLMRequest{Tools: tools, ToolChoice: choice}, "subq-savant-1.4-free")
+		if body.ToolChoice != want {
+			t.Fatalf("choice %q -> %v, want %v", choice, body.ToolChoice, want)
+		}
+	}
+	// A model without that limit keeps a forced choice.
+	if body := p.buildResponsesRequestBody(LLMRequest{Tools: tools, ToolChoice: "required"}, "muse-spark-1.3-contributor"); body.ToolChoice != "required" {
+		t.Fatalf("muse-spark choice = %v", body.ToolChoice)
 	}
 }
