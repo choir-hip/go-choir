@@ -11,10 +11,7 @@
 #                          AWS_SESSION_TOKEN, AWS_REGION or AWS_DEFAULT_REGION); parsed, never sourced
 #   pgbackrest-cipher-pass the repository passphrase, one line, at least 20 characters of [A-Za-z0-9+/_.-];
 #                          made by the owner and the same on both servers (a restore on the survivor needs it)
-# Optional environment: CHOIR_PGB_SPOOL_PATH turns on asynchronous archiving (archive-async, spool-path and an
-# archive-push-queue-max of 16GiB: when the queue of WAL waiting in pg_wal reaches it pgBackRest reports success and
-# DROPS the WAL, which breaks point-in-time restore past that point and needs a new full backup, but it keeps a broken
-# archive from filling home's disk; the check alarms long before, at 64 waiting segments); CHOIR_PGB_LOCK_PATH sets lock-path.
+# Optional environment: CHOIR_PGB_LOCK_PATH sets lock-path (the default, /tmp/pgbackrest, is not writable to every unit).
 # The repository path must not lie inside, or contain, the restic repository's prefix in the same bucket.
 # The region is the file's, else the one in an s3.<region>.amazonaws.com host; with neither the renderer
 # refuses (add AWS_REGION to s3-credentials). A refusal names the file and never a value, and leaves no output.
@@ -86,7 +83,7 @@ tmp="$out.next.$$"
   echo "repo1-s3-region=$region"
   echo "repo1-s3-key=$key"
   echo "repo1-s3-key-secret=$secret"
-  if [ -n "$token" ]; then echo "repo1-s3-key-type=temp"; echo "repo1-s3-token=$token"; fi
+  if [ -n "$token" ]; then echo "repo1-s3-token=$token"; fi  # key-type stays shared: "temp" is not a valid repo-s3-key-type
   [ -z "$style" ] || echo "$style"
   echo "repo1-cipher-type=aes-256-cbc"
   echo "repo1-cipher-pass=$pass"
@@ -94,9 +91,6 @@ tmp="$out.next.$$"
   echo "compress-type=zst"
   echo "process-max=2"
   echo "start-fast=y"
-  if [ -n "${CHOIR_PGB_SPOOL_PATH:-}" ]; then
-    echo "archive-async=y"; echo "spool-path=$CHOIR_PGB_SPOOL_PATH"; echo "archive-push-queue-max=16GiB"
-  fi
   [ -z "${CHOIR_PGB_LOCK_PATH:-}" ] || echo "lock-path=$CHOIR_PGB_LOCK_PATH"
   echo "log-level-console=warn"
   echo "log-level-file=off"

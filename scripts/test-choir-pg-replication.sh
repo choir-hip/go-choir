@@ -74,10 +74,10 @@ printf 'RESTIC_REPOSITORY=s3:https://objects.example.org:9000/my.bucket/pre/fix\
 printf 'AWS_ACCESS_KEY_ID=a1\nAWS_SECRET_ACCESS_KEY=b1\nAWS_SESSION_TOKEN=tok1\nAWS_REGION=us-east-2\n' >"$root/s3/s3-credentials"
 CHOIR_S3_SECRETS_DIR="$root/s3" bash "$conf" "$root/o3" /p st /d /s >/dev/null 2>&1
 check "C3 dotted bucket gets path style, a port stays in the endpoint, region from the file" "grep -q '^repo1-s3-uri-style=path' '$root/o3' && grep -q '^repo1-s3-endpoint=objects.example.org:9000' '$root/o3' && grep -q '^repo1-s3-bucket=my.bucket' '$root/o3' && grep -q '^repo1-s3-region=us-east-2' '$root/o3'"
-check "C3 a session token makes the key temporary" "grep -q '^repo1-s3-key-type=temp' '$root/o3' && grep -q '^repo1-s3-token=tok1' '$root/o3'"
+check "C3 a session token is written as repo1-s3-token, and key-type temp (not a valid value) never is" "grep -q '^repo1-s3-token=tok1' '$root/o3' && ! grep -q 'key-type' '$root/o3'"
 
-CHOIR_PGB_SPOOL_PATH=/spool CHOIR_PGB_LOCK_PATH=/lock CHOIR_S3_SECRETS_DIR="$sec" bash "$conf" "$root/o4" /choir-pgbackrest choir /d /s >/dev/null 2>&1
-check "C3 a spool path turns on bounded asynchronous archiving, and a lock path is written" "grep -q '^archive-async=y' '$root/o4' && grep -q '^spool-path=/spool' '$root/o4' && grep -q '^archive-push-queue-max=16GiB' '$root/o4' && grep -q '^lock-path=/lock' '$root/o4'"
+CHOIR_PGB_LOCK_PATH=/lock CHOIR_S3_SECRETS_DIR="$sec" bash "$conf" "$root/o4" /choir-pgbackrest choir /d /s >/dev/null 2>&1
+check "C3 a lock path is written, and no asynchronous archiving is" "grep -q '^lock-path=/lock' '$root/o4' && ! grep -q -e archive-async -e spool-path '$root/o4'"
 check "C3 without them none of it is written" "! grep -q -e archive-async -e lock-path '$out'"
 # ---------- the lag check ----------
 chk="$here/choir-pg-replication-check"
@@ -124,6 +124,9 @@ o="$(runchk F_PGB_FAIL=1)"; r=$?; check "L3 pgbackrest failing fails, it is not 
 o="$(runchk F_PSQL_FAIL=1)"; r=$?; check "L3 psql failing fails" "[ $r -ne 0 ]"
 o="$(runchk F_READY=500)"; r=$?; check "L3 a backlog of segments waiting to be archived fails (pg_wal is growing)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'waiting to be archived'"
 o="$(runchk F_PSQL_FAIL_ON=pg_stat_archiver)"; r=$?; check "L3 a query that fails late is reported as a failed query, not skipped (exit inside \$(...) is not an exit)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'the query failed'"
+echo "2026-12-08T00:00:00Z" >"$root/gap"
+o="$(runchk GAP_FILE="$root/gap")"; r=$?; check "L3 an archive gap latch keeps the check red and names the gap" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -q 'GAP'"
+o="$(runchk GAP_FILE="$root/nogap")"; r=$?; check "L3 no latch, no gap alarm" "[ $r -eq 0 ]"
 ROLE=standby
 o="$(runchk F_RECOVERY=t F_PGB_FAIL=1)"; r=$?; check "L4 a standby that cannot read the archive fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archive'"
 o="$(runchk F_RECOVERY=t)"; r=$?; check "L4 healthy standby passes" "[ $r -eq 0 ]"
@@ -132,6 +135,26 @@ o="$(runchk F_RECOVERY=t F_RECV=stopping)"; r=$?; check "L4 a receiver that is n
 o="$(runchk F_RECOVERY=f)"; r=$?; check "L4 a server not in recovery fails (promoted or mis-seeded)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'recovery'"
 o="$(runchk F_RECOVERY=t F_BACKLOG=999999999999)"; r=$?; check "L4 a replay backlog over the bound fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backlog'"
 o="$(runchk F_RECOVERY=garbage)"; r=$?; check "L4 an unreadable recovery answer fails" "[ $r -ne 0 ]"
+
+# ---------- the archive command ----------
+ap="$here/choir-archive-push"
+apd="$root/ap"; mkdir -p "$apd/pg_wal/archive_status"
+cat >"$apd/pgb" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$APLOG"
+exit "${F_PGB_RC:-0}"
+FAKE
+chmod +x "$apd/pgb"; : >"$apd/conf"
+mkready() { rm -f "$apd"/pg_wal/archive_status/*; i=0; while [ "$i" -lt "$1" ]; do : >"$apd/pg_wal/archive_status/0000000100000000000000$(printf %02d $i).ready"; i=$((i+1)); done; }
+runap() { ( cd "$apd" && env -i PATH="$PATH" APLOG="$apd/log" CHOIR_PGB_BIN="$apd/pgb" CHOIR_PGB_CONF="${AP_CONF:-$apd/conf}" CHOIR_ARCHIVE_GAP_FILE="$apd/gap" CHOIR_ARCHIVE_LIMIT=10 "$@" bash "$ap" pg_wal/000000010000000000000001 2>&1 ); }
+rm -f "$apd/gap" "$apd/log"; mkready 3
+o="$(runap)"; r=$?; check "A1 a push that works exits 0, runs the stanza's archive-push with the config, and leaves no latch" "[ $r -eq 0 ] && grep -q -e '--stanza=choir archive-push pg_wal/' '$apd/log' && grep -q -e \"--config=$apd/conf\" '$apd/log' && [ ! -e '$apd/gap' ]"
+o="$(runap F_PGB_RC=1)"; r=$?; check "A2 a failed push below the limit exits non-zero (PostgreSQL keeps the segment) and makes no latch" "[ $r -ne 0 ] && [ ! -e '$apd/gap' ]"
+mkready 10; o="$(runap F_PGB_RC=1)"; r=$?; check "A3 a failed push at the limit gives the segment up, exits 0, writes the latch naming the segment, says GAP" "[ $r -eq 0 ] && grep -q '000000010000000000000001' '$apd/gap' && printf '%s' \"\$o\" | grep -q 'GAP'"
+rm -f "$apd/gap"; mkready 10; o="$(AP_CONF=$apd/missing runap)"; r=$?; check "A4 a missing config at the limit gives up the same way (the secrets were never rendered)" "[ $r -eq 0 ] && [ -e '$apd/gap' ]"
+rm -f "$apd/gap"; mkready 3; o="$(AP_CONF=$apd/missing runap)"; r=$?; check "A5 a missing config below the limit keeps the segment" "[ $r -ne 0 ] && [ ! -e '$apd/gap' ]"
+echo old >"$apd/gap"; mkready 3; o="$(runap)"; r=$?; check "A6 a push that works never removes an existing latch" "[ $r -eq 0 ] && [ -e '$apd/gap' ]"
+rm -f "$apd/gap"; rm -rf "$apd/pg_wal/archive_status"; o="$(runap F_PGB_RC=1)"; r=$?; check "A7 an archive_status directory that is missing is not read as an empty backlog: the segment is kept, said so, and no latch is made" "[ $r -ne 0 ] && [ ! -e '$apd/gap' ]"
 
 # ---------- the seed ----------
 seed="$here/choir-pg-standby-seed"
@@ -248,6 +271,38 @@ o="$(rundrill CHOIR_S3_SECRETS_DIR="$root/nonesuch")"; r=$?; check "D1 refuses w
 REPO_BASE=/choir-pgbackrest o="$(REPO_BASE=/choir-pgbackrest rundrill CHOIR_PG_DRILL_REPO_BASE=/choir-pgbackrest)"; r=$?; check "D1 refuses a repository path equal to the production one" "[ $r -ne 0 ] && [ ! -s '$dcalls' ]"
 o="$(rundrill F_FREE_GIB=1)"; r=$?; check "D1 refuses with too little free disk" "[ $r -ne 0 ] && ! grep -q initdb '$dcalls'"
 o="$(rundrill F_PGB_RC=1)"; r=$?; check "D2 a failing pgbackrest fails the drill" "[ $r -ne 0 ]"
+
+# ---------- the latency probe ----------
+lp="$here/choir-pg-latency-probe"; pb="$root/pb"; mkdir -p "$pb"; plog="$root/plog"
+for t in runuser ping pgbench; do :; done
+cat >"$pb/runuser" <<FAKE
+#!/usr/bin/env bash
+shift; shift; shift
+exec "\$@"
+FAKE
+cat >"$pb/psql" <<FAKE
+#!/usr/bin/env bash
+echo "psql \$*" >>"$plog"
+case "\$*" in *pg_is_in_recovery*) echo "\${F_REC:-f}" ;; *"count(*) FROM pg_database"*) echo "\${F_EXISTS:-0}" ;; *pg_stat_replication*) echo "0.004|2048" ;; esac
+FAKE
+cat >"$pb/ping" <<FAKE
+#!/usr/bin/env bash
+echo "ping \$*" >>"$plog"; echo "20 packets transmitted"; echo "rtt min/avg/max = 1/2/3 ms"
+FAKE
+cat >"$pb/pgbench" <<FAKE
+#!/usr/bin/env bash
+echo "pgbench \$* PGOPTIONS=\${PGOPTIONS:-}" >>"$plog"; echo "tps = 123.4"; echo "latency average = 5.1 ms"
+FAKE
+printf '#!/usr/bin/env bash\nexec /bin/sleep 0\n' >"$pb/sleep"
+chmod +x "$pb"/*
+runlp() { rm -f "$plog"; env -i PATH="$pb:$PATH" CHOIR_PROBE_PEER=10.0.0.2 CHOIR_PROBE_RUNAS="runuser -u postgres --" "$@" bash "$lp" $LARGS 2>&1; }
+LARGS=""; o="$(runlp)"; r=$?; check "P1 the probe refuses without --run, touching nothing" "[ $r -ne 0 ] && [ ! -e '$plog' ]"
+LARGS="--run 5 8"; o="$(runlp F_REC=t)"; r=$?; check "P1 the probe refuses on a server in recovery" "[ $r -ne 0 ] && ! grep -q pgbench '$plog'"
+o="$(runlp F_EXISTS=1)"; r=$?; check "P1 the probe refuses when the scratch database exists, and does not drop it" "[ $r -ne 0 ] && ! grep -q 'DROP DATABASE' '$plog'"
+LARGS="--run 999 8"; o="$(runlp)"; r=$?; check "P1 the probe refuses a duration over 300 s" "[ $r -ne 0 ]"
+LARGS="--run 5 8"; o="$(runlp)"; r=$?
+check "P1 the probe pings the peer, loads only its scratch database with synchronous_commit=on, reports, and drops the scratch database" "[ $r -eq 0 ] && grep -q 'ping .*10.0.0.2' '$plog' && grep -q 'PGOPTIONS=-c synchronous_commit=on' '$plog' && grep -q 'choir_latency_probe_scratch' '$plog' && grep -q 'DROP DATABASE IF EXISTS choir_latency_probe_scratch' '$plog' && printf '%s' \"\$o\" | grep -q 'tps = 123.4'"
+check "P1 the probe never names control or graph" "! grep -q -e control -e graph '$plog'"
 
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
