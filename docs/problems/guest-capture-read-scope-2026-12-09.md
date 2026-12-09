@@ -2,7 +2,7 @@
 
 ## Problem
 
-A guest computer reaches corpusd through the proxy, and corpusd sees every
+A guest computer can reach corpusd through the proxy, and corpusd sees every
 request the proxy relays as a host-internal caller. For the capture routes the
 proxy let any bound guest's GET under `/internal/platform/captures/` through
 without looking at the query. Two things followed.
@@ -103,10 +103,14 @@ across owners, so a hash is not secret from someone who holds the bytes.
   `nix/choir-home.nix:275` and `:1006`): under `off` or `observe` a loopback
   caller presenting only the marker is admitted as the host and carries no
   header.
-- Left open: a tombstoned or superseded capture is still served by id to any
-  bound guest (open since the 2026-11-24 record; the scope is the owner's call,
+- Left open: a tombstoned or superseded capture is still served by id. That
+  concerns world captures, which any bound guest reads by design, and the
+  owner's own private ones; another owner's private capture reads as not found
+  whether or not it is tombstoned or superseded (open since the 2026-11-24 record; the scope is the owner's call,
   asked). `GET captures/by-url` also lists none of those filters, but answers
   only found, id and time for the caller's own scope.
+- A guest feed request already makes a second vmctl lookup in the proxy
+  (`scopeGuestFeedRequest`); that is older than this change and unchanged.
 - Leases: a desk lease is requested inside one computer, with the owner taken
   from the run record (`internal/agentcore/leases.go:91-92`, `:223`), and the
   lease service compares owners (`internal/lease/lease.go:643`, `:657`, `:739`).

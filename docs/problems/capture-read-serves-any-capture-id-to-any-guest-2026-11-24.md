@@ -34,5 +34,6 @@ corpus list. The older route is unchanged here; narrowing it changes
 now answers 404 to every caller but the host and guests of the capture's owner
 ([guest-capture-read-scope-2026-12-09](guest-capture-read-scope-2026-12-09.md));
 that closes the "Remaining error" above for them. Still open, and still the
-owner's call: a tombstoned or superseded capture is served by id, and a world
+owner's call: a tombstoned or superseded capture is served by id (a world capture, or the
+owner's own private one; another owner's private capture is not), and a world
 capture is read by any bound guest by design.
