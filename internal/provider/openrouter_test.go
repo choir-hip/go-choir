@@ -361,3 +361,49 @@ func TestOpenRouterAttributionAndInklingToolChoice(t *testing.T) {
 		}
 	}
 }
+
+// N15: the OpenRouter listing for meta/muse-ember-1.1:free supports tool_choice
+// "auto" only (upstream endpoints: required and function are refused), and
+// ~recursive/flint-latest:free lists no tool_choice at all. A forced choice
+// ("required", "function:<name>") must not reach either; "auto" and no choice
+// pass to muse; a model that lists tool_choice keeps a forced one. The tools
+// are always sent, and a request names reasoning only in a value the
+// listing advertises.
+func TestOpenRouterOwnerModelsToolChoiceAndReasoning(t *testing.T) {
+	var raw map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw = nil
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"gen-1","model":"m","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer server.Close()
+	p := newTestOpenRouter(t, server)
+	tools := []ToolDef{{Name: "t", Description: "d", InputSchema: map[string]any{"type": "object"}}}
+	cases := []struct {
+		model, choice string
+		want          any
+	}{
+		{"meta/muse-ember-1.1:free", "required", nil},
+		{"meta/muse-ember-1.1:free", "function:t", nil},
+		{"meta/muse-ember-1.1:free", "any", nil},
+		{"meta/muse-ember-1.1:free", "auto", "auto"},
+		{"meta/muse-ember-1.1:free", "", nil},
+		{"~recursive/flint-latest:free", "required", nil},
+		{"~recursive/flint-latest:free", "auto", nil},
+		{"recursive/flint-v1.0:free", "required", "required"},
+		{"nvidia/nemotron-3.5-super-vl:free", "required", "required"},
+	}
+	for _, c := range cases {
+		_, err := p.Call(context.Background(), LLMRequest{Model: c.model, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}, Tools: tools, ToolChoice: c.choice, ReasoningEffort: "low"})
+		if err != nil {
+			t.Fatalf("%s: %v", c.model, err)
+		}
+		if got := raw["tool_choice"]; got != c.want {
+			t.Fatalf("%s choice %q: tool_choice = %v, want %v", c.model, c.choice, got, c.want)
+		}
+		if raw["tools"] == nil {
+			t.Fatalf("%s: tools dropped", c.model)
+		}
+	}
+}

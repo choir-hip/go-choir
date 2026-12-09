@@ -325,3 +325,28 @@ func TestSyntheticQuotaSummary(t *testing.T) {
 		t.Fatalf("bad header = %q", got)
 	}
 }
+
+// N15: Inkling 2 Mini advertises reasoning efforts low, medium, xhigh (GET
+// /openai/v1/models, 2026-12-09): no high, max or none. Any other string is
+// a 400 on Synthetic, so the request names only an advertised value, and
+// DeepSeek keeps its own mapping.
+func TestSyntheticInklingReasoningEffortIsAnAdvertisedValue(t *testing.T) {
+	const inkling = "hf:thinkingmachines/Inkling-2-Mini"
+	advertised := map[string]bool{"low": true, "medium": true, "xhigh": true}
+	for _, e := range []string{"none", "minimal", "off", "low", "medium", "high", "xhigh", "max"} {
+		if got := syntheticReasoningEffortFor(inkling, e); !advertised[got] {
+			t.Fatalf("inkling effort %q -> %q, not advertised", e, got)
+		}
+	}
+	if got := syntheticReasoningEffortFor(inkling, "warp"); got != "" {
+		t.Fatalf("unknown effort -> %q, want omitted", got)
+	}
+	if got := syntheticReasoningEffortFor("hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", "max"); got != "max" {
+		t.Fatalf("deepseek max -> %q", got)
+	}
+	p := &SyntheticProvider{}
+	body := p.buildChatCompletionsRequestBody(LLMRequest{Model: inkling, ReasoningEffort: "high"}, inkling)
+	if !advertised[body.ReasoningEffort] {
+		t.Fatalf("request carries reasoning_effort %q", body.ReasoningEffort)
+	}
+}

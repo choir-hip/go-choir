@@ -282,3 +282,38 @@ func TestAutoradioPool(t *testing.T) {
 		t.Fatal("the autoradio pool must walk to its next member")
 	}
 }
+
+// N15 (owner 2026-12-09): the catalogue carries the owner's three models, each
+// from the vendor's public listing fetched 2026-12-09. Ways it could fail: an
+// id is absent or spelt differently from the vendor's; a window or output
+// figure is the guess instead of the listing; flint-latest (text only) may
+// receive an image; the dead flint-v1.0 entry is dropped while compiled pools
+// still name it.
+func TestOwnerModelsCatalogued(t *testing.T) {
+	cases := []struct {
+		provider, id string
+		context, out int
+		image        bool
+	}{
+		{"openrouter", "meta/muse-ember-1.1:free", 1048576, 524288, true},
+		{"openrouter", "~recursive/flint-latest:free", 262144, 235929, false},
+		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", 1024000, 65536, true},
+	}
+	for _, c := range cases {
+		info, ok := Lookup(c.provider, c.id)
+		if !ok {
+			t.Fatalf("%s/%s not catalogued", c.provider, c.id)
+		}
+		if info.ContextWindowTokens != c.context || info.MaxOutputTokens != c.out {
+			t.Fatalf("%s = %+v, want context %d output %d", c.id, info, c.context, c.out)
+		}
+		if SupportsImage(c.id) != c.image {
+			t.Fatalf("%s image support = %v, want %v", c.id, SupportsImage(c.id), c.image)
+		}
+	}
+	// flint-v1.0:free answers 404 on OpenRouter (2026-12-09) but compiled
+	// pools still name it: it stays catalogued until the pools move.
+	if _, ok := Lookup("openrouter", "recursive/flint-v1.0:free"); !ok {
+		t.Fatal("flint-v1.0 dropped while a compiled pool names it")
+	}
+}
