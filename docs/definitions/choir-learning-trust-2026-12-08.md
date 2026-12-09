@@ -126,7 +126,7 @@ stations:
     class: red
     review: two seats, after a design review
     depends_on: []
-    carrier: 'designed and accepted in review (2026-12-09), in steps, none landed. Step 1a: a test that only new captures are queued for events (the premise of the design; yellow), built in a lane, waiting to land. Step 1b (host: graph event objects, export and read routes, owner-scope neighbours, purge; red) needs G2a commit 1. Step 1c (the corroboration count) needs G2a commit 2, the writer. Step 2 (guest export and the owner-scope ask; red). These deliver sequential identity only: a computer opening an event after another computer has exported its own. Two computers opening one occurrence at the same time is a separate design, in review in a lane (graph event sameness, 2026-12-09), not on main. Where the station text above differs (an owner-hash id, merged_into, aliases), the reviewed design governs: ev- ids are kept, no owner-hash id, joined through the graph'
+    carrier: 'designed and accepted in review (2026-12-09), in steps (docs/design/graph-event-identity-2026-12-09.md). Step 1a: a test that only new captures are queued for events (the premise of the design; yellow), landed as b2183ab79. Step 1b (host: graph event objects, export and read routes, owner-scope neighbours, purge; red) needs G2a commit 1. Step 1c (the corroboration count) needs G2a commit 2, the writer. Step 2 (guest export and the owner-scope ask; red). These deliver sequential identity only: a computer opening an event after another computer has exported its own. Two computers opening one occurrence at the same time is a separate design, accepted in review (docs/design/graph-event-sameness-2026-12-09.md), not built. Where the station text above differs (an owner-hash id, merged_into, aliases), the reviewed design governs: ev- ids are kept, no owner-hash id, joined through the graph'
     status: working
   - id: G2
     name: attribution as edges of the object graph
@@ -300,7 +300,7 @@ owner_rulings:
     read_as: 'and: "indeed, we actually need to do a better job of extracting sources from sources"; when the lead filed that as a later item: "well, it actually isnt. its key for attribution and trust learning"; "and for structuring the object graph". Station G2 is first among the paper''s stations and writes edges of the Autopaper object graph, not a side table.'
 now:
   status: working
-  slice: 'G7 landed (a02c6d61d) and G10 slice 1 landed (227c9c6a3). In lanes, none landed: G2a commit 1 (in build), G1 step 1a (built, waiting to land). Landing order: G2a commit 1, then G2a commit 2 (the writer), then G1 step 1c; G1 step 1b needs G2a commit 1. G8 and G9 not started. The newsroom mission is in motion in its own lanes'
+  slice: 'G7 landed (a02c6d61d) and G10 slice 1 landed (227c9c6a3). G1 step 1a landed (b2183ab79) with the G1 step design. In a lane, not landed: G2a commit 1 (in build). The sameness design is accepted in review (docs/design/graph-event-sameness-2026-12-09.md); its steps are not built and none lands before the owner answers the acceptance wording. Landing order: G2a commit 1, then G2a commit 2 (the writer), then G1 step 1c; G1 step 1b needs G2a commit 1. G8 and G9 not started. The newsroom mission is in motion in its own lanes'
   source_ref: origin/main a3f8f5d09 (2026-12-09)
   deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown; the phone build unknown
   candidate:
