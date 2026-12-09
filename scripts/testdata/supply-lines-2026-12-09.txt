@@ -1,0 +1,22 @@
+2026-12-09T13:53:44+0000 gateway: SUPPLY-MODEL-UP provider=openrouter model=meta/muse-ember-1.1:free down_since=- refusals=0
+2026-12-09T13:53:44+0000 gateway: SUPPLY-MODEL-UP provider=opencode-go model=subq-savant-1.4-free down_since=- refusals=0
+2026-12-09T13:58:37+0000 gateway: SUPPLY-BREAKER-TRIP provider=openrouter model=nvidia/nemotron-3.5-super-vl:free trip=1
+2026-12-09T13:58:38+0000 gateway: SUPPLY-MODEL-UP provider=chatgpt model=gpt-6-luna down_since=- refusals=0
+2026-12-09T14:00:03+0000 gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=subq-savant-1.4-free trip=1
+2026-12-09T14:00:07+0000 gateway: SUPPLY-MODEL-UP provider=opencode-go model=subq-savant-1.4-free down_since=2026-12-09T14:00:02Z refusals=6
+2026-12-09T14:07:26+0000 gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=1
+2026-12-09T14:07:30+0000 gateway: SUPPLY-BREAKER-TRIP provider=openrouter model=nvidia/nemotron-3.5-super-vl:free trip=2
+2026-12-09T14:07:56+0000 gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=subq-savant-1.4-free trip=1
+2026-12-09T14:08:03+0000 gateway: SUPPLY-MODEL-UP provider=synthetic model=hf:deepseek-ai/DeepSeek-V4.1-Flash-1017 down_since=- refusals=0
+2026-12-09T14:09:17+0000 gateway: SUPPLY-MODEL-UP provider=opencode-go model=subq-savant-1.4-free down_since=2026-12-09T14:07:54Z refusals=6
+2026-12-09T14:12:43+0000 gateway: SUPPLY-BREAKER-TRIP provider=openrouter model=~recursive/flint-latest:free trip=1
+2026-12-09T14:13:34+0000 gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-09T13:58:22Z minutes=15 refusals=4 last_success=none-since-start pools=default:fallback
+2026-12-09T14:23:00+0000 gateway: SUPPLY-BREAKER-TRIP provider=openrouter model=~recursive/flint-latest:free trip=2
+2026-12-09T14:24:08+0000 gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=iceman-contributor-free trip=1
+2026-12-09T14:24:08+0000 gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-09T13:58:22Z minutes=25 refusals=5 last_success=none-since-start pools=default:fallback
+2026-12-09T14:24:16+0000 gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=subq-savant-1.4-free trip=1
+2026-12-09T14:24:26+0000 gateway: SUPPLY-MODEL-UP provider=opencode-go model=subq-savant-1.4-free down_since=2026-12-09T14:24:14Z refusals=6
+2026-12-09T14:25:21+0000 gateway: SUPPLY-BREAKER-TRIP provider=openrouter model=nvidia/nemotron-3.5-super-vl:free trip=3
+2026-12-09T14:25:21+0000 gateway: SUPPLY-MODEL-DOWN provider=openrouter model=nvidia/nemotron-3.5-super-vl:free since=2026-12-09T13:58:37Z minutes=26 refusals=3 last_success=none-since-start pools=default:fallback
+2026-12-09T14:29:54+0000 gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=iceman-contributor-free trip=2
+2026-12-09T14:29:54+0000 gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-09T13:58:22Z minutes=31 refusals=6 last_success=none-since-start pools=default:fallback

@@ -108,3 +108,29 @@ investigations (2026-12-08 about 23:50 UTC and 2026-12-09 02:17 UTC).
 - The cause of the refusal is unknown, so it may recur or may not clear.
 - The cost of the 21 hours is known only by the gateway's estimates.
 - Nothing yet proves the replacement alerts on a deployed host.
+
+## Deployed proof failed 2026-12-09
+
+The first deployed proof of the alerts failed on two counts.
+
+- Flood: 8 mails reached the owner in the 35 minutes after the deploy. A breaker
+  trip opened its own incident (`supply:trip:<provider>/<model>`) and mailed; the
+  next `SUPPLY-MODEL-UP` closed it with a "recovered" mail; the next trip was a new
+  incident. A healthy free model that rate-limits and recovers every few minutes
+  mailed without end (subq-savant tripped 18 times that day, 16 recoveries between,
+  the longest 50.5 minutes).
+- Redaction: `opencode-go/iceman-contributor-free` (35 characters) was replaced by
+  "[redacted]" in subject and body by the last rule of `redact` (a run of 32 or more
+  id characters), so the alert could not name its model.
+
+Fix (docs/changes/2026-12-09-supply-alerts-one-incident-per-model.md): one incident
+per model, opened only by the model-down line; a trip is counted inside it and never
+mails; the incident closes only after a success held for 55 minutes (the longest flap
+seen, 50.5 minutes, rounded up to whole 5-minute sweeps); the model id is kept whole
+through `redact`; a trip of a model the catalogue does not hold is one "retired model
+still being called, by an old run" mail; the old trip state files are dropped in
+silence. A replay of the day's real lines through the sweep gives 2 mails, not 8.
+Remaining error: which computer calls a retired model (not on the gateway line); a
+catalogued model that a policy retired (beam-free, 410) still reads as a model down;
+nothing yet re-proves this on the host.
+

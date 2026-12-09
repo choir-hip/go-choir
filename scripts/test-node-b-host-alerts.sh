@@ -73,9 +73,10 @@
 #  J2  a gateway journal of ordinary lines mails
 #  J3  the 2026-12-08 shape (the gateway's real line, golden file, written 15
 #      minutes in) is not mailed by the next sweep
-#  J4  (cut k7) a trip line, a sequence of trips, six trip and recover cycles, or an
-#      uncatalogued trip opens an incident or mails; a trip beside an open down incident
-#      mails or changes it; the down incident no longer mails once or closes on its UP
+#  J4  a trip line sends no mail; later trips of one sequence mail again; a
+#      second catalogued model does not mail; uncatalogued names are not one
+#      incident per provider (no name in the mail, the count in it); a silence ends
+#      a trip incident (only the UP line or 7 days with no line at all may)
 #  J5  spend under cap/24 an hour mails; over it sends no mail; the mail lacks the
 #      provider or the dollars an hour; the GATEWAY'S REAL spend line (golden
 #      file) is not parsed
@@ -103,10 +104,10 @@
 #      missing within the same day closes
 #  J18 a restart's first success writes no UP, so a model that came back mails "still failing"
 #      for 7 days; an UP with no incident mails
-#  J19 an UP then a DOWN in one read closes the incident and loses the later line; DOWN
-#      then UP does not close; a never-mailed DOWN then UP mails; UP then a TRIP (cut k7) reopens
-#  J20 (cut k7) a model with a down incident and trip lines mails more than the down incident,
-#      or one UP does not close it with one recovered mail that says after its refusals
+#  J19 an UP then a DOWN or TRIP in one read closes the incident and loses the later line; DOWN
+#      then UP does not close; a never-mailed DOWN then UP mails
+#  J20 one UP for a model with a down and a trip incident closes one of them, or the mails do
+#      not say which
 #  J21 a later day's line closes a spend incident within the first hour of the day, or while it
 #      still lists the provider
 #  J22 a probed dead model mails more or less than one reminder a day
@@ -122,40 +123,19 @@
 #  J24 a catalogue id with a tilde, a colon, a capital or a dot in it (the four ids
 #      openrouter/~recursive/flint-latest:free, openrouter/meta/muse-ember-1.1:free,
 #      synthetic/hf:thinkingmachines/Inkling-2-Mini, opencode-go/subq-savant-1.4-free)
-#      is not read from the gateway's DOWN or UP line, or is read with another
+#      is not read from the gateway's DOWN, TRIP or UP line, or is read with another
 #      name, or is redacted or mangled in a mail, or two such models share an incident
 #      or a state file, or a DOWN then UP of one does not open and close exactly its own
-# Cut k7 (2026-12-09, the owner's inbox flooded by one mail per breaker trip, and model ids
-# blanked as "[redacted]"; failure list written before the change):
-#  K1  a SUPPLY-BREAKER-TRIP line (a catalogued model, an uncatalogued "*", a sequence of trips,
-#      a trip and recover cycle repeated) opens an incident or sends a mail; a trip line beside
-#      an open down incident changes it
-#  K2  SUPPLY-MODEL-DOWN no longer opens one incident and one mail, or the UP no longer closes it
-#  K3  any id of the catalogue (internal/modelcatalog/catalog.go, every provider/model) is replaced
-#      by "[redacted]" in the subject, the headline, the detail or the evidence of the alert, the
-#      reminder or the recovered mail
-#  K4  a credential next to a long id (in a field of the same line) is let through, or the id beside
-#      it is mangled
-#  K5  a token that EMBEDS an id (a letter or a "/" or "-" or "=" before or after it) is not
-#      redacted; an id that is a substring of a keyword ("key", "token") lets a keyword rule be
-#      defeated
-#  K6  a state file left by the deployed version: a supply:trip:* state mails (recovered, combined
-#      or reminder) on the first sweep, or stays on file
-#  K7  a supply:down:* state left by the deployed version whose title, detail or evidence carries
-#      "[redacted]" mails it again (reminder or recovered); or the first sweep sends any mail for
-#      an old state that is not due, or loses the reminder that is due
-#  K8  (review 1) the old-state repair substitutes text inside the old title, detail or evidence:
-#      the real old form for openrouter/thinkingmachines/inkling-2-small:free ("model [redacted]:free")
-#      then shows ":free:free" in a reminder or recovered mail; and a NEW state holding a genuinely
-#      redacted credential is rewritten (its evidence falsified) by the same repair. Every state this
-#      version writes carries form=2; one without it is old and is regenerated wholly from its name;
-#      one with it is never rewritten
-#  K9  (review 1) K5's mail-path line did not match DOWN_PATTERN (an "=" in pools), so it opened no
-#      incident and passed vacuously; a bare id of 26 to 31 characters is blanked in the evidence
-#      line ("model=" plus the id is a 32+ run) though the id alone is not
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/node-b-host-alerts"
+# catalog_keys: every "provider/model" of the catalogue source (the ID and Provider lines of SupportedModels), one a line.
+# A Go test (TestSweepCatalogueReaderEqualsTheCatalogue) holds this reader to the catalogue itself.
+catalog_keys() {
+  awk '/^[ \t]+ID:[ \t]+"/ { match($0, /"[^"]*"/); id = substr($0, RSTART + 1, RLENGTH - 2); next }
+       /^[ \t]+Provider:[ \t]+"/ { if (id != "") { match($0, /"[^"]*"/); print substr($0, RSTART + 1, RLENGTH - 2) "/" id; id = "" } }' "$HERE/../internal/modelcatalog/catalog.go" | sort -u
+}
+if [ -n "${CATALOG_KEYS_ONLY:-}" ]; then catalog_keys; exit 0; fi
 pass=0; fail=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
@@ -685,6 +665,10 @@ rm -rf "$root/drive"
 GOLD="$HERE/testdata/gateway-supply-lines.golden"
 gl() { sed -n "$1p" "$GOLD"; }                     # a line the gateway really writes
 gw() { echo "2026-12-08T05:42:45+0000 host gateway[1]: $1"; }
+gwat() { echo "$1 host gateway[1]: $2"; }                  # a journal line at a chosen time (a trip line seen in two windows is counted once)
+shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
+# the hold the script keeps an incident open after an UP line, read from the script itself
+HOLD="$(sed -n 's/^SUPPLY_UP_HOLD_SECS=\([0-9]*\).*/\1/p' "$SCRIPT" | head -n 1)"
 SNOW=1800014400                                    # 12:00:00 UTC of its day
 spend_line() { # epoch day providers...
   local e="$1" d="$2"; shift 2
@@ -713,14 +697,18 @@ run $((NOW + 90000)); expect "J16 the 24-hour reminder: one" 2 "$(sent)"
 case "$(subj 2)" in "still failing: model supply: model devin/swe-2-flash has had no success since"*) ok ;; *) bad "J16 reminder subject: $(subj 2)" ;; esac
 case "$(body 2)" in *"last refusal seen at 2026-12-08T05:42:45+0000; no success seen since 2026-12-08T05:27:45Z"*"silence here is not recovery"*) ok ;; *) bad "J16 reminder text: $(body 2)" ;; esac
 case "$(body 2)" in *"has refused every call for"*) bad "J16 reminder claims continuous refusal" ;; *) ok ;; esac
-# an UP line for that model closes it, once; a forged one inside quoted text closes nothing
+# an UP line for that model starts the hold; a forged one inside quoted text starts nothing
 gw "gateway: provider call failed for autoputer x: \"devin: $(gl 5)\"" >"$root/gateway-journal"; run $((NOW + 90300))
 expect "J16 a forged UP line closes nothing" 2 "$(sent)"; expect "J16 still open after the forgery" 1 "$(states)"
 gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 90600))
-expect "J16 the UP line: one recovery mail" 3 "$(sent)"
+expect "J16 the UP line starts the hold: no recovery mail yet" 2 "$(sent)"; expect "J16 still open during the hold" 1 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 90600 + HOLD - 10))
+expect "J16 a few seconds short of the hold: still open, no mail" 2 "$(sent)"; expect "J16 still open short of the hold" 1 "$(states)"
+run $((NOW + 90600 + HOLD))
+expect "J16 the success held: one recovery mail" 3 "$(sent)"
 case "$(subj 3)" in recovered*"devin/swe-2-flash"*) ok ;; *) bad "J16 recovered subject: $(subj 3)" ;; esac
 case "$(body 3)" in *"saw the model succeed"*) ok ;; *) bad "J16 recovered body: $(body 3)" ;; esac
-expect "J16 state gone" 0 "$(states)"; run $((NOW + 90900)); expect "J16 the UP line seen again mails nothing" 3 "$(sent)"
+expect "J16 state gone" 0 "$(states)"; gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 90600 + HOLD + 300)); expect "J16 the UP line seen again mails nothing" 3 "$(sent)"
 # seven days of nothing: closed as no longer observed, not as a recovery
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; rm "$root/gateway-journal"
 run $((NOW + 604800 - 10)); expect "J16 one second short of seven days: still open" 1 "$(states)"
@@ -732,28 +720,27 @@ reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
 for i in 1 2 3 4 5 6; do run $((NOW + i * 14400)); done   # 24 h of five-minute-ish sweeps stands for the lines coming
 expect "J1 day 2: one alert and at most one reminder" 2 "$(sent)"
 
-# J4 (cut k7) a breaker trip by itself never mails and opens no incident: a trip line, a sequence of
-# trips, a trip and recover cycle, and uncatalogued trips are all silent. A down incident is still mailed.
+# J4 a breaker trip never mails on its own (the 2026-12-09 flood: a trip opened its own incident, the next UP closed
+# it with a mail, the next trip was a new incident: 8 mails in 35 minutes for a healthy model that rate-limits and recovers)
 reset; gw "$(gl 3)" >"$root/gateway-journal"
-run $NOW; expect "J4 a trip line alone: no mail" 0 "$(sent)"; expect "J4 a trip line alone: no state" 0 "$(states)"
+run $NOW; expect "J4 a trip alone: no mail" 0 "$(sent)"; expect "J4 a trip alone: no state" 0 "$(states)"
 gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=2" >"$root/gateway-journal"; run $((NOW + 300))
-{ gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=4"; gw "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=beam-free trip=1"; } >"$root/gateway-journal"; run $((NOW + 7200))
-{ gw "$(gl 4)"; gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=* trip=0 uncatalogued=7"; } >"$root/gateway-journal"; run $((NOW + 7300))
-expect "J4 many trips, a second model, uncatalogued names: no mail" 0 "$(sent)"; expect "J4 and no state" 0 "$(states)"
-# a trip, its recovery and a new trip, many times over (the 2026-12-09 flood): no mail
-for k in 1 2 3 4 5 6; do
-  gw "$(gl 3)" >"$root/gateway-journal"; run $((NOW + 20000 + k * 600))
-  gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 20300 + k * 600))
-done
-expect "J4 six trip and recover cycles: no mail" 0 "$(sent)"; expect "J4 six cycles: no state" 0 "$(states)"
-# a down incident still mails once; trips beside it add nothing; the UP closes it with one recovered mail
-reset; { gw "$(gl 2)"; gw "$(gl 3)"; } >"$root/gateway-journal"; run $NOW
-expect "J4 a down line with a trip line: one mail, the down one" 1 "$(sent)"; expect "J4 one state" 1 "$(states)"
-case "$(subj 1)" in *"has had no success since"*) ok ;; *) bad "J4 down subject: $(subj 1)" ;; esac
-gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=2" >"$root/gateway-journal"; run $((NOW + 300))
-expect "J4 a later trip beside an open down incident: silent" 1 "$(sent)"
-gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 600))
-expect "J4 the UP closes the down incident with one recovered mail" 2 "$(sent)"; expect "J4 nothing open" 0 "$(states)"
+{ gw "$(gl 5)"; gw "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=beam-free trip=1"; } >"$root/gateway-journal"; run $((NOW + 3600))
+expect "J4 trips, an UP, a trip of another model: no mail" 0 "$(sent)"; expect "J4 and no state" 0 "$(states)"
+gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 7200)); rm "$root/gateway-journal"
+run $((NOW + 7200 + 604800 + 10)); run $((NOW + 7200 + 604800 + 90000))
+expect "J4 no combined, recovered or no-longer-observed mail for a trip, ever" 0 "$(sent)"
+# a trip inside an OPEN down incident is counted in it, not mailed
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; expect "J4 the down incident mails once" 1 "$(sent)"
+TR='gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash'
+{ gwat 2026-12-08T05:50:00+0000 "$TR trip=1"; gwat 2026-12-08T05:51:00+0000 "$TR trip=2"; } >"$root/gateway-journal"; run $((NOW + 300))
+{ gwat 2026-12-08T05:51:00+0000 "$TR trip=2"; gwat 2026-12-08T05:55:00+0000 "$TR trip=3"; } >"$root/gateway-journal"; run $((NOW + 600))
+{ gwat 2026-12-08T05:55:00+0000 "$TR trip=3"; gwat 2026-12-08T05:56:00+0000 "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=beam-free trip=1"; } >"$root/gateway-journal"; run $((NOW + 900))
+expect "J4 trips inside an open incident send nothing" 1 "$(sent)"; expect "J4 and open no second incident" 1 "$(states)"
+grep -q '^trips=3$' "$root/state/$(shaof 'supply:down:devin/swe-2-flash').state" && ok || bad "J4 the trip lines (3 distinct, two seen in two windows) are not counted once each: $(cat "$root/state/$(shaof 'supply:down:devin/swe-2-flash').state")"
+rm "$root/gateway-journal"; run $((NOW + 90000))
+expect "J4 the 24 hour reminder: one mail, and it says how many trips" 2 "$(sent)"
+case "$(body 2)" in *"3 breaker trip"*) ok ;; *) bad "J4 the reminder does not count the trips: $(body 2)" ;; esac
 
 # J5 spend, with the gateway's real line as the newest and a copy with other figures as the oldest
 real="$(gl 6)"; real="${real#gateway: spend today 2026-12-08 }"      # the providers' text as the gateway prints it
@@ -817,7 +804,7 @@ expect "J17 state gone" 0 "$(states)"; run $((NOW + 86700)); expect "J17 silent 
 # J15 a missing or failing awk is not silent
 reset; gw "$(gl 2)" >"$root/gateway-journal"; printf '#!/bin/sh\nexit 3\n' >"$root/bin/awk"; chmod +x "$root/bin/awk"
 run $NOW; expect "J15 awk failing: exit status" 1 $rc; expect "J15 no mail from unparsed lines" 0 "$(sent)"
-case "$out" in *"<3>"*"cannot parse the model lines"*) ok ;; *) bad "J15 model-down parse not named: $out" ;; esac
+case "$out" in *"<3>"*"cannot parse the model and breaker lines"*) ok ;; *) bad "J15 model-down parse not named: $out" ;; esac
 reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"
 run $NOW; expect "J15 spend: exit status" 1 $rc; case "$out" in *"<3>"*"cannot parse the spend lines"*) ok ;; *) bad "J15 spend parse not named: $out" ;; esac
 # the payment alert still fires when only the supply parse is broken
@@ -832,7 +819,7 @@ realgrep="$(command -v grep)"
 printf '#!/bin/sh\ncase "$*" in *SUPPLY-MODEL-DOWN*|*"spend today"*) exit 2 ;; esac\nexec %s "$@"\n' "$realgrep" >"$root/bin/grep"; chmod +x "$root/bin/grep"
 reset; gw "$(gl 2)" >"$root/gateway-journal"
 run $NOW; expect "J15 grep failing: exit status" 1 $rc; expect "J15 grep failing: no model mail" 0 "$(sent)"
-case "$out" in *"<3>"*"cannot parse the model lines"*) ok ;; *) bad "J15 grep failing: model-down parse not named: $out" ;; esac
+case "$out" in *"<3>"*"cannot parse the model and breaker lines"*) ok ;; *) bad "J15 grep failing: model-down parse not named: $out" ;; esac
 reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"
 run $NOW; expect "J15 grep failing: spend exit status" 1 $rc; expect "J15 grep failing: no spend mail" 0 "$(sent)"
 case "$out" in *"<3>"*"cannot parse the spend lines"*) ok ;; *) bad "J15 grep failing: spend parse not named: $out" ;; esac
@@ -887,32 +874,52 @@ reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
 case "$(cut -d' ' -f1 "$root/calls" | sort -u | tr '\n' ' ')" in "curl journalctl systemctl "|"curl journalctl "*) ok ;; *) bad "J11 calls: $(cut -d' ' -f1 "$root/calls" | sort -u | tr '\n' ' ')" ;; esac
 case "$(body 1)" in *"no success since"*|*"last success"*) ok ;; *) bad "J11 body: $(body 1)" ;; esac
 
-# J18 a restart loses the sequence: the first success after it writes an UP with down_since=-,
-# which closes the incident; with no incident open it is ignored
+# J18 a restart loses the sequence: the first success after it writes an UP with down_since=-, which
+# starts the hold of the incident; with no incident open it is ignored
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; expect "J18 opened" 1 "$(sent)"
 gw "$(gl 1)" >"$root/gateway-journal"; run $((NOW + 300))
-expect "J18 the first-success UP closes the incident: one recovery mail" 2 "$(sent)"; expect "J18 state gone" 0 "$(states)"
+expect "J18 the first-success UP starts the hold: no mail yet" 1 "$(sent)"; expect "J18 still open" 1 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 300 + HOLD))
+expect "J18 held: one recovery mail" 2 "$(sent)"; expect "J18 state gone" 0 "$(states)"
 case "$(subj 2)" in recovered*"devin/swe-2-flash"*) ok ;; *) bad "J18 subject: $(subj 2)" ;; esac
 reset; gw "$(gl 1)" >"$root/gateway-journal"; run $NOW
 expect "J18 an UP with no open incident mails nothing" 0 "$(sent)"; expect "J18 and writes no state" 0 "$(states)"
 
-# J19 time order inside one read: the last line for a model decides, per kind of incident
+# J19 time order inside one read: the last line for a model decides
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
 { gw "$(gl 5)"; gw "$(gl 2)"; } >"$root/gateway-journal"; run $((NOW + 300))
 expect "J19 UP then DOWN: no recovered mail" 1 "$(sent)"; expect "J19 UP then DOWN: still open" 1 "$(states)"
-{ gw "$(gl 2)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 600))
-expect "J19 DOWN then UP: closed with one recovery" 2 "$(sent)"; expect "J19 DOWN then UP: state gone" 0 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 300 + HOLD + 600))
+expect "J19 UP then DOWN: the DOWN cleared the hold, so silence does not close it" 1 "$(sent)"; expect "J19 still open after the hold would have run" 1 "$(states)"
+{ gw "$(gl 2)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 7200))
+expect "J19 DOWN then UP: the hold starts, no mail" 1 "$(sent)"; expect "J19 DOWN then UP: still open" 1 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 7200 + HOLD))
+expect "J19 DOWN then UP, held: one recovery" 2 "$(sent)"; expect "J19 DOWN then UP: state gone" 0 "$(states)"
 reset; { gw "$(gl 2)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $NOW
 expect "J19 DOWN then UP, never mailed: no mail at all" 0 "$(sent)"; expect "J19 and no state" 0 "$(states)"
+# an UP, then a trip inside the hold: the incident stays open, nothing is mailed, the hold starts over
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
-{ gw "$(gl 5)"; gw "$(gl 3)"; } >"$root/gateway-journal"; run $((NOW + 300))
-expect "J19 UP then TRIP: the UP closes the down incident, the trip adds nothing" 2 "$(sent)"; expect "J19 UP then TRIP: nothing open" 0 "$(states)"
+{ gwat 2026-12-08T06:00:00+0000 "$(gl 5)"; gwat 2026-12-08T06:01:00+0000 "$(gl 3)"; } >"$root/gateway-journal"; run $((NOW + 300))
+expect "J19 UP then TRIP: no recovered mail" 1 "$(sent)"; expect "J19 UP then TRIP: still open" 1 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 300 + HOLD + 300))
+expect "J19 the trip cleared the hold: silence does not close it" 1 "$(sent)"
+{ gwat 2026-12-08T07:00:00+0000 "$(gl 3)"; gwat 2026-12-08T07:01:00+0000 "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 7200))
+expect "J19 TRIP then UP: the hold starts, no mail" 1 "$(sent)"
+rm "$root/gateway-journal"; run $((NOW + 7200 + HOLD - 10)); expect "J19 TRIP then UP: not closed short of the hold" 1 "$(sent)"
+run $((NOW + 7200 + HOLD)); expect "J19 TRIP then UP: closed once held" 2 "$(sent)"
 
-# J20 a model with a down incident and trip lines: one mail, and one UP closes it with a recovered mail
-reset; { gw "$(gl 2)"; gw "$(gl 3)"; } >"$root/gateway-journal"; run $NOW; expect "J20 only the down incident mails" 1 "$(sent)"
-gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 300)); expect "J20 one recovery" 2 "$(sent)"
-case "$(subj 2)" in "recovered: "*"has had no success since"*) ok ;; *) bad "J20 subject: $(subj 2)" ;; esac
-case "$(body 2)" in *"after its refusals"*) ok ;; *) bad "J20 body: $(body 2)" ;; esac
+# J20 the flood of 2026-12-09 in one model: DOWN, then a trip, an UP, a trip, an UP within the hold each time:
+# one incident, one mail while it flaps, one recovery when a success holds
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; expect "J20 opens: one mail" 1 "$(sent)"
+for i in 1 2 3 4 5 6; do
+  { gwat "2026-12-08T06:0$i:00+0000" "$(gl 3)"; gwat "2026-12-08T06:0$i:30+0000" "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + i * 600))
+done
+expect "J20 six trips and six UPs, each trip within the hold of the UP before: still one mail" 1 "$(sent)"; expect "J20 still one incident" 1 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 3600 + HOLD))
+expect "J20 the last UP held: one recovery" 2 "$(sent)"; expect "J20 closed" 0 "$(states)"
+case "$(body 2)" in *"after its refusals"*"6 breaker trip"*|*"6 breaker trip"*"after its refusals"*) ok ;; *) bad "J20 the recovery mail does not say it recovered and how many trips: $(body 2)" ;; esac
+run $((NOW + 3600 + HOLD + 300)); gw "$(gl 3)" >"$root/gateway-journal"; run $((NOW + 3600 + HOLD + 600))
+expect "J20 a trip after the close opens nothing" 2 "$(sent)"; expect "J20 and no state" 0 "$(states)"
 
 # J21 a spend incident is not closed by a later day's line until it is an hour into that day, and
 # not at all while that line still lists the provider
@@ -936,14 +943,13 @@ w="$(grep -o 'ALERT_PAYMENT_WINDOW:-[0-9]*min' "$SCRIPT" | head -n 1 | grep -o '
 [ -n "$w" ] && [ "$w" -lt 15 ] && ok || bad "J23 the gateway window is [$w] minutes, not under 15"
 
 # J24 the four ids of the catalogue that carry a tilde, a colon, a capital or a dot; each opens and
-# closes exactly its own down and trip incident, once under the awk on PATH ("system": BSD awk on a
+# closes exactly its own down incident (its trip line opens nothing), once under the awk on PATH ("system": BSD awk on a
 # Mac, mawk or gawk on Linux, whatever PATH gives) and once more under a gawk shim when gawk is
 # installed (which is the same binary again where the system awk already is gawk). Each pass PRINTS
-# the awk it used, so a CI log shows which implementations ran. J24 only checks the model and
+# the awk it used, so a CI log shows which implementations ran. J24 only checks the model, trip and
 # up name parse; the spend arithmetic runs under the system awk alone (J1 to J23).
 IDS="openrouter|~recursive/flint-latest:free openrouter|meta/muse-ember-1.1:free synthetic|hf:thinkingmachines/Inkling-2-Mini opencode-go|subq-savant-1.4-free"
 mline() { gl "$1" | sed -e "s#provider=devin model=swe-2-flash#provider=$2 model=$3#"; } # a golden line for another model
-shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
 awks="system"; command -v gawk >/dev/null 2>&1 && awks="system gawk"
 for A in $awks; do
   rm -f "$root/bin/awk"; [ "$A" = gawk ] && { printf '#!/bin/sh\nexec gawk "$@"\n' >"$root/bin/awk"; chmod +x "$root/bin/awk"; }
@@ -954,16 +960,14 @@ for A in $awks; do
   reset
   for id in $IDS; do
     p="${id%%|*}"; m="${id#*|}"; k="$p/$m"
-    { gw "$(mline 2 "$p" "$m")"; gw "$(mline 3 "$p" "$m")"; } >>"$root/gateway-journal" # the trip line beside it adds nothing
+    { gw "$(mline 2 "$p" "$m")"; gw "$(mline 3 "$p" "$m")"; } >>"$root/gateway-journal"
   done
   run $NOW; expect "J24 [$A] rc" 0 $rc
-  expect "J24 [$A] four incidents (a down for each of four ids; the trip lines mail nothing), four mails" 4 "$(sent)"; expect "J24 [$A] four states" 4 "$(states)"
-  n=0
+  expect "J24 [$A] four incidents (a down for each of four ids; a trip opens none), four mails" 4 "$(sent)"; expect "J24 [$A] four states" 4 "$(states)"
   for id in $IDS; do
     p="${id%%|*}"; m="${id#*|}"; k="$p/$m"
-    for kind in down; do
-      [ -f "$root/state/$(shaof "supply:$kind:$k").state" ] && ok || bad "J24 [$A] no state file named for supply:$kind:$k"
-    done
+    [ -f "$root/state/$(shaof "supply:down:$k").state" ] && ok || bad "J24 [$A] no state file named for supply:down:$k"
+    [ -f "$root/state/$(shaof "supply:trip:$k").state" ] && bad "J24 [$A] a trip incident for $k" || ok
     all=""; for i in 1 2 3 4; do case "$(subj $i)" in *"$k "*|*"$k") all="$all$i " ;; esac; done
     cnt=$(printf '%s' "$all" | wc -w | tr -d ' '); expect "J24 [$A] $k: one mail names exactly it in the subject" 1 "$cnt"
     for i in $all; do
@@ -971,15 +975,17 @@ for A in $awks; do
       case "$(subj $i)$(body $i)" in *"[redacted]"*) bad "J24 [$A] $k mangled by redaction: $(subj $i) $(body $i)" ;; *) ok ;; esac
     done
   done
-  # one UP closes only its own incidents
+  # one UP starts only its own hold, and after it only its own incident closes
   p="${IDS%% *}"; p="${p%%|*}"; m="${IDS%% *}"; m="${m#*|}"
-  gw "$(mline 5 "$p" "$m")" >"$root/gateway-journal"; run $((NOW + 300))
-  expect "J24 [$A] one UP: one recovered mail" 5 "$(sent)"; expect "J24 [$A] one UP: three states left" 3 "$(states)"
+  gw "$(mline 5 "$p" "$m")" >"$root/gateway-journal"; run $((NOW + 300)); rm "$root/gateway-journal"
+  expect "J24 [$A] one UP: no mail yet" 4 "$(sent)"; run $((NOW + 300 + HOLD))
+  expect "J24 [$A] one UP, held: one recovered mail" 5 "$(sent)"; expect "J24 [$A] one UP: three states left" 3 "$(states)"
   case "$(subj 5)" in *"recovered: "*"$p/$m"*) ok ;; *) bad "J24 [$A] recovered subject: $(subj 5)" ;; esac
   for id in ${IDS#* }; do
     p="${id%%|*}"; m="${id#*|}"
-    gw "$(mline 5 "$p" "$m")" >"$root/gateway-journal"; run $((NOW + 600))
+    gw "$(mline 5 "$p" "$m")" >"$root/gateway-journal"; run $((NOW + 4800))
   done
+  rm "$root/gateway-journal"; run $((NOW + 4800 + HOLD))
   expect "J24 [$A] every UP closes its own: all mails" 8 "$(sent)"; expect "J24 [$A] nothing open" 0 "$(states)"
   # two models that differ only in case, or in : against /, are two incidents and two state files
   reset
@@ -988,125 +994,121 @@ for A in $awks; do
 done
 rm -f "$root/bin/awk"
 
-# ---- Cut k7: model ids are never "[redacted]"; trips never mail (K1..K7) ----
-# K3 every id of the catalogue, read from catalog.go, through the mail path: alert, reminder, recovered.
-pairs="$(awk '/^\t\t\tID:/ { match($0, /"[^"]+"/); id = substr($0, RSTART + 1, RLENGTH - 2) } /^\t\t\tProvider:/ { match($0, /"[^"]+"/); print substr($0, RSTART + 1, RLENGTH - 2) "|" id }' "$HERE/../internal/modelcatalog/catalog.go")"
-npairs="$(printf '%s\n' "$pairs" | grep -c .)"
-[ "$npairs" -ge 20 ] && ok || bad "K3 read only $npairs catalogue ids"
-dline() { echo "gateway: SUPPLY-MODEL-DOWN provider=$1 model=$2 since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:lead,selfdev:fallback"; }
-uline() { echo "gateway: SUPPLY-MODEL-UP provider=$1 model=$2 down_since=2026-12-08T05:27:45Z refusals=16"; }
-tline() { echo "gateway: SUPPLY-BREAKER-TRIP provider=$1 model=$2 trip=1"; }
-shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
-RUN_ENV="ALERT_SEND_BUDGET_SECS=100000"; reset; : >"$root/gateway-journal"
-for pr in $pairs; do gw "$(dline "${pr%%|*}" "${pr#*|}")" >>"$root/gateway-journal"; gw "$(tline "${pr%%|*}" "${pr#*|}")" >>"$root/gateway-journal"; done
-run $NOW; expect "K3 rc" 0 $rc; expect "K3 one alert per catalogue id (trips add none)" "$npairs" "$(sent)"
-rm "$root/gateway-journal"; run $((NOW + 86400 + 100)); expect "K3 one reminder per id" "$((npairs * 2))" "$(sent)"
-: >"$root/gateway-journal"; for pr in $pairs; do gw "$(uline "${pr%%|*}" "${pr#*|}")" >>"$root/gateway-journal"; done
-run $((NOW + 86400 + 400)); expect "K3 one recovered mail per id" "$((npairs * 3))" "$(sent)"; expect "K3 nothing open" 0 "$(states)"
-nred=0
-for i in $(seq 1 "$((npairs * 3))"); do
-  case "$(subj $i)$(body $i)" in *"[redacted]"*) nred=$((nred + 1)); echo "K3 redacted in mail $i: $(subj $i)" ;; esac
-done
-expect "K3 no mail holds [redacted]" 0 "$nred"
-idx=0
-for pr in $pairs; do
-  idx=$((idx + 1)); k="${pr%%|*}/${pr#*|}"; m="${pr#*|}"
-  # the mails go out in the order of the sorted incident lines, so find each id's mails by its subject
-  found=0
-  for i in $(seq 1 "$npairs"); do case "$(subj $i)" in *"model $k has had no success since"*) found=$i ;; esac; done
-  [ "$found" != 0 ] && ok || bad "K3 no alert subject for $k"
-  [ "$found" != 0 ] && case "$(body $found)" in *"Model $k: last refusal"*"model=$m since="*) ok ;; *) bad "K3 alert headline or evidence for $k: $(body $found)" ;; esac
-  found=0; for i in $(seq $((npairs + 1)) $((npairs * 2))); do case "$(subj $i)" in "still failing: model supply: model $k has"*) found=$i ;; esac; done
-  [ "$found" != 0 ] && ok || bad "K3 no reminder subject for $k"
-  [ "$found" != 0 ] && case "$(body $found)" in *"Model $k: last refusal"*"model=$m since="*) ok ;; *) bad "K3 reminder body for $k" ;; esac
-  found=0; for i in $(seq $((npairs * 2 + 1)) $((npairs * 3))); do case "$(subj $i)" in "recovered: model supply: model $k has"*) found=$i ;; esac; done
-  [ "$found" != 0 ] && ok || bad "K3 no recovered subject for $k"
-done
+# ---- Round six: the flood and the redaction of 2026-12-09 (K1..K12). Failure list, written before the fix
+# (docs/problems/the-paper-changed-models-silently-for-21-hours-2026-12-08.md, "deployed proof failed 2026-12-09"):
+#  K1  a breaker trip, an UP, or both, with no down incident open, writes a state file or sends a mail (J4, J19, J20)
+#  K2  an UP closes a down incident at once, so the next flap is a new incident and a new mail
+#  K3  an UP then a DOWN or trip inside the hold closes it, or mails
+#  K4  the trips of an open incident are not counted in its reminder and its recovery
+#  K5  a model id of 32 or more characters is redacted in a subject or a body (opencode-go/iceman-contributor-free)
+#  K6  a credential in the evidence of a supply mail is not redacted
+#  K7  an uncatalogued trip is not one "retired model still being called" mail, once, with no reminder or recovery
+#  K8  a trip incident left on disk by the version that flooded mails, or an open down incident is mailed again
+#  K9  the replay of 2026-12-09's real SUPPLY lines at five-minute steps mails other than iceman and nemotron down
+#  K10 the hold is not a whole number of sweeps over the longest flap seen
+echo "K10 hold [$HOLD] seconds"
+{ [ -n "$HOLD" ] && [ $((HOLD % 300)) -eq 0 ] && [ "$HOLD" -ge 3030 ]; } && ok || bad "K10 the hold [$HOLD] is not a whole number of 5-minute sweeps over 50.5 minutes (3030 s), the longest flap of 2026-12-09"
 
-# K4 a credential in a field of the same line as a long id is redacted; the id is kept
-reset
-gw "gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=sk-abcdefghijklmnop1234,default:lead" >"$root/gateway-journal"
-run $NOW; expect "K4 one mail" 1 "$(sent)"
-case "$(subj 1)$(body 1)" in *"sk-abcdefghijklmnop1234"*) bad "K4 a credential leaked" ;; *) ok ;; esac
-case "$(body 1)" in *"opencode-go/iceman-contributor-free"*"model=iceman-contributor-free"*) ok ;; *) bad "K4 the id was mangled: $(body 1)" ;; esac
-case "$(body 1)" in *"[redacted]"*) ok ;; *) bad "K4 the credential was not replaced: $(body 1)" ;; esac
-# K5 a token that embeds the id is still redacted, in the evidence; the line MATCHES DOWN_PATTERN (no "="),
-# so an incident opens and the test is not vacuous; the id the incident is about is kept
-reset
-gw "gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=Zopencode-go/iceman-contributor-free,iceman-contributor-free-Z,x:opencode-go/iceman-contributor-free" >"$root/gateway-journal"
-run $NOW; expect "K5 the line opens one incident and one mail" 1 "$(sent)"
-case "$(subj 1)" in *"model opencode-go/iceman-contributor-free has had"*) ok ;; *) bad "K5 subject lost the id: $(subj 1)" ;; esac
-case "$(body 1)" in *"pools=Zopencode-go/iceman"*|*"free,iceman-contributor-free-Z"*) bad "K5 an id embedded in a token was kept: $(body 1)" ;; *) ok ;; esac
-case "$(body 1)" in *"[redacted],iceman-contributor-free-Z,x:opencode-go/iceman-contributor-free"*) ok ;; *) bad "K5 embedded tokens not redacted, boundary id kept: $(body 1)" ;; esac
-# K5 direct: the exemption swaps an id at token boundaries only, and leaves keyword rules whole
-eval "$(sed -n '/^ci()/,/^}/p;/^redact_init()/,/^}/p;/^redact()/,/^}/p;/^redact_ids()/,/^}/p' "$SCRIPT")"; redact_init
-LONG=opencode-go/iceman-contributor-free
-got="$(printf 'a %s, b\n' "$LONG" | redact_ids "$LONG")"; expect "K5 id at boundaries kept" "a $LONG, b" "$got"
-got="$(printf 'model=%s since\n' "$LONG" | redact_ids "$LONG")"; expect "K5 model= prefix kept" "model=$LONG since" "$got"
-got="$(printf 'x%s %s-y z=%s\n' "$LONG" "$LONG" "$LONG" | redact_ids "$LONG")"; expect "K5 embedded ids redacted" "[redacted] [redacted] [redacted]" "$got"
-got="$(printf '%s %s %s\n' "$LONG" "$LONG" "$LONG" | redact_ids "$LONG")"; expect "K5 adjacent ids all kept" "$LONG $LONG $LONG" "$got"
-got="$(printf 'token: abc123 key=hunter2\n' | redact_ids token key "x/token")"; case "$got" in *abc123*|*hunter2*) bad "K5 an id that is a keyword defeated the rule: $got" ;; *) ok ;; esac
-got="$(printf 'api key: abc123 monkey=hunter2 Authorization: Bearer abcdefghijklmnop12\n' | redact_ids key monkey)"; case "$got" in *abc123*|*hunter2*|*abcdefghijklmnop12*) bad "K5 keyword rule defeated: $got" ;; *) ok ;; esac
-got="$(printf '%s sk-abcdefghijklmnopqrst1234\n' "$LONG" | redact_ids "$LONG")"; expect "K5 credential beside a long id" "$LONG [redacted]" "$got"
-got="$(printf 'plain text\n' | redact_ids)"; expect "K5 no ids is redact" "plain text" "$got"
+# K5 every catalogue model, with its provider, through every kind of supply mail the script builds from a
+# down line: the alert, the reminder, the recovery, the combined mail and the "no longer observed" mail.
+CKEYS="$(catalog_keys)"; NCAT="$(printf '%s\n' "$CKEYS" | wc -l | tr -d ' ')"
+[ "$NCAT" -ge 20 ] && ok || bad "K5 the catalogue source gave $NCAT models"
+downline() { echo "gateway: SUPPLY-MODEL-DOWN provider=${1%%/*} model=${1#*/} since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:fallback"; }
+upline() { echo "gateway: SUPPLY-MODEL-UP provider=${1%%/*} model=${1#*/} down_since=2026-12-08T05:27:45Z refusals=16"; }
+alldown() { local k n=0; for k in $CKEYS; do n=$((n + 1)); gwat "2026-12-08T05:42:$(printf '%02d' $((n % 60)))+0000" "$(downline "$k")"; done; }
+allup() { local k n=0; for k in $CKEYS; do n=$((n + 1)); gwat "2026-12-08T06:42:$(printf '%02d' $((n % 60)))+0000" "$(upline "$k")"; done; }
+check_mails() { # label from to: every catalogue id named whole in exactly one subject and in that body, no redaction mark
+  local label="$1" from="$2" to="$3" i k s b hit=0 all=""
+  for ((i = from; i <= to; i++)); do
+    s="$(subj $i)"; b="$(body $i)"
+    case "$s" in *"[redacted]"*) bad "K5 $label: redacted subject: $s" ;; *) ok ;; esac
+    for k in $CKEYS; do
+      case "$s" in *" $k "*|*" $k") hit=$((hit + 1)); all="$all $k"
+        case "$b" in *"$k"*) ok ;; *) bad "K5 $label: body $i lacks [$k]" ;; esac
+        case "$b" in *"[redacted]"*) bad "K5 $label: body $i is redacted: $b" ;; *) ok ;; esac ;;
+      esac
+    done
+  done
+  expect "K5 $label: one mail for each of the $NCAT catalogue models" "$NCAT" "$hit"
+  for k in $CKEYS; do case "$all " in *" $k "*) ok ;; *) bad "K5 $label: no subject names [$k]" ;; esac; done
+}
+reset; alldown >"$root/gateway-journal"; run $NOW; expect "K5 alert rc" 0 $rc; expect "K5 one incident per model" "$NCAT" "$(states)"
+expect "K5 one alert per model" "$NCAT" "$(sent)"; check_mails "alert" 1 "$NCAT"
+rm "$root/gateway-journal"; run $((NOW + 86400 + 10)); expect "K5 one reminder per model" $((2 * NCAT)) "$(sent)"; check_mails "reminder" $((NCAT + 1)) $((2 * NCAT))
+allup >"$root/gateway-journal"; run $((NOW + 90000)); expect "K5 the UPs start the holds, no mail" $((2 * NCAT)) "$(sent)"
+rm "$root/gateway-journal"; run $((NOW + 90000 + HOLD)); expect "K5 one recovery per model" $((3 * NCAT)) "$(sent)"; expect "K5 all closed" 0 "$(states)"
+check_mails "recovered" $((2 * NCAT + 1)) $((3 * NCAT))
+reset; echo 500 >"$root/curl-code"; alldown >"$root/gateway-journal"; run $NOW; rm -f "$root/gateway-journal"
+allup >"$root/gateway-journal"; run $((NOW + 300)); rm "$root/gateway-journal"
+rm -f "$root/curl-code"; before="$(sent)"; run $((NOW + 300 + HOLD))
+expect "K5 combined: one mail per model" $((before + NCAT)) "$(sent)"; expect "K5 combined: all closed" 0 "$(states)"; check_mails "combined" $((before + 1)) $((before + NCAT))
+reset; alldown >"$root/gateway-journal"; run $NOW; rm "$root/gateway-journal"; before="$(sent)"; run $((NOW + 604800 + 10))
+expect "K5 unobserved: one mail per model" $((before + NCAT)) "$(sent)"; expect "K5 unobserved: all closed" 0 "$(states)"; check_mails "unobserved" $((before + 1)) $((before + NCAT))
+case "$(subj $(sent))" in "no longer observed (not a recovery): "*) ok ;; *) bad "K5 unobserved subject: $(subj $(sent))" ;; esac
 
-# K6 / K7 state files the deployed version left on the host
-mkstate() { # key kind name since first last_seen mailed title detail
-  local f="$root/state/$(shaof "$1").state"
-  printf 'key=%s\nkind=%s\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=%s\ntitle=%s\ndetail=%s\nday=\n' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" >"$f"
-  printf '%s\n' "${EVTEXT:-evidence}" >"${f%.state}.evidence"
-}
-LNAME=opencode-go/iceman-contributor-free
+# K6 a credential-looking string in the evidence is still redacted, and the model id beside it is not
+ICE=opencode-go/iceman-contributor-free
+reset; gw "gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:fallback,sk-aaaaaaaaaaaaaaaaaaaaaaaa,0123456789abcdef0123456789abcdef0123456789" >"$root/gateway-journal"
+run $NOW; expect "K6 one mail" 1 "$(sent)"
+case "$(subj 1)" in *" $ICE "*) ok ;; *) bad "K6 subject lacks the model id: $(subj 1)" ;; esac
+case "$(subj 1)" in *"[redacted]"*) bad "K6 redacted subject: $(subj 1)" ;; *) ok ;; esac
+for sec in sk-aaaaaaaaaaaaaaaaaaaaaaaa 0123456789abcdef0123456789abcdef0123456789; do case "$(body 1)" in *"$sec"*) bad "K6 the body leaks $sec" ;; *) ok ;; esac; done
+case "$(body 1)" in *"[redacted]"*"model=iceman-contributor-free"*|*"model=iceman-contributor-free"*"[redacted]"*) ok ;; *) bad "K6 the evidence is not redacted beside an intact model id: $(body 1)" ;; esac
+case "$(body 1)" in *"$ICE"*) ok ;; *) bad "K6 body lacks the model id" ;; esac
+
+# K7 a model the catalogue does not hold ("model=*"): one mail, once, "retired model still being called ... by an old run"
+reset; gw "$(gl 4)" >"$root/gateway-journal"; run $NOW
+expect "K7 one mail" 1 "$(sent)"
+case "$(subj 1)" in *"retired model still being called"*"devin"*) ok ;; *) bad "K7 subject: $(subj 1)" ;; esac
+case "$(body 1)" in *"by an old run"*) ok ;; *) bad "K7 body does not say by an old run: $(body 1)" ;; esac
+case "$(body 1)" in *"not a model down"*|*"not down"*) ok ;; *) bad "K7 body does not say it is not a model down: $(body 1)" ;; esac
+gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=* trip=0 uncatalogued=900" >"$root/gateway-journal"; run $((NOW + 300))
+rm "$root/gateway-journal"; run $((NOW + 90000)); run $((NOW + 200000))
+expect "K7 no repeat, no reminder" 1 "$(sent)"
+run $((NOW + 300 + 604800 + 10)); expect "K7 seven days without a line: closed in silence (no recovery, no no-longer-observed mail)" 1 "$(sent)"; expect "K7 closed" 0 "$(states)"
+reset; { gw "$(gl 4)"; gw "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=* trip=0 uncatalogued=2"; } >"$root/gateway-journal"; run $NOW
+expect "K7 one mail for each provider" 2 "$(sent)"
+
+# K8 the state files the deployed version left (2026-12-09): trip incidents are dropped in silence, open down incidents go on
 reset
-mkstate "supply:trip:$LNAME" supply "trip:$LNAME" 2026-12-09T14:00:00Z $((NOW - 3600)) $((NOW - 60)) $((NOW - 3600)) "model supply: the breaker for [redacted] tripped" "The circuit breaker for model $LNAME tripped"
-mkstate "supply:trip:devin/*" supply "trip:devin/*" 2026-12-09T14:00:00Z $((NOW - 90000)) $((NOW - 60)) 0 "model supply: breakers of models not in the catalog tripped on devin" "x"
-gw "$(gl 3)" >"$root/gateway-journal"
-run $NOW; expect "K6 rc" 0 $rc; expect "K6 old trip states: no mail on the first sweep (even one due for a reminder, or unmailed)" 0 "$(sent)"
-expect "K6 old trip states are gone" 0 "$(states_all)"
-run $((NOW + 300)); expect "K6 and the next sweep" 0 "$(sent)"
-# K7/K8 an old down state (no form=2): its title, detail and evidence are regenerated wholly from its name, never
-# patched. The real old form of a name whose blanked run ended before ":free" is "model [redacted]:free".
-old_down() { # name mailed
-  mkstate "supply:down:$1" supply "down:$1" 2026-12-09T13:58:22Z $((NOW - 3600)) $((NOW - 60)) "$2" "model supply: model [redacted]:free has had no success since 2026-12-09T13:58:22Z" "Model [redacted]:free: last refusal seen at x; no success seen since y (3 refusals since then, none-since-start). The catalogue lists it as: [redacted]"
+mkold() { # name since mailed first
+  local key="supply:$1"
+  printf 'key=%s\nkind=supply\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=%s\ntitle=model supply: old %s\ndetail=old detail\nday=\n' "$key" "$1" "$2" "$4" "$4" "$3" "$1" >"$root/state/$(shaof "$key").state"
+  echo "old evidence" >"$root/state/$(shaof "$key").evidence"
 }
-for LNAME in openrouter/thinkingmachines/inkling-2-small:free opencode-go/iceman-contributor-free; do
-  reset; EVTEXT="2026-12-09T14:14:11+00:00 host gateway[1]: gateway: SUPPLY-MODEL-DOWN provider=openrouter [redacted]:free since=2026-12-09T13:58:22Z minutes=15 refusals=3 last_success=none-since-start pools=default:lead"
-  old_down "$LNAME" $((NOW - 3600)); unset EVTEXT
-  rm -f "$root/gateway-journal"
-  run $NOW; expect "K7 [$LNAME] first sweep: nothing due, no mail" 0 "$(sent)"; expect "K7 still open" 1 "$(states)"
-  run $((NOW - 3600 + 86400 + 10)); expect "K7 [$LNAME] the reminder that is due comes once" 1 "$(sent)"
-  case "$(subj 1)$(body 1)" in *"[redacted]"*|*":free:free"*) bad "K7 [$LNAME] the reminder carries [redacted] or a doubled suffix: $(subj 1) $(body 1)" ;; *) ok ;; esac
-  case "$(subj 1)" in "still failing: model supply: model $LNAME has had no success since 2026-12-09T13:58:22Z") ok ;; *) bad "K7 [$LNAME] reminder subject: $(subj 1)" ;; esac
-  case "$(body 1)" in *"Model $LNAME: "*"previous alert version"*) ok ;; *) bad "K7 [$LNAME] reminder body: $(body 1)" ;; esac
-  gw "$(uline "${LNAME%%/*}" "${LNAME#*/}")" >"$root/gateway-journal"; run $((NOW + 86400 + 100))
-  expect "K7 [$LNAME] recovered mail" 2 "$(sent)"
-  case "$(subj 2)$(body 2)" in *"[redacted]"*|*":free:free"*) bad "K7 [$LNAME] recovered carries [redacted] or a doubled suffix: $(subj 2) $(body 2)" ;; *) ok ;; esac
-  case "$(subj 2)" in "recovered: model supply: model $LNAME has had no success since 2026-12-09T13:58:22Z") ok ;; *) bad "K7 [$LNAME] recovered subject: $(subj 2)" ;; esac
-  expect "K7 [$LNAME] closed" 0 "$(states)"
-  # never mailed (mailed=0): the first sweep sends it once, clean
-  reset; old_down "$LNAME" 0
-  run $NOW; expect "K7 [$LNAME] unmailed old down state: one mail" 1 "$(sent)"
-  case "$(subj 1)$(body 1)" in *"[redacted]"*|*":free:free"*) bad "K7 [$LNAME] unmailed carries [redacted] or a doubled suffix" ;; *) ok ;; esac
-  # the repair marks the state: every state of this version carries form=2, and a marked state is not rewritten
-  grep -q '^form=2$' "$root/state/$(shaof "supply:down:$LNAME").state" && ok || bad "K8 [$LNAME] a repaired state has no form=2"
+mkold trip:devin/swe-2-flash "2026-12-09T14:00:00Z" $((NOW - 900)) $((NOW - 1000))
+mkold trip:openrouter/~recursive/flint-latest:free "2026-12-09T14:00:00Z" 0 $((NOW - 1000))
+mkold 'trip:devin/*' "2026-12-09T14:00:00Z" $((NOW - 800)) $((NOW - 1000))
+mkold down:opencode-go/iceman-contributor-free "2026-12-09T13:58:22Z" $((NOW - 600)) $((NOW - 1200))
+sed 's/^title=.*/title=model supply: model [redacted] has had no success since 2026-12-09T13:58:22Z/' "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state" >"$root/x" && mv "$root/x" "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state"
+gw "$(mline 2 opencode-go iceman-contributor-free)" >"$root/gateway-journal"
+run $NOW; expect "K8 rc" 0 $rc; expect "K8 the first sweep of the new version sends no mail" 0 "$(sent)"
+expect "K8 the old trip incidents are gone, the down incident stays" 1 "$(states)"; expect "K8 and their evidence is gone" 2 "$(states_all)"
+[ -f "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state" ] && ok || bad "K8 the open down incident was dropped"
+case "$(cat "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state")" in *"[redacted]"*) bad "K8 the old redacted title is not refreshed" ;; *"mailed=$((NOW - 600))"*) ok ;; *) bad "K8 the down incident was mailed again or lost its mark" ;; esac
+run $((NOW + 300)); expect "K8 the next sweep is silent too" 0 "$(sent)"
+rm "$root/gateway-journal"; run $((NOW + 300 + 86400)); expect "K8 the old down incident's own reminder is still one mail" 1 "$(sent)"
+case "$(subj 1)" in "still failing: model supply: model $ICE has"*) ok ;; *) bad "K8 reminder subject: $(subj 1)" ;; esac
+
+# K9 the replay: the real SUPPLY lines of 2026-12-09 13:53 to 14:30 (scripts/testdata/supply-lines-2026-12-09.txt,
+# host and unit prefix removed), the sweep run every 5 minutes over the 10 minutes of journal it reads. The deployed version mailed
+# 8 times in 35 minutes. Expected: iceman down (14:13:34) and nemotron down (14:25:21), and nothing for the trips of
+# subq-savant, flint-latest, devin and of nemotron before it was down.
+REPLAY="$HERE/testdata/supply-lines-2026-12-09.txt"
+epoch_of() { date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' "$1" +%s; }
+reset; : >"$root/replay"
+while IFS= read -r l; do printf '%s %s\n' "$(epoch_of "${l%%+*}")" "$l" >>"$root/replay"; done <"$REPLAY"
+T0="$(epoch_of 2026-12-09T13:54:04)"
+for k in 0 1 2 3 4 5 6 7 8; do
+  T=$((T0 + k * 300))
+  awk -v lo=$((T - 600)) -v hi="$T" '$1 > lo && $1 <= hi { $1 = ""; sub(/^ /, ""); print }' "$root/replay" | while IFS= read -r l; do printf '%s host gateway[1]: %s\n' "${l%% *}" "${l#* }"; done >"$root/gateway-journal"
+  run $T; expect "K9 sweep $k rc" 0 $rc
 done
-# K8 a NEW state (form=2) holding a genuinely redacted credential is byte-identical across carried sweeps
-reset
-gw "gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=sk-abcdefghijklmnop1234,default:lead" >"$root/gateway-journal"
-run $NOW; expect "K8 new state: one mail" 1 "$(sent)"
-st8="$root/state/$(shaof "supply:down:opencode-go/iceman-contributor-free").state"
-grep -q '^form=2$' "$st8" && ok || bad "K8 a new state has no form=2"
-h1="$(cat "$st8" "${st8%.state}.evidence" | shasum | cut -d' ' -f1)"
-rm "$root/gateway-journal"; run $((NOW + 300)); run $((NOW + 600))
-h2="$(cat "$st8" "${st8%.state}.evidence" | shasum | cut -d' ' -f1)"
-expect "K8 a new state with a redacted credential is left byte-identical" "$h1" "$h2"
-case "$(cat "${st8%.state}.evidence")" in *"pools=[redacted],default:lead"*) ok ;; *) bad "K8 the credential mark was lost: $(cat "${st8%.state}.evidence")" ;; esac
-# K9 a bare id of 28 characters (no dot, colon or tilde): kept in the evidence line too
-reset; B28=abcdefghijklmnopqrstuvwxyzab
-gw "gateway: SUPPLY-MODEL-DOWN provider=px model=$B28 since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:lead" >"$root/gateway-journal"
-run $NOW; expect "K9 one mail" 1 "$(sent)"
-case "$(subj 1)$(body 1)" in *"[redacted]"*) bad "K9 a 28-character bare id was blanked: $(body 1)" ;; *) ok ;; esac
-case "$(body 1)" in *"provider=px model=$B28 since="*) ok ;; *) bad "K9 evidence lacks the id: $(body 1)" ;; esac
+expect "K9 the replay of the real lines: iceman down and nemotron down, no other mail" 2 "$(sent)"
+case "$(subj 1)" in *" opencode-go/iceman-contributor-free has had no success since 2026-12-09T13:58:22Z") ok ;; *) bad "K9 first mail: $(subj 1)" ;; esac
+case "$(subj 2)" in *" openrouter/nvidia/nemotron-3.5-super-vl:free has had no success since 2026-12-09T13:58:37Z") ok ;; *) bad "K9 second mail: $(subj 2)" ;; esac
+case "$(subj 1)$(subj 2)" in *"[redacted]"*) bad "K9 redacted" ;; *) ok ;; esac
+expect "K9 two incidents open" 2 "$(states)"
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
