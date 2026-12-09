@@ -31,8 +31,9 @@ compared.
 **The room layer may be adopted, not built.** The owner then asked
 "should we just use a messaging system already built like matrix?". The
 report's [appendix I](../research/chat-protocol-2026-12-09/appendix-i-build-or-adopt.md)
-recommends Matrix for rooms on one condition about post-quantum
-encryption. If that holds, sections 3 and 6 and the room flows of
+and [appendix R](../research/chat-protocol-2026-12-09/appendix-r-rerank-and-experiment.md)
+recommend stock Matrix homeservers for rooms, with room keys carried by
+a hybrid handshake of our own, as an interim. If that holds, sections 3 and 6 and the room flows of
 section 7 describe what the room layer must do and are our fallback,
 not what we write; sections 4, 5, 8, 9, 10 and 11 stand either way,
 with an embed as a Matrix message carrying a link and an edit

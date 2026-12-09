@@ -1,7 +1,7 @@
 # Messages between people in the chat-agent app, as a protocol Choir computers also speak (research and design, 2026-12-09)
 
 Read-only research and a design, under [the owner's direction of 2026-12-09](../../design/owner-direction-chat-protocol-2026-12-09.md).
-Nothing was built, installed, signed up for or deployed. Eleven researchers
+Nothing was built, installed, signed up for or deployed. Thirteen researchers
 each wrote one appendix from the two repositories and from primary sources
 read that day; this page is the lead's synthesis, and where it differs from
 an appendix it says so. A fact about the outside world is **verified** on
@@ -30,19 +30,24 @@ use a messaging system already built like matrix?" and "or atproto?".
 [Appendix I](appendix-i-build-or-adopt.md) answers, and it changes the
 recommendation for the room layer:
 
-0. **Adopt Matrix for rooms; do not write our own hub now.** With agents
-   out of the room, what we were designing is a federated messaging
-   protocol nobody else would speak, and Matrix is one thousands already
-   host, with the client library, report and block, and moderation
-   written. The condition is post-quantum: stock Matrix is classical
-   with no date, so hybrid key agreement must be carried inside it by us
-   and accepted by the post-quantum program. If it cannot be, adopting
-   means writing our own MLS inside Matrix, which costs more than
-   building, and items 2 and 10 and section 4 stand as the plan. The AT
-   Protocol is not a messaging system; its identity may be attached as
-   an alias later. A two-week experiment, described and not run, would
-   decide. Guessed time to a first store version: 5 to 8 months on
-   Matrix, 12 to 18 building. [I]
+0. **Use stock Matrix homeservers for rooms, and carry room keys between
+   devices with a hybrid handshake in the shape of Signal's PQXDH; do
+   not write our own hub now.** With agents out of the room, what we
+   were designing is a federated messaging protocol nobody else would
+   speak, and Matrix is one that many already host, with the client
+   library, report and block, and moderation written. Stock Matrix
+   encryption is classical with no date, so the handshake is ours:
+   written once in Matrix's own crypto library (Apache-2.0; web, iPhone,
+   Android), with ML-KEM-768, tested against libsignal. libsignal itself
+   is post-quantum but has no browser build and is AGPL-only. The
+   post-quantum program accepts this as an interim only, with
+   conditions: no classical fallback, so our encrypted rooms are
+   readable only by our clients; an audit before the words
+   "post-quantum" are used; MLS as the named exit. The transport half
+   was run: two stock homeservers, a post-quantum prekey and a room key
+   carried across their federation, in about one agent-hour. The AT
+   Protocol is not a messaging system. Items 2 and 10 and section 4
+   stand as the fallback. [I] [R]
 
 1. **Recommended shape: human-only rooms, private agents, embeds, shared
    computers.** A room holds people only, is plain messaging, and is an
@@ -589,7 +594,7 @@ this design.
 | R0 | this report, the sketch, the decisions | green |
 | R1 | the owner's rulings; the name; a lawyer on export, on retention, and on a member showing others' messages to a model provider | none |
 | R2 | take the sender's connectors out of today's shared turns | in the chat app |
-| R2a | the deciding experiment of appendix I: two light Matrix homeservers, the client library inside the signed app, push, a room key under hybrid agreement; it settles build or adopt and reshapes R3 to R8 | yellow; needs the owner's leave to install and build |
+| R2a | the deciding experiments of appendix R. Done once in scratch: two stock homeservers federating, a post-quantum prekey and a room key carried between them. Next: the hybrid handshake inside Matrix's own crypto library, in its web build | yellow; hours |
 | R3 | the engine spike: one post-quantum MLS group across web, iPhone, Android and Go, on paper first, then measured | proposal, then yellow |
 | R4 | the protocol written down with test vectors: envelope, families, the refusals, the home-to-home calls, a conformance suite | green, then yellow |
 | R5 | identity: keys made on the device, identity documents, devices, a key per home, the home document | red |
@@ -654,6 +659,9 @@ submission no longer waits on the hardest agent questions.
 - [J: the case for adopting Matrix, and against](appendix-j-adopt-matrix.md)
 - [K: XMPP, Wire, Air, Delta Chat and others; the cost of building](appendix-k-adopt-others-and-build-baseline.md)
 - [L: the AT Protocol](appendix-l-adopt-atproto.md)
+- [P: libsignal as the cryptographic core](appendix-p-libsignal.md)
+- [Q: who ships post-quantum messaging, and how](appendix-q-who-ships-pq.md)
+- [R: libsignal, a homeserver on Workers, the re-ranked options, and an experiment that ran](appendix-r-rerank-and-experiment.md)
 - F, the decisions for the owner, is the `decisions_for_the_owner` list of
   [the draft goal file](../../definitions/choir-chat-protocol-2026-12-09.md).
 

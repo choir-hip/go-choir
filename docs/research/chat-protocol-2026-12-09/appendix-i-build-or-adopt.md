@@ -12,7 +12,12 @@ argue its side as hard as the evidence allows:
 [K, XMPP, Wire, Air, Delta Chat and others, and the cost of building](appendix-k-adopt-others-and-build-baseline.md);
 [L, the AT Protocol](appendix-l-adopt-atproto.md). Facts are theirs,
 from primary sources read 2026-12-09, with their marks; the judgment is
-mine. Nothing was installed or run.
+mine. Nothing was installed or run for this page.
+
+**Read with [appendix R](appendix-r-rerank-and-experiment.md)**, written
+after the owner answered this page: it adds libsignal, re-ranks the
+options, replaces the time table below with agent-hours, and reports an
+experiment that did run.
 
 ## The answer
 

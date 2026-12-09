@@ -142,6 +142,21 @@ and right after:
   and its records as a place for embeds, beside a separate encrypted
   messaging layer.
 
+## On the Matrix recommendation and its "two-week" experiment (the same day)
+
+> not two weeks of work. two days really. two hours honestly. should we consider libsignal instead? i think it is already post-quantum. or we can look into another path. what have others done for this promblem? https://blog.cloudflare.com/serverless-matrix-homeserver-workers
+
+## The lead's reading (an interpretation)
+
+- The time estimates in the report were for a human team and are wrong
+  for this work. Estimates are given in agent-hours from here on, and
+  "two hours honestly" is read as leave to try the experiment in scratch,
+  which was done.
+- libsignal is to be considered as the cryptographic core, and the
+  question widened to what others have done.
+- The linked post is to be read as a possible path: a Matrix homeserver
+  without a server to run.
+
 What the research found, the recommended shape and the questions it could
 not settle are in the report and the design sketch; this file holds only the
 words and their reading.
