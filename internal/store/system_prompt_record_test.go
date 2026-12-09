@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -511,30 +512,35 @@ func TestSystemPromptPermanentRefusalsAreTyped(t *testing.T) {
 	}
 }
 
-// Round 2, item 2: GetSystemPrompt and RecordSystemPrompt declare the kernel
-// as reader and writer over the caller's, so they are host code. No guest or
-// desk-reachable package may call them.
+// Round 2, item 2 and round 3: GetSystemPrompt and RecordSystemPrompt declare
+// the kernel as reader and writer over the caller's, so they are host code. This
+// is a GUARD against a call (or a method value) appearing outside the host
+// packages, over internal/ and cmd/; it is not an access control (the control
+// is the reader gate, objectgraph/reader.go).
 func TestSystemPromptStoreMethodsAreCalledFromHostCodeOnly(t *testing.T) {
 	allowed := map[string]bool{"internal/store": true, "internal/agentcore/system_prompt_record.go": true}
+	method := regexp.MustCompile(`\.(Get|Record)SystemPrompt\b`)
 	root := "../.."
-	err := filepath.Walk(filepath.Join(root, "internal"), func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		if allowed[filepath.Dir(rel)] || allowed[rel] {
+	for _, top := range []string{"internal", "cmd"} {
+		err := filepath.Walk(filepath.Join(root, top), func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			rel, _ := filepath.Rel(root, path)
+			if allowed[filepath.Dir(rel)] || allowed[rel] {
+				return nil
+			}
+			b, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return rerr
+			}
+			if method.Match(b) {
+				t.Errorf("%s uses the kernel-declared system prompt methods", rel)
+			}
 			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return rerr
-		}
-		if strings.Contains(string(b), ".GetSystemPrompt(") || strings.Contains(string(b), ".RecordSystemPrompt(") {
-			t.Errorf("%s calls the kernel-declared system prompt methods", rel)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }

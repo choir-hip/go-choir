@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -456,37 +457,101 @@ func TestPromptRecorderSurvivesAPanickingStore(t *testing.T) {
 	}
 }
 
-func TestPromptRecorderAbandonsAWriteThatIgnoresItsDeadlineBoundedly(t *testing.T) {
+// promptLogSink is a log sink the test reads while goroutines write to it.
+type promptLogSink struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *promptLogSink) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *promptLogSink) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// Round 3: at most 3 abandoned writes OUTSTANDING per hash. A transient
+// overload is never a permanent gap: when a hung write returns, attempts
+// resume under the backoff and a healthy store records the hash.
+func TestPromptRecorderAbandonsAtMostThreeOutstandingWritesAndResumes(t *testing.T) {
+	logs := &promptLogSink{}
+	log.SetOutput(logs)
+	defer log.SetOutput(os.Stderr)
+	var cmu sync.Mutex
 	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
-	release := make(chan struct{})
-	defer close(release)
-	var mu sync.Mutex
-	started := 0
-	st := &systemPromptState{now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }, timeout: 20 * time.Millisecond}
+	started := make(chan int, 16)
+	var releases []chan struct{}
+	n := 0
+	st := &systemPromptState{now: func() time.Time { cmu.Lock(); defer cmu.Unlock(); return now }, timeout: 10 * time.Millisecond}
 	st.write = func(context.Context, string, string, string, string) (bool, error) {
-		mu.Lock()
-		started++
-		mu.Unlock()
-		<-release // ignores its context
+		cmu.Lock()
+		ch := make(chan struct{})
+		releases = append(releases, ch)
+		n++
+		id := n
+		cmu.Unlock()
+		started <- id
+		<-ch // ignores its context
 		return true, nil
 	}
 	rec := st.recorder("o", "c", "run")
-	sha := strings.Repeat("f", 64)
+	sha := strings.Repeat("a", 64)
+	key := "o\x00c\x00" + sha
+	advance := func() { cmu.Lock(); now = now.Add(11 * time.Minute); cmu.Unlock() }
+	outstanding := func() int {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if try := st.tries[key]; try != nil && !try.inflight { // idle: its backoff is set
+			return try.abandoned
+		}
+		return -1
+	}
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	for i := 1; i <= maxAbandonedPromptWrites; i++ {
+		rec(context.Background(), sha, "text")
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("attempt %d did not start", i)
+		}
+		waitFor("the write to be abandoned", func() bool { return outstanding() == i })
+		advance()
+	}
+	// (a) three outstanding: no fourth starts, however many loops begin.
 	for i := 0; i < 20; i++ {
 		rec(context.Background(), sha, "text")
-		time.Sleep(60 * time.Millisecond) // past the deadline
-		mu.Lock()
-		now = now.Add(11 * time.Minute) // past any backoff
-		mu.Unlock()
+		advance()
 	}
-	mu.Lock()
-	got := started
-	mu.Unlock()
-	if got < 2 {
-		t.Fatalf("a hash whose write ignored its deadline was never retried (%d attempts)", got)
+	select {
+	case id := <-started:
+		t.Fatalf("a write %d started with %d outstanding", id, maxAbandonedPromptWrites)
+	case <-time.After(50 * time.Millisecond):
 	}
-	if got > maxAbandonedPromptWrites {
-		t.Fatalf("%d goroutines abandoned for one hash, bound is %d", got, maxAbandonedPromptWrites)
+	if !strings.Contains(logs.String(), "no new attempt until one returns") {
+		t.Fatalf("entering the capped state was not logged: %s", logs.String())
+	}
+	// (b) one hung write returns: attempts resume, and a healthy store records.
+	close(releases[0])
+	waitFor("the released write to give back its slot", func() bool { return outstanding() == maxAbandonedPromptWrites-1 })
+	if !strings.Contains(logs.String(), "a hung write returned") {
+		t.Fatalf("leaving the capped state was not logged: %s", logs.String())
+	}
+	st.write = func(context.Context, string, string, string, string) (bool, error) { return true, nil }
+	advance()
+	rec(context.Background(), sha, "text")
+	waitFor("the healthy store to record the hash", func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.recorded[key] })
+	// A returning abandoned write never marks anything recorded by itself.
+	for _, ch := range releases[1:] {
+		close(ch)
 	}
 }
 

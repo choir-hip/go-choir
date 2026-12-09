@@ -30,10 +30,12 @@ const (
 	promptRetryMax      = 10 * time.Minute
 )
 
-// maxAbandonedPromptWrites bounds the goroutines left behind, per hash, by a
-// store call that ignored its deadline: after this many, the hash is not
-// attempted again by this process (a store that hangs three times for one text
-// is not helped by a fourth goroutine).
+// maxAbandonedPromptWrites bounds the goroutines OUTSTANDING per hash: store
+// calls that ignored their deadline and have not returned. While that many are
+// outstanding no new attempt starts for the hash; one returning (it decrements
+// the count and does nothing else, it never marks the hash recorded) lets
+// attempts resume under the backoff. A transient overload therefore never
+// leaves a permanent gap.
 const maxAbandonedPromptWrites = 3
 
 type promptTry struct {
@@ -66,11 +68,12 @@ func (st *systemPromptState) clock() time.Time {
 	return time.Now()
 }
 
-// callWrite runs the store write with a panic turned into an error, and gives
-// up waiting for it after the deadline: a call that ignores its context is
-// abandoned (it keeps its goroutine until it returns) and reported as an error.
-// With an inline spawn (tests) the write runs on the caller's goroutine.
-func (st *systemPromptState) callWrite(ctx context.Context, ownerID, computerID, sha256, text string) (err error, abandoned bool) {
+// callWrite runs the store write with a panic turned into a logged error, and
+// gives up waiting for it after the deadline: a call that ignores its context
+// is abandoned (it keeps its goroutine until it returns, and its return
+// releases its slot in try.abandoned) and reported as an error. With an inline
+// spawn (tests) the write runs on the caller's goroutine.
+func (st *systemPromptState) callWrite(ctx context.Context, key string, try *promptTry, ownerID, computerID, sha256, text string) (error, bool) {
 	timeout := st.timeout
 	if timeout <= 0 {
 		timeout = promptRecordTimeout
@@ -81,6 +84,7 @@ func (st *systemPromptState) callWrite(ctx context.Context, ownerID, computerID,
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("the store panicked: %v", r)
+				log.Printf("system prompt record: %.8s: the store write panicked: %v", sha256, r)
 			}
 		}()
 		_, err = st.write(wctx, ownerID, computerID, sha256, text)
@@ -89,12 +93,39 @@ func (st *systemPromptState) callWrite(ctx context.Context, ownerID, computerID,
 	if st.spawn != nil {
 		return run(), false
 	}
+	var gaveUp bool // guarded by st.mu
 	done := make(chan error, 1)
-	go func() { done <- run() }()
+	go func() {
+		err := run()
+		st.mu.Lock()
+		if gaveUp {
+			try.abandoned--
+			if try.abandoned == maxAbandonedPromptWrites-1 {
+				log.Printf("system prompt record: %.8s: a hung write returned (%d outstanding); attempts resume under the backoff", sha256, try.abandoned)
+			}
+		}
+		st.mu.Unlock()
+		done <- err
+	}()
+	timer := time.NewTimer(timeout + timeout/4)
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		return err, false
-	case <-time.After(timeout + timeout/4):
+	case <-timer.C:
+		st.mu.Lock()
+		select {
+		case err := <-done: // it returned as the timer fired
+			st.mu.Unlock()
+			return err, false
+		default:
+		}
+		gaveUp = true
+		try.abandoned++
+		if try.abandoned == maxAbandonedPromptWrites {
+			log.Printf("system prompt record: %.8s: %d writes outstanding past their deadline; no new attempt until one returns", sha256, try.abandoned)
+		}
+		st.mu.Unlock()
 		return fmt.Errorf("the write ignored its %s deadline", timeout), true
 	}
 }
@@ -124,13 +155,11 @@ func (st *systemPromptState) recorder(ownerID, computerID, runID string) toolreg
 		st.mu.Unlock()
 
 		attempt := func() {
-			err, abandoned := st.callWrite(ctx, ownerID, computerID, sha256, text)
+			err, abandoned := st.callWrite(ctx, key, try, ownerID, computerID, sha256, text)
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			try.inflight = false
-			if abandoned {
-				try.abandoned++
-			}
+			_ = abandoned // counted in callWrite, under mu, with the goroutine's release
 			if err == nil {
 				if st.recorded == nil {
 					st.recorded = map[string]bool{}
