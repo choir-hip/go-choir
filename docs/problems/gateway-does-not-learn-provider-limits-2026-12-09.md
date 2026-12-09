@@ -65,7 +65,7 @@ scope the refusal names, and keep it across restarts. Removing the probes into
 known walls, the key-park collateral and the post-restart relearns would have
 removed 59 to 100 of the 134 trips and 3 to 5 of 6 alert mails in the window
 read (the range is iceman: 0 to 41 depending on whether its wall has a daily
-window). The Devin special case becomes one instance of the same pacer. The
+window). The Devin special case is deleted and the breaker's own quota holds learn the reset. The
 design is in the station file; this record does not repeat it.
 
 ## Remaining error

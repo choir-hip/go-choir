@@ -17,7 +17,7 @@ start:
     - 'Unknown: Muse''s scope, OpenCode 429 scope and reset, what headers vendors send.'
 finish:
   deliver: The gateway keeps what each provider has shown of its limits, per scope, across restarts, and routes a call around a scope at its limit without a probe, a trip or a mail.
-  artifact: 'slice 1 (headers logged), then one pacer replacing hourPacer, with the key park narrowed, a persisted state file and the Devin 403 moved to the breaker.'
+  artifact: 'slice 1 (headers logged), then the breaker''s own quota holds given a scope and a state file, the key park narrowed, the Devin 403 held, hourPacer deleted.'
   acceptance:
     - action: after slice 1 has run a full UTC day on staging, count the logged rate-limit header lines per provider and read them for Muse, nemotron, flint, iceman
       proves: the scope and reset of each unknown above, by evidence
@@ -34,172 +34,198 @@ boundaries:
 now:
   status: working
   slice: 'design for review (S0)'
-  belief: 'the design below is enough to review; the open questions decide slice 2, not slice 1'
+  belief: 'revision 2 after both seats blocked revision 1 (receipts pacer-r1-seat1 and -seat2): no count ceiling, no second hold store; the open questions decide slice 2, not slice 1'
   next_action: 'two seats read this and the problem record against internal/gateway and internal/provider; slice 1 may be built without waiting (no behaviour change)'
 ---
 
-# The learned pacer (design, 2026-12-09)
+# The learned backoff (design, revision 2, 2026-12-09)
 
 Standing: undecided | kind: wanted | settled-by: nothing
 
-Station of no mission yet: the campaign file lists a mission per file, so
-this file is a candidate station; adding it to
-[the campaign](choir-campaign-2026-11-27.md) is the lead's act. Problem and
-evidence: [the record](../problems/gateway-does-not-learn-provider-limits-2026-12-09.md).
-Code named is `internal/gateway` and `internal/provider` at 65726526c.
+**The rule.** The gateway holds a scope only after that scope's own provider
+refusal, until the provider's stated reset (else the breaker's existing
+escalating estimate), then lets one probe through; it never refuses a call on
+a count, share, window or margin we chose. So this is a learned backoff, not a
+limit on our own calls (CLAUDE.md "No limits on our own model calls"). What
+is learned is the reset time and which models share a scope, from refusals and
+headers. Revision 1 learned a count ceiling and fitted a window; both seats
+blocked it as an own-call cap and an invented window, and both are deleted.
 
-## 1. What a limit is, and what is not one
+Candidate station; adding it to [the campaign](choir-campaign-2026-11-27.md) is
+the lead's act. Evidence: [the record](../problems/gateway-does-not-learn-provider-limits-2026-12-09.md).
+Code at 65726526c.
 
-A **limit** is a provider's refusal of a valid call because of volume: a 429
-or 402 that names or implies an allowance, a Devin `resource_exhausted`, a
-ChatGPT `usage_limit`, a Synthetic quota. Everything else is a **fault** and
-stays on the breaker: 5xx, timeouts, transport, 401, a 403
-`permission_denied`, content-filter 400s (uncounted, as today), a 404/410
-(model gone), and a 429 whose scope and window cannot be read. A 403 never
-teaches a limit: `devin.go:374` stops returning `QuotaExhaustedError` for
-`permission_denied` and `unauthenticated` and returns a fault the breaker
-holds (its doubling ladder, `circuit_breaker.go:138-139`, is unchanged).
+## 1. Build on what exists
 
-## 2. Signals per provider today
+The breaker already does the backoff for a model: on a quota refusal
+`observeModelOutcome` opens the model's breaker until the stated reset
+(`TripUntil`, bounded by `quotaCooldownMax`), else the doubling quota
+cooldown (5 min to 1 h, `circuit_breaker.go:138-139`), and records a
+`quotaHold` (`:100`, `:451-521`); `quotaRefusal` (`:410`) answers calls
+meanwhile with a typed `QuotaExhaustedError{CircuitOpen}` and the guest
+ledger marks it (`toolloop.go:1222` skips the mark only when `Shed`). There is
+**no second hold store**: the pacer is this store plus three additions. The
+Devin `hourPacer` (`devin_pacing.go`, count, share, 40M, floor, cap, 0.95,
+5%) is deleted whole. This reads owner ruling R18 as "one mechanism for every
+model"; open question 1.
 
-| Provider | Signal now | Reset now |
+1. **Scope.** A hold's key is `model:<provider>/<model>` or
+   `bucket:<provider>/<code>`; `quotaRefusal(model)` answers from the model's
+   own hold or the hold of any bucket the model has joined. The model's
+   breaker is tripped to the bucket's reset when the bucket is held, so
+   breaker and hold stay one state.
+2. **Headers.** The reset is read from `Retry-After` (`quota.go:102`),
+   `X-RateLimit-Reset`, `x-synthetic-quotas` (`quota.go:130`) and the body,
+   as today plus the `X-RateLimit-*` header, which no code reads now. A
+   reset more than `quotaRetryAtHorizon` (8 days, `quota.go:98`) away, or not
+   in the future, or unparseable, is unreadable and the estimate is used.
+3. **Persistence.** See section 5.
+
+## 2. Classing a refusal
+
+| Refusal | Class | Held by |
 | --- | --- | --- |
-| generic quota 429 | body markers `quota.go:187` (usage_limit, insufficient_quota, ...) | Retry-After (`quota.go:102`) |
-| OpenRouter | `per-day` in the body is quota, `per-min` is not (`openrouter.go:222-231`) | none; the breaker's estimate |
-| OpenCode | any 429 or 402 or 401 parks the key (`opencode_keys.go:187-209`); 429 60 s | the park |
-| Synthetic | quota body, weekly percent in `x-synthetic-quotas` (`quota.go:130,204`); concurrency 429 has no Retry-After (`synthetic_gate.go`) | `nextRegenAt` / `renewsAt` |
-| Devin | `resource_exhausted` is quota, 403 also typed quota (`devin.go:357,374`) | `devinResetAt` from header, metadata or body |
-| ChatGPT | `usage_limit_reached` in the body | Retry-After |
+| 429/402 naming a bucket code (OpenRouter `free-models-per-day`, `-high-balance` as a separate code, Synthetic or ChatGPT named limit) | limit, bucket scope; the model joins on its own refusal | reset from headers, else estimate |
+| 429 `usage_limit`, quota markers, Devin `resource_exhausted`, no bucket code | limit, model scope | stated reset, else estimate |
+| OpenRouter `free-models-per-min` | not quota, as `openrouter.go:222-231`; a short hold only when a header gives its reset | header |
+| Synthetic concurrency 429 ("too many concurrent", `synthetic_gate.go`) | fault, short backoff, never learned | the existing streak (`ErrUpstreamConcurrencyLimit`) |
+| 5xx, timeout, transport, content-filter 400, 401 | fault | breaker as today; 401 on the hard ladder (`upstream_hold.go:30-31`) |
+| Devin `permission_denied` (403) | fault, never a limit | see below |
+| 404/410 model gone | fault (slice 3 retires it) | breaker as today |
+| a 429 with no scope or reset | model scope, estimate | breaker ladder |
 
-Learned from: the status and body code (already read); the headers
-`Retry-After`, `X-RateLimit-Limit`, `-Remaining`, `-Reset` where sent (read
-for none of OpenRouter and OpenCode today); and, when a provider states
-nothing, the pacer's own count of calls and tokens served per window up to the
-first refusal (nemotron: 1,006 served, then refused, against a documented
-1,000). The count is an observation of the provider, not a quota we set.
+Membership is never hand-listed and never from the catalogue's free flag;
+Muse joins nothing it is not refused by. A model not yet refused is dialed
+once and joins on its own refusal, so a call in flight from a non-member when
+the bucket opens may be refused and join; accepted. Two distinct codes are two
+buckets and never merge through a shared member.
 
-## 3. Two scopes, and classing a refusal
+**Devin 403.** `devin.go:370-374` stops returning `QuotaExhaustedError` for
+`permission_denied` and returns a new sentinel `provider.ErrPermissionDenied`.
+Nothing holds a plain 403 today (`providerFailureCounts` ignores 4xx,
+`circuit_breaker.go:649-688`; `isHardUpstreamStatus` is 401 only, by a
+comment that refuses a bare 403 as request-shaped, `upstream_hold.go:85-97`).
+So `observeModelOutcome` gets one arm beside the `isHardUpstreamError` one
+(`:538`) for that sentinel: `b.Trip(c.hardCooldown)`, the hard ladder (15 min
+doubling to 6 h), per model, no learning of any kind. `isHardUpstreamStatus`
+is not widened. This changes what a Devin 403 does to guests (a model hold of
+the hard ladder instead of the quota ladder); named, tested.
 
-A **scope id** is `model:<provider>/<model>` or `bucket:<provider>/<code>`.
-A refusal is classed by what it names:
+## 3. Key parks keep key identity
 
-1. a bucket code in the body or a header names the bucket (OpenRouter
-   `free-models-per-day[-high-balance]`, `free-models-per-min`; a Synthetic
-   or ChatGPT named limit): scope `bucket`, and the model **joins** the bucket
-   because its own call was refused with the code;
-2. no code (OpenCode `rate_limit_error`, Devin `resource_exhausted`): scope
-   `model`;
-3. unreadable: `model`, the narrowest, and the reset falls to the breaker.
+The OpenCode key pool knows which key it parked; the gateway does not. A 401
+or 402 parks that key (`opencode_keys.go:187-209`) and calls rotate to a
+healthy key; the park is not a scope the gateway holds, so a healthy key's
+models are never held. A 429 parks a key only when another key is healthy to
+rotate to (the shape of the 401 case, `:197-202`); with one key (today) a 429
+is the model's refusal alone, scope model, and 23 collateral trips today go.
+When every key is parked the pool's error (`provider.go:1531-1533`) becomes a
+typed answer carrying the earliest unpark time, counted against no model's
+breaker and no supply watch; it is the pool's state, not a model's. If the
+slice-1 headers show OpenCode's 429 is key-wide, its refusal gets a bucket
+code `opencode/key` by the rule of section 2, from evidence; slice 2 is gated
+on that day's reading.
 
-Membership is never listed by hand and never taken from the catalogue's free
-flag (that would hold Muse for 1,753 good calls). A model not yet seen refused
-is dialed once, and joins on its own refusal; that one call is the price of
-not guessing, and the first-call refusal of flint-latest today is its size.
-A key park is a **bucket scope** only for 401 and 402 (key facts); a 429 no
-longer parks the key. If slice 1 shows OpenCode's 429 is key-wide, its code
-becomes `bucket:opencode/key` by the same rule, from evidence, not a guess.
+## 4. What the answer carries; guest, supply watch, NoShed
 
-## 4. Routing around, with the fallback chain and the breaker
+A held call is answered `QuotaExhaustedError{CircuitOpen: true, Shed: false,
+Held: true, RetryAt: reset, RetryAtEstimated: as held}`. `Held` is a new typed
+flag, not `Shed`: `Shed=false` so the guest marks its ledger and its fallback
+chain moves on (`toolloop.go:1222`); with `Shed=true` it would not, and the
+chain would cycle through the hold. The supply watch skips a `Held` answer
+whose reset is stated or learned and in the future (`supply_watch.go:202`,
+beside `Shed`): a model at a known limit is limited, not down, so no
+SUPPLY-MODEL-DOWN and no mail. An estimated hold still counts, as every
+`CircuitOpen` answer does today, because an estimate means the cause is not
+known. A `NoShed` sole-candidate call (`circuit_breaker.go:385`) under an
+estimated hold is admitted as the one in-flight probe, one at a time and at
+most one per `quotaProbeWait` (`:121`, existing), because an estimate is ours,
+not the provider's; it is not admitted under a stated or learned reset. If
+every member of a role is held, behaviour is the guest's existing one (the
+paid tail, then the incident wait); a test pins it.
 
-The pacer's `admit` sits where `hourPacer.admit` does (`circuit_breaker.go:297`),
-before the model breaker, for every call. A call is refused locally when any
-scope it falls under is limited until a time in the future: its model's, or any
-bucket it is a member of. The answer is the existing typed
-`QuotaExhaustedError` with that reset and `RetryAtEstimated` false when stated
-or learned; the guest ledger marks it (`toolloop.go:1212-1223`) and the pool's
-fallback chain moves on as for any held model. The supply watch treats it like
-`Shed` (`supply_watch.go:202`): not a refusal, not a success, no
-SUPPLY-MODEL-DOWN line and no mail while the reset is in the future. A pacer
-hold never touches the breaker, so a limit cannot accumulate trips; when the
-reset passes, one probe is dialed. If it is refused again the scope's reset is
-extended by what was learned, or, with none stated, by the breaker's existing
-ladder, labelled estimated. Faults feed the breaker as today.
+## 5. Persistence
 
-## 5. What replaces the person-written numbers
+A new gateway setting `GATEWAY_LIMIT_STATE_PATH`, read in `config.go` beside
+`IdentityStorePath` (`:44-46`, `:93`) and wired in `cmd/gateway/main.go` beside
+`SetPersistencePath` (`:32-37`); the deploy unit sets it to a file in the
+gateway's own state directory, mode 0600, written atomically (temp file and
+rename) at each hold change, never read by another process. Unset (a test or
+dev) means memory only, like the identity store; staging and production set
+it, so it is not a switch on behaviour. State: scope key, members, reset,
+estimated, written-at. Load drops: a reset in the past or beyond
+`quotaRetryAtHorizon`; written-at in the future (the clock went back) or a
+reset further than the horizon from written-at; a model not in the
+catalogue. Surviving holds re-open the model breaker with `TripUntil`, so the
+rule of section 1 holds after a restart. A write failure logs one line and
+the pacer continues in memory; a corrupt file is an empty state and one line.
+A clock that runs fast or slow shifts a held reset by the skew; named, bounded
+by the horizon, not corrected. Only knowledge persists; no work resumes
+(CLAUDE.md "Restarts").
 
-No start, floor, cap, factor, reserve or timing survives. The Devin hour
-becomes the `tokens` meter over the window the evidence gives.
+## 6. Slices
 
-- **Window and reset:** stated by a header or the body, else the shortest of
-  hour, UTC day, seven days that fits the served count and the refusal.
-  Hour and day are the calendar's units, not tuned values; the fit rule is the
-  one assumption (open question 3).
-- **Ceiling:** the count served in the window at the latest refusal, with no
-  margin: crossing a limit costs one refused call, which routes, so a margin
-  buys nothing. A later clean window with a higher count raises it to that
-  count (the limit is at least that). No ceiling exists before a first
-  refusal, so nothing is shed on a guess, which today's 40M start does.
-- **Shedding threads before the wall** (the share controller) is deleted in
-  slice 2. It is a spacing of our own calls fitted to one account. If the
-  learned ceiling is shown to buy fewer refusals, it returns as its own
-  station with a derivation; this design does not carry it.
-- Learned ceilings are gateway-wide: a provider account's limit is shared
-  across computers.
+**Slice 1 (yellow, one seat; no behaviour change).** A response-path header
+logger, new, not `logRejectedRequest` (which returns before logging for 2xx and
+carries no model, `rejected_request.go:25`). It runs at each provider's HTTP
+response point, 2xx and 4xx alike, with provider, model and status. No
+single funnel is known; the builder names the call sites from the code. Allow
+list of names only: `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Reset`,
+`X-RateLimit-Remaining` (and its `-Requests`/`-Tokens` forms),
+`x-synthetic-quotas`; values truncated and passed through `LogText`; never a
+key, account id, address or any other header. Volume is bounded by design: one
+line per provider and model when the tuple of header names and their Limit and
+Reset values changes (not Remaining, which changes every call); Remaining is
+added only on a 429 line. State is a map the size of the model list. No
+behaviour change because it reads headers after the call's outcome is decided,
+never the body, returns nothing, and cannot fail a call (a panic is recovered
+and dropped). Proof: after one UTC day, per provider lines; Muse's 200 against
+nemotron's and flint's 429 (equal Limit and Reset is one bucket); iceman's 429
+headers and its first success after 00:00Z.
 
-## 6. Persistence
-
-State (scope id, members, stated or learned reset, window, ceiling,
-learned-at) is written to a small file in the gateway's state directory at
-each change, replaced atomically. The guest `QuotaLedger` already persists
-(`quota_ledger_state.go:114-150`); the Devin ceiling does not (`devin_pacing.go:26`).
-Load drops an entry whose reset has passed, a scope whose model is not in the
-catalogue, and a window older than its length. Only knowledge persists; no work
-resumes, so "a crash restart never resumes work" holds. A missing or corrupt
-file is an empty pacer and one log line. No switch.
-
-## 7. Slices
-
-**Slice 1 (yellow, one seat, no behaviour change).** Beside the
-`rejected request` line (`rejected_request.go:22-36`), log, for every
-provider and for 2xx as well as 429, `Retry-After`, `X-RateLimit-Limit`,
-`-Remaining`, `-Reset` (and `x-synthetic-quotas`, already read, only when
-present), value-only, never an Authorization or key; sampled for 2xx so volume
-is not the story (log volume stays visible). Proof: after one UTC day, per
-provider counts of header lines; Muse's 200 against nemotron's and flint's
-429 (equal Limit/Reset and falling Remaining is one bucket); iceman's 429
-headers; the first iceman success after 00:00Z. Claim: C-s1.
-
-**Slice 2 (red, two seats).** The pacer with both scopes, persisted state,
-`devin.go` 403 as a fault, the key park off for 429, the shed controller
-deleted. Failure list first (each fails on main): a second model refused with
-the bucket code joins and both are then answered locally with the reset and no
-breaker trip; a model never refused (Muse) is dialed while the bucket is
-exhausted; a refusal with no code scopes to the model; a 429 on one OpenCode
-model does not park the key for another; a Devin 403 does not reach the
-learning path and `resource_exhausted` does; a pacer answer is not counted by
-the supply watch and writes no DOWN line; a restart loads state and drops a
-stale entry; headers set the reset, with no key in the log. Proof on staging
-from the journal: trips per day against 134 (expected removal 59 to 100 in
-the day read); trips caused by a key park 0; mails for a scope within its
-learned reset 0; refused calls into nemotron/flint after the first 0 in a
-restart-spanning day; Muse still served. Claim: C-s2. Ring-Expedite: owner
+**Slice 2 (red, two seats; after slice 1's day).** Section 1 to 5. Failure
+list first, each failing on main: a second model refused with a bucket code
+joins and both are answered `Held` with the reset and no further dial; a model
+never refused (Muse) is dialed during the hold; a refusal with no code is
+model scope; one OpenCode model's 429 does not hold another and a 402 on one
+of two keys does not hold the healthy key's models; a Devin 403 is held on the
+hard ladder and learns nothing; a Synthetic concurrency 429 is never held as a
+limit; a `Held` answer with a stated reset writes no DOWN line and marks the
+guest ledger, an estimated one counts; a `NoShed` call under an estimate
+probes and under a stated reset does not; a reset a year away, year 9999,
+a past one and a future written-at are dropped on load; a restart keeps a
+live hold; an all-members-held role behaves as before. Ring-Expedite: owner
 mailed for probes into a known limit.
 
-**Slice 3 (later, own station).** 404/410 "model gone" as a retired class, so
-stale chains stop being walked (89 flint-v1.0 and 79 beam-free calls today).
+**Slice 3 (later).** 404/410 as a retired class.
 
-## 8. Rollback and calibration
+## 7. Proof, claims and rollback
 
-Slice 1: revert the commit. Slice 2: revert; the state file is then ignored,
-and deleting it loses only knowledge. The old `hourPacer` returns with the
-revert, including its numbers; that is the cost of rollback, named.
-Calibration claims to enter before each slice (not written yet): C-s1, the
-header day will show `X-RateLimit-*` on the OpenRouter 429s and show Muse in
-a different bucket (probabilities and settle-by at entry); C-s2, trips per
-restart-spanning day fall by at least 59 with the key-park collateral 0.
+Baseline for slice 2 is normalised: trips and mails per 1,000 inference
+requests and per gateway restart, recomputed from the saved 2026-12-09 pull
+(134 trips, 10 restarts) by the script that will read the next day, not
+compared as a raw count. Claims to enter before each slice (not written yet):
+- **C-s1** (probability 0.7): the slice-1 day shows `X-RateLimit-Reset` on
+  OpenRouter free-model 429s; Muse reports a different Limit or Reset from
+  nemotron's. Test: the header lines. Settle by the second UTC day after the
+  deploy.
+- **C-s2a** (0.85): trips whose only cause was a key park are 0. Test: trip
+  lines within 75 s of another model's OpenCode 429, none. Settle by two UTC
+  days after the deploy.
+- **C-s2b** (0.6): trips per 1,000 requests fall at least 40% against the
+  baseline. Test: the journal script. Settle by two UTC days after the deploy.
+  Today's range of 59 to 100 removed of 134 rests on iceman's unknown wall.
 
-## 9. Residuals and open questions
+Rollback: slice 1, revert. Slice 2, revert: the old breaker holds and
+`hourPacer` return with their numbers; the state file is then ignored and may
+be deleted, losing only knowledge.
 
-1. Is OpenCode's 429 per model or per key? Evidence: subq served 2,229 beside
-   iceman's wall. Slice 1 header or a second day settles it; until then slice
-   2 treats it as model-scoped on that evidence and says so.
-2. Is Muse outside the free bucket or on its own counter? Slice 1.
-3. The window-fit rule (hour, day, seven days) is the one assumption; with a
-   header it is not needed. Does the owner accept it as derived from the
-   calendar, or wait for headers?
-4. Iceman's 42 trips (0 to 41 removed) depend on a daily window; unknown.
-5. Is the shed controller worth keeping once the ceiling is learned? Default:
-   delete, as above.
-6. State is gateway-wide and one file: a second gateway host would need it
-   shared; not designed here (K6 owns hosts).
-7. Not read: Devin's ceiling history 11-10 to 12-08, the days before today.
+## 8. Open questions
+
+1. R18 asks that the Devin pacer become the pacer for every model. This
+   deletes it and extends the breaker's holds. Owner: confirm.
+2. OpenCode's 429, per model or per key; Muse's scope; iceman's reset: slice 1.
+3. Where in each provider the header logger hooks: named at build.
+4. The deploy unit that sets `GATEWAY_LIMIT_STATE_PATH` is not yet located.
+5. A second gateway host would need shared state (K6).
+6. Not read: Devin's history 11-10 to 12-08.
