@@ -66,6 +66,8 @@ refuse "missing cipher pass" "rm $root/s2/pgbackrest-cipher-pass"
 refuse "short cipher pass" "printf 'short\n' >$root/s2/pgbackrest-cipher-pass"
 refuse "unknown credential name" "printf 'AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\nOTHER=c\n' >$root/s2/s3-credentials"
 refuse "missing secret key" "printf 'AWS_ACCESS_KEY_ID=a\n' >$root/s2/s3-credentials"
+refuse "pgBackRest path inside the restic prefix" "printf 'RESTIC_REPOSITORY=s3:https://s3.eu-west-1.amazonaws.com/b/choir-pgbackrest/restic\n' >$root/s2/repository"
+refuse "restic prefix inside the pgBackRest path" "printf 'RESTIC_REPOSITORY=s3:https://s3.eu-west-1.amazonaws.com/b/choir-pgbackrest\n' >$root/s2/repository"
 # C3
 rm -rf "$root/s3"; mksecrets "$root/s3"
 printf 'RESTIC_REPOSITORY=s3:https://objects.example.org:9000/my.bucket/pre/fix\n' >"$root/s3/repository"
@@ -74,6 +76,9 @@ CHOIR_S3_SECRETS_DIR="$root/s3" bash "$conf" "$root/o3" /p st /d /s >/dev/null 2
 check "C3 dotted bucket gets path style, a port stays in the endpoint, region from the file" "grep -q '^repo1-s3-uri-style=path' '$root/o3' && grep -q '^repo1-s3-endpoint=objects.example.org:9000' '$root/o3' && grep -q '^repo1-s3-bucket=my.bucket' '$root/o3' && grep -q '^repo1-s3-region=us-east-2' '$root/o3'"
 check "C3 a session token makes the key temporary" "grep -q '^repo1-s3-key-type=temp' '$root/o3' && grep -q '^repo1-s3-token=tok1' '$root/o3'"
 
+CHOIR_PGB_SPOOL_PATH=/spool CHOIR_PGB_LOCK_PATH=/lock CHOIR_S3_SECRETS_DIR="$sec" bash "$conf" "$root/o4" /choir-pgbackrest choir /d /s >/dev/null 2>&1
+check "C3 a spool path turns on bounded asynchronous archiving, and a lock path is written" "grep -q '^archive-async=y' '$root/o4' && grep -q '^spool-path=/spool' '$root/o4' && grep -q '^archive-push-queue-max=16GiB' '$root/o4' && grep -q '^lock-path=/lock' '$root/o4'"
+check "C3 without them none of it is written" "! grep -q -e archive-async -e lock-path '$out'"
 # ---------- the lag check ----------
 chk="$here/choir-pg-replication-check"
 cat >"$root/fakepsql" <<'FAKE'
@@ -81,7 +86,9 @@ cat >"$root/fakepsql" <<'FAKE'
 # Answers the check's queries by a marker word in the SQL; every answer is an env variable.
 sql="$*"
 [ -n "${F_PSQL_FAIL:-}" ] && { echo "psql: error" >&2; exit 2; }
+[ -n "${F_PSQL_FAIL_ON:-}" ] && case "$sql" in *"$F_PSQL_FAIL_ON"*) echo "psql: boom" >&2; exit 2 ;; esac
 case "$sql" in
+  *pg_ls_archive_statusdir*) echo "${F_READY-0}" ;;
   *pg_is_in_recovery*) echo "${F_RECOVERY:-f}" ;;
   *pg_stat_replication*) echo "${F_REPL-streaming|1000|2}" ;;
   *pg_replication_slots*) echo "${F_SLOT-choir_standby|reserved}" ;;
@@ -115,7 +122,10 @@ o="$(runchk F_BACKUP_AGE=999999)"; r=$?; check "L3 an old backup fails" "[ $r -n
 o="$(runchk F_PGB_EMPTY=1)"; r=$?; check "L3 no backup at all fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backup'"
 o="$(runchk F_PGB_FAIL=1)"; r=$?; check "L3 pgbackrest failing fails, it is not read as no backup needed" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'pgbackrest'"
 o="$(runchk F_PSQL_FAIL=1)"; r=$?; check "L3 psql failing fails" "[ $r -ne 0 ]"
+o="$(runchk F_READY=500)"; r=$?; check "L3 a backlog of segments waiting to be archived fails (pg_wal is growing)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'waiting to be archived'"
+o="$(runchk F_PSQL_FAIL_ON=pg_stat_archiver)"; r=$?; check "L3 a query that fails late is reported as a failed query, not skipped (exit inside \$(...) is not an exit)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'the query failed'"
 ROLE=standby
+o="$(runchk F_RECOVERY=t F_PGB_FAIL=1)"; r=$?; check "L4 a standby that cannot read the archive fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archive'"
 o="$(runchk F_RECOVERY=t)"; r=$?; check "L4 healthy standby passes" "[ $r -eq 0 ]"
 o="$(runchk F_RECOVERY=t F_RECV=)"; r=$?; check "L4 a standby with no receiver fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'receiver'"
 o="$(runchk F_RECOVERY=t F_RECV=stopping)"; r=$?; check "L4 a receiver that is not streaming fails" "[ $r -ne 0 ]"

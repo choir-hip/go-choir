@@ -11,26 +11,26 @@
 #
 # Environment (set by the unit): CHOIR_PG_CHECK_ROLE, CHOIR_PG_PSQL (the psql command line, default as the
 # postgres user over the socket), CHOIR_PGB (the pgbackrest wrapper), LAG_MAX_BYTES, LAG_MAX_SECONDS,
-# ARCHIVE_MAX_AGE, BACKUP_MAX_AGE, SLOT.
+# ARCHIVE_MAX_AGE, BACKUP_MAX_AGE, SLOT, READY_MAX (segments waiting to be archived, default 64 = 1 GiB).
 set -u
 role="${CHOIR_PG_CHECK_ROLE:?role}"
 psqlcmd="${CHOIR_PG_PSQL:-psql -X -At -F | -h /run/postgresql -d postgres}"
 pgb="${CHOIR_PGB:-}"
 lag_bytes="${LAG_MAX_BYTES:-268435456}"; lag_secs="${LAG_MAX_SECONDS:-300}"
-arch_age="${ARCHIVE_MAX_AGE:-3600}"; backup_age="${BACKUP_MAX_AGE:-129600}"; slot="${SLOT:-choir_standby}"
+arch_age="${ARCHIVE_MAX_AGE:-3600}"; backup_age="${BACKUP_MAX_AGE:-129600}"; slot="${SLOT:-choir_standby}"; ready_max="${READY_MAX:-64}"
 bad=0
 say() { echo "PG-REPLICATION $1"; bad=1; }
-q() { # sql -> stdout; a failed query ends the check
-  local o; o="$($psqlcmd -c "$1" 2>&1)" || { echo "PG-REPLICATION the query failed ($psqlcmd): ${o:0:200}"; exit 1; }
-  printf '%s' "$o"
+q() { # sql -> global ans; a failed query ends the check (callers: q ... || exit 1; never inside $(...), where exit would only leave the subshell)
+  local o; o="$($psqlcmd -c "$1" 2>&1)" || { echo "PG-REPLICATION the query failed ($psqlcmd): ${o:0:200}"; return 1; }
+  ans="$o"
 }
 isint() { case "$1" in ""|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
 case "$role" in
 primary)
-  rec="$(q 'SELECT pg_is_in_recovery()')"
+  q 'SELECT pg_is_in_recovery()' || exit 1; rec="$ans"
   [ "$rec" = f ] || { echo "PG-REPLICATION this server answered '$rec' to pg_is_in_recovery(), not f: not a primary"; exit 1; }
-  r="$(q "SELECT state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint, COALESCE(extract(epoch FROM replay_lag)::bigint::text,'') FROM pg_stat_replication WHERE state = 'streaming' LIMIT 1")"
+  q "SELECT state, COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint, 0), COALESCE(extract(epoch FROM replay_lag)::bigint::text,'') FROM pg_stat_replication WHERE state = 'streaming' LIMIT 1" || exit 1; r="$ans"
   if [ -z "$r" ]; then say "no streaming standby is connected"; else
     IFS='|' read -r st bytes secs <<<"$r"
     isint "$bytes" || say "the standby's byte lag is unreadable ('$bytes')"
@@ -40,17 +40,22 @@ primary)
       if isint "$secs" && [ "$secs" -gt "$lag_secs" ]; then say "the standby's replay lag is $secs s (bound $lag_secs s)"; fi
     fi
   fi
-  s="$(q "SELECT slot_name, wal_status FROM pg_replication_slots WHERE slot_name = '$slot'")"
+  q "SELECT slot_name, wal_status FROM pg_replication_slots WHERE slot_name = '$slot'" || exit 1; s="$ans"
   if [ -z "$s" ]; then say "replication slot $slot does not exist"; else
     IFS='|' read -r _ ws <<<"$s"
     case "$ws" in reserved|extended) ;; *) say "replication slot $slot has wal_status '$ws' (reserved or extended wanted)" ;; esac
   fi
-  a="$(q "SELECT failed_count, COALESCE(extract(epoch FROM now() - last_archived_time)::bigint::text,''), CASE WHEN last_failed_time > last_archived_time OR (last_failed_time IS NOT NULL AND last_archived_time IS NULL) THEN extract(epoch FROM now() - last_failed_time)::bigint::text ELSE '' END FROM pg_stat_archiver")"
+  q "SELECT failed_count, COALESCE(extract(epoch FROM now() - last_archived_time)::bigint::text,''), CASE WHEN last_failed_time > last_archived_time OR (last_failed_time IS NOT NULL AND last_archived_time IS NULL) THEN extract(epoch FROM now() - last_failed_time)::bigint::text ELSE '' END FROM pg_stat_archiver" || exit 1; a="$ans"
   IFS='|' read -r _ aage failing <<<"$a"
   if [ -n "$failing" ]; then say "archiving is failing: the last archive attempt failed $failing s ago and no archive has succeeded since"
   elif [ -z "$aage" ]; then say "no WAL segment has ever been archived"
   elif ! isint "$aage"; then say "the archiver's age is unreadable ('$aage')"
   elif [ "$aage" -gt "$arch_age" ]; then say "the last archived WAL is $aage s old (bound $arch_age s)"; fi
+  # WAL waiting to be archived (a segment is .ready until pgBackRest has it): the early warning that comes long before
+  # pg_wal fills home's disk or pgBackRest's queue bound (16 GiB) makes it drop WAL and break point-in-time restore.
+  q "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready'" || exit 1; ready="$ans"
+  if ! isint "$ready"; then say "the archive backlog is unreadable ('$ready')"
+  elif [ "$ready" -gt "$ready_max" ]; then say "$ready WAL segments are waiting to be archived (bound $ready_max): pg_wal is growing; is the pgBackRest config rendered and S3 reachable?"; fi
   [ -n "$pgb" ] || { echo "PG-REPLICATION CHOIR_PGB is not set"; exit 1; }
   j="$($pgb info --output=json 2>&1)" || { echo "PG-REPLICATION pgbackrest info failed: ${j:0:200}"; exit 1; }
   stop="$(printf '%s' "$j" | jq -r '[.[].backup[]?.timestamp.stop] | max // empty' 2>&1)" || { echo "PG-REPLICATION pgbackrest info is not JSON this check can read"; exit 1; }
@@ -59,18 +64,22 @@ primary)
   else age=$(( $(date +%s) - stop )); [ "$age" -le "$backup_age" ] || say "the newest backup is $age s old (bound $backup_age s)"; fi
   ;;
 standby)
-  rec="$(q 'SELECT pg_is_in_recovery()')"
+  q 'SELECT pg_is_in_recovery()' || exit 1; rec="$ans"
   case "$rec" in
     t) ;;
     f) echo "PG-REPLICATION this server is not in recovery: it is promoted, or was seeded wrongly"; exit 1 ;;
     *) echo "PG-REPLICATION pg_is_in_recovery() answered '$rec', not t or f"; exit 1 ;;
   esac
-  w="$(q "SELECT status FROM pg_stat_wal_receiver")"
+  q "SELECT status FROM pg_stat_wal_receiver" || exit 1; w="$ans"
   if [ -z "$w" ]; then say "no WAL receiver is running"
   elif [ "$w" != streaming ]; then say "the WAL receiver's status is '$w', not streaming"; fi
-  b="$(q "SELECT COALESCE(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())::bigint::text, '0') AS replay_backlog")"
+  q "SELECT COALESCE(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())::bigint::text, '0') AS replay_backlog" || exit 1; b="$ans"
   if ! isint "$b"; then say "the replay backlog is unreadable ('$b')"
   elif [ "$b" -gt "$lag_bytes" ]; then say "the replay backlog is $b bytes (bound $lag_bytes)"; fi
+  # The standby's own way to the archive (archive-get is the fallback when streaming cannot catch up): a site without the
+  # secrets or a route to S3 streams fine and is green until a restore needs it.
+  [ -n "$pgb" ] || { echo "PG-REPLICATION CHOIR_PGB is not set"; exit 1; }
+  if ! j="$($pgb info --output=json 2>&1)"; then say "pgbackrest info failed here: this server cannot read the archive (${j:0:160})"; fi
   ;;
 *) echo "PG-REPLICATION unknown role '$role'"; exit 2 ;;
 esac

@@ -13,14 +13,17 @@
 # on a timer, which FAILS on lag, a missing slot, a failing archive or an old backup, and which the host alert
 # sweep mails where the sweep runs (a home; a site has none yet: station A2's residual).
 #
-# Home (primary): archive_mode = on and archive_command = pgbackrest archive-push; the replication password
+# Home (primary): the replication password
 # generated on the host if absent; the stanza made once; a backup on a timer (a full on Sundays, an
 # incremental otherwise); the seam's own settings (nix/choir-site-seam.nix) then open the tunnel to the peer.
 # Site (standby): primary_conninfo over the seam with the password from a pgpass file rendered into /run from
 # the copied replication password file; primary_slot_name; restore_command = pgbackrest archive-get (the
-# fallback when the slot is gone); no archive_command (a standby does not archive, archive_mode stays off).
-# PostgreSQL does not start on a site until its data directory exists (ConditionPathExists PG_VERSION): the
-# seed (`choir-pg-standby-seed`, a lead's act, never run by activation) makes it. Nothing here promotes.
+# fallback when the slot is gone); archive_mode is on here too but archives nothing while in recovery.
+# PostgreSQL does not start on a site until the seed has FINISHED: ConditionPathExists is standby.signal, which
+# the seed writes last (pg_basebackup writes PG_VERSION early, so a half copy would start as a primary). The seed
+# (`choir-pg-standby-seed`, a lead's act, never run by activation) makes it. A promotion removes standby.signal, so
+# a promoted site does not restart PostgreSQL by itself after a reboot until the next rebuild makes it the primary
+# (the role flips with choirSite.isHome): promotion is the operator's act and this is its seam. Nothing here promotes.
 { config, lib, options, pkgs, ... }:
 let
   site = config.choirSite;
@@ -32,6 +35,8 @@ let
   repoPath = "/choir-pgbackrest";
   drillBase = "/choir-pgbackrest-drill";
   confDir = "/run/choir-pgbackrest";
+  lockDir = "/run/choir-pgbackrest-lock";
+  spoolDir = "/var/spool/choir-pgbackrest";
   conf = "${confDir}/pgbackrest.conf";
   pgDir = "/run/choir-pg";
   pgpass = "${pgDir}/pgpass";
@@ -63,6 +68,7 @@ let
     export CHOIR_PG_CHECK_ROLE=${role}
     export CHOIR_PG_PSQL='${pg}/bin/psql -X -At -F | -h ${sockDir} -d postgres'
     export CHOIR_PGB=${pgb}/bin/choir-pgbackrest
+    export READY_MAX=64
     export LAG_MAX_BYTES=${toString lagBytes} LAG_MAX_SECONDS=${toString lagSeconds}
     export ARCHIVE_MAX_AGE=${toString archiveMaxAge} BACKUP_MAX_AGE=${toString backupMaxAge} SLOT=${slot}
     ${builtins.readFile ../scripts/choir-pg-replication-check}
@@ -91,7 +97,10 @@ let
       RemainAfterExit = true;
       User = "root";
       ExecStart = "${renderer} ${conf} ${repoPath} ${stanza} ${dataDir} ${sockDir} postgres";
-      Environment = [ "CHOIR_S3_SECRETS_DIR=${s3Dir}" ];
+      # Asynchronous archiving with a bounded queue: a broken archive (a secret that is missing at the first deploy,
+      # S3 down) cannot fill home's disk; it fills at most 16 GiB of pg_wal, then pgBackRest drops WAL (point-in-time
+      # restore past that point needs a new full backup) and the check has long since failed (64 segments, 1 GiB).
+      Environment = [ "CHOIR_S3_SECRETS_DIR=${s3Dir}" "CHOIR_PGB_SPOOL_PATH=${spoolDir}" "CHOIR_PGB_LOCK_PATH=${lockDir}" ];
       ReadWritePaths = [ confDir ];
       ProtectSystem = "strict";
       PrivateTmp = true;
@@ -107,7 +116,7 @@ let
     PrivateTmp = true;
     ProtectHome = true;
     ProtectSystem = "strict";
-    ReadWritePaths = [ dataDir sockDir ];
+    ReadWritePaths = [ dataDir sockDir lockDir spoolDir ];
   };
   checkUnits = role: {
     systemd.services.go-choir-pg-replication-check = {
@@ -115,7 +124,7 @@ let
       restartIfChanged = false;
       stopIfChanged = false;
       after = [ "postgresql.service" ];
-      unitConfig.ConditionPathExists = "${dataDir}/PG_VERSION";
+      unitConfig.ConditionPathExists = "${dataDir}/standby.signal";
       serviceConfig = pgUser // {
         Type = "oneshot";
         ExecStart = "${check role}";
@@ -137,7 +146,22 @@ in
     {
       choirSeam.databasePeer.role = lib.mkDefault (if isHome then "primary" else "standby");
       environment.systemPackages = [ pkgs.pgbackrest pgb drill ];
-      systemd.tmpfiles.rules = [ "d ${confDir} 0750 root postgres -" ];
+      # Both roles: archive_mode on archives only while the server is NOT in recovery, so the standby archives nothing
+      # until it is promoted, and then straight away into the same stanza (one cluster, one system id). wal_log_hints
+      # lets pg_rewind bring an old primary back as a standby (hosts-as-peers revision 8). Both need a restart of
+      # PostgreSQL, the one the deploy already makes on home for archive_mode and max_wal_senders; a site has no
+      # running PostgreSQL before the seed, so it restarts nothing.
+      services.postgresql.settings = {
+        archive_mode = "on";
+        archive_timeout = 300;
+        archive_command = "${pgb}/bin/choir-pgbackrest archive-push %p";
+        wal_log_hints = "on";
+      };
+      systemd.tmpfiles.rules = [
+        "d ${confDir} 0750 root postgres -"
+        "d ${lockDir} 0770 postgres postgres -"
+        "d ${spoolDir} 0750 postgres postgres -"
+      ];
       systemd.services.go-choir-pgbackrest-conf = confUnit;
       # PostgreSQL wants the config and does not require it: a missing secret must not stop the database
       # (the check then fails loudly, and archive_command fails visibly until the file exists).
@@ -151,11 +175,6 @@ in
     (lib.mkIf isHome (lib.mkMerge [
       {
         choirSeam.databasePeer.replicationPasswordFile = lib.mkDefault replPwFile;
-        services.postgresql.settings = {
-          archive_mode = "on";
-          archive_timeout = 300;
-          archive_command = "${pgb}/bin/choir-pgbackrest archive-push %p";
-        };
         # The replication password is made on this host, once, and never leaves it except by the operator's
         # copy to the standby. The roles unit (nix/postgresql.nix) refuses to run without the file.
         systemd.services.go-choir-pg-replication-password = {
@@ -188,9 +207,15 @@ in
           after = [ "postgresql.service" "go-choir-pgbackrest-conf.service" "network-online.target" ];
           wants = [ "network-online.target" ];
           requires = [ "postgresql.service" "go-choir-pgbackrest-conf.service" ];
+          # Bounded retry: S3 or the secrets may not be ready at the first deploy. Ten tries a minute apart, then it
+          # stays failed (the host alert sweep mails it) until a person acts.
+          startLimitIntervalSec = 3600;
+          startLimitBurst = 10;
           serviceConfig = pgUser // {
             Type = "oneshot";
             RemainAfterExit = true;
+            Restart = "on-failure";
+            RestartSec = 60;
             ExecStart = "${pgb}/bin/choir-pgbackrest stanza-create";
             TimeoutStartSec = "5min";
           };
@@ -233,9 +258,9 @@ in
         environment.systemPackages = [ seed ];
         systemd.tmpfiles.rules = [ "d ${pgDir} 0750 root postgres -" ];
         # No cluster of its own at activation: PostgreSQL waits for the seed to make the data directory.
-        systemd.services.postgresql.unitConfig.ConditionPathExists = "${dataDir}/PG_VERSION";
-        systemd.services.go-choir-postgresql-roles.unitConfig.ConditionPathExists = "${dataDir}/PG_VERSION";
-        systemd.services.postgresql-setup.unitConfig.ConditionPathExists = "${dataDir}/PG_VERSION";
+        systemd.services.postgresql.unitConfig.ConditionPathExists = "${dataDir}/standby.signal";
+        systemd.services.go-choir-postgresql-roles.unitConfig.ConditionPathExists = "${dataDir}/standby.signal";
+        systemd.services.postgresql-setup.unitConfig.ConditionPathExists = "${dataDir}/standby.signal";
         # The password file is the primary's, copied here once by the operator; the pgpass is rendered from it
         # into /run for the postgres user.
         systemd.services.go-choir-pg-replication-pgpass = {

@@ -11,7 +11,7 @@
 #   E1 a home (Node B, and the stand-in as home) has archive_mode on, an archive_command that is pgBackRest's
 #      archive-push, role primary, the stanza unit, a backup unit and timer, the replication password unit, and
 #      NO primary_conninfo, no restore_command, no seed
-#   E2 a site (the stand-in) has role standby, a primary_conninfo that names the home's tunnel address, the
+#   E2 a site (the stand-in) has role standby, wal_log_hints and archive_mode on with the home's archive_command, a primary_conninfo that names the home's tunnel address, the
 #      replicator role and a passfile (never a password), primary_slot_name, hot_standby on, a restore_command
 #      that is archive-get, no archive_mode on, no archive_command, no stanza or backup unit, the pgpass unit,
 #      the seed and drill commands, and PostgreSQL held back until its data directory exists
@@ -61,6 +61,7 @@ VIEW = r'''{
     (lib.mapAttrs (_: s: {
       wants = s.wants or [ ]; requires = s.requires or [ ]; after = s.after or [ ]; before = s.before or [ ];
       unitConfig = s.unitConfig or { };
+      startLimit = [ ((s.unitConfig or { }).StartLimitIntervalSec or null) ((s.unitConfig or { }).StartLimitBurst or null) ];
       sc = lib.mapAttrs (_: v: if builtins.isList v then map toString v else toString v) (s.serviceConfig or { });
       script = toString (s.script or "");
       restartIfChanged = s.restartIfChanged or true;
@@ -88,6 +89,8 @@ def stand(is_home):
 in ''' + VIEW)
 
 homeB, homeA, siteA = node_b(), stand(True), stand(False)
+for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA), ("stand-in Node A as site", siteA)):
+    check(f"E1 {name}: wal_log_hints on, so pg_rewind can rejoin an old primary", h["settings"].get("wal_log_hints") == "on", h["settings"].get("wal_log_hints"))
 for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA)):
     s = h["settings"]; sv = h["services"]
     check(f"E1 {name}: role primary, archive_mode on, archive-push", h["role"] == "primary" and s.get("archive_mode") == "on" and "archive-push %p" in s.get("archive_command", "") and s["archive_command"].startswith("/nix/store/") and "choir-pgbackrest" in s["archive_command"], (h["role"], s.get("archive_mode"), s.get("archive_command")))
@@ -96,6 +99,10 @@ for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA)):
     check(f"E1 {name}: stanza, backup, password units and the backup timer", all(u in sv for u in ("go-choir-pgbackrest-stanza", "go-choir-pgbackrest-backup", "go-choir-pg-replication-password")) and "go-choir-pgbackrest-backup" in h["timers"], list(sv))
     check(f"E1 {name}: no seed command and no pgpass unit", "choir-pg-standby-seed" not in " ".join(h["packages"]) and "go-choir-pg-replication-pgpass" not in sv)
     check(f"E1 {name}: the password file is the host's own path, generated on the host", h["replPw"] == "/var/lib/go-choir/secrets/pg-replication-password" and "openssl rand" in sv["go-choir-pg-replication-password"]["script"], h["replPw"])
+    st = sv["go-choir-pgbackrest-stanza"]
+    check(f"E1 {name}: the stanza unit retries on failure, with a delay, and the retry is bounded", st["sc"].get("Restart") == "on-failure" and st["sc"].get("RestartSec") not in (None, "", "0") and [str(x) for x in st.get("startLimit")] == ["3600", "10"], st.get("startLimit"))
+    cf = sv["go-choir-pgbackrest-conf"]
+    check(f"E1 {name}: the config unit asks for bounded asynchronous archiving and a lock path", any("CHOIR_PGB_SPOOL_PATH=" in e for e in cf["sc"]["Environment"]) and any("CHOIR_PGB_LOCK_PATH=" in e for e in cf["sc"]["Environment"]), cf["sc"].get("Environment"))
     check(f"E1 {name}: the roles unit follows the password unit", "go-choir-pg-replication-password.service" in sv["go-choir-postgresql-roles"]["after"], sv["go-choir-postgresql-roles"]["after"])
     check(f"E1 {name}: PostgreSQL is not held back by a data-directory condition", "ConditionPathExists" not in sv["postgresql"]["unitConfig"], sv["postgresql"]["unitConfig"])
     check(f"E1 {name}: pg_hba admits the replicator from the peer's tunnel address only", re.search(r"host\s+replication\s+replicator\s+10\.66\.0\.2/32\s+scram-sha-256", h["hba"]) is not None, h["hba"])
@@ -104,13 +111,16 @@ check("E2 site: role standby", siteA["role"] == "standby", siteA["role"])
 ci = s.get("primary_conninfo", "")
 check("E2 site: primary_conninfo names the home's tunnel address, the replicator and a passfile, never a password", f"host={siteA['tunnel']} " in ci and "user=replicator" in ci and "passfile=/run/choir-pg/pgpass" in ci and "password=" not in ci.replace("passfile=", ""), ci)
 check("E2 site: slot, hot_standby, restore_command archive-get", s.get("primary_slot_name") == "choir_standby" and s.get("hot_standby") == "on" and "archive-get %f" in s.get("restore_command", ""), {k: s.get(k) for k in ("primary_slot_name", "hot_standby", "restore_command")})
-check("E2 site: no archive on a standby", s.get("archive_mode") in (None, "off") and "archive_command" not in s, (s.get("archive_mode"), s.get("archive_command")))
+check("E2 site: archive_mode on with the home's archive_command (PostgreSQL archives only outside recovery, so a promoted standby archives into the same stanza at once)", s.get("archive_mode") == "on" and s.get("archive_command") == homeA["settings"]["archive_command"] and s.get("archive_timeout") == 300, (s.get("archive_mode"), s.get("archive_command")))
 check("E2 site: no stanza, backup or password-generating unit; no backup timer", not any(u in sv for u in ("go-choir-pgbackrest-stanza", "go-choir-pgbackrest-backup", "go-choir-pg-replication-password")) and "go-choir-pgbackrest-backup" not in siteA["timers"], list(sv))
 check("E2 site: the pgpass unit exists and renders from the copied file", "go-choir-pg-replication-pgpass" in sv and "pg-replication-password" in sv["go-choir-pg-replication-pgpass"]["script"])
 check("E2 site: the seed and drill commands are installed", "choir-pg-standby-seed" in siteA["packages"] and "choir-pg-restore-drill" in siteA["packages"], siteA["packages"])
-cond = f"/var/lib/postgresql/{re.search(r'postgresql-(\d+)', siteA['pgPackage']).group(1)}/PG_VERSION" if re.search(r"postgresql-(\d+)", siteA["pgPackage"]) else None
-check("E2 site: PostgreSQL, its roles unit and its setup wait for the data directory", cond is not None and all(sv[u]["unitConfig"].get("ConditionPathExists") == cond for u in ("postgresql", "go-choir-postgresql-roles")), (cond, {u: sv[u]["unitConfig"] for u in ("postgresql", "go-choir-postgresql-roles")}))
-check("E2 site: the check unit waits for the data directory too, so an unseeded host is quiet", sv["go-choir-pg-replication-check"]["unitConfig"].get("ConditionPathExists") == cond, sv["go-choir-pg-replication-check"]["unitConfig"])
+cond = f"/var/lib/postgresql/{re.search(r'postgresql-(\d+)', siteA['pgPackage']).group(1)}/standby.signal" if re.search(r"postgresql-(\d+)", siteA["pgPackage"]) else None
+check("E2 site: the seed condition is standby.signal, never PG_VERSION (a half copy has PG_VERSION)", cond is not None and cond.endswith("/standby.signal") and "PG_VERSION" not in json.dumps({u: sv[u]["unitConfig"] for u in sv}), cond)
+check("E2 site: PostgreSQL, its roles unit and its setup wait for the seed to finish (standby.signal, not PG_VERSION)", cond is not None and all(sv[u]["unitConfig"].get("ConditionPathExists") == cond for u in ("postgresql", "go-choir-postgresql-roles")), (cond, {u: sv[u]["unitConfig"] for u in ("postgresql", "go-choir-postgresql-roles")}))
+check("E2 site: the check unit waits for the seed too, so an unseeded host is quiet", sv["go-choir-pg-replication-check"]["unitConfig"].get("ConditionPathExists") == cond, sv["go-choir-pg-replication-check"]["unitConfig"])
+for k in ("max_connections", "max_worker_processes", "max_prepared_transactions", "max_locks_per_transaction"):
+    check(f"E6 hot standby needs {k} at least the primary's: equal on both roles", homeA["settings"].get(k) == siteA["settings"].get(k) == homeB["settings"].get(k), (homeA["settings"].get(k), siteA["settings"].get(k)))
 for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA), ("stand-in Node A as site", siteA)):
     sv = h["services"]; t = h["timers"]
     check(f"E3 {name}: config-render unit, wanted by PostgreSQL but not required", "go-choir-pgbackrest-conf" in sv and "go-choir-pgbackrest-conf.service" in sv["postgresql"]["wants"] and "go-choir-pgbackrest-conf.service" not in sv["postgresql"]["requires"], (sv["postgresql"]["wants"], sv["postgresql"]["requires"]))
