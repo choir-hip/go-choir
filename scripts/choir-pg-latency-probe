@@ -31,7 +31,8 @@ created=0
 cleanup() { [ "$created" = 1 ] && sql "DROP DATABASE IF EXISTS $db" >/dev/null 2>&1; }
 trap cleanup EXIT
 echo "== round trip to $peer"
-ping -c 20 -q "$peer" | tail -2 || die "ping failed: the tunnel or the peer is down"
+pingout="$(ping -c 20 -q "$peer")" || die "ping failed: the tunnel or the peer is down"
+printf '%s\n' "$pingout" | tail -2
 sql "CREATE DATABASE $db" >/dev/null || die "cannot make the scratch database"
 created=1
 $runas pgbench -h /run/postgresql -i -s 5 -q "$db" >/dev/null || die "pgbench -i failed"

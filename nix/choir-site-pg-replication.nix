@@ -247,7 +247,7 @@ in
               # A hole in the archive (the archive was broken past its bound) is covered only by a full backup.
               if [ -e ${gapFile} ]; then t=full; fi
               ${pgb}/bin/choir-pgbackrest --type=$t backup
-              if [ "$t" = full ] && [ -e ${gapFile} ] && [ "$(${pkgs.coreutils}/bin/stat -c %Y ${gapFile})" -le "$started" ]; then
+              if [ "$t" = full ] && [ -e ${gapFile} ] && [ "$(${pkgs.coreutils}/bin/stat -c %Y ${gapFile})" -lt "$started" ]; then
                 ${pkgs.coreutils}/bin/rm -f ${gapFile}
                 echo "go-choir-pgbackrest-backup: a full backup covers the archive gap; the latch is removed"
               fi

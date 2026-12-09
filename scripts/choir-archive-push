@@ -25,7 +25,7 @@ st="$(dirname "$seg")/archive_status"
 [ -d "$st" ] || { echo "choir-archive-push: $st is not a directory; cannot count the waiting segments, keeping $seg" >&2; exit 1; }
 n="$(find "$st" -maxdepth 1 -name '*.ready' 2>/dev/null | wc -l | tr -d ' ')"
 case "$n" in ""|*[!0-9]*) echo "choir-archive-push: cannot count the waiting segments; keeping $seg" >&2; exit 1 ;; esac
-[ "$n" -ge "$limit" ] || exit "$rc"
+[ "$n" -ge "$limit" ] || exit 1   # never pass pgBackRest's own code on: above 125 the archiver reads it as death by signal
 { date -u +%Y-%m-%dT%H:%M:%SZ; echo "gave up $(basename "$seg") with $n segments waiting"; } >>"$gap" 2>/dev/null || { echo "choir-archive-push: cannot write the gap latch $gap; keeping $seg" >&2; exit 1; }
 echo "choir-archive-push: GAP: gave up $(basename "$seg") with $n segments waiting (limit $limit); point-in-time restore across it is impossible until the next full backup" >&2
 exit 0
