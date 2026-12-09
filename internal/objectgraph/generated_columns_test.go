@@ -355,3 +355,42 @@ func TestKindOwnerNewestReadsWalkTheIndex(t *testing.T) {
 	query = `SELECT h.canonical_id, h.computer_id` + jsonBodyFieldsFromSQL
 	assertIndexedPlan(t, explainPlan(t, db, query, "choir.worker_update", "owner", 50), "idx_og_objects_kind_owner_updated", true)
 }
+
+// The claim read leaves out forecast precommits in its WHERE, before the
+// limit, and keeps rows with no forecast kind (a missing path is NULL, which
+// a bare NOT IN would drop).
+func TestCommitmentClaimObjectsExcludeForecastKinds(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	store := NewSQLStore(db)
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	putTestObject(t, store, "old-a", commitmentRecordKind, map[string]any{}, `{"record_id":"a"}`, at)
+	putTestObject(t, store, "old-precommit", commitmentRecordKind, map[string]any{}, `{"precommit":{"question":"q"}}`, at.Add(time.Second))
+	putTestObject(t, store, "null-kind", commitmentRecordKind, map[string]any{}, `{"precommit":{"forecast_kind":null}}`, at.Add(2*time.Second))
+	putTestObject(t, store, "other-kind", commitmentRecordKind, map[string]any{}, `{"precommit":{"forecast_kind":"commitment"}}`, at.Add(3*time.Second))
+	for i, kind := range ForecastKinds {
+		putTestObject(t, store, "fc-"+kind, commitmentRecordKind, map[string]any{}, `{"precommit":{"forecast_kind":"`+kind+`"}}`, at.Add(time.Minute+time.Duration(i)*time.Second))
+	}
+	got, ok, err := store.ListCommitmentClaimObjects(ctx, "owner", 4)
+	if err != nil || !ok {
+		t.Fatalf("claims: ok=%v err=%v", ok, err)
+	}
+	ids := make([]string, len(got))
+	for i := range got {
+		ids[i] = got[i].CanonicalID
+	}
+	if fmt.Sprint(ids) != "[other-kind null-kind old-precommit old-a]" {
+		t.Fatalf("claims = %v, want the four non-forecast rows newest first", ids)
+	}
+	// The unindexed predicate agrees.
+	want, err := store.ListObjectsByOwnerAndBody(ctx, string(commitmentRecordKind), "owner", []JSONFieldMatch{
+		{JSONPath: "$.directive", Value: "", MissingMatchesEmpty: true},
+		{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: ForecastKinds},
+	}, 4)
+	if err != nil || len(want) != 4 {
+		t.Fatalf("unindexed claims = %d, %v; want 4", len(want), err)
+	}
+}

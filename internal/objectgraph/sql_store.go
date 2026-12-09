@@ -367,10 +367,40 @@ func (s *SQLStore) SetWriteValidator(fn WriteValidator) {
 // JSONPath is passed as a query argument (for example, "$.run_id"), never
 // interpolated into SQL. MissingMatchesEmpty lets legacy JSON bodies whose
 // omitempty field is absent match the current empty-string representation.
+//
+// MissingOrNotIn, when set, makes the match "the field is missing, null or
+// not one of these values" (Value is ignored). A missing field is kept:
+// COALESCE turns it to '' before NOT IN, which would otherwise be NULL and
+// drop the row.
 type JSONFieldMatch struct {
 	JSONPath            string
 	Value               string
 	MissingMatchesEmpty bool
+	MissingOrNotIn      []string
+}
+
+// ForecastKinds are the forecast kinds a precommit record may carry in
+// $.precommit.forecast_kind. The claim reads exclude them: a forecast is a
+// precommitment written for scoring, not a desk's claim.
+var ForecastKinds = []string{"read", "collision", "prominence", "child", "lesson_effect", "retire", "delegation_forecast"}
+
+// forecastKindPath is the body path of a precommit's forecast kind.
+const forecastKindPath = "$.precommit.forecast_kind"
+
+// notForecastSQL is the predicate "the body carries no forecast kind", over
+// a body text expression src, with its arguments. COALESCE keeps old rows
+// that have no kind (or no body).
+func notForecastSQL(src string) (string, []any) {
+	return `COALESCE(json_extract(` + src + `, ?), '') NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ForecastKinds)), ",") + `)`,
+		append([]any{forecastKindPath}, stringsToAny(ForecastKinds)...)
+}
+
+func stringsToAny(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
 }
 
 // NewSQLStore returns a SQLStore backed by the given *sql.DB. The caller
@@ -1440,6 +1470,12 @@ func ownerBodySinceSQL(kind, ownerID string, matches []JSONFieldMatch, since tim
 		if match.JSONPath == "" {
 			return "", nil, fmt.Errorf("objectgraph sql: body JSON path is required")
 		}
+		if len(match.MissingOrNotIn) > 0 {
+			query += ` AND COALESCE(json_extract(` + bodyTextSQL + `, ?), '') NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(match.MissingOrNotIn)), ",") + `)`
+			args = append(args, match.JSONPath)
+			args = append(args, stringsToAny(match.MissingOrNotIn)...)
+			continue
+		}
 		if match.MissingMatchesEmpty {
 			if match.Value != "" {
 				return "", nil, fmt.Errorf("objectgraph sql: missing body field can only match an empty value")
@@ -1495,11 +1531,19 @@ func (s *SQLStore) ListRecordsByInboxSeq(ctx context.Context, inbox string, afte
 // commitmentClaimSQL is ListCommitmentClaimObjects' query: a reverse walk of
 // (object_kind, owner_id, og_rec_claim, updated_at, canonical_id), ordered
 // by every index column descending so the engine stops after limit rows.
+//
+// Forecast precommits are excluded in the WHERE (notForecastSQL), before the
+// LIMIT, so interleaved forecasts never shorten the window. The stored
+// og_rec_claim expression is unchanged.
 func commitmentClaimSQL(ownerID string, limit int) (string, []any) {
+	notForecast, forecastArgs := notForecastSQL(bodyTextSQL)
+	args := []any{string(commitmentRecordKind), ownerID}
+	args = append(args, forecastArgs...)
+	args = append(args, NormalizedLimit(limit))
 	return objectSelectSQL + `
-		 WHERE h.object_kind = ? AND h.owner_id = ? AND h.` + recordClaimColumn + ` = 1
+		 WHERE h.object_kind = ? AND h.owner_id = ? AND h.` + recordClaimColumn + ` = 1 AND ` + notForecast + `
 		 ORDER BY h.object_kind DESC, h.owner_id DESC, h.` + recordClaimColumn + ` DESC, h.updated_at DESC, h.canonical_id DESC LIMIT ?`,
-		[]any{string(commitmentRecordKind), ownerID, NormalizedLimit(limit)}
+		args
 }
 
 // ListCommitmentClaimObjects returns the owner's newest commitment records

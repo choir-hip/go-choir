@@ -125,6 +125,11 @@ type CommitmentPrecommit struct {
 	// (MA1.3). Both are optional: an unstated class is I0.
 	Weight      *float64    `json:"weight,omitempty"`
 	ImpactClass ImpactClass `json:"impact_class,omitempty"`
+	// ForecastKind marks a forecast precommit (a read, collision, prominence,
+	// child, lesson_effect, retire or delegation_forecast forecast). The
+	// claim reads exclude those kinds (objectgraph.ForecastKinds); a precommit
+	// with none is a claim. No producer sets it yet.
+	ForecastKind string `json:"forecast_kind,omitempty"`
 }
 
 // CommitmentResolve is the evidence-bearing result staged by choir.Resolve.

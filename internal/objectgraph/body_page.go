@@ -79,7 +79,7 @@ func bodyPageSQL(q BodyPageQuery) (string, []any, error) {
 		if match.JSONPath == "" {
 			return "", nil, fmt.Errorf("objectgraph sql: body JSON path is required")
 		}
-		if match.MissingMatchesEmpty {
+		if match.MissingMatchesEmpty || len(match.MissingOrNotIn) > 0 {
 			return "", nil, fmt.Errorf("objectgraph sql: body page does not support missing-matches-empty")
 		}
 		query += ` AND ` + jsonTextSQL(bodyTextSQL, `?`) + ` = ?`
