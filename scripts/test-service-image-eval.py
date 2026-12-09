@@ -48,6 +48,21 @@
 #       option, the workload is the decode unit, the users have fixed ids
 #   W3-5, W3-6 deployed proof only (boot with loop and nf_tables and the CPU flags; a kill during an
 #       episode): scripts/proofs/service-worker.sh of station W4. Not covered here.
+#   B-1..B-7 (station BV3, docs/design/builder-service-vm-2026-12-08.md) the builder image and its declaration:
+#       B-1 the image's output path and id are equal across a docs-only change and an unrelated Go change and
+#           differ across a change in internal/builderrunner (the control that can fail)
+#       B-2 every assertion of the guest holds; the secrets list is exactly [builder-api-key]; the runner unit
+#           is not root, loads that one key by LoadCredential and the key's path is nowhere else in its command
+#       B-3 the job template: the fixed user job (not the runner's), bound to the runner unit, a loop-mounted workspace image
+#           made and removed by privileged steps, private /tmp and /dev, ProtectSystem strict, NoNewPrivileges, the
+#           whole cgroup killed, a privileged workspace wipe, the spec as its only credential, no
+#           EnvironmentFile or PassEnvironment, an environment that names no key or credential
+#       B-4 the polkit rule lets uid builder start, stop and reset-failed builder-job@<32 hex> and nothing else
+#       B-5 the writable nix store: an overlay on /nix/store over the read-only one with its upper layer on
+#           the data disk (mounted in the initrd), the nix daemon on, root the only trusted user, the sandbox on
+#       B-6 the job's PATH has Go, git, nix and PostgreSQL 17
+#       B-7 the declaration renders 4 vCPU, 8192 MiB, 96 GiB, reach {dns, 443}, the one secret, and a budget
+#           that holds the builder, the worker at its ceiling and the probe, with the floors unchanged
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -335,6 +350,100 @@ check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2
 check("W3-4 the workload is the decode unit; two threads, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["threads"], wc["spool"], wc["floor"]) == (2, 4, 1), wc)
 check("W3-4 the module's users have fixed ids", all(isinstance(u, int) for u in wc["uids"]) and len(set(wc["uids"])) == 3, wc["uids"])
 check("W3-4 the package set carries the listed source directories (that the narrow source is used is W3-1's control)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
+
+
+# --- BV3: the builder image and its declaration ----------------------------------------------------
+BIMG = 'let w = (import (f.outPath + "/nix/service-images.nix") { }).builder; in { out = w.image.outPath; drv = w.image.drvPath; id = w.id; }'
+b0 = ev(head, BIMG)
+def bvariant(name, rel, text):
+    d = f"{tmp}/{name}"; shutil.copytree(head, d, symlinks=True)
+    with open(f"{d}/{rel}", "a") as fh: fh.write(text)
+    return ev(d, BIMG)
+bd = bvariant("bdocs", "docs/system-map.md", "\nA docs-only change.\n")
+bg = bvariant("bgo", "internal/proxy/handlers.go", "\n// An unrelated change.\n")
+bl = bvariant("blisted", "internal/builderrunner/runner.go", "\n// A change inside the runner.\n")
+check("B-1 the builder image's output path and id are equal across a docs-only change", bd["out"] == b0["out"] and bd["id"] == b0["id"], (short(b0["out"]), short(bd["out"])))
+check("B-1 the builder image's output path and id are equal across a Go change outside the listed directory", bg["out"] == b0["out"] and bg["id"] == b0["id"], (short(b0["out"]), short(bg["out"])))
+check("B-1 control: a change in internal/builderrunner moves the builder image's output path (the check can fail)", bl["out"] != b0["out"], short(bl["out"]))
+print(f"     service image builder: id {b0['id'][:12]} out {short(b0['out'])}")
+
+BCFG = r'''
+let
+  c = (import (f.outPath + "/nix/service-images.nix") { }).builder.config;
+  s = c.systemd.services;
+  run = s.go-choir-builder-runner.serviceConfig; job = s."builder-job@".serviceConfig;
+  asList = v: if builtins.isList v then v else [ v ];
+in {
+  failed = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  secrets = c.choirService.secrets; workload = c.choirService.workloadUnit;
+  runUser = run.User or "root"; runCred = run.LoadCredential or null; runStart = run.ExecStart; runNoNewPrivs = run.NoNewPrivileges or false;
+  runEnvFile = run.EnvironmentFile or null;
+  jobCfg = job; jobBinds = s."builder-job@".bindsTo; jobUid = c.users.users.job.uid; runUid = c.users.users.builder.uid;
+  trustedJob = builtins.elem "job" c.nix.settings.trusted-users; jobUnitEnv = s."builder-job@".environment; jobWanted = s."builder-job@".wantedBy;
+  polkit = c.security.polkit.extraConfig; polkitOn = c.security.polkit.enable;
+  overlayPath = c.microvm.writableStoreOverlay;
+  fs = builtins.mapAttrs (n: v: { inherit (v) fsType neededForBoot; options = v.options; }) (lib.filterAttrs (n: _: builtins.elem n [ "/nix/store" "/nix/.ro-store" "/mnt/persistent" ]) c.fileSystems);
+  daemon = c.systemd.services.nix-daemon.enable;
+  nixSettings = { inherit (c.nix.settings) trusted-users sandbox; };
+  pg = c.environment.systemPackages;
+  jobPath = builtins.head (builtins.filter (e: lib.hasPrefix "PATH=" e) (asList job.Environment));
+  sourceDirs = c.system.build.builderSourceDirs;
+  nixdTmp = c.systemd.services.nix-daemon.environment.TMPDIR;
+}
+'''
+bc = ev(head, BCFG)
+check("B-2 every assertion of the builder guest holds", bc["failed"] == [], bc["failed"])
+check("B-2 the secrets list is exactly [builder-api-key] (no deploy, AWS, restic, ssh, GitHub or site key) and the workload is the runner", bc["secrets"] == ["builder-api-key"] and bc["workload"] == "go-choir-builder-runner.service", bc["secrets"])
+check("B-2 the runner is not root, loads the one key by LoadCredential, and the key is read from the credentials directory only",
+      bc["runUser"] == "builder" and bc["runCred"] == "builder-api-key:/run/choir-secrets/builder-api-key" and "--api-key-file %d/builder-api-key" in bc["runStart"]
+      and bc["runStart"].count("choir-secrets") == 0 and bc["runNoNewPrivs"] is True and bc["runEnvFile"] is None, (bc["runUser"], bc["runCred"], bc["runStart"]))
+j = bc["jobCfg"]
+check("B-3 the job unit is the fixed user `job`, bound to the runner unit, with a private /tmp and /dev, a strict system, no new privileges and a full cgroup kill",
+      j.get("User") == "job" and "DynamicUser" not in j and bc["jobBinds"] == ["go-choir-builder-runner.service"] and bc["jobUid"] != bc["runUid"] and j.get("PrivateTmp") is True and j.get("PrivateDevices") is True and j.get("ProtectSystem") == "strict" and j.get("ProtectHome") is True
+      and j.get("NoNewPrivileges") is True and j.get("KillMode") == "control-group" and j.get("SendSIGKILL") is True, j)
+check("B-3 the job's only credential is its spec, the workspace image is made by a privileged ExecStartPre and removed by a privileged ExecStopPost, and the key's drive and the runner's state are hidden",
+      j.get("LoadCredential") == "spec:/var/lib/builder-runner/jobs/%i/spec.json" and str(j.get("ExecStopPost", "")).startswith("+") and str(j.get("ExecStartPre", "")).startswith("+") and "/run/choir-secrets" in j.get("InaccessiblePaths", [])
+      and any(t.startswith("/var/lib/builder-runner") for t in j.get("TemporaryFileSystem", [])), j)
+envtext = " ".join(j.get("Environment", [])) + " " + json.dumps(bc["jobUnitEnv"])
+check("B-3 the job unit passes no environment from anywhere (no EnvironmentFile, no PassEnvironment) and its own names no key or credential",
+      "EnvironmentFile" not in j and "PassEnvironment" not in j and not re.search(r"(?i)api[-_]?key|CREDENTIALS|secret|token", envtext) and bc["jobWanted"] == [], (j, envtext))
+pk = bc["polkit"]
+check("B-4 the polkit rule is on and names uid builder, the manage-units action, the template with 32 hex digits and exactly three verbs",
+      bc["polkitOn"] is True and 'subject.user == "builder"' in pk and "org.freedesktop.systemd1.manage-units" in pk and r"builder-job@[0-9a-f]{32}\.service" in pk
+      and sorted(re.findall(r'verb"\) == "([a-z-]+)"', pk)) == ["reset-failed", "start", "stop"] and pk.count("polkit.Result.YES") == 1 and "NOT_HANDLED" not in pk, pk)
+ns, ro, pers = bc["fs"]["/nix/store"], bc["fs"]["/nix/.ro-store"], bc["fs"]["/mnt/persistent"]
+check("B-5 /nix/store is an overlay over the read-only erofs store with its upper layer and work directory on the data disk, mounted in the initrd",
+      bc["overlayPath"] == "/mnt/persistent/nix-rw" and ns["fsType"] == "overlay" and "upperdir=/sysroot/mnt/persistent/nix-rw/store" in ns["options"] and "lowerdir=/sysroot/nix/.ro-store" in ns["options"]
+      and ro["fsType"] == "erofs" and "ro" in ro["options"] and pers["neededForBoot"] is True and ns["neededForBoot"] is True, bc["fs"])
+check("B-5 `job` is not a trusted nix user and the job template is not in any trusted group", bc["trustedJob"] is False and not any(u.startswith("@") for u in bc["nixSettings"]["trusted-users"]), bc["nixSettings"])
+check("B-5 the nix daemon is on, root is the only trusted user, the sandbox is on, and builds use the data disk for TMPDIR",
+      bc["daemon"] is True and sorted(set(bc["nixSettings"]["trusted-users"])) == ["root"] and bc["nixSettings"]["sandbox"] is True and bc["nixdTmp"] == "/var/lib/nix-build-tmp", bc["nixSettings"])
+pp = bc["jobPath"]
+check("B-6 the job's PATH carries Go, git, nix and PostgreSQL 17", all(re.search(x, pp) for x in (r"-go-1\.", r"-git-\d", r"-nix-\d", r"-postgresql-17\.")), pp)
+check("B-6 the source set is exactly internal/builderrunner (the package imports only the standard library, a Go test checks it)", bc["sourceDirs"] == ["internal/builderrunner"], bc["sourceDirs"])
+
+DECL = '{ imports = [ (f.outPath + "/nix/services/declarations/builder.nix") ]; }'
+BFACTS = r'''
+let
+  site = f.nixosConfigurations.go-choir-b.extendModules { modules = [ DECL SITE ]; };
+  home = f.nixosConfigurations.go-choir-b.extendModules { modules = [ DECL ]; };
+in {
+  ceiling = site.config.environment.etc."choir/service-ceiling.json".text;
+  catalog = home.config.environment.etc."choir/service-catalog.json".text;
+  failed = map (a: a.message) (lib.filter (a: !a.assertion) site.config.assertions);
+}
+'''.replace("DECL", DECL).replace("SITE", SITE)
+bf = ev(head, BFACTS)
+ceil, cat = json.loads(bf["ceiling"]), json.loads(bf["catalog"])
+bs = ceil["services"]["builder"]
+check("B-7 the ceiling holds 4 vCPU, 8192 MiB, 96 GiB, the reach {dns, 443}, the one secret name, and the builder image's id",
+      bs["max_vcpu"] == 4 and bs["max_mem_mib"] == 8192 and bs["max_disk_gib"] == 96 and bs["reach"] == {"dns": True, "public_tcp": [443]} and bs["secrets"] == ["builder-api-key"] and bs["image"] == b0["id"], bs)
+row = [r for r in cat["services"] if r["name"] == "builder"][0]
+check("B-7 the catalog row says the same and carries no secret", (row["vcpu"], row["mem_mib"], row["disk_gib"], row["reach"]) == (4, 8192, 96, {"dns": True, "public_tcp": [443]}) and "secrets" not in row, row)
+bud = ceil["budget"]
+need_mem = (8192 + 64) + (4096 + 64) + (256 + 64)
+check("B-7 the budget holds the builder, the worker at its ceiling and the probe, with the floors unchanged", bud["mem_mib"] >= need_mem and bud["disk_gib"] >= 96 + 8 + 1 and bud["min_free_mem_mib"] == 4096 and bud["min_free_disk_gib"] == 20, (bud, need_mem))
+check("B-7 the declaration passes every assertion of a site", bf["failed"] == [], bf["failed"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
