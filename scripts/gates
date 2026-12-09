@@ -405,6 +405,8 @@ run bash scripts/test-node-b-cold-move-stuck.sh
 run bash scripts/test-node-b-site-computer-unsure.sh
 # the snapshot currency alert unit: an overdue or unrecoverable snapshot fails a oneshot so the sweep mails it
 run bash scripts/test-node-b-snapshot-currency.sh
+# PostgreSQL standby and archive (station P1; fakes, no nix): the pgBackRest config renderer, the lag alarm, the seed's refusals and the restore drill
+run bash scripts/test-choir-pg-replication.sh
 # the witness machine's prober (station C1): fake curl; looks, the append-only record, errors never read as up or down
 run bash scripts/test-choir-witness-probe.sh
 # the S3 repository wrapper and probe (fake restic; no nix): missing files, unparsable credentials, failure, hang, success, nothing echoed, nothing deleted
@@ -468,6 +470,10 @@ run python3 -I scripts/test-service-image-eval.py
 gate_tag serial
 gate_tag nix
 run python3 -I scripts/test-state-paths-eval.py
+# PostgreSQL standby and WAL archive (station P1): both roles on Node B and a stand-in Node A, as home and as site; needs nix
+gate_tag serial
+gate_tag nix
+run python3 -I scripts/test-pg-replication-eval.py
 # the follow command (station B3), on fakes: the freeze, the nightly window, the lock, the
 # unreadable commit, the failed build and the failed switch
 run bash scripts/test-choir-follow-home.sh

@@ -198,8 +198,8 @@ let
 in
 {
   # The S3 repository check: the same restic, wrapper and unit on every host that
-  # imports this file, which both servers do (station B1).
-  imports = [ ./choir-site-tools.nix ./choir-site-s3-backup.nix ];
+  # imports this file, which both servers do (station B1); and PostgreSQL's standby and WAL archive (station P1).
+  imports = [ ./choir-site-tools.nix ./choir-site-s3-backup.nix ./choir-site-pg-replication.nix ];
 
   options.choirSite = {
     isHome = lib.mkOption {

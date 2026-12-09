@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# Behavioural tests for station P1 (docs/design/postgres-standby-and-wal-archive-2026-12-08.md): the
+# pgBackRest config renderer, the replication/archive lag check, the standby seed script and the
+# point-in-time restore drill. Everything runs against fakes on PATH; nothing touches S3 or a database.
+#
+#   env -u BASH_ENV bash scripts/test-choir-pg-replication.sh
+#
+# FAILURE LIST (written before the scripts; each fails on a tree without them):
+#  C1 the renderer writes the repository (bucket, endpoint, region, path), the keys and the cipher into
+#     a file no other user can read, and never prints a value
+#  C2 it refuses, naming the file and never a value: a missing or malformed repository, a repository that
+#     is not s3, a region it cannot find, a missing or short cipher pass, an unknown credential name; and a
+#     refusal leaves no output file behind (a half-written config is a silent archive failure)
+#  C3 a bucket with a dot gets path-style URIs; a session token gets key-type=temp
+#  L1 a healthy primary passes
+#  L2 no streaming standby fails; byte lag or replay lag over the bound fails; a lost or missing slot fails
+#  L3 an archiver that is failing, stale or has never archived fails; a backup that is old or absent fails;
+#     a pgbackrest or psql that itself fails fails (an error is never read as healthy)
+#  L4 a healthy standby passes; a standby whose receiver is not streaming, that is not in recovery, or whose
+#     replay backlog is over the bound fails
+#  S1 the seed refuses without --confirm, with postgres running, with a non-empty data directory, without
+#     the password file, and when free disk is below need plus margin; on success it creates the slot,
+#     never writes a password to the command line or -R, writes standby.signal and starts postgres last
+#  D1 the drill refuses without credentials, with a repository path that is the production one, and with
+#     too little free disk; it never talks to the production socket or the production stanza
+#  D2 the drill passes when the restore at the target time has the rows before and in the window and none
+#     after, and FAILS when a row after the target is present or a row before it is missing
+#  D3 the drill's own scratch stanza is deleted and its work directory removed on success and on failure
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+fail=0; pass=0
+check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  condition: $2"; fi; }
+root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
+
+# ---------- secrets fixture ----------
+mksecrets() { # dir
+  d="$1"; mkdir -p "$d"
+  printf 'RESTIC_REPOSITORY=s3:https://s3.eu-west-1.amazonaws.com/example-bucket/restic\n' >"$d/repository"
+  printf 'AWS_ACCESS_KEY_ID=AKIAFAKEFAKEFAKE\nAWS_SECRET_ACCESS_KEY=fakesecretfakesecret\n' >"$d/s3-credentials"
+  printf 'cipherpasscipherpasscipherpass0123456789\n' >"$d/pgbackrest-cipher-pass"
+  printf 'resticpw\n' >"$d/restic-password"
+}
+conf="$here/choir-pgbackrest-conf"
+sec="$root/sec"; mksecrets "$sec"
+out="$root/out.conf"
+msg="$(CHOIR_S3_SECRETS_DIR="$sec" bash "$conf" "$out" /choir-pgbackrest choir /var/lib/postgresql/17 /run/postgresql 2>&1)"; rc=$?
+check "C1 renders with exit 0" "[ $rc -eq 0 ]"
+check "C1 repo type, bucket, endpoint, region, path" "grep -q '^repo1-type=s3' '$out' && grep -q '^repo1-s3-bucket=example-bucket' '$out' && grep -q '^repo1-s3-endpoint=s3.eu-west-1.amazonaws.com' '$out' && grep -q '^repo1-s3-region=eu-west-1' '$out' && grep -q '^repo1-path=/choir-pgbackrest' '$out'"
+check "C1 keys and cipher" "grep -q '^repo1-s3-key=AKIAFAKEFAKEFAKE' '$out' && grep -q '^repo1-s3-key-secret=fakesecretfakesecret' '$out' && grep -q '^repo1-cipher-type=aes-256-cbc' '$out' && grep -q '^repo1-cipher-pass=cipherpass' '$out'"
+check "C1 stanza section names the data directory and socket" "grep -q '^\[choir\]' '$out' && grep -q '^pg1-path=/var/lib/postgresql/17' '$out' && grep -q '^pg1-socket-path=/run/postgresql' '$out'"
+check "C1 retention is written, and no file log is (a read-only unit cannot write /var/log)" "grep -q '^repo1-retention-full=2' '$out' && grep -q '^log-level-file=off' '$out'"
+check "C1 file is not readable by others" "[ \"\$(stat -c %a '$out' 2>/dev/null || stat -f %Lp '$out')\" = 640 ] || [ \"\$(stat -c %a '$out' 2>/dev/null || stat -f %Lp '$out')\" = 600 ] || [ \"\$(stat -c %a '$out' 2>/dev/null || stat -f %Lp '$out')\" = 440 ]"
+check "C1 prints no secret value" "! printf '%s' \"\$msg\" | grep -q -e AKIAFAKE -e fakesecret -e cipherpass"
+refuse() { # name mutate-cmd
+  rm -rf "$root/s2"; mksecrets "$root/s2"; rm -f "$out"; eval "$2"
+  m="$(CHOIR_S3_SECRETS_DIR="$root/s2" bash "$conf" "$out" /choir-pgbackrest choir /pgdata /sock 2>&1)"; r=$?
+  check "C2 refuses: $1" "[ $r -ne 0 ]"
+  check "C2 ($1) leaves no output file" "[ ! -e '$out' ]"
+  check "C2 ($1) prints no secret value" "! printf '%s' \"\$m\" | grep -q -e AKIAFAKE -e fakesecret -e cipherpass"
+}
+refuse "missing repository" "rm $root/s2/repository"
+refuse "two-line repository" "printf 'RESTIC_REPOSITORY=s3:https://h.example/b/p\nX=1\n' >$root/s2/repository"
+refuse "repository that is not s3" "printf 'RESTIC_REPOSITORY=rest:https://h.example/b/p\n' >$root/s2/repository"
+refuse "region not derivable" "printf 'RESTIC_REPOSITORY=s3:https://s3.amazonaws.com/b/p\n' >$root/s2/repository"
+refuse "missing cipher pass" "rm $root/s2/pgbackrest-cipher-pass"
+refuse "short cipher pass" "printf 'short\n' >$root/s2/pgbackrest-cipher-pass"
+refuse "unknown credential name" "printf 'AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\nOTHER=c\n' >$root/s2/s3-credentials"
+refuse "missing secret key" "printf 'AWS_ACCESS_KEY_ID=a\n' >$root/s2/s3-credentials"
+# C3
+rm -rf "$root/s3"; mksecrets "$root/s3"
+printf 'RESTIC_REPOSITORY=s3:https://objects.example.org:9000/my.bucket/pre/fix\n' >"$root/s3/repository"
+printf 'AWS_ACCESS_KEY_ID=a1\nAWS_SECRET_ACCESS_KEY=b1\nAWS_SESSION_TOKEN=tok1\nAWS_REGION=us-east-2\n' >"$root/s3/s3-credentials"
+CHOIR_S3_SECRETS_DIR="$root/s3" bash "$conf" "$root/o3" /p st /d /s >/dev/null 2>&1
+check "C3 dotted bucket gets path style, a port stays in the endpoint, region from the file" "grep -q '^repo1-s3-uri-style=path' '$root/o3' && grep -q '^repo1-s3-endpoint=objects.example.org:9000' '$root/o3' && grep -q '^repo1-s3-bucket=my.bucket' '$root/o3' && grep -q '^repo1-s3-region=us-east-2' '$root/o3'"
+check "C3 a session token makes the key temporary" "grep -q '^repo1-s3-key-type=temp' '$root/o3' && grep -q '^repo1-s3-token=tok1' '$root/o3'"
+
+# ---------- the lag check ----------
+chk="$here/choir-pg-replication-check"
+cat >"$root/fakepsql" <<'FAKE'
+#!/usr/bin/env bash
+# Answers the check's queries by a marker word in the SQL; every answer is an env variable.
+sql="$*"
+[ -n "${F_PSQL_FAIL:-}" ] && { echo "psql: error" >&2; exit 2; }
+case "$sql" in
+  *pg_is_in_recovery*) echo "${F_RECOVERY:-f}" ;;
+  *pg_stat_replication*) echo "${F_REPL-streaming|1000|2}" ;;
+  *pg_replication_slots*) echo "${F_SLOT-choir_standby|reserved}" ;;
+  *pg_stat_archiver*) echo "${F_ARCH-0|60|"${F_NOFAIL:-}"}" ;;
+  *pg_stat_wal_receiver*) echo "${F_RECV-streaming}" ;;
+  *replay_backlog*) echo "${F_BACKLOG-1000}" ;;
+  *) echo "unexpected query: $sql" >&2; exit 9 ;;
+esac
+FAKE
+cat >"$root/fakepgb" <<'FAKE'
+#!/usr/bin/env bash
+[ -n "${F_PGB_FAIL:-}" ] && { echo "pgbackrest: error" >&2; exit 1; }
+if [ -n "${F_PGB_EMPTY:-}" ]; then echo '[]'; exit 0; fi
+echo "[{\"backup\":[{\"timestamp\":{\"stop\":$(( $(date +%s) - ${F_BACKUP_AGE:-3600} ))}}],\"name\":\"choir\"}]"
+FAKE
+chmod +x "$root/fakepsql" "$root/fakepgb"
+runchk() { env -i PATH="$PATH" CHOIR_PG_CHECK_ROLE="$ROLE" CHOIR_PG_PSQL="$root/fakepsql" CHOIR_PGB="$root/fakepgb" \
+  LAG_MAX_BYTES=268435456 LAG_MAX_SECONDS=300 ARCHIVE_MAX_AGE=3600 BACKUP_MAX_AGE=129600 SLOT=choir_standby "$@" bash "$chk" 2>&1; }
+ROLE=primary
+o="$(runchk)"; r=$?; check "L1 healthy primary passes" "[ $r -eq 0 ]"
+o="$(runchk F_REPL=)"; r=$?; check "L2 no streaming standby fails and says so" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'no streaming standby'"
+o="$(runchk F_REPL='streaming|999999999999|2')"; r=$?; check "L2 byte lag over the bound fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'behind'"
+o="$(runchk F_REPL='streaming|1000|900')"; r=$?; check "L2 replay lag over the bound fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'replay lag'"
+o="$(runchk F_REPL='streaming|1000|')"; r=$?; check "L2 an idle standby with no replay lag figure passes" "[ $r -eq 0 ]"
+o="$(runchk F_SLOT='choir_standby|lost')"; r=$?; check "L2 a lost slot fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'slot'"
+o="$(runchk F_SLOT=)"; r=$?; check "L2 a missing slot fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'slot'"
+o="$(runchk F_ARCH='5|60|120')"; r=$?; check "L3 an archiver whose last failure is newer than its last success fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
+o="$(runchk F_ARCH='0|7200|')"; r=$?; check "L3 a stale archive fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
+o="$(runchk F_ARCH='0||')"; r=$?; check "L3 a never-archived server fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'archiv'"
+o="$(runchk F_BACKUP_AGE=999999)"; r=$?; check "L3 an old backup fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backup'"
+o="$(runchk F_PGB_EMPTY=1)"; r=$?; check "L3 no backup at all fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backup'"
+o="$(runchk F_PGB_FAIL=1)"; r=$?; check "L3 pgbackrest failing fails, it is not read as no backup needed" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'pgbackrest'"
+o="$(runchk F_PSQL_FAIL=1)"; r=$?; check "L3 psql failing fails" "[ $r -ne 0 ]"
+ROLE=standby
+o="$(runchk F_RECOVERY=t)"; r=$?; check "L4 healthy standby passes" "[ $r -eq 0 ]"
+o="$(runchk F_RECOVERY=t F_RECV=)"; r=$?; check "L4 a standby with no receiver fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'receiver'"
+o="$(runchk F_RECOVERY=t F_RECV=stopping)"; r=$?; check "L4 a receiver that is not streaming fails" "[ $r -ne 0 ]"
+o="$(runchk F_RECOVERY=f)"; r=$?; check "L4 a server not in recovery fails (promoted or mis-seeded)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'recovery'"
+o="$(runchk F_RECOVERY=t F_BACKLOG=999999999999)"; r=$?; check "L4 a replay backlog over the bound fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backlog'"
+o="$(runchk F_RECOVERY=garbage)"; r=$?; check "L4 an unreadable recovery answer fails" "[ $r -ne 0 ]"
+
+# ---------- the seed ----------
+seed="$here/choir-pg-standby-seed"
+fakebin="$root/fb"; mkdir -p "$fakebin"; calls="$root/calls"
+for t in runuser pg_basebackup systemctl touch chown; do :; done
+cat >"$fakebin/systemctl" <<FAKE
+#!/usr/bin/env bash
+echo "systemctl \$*" >>"$calls"
+case "\$1" in is-active) [ -n "\${F_PG_ACTIVE:-}" ] && { echo active; exit 0; }; echo inactive; exit 3 ;; esac
+exit 0
+FAKE
+cat >"$fakebin/runuser" <<FAKE
+#!/usr/bin/env bash
+echo "runuser \$*" >>"$calls"
+shift; shift; shift   # -u postgres --
+exec "\$@"
+FAKE
+cat >"$fakebin/pg_basebackup" <<FAKE
+#!/usr/bin/env bash
+echo "pg_basebackup \$*" >>"$calls"
+echo "PGPASSFILE=\$PGPASSFILE" >>"$calls"
+for a in "\$@"; do case "\$a" in -D) :;; esac; done
+exit \${F_BB_RC:-0}
+FAKE
+cat >"$fakebin/df" <<FAKE
+#!/usr/bin/env bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted"
+echo "x \$((\${F_FREE_GIB:-500} * 1048576 * 2)) 0 \$((\${F_FREE_GIB:-500} * 1048576)) 1% /"
+FAKE
+cat >"$fakebin/chown" <<FAKE
+#!/usr/bin/env bash
+exit 0
+FAKE
+chmod +x "$fakebin"/*
+runseed() { rm -f "$calls"; env -i PATH="$fakebin:$PATH" CHOIR_PG_SEED_DATADIR="$root/data" CHOIR_PG_SEED_HOST=10.0.0.1 CHOIR_PG_SEED_PGPASS="$root/pgpass" \
+  CHOIR_PG_SEED_SLOT=choir_standby CHOIR_PG_SEED_NEED_GIB=61 CHOIR_PG_SEED_MARGIN_GIB=20 CHOIR_PG_SEED_RUNAS="runuser -u postgres --" "$@" bash "$seed" $ARGS 2>&1; }
+rm -rf "$root/data"; echo 'x' >"$root/pgpass"
+ARGS=""; o="$(runseed)"; r=$?; check "S1 refuses without --confirm" "[ $r -ne 0 ] && [ ! -e '$calls' ]"
+ARGS="--confirm"; o="$(runseed F_PG_ACTIVE=1)"; r=$?; check "S1 refuses with postgres running" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+mkdir -p "$root/data"; echo junk >"$root/data/PG_VERSION"
+o="$(runseed)"; r=$?; check "S1 refuses a non-empty data directory" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"
+rm -rf "$root/data"
+mv "$root/pgpass" "$root/pgpass.x"; o="$(runseed)"; r=$?; check "S1 refuses without the password file" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls'"; mv "$root/pgpass.x" "$root/pgpass"
+o="$(runseed F_FREE_GIB=80)"; r=$?; check "S1 refuses at 80 GiB free (need 61 plus margin 20)" "[ $r -ne 0 ] && ! grep -q pg_basebackup '$calls' && printf '%s' \"\$o\" | grep -qi 'free'"
+o="$(runseed F_FREE_GIB=81)"; r=$?; check "S1 seeds at exactly need plus margin" "[ $r -eq 0 ]"
+check "S1 creates the slot, streams WAL, bounds the rate, uses the password file" "grep -q -e '-C' '$calls' && grep -q 'choir_standby' '$calls' && grep -q -e '-X stream' '$calls' && grep -q -e '--max-rate' '$calls' && grep -q \"PGPASSFILE=$root/pgpass\" '$calls'"
+check "S1 never passes -R, --write-recovery-conf or a password" "! grep -q -e ' -R' -e 'write-recovery-conf' -e 'PGPASSWORD' '$calls'"
+check "S1 writes standby.signal" "[ -e '$root/data/standby.signal' ]"
+check "S1 starts postgres only after the copy" "[ \"\$(grep -n pg_basebackup '$calls' | head -1 | cut -d: -f1)\" -lt \"\$(grep -n 'systemctl start' '$calls' | head -1 | cut -d: -f1)\" ]"
+rm -rf "$root/data"; o="$(runseed F_BB_RC=1)"; r=$?
+check "S1 a failed copy fails, writes no standby.signal and starts nothing" "[ $r -ne 0 ] && [ ! -e '$root/data/standby.signal' ] && ! grep -q 'systemctl start' '$calls'"
+
+# ---------- the drill ----------
+drill="$here/choir-pg-restore-drill"
+db="$root/db"; mkdir -p "$db"; dcalls="$root/dcalls"
+cat >"$db/runuser" <<FAKE
+#!/usr/bin/env bash
+shift; shift; shift
+exec "\$@"
+FAKE
+cat >"$db/initdb" <<FAKE
+#!/usr/bin/env bash
+echo "initdb \$*" >>"$dcalls"
+d=""; while [ \$# -gt 0 ]; do [ "\$1" = -D ] && d="\$2"; shift; done
+mkdir -p "\$d"; echo 17 >"\$d/PG_VERSION"; : >"\$d/postgresql.conf"
+FAKE
+cat >"$db/pg_ctl" <<FAKE
+#!/usr/bin/env bash
+echo "pg_ctl \$* PGBACKREST_CONFIG=\${PGBACKREST_CONFIG:-}" >>"$dcalls"
+exit 0
+FAKE
+cat >"$db/psql" <<FAKE
+#!/usr/bin/env bash
+echo "psql \$*" >>"$dcalls"
+sql="\$*"
+case "\$sql" in
+  *"count(*)"*"phase = 'before'"*) echo "\${F_BEFORE:-1000}" ;;
+  *"count(*)"*"phase = 'window'"*) echo "\${F_WINDOW:-100}" ;;
+  *"count(*)"*"phase = 'after'"*) echo "\${F_AFTER:-0}" ;;
+  *clock_timestamp*) echo "2026-12-08 12:00:00.123456+00" ;;
+  *pg_is_in_recovery*) echo f ;;
+  *) : ;;
+esac
+FAKE
+cat >"$db/pgbackrest" <<FAKE
+#!/usr/bin/env bash
+echo "pgbackrest \$*" >>"$dcalls"
+exit \${F_PGB_RC:-0}
+FAKE
+cat >"$db/df" <<FAKE
+#!/usr/bin/env bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted"
+echo "x \$((\${F_FREE_GIB:-50} * 1048576 * 2)) 0 \$((\${F_FREE_GIB:-50} * 1048576)) 1% /"
+FAKE
+cat >"$db/sleep" <<FAKE
+#!/usr/bin/env bash
+exit 0
+FAKE
+chmod +x "$db"/*
+rundrill() { rm -f "$dcalls"; rm -rf "$root/work"; mkdir -p "$root/work"; env -i PATH="$db:$PATH" CHOIR_S3_SECRETS_DIR="$sec" CHOIR_PG_DRILL_WORKROOT="$root/work" \
+  CHOIR_PG_DRILL_GROUP="$(id -gn)" CHOIR_PG_DRILL_RUNAS="runuser -u postgres --" CHOIR_PGB_CONF_SCRIPT="$conf" CHOIR_PG_DRILL_PRODUCTION_PATH=/choir-pgbackrest CHOIR_PG_DRILL_REPO_BASE="${REPO_BASE:-/choir-pgbackrest-drill}" "$@" bash "$drill" 2>&1; }
+o="$(rundrill)"; r=$?
+check "D2 passes when before and window rows are present and after rows are absent" "[ $r -eq 0 ] && printf '%s' \"\$o\" | grep -qi 'drill passed'"
+check "D2 restores by time with promote, into a directory of its own" "grep -q -e '--type=time' '$dcalls' && grep -q -e '--target=2026-12-08 12:00:00.123456+00' '$dcalls' && grep -q -e '--target-action=promote' '$dcalls'"
+check "D1 never names the production stanza, the production path or the production socket" "! grep -q -e '--stanza=choir ' '$dcalls' && ! grep -q -e '/run/postgresql' '$dcalls' && ! grep -q -e 'repo1-path=/choir-pgbackrest\$' '$dcalls'"
+check "D3 the scratch stanza is stopped and deleted, once, and the work directory is gone" "grep -q 'stanza-delete' '$dcalls' && [ -z \"\$(ls -A '$root/work')\" ]"
+check "D2 the restored server's archiving is off (it must not write into the repository)" "grep -q 'archive_mode=off' '$dcalls'"
+check "D2 the restored server finds its WAL through the scratch config" "grep -q 'PGBACKREST_CONFIG=.*pgbackrest.conf' '$dcalls'"
+o="$(rundrill F_AFTER=3)"; r=$?; check "D2 fails when a row after the target time is present" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'after'"
+check "D3 cleanup still runs after a failure" "grep -q 'stanza-delete' '$dcalls' && [ -z \"\$(ls -A '$root/work')\" ]"
+o="$(rundrill F_BEFORE=999)"; r=$?; check "D2 fails when a row before the backup is missing" "[ $r -ne 0 ]"
+o="$(rundrill F_WINDOW=0)"; r=$?; check "D2 fails when the rows between backup and target are missing (WAL replay not proved)" "[ $r -ne 0 ]"
+o="$(rundrill CHOIR_S3_SECRETS_DIR="$root/nonesuch")"; r=$?; check "D1 refuses without credentials, before any command runs" "[ $r -ne 0 ] && [ ! -s '$dcalls' ]"
+REPO_BASE=/choir-pgbackrest o="$(REPO_BASE=/choir-pgbackrest rundrill CHOIR_PG_DRILL_REPO_BASE=/choir-pgbackrest)"; r=$?; check "D1 refuses a repository path equal to the production one" "[ $r -ne 0 ] && [ ! -s '$dcalls' ]"
+o="$(rundrill F_FREE_GIB=1)"; r=$?; check "D1 refuses with too little free disk" "[ $r -ne 0 ] && ! grep -q initdb '$dcalls'"
+o="$(rundrill F_PGB_RC=1)"; r=$?; check "D2 a failing pgbackrest fails the drill" "[ $r -ne 0 ]"
+
+echo "pass=$pass fail=$fail"
+[ "$fail" -eq 0 ]

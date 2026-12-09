@@ -182,6 +182,11 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> host OS only (the S3 repository wrapper and probe, a builtins.readFile input of nix/choir-site-s3-backup.nix)"
       continue
       ;;
+    scripts/choir-pgbackrest-conf|scripts/choir-pg-replication-check|scripts/choir-pg-standby-seed|scripts/choir-pg-restore-drill)
+      mark_host_os_only
+      add_explanation "$path -> host OS only (the PostgreSQL standby and archive scripts, builtins.readFile inputs of nix/choir-site-pg-replication.nix)"
+      continue
+      ;;
     scripts/choir-follow-home|scripts/choir-follow-command)
       mark_host_os_only
       add_explanation "$path -> host OS only (the follow program and its forced command, builtins.readFile inputs of nix/choir-host.nix)"
@@ -209,7 +214,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
-    scripts/check-*.sh|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-choir-follow-home.sh|scripts/test-choir-s3-restic.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
+    scripts/check-*.sh|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-choir-follow-home.sh|scripts/test-choir-s3-restic.sh|scripts/test-choir-pg-replication.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;

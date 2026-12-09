@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Renders a pgBackRest configuration from the station B1 secrets (nix/choir-site-pg-replication.nix;
+# docs/design/postgres-standby-and-wal-archive-2026-12-08.md). Run as root by a unit before PostgreSQL
+# (the config goes to /run, a tmpfs; never to the store or the repository) and by the restore drill.
+#
+#   choir-pgbackrest-conf <out> <repo-path> <stanza> <pg1-path> <pg1-socket-path> [group]
+#
+# THE FORMAT ASSUMPTION, in one place. $CHOIR_S3_SECRETS_DIR (default /var/lib/go-choir/secrets/s3-backup):
+#   repository             the restic repository string of B1: one line RESTIC_REPOSITORY=s3:[scheme://]host[:port]/bucket[/prefix]
+#   s3-credentials         NAME=value lines (B1's file: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY; optional
+#                          AWS_SESSION_TOKEN, AWS_REGION or AWS_DEFAULT_REGION); parsed, never sourced
+#   pgbackrest-cipher-pass the repository passphrase, one line, at least 20 characters of [A-Za-z0-9+/_.-];
+#                          made by the owner and the same on both servers (a restore on the survivor needs it)
+# The region is the file's, else the one in an s3.<region>.amazonaws.com host; with neither the renderer
+# refuses (add AWS_REGION to s3-credentials). A refusal names the file and never a value, and leaves no output.
+set -u
+die() { echo "choir-pgbackrest-conf: $1" >&2; rm -f "${tmp:-}"; exit 1; }
+[ $# -ge 5 ] || { echo "usage: choir-pgbackrest-conf <out> <repo-path> <stanza> <pg1-path> <pg1-socket-path> [group]" >&2; exit 2; }
+out="$1"; rpath="$2"; stanza="$3"; pgpath="$4"; sock="$5"; group="${6:-}"
+dir="${CHOIR_S3_SECRETS_DIR:-/var/lib/go-choir/secrets/s3-backup}"
+tmp=""
+case "$rpath" in /*) ;; *) die "the repository path must be absolute" ;; esac
+case "$stanza" in ""|*[!A-Za-z0-9_-]*) die "the stanza name must be letters, digits, - and _" ;; esac
+for f in repository s3-credentials pgbackrest-cipher-pass; do
+  [ -f "$dir/$f" ] && [ -r "$dir/$f" ] || die "$f: file is missing or unreadable in the secrets directory"
+  grep -q '[^[:space:]]' "$dir/$f" || die "$f: file is empty"
+done
+n=0; repo=""
+while IFS= read -r line || [ -n "$line" ]; do
+  n=$((n + 1)); [ "$n" = 1 ] || die "repository: more than one line"
+  case "$line" in *$'\r'*) die "repository: carriage return" ;; esac
+  case "$line" in RESTIC_REPOSITORY=s3:?*) repo="${line#RESTIC_REPOSITORY=s3:}" ;; *) die "repository: not RESTIC_REPOSITORY=s3:<...>" ;; esac
+done <"$dir/repository"
+rest="${repo#*://}"; [ "$rest" != "$repo" ] || rest="$repo"
+host="${rest%%/*}"; after="${rest#*/}"
+[ "$host" != "$rest" ] && [ -n "$host" ] || die "repository: no host/bucket in the repository string"
+bucket="${after%%/*}"
+[ -n "$bucket" ] || die "repository: no bucket in the repository string"
+case "$host$bucket" in *[!A-Za-z0-9.:_-]*) die "repository: host or bucket has a character outside letters, digits and .:_-" ;; esac
+
+key=""; secret=""; token=""; region=""; seen=" "; ln=0
+while IFS= read -r line || [ -n "$line" ]; do
+  ln=$((ln + 1))
+  case "$line" in *$'\r'*) die "s3-credentials: line $ln has a carriage return" ;; esac
+  case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+  case "$line" in \#*) continue ;; esac
+  if [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then name="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"; else die "s3-credentials: line $ln is not NAME=value"; fi
+  case "$val" in \"?*\") val="${val#\"}"; val="${val%\"}" ;; \'?*\') val="${val#\'}"; val="${val%\'}" ;; esac
+  [ -n "$val" ] || die "s3-credentials: line $ln has an empty value"
+  case "$val" in *[[:space:]]*|*[\"\']*) die "s3-credentials: line $ln has white space or a quote in its value" ;; esac
+  case "$name" in AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_DEFAULT_REGION|AWS_REGION) ;; *) die "s3-credentials: line $ln names a variable that is not one of the five allowed" ;; esac
+  case "$seen" in *" $name "*) die "s3-credentials: line $ln repeats a name" ;; esac
+  seen="$seen$name "
+  case "$name" in AWS_ACCESS_KEY_ID) key="$val" ;; AWS_SECRET_ACCESS_KEY) secret="$val" ;; AWS_SESSION_TOKEN) token="$val" ;; *) region="$val" ;; esac
+done <"$dir/s3-credentials"
+[ -n "$key" ] || die "s3-credentials: AWS_ACCESS_KEY_ID is missing"
+[ -n "$secret" ] || die "s3-credentials: AWS_SECRET_ACCESS_KEY is missing"
+if [ -z "$region" ]; then
+  if [[ "$host" =~ ^s3[.-]([a-z0-9-]+)\.amazonaws\.com(\.cn)?(:[0-9]+)?$ ]]; then region="${BASH_REMATCH[1]}"; fi
+fi
+[ -n "$region" ] || die "s3-credentials: no region (add an AWS_REGION line; the repository host does not name one)"
+
+pass=""
+IFS= read -r pass <"$dir/pgbackrest-cipher-pass" || true
+[ "${#pass}" -ge 20 ] || die "pgbackrest-cipher-pass: shorter than 20 characters"
+case "$pass" in *[!A-Za-z0-9+/_.-]*) die "pgbackrest-cipher-pass: a character outside [A-Za-z0-9+/_.-]" ;; esac
+
+style=""; case "$bucket" in *.*) style="repo1-s3-uri-style=path" ;; esac
+umask 077
+tmp="$out.next.$$"
+{
+  echo "[global]"
+  echo "repo1-type=s3"
+  echo "repo1-path=$rpath"
+  echo "repo1-s3-bucket=$bucket"
+  echo "repo1-s3-endpoint=$host"
+  echo "repo1-s3-region=$region"
+  echo "repo1-s3-key=$key"
+  echo "repo1-s3-key-secret=$secret"
+  if [ -n "$token" ]; then echo "repo1-s3-key-type=temp"; echo "repo1-s3-token=$token"; fi
+  [ -z "$style" ] || echo "$style"
+  echo "repo1-cipher-type=aes-256-cbc"
+  echo "repo1-cipher-pass=$pass"
+  echo "repo1-retention-full=2"
+  echo "compress-type=zst"
+  echo "process-max=2"
+  echo "start-fast=y"
+  echo "log-level-console=warn"
+  echo "log-level-file=off"
+  echo
+  echo "[$stanza]"
+  echo "pg1-path=$pgpath"
+  echo "pg1-socket-path=$sock"
+} >"$tmp" || die "cannot write the output"
+if [ -n "$group" ]; then chgrp "$group" "$tmp" || die "cannot set the group of the output"; chmod 0440 "$tmp"; else chmod 0600 "$tmp"; fi
+mv -f "$tmp" "$out" || die "cannot move the output into place"
+echo "choir-pgbackrest-conf: wrote $out (stanza $stanza)"
