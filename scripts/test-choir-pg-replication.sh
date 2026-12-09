@@ -304,7 +304,8 @@ LARGS="--run 5 8"; o="$(runlp)"; r=$?
 check "P1 the probe pings the peer, loads only its scratch database with synchronous_commit=on, reports, and drops the scratch database" "[ $r -eq 0 ] && grep -q 'ping .*10.0.0.2' '$plog' && grep -q 'PGOPTIONS=-c synchronous_commit=on' '$plog' && grep -q 'choir_latency_probe_scratch' '$plog' && grep -q 'DROP DATABASE IF EXISTS choir_latency_probe_scratch' '$plog' && printf '%s' \"\$o\" | grep -q 'tps = 123.4'"
 check "P1 the probe never names control or graph" "! grep -q -e control -e graph '$plog'"
 
-o="$(runap F_PGB_RC=200)"; r=$?; check "A8 a pgBackRest exit above 125 is reported to PostgreSQL as 1" "[ $r -eq 1 ]"
+mkdir -p "$apd/pg_wal/archive_status"; rm -f "$apd/gap"; mkready 3; o="$(runap F_PGB_RC=200)"; r=$?; check "A8 a pgBackRest exit above 125 below the limit is reported to PostgreSQL as 1 (a real backlog, so the mapping line is reached) and makes no latch" "[ $r -eq 1 ] && [ ! -e '$apd/gap' ]"
+rm -f "$apd/gap"; mkready 10; o="$(runap F_PGB_RC=200)"; r=$?; check "A8 a pgBackRest exit above 125 at the limit gives the segment up: exit 0 and the latch" "[ $r -eq 0 ] && [ -e '$apd/gap' ] && printf '%s' \"\$o\" | grep -q 'GAP'"
 printf '#!/usr/bin/env bash\necho "ping: unreachable" >&2; exit 1\n' >"$pb/ping"; chmod +x "$pb/ping"
 LARGS="--run 5 8"; o="$(runlp)"; r=$?; check "P1 a failing ping fails the probe before any load (the exit status of ping, not of tail)" "[ $r -ne 0 ] && ! grep -q pgbench '$plog' && ! grep -q 'CREATE DATABASE' '$plog'"
 echo "pass=$pass fail=$fail"
