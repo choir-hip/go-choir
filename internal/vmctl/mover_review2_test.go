@@ -123,8 +123,16 @@ func TestAnActWhoseLockConnectionIsLostStopsAndWritesNothingMore(t *testing.T) {
 				t.Error("the act holds no lock connection")
 				return nil
 			}
-			if _, err := w.db.ExecContext(context.Background(), `SELECT pg_terminate_backend(?)`, pid); err != nil {
+			// The two-argument form waits (up to 5 s) until the backend has
+			// exited, which is when PostgreSQL frees its session advisory
+			// locks. The one-argument form only sends the signal, so the
+			// Resume below could meet the lock still held (a flake in race
+			// shard 0, lane run 48379821076).
+			var gone bool
+			if err := w.db.QueryRowContext(context.Background(), `SELECT pg_terminate_backend(?, 5000)`, pid).Scan(&gone); err != nil {
 				t.Error(err)
+			} else if !gone {
+				t.Error("the lock connection's backend did not exit within 5 s")
 			}
 		}
 		return nil
