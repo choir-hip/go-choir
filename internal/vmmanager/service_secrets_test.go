@@ -215,6 +215,7 @@ func TestW2BadSourcesAreSecretMissingAndLeaveNothing(t *testing.T) {
 			s.put("api-key", w2Canary, 0o400)
 			s.mgr.serviceSecretsOwnerUID = os.Getuid() + 1
 		}},
+		{"empty", []string{"api-key"}, func(s *secFix) { s.put("api-key", "", 0o400) }},
 		{"over 64 KiB", []string{"api-key"}, func(s *secFix) { s.put("api-key", big, 0o400) }},
 		{"a name with a separator", []string{"a/b"}, func(s *secFix) { s.put("b", w2Canary, 0o400) }},
 		{"a name that is ..", []string{".."}, func(s *secFix) { s.put("api-key", w2Canary, 0o400) }},
@@ -744,5 +745,43 @@ func TestW2AStaleJailCopyDoesNotFailTheNextBoot(t *testing.T) {
 	}
 	if !exists(s.jailImg()) {
 		t.Fatal("the second boot has no jail copy")
+	}
+}
+
+// G4 on the real stop and reap paths: both hold the VM operation lock through the removal.
+func TestW2StopAndReapHoldTheVMOperationLockThroughTheRemoval(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	s.mustBoot(s.cfgWith("api-key"))
+	if err := s.mgr.StopVM("service-probe"); err != nil { // stopped, tracked
+		t.Fatal(err)
+	}
+	for name, call := range map[string]func(){
+		"StopVM":          func() { _ = s.mgr.StopVM("service-probe") },
+		"ReapUnmanagedVM": func() { _ = s.mgr.ReapUnmanagedVM("service-probe") },
+	} {
+		if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); err != nil {
+			t.Fatal(err)
+		}
+		unlock := s.mgr.lockVMOperation("service-probe")
+		done := make(chan struct{})
+		go func() { call(); close(done) }()
+		select {
+		case <-done:
+			t.Fatalf("%s ran while the VM operation lock was held", name)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if !exists(s.imgPath()) {
+			t.Fatalf("%s removed the disk without the lock", name)
+		}
+		unlock()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never finished", name)
+		}
+		if exists(s.imgPath()) {
+			t.Fatalf("%s left the disk", name)
+		}
 	}
 }
