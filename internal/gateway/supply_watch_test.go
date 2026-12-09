@@ -617,6 +617,52 @@ func TestSupplyCatalogFitsTheSweepsCharacterSetsAndSpelling(t *testing.T) {
 	}
 }
 
+// G15b the sweep reads the spellings the catalogue uses today and may use next, with no help
+// from the catalogue: a tilde, a colon beside a slash, capitals and dots in the model. The fixture keys
+// are fixed here so this fails by itself when the sweep's character sets cannot read one of them.
+func TestSupplySweepReadsFixtureModelSpellings(t *testing.T) {
+	down := shellConst(t, "DOWN_PATTERN")
+	trip := shellConst(t, "TRIP_PATTERN")
+	up := shellConst(t, "UP_PATTERN")
+	pre := "2026-12-08T05:42:45+0000 host gateway[1]: "
+	keys := []string{
+		"openrouter/~recursive/flint-latest:free",
+		"openrouter/meta/muse-ember-1.1:free",
+		"synthetic/hf:thinkingmachines/Inkling-2-Mini",
+		"opencode-go/subq-savant-1.4-free",
+	}
+	cat := map[string][]string{}
+	for _, k := range keys {
+		cat[k] = []string{"default:member"}
+	}
+	for _, key := range keys {
+		c := &watchClock{t: time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)}
+		var out []string
+		w := newSupplyWatch(cat, c.now, func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) })
+		i := strings.Index(key, "/")
+		prov, model := key[:i], key[i+1:]
+		w.observe(prov, model, context.Background(), quota403)
+		c.t = c.t.Add(16 * time.Minute)
+		w.observe(prov, model, context.Background(), quota403)
+		w.trip(prov, model, 1)
+		w.observe(prov, model, context.Background(), nil)
+		if len(out) != 3 {
+			t.Errorf("%s: want a down, a trip and an up line, got %v", key, out)
+			continue
+		}
+		for j, re := range []*regexp.Regexp{down, trip, up} {
+			m := re.FindStringSubmatch(pre + out[j])
+			if m == nil {
+				t.Errorf("the sweep cannot read the gateway's line for %s: %s", key, out[j])
+				continue
+			}
+			if m[2]+"/"+m[3] != key {
+				t.Errorf("the sweep reads %s/%s from the line for %s", m[2], m[3], key)
+			}
+		}
+	}
+}
+
 // G2b the same day at the cadence a real computer gives it. A computer that finds
 // a model refusing holds it (internal/toolregistry/toolloop.go QuotaLedger: a
 // quota hold follows the breaker's 5 minutes doubling to 1 hour; a hard failure
