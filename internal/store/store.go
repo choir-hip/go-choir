@@ -129,6 +129,9 @@ type Store struct {
 	inboxCommits atomic.Int64
 	// runLabelsMu serializes the read-modify-write of UnionRunLabels.
 	runLabelsMu sync.Mutex
+	// systemPromptMu serializes the check and the write of RecordSystemPrompt
+	// (system_prompt_record.go).
+	systemPromptMu sync.Mutex
 	// graphHomeMu serializes every engineering-slot claim and release in both
 	// homes, and the table-to-graph imports (graph_home.go): a claim reads the
 	// setting, consults the other home and writes under it.

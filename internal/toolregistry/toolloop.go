@@ -104,6 +104,9 @@ type toolLoopOptions struct {
 	// (WithToolLoopPromptCache).
 	cacheLabel string
 	cacheScope string
+	// promptVersion and recordSystemPrompt: toolloop_prompt_record.go.
+	promptVersion      string
+	recordSystemPrompt SystemPromptRecorder
 	// fallbackLLMConfigs are the pool members after llmConfig, in order. A
 	// failover-class provider error moves the rest of the run to the first
 	// one (docs/model-pools-design-2026-10-12.md).
@@ -699,6 +702,11 @@ func RunToolLoop(ctx context.Context, provider provideriface.ToolLoopProvider, r
 		systemPrompt = BuildSystemPrompt(systemPrompt, registry)
 	}
 	cacheKey := PromptCacheKey(options.cacheLabel, options.cacheScope, systemPrompt, toolDefs)
+	if options.recordSystemPrompt != nil {
+		// Once per loop, not per call: the text the model is sent, under the
+		// hash every loop.progress line carries.
+		options.recordSystemPrompt(ctx, toolOutputSHA256Hex(systemPrompt), systemPrompt)
+	}
 	forceInitialToolChoiceRetry := false
 	relaxInitialExactToolChoice := false
 	initialToolChoiceAttempts := 0
@@ -1384,6 +1392,7 @@ func RunToolLoop(ctx context.Context, provider provideriface.ToolLoopProvider, r
 		callLabels := LabelsFrom(ctx)
 		log.Print(ModelCallLine(ExecutionContextFrom(ctx).RunID, activeLLMConfig.Provider, activeLLMConfig.Model, callLabels))
 		served.Note(activeLLMConfig.Provider, activeLLMConfig.Model, resp.Model, resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.CachedInputTokens)
+		callIDs, callIDsOmitted := progressToolCallIDs(resp.ToolCalls)
 		progressPayload, _ := json.Marshal(map[string]any{
 			"labels":               callLabels,
 			"desk":                 costDesk(ctx),
@@ -1416,6 +1425,11 @@ func RunToolLoop(ctx context.Context, provider provideriface.ToolLoopProvider, r
 			"tools":            callTools,
 			"system_sha256":    systemSHA256,
 			"last_user_sha256": lastUserSHA256,
+			// Desk programs kept: the calls this one issued, by id, and the
+			// prompt edition (toolloop_prompt_record.go).
+			"tool_call_ids":         callIDs,
+			"tool_call_ids_omitted": callIDsOmitted,
+			"prompt_version":        options.promptVersion,
 		})
 		emit(types.EventRunProgress, "tool_loop", progressPayload)
 

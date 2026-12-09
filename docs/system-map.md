@@ -266,6 +266,15 @@ yet deployed): `choir.CorpusCaptures`, `CorpusTexts`, `CorpusNear` and
 generative call (a text query is one embedding); see
 `docs/reference/CORPUS-REPL.md`.
 
+A desk's cell can be joined by id from the tape (2026-12-09, lane
+`k7-desk-programs`, built, not deployed): `loop.progress` carries
+`tool_call_ids` and `prompt_version`, `desk.cell` carries `call_id`, and the
+system prompt text is one `choir.system_prompt` object per distinct hash
+(`system_sha256`), written once, never retired. "Kept" is not "usable for
+training": the serving model of each call is on its `loop.progress` line.
+No route reads the tape for these yet; request messages and tool definitions
+are still only counts.
+
 Key paths: `internal/deskmanifest/manifest.go`, `internal/actor/`,
 `internal/actorruntime/handler.go`, `internal/agentcore/tool_profiles.go`,
 `internal/agentcore/rlm_reduce.go`, `internal/yaegikernel/`,

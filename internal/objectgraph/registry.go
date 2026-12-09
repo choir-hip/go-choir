@@ -142,6 +142,10 @@ func DefaultRegistry() *Registry {
 		// The decision record: one append-only row per capture and stage,
 		// written by host code (system:decisions), never by a desk.
 		{Kind: "choir.decision_record", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.DecisionRecord"},
+		// The text of a desk's system prompt, once per distinct text, keyed by
+		// the sha256 loop.progress carries (K7 desk programs kept). Written by
+		// the runtime for the kernel; never changed, never retired.
+		{Kind: "choir.system_prompt", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.SystemPrompt"},
 		{Kind: "choir.package_install", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstall"},
 		{Kind: "choir.package_install_pending", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstallPending"},
 		{Kind: "choir.release_adoption", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstall"},

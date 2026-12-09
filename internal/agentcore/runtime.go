@@ -4265,6 +4265,10 @@ func (rt *Runtime) executeWithToolLoop(ctx context.Context, rec *types.RunRecord
 		toolregistry.WithToolLoopFallbackLLMConfigs(provideriface.FallbackLLMConfigsFromMetadata(rec.Metadata, llmConfig)),
 		toolregistry.WithToolLoopConversationID(rec.RunID),
 		toolregistry.WithToolLoopPromptCache(promptCacheScope(rec)),
+		// Desk programs kept: the prompt's edition on every loop.progress
+		// line, and its text, once per distinct hash (system_prompt_record.go).
+		toolregistry.WithToolLoopPromptVersion(deskPromptVersion(rec)),
+		toolregistry.WithToolLoopSystemPromptRecorder(rt.systemPromptRecorder(rec)),
 	}
 	if assignedEngineeringOverlay {
 		toolLoopOptions = append(toolLoopOptions, toolregistry.WithTerminalToolResult("capsule_go_eval", func(output string) bool {

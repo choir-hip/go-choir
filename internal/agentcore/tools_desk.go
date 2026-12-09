@@ -825,6 +825,12 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			if hostDeadline > 0 {
 				cellEvent["host_deadline_ms"] = hostDeadline.Milliseconds()
 			}
+			// The tool call that ran this cell: the id its tool.result, its
+			// cell_fate ("cell:"+run+":"+call) and the loop.progress that
+			// issued it carry. A choir.Research child's cell has none.
+			if callID := strings.TrimSpace(execCtx.ToolCallID); callID != "" {
+				cellEvent["call_id"] = callID
+			}
 			if rows := egressLog.seal(); len(rows) > 0 {
 				cellEvent["egress"] = rows
 			}
