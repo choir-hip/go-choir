@@ -152,6 +152,9 @@ var pricingTable = []ModelPricing{
 	// unknown; a 429 fails the thread over to the next pool member.
 	{Provider: "opencode-go", Model: "iceman-contributor-free", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "opencode-go", Model: "beam-free", InputPerMillion: 0, OutputPerMillion: 0},
+	// SubQ Savant 1.4 Free: listed at price 0, cache read 0 (vendor's public
+	// Go models list, 2026-12-09); free for a limited time, no end date.
+	{Provider: "opencode-go", Model: "subq-savant-1.4-free", InputPerMillion: 0, OutputPerMillion: 0},
 	// Devin SWE models (Cognition), free to us for a promotional window:
 	// swe-2-flash until 2026-12-04, swe-2 until 2026-11-30 (owner
 	// 2026-11-09). EXPIRY, no automatic mechanism (and no date-triggered

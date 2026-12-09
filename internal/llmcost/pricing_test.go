@@ -151,3 +151,12 @@ func TestOwnerModelsPriced(t *testing.T) {
 		t.Fatalf("inkling-2-mini = %+v, %v", entry, ok)
 	}
 }
+
+// SubQ Savant 1.4 Free on opencode-go: listed at price 0 (vendor's Go list,
+// 2026-12-09), free "for a limited time" with no end date.
+func TestSubQSavantFreeIsPricedAtZero(t *testing.T) {
+	entry, ok := LookupProviderPricing("opencode-go", "subq-savant-1.4-free")
+	if !ok || entry.Provider != "opencode-go" || entry.InputPerMillion != 0 || entry.CachedInputPerMillion != 0 || entry.OutputPerMillion != 0 {
+		t.Fatalf("subq = %+v, %v", entry, ok)
+	}
+}

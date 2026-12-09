@@ -235,6 +235,11 @@ func SupportedModels() []ModelInfo {
 			MaxOutputTokens:     65536,
 			ContextWindowTokens: 262144,
 		},
+		// DEAD since 2026-12-09: opencode-go answers beam-free 410
+		// "ModelDeprecated ... Use beam-contributor instead" on every call
+		// (6 of 6 requests 04:35Z, mission note M11). Kept catalogued only
+		// because a compiled pool still names it; beam-contributor is not
+		// catalogued (the owner did not ask for it).
 		// Beam (free) on opencode-go, probed the same day with a two-turn
 		// tool loop: about 1 s a turn, cost 0; the listing gives a 1M window.
 		// Of OpenCode's free models only beam and iceman answer outside the
@@ -245,6 +250,26 @@ func SupportedModels() []ModelInfo {
 			Provider:            "opencode-go",
 			MaxOutputTokens:     65536,
 			ContextWindowTokens: 1048576,
+		},
+
+		// SubQ Savant 1.4 Free on opencode-go (owner ruling 2026-12-09: "Keep
+		// using it in lead lane, and add subq as well; accept account risk;"),
+		// from the vendor's public Go models list (plain GET, no key) that
+		// day: id subq-savant-1.4-free, 4194304-token window and 4194304
+		// output, text, PNG, JPEG, WebP and PDF input, tools, reasoning
+		// efforts low, high, max (default high), structured output, implicit
+		// cache, tool choice auto and none only, recommended API responses,
+		// status beta, price 0 (free "for a limited time", no end date), Go
+		// training false. Served on the Responses wire with no forced tool
+		// choice (provider.go). UNPROVED by a call. The risk the owner
+		// accepted is in docs/changes/2026-12-09-the-catalogue-knows-the-
+		// owners-models.md.
+		{
+			ID:                  "subq-savant-1.4-free",
+			DisplayName:         "SubQ Savant 1.4 Free (OpenCode Go)",
+			Provider:            "opencode-go",
+			MaxOutputTokens:     4194304,
+			ContextWindowTokens: 4194304,
 		},
 
 		// Synthetic (synthetic.new), probed 2026-10-22 before any traffic:

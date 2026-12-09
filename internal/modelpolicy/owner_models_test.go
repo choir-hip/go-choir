@@ -23,6 +23,7 @@ var ownerModels = []string{
 	"openrouter/meta/muse-ember-1.1:free",
 	"openrouter/~recursive/flint-latest:free",
 	"synthetic/hf:thinkingmachines/Inkling-2-Mini",
+	"opencode-go/subq-savant-1.4-free",
 }
 
 func TestPolicyCanNameTheOwnersModelsAsPoolMembersAndPins(t *testing.T) {
@@ -51,6 +52,7 @@ func TestPolicyRefusesAMisspeltOwnerModel(t *testing.T) {
 		"openrouter/~recursive/flint-latest",
 		"synthetic/hf:thinkingmachines/inkling-2-mini",
 		"synthetic/thinkingmachines/Inkling-2-Mini",
+		"opencode-go/subq-savant-1.4",
 	} {
 		provider, model, _ := strings.Cut(member, "/")
 		if err := ValidateText("[pools.paper]\nmembers = [\"" + member + "\"]\n\n" + rolesAndDefaults()); err == nil {
