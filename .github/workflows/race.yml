@@ -18,7 +18,7 @@ env:
 jobs:
   go-test-runtime-race:
     name: Go Test (agentcore/textureowner race shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # install-postgres needs postgresql-N-pgvector; ubuntu-26.04 lacks it (docs/problems/ci-apt-install-on-hosted-runners-blocks-deploy-2026-11-11.md)
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -44,7 +44,7 @@ jobs:
 
   go-test-race:
     name: Go Test (non-runtime race shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # install-postgres needs postgresql-N-pgvector; ubuntu-26.04 lacks it (docs/problems/ci-apt-install-on-hosted-runners-blocks-deploy-2026-11-11.md)
     timeout-minutes: 30
     strategy:
       fail-fast: false

@@ -259,7 +259,7 @@ jobs:
 
   go-test:
     name: Go Test (${{ needs.plan.outputs.race_selected == 'true' && 'race' || 'standard' }}, non-runtime shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # install-postgres needs postgresql-N-pgvector; ubuntu-26.04 lacks it (docs/problems/ci-apt-install-on-hosted-runners-blocks-deploy-2026-11-11.md)
     timeout-minutes: 60
     needs: plan
     if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''
@@ -303,7 +303,7 @@ jobs:
 
   go-test-runtime:
     name: Go Test (${{ needs.plan.outputs.race_selected == 'true' && 'race' || 'standard' }}, agentcore/textureowner shard ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # install-postgres needs postgresql-N-pgvector; ubuntu-26.04 lacks it (docs/problems/ci-apt-install-on-hosted-runners-blocks-deploy-2026-11-11.md)
     timeout-minutes: 60
     needs: plan
     if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''
@@ -354,7 +354,7 @@ jobs:
 
   go-test-scale:
     name: Go Test (scale, isolated load-sensitive tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # install-postgres needs postgresql-N-pgvector; ubuntu-26.04 lacks it (docs/problems/ci-apt-install-on-hosted-runners-blocks-deploy-2026-11-11.md)
     timeout-minutes: 25
     needs: plan
     if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''
@@ -977,7 +977,7 @@ jobs:
   # (ci-impact-classify receipts_swap).
   receipts-index-swap:
     name: Receipts Index Swap Script
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # install-postgres needs postgresql-N-pgvector; ubuntu-26.04 lacks it (docs/problems/ci-apt-install-on-hosted-runners-blocks-deploy-2026-11-11.md)
     needs: plan
     if: needs.plan.outputs.receipts_swap == 'true'
     steps:
