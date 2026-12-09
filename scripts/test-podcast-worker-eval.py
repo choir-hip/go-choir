@@ -450,7 +450,7 @@ fl = ev(head, FL)
 check("P10 tstt is the pinned commit plus one patch, built by make with no -march flag", fl["x"]["rev"] == "db11cbe26a9dab8fa2aa15af8bd40fcccc312a0c"
       and len(fl["x"]["patches"]) == 1 and fl["x"]["patches"][0].endswith("tstt-word-timestamps.patch") and "native" not in json.dumps(fl) and "march" not in json.dumps(fl)
       and fl["x"]["buildFlags"] == ["build/tstt"], fl)
-check("P10 the patch file is in the repo and adds the word timestamps", "tstt_transcribe_words" in open(os.path.join(head, "nix/patches/tstt-word-timestamps.patch")).read(), "")
+check("P10 the patch file is in the repo and adds the word timestamps", "tstt_transcribe_words" in open(os.path.join(head, "nix/services/patches/tstt-word-timestamps.patch")).read(), "")
 
 # P11: the worker's source set covers the services' external imports
 gocheck = shutil.which("go")

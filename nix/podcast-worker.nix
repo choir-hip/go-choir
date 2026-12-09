@@ -481,7 +481,7 @@ in
     jobs = lib.mkOption {
       type = lib.types.ints.between 1 8;
       default = 2;
-      description = "Episodes decoded at once, on both sides (feeds --jobs, decode --jobs). Each runs tstt on ONE thread. Keep it under the machine's vCPUs by at least one (ffmpeg, the feeds process and the system need one); the decode unit's MemoryHigh is 300 MiB plus 450 MiB a job. Docs: docs/reference/tstt.md.";
+      description = "Episodes decoded at once, on both sides (feeds --jobs, decode --jobs). Each runs tstt on ONE thread. Keep it under the machine's vCPUs by at least one, and 3 is the only value sized for the service VM's 3072 MiB (8 would need over 3900 MiB) (ffmpeg, the feeds process and the system need one); the decode unit's MemoryHigh is 300 MiB plus 450 MiB a job. Docs: docs/reference/tstt.md.";
     };
     spoolGiB = lib.mkOption {
       type = lib.types.ints.positive;
