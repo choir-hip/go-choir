@@ -23,7 +23,8 @@ Appendices: [A the news](appendix-a-news.md),
 [F decisions](appendix-f-decisions.md),
 [M messaging](appendix-m-messaging.md),
 [N Matrix and hybrid](appendix-n-matrix-hybrid.md),
-[O review of the experimental handshake](appendix-o-handshake-review.md).
+[O review of the experimental handshake](appendix-o-handshake-review.md),
+[P review of its specification](appendix-p-handshake-spec-review.md).
 
 ## The answer
 
@@ -208,6 +209,13 @@ written for that program. In short:
   [O]: sound in shape, its three departures from PQXDH are not flaws, and
   it is still an experiment until it has a written specification, checks
   that fail closed, an analysis, vectors, an audited KEM and an audit.
+- **The handshake then got a specification**, a second implementation in
+  Go and vectors. The second review is [P]: no flaw found in the handshake
+  itself; five changes to the page before an auditor reads it, all where
+  the handshake meets the client (which stored session a message goes to,
+  what "accepted" means on disk, what the device store must have
+  established, what refusing the classical path turns off, and numbers
+  for "bounded").
 
 ## 6. The plan
 
