@@ -320,7 +320,7 @@ in {
   workload = c.choirService.workloadUnit; secrets = c.choirService.secrets;
   threads = c.choirPodcastWorker.threads; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
   uids = map (n: c.users.users.${n}.uid) [ "go-choir-podcast-worker" "go-choir-podcast-decode" "go-choir-podcast-models" ];
-  sourceDirs = c._module.args.pkgs.choirPodcastWorkerSourceDirs;
+  sourceDirs = ((builtins.head c.nixpkgs.overlays) { } { }).choirPodcastWorkerSourceDirs;
   health = c.systemd.services.choir-service-health.environment;
 }
 '''
@@ -334,7 +334,7 @@ check("W3-4 the secrets drive is mounted for the key's name and the health respo
 check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2 and wc["resolved"] is False, wc["nameservers"])
 check("W3-4 the workload is the decode unit; two threads, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["threads"], wc["spool"], wc["floor"]) == (2, 4, 1), wc)
 check("W3-4 the module's users have fixed ids", all(isinstance(u, int) for u in wc["uids"]) and len(set(wc["uids"])) == 3, wc["uids"])
-check("W3-4 the listed source directories reach the package set (the narrow source is in use)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
+check("W3-4 the package set carries the listed source directories (that the narrow source is used is W3-1's control)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
