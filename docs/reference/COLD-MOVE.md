@@ -248,6 +248,12 @@ table and port offset all name five ports, and `internal/vmmanager/guest_reach.g
 is on the guest-security surface. Not done here; the cold move itself does not
 need them.
 
+The host build route is closed from a site too (owner question 6). A computer
+that meets that refusal records it and starts no new self-development work (no
+rebase notice at a new base, no new candidate) until the relay's answer to that
+route changes (`internal/agentcore/self_development_placement.go`). The relay's
+ingress line names it as `POST /internal/computers/selfdev-builds (closed)`.
+
 ## Find the drill computer and look before moving
 
 ```

@@ -256,6 +256,14 @@ func (rt *Runtime) mintRebaseNotice(ctx context.Context) rebaseNoticeOutcome {
 	if !sourceproj.HasCommit(ctx, rt.releaseRepo(), booted) {
 		return rebaseNoticeOutcome{Reason: "the booted base's objects are missing"}
 	}
+	// A placement the host build is closed to cannot build the rebase, on this
+	// base or any: no clean attempt, no notice, so no model run, and no timer
+	// (a new base arms the next fire). A package operation needs no host build.
+	if rt.rebaseNeedsHostBuild(ctx, computerID, operationID) {
+		if msg, refused := rt.placementRefusal(ctx); refused {
+			return rebaseNoticeOutcome{Reason: msg + "; no rebase of " + operationID + " onto " + booted + " is attempted or sent to engineering"}
+		}
+	}
 	// Owner ruling 2026-11-04: a change that re-applies cleanly and builds
 	// applies without an owner act (clean_rebase.go). Only when it does not,
 	// or the attempt fails, does the notice go to Texture.
@@ -370,6 +378,16 @@ func (rt *Runtime) mintRebaseNotice(ctx context.Context) rebaseNoticeOutcome {
 		out.Rearm = rt.rebaseRecheckInterval()
 	}
 	return out
+}
+
+// rebaseNeedsHostBuild reports whether rebasing the operation needs the host
+// build: every source operation does; a package operation does not.
+func (rt *Runtime) rebaseNeedsHostBuild(ctx context.Context, computerID, operationID string) bool {
+	if rt.selfdevOperations == nil {
+		return true
+	}
+	named, err := rt.selfdevOperations.Get(ctx, computerID, operationID)
+	return err != nil || !named.IsPackage()
 }
 
 // rebaseAddressee is the Texture a rebase notice goes to.

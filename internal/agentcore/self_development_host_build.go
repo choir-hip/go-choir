@@ -45,6 +45,10 @@ type hostBuildFailure struct {
 }
 
 func (f hostBuildFailure) Error() string {
+	if f.Reason == hostbuild.ReasonPlacementRefused {
+		// Not a failed build of the owner's change: the placement cannot build.
+		return placementRefusalSentence + "; the computer keeps its current release"
+	}
 	return fmt.Sprintf("host build failed (%s): %s", f.Reason, f.Detail)
 }
 
@@ -153,6 +157,11 @@ func (rt *Runtime) selfDevelopmentHostBuild(ctx context.Context, operation selfd
 	}
 	if err != nil {
 		switch {
+		case status == http.StatusForbidden && errors.Is(err, computerevent.ErrServiceRestricted):
+			// The site relay does not carry this route (owner question 6): a
+			// fact about the placement, the same for every base and candidate.
+			rt.recordPlacementRefusal()
+			return hostBuiltRelease{}, hostBuildFailure{Reason: hostbuild.ReasonPlacementRefused, Detail: placementRefusalSentence}
 		case status == http.StatusServiceUnavailable && strings.Contains(err.Error(), hostbuild.ReasonHostBuilderUnconfigured):
 			return hostBuiltRelease{}, hostBuildFailure{Reason: hostbuild.ReasonHostBuilderUnconfigured, Detail: "the host has no build service configured"}
 		case status == http.StatusTooManyRequests:

@@ -138,5 +138,10 @@ func (rt *Runtime) selfDevelopmentProposalAuthorized(ctx context.Context) error 
 	if canonical := platform.CanonicalSelfDevelopmentMode(mode.Mode); canonical != platform.SelfDevelopmentModeApply {
 		return fmt.Errorf("mode is %q", canonical)
 	}
+	// A correctness refusal: a placement the host build is closed to cannot
+	// finish a candidate, so none is opened (self_development_placement.go).
+	if msg, refused := rt.placementRefusal(ctx); refused {
+		return errors.New(msg)
+	}
 	return nil
 }

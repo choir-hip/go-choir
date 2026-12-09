@@ -56,6 +56,10 @@ const (
 	ReasonBuildTimeout            = "build_timeout"
 	ReasonInterruptedByRestart    = "interrupted_by_host_restart"
 	ReasonHostBuilderUnconfigured = "host_builder_unconfigured"
+	// ReasonPlacementRefused: the computer's placement does not carry the
+	// host build route (a site relay's 403 service_restricted). Terminal like
+	// ReasonHostBuilderUnconfigured, and about the placement, not the change.
+	ReasonPlacementRefused = "placement_refused"
 	// ReasonPackagePathRefused: the patch changes a package path. The stack
 	// carries platform operations only; a package change is a package
 	// operation that publishes and installs (forced modularity M2).

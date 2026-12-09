@@ -29,6 +29,15 @@ var ErrStalePlacementEpoch = errors.New("stale placement epoch")
 
 const StalePlacementEpochCode = "stale_placement_epoch"
 
+// ErrServiceRestricted is the site relay's typed refusal of a route it does
+// not carry (403, code "service_restricted", internal/siterelay.RefusalFor):
+// this placement cannot reach the route at all, whoever asks. A plain 403 is a
+// refusal of this guest and is not it. ServiceRestrictedCode is the code in
+// the response body (not imported: the guest does not link the relay).
+var ErrServiceRestricted = errors.New("route not carried by this placement's relay")
+
+const ServiceRestrictedCode = "service_restricted"
+
 type CapabilitySource func(context.Context) (string, error)
 
 type HTTPClient struct {
@@ -466,6 +475,9 @@ func (c *HTTPClient) doWithResponseLimit(ctx context.Context, method, path strin
 		}
 		if result.StatusCode == http.StatusForbidden && failure.Code == StalePlacementEpochCode {
 			return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s: %w", result.StatusCode, failure.Error, ErrStalePlacementEpoch)
+		}
+		if result.StatusCode == http.StatusForbidden && failure.Code == ServiceRestrictedCode {
+			return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s: %w", result.StatusCode, failure.Error, ErrServiceRestricted)
 		}
 		return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s", result.StatusCode, failure.Error)
 	}
