@@ -134,7 +134,7 @@ stations:
     class: red
     review: two seats
     depends_on: []
-    carrier: 'split. G2a (host-computed publisher identity from the stored address, a write-once attribution object per new capture, relayed_by and published_by edges) is designed and accepted in review (2026-12-09); commit 1 (no writer) is in build in a lane, commit 2 (the writer) follows. G2b (credit lines read from text, the wire fold, corrections) is deferred until the first acceptance reading. G2a alone does not finish G2. Nothing counts toward a score until G3''s re-fetch audit exists'
+    carrier: 'split. G2a (host-computed publisher identity from the stored address, a write-once attribution object per new capture, relayed_by and published_by edges) is designed and accepted in review (2026-12-09); commit 1 (the publisher key on the public suffix list, relay_kind, the edge kinds and store primitives; no writer) landed and deployed as 062de8d33; commit 2 (the writer) and G1 step 1b (the host routes) are built and in review. G2b (credit lines read from text, the wire fold, corrections) is deferred until the first acceptance reading. G2a alone does not finish G2. Nothing counts toward a score until G3''s re-fetch audit exists'
     status: working
   - id: G3
     name: dependability of sources, do-say
@@ -300,7 +300,7 @@ owner_rulings:
     read_as: 'and: "indeed, we actually need to do a better job of extracting sources from sources"; when the lead filed that as a later item: "well, it actually isnt. its key for attribution and trust learning"; "and for structuring the object graph". Station G2 is first among the paper''s stations and writes edges of the Autopaper object graph, not a side table.'
 now:
   status: working
-  slice: 'G7 landed (a02c6d61d) and G10 slice 1 landed (227c9c6a3) and slice 2 landed (b0f9c1257). G1 step 1a landed (b2183ab79) with the G1 step design. In a lane, not landed: G2a commit 1 (in build). The sameness design is accepted in review (docs/design/graph-event-sameness-2026-12-09.md); its steps are not built and none lands before the owner answers the acceptance wording. Landing order: G2a commit 1, then G2a commit 2 (the writer), then G1 step 1c; G1 step 1b needs G2a commit 1. G8 and G9 not started. The newsroom mission is in motion in its own lanes'
+  slice: 'G7 landed (a02c6d61d) and G10 slice 1 landed (227c9c6a3) and slice 2 landed (b0f9c1257). G1 step 1a landed (b2183ab79) with the G1 step design. G2a commit 1 landed (062de8d33). In lanes, in review: G2a commit 2 and G1 step 1b. The sameness design is accepted in review (docs/design/graph-event-sameness-2026-12-09.md); its steps are not built and none lands before the owner answers the acceptance wording. Landing order: G2a commit 1, then G2a commit 2 (the writer), then G1 step 1c; G1 step 1b needs G2a commit 1. G8 and G9 not started. The newsroom mission is in motion in its own lanes'
   source_ref: origin/main a3f8f5d09 (2026-12-09)
   deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown; the phone build unknown
   candidate:
@@ -336,7 +336,7 @@ now:
       - 'G8 and G9: not started'
     next_observation: the investigator's four live readings of the paper's events (read only); a count on the host of original publishers per event over one week, once G2's edges exist; before that, the share of aggregator items whose link already resolves to the original publisher
   blocker_or_risk: the identity and attribution designs passed review (2026-12-09) but no step of either is on main; the acceptance wording and evidence custody wait for the owner; the identity G1 delivers is sequential only until the sameness design is accepted and landed
-  next_action: land G2a commit 1, then G2a commit 2, then G1 steps 1b and 1c; the owner's answers on custody and the acceptance wording; G10 slice 3; G8 and G9 when started
+  next_action: land G2a commit 2, then G1 steps 1b and 1c; the owner's answers on custody and the acceptance wording; G10 slice 3; G8 and G9 when started
 ---
 
 # The Autopaper object graph: identity, attribution and trust
