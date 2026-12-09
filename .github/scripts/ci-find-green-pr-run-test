@@ -15,7 +15,7 @@ def jobs(**over):
     names = ["Go Test (race, non-runtime shard %d)" % i for i in range(8)]
     names += ["Go Test (race, agentcore/textureowner shard %d)" % i for i in range(8)]
     names += ["Go Test (scale, isolated load-sensitive tests)", "Go Vet + Build", "Go Vet + Test + Build",
-              "Plan CI Lanes", "Docs Truth Check", "Desk Protocol Lock"]
+              "Plan CI Lanes", "Docs Truth Check", "Desk Protocol Lock", "Linux Root Proofs"]
     out = [{"name": n, "conclusion": "success"} for n in names]
     return out
 

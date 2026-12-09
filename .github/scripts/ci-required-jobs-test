@@ -12,7 +12,8 @@ def jobs(skip=(), drop=(), red=()):
     names = ["Plan CI Lanes", "Docs Truth Check", "Go Vet + Test + Build", "Heresy Detector", "Vocabulary Gates",
              "Go Vet + Build", "Go Test (scale, isolated load-sensitive tests)", "Desk Protocol Lock",
              "Package Modularity", "Build Frontend", "Autoradio Shared-Code Tests",
-             "Receipts Index Swap Script", "Boot Prune Unit Ordering", "Guest Floor Digest Is Commit-Free"]
+             "Receipts Index Swap Script", "Boot Prune Unit Ordering", "Guest Floor Digest Is Commit-Free",
+             "Linux Root Proofs"]
     names += ["Go Test (race, non-runtime shard %d)" % i for i in range(8)]
     names += ["Go Test (race, agentcore/textureowner shard %d)" % i for i in range(8)]
     out = []
