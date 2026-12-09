@@ -209,7 +209,9 @@ reset
 printf 'https://ok.example/health\nhttps://sick.example/health\n' >"$targets"
 printf '%s\n' '{"kind":"sentinel"}' >"$record"
 run; run
-check "W14 every line after the sentinel has seq equal to its line number" "[ \"\$(tail -n +2 '$record' | jq -r '.seq' | tr '\\n' ' ')\" = \"\$(seq -s ' ' 2 \$(wc -l <'$record' | tr -d ' ')) \" ]"
+# The expected list is built with awk, not seq: BSD seq (the Mac) ends its output with
+# the separator and GNU seq (CI) does not, so "seq -s ' ' ... " plus a space matched only on CI.
+check "W14 every line after the sentinel has seq equal to its line number" "[ \"\$(tail -n +2 '$record' | jq -r '.seq' | tr '\\n' ' ')\" = \"\$(awk -v n=\"\$(wc -l <'$record' | tr -d ' ')\" 'BEGIN { for (i = 2; i <= n; i++) printf \"%d \", i }')\" ]"
 check "W14 the first prev after the sentinel is that line's hash" "[ \"\$(sed -n 2p '$record' | jq -r .prev)\" = \"\$(sed -n 1p '$record' | tr -d '\n' | shasum -a 256 | cut -d' ' -f1)\" ]"
 reset
 run; run
