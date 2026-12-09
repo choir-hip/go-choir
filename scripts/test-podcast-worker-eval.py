@@ -396,9 +396,16 @@ dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, te
 if dirty:
     print("NOTE P8 digest: the tree is not committed, the guest content digest was not compared")
 else:
-    dg = lambda rev: subprocess.run(["scripts/guest-content-digest", rev], capture_output=True, text=True, env=dict(os.environ, GOFLAGS="-mod=mod"))
+    # The nix files of the digest, not the whole of it: the train's Go changes (W1, W2: internal/vmmanager and
+    # internal/vmctl, which the guest fileset holds) and the one line of nix/guest-content-paths.txt that leaves
+    # these three files out legitimately move the whole digest. What this checks is that the new nix files are in
+    # no computer's digest.
+    def dg(rev):
+        r = subprocess.run(["scripts/guest-content-digest", "--list", rev], capture_output=True, text=True, env=dict(os.environ, GOFLAGS="-mod=mod"))
+        rows = [l for l in r.stdout.split("\n") if "\t" in l and l.split("\t", 1)[1].startswith("nix/") and l.split("\t", 1)[1] != "nix/guest-content-paths.txt"]
+        return r.returncode, rows, r.stderr[-200:]
     d1, d0 = dg("HEAD"), dg(base_ref)
-    check("P8 the guest content digest of HEAD equals the base's (no computer is refreshed)", d1.returncode == 0 and d1.stdout == d0.stdout, (d1.stdout, d0.stdout, d1.stderr[-200:]))
+    check("P8 the guest content digest's nix files at HEAD equal the base's (no computer is refreshed by the nix change)", d1[0] == 0 and d1[1] == d0[1], (set(d1[1]) ^ set(d0[1]), d1[2]))
 absent = ev(head, 'let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-autoputer-vm; in { opt = c.options ? choirPodcastWorker; unit = c.config.systemd.services ? go-choir-podcast-worker; }')
 check("P8 the guest has neither the option nor the unit", absent == {"opt": False, "unit": False}, absent)
 
