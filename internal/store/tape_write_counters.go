@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"sort"
@@ -88,7 +89,7 @@ const familyMixed = "mixed"
 
 func opFamily(op computerevent.ProjectionOp) string {
 	switch op.Kind {
-	case computerevent.ProjectionOpRunMemoryEntry:
+	case computerevent.ProjectionOpRunMemoryEntry, computerevent.ProjectionOpRunMemoryEntries:
 		return "run_memory"
 	case computerevent.ProjectionOpObjectEdge:
 		return "edge"
@@ -155,6 +156,21 @@ func tallyTapeParts(authority string, parts [][]computerevent.ProjectionOp, firs
 			case computerevent.ProjectionOpRunMemoryEntry:
 				t.rmKeys = append(t.rmKeys, runMemoryKey(op.Body))
 				t.rmBytes = append(t.rmBytes, int64(len(op.Body)))
+			case computerevent.ProjectionOpRunMemoryEntries:
+				// Counted by entry, so run_memory_ops_by_kind and its bytes
+				// mean what they meant when every entry was an op.
+				var body struct {
+					Entries []json.RawMessage `json:"entries"`
+				}
+				if json.Unmarshal(op.Body, &body) != nil {
+					t.rmKeys = append(t.rmKeys, "unknown")
+					t.rmBytes = append(t.rmBytes, int64(len(op.Body)))
+					break
+				}
+				for _, e := range body.Entries {
+					t.rmKeys = append(t.rmKeys, runMemoryKey(e))
+					t.rmBytes = append(t.rmBytes, int64(len(e)))
+				}
 			}
 		}
 	}
