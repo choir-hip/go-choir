@@ -53,91 +53,118 @@ reset) are not in any log. So this file specifies only the step that makes
 them visible. Candidate station; adding it to
 [the campaign](choir-campaign-2026-11-27.md) is the lead's act. Evidence:
 [the record](../problems/gateway-does-not-learn-provider-limits-2026-12-09.md).
-Code at 3271aea62.
+Code at c28cbad4c.
 
 ## Slice 1: log the rate-limit headers (yellow, one seat, no behaviour change)
 
-**What.** One line per provider, catalogued model, status class and distinct
-header values, from every provider response, in `internal/provider`, through a
-new `logRateLimitHeaders(provider, model string, status int, h http.Header)`
-beside `logRejectedRequest` (`rejected_request.go`). Line shape:
-`provider: ratelimit <provider> model=<id> class=<2xx|4xx|5xx> retry_after=<s> limit=<n> remaining=<n> reset=<time or s>`
-with only the fields present.
+**What.** One line per provider, catalogued model, exact status and distinct
+header values, from every model-call response in `internal/provider`, through a
+new `logRateLimitHeaders(provider, model string, status int, h map[string][]string)`
+beside `logRejectedRequest` (`rejected_request.go`). Line shape, one
+`key=value` token per field, only the fields present:
+`provider: ratelimit provider=<p> model=<catalogue id> status=<n> retry_after=<s> limit=<n> remaining=<n> reset=<token>`.
+`status` is the HTTP status; an end-stream frame (a refusal that rides a 200)
+is logged as `status=200 frame=end` so there is one representation. A reset
+that is an HTTP date or RFC 3339 time is logged as its RFC 3339 form (no
+spaces), so a script can split on spaces.
 
-**Call sites** (each after the status is in hand and before the body is
-parsed; the hook reads `resp.Header` only):
-1. `openrouter.go:119`, after `Do` returns and before the status branch at `:125`.
-2. `river.go:113`, same place.
-3. `provider.go:1008` (Synthetic), beside the existing `syntheticQuotaSummary` at `:1010`.
-4. `provider.go:1515` (OpenCode and its siblings): on every attempt `r`,
-   before `park` (`:1519`), so a parked 429 is logged too; the key name is not
-   logged.
-5. `provider.go:1282` (ChatGPT `doStreamRequest`), on the returned `resp`
-   before it is handed to its callers, and `quota.go:244` is covered because
-   that path reads the same response.
-6. `provider.go:819` and `:852` (Fireworks, unary and stream) and `:537`
-   (Bedrock): added so a header any of them sends is seen; each logs nothing
-   when no allow-listed header is present.
-7. `devin.go:406` (unary) and `:1180` (chat stream), before `devinHTTPError` or
-   `consumeChatStream`; and the Connect end-stream frame, where a refusal rides
-   a 200 and its `retry-after` is in the trailer metadata: at `devin.go:1262`,
-   beside `devinTrailerError`, from `payload`'s `metadata`, with status class
-   `end-stream`.
+**Call sites** (model-call responses only; the auth refresh at
+`provider.go:3560` has no model and is absent; `devin.go:406` is the
+`GetUserJwt` RPC with no model and is dropped). The hook reads the headers and
+nothing else; it does not decide anything:
+1. `openrouter.go:119`, after `Do` returns.
+2. `river.go:113`.
+3. `provider.go:1008` (Synthetic), beside `syntheticQuotaSummary` (`:1102-1128`).
+4. `provider.go:1515` (OpenCode and its siblings), on every attempt `r`
+   including a parked one (the park is at `:1519`; the hook is before it and
+   cannot alter it). The key name is not logged.
+5. `provider.go:1282` (ChatGPT `doStreamRequest`), on the returned response;
+   every ChatGPT response, the 401 retry included, passes it.
+6. `provider.go:537` (Bedrock; the catalogue lists bedrock models).
+   Fireworks (`:819`, `:852`) is dropped: the catalogue has no fireworks entry,
+   so no line could pass the filter.
+7. `devin.go:1180` (chat stream), after `Do`, and the Connect end-stream frame
+   at `devin.go:1262`, beside `devinTrailerError`, from the frame's `metadata`.
+   The model in scope there is `modelUID`, which carries an effort suffix
+   (`swe-2-flash-medium`, `devinModelUID` `:770-797`) the catalogue lacks; the
+   hook resolves the longest catalogue id of provider `devin` that prefixes
+   `modelUID` and logs that entry's id.
 
-**Model.** The logged model is the catalogue's own id: the hook calls
-`modelcatalog.Lookup(provider, id)` and drops the line when it is not found,
-so a guest-chosen name never reaches the journal or the dedupe map. An id with
-a `:free` suffix is just an id.
+**Model.** The hook looks the model up in a catalogue-id set built once at
+first use (`modelcatalog.Lookup` rebuilds the model slice per call, so it is
+not called per response) and logs the matched entry's `ID`, never the caller's
+string, so padding or a guest-chosen name cannot reach the journal or the map.
+Not found: no line, no map key.
 
-**Values.** Allow-listed exact header names, no prefix match: `Retry-After`,
-`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and the
-`X-RateLimit-Limit-Requests`, `-Limit-Tokens`, `-Remaining-Requests`,
-`-Remaining-Tokens`, `-Reset-Requests`, `-Reset-Tokens` forms.
-Each value must parse as a non-negative integer, a decimal, a Go duration
-(`1m30s`), an RFC 3339 time or an HTTP date; anything else is dropped, never
-logged raw. `x-synthetic-quotas` is never logged raw: the hook logs the
-numbers `quota.go:137-140` already parses (the remaining and limit figures and
-the reset times) and nothing else. No other header is read, so no key,
-account id or address can appear.
+**Values.** Header names are matched exactly and case-insensitively against
+this allow-list, for headers and for Devin's trailer metadata alike (whose map
+keys are raw, not canonicalised): `Retry-After`, `X-RateLimit-Limit`,
+`X-RateLimit-Remaining`, `X-RateLimit-Reset`, and the `X-RateLimit-Limit-Requests`,
+`-Limit-Tokens`, `-Remaining-Requests`, `-Remaining-Tokens`, `-Reset-Requests`,
+`-Reset-Tokens` forms. Only the first value of a multi-valued header is read.
+Each value must parse as a non-negative integer or decimal of at most 12
+characters, a Go duration, an RFC 3339 time or an HTTP date; anything else is
+dropped, never logged raw. `x-synthetic-quotas` is read as
+`syntheticQuotaSummary` reads it (`provider.go:1102-1128`) and logged only as
+numbers: `percentRemaining`, `subscription.requests` and `.limit`, and
+`nextRegenAt` only if it parses as RFC 3339 (the raw string is never logged,
+unlike the existing summary line). No other header or metadata key is read, so
+no key, account id or address can reach the line.
 
-**Change key and volume.** The dedupe map is keyed by provider, model and
-status class and holds the last tuple of header names and their Limit and Reset
-values (Remaining is excluded: it changes every call). A line is written when
-the tuple for that key changes, when a key is new, and always for the first 2xx
-after a 4xx or 5xx of the same model (so the day shows a wall clearing); a
-429 line also carries Remaining. By construction the map holds at most
-catalogued models times three classes, and each key writes only on a change;
-a vendor that varies Limit or Reset on every call is the one way to a line per
-call, so each key writes at most one line per minute (a log-volume bound, not
-a limit on calls; the lines it skips are the same tuple moving). The map is
-guarded by one mutex; nothing else is shared.
+**Change key and volume.** The dedupe map is keyed by provider, catalogue
+model and exact status, and holds the last tuple of allow-listed names with
+their Limit and Reset values (Remaining is excluded: it changes every call; a
+429 line also carries it). A line is written when the key is new or its tuple
+changes, at most one line per key per minute. Two exceptions, each also at
+most one per key per minute: a status the model has not just had (the first
+2xx after a 4xx or 5xx, which shows a wall clearing, and any status change)
+writes at once. Worst case, said honestly: catalogued models times the
+distinct statuses a model sees times 1,440 lines a day, if a vendor varies
+Limit or Reset on every call or a model alternates 200 and 429 every call
+(then about one line per minute per status). That is a log bound, not a limit
+on calls; the calls are never delayed or refused. A skipped line may be a
+different tuple (a countdown Reset); the line's own time carries the rest.
 
-**No behaviour change.** The hook runs after the call's outcome has been
-decided at each site, reads only `resp.Header` (or a parsed trailer's
-metadata), never the body, returns nothing, and recovers and drops its own
-panic, so it cannot alter an error, a retry, a breaker count, a key park or a
-response. It adds one map lookup and one log line on change; no network, no
-file, no setting.
+**The invariant.** The hook cannot change an outcome: it runs after `Do`
+returned (and, at the trailer, after the frame was parsed), reads only header
+or metadata maps, returns nothing, and recovers and drops its own panic, so no
+error, retry, breaker count, key park or response differs with it removed. It
+adds one set lookup, one map access and, on change, one log line; no network,
+no file, no setting.
 
-**Tests first** (each fails before the hook exists): a 429 and a later 200
-with identical empty headers write a 4xx line and a 2xx line; the same tuple
-twice writes once; a changed Limit writes again; an uncatalogued model writes
-nothing and adds no map key; a value `abc` or a 300-byte value is dropped; a
-non-allow-listed header (`Authorization`, `Set-Cookie`) never appears;
-`X-RateLimit-Limit-Requests` is logged and `X-RateLimit-Limit-Foo` is not;
-`x-synthetic-quotas` with an extra account field logs only its numbers; a
-panicking formatter does not fail the call; a Devin end-stream frame with
-`retry-after` metadata logs it; an OpenCode 429 that parks the key is still
-parked and still returns the same error.
+**Tests first** (each asserts the missing behaviour, with the hook stubbed to
+log nothing; they fail on the absent line, not on compilation):
+- one `httptest` test per named site (OpenRouter, River, Synthetic, OpenCode,
+  ChatGPT, Devin stream and end-stream, Bedrock), each serving
+  `X-RateLimit-Reset: 30` and `X-RateLimit-Limit: 100` and asserting the line
+  with model, status, reset and limit;
+- `X-RateLimit-Reset: 60`, an RFC 3339 Reset and `Retry-After: 30` each map to
+  their field; a value `abc`, a 300-byte value and a 13-digit number are dropped;
+- 2xx(empty) -> 429(empty) -> 2xx(empty) writes all three; 402 then 429 with the
+  same empty tuple writes both (exact status); 5xx -> 2xx writes; the same
+  tuple twice in a minute writes once; alternating 200/429 per call writes at
+  most one line per key per minute; two models with the same tuple write
+  separately;
+- an uncatalogued model and a padded id write nothing and add no map key, and
+  the padded id never appears; a Devin `swe-2-flash-medium` logs `swe-2-flash`;
+- a non-allow-listed header (`Authorization`, `Set-Cookie`) never appears;
+  `X-RateLimit-Limit-Foo` is not logged; the Devin trailer with `Retry-After`
+  and `retry-after` logs it, and with `authorization` and `x-account-id` logs
+  neither;
+- `x-synthetic-quotas` with an extra account field logs only its numbers, and
+  a token-shaped `nextRegenAt` is dropped;
+- an OpenCode 200 attempt after a parked 429 attempt writes both lines, and the
+  429 is still parked and returns the same error; a panicking formatter does not
+  fail the call.
 
 **Claim.** `docs/calibration/claims/20261209T1700Z-ratelimit-header-day.md`
-(C-s1): p 0.7, settle by two UTC days after the deploy; written with this
-commit. **Rollback:** revert the commit.
+(C-s1), written with this commit; settle by two UTC days after the deploy,
+the date set at landing. **Rollback:** revert the commit.
 
-**Proof on staging.** After one UTC day: lines per provider and class; Muse's
-2xx against nemotron's and flint's 429 (equal Limit and Reset is one bucket);
-iceman's 429 headers and its first 2xx line after 00:00Z; whether OpenCode's
-429 carries any header at all.
+**Proof on staging.** After one UTC day: lines per provider and status; each
+model's tuple (nemotron, flint, Muse), compared across models; iceman's 429
+tuple and its first 2xx line after 00:00Z; whether OpenCode's 429 carries any
+header at all.
 
 ## Slice 2: requirements the design must meet
 
