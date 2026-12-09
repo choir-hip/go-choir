@@ -65,6 +65,12 @@ import (
 const (
 	HeaderSite  = "X-Choir-Relayed-Site"
 	HeaderGuest = "X-Choir-Relayed-Guest" // "<site>/<address>"
+	// HeaderBoundOwner is set by the proxy, and only the proxy, on a request
+	// it relays to corpusd for a guest it bound to a live computer: the
+	// owner id of that guest. corpusd sees such a request as host-internal
+	// and reads the header only from a host-internal caller. A client's own
+	// copy never reaches corpusd (the proxy builds a fresh request).
+	HeaderBoundOwner = "X-Choir-Bound-Owner"
 )
 
 // EnvIngressIP names the ingress's source address: home's tunnel address. The

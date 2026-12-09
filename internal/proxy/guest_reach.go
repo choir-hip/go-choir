@@ -55,6 +55,17 @@ func (h *Handler) HandlePlatformObjectGraph(w http.ResponseWriter, r *http.Reque
 	// caller-supplied X-Internal-Caller header and set it ourselves so a
 	// VM process cannot forge internal-caller privileges.
 	hostauth.MarkInternal(httpReq)
+	// corpusd cannot tell a relayed guest from the host, so the proxy names
+	// the owner it bound; corpusd uses it to keep an owner's private
+	// captures from another owner's guest.
+	if !trustedInternalProxyTransport(r) {
+		ownership, err := h.boundProxyGuest(r)
+		if err != nil {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error()})
+			return
+		}
+		httpReq.Header.Set(guestident.HeaderBoundOwner, strings.TrimSpace(ownership.UserID))
+	}
 	if v := r.Header.Get("Content-Type"); v != "" {
 		httpReq.Header.Set("Content-Type", v)
 	}

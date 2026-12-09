@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/sourcefetch"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
@@ -320,6 +321,14 @@ func (h *ObjectGraphHandler) HandleCaptureRead(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
 		return
 	}
+	// An owner-private capture is read only by its owner's computers and by
+	// the host; to anyone else it is a capture that is not found, so the
+	// route does not confirm that it exists (the same predicate the list, text
+	// and full-text routes apply).
+	if types.LabelsFromMetadata(obj.Metadata).OwnerPrivate() && !h.callerMayReadPrivateOf(r, obj.OwnerID) {
+		writeJSON(w, http.StatusNotFound, apiError{Error: "capture not found"})
+		return
+	}
 	meta, err := objectgraph.WebCaptureMetadataFromObject(obj)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
@@ -408,4 +417,23 @@ func (s *CaptureBodyStore) Range(hash string, start, end int) ([]byte, error) {
 		return nil, err
 	}
 	return buf[:n], nil
+}
+
+// callerMayReadPrivateOf reports whether the caller of an already admitted
+// capture read may read what is owner-private to ownerID. A host-internal
+// caller may, unless it carries the owner the proxy bound for a guest it
+// relays (guestident.HeaderBoundOwner): then that owner must be ownerID. A
+// guest that reaches corpusd directly must be bound to ownerID by vmctl.
+// Anything unclear is refused.
+func (h *ObjectGraphHandler) callerMayReadPrivateOf(r *http.Request, ownerID string) bool {
+	ownerID = strings.TrimSpace(ownerID)
+	if trustedInternalCaller(r) {
+		bound := r.Header.Values(guestident.HeaderBoundOwner)
+		if len(bound) == 0 {
+			return true
+		}
+		return len(bound) == 1 && ownerID != "" && strings.TrimSpace(bound[0]) == ownerID
+	}
+	ownership, err := bindTapCaller(r.Context(), h.guestLookup, r)
+	return err == nil && ownerID != "" && strings.TrimSpace(ownership.UserID) == ownerID
 }

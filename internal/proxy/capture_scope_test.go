@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
@@ -8,9 +9,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/sources"
+	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -126,5 +133,72 @@ func TestHostInternalCaptureReadMayNameAnyOwner(t *testing.T) {
 	})).ServeHTTP(httptest.NewRecorder(), req)
 	if !passed {
 		t.Fatal("host-internal caller naming another owner was refused")
+	}
+}
+
+// Through the proxy corpusd sees every guest as host-internal, so the proxy
+// names the owner it bound: an owner-private capture reads as not found to
+// another owner's guest and stays readable by its own owner's guest.
+func TestGuestPrivateCaptureReadThroughProxyFollowsTheBoundOwner(t *testing.T) {
+	mem := objectgraph.NewMemoryStore()
+	svc := objectgraph.NewService(objectgraph.Config{Memory: mem, Durable: mem})
+	defer svc.Close()
+	og := platform.NewObjectGraphHandler(svc, mem)
+	og.ConfigureCaptureBodies(t.TempDir())
+	corpusMux := http.NewServeMux()
+	corpusMux.HandleFunc("/internal/platform/captures", og.HandleCaptures)
+	corpusMux.HandleFunc("/internal/platform/captures/", og.HandleCaptureRead)
+	corpusd := httptest.NewServer(corpusMux)
+	defer corpusd.Close()
+	guests := map[string]vmctl.GuestOwnership{
+		"10.200.1.2": {Found: true, UserID: "paper-owner", ComputerID: "computer-paper"},
+		"10.200.9.2": {Found: true, UserID: "reader-owner", ComputerID: "computer-reader"},
+	}
+	vmctlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RemoteAddr string `json:"remote_addr"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(guests[strings.Split(req.RemoteAddr, ":")[0]])
+	}))
+	defer vmctlServer.Close()
+	handler, _, _ := testProxyEnv(t)
+	handler.cfg.CorpusdURL = corpusd.URL
+	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
+	srv := server.NewServer("proxy-test", "0")
+	RegisterRoutes(srv, handler)
+	send := func(method, path, from string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.RemoteAddr = from + ":40000"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	raw, _ := json.Marshal(platform.CaptureWriteRequest{OwnerID: "paper-owner", ComputerID: "computer-paper", Items: []sourcegraph.CaptureItem{{Item: sources.Item{
+		ID: "i", SourceID: "rss:example", SourceType: sources.SourceTypeRSS, Title: "T", Body: "Body", URL: "https://example.com/p",
+		FetchedAt: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)}}}})
+	rec := send(http.MethodPost, "/internal/platform/captures", "10.200.1.2", raw)
+	var wrote platform.CaptureWriteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &wrote); rec.Code != http.StatusOK || err != nil || wrote.New != 1 {
+		t.Fatalf("write = %d %s", rec.Code, rec.Body)
+	}
+	id := wrote.Captured[0].CaptureID
+	path := "/internal/platform/captures/" + id
+	if rec := send(http.MethodGet, path, "10.200.9.2", nil); rec.Code != http.StatusOK {
+		t.Fatalf("public capture, other owner's guest = %d, want 200", rec.Code)
+	}
+	obj, err := svc.GetObject(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.Metadata = types.StampMetadataLabels(obj.Metadata, types.NewLabelSet(types.OwnerPrivateLabel("capture")))
+	if err := mem.PutObject(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	if rec := send(http.MethodGet, path, "10.200.9.2", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("private capture, other owner's guest through the proxy = %d %s, want 404", rec.Code, rec.Body)
+	}
+	if rec := send(http.MethodGet, path, "10.200.1.2", nil); rec.Code != http.StatusOK {
+		t.Fatalf("private capture, its owner's guest through the proxy = %d %s, want 200", rec.Code, rec.Body)
 	}
 }
