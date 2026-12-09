@@ -209,12 +209,16 @@ func TestPaperContractC5TrustStatsFeedCost(t *testing.T) {
 	if tail, err := s.ListInboxRecords(context.Background(), inboxTestOwner, inboxTestComputer, "capture:o1", n-10, 0); err != nil || len(tail) != 10 {
 		t.Fatalf("tail read = %d, %v", len(tail), err)
 	}
-	// No stamp on the resolve body to compute Accuracy from: the target
+	// ST2 flip: the resolve carries Outcome and TargetForecastKind, but still no
+	// probability, author or source stamp to compute Accuracy from: the target
 	// forecast must be loaded per row (N+1).
+	if _, ok := reflect.TypeOf(types.CommitmentResolve{}).FieldByName("TargetForecastKind"); !ok {
+		t.Fatal("CommitmentResolve has no TargetForecastKind")
+	}
 	rt := reflect.TypeOf(types.CommitmentResolve{})
 	for i := 0; i < rt.NumField(); i++ {
 		switch f := strings.ToLower(rt.Field(i).Name); {
-		case strings.Contains(f, "prob"), strings.Contains(f, "author"), strings.Contains(f, "kind"), strings.Contains(f, "source"):
+		case strings.Contains(f, "prob"), strings.Contains(f, "author"), strings.Contains(f, "source"):
 			t.Fatalf("CommitmentResolve has a stamp field %s today", rt.Field(i).Name)
 		}
 	}

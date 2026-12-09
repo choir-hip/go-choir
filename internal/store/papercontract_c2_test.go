@@ -135,10 +135,23 @@ func TestPaperContractC2ProposedFieldsAndCarrier(t *testing.T) {
 	if err := json.Unmarshal(back, &backKeys); err != nil {
 		t.Fatal(err)
 	}
+	// ST2 flip: the typed fields now exist, so the round trip keeps them.
+	// Uncertainty and author_desk stay untyped (SPINE 13.1 ST2 does not list
+	// them; the host stamps them in a later station), so they still vanish.
+	untyped := map[string]bool{"uncertainty": true, "author_desk": true}
 	for _, k := range proposed {
-		if _, ok := backKeys[k]; ok {
-			t.Fatalf("today's CommitmentPrecommit kept proposed field %s: %s", k, back)
+		_, ok := backKeys[k]
+		if untyped[k] && ok {
+			t.Fatalf("today's CommitmentPrecommit kept untyped proposed field %s: %s", k, back)
 		}
+		if !untyped[k] && !ok {
+			t.Fatalf("typed round trip dropped ST2 field %s: %s", k, back)
+		}
+	}
+	if today.Basis != "raw:cap1" || today.MeasureKind != "read" || today.SourceID != "src1" || today.Horizon != "7d" ||
+		len(today.Nodes) != 1 || today.Nodes[0].Kind != "story" || today.Nodes[0].ID != "doc1" ||
+		len(today.Binds) != 1 || today.Binds[0].ForecastID != "f1" || today.Binds[0].Conflict != 0.4 {
+		t.Fatalf("typed fields decoded wrong: %+v", today)
 	}
 	if _, ok := backKeys["question"]; !ok {
 		t.Fatalf("round trip dropped today's own fields: %s", back)
@@ -151,8 +164,8 @@ func TestPaperContractC2ProposedFieldsAndCarrier(t *testing.T) {
 		got.SubjectRefs["author_desk"] != "texture:doc1" || got.SubjectRefs["node"] != "story:doc1" {
 		t.Fatalf("subject_refs carrier did not round trip: %+v %v", got, err)
 	}
-	// Only four of the proposed fields have a carrier; Basis, MeasureKind,
-	// SourceID, Uncertainty and Binds have none today.
+	// SubjectRefs still carries its four keys; the typed fields are the
+	// durable home now (ST2).
 	if len(got.SubjectRefs) != 4 {
 		t.Fatalf("subject_refs = %v, want exactly the four carried keys", got.SubjectRefs)
 	}

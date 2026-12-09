@@ -60,13 +60,14 @@ func TestPaperContractC6CollisionRecord(t *testing.T) {
 	if !reflect.DeepEqual(got[0].Precommit.Distribution, dist) {
 		t.Fatalf("distribution = %v", got[0].Precommit.Distribution)
 	}
-	// A top-level forecast_kind has no field: it is dropped on decode.
+	// ST2 flip: top-level forecast_kind and capture_id are typed fields now and
+	// survive a round trip.
 	var pc types.CommitmentPrecommit
-	if err := json.Unmarshal([]byte(`{"question":"q","distribution":{"a":1},"resolver":"consumer","forecast_kind":"collision"}`), &pc); err != nil {
+	if err := json.Unmarshal([]byte(`{"question":"q","distribution":{"a":1},"resolver":"consumer","forecast_kind":"collision","capture_id":"cap-1"}`), &pc); err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := json.Marshal(pc); strings.Contains(string(raw), "forecast_kind") {
-		t.Fatalf("forecast_kind survived a round trip: %s", raw)
+	if raw, _ := json.Marshal(pc); !strings.Contains(string(raw), `"forecast_kind":"collision"`) || !strings.Contains(string(raw), `"capture_id":"cap-1"`) {
+		t.Fatalf("typed fields lost in a round trip: %s", raw)
 	}
 
 	// ADMIT today, though the design wants a refusal (SPINE 8.2 admission and

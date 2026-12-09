@@ -130,6 +130,38 @@ type CommitmentPrecommit struct {
 	// claim reads exclude those kinds (objectgraph.ForecastKindList); a precommit
 	// with none is a claim. No producer sets it yet.
 	ForecastKind string `json:"forecast_kind,omitempty"`
+	// The fields below are the typed forecast fields (paper redesign ST2).
+	// All are optional and omitted when empty, so every precommit written
+	// today encodes byte-identically. No producer sets them yet; the node
+	// index and the claim reads are what read them.
+	//
+	// Nodes names the graph nodes the forecast is about. Horizon is its
+	// due horizon (1d, 7d, 30d). Basis is the commitment's tense: history,
+	// nowcast or forecast. MeasureKind is the kind a lesson_effect forecast
+	// claims to improve. SourceID and CaptureID tie a collision to its
+	// source and capture; Binds names the open forecasts it binds to.
+	Nodes       []NodeRef          `json:"nodes,omitempty"`
+	Horizon     string             `json:"horizon,omitempty"`
+	Basis       string             `json:"basis,omitempty"`
+	MeasureKind string             `json:"measure_kind,omitempty"`
+	SourceID    string             `json:"source_id,omitempty"`
+	CaptureID   string             `json:"capture_id,omitempty"`
+	Binds       []CollisionBinding `json:"binds,omitempty"`
+}
+
+// NodeRef names one graph node a forecast is about. ID is bare: a story's
+// doc id, a beat id without its "beat:" prefix, and so on; the node key is
+// "<kind>:<id>".
+type NodeRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+// CollisionBinding is a collision's bind to an open forecast. Conflict is the
+// share of the collision's mass that conflicts with it.
+type CollisionBinding struct {
+	ForecastID string  `json:"forecast_id"`
+	Conflict   float64 `json:"conflict,omitempty"`
 }
 
 // CommitmentResolve is the evidence-bearing result staged by choir.Resolve.
@@ -138,6 +170,14 @@ type CommitmentPrecommit struct {
 type CommitmentResolve struct {
 	Verdict      string   `json:"verdict"`
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// Outcome is the settled bin of the target forecast's distribution, and
+	// TargetForecastKind the forecast kind of the precommit it scores (the
+	// reducer stamps it from the target). Both are optional (paper redesign
+	// ST2, W1). There is no Surprise field: Surprise is computed from
+	// p(outcome) in Scores[i].Probabilities and this outcome. The resolve's
+	// basis rides EvidenceRefs.
+	Outcome            string `json:"outcome,omitempty"`
+	TargetForecastKind string `json:"target_forecast_kind,omitempty"`
 }
 
 // CommitmentDisagreement preserves a scorer's differing verdict separately
