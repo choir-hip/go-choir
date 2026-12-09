@@ -338,9 +338,9 @@ func (c *CircuitBreakingProvider) execute(ctx context.Context, model, thread str
 			// No status code in this message: the runtime reads a "429"
 			// text as a rate limit to wait out, and an open circuit as a
 			// reason to fail over now.
-			return fmt.Errorf("provider %s model %s: circuit open (model unhealthy)", c.inner.Name(), modelLabel(model))
+			return newBreakerOpenError(c.inner.Name(), modelLabel(model), false)
 		}
-		return fmt.Errorf("provider %s: circuit open (upstream unhealthy)", c.inner.Name())
+		return newBreakerOpenError(c.inner.Name(), "", true)
 	}
 	if q, ok := provider.AsQuotaExhausted(err); ok {
 		return c.quotaAnswer(model, q)
@@ -349,6 +349,27 @@ func (c *CircuitBreakingProvider) execute(ctx context.Context, model, thread str
 		return &upstreamRefusalError{err: err, retryAfter: c.refusalRetryAfter(model)}
 	}
 	return err
+}
+
+// breakerOpenError is the breaker's own answer to a call it did not dial: the
+// model's breaker (or, providerWide, the provider's) is open and holds no quota.
+// It is typed so the supply watch reads the breaker's answer by type, not by the
+// words "circuit open" (an upstream error that echoes those words is not one). Its
+// text is the one guests already read.
+type breakerOpenError struct {
+	provider, model string
+	providerWide    bool
+}
+
+func newBreakerOpenError(providerName, model string, providerWide bool) error {
+	return &breakerOpenError{provider: providerName, model: model, providerWide: providerWide}
+}
+
+func (e *breakerOpenError) Error() string {
+	if e.providerWide {
+		return fmt.Sprintf("provider %s: circuit open (upstream unhealthy)", e.provider)
+	}
+	return fmt.Sprintf("provider %s model %s: circuit open (model unhealthy)", e.provider, e.model)
 }
 
 // heldForQuota reports whether model is in a quota recovery episode.

@@ -40,12 +40,14 @@ const (
 	// arrives: two isolated refusals a week apart are not "no success for a week".
 	// A reported sequence is never ended by silence. 24 hours is safe against the
 	// holds: a dead model that is probed at all is probed within one hold of the
-	// last refusal, a hold being at most 6 hours for a failure and any length for a
-	// provider-named quota reset; the probe that follows 15 minutes of sequence
+	// last refusal, a hold being at most 6 hours for a failure (a provider-named
+	// quota reset can be longer than 24 hours, see below); the probe that follows 15 minutes of sequence
 	// writes a DOWN line and the sequence is reported from then on. A probe that
-	// comes after more than a day (a provider's reset days away) restarts the
-	// sequence, and that is right: the quota the hold named has reset, and a model
-	// that still refuses accumulates its own 15 minutes at once.
+	// comes after more than a day (a provider-named reset days away) restarts the
+	// sequence, and it writes no line until that sequence has itself lasted 15
+	// minutes: a model held for longer than a day by its provider's own reset is
+	// NOT reported by this watch until it is probed twice in 15 minutes (residual,
+	// docs/changes/2026-12-09-model-supply-alerts.md).
 	supplyUnreportedExpiry = 24 * time.Hour
 )
 
@@ -83,6 +85,30 @@ type supplyWatch struct {
 	// provider (a fixed set), and when the last line for it was written.
 	uncatalogued     map[string]int
 	uncataloguedLine map[string]time.Time
+	// lineTail is, per catalogued model, the done channel of the newest line
+	// decided and not yet known to be written (see ticket). Bounded by the catalogue.
+	lineTail map[string]chan struct{}
+}
+
+// ticket orders one model's journal lines as its decisions were made. Call it
+// under w.mu, in the same critical section that decides the line; the returned
+// function, called AFTER w.mu is released, waits until every earlier line of the
+// same model is written, writes this one, and lets the next go. It waits only for
+// the writes of this model's own earlier lines (no other model, no w.mu), so a slow
+// journal delays at most the calls that themselves write a line or follow one of
+// this model. Without it a success deciding just after a refusal's DOWN line could
+// write its UP line first, and a healthy model would stay "down" in the sweep.
+func (w *supplyWatch) ticket(key string) func(write func()) {
+	prev := w.lineTail[key]
+	done := make(chan struct{})
+	w.lineTail[key] = done
+	return func(write func()) {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		write()
+	}
 }
 
 // supplyCatalogFromCatalog is every catalogued provider/model: each pool
@@ -128,7 +154,8 @@ func newSupplyWatch(catalog map[string][]string, now func() time.Time, logf func
 	}
 	return &supplyWatch{catalog: catalog, now: now, logf: logf,
 		state: map[string]*supplyState{}, lastSuccess: map[string]time.Time{}, upDone: map[string]bool{},
-		uncatalogued: map[string]int{}, uncataloguedLine: map[string]time.Time{}}
+		uncatalogued: map[string]int{}, uncataloguedLine: map[string]time.Time{},
+		lineTail: map[string]chan struct{}{}}
 }
 
 // defaultSupplyWatch is the one the gateway's breaking providers share, so a
@@ -153,13 +180,36 @@ func supplyRefusal(ctx context.Context, err error) bool {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return false
 	}
+	// Answers the gateway made itself WITHOUT asking the vendor are not the
+	// model's refusal and not its success either. Every such answer that can reach
+	// the watch (the watch sits inside the breaker, at CircuitBreakingProvider.Call
+	// and Stream):
+	//   - the Devin pacing shed (QuotaExhaustedError{Shed:true}): the gateway
+	//     sends a thread to the next pool member for the rest of the hour while
+	//     the quota is not spent. Not a refusal (it would mail "model down" for the
+	//     gateway's own pacing) and not a success (nothing was served): it is
+	//     skipped, and it neither extends, starts, ends nor clears a sequence.
+	//   - the paid budget's refusal: paidSpendProvider wraps the breakers
+	//     (SetPaidSpend), so it never reaches the watch; a test holds that. It
+	//     cannot be told from a quota breaker answer by its fields, so the order
+	//     of the wrappers is what keeps it out.
+	//   - the breaker's open answers (a quota hold, "model unhealthy", "upstream
+	//     unhealthy"): counted on purpose. They are part of an ongoing refusal
+	//     sequence of the same model, which is how a model held for hours is still
+	//     "refusing" when probed once per hold.
+	//   - waits and refusals before the call (a concurrency gate, an image
+	//     decode wait, an image the gateway refused): excluded below.
+	if q, ok := provider.AsQuotaExhausted(err); ok && q.Shed {
+		return false
+	}
 	if provider.IsQuotaExhausted(err) {
 		return true
 	}
-	// The breaker's own answer for an open model breaker that holds no quota
-	// (circuit_breaker.go execute: "... circuit open (model unhealthy)" or the
-	// provider's); a test holds this wording to the real breaker.
-	if strings.Contains(err.Error(), "circuit open") {
+	// The breaker's own typed answer for an open breaker that holds no quota
+	// (circuit_breaker.go breakerOpenError), not its wording: an upstream error
+	// that echoes the words is the upstream's.
+	var open *breakerOpenError
+	if errors.As(err, &open) {
 		return true
 	}
 	return isHardUpstreamError(err) || providerFailureCounts(ctx, err)
@@ -183,10 +233,12 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 		delete(w.state, key)
 		w.lastSuccess[key] = now
 		var up func()
+		var send func(func())
 		first := !w.upDone[key]
 		w.upDone[key] = true
 		if st != nil && (st.wrote || st.tripped) {
 			down, refusals, logf := st.since.UTC().Format(time.RFC3339), st.refusals, w.logf
+			send = w.ticket(key)
 			up = func() {
 				// The only end of a sequence the sweep believes: a success seen.
 				logf("gateway: SUPPLY-MODEL-UP provider=%s model=%s down_since=%s refusals=%d",
@@ -199,13 +251,14 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 			// the sweep ignores an UP for a model it holds no incident for. One per
 			// catalogued model per start.
 			logf := w.logf
+			send = w.ticket(key)
 			up = func() {
 				logf("gateway: SUPPLY-MODEL-UP provider=%s model=%s down_since=- refusals=0", prov, strings.TrimSpace(model))
 			}
 		}
 		w.mu.Unlock()
 		if up != nil {
-			up()
+			send(up)
 		}
 		return
 	}
@@ -224,6 +277,7 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 	st.lastRefusal = now
 	st.refusals++
 	var line func()
+	var send func(func())
 	if now.Sub(st.since) >= supplyDownAfter && (st.lastLine.IsZero() || now.Sub(st.lastLine) >= supplyDownEvery) {
 		st.lastLine = now
 		st.wrote = true
@@ -237,6 +291,7 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 		}
 		since, refusals, logf := st.since.UTC().Format(time.RFC3339), st.refusals, w.logf
 		minutes := int(now.Sub(st.since) / time.Minute)
+		send = w.ticket(key)
 		line = func() {
 			// One structured line, the fixed prefix first and only
 			// catalogue-derived fields after it (the sweep's DOWN_PATTERN reads
@@ -247,7 +302,7 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 	}
 	w.mu.Unlock()
 	if line != nil {
-		line()
+		send(line)
 	}
 }
 
@@ -269,8 +324,11 @@ func (w *supplyWatch) trip(prov, model string, trips int) {
 			w.state[key] = st
 		}
 		st.tripped = true
+		send := w.ticket(key)
 		w.mu.Unlock()
-		w.logf("gateway: SUPPLY-BREAKER-TRIP provider=%s model=%s trip=%d", prov, strings.TrimSpace(model), trips)
+		send(func() {
+			w.logf("gateway: SUPPLY-BREAKER-TRIP provider=%s model=%s trip=%d", prov, strings.TrimSpace(model), trips)
+		})
 		return
 	}
 	w.mu.Lock()

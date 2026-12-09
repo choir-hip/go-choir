@@ -89,7 +89,7 @@ func newTestWatch(c *watchClock) (*supplyWatch, *[]string) {
 
 var quota403 = &provider.QuotaExhaustedError{Provider: "devin", Model: "swe-2-flash", Status: "403 permission_denied"}
 
-func TestSupplyWatchLeadDownFiresAfterFifteenMinutes(t *testing.T) {
+func TestSupplyWatchModelDownFiresAfterFifteenMinutes(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)}
 	w, lines := newTestWatch(c)
 	w.observe("devin", "swe-2-flash", context.Background(), nil)
@@ -288,8 +288,10 @@ func TestSupplyWatchWatchesAFallbackToo(t *testing.T) {
 	}
 }
 
-// G7: a deadline that expires with the provider's quota error is a refusal (the
-// breaker counts it too); a cancelled caller is not.
+// G7 (the cancelled-caller half; the image-refused-before-the-call half is held by
+// providerFailureCounts's own tests): a caller whose deadline already expired and
+// whose call got the provider's quota error is a refusal (the breaker counts a
+// deadline overrun too); a cancelled caller is not.
 func TestSupplyWatchDeadlineCountsCancelDoesNot(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
 	w, lines := newTestWatch(c)
@@ -353,8 +355,9 @@ func TestSupplyWatchCountsAHardFailureBreakersOwnAnswer(t *testing.T) {
 	}
 }
 
-// G11: the quota arm, the hard arm (below) and the ordinary narrowing each
-// write the structured trip line; the concurrency arm has its own test.
+// G11: this table covers the quota arm and the ordinary narrowing ("soft", a 503);
+// the hard arm is TestSupplyWatchCountsAHardFailureBreakersOwnAnswer and the
+// concurrency arm has its own test.
 func TestSupplyWatchWritesATripLineFromTheQuotaHardAndOrdinaryArms(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
 	cases := map[string]error{
@@ -876,5 +879,170 @@ func TestSpendLineListsEveryCappedProviderEvenAtZero(t *testing.T) {
 	}
 	if strings.Contains(got, "synthetic") {
 		t.Fatalf("an uncapped provider with no spend is listed: %s", got)
+	}
+}
+
+// Round six (review of the whole tree, finding 1 and 4, 2).
+//
+//  H1 the gateway's own Devin pacing answer (QuotaExhaustedError{Shed:true}, built
+//     before any vendor call) is counted as the model refusing: a shed answer for 16
+//     minutes writes SUPPLY-MODEL-DOWN, and the sweep mails "model down" for pacing.
+//  H2 a shed answer counts as a success (it must end nothing and open nothing), or
+//     extends or clears a REAL refusal sequence.
+//  H3 the paid budget's refusal (an answer the gateway makes without asking the vendor)
+//     reaches the watch: it sits OUTSIDE the breaker (paidSpendProvider wraps the
+//     breakers), so a capped provider's own refusal never counts; held by a test.
+//  H4 the text "circuit open" inside an upstream error counts as the breaker's own
+//     open answer; only the breaker's typed error does.
+//  H5 a model's lines reach the journal in another order than the decisions: a success
+//     that decides after a refusal's DOWN line logs its UP line first.
+
+func TestSupplyWatchPacingShedIsNeitherARefusalNorASuccess(t *testing.T) {
+	clock := &fakeClock{now: pacerT0.Add(5 * time.Minute)}
+	var lines []string
+	w := newSupplyWatch(supplyCatalogFromCatalog(), clock.Now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+	stub := &devinStub{input: 100_000}
+	cbp := NewCircuitBreakingProvider(stub, health.BreakerConfig{FailureThreshold: 5, OpenTimeout: 30 * time.Second, Now: clock.Now})
+	cbp.supply = w
+	// Past the reserve line: every sheddable call is answered by the gateway.
+	cbp.pacer.record(int(devinCeilingStart), true)
+	shed := 0
+	for i := 0; i < 18; i++ {
+		_, err := cbp.Call(context.Background(), provider.LLMRequest{Model: "swe-2-flash", CacheKey: fmt.Sprintf("thread-%03d", i)})
+		if q, ok := provider.AsQuotaExhausted(err); ok && q.Shed {
+			shed++
+		}
+		clock.Advance(time.Minute)
+	}
+	if shed != 18 {
+		t.Fatalf("shed %d of 18 calls; the test needs the pacer to answer them all", shed)
+	}
+	if stub.calls != 0 {
+		t.Fatalf("the vendor was called %d times; a shed answer is the gateway's own", stub.calls)
+	}
+	for _, l := range lines {
+		if strings.Contains(l, "SUPPLY-") {
+			t.Errorf("the gateway's own pacing wrote a supply line: %s", l)
+		}
+	}
+	if st := w.state["devin/swe-2-flash"]; st != nil {
+		t.Errorf("a shed answer opened a sequence: %+v", st)
+	}
+	if w.upDone["devin/swe-2-flash"] {
+		t.Errorf("a shed answer was counted as the model's first success")
+	}
+}
+
+func TestSupplyWatchShedDoesNotTouchARealSequence(t *testing.T) {
+	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
+	w, lines := newTestWatch(c)
+	shed := &provider.QuotaExhaustedError{Provider: "devin", Model: "swe-2-flash", Shed: true, RetryAt: c.t.Add(time.Minute), RetryAtEstimated: true}
+	w.observe("devin", "swe-2-flash", context.Background(), quota403) // a real refusal at 01:00
+	c.t = c.t.Add(16 * time.Minute)
+	w.observe("devin", "swe-2-flash", context.Background(), shed) // 01:16, pacing: not a refusal, so no line
+	if len(*lines) != 0 {
+		t.Fatalf("a shed answer 16 minutes into a sequence wrote a line: %v", *lines)
+	}
+	w.observe("devin", "swe-2-flash", context.Background(), quota403) // the next real refusal: the sequence is intact
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], "SUPPLY-MODEL-DOWN") || !strings.Contains((*lines)[0], "refusals=2") {
+		t.Fatalf("a shed answer in the middle changed the sequence: %v", *lines)
+	}
+	c.t = c.t.Add(time.Minute)
+	w.observe("devin", "swe-2-flash", context.Background(), shed)
+	if len(*lines) != 1 {
+		t.Fatalf("a shed answer after a DOWN line was counted as a success or a refusal: %v", *lines)
+	}
+}
+
+func TestSupplyWatchPaidBudgetRefusalNeverReachesTheWatch(t *testing.T) {
+	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
+	var lines []string
+	w := newSupplyWatch(supplyCatalogFromCatalog(), c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+	inner := &scriptedProvider{name: "bedrock"}
+	cbp := NewCircuitBreakingProvider(inner, health.BreakerConfig{Now: c.now})
+	cbp.supply = w
+	spend := NewPaidSpend("", map[string]float64{"bedrock": 1}, c.now)
+	spend.Record("bedrock", "vm-a", "us.anthropic.claude-haiku-5-5-20260101-v1:0", provider.Usage{InputTokens: 10_000_000})
+	// The ledger wraps the breaker (SetPaidSpend: "after the circuit breakers are registered").
+	capped := &paidSpendProvider{inner: cbp, spend: spend}
+	for i := 0; i < 20; i++ {
+		_, err := capped.Call(context.Background(), provider.LLMRequest{Model: "us.anthropic.claude-haiku-5-5"})
+		if !provider.IsQuotaExhausted(err) {
+			t.Fatalf("call %d: want the budget's quota refusal, got %v", i, err)
+		}
+		c.t = c.t.Add(time.Minute)
+	}
+	if inner.n != 0 {
+		t.Fatalf("the vendor was called %d times through a spent budget", inner.n)
+	}
+	if len(lines) != 0 || len(w.state) != 0 || len(w.upDone) != 0 {
+		t.Fatalf("the budget's own refusal reached the watch: lines=%v state=%v", lines, w.state)
+	}
+}
+
+func TestSupplyRefusalIsTheBreakersTypedAnswerNotItsWording(t *testing.T) {
+	ctx := context.Background()
+	// An upstream error that merely contains the words (a guest's text echoed) is no refusal.
+	echoed := errors.New("opencode-go: status 400 bad request: the prompt said circuit open")
+	if supplyRefusal(ctx, echoed) {
+		t.Errorf("an upstream error with the words 'circuit open' counted as a refusal")
+	}
+	// The breaker's own answers, built the way execute builds them, are.
+	for _, e := range []error{
+		newBreakerOpenError("bedrock", "us.anthropic.claude-haiku-5-5", false),
+		newBreakerOpenError("bedrock", "", true),
+		fmt.Errorf("wrapped: %w", newBreakerOpenError("bedrock", "x", false)),
+	} {
+		if !supplyRefusal(ctx, e) {
+			t.Errorf("the breaker's own open answer %q is not counted", e)
+		}
+	}
+	// Same text as before, for the guest that reads it.
+	if got := newBreakerOpenError("bedrock", "m", false).Error(); got != "provider bedrock model m: circuit open (model unhealthy)" {
+		t.Errorf("model wording changed: %q", got)
+	}
+	if got := newBreakerOpenError("bedrock", "", true).Error(); got != "provider bedrock: circuit open (upstream unhealthy)" {
+		t.Errorf("provider wording changed: %q", got)
+	}
+}
+
+// H5: the journal order of one model's lines is the order of the decisions.
+func TestSupplyWatchLinesReachTheJournalInDecisionOrder(t *testing.T) {
+	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
+	var mu sync.Mutex
+	var order []string
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w := newSupplyWatch(map[string][]string{"devin/swe-2-flash": {"default:lead"}}, c.now, func(f string, a ...any) {
+		l := fmt.Sprintf(f, a...)
+		if strings.Contains(l, "SUPPLY-MODEL-DOWN") {
+			once.Do(func() { close(entered) })
+			<-release // a journal that is slow to take the line
+		}
+		mu.Lock()
+		order = append(order, l)
+		mu.Unlock()
+	})
+	w.upDone["devin/swe-2-flash"] = true
+	for i := 0; i < 15; i++ {
+		w.observe("devin", "swe-2-flash", context.Background(), quota403)
+		c.t = c.t.Add(time.Minute)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); w.observe("devin", "swe-2-flash", context.Background(), quota403) }() // decides DOWN, then blocks writing
+	<-entered
+	upDone := make(chan struct{})
+	go func() { defer wg.Done(); w.observe("devin", "swe-2-flash", context.Background(), nil); close(upDone) }() // decides UP after it
+	select {
+	case <-upDone: // the buggy order: the UP is written while the DOWN is still on its way
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 2 || !strings.Contains(order[0], "SUPPLY-MODEL-DOWN") || !strings.Contains(order[1], "SUPPLY-MODEL-UP") {
+		t.Fatalf("the journal holds %v; the DOWN decided first and must be written first", order)
 	}
 }
