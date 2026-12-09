@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,11 +46,21 @@ type answeringBuilder struct {
 	restricted atomic.Bool
 	plain403   atomic.Bool
 	silent     atomic.Bool
+	custom     atomic.Pointer[customAnswer]
 	submits    atomic.Int32
 	statuses   atomic.Int32
 }
 
+// customAnswer is one reply the placement gives to the probe.
+type customAnswer struct {
+	status int
+	err    error
+}
+
 func (b *answeringBuilder) answer() (int, error, bool) {
+	if c := b.custom.Load(); c != nil {
+		return c.status, c.err, true
+	}
 	switch {
 	case b.silent.Load():
 		return 0, errors.New("computer event client: dial: connection refused"), true
@@ -206,5 +217,119 @@ func TestAChangedRelayAnswerLetsSelfDevelopmentResume(t *testing.T) {
 	builder.restricted.Store(true)
 	if err := f.rt.selfDevelopmentProposalAuthorized(ctx); err != nil {
 		t.Fatalf("a cleared record refused before any refusal was learned: %v", err)
+	}
+}
+
+// Only a real answer from a host build service lifts the refusal: a 2xx, a 404
+// (job not found) or a 503 that names host_builder_unconfigured. A relay 5xx, a
+// 429, a plain 403, a timeout or a transport error keep it.
+func TestOnlyARealHostAnswerLiftsThePlacementRefusal(t *testing.T) {
+	f, builder := placementFixture(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		status int
+		err    error
+		lifts  bool
+	}{
+		{"2xx", http.StatusOK, nil, true},
+		{"404 job not found", http.StatusNotFound, errors.New("computer event client: corpusd returned 404: host build job not found"), true},
+		{"503 host_builder_unconfigured", http.StatusServiceUnavailable, errors.New("computer event client: corpusd returned 503: host_builder_unconfigured: this host has no build service configured"), true},
+		{"503 from the relay or a proxy", http.StatusServiceUnavailable, errors.New("computer event client: corpusd returned 503: relay_busy"), false},
+		{"502", http.StatusBadGateway, errors.New("computer event client: corpusd returned 502: Bad Gateway"), false},
+		{"500", http.StatusInternalServerError, errors.New("computer event client: corpusd returned 500: boom"), false},
+		{"429", http.StatusTooManyRequests, errors.New("computer event client: corpusd returned 429: computer_busy"), false},
+		{"plain 403", http.StatusForbidden, errors.New("computer event client: corpusd returned 403: forbidden"), false},
+		{"typed 403", http.StatusForbidden, fmt.Errorf("403: %w", computerevent.ErrServiceRestricted), false},
+		{"timeout", 0, context.DeadlineExceeded, false},
+		{"transport error", 0, errors.New("dial tcp: connection refused"), false},
+	} {
+		f.rt.recordPlacementRefusal()
+		builder.custom.Store(&customAnswer{status: tc.status, err: tc.err})
+		err := f.rt.selfDevelopmentProposalAuthorized(ctx)
+		recorded := f.rt.placementRefusalRecorded()
+		if tc.lifts && (err != nil || recorded) {
+			t.Errorf("%s: the refusal stood (err %v, recorded %v)", tc.name, err, recorded)
+		}
+		if !tc.lifts && (err == nil || !recorded) {
+			t.Errorf("%s: the refusal was lifted (err %v, recorded %v)", tc.name, err, recorded)
+		}
+	}
+}
+
+// The prompt builder only reads: it never asks the relay and never deletes the
+// record. Probing stays on the work-start paths.
+func TestAdvertisingAProposalNeverProbesOrDeletes(t *testing.T) {
+	f, builder := placementFixture(t)
+	ctx := context.Background()
+	f.rt.recordPlacementRefusal()
+	builder.custom.Store(&customAnswer{status: http.StatusNotFound, err: errors.New("404 job not found")}) // the relay now serves the route
+	before := builder.statuses.Load()
+	if f.rt.selfDevelopmentProposalAdvertised(ctx) {
+		t.Fatal("a recorded refusal was advertised as a possible proposal")
+	}
+	if builder.statuses.Load() != before || !f.rt.placementRefusalRecorded() {
+		t.Fatal("the read-only check probed or deleted")
+	}
+	// The work-start path does probe, and clears.
+	if err := f.rt.selfDevelopmentProposalAuthorized(ctx); err != nil || f.rt.placementRefusalRecorded() {
+		t.Fatalf("the work-start path did not clear on a served route: %v", err)
+	}
+	if !f.rt.selfDevelopmentProposalAdvertised(ctx) {
+		t.Fatal("no record, yet a proposal is not advertised")
+	}
+}
+
+// The record is written whole or not at all: no temp file is left behind.
+func TestPlacementRefusalRecordIsWrittenAtomically(t *testing.T) {
+	f, _ := placementFixture(t)
+	f.rt.recordPlacementRefusal()
+	entries, err := os.ReadDir(f.rt.selfdevUpdaterRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "placement-refusal") && e.Name() != placementRefusalFile {
+			t.Fatalf("a temp file was left: %s", e.Name())
+		}
+	}
+	raw, err := os.ReadFile(f.rt.placementRefusalPath())
+	if err != nil || !strings.Contains(string(raw), "self-development cannot build on this placement") {
+		t.Fatalf("record = %q %v", raw, err)
+	}
+}
+
+// The stopgap cannot outlive the fix: when the relay starts serving the host
+// build route, the next work start probes, clears the record and goes on to a
+// real host build submit. No operator act, no restart.
+func TestPlacementRefusalClearsItselfWhenTheRelayServesTheRoute(t *testing.T) {
+	f, builder := placementFixture(t)
+	ctx := context.Background()
+	builder.restricted.Store(true)
+	f.deploy(t, 35, "platform line 35")
+	f.fire(t) // learns the refusal from a real attempt
+	b3 := f.deploy(t, 36, "platform line 36")
+	if out := f.fire(t); out.Minted != "" || !f.rt.placementRefusalRecorded() {
+		t.Fatalf("not blocked before the route is served: %+v", out)
+	}
+	submits := builder.submits.Load()
+
+	// R13: the relay now serves the route. The same probe reaches the host,
+	// which answers 404 for the job that cannot exist (the inner builder).
+	builder.restricted.Store(false)
+	f.fire(t) // the next work start
+	if f.rt.placementRefusalRecorded() {
+		t.Fatal("the record outlived the fix")
+	}
+	op, found := f.cleanOp(t, b3)
+	if !found {
+		t.Fatal("no clean rebase started after the route was served")
+	}
+	f.waitForState(t, op.OperationID, selfdev.StateApplied)
+	if builder.submits.Load() <= submits {
+		t.Fatal("work resumed without a host build submit")
+	}
+	if err := f.rt.selfDevelopmentProposalAuthorized(ctx); err != nil {
+		t.Fatalf("a new candidate is still refused: %v", err)
 	}
 }

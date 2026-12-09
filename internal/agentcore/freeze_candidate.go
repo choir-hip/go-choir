@@ -125,6 +125,20 @@ func advanceFreezeCandidate(ctx context.Context, operations *selfdev.Store, oper
 // not self-develop whatever its mode (owner ruling 2026-11-06); a computer
 // with no mode row is apply.
 func (rt *Runtime) selfDevelopmentProposalAuthorized(ctx context.Context) error {
+	if err := rt.selfDevelopmentModeAuthorizes(ctx); err != nil {
+		return err
+	}
+	// A correctness refusal: a placement the host build is closed to cannot
+	// finish a candidate, so none is opened (self_development_placement.go).
+	if msg, refused := rt.placementRefusal(ctx); refused {
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// selfDevelopmentModeAuthorizes is the mode half of the check, with no
+// placement question.
+func (rt *Runtime) selfDevelopmentModeAuthorizes(ctx context.Context) error {
 	if rt == nil || rt.selfdevControl == nil {
 		return fmt.Errorf("self-development mode authority unavailable")
 	}
@@ -138,10 +152,16 @@ func (rt *Runtime) selfDevelopmentProposalAuthorized(ctx context.Context) error 
 	if canonical := platform.CanonicalSelfDevelopmentMode(mode.Mode); canonical != platform.SelfDevelopmentModeApply {
 		return fmt.Errorf("mode is %q", canonical)
 	}
-	// A correctness refusal: a placement the host build is closed to cannot
-	// finish a candidate, so none is opened (self_development_placement.go).
-	if msg, refused := rt.placementRefusal(ctx); refused {
-		return errors.New(msg)
-	}
 	return nil
+}
+
+// selfDevelopmentProposalAdvertised is the read-only form of
+// selfDevelopmentProposalAuthorized for the prompt builder: it reads the mode
+// and the recorded placement refusal, never probes the relay and never deletes
+// the record. Probing stays on the work-start paths.
+func (rt *Runtime) selfDevelopmentProposalAdvertised(ctx context.Context) bool {
+	if rt.placementRefusalRecorded() {
+		return false
+	}
+	return rt.selfDevelopmentModeAuthorizes(ctx) == nil
 }

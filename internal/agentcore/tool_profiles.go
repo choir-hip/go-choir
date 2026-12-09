@@ -241,7 +241,7 @@ func (rt *Runtime) systemPromptForRun(rec *types.RunRecord) (string, error) {
 		}
 		canProposeChange := !hasSelfDevelopmentOperation && rt != nil && rt.selfdevOperations != nil &&
 			metadataStringValue(rec.Metadata, "assignment_kind") != string(types.EngineeringAssignmentVerification) &&
-			rt.selfDevelopmentProposalAuthorized(context.Background()) == nil
+			rt.selfDevelopmentProposalAdvertised(context.Background())
 		b.WriteString(runtimeprompts.RLMEngineeringOverlay(runtimeprompts.RLMEngineeringOverlayOptions{
 			HasSelfDevelopmentOperation: hasSelfDevelopmentOperation,
 			CanProposeChange:            canProposeChange,
