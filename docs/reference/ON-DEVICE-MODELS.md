@@ -777,3 +777,36 @@ latency, RTF, WER where applicable, total PSS/native high-water, available
 memory, thermal state and battery delta on fixed fixtures. The existing
 `docs/evidence/model-bench-2026-11-22/` is the starting ASR dataset, not proof
 for these additional jobs.
+
+## 15. A tuned model and per-user adapters on the phone (researched 2026-12-08, nothing run)
+
+For the post-training program
+([report](../research/posttraining-2026-12-08/README.md)). Every row with
+its source is in
+[appendix C](../research/posttraining-2026-12-08/appendix-c-on-device.md);
+nothing below was measured by us.
+
+- The app's llama.cpp pins (b12259 on iPhone, b12497 on Android) already
+  hold the calls for a run-time LoRA adapter (`llama_adapter_lora_init`,
+  `llama_set_adapters_lora`) and for grammar-constrained output
+  (`llama_sampler_init_grammar`); the wrappers call neither, and Android's
+  required-symbol list omits them (**verified** by reading the pinned
+  header and our wrappers).
+- An adapter is applied unmerged beside the 4-bit base, so one base serves
+  every user; a rank-16 adapter is about 12 to 62 MB (**estimate**, from
+  each model's layer sizes). The adapter is a GGUF file converted from the
+  PEFT format; whether the converter handles Qwen3.5's gated-delta-net
+  layers is **unverified**.
+- Candidates for a 2 GB budget, all Apache-2.0: Qwen3.5-2B (1,281 MB at
+  Q4_K_M), MiniCPM5-2B (1,561 MB), Gemma 4 E2B (quantisation-aware build).
+  Qwen3.5-4B (2,477 to 2,741 MB) is the only one a hosted tuner we read
+  trains and is over the budget. LFM3's licence bars commercial use above
+  $10M annual revenue.
+- Apple's Foundation Models adapters are not a route: Apple staff, June
+  2026, "we're no longer supporting adapters as of OS 27"; no adapter call
+  was found in Core AI.
+- No published measurement exists of an adapter trained at full precision
+  and applied to a 4-bit base. Train and evaluate against the file that
+  ships.
+- The benchmark that would settle the choice is proposed in appendix C
+  section 8. It needs downloads and device builds, so it is the lead's.
