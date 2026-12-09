@@ -98,10 +98,8 @@ def check(name, ok, detail=""):
     if not ok: fail.append(name)
 
 HOME_ONLY = sorted([
-    # PostgreSQL itself (postgresql, postgresql-setup, go-choir-postgresql-roles) is no longer home-only: a site
-    # runs the standby of home's database (nix/choir-site-pg-replication.nix, station P1; the standby cases are
-    # scripts/test-pg-replication-eval.py).
-    "searx", "searx-init", "go-choir-embedder", "go-choir-embedder-query",
+    "searx", "searx-init", "postgresql", "postgresql-setup",
+    "go-choir-postgresql-roles", "go-choir-embedder", "go-choir-embedder-query",
     "go-choir-auth", "go-choir-proxy", "go-choir-maild", "go-choir-corpusd",
     "go-choir-gateway", "go-choir-checkpointd", "go-choir-front-importance",
     "go-choir-goproxy", "go-choir-pkgmirror", "go-choir-digest",

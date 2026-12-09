@@ -4,8 +4,11 @@
 #
 # Imported by nix/choir-site.nix, the one file both servers import (Node A's private configuration imports
 # only choir-site.nix, choir-site-pins.nix and choir-site-seam.nix). It has no option: which half a host gets
-# is the site's own role, choirSite.isHome. A home is the primary, a site is the standby. It does nothing on
-# a host that does not import the seam (options ? choirSeam), because the seam owns the tunnel.
+# is its role: a home is the primary (mkDefault); a site is the standby only when its host imports nix/postgresql.nix and sets
+# choirSeam.databasePeer.role = "standby" (Node A's private configuration). It does nothing on
+# a host that does not import the seam (options ? choirSeam), because the seam owns the tunnel, nor on a host that
+# runs no PostgreSQL (services.postgresql.enable is false: a site that is not a standby, or does not import
+# nix/postgresql.nix). A site is the standby when its host sets choirSeam.databasePeer.role = "standby".
 #
 # Both roles: pgBackRest on the system path; `choir-pgbackrest` (the wrapper that names the config and the
 # stanza); a unit that renders the pgBackRest config into /run from the B1 secrets before PostgreSQL (the
@@ -150,11 +153,16 @@ let
   };
 in
 {
-  imports = [ ./postgresql.nix ];
-
-  config = lib.mkIf (options ? choirSeam) (lib.mkMerge [
+  config = lib.mkMerge [
+    # The role default is its own piece, under the role's own condition: the seam derives choirPostgres.onSite
+    # from the role, so the condition of everything else (which reads the server's enable, set from onSite) must
+    # not guard the definition of the role (infinite recursion). Only a home is given a role: a site is a
+    # standby when its host says so (choirSeam.databasePeer.role = "standby" and nix/postgresql.nix imported).
+    (lib.mkIf (options ? choirSeam && isHome) {
+      choirSeam.databasePeer.role = lib.mkDefault "primary";
+    })
+    (lib.mkIf (options ? choirSeam && config.services.postgresql.enable) (lib.mkMerge [
     {
-      choirSeam.databasePeer.role = lib.mkDefault (if isHome then "primary" else "standby");
       environment.systemPackages = [ pkgs.pgbackrest pgb drill ];
       # Both roles: archive_mode on archives only while the server is NOT in recovery, so the standby archives nothing
       # until it is promoted, and then straight away into the same stanza (one cluster, one system id). wal_log_hints
@@ -308,5 +316,6 @@ in
       }
       (checkUnits "standby" "${dataDir}/standby.signal")
     ]))
-  ]);
+  ]))
+  ];
 }

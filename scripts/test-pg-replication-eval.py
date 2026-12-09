@@ -2,7 +2,8 @@
 # Station P1 of docs/definitions/choir-durable-hosts-2026-12-08.md: the PostgreSQL standby on a site and the
 # WAL archive on a home (nix/choir-site-pg-replication.nix). Evaluates Node B (go-choir-b, the real
 # configuration, a home) and a stand-in for Node A (Node A's own configuration is private; the stand-in
-# imports exactly what it imports from go-choir, nix/choir-site.nix and nix/choir-site-seam.nix), the
+# imports exactly what it imports from go-choir, nix/choir-site.nix and nix/choir-site-seam.nix, and nix/postgresql.nix
+# with the standby role set as a site's host must set it: a site with no role or no such import has no database), the
 # stand-in as a home and as a site. Evaluation only; nothing is built or run.
 #
 #   python3 -I scripts/test-pg-replication-eval.py
@@ -79,10 +80,11 @@ def stand(is_home):
   sys = lib.nixosSystem {{
     system = "x86_64-linux";
     specialArgs = {{ inherit (args) goChoirPackages choirGo; guestImage = null; guestImageLayered = null; }};
-    modules = [ ROOT/nix/choir-site.nix ROOT/nix/choir-site-seam.nix ({{ lib, ... }}: {{
+    modules = [ ROOT/nix/choir-site.nix ROOT/nix/choir-site-seam.nix ROOT/nix/postgresql.nix ({{ lib, ... }}: {{
       boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = {{ device = "none"; fsType = "tmpfs"; }};
       system.stateVersion = "25.11";
       choirSite = {{ isHome = {"true" if is_home else "false"}; {site} }};
+      {"" if is_home else 'choirSeam.databasePeer.role = "standby";'}
     }}) ];
   }};
   c = sys.config;
