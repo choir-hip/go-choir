@@ -241,7 +241,8 @@ func LoadConfigFromEnv() ManagerConfig {
 //	VMCTL_JAILER_UID_BASE/_COUNT    per-VM uid range (900000 + 4096)
 //	VMCTL_JAILER_CGROUP_PARENT      VMs' parent cgroup, outside vmctl's unit (required)
 //	VMCTL_JAILER_PIDS_MAX           pids.max per VM (default 128; 0 omits)
-//	VMCTL_JAILER_CPU_WEIGHT         cpu.weight per VM (default 100; 0 omits)
+//	VMCTL_JAILER_CPU_WEIGHT         cpu.weight per VM (default 100; 0 omits; a service gets at most
+//	                                ServiceJailerCPUWeight, 25)
 //	VMCTL_JAILER_IO_WEIGHT          io.weight per VM (default 100; 0 omits)
 //	VMCTL_JAILER_IO_WRITE_MIBPS     io.max wbps per VM on the state disk, MiB/s
 //	                                (default 400; 0 omits)
