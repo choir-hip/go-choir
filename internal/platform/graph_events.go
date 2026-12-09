@@ -46,7 +46,6 @@ const (
 	graphHeadlineRunes  = 300
 	graphClockSkew      = 5 * time.Minute
 	graphBodyMax        = 1 << 20
-	graphGetChunk       = 1000
 
 	// graphCorroborationUnavailable is step 1b's answer for the count and for
 	// each event's corroboration; step 1c replaces it with the number.

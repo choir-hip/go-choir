@@ -349,3 +349,37 @@ func TestNeighboursWithoutScopeAnswerIsExactlyTheOldFields(t *testing.T) {
 		t.Fatalf("%+v", old.Neighbours)
 	}
 }
+
+// T2 (kind and owner arms): a row at a graph event's id whose kind or owner
+// column disagrees with its id (hand-made: InsertObjectIfAbsent does not
+// check the id against them) is not a target. Mutations: drop
+// `target.ObjectKind != ogKindEventProjection` or `target.OwnerID != owner`
+// in exportOneMembership.
+func TestMembershipToARowOfTheWrongKindOrOwnerIsUnknown(t *testing.T) {
+	for name, mutate := range map[string]func(*objectgraph.Object){
+		"wrong kind":  func(o *objectgraph.Object) { o.ObjectKind = "choir.event_claim" },
+		"wrong owner": func(o *objectgraph.Object) { o.OwnerID = "o2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraphFix(t)
+			k := g.cap(t, "o1", "c1", "k", "Member")
+			e := ev("c1", g.cap(t, "o1", "c1", "open", "Opener"))
+			obj := objectgraph.Object{CanonicalID: evObj(t, "o1", e.EventID), ObjectKind: "choir.event_projection", OwnerID: "o1",
+				Metadata:  json.RawMessage(`{"event_id":"` + e.EventID + `"}`),
+				CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+			mutate(&obj)
+			obj.ContentHash = objectgraph.ContentHash(obj.ObjectKind, nil, obj.Metadata)
+			if _, err := g.og.InsertObjectIfAbsent(corpusdWriter(context.Background()), obj); err != nil {
+				t.Fatal(err)
+			}
+			_, mo := outcomes(g.export(t, guestC1, req("o1", "c1", nil, mem(k, e.EventID))))
+			want(t, name, mo, "unknown_event")
+			if _, err := g.og.GetObject(context.Background(), claimObj(t, "o1", k)); err == nil {
+				t.Fatal("a claim was written for an unknown target")
+			}
+			if _, _, edges := g.rows(t); edges != 0 {
+				t.Fatalf("%d edges", edges)
+			}
+		})
+	}
+}
