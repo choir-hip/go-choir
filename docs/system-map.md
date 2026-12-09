@@ -309,15 +309,17 @@ Entities: 78 export lines in 3.6 h, a hand read found 29% not entities and
 were 144 publishes of 70 stories and 173 holds, about 84 of them for fewer
 than 2 outlets [4]. Intake: 63 of 121 flushes held one capture [4].
 
-Attribution of a capture to its source and publisher (G2a, built in lane
-g2a-step2, not landed): a new capture writes a resolution object (what the host
+Attribution of a capture to its source and publisher (G2a, landed in main
+7a04185c2 on 2026-12-09; proved on the drill account at 15:04Z, not yet on the
+paper's own captures): a new capture writes a resolution object (what the host
 computed from the guest's address and source id), source and publisher nodes
 per owner, and the edges `relayed_by` and `published_by`; the write can never
 fail or slow the capture. A capture written before it, or one whose attribution
 write failed, reads "not attributed", which is not "unknown" (an address with no
 key). Nothing here counts toward any score.
 
-Event identity on the host (G1 step 1b, lane `g1-step1b`, not landed): corpusd
+Event identity on the host (G1 step 1b, landed in main 7a04185c2 on 2026-12-09,
+unproved on staging): corpusd
 has the export and read routes `/internal/platform/graph-events` and
 `.../read`, the kinds `choir.event_projection` and `choir.event_claim`, and the
 owner scope of the neighbours route. No guest sends to them yet (step 2), so
