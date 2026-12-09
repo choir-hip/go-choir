@@ -120,6 +120,7 @@ func (p *OpenRouterProvider) call(ctx context.Context, req LLMRequest, onChunk f
 	if err != nil {
 		return nil, fmt.Errorf("openrouter: http call: %w", err)
 	}
+	logRateLimitHeaders("openrouter", modelID, resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		reason := logRejectedRequest("openrouter", resp)

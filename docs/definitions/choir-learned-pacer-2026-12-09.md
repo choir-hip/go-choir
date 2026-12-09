@@ -29,13 +29,13 @@ value:
   better_means: fewer refused calls into limits the gateway has already met, and no owner mail for them, with no number written by a person.
   goodharting_would_be: fewer trips because limits became caps on our own calls; a model held when the provider would have served it (Muse); a limit learned from a 403.
 boundaries:
-  mutation_class: slice 1 yellow; slice 2 red (gateway breakers, provider calls, quota answers), designed later
+  mutation_class: slice 1 red (a hook on the provider call paths and the Devin stream frame; it changes no outcome); slice 2 red (gateway breakers, provider calls, quota answers), designed later
   must_preserve: 'the breaker for faults; the typed QuotaExhaustedError answer and the guest ledger; no switch; no cap, bucket, spacing or quota on our own calls.'
 now:
   status: working
-  slice: 'design for review (S0)'
-  belief: 'revision 3: two reviews blocked the whole-design scope; slice 1 is specified for review, slice 2 is a list of requirements only'
-  next_action: 'one seat reviews the slice-1 spec (yellow); slice 1 is built and deployed; slice 2 is written once a day of evidence is read, then gets two seats'
+  slice: 'slice 1 built in lane k7-pacer-station, in review; slice 2 not designed'
+  belief: 'slice 1 is built (internal/provider/ratelimit_log.go) to this spec and the review notes; slice 2 is a list of requirements only'
+  next_action: 'two code seats review slice 1; it lands and deploys; slice 2 is written once a day of evidence is read, then gets two seats'
 ---
 
 # The learned backoff: slice 1 now, slice 2 after evidence (2026-12-09)
@@ -55,13 +55,13 @@ them visible. Candidate station; adding it to
 [the record](../problems/gateway-does-not-learn-provider-limits-2026-12-09.md).
 Code at c28cbad4c.
 
-## Slice 1: log the rate-limit headers (yellow, one seat, no behaviour change)
+## Slice 1: log the rate-limit headers (red: provider paths and a stream frame; no behaviour change)
 
 **What.** One line per provider, catalogued model, exact status and distinct
 header values, from every model-call response in `internal/provider`, through
 two new functions beside `logRejectedRequest` (`rejected_request.go`):
 `logRateLimitHeaders(provider, model string, status int, h http.Header)` and
-`logRateLimitFrame(provider, model string, md map[string][]string)` (an
+`logRateLimitFrame(provider, model string, status int, md map[string][]string)` (an
 end-stream frame, which rides a 200). Line shape, one `key=value` token per
 field, only the fields present: `provider: ratelimit provider=<p> model=<id>
 status=<n> [frame=end] <name>=<value>...`, where each `<name>` is the
@@ -78,18 +78,20 @@ has no model and is absent; `devin.go:406` is `devinUnary`, used only for the
 it does not decide anything:
 1. `openrouter.go:119`, after `Do` returns.
 2. `river.go:113`.
-3. `provider.go:1008` (Synthetic), beside the existing `syntheticQuotaSummary`
-   call at `:1010` (the helper is at `:1102-1128`).
-4. `provider.go:1515` (OpenCode and its siblings), on every attempt `r`
-   including a parked one (the park is at `:1519`; the hook is before it and
-   cannot alter it). The key name is not logged.
+3. `provider.go:1013` (Synthetic), after the `err != nil` check (a transport
+   error has no response) and before the existing `syntheticQuotaSummary`
+   call (the helper is at `:1102-1128`).
+4. `provider.go` OpenCode and its siblings: after the error check that follows
+   `Do` (`:1516-1518`) and before `p.keys.park` (`:1519`), on every attempt `r`
+   including a parked one (the hook cannot alter the park). The key name is not logged.
 5. `provider.go:1282` (ChatGPT `doStreamRequest`), on the returned response;
    every ChatGPT response, the 401 retry included, passes it.
 6. `provider.go:537` (Bedrock; the catalogue lists bedrock models).
    Fireworks (`:819`, `:852`) is dropped: the catalogue has no fireworks entry
    (and the provider is not initialised in production).
 7. `devin.go:1180` (chat stream), after `Do`, and the Connect end-stream frame
-   at `devin.go:1262`, beside `devinTrailerError`, from the frame's `metadata`
+   at `devin.go:1262`, placed BEFORE `devinTrailerError` (which returns a
+   refusal at once), from the frame's `metadata`
    parsed by the hook itself, so a clean frame with no error is read too
    (`devinTrailerError` returns early when `Error` is nil, `:1463-1476`).
    The model in scope is `modelUID`, which carries an effort suffix
@@ -98,13 +100,16 @@ it does not decide anything:
    prefix followed by `-` (or equal), and logs that entry's id; `swe-2x` maps
    to nothing.
 
-**Model.** The hook looks the model up in a catalogue-id set built once, under
+**Model.** The hook looks the model up in a set of (provider, catalogue id)
+pairs, not ids alone, built once, under
 `sync.Once`, on first use (`modelcatalog.Lookup` rebuilds the model slice per
 call, so it is not called per response) and logs the matched entry's `ID`,
 never the caller's string, so padding or a guest-chosen name cannot reach the
 journal or the map. Not found: no line, no map key.
 
-**Values.** Header names are matched exactly and case-insensitively against
+**Values.** (Built: a value of over 64 bytes is not looked at; a plain number
+is checked with a digit-and-dot pattern of at most 16 characters, never
+`strconv.ParseFloat`, which accepts `Inf`, `NaN` and hex floats.) Header names are matched exactly and case-insensitively against
 this allow-list, for headers and for Devin's trailer metadata alike (whose map
 keys are raw, not canonicalised): `Retry-After`, `X-RateLimit-Limit`,
 `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and the `X-RateLimit-Limit-Requests`,
@@ -120,12 +125,15 @@ checks it. `x-synthetic-quotas` is read as `syntheticQuotaSummary` reads it
 and logged only as numbers: `percentRemaining`, `subscription.requests` and
 `.limit`, and `nextRegenAt` only if it parses as RFC 3339. In the same change
 `syntheticQuotaSummary`'s existing `weekly_next_regen=%s` (`:1123`) is
-normalised the same way (log text only). No other header or metadata key is
+normalised the same way (log text only): a valid RFC 3339 value is kept byte
+for byte, anything else is dropped. No other header or metadata key is
 read, so no key, account id or address can reach the line. The allow-list does
 not cover `anthropic-ratelimit-*` (OpenCode's Messages wire, Bedrock); a vendor
 that sends only those reads as "no allow-listed header", which the claim says.
 
-**Change key and volume.** The dedupe map is keyed by provider, catalogue
+**Change key and volume.** (Built: the state also names the last status per
+(provider, model, frame), which the transition rule needs, and the transition
+timer is per that scope, not per status key.) The dedupe map is keyed by provider, catalogue
 model, exact status and frame marker, and holds the last tuple of allow-listed
 names with their Limit and Reset values (Remaining is excluded: it changes
 every call; a 429 line also carries it). It is guarded by one mutex taken

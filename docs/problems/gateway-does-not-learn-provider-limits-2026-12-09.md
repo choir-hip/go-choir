@@ -36,7 +36,7 @@ lines unless marked heuristic.
   own and served 2,229 calls beside iceman's wall.
 - No `Retry-After` or `X-RateLimit-*` response header is logged for any provider (`x-synthetic-quotas` is, by `syntheticQuotaSummary`).
   `logRejectedRequest` writes status and the body's reason, and one header,
-  `X-Amzn-Errortype` (`internal/provider/rejected_request.go:22-36`). Headers
+  `X-Amzn-Errortype` (`internal/provider/rejected_request.go:22-36`). HTTP headers
   are read only for Retry-After (`quota.go:102`) and Synthetic's
   `x-synthetic-quotas` (`quota.go:130`). Whether OpenRouter or OpenCode sent
   `X-RateLimit-*` or `Retry-After` is unknown. OpenRouter's published page
@@ -65,9 +65,10 @@ lines unless marked heuristic.
 The gateway should learn each limit from the provider's own refusal, at the
 scope the refusal names, and keep it across restarts. Removing the probes into
 known walls, the key-park collateral and the post-restart relearns would have
-removed 59 to 100 of the 134 trips and 3 to 5 of 6 alert mails in the window
-read (the range is iceman: 0 to 41 depending on whether its wall has a daily
-window). The Devin special case is deleted and the breaker's own quota holds learn the reset. The
+removed 61 to 102 of the 134 trips and 3 to 5 of 6 alert mails in the window
+read (from its own counts: nemotron 26 + flint 12 + subq 18 + beam-free 5 = 61, plus
+iceman 0 to 41 depending on whether its wall has a daily window, its first
+trip being unavoidable). The Devin special case is deleted and the breaker's own quota holds learn the reset. The
 design is in the station file; this record does not repeat it.
 
 ## Remaining error

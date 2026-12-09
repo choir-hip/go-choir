@@ -114,6 +114,7 @@ func (p *RiverProvider) call(ctx context.Context, req LLMRequest, onChunk func(S
 	if err != nil {
 		return nil, fmt.Errorf("river: http call: %w", err)
 	}
+	logRateLimitHeaders("river", modelID, resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		reason := logRejectedRequest("river", resp)

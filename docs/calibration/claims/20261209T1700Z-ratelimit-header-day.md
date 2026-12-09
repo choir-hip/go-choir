@@ -19,6 +19,8 @@ lines at all, (2) is unknown (Muse's scope stays unknown, not "same bucket"):
 the claim is then judged on (1) and (3) alone and the settlement says so. A logger
 bug also makes it false, which is why the slice's tests name every call site.
 Against: OpenRouter's page promises the headers on free-model 429s, but the
-gateway has never read one, a proxy may strip them, and OpenCode may send none.
+gateway has never logged one (it reads `Retry-After` for `RetryAt`), a proxy may strip them, and OpenCode may send none. The
+allow-list does not cover `anthropic-ratelimit-*`: a vendor that sends only those reads as
+"no allow-listed header", and the settlement says so rather than "no header".
 The settle_by date is two UTC days after the deploy; it is moved to that date
 at landing, and is correct only if the deploy lands before 2026-12-10T00:00Z.

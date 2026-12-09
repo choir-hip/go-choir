@@ -1181,6 +1181,7 @@ func (p *DevinProvider) streamOnce(ctx context.Context, req LLMRequest, userJWT,
 	if err != nil {
 		return nil, fmt.Errorf("devin: http call: chat request failed: %w", err)
 	}
+	logRateLimitHeaders("devin", modelUID, resp.StatusCode, resp.Header)
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, p.devinHTTPError(path, resp)
@@ -1259,6 +1260,8 @@ func (p *DevinProvider) consumeChatStream(body io.Reader, h http.Header, req LLM
 		}
 		if flags&devinConnectFlagTrailer != 0 {
 			sawEnd = true
+			// Before devinTrailerError, which returns a refusal at once.
+			logRateLimitDevinTrailer(modelUID, payload)
 			if err := p.devinTrailerError(payload, h); err != nil {
 				return nil, err
 			}

@@ -538,6 +538,7 @@ func (p *BedrockProvider) Call(ctx context.Context, req LLMRequest) (*LLMRespons
 	if err != nil {
 		return nil, fmt.Errorf("bedrock: http call: %w", err)
 	}
+	logRateLimitHeaders("bedrock", modelID, resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 
 	return parseBedrockResponse(resp, modelID)
@@ -1009,6 +1010,7 @@ func (p *SyntheticProvider) call(ctx context.Context, req LLMRequest, onChunk fu
 	if err != nil {
 		return nil, fmt.Errorf("synthetic: http call: %w", err)
 	}
+	logRateLimitHeaders("synthetic", modelID, resp.StatusCode, resp.Header)
 	defer func() { _ = resp.Body.Close() }()
 	if summary := syntheticQuotaSummary(resp.Header); summary != "" {
 		log.Printf("provider: synthetic quota %s", LogText(summary, 200))
@@ -1120,8 +1122,14 @@ func syntheticQuotaSummary(h http.Header) string {
 	if json.Unmarshal([]byte(raw), &q) != nil || q.Plan.PercentRemaining == nil {
 		return ""
 	}
-	return fmt.Sprintf("weekly_percent_remaining=%.4f weekly_next_regen=%s subscription_requests=%d/%d",
-		*q.Plan.PercentRemaining, q.Plan.NextRegenAt, q.Subscription.Requests, q.Subscription.Limit)
+	// The regen time is log text only: a valid RFC 3339 value is kept byte for
+	// byte, anything else is dropped, so no other string reaches the journal.
+	regen := ""
+	if v, ok := rateLimitRFC3339(q.Plan.NextRegenAt); ok {
+		regen = " weekly_next_regen=" + v
+	}
+	return fmt.Sprintf("weekly_percent_remaining=%.4f%s subscription_requests=%d/%d",
+		*q.Plan.PercentRemaining, regen, q.Subscription.Requests, q.Subscription.Limit)
 }
 
 // ChatGPTProvider implements the Provider interface for ChatGPT subscription
@@ -1283,6 +1291,8 @@ func (p *ChatGPTProvider) doStreamRequest(ctx context.Context, body openAIReques
 	if err != nil {
 		return nil, fmt.Errorf("chatgpt: http call: %w", err)
 	}
+	// Every response passes here, the 401 retry included.
+	logRateLimitHeaders("chatgpt", body.Model, resp.StatusCode, resp.Header)
 	return resp, nil
 }
 
@@ -1516,6 +1526,8 @@ func (p *OpenCodeProvider) call(ctx context.Context, req LLMRequest, onChunk fun
 		if err != nil {
 			return nil, fmt.Errorf("%s: http call: %w", p.providerName, err)
 		}
+		// Every attempt, a parked one included; the key name is not logged.
+		logRateLimitHeaders(p.providerName, modelID, r.StatusCode, r.Header)
 		if p.keys.park(key.name, r.StatusCode) {
 			logRejectedRequest(p.providerName, r)
 			_ = r.Body.Close()
