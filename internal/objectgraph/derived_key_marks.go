@@ -89,13 +89,19 @@ func (d *DerivedKeys) dropMark(ctx context.Context, x DerivedKeyExecer, name str
 // maintenance. It never fails the transaction: a mark that could not be
 // written still names the old head, which no longer matches.
 func (d *DerivedKeys) StampMarks(ctx context.Context, tx DerivedKeyTx) {
-	if d == nil || !d.tableReady.Load() {
+	if d == nil {
 		return
 	}
 	head, err := d.headFingerprint(ctx, tx)
 	if err != nil {
 		log.Printf("objectgraph sql: derived keys: read the head for the marks: %v", err)
 		head = ""
+	}
+	if st := d.sideTables(); st != nil {
+		st.StampMarks(ctx, tx, head)
+	}
+	if !d.tableReady.Load() {
+		return
 	}
 	var drop []any
 	for i := range derivedFamilies {

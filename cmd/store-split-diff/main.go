@@ -346,6 +346,9 @@ func checkWitness(ctx context.Context, r *Report, oldDB, newDB *sql.DB) {
 	// The derived-key index is checked on its own (keys.og_key_index); the
 	// production witness ignores it too.
 	ignore := map[string]struct{}{objectgraph.DerivedKeysTable: {}}
+	for _, name := range objectgraph.SideTableNames() {
+		ignore[name] = struct{}{}
+	}
 	od, err := extractor(oldDB, ignore).Digests(ctx)
 	if err != nil {
 		r.add("witness.tables", false, "old: "+err.Error())

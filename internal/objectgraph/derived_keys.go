@@ -200,6 +200,9 @@ type DerivedKeys struct {
 	// markDB is the write handle (set by the store that created the table),
 	// for the tripwire's durable mark delete from a read store.
 	markDB atomic.Pointer[sql.DB]
+	// side is the installed side-table maintenance (side_tables.go), nil
+	// until the store installs it.
+	side atomic.Pointer[SideTables]
 	// Test seams, nil in production: beforeRead runs as a side-table read
 	// starts, beforePublish as a pass is about to check and publish. The interleaving tests put a writer at each.
 	beforeRead, beforePublish func(name string)
@@ -364,7 +367,17 @@ func deriveSQL(fam *derivedFamily, where string, ok bool) string {
 // fails on such a row too); any other error withdraws the family. Both
 // outcomes only cost speed.
 func (d *DerivedKeys) Maintain(ctx context.Context, x DerivedKeyExecer, canonicalID string, kind ObjectKind) {
-	if d == nil || !d.tableReady.Load() {
+	if d == nil {
+		return
+	}
+	if st := d.sideTables(); st != nil && kind == commitmentRecordKind {
+		if tx, ok := x.(SideTableTx); ok {
+			st.Maintain(ctx, tx, canonicalID, kind)
+		} else {
+			st.Withdraw(ctx, x, "a writer that cannot read maintained "+canonicalID)
+		}
+	}
+	if !d.tableReady.Load() {
 		return
 	}
 	fam := derivedFamilyForKind(kind)
@@ -402,7 +415,17 @@ func (d *DerivedKeys) deriveOne(ctx context.Context, x DerivedKeyExecer, fam *de
 // orphan row, which the reads ignore (they fetch the object by key) and the
 // next pass removes.
 func (d *DerivedKeys) Drop(ctx context.Context, x DerivedKeyExecer, canonicalID string) {
-	if d == nil || !d.tableReady.Load() {
+	if d == nil {
+		return
+	}
+	if st := d.sideTables(); st != nil {
+		if tx, ok := x.(SideTableTx); ok {
+			st.Drop(ctx, tx, canonicalID)
+		} else {
+			st.Withdraw(ctx, x, "a writer that cannot read dropped "+canonicalID)
+		}
+	}
+	if !d.tableReady.Load() {
 		return
 	}
 	if _, err := x.ExecContext(ctx, `DELETE FROM `+DerivedKeysTable+` WHERE canonical_id = ?`, canonicalID); err != nil {

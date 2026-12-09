@@ -281,6 +281,9 @@ func openStore(dbPath string) (*Store, error) {
 	// validation pass (docs/design/derived-key-marks-2026-11-01.md).
 	ogWriteStore.DerivedKeys().BindMarkHead(projectionHeadFingerprint)
 	ogWriteStore.TrustDerivedKeyMarks(context.Background())
+	// The ST5 side tables: created empty, hooked into the same writers, and
+	// trusted only through their own mark at this head.
+	s.openSideTables(context.Background())
 	s.og = objectgraph.NewService(objectgraph.Config{
 		Durable: ogWriteStore,
 	})

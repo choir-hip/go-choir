@@ -124,6 +124,9 @@ type Store struct {
 	eventSource  atomic.Pointer[eventSourceHolder]
 	jsonPatchMu  sync.Mutex
 	trajectoryMu sync.Mutex
+	// side is the ST5 side-table maintenance (side_tables.go), nil when the
+	// tables could not be created.
+	side *sideTables
 	// inboxCommits counts inbox command writes by this process
 	// (InboxCommitsWritten); only tests read it.
 	inboxCommits atomic.Int64

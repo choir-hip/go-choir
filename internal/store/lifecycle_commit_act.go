@@ -147,11 +147,8 @@ func (s *Store) mechanicalResolveForReport(ctx context.Context, ownerID, compute
 	if len(links) == 0 {
 		return nil, nil
 	}
-	// The record list is a body scan (about a second on a busy computer);
-	// read it only once a link is an ask (docs/problems/
+	// The resolve lookup reads only once a link is an ask (docs/problems/
 	// research-more-slow-and-hidden-2026-10-21.md, E6).
-	var records []types.CommitmentRecord
-	listed := false
 	for _, targetID := range links {
 		target, err := s.GetCommitmentRecord(ctx, ownerID, computerID, targetID)
 		if err != nil {
@@ -160,18 +157,12 @@ func (s *Store) mechanicalResolveForReport(ctx context.Context, ownerID, compute
 		if target == nil || target.RecordKind() != types.CommitmentKindPrecommit || target.Precommit == nil {
 			continue
 		}
-		if !listed {
-			if records, err = s.ListCommitmentRecords(ctx, ownerID, computerID, "", 10000); err != nil {
-				return nil, err
-			}
-			listed = true
-		}
-		resolved := false
-		for _, rec := range records {
-			if commitmentRecordResolvesTarget(rec, targetID) {
-				resolved = true
-				break
-			}
+		// The resolve of the ask is looked up by target id in the link table
+		// (ST5, ST21) while the side tables are ready, with no record scan
+		// under the lock; otherwise by the scan of the newest 10,000.
+		resolved, _, err := s.commitmentResolved(ctx, ownerID, computerID, targetID)
+		if err != nil {
+			return nil, err
 		}
 		if resolved {
 			continue
@@ -214,9 +205,16 @@ func commitmentRecordLinks(rec types.CommitmentRecord) []string {
 	return links
 }
 
+// commitmentRecordIsResolve says whether a record is a resolve for the
+// purpose of closing the asks it links: the scan and the link table share
+// this one predicate, so they agree by construction.
+func commitmentRecordIsResolve(rec types.CommitmentRecord) bool {
+	return rec.Disagreement == nil && (rec.Resolve != nil ||
+		(rec.RecordKind() == types.CommitmentKindResolve && strings.TrimSpace(rec.Provenance.ResolvedAt) != ""))
+}
+
 func commitmentRecordResolvesTarget(rec types.CommitmentRecord, targetID string) bool {
-	if rec.Disagreement != nil || (rec.Resolve == nil &&
-		(rec.RecordKind() != types.CommitmentKindResolve || strings.TrimSpace(rec.Provenance.ResolvedAt) == "")) {
+	if !commitmentRecordIsResolve(rec) {
 		return false
 	}
 	for _, id := range commitmentRecordLinks(rec) {

@@ -249,6 +249,16 @@ func VerifySnapshotFile(ctx context.Context, record snapshot.Record, path string
 	return fmt.Errorf("unsealed snapshot record is version %d, which this build does not verify", record.Version)
 }
 
+// derivedIndexTables is every derived table the witness leaves out: the
+// derived-key index and the ST5 side tables.
+func derivedIndexTables() map[string]struct{} {
+	out := map[string]struct{}{objectgraph.DerivedKeysTable: {}}
+	for _, name := range objectgraph.SideTableNames() {
+		out[name] = struct{}{}
+	}
+	return out
+}
+
 // replayStateExtractor is the one extractor configuration for live and
 // replay witnesses (witness v3): a derived index is not state, and the event
 // index and projection heads carry wall-clock columns a replay writes afresh.
@@ -256,8 +266,9 @@ func replayStateExtractor(db *sql.DB) computerversion.SQLiteStateExtractor {
 	return computerversion.SQLiteStateExtractor{
 		DB:       db,
 		Database: "texture",
-		// A derived index is not state (objectgraph.DerivedKeysTable).
-		IgnoredTables: map[string]struct{}{objectgraph.DerivedKeysTable: {}},
+		// A derived index is not state (objectgraph.DerivedKeysTable), nor are
+		// the ST5 side tables (objectgraph.SideTableNames).
+		IgnoredTables: derivedIndexTables(),
 		// A split store digests og_objects and choir_events as the one table
 		// each was before the header/body split (store.WitnessLogicalTables
 		// includes the objectgraph one), so table digests do not change.

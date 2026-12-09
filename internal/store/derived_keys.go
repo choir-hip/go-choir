@@ -113,6 +113,7 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 	// The timings are read once, here: a test may set them before the call.
 	repairGap, recheck := derivedKeyRepairRecheckEvery, derivedKeyRecheckEvery
 	fullEvery, fullDelay := derivedKeyFullPassEvery, derivedKeyFullPassDelay
+	go s.keepSideTables(ctx, recheck)
 	go func() {
 		var lastPass time.Time
 		loopStart := time.Now()
@@ -197,4 +198,29 @@ func anyRepairPending(d *objectgraph.DerivedKeys) bool {
 		}
 	}
 	return false
+}
+
+// keepSideTables rebuilds the ST5 side tables whenever they are not ready (an
+// open that did not trust the mark, a withdrawal), off the boot path. The
+// rebuild holds the write lock for one pass over the commitment records;
+// after a failure it waits ten rechecks, so a persistent fault cannot spin it.
+func (s *Store) keepSideTables(ctx context.Context, recheck time.Duration) {
+	for ctx.Err() == nil {
+		wait := recheck
+		if s.side != nil && !s.side.ready.Load() {
+			if res, err := s.RebuildSideTables(ctx); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("store: side tables rebuild failed, resolves keep the scan: %v", err)
+				}
+				wait = 10 * recheck
+			} else {
+				log.Printf("store: side tables rebuilt from %d commitment records in %s", res.Records, res.Duration.Round(time.Millisecond))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }

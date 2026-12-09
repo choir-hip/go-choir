@@ -140,6 +140,8 @@ func TestStoreColumnsWithCredentialShapedNamesAreRuledOn(t *testing.T) {
 		"self_development_operations.idempotency_key":                 "a request's idempotency name",
 		"og_key_index.key_name":                                       "an object-graph index key's name",
 		"og_key_index.key_value":                                      "an object-graph index key's value (object ids and kinds)",
+		"og_node_index.node_key":                                      "a graph node's key (kind:id, a story doc id or an entity key), not an authenticator",
+		"og_desk_tree.topic_keys":                                     "a beat's topic keys (entity and event keys), not an authenticator",
 	}
 	shape := regexp.MustCompile(`(?i)token|secret|key|password|cookie|session|nonce|credential`)
 	rows, err := s.ReadDB().Query(`SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`)

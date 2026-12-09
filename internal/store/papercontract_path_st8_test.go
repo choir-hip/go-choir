@@ -50,6 +50,20 @@ import (
 
 const st8Source = "source:rss:st8"
 
+// ST5 flip: the derived tables exist now; what the premise holds is that
+// today's records leave them empty.
+func st8TableRows(t *testing.T, s *Store, name string) int {
+	t.Helper()
+	if !st8TableExists(t, s, name) {
+		t.Fatalf("%s does not exist; ST5 creates it", name)
+	}
+	var n int
+	if err := s.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM `+name).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func st8TableExists(t *testing.T, s *Store, name string) bool {
 	t.Helper()
 	var n int
@@ -142,8 +156,8 @@ func TestPaperPathST8_02_MatchedOpenForecastAuthorGetsNothing(t *testing.T) {
 	mustCommitInbox(t, s, "st8-2-fc", nil, fc)
 	row := st8Task(t, s, "task-st8-2", "cap-st8-2", "entity:acme")
 	mustCommitInbox(t, s, "close-st8-2", nil, taskClosing(row, types.TaskClosureDone, ""))
-	if st8TableExists(t, s, "og_node_index") {
-		t.Fatal("og_node_index exists; ST8 premise changed")
+	if n := st8TableRows(t, s, "og_node_index"); n != 0 {
+		t.Fatalf("og_node_index holds %d rows from today's forecast (it has no typed fields)", n)
 	}
 	if got := st8DeliveryIn(t, s, "texture:doc-st8", "ledger:texture:doc-st8"); len(got) != 0 {
 		t.Fatalf("author desk got a delivery today: %v", got)
@@ -155,8 +169,8 @@ func TestPaperPathST8_03_RemitFallbackHasNoTreeToWalk(t *testing.T) {
 	s := openTestStore(t)
 	row := st8Task(t, s, "task-st8-3", "cap-st8-3", "topic:world.markets.fx")
 	mustCommitInbox(t, s, "close-st8-3", nil, taskClosing(row, types.TaskClosureDone, ""))
-	if st8TableExists(t, s, "og_desk_tree") {
-		t.Fatal("og_desk_tree exists; ST8 premise changed")
+	if n := st8TableRows(t, s, "og_desk_tree"); n != 0 {
+		t.Fatalf("og_desk_tree holds %d rows; nothing writes an opening today", n)
 	}
 	if got := st8DeliveryIn(t, s, st8Desks...); len(got) != 0 {
 		t.Fatalf("a beat or offbeat got a delivery today: %v", got)
@@ -258,12 +272,17 @@ func TestPaperPathST8_07_RetireNoticeRetiresNothing(t *testing.T) {
 	if _, err := commitInbox(t, s, "st8-7", nil, rec); err != nil {
 		t.Fatalf("a well-formed retire notice refused: %v", err)
 	}
-	// Admitted, but its effect (og_desk_tree.open = 0) is ST8's, not ST1's.
-	if st8TableExists(t, s, "og_desk_tree") {
-		t.Fatal("og_desk_tree exists; ST8 premise changed")
+	// ST5 flip: the typed retire notice folds into og_desk_tree (the row of
+	// the desk it is addressed to, open = 0); the match that would skip it,
+	// and the delivery, are ST8's.
+	var open int
+	if err := s.db.QueryRow(`SELECT open FROM og_desk_tree WHERE address = 'beat:world.markets'`).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("retired desk row: open = %d, %v; want a row with open = 0", open, err)
 	}
-	// The match cannot skip a retired row: there is no row. A closure still
-	// mints nothing for the retired desk.
+	if n := st8TableRows(t, s, "og_desk_tree"); n != 1 {
+		t.Fatalf("og_desk_tree holds %d rows, want the one retire", n)
+	}
+	// A closure still mints nothing for the retired desk.
 	row := st8Task(t, s, "task-st8-7", "cap-st8-7", "topic:world.markets")
 	mustCommitInbox(t, s, "close-st8-7", nil, taskClosing(row, types.TaskClosureDone, ""))
 	if got := st8DeliveryIn(t, s, st8Desks...); len(got) != 0 {
