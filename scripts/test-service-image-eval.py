@@ -63,7 +63,7 @@
 #       (e) Node A materializes exactly the probe and the worker images, once each, and its summed charges
 #           (MiB plus the VMM overhead, GiB of disk) fit the budget it renders;
 #       (f) home's toplevel does not reference the worker image's derivation; the site's does.
-#   B-1..B-8 (station BV3, re-aimed at a GitHub Actions JIT runner; docs/design/builder-jit-runner-2026-12-09.md):
+#   B-1..B-7 (station BV3, re-aimed at a GitHub Actions JIT runner; docs/design/builder-jit-runner-2026-12-09.md):
 #       B-1 the builder image's output path and id are equal across a docs-only change and an unrelated Go change
 #           and differ across a change in nix/services/builder.nix (the control that can fail)
 #       B-2 every assertion of the guest holds; the secrets list is exactly [jit-config]; the guest's text
@@ -563,7 +563,7 @@ check("B-2 the secrets list is exactly [jit-config] (no App key, deploy, AWS, re
       bc["secrets"] == ["jit-config"] and bc["workload"] == "choir-builder-runner.service", bc["secrets"])
 bsrc = open("nix/services/builder.nix").read()
 check("B-2 the guest never sees the key's path or name: not in the image's file, not in the runner unit's text",
-      not re.search(r"(?i)app-key|github-runner-app|\.pem", bsrc) and not re.search(r"(?i)app-key|github-runner-app|\.pem", bc["guestJson"]), bc["guestJson"][:300])
+      not re.search(r"(?i)app-key|github-runner-app|\.pem", bsrc) and not re.search(r"(?i)app-key|github-runner-app|\.pem|PRIVATE KEY|BEGIN [A-Z ]*KEY", bc["guestJson"]), bc["guestJson"][:300])
 check("B-3 the runner is not root and loads the one credential by LoadCredential; the drive's path is only that line and the hidden path",
       bc["runUser"] == "runner" and bc["runCred"] == "jit-config:/run/choir-secrets/jit-config" and "choir-secrets" not in bc["runStart"]
       and "/run/choir-secrets" in bc["runInaccessible"] and bc["runNoNewPrivs"] is True and bc["runEnvFile"] is None, (bc["runUser"], bc["runCred"], bc["runStart"]))
@@ -571,7 +571,7 @@ check("B-3 one job per boot: the guest powers off when the runner ends, well or 
       bc["runUnit"].get("SuccessAction") == "poweroff" and bc["runUnit"].get("FailureAction") == "poweroff" and bc["runRestart"] == "no"
       and re.fullmatch(r"\d+s", str(bc["runMax"])) and int(bc["runMax"][:-1]) <= 6 * 3600 + 3600, (bc["runUnit"], bc["runRestart"], bc["runMax"]))
 envtext = json.dumps(bc["runEnv"])
-check("B-3 the runner unit's environment names no key or credential", not re.search(r"(?i)api[-_]?key|CREDENTIALS|secret|token|jitconfig", envtext), envtext)
+check("B-3 the runner unit's environment names no key or credential", not re.search(r"(?i)api[-_]?key|CREDENTIALS|secret|token|jitconfig|PRIVATE KEY|BEGIN [A-Z ]*KEY", envtext), envtext)
 ns, ro, pers = bc["fs"]["/nix/store"], bc["fs"]["/nix/.ro-store"], bc["fs"]["/mnt/persistent"]
 check("B-4 /nix/store is an overlay over the read-only erofs store with its upper layer and work directory on the data disk, mounted in the initrd",
       bc["overlayPath"] == "/mnt/persistent/nix-rw" and ns["fsType"] == "overlay" and "upperdir=/sysroot/mnt/persistent/nix-rw/store" in ns["options"] and "lowerdir=/sysroot/nix/.ro-store" in ns["options"]
@@ -589,7 +589,7 @@ let
     modules = [
       (f.outPath + "/nix/builder-jit.nix")
       { fileSystems."/" = { device = "x"; fsType = "ext4"; }; boot.loader.grub.enable = false; system.stateVersion = "26.11";
-        choirBuilderJit = { package = pk.hello; org = "an-org"; appId = 123; runnerGroupId = 3; keyFile = "/var/lib/go-choir/secrets/github-runner-app/app-key.pem"; }; }
+        choirBuilderJit = { package = pk.hello; org = "an-org"; appId = 123; runnerGroupId = 3; keyFile = KEYFILE; }; }
     ];
   };
   c = sys.config; u = c.systemd.services.choir-builder-jit; sc = u.serviceConfig;
@@ -600,9 +600,15 @@ in {
   env = u.environment; envFile = sc.EnvironmentFile or null;
   pathUnit = c.systemd.paths.choir-builder-jit.pathConfig; timer = c.systemd.timers.choir-builder-jit.timerConfig;
   failed = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  noCore = sc.LimitCORE;
 }
 """
-bh = ev(head, BHOST)
+bh = ev(head, BHOST.replace("KEYFILE", '"/var/lib/go-choir/secrets/github-runner-app/app-key.pem"'))
+# B-6 negative: a string made from a path value carries store context and must be refused (fails without the assertion)
+bhn = ev(head, BHOST.replace("KEYFILE", '"${f.outPath}/flake.nix"'))
+check("B-6 negative: a key path interpolated from a store path is refused by an assertion (the key would be copied into the store)",
+      len(bhn["failed"]) == 1 and "store" in bhn["failed"][0], bhn["failed"])
+check("B-6 the minter has no core file (LimitCORE=0)", bh["noCore"] == 0, bh["noCore"])
 JD = "/var/lib/go-choir/service-secrets/builder"
 check("B-6 the host module evaluates and its assertions hold", bh["failed"] == [], bh["failed"])
 check("B-6 the directory is made 0700 root and the config lands in it", f"d {JD} 0700 root root -" in bh["tmpfiles"] and f"--out {JD}/jit-config" in bh["start"], (bh["tmpfiles"], bh["start"]))

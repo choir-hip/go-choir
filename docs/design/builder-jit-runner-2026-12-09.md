@@ -72,9 +72,13 @@ small enough to build without a design review:
 2. The site's status says how the last boot ended: `exit` is `clean` when the guest powered itself off and the
    VMM exited 0, and `crash` for anything else (a signal, a non-zero status, a lost process).
 3. The supervisor, for a `one_shot` row whose record is stopped with `exit=clean`: restart with no wait for a
-   second look and `charge=false`, as the raised-epoch path already does. A `crash` is charged as today. A guard
-   against a loop: a clean exit of a boot shorter than 30 s is charged (a guest that powers off at once is a
-   defect, and the hold then bounds it).
+   second look and `charge=false`, as the raised-epoch path already does. A `crash` is charged as today. The
+   guard against a loop is not a minimum boot time (a legitimate job can be shorter than any threshold, and a
+   clean exit just past it would loop): the guest reports that it RECEIVED A JOB (the runner's own log line,
+   relayed by the health responder, so the status says `job_received`), and a clean exit with no job received
+   is charged as a crash. A clean exit with a job is uncharged but bounded by a rate bound of its own (a
+   count of clean exits per hour, much higher than 3, which holds the service when passed), so a loop of
+   instant jobs is still stopped.
 4. The launch may name `consume_secrets` (a subset of the service's secret names): vmmanager unlinks each such
    source file after it is copied to the secrets disk and before the guest boots, which is what makes absence
    the signal of section 3. The start then waits uncharged (the existing `secret_missing` wait) for a new mint.
@@ -99,12 +103,36 @@ The owner places one file on Node A, before the builder is declared: the App's p
 is not placed by this change and nothing creates it. The org name, the App id and the runner group id (3) are
 options of `nix/builder-jit.nix`, given by whoever imports it, not constants of the code.
 
-Nothing runs jobs until a workflow targets the label: no change under `.github/workflows` is made here. The
+Nothing runs jobs until a workflow targets the label: no change under `.github/workflows` is made here.
+The fork-pull-request approval setting (all external contributors) is an org setting the owner set and verified
+on GitHub's settings page; nothing in this tree proves or enforces it. The
 runner carries `self-hosted`, `linux`, `x64` and `choir-builder`; a workflow job with
-`runs-on: [self-hosted, linux, x64, choir-builder]` is the owner-gated step that sends a job to it. A fork pull
-request needs the owner's approval first (all external contributors).
+`runs-on: [self-hosted, linux, x64, choir-builder]` is the owner-gated step that sends a job to it. With the setting above a
+fork pull request waits for the owner's approval before its job can reach the runner.
 
-## 6. Not proved
+## 6. Residuals and bounds
+
+- The job can read the JIT config (the unit's credentials directory and the runner's argv, as the same user)
+  and the runner's own `.credentials` file. The config is single-use and spent once the runner has registered;
+  the runner credential is scoped to that runner and wiped with the work folder at the next boot. Neither is a
+  host secret. The jobs of an unapproved fork cannot run at all (the approval setting).
+- Labels: the REST reference describes `labels` as "the names of the custom labels to add to the runner" and is
+  silent on whether `self-hosted`, the OS and the architecture are added for a JIT runner; its example lists
+  `self-hosted` and `X64` among them. The request therefore names `self-hosted`, `linux`, `x64` and
+  `choir-builder`: omitting the defaults risks a runner no `runs-on: self-hosted` job matches, while naming them
+  is what the reference's own example does.
+- Disk. The guest's nix store overlay (`/mnt/persistent/nix-rw`) and the nix daemon's `TMPDIR`
+  (`/var/lib/nix-build-tmp`) persist across boots on the 96 GiB data disk, and nothing collects garbage: a job
+  can fill the disk over many boots, and a full disk fails every later boot. Before the declaration lands there
+  must be either a garbage-collection and size bound at the start of each boot (collect when the free space is
+  under a floor, wipe `nix-build-tmp`) or a rule that the data disk is recreated when it is full. Not built.
+- Reach. The service reach policy (`internal/vmmanager/service_tap.go`) admits `dns` and `publicTcp` by port to
+  any forwarded destination, not to public addresses only, and the host's rule dropping new inbound traffic is
+  on service taps, not on computer taps. A declaration with `publicTcp = [ 443 ]` for code that is the adversary
+  needs a destination restriction (public addresses only, so no other guest or computer is reachable) and a test
+  of it first. This is a precondition of the declaration, not built here.
+
+## 7. Not proved
 
 That the image builds and boots (nothing was built; the Mac has no Linux builder); that `Runner.Listener` accepts
 `--jitconfig` with `--startuptype service` from the pinned nixpkgs package (2.338.0 at the pin; read from its

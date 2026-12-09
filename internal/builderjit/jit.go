@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -145,6 +146,11 @@ func Mint(cfg Config) error {
 	return writeAtomic(cfg.OutFile, []byte(out.Encoded))
 }
 
+func ownedBy(fi os.FileInfo, uid uint32) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == uid
+}
+
 // underlying drops the path from an *os.PathError so a message carries the cause only.
 func underlying(err error) error {
 	var pe *os.PathError
@@ -155,7 +161,21 @@ func underlying(err error) error {
 }
 
 func readKey(path string) (*rsa.PrivateKey, error) {
-	f, err := os.Open(path)
+	euid := uint32(os.Geteuid()) // root in production: the key is the running user's own file
+	// the directory first: owner-only, owned by the user, so no one else can swap the file
+	dst, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !dst.IsDir() || dst.Mode().Perm()&0o077 != 0 || !ownedBy(dst, euid) {
+		return nil, errors.New("builderjit: the App key's directory must be a directory owned by the running user with no group or other access")
+	}
+	// the file by its own name, never through a link, and never opened if it is not a regular file (a FIFO would block)
+	lst, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("builderjit: cannot look at the App key: %w", underlying(err))
+	}
+	if !lst.Mode().IsRegular() {
+		return nil, fmt.Errorf("builderjit: the App key must be a regular file, not %v", lst.Mode().Type())
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("builderjit: cannot open the App key: %w", underlying(err))
 	}
@@ -164,8 +184,8 @@ func readKey(path string) (*rsa.PrivateKey, error) {
 	if err != nil {
 		return nil, errors.New("builderjit: cannot stat the App key")
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("builderjit: the App key must be a regular file with mode 0400 or 0600, not %v", st.Mode())
+	if !os.SameFile(lst, st) || !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || !ownedBy(st, euid) {
+		return nil, fmt.Errorf("builderjit: the App key must be a regular file owned by the running user with mode 0400 or 0600, not %v", st.Mode())
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 64<<10))
 	if err != nil {

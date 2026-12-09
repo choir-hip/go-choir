@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -59,6 +61,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.t.Errorf("%s: authorization %q is not the Bearer scheme", key, "<redacted>")
 	}
 	tok := strings.TrimPrefix(auth, "Bearer ")
+	if f.jwt == "" {
+		f.jwt = tok // the first request carries the JWT, so a failure of that step can echo it
+	}
 	if f.failAt == key {
 		w.WriteHeader(f.status)
 		io.WriteString(w, `{"message":"boom `+tok+`"}`) // a server that echoes the token must not leak it through us
@@ -75,7 +80,6 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch key {
 	case "GET /orgs/choir-hip/installation":
-		f.jwt = tok
 		io.WriteString(w, `{"id":777}`)
 	case "POST /app/installations/777/access_tokens":
 		if tok != f.jwt {
@@ -252,6 +256,78 @@ func TestKeyFileRefusals(t *testing.T) {
 	cfg.KeyFile = cfg.KeyFile + ".missing"
 	if err := Mint(cfg); err == nil {
 		t.Fatal("J-7 missing key")
+	}
+}
+
+// J-7 a key that is a symlink, a directory or a FIFO, or sits in a directory others can enter, is refused
+// (a FIFO must not block the open).
+func TestKeyFileKindsAndParent(t *testing.T) {
+	_, cfg, _, _ := setup(t)
+	dir := filepath.Dir(cfg.KeyFile)
+	real := cfg.KeyFile
+	link := filepath.Join(dir, "link.pem")
+	os.Symlink(real, link)
+	fifo := filepath.Join(dir, "fifo.pem")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "sub.pem")
+	os.Mkdir(sub, 0o700)
+	for name, path := range map[string]string{"symlink": link, "fifo": fifo, "directory": sub} {
+		c := cfg
+		c.KeyFile = path
+		done := make(chan error, 1)
+		go func() { done <- Mint(c) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("J-7 %s: no error", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("J-7 %s: blocked", name)
+		}
+	}
+	os.Chmod(dir, 0o755) // J-7 the parent directory must be owner-only
+	if err := Mint(cfg); err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Errorf("J-7 open parent: %v", err)
+	}
+	os.Chmod(dir, 0o700)
+}
+
+// J-4 a reader of the output file, running while a large replacement is written, sees the old content or the whole
+// new content, never a part of it.
+func TestWriteAtomicNeverShowsAPart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "jit-config")
+	os.WriteFile(path, []byte("old"), 0o400)
+	big := []byte(strings.Repeat("x", 32<<20))
+	stop := make(chan struct{})
+	bad := make(chan string, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			b, err := os.ReadFile(path)
+			if err == nil && string(b) != "old" && len(b) != len(big) {
+				select {
+				case bad <- "a partial file of " + fmt.Sprint(len(b)) + " bytes":
+				default:
+				}
+				return
+			}
+		}
+	}()
+	if err := writeAtomic(path, big); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	select {
+	case m := <-bad:
+		t.Fatal(m)
+	default:
 	}
 }
 

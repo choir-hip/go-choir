@@ -43,6 +43,13 @@ in
   };
 
   config = {
+    # The key must never be copied into the world-readable store: a string made from a path value
+    # ("${./key.pem}") keeps its store context, and the unit that names it would then pull the key in.
+    assertions = [{
+      assertion = !(builtins.hasContext cfg.keyFile);
+      message = "choirBuilderJit.keyFile carries a store path (a path value was interpolated): the App key would be copied into the Nix store. Give a plain string path to a file the owner places.";
+    }];
+
     systemd.tmpfiles.rules = [ "d ${dir} 0700 root root -" ];
 
     systemd.services.choir-builder-jit = {
@@ -64,6 +71,7 @@ in
           "--if-absent"
         ];
         UMask = "0077";
+        LimitCORE = 0; # the key is in this process's memory: no core file
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ReadWritePaths = [ dir ];
