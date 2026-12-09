@@ -452,6 +452,14 @@ func (s *Store) ApplyTextureTurnWithSourceGraph(ctx context.Context, req types.A
 		resultDocument.Title = storyTitleAfterRevision(trajectory, resultDocument.Title, revision)
 		revisionMeta := lifecycleMetadata("revision_id", revision.RevisionID, computerID, req.TrajectoryID, seq+1)
 		revisionMeta["doc_id"], revisionMeta["revision_hash"] = req.DocumentID, revision.RevisionHash
+		// A revision whose source set a replay could not change is written with
+		// the marker and no rows (its readers derive the set, see
+		// texture_source_graph_derived.go); any other revision writes its rows
+		// as it always did and carries no marker.
+		projected := textureSourceSetReplaySafe(revision, req.CallerRunID)
+		if projected {
+			revisionMeta[textureSourceSetMarkerKey] = textureSourceSetMarker(req.CallerRunID)
+		}
 		revisionObj, buildErr := lifecycleObject(ogKindTexRev, ownerID, computerID, revision.RevisionID, revision, revisionMeta, now, now)
 		if buildErr != nil {
 			return types.LifecycleResult{}, buildErr
@@ -480,12 +488,14 @@ func (s *Store) ApplyTextureTurnWithSourceGraph(ctx context.Context, req types.A
 		if manifestErr := validateTextureTurnSourceManifest(revision, sourceGraph, req.CallerRunID); manifestErr != nil {
 			return types.LifecycleResult{}, fmt.Errorf("apply Texture turn source manifest: %w", manifestErr)
 		}
-		sourceObjects, sourceConditions, sourceErr := s.lifecycleSourceGraphBatch(ctx, revision, sourceGraph, now)
-		if sourceErr != nil {
-			return types.LifecycleResult{}, fmt.Errorf("apply Texture turn source graph: %w", sourceErr)
+		if !projected {
+			sourceObjects, sourceConditions, sourceErr := s.lifecycleSourceGraphBatch(ctx, revision, sourceGraph, now)
+			if sourceErr != nil {
+				return types.LifecycleResult{}, fmt.Errorf("apply Texture turn source graph: %w", sourceErr)
+			}
+			objects = append(objects, sourceObjects...)
+			conditions = append(conditions, sourceConditions...)
 		}
-		objects = append(objects, sourceObjects...)
-		conditions = append(conditions, sourceConditions...)
 		resultRevision = &revision
 		artifactRefs = []string{req.DocumentID, revision.RevisionID}
 	}
