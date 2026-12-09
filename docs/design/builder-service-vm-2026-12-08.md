@@ -1,72 +1,95 @@
 # The builder service VM and its job queue
 
-Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of origin/main and the lanes w1-reach, w2-secrets, w3-image and w12-proofs on 2026-12-08; no review seat has read it and the owner has not accepted it
+Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of origin/main and the lanes w1-reach, w2-secrets, w3-image and w12-proofs on 2026-12-08, revised once after two review seats rejected the first draft (dispositions in section 9); the owner has not accepted it
 
-The owner, 2026-12-08: "we should be using service vms on nodes a and b to offload some compute", "should be doable with the choir cli". Target: a Mac agent runs `choir service job submit --lane <branch> --follow -- scripts/gates --ci`, reads the log, and exits with the job's code; the work runs in a builder service VM on Node A. Nothing here is built.
+The owner, 2026-12-08: "we should be using service vms on nodes a and b to offload some compute", "should be doable with the choir cli". Target: a Mac agent runs `choir service job submit --lane <branch> --follow -- scripts/gates --ci`, reads the log, and gets the job's exit code; the work runs in a builder service VM on Node A. Nothing here is built. Names marked *new* do not exist yet.
+
+**Trust model.** Submitters are the owner and the owner's agents (one operator roster) and trust each other; a job's *code* is unreviewed lane code and is the adversary. A builder result is **advisory**: never landing evidence; landing still reads lane CI.
 
 ## 1. The job queue
 
-**Custodian: corpusd's platform store** (PostgreSQL `graph`), behind the proxy, exactly as the podcast queue is today (`internal/proxy/podcast_clips.go`: a public operator route maps to a corpusd internal route that takes only the host credential). Desk custody (doctrine I26) governs data inside a computer; a build job belongs to none, so its one custodian is a host service. Not vmctl: its `control` database holds placements and the epoch fence, and a queue there widens a red surface for nothing. Two new tables, written only by corpusd: `builder_jobs` and `builder_job_log`.
+**Custodian: corpusd, in a database of its own, `jobs`** (*new*), with corpusd its only reader and writer. Not `graph`: the podcast queue is stored as object-graph objects (`internal/platform/podcast.go:37-39`), and build jobs are not published objects. Not vmctl's `control`: it holds placements and the epoch fence. Desk custody (`docs/choir-doctrine.md:414`, I26) governs data inside a computer; a build job belongs to none, so its custodian is a host service.
 
-A job holds: id, submitter, argv, base commit (on public `origin/main`), head commit, a git bundle of `base..head` (the lane need not be pushed), deadline (default 2 h), state, lease token and expiry, exit code.
+A job: random 128-bit id, submitter, argv, base commit (on public `origin/main`), head commit, a git bundle of `base..head` (raw body, at most 16 MiB; the lane need not be pushed), deadline (default 2 h, server maximum 6 h), state, lease token, `lease_expires` (database clock), exit code.
 
 | State | Entered by | Leaves to |
 |---|---|---|
-| `queued` | submit | `claimed` (claim), `cancelled` (cancel) |
-| `claimed` | claim: one row, oldest first, `FOR UPDATE SKIP LOCKED`, a fresh lease token, lease 90 s | `running` (first heartbeat), `lost`, `cancelled` |
-| `running` | heartbeat with the lease token, every 15 s; each extends the lease | `succeeded` / `failed` (result), `cancelled`, `lost`, `timed_out` |
-| terminal | `succeeded` (exit 0), `failed` (exit n), `cancelled`, `timed_out` (deadline), `lost` (lease expired) | none |
+| `queued` | submit | `claimed`, `cancelled` |
+| `claimed` | claim: one row, oldest first, `FOR UPDATE SKIP LOCKED`, new lease token, lease 300 s | `running` (first heartbeat), `lost`, `cancelled`, `timed_out` |
+| `running` | heartbeat with the token; each extends the lease | `succeeded`, `failed`, `cancelled`, `lost`, `timed_out` |
 
-Calls: **submit** (argv, base, head, bundle; refused over the proxy's body bound, 32 MiB); **claim**; **log append** (job, lease token, sequence, up to 256 KiB; a repeated sequence is idempotent, a gap is refused; at 64 MiB per job the store answers `log_full` and the runner sends only the last 1 MiB with the result); **heartbeat** (answers `cancel` when one was asked); **result** (exit code, with the lease token); **cancel** (sets `cancel_requested`; a queued job ends at once). Every call by the builder after claim carries the lease token; a stale token is refused, so a builder that lost its lease cannot write. **A lost job is never re-run** (CLAUDE.md, Restarts): the submitter resubmits. Bundles and logs of terminal jobs are deleted after 14 days by a corpusd sweep.
+**Writers of every transition.** Builder calls carry the token and are one conditional `UPDATE ... WHERE id = $1 AND lease_token = $2 AND state IN ('claimed','running')`; zero rows is a typed `lease_gone` and changes nothing. A corpusd ticker (*new*, every 15 s, one statement each) moves expired leases to `lost` and past-deadline jobs to `timed_out`; whichever `UPDATE` commits first wins, the other matches zero rows. Cancel on a queued job ends it; on a leased job it sets `cancel_requested`, answered in the next heartbeat; on a terminal job it is a no-op returning the state. Log appends are allowed in `claimed`; a repeated sequence is idempotent, a gap refused. **A lost job is not re-run:** its workspace died with it, a silent rerun doubles the cost and hides flakiness, and the submitter decides.
+
+**Bounds** (bounds on stored bytes and time, not on calls): 256 KiB per log chunk, 64 MiB of log per job (then `log_full`; the runner sends the last 1 MiB with the result), 20 GiB for the whole `jobs` database (submit refused `store_full`), 14 days' retention of terminal jobs. No rate, in-flight or per-submitter cap.
 
 ## 2. The builder's pull loop and its key
 
-`cmd/builder-runner` in the guest loops: claim (5 s pause when empty), fetch the bundle, prepare the workspace, run `nix develop -c <argv>`, append the log each second or 256 KiB, heartbeat, post the result, wipe. It reaches the platform by its public name over 443, as the podcast worker does (worker slice D-W8), and serves only `/health`.
+`cmd/builder-runner` (*new*) runs as its own uid `builder`, never root, as a systemd unit that reads its key through `LoadCredential` (the podcast worker's way, `nix/podcast-worker.nix` in lane w3-image). Loop: claim (5 s pause when empty); heartbeat at once and then every 15 s from its own goroutine, independent of log upload; start the job (section 4); stream the log; post the result. It reaches the platform by its public name over 443 (worker slice D-W8, branch `svc-worker-design`) and serves only `/health`.
 
-Its key carries one scope, **`service:builder`**, held by the operator account. The proxy admits that scope on a fixed table of exact method and path pairs (`claim`, `bundle`, `log`, `heartbeat`, `result` under `/api/platform/operator/builder/`; ids in the body or query, so paths stay exact), the shape of K1's `podcastWorkerKeyRoutes`, and `authorizePlatformOperator` still checks the roster. The key reaches the guest as the file `builder-api-key` on W2's read-only secrets disk, named by the site's nix and by nothing home sends.
+The key holds one scope, **`service:builder`**, on the operator account. Both new scopes are added to `validScopes` (`internal/auth/handlers.go:1701`), and `authorizeAPIKeyScope` (`internal/proxy/handlers.go:658`) gains one clause per scope, each passing only its own table of exact method and path pairs, as K1 does for `operator:podcasts` (`handlers.go:668`, `podcastWorkerKeyRoutes`). Builder table: `claim`, `bundle`, `log`, `heartbeat`, `result` under `/api/platform/operator/builder/` (ids in the query). `authorizePlatformOperator` still checks the roster. The key file `builder-api-key` arrives on W2's secrets disk.
 
 ## 3. The CLI
 
-`choir service job submit|logs|result|list|cancel`, declared once in `cmd/choir/registry.go` (one declaration is the CLI command and the MCP tool). Scope **`service:jobs`**. Who may submit: the owner's passkey session, or a key with `service:jobs` on an account on the platform operator roster and not bound to a computer (`authorizePlatformOperator`, unchanged). Agents get owner-minted keys with only that scope, kept in the gitignored `.envrc.local`.
+`choir service job submit|logs|result|list|cancel` (*new*), declared once in `cmd/choir/registry.go` (CLI and MCP). Scope **`service:jobs`**, table: `jobs` (POST submit, GET list), `job` (GET result, POST cancel), `job/log` (GET). The owner's passkey session, or a key with that scope on a roster account and not bound to a computer, may call it. Every roster holder sees every job (the trust model).
 
-- `submit --lane <branch> [--deadline 2h] [--follow] -- <argv>`: refuses a dirty tree; head is the branch's commit, base its merge base with `origin/main`; uploads `git bundle create - base..head`. With `--follow` it prints the log as it arrives and exits with the job's code (`lost`, `cancelled`, `timed_out` exit 125, 130, 124). `--follow` is CLI-only; MCP callers use `logs`.
-- `logs <id> [--after <seq>] [--follow]`, `result <id>`, `list [--state]`, `cancel <id>`.
-
-A builder result is **advisory**, never landing evidence; landing still reads lane CI. That bounds what a false result costs (section 4).
+`submit --lane <branch> [--deadline 2h] [--follow] -- <argv>` refuses a dirty tree; base is the merge base with `origin/main`. With `--follow` the CLI exits with the job's code when it ran to the end, and with 255 otherwise, printing the state as its last stderr line; `result` is the authority for the state.
 
 ## 4. Isolation
 
-A job runs unreviewed lane code. The VM is the boundary.
-
-- **Reach** is W1's `{dns: true, public_tcp: [80, 443]}`: GitHub (public, no token), the nix cache, the Go module proxy and checksum database, the platform's public name. The tap's INPUT rules are unchanged: no port of Node A, the tunnel or home's ingress.
-- **Credentials**: the secrets list is exactly `[builder-api-key]`, pinned by a nix evaluation test: no deploy, AWS, restic, ssh, GitHub or site key. The mount is 0700 root; the runner reads the key; the job runs as uid `job`, which cannot (the podcast worker's feeds and decode split).
-- **Workspace**: per job, `/var/lib/builder/ws/<id>`, owned by `job`, removed after the result (any PostgreSQL the tests start lives inside it). The job's processes are killed at result, cancel or deadline; a `job` process left over fails the runner's health until the VM restarts.
-- **Kept between jobs**: the git mirror, the nix store (written only by the root daemon), `GOMODCACHE` (checked against the checksum database). `GOCACHE` is writable by `job`, so a hostile job can poison a later build: a named residual, acceptable only because results are advisory (Q3).
-- A stolen builder key can claim queued jobs and post results under its own leases; nothing else.
+- **One job, one transient unit.** The runner starts `builder-job@<id>.service` (*new*; a polkit rule lets uid `builder` start and stop only that template) with `DynamicUser=yes` (a fresh uid), `PrivateTmp`, `PrivateDevices`, `ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`, and one writable path, its workspace. A unit's environment is its own, never the caller's, so the key cannot be inherited; the credentials directory is the runner unit's only. Stop kills the unit's whole cgroup (`KillMode=control-group`), so a double fork leaves nothing.
+- **Workspace**: a fixed-size ext4 image per job (40 GiB, loop-mounted, the podcast spool pattern), deleted after the result. The job itself verifies and unbundles the bundle into a fresh clone made with `--reference` to the runner's mirror, with `core.hooksPath=/dev/null`, `protocol.file.allow=never`, no submodules, no LFS. The runner only fetches the base by commit id from GitHub into its mirror; the job cannot write the mirror.
+- **Caches** are the runner's and read-only to the job: `GOMODCACHE` and `GOCACHE` are overlay lower layers, filled by the runner at each new `origin/main` (`go mod download` with `GOSUMDB` set, `go test -run '^$' ./...`: compiling reviewed code); the job's writes go to an upper layer in its workspace and are discarded. Nix: the job is not a trusted user of the daemon, the build sandbox is on, substituters are fixed with their keys; the store is shared. The guest needs a writable store over its read-only image (*new*: data-disk overlay; unproved, U1).
+- **Reach** is W1's `{dns: true, public_tcp: [80, 443]}`. Destination filtering already exists and covers every service tap: mangle `PREROUTING -i vm-+` jumps to `CHOIR-GUEST-EGRESS` (`internal/vmmanager/guest_egress.go:86-112`), which drops every address local to the host except the service ports, and the service tap's INPUT then drops anything not established (`service_tap.go:55-63` in lane w12-proofs). It also drops 10/8 (every guest's /30 and the tunnel), 172.16/12, 192.168/16, CGNAT, link-local and loopback (`:65-80`). So 443 to Node A's public address, another guest, the tunnel or a metadata address is dropped. Home admits nothing by Node A's public address; its ingress takes only signed calls over the tunnel.
+- **Credentials**: the secrets list is exactly `[builder-api-key]`, pinned by a nix evaluation test; no deploy, AWS, restic, ssh, GitHub or site key.
+- **Residual**: a stolen builder key can claim queued jobs, read their bundles (unpushed code of a public repository) and post results under its own leases, until revoked.
 
 ## 5. Sizing and Node A safety
 
-Node A: 12 cores, 31 GiB (`multi-host-2026-12-02.md`, physical bounds), shared with people's computers. The builder: **4 vCPU, 8192 MiB, 96 GiB disk** (nix store, caches, workspaces). Reused, true of every service today: the jailer, `cpu.max` at vCPUs plus 1, `memory.high` at memory plus 1 GiB, swap 0, VMM `oom_score_adj` 900 against a computer's 500 (`internal/vmmanager/service_launch.go`), so the builder dies first under memory pressure. New: a service's leaf takes `cpu.weight` 25 against a computer's 100, so people's computers win CPU contention four to one. In the guest the runner has `OOMScoreAdjust=-500`, the job 1000. The site's `serviceBudget` (defaults 4096 MiB, 64 GiB) rises to cover builder and podcast worker; `minFreeMemMiB` 4096 and `minFreeDiskGiB` 20 stay, so a start that would leave Node A below either is refused. No queue or rate cap.
+Node A: 12 cores, 31 GiB (`docs/design/multi-host-2026-12-02.md:90`). The builder: 4 vCPU, 8192 MiB, a 96 GiB data disk (fixed-size image), `GATES_JOBS=4`; the runner runs `nix-collect-garbage` between jobs when the disk's free space falls under 20 GiB. Reused from every service: the jailer, `cpu.max` at vCPUs plus 1 (5 cores at most), `memory.high` at memory plus 1 GiB, swap 0, VMM `oom_score_adj` 900 against a computer's 500 (`internal/vmmanager/service_launch.go:51`). *New*: a per-service `cpu.weight` and `io.weight` of 25 (today one global `VMCTL_JAILER_CPU_WEIGHT`, `internal/vmmanager/config.go:273`), with a test. The 4:1 holds only between siblings under the jailer's cgroup parent; computers launched without the jailer are not its siblings, and BV4 reads the tree. `serviceBudget` rises to cover builder and podcast worker; `minFreeMemMiB` 4096 and `minFreeDiskGiB` 20 refuse a start that would cross them.
 
 ## 6. Reuse and new
 
-Reused: the service VM kind on main (catalog, ceiling, supervisor, jailer, tap, OOM score); W1 reach; W2 secrets disk; `nix/service-guest.nix`; W3's narrow-source image (an unrelated Go commit does not move it); the K1 scope and route-table pattern; `authorizePlatformOperator`; the proxy-to-corpusd forward table; the CLI registry; lane CI. New: two corpusd tables, their routes and sweep; proxy routes and two scopes; `cmd/builder-runner`; `nix/services/builder.nix` (nix daemon with an overlay store whose upper layer is the data disk, git, the runner); `cpu.weight` for services; five CLI commands.
+Reused: the service VM kind, W1 and the global egress chain, W2, `nix/service-guest.nix`, W3's narrow-source image, the podcast spool and `LoadCredential`, K1's route table, `authorizePlatformOperator`, the proxy-to-corpusd forward, the CLI registry. New: everything marked *new* above.
 
 ## 7. Stations
 
+Each red station needs a claim in `docs/calibration/claims/`, a `docs/changes/` entry, `Ring-Expedite`, two seats, and `Security-Effect` trailers where `scripts/check-guest-security-epoch` asks.
+
 | Station | What | Class | Proof | Rollback |
 |---|---|---|---|---|
-| BV2 | The queue: tables, corpusd and proxy routes, both scopes, the sweep, the CLI | red (auth) | `scripts/proof-builder-queue` against staging plays the builder with a `service:builder` key: submit, claim, log, heartbeat, result, cancel; a stale lease refused; each scope refused on the other's routes and a computer-bound key refused; `choir service job result` returns the posted exit code | revert; revoke both keys |
-| BV3 | The runner and image; the `builder` declaration on Node A with W1 reach and W2 secret; `cpu.weight` | red (vmctl, guest) | `choir service job submit --lane <proof lane> --follow -- scripts/gates --ci; echo $?` prints the same last line and exit code as that commit's lane CI step; a lane with a broken gate exits 1 | remove the declaration and deploy; revoke the key; revert |
-| BV4 | Isolation and safety drills, then adoption in `skills/choir-cli` | yellow | a drill job (`scripts/builder-drill` in a lane) reads the secrets mount, connects to the tap host address on 22 and 8082 to 8087, writes outside its workspace: each refused; a second job sees no file of the first; the lead reads the VMM's `oom_score_adj` 900 and its leaf's `cpu.weight` 25 | revert |
-
-BV2 is independent of W1 and W2; BV3 lands after them.
+| BV2 | `jobs` database, corpusd routes and ticker, proxy routes, scopes, CLI | red (auth) | *new* `scripts/proof-builder-queue` on staging plays the builder: every transition; `lease_gone` after expiry; result against `timed_out` race; each scope refused on the other's table; a computer-bound key refused; `store_full` | revert; revoke keys; drop the `jobs` database |
+| BV3 | Runner, job unit, image, Node A declaration, per-service weights; needs W1, W2, W3 on main | red (vmctl, guest) | `choir service job submit --lane <proof lane> --follow -- scripts/gates --ci` gives the last line and exit code of that commit's lane CI step; a broken-gate lane exits 1 | remove the declaration and deploy; revoke the key; revert |
+| BV4 | Drills, then `skills/choir-cli` | yellow | a drill job tries the key file, `/proc/1/environ`, the runner's credentials directory, `/tmp` and `/dev/shm` of a second concurrent drill, writes to `GOCACHE`'s lower layer, a double-forked child, and TCP 443 to Node A's public address, a 10/8 guest, 169.254.169.254: each refused or gone; the lead reads `oom_score_adj` and the cgroup tree on Node A | revert |
 
 ## 8. Owner questions, each with a default
 
-- **Q1** The queue in corpusd's platform store, not vmctl or a desk. Default: corpusd.
-- **Q2** A second builder on Node B. Default: no; Node A only, as the brief says; a second declaration later is one nix entry, and claim is already safe for two runners.
-- **Q3** Keep `GOCACHE` between jobs (fast, poisonable) or wipe it per job (cold builds). Default: keep, since results are advisory.
-- **Q4** May `submit` carry uncommitted changes? Default: no; commit first.
-- **Q5** Retention of logs and bundles. Default: 14 days.
-- **Q6** `cpu.weight` 25 for every service, the podcast worker too. Default: yes.
+- **Q1** Queue in corpusd's own `jobs` database. Default: yes.
+- **Q2** A second builder on Node B. Default: no for now; claim already serves two.
+- **Q3** Bounds: 16 MiB bundle, 64 MiB log, 20 GiB store, 6 h deadline, 14 days. Default: these.
+- **Q4** Uncommitted changes in a submit. Default: no.
+- **Q5** `cpu.weight` 25 for every service, the podcast worker too. Default: yes, measured in BV4.
+- **Q6** A per-job builder token in place of one key. Default: no until a key is seen misused.
+
+## 9. Review dispositions (seat 1 Sonnet, seat 2 DeepSeek, on e45167bf6)
+
+| Finding | Disposition |
+|---|---|
+| S1-1 scopes cannot pass the proxy | Adopted: `validScopes` and one clause per scope with exact tables (section 2, 3) |
+| S1-2 the 32 MiB bound does not exist; totals unbounded | Adopted: explicit bounds and a store total (section 1) |
+| S1-3, S2-B2 no writer for `lost`, `timed_out`; races; first heartbeat late | Adopted: ticker, conditional updates, heartbeat at claim, lease 300 s (section 1, 2) |
+| S1-3 Restarts cite a stretch | Adopted: reasons stated on their own |
+| S1-4, S2-B1 cross-job isolation; untrusted checkout; cache poisoning | Adopted: transient unit per job, private tmp, cgroup kill, job-side checkout, read-only overlay caches (section 4) |
+| S2-B3 unbounded ingest and deadline | Adopted in part: store total, maximum deadline, per-job disk image. Refused: per-submitter rate or in-flight quotas (CLAUDE.md "No limits"; submitters are the roster, not strangers) |
+| S2-B4 key inheritance; "nothing else" false | Adopted: runner not root, `LoadCredential`, job unit never inherits; bundle reading named as a residual (section 4) |
+| S2-B5 egress by INPUT, wrong drill ports | Refuted on the filter: `guest_egress.go:65-80,86-112` drops local and private destinations for every `vm-*` tap. Adopted: the drill now tests the allowed port to denied destinations |
+| S2-B6 queue in `graph` violates custody | Verified and adopted: podcast data are object-graph objects (`platform/podcast.go:37-39`); the queue gets its own database |
+| S1-5 disk, io.weight, global CPUWeight, sibling weights | Adopted (section 5); sibling check in BV4 |
+| S1-6 stolen key reads bundles, starves queue | Adopted as a residual (section 4) |
+| S1-7 cites of things not built | Adopted: marked *new* |
+| S1-8 I26 cite wrong | Refuted: the custody sentence is inside I26 (`choir-doctrine.md:409-428`); line added |
+| S1-9 process | Adopted (section 7) |
+| S2 `--follow` exit collision | Adopted: 255 plus the state line; `result` is the authority |
+| S2 any roster holder reads any job | Kept, stated as the trust model |
+| S2 lease against public ingress outage | Adopted: 300 s on the database clock |
+| S2 base missing from mirror | Adopted: fetched by commit id |
+| S2 sizing and worst-case admission | Deferred to BV4's measurement: the start floors and OOM order hold, the count of computers is Node A's today |
