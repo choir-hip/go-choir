@@ -77,7 +77,8 @@ kill_service)
 	pid=$(printf '%s\n' "$script" | sed -n "s/^vmid='[^']*'; pid='\([0-9]*\)'.*/\1/p")
 	if [ "$pid" != "$(cat "$W/pid")" ]; then echo MISMATCH; exit 1; fi
 	k=$(( $(cat "$W/kills" 2>/dev/null || echo 0) + 1 )); echo $k >"$W/kills"
-	if [ $k -ge 4 ]; then echo stopped >"$W/svc.state"; echo held >"$W/held"
+	# knob.restarts_prior holds a count: restarts the supervisor already has inside its window
+	if [ $k -ge $((4 - $(cat "$W/knob.restarts_prior" 2>/dev/null || echo 0))) ]; then echo stopped >"$W/svc.state"; echo held >"$W/held"
 	else
 		echo $((pid + 1)) >"$W/pid"
 		jq -c '.vms["service-probe"].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
@@ -88,6 +89,14 @@ ctl_restart_a)
 		jq -c '.vms["computer-00000000000000000000000000000001"].boot_epoch += 1' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
 	fi ;;
 ctl_restart_home) : ;;
+restarts_row)
+	# home's clock is 2026-12-09T08:00:00Z (epoch 1796803200); the count of restarts in knob.restarts_prior
+	# are at 07:37, inside the hour, and one more at 05:00 is outside it
+	knob restarts_unreadable && exit 1
+	n=$(cat "$W/knob.restarts_prior" 2>/dev/null || echo 0)
+	js='["2026-12-09T05:00:00.123456Z"'; i=0
+	while [ "$i" -lt "$n" ]; do js="$js,\"2026-12-09T07:37:0$i.5Z\""; i=$((i + 1)); done
+	echo "$js]|1796803200" ;;
 held_row) if held_visible; then echo "probe|t|restart bound"; else echo "probe|f|"; fi ;;
 sup_log)
 	printf '%s\n' "$script" >"$W/sup_log.script"
