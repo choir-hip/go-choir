@@ -228,7 +228,7 @@
 
       # Common buildGoModule args for all Go services
       commonGoArgs = {
-        vendorHash = "sha256-T3uFl2Vz3lMzzZ+f6vI5Q5An9n1Dv+0del+qIMMsumU=";
+        vendorHash = "sha256-3HRkiT/D+zv/QZj3yFXWvwRF71ytOiDQOze1dMz116w=";
         nativeBuildInputs = [ pkgs.pkg-config ];
         ldflags = [
           "-X github.com/yusefmosiah/go-choir/internal/buildinfo.Version=${goModuleVersion}"
