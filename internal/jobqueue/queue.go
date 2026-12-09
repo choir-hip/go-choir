@@ -129,7 +129,9 @@ type Beat struct {
 type Queue struct {
 	db *sql.DB
 	// storeBytes reads the size of the jobs database (replaced in tests).
-	storeBytes func(context.Context) (int64, error)
+	// It runs on the transaction that holds the growth lock: a read on another
+	// pool connection could wait for a connection the waiting writers hold.
+	storeBytes func(context.Context, *sql.Tx) (int64, error)
 	// diskFree is the free bytes of the volume the databases live on; nil
 	// means the floor is not checked (a caller that never set one).
 	diskFree func() (int64, error)
@@ -143,8 +145,8 @@ func (q *Queue) SetDiskFloor(path string) {
 
 // room reports whether the store may grow: under its own bound and with the
 // disk's floor kept. A reading that fails is an error, not room.
-func (q *Queue) room(ctx context.Context) (bool, error) {
-	size, err := q.storeBytes(ctx)
+func (q *Queue) room(ctx context.Context, tx *sql.Tx) (bool, error) {
+	size, err := q.storeBytes(ctx, tx)
 	if err != nil {
 		return false, err
 	}
@@ -174,9 +176,9 @@ func lockGrowth(ctx context.Context, tx *sql.Tx) error {
 
 func New(db *sql.DB) *Queue {
 	q := &Queue{db: db}
-	q.storeBytes = func(ctx context.Context) (int64, error) {
+	q.storeBytes = func(ctx context.Context, tx *sql.Tx) (int64, error) {
 		var n int64
-		err := db.QueryRowContext(ctx, `SELECT pg_database_size(current_database())`).Scan(&n)
+		err := tx.QueryRowContext(ctx, `SELECT pg_database_size(current_database())`).Scan(&n)
 		return n, err
 	}
 	return q
@@ -313,7 +315,7 @@ func (q *Queue) Submit(ctx context.Context, r SubmitRequest) (*Job, error) {
 	if err := lockGrowth(ctx, tx); err != nil {
 		return nil, err
 	}
-	if ok, err := q.room(ctx); err != nil {
+	if ok, err := q.room(ctx, tx); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, ErrStoreFull
@@ -388,9 +390,9 @@ func (q *Queue) Result(ctx context.Context, id, token string, exitCode int, log 
 	}
 	// The bound holds where the store grows: a result that finds no room
 	// keeps its exit code (the job ran) and drops its log for a marker.
-	if ok, err := q.room(ctx); err != nil {
-		return nil, err
-	} else if !ok {
+	// A reading that fails is no room either: the outcome is never refused
+	// for want of a reading, or every job would end lost.
+	if ok, err := q.room(ctx, tx); err != nil || !ok {
 		log = []byte(storeFullMarker)
 	}
 	j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET exit_code=$3, finished_at=now(), log_bytes=$4,

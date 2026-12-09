@@ -31,7 +31,7 @@ import (
 const (
 	jobsOperatorPrefix = "/api/platform/operator/"
 	jobsMaxBody        = 128 << 10
-	jobsMaxLogBody     = jobqueue.MaxLogBytes
+	jobsMaxLogBody     = jobqueue.MaxLogBytes + 1 // the reader errors only past the limit; the queue refuses a log over the bound
 )
 
 var jobIDParam = regexp.MustCompile(`^[0-9a-f]{32}$`)

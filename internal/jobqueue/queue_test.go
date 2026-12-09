@@ -38,10 +38,16 @@ package jobqueue
 //	    the job before the ticker has moved it (TestExpiredLeaseCannotBeRevived)
 //	Q15 concurrent submits at the bound overshoot it by more than one row
 //	    (TestSubmitBoundIsAtomic)
+//	Q16 the lock and the write run on different pool connections: with a
+//	    pool of 8 (corpusd's) and 16 concurrent writers, or a pool of one, a
+//	    submit or a result hangs (TestGrowthLockUsesOneConnection)
+//	Q17 a disk reading that fails refuses a finished job's result
+//	    (TestDiskFloor)
 //	Q11 the database accepts a state outside the eight (TestStateConstraint)
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -153,12 +159,12 @@ func bigArgv() []string {
 
 func TestSubmitRefusedWhenStoreFull(t *testing.T) {
 	q := newQueue(t)
-	q.storeBytes = func(context.Context) (int64, error) { return MaxStoreBytes, nil }
+	q.storeBytes = func(context.Context, *sql.Tx) (int64, error) { return MaxStoreBytes, nil }
 	_, err := q.Submit(context.Background(), SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"true"}})
 	if !errors.Is(err, ErrStoreFull) {
 		t.Fatalf("err = %v, want ErrStoreFull", err)
 	}
-	q.storeBytes = func(context.Context) (int64, error) { return MaxStoreBytes - 1, nil }
+	q.storeBytes = func(context.Context, *sql.Tx) (int64, error) { return MaxStoreBytes - 1, nil }
 	if _, err := q.Submit(context.Background(), SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"true"}}); err != nil {
 		t.Fatalf("under the bound: %v", err)
 	}
@@ -517,7 +523,7 @@ func TestResultWhenStoreFull(t *testing.T) {
 	ctx := context.Background()
 	submit(t, q)
 	c, _ := q.Claim(ctx)
-	q.storeBytes = func(context.Context) (int64, error) { return MaxStoreBytes, nil }
+	q.storeBytes = func(context.Context, *sql.Tx) (int64, error) { return MaxStoreBytes, nil }
 	j, err := q.Result(ctx, c.Job.ID, c.LeaseToken, 5, []byte("a long log that does not fit"))
 	if err != nil {
 		t.Fatalf("a full store refused a finished job's result: %v", err)
@@ -553,6 +559,14 @@ func TestDiskFloor(t *testing.T) {
 	if _, err := q.Submit(ctx, SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"x"}}); err == nil {
 		t.Fatal("a disk that cannot be read admitted a submit")
 	}
+	q.diskFree = func() (int64, error) { return MinFreeDiskBytes, nil }
+	submit(t, q)
+	c2, _ := q.Claim(ctx)
+	q.diskFree = func() (int64, error) { return 0, errors.New("statfs failed") }
+	j2, err := q.Result(ctx, c2.Job.ID, c2.LeaseToken, 0, []byte("log"))
+	if err != nil || j2.State != StateSucceeded {
+		t.Fatalf("a disk that cannot be read refused a finished job's result: %+v, %v", j2, err)
+	}
 }
 
 func TestExpiredLeaseCannotBeRevived(t *testing.T) {
@@ -582,9 +596,9 @@ func TestSubmitBoundIsAtomic(t *testing.T) {
 	q := newQueue(t)
 	// The store reports room for exactly one more row: the count of rows the
 	// bound lets in is read under the same lock as the insert.
-	q.storeBytes = func(ctx context.Context) (int64, error) {
+	q.storeBytes = func(ctx context.Context, tx *sql.Tx) (int64, error) {
 		var n int64
-		if err := q.db.QueryRowContext(ctx, `SELECT count(*) FROM jobs`).Scan(&n); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM jobs`).Scan(&n); err != nil {
 			return 0, err
 		}
 		return MaxStoreBytes - 1 + n*MaxStoreBytes, nil // full once one row exists
@@ -606,5 +620,59 @@ func TestSubmitBoundIsAtomic(t *testing.T) {
 	wg.Wait()
 	if ok != 1 {
 		t.Fatalf("%d submits got in past a bound with room for one", ok)
+	}
+}
+
+// The growth lock and the write must be one connection. With the size read
+// on another pool connection, N writers holding all N connections wait for
+// the lock while its holder waits for an (N+1)th.
+func TestGrowthLockUsesOneConnection(t *testing.T) {
+	for _, pool := range []int{1, 8} {
+		q := newQueue(t)
+		q.db.SetMaxOpenConns(pool)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		var wg sync.WaitGroup
+		errs := make(chan error, 32)
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := q.Submit(ctx, SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"x"}})
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("pool %d: submit: %v (a hang shows as the deadline)", pool, err)
+			}
+		}
+		// And the results, 16 at once, on leases claimed one by one.
+		var claims []*Claimed
+		for i := 0; i < 16; i++ {
+			c, err := q.Claim(ctx)
+			if err != nil || c == nil {
+				t.Fatalf("pool %d: claim %d: %v", pool, i, err)
+			}
+			claims = append(claims, c)
+		}
+		errs = make(chan error, 32)
+		for _, c := range claims {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := q.Result(ctx, c.Job.ID, c.LeaseToken, 0, []byte("log"))
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("pool %d: result: %v (a hang shows as the deadline)", pool, err)
+			}
+		}
+		cancel()
 	}
 }

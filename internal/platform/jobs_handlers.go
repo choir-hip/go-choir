@@ -207,7 +207,7 @@ func (h *Handler) HandleBuilderResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "exit_code must be a 32-bit integer"})
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, jobqueue.MaxLogBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, jobqueue.MaxLogBytes+1))
 	if err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "log_too_large"})
 		return
