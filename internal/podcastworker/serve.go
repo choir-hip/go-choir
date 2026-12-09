@@ -157,7 +157,13 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		mu       sync.Mutex
 		inflight = map[string]bool{} // episodes being transcribed or stored now: not handed out again
 		decoding = map[string]bool{} // of those, the ones still inside the engine (the kill marker)
-		holds    int                 // refusals for lack of space or a decoder in a row
+		// An episode ends (stored or not) between the loop's listing and its choice:
+		// the listing may still name it. endSeq counts the ends and endedAt keeps the
+		// count at which each episode ended, so a listing taken before that end is not
+		// believed about it.
+		endSeq  int
+		endedAt = map[string]int{}
+		holds   int // refusals for lack of space or a decoder in a row
 	)
 	// What the last run left: the episodes it died on and how many times in a row.
 	carry := map[string]int{}
@@ -304,6 +310,14 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			}
 			continue
 		}
+		mu.Lock()
+		listedAt := endSeq
+		for id, n := range endedAt {
+			if n <= listedAt {
+				delete(endedAt, id) // no listing older than this is still to be read
+			}
+		}
+		mu.Unlock()
 		pending, err := b.PendingEpisodes(ctx, cfg.Now().Add(-cfg.Since), cfg.ListLimit)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -317,8 +331,8 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		var next *PendingEpisode
 		mu.Lock()
 		for i := range pending {
-			if inflight[pending[i].EpisodeID] {
-				continue
+			if inflight[pending[i].EpisodeID] || endedAt[pending[i].EpisodeID] > listedAt {
+				continue // in flight, or ended since this listing was asked for
 			}
 			if f, bad := failed[pending[i].EpisodeID]; bad && cfg.Now().Before(f.until) {
 				continue
@@ -365,6 +379,8 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			process(ep)
 			mu.Lock()
 			delete(inflight, ep.EpisodeID) // only now may it be handed out again
+			endSeq++
+			endedAt[ep.EpisodeID] = endSeq
 			mu.Unlock()
 			select {
 			case done <- struct{}{}:
