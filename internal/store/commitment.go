@@ -277,7 +277,7 @@ func (s *Store) ListCommitmentClaimRecords(ctx context.Context, ownerID, compute
 	// larger than the over-fetch can still shorten a desk's window; a
 	// calibration-aware index column is the repair if that is ever seen.
 	// Forecast precommits are excluded in both queries' WHERE, before the
-	// limit (objectgraph.ForecastKinds), so they never shorten a window.
+	// limit (objectgraph.ForecastKindList), so they never shorten a window.
 	var objs []objectgraph.Object
 	indexed := false
 	var err error
@@ -299,7 +299,7 @@ func (s *Store) ListCommitmentClaimRecords(ctx context.Context, ownerID, compute
 			{JSONPath: "$.calibration", Value: "", MissingMatchesEmpty: true},
 			{JSONPath: "$.subcall", Value: "", MissingMatchesEmpty: true},
 			// Forecast precommits are not claims; an old row with no kind is.
-			{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: objectgraph.ForecastKinds},
+			{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: objectgraph.ForecastKindList()},
 		}
 		if objs, err = s.ogListByOwnerAndBody(ctx, ogKindCommitmentRecord, ownerID, matches, limit); err != nil {
 			return nil, err

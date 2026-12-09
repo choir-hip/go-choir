@@ -379,10 +379,14 @@ type JSONFieldMatch struct {
 	MissingOrNotIn      []string
 }
 
-// ForecastKinds are the forecast kinds a precommit record may carry in
+// forecastKinds are the forecast kinds a precommit record may carry in
 // $.precommit.forecast_kind. The claim reads exclude them: a forecast is a
 // precommitment written for scoring, not a desk's claim.
-var ForecastKinds = []string{"read", "collision", "prominence", "child", "lesson_effect", "retire", "delegation_forecast"}
+var forecastKinds = [...]string{"read", "collision", "prominence", "child", "lesson_effect", "retire", "delegation_forecast"}
+
+// ForecastKindList returns a copy of the forecast kinds the claim reads
+// exclude, so no caller can change the exclusion set.
+func ForecastKindList() []string { return append([]string(nil), forecastKinds[:]...) }
 
 // forecastKindPath is the body path of a precommit's forecast kind.
 const forecastKindPath = "$.precommit.forecast_kind"
@@ -391,8 +395,8 @@ const forecastKindPath = "$.precommit.forecast_kind"
 // a body text expression src, with its arguments. COALESCE keeps old rows
 // that have no kind (or no body).
 func notForecastSQL(src string) (string, []any) {
-	return `COALESCE(json_extract(` + src + `, ?), '') NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ForecastKinds)), ",") + `)`,
-		append([]any{forecastKindPath}, stringsToAny(ForecastKinds)...)
+	return `COALESCE(json_extract(` + src + `, ?), '') NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(forecastKinds)), ",") + `)`,
+		append([]any{forecastKindPath}, stringsToAny(forecastKinds[:])...)
 }
 
 func stringsToAny(in []string) []any {
@@ -1547,8 +1551,9 @@ func commitmentClaimSQL(ownerID string, limit int) (string, []any) {
 }
 
 // ListCommitmentClaimObjects returns the owner's newest commitment records
-// whose body has no directive (missing or empty), newest first: the rows
-// ListObjectsByOwnerAndBody returns for that predicate, read as a reverse
+// whose body has no directive (missing or empty) and no forecast kind (see
+// ForecastKindList), newest first: the rows ListObjectsByOwnerAndBody returns
+// for those two predicates, read as a reverse
 // index walk instead of a JSON evaluation of every record's body. Rows with
 // equal updated_at (second precision) come by canonical_id descending; the
 // unindexed read left their order to the engine. ok is always true.

@@ -457,7 +457,7 @@ func (s *SQLStore) derivedAddresseeRead(kind string, matches []JSONFieldMatch) *
 		return nil
 	}
 	m := matches[0]
-	if m.JSONPath != "$.addressee" || m.MissingMatchesEmpty || utf8.RuneCountInString(m.Value) >= derivedKeyValueMaxChars {
+	if m.JSONPath != "$.addressee" || m.MissingMatchesEmpty || len(m.MissingOrNotIn) > 0 || utf8.RuneCountInString(m.Value) >= derivedKeyValueMaxChars {
 		return nil
 	}
 	fam := derivedFamilyByName(KeyCommitmentAddressee)
