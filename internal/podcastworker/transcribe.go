@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -67,13 +68,14 @@ const DefaultWorkDirMaxBytes = 2 << 30
 var ErrLowDisk = errors.New("not enough free disk space to start a download")
 
 // Transcriber turns an enclosure URL into timed segments with ffmpeg and
-// parakeet.cpp's CLI.
+// tstt's CLI (docs/reference/tstt.md). Every tstt call runs on ONE thread: the
+// decode process runs several episodes at once instead (SpoolDecoder.Workers).
 type Transcriber struct {
-	FFmpeg, Parakeet, Model, VAD string
-	Threads                      int
-	WorkDir                      string
+	FFmpeg, TSTT, Model string
+	WorkDir             string
 	// MaxMinutes limits the audio transcribed from the start of an episode;
-	// 0 means all of it.
+	// 0 means all of it. tstt's one-hour limit is not a reason for it: longer
+	// audio is cut into pieces (split.go). What bounds it is the spool.
 	MaxMinutes int
 	HTTP       *http.Client
 	// MinFreeBytes is the free space the filesystem of WorkDir must have before
@@ -191,7 +193,7 @@ func (t *Transcriber) checkDisk() error {
 // Engine names the engine and model for the transcript's record.
 func (t *Transcriber) Engine() string {
 	base := strings.TrimSuffix(filepath.Base(t.Model), filepath.Ext(t.Model))
-	return "parakeet.cpp " + base
+	return "tstt " + base
 }
 
 // Result is a transcription: the segments, the seconds of audio transcribed
@@ -276,11 +278,11 @@ func (t *Transcriber) DecodeFile(ctx context.Context, src, dir string) (Result, 
 	}
 	seconds := float64(info.Size()-44) / wavBytesPerSecond
 	track := wavTrack(wav)
-	parsed, err := t.runParakeet(ctx, wav)
+	words, err := t.transcribeWAV(ctx, wav, dir)
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Segments: Segments(parsed.Words), Words: parsed.Words, Seconds: seconds, FileSeconds: fileSeconds, Track: track, File: file}, nil
+	return Result{Segments: Segments(words), Words: words, Seconds: seconds, FileSeconds: fileSeconds, Track: track, File: file}, nil
 }
 
 // wavTrack is the fingerprint frame track of a 16 kHz mono WAV; nil if it
@@ -298,17 +300,61 @@ func wavTrack(wav string) []byte {
 	return track
 }
 
-func (t *Transcriber) runParakeet(ctx context.Context, wav string) (*ParakeetOutput, error) {
-	threads := t.Threads
-	if threads <= 0 {
-		threads = 4
+// transcribeWAV runs tstt over the 16 kHz mono WAV and returns the words on
+// its clock. Audio that fits one piece is one call; longer audio is cut at
+// quiet places, run piece by piece (one at a time, each on one thread) and
+// stitched (split.go). A file that is not a WAV this code can walk is given to
+// tstt whole, which refuses it when it is over tstt's limit.
+func (t *Transcriber) transcribeWAV(ctx context.Context, wav, dir string) ([]Word, error) {
+	w, err := openWAV(wav)
+	if err != nil || w.seconds() <= MaxPieceSeconds {
+		out, err := t.runTSTT(ctx, wav)
+		if err != nil {
+			return nil, err
+		}
+		if len(out.Words) == 0 {
+			return nil, errors.New("tstt output has no words")
+		}
+		return out.Words, nil
 	}
-	stdout, stderr, err := runDecoder(ctx, t.Parakeet, "transcribe", "--model", t.Model, "--input", wav,
-		"--vad", "--vad-model", t.VAD, "--threads", fmt.Sprint(threads), "--timestamps", "--json")
+	energy, err := w.frameEnergies()
 	if err != nil {
-		return nil, fmt.Errorf("parakeet: %v: %s", err, tail(stderr))
+		return nil, fmt.Errorf("read the audio: %w", err)
 	}
-	return ParseParakeet(stdout)
+	pieces := planPieces(energy, w.seconds())
+	energy = nil
+	words := make([][]Word, len(pieces))
+	pw := filepath.Join(dir, "piece.wav")
+	for i, p := range pieces {
+		from := int64(math.Round(p.Start * wavSampleRate))
+		to := int64(math.Round(p.End * wavSampleRate))
+		if to > w.samples {
+			to = w.samples
+		}
+		if err := w.writePiece(pw, from, to-from); err != nil {
+			return nil, fmt.Errorf("cut piece %d of %d: %w", i+1, len(pieces), err)
+		}
+		out, err := t.runTSTT(ctx, pw)
+		os.Remove(pw)
+		if err != nil {
+			return nil, fmt.Errorf("piece %d of %d: %w", i+1, len(pieces), err)
+		}
+		words[i] = out.Words
+	}
+	all := stitchWords(pieces, words)
+	if len(all) == 0 {
+		return nil, errors.New("tstt output has no words")
+	}
+	return all, nil
+}
+
+// runTSTT is one tstt call: one thread, tstt's own 20 s chunking, words as JSON.
+func (t *Transcriber) runTSTT(ctx context.Context, wav string) (*DecoderOutput, error) {
+	stdout, stderr, err := runDecoder(ctx, t.TSTT, "-m", t.Model, "--chunk", "--json", "-t", "1", wav)
+	if err != nil {
+		return nil, fmt.Errorf("tstt: %v: %s", err, tail(stderr))
+	}
+	return ParseDecoderOutput(stdout)
 }
 
 func (t *Transcriber) download(ctx context.Context, rawURL, dst string) error {

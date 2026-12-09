@@ -2,7 +2,7 @@ package podcastworker
 
 // The hand-off between the two halves of the podcast worker. The feeds process
 // holds the operator API key, downloads enclosures and posts transcripts; it
-// starts no decoder. The decode process runs ffmpeg and parakeet-cli over
+// starts no decoder. The decode process runs ffmpeg and tstt over
 // untrusted audio; it holds no key and has no network. They share one
 // directory, a fixed-size filesystem (nix/podcast-worker.nix), and nothing
 // else: files, and an id the feeds side makes up for each job.
@@ -24,7 +24,13 @@ package podcastworker
 // process that looks every few seconds; there is nothing to trigger, no
 // socket to guard, and a restart of either side loses nothing (the feeds
 // side's job context ends and cleans up its own files; the decode side sweeps
-// its scratch at start). One job at a time on each side.
+// its scratch at start). Up to N jobs at once on each side (ServeConfig.
+// Concurrency, SpoolDecoder.Workers), each with its own id, its own files in in/
+// and out/, and its own work/<id> directory (mode 0700); the one thing the jobs
+// share is the decode user, so the directories keep a job's code path from
+// naming another's files, and nothing more is claimed: a decoder with code
+// execution could already read all of in/ and write all of out/ before there
+// were several.
 //
 // The decode side is treated as hostile on the way back. The feeds side reads
 // a result only for the id it made up and still waits for, opens it only
@@ -49,6 +55,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -311,6 +318,26 @@ func (d SpoolDirs) SweepIn() int {
 	return n
 }
 
+// SweepInExcept is SweepIn for a feeds side with several jobs in flight: it
+// removes what in/ holds that does not belong to a job keep names.
+func (d SpoolDirs) SweepInExcept(keep func(id string) bool) int {
+	entries, err := os.ReadDir(d.In())
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		name := e.Name()
+		if id, _, ok := strings.Cut(name, "."); ok && idRe.MatchString(id) && keep(id) {
+			continue
+		}
+		if os.RemoveAll(filepath.Join(d.In(), name)) == nil {
+			n++
+		}
+	}
+	return n
+}
+
 // SweepOrphanResults is the decode side's: it owns out/ (the feeds side can
 // only read it), so it deletes what nobody awaits, unread: a result, or the
 // part of one, whose job file is gone (the feeds side finished or gave up on
@@ -402,11 +429,14 @@ type SpoolEngine struct {
 	Poll         time.Duration
 	JobTimeout   time.Duration
 	Logf         func(format string, args ...any)
+
+	mu     sync.Mutex
+	active map[string]bool // ids of the jobs in flight, which a sweep leaves alone
 }
 
 // DefaultEngineLabel names the engine and model in the transcript's record. The
 // feeds side states it; nothing the decode side sends can change it.
-const DefaultEngineLabel = "parakeet.cpp tdt_ctc-110m-q8_0"
+const DefaultEngineLabel = "tstt accurate.q8"
 
 func (e *SpoolEngine) logf(f string, a ...any) {
 	if e.Logf != nil {
@@ -460,7 +490,8 @@ func (e *SpoolEngine) checkSpace() error {
 // submit downloads the enclosure into the spool, writes the job and waits for
 // its result. The job's files are removed whatever happens.
 func (e *SpoolEngine) submit(ctx context.Context, url string, job Job) (JobResult, error) {
-	e.Dir.SweepIn() // the feeds side owns in/ and runs one job at a time: what is there is a leftover
+	// the feeds side owns in/; what is there and is no job of ours in flight is a leftover
+	e.Dir.SweepInExcept(func(id string) bool { e.mu.Lock(); defer e.mu.Unlock(); return e.active[id] })
 	if !e.decoderAlive(decoderStartMaxAge) {
 		return JobResult{}, fmt.Errorf("%w: no heartbeat in %s", ErrDecoderDown, e.Dir.AlivePath())
 	}
@@ -473,6 +504,13 @@ func (e *SpoolEngine) submit(ctx context.Context, url string, job Job) (JobResul
 	}
 	job.ID = id
 	d := e.Dir
+	e.mu.Lock()
+	if e.active == nil {
+		e.active = map[string]bool{}
+	}
+	e.active[id] = true
+	e.mu.Unlock()
+	defer func() { e.mu.Lock(); delete(e.active, id); e.mu.Unlock() }()
 	// The feeds side removes its own files whatever happens. The result is the
 	// decode side's (out/ is not writable from here): removing it is attempted
 	// and expected to fail; the decode side's sweep deletes it once the job
@@ -591,8 +629,30 @@ type SpoolDecoder struct {
 	// ReserveBytes is the size of the reserve file (0: none). Freed when a write
 	// fails for lack of space, so the result can always be written.
 	ReserveBytes int64
+	// Workers is how many jobs are decoded at once (0 or 1: one at a time).
+	// Each job runs its decoders on one thread; the jobs are the parallelism.
+	Workers int
 
+	mu      sync.Mutex      // guards running and refused
+	running map[string]bool // jobs being decoded now
 	refused map[string]bool // jobs already logged as refused (one line each)
+	slots   chan struct{}
+	wake    chan struct{}
+	reserve sync.Mutex // one reserve file, however many jobs end together
+}
+
+func (b *SpoolDecoder) init() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.slots == nil {
+		n := b.Workers
+		if n < 1 {
+			n = 1
+		}
+		b.slots = make(chan struct{}, n)
+		b.wake = make(chan struct{}, 1)
+		b.running = map[string]bool{}
+	}
 }
 
 // ensureReserve makes the reserve file (best effort).
@@ -600,6 +660,8 @@ func (b *SpoolDecoder) ensureReserve() {
 	if b.ReserveBytes <= 0 {
 		return
 	}
+	b.reserve.Lock()
+	defer b.reserve.Unlock()
 	if fi, err := os.Lstat(b.Dir.ReservePath()); err == nil && fi.Size() == b.ReserveBytes {
 		return
 	}
@@ -611,7 +673,9 @@ func (b *SpoolDecoder) ensureReserve() {
 func (b *SpoolDecoder) writeResult(id string, raw []byte) error {
 	err := writeFileAtomic(b.Dir.ResultPath(id), raw)
 	if err != nil && errors.Is(err, ErrLowDisk) {
+		b.reserve.Lock()
 		os.Remove(b.Dir.ReservePath())
+		b.reserve.Unlock()
 		err = writeFileAtomic(b.Dir.ResultPath(id), raw)
 	}
 	return err
@@ -703,11 +767,24 @@ func readAttempts(path string) int {
 	return n
 }
 
-// RunOnce answers every job in in/, oldest first, and returns how many it
-// answered. The decode side cannot write in in/ (the feeds side owns it), so it
-// never removes the audio or the job: it writes the result, and the feeds side
-// removes its files when it has read it.
+// RunOnce answers every job in in/, oldest first, up to Workers at a time, and
+// returns how many it answered once they are all done. The decode side cannot
+// write in in/ (the feeds side owns it), so it never removes the audio or the
+// job: it writes the result, and the feeds side removes its files when it has
+// read it.
 func (b *SpoolDecoder) RunOnce(ctx context.Context) (int, error) {
+	var wg sync.WaitGroup
+	n, err := b.launch(ctx, &wg, true)
+	wg.Wait()
+	return n, err
+}
+
+// launch looks at in/ once and starts a goroutine for each job that has no
+// answer and is not already running, oldest first. With block it waits for a
+// free slot; without it stops at the first job that has none. It returns how
+// many it started.
+func (b *SpoolDecoder) launch(ctx context.Context, wg *sync.WaitGroup, block bool) (int, error) {
+	b.init()
 	b.Dir.SweepOrphanResults()
 	entries, err := os.ReadDir(b.Dir.In())
 	if err != nil {
@@ -741,10 +818,16 @@ func (b *SpoolDecoder) RunOnce(ctx context.Context) (int, error) {
 		cands = append(cands, cand{id, info.ModTime()})
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].at.Before(cands[j].at) })
-	done := 0
+	started := 0
 	for _, c := range cands {
 		if ctx.Err() != nil {
 			break
+		}
+		b.mu.Lock()
+		busy := b.running[c.id]
+		b.mu.Unlock()
+		if busy {
+			continue
 		}
 		if _, err := os.Lstat(b.Dir.ResultPath(c.id)); err == nil {
 			continue // answered; the feeds side collects it
@@ -752,11 +835,14 @@ func (b *SpoolDecoder) RunOnce(ctx context.Context) (int, error) {
 		job, err := readJob(b.Dir, c.id)
 		if err != nil {
 			// not removable from here; it is answered with an error so the feeds side stops waiting
-			if !b.refused[c.id] {
-				if b.refused == nil {
-					b.refused = map[string]bool{}
-				}
-				b.refused[c.id] = true
+			b.mu.Lock()
+			seen := b.refused[c.id]
+			if b.refused == nil {
+				b.refused = map[string]bool{}
+			}
+			b.refused[c.id] = true
+			b.mu.Unlock()
+			if !seen {
 				b.logf("podcast-decode: job %s refused: %v", c.id, err)
 				// it cannot be removed from here (in/ is the feeds user's): it is answered,
 				// so the feeds side fails the episode now and not at its timeout
@@ -765,32 +851,67 @@ func (b *SpoolDecoder) RunOnce(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		var res JobResult
-		attempts := readAttempts(b.Dir.AttemptPath(job.ID))
-		if attempts >= MaxDecodeAttempts {
-			res = JobResult{ID: job.ID, Error: fmt.Sprintf("the decoder died on this job %d times; not run again", attempts)}
+		if block {
+			select {
+			case b.slots <- struct{}{}:
+			case <-ctx.Done():
+				return started, nil
+			}
 		} else {
-			_ = os.WriteFile(b.Dir.AttemptPath(job.ID), []byte(fmt.Sprint(attempts+1)), 0o640)
-			res = b.run(ctx, job)
-			if ctx.Err() != nil {
-				os.Remove(b.Dir.AttemptPath(job.ID)) // a stop is not a death
-				os.RemoveAll(filepath.Join(b.Dir.Work(), job.ID))
-				break // no answer: the feeds side times out or is restarted
+			select {
+			case b.slots <- struct{}{}:
+			default:
+				return started, nil
 			}
 		}
-		raw, _ := json.Marshal(res)
-		if len(raw) > MaxResultBytes {
-			raw, _ = json.Marshal(JobResult{ID: job.ID, Error: "the result is over the size cap"})
-		}
-		if err := b.writeResult(job.ID, raw); err != nil {
-			b.logf("podcast-decode: result of %s not written: %v", job.ID, err)
-		}
-		os.Remove(b.Dir.AttemptPath(job.ID))
-		os.RemoveAll(filepath.Join(b.Dir.Work(), job.ID))
-		b.ensureReserve()
-		done++
+		b.mu.Lock()
+		b.running[job.ID] = true
+		b.mu.Unlock()
+		started++
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				b.mu.Lock()
+				delete(b.running, job.ID)
+				b.mu.Unlock()
+				<-b.slots
+				select {
+				case b.wake <- struct{}{}:
+				default:
+				}
+			}()
+			b.answer(ctx, job)
+		}()
 	}
-	return done, nil
+	return started, nil
+}
+
+// answer decodes one job and writes its result.
+func (b *SpoolDecoder) answer(ctx context.Context, job Job) {
+	var res JobResult
+	attempts := readAttempts(b.Dir.AttemptPath(job.ID))
+	if attempts >= MaxDecodeAttempts {
+		res = JobResult{ID: job.ID, Error: fmt.Sprintf("the decoder died on this job %d times; not run again", attempts)}
+	} else {
+		_ = os.WriteFile(b.Dir.AttemptPath(job.ID), []byte(fmt.Sprint(attempts+1)), 0o640)
+		res = b.run(ctx, job)
+		if ctx.Err() != nil {
+			os.Remove(b.Dir.AttemptPath(job.ID)) // a stop is not a death
+			os.RemoveAll(filepath.Join(b.Dir.Work(), job.ID))
+			return // no answer: the feeds side times out or is restarted
+		}
+	}
+	raw, _ := json.Marshal(res)
+	if len(raw) > MaxResultBytes {
+		raw, _ = json.Marshal(JobResult{ID: job.ID, Error: "the result is over the size cap"})
+	}
+	if err := b.writeResult(job.ID, raw); err != nil {
+		b.logf("podcast-decode: result of %s not written: %v", job.ID, err)
+	}
+	os.Remove(b.Dir.AttemptPath(job.ID))
+	os.RemoveAll(filepath.Join(b.Dir.Work(), job.ID))
+	b.ensureReserve()
 }
 
 func (b *SpoolDecoder) run(ctx context.Context, job Job) JobResult {
@@ -869,19 +990,20 @@ func (b *SpoolDecoder) Serve(ctx context.Context) error {
 			}
 		}
 	}()
+	b.init()
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for ctx.Err() == nil {
-		n, err := b.RunOnce(ctx)
-		if err != nil {
+		if _, err := b.launch(ctx, &wg, false); err != nil {
 			b.logf("podcast-decode: %v", err)
 		}
-		if n == 0 {
-			t := time.NewTimer(poll)
-			select {
-			case <-ctx.Done():
-			case <-t.C:
-			}
-			t.Stop()
+		t := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+		case <-b.wake: // a job ended: a waiting one may start now
+		case <-t.C:
 		}
+		t.Stop()
 	}
 	return ctx.Err()
 }

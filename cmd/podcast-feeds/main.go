@@ -35,9 +35,10 @@ func main() {
 	perFeed := fs.Int("per-feed", 3, "newest items of each feed to record")
 	sinceHours := fs.Int("since-hours", 72, "transcribe episodes published within this many hours")
 	maxEpisodes := fs.Int("max-episodes", 40, "episodes asked for at each poll")
-	maxMinutes := fs.Int("max-minutes", 90, "transcribe at most this many minutes from the start of an episode")
+	maxMinutes := fs.Int("max-minutes", 180, "transcribe at most this many minutes from the start of an episode (the spool bounds it, not tstt)")
+	jobs := fs.Int("jobs", 1, "episodes in flight at once (the decode side runs as many)")
 	intakeEvery := fs.Duration("intake-every", 30*time.Minute, "how often the feeds are polled")
-	label := fs.String("engine-label", "parakeet.cpp tdt_ctc-110m-q8_0", "the engine's name for the record, until a result names its own")
+	label := fs.String("engine-label", podcastworker.DefaultEngineLabel, "the engine's name for the record")
 	jobTimeout := fs.Duration("job-timeout", 3*time.Hour, "how long to wait for the decoder's answer to one job")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -78,14 +79,15 @@ func main() {
 		Stored: func(ep podcastworker.PendingEpisode, res podcastworker.Result) {
 			podcastworker.KeepTrack(tracks, ep.EpisodeID, res)
 		},
-		Since: time.Duration(*sinceHours) * time.Hour, ListLimit: *maxEpisodes, IntakeEvery: *intakeEvery,
+		Concurrency: *jobs,
+		Since:       time.Duration(*sinceHours) * time.Hour, ListLimit: *maxEpisodes, IntakeEvery: *intakeEvery,
 		KillMarkerPath: filepath.Join(*stateDir, "in-flight.json"),
 		Intake: func(ctx context.Context) error {
 			log.Print(podcastworker.DescribeFreeSpace(*spool))
 			return podcastworker.RunIntake(ctx, client, *feeds, *perFeed)
 		},
 	}
-	log.Printf("podcast-feeds serving: spool %s, one episode at a time, no decoder in this process", *spool)
+	log.Printf("podcast-feeds serving: spool %s, %d episodes at a time, no decoder in this process", *spool, *jobs)
 	if err := podcastworker.Serve(ctx, client, engine, cfg); err != nil && ctx.Err() == nil {
 		log.Fatalf("serve: %v", err)
 	}

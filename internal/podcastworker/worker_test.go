@@ -115,15 +115,16 @@ func TestSegmentsBoundTheLengthOfUnpunctuatedSpeech(t *testing.T) {
 	}
 }
 
-func TestParseParakeetOutput(t *testing.T) {
-	out, err := ParseParakeet([]byte(`{"text":"Hi there.","frame_sec":0.08,"words":[{"w":"Hi","start":0.08,"end":0.24,"conf":0.99},{"w":"there.","start":0.32,"end":0.56,"conf":0.7}],"tokens":[]}`))
+func TestParseDecoderOutput(t *testing.T) {
+	out, err := ParseDecoderOutput([]byte(`{"text":"Hi there.","frame_sec":0.08,"words":[{"w":"Hi","start":0.08,"end":0.24,"conf":0.99},{"w":"there.","start":0.32,"end":0.56,"conf":0.7}],"tokens":[]}`))
 	if err != nil || len(out.Words) != 2 || out.Words[1].End != 0.56 {
 		t.Fatalf("parse: %+v %v", out, err)
 	}
-	if _, err := ParseParakeet([]byte(`{"text":"","words":[]}`)); err == nil {
-		t.Fatal("an output with no words is an error")
+	// a piece of silence has no words; an episode with none is refused by Transcriber.transcribeWAV
+	if out, err := ParseDecoderOutput([]byte(`{"text":"","words":[]}`)); err != nil || len(out.Words) != 0 {
+		t.Fatalf("a silent piece: %+v %v", out, err)
 	}
-	if _, err := ParseParakeet([]byte(`not json`)); err == nil {
+	if _, err := ParseDecoderOutput([]byte(`not json`)); err == nil {
 		t.Fatal("bad JSON is an error")
 	}
 }
