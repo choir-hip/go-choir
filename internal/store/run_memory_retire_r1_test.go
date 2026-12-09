@@ -161,6 +161,7 @@ var r1Retired = []string{
 var r1NoRecord = []string{"l-foreign", "n-old", "c-nr"}
 
 func TestRunMemoryRetireR1Selection(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	r1Script(t, h, now)
@@ -206,6 +207,7 @@ func TestRunMemoryRetireR1Selection(t *testing.T) {
 // D1, D2: live apply and replay agree on the new cases, a second pass is idle,
 // cursors stay, kept runs lose nothing. O1: the no-record ops say so.
 func TestRunMemoryRetireR1ReplayEqualsLiveAndIsIdempotent(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	withRetireKnobs(t)
 	h := newTapeHarness(t)
@@ -297,6 +299,7 @@ func containsAll(s string, parts ...string) bool {
 // P2: after the pass a document custodian's next run still carries: with a
 // failed run newer than the completed one, the completed run keeps its entries.
 func TestRunMemoryRetireR1ProtectedAgentStillCarries(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	withRetireKnobs(t)
 	h := newTapeHarness(t)
@@ -343,6 +346,7 @@ func TestLatestActorRunMemorySkipsARunHoldingOnlyCursors(t *testing.T) {
 // R1: the selection reads through the read pool. The write handle has one
 // connection; hold it, and a read on it would wait out the deadline.
 func TestRunMemoryRetireR1SelectionNeverUsesTheWriteConnection(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	r1Script(t, h, now)
@@ -464,6 +468,7 @@ func TestRunMemoryRetireR1BacklogBounds(t *testing.T) {
 // P2: a document custodian's run whose record does not decode is protected
 // (it might be the carry source), and does not use a slot.
 func TestRunMemoryRetireR1UnreadableDocumentRunIsProtected(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -508,6 +513,7 @@ func wantSelected(t *testing.T, h *tapeHarness, now time.Time, want ...string) R
 // RR2-B1: a run holding only the kept cursor rows is never a carry source (the
 // reader skips it), so it must not take a carry slot either.
 func TestRunMemoryRetireCursorOnlyRunsTakeNoCarrySlot(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -522,6 +528,7 @@ func TestRunMemoryRetireCursorOnlyRunsTakeNoCarrySlot(t *testing.T) {
 // RR2-B2: three or more runs with one finish time: the reader and the selector
 // order them the same way (newest first, then run id descending).
 func TestCarryReaderAndRetirementAgreeOnEqualFinishTimes(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
@@ -540,6 +547,7 @@ func TestCarryReaderAndRetirementAgreeOnEqualFinishTimes(t *testing.T) {
 // RR2-B2: a stale completed copy and a newer failed copy of one run: both sides
 // resolve to the failed copy, which is no source.
 func TestCarryReaderAndRetirementResolveCopiesAlike(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
@@ -556,6 +564,7 @@ func TestCarryReaderAndRetirementResolveCopiesAlike(t *testing.T) {
 
 // RR2-B2: the reader reads one computer; the slots are per computer.
 func TestCarrySlotsAreKeyedByComputer(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
@@ -576,6 +585,7 @@ func TestCarrySlotsAreKeyedByComputer(t *testing.T) {
 // RR2-S1: a run whose rows carry two agent ids (a worker's id sorts above the
 // document inbox) still groups under the document agent.
 func TestRunWithTwoAgentIDsStaysAProtectedCarrySource(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -590,6 +600,7 @@ func TestRunWithTwoAgentIDsStaysAProtectedCarrySource(t *testing.T) {
 
 // RR2-S1: the same for owner ids on the rows.
 func TestRunWithTwoOwnerIDsStaysAProtectedCarrySource(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -838,6 +849,7 @@ func TestCarryReaderSkipsATombstonedRecord(t *testing.T) {
 
 // RR2-S1: a run whose rows and record disagree about the agent takes no slot.
 func TestDisagreeingRunTakesNoCarrySlot(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -857,6 +869,7 @@ func newMixedStore(t *testing.T) (*tapeHarness, time.Time, time.Duration) {
 // RR3-F1: a run whose document-agent rows carry two owners is kept (the record
 // cannot be read under one owner and the delete is by loop id).
 func TestMixedOwnerDocumentRowsKeepTheRun(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h, now, day := newMixedStore(t)
 	for i, id := range []string{"mo-1", "mo-2", "mo-3"} {
 		memSeedLifecycle(t, h, "owner-1", id, docAgent("mo"), types.RunCompleted, time.Duration(40-3*i)*day, time.Duration(40-3*i)*day, now)
@@ -873,6 +886,7 @@ func TestMixedOwnerDocumentRowsKeepTheRun(t *testing.T) {
 // RR3-F2: equal-finish copies of one run with different states resolve to the
 // carry-source state on both sides, whatever order the copies are read in.
 func TestEqualFinishCopiesResolveToTheSourceState(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	h, now, day := newMixedStore(t)
 	for i := 0; i < 6; i++ {
@@ -904,6 +918,7 @@ func TestCopiesOnTwoComputersKeepTheRun(t *testing.T) {
 // RR3-F2: a record with no computer id is invisible to the reader (it reads one
 // computer's runs); it must not take a real computer's slot.
 func TestRecordWithoutComputerTakesNoRealSlot(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	h, now, day := newMixedStore(t)
 	memPutLifecycleRecordOn(t, h, "", "owner-1", "e-0", docAgent("ec"), types.RunCompleted, 35*day, now)

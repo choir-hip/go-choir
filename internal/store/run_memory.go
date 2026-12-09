@@ -287,28 +287,22 @@ func (s *Store) runMemoryTailLocked(ctx context.Context, runID string) (runMemor
 	return t, nil
 }
 
-// LatestActorRunMemoryEntries returns the most recent durable memory log for a
-// prior inactive activation of the same computer-scoped actor identity.
-func (s *Store) LatestActorRunMemoryEntries(ctx context.Context, ownerID, computerID, agentID, excludeRunID string) (string, []types.RunMemoryEntry, error) {
-	ownerID = strings.TrimSpace(ownerID)
-	computerID = strings.TrimSpace(computerID)
-	agentID = strings.TrimSpace(agentID)
-	excludeRunID = strings.TrimSpace(excludeRunID)
-	if ownerID == "" {
-		return "", nil, fmt.Errorf("latest actor run memory: owner_id is required")
-	}
-	if computerID == "" {
-		return "", nil, fmt.Errorf("latest actor run memory: computer_id is required")
-	}
-	if agentID == "" {
-		return "", nil, fmt.Errorf("latest actor run memory: agent_id is required")
-	}
-
+// carryCandidates is the enumeration the carry reader walks: the records of an
+// agent's runs on one computer under one owner, one per run (resolveRunCopies),
+// leaving out excludeRunID, a record that does not decode and a run whose state
+// is not a carry source, newest first (carryRunBefore). The reader takes the
+// first candidate that holds a conversation; the run-memory retirement
+// (selectRunMemoryPlan) walks the same list to keep every agent's source the
+// same, or none, after each op. There is no second copy of the filters or the
+// order.
+func (s *Store) carryCandidates(ctx context.Context, ownerID, computerID, agentID, excludeRunID string) ([]types.RunRecord, error) {
+	// The keys are trimmed here, once, for both callers.
+	ownerID, computerID, agentID, excludeRunID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(agentID), strings.TrimSpace(excludeRunID)
 	// Exhaust matching agent IDs before owner/state filtering; a fixed
 	// pre-filter window can hide an older activation with durable memory.
 	objs, err := s.ogListAllByMetadata(ctx, ogKindRun, "agent_id", agentID)
 	if err != nil {
-		return "", nil, fmt.Errorf("query latest actor run memory: %w", err)
+		return nil, fmt.Errorf("query latest actor run memory: %w", err)
 	}
 	// The copies of one run resolve as the retirement selector resolves them
 	// (resolveRunCopies), and the sources are taken in its order
@@ -340,6 +334,29 @@ func (s *Store) LatestActorRunMemoryEntries(ctx context.Context, ownerID, comput
 	sort.Slice(candidates, func(i, j int) bool {
 		return carryRunBefore(runCarryFinishedAt(candidates[i]), candidates[i].RunID, runCarryFinishedAt(candidates[j]), candidates[j].RunID)
 	})
+	return candidates, nil
+}
+
+// LatestActorRunMemoryEntries returns the most recent durable memory log for a
+// prior inactive activation of the same computer-scoped actor identity.
+func (s *Store) LatestActorRunMemoryEntries(ctx context.Context, ownerID, computerID, agentID, excludeRunID string) (string, []types.RunMemoryEntry, error) {
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	agentID = strings.TrimSpace(agentID)
+	excludeRunID = strings.TrimSpace(excludeRunID)
+	if ownerID == "" {
+		return "", nil, fmt.Errorf("latest actor run memory: owner_id is required")
+	}
+	if computerID == "" {
+		return "", nil, fmt.Errorf("latest actor run memory: computer_id is required")
+	}
+	if agentID == "" {
+		return "", nil, fmt.Errorf("latest actor run memory: agent_id is required")
+	}
+	candidates, err := s.carryCandidates(ctx, ownerID, computerID, agentID, excludeRunID)
+	if err != nil {
+		return "", nil, err
+	}
 
 	// Find the first candidate that holds a conversation to carry.
 	for _, c := range candidates {

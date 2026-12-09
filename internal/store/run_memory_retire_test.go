@@ -121,6 +121,7 @@ func memScript(t *testing.T, h *tapeHarness, now time.Time) {
 }
 
 func TestRunMemoryRetireSelectsOnlyFinishedAgedUnprotectedRuns(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	memScript(t, h, now)
@@ -135,6 +136,7 @@ func TestRunMemoryRetireSelectsOnlyFinishedAgedUnprotectedRuns(t *testing.T) {
 }
 
 func TestRunMemoryRetireKeepsCursorsAndReplayEqualsLive(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	withRetireKnobs(t)
 	h := newTapeHarness(t)

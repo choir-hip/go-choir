@@ -37,6 +37,13 @@ var (
 	// telemetryRetireMaxSlices bounds the ops one group appends in one run
 	// (one per hour slice that has a row); the next run continues.
 	telemetryRetireMaxSlices = 2000
+	// telemetryRetireMaxRows is the rows one op deletes, about: the emitter cuts
+	// a slice at the updated_at of the row this many past its start, so a retry
+	// storm's hour is many ops, not one transaction on the one writer. Rows
+	// with the very same updated_at as the cut stay for the next op, and a slice
+	// whose first rows share one timestamp is not cut (a degenerate case). The
+	// slice is recorded on the op, so replay deletes the same rows.
+	telemetryRetireMaxRows = 5000
 	// telemetryRetireSlice is the slice one op covers.
 	telemetryRetireSlice = time.Hour
 	// telemetryRetireTraceWindow is how long the trace kinds stay (the
@@ -75,6 +82,16 @@ func retireToolResult() time.Duration {
 // a run); all three read a run's results in the session that proves it, and a
 // stored acceptance record is not recomputed. A week is far past that. The
 // row stays on the sealed tape in the batch that recorded it.
+//
+// K7 R1 (2026-12-08) added no group. loop.delta, loop.retry and the two
+// loop.compaction lines were audited and are deferred: loop.delta is counted in
+// a re-warmed run's compaction summary (run_memory.go:1317) with no age bound;
+// an acceptance cites loop.compaction.completed and is re-synthesised from the
+// trajectory's events; a re-warmed passivated run's summary reads retry and
+// compaction lines. The decision for every event kind is types.RetentionOf and
+// computerevent.ObjectRetirableEventKinds; tests fail when this list and those
+// differ; the audit is docs/design/retention-as-tape-operations-2026-12-08.md.
+// Every window here is a recorded slice on the op, never the clock at replay.
 //
 // Kept on purpose, not listed:
 //   - the run lifecycle, Texture revisions, judgments and channel lines:
@@ -133,12 +150,19 @@ func (s *Store) RetireTelemetry(ctx context.Context, now time.Time) (int, error)
 	// acceptance recorded mid-run is seen by the next run; the rows in
 	// question are past their window, its evidence is recent.
 	if telemetryRetireKeepsCited() {
+		// The fingerprint first: an acceptance recorded between it and the ids
+		// read makes the apply's fingerprint differ, which reads them afresh.
+		fp, err := retireCitedFingerprint(ctx, s.retireReader())
+		if err != nil {
+			return 0, fmt.Errorf("telemetry retirement: fingerprint the acceptances: %w", err)
+		}
 		cited, err := citedEventIDsJSON(ctx, s.retireReader())
 		if err != nil {
 			return 0, fmt.Errorf("telemetry retirement: read the cited events: %w", err)
 		}
+		s.retireCitedFP.Store(&fp)
 		s.retireCited.Store(cited)
-		defer s.retireCited.Store(nil)
+		defer func() { s.retireCited.Store(nil); s.retireCitedFP.Store(nil) }()
 	}
 	appended := 0
 	capped := map[string]bool{}
@@ -173,6 +197,12 @@ func (s *Store) RetireTelemetry(ctx context.Context, now time.Time) (int, error)
 				return appended, err
 			}
 			if found {
+				cut, err := s.retireRowBound(ctx, p, t, end)
+				if err != nil {
+					return appended, err
+				}
+				end = cut
+				p = g.projection(t, end)
 				body, err := json.Marshal(p)
 				if err != nil {
 					return appended, err

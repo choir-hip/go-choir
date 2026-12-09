@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -259,6 +260,22 @@ type ObjectRetireProjection struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
+// ObjectRetirableEventKinds are the only event kinds a retire op may name:
+// the kinds the daily job has emitted since the op existed (tool.invoked,
+// texture.agent_revision.progress, loop.progress, desk.cell, desk.egress,
+// tool.result: every group of telemetryRetireGroups in each version of
+// internal/store/telemetry_retire.go, read from git history; K7 R1 added none). A retire op naming any other kind is refused at
+// validation, on the live apply and on replay alike, so a kind that holds, or
+// could become, evidence for a score (a forecast outcome, a lesson, a model or
+// search provenance line, a trust or disclosure record) cannot be retired by
+// any op, whatever wrote it. Widening this list is the retention decision of
+// types.RetentionOf together with its reader audit; a store test fails when
+// the two lists differ. An op already on a tape names only kinds of this list.
+var ObjectRetirableEventKinds = []string{
+	"tool.invoked", "texture.agent_revision.progress", "loop.progress",
+	"desk.cell", "desk.egress", "tool.result",
+}
+
 // DecodeObjectRetire parses and validates a retire body.
 func DecodeObjectRetire(body json.RawMessage) (ObjectRetireProjection, error) {
 	var p ObjectRetireProjection
@@ -284,6 +301,9 @@ func (p ObjectRetireProjection) Validate() error {
 	for _, k := range p.EventKinds {
 		if strings.TrimSpace(k) == "" || k != strings.TrimSpace(k) {
 			return fmt.Errorf("object retire: event kind %q is blank or padded", k)
+		}
+		if !slices.Contains(ObjectRetirableEventKinds, k) {
+			return fmt.Errorf("object retire: event kind %q is not retirable", k)
 		}
 	}
 	if _, _, err := p.Slice(); err != nil {
