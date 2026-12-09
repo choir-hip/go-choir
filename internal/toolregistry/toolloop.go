@@ -33,6 +33,11 @@ type ToolLoopMemoryHooks struct {
 	BeforeProviderCall func(ctx context.Context, messages []json.RawMessage) ([]json.RawMessage, error)
 	AfterAppendMessage func(ctx context.Context, role string, msg json.RawMessage) error
 	OnProviderError    func(ctx context.Context, messages []json.RawMessage, err error) ([]json.RawMessage, bool, error)
+	// AfterAppendInjected, when set, is called once with several runtime
+	// injections appended at the same moment, instead of AfterAppendMessage
+	// once for each: they are written together (one tape op). It is never
+	// used to delay a write.
+	AfterAppendInjected func(ctx context.Context, role string, msgs []json.RawMessage) error
 }
 
 type ToolLoopCompletionState struct {
@@ -739,6 +744,10 @@ func RunToolLoop(ctx context.Context, provider provideriface.ToolLoopProvider, r
 		return appendMessageWithContext(ctx, role, msg)
 	}
 	appendInjected := func(injected []json.RawMessage) error {
+		if hook := options.memoryHooks.AfterAppendInjected; hook != nil && len(injected) > 1 {
+			messages = append(messages, injected...)
+			return hook(ctx, types.RunMemoryRoleRuntimeInjection, injected)
+		}
 		for _, msg := range injected {
 			if err := appendMessage(types.RunMemoryRoleRuntimeInjection, msg); err != nil {
 				return err

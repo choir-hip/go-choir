@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -989,6 +990,42 @@ func TestRunToolLoopMemoryHookPersistsFinalAssistant(t *testing.T) {
 	}
 	if !strings.HasPrefix(appended[0], "assistant:") {
 		t.Fatalf("appended role: got %q, want assistant", appended[0])
+	}
+}
+
+// K7 W1: injections appended at one moment reach the memory hook as one call,
+// a single injection as before.
+func TestRunToolLoopHandsSeveralInjectionsToTheMemoryHookTogether(t *testing.T) {
+	provider := newMockToolLoopProvider(
+		&provideriface.ToolLoopResponse{StopReason: "end_turn", Text: "one", Model: "m"},
+		&provideriface.ToolLoopResponse{StopReason: "end_turn", Text: "two", Model: "m"},
+	)
+	var calls []string
+	hooks := ToolLoopMemoryHooks{
+		AfterAppendMessage: func(_ context.Context, role string, _ json.RawMessage) error {
+			calls = append(calls, "one:"+role)
+			return nil
+		},
+		AfterAppendInjected: func(_ context.Context, role string, msgs []json.RawMessage) error {
+			calls = append(calls, fmt.Sprintf("batch:%s:%d", role, len(msgs)))
+			return nil
+		},
+	}
+	given := false
+	inject := func(final bool) ([]json.RawMessage, error) {
+		if given || !final {
+			return nil, nil
+		}
+		given = true
+		return []json.RawMessage{json.RawMessage(`{"role":"user","content":"a"}`), json.RawMessage(`{"role":"user","content":"b"}`)}, nil
+	}
+	if _, _, err := RunToolLoop(context.Background(), provider, nil, []json.RawMessage{json.RawMessage(`{"role":"user","content":"hi"}`)},
+		"s", 4096, func(types.EventKind, string, json.RawMessage) {}, inject, WithToolLoopMemoryHooks(hooks)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"one:assistant", "batch:" + types.RunMemoryRoleRuntimeInjection + ":2", "one:assistant"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("hook calls = %v, want %v", calls, want)
 	}
 }
 

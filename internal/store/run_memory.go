@@ -215,7 +215,7 @@ func (s *Store) AppendRunMemoryEntries(ctx context.Context, entries []types.RunM
 func (s *Store) appendRunMemoryTapeLocked(ctx context.Context, runID string, items []normalizedRunMemory) ([]types.RunMemoryEntry, error) {
 	var tail runMemoryTail
 	haveTail := false
-	acked := make([]computerevent.ProjectionOp, 0, len(items))
+	projs := make([]computerevent.RunMemoryEntryProjection, 0, len(items))
 	out := make([]types.RunMemoryEntry, 0, len(items))
 	for _, item := range items {
 		entry := item.entry
@@ -237,19 +237,18 @@ func (s *Store) appendRunMemoryTapeLocked(ctx context.Context, runID string, ite
 		if !haveTail || entry.Seq >= tail.seq {
 			tail, haveTail = runMemoryTail{seq: entry.Seq, entryID: entry.EntryID}, true
 		}
-		proj := computerevent.RunMemoryEntryProjection{
+		projs = append(projs, computerevent.RunMemoryEntryProjection{
 			EntryID: entry.EntryID, RunID: entry.RunID, OwnerID: entry.OwnerID, AgentID: entry.AgentID,
 			ParentEntryID: entry.ParentEntryID, Seq: entry.Seq, Kind: string(entry.Kind), Role: entry.Role,
 			MessageJSON: item.messageJSON, Summary: entry.Summary, FirstKeptEntryID: entry.FirstKeptEntryID,
 			TokensBefore: entry.TokensBefore, Reason: entry.Reason, Model: entry.Model,
 			DetailsJSON: item.detailsJSON, CreatedAt: entry.CreatedAt.UTC().Format(time.RFC3339Nano),
-		}
-		body, err := json.Marshal(proj)
-		if err != nil {
-			return nil, fmt.Errorf("marshal projected run memory entry: %w", err)
-		}
-		acked = append(acked, computerevent.ProjectionOp{Kind: computerevent.ProjectionOpRunMemoryEntry, CanonicalID: entry.EntryID, Body: body})
+		})
 		out = append(out, entry)
+	}
+	acked, err := runMemoryOps(projs)
+	if err != nil {
+		return nil, err
 	}
 	if len(acked) > 0 {
 		// Run memory is not telemetry and is not ordered against it: it is the
@@ -260,6 +259,31 @@ func (s *Store) appendRunMemoryTapeLocked(ctx context.Context, runID string, ite
 		}
 	}
 	return out, nil
+}
+
+// runMemoryOps is the tape ops of entries written together, in order. One
+// entry is the single-entry op every binary reads; two or more are batched
+// RunMemoryEntriesMax to an op (K7 W1: a turn's entries are one op, where they
+// were one op each). Seq and parent are already set.
+func runMemoryOps(projs []computerevent.RunMemoryEntryProjection) ([]computerevent.ProjectionOp, error) {
+	ops := make([]computerevent.ProjectionOp, 0, 1+len(projs)/computerevent.RunMemoryEntriesMax)
+	for start := 0; start < len(projs); start += computerevent.RunMemoryEntriesMax {
+		chunk := projs[start:min(start+computerevent.RunMemoryEntriesMax, len(projs))]
+		if len(chunk) == 1 {
+			body, err := json.Marshal(chunk[0])
+			if err != nil {
+				return nil, fmt.Errorf("marshal projected run memory entry: %w", err)
+			}
+			ops = append(ops, computerevent.ProjectionOp{Kind: computerevent.ProjectionOpRunMemoryEntry, CanonicalID: chunk[0].EntryID, Body: body})
+			continue
+		}
+		body, err := json.Marshal(computerevent.RunMemoryEntriesProjection{Entries: chunk})
+		if err != nil {
+			return nil, fmt.Errorf("marshal projected run memory entries: %w", err)
+		}
+		ops = append(ops, computerevent.ProjectionOp{Kind: computerevent.ProjectionOpRunMemoryEntries, CanonicalID: chunk[0].EntryID, Body: body})
+	}
+	return ops, nil
 }
 
 // runMemoryTail is a run's last entry: the seq and parent of the next one.
