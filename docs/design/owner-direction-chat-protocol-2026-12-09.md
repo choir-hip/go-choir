@@ -121,6 +121,27 @@ Added next (verbatim):
   a ruling. The revised report treats it as the lead option and keeps the
   first report's agent-as-a-member design beside it.
 
+## Two questions, after the revised report (the same day)
+
+> should we just use a messaging system already built like matrix?
+
+and right after:
+
+> or atproto?
+
+## The lead's reading of the two questions (an interpretation)
+
+- The first report set Matrix aside when agents were members of rooms.
+  The chat layer has since become a plain, federated, human-only
+  messaging protocol, which is what existing systems already are. So the
+  question of building against adopting is open again and is answered in
+  its own appendix, with the case for adopting argued as hard as the case
+  for building.
+- "or atproto?" is read as asking about the AT Protocol both as a whole
+  and in parts: its identity layer, its personal data servers as homes,
+  and its records as a place for embeds, beside a separate encrypted
+  messaging layer.
+
 What the research found, the recommended shape and the questions it could
 not settle are in the report and the design sketch; this file holds only the
 words and their reading.

@@ -1,7 +1,7 @@
 # Messages between people in the chat-agent app, as a protocol Choir computers also speak (research and design, 2026-12-09)
 
 Read-only research and a design, under [the owner's direction of 2026-12-09](../../design/owner-direction-chat-protocol-2026-12-09.md).
-Nothing was built, installed, signed up for or deployed. Eight researchers
+Nothing was built, installed, signed up for or deployed. Eleven researchers
 each wrote one appendix from the two repositories and from primary sources
 read that day; this page is the lead's synthesis, and where it differs from
 an appendix it says so. A fact about the outside world is **verified** on
@@ -21,11 +21,28 @@ that names people and carries their messages.
 
 ## The answer
 
-**Second version.** After the first version the owner ruled that the
-protocol is federated ("anyone can host a server and the servers can
-interoperate") and that the chat is "human only, with ai generated
-content as embedded content". Items 1, 2, 3 and 5 changed; sections 3, 4
-and 5 were redone; [appendix H](appendix-h-federation.md) is new.
+**Second version, and a third change.** After the first version the owner
+ruled that the protocol is federated ("anyone can host a server and the
+servers can interoperate") and that the chat is "human only, with ai
+generated content as embedded content". Items 1, 2, 3 and 5 changed;
+sections 3, 4 and 5 were redone. The owner then asked "should we just
+use a messaging system already built like matrix?" and "or atproto?".
+[Appendix I](appendix-i-build-or-adopt.md) answers, and it changes the
+recommendation for the room layer:
+
+0. **Adopt Matrix for rooms; do not write our own hub now.** With agents
+   out of the room, what we were designing is a federated messaging
+   protocol nobody else would speak, and Matrix is one thousands already
+   host, with the client library, report and block, and moderation
+   written. The condition is post-quantum: stock Matrix is classical
+   with no date, so hybrid key agreement must be carried inside it by us
+   and accepted by the post-quantum program. If it cannot be, adopting
+   means writing our own MLS inside Matrix, which costs more than
+   building, and items 2 and 10 and section 4 stand as the plan. The AT
+   Protocol is not a messaging system; its identity may be attached as
+   an alias later. A two-week experiment, described and not run, would
+   decide. Guessed time to a first store version: 5 to 8 months on
+   Matrix, 12 to 18 building. [I]
 
 1. **Recommended shape: human-only rooms, private agents, embeds, shared
    computers.** A room holds people only, is plain messaging, and is an
@@ -117,7 +134,7 @@ and 5 were redone; [appendix H](appendix-h-federation.md) is new.
 | MLS (RFC 9420) | forward secrecy and recovery after compromise for groups; a standard; run by Wire for all messaging, by Discord for calls, by RCS between iPhone and Android | we run the delivery service and vouch for keys; history, search, multi-device and push are ours to build; post-quantum suites are a draft | the recommended base for rooms |
 | Signal's protocol | post-quantum session set-up and ratchet already deployed; key transparency shipped 2026-08 | its library is AGPL and "unsupported" outside Signal; no bot interface; no Go version | adopt ideas, not code |
 | MIMI (IETF drafts) | federation of MLS rooms: one hub per room, followers, consent, franked reports | unfinished: protocol draft 07, no last call, its server authentication no longer obtainable | follow the shape with our own profile [H] |
-| Matrix | federation; a large ecosystem; history sharing | heavy servers or young light ones; no MLS, no post-quantum date; a server per person is unmeasured | not the base |
+| Matrix | federation deployed for years; mature servers under two licences; a production client library; report, block and moderation in the specification | classical encryption with no post-quantum date; no MLS; a security cadence to keep up with; a thinly funded steward | **now the recommended room layer, on one condition** [I] |
 | XMPP | cheap servers | group encryption experimental, push specification deferred, no post-quantum | no |
 | Slack and Discord | one writer per channel gives a total order cheaply; bots as first-class members with scoped reading | no end-to-end text; their scale designs answer a scale we do not have | copy the ordering rule and the scoped bot |
 | Zulip | topics: a small named unit of conversation; 1 CPU and 2 GB for under 100 people | people must name conversations | a later unit for agent work |
@@ -387,6 +404,18 @@ About a second of acknowledged messages can be lost on an unplanned
 failover; clients resend by message id. A lost commit is worse and needs
 its own drill. [C]
 
+**Build or adopt.** Everything above in this section describes the room
+layer we would build. The owner then asked whether to use one already
+built. [Appendix I](appendix-i-build-or-adopt.md) answers: adopt Matrix
+for the room layer, if hybrid key agreement can be carried inside it and
+the post-quantum program accepts that; otherwise build as above,
+starting from a study of Air. This section then stands as the fallback
+and as the list of what a room layer must do: one orderer, proved
+homes, consent before contact, reports that reach someone, no directory.
+Matrix meets the second, fourth and fifth by specification, the third by
+invite blocking and a closed federation list, and replaces the first
+with its own merge of many writers, repaired in 2025.
+
 **Convergence.** Nothing in the envelope or the identities names where an
 agent runs. The agent thread is the person's conversation with whatever
 runs their agent: the chat app's workstation now, a Choir computer later
@@ -560,6 +589,7 @@ this design.
 | R0 | this report, the sketch, the decisions | green |
 | R1 | the owner's rulings; the name; a lawyer on export, on retention, and on a member showing others' messages to a model provider | none |
 | R2 | take the sender's connectors out of today's shared turns | in the chat app |
+| R2a | the deciding experiment of appendix I: two light Matrix homeservers, the client library inside the signed app, push, a room key under hybrid agreement; it settles build or adopt and reshapes R3 to R8 | yellow; needs the owner's leave to install and build |
 | R3 | the engine spike: one post-quantum MLS group across web, iPhone, Android and Go, on paper first, then measured | proposal, then yellow |
 | R4 | the protocol written down with test vectors: envelope, families, the refusals, the home-to-home calls, a conformance suite | green, then yellow |
 | R5 | identity: keys made on the device, identity documents, devices, a key per home, the home document | red |
@@ -572,7 +602,8 @@ this design.
 | R12 | shared computers: handles as leases held from another machine, claims, adoption through the custodian, the team's ledger, caps | red; waits on the owner's verdict on the 2026-12-08 draft |
 | Later | a Choir computer as the place an agent thread runs; third-party homes; an organisation's agent; a home as a service VM; a transparency log; rooms that survive their hub | |
 
-R2 and R3 can start at once and need no ruling. R3 is the largest
+If Matrix is adopted, R3, R4, most of R5, and R8 fall away or shrink to
+configuration, and R6 becomes a client on Matrix's library. R2 and R3 can start at once and need no ruling. R3 is the largest
 unknown. R6 to R11 put no agent on the wire at all, which is why a store
 submission no longer waits on the hardest agent questions.
 
@@ -619,6 +650,10 @@ submission no longer waits on the hardest agent questions.
 - [E: identity and addressing](appendix-e-identity.md)
 - [G: the App Store path, the rename, organisation onboarding](appendix-g-app-store-onboarding.md)
 - [H: federation with MLS; MIMI, Matrix and others; abuse and consent](appendix-h-federation.md)
+- [I: build or adopt: the lead's synthesis and revised recommendation](appendix-i-build-or-adopt.md)
+- [J: the case for adopting Matrix, and against](appendix-j-adopt-matrix.md)
+- [K: XMPP, Wire, Air, Delta Chat and others; the cost of building](appendix-k-adopt-others-and-build-baseline.md)
+- [L: the AT Protocol](appendix-l-adopt-atproto.md)
 - F, the decisions for the owner, is the `decisions_for_the_owner` list of
   [the draft goal file](../../definitions/choir-chat-protocol-2026-12-09.md).
 

@@ -13,7 +13,7 @@ start:
     canonical_ref: origin/main 9534fa118
     deploy_identity: unknown (not read; this program has changed nothing deployed)
   what_is_true_now:
-    - 'Research and a design sketch only: docs/research/chat-protocol-2026-12-09/README.md with eight appendices, docs/design/room-protocol-sketch-2026-12-09.md (second version: federated; human-only rooms, embeds as links, shared computers), docs/reference/MLS.md. Nothing was built, installed, signed up for or deployed.'
+    - 'Research and a design sketch only: docs/research/chat-protocol-2026-12-09/README.md with twelve appendices, docs/design/room-protocol-sketch-2026-12-09.md (second version: federated; human-only rooms, embeds as links, shared computers), docs/reference/MLS.md. Nothing was built, installed, signed up for or deployed.'
     - 'The chat app (the Mike repository, read at its head of 2026-10-31) has shared threads: grants by email, an author on each message, one agent turn at a time per thread. Every message summons the agent, the sender''s connectors are loaded into a shared turn, and code runs in the thread starter''s workstation with a wait of up to ten minutes for approval (appendix B, code read).'
     - 'Neither repository has a messaging key for a person or a device, a handle, a directory, push notifications, report or block. The two account systems are unrelated in code (appendices E, C, G).'
     - 'The chat app''s phone client is a shell that loads the hosted site at each launch; its own documents say no public store track is planned (appendix G).'
@@ -21,6 +21,7 @@ start:
     - 'The service VM contract and supervisor are built and a probe is deployed. A service accepts nothing inbound, its backed-up disk kind is refused, it has no secrets and every boot is cold (appendix C).'
     - 'The MLS post-quantum cipher suites are an IETF draft in IESG evaluation, not registered at IANA; no production use and no one library for web, iPhone, Android and Go was found (appendix A1; the post-quantum program''s appendix M).'
     - 'No federation standard for MLS rooms is finished. The IETF''s MIMI protocol draft is at revision 07 (2026-11-02), not in last call, and requires mutual TLS with public certificates, which Let''s Encrypt stopped issuing on 2026-07-08. No product that keeps agents out of people''s rooms and shows their work as embeds people post was found shipped. The chat app has no shared workstation, and no lease held by an agent from another machine exists in Choir (appendix H; the sketch''s sections 8 and 13).'
+    - 'Matrix is deployed, federated, human messaging with mature servers and a production client library, and is classical: its post-quantum key-agreement change is an open draft on hold since 2026-06-04 for lack of funding and an audit. The AT Protocol has no encryption, message routing or push. Air is an open (AGPL) MLS messenger with a home server by the maintainers of OpenMLS, which says of itself that it is early (appendices I to L).'
     - 'ChatGPT group chats have been retiring since 2026-07-09 and consumer Copilot group chat was retired 2026-08-18; neither vendor gives a reason (appendix A2).'
     - 'Unknown: why those were retired; whether one engine can run a post-quantum group on all four runtimes; per-message cost on our substrates; whether a computer''s snapshots hold its signer keys; what a lawyer will say on export, on retention and on a member showing others'' messages to a model provider; whether people want embeds from agents any more than they wanted an agent''s text; whether a workstation that is not a Choir computer can have a custodian; how an open federation behaves against a small operator; the name.'
   worktrees:
@@ -104,7 +105,7 @@ boundaries:
     - The Mike repository is read only for this program until the owner says otherwise.
   excluded:
     - building anything before the owner rules on D1, D2, D12, D17 and D5
-    - choosing algorithms or libraries (the post-quantum program's)
+    - choosing algorithms or libraries (the post-quantum program's); in particular, deciding that hybrid key agreement inside Matrix meets the post-quantum requirement
     - proposing a name
     - an agent as a member of a people's room; any way for an agent to send to a room; a shared or organisation agent; a public directory of rooms or people; calls; public rooms
     - any change to the campaign's now card (the interface and the owner place this mission)
@@ -117,7 +118,7 @@ boundaries:
 stations:
   - id: R0
     name: the research report and the sketch
-    scope: the report and eight appendices, the design sketch in its second version, the MLS reference page, the owner's direction file, this draft
+    scope: the report and twelve appendices, the design sketch in its second version, the MLS reference page, the owner's direction file, this draft
     class: green
     review: none
     depends_on: []
@@ -137,6 +138,14 @@ stations:
     class: orange (in the Mike repository, under its own rules)
     review: one seat
     depends_on: []
+    carrier: none yet
+    status: pending
+  - id: R2a
+    name: the deciding experiment
+    scope: 'appendix I: two light Matrix homeservers federating with each other only, the client library inside the signed app on the web and iPhone, content-free push, a room key passed under hybrid key agreement, report and block exercised; memory, disk and days recorded. It settles D24 and reshapes R3 to R8. Needs the owner''s leave to install and build.'
+    class: yellow
+    review: none
+    depends_on: [R1]
     carrier: none yet
     status: pending
   - id: R3
@@ -343,6 +352,11 @@ decisions_for_the_owner:
     why: the stores require a timely human response; only the sender's home can suspend the sender
     options: the reporter's home answers and forwards to the hub and the sender's home; the hub only, as MIMI has it
     default: the reporter's home answers its own person and forwards to both; a home may block another home
+  - id: D24
+    question: Do we build the room layer or adopt one already built?
+    why: 'the owner: "should we just use a messaging system already built like matrix?" and "or atproto?"; with agents out of the room the chat layer is plain federated messaging, which existing systems already are; the one thing they lack is post-quantum encryption'
+    options: 'adopt Matrix with hybrid key agreement carried by us in its crypto library, if the post-quantum program accepts that; adopt stock Matrix now, classical, with post-quantum to follow; adopt Matrix as transport with our own MLS inside; build our own hub on MLS libraries, studying Air; the AT Protocol for identity beside either'
+    default: adopt Matrix with hybrid key agreement carried by us, decided by the experiment of appendix I before any other station is begun; if that fails or is not accepted, build our own hub (stations R3 to R8 as written); no AT Protocol in the first version; D17 and D18 then apply only to the build path
 owner_rulings: []
 now:
   status: working
@@ -367,7 +381,7 @@ now:
     status: proposed
     evidence_refs: []
   decision:
-    what: research and design only; a federated protocol with one hub per room; human-only rooms on a plain messaging protocol, private agent threads, embeds as links to versioned artifacts, and shared computers with leased handles instead of a shared agent; the home program first run by us twice and later a service VM
+    what: research and design only; Matrix adopted as the room layer if hybrid key agreement can be carried in it, else a federated protocol of our own with one hub per room; human-only rooms on a plain messaging protocol, private agent threads, embeds as links to versioned artifacts, and shared computers with leased handles instead of a shared agent; the home program first run by us twice and later a service VM
     kind: purpose
     status: proposal
     evidence_ref: docs/research/chat-protocol-2026-12-09/README.md
@@ -375,9 +389,9 @@ now:
   belief:
     believed_state: the shape is sound on paper and most of its parts are unbuilt on both sides; human-only rooms keep the messaging protocol plain and the room readable and leave no way round the record rule through a room; the model is untried by anyone found, and shared computers are its least grounded part
     main_uncertainty: whether one engine carries a post-quantum group on every runtime, and whether people will attend to an agent's embeds when they would not attend to its text, which is a guess about why two larger makers withdrew chat with an agent in it
-    next_observation: the owner's rulings on D1, D2, D12, D17 and D5, then the IESG's action on the suites draft
+    next_observation: the owner's ruling on D24 and the post-quantum program's ruling on hybrid key agreement inside Matrix; then the owner's rulings on D1, D2, D12, D17 and D5, then the IESG's action on the suites draft
   blocker_or_risk: every station after R0 needs an owner act (a ruling, a name, a lawyer, leave to change the Mike repository); the identity work is red and comes before any room
-  next_action: the interface and the owner decide where this mission sits and rule on D1, D2, D12, D17 and D5
+  next_action: the interface and the owner decide where this mission sits and rule on D24 first, then D1, D2, D12, D17 and D5
 ---
 
 # Rooms in the chat-agent app, as a protocol Choir computers also speak (draft)
@@ -397,7 +411,8 @@ computer; and, since the first report, a federated protocol with agents
 kept out of people's rooms and with their work shown as embeds. The stations follow it. Two can start without
 a ruling on the shape: taking the sender's connectors out of today's
 shared turns (R2, which needs only leave to change the Mike repository)
-and the engine spike on paper (R3). The largest unknown is R3. The work
+and the engine spike on paper (R3). The largest unknown is whether to build the room layer at all (D24,
+settled by R2a); if we build, it is R3. The work
 that cannot be hurried is identity (R5): every room rests on keys that
 neither system has today. The store submission (R11) puts no agent on the wire;
 shared computers (R12) come after it and wait on the owner's verdict on
