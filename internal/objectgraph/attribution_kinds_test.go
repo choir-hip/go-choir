@@ -6,54 +6,24 @@ import (
 	"testing"
 )
 
-// Failure list for the registration of the attribution kinds (G2a commit 1;
-// docs/design/graph-attribution-edges-2026-12-09.md section 7, test 17).
-// Nothing writes them yet, so the two object kinds are Reserved; commit 2
-// names them in production code and drops the mark (TestEveryRegisteredKind
-// HasAWriter then fails a kind that stays Reserved).
+// Failure list for the registration of the attribution edge kinds (G2a commit
+// 1; docs/design/graph-attribution-edges-2026-12-09.md section 7). The two
+// object kinds (choir.attribution, choir.attribution_node) are NOT registered
+// here: a Reserved corpusd kind cannot satisfy writer_gate_test.go:27 (a
+// Reserved kind's writer is system:autoradio) and writer_gate_test.go:41 (a
+// corpusd-owned kind's writer is corpusd) at once, so commit 2 registers them
+// with their writer, owned by corpusd, not Reserved.
 //
-//  A1 choir.attribution or choir.attribution_node is not registered, or is
-//     not Reserved while no production code names it, or is held by an owner
-//     other than the Reserved one: DefaultRegistry loses a row.
-//     TestAttributionKindsAreRegisteredReservedAndHeldByAutoradio.
-//  A2 The kernel-service manifest of autoradio stops claiming them, or a desk
-//     claims them as well: DeriveCustody refuses the load (panic in
-//     DefaultRegistry), and the writer is no longer system:autoradio.
-//     Same test.
-//  A3 relayed_by or published_by is not a registered edge kind, or is owned
+//  A1 relayed_by or published_by is not a registered edge kind, or is owned
 //     by another package. TestAttributionEdgeKindsAreRegistered.
-//  A4 The kinds are not usable ids: BuildCanonicalID or BuildEdgeID refuses
-//     them. TestAttributionKindsBuildIDs.
-//  A5 Nothing in production names the two object kinds yet (the Reserved
-//     mark is honest today): the existing TestEveryRegisteredKindHasAWriter
-//     is the standing check; it fails a Reserved kind that is named.
-
-func TestAttributionKindsAreRegisteredReservedAndHeldByAutoradio(t *testing.T) {
-	reg := DefaultRegistry()
-	for _, kind := range []ObjectKind{"choir.attribution", "choir.attribution_node"} {
-		k, err := reg.LookupKind(kind)
-		if err != nil {
-			t.Fatalf("%s: %v", kind, err)
-		}
-		if !k.Reserved {
-			t.Errorf("%s must be Reserved until commit 2 writes it", kind)
-		}
-		// While Reserved the writer gate's tests hold the kind to the
-		// autoradio custodian; commit 2 moves it to corpusd.
-		if k.Owner != OwnerAutoradio {
-			t.Errorf("%s owner = %q, want %q while Reserved", kind, k.Owner, OwnerAutoradio)
-		}
-		if k.Writer != WriterAutoradio {
-			t.Errorf("%s writer = %q, want %q (the kernel-service manifest)", kind, k.Writer, WriterAutoradio)
-		}
-		if k.IdentityMode != IdentityExternalKey {
-			t.Errorf("%s identity mode = %q, want external_key (its id is a function of a key)", kind, k.IdentityMode)
-		}
-		if k.Versioned || k.OwnerEdits {
-			t.Errorf("%s must be neither versioned nor owner-edited", kind)
-		}
-	}
-}
+//  A2 The edge ids cannot be built for them, or the object kind names the
+//     ends use do not form canonical ids (the ends are ids of kinds the
+//     registry does not hold yet, which must not matter to an id).
+//     TestAttributionIDsBuild.
+//  A3 The object kinds are registered before their writer exists (the
+//     registry would state a custodian that does not write them).
+//     TestAttributionObjectKindsAreNotRegisteredBeforeTheirWriter; commit 2
+//     deletes that test with the registration.
 
 func TestAttributionEdgeKindsAreRegistered(t *testing.T) {
 	reg := DefaultRegistry()
@@ -68,7 +38,7 @@ func TestAttributionEdgeKindsAreRegistered(t *testing.T) {
 	}
 }
 
-func TestAttributionKindsBuildIDs(t *testing.T) {
+func TestAttributionIDsBuild(t *testing.T) {
 	for _, kind := range []ObjectKind{"choir.attribution", "choir.attribution_node"} {
 		id, err := BuildCanonicalID(kind, "owner-1", StableSuffixFromKey("attribution:capture-1"))
 		if err != nil {
@@ -83,6 +53,15 @@ func TestAttributionKindsBuildIDs(t *testing.T) {
 		id, err := BuildEdgeID("obj:a", "obj:b", kind, json.RawMessage(`{}`))
 		if err != nil || !strings.HasPrefix(id, "edge:"+string(kind)+":") {
 			t.Fatalf("%s: edge id %q %v", kind, id, err)
+		}
+	}
+}
+
+func TestAttributionObjectKindsAreNotRegisteredBeforeTheirWriter(t *testing.T) {
+	reg := DefaultRegistry()
+	for _, kind := range []ObjectKind{"choir.attribution", "choir.attribution_node"} {
+		if _, err := reg.LookupKind(kind); err == nil {
+			t.Errorf("%s is registered with no writer; commit 2 registers it with its writer", kind)
 		}
 	}
 }

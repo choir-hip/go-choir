@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
-	"github.com/yusefmosiah/go-choir/internal/objectgraph/gatefixture"
 )
 
 // Failure list for the readers meeting the new kinds (G2a commit 1; design
@@ -29,9 +28,9 @@ import (
 //  T4 the account purge errors, or counts the new kinds as anything but rows
 //     nobody decided about (commit 2 adds the purge step), or deletes them.
 //
-// The rows are written in observe mode: while the kinds are Reserved the
-// writer gate (rightly) refuses a corpusd write of them; this test is about
-// readers, not the gate.
+// The two object kinds are not registered in this commit, so their rows are
+// inserted by SQL and read by a binary that does not know the kind (what an
+// old binary meets after the writer's deploy). The edge kinds are registered.
 
 type readerSnapshot struct {
 	Captures  []string
@@ -93,7 +92,6 @@ func snapshotReaders(t *testing.T, l *relatedLab, routes []string, versionIDs []
 }
 
 func TestExistingReadersTolerateTheAttributionKinds(t *testing.T) {
-	gatefixture.Observe(t)
 	l := newRealisticLab(t)
 	x := l.capture("https://wire.example/x", "", "Port authority said the harbor reopens")
 	y := l.capture("https://wire.example/y", "", "Ferry operators confirmed Monday service")
@@ -118,15 +116,14 @@ func TestExistingReadersTolerateTheAttributionKinds(t *testing.T) {
 	ctx := context.Background()
 	og := l.svc.ogStore()
 	now := time.Now().UTC()
+	// The kinds are not registered in commit 1, so the rows go in by SQL, as
+	// rows of a kind this binary does not know: the rolling-deploy case, an old
+	// binary reading what a newer one wrote.
 	put := func(kind objectgraph.ObjectKind, key string, body string) string {
 		id := canonicalForTest(t, kind, labOwner, key)
-		ok, err := og.InsertObjectIfAbsent(ctx, objectgraph.Object{
-			CanonicalID: id, ObjectKind: kind, OwnerID: labOwner, ComputerID: "computer-paper",
-			ContentHash: objectgraph.ContentHash(kind, []byte(body), nil), Body: []byte(body),
-			Metadata: json.RawMessage(`{}`), CreatedAt: now, UpdatedAt: now,
-		})
-		if err != nil || !ok {
-			t.Fatalf("insert %s %s: inserted=%v err=%v", kind, key, ok, err)
+		if _, err := l.store.corpus().ExecContext(ctx, `INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by) VALUES (?, ?, ?, 'computer-paper', '', 'h', ?, '', ?, '{}', now(), now(), false, '')`,
+			id, string(kind), labOwner, []byte(body), len(body)); err != nil {
+			t.Fatalf("insert %s %s: %v", kind, key, err)
 		}
 		return id
 	}

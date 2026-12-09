@@ -25,7 +25,8 @@ import (
 //  K6 A bad address resolves: not http(s), no host, an IP literal, a single
 //     label. TestBadAddressesHaveNoKey.
 //  K7 The reader proxy and the archive stop unwrapping (the inner host must
-//     be judged), or unwrapping skips the table. TestProxyAndArchiveUnwrap.
+//     be judged), unwrapping skips the table, or a proxy or archive URL that
+//     cannot be unwrapped yields a key (its own host) and not proxy_unresolved. TestProxyAndArchiveUnwrap.
 //  K8 PublisherKey disagrees with resolvePublisher, or reports a key kind
 //     other than "outlet" for a key. TestPublisherKeyWrapsTheResolver.
 //  K9 Of changes: t.me/<channel> and x.com/<handle> must still be outlets for
@@ -151,7 +152,13 @@ func TestProxyAndArchiveUnwrap(t *testing.T) {
 		"https://r.jina.ai/https://t.co/abc":                                {"", ReasonShortener},
 		"https://r.jina.ai/https://www.reddit.com/r/x":                      {"", ReasonAggregatorHost},
 		"https://web.archive.org/web/2024/https://x.com/a/status/1":         {"", ReasonPlatformHost},
-		"https://r.jina.ai/ftp://example.com/a":                             {"jina.ai", ""}, // not unwrappable: judged as itself, as Of does
+		// A proxy or archive that cannot be unwrapped is no key: its own host is
+		// never the publisher (design: a table host never yields a key).
+		"https://r.jina.ai/ftp://example.com/a":                {"", ReasonProxyUnresolved},
+		"https://r.jina.ai/":                                   {"", ReasonProxyUnresolved},
+		"https://web.archive.org/":                             {"", ReasonProxyUnresolved},
+		"https://web.archive.org/web/2024/notaurl":             {"", ReasonProxyUnresolved},
+		"https://www.web.archive.org/save/https://x.example/a": {"", ReasonProxyUnresolved},
 	} {
 		key, _, reason := resolvePublisher(raw)
 		if key != want.key || reason != want.reason {

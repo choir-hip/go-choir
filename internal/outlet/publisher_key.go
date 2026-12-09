@@ -29,6 +29,9 @@ const (
 	ReasonAggregatorHost = "aggregator_host"
 	ReasonFeedProxy      = "feed_proxy"
 	ReasonBadAddress     = "bad_address"
+	// ReasonProxyUnresolved: a reader proxy or archive URL whose inner address
+	// cannot be unwrapped. The proxy's own host is never the publisher.
+	ReasonProxyUnresolved = "proxy_unresolved"
 )
 
 // neverAKeyHosts is the never-a-key table: 59 hosts. A host matches when it
@@ -101,10 +104,13 @@ func resolvePublisher(rawURL string) (key, keyKind, reason string) {
 	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
 		return "", "", ReasonBadAddress
 	}
-	if wrapped, ok := unwrapProxy(host, raw); ok {
-		return resolvePublisher(wrapped)
-	}
 	host = strings.TrimPrefix(host, "www.")
+	if host == "r.jina.ai" || host == "web.archive.org" {
+		if wrapped, ok := unwrapProxy(host, raw); ok {
+			return resolvePublisher(wrapped)
+		}
+		return "", "", ReasonProxyUnresolved
+	}
 	for _, p := range neverAKeyPaths {
 		if p.re.MatchString(u.Path) {
 			return "", "", p.reason

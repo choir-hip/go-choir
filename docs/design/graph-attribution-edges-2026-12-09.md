@@ -78,7 +78,7 @@ Registered in `objectgraph.DefaultRegistry` (owner corpusd; edges beside `cites`
 
 In `WriteCaptures`, for each item that passed the `Repeated` lookup at `:182`, after the blobs and with `req` built:
 
-1. `BuildWebCaptureMetadata(req)`: if it refuses the capture, stop; **nothing has been written** (seat 1 finding 1).
+1. `BuildWebCaptureMetadata(req)`: if it refuses the capture, stop; **no graph row has been written** (blobs are stored earlier; seat 1 finding 1).
 2. `InsertObjectIfAbsent` the resolution built from the pure resolver (section 4).
 3. **Read the stored body back** and use it, whether or not step 2 inserted. **The winner is the first writer to insert**; a later writer, from
    another source or after a key-function change, finds that body.
@@ -94,9 +94,9 @@ A read error at step 3 aborts the item with the error; it never writes a differe
 
 **One method is missing.** The store takes an edge whose ends are absent, but `WriteCaptures` holds a `*objectgraph.Service`, whose `PutEdge`
 refuses. Add `func (s *Service) PutEdgeUnchecked(ctx, fromID, toID string, kind EdgeKind, createdAt time.Time) error`. It **refuses**: an empty
-or non-`ParseCanonicalID` from or to id, and an unregistered edge kind. It builds the id with `BuildEdgeID(from, to, kind, nil)` and writes
+or non-`ParseCanonicalID` from or to id, and an unregistered edge kind. It refuses a zero `createdAt`. It builds the id with `BuildEdgeID(from, to, kind, json.RawMessage(`{}`))` (a nil `RawMessage` fails the normaliser; `{}` is what `Service.PutEdge` stores for no metadata) and writes
 through **`s.durable`** (the corpus store; it must not use the from-object's kind to pick a store, since that needs the object), as
-`INSERT ... ON CONFLICT (edge_id) DO NOTHING`: a second call leaves one row and the first `created_at`. It reads neither end. Tests run on
+`INSERT ... ON CONFLICT (edge_id) DO NOTHING` (the new `ObjectGraphStore.InsertEdgeIfAbsent`, reached through the optional interface `objectgraph.InsertOnlyEdgeStore`; a durable store without it is refused): a second call leaves one row and the first `created_at`. It reads neither end. Tests run on
 the Postgres-backed `ObjectGraphStore`, never `SQLStore`. **A host-only write path** makes the rows safe from a guest (section 1).
 
 ## 4. The resolution rules (host code, no text)
@@ -112,7 +112,7 @@ One pure function `resolve(address, source_id, source row, paper_key, versions) 
 
 | Publisher side: first matching row | Result |
 |---|---|
-| address has no key (`resolvePublisher`) | **unknown**, its reason: `platform_host`, `shortener`, `aggregator_host`, `feed_proxy`, `bad_address` |
+| address has no key (`resolvePublisher`) | **unknown**, its reason: `platform_host`, `shortener`, `aggregator_host`, `feed_proxy`, `proxy_unresolved`, `bad_address` |
 | `registered`, `relay_kind` original, address key not equal to `source_key` | **unknown `host_mismatch`**; a row whose own URL has no key cannot be `original` (registry test) |
 | `registered`, `relay_kind` aggregator, relay **or mixed**, address key equal to `source_key` (the relay's own page) | **unknown `relay_own_host`** (`mixed` stays so until a per-item signal exists) |
 | address key equals `paper_key` | **resolved, `own: true`**, excluded by the reader |
@@ -133,7 +133,7 @@ from the Service's `publicBase()` (`publication_pieces.go:64`). `own` also exclu
 `resolvePublisher(rawURL) (key, keyKind, reason)`; `KeyFuncVersion` is a constant stored in each row. Rules: scheme http or https; lower-case
 host, no trailing dot, no `www.`; proxy and archive unwrap as `Of` does; the never-a-key table first, **matched on label boundaries** (the host
 equals the entry or ends with `.` plus the entry: `box.com` is not `x.com`, `cvt.co` is not `t.co`); then the registrable domain; then
-`sameOutlet`. IP literals and single-label hosts: no key, `bad_address`. `outlet.Of` and `registrableDomain` are left as they are.
+`sameOutlet`. IP literals and single-label hosts: no key, `bad_address`. A reader-proxy or archive URL (`r.jina.ai`, `web.archive.org`) whose inner address cannot be unwrapped has no key, reason `proxy_unresolved`: the proxy's own host is never the publisher. `outlet.Of` and `registrableDomain` are left as they are.
 **`PublisherKey` is stricter than `Of`:** `Of` gives `t.me/<channel>` and `x.com/<handle>`; `PublisherKey` gives no key. If G1 switches from `Of`
 to `PublisherKey`, channels and handles stop counting as outlets; until then agentcore (`event_layer.go:774`, `story_publish.go:319`) keeps `Of`.
 
@@ -187,20 +187,27 @@ Red (persistent graph rows; protected surface: the capture write and the corpus 
   with `publisher_key_test.go` (table, boundary and reason tests).
 - `internal/platform/publisher_key_golden_test.go` and its golden file: `PublisherKey` against **both** `registrableDomain` and `outlet.Of`
   over the registry's hosts, with the disagreements listed (section 5).
-- `internal/objectgraph/registry.go`: kinds `choir.attribution` and `choir.attribution_node`, edges `relayed_by` and `published_by`, and the
-  kernel-service manifest claim. The two object kinds are **marked `Reserved`** (reason: no production code names them until commit 2), since
-  `TestEveryRegisteredKindHasAWriter` fails an unnamed kind (`registry_coverage_test.go:264-275`); commit 2 drops the mark (the test also fails a
-  `Reserved` kind that is named).
-- `internal/platform/objectgraph_store.go`: `DeleteEdgesFrom` with its Postgres test.
-- `internal/objectgraph/service.go`: `Service.PutEdgeUnchecked`, its refusals, its `s.durable` routing, with its Postgres test.
-- **Readers proven to tolerate the new kinds by a runtime test:** a Postgres test writes the new rows beside captures and runs `ListObjects`
-  over the owner, `RemainingByKind`, the front and related readers and `ListEdgesFrom` for each capture, and expects unchanged answers.
-Tests carried: failure-list 11 to 15 and 17. Rollback: revert; nothing was written.
+- `internal/objectgraph/registry.go`: the edge kinds `relayed_by` and `published_by` (owner corpusd; no gate test holds an edge kind to a
+  writer: an edge registration names an owner only). **The two object kinds are NOT registered in commit 1** (ruling of the orchestrator,
+  2026-12-09, reversing revisions 1 to 3). A `Reserved` corpusd kind cannot pass both gate tests: `writer_gate_test.go:27` requires a `Reserved`
+  kind's writer to be `system:autoradio`, and `writer_gate_test.go:41` requires a corpusd-owned kind's writer to be corpusd. Holding them under
+  autoradio's custody for a window would state a false custodian on main, and neither test is loosened. Commit 2 registers
+  `choir.attribution` and `choir.attribution_node` in the same commit as their writer, owned by corpusd, not `Reserved`, with the corpusd
+  kernel-service manifest claim.
+- `internal/platform/objectgraph_store.go`: `DeleteEdgesFrom` (no kinds is refused) with its Postgres test, and `InsertEdgeIfAbsent`
+  (`ON CONFLICT (edge_id) DO NOTHING`) with `objectgraph.InsertOnlyEdgeStore`, the insert-only primitive `PutEdgeUnchecked` needs.
+- `internal/objectgraph/service.go`: `Service.PutEdgeUnchecked`, its refusals (empty or non-canonical ids, an unregistered edge kind, a zero
+  `createdAt`, a durable store that cannot insert only), its `s.durable` routing, with its Postgres test.
+- **Readers proven to tolerate rows of kinds the registry does not know by a runtime test** (the rolling-deploy case: an old binary reading
+  what the writer's binary wrote): a Postgres test inserts the two object kinds by SQL and the two edge kinds beside captures and runs
+  `ListObjects` over the owner, the front and related readers, the ready list, the account purge and `ListEdgesFrom`, and expects unchanged answers.
+Tests carried: failure-list 11 to 15 (test 17 moves to commit 2: no `Reserved` mark exists in commit 1). Rollback: revert; nothing was written.
 
 **Commit 2 (the writer).** Adds, in `internal/sourcegraph` a new `attribution.go` (the pure `resolve`, the body, its `Validate`,
 `ReadAttribution`) and the new step in `WriteCaptures` (section 3) plus `CaptureWriteConfig.PaperKey` and its setting at `platform/captures.go:251`;
-`sources.RegistryHash()`; the purge step in `account_purge.go` and its counts; and drops `Reserved` from the two kinds. Tests carried:
-failure-list 1 to 10, 16 and 18 to 22. No capture-id input is touched. Rollback: revert; the rows written stay, are read by no reader, and
+`sources.RegistryHash()`; the purge step in `account_purge.go` and its counts; and registers the two object kinds with the writer (corpusd,
+not `Reserved`; `TestEveryRegisteredKindHasAWriter` then passes because production code names them). Tests carried:
+failure-list 1 to 10, 16, 17 and 18 to 22. No capture-id input is touched. Rollback: revert; the rows written stay, are read by no reader, and
 removable by a human-run statement set in the change entry: `DELETE FROM og_edges WHERE kind IN ('relayed_by','published_by')` then
 `DELETE FROM og_objects WHERE object_kind IN ('choir.attribution','choir.attribution_node')`; a test runs both and shows only those rows vanish.
 Or accept the residue (read by no reader).
@@ -233,7 +240,7 @@ Postgres-backed unless noted. Tests 11, 12 are guards (they pin existing behavio
 | 14 | `PutEdgeUnchecked`: twice gives one row with the first `created_at`; refuses empty and non-canonical ids and an unregistered kind; with a from-object of a kind stored elsewhere, the row lands in `s.durable` | use `Service.PutEdge`; `DO UPDATE`; pick the store by from-kind |
 | 15 | `DeleteEdgesFrom` removes only the named kinds from the named ids, across a chunk boundary (501 ids) | drop the kind filter; chunk off by one |
 | 16 | A `Repeated` capture writes no row; no resolution reads `not_attributed`, not unknown | move step 2 above the lookup; absence maps to unknown |
-| 17 | `Reserved` set in commit 1 passes the coverage test; after commit 2 with `Reserved` still set it fails | leave `Reserved` on in commit 2 |
+| 17 | In commit 2 the two kinds are registered owned by corpusd, not `Reserved`, and the registry coverage, writer-gate and custody tests pass; in commit 1 they are not registered | register them `Reserved` or owned by autoradio |
 | 18 | Body validation: `resolved` with an empty key, `unknown` without a reason, an empty `valid_at` are refused at write and error at read | drop a check |
 | 19 | **Reproducible decision:** change the registry row (in a test registry) after a capture; the stored `source_url`, `relay_kind`, `registry_hash`, `key_func_version` and `paper_key` stay, and `resolve` fed those stored inputs returns the stored decision | record only the row id, not its fields |
 | 20 | `valid_at` equals the capture's stored `fetched_at` string for the same item | `valid_at` taken from `cfg.Now` |
@@ -278,7 +285,7 @@ evidence fixes: feed anchors, Telegram forward header, redirects. 7. Channel and
 | r3-N7 restart quoted, one instance; N8 rollback cleanup | 7; 7, test 22 |
 | r3-N9 consumer of the rows; N10 no `AppendOnly` flag exists; N11 `custom:` not proof | 6; 1, 2; 2.2, 4, test 5 |
 | r3-N12 tests 11, 12 are guards, test 7 correctness; N13 `own` excludes sister publishers | 8; 4 |
-| s1r3-1 validate before any write; 2 orphan from another source; 3 `Reserved` in commit 1 | 3, test 2; 3, test 4; 7, test 17 |
+| s1r3-1 validate before any write; 2 orphan from another source; 3 `Reserved` in commit 1 (reversed: not registered until commit 2) | 3, test 2; 3, test 4; 7, test 17 |
 | s1r3-4 `s.durable` (the cited lines are `objectgraph/service.go`); 5 label boundaries; 6 strictness against `Of`, golden against `Of` | 3, test 14; 5, test 7; 5, test 13 |
 | s1r3-7 CDN false positives; 8 `custom:` mints nodes; 9 Telegram precedence; 10 guest cannot pre-write | 6, 9; 2.2, test 5; 4, test 6; 1, 3 |
 | s1r3-11 paper key and `computer_id`; 12 line limit, `evidence-custody.md` absent; 13 G1 fold seam | 4, 2.1; 0.3; 5 |

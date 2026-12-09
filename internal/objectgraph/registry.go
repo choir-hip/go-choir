@@ -272,17 +272,6 @@ func DefaultRegistry() *Registry {
 		// A publisher's request that the platform force an update of its
 		// release (F1): a note for the platform operator; it changes nothing.
 		{Kind: "choir.package_force_request", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd},
-		// The attribution of a capture (G2a, docs/design/graph-attribution-edges-2026-12-09.md):
-		// the resolution record (key attribution:<capture id>) and the source and
-		// publisher nodes it names, owner-scoped. Reserved: no production code
-		// writes them until the second commit of G2a, which names them and drops
-		// the mark (TestEveryRegisteredKindHasAWriter fails a Reserved kind that
-		// is named). While Reserved they sit with the Reserved kinds (owner and
-		// custodian autoradio: the writer-gate tests hold a Reserved kind to
-		// system:autoradio and a corpusd-owned kind to corpusd); commit 2 moves
-		// the owner and the manifest claim to corpusd.
-		{Kind: "choir.attribution", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerAutoradio, Reserved: true},
-		{Kind: "choir.attribution_node", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerAutoradio, Reserved: true},
 	}
 	// The custodian of each kind is not written here: it is derived from the
 	// desk and kernel-service manifests, and the load fails when a kind has
@@ -371,9 +360,12 @@ func DefaultRegistry() *Registry {
 		// (docs/reports/related-stories-graph-design-2026-10-19.md).
 		{Kind: "cites_capture", Owner: OwnerCorpusd},
 		// corpusd: a capture to the source node of the registered source that
-		// carried it, and to the publisher node its address resolves to (G2a).
-		// Written with Service.PutEdgeUnchecked by the second commit of G2a;
-		// the resolution object of the capture is their provenance.
+		// carried it, and to the publisher node its address resolves to (G2a,
+		// docs/design/graph-attribution-edges-2026-12-09.md). Written with
+		// Service.PutEdgeUnchecked by the writer commit of G2a, which also
+		// registers the object kinds the edges join, owned by corpusd. No gate
+		// test holds an edge kind to a writer (an edge registration names an
+		// owner only), so the edge kinds register ahead of the writer.
 		{Kind: "relayed_by", Owner: OwnerCorpusd},
 		{Kind: "published_by", Owner: OwnerCorpusd},
 		// corpusd: a publication to a publication the research desk judged
