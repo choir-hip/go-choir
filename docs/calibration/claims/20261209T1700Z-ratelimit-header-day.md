@@ -4,7 +4,7 @@ recorded: 2026-12-09T17:00Z
 who: k7-pacer design worker
 kind: landing
 p: 0.7
-settle_by: 2026-12-12T00:00Z
+settle_by: 2026-12-13T00:00Z
 evidence_source: the `provider: ratelimit` lines per provider, model and status in the gateway journal over the first full UTC day after the deploy that carries slice 1, read with journalctl on the host
 status: open
 ---
@@ -22,5 +22,6 @@ Against: OpenRouter's page promises the headers on free-model 429s, but the
 gateway has never logged one (it reads `Retry-After` for `RetryAt`), a proxy may strip them, and OpenCode may send none. The
 allow-list does not cover `anthropic-ratelimit-*`: a vendor that sends only those reads as
 "no allow-listed header", and the settlement says so rather than "no header".
-The settle_by date is two UTC days after the deploy; it is moved to that date
-at landing, and is correct only if the deploy lands before 2026-12-10T00:00Z.
+The settle_by date is two UTC days after the deploy day: 2026-12-13T00:00Z
+if the deploy lands on 2026-12-10 UTC (the date set here), 2026-12-12T00:00Z
+if it lands on 2026-12-09; the settlement names the deploy time it used.
