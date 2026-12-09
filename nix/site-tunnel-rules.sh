@@ -24,6 +24,8 @@
 #                      only peer-up and peer-down act, on the peer alone)
 #   SEAM_PEER_KEY_FILE, SEAM_PEER_ENDPOINT_FILE   the peer's public key and
 #                      IPv4:port on the internet (files the host holds)
+#   SEAM_STAMP_FILE    optional: written with the epoch time each time a peer is
+#                      configured; the handshake check allows a short grace after it
 #   SEAM_PSK_FILE      optional: the WireGuard preshared key (Station Q1, the
 #                      interim post-quantum measure). Absent or unset: the peer is
 #                      configured as it always was. Present: it must be valid
@@ -103,7 +105,8 @@ remove_peers() {
 # gap). peer-up removing and re-creating the peer on every rotation must then
 # change: a rotation every few minutes must not drop the peer.
 psk_bad=""
-psk_present() { [ -n "${SEAM_PSK_FILE:-}" ] && [ -e "$SEAM_PSK_FILE" ]; }
+# -L too: a dangling symlink is present and is refused, never read as "no key".
+psk_present() { [ -n "${SEAM_PSK_FILE:-}" ] && { [ -e "$SEAM_PSK_FILE" ] || [ -L "$SEAM_PSK_FILE" ]; }; }
 psk_check() {
   psk_bad=""
   psk_present || return 0
@@ -114,7 +117,8 @@ psk_check() {
   if [ "$mode" != 600 ]; then psk_bad="has mode $mode, not 600"; return 1; fi
   if [ "$owner" != "$(id -u)" ]; then psk_bad="is not owned by the user running this (uid $(id -u))"; return 1; fi
   if [ "$(wc -l < "$SEAM_PSK_FILE" | tr -d ' ')" -gt 1 ]; then psk_bad="has more than one line"; return 1; fi
-  line=$(tr -d ' \t\r\n' < "$SEAM_PSK_FILE")
+  # The raw line: whitespace inside (or around) the key is a refusal, not trimmed.
+  line=$(cat "$SEAM_PSK_FILE"); line=${line%$'\r'}
   # 44 characters of base64 ending in one '=': 32 bytes. The 43rd character
   # carries 4 bits only, so it is one of the sixteen that end a canonical key.
   if ! [[ $line =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then psk_bad="is empty or not a 32-byte base64 key"; return 1; fi
@@ -255,6 +259,8 @@ case "${1:-}" in
       psk=()
       while IFS= read -r a; do psk+=("$a"); done < <(psk_args)
       "$SEAM_WG" set "$SEAM_IF" peer "$key" allowed-ips "$SEAM_PEER_ADDR/32" endpoint "$endpoint" persistent-keepalive 25 ${psk[@]+"${psk[@]}"}
+      # When the peer was configured (the check allows a grace after a reload).
+      if [ -n "${SEAM_STAMP_FILE:-}" ]; then date +%s > "$SEAM_STAMP_FILE" 2>/dev/null || true; fi
       if [ "${#psk[@]}" -gt 0 ]; then echo "site-tunnel-rules: peer configured with a preshared key"; else echo "site-tunnel-rules: peer configured"; fi
     else
       if [ "$fw" = iptables ]; then udp_close; fi
