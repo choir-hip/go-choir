@@ -1447,7 +1447,9 @@ func (s *Store) OutstandingDispatches(ctx context.Context, ownerID, computerID, 
 	ended := map[string]bool{}
 	for _, rec := range sent {
 		switch {
-		case rec.Kind == types.CommitmentKindPrecommit && rec.Precommit != nil && strings.TrimSpace(rec.Precommit.Resolver) != "" && rec.Inbox != senderInbox:
+		case rec.Kind == types.CommitmentKindPrecommit && rec.Precommit != nil && strings.TrimSpace(rec.Precommit.Resolver) != "" && rec.Inbox != senderInbox && !strings.HasPrefix(rec.Inbox, "ledger:"):
+			// A ledger: inbox holds forecasts (precommitments written for
+			// scoring), which no desk was woken to answer.
 			candidates = append(candidates, rec)
 		case rec.Directive != nil && rec.Directive.Subtype == types.CommitmentDirectiveEscalate:
 			candidates = append(candidates, rec)
