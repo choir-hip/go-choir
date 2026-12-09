@@ -15,7 +15,8 @@ host_state|read_catalog|read_ceiling)
 	path=${script#*$'\n'cat \'}; path=${path%%\'*}
 	case "$tag:${path##*/}" in
 	host_state:.site-instructions.json)
-		[ "${path%/*}" = "/var/lib/go-choir/vm-state" ] || { echo "cat: $path: No such file or directory" >&2; exit 1; }
+		# the host keeps its records in VMCTL_RECORDS_DIR when it sets one, else in its state directory
+		[ "${path%/*}" = "${VMCTL_RECORDS_DIR:-/var/lib/go-choir/vm-state}" ] || { echo "cat: $path: No such file or directory" >&2; exit 1; }
 		if knob record_missing; then exit 1; fi
 		cat "$W/host_state.json" ;;
 	read_catalog:service-catalog.json) cat "$W/catalog.json" ;;

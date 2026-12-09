@@ -257,6 +257,8 @@ rsh() {
 }
 
 STATE_DIR=${PROOF_STATE_DIR:-/var/lib/go-choir/vm-state}
+# where the host keeps its records: the host's VMCTL_RECORDS_DIR when it sets one
+# (name it in PROOF_RECORDS_DIR), else the state directory
 RECORDS_DIR=${PROOF_RECORDS_DIR:-$STATE_DIR}
 SECRETS_DIR=${PROOF_SECRETS_DIR:-/var/lib/go-choir/service-secrets}
 SITE_RECORD=.site-instructions.json
