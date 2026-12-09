@@ -310,8 +310,8 @@ were 144 publishes of 70 stories and 173 holds, about 84 of them for fewer
 than 2 outlets [4]. Intake: 63 of 121 flushes held one capture [4].
 
 Attribution of a capture to its source and publisher (G2a, landed in main
-7a04185c2 on 2026-12-09; proved on the drill account at 15:04Z, not yet on the
-paper's own captures): a new capture writes a resolution object (what the host
+7a04185c2 on 2026-12-09; proved on the drill account at 15:04Z; the paper's own
+counts are not yet read): a new capture writes a resolution object (what the host
 computed from the guest's address and source id), source and publisher nodes
 per owner, and the edges `relayed_by` and `published_by`; the write can never
 fail or slow the capture. A capture written before it, or one whose attribution

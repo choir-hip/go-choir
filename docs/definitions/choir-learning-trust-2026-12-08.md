@@ -222,7 +222,7 @@ decisions_for_the_owner:
     question: Who is custodian of attribution and scores?
     why: One custodian per data kind; whoever writes the score must not be whoever is scored.
     options: the corpus service on the host, append-only; a desk in the paper; the paper's root
-    default: the corpus service on the host; append-only; exempt from retention; readable by whoever it is about (the draft's default)
+    default: the corpus service on the host; append-only; exempt from retention; readable by whoever it is about (the draft's default; NOT in force, the owner left GD3 open on 2026-12-09, see owner_rulings)
   - id: GD4
     question: What is the root across several paper computers, and what happens to the root-desk code that is off today?
     why: G5 builds on the answer; the old code was sent back six times.

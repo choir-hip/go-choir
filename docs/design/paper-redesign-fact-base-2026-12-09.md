@@ -30,10 +30,9 @@ Facts only. No design, no proposal, no recommendation. Code is read at commit 7a
 
 - The root desk is the Texture desk of one master document named by a marker; the file says "The root is not a new agent". (textureowner/texture_root.go:3-8; PROVED)
 - Setting `texture.root_desk` defaults to false; the owner's POST is its only runtime writer and no deploy config sets it; whether any computer stores `true` is UNKNOWN. (store/computer_setting.go:190; agentcore/computer_settings.go:93-175; PROVED)
-- Whether any computer, the paper's included, holds a stored `true`: UNKNOWN.
 - When on, a commit on another document notes a change in process memory; notes coalesce into one digest wake 120 s later, at most 20 an hour. (textureowner/texture_root.go:73-85, 207-209; provideriface/config.go:34-38; PROVED)
 - A digest run reads up to 50 documents and 32 KiB of ledger and writes only a revision of the master, refused above 48 KiB. (texture_root.go:44-58; textureowner/texture_turn_runtime.go:235-243; PROVED)
-- The desk was sent back by review six times and stopped on 2026-11-20; nothing of it is on main. (docs/problems/texture-root-desk-six-reviews-no-landing-2026-11-20.md:4; PROVED)
+- The root desk code on main landed on 2026-10-25 behind the setting (commit d7831d8a2; PROVED). A later rework of it (lane `root-desk-r3`) was sent back by review six times and stopped on 2026-11-20; nothing of that rework is on main. (docs/problems/texture-root-desk-six-reviews-no-landing-2026-11-20.md:1-4; PROVED as recorded)
 - Documents and revisions are `og_objects` rows of kinds `choir.texture_document` and `choir.texture_revision`; the SQL table `texture_revisions` is read and written by no non-test code. (store/graph_store.go:37-38; store/schema.go:359; PROVED)
 - Two production revision write paths exist, both to `og_objects`: the trajectory path (revision object, document update, edges `doc_revision` and `rev_parent`), and `Store.createRevision` for a document with no trajectory. **[R]** (store/texture_turn.go:463-490; store/texture.go:506-611; PROVED)
 - Both set `VersionNumber` to head plus one, in the document's JSON body. (store/texture.go:461-491; PROVED)
@@ -49,6 +48,7 @@ Who decides each step is named in each line.
 - Attribution rows are written before the capture and cannot fail it. (sourcegraph/captures.go:242-243; sourcegraph/attribution.go:20-27; PROVED)
 - The same tick runs the Jev intake label, queues the event layer and announces one arrival record to management. (agentcore/source_schedule.go:275, 283, 293; PROVED)
 - The event layer flushes 60 s after the first queued capture, fed by polls and by research reads; Jev, not a desk, answers whether each capture is an existing event. **[R]** (agentcore/event_layer.go:38, 324, 1004, 1108-1131; agentcore/tool_profiles.go:387-391; PROVED)
+- An event id hashes the computer id, so a second paper computer would mint another id for one occurrence. (eventid/eventid.go:20-22; PROVED, INFERRED)
 - Rule: p of 0.92 or more joins as a counted member, 0.5 to 0.92 tentative, an answered capture below 0.5 opens a new event, an unanswered capture gets no membership. **[R]** (event_layer.go:652-682, 711-731; PROVED)
 - On 2026-11-20 a hand read counted 899 questions: 25 joined, 756 minted, 656 were research reads. (docs/evidence/event-join-rate-hand-read-2026-11-20.md:15-19; PROVED as recorded)
 - Event grouping is read by the layer itself, by research's corpus search (events first), and by the owner route `GET /api/autopaper/events`; Texture may read it by permission and no Texture code does. **[R]** (researchtools/corpus_events.go:11-20, 58-65; agentcore/event_api.go:18; objectgraph/reader.go:183-188; PROVED)
@@ -72,7 +72,6 @@ Who decides each step is named in each line.
 ## 4. Scores and trust today
 
 - Nothing found scores a claim against the world; exhaustiveness is not established. **[R]** (INFERRED)
-- An event id hashes the computer id, so a second paper computer would mint another id for one occurrence. (eventid/eventid.go:20-22; PROVED, INFERRED)
 - Scoring-like checks that exist: a quote check at Write refuses a citation whose quote is not in its capture block, and an event corroboration count (2 distinct origins) is read by research. **[R]** (texturewrite/checks.go:15-19; store/world_event.go:231-232; researchtools/corpus_events.go:113-123; PROVED)
 - The sub-call and desk-cast judges are host code calling Jev on the report text alone, so they score a report against its question; the scorer must be `system:` and not a party; they run only if a gateway URL is set. (agentcore/subcall_judge.go:511-527, 663-691; autoputer/run.go:752-755; PROVED; whether every computer has it UNKNOWN)
 - `internal/trust` derives a view and never stores it; its inputs are sub-call Casts and settlements, judged desk Casts, breaker trips and owner answers to gated acts; rule precommits are not fed. (trust/view.go:6-41; agentcore/api_trust.go:111-130; PROVED)
@@ -132,7 +131,7 @@ Who decides each step is named in each line.
 - Model calls per wake and per story: count `loop.progress` lines of kind `choir.event` by run and agent.
 - Rate at which the model sets `publish: auto`, and existing `succeeds` links: a read of story trajectories.
 - Whether the judge is bound on every computer, and whether trust has refused anything: `GET /api/subcalls`, `GET /api/trust`.
-- Whether the first and second drains of G1 and G2 claims C244 and C249 were proved on staging: the deployed proof, not run.
+- Whether the first-design mission's G1 and G2 were proved on staging (claims C244 and C249 are open): their deployed proofs, not run.
 - Which platform computer publishes the paper: vmctl's ownership list.
 - Whether the owner read the docs of section 6, and the owner's reply to the three questions of 2026-11-20: not in the repo.
 - Whether cell variables persist across cells, and multi-week engineering assignments: read `yaegikernel` session code.
