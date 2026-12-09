@@ -62,6 +62,7 @@ func TestPaperContractC2ForecastKindsToLedger(t *testing.T) {
 	seq := int64(0)
 	for _, kind := range types.PaperC2AllKinds {
 		rec := c2Forecast("cell1:forecast:"+string(kind), author, kind, dist)
+		rec.Precommit.ForecastKind = string(kind)
 		if kind == types.PaperC2Collision {
 			rec.SenderInbox, rec.Inbox = "capture:own1", "ledger:capture:own1"
 		}
@@ -84,21 +85,22 @@ func TestPaperContractC2ForecastKindsToLedger(t *testing.T) {
 	if n := c2WakeTargets(t, s)["ledger:"+author]; n != 7 {
 		t.Fatalf("wake rows targeting the ledger inbox = %d, want 7", n)
 	}
-	// TODAY every forecast is a claim (SPINE 5 exclusion absent).
+	// After ST4 the claim reads leave out the forecast kinds the filter lists
+	// (collision, prominence, child, lesson_effect, read, retire). The kinds
+	// "commitment" and "delegation" are not on that list, so they stay claims.
 	claims, err := s.ListCommitmentClaimRecords(ctx, inboxTestOwner, inboxTestComputer, 256)
-	if err != nil || len(claims) != 8 {
-		t.Fatalf("claims = %d, err %v; want all 8 forecasts", len(claims), err)
+	if err != nil || len(claims) != 2 {
+		t.Fatalf("claims = %d, err %v; want the 2 unlisted kinds", len(claims), err)
 	}
 	for _, rc := range types.ResolveCommitments(claims, time.Now()) {
 		if rc.Discrepancy != types.DiscrepancyUnresolved {
 			t.Fatalf("forecast %s not an open claim: %s", rc.Act.RecordID, rc.Discrepancy)
 		}
 	}
-	// TODAY OutstandingDispatches counts the 7 ledger forecasts of the author
-	// (Resolver set, Inbox != sender): SPINE 5's ledger: skip is needed.
+	// After ST4 OutstandingDispatches skips precommits sent to a ledger: inbox.
 	out, err := s.OutstandingDispatches(ctx, inboxTestOwner, inboxTestComputer, author)
-	if err != nil || len(out) != 7 {
-		t.Fatalf("outstanding dispatches = %d, err %v; want 7", len(out), err)
+	if err != nil || len(out) != 0 {
+		t.Fatalf("outstanding dispatches = %d, err %v; want 0", len(out), err)
 	}
 }
 

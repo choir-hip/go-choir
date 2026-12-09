@@ -222,7 +222,7 @@ func TestPaperContractC4RevertOldViewsReadForecastsAsClaimsAndDispatches(t *test
 	const beat, ledger = "beat:world", "ledger:beat:world"
 	fc := inboxRecord("c4-forecast", beat, ledger)
 	fc.Kind = types.CommitmentKindPrecommit
-	fc.Precommit = &types.CommitmentPrecommit{Question: "prominence of story x", Distribution: map[string]float64{"quiet": 0.5, "loud": 0.5}, Resolver: "host:settle"}
+	fc.Precommit = &types.CommitmentPrecommit{Question: "prominence of story x", Distribution: map[string]float64{"quiet": 0.5, "loud": 0.5}, Resolver: "host:settle", ForecastKind: "prominence"}
 	mustCommitInbox(t, s, "c4-fc", nil, fc)
 
 	claims, err := s.ListCommitmentClaimRecords(ctx, inboxTestOwner, inboxTestComputer, 50)
@@ -241,9 +241,23 @@ func TestPaperContractC4RevertOldViewsReadForecastsAsClaimsAndDispatches(t *test
 	for _, d := range out {
 		isDispatch = isDispatch || d.RecordID == "c4-forecast"
 	}
-	t.Logf("old code: forecast read as claim=%v, as outstanding dispatch=%v", isClaim, isDispatch)
-	if !isClaim || !isDispatch {
-		t.Fatalf("expected today's code to read the forecast as both (the revert cannot pass close 7's assertion)")
+	t.Logf("after ST4: forecast read as claim=%v, as outstanding dispatch=%v", isClaim, isDispatch)
+	if isClaim || isDispatch {
+		t.Fatalf("a forecast precommit to a ledger read as a claim or dispatch after ST4")
+	}
+	// The same shape with no forecast kind (what a reverted binary writes back
+	// as) is still a claim, and a ledger: precommit is no dispatch either way.
+	plain := inboxRecord("c4-plain", beat, ledger)
+	plain.Kind = types.CommitmentKindPrecommit
+	plain.Precommit = &types.CommitmentPrecommit{Question: "q", Distribution: map[string]float64{"a": 1}, Resolver: "host:settle"}
+	mustCommitInbox(t, s, "c4-plain", nil, plain)
+	claims, _ = s.ListCommitmentClaimRecords(ctx, inboxTestOwner, inboxTestComputer, 50)
+	plainClaim := false
+	for _, c := range claims {
+		plainClaim = plainClaim || c.RecordID == "c4-plain"
+	}
+	if !plainClaim {
+		t.Fatalf("a precommit with no forecast kind is no longer a claim")
 	}
 	// A directive of the other kinds is not a claim.
 	mustCommitInbox(t, s, "c4-lesson", nil, inboxNote("c4-lesson", beat, ledger))

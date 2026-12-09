@@ -201,14 +201,14 @@ func TestPaperPathST7_01_collision_distribution(t *testing.T) {
 	// distribution, and one inside the 1e-6 tolerance.
 	mustCommitInbox(t, s, "st7-01-good", nil, st7Collision("st7-01-good", "cap-good", st7Good))
 	mustCommitInbox(t, s, "st7-01-tol", nil, st7Collision("st7-01-tol", "cap-tol", map[string]float64{"adds": 0.5, "repeats": 0.3, "conflicts": 0.2000005}))
-	// How a pure shape check would identify a collision: there is no ForecastKind
-	// field on the precommit or the record (FINDING in PATH-ST7.md), so it can
-	// key only on the inbox prefix or parse Question.
-	if _, ok := reflect.TypeOf(types.CommitmentPrecommit{}).FieldByName("ForecastKind"); ok {
-		t.Fatal("ForecastKind exists on CommitmentPrecommit: rewrite this test to key the check on it")
+	// How a pure shape check identifies a collision: ForecastKind is a typed
+	// field on the precommit (ST4), so ST7 keys on precommit.forecast_kind
+	// "collision". It is still not on the record itself.
+	if _, ok := reflect.TypeOf(types.CommitmentPrecommit{}).FieldByName("ForecastKind"); !ok {
+		t.Fatal("ForecastKind is missing from CommitmentPrecommit")
 	}
 	if _, ok := reflect.TypeOf(types.CommitmentRecord{}).FieldByName("ForecastKind"); ok {
-		t.Fatal("ForecastKind exists on CommitmentRecord: rewrite this test to key the check on it")
+		t.Fatal("ForecastKind exists on CommitmentRecord: key the check on it")
 	}
 }
 

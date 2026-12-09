@@ -183,10 +183,18 @@ func TestPaperContractC1DirectiveSubtypesRefused(t *testing.T) {
 		}
 		t.Logf("REFUSE %s: %v", sub, err)
 	}
-	// Proposed fields have no home on the typed bodies.
-	for _, f := range []string{"ForecastKind", "CaptureID", "Nodes", "Binds"} {
-		if _, ok := reflect.TypeOf(types.CommitmentPrecommit{}).FieldByName(f); ok {
-			t.Fatalf("CommitmentPrecommit.%s exists now; C1 premise changed", f)
+	// After ST4 and ST2 the forecast fields have a home on the precommit, and
+	// the resolve carries Outcome and TargetForecastKind. It still has no
+	// probability, basis or Surprise field: p(outcome) rides Scores, the basis
+	// rides EvidenceRefs, and Surprise is computed.
+	for _, f := range []string{"ForecastKind", "CaptureID", "Nodes", "Binds", "Horizon", "Basis", "MeasureKind", "SourceID"} {
+		if _, ok := reflect.TypeOf(types.CommitmentPrecommit{}).FieldByName(f); !ok {
+			t.Fatalf("CommitmentPrecommit.%s is missing", f)
+		}
+	}
+	for _, f := range []string{"Outcome", "TargetForecastKind"} {
+		if _, ok := reflect.TypeOf(types.CommitmentResolve{}).FieldByName(f); !ok {
+			t.Fatalf("CommitmentResolve.%s is missing", f)
 		}
 	}
 	for _, f := range []string{"P", "Probability", "Basis", "Surprise"} {
