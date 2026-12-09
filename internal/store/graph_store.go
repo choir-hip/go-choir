@@ -3290,6 +3290,17 @@ func (s *Store) ListTextureSourceRefsByRevisionAndScopeOG(ctx context.Context, o
 		return nil, err
 	}
 	refs := byRevision[strings.TrimSpace(revisionID)]
+	if len(refs) == 0 {
+		// No rows: a revision of the derived form (texture_source_graph_derived.go)
+		// has its set in its own body.
+		set, derived, err := s.derivedTextureSourceSet(ctx, ownerID, computerID, docID, revisionID)
+		if err != nil {
+			return nil, err
+		}
+		if derived {
+			refs = set.SourceRefs
+		}
+	}
 	if len(refs) > limit {
 		refs = refs[:limit]
 	}

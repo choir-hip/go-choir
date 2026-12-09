@@ -150,6 +150,8 @@ func (s *Store) ListTextureSourceEntitiesForRefsByScope(ctx context.Context, own
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	out := make([]TextureSourceEntityGraphRecord, 0, len(refs))
 	seen := make(map[string]bool, len(refs))
+	var derivedEntities map[string]TextureSourceEntityGraphRecord
+	derivedTried := false
 	for _, ref := range refs {
 		key := entityVersionKey(ref.SourceEntityCanonicalID, ref.SourceEntityVersionID)
 		if seen[key] {
@@ -160,6 +162,28 @@ func (s *Store) ListTextureSourceEntitiesForRefsByScope(ctx context.Context, own
 			return nil, false, err
 		}
 		if !ok {
+			// A revision of the derived form pins entity versions no row holds:
+			// they are in its own set.
+			if !derivedTried {
+				derivedTried = true
+				set, derived, derr := s.derivedTextureSourceSet(ctx, ownerID, computerID, docID, revisionID)
+				if derr != nil {
+					return nil, false, derr
+				}
+				if derived {
+					derivedEntities = map[string]TextureSourceEntityGraphRecord{}
+					for _, e := range set.SourceEntities {
+						derivedEntities[entityVersionKey(e.CanonicalID, e.VersionID)] = e
+					}
+				}
+			}
+			if derivedEntities != nil {
+				if e, found := derivedEntities[key]; found {
+					seen[key] = true
+					out = append(out, e)
+					continue
+				}
+			}
 			scan, err := s.listTextureSourceEntitiesForRevisionByScan(ctx, ownerID, computerID, docID, revisionID, refs)
 			return scan, true, err
 		}
@@ -296,6 +320,34 @@ func (s *Store) ListTextureSourceGraphForRevisionsByScope(ctx context.Context, o
 		if revisionID, ok := textureSourceEntityRecordRevisionID(rec, docID); ok {
 			appendEntity(revisionID, rec)
 		}
+	}
+	// A revision with no rows at all may be of the derived form: its set is
+	// in its own body. (A revision with any row is of the old form.) One
+	// revision whose marker cannot be honoured must not hide the sets of the
+	// others: its error is reported by revision, never read as an empty set.
+	var failed *TextureSourceSetError
+	for _, revisionID := range ids {
+		set := out[revisionID]
+		if len(set.SourceRefs) != 0 || len(set.SourceEntities) != 0 {
+			continue
+		}
+		derived, isDerived, err := s.derivedTextureSourceSet(ctx, ownerID, computerID, docID, revisionID)
+		if err != nil {
+			if failed == nil {
+				failed = &TextureSourceSetError{Revisions: map[string]error{}}
+			}
+			failed.Revisions[revisionID] = err
+			// Not an empty set: the revision is absent from the result, so a
+			// caller cannot read its failure as "no sources".
+			delete(out, revisionID)
+			continue
+		}
+		if isDerived {
+			out[revisionID] = derived
+		}
+	}
+	if failed != nil {
+		return out, failed
 	}
 	return out, nil
 }
