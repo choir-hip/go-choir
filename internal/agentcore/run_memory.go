@@ -389,16 +389,40 @@ func (m *runMemoryManager) noteInjection(role string, msg json.RawMessage) {
 }
 
 // afterAppendInjected writes injections appended at one moment as one write
-// (one tape op). The write is at the same point and under the same failure
-// as the one-at-a-time form: an error is ErrRuntimeInjectionAppendFailed.
+// (one tape op; several events only for a list over the store's byte budget).
+// The write is at the same point and under the same failure as the
+// one-at-a-time form: an error is ErrRuntimeInjectionAppendFailed, and the
+// store's *RunMemoryPartialError stays reachable behind it. Each injection
+// that is durable is noted, as the one-at-a-time form noted each as it
+// succeeded; one that is not durable, and one whose event's outcome is unknown,
+// is not (the one-at-a-time form noted nothing for the entry that failed). So
+// the update ids of the rest stay pending and are delivered again, and an id
+// whose event proves durable later is read from durable memory by the same
+// run's dedupe (lifecycleInjectionIDsFromRunMemory). A rare second delivery of
+// an unknown-outcome event is possible; a lost delivery is not.
 func (m *runMemoryManager) afterAppendInjected(ctx context.Context, role string, msgs []json.RawMessage) error {
-	if err := m.appendMessages(ctx, msgs, role); err != nil {
-		return fmt.Errorf("%w: %v", ErrRuntimeInjectionAppendFailed, err)
+	err := m.appendMessages(ctx, msgs, role)
+	durable := len(msgs)
+	if err != nil {
+		durable = durableRunMemoryEntries(err)
 	}
-	for _, msg := range msgs {
+	for _, msg := range msgs[:durable] {
 		m.noteInjection(role, msg)
 	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRuntimeInjectionAppendFailed, err)
+	}
 	return nil
+}
+
+// durableRunMemoryEntries is how many leading entries of a batched append are
+// durable although it failed (0 when the error says nothing of a prefix).
+func durableRunMemoryEntries(err error) int {
+	var partial *runtimestore.RunMemoryPartialError
+	if errors.As(err, &partial) {
+		return len(partial.Durable)
+	}
+	return 0
 }
 
 func (m *runMemoryManager) onProviderError(ctx context.Context, _ []json.RawMessage, providerErr error) ([]json.RawMessage, bool, error) {
@@ -467,6 +491,9 @@ func (m *runMemoryManager) appendMessages(ctx context.Context, msgs []json.RawMe
 		_, err := m.store.AppendRunMemoryEntries(ctx, batch)
 		if err == nil {
 			runMemoryCarry.recordNew(msgs...)
+		} else if n := durableRunMemoryEntries(err); n > 0 {
+			// The counters count what was written, as the per-entry form did.
+			runMemoryCarry.recordNew(msgs[:n]...)
 		}
 		return err
 	}

@@ -244,7 +244,7 @@ Not true, though a reader would assume it:
   a lane, not deployed; until it is, the deployed capture still copies the
   store to a scratch file and writes v1). The reader landed in `9e3e2060f`;
   version 1 records still restore [2][CH].
-- A binary older than `2bbcad7b0` must never run on a store written after 2026-12-09T10:17Z. It reads a Texture revision's `source_set` marker as no sources, silently, where it dies at boot on a batched run-memory op (loud). No store floor separates them: every build from `2f0e5639d` on declares store epoch 7 (`internal/storeschema/schema.go`), and no floor above 6 is written [2].
+- A build older than `2bbcad7b0` must never run on a store written after 2026-12-09T10:17Z (the writers `3fc63e1d8` and `c169923a0` deployed together). The batched run-memory reader (`b30b2d756`) and the source-set reader (`2bbcad7b0`) landed in one release, deployed 2026-12-09T05:28Z, so a deployed build has both or neither. With neither, a marked Texture revision reads as having no sources, silently, and a batched run-memory op is refused at validate: the guest dies at boot, but only on a path that replays the tape (snapshot restore, `RecoverPrepared`, fork or candidate replay, rematerialize); a normal boot from a caught-up store may not replay and so may refuse nothing. No store floor separates the builds: every build from `2f0e5639d` on declares store epoch 7 (`internal/storeschema/schema.go`) and the floors written are 2, 4, 5 and 6. There is no fence today [2].
 - There is no "superseded versions" history in the guest store; a rewrite
   overwrites the row [2]. The reading found 0 superseded objects [CH].
 - The weekly layout compaction trigger is deleted (`06c49c1b8`); compaction

@@ -156,6 +156,52 @@ func normalizeRunMemoryEntry(entry types.RunMemoryEntry) (normalizedRunMemory, e
 	return normalizedRunMemory{entry: entry, messageJSON: messageJSON, detailsJSON: sanitizeStoreText(string(detailsJSON))}, nil
 }
 
+// RunMemoryPartialError is the error of AppendRunMemoryEntries when it stopped
+// part way through a list that went to the tape as several events (a list over
+// runMemoryEventMaxBytes) or, on a store with no tape, entry by entry. Callers
+// find it with errors.As and never parse the text; errors.Is on the cause
+// still works through Unwrap.
+//
+//   - Durable are the leading entries known to be written: every event before
+//     the failing one was acknowledged, so they are on the tape and in the
+//     table. They are also the slice AppendRunMemoryEntries returns.
+//   - Unknown are the entries of the failing event when its outcome is not
+//     known: an append fails with an unknown outcome unless it is a refusal
+//     before anything was sent (ErrBatchRefused) or the host's definite
+//     refusal (computerevent.CASRefusedDefinitely), and in that case the event
+//     may be canonical although this call failed. Empty when the failing
+//     event is proven unwritten. Entries after the failing event were not
+//     sent and are in neither list.
+//
+// A caller that must not lose an entry treats Unknown as maybe-written and
+// maybe-not: it may re-send them only where a duplicate is harmless.
+type RunMemoryPartialError struct {
+	Durable []types.RunMemoryEntry
+	Unknown []types.RunMemoryEntry
+	Total   int
+	Err     error
+}
+
+func (e *RunMemoryPartialError) Error() string {
+	unknown := ""
+	if len(e.Unknown) > 0 {
+		unknown = fmt.Sprintf(", %d more of unknown outcome", len(e.Unknown))
+	}
+	return fmt.Sprintf("append run memory entries (%d of %d entries durable%s): %v", len(e.Durable), e.Total, unknown, e.Err)
+}
+
+func (e *RunMemoryPartialError) Unwrap() error { return e.Err }
+
+// OutcomeUnknown reports whether the failing event may be durable too.
+func (e *RunMemoryPartialError) OutcomeUnknown() bool { return len(e.Unknown) > 0 }
+
+// runMemoryWriteUnwritten reports whether err proves the event was not
+// written: refused before it was sent, or refused by the host for certain.
+// Any other failure may have an unknown outcome (ErrBatchRefused's doc).
+func runMemoryWriteUnwritten(err error) bool {
+	return errors.Is(err, computerevent.ErrBatchRefused) || computerevent.CASRefusedDefinitely(err)
+}
+
 // AppendRunMemoryEntries appends several entries of one run, in order, as one
 // tape write: one acknowledged tape event, durable before it returns, or
 // several in order when the list is over runMemoryEventMaxBytes. It is the
@@ -176,7 +222,8 @@ func (s *Store) AppendRunMemoryEntries(ctx context.Context, entries []types.RunM
 		for _, e := range entries {
 			got, err := s.AppendRunMemoryEntry(ctx, e)
 			if err != nil {
-				return out, err
+				// One local transaction per entry: the failed one is not written.
+				return out, &RunMemoryPartialError{Durable: out, Total: len(entries), Err: err}
 			}
 			out = append(out, got)
 		}
@@ -259,25 +306,44 @@ func (s *Store) appendRunMemoryTapeLocked(ctx context.Context, runID string, ite
 	// the byte budget (nearly every list) is one event, all or none. A longer
 	// one is several, as the old form was one event per entry: if event k is
 	// refused, events before it are durable and the entries of the rest are
-	// not written. The error says how many entries are durable, and the
-	// returned slice holds them.
+	// not written. The error is a *RunMemoryPartialError: it names the entries
+	// that are durable (the returned slice holds them) and, when the failing
+	// event's outcome is unknown, the entries that may be durable too.
 	written := 0
 	for _, ev := range events {
 		if err := s.projectionTape.appendOps(computerevent.WithBarrierExemption(ctx), ev.ops); err != nil {
-			return out[:written], fmt.Errorf("append projected run memory entry (%d of %d entries durable): %w", written, len(out), err)
+			partial := &RunMemoryPartialError{Durable: out[:written:written], Total: len(out), Err: fmt.Errorf("append projected run memory entry: %w", err)}
+			if !runMemoryWriteUnwritten(err) {
+				partial.Unknown = out[written : written+ev.entries : written+ev.entries]
+			}
+			return partial.Durable, partial
 		}
 		written += ev.entries
 	}
 	return out, nil
 }
 
-// runMemoryEventMaxBytes is the most marshaled entry bytes one tape event of
-// run memory carries. The smallest cap a pinned event meets is the 64 MiB tape
-// record (tapestore.MaxRecordBytes) over the sealed envelope, which is
-// base64 of the ciphertext (4/3 of the compressed plaintext, and image bytes
-// do not compress); 16 MiB leaves that, JSON escaping and the 1 MiB of other
-// writers that may share the event (tape_group_commit.go) well inside it. A
-// variable, not a setting: tests lower it.
+// runMemoryEventMaxBytes is the most marshaled entry bytes (json.Marshal of
+// each RunMemoryEntryProjection, before redaction and sealing) one tape event
+// of run memory carries. Op Body is a RawMessage, so the event's plaintext is
+// those bytes plus about 100 bytes of op and batch framing per op.
+//
+// Three caps meet the sealed event, each 64 MiB: the plaintext the cipher
+// decrypts (MaxPrivatePlaintextBytes, checked at decrypt of a compressed
+// envelope), the tape record (tapestore.MaxRecordBytes) over the envelope
+// JSON, and the replay's FetchPayload response
+// (computerevent.EventPayloadMaxResponseBytes), which carries the envelope as
+// base64 inside JSON. The envelope is base64 of the ciphertext (4/3 of the
+// compressed plaintext, and incompressible data does not compress), and the
+// response is base64 again, so 16 MiB of incompressible entries reaches the
+// response as about 16 x 4/3 x 4/3 = 28.4 MiB: the strictest cap is the
+// response, and 16 MiB has a margin of about 2.2 times. A raise past about
+// 30 MiB would break replay of an incompressible event, not the tape record.
+// The test TestAnEventAtTheBudgetStaysUnderTheRealCaps measures it. Redaction
+// can grow a short secret to a 103-byte handle, and the group commit may add
+// up to 1 MiB of other writers (tape_group_commit.go; one oversized telemetry
+// record can ride too); neither is bounded by this budget, and the margin is
+// what absorbs them. A variable, not a setting: tests lower it.
 var runMemoryEventMaxBytes = 16 << 20
 
 // runMemoryEvent is the ops of one tape event and how many entries they hold.
