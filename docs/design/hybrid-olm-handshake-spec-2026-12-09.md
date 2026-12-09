@@ -1,6 +1,6 @@
-# A hybrid session set-up for Olm: X25519 with ML-KEM-768 (specification, revision 2, 2026-12-09)
+# A hybrid session set-up for Olm: X25519 with ML-KEM-768 (specification, revision 2.1, 2026-12-09)
 
-Standing: undecided | kind: wanted | settled-by: the post-quantum program's second design review of this page, then an independent audit of this page and of code written to it
+Standing: undecided | kind: wanted | settled-by: an independent audit of this page and of code written to it
 
 This page specifies how two Matrix devices agree the first keys of an
 Olm session using three X25519 agreements and one ML-KEM-768
@@ -20,12 +20,19 @@ The words MUST, MUST NOT and MAY are used as in RFC 2119.
 Revision 1 was the first experiment
 ([appendix S](../research/chat-protocol-2026-12-09/appendix-s-hybrid-handshake-experiment.md)).
 Revision 2 differs in the key derivation, so the two do not
-interoperate and carry different names.
+interoperate and carry different names. Revision 2.1 takes in the
+post-quantum program's second design review (its appendix P): five
+blocking changes, all where the handshake meets the client (sections
+1, 9, 11, 12 and 13), and none to sections 4, 6, 7 or 8, so the names
+and the vectors stand. What that review left open is in section 16.
 
 ## 1. Goals
 
-1. **Secrecy against a recorded exchange.** The session's first keys
-   are secret unless the attacker can break both X25519 and ML-KEM-768.
+1. **Secrecy against an attacker who only records.** Someone who
+   records an exchange between two honest devices, and never takes
+   part, learns the session's first keys only by breaking both X25519
+   and ML-KEM-768. This says nothing about an attacker who takes part:
+   see "What the device store must have established" below.
 2. **Nothing weaker than Olm.** Against an attacker without a quantum
    computer, every property of Olm's own set-up is kept.
 3. **Fail closed.** No input reaches a secret computation before every
@@ -38,9 +45,17 @@ Not goals. Authentication is classical (Ed25519 and X25519): an
 attacker with a quantum computer at the time of the exchange can
 impersonate a device. The ratchet after the set-up is Olm's, classical;
 recovery after a compromise is not post-quantum. Megolm is unchanged.
-Whether a device's Ed25519 key belongs to the person it claims is
-decided before this protocol, by the client's device store
-(cross-signing, verification), and is an input here.
+**What the device store must have established.** This protocol proves
+that a session is with the holder of the keys in a device object. It
+does not prove whose device that is. A home can add a device of its
+own to a user's list, and a client that shares a room key with every
+listed device hands that device the key with nothing broken. So a
+client MUST pass to section 6 or 9 only a device object that its
+device store holds as: signed by the user's own cross-signing identity
+(Matrix's self-signing key), where that identity is either verified by
+the local user or pinned at first sight with a change shown to the
+local user. A device that fails this is not sent to and not accepted
+from. Without this, goal 1 holds only against a recorder.
 
 ## 2. Primitives, notation, identifiers
 
@@ -248,18 +263,34 @@ Inputs: the responder's own user id, device id, account and ML-KEM
 prekey store; the event's sender `U_A`; its `sender_key`; the pre-key
 message; `kid` and `CT` from `x.kem`.
 
-If the content's `algorithm` is not `x.olm-mlkem768.v2`, or `x.kem` is
-missing on a pre-key message, this protocol does not apply and no
-session is made by it. If the pre-key message belongs to a session the
-responder already holds (same session id), it is decrypted by that
-session and this section is not run.
+**Which session opens a message.** A device of this protocol holds no
+classical Olm session: it creates none and accepts none (section 12).
+Every Olm session it stores has a record (section 13) naming the
+session algorithm. An incoming message of either type, pre-key (0) or
+normal (1), is given only to stored sessions whose record names
+`x.olm-mlkem768.v2` and whose peer in the record is the event's sender
+and `sender_key`. Whether a secret "arrived under this protocol" is
+decided from the record of the session that decrypted it, never from
+the event's `algorithm`, which is not signed and not covered by any
+tag. A stored session without a record MUST NOT be used to decrypt.
+(Olm's session id does not include the algorithm, so a lookup by id
+alone would let a classical session answer a message labelled hybrid.)
+
+If the content's `algorithm` is not `x.olm-mlkem768.v2`, the message
+is not processed. If a pre-key message decrypts under a stored session
+chosen as above, this section is not run. If `x.kem` is missing on a
+pre-key message that no stored session opens, it is refused.
 
 Otherwise, in order, stopping at the first failure with no session and
 nothing changed:
 
 1. Find in the device store the device of user `U_A` whose Curve25519
    key is `sender_key`, and run steps 1 to 4 of section 6 on its device
-   object (with `U_A` and its device id `D_A`).
+   object (with `U_A` and its device id `D_A`). If more than one of the
+   user's devices carries that Curve25519 key, refuse. If none does,
+   hold the message, fetch the user's devices once, and retry; if it is
+   still absent after 60 seconds, refuse. A held message spends
+   nothing.
 2. The pre-key message's identity key equals that device's `IK_A`.
 3. `CT` is exactly 1,088 bytes.
 4. The store holds a prekey secret with id `kid`. `LR` is 1 if that
@@ -281,6 +312,16 @@ nothing changed:
     if `LR` is 0, erase the prekey secret `kid`; if `LR` is 1, add
     `SHA256(EK_A ‖ CT)` to the replay record for `kid`. Erase the
     secrets as in 6.12. Store the session with its record (section 13).
+
+**Acceptance is one durable step.** Steps 4 to 11 run under a lock
+that excludes every other process, thread, tab or worker sharing the
+same store, and the changes of step 11 (the deleted one-time key, the
+erased seed or the new replay-record entry, the stored session and its
+record) are committed as one transaction to durable storage. The
+decrypted plaintext is released to the caller only after that commit
+succeeds. If the commit fails, the exchange is treated as refused and
+the plaintext is discarded. Otherwise a crash between steps 10 and 11,
+or two tabs on one store, would accept the same first message twice.
 
 ## 10. Failure
 
@@ -321,10 +362,26 @@ responder. Then:
   and dies with the prekey's secret. It MUST be stored with the same
   durability as the account: a device restored from an older copy of
   its store loses the record and can be replayed to.
-- **Retirement.** A last-resort prekey MUST be replaced when it has
-  been used and otherwise periodically; the device keeps the previous
-  one for a bounded time for exchanges already in flight, then erases
-  its seed and its record. A device holds at most two.
+- **Retirement, with numbers.** These are the lead's proposals, chosen
+  to be conservative and not tuned by measurement. A device replaces
+  its last-resort ML-KEM prekey and its Curve25519 fallback key
+  together: within one hour of next being online after either has been
+  used, and otherwise every 7 days. It keeps the previous pair for 14
+  days for exchanges already in flight, then erases the seed, the
+  fallback secret and the replay record. It holds at most two of each.
+  A replay record holds at most 10,000 entries; a prekey whose record
+  is full accepts no further exchange and is replaced at once.
+- **Supply.** A device keeps 50 one-time keys of each kind on its home
+  and uploads more when the count the home reports for either kind
+  falls below 25. Anyone may claim them, and stock clients claim the
+  Curve25519 ones without ever using them here, so the supply can be
+  drained by others; the client replenishes on every sync that shows a
+  shortfall and exposes both counts, and what a drain costs is the
+  weaker last-resort case, not a refusal.
+- **After a restore.** A device that has been restored from a copy of
+  its store, or cannot rule that out, MUST retire both reusable keys
+  and their records at once and publish new ones, without the 14-day
+  grace.
 - **What is weaker meanwhile.** While a last-resort prekey lives, its
   seed can decapsulate every exchange made under it. An attacker who
   later takes the seed from the device and can also break X25519 reads
@@ -347,9 +404,44 @@ A device that implements this protocol:
   by a classical key agreement.
 
 A home that hides the algorithm from a device list, or withholds
-prekeys, can therefore stop a message and cannot weaken it. A stock
-Matrix client in the same room receives no key and cannot read the
-room.
+prekeys, can therefore stop a message and cannot weaken it.
+
+**What this turns off.** Each of these is a stock Matrix feature that
+moves a room key or another secret by classical means, and a device of
+this protocol does not do it:
+
+- **Any classical Olm session**, in either direction, for any purpose
+  (section 9).
+- **Server-side key backup** as Matrix defines it
+  (`m.megolm_backup.v1.curve25519-aes-sha2`). There is no backup of
+  room keys until a symmetric one is specified; a user who loses every
+  device loses their history.
+- **History for a new device.** A person's new device gets old room
+  keys only from another of their devices, over a session of this
+  protocol. A lone new device has no history.
+- **Secrets between a person's own devices** (cross-signing secrets,
+  key requests and forwards) travel only over sessions of this
+  protocol.
+- **A stored offline stand-in device** (Matrix's dehydrated devices):
+  not used.
+- **Mixed rooms.** A stock client and a client of this protocol in one
+  room cannot read each other: neither receives the other's keys.
+
+**The room says so.** A room meant for this protocol sets its
+`m.room.encryption` algorithm to a name of our own, experimental name
+`x.megolm.v1.aes-sha2.olm-mlkem768`: Megolm unchanged, room keys
+carried only by this protocol. A stock client then reports an
+unsupported algorithm instead of failing silently message by message,
+and does not send into the room. A client of this protocol sends room
+keys only in rooms with that algorithm, and in a room with the stock
+algorithm behaves as a client that cannot decrypt. This is the lead's
+choice between the reviewer's two options (a marker, or a name); it
+was not run, and the experiments used the stock room algorithm.
+
+**Choosing among versions.** When a device lists more than one session
+algorithm of this family, the initiator uses the highest that both
+devices list. The list is in the signed device object, so a home
+cannot remove an entry without breaking the signature.
 
 ## 13. What is stored, and when it is erased
 
@@ -362,7 +454,9 @@ room.
 
 A session's record lets a client show, and an auditor check, under
 which algorithm every stored session was made. A stored session with no
-record is not a session of this protocol.
+record is not a session of this protocol and is never used (section 9).
+The record is written in the same transaction as the session (section
+9).
 
 ## 14. Test vectors
 
@@ -427,9 +521,17 @@ such vectors and each recomputed the other's.
 
 ## 15. Where the experiment's code is short of this page
 
-- Section 13's session record and the durable storage of seeds and of
-  the replay record are specified here and not built: the experiment
-  keeps them in memory.
+- Section 13's session record, the durable storage of seeds and of the
+  replay record, and section 9's lock and transaction are specified
+  here and not built: the experiment keeps everything in memory, in
+  one process.
+- Section 9's rule for choosing a session, and section 1's condition
+  on the device store, are rules for the client's crypto layer, which
+  the experiment does not have. How the Matrix client library looks up
+  and stores sessions was not read; if it already does either, this
+  page should cite it.
+- The room algorithm name of section 12, the numbers of section 11 and
+  the held-message rule of 9.1 are not built.
 - Section 12's rules for re-requested and forwarded room keys and for
   key backup are not exercised: the experiment shares a room key once.
 - Retirement of a last-resort prekey after a bounded time is a
@@ -439,3 +541,30 @@ such vectors and each recomputed the other's.
 - The device store and its trust decision are outside the experiment:
   its script passes objects it fetched and the handshake checks their
   coherence.
+
+## 16. Open after the second design review
+
+The post-quantum program's second review (its appendix P) found no flaw
+in sections 2 to 9 and asked for five changes to the page, which are
+in. It also listed these, which are not, and which would each change
+the signed bytes or the derivation and so take a new algorithm name:
+
+- **The Curve25519 fallback status is not bound**, while the ML-KEM
+  last-resort flag is. Bind both or neither.
+- **A signed prekey has no freshness.** A signed creation time and a
+  maximum age would close a stale-prekey case. PQXDH lacks it too.
+
+And these, which change nothing on the wire:
+
+- Negative vectors in the published set (a bad encapsulation key, an
+  altered ciphertext, a wrong flag, a prekey signed for another
+  device). The tests exercise each; the vector file holds only
+  positive cases.
+- A symbolic model. Appendix T is an argument; until a model exists
+  the protocol is "argued", not "analysed".
+- The reviewer's provisional ruling on the KEM: keep the present
+  crate, add two more Rust implementations and Go's as test-only
+  cross-checks on the browser build and both phones' builds, keep the
+  KEM behind one interface; the choice for a shipped product is the
+  auditor's.
+

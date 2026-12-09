@@ -162,8 +162,24 @@ specified and not built; item 8's remaining cases (re-requested and
 forwarded room keys, several devices, a failed first message in a real
 client) need the SDK's crypto layer, which is app work and out of this
 ruling; item 9 (an independent audit) is not commissioned. The
-analysis papers were read as abstracts only. The second design review
-by the post-quantum program follows this page.
+analysis papers were read as abstracts only.
+
+## The second design review
+
+The post-quantum program reviewed the specification (its appendix P,
+lane `pq-research`): "no flaw found in the handshake itself (sections 2
+to 9); five blocking changes to the page, all where the handshake
+meets the client". The five are now in the specification as revision
+2.1: which stored session may open a message; acceptance as one
+durable, locked step; goal 1 reworded and the device store's condition
+stated; the list of stock features the no-fallback rule turns off,
+with a room algorithm name; and numbers for lifetimes, the replay
+record and replenishment. None changes the derivation, so the names,
+the code and the vectors above stand. What it left open is in the
+specification's section 16. Its ruling on the KEM, provisional: the
+first of the three choices above. Its standing: with those changes
+"the page is fit to hand to an auditor"; its interim-only ruling is
+unchanged. It was a reading, not an audit, and it ran nothing.
 
 ## The handshake source, revision 2
 
