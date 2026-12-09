@@ -43,14 +43,16 @@ lines unless marked heuristic.
   (vendor text, read 2026-12-09) says a free-model 429 carries them.
 - Muse Ember (OpenRouter free) served 1,753 of 1,761 calls with no 429 while
   nemotron and flint were refused in the same minutes. It has its own limit or
-  is outside the bucket; unknown until headers are read. The catalogue's free
-  flag would have wrongly put it in the bucket.
+  is outside the bucket; unknown until headers are read. Treating every id
+  with a `:free` suffix as one bucket would have wrongly held it (the catalogue
+  has no free field; the suffix is only in the id).
 - The Devin pacer (`internal/gateway/devin_pacing.go`) learns one ceiling per
   provider (not per model) from input tokens per UTC hour, and a quota error
   after a call ran (`circuit_breaker.go:326` calls `trip`, `devin_pacing.go:217`)
   lowers it. Start 40M (:36), floor 10M (:40), cap 60M (:42), 0.95, 5%, a 10%
-  reserve and the timings are one person's fit to two data points of one
-  account (commit 8677362df, 2026-11-10). State is memory only
+  reserve and the timings are one person's fit to a few hours of one account
+  (the start to hours 10 and 11 of 2026-11-10, the floor to hours 07 and 08,
+  `devin_pacing.go:30-40`; commit 8677362df). State is memory only
   (`devin_pacing.go:26`).
 - Devin's 403 `permission_denied` is typed `QuotaExhaustedError`
   (`provider/devin.go:374`, "session or plan refused") and so reaches `trip`.
