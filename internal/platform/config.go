@@ -16,8 +16,12 @@ const (
 	DefaultPGControlDSN = "host=/run/postgresql dbname=control user=choir sslmode=disable"
 	DefaultPGGraphDSN   = "host=/run/postgresql dbname=graph user=choir sslmode=disable"
 	// EnvPGControlDSN and EnvPGGraphDSN name the DSN variables.
-	EnvPGControlDSN      = "CHOIR_PG_CONTROL_DSN"
-	EnvPGGraphDSN        = "CHOIR_PG_GRAPH_DSN"
+	EnvPGControlDSN = "CHOIR_PG_CONTROL_DSN"
+	EnvPGGraphDSN   = "CHOIR_PG_GRAPH_DSN"
+	// EnvPGJobsDSN names the builder job queue's database (internal/jobqueue);
+	// corpusd is its only client.
+	EnvPGJobsDSN         = "CHOIR_PG_JOBS_DSN"
+	DefaultPGJobsDSN     = "host=/run/postgresql dbname=jobs user=choir sslmode=disable"
 	DefaultArtifactsRoot = "/var/lib/go-choir/platform-artifacts"
 	// DefaultFrontImportancePath is where the host front-importance timer
 	// writes its scores (cmd/front-importance).
@@ -28,6 +32,7 @@ type Config struct {
 	Port                  string
 	ControlDSN            string
 	GraphDSN              string
+	JobsDSN               string
 	ArtifactsRoot         string
 	SigningKeyPath        string
 	KeyEscrowKeyPath      string
@@ -108,6 +113,7 @@ func LoadConfig() (*Config, error) {
 		Port:                     envOr("CORPUSD_PORT", DefaultPort),
 		ControlDSN:               envOr(EnvPGControlDSN, DefaultPGControlDSN),
 		GraphDSN:                 envOr(EnvPGGraphDSN, DefaultPGGraphDSN),
+		JobsDSN:                  envOr(EnvPGJobsDSN, DefaultPGJobsDSN),
 		ArtifactsRoot:            envOr("CORPUSD_ARTIFACTS_ROOT", DefaultArtifactsRoot),
 		SigningKeyPath:           signingKeyFromEnv(),
 		KeyEscrowKeyPath:         escrowKeyFromEnv(),

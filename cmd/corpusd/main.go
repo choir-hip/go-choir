@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"github.com/yusefmosiah/go-choir/internal/apppackage"
+	"github.com/yusefmosiah/go-choir/internal/dbcred"
+	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/frontimportance"
 	"github.com/yusefmosiah/go-choir/internal/hostbuild"
+	"github.com/yusefmosiah/go-choir/internal/jobqueue"
 	"github.com/yusefmosiah/go-choir/internal/keyescrow"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/platform"
@@ -65,6 +68,21 @@ func main() {
 	// (docs/archive/problems/corpus-retrieval-windowed-unindexed-untimed-2026-10-14.md).
 	store.StartRetrievalMigrations(context.Background(), 10*time.Minute)
 
+	// The builder's job queue (docs/design/builder-service-vm-2026-12-08.md):
+	// its own database, corpusd its only client. A database that cannot be
+	// opened never stops corpusd: the queue's routes answer 503 jobs_unavailable.
+	var jobsQueue *jobqueue.Queue
+	for attempt := 1; attempt <= 5 && jobsQueue == nil; attempt++ {
+		jobsCtx, cancelJobs := context.WithTimeout(context.Background(), storeOpenTimeout)
+		q, err := openJobQueue(jobsCtx, cfg.JobsDSN)
+		cancelJobs()
+		if err != nil {
+			log.Printf("corpusd jobs: attempt %d/5: %v", attempt, err)
+			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			continue
+		}
+		jobsQueue = q
+	}
 	svc := platform.NewService(store, cfg.ArtifactsRoot, cfg.SigningKeyPath)
 	// Published versions' check overlay reads quote checks and support
 	// verdicts from Store B, never from a paper computer (Cut 2 2b).
@@ -253,6 +271,14 @@ func main() {
 	}
 	s := server.NewServer("corpusd", cfg.Port)
 	platform.RegisterRoutes(s, handler)
+	if jobsQueue != nil {
+		handler.ConfigureJobs(jobsQueue)
+		jobsCtx, cancelJobsTicker := context.WithCancel(context.Background())
+		defer cancelJobsTicker()
+		go jobsQueue.Run(jobsCtx, log.Printf)
+		s.AddShutdownHook(func(context.Context) { cancelJobsTicker() })
+	}
+	platform.RegisterJobRoutes(s, handler)
 	// A scheduled tape sweep is stopped at a batch boundary and waited for
 	// up to the shutdown deadline, before the store closes (its tombstone
 	// counts are written per batch, so a wait that runs out leaves them
@@ -301,4 +327,22 @@ func main() {
 	store.StartAppendTimingLog(context.Background())
 
 	s.Start()
+}
+
+// openJobQueue opens the jobs database and makes its tables.
+func openJobQueue(ctx context.Context, dsn string) (*jobqueue.Queue, error) {
+	dsn, err := dbcred.ApplyPGDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	db, err := dbx.OpenPostgres(dsn, dbx.PGOptions{MaxOpenConns: 8, MaxIdleConns: 2})
+	if err != nil {
+		return nil, err
+	}
+	q := jobqueue.New(db)
+	if err := q.Bootstrap(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return q, nil
 }

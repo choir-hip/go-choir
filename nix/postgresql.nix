@@ -1,5 +1,5 @@
 # PostgreSQL for the host data system (docs/design/data-system-build-sheet-2026-10-30.md,
-# decision 11). One cluster, two databases (control, graph), one application
+# decision 11). One cluster, three databases (control, graph, jobs), one application
 # role (choir) whose password lives in /var/lib/go-choir/secrets/pg-app-password
 # and reaches services through systemd LoadCredential (internal/dbcred.ApplyPGDSN).
 #
@@ -23,7 +23,7 @@ let
   cfg = config.choirPostgres;
   pg = pkgs.postgresql_17;
   appUser = "choir";
-  databases = [ "control" "graph" ];
+  databases = [ "control" "graph" "jobs" ];
   # Databases that hold vectors. CREATE EXTENSION vector needs a superuser
   # (pgvector is not a trusted extension), so it is made here, as postgres;
   # corpusd's migration only checks it is there.

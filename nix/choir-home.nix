@@ -342,6 +342,7 @@ let
   # database, and need the database up.
   pgControlDsn = "postgres://choir@127.0.0.1:5432/control?sslmode=disable";
   pgGraphDsn = "postgres://choir@127.0.0.1:5432/graph?sslmode=disable";
+  pgJobsDsn = "postgres://choir@127.0.0.1:5432/jobs?sslmode=disable";
   pgPasswordFile = paths.pgPasswordFile;
   pgClientEnv = [
     "CHOIR_PG_CONTROL_DSN=${pgControlDsn}"
@@ -1189,6 +1190,8 @@ in
         "CORPUSD_RELATED_STORY=on"
         "CORPUSD_ARTIFACTS_ROOT=${platformArtifactsDir}"
       ] ++ pgClientEnv ++ [
+        # The builder's job queue: corpusd alone reads and writes it.
+        "CHOIR_PG_JOBS_DSN=${pgJobsDsn}"
         "CORPUSD_VMCTL_URL=http://127.0.0.1:8083"
         "CHOIR_OWNER_ACT_MODE=${ownerActMode}"
         # The public Autopaper front list shows only the designated paper

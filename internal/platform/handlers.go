@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/jobqueue"
 	"io"
 	"log"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 type Handler struct {
 	service              *Service
+	jobs                 *jobqueue.Queue
 	eventCAS             *ComputerEventCAS
 	eventArtifacts       *EventArtifactService
 	eventAuth            EventCapabilityAuthorizer
