@@ -196,6 +196,11 @@ var supplementalKindReaders = map[ObjectKind][]Writer{
 	"choir.agent_evidence": {WriterTexture},
 }
 
+// ownerPrivateKinds are kernel-written kinds the kernel's blanket read
+// admission does not cover: the owner, the kernel and the store read them, no
+// desk does. choir.system_prompt holds an owner's role prompt text.
+var ownerPrivateKinds = map[ObjectKind]bool{"choir.system_prompt": true}
+
 // readerAdmits reports whether a read declared as (declared, ok) may read a
 // kind registered as reg.
 func readerAdmits(reg KindRegistration, declared Writer, ok bool) bool {
@@ -203,6 +208,9 @@ func readerAdmits(reg KindRegistration, declared Writer, ok bool) bool {
 		return ok && (declared == reg.Writer || declared == WriterOwner)
 	}
 	switch {
+	case ownerPrivateKinds[reg.Kind]:
+		// Registered under the kernel, but not the commons: no desk reads it.
+		return ok && (declared == WriterOwner || declared == WriterKernel || declared == WriterStore)
 	case reg.Writer == WriterKernel:
 		return true
 	case !ok:

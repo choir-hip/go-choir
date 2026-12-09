@@ -205,6 +205,9 @@ type Runtime struct {
 
 	cfg         provideriface.Config
 	store       *store.Store
+	// systemPrompts is the process's memory of kept system prompts
+	// (system_prompt_record.go).
+	systemPrompts systemPromptState
 	bus         *events.EventBus
 	provider    provideriface.Provider
 	promptStore *promptstore.Store

@@ -122,3 +122,24 @@ func TestLoopProgressBoundsTheToolCallIdList(t *testing.T) {
 		t.Fatalf("the cut is not stated: omitted=%v tool_calls=%v", lines[0]["tool_call_ids_omitted"], lines[0]["tool_calls"])
 	}
 }
+
+// Seat 2, finding 5: an id is never cut, and the line's id bytes are bounded.
+func TestLoopProgressNeverCutsAnIdAndBoundsTheBytes(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	ids, omitted := progressToolCallIDs([]types.ToolCall{{ID: long}, {ID: " padded "}})
+	if len(ids) != 2 || ids[0] != long || ids[1] != "padded" || omitted != 0 {
+		t.Fatalf("ids = %v omitted %d", ids, omitted)
+	}
+	var many []types.ToolCall
+	for i := 0; i < 60; i++ {
+		many = append(many, types.ToolCall{ID: strings.Repeat("y", 200) + fmt.Sprint(i)})
+	}
+	ids, omitted = progressToolCallIDs(many)
+	total := 0
+	for _, id := range ids {
+		total += len(id)
+	}
+	if total > maxProgressToolCallIDBytes || len(ids)+omitted != 60 {
+		t.Fatalf("%d ids, %d bytes, %d omitted", len(ids), total, omitted)
+	}
+}

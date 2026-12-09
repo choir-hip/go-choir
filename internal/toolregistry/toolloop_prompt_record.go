@@ -20,8 +20,10 @@ import (
 // out; the omitted calls still carry their own call_id on their tool.result.
 const maxProgressToolCallIDs = 64
 
-// maxProgressToolCallIDChars bounds one id. Provider ids are well under it.
-const maxProgressToolCallIDChars = 128
+// maxProgressToolCallIDBytes bounds the ids' total bytes on one line. An id is
+// never cut: a cut id would join nothing (the cell and its result carry the
+// whole id). An id that does not fit is counted in tool_call_ids_omitted.
+const maxProgressToolCallIDBytes = 4096
 
 // SystemPromptRecorder keeps the text of a system prompt under its sha256
 // (the hex digest loop.progress carries as system_sha256). The loop calls it
@@ -46,19 +48,17 @@ func WithToolLoopSystemPromptRecorder(rec SystemPromptRecorder) ToolLoopOption {
 // at maxProgressToolCallIDs, with how many were left out.
 func progressToolCallIDs(calls []types.ToolCall) ([]string, int) {
 	ids := make([]string, 0, len(calls))
-	omitted := 0
+	omitted, total := 0, 0
 	for _, call := range calls {
 		id := strings.TrimSpace(call.ID)
 		if id == "" {
 			continue
 		}
-		if len(ids) >= maxProgressToolCallIDs {
+		if len(ids) >= maxProgressToolCallIDs || total+len(id) > maxProgressToolCallIDBytes {
 			omitted++
 			continue
 		}
-		if len(id) > maxProgressToolCallIDChars {
-			id = id[:maxProgressToolCallIDChars]
-		}
+		total += len(id)
 		ids = append(ids, id)
 	}
 	return ids, omitted
