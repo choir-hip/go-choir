@@ -107,3 +107,57 @@ func TestInjectedBatchReadsBackAsInjections(t *testing.T) {
 		}
 	}
 }
+
+// One injection alone and the same injection in a batch are the same entry: the
+// same role, kind, owner and agent, so every reader that filters on role sees
+// them alike.
+func TestASingleInjectionAndABatchedOneAreStoredAlike(t *testing.T) {
+	ctx := context.Background()
+	msgs := manyMessages(3)
+	one, rtOne, recOne := turnManager(t)
+	if err := one.hooks().AfterAppendMessage(ctx, types.RunMemoryRoleRuntimeInjection, msgs[0]); err != nil {
+		t.Fatal(err)
+	}
+	many, rtMany, recMany := turnManager(t)
+	if err := many.hooks().AfterAppendInjected(ctx, types.RunMemoryRoleRuntimeInjection, msgs); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := rtOne.store.ListRunMemoryEntries(ctx, recOne.OwnerID, recOne.RunID)
+	b, _ := rtMany.store.ListRunMemoryEntries(ctx, recMany.OwnerID, recMany.RunID)
+	if len(a) != 1 || len(b) != 3 {
+		t.Fatalf("entries = %d and %d, want 1 and 3", len(a), len(b))
+	}
+	x, y := a[0], b[0]
+	if x.Role != y.Role || x.Kind != y.Kind || x.OwnerID != y.OwnerID || x.AgentID != y.AgentID || string(x.Message) != string(y.Message) || x.Seq != y.Seq {
+		t.Fatalf("single %+v and batched %+v differ", x, y)
+	}
+	if x.Role != types.RunMemoryRoleRuntimeInjection {
+		t.Fatalf("role = %q", x.Role)
+	}
+}
+
+// A batch of injections on a run that already has entries appends: four
+// entries in seq and chain order, and the provider context carries all four.
+func TestABatchOfInjectionsOnARunWithEntriesAppends(t *testing.T) {
+	ctx := context.Background()
+	m, rt, rec := turnManager(t)
+	if err := m.hooks().AfterAppendMessage(ctx, "user", json.RawMessage(`{"role":"user","content":"first"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.hooks().AfterAppendInjected(ctx, types.RunMemoryRoleRuntimeInjection, manyMessages(3)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("entries = %d, %v; want 4", len(entries), err)
+	}
+	for i, e := range entries {
+		if e.Seq != int64(i+1) || (i > 0 && e.ParentEntryID != entries[i-1].EntryID) {
+			t.Fatalf("entry %d seq %d parent %q", i, e.Seq, e.ParentEntryID)
+		}
+	}
+	ctxMsgs, err := m.contextMessages(ctx)
+	if err != nil || len(ctxMsgs) != 4 || string(ctxMsgs[0]) != `{"role":"user","content":"first"}` || string(ctxMsgs[3]) != string(manyMessages(3)[2]) {
+		t.Fatalf("provider context = %d messages, %v", len(ctxMsgs), err)
+	}
+}
