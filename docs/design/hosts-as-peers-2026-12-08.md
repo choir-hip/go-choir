@@ -1,176 +1,217 @@
 # Hosts as peers: two servers, a PostgreSQL standby, a witness and object storage (2026-12-08)
 
-Standing: undecided | kind: wanted | settled-by: the owner's verdict on the open questions of section 9 and the deployed proofs of stations P1, P2 and W-DNS of docs/definitions/choir-durable-hosts-2026-12-08.md
+Standing: undecided | kind: wanted | settled-by: the owner's verdict on the open questions of section 9 and the deployed proofs of stations P1, P2, TF, U1 and W-DNS of docs/definitions/choir-durable-hosts-2026-12-08.md
 
-Revision 7. It applies the owner's rulings of 2026-12-08, about 23:00Z, taken by interview (D1 to D9, recorded in [the direction](owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md) by the lead). Revisions 4 to 6.1 and their three review rounds are in git; what the rulings retire is deleted here, not kept as history. Revision 7 has not been reviewed.
+Revision 8. It applies the owner's rulings of 2026-12-08, about 23:00Z (D1 to D9, recorded in [the direction](owner-direction-three-hosts-and-a-minimal-home-2026-12-08.md) by the lead), and answers both seats' review of revision 7 (section 0b). Station P1 is built in lane `pg-standby` to its own note, `docs/design/postgres-standby-and-wal-archive-2026-12-08.md` (the P1 note); where this design needs something of P1 it says so in section 11. Earlier revisions are in git. Revision 8 has not been reviewed.
 
-**[V]** means I read it in the code at origin/main in this lane. **[H]** means the lead or the coordinator read it on home on 2026-12-08 (read-only). **[M]** means measured (conditions given). **Unverified** means I did not check it. Estimates are in agent time.
+**[V]** means I read it in the code at origin/main. **[H]** means the lead or the coordinator read it on home on 2026-12-08 (read-only). **[D]** means I read it in PostgreSQL 17's documentation, "Log-Shipping Standby Servers", section 26.2.8 (fetched 2026-12-08). **Unverified** means I did not check it.
 
-## 0. The delta from revision 6.1
+## 0. The delta from revision 6.1 (revision 7, unchanged in substance)
 
 | What changes | Why (the ruling) |
 | --- | --- |
-| Sign-in (`auth.db`) and mail (the routing `mail.db` and one `mail.db` per user) move into PostgreSQL. The survivor has them through the streaming standby: no restore, no S3 read | D5b: "Move sign-in and mail into Postgres" |
-| A PostgreSQL 17 streaming standby on Node A and a WAL archive to S3 (pgBackRest or WAL-G) are built now, in parallel: station P1 | D8: "Start now, in parallel"; D2's answer: streaming standby plus WAL archive |
-| Litestream, the S0 synthetic-SQLite slice, the Litestream loss window, station E1 (the store's explicit checkpoints) and the rename-path work are retired. No SQLite file on home still needs them (section 2) | D5b; the rest follows from it |
-| Per-transaction synchronous commit for spend, mail sends and owner acts only; everything else commits asynchronously to the standby. Outward effects go through an outbox with idempotency keys | D2's answer |
-| "Mail and spending wait for the owner" applies only to a restore from S3 when both servers are lost. After a failover to the standby nothing waits | D2's reading; the S3 case keeps the default because the owner did not rule on it explicitly |
-| The epoch record is signed by home's writer (the sign-in unit's writer) or by the owner; the root key is offline. Revision 5/6's "owner alone" is reversed | D3: "Home server and owner" |
-| Promotion is: sign the epoch record, promote the standby, fence the old primary by the epoch, flip DNS. The old primary rejoins as a standby | D2's answer; D4 |
-| The witness also flips DNS, automatically, on a verified record. It reads the record from both servers over HTTPS, verifies with public keys, holds no signing key, no data and no AWS access, and holds a Cloudflare credential for the one public name | D4: "Install and build auto-DNS now"; D9: "Watcher, no data" |
-| The loss window is accepted once measured on the real servers; no gate is built | D1: "Accept, after measuring" |
-| Drills: synthetic first, then the drill account; no real server is cut until the owner names a night | D6 |
-| The old nightly repository on the other server is deleted only after the first proved S3 restore, and only by an owner-confirmed act | D7 |
-| The restic password stays on both servers until organisations exist | D5a |
-| New stations P1, P2 (its own sub-stations) and W-DNS; S0, E1 and the Litestream parts of U1 and U2 are deleted | all of the above |
+| Sign-in (`auth.db`) and mail (the routing `mail.db` and one `mail.db` per user) move into PostgreSQL; the survivor has them through the streaming standby | D5b: "Move sign-in and mail into Postgres" |
+| A PostgreSQL 17 streaming standby on Node A and a WAL archive to S3, built now in parallel: station P1 (pgBackRest, chosen in the P1 note) | D8: "Start now, in parallel"; D2's answer |
+| Litestream, the S0 slice, station E1 and the rename-path work are retired: after P2 no SQLite file on home needs them (section 1) | D5b and what follows from it |
+| Synchronous commit per transaction for spend, mail sends and owner acts only; outward effects through an outbox with idempotency keys | D2's answer |
+| "Mail and spending wait for the owner" applies only to a restore from S3 when both servers are lost | D2's reading; default kept for that case |
+| The epoch record is signed by home's writer or by the owner; the root key is offline | D3: "Home server and owner" |
+| Promotion: sign the record, fence the old primary, promote the standby, flip DNS; the old primary rejoins as a standby | D2's answer; D4 |
+| The witness flips DNS automatically on a verified record; it holds no signing key, no data and no AWS access (its role has no policies: an owner act of 2026-12-08), and a Cloudflare credential | D4; D9: "Watcher, no data" |
+| The loss is accepted once measured on the real servers; no gate | D1 |
+| Drills: synthetic first, then the drill account; no real server cut until the owner names a night | D6 |
+| The old nightly repository is deleted only after the first proved S3 restore, by an owner-confirmed act | D7 |
+| The restic password stays on both servers until organisations | D5a |
+
+## 0b. Both seats on revision 7, and what changed
+
+| # | Finding | Disposition | Where |
+| --- | --- | --- | --- |
+| S1-1 | **Blocking.** The fence does not stop a running old primary | **Accepted.** A lease: the primary serves only while it can confirm, from S3 or from the standby's server, that the newest record still names it; PostgreSQL and the home services are bound to the lease unit and stop when it lapses; the promoter waits out the lease before it promotes | 4 |
+| S1-2 | **Blocking.** DNS can flip before promotion and fencing are done | **Accepted.** The witness flips only when the named server itself serves a signed "primary at N+1" attestation and reports it is out of recovery | 4, 5 |
+| S1-3 | **Blocking.** A lagging standby can be promoted | **Accepted.** An LSN rule before `pg_promote` | 4 |
+| S1 | `wal_log_hints` for `pg_rewind` | **Accepted.** P1 sets it (or data checksums); `pg_rewind` also needs a stopped target, which the lease gives | 4, 11 |
+| S1 | The old primary's archiving must stop | **Accepted.** The lease stops its PostgreSQL; it rejoins in recovery, where it does not archive; the promoted server archives on the new timeline | 4, 11 |
+| S1 | A replication slot | **Already in P1** (`choir_standby`); the promoted server makes one for the rejoining server | 4 |
+| S1 | `auth.db` openers incomplete | **Accepted.** Listed in full | 1 |
+| S1 | "Not carried by the standby" incomplete | **Accepted.** Listed in full; station TF added | 1, 11 |
+| S1 | The P2 cutover is one-way | **Accepted.** P2c builds and proves a reverse copy before any cutover | 11 |
+| F1 | **Blocking.** "A synchronous commit waits while the standby is gone" is false; a disconnect releases waiters | **Rejected on the mechanism, accepted on the claim.** PostgreSQL 17 [D] 26.2.8.4: such commits "may never be completed if any one of the synchronous standbys should crash"; the remedy it names is to change `synchronous_standby_names` and reload. And: "If primary restarts while commits are waiting for acknowledgment, those waiting transactions will be marked fully committed ... The guarantee we offer is that the application will not receive explicit acknowledgment of the successful commit ... until the WAL data is known to be safely received". So a commit can be **committed on the primary and not acknowledged**. Revision 7 overclaimed: the guarantee is for acknowledged acts only, and nothing may act on an unacknowledged row. The outbox releases by LSN, not by row visibility. A cancelled wait is not on that page; that it leaves the commit local is **unverified** and is treated like the restart case | 3 |
+| F2 | **Blocking.** Servers do and do not read S3; no path for the owner's record to reach the servers | **Accepted.** The servers read S3: P1 as built reads it (`archive-get` as the standby's fallback, `pgbackrest info`, retention) with B1's credential, and the epoch readers need it. D5b's "write-only for servers" is therefore not met; Q4 asks. The owner's command writes the record to S3; each server's reader polls S3 and serves what it holds; the witness reads the servers | 2, 4, 9 |
+| F3 | **Blocking.** A partitioned old primary serves at N indefinitely | **Accepted.** The lease (S1-1) | 4 |
+| F4 | **Blocking.** The witness can flip to a standby or a server not holding N+1 | **Accepted.** The attestation (S1-2), and the witness never infers a server's role from the other server | 5 |
+| F | Until P2, auth and mail are covered only by the nightly copy | **Accepted.** Stated as the interim | 1 |
+| F | Tape segments: only a default, no station, no consistency rule | **Accepted.** Station TF and a head/segment rule | 1, 4, 11 |
+| F | The deletion ledger: carried or not? | **Resolved.** It stays a file **by design**: it "lives outside auth.db and outside what the backup copies, so that after a restore ... the accounts that were deleted since can be found and deleted again" [V] `internal/accountpurge/runner.go:150-155`. Moving it into PostgreSQL would let a restore roll it back. Station TF copies it to the standby's server | 1, 11 |
+| F | P2c has no stop-writes order | **Accepted.** Stop writes, final copy, parity, switch | 11 |
+| F | `pg_rewind` preconditions | **Accepted** (with S1) | 4 |
+| F | Inbound attachments and attachment size unread | **Accepted** as a precondition of P2b | 11 |
+| F | A dedicated zone for the flipped name, unconditionally | **Accepted.** Q3 is withdrawn | 5 |
 
 ## The recommendation
 
-- **Two servers run computers, configured alike.** Node B is home: PostgreSQL's primary and the home services. Node A carries a PostgreSQL 17 streaming standby.
-- **Every piece of durable product state on home is in PostgreSQL or in files restic covers.** Sign-in and mail join the cluster (P2), so one established replication mechanism covers them, the placements, the heads and receipts, the owner acts and the Autopaper object graph.
-- **S3 holds the cold copy:** restic as today, plus PostgreSQL's base backups and continuous WAL archive for a point-in-time restore when both servers are lost.
-- **A promotion is a PostgreSQL promotion under a signed epoch.** A person or home's writer signs; nothing promotes by itself.
-- **The witness watches and follows.** It flips the public name only to the server a verified epoch record names.
-- **Capacity is added when people use it.** No third server until then (owner).
+- **Two servers run computers, configured alike.** Node B is home: PostgreSQL's primary and the home services. Node A carries the standby.
+- **Every piece of durable product state on home is in PostgreSQL, or in a file station TF copies to the standby's server, or in restic.**
+- **S3 holds the cold copy:** restic, and pgBackRest's encrypted base backups and WAL archive.
+- **A promotion is a PostgreSQL promotion under a signed epoch and a lapsed lease.** Home's writer or the owner signs; nothing promotes by itself.
+- **The witness follows.** It flips the public name only to a server that holds the newest record and says, signed, that it is primary under it.
 
 ## 1. Where the state is, and what carries it
 
-**What PostgreSQL holds today [H]:** `control` about 30 GB and `graph` about 21 GB; `wal_level=replica`; `archive_mode=off`; no standby (`pg_stat_replication` empty); `synchronous_commit=on`, which with no standby named means a local flush.
+**PostgreSQL today [H]:** `control` about 30 GB, `graph` about 21 GB; `wal_level=replica`, `archive_mode=off`, no standby, `synchronous_commit=on` (a local flush, no standby being named).
 
-**Sign-in today [V].** `internal/auth` opens one SQLite file with `modernc.org/sqlite` (`internal/auth/store.go:341-361`); there is **no PostgreSQL path** in `internal/auth` or `internal/maild` (no `pgx` or `lib/pq` import). It has 19 tables (users, credentials, refresh sessions, API keys, recovery tokens, challenge state, pending registrations and the waitlist, device authorisations, desktop exchange codes, e-mail sign-in attempts, account sets and members, the account deletion record, deletion challenges and receipts, owner root keys and their wraps). Its non-test code has 28 transaction sites and 122 `Exec` calls in 12,061 lines, and 8 SQLite-dialect constructs (`INSERT OR`, `PRAGMA`, `datetime(` and the like). The file is opened by more than the auth service: `cmd/auth` (also its deletion and restore-check tools), the proxy (`internal/proxy/handlers.go:440`), `cmd/demo-account`, vmctl's ownership, retention and account-deletion paths (`internal/vmctl/ownership.go:1283-1286`, `account_deletion.go:72-101`), and `internal/purgeguard` read-only (`purgeguard.go:103-111`). Each moves with it. Beside the file, an account-deletion ledger (`account-deletion-ledger.jsonl`) lives in the auth directory [V] `scripts/off-host-backup.sh:567`.
+**Sign-in today [V].** `internal/auth` opens one SQLite file (`internal/auth/store.go:341-361`); neither `internal/auth` nor `internal/maild` has a PostgreSQL path. 19 tables; 28 transaction sites, 122 `Exec` calls, 8 SQLite-dialect constructs in 12,061 lines of non-test code. **Every opener of `auth.db`** (from `git grep`, non-test): `cmd/auth` (service, `deletion_ops`, `restore_check`); `cmd/demo-account`; the proxy (`internal/proxy/handlers.go:440`, `PROXY_AUTH_DB_PATH`); vmctl, through `VMCTL_RETENTION_AUTH_DB_PATH` (`cmd/vmctl/main.go:199,1006`), for ownership and retention (`internal/vmctl/ownership.go:1283-1286`), account deletion (`account_deletion.go:72-101`) and the pulse (`pulse.go:564`); `internal/purgeguard` read-only (`purgeguard.go:103-111`); `internal/accountpurge`; the deletion paths of the gateway (`internal/gateway/handlers.go`), maild (`internal/maild/account_purge.go`) and the platform (`internal/platform/account_purge.go`, `tape_purge.go`), which name it in the purge protocol (whether each opens it or is handed the record is for P2a to read); and outside Go, `scripts/off-host-backup.sh`, `scripts/off-host-restore-drill.sh`, `scripts/verify-host-hardening.py`, `scripts/proofs/fp8-image-jailer.sh`, and the file modes in `nix/choir-home.nix:2726-2728`.
 
-**Mail today [V].** A routing database (`internal/maild/store.go:241-242`) and one `mail.db` per owner created on demand (`store.go:283-311`), with 22 tables between them (aliases, receive policies, sender allow-list, webhook events, provider message and approval-token indexes, owner addresses, number sequence and alias receipts, digest subscriptions, runs and sends, migrations; per owner: messages, recipients, attachments, source packets, ingress events, drafts and their approval events, tokens, edit requests, risk alerts). 14 transaction sites, 66 `Exec` calls, 8,898 lines, 28 SQLite-dialect constructs. **Outbound attachments are files** under the mail directory (`internal/maild/attachments.go:215-230`); whether inbound ones are is unverified. Opened by `cmd/maild` and `cmd/maildctl`.
+**Mail today [V].** A routing database (`internal/maild/store.go:241-242`) and one `mail.db` per owner, created on demand (`store.go:283-311`); 22 tables; 14 transaction sites, 66 `Exec` calls, 28 SQLite-dialect constructs. **Outbound attachments are files** (`internal/maild/attachments.go:215-230`); inbound is unverified. Opened by `cmd/maild` and `cmd/maildctl`.
+
+**The interim.** Until P2 cuts over, sign-in and mail are copied only by the nightly `sqlite3 .backup` [V] `scripts/off-host-backup.sh:537-546`: up to a day of loss if home is lost. Litestream is not built for that interim.
 
 **The SQLite files on home, and where each goes** (inventory read on home [H]; per-user paths not named):
 
-| File class | Size on home | What it is | Where it goes |
+| File class | Size | What it is | Where it goes |
 | --- | --- | --- | --- |
-| `/var/lib/go-choir/auth/auth.db` | 2.0 MB | sign-in, sessions, keys, deletions | **PostgreSQL** (P2a). Old file kept read-only until a proved cutover |
-| `/var/lib/go-choir/mail/mail.db` | 2.2 MB | mail routing, digest runs | **PostgreSQL** (P2b), same |
-| `mail/users/<user>/mail.db` (one per user, 19 files) | 88 KB to 11 MB each | each owner's mailbox | **PostgreSQL** (P2b), one table set keyed by owner, same |
-| mail attachment files (not SQLite) | unverified | outbound attachments | **PostgreSQL** with the mailbox (P2b); size read first |
-| `offhost-backup/staging/sqlite/{auth,mail}.db` | 2.0 MB, 2.2 MB | the nightly `.backup` copies [V] `scripts/off-host-backup.sh:537-546` | **retired** with P2's cutover: `pg_dump` and the WAL archive carry the data; the staging step is removed then, not before |
-| `gateway/search-health.db` | 44 KB | the search plane's provider health and backoff [V] `internal/gateway/searchplane/sqlite_health.go` | **keep as is, restic only.** It is a cache of provider health; a fresh one on the survivor relearns backoff. Not product data |
-| `platform-artifacts/capture-fts/*.db` (34 files, one of 1.4 GB) | about 1.5 GB | the captured pages' full-text index | **cache, rebuilt**: excluded from the backup as "derived, rebuilt by corpusd's catch-up" [V] `scripts/off-host-backup.sh:220`. Whether a rebuild of 1.4 GB on the survivor is fast enough is unverified |
-| `source-service/sourcecycled.db` | 18 MB | the retired source service's file | **keep as is, restic only.** No code on main opens it (`git grep`, my run). Deleting it is the owner's act |
-| `/nix/var/nix/db/db.sqlite`, nix fetcher and binary caches (root's and host-build's) | 57 MB and below | the system's own | **system; rebuilt** from the flake. Not backed up as product state |
+| `auth/auth.db` | 2.0 MB | sign-in, sessions, keys, deletions | **PostgreSQL** (P2a); the file kept read-only until a proved cutover |
+| `mail/mail.db` | 2.2 MB | mail routing, digest runs | **PostgreSQL** (P2b); same |
+| `mail/users/<user>/mail.db` (one per user, 19 files) | 88 KB to 11 MB | each owner's mailbox | **PostgreSQL** (P2b), one table set keyed by owner; same |
+| `offhost-backup/staging/sqlite/{auth,mail}.db` | 2.0, 2.2 MB | the nightly copies | **retired** at P2's cutover, not before |
+| `gateway/search-health.db` | 44 KB | provider health and backoff [V] `internal/gateway/searchplane/sqlite_health.go` | **keep, restic only**: a cache; relearned on the survivor |
+| `platform-artifacts/capture-fts/*.db` (34 files, one 1.4 GB) | about 1.5 GB | captured pages' full-text index | **cache, rebuilt** by corpusd's catch-up [V] `scripts/off-host-backup.sh:220`; rebuild time on the survivor unverified |
+| `source-service/sourcecycled.db` | 18 MB | the retired source service's file | **keep, restic only**; no code on main opens it; deleting it is the owner's act |
+| nix db, fetcher and binary caches | 57 MB and below | the system's own | **rebuilt** from the flake |
 | codex `logs_1.sqlite`, `state_5.sqlite` | 4 KB | a tool's local state | **ignore** |
-| searx `sxng_cache_*` under the unit's private tmp | under 100 KB | the search engine's cache | **cache, discarded** |
+| searx caches in the unit's private tmp | under 100 KB | search engine cache | **discarded** |
 
-So once P2 has cut over, **no SQLite unit on home needs Litestream**. Computers' stores (`state.db` in guests) were the other Litestream candidate; they already have a recovery, the snapshot plus the tape tail (B2), and a second one is not built. Litestream, S0 and E1 are retired.
+**What the standby does not carry, and what carries it.**
 
-**What the standby does not carry.** Files: the tape segments are kept on disk on home and only the heads and receipts are in PostgreSQL [V] `docs/system-map.md` ("The host keeps tape segments on disk"); the gateway's day spend is a JSON file [V] `internal/gateway/paid_budget.go:122-139`; the mail attachments until P2b; the deletion ledger. After a failover the heads are current and the **segments are not**: a head without its segment is the exposure revision 6 named for the tape, now narrowed to the segment files. It needs the segments on the standby's server by a copy the size of the tape tail, or the segments in PostgreSQL; not decided here (section 9, Q2).
+| State on home outside PostgreSQL | Carried to the survivor by |
+| --- | --- |
+| tape segments (heads and receipts are in PostgreSQL) [V] `docs/system-map.md` | **TF**, near-continuously |
+| the account-deletion ledger [V] `runner.go:150-155` | **TF** |
+| the gateway's day spend, a JSON file [V] `internal/gateway/paid_budget.go:122-139` | P2d makes it a row |
+| mail attachments | P2b moves them into PostgreSQL |
+| the platform file store (`platform-artifacts`, its snapshot chunks), `files`, `records/ownerships.json`, `gateway-identities.json`, `auth-signing`, the key directory, `secrets` and unit environment files [V] `scripts/off-host-backup.sh:259-279` | restic, at its cadence (B2); restored by B3. Secrets and keys are on both servers by provisioning where the owner's rulings allow |
+| guest images of computers on home | each computer's snapshot plus tape tail in S3 (B2) |
 
 ## 2. The parts
 
 | Part | Holds | Must not |
 | --- | --- | --- |
-| Node B (home) | PostgreSQL primary; home services; the tape segments; its writer key, certified by the root | differ from Node A without a reason in the nix module |
-| Node A | PostgreSQL 17 streaming standby (P1); computers; its writer key, certified by the root | write PostgreSQL while it is a standby |
-| S3 | restic (as today); base backups and the WAL archive (P1); the epoch records (`epoch/`, in the Object Lock bucket once the owner creates it) | be read by a server: under D5b the servers write the archive and do not read it; a restore from S3 uses a credential the owner issues (whether WAL-G or pgBackRest can push without read access is **unverified**, P1 picks the one that can). restic keeps its read access (D5a) |
-| The witness (C1, W-DNS) | the prober and its append-only record; public keys; the last epoch it applied; a Cloudflare token for the public name | hold data, a signing key, or any AWS access; flip DNS on anything but a verified record |
+| Node B (home) | PostgreSQL primary; home services; tape segments; its writer key, certified by the root; the lease unit | serve without a live lease |
+| Node A | the standby (P1); computers; its writer key; the lease unit | write PostgreSQL while a standby; serve home services without a record naming it |
+| S3 | restic; pgBackRest's encrypted backups and archive; `epoch/` (in the Object Lock bucket once the owner creates it; until then in the main bucket under a deny of delete, delete-version and lifecycle changes) | be written by the witness |
+| Owner's machine | the owner's key; the promote command | — |
+| The witness | prober, append-only record, public keys, the high-water mark, a map of server id to address, a Cloudflare token for one dedicated zone | hold data, a signing key, or any AWS access; flip on anything but section 5's rule |
 
-## 3. Replication and the loss it leaves
+**S3 access.** Both servers read and write S3 with B1's credential: pgBackRest needs to read (the standby's `restore_command` is `archive-get`; `info`; retention), and so do the epoch readers. The pgBackRest cipher key is on both servers, because the survivor must decrypt (P1 note). So a taken-over server can read the archive, as it can restic's (D5a). That does not meet D5b's "write-only for servers" literally: Q4.
 
-**The mechanism.** PostgreSQL's own physical streaming replication from Node B to a standby on Node A, a base backup and continuous WAL archive to S3 (pgBackRest or WAL-G; their fit for NixOS and PostgreSQL 17 is **unverified**, P1 decides). Established, covers both databases and everything P2 adds, nothing hand-built.
+## 3. Replication, the synchronous classes and the loss
 
-**Synchronous only where it matters.** The cluster names the standby in `synchronous_standby_names` and keeps `synchronous_commit=local` as its default. A transaction that records a spend, a mail send or an owner act sets `SET LOCAL synchronous_commit = on`, so it returns only when the standby has flushed it, and a promoted standby holds it. Everything else streams asynchronously. Three facts P1 must prove, from PostgreSQL's documents and a drill (I did not re-read them this session; **unverified**): a synchronous commit waits while the standby is gone; cancelling that wait leaves the transaction committed locally and not on the standby; the default is set per cluster and overridden per transaction as written. So a synchronous wait is bounded by a deadline, and on the deadline the act is **committed and held**: its outward effect stays in the outbox until the standby's flush position passes the commit, or the owner releases it.
+**The mechanism.** PostgreSQL's physical streaming replication from Node B to Node A over the seam, slot `choir_standby`, and pgBackRest's archive (`archive_timeout=300`) and backups to S3 (P1 note).
 
-**The outbox.** Every outward effect (a mail send; later a paid model call and a publish to a site) is a row written in the same transaction as the act that causes it, with an idempotency key derived from the act (owner, kind, the act's id), never from a regenerated body. A sender reads unsent rows, calls the provider with the key and marks the row sent. After a promotion the survivor's sender resends unfinished rows with the same key. Mail already sends a key [V] `internal/maild/resend.go:183-187` (a hash of the body) and the digest a deterministic one [V] `internal/maild/digest.go:87-90`; the outbox replaces the body hash with the act's key. How long the mail provider keeps a key is **unverified**. A publish of a revision already published returns the same version [V] `internal/platform/service.go:739-754`. The gateway has no idempotency key [V]; a paid model call lost in the window is accepted (the provider's usage is its record).
+**Synchronous only for three classes.** `synchronous_standby_names` names the standby; the cluster default becomes `synchronous_commit=local`; a transaction recording a spend, a mail send or an owner act sets `SET LOCAL synchronous_commit = on`. What PostgreSQL then guarantees [D]: **an acknowledged commit is on the standby**. What it does not: a commit whose wait is interrupted (the primary restarts; a cancel, unverified) can be committed on the primary and absent on the standby, with no acknowledgement given. And while the standby is gone, such commits wait without end [D].
 
-**The loss.** After a failover to the standby: nothing in the three synchronous classes; for the rest, the asynchronous lag at the moment of loss (**unmeasured**; P1 measures it on the real servers under real load). After a restore from S3 with both servers lost: whatever WAL had not been archived (bounded by the archive timeout P1 sets; **unmeasured**). D1: these are accepted once P1 has measured them on the real servers, with no gate; the owner is asked again if they are worse than the measured lag of a second or so.
+Three rules follow:
+1. **Nothing acts on an unacknowledged row.** A person is told "done" only on the commit's return. The outbox sender releases an effect only when the standby's flush position (`pg_stat_replication.flush_lsn`) has passed the commit's LSN, recorded with the row; it never releases by the row merely being visible.
+2. **While the standby is gone, the three classes wait**, bounded by each caller's deadline; on the deadline the caller reports "held, not confirmed", and the row, if it committed locally, stays unreleased. The replication alarm (P1) mails. Taking the standby out of `synchronous_standby_names` so these acts proceed on one copy is an owner act, recorded; it is not automatic. This is the conservative default (Q1).
+3. **After a promotion** a row committed on the old primary and never acknowledged is lost with the old primary's tail (set aside, section 4). No effect left for it, by rule 1.
 
-**What follows for effects.**
+**The outbox.** An outward effect is a row written in the same transaction as the act, with an idempotency key from the act (owner, kind, act id), not from a regenerated body. Mail already sends a key [V] `internal/maild/resend.go:183-187` and the digest a deterministic one [V] `internal/maild/digest.go:87-90`; the outbox replaces the body hash with the act's key. How long the provider keeps keys is unverified. After a promotion the survivor's sender resends unfinished, released rows with the same key.
 
-| Effect | After a failover to the standby | After a restore from S3 (both lost) |
+**The loss.**
+
+| | After a failover to the standby | After a restore from S3 (both lost) |
 | --- | --- | --- |
-| Owner act, spend, mail send | present (synchronous) | lost if not archived; **mail and spending wait for the owner** (D2's default for this case) |
-| Mail delivered by the outbox | resent with the same key; the provider dedupes | as left |
-| Revocation, account deletion | in the asynchronous lag (Q1 proposes adding them to the synchronous set) | lost if not archived; the owner is told |
-| Sign-in, registration | in the lag; the person signs in again | same |
-| Placement and epoch rows | in the lag; a promotion raises the epoch anyway (section 4) | a stale row is corrected from the epoch records before any service starts |
-| Tape heads | in the lag | the archive's position |
-| Tape segments | **not carried** (section 1; Q2) | restic's cadence |
+| Acknowledged owner act, spend, mail send | present | lost if not archived; **mail and spending wait for the owner** (D2) |
+| Unacknowledged act of those classes | may be lost; no effect was released | same |
+| Everything else | the asynchronous lag at the loss, plus the old primary's writes until its lease lapsed (bounded by the lease, section 4) | what was not archived (`archive_timeout` 300 s bounds it) |
+| Revocations, account-deletion intents | as "everything else" unless Q2 | same |
+| Tape heads vs segments | heads in the lag; segments as TF left them; the rule of section 4 | restic's cadence |
 
-The S3 revocation and deletion-intent objects of revision 6 answered Litestream's window of seconds on auth; under Q1's default they are deleted from the design.
+D1: these are accepted once P1 and TF have measured them on the real servers; no gate.
 
-## 4. The epoch record, promotion and the doors
+## 4. The epoch record, the lease, promotion and the doors
 
-**The record.** `{unit, N, writer server, issued at, the witness's last observation or "witness unreachable"}`, signed; the signature binds all of it. The unit is home: PostgreSQL's primary and the home services move together. One object per N, `epoch/<unit>/<N, zero-padded>`, created by a conditional write that succeeds only if absent (S3 `If-None-Match: *`; **unverified**, P1 or U1 tests it), in the Object Lock bucket the owner creates; until it exists, in the main bucket under a deny of delete, delete-version and lifecycle changes.
+**The record.** `{unit, N, writer server, the minimum LSN to promote from, issued at, the witness's last observation or "witness unreachable"}`, signed, all fields bound. The unit is home (PostgreSQL's primary and the home services move together). One object per N, `epoch/<unit>/<N zero-padded>`, created only if absent (S3 `If-None-Match: *`; unverified, U1 tests it).
 
-**Who signs (D3).** Two kinds of key, each certified by the root, which stays offline: **a writer key on each server**, and **the owner's key**. A record for N+1 is valid when signed by the owner's key, or by the writer key of the server that record N names as writer. So home's writer can hand off in a planned move, and the owner signs when home is lost; a standby cannot promote itself. A taken-over home can sign a hand-off to anywhere; that is the cost the owner accepted with D3. A root-set object, versioned in the same prefix, revokes a key; a reader keeps the highest root-set version it has seen and refuses a record whose signer it revokes.
+**Who signs (D3).** A writer key on each server and the owner's key, each certified by the offline root. A record for N+1 is valid if signed by the owner's key, or by the writer key of the server that record N names. Home hands off in a planned move; the owner signs when home is lost; a standby cannot promote itself. A taken-over home can sign a hand-off anywhere: the cost D3 accepted. A versioned root set in the same prefix revokes keys; readers keep the highest root-set version seen.
 
-**Reading it.** Every reader (the doors and the services at start read S3; the witness reads both servers, section 5) keeps the highest N it has seen per unit and never lowers it; a listing that shows less, two valid records at one N, or a delete marker over the newest object is read as "unknown: refuse and tell a person", never as absent. A reader that has never seen a record for the unit refuses.
+**Readers.** Each server runs an epoch reader that polls S3 and serves the records it holds (the chain and the root set) on its health route. Every reader keeps the highest N it has seen and never lowers it; two valid records at one N, a lowered N or a delete marker over the newest object is "unknown: refuse and tell a person". A reader that has never seen a record refuses.
+
+**The lease (the fence a running old primary cannot ignore).** A lease unit on each server renews every few seconds by confirming that the newest valid record names this server, from either of two sources: its own read of S3, or the other server's reader (which reads S3 itself). It does not renew if either source shows a newer record naming another server. If it has not renewed for L seconds (a monotonic clock), it stops: PostgreSQL's unit and the home services' units are bound to it (`BindsTo`), so the lease lapsing, or the lease unit dying, stops them. L is set by U1 (default 30 s). Cost, stated: a home that reaches neither S3 nor Node A for L stops itself. Its asynchronous writes in those L seconds are the bounded loss of section 3. A guest on that server can still write its own disk; it cannot append tape or call models once the home services stop.
 
 **Promotion, in this order.**
-1. **Sign and write the epoch record N+1** naming the survivor (home's writer for a planned move; the owner when home is lost). This is the fence: from here the doors refuse the old primary.
-2. **Fence the old primary.** If it is reachable: stop its home services and PostgreSQL. Whether or not it is reachable, the home services refuse to start or serve unless the newest record names their server; on the old primary they find N+1 and stop. A placement epoch is raised for each computer whose writer moves, by `BumpEpochFenced` [V] `internal/vmctl/placement_fence_push.go:26-35,138-150`.
-3. **Promote the standby** (`pg_promote`), then start the home services on the survivor; they serve only after reading N+1 naming their server.
-4. **Flip DNS.** The witness sees N+1, verifies it, checks that the named server answers its health probe, and points the public name at it (section 5). The promote command does not touch DNS.
-5. **The old primary rejoins as a standby**, by `pg_rewind` or a fresh base backup, never by merging its tail. Anything it committed after the last streamed position is set aside, not replayed.
+1. **Sign and write record N+1** naming the survivor and the minimum LSN: in a planned move, home's final LSN after its writes stop; in an unplanned one, the end of the newest archived segment (pgBackRest `info`).
+2. **Fence.** Planned: home's services and PostgreSQL stop by a step. Unplanned: the promote command waits **2L** after the record is readable in S3, so any old primary has seen N+1 or lapsed. A placement epoch is raised for each computer whose writer moves, by `BumpEpochFenced` [V] `internal/vmctl/placement_fence_push.go:26-35,138-150`, once the survivor's PostgreSQL is writable (step 3).
+3. **Catch up and promote.** The standby replays everything it can reach, streaming or from the archive through `archive-get`; the command refuses unless its replay LSN is at least the record's minimum. Then `pg_promote`, the new timeline, archiving from the new primary (P1 must configure `archive_mode=on` on both servers; a server in recovery does not archive). The home services start and serve only after reading N+1 naming their server.
+4. **Attest.** The survivor serves, signed by its writer key, `{unit, N+1, role primary, timeline, replay LSN at promotion}`, only once `pg_is_in_recovery()` is false and the services are up.
+5. **DNS**, by the witness (section 5).
+6. **Rejoin.** The old primary, stopped by its lease, comes back as a standby: `pg_rewind` against the new primary (needs `wal_log_hints=on` or data checksums, which P1 sets, and a stopped target, which the lease gives), else a fresh base backup; then the new primary makes a slot for it. Its tail past the divergence is set aside, never replayed.
 
-If a step fails the sequence stops fail-closed and `promote --resume` continues from the record it already wrote (it recognises N+1 as its own by the signed content and does not take N+2). Nothing promotes by itself; the witness only follows a record.
+A failed step stops the sequence fail-closed; `promote --resume` continues from its own record and never takes N+2. Nothing promotes by itself.
 
-**The doors.** The tape append and the gateway already refuse a presented epoch below the placement row [V] `internal/platform/computer_events.go:278-292`, `internal/gateway/placement_fence.go`; with the row streamed to the standby, a failover keeps it current, so revision 6's "restore rule" is needed only after a restore from S3: there, any higher epoch in the records is applied to the placement rows before a service starts. The equality rule (admit only a presented epoch equal to the row's) stays as U1 wrote it, for that case. Mail has no fence today [V] (no epoch in `internal/maild`); after P2b, maild runs only where the home services run, so the start check of step 2 fences it.
+**Tape heads and segments on the survivor.** For each computer the survivor compares the head (from PostgreSQL) with the segments TF delivered. A head whose segment is missing refuses that computer until its tail is restored from S3 (B2): fail-closed for that computer, not for the server.
+
+**The doors.** The tape append and the gateway already refuse an epoch below the placement row [V] `internal/platform/computer_events.go:278-292`, `internal/gateway/placement_fence.go`; the row is streamed, so a failover keeps it current. After a restore from S3, the higher epochs in the records are applied to the placement rows before any service starts, and the equality rule (admit only an epoch equal to the row's) stays in U1. Mail has no fence of its own [V]; after P2b it runs only where the home services run, so the lease fences it.
 
 ## 5. The witness and the DNS flip
 
-**What it is today.** C1 is defined and not installed [V] `docs/reference/WITNESS.md`: a prober, an append-only hash-chained record, no Choir service, only port 22. The rented instance exists; its cloud role now has **no policies** (an owner act on 2026-12-08, reported by the interface; not read by me), so the witness has no AWS access, and the design keeps it that way.
+**Today.** C1 is defined, not installed [V] `docs/reference/WITNESS.md`. Its instance's cloud role has no policies (owner act, 2026-12-08, reported by the interface); it stays without AWS access.
 
-**What W-DNS adds to C1.**
-- **A reader of the epoch records, over HTTPS from both servers, not from S3.** Each server serves the records it holds (the chain of `epoch/<unit>/<N>` and the root set) on its public health route. The witness asks both and takes the highest record that verifies. A server cannot forge a record (it is signed); a server that withholds the newest one is outvoted by the other, which serves it; a server that shows an older one is refused by the high-water mark. Two valid records at one N is a refusal. So S3 read access is not needed. The case it does not cover: both servers withhold N+1, which means no server is serving under it, and then there is nothing to flip to.
-- **A verifier** with the root's public key and the certified public keys, the high-water mark of section 4 persisted on its disk, and the rule of section 4 for a valid signer.
-- **A map from server id to address**, a file the operator puts on the machine (never in the repository), so a record can only point the name at one of the two known servers, never at an address the record carries.
-- **A flipper.** On a newer verified record whose server answers the probe, it sets the public name's record at Cloudflare to that server and appends what it did to the witness record. It refuses, and records why, on any doubt (two records at one N, an unknown or revoked signer, a lowered N, a server that does not answer, a Cloudflare error). It never flips without a record and never on health alone.
-- **The Cloudflare credential**, a file under `/var/lib/choir-witness/` readable by the flipper's user only. It is meant to be scoped to the one DNS record. **Whether a Cloudflare API token can be scoped to one record rather than a whole zone is unverified**; if it cannot, the token is zone-scoped DNS-edit on the one zone, and a taken-over witness could change any record in that zone (Q3).
-- **Egress** to the two servers' HTTPS and to Cloudflare's API; still only port 22 inbound.
-
-What a taken-over witness can then do: point the name at the other known server (which refuses to serve without a record naming it), or, if the token is zone-wide, at anywhere in the zone; it can read the epoch records, which are not secret. It cannot sign, read data or reach S3.
+**What W-DNS adds.**
+- **A reader of both servers' health routes** over HTTPS: their record chains, root sets and attestations. A server cannot forge a record; a withheld record is served by the other server; an older one is refused by the high-water mark.
+- **A verifier** with the root's public key and the certified public keys.
+- **A map from server id to address**, a file the operator puts on the machine, never in the repository.
+- **The flip rule.** It points the name at server X only when: the newest valid record is N+1 naming X; **X itself** serves that record and its own signed attestation of being primary at N+1; and X answers the health probe. It never infers X's role from the other server. On any doubt it does nothing and records why. It never flips without a record or on health alone.
+- **A Cloudflare token for one dedicated zone** that holds only the two server records; the public name points into that zone (a CNAME, flattened at the apex by Cloudflare: unverified). A taken-over witness can then move the name only between the two servers, and the server that does not hold the record does not serve home. Creating the zone and the token are owner acts.
+- **Egress** to the two servers and Cloudflare's API; still only port 22 inbound.
 
 ## 6. Drills (D6)
 
-Synthetic first: a throwaway PostgreSQL primary and standby with synthetic load and the archive to a throwaway S3 prefix; the cuts are a hard kill of the primary, a lost primary disk, and a partition of measured length; the loss is counted against an acknowledgement log kept outside the cut, for synchronous and asynchronous transactions separately; then a promotion with the record and a DNS flip against a test name. Then the drill account on the real servers, planned. **No real server is cut until the owner names a night.**
+Synthetic first: a throwaway primary and standby with synthetic load and a scratch stanza (the P1 note's restore drill is the first piece). Cuts: a hard kill of the primary, a lost primary disk, a partition of measured length (the lease must stop the primary within L), a cancelled synchronous wait. The loss is counted against an acknowledgement log outside the cut, for acknowledged and unacknowledged synchronous rows and asynchronous ones separately. Then a promotion with record, attestation and a flip against a test name. Then the drill account, planned. **No real server is cut until the owner names a night.**
 
 ## 7. What "home" still means
 
-Home is still where PostgreSQL's primary and the home services run, and where the tape segments are. P1 and P2 make the data survive the loss of home; station H (the home services startable on Node A against the promoted standby) makes the product's writes resume there. Until H lands, losing Node B still stops every tape append, model call, publish and mail, though nothing in PostgreSQL is lost beyond the lag.
+Home is where PostgreSQL's primary, the home services and the tape segments are. P1, P2 and TF make the data survive its loss; station H makes the services run on Node A against the promoted standby. Until H, losing Node B stops every tape append, model call, publish and mail.
 
 ## 8. Keys, cold storage, the fork rule
 
-Both servers hold the one tape key [V] `internal/selfdev/credentials.go:836-847`; unchanged. Each server's writer key and the owner's key are certified by the offline root (section 4). The restic password stays on both servers until organisations exist (D5a). The old nightly repository on the other server is deleted only after the first proved restore from S3, and then only by an owner-confirmed act (D7). The fork rule and a person's own machine are as in revision 6: one realization writes at a time, a lost hand-off returns as a fork.
+Both servers hold the one tape key [V] `internal/selfdev/credentials.go:836-847`, unchanged. The writer keys and the owner's key are certified by the offline root. The restic password stays on both servers (D5a). The old nightly repository is deleted only after the first proved restore from S3, by an owner-confirmed act (D7). One realization writes at a time; a lost hand-off returns as a fork.
 
-## 9. Open questions for the owner (each has a default the design follows)
+## 9. Open questions for the owner (each with the default the design follows)
 
-- **Q1.** Add revocations (sessions, API keys, passkey removals) and account-deletion intents to the synchronous set? They are rare and a rolled-back revocation is a security effect. **Default: yes**; the S3 revocation and deletion objects of revision 6 are not built.
-- **Q2.** The tape segments are files on home and the standby does not carry them. **Default: a station copies each computer's segments to the standby's server continuously (the tape tail), before H**; the alternative, segments into PostgreSQL, is larger.
-- **Q3.** If Cloudflare cannot scope a token to one record: **default: put the public name in a zone of its own (or a delegated subdomain) so the zone-wide token covers only it**; otherwise accept a zone-wide token on the witness.
+- **Q1.** While the standby is gone, spend, mail sends and owner acts wait (bounded per call, reported as held). **Default: they wait; continuing on one copy is an owner act each time.**
+- **Q2.** Add revocations (sessions, API keys, passkey removals) and account-deletion intents to the synchronous classes? Rare acts; a rolled-back revocation is a security effect. **Default: yes.**
+- **Q4.** P1 as built reads S3 from both servers and both hold the archive's cipher key, so a taken-over server can read sign-in and mail history from the archive once P2 lands. D5b chose "write-only for servers". **Default: accept, as for restic under D5a, until organisations; a write-only path would need the standby to stream only (no archive fallback) and restores by an owner-issued credential.**
+
+(Q3 of revision 7 is withdrawn: the dedicated zone is the design.)
 
 ## 10. What this design does not do
 
-- Nothing promotes by itself; the witness flips DNS only after a signed record.
-- A failover loses the asynchronous lag (unmeasured until P1) for everything outside the synchronous classes.
-- The tape segments are not on the standby (Q2), and the home services do not run on Node A until H.
-- The paper's store is protected by its snapshot plus the tape tail, as before.
-- Nothing here is built.
+- Nothing promotes by itself; the witness flips only on a record and the named server's own attestation.
+- A failover loses the asynchronous lag and up to L seconds of an isolated primary's asynchronous writes; unacknowledged synchronous rows may be lost with no effect released.
+- A home cut off from both S3 and Node A stops itself after L.
+- The home services do not run on Node A until H.
+- Nothing here is built except what P1's lane builds.
 
 ## 11. The stations
 
 | Station | Scope | Class, review |
 | --- | --- | --- |
-| **P1 (new, being built)** | PostgreSQL 17 streaming standby on Node A; base backup and WAL archive to S3 by pgBackRest or WAL-G, write-only for the servers if the tool allows (D5b); `synchronous_standby_names` set, cluster default `local`; the three PostgreSQL facts of section 3 proved; the lag and the archive position measured on the real servers (D1); the synthetic drill of section 6; the first point-in-time restore from S3 proved (it gates D7) | red (checkpoint and route of all PostgreSQL data), two seats |
-| **P2 (new)** | sign-in and mail into PostgreSQL, as sub-stations, each red, two seats: **P2a** auth's schema, store and every reader of `auth.db` (section 1) on PostgreSQL, the deletion ledger beside it; **P2b** mail's routing and per-owner tables and the attachments; **P2c** for each, a copy tool, a parity check of every table, and a cutover in a window the owner names; **P2d** the outbox and per-transaction synchronous commit for spend (the gateway's spend file into a row), mail sends and owner acts. Protected surfaces: auth and session, sign-in and mail data, gateway spend. **No data is deleted; the SQLite files stay, read-only, until a proved cutover, and their removal is a later owner-confirmed act.** The nightly `.backup` staging leaves with the cutover | red, two seats each |
-| **W-DNS (new)** | section 5's additions to C1 and the servers' route that serves the epoch records, after the watcher is installed and its record read; the owner creates the Cloudflare token | red (deploy routing), two seats |
-| C1 | install the witness as WITNESS.md says (D4: now); no receiver (D9) | as the mission |
+| **P1 (lane `pg-standby`)** | as its note. This design also needs of it: `wal_log_hints=on` (or checksums); `archive_mode=on` on both servers so a promoted standby archives; the lag and archive position measured on the real servers (D1); the first point-in-time restore from S3 (gates D7) | red, two seats |
+| **P2** | **P2a** auth's schema and store on PostgreSQL and every opener of section 1; **P2b** mail's routing and per-owner tables and the attachments, after reading inbound attachment storage and the attachments' size; **P2c** for each: a forward copy, a reverse copy (PostgreSQL to SQLite) proved before any cutover, a parity check of every table, and a cutover in that order: stop writes, final copy, parity, switch, in a window the owner names; rollback within the window by the reverse copy; **P2d** the outbox, the three synchronous classes, and the spend file as a row. Protected surfaces: auth and session, sign-in and mail data, gateway spend. **No data deleted; the SQLite files stay read-only until a proved cutover; their removal is a later owner-confirmed act** | red, two seats each |
+| **TF (new)** | the tape segments and the deletion ledger copied near-continuously to the standby's server; the head/segment rule of section 4; its lag measured | red (tape and evidence), two seats |
+| **U1** | the epoch record, its readers, the lease, the promote command of section 4 with the LSN rule, the attestation, the equality rule | red, two seats |
+| **W-DNS (new)** | section 5, after C1 is installed and its record read; the owner creates the zone and the token | red (deploy routing), two seats |
+| C1 | install the witness (D4: now); no receiver (D9) | as the mission |
 | H | the home services startable on Node A against the promoted standby | red, two seats |
 | B1, B2, B3 | restic on both servers; snapshots, tape tail and the nightly backup to S3; the restore drill | as the mission |
-| U1 | the epoch record, its readers, the promote command of section 4 and the equality rule; no Litestream | red, two seats |
-| U2 | the drill of section 6 on the drill account, after P1, P2, H and U1 | red |
+| U2 | section 6's drill on the drill account, after P1, P2, TF, H and U1 | red |
 | N1, R1, T1 | as the mission | as the mission |
 | ~~S0, E1~~ | retired with Litestream | |
 
 ### For the mission file
 
-1. Add P1, P2 and W-DNS; delete E1 and the Litestream parts of U1 and U2. **The mission file already has a station P1, "a person's own machine"; it needs a new name** (the lead's edit).
-2. D1, D2, D3, D4, D5, D6, D7, D8 and D9 take the rulings of 2026-12-08 ~23:00Z; C1's scope drops the receiver and gains W-DNS.
-3. `must_preserve`'s "nothing promotes by itself" stands; add "the witness changes DNS only on a verified epoch record".
-4. The conjecture's `delta_o` measures PostgreSQL's lag and archive position on the real servers, not Litestream.
+1. Add P1 (named in the P1 note as distinct from the mission's later person's-machine P1, which needs a new name), P2, TF and W-DNS; delete E1 and the Litestream parts of U1 and U2.
+2. D1 to D9 take the rulings of 2026-12-08 ~23:00Z; C1 drops the receiver and gains W-DNS.
+3. `must_preserve`: keep "nothing promotes by itself"; add "the witness changes DNS only on a verified record and the named server's own attestation" and "no effect is released for an unacknowledged synchronous act".
+4. The conjecture's `delta_o` measures PostgreSQL's lag, the archive position, TF's lag and L on the real servers.
