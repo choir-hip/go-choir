@@ -80,7 +80,7 @@ func clipReply(clips ...map[string]any) func(http.ResponseWriter, *http.Request)
 func clipRuntime(t *testing.T, p *clipProxy) (*Runtime, *fakeRadio) {
 	rt, fake := radioRuntime(t, twoStoryScript())
 	if p != nil {
-		rt.cfg.ProxyURL = p.srv.URL
+		rt.cfg.CorpusdURL = p.srv.URL
 	}
 	return rt, fake
 }
@@ -112,7 +112,7 @@ func TestS1_S2_TheServerAttachesClipsInOneCall(t *testing.T) {
 		t.Fatalf("S2: %d lookups for three candidates, want 1: %v", p.count(), p.calls)
 	}
 	call := p.calls[0]
-	for _, want := range []string{"GET /api/platform/podcast-clips?", "route=harbour-1", "route=harbour-2", "route=budget-3", "limit=200"} {
+	for _, want := range []string{"GET /internal/platform/published/podcast-clips?", "route=harbour-1", "route=harbour-2", "route=budget-3", "limit=200"} {
 		if !strings.Contains(call, want) {
 			t.Errorf("S2: the call %q lacks %q", call, want)
 		}
@@ -134,7 +134,7 @@ func TestS1_AClipLineIsStreamedForAServerAttachedClip(t *testing.T) {
 		titled("First", nil),
 		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it."})),
 	))
-	rt.cfg.ProxyURL = p.srv.URL
+	rt.cfg.CorpusdURL = p.srv.URL
 	_, evs := progRun(t, rt, progBody())
 	n := 0
 	for _, s := range segmentEvents(evs) {
@@ -225,7 +225,7 @@ func TestS5_ALookupThatFailsNeverFailsTheProgramme(t *testing.T) {
 			rt, _ := clipRuntime(t, p)
 			return rt
 		},
-		"no proxy url": func(t *testing.T) *Runtime {
+		"no corpusd url": func(t *testing.T) *Runtime {
 			rt, _ := clipRuntime(t, nil)
 			return rt
 		},

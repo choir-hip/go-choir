@@ -109,6 +109,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/platform/retrieval/search", h.HandleInternalRetrievalSearch)
 	s.HandleFunc("/internal/platform/published/search", h.HandleInternalPublishedSearch)
 	s.HandleFunc("/internal/platform/published/ask", h.HandleInternalPublishedAsk)
+	s.HandleFunc(PublishedPodcastClipsPath, h.HandleInternalPublishedPodcastClips)
 	s.HandleFunc(opedFeedPath, h.HandleInternalOpeds)
 	s.HandleFunc(noticeFeedPath, h.HandleInternalNotices)
 	s.HandleFunc(opedVerdictsPath, h.HandleInternalOpedVerdicts)

@@ -14,13 +14,15 @@ import (
 // and gates every operator route (a platform operator's account); corpusd
 // accepts only the proxy's host-internal credential here.
 const (
-	PodcastClipsPath       = "/internal/platform/podcast-clips"
-	PodcastEpisodesPath    = "/internal/platform/operator/podcasts/episodes"
-	PodcastTranscriptsPath = "/internal/platform/operator/podcasts/transcripts"
-	PodcastClipsWritePath  = "/internal/platform/operator/podcasts/clips"
-	PodcastFeedsListedPath = "/internal/platform/operator/podcasts/feeds/listed"
-	PodcastPopularPath     = "/internal/platform/podcast-popular"
-	PodcastTranscriptPath  = "/internal/platform/podcast-transcript"
+	PodcastClipsPath = "/internal/platform/podcast-clips"
+	// PublishedPodcastClipsPath is the guest-readable copy of the same read.
+	PublishedPodcastClipsPath = "/internal/platform/published/podcast-clips"
+	PodcastEpisodesPath       = "/internal/platform/operator/podcasts/episodes"
+	PodcastTranscriptsPath    = "/internal/platform/operator/podcasts/transcripts"
+	PodcastClipsWritePath     = "/internal/platform/operator/podcasts/clips"
+	PodcastFeedsListedPath    = "/internal/platform/operator/podcasts/feeds/listed"
+	PodcastPopularPath        = "/internal/platform/podcast-popular"
+	PodcastTranscriptPath     = "/internal/platform/podcast-transcript"
 
 	podcastMaxBody           = 6 << 20
 	podcastMaxEpisodeListing = 500
@@ -63,6 +65,23 @@ func (h *Handler) HandlePodcastClips(w http.ResponseWriter, r *http.Request) {
 	if h.podcastRefuse(w, r, http.MethodGet) {
 		return
 	}
+	h.servePodcastClips(w, r)
+}
+
+// HandleInternalPublishedPodcastClips serves GET PublishedPodcastClipsPath: the
+// same bulk read for a computer's programme route, under the published family
+// a guest reaches through the site relay (the relay carries /internal/platform/
+// published and nothing of PodcastClipsPath). The admission is the published
+// reads' (admitPublishedRead); the parameters, caps and answer are the public
+// route's.
+func (h *Handler) HandleInternalPublishedPodcastClips(w http.ResponseWriter, r *http.Request) {
+	if !h.admitPublishedRead(w, r) {
+		return
+	}
+	h.servePodcastClips(w, r)
+}
+
+func (h *Handler) servePodcastClips(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := 0
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {

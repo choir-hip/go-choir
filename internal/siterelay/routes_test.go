@@ -48,6 +48,7 @@ func TestEveryListedRouteIsRelayedWithItsMethods(t *testing.T) {
 		{8086, "GET", "/internal/platform/captures/search?q=x"},
 		{8086, "GET", "/internal/platform/objects?owner=o&computer=c"},
 		{8086, "GET", "/internal/platform/published/search?q=x"},
+		{8086, "GET", "/internal/platform/published/podcast-clips?route=a&limit=200"},
 		{8086, "GET", "/internal/platform/opeds"},
 		{8086, "GET", "/internal/platform/notices"},
 		{8086, "POST", "/internal/platform/search-leads"},
@@ -112,6 +113,8 @@ func TestEveryKindTheTableLeavesOutIsRefusedAtTheDoor(t *testing.T) {
 		{"vmctl apply route projection", 8083, "POST", "/internal/vmctl/computer-version-routes/apply-self-development"},
 		// unlisted routes of a service whose others are open, and the methods
 		{"proxy object graph", 8082, "POST", "/internal/platform/captures"},
+		{"the clips read is corpusd's, not the proxy's", 8082, "GET", "/internal/platform/published/podcast-clips"},
+		{"the clips read by POST", 8086, "POST", "/internal/platform/published/podcast-clips"},
 		{"proxy publication with GET", 8082, "GET", "/internal/platform/texture/publications"},
 		{"proxy publication with PUT", 8082, "PUT", "/internal/platform/texture/publications"},
 		{"proxy publication with a tail", 8082, "POST", "/internal/platform/texture/publications/x"},

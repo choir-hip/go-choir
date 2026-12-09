@@ -25,10 +25,13 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
 func podcastFixtureEpisode(guid string, secs float64) PodcastEpisodeIn {
@@ -425,4 +428,65 @@ func captureStdLog(w *strings.Builder) func() {
 	prev := log.Writer()
 	log.SetOutput(w)
 	return func() { log.SetOutput(prev) }
+}
+
+// The guest's read of the clips (programme route on a computer): the published
+// family's admission, the public route's answer.
+func TestPublishedPodcastClipsAdmitsABoundGuestAndRefusesTheRest(t *testing.T) {
+	f := newFrontFixture(t)
+	ctx := context.Background()
+	listFeeds(t, f, "https://feeds.example.test/news.xml")
+	if _, _, _, err := recordFeatured(f, ctx, []PodcastEpisodeIn{podcastFixtureEpisode("g1", 900)}); err != nil {
+		t.Fatal(err)
+	}
+	id := PodcastEpisodeID("https://feeds.example.test/news.xml", "g1")
+	seedTranscript(t, f, id, 900, "the harbor reopened after repairs", nil)
+	harbor := f.routes["doc-harbor"]
+	if n, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{{StoryRoute: harbor, EpisodeID: id, Start: 100, End: 140, Quote: "the harbor reopened", Support: 0.9}}); err != nil || n != 1 {
+		t.Fatalf("put: %d %v", n, err)
+	}
+	f.svc.podcastCache.reset()
+	h := NewHandler(f.svc)
+	reader := &vmctl.GuestOwnership{Found: true, UserID: "reader-owner", ComputerID: "computer-reader"}
+	if err := h.ConfigureGuestBinding(fakeGuestLookup{"10.200.1.2": reader}); err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, target, from string, marked bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, nil)
+		req.RemoteAddr = from + ":40000"
+		if marked {
+			req.Header.Set("X-Internal-Caller", "true")
+		}
+		rec := httptest.NewRecorder()
+		h.HandleInternalPublishedPodcastClips(rec, req)
+		return rec
+	}
+	path := PublishedPodcastClipsPath + "?limit=200&route=" + url.QueryEscape(harbor)
+	rec := do(http.MethodGet, path, "10.200.1.2", false)
+	var got PodcastClipsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Clips) != 1 || got.Clips[0].Story.Route != harbor {
+		t.Fatalf("(K1) bound guest: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodGet, path, "10.200.5.5", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("(K2) unbound tap address admitted: %d", rec.Code)
+	}
+	if rec := do(http.MethodGet, path, "203.0.113.7", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("(K2) outside address admitted: %d", rec.Code)
+	}
+	if rec := do(http.MethodGet, path, "127.0.0.1", true); rec.Code != http.StatusOK {
+		t.Fatalf("(K1) host-internal caller refused: %d", rec.Code)
+	}
+	if rec := do(http.MethodPost, path, "10.200.1.2", false); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("(K2) POST = %d", rec.Code)
+	}
+	if rec := do(http.MethodGet, PublishedPodcastClipsPath+"?limit=x", "10.200.1.2", false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("(K3) bad limit = %d", rec.Code)
+	}
+	many := PublishedPodcastClipsPath + "?"
+	for i := 0; i <= podcastClipsMaxRoutes; i++ {
+		many += "route=/r&"
+	}
+	if rec := do(http.MethodGet, many, "10.200.1.2", false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("(K3) too many routes = %d", rec.Code)
+	}
 }

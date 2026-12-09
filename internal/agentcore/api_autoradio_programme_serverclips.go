@@ -8,11 +8,12 @@ package agentcore
 // since. A programme call for candidates that arrive without clips therefore
 // asks the paper once, for all their routes together, and attaches what it
 // finds. It is the shape of askPaper (api_autoradio_paper.go): a public read
-// through the host proxy a guest reaches (cfg.ProxyURL, the route
-// internal/proxy/podcast_clips.go serves with no sign-in), its own deadline, one
-// log line, and never a failed programme.
+// from corpusd (cfg.CorpusdURL, the guest route /internal/platform/published/
+// podcast-clips that the site relay carries; the public /api route is not
+// reachable from a guest on a second site), its own deadline, one log line, and
+// never a failed programme.
 //
-// No new authority: the route is public and read-only, and the guest sends only
+// No new authority: the read is of public data and read-only, and the guest sends only
 // story routes it was already given by the phone.
 
 import (
@@ -98,7 +99,7 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 		routes = capClipRoutes(routes)
 	}
 	start := time.Now()
-	ans, err := askPodcastClips(ctx, strings.TrimSpace(rt.cfg.ProxyURL), routes)
+	ans, err := askPodcastClips(ctx, strings.TrimSpace(rt.cfg.CorpusdURL), routes)
 	if err != nil {
 		log.Printf("autoradio programme: request %s: podcast clips skipped after %d ms: %v", req.RequestID, time.Since(start).Milliseconds(), err)
 		return req
@@ -160,12 +161,12 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 func askPodcastClips(ctx context.Context, base string, routes []string) (platformClipsAnswer, error) {
 	var ans platformClipsAnswer
 	if base == "" {
-		return ans, fmt.Errorf("this computer has no proxy to ask")
+		return ans, fmt.Errorf("this computer has no paper to ask")
 	}
 	ctx, cancel := context.WithTimeout(ctx, autoradioPaperDeadline)
 	defer cancel()
 	q := url.Values{"route": routes, "limit": {fmt.Sprint(programmeClipLimit)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/api/platform/podcast-clips?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/internal/platform/published/podcast-clips?"+q.Encode(), nil)
 	if err != nil {
 		return ans, err
 	}
