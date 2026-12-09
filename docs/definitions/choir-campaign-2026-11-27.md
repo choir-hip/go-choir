@@ -57,7 +57,7 @@ metamission:
     readiness: drafted
     status: working
     depends_on: []
-    note: 'the Autopaper object graph: identity, attribution and trust. Event and story identity in the graph and not per computer, attribution edges, do-say dependability of sources, then entities and claims, nowcast and forecast, the front scored on the same table; the radio desk, the edition and the message kinds learn on it beside. Was "learning and trust". The owner, 2026-12-08: "the autopaper is really to be thought of as secondary to the corpus graph"; "we learn dependability of entities, sources, and claims". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its G5 waits for K7''s N5, the design of the root, written in its depends_on.'
+    note: 'the Autopaper object graph: identity, attribution and trust. Event and story identity in the graph and not per computer, attribution edges, do-say dependability of sources, then entities and claims, nowcast and forecast, the front scored on the same table; the radio desk, the edition and the message kinds learn on it beside. Was "learning and trust". The owner, 2026-12-08: "the autopaper is really to be thought of as secondary to the corpus graph"; "we learn dependability of entities, sources, and claims". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its G5 waits for K7''s N5, the design of the root, written in its depends_on. State 2026-12-09: G7 and G10 slice 1 landed, G1 step 1a landed with the G1 step design, G2a commit 1 is in a lane, G2b, G8 and G9 are not started; the current-state card of its goal file is the record.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
