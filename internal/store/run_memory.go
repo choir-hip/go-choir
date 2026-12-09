@@ -157,9 +157,10 @@ func normalizeRunMemoryEntry(entry types.RunMemoryEntry) (normalizedRunMemory, e
 }
 
 // AppendRunMemoryEntries appends several entries of one run, in order, as one
-// tape write: one acknowledged tape event, durable before it returns. It is
-// the batched form of AppendRunMemoryEntry for a
-// run's opening and carried-over messages; an empty list does nothing.
+// tape write: one acknowledged tape event, durable before it returns, or
+// several in order when the list is over runMemoryEventMaxBytes. It is the
+// batched form of AppendRunMemoryEntry for a run's opening and carried-over
+// messages; an empty list does nothing.
 func (s *Store) AppendRunMemoryEntries(ctx context.Context, entries []types.RunMemoryEntry) ([]types.RunMemoryEntry, error) {
 	if len(entries) == 0 {
 		return nil, nil
@@ -198,7 +199,7 @@ func (s *Store) AppendRunMemoryEntries(ctx context.Context, entries []types.RunM
 // appendRunMemoryTapeLocked numbers and writes entries of one run, holding the
 // run's append lock. Seq and parent come from the run's last entry in the
 // table (every earlier entry is acknowledged, so it is there). All entries go
-// in one tape event, and the call returns only after that event's CAS and
+// in one tape event (or several, by bytes; runMemoryEvents), and the call returns only after that event's CAS and
 // local finalize: an entry the caller was told about is on the tape (owner
 // ruling D8, 2026-11-12; the run-memory window of 2026-10-31 is deleted).
 // Writers of other runs that wait behind the in-flight append share an event
@@ -246,19 +247,87 @@ func (s *Store) appendRunMemoryTapeLocked(ctx context.Context, runID string, ite
 		})
 		out = append(out, entry)
 	}
-	acked, err := runMemoryOps(projs)
+	events, err := runMemoryEvents(projs)
 	if err != nil {
 		return nil, err
 	}
-	if len(acked) > 0 {
-		// Run memory is not telemetry and is not ordered against it: it is the
-		// one exemption from the telemetry append barrier (design 4.3). A
-		// source-scan test allows exactly three WithBarrierExemption callers.
-		if err := s.projectionTape.appendOps(computerevent.WithBarrierExemption(ctx), acked); err != nil {
-			return nil, fmt.Errorf("append projected run memory entry: %w", err)
+	// Run memory is not telemetry and is not ordered against it: it is the
+	// one exemption from the telemetry append barrier (design 4.3). A
+	// source-scan test allows exactly three WithBarrierExemption callers.
+	//
+	// Events go in order, one acknowledged tape event each. A list that fits
+	// the byte budget (nearly every list) is one event, all or none. A longer
+	// one is several, as the old form was one event per entry: if event k is
+	// refused, events before it are durable and the entries of the rest are
+	// not written. The error says how many entries are durable, and the
+	// returned slice holds them.
+	written := 0
+	for _, ev := range events {
+		if err := s.projectionTape.appendOps(computerevent.WithBarrierExemption(ctx), ev.ops); err != nil {
+			return out[:written], fmt.Errorf("append projected run memory entry (%d of %d entries durable): %w", written, len(out), err)
 		}
+		written += ev.entries
 	}
 	return out, nil
+}
+
+// runMemoryEventMaxBytes is the most marshaled entry bytes one tape event of
+// run memory carries. The smallest cap a pinned event meets is the 64 MiB tape
+// record (tapestore.MaxRecordBytes) over the sealed envelope, which is
+// base64 of the ciphertext (4/3 of the compressed plaintext, and image bytes
+// do not compress); 16 MiB leaves that, JSON escaping and the 1 MiB of other
+// writers that may share the event (tape_group_commit.go) well inside it. A
+// variable, not a setting: tests lower it.
+var runMemoryEventMaxBytes = 16 << 20
+
+// runMemoryEvent is the ops of one tape event and how many entries they hold.
+type runMemoryEvent struct {
+	ops     []computerevent.ProjectionOp
+	entries int
+}
+
+// runMemoryEvents cuts entries, in order and greedily, into events of at most
+// runMemoryEventMaxBytes of marshaled entries each, then into ops of at most
+// RunMemoryEntriesMax. An entry that alone is over the budget is its own event
+// and its own single-entry op, as before batching: the host decides on it as
+// it always did. Seq and parent are already set; the cut changes neither.
+func runMemoryEvents(projs []computerevent.RunMemoryEntryProjection) ([]runMemoryEvent, error) {
+	var events []runMemoryEvent
+	start, size := 0, 0
+	flush := func(end int) error {
+		if end == start {
+			return nil
+		}
+		ops, err := runMemoryOps(projs[start:end])
+		if err != nil {
+			return err
+		}
+		events = append(events, runMemoryEvent{ops: ops, entries: end - start})
+		start, size = end, 0
+		return nil
+	}
+	for i := range projs {
+		raw, err := json.Marshal(projs[i])
+		if err != nil {
+			return nil, fmt.Errorf("marshal projected run memory entry: %w", err)
+		}
+		if i > start && size+len(raw) > runMemoryEventMaxBytes {
+			if err := flush(i); err != nil {
+				return nil, err
+			}
+		}
+		size += len(raw)
+		if size > runMemoryEventMaxBytes {
+			// Over the budget by itself: alone in its event.
+			if err := flush(i + 1); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := flush(len(projs)); err != nil {
+		return nil, err
+	}
+	return events, nil
 }
 
 // runMemoryOps is the tape ops of entries written together, in order. One
