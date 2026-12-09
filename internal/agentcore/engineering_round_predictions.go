@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/trust"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -117,6 +118,21 @@ func roundPredictionRecords(cast types.CommitmentRecord, assignment types.Engine
 			ComputerID:  assignment.Binding.ComputerID,
 			SubjectRefs: map[string]string{"assignment": assignment.AssignmentID, "cast": cast.RecordID},
 		})
+		// verify_pass can be decided by management's own Verify and
+		// judge_accepts by where the operation stands after that verdict
+		// (types.RuleDecidedByStatersOwnAct). The host names that emitter
+		// with the guard's own derivation (trust.RecordDesk) of this record,
+		// never from the spec. judge_accepts can also be settled at terminal
+		// by another's outcome: the stamp over-excludes, which is
+		// conservative. A record with no derivable desk is stamped with
+		// nothing and the view counts nothing from it (it skips a record
+		// with no desk). A record written before this stamp existed has no
+		// field and is read as it was: counted.
+		if types.RuleDecidedByStatersOwnAct(rule.Kind) {
+			if emitter := trust.RecordDesk(out[len(out)-1]); emitter != "" {
+				out[len(out)-1].SubjectRefs[types.OutcomeEmitterRef] = emitter
+			}
+		}
 		// A Cast's predictions precede the capsule: never late (R20).
 		stampRulePrecommitStatement(&out[len(out)-1], "cast", since, "")
 	}

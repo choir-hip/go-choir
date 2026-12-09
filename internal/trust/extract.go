@@ -151,6 +151,11 @@ func (x *extractor) exclude(rec types.CommitmentRecord, desk, reason string) {
 	x.out.Excluded = append(x.out.Excluded, Excluded{RecordID: rec.RecordID, Desk: desk, Reason: reason})
 }
 
+// RecordDesk is the desk the view files a record under: the one derivation the
+// guard compares the emitter stamp to, and the one the writer of the
+// stamp must use.
+func RecordDesk(rec types.CommitmentRecord) string { return recordDesk(rec) }
+
 func recordDesk(rec types.CommitmentRecord) string {
 	if d := strings.TrimSpace(rec.Provenance.Desk); d != "" {
 		return d
@@ -262,7 +267,7 @@ func discrepancyY(d types.DiscrepancyClass) (float64, bool) {
 }
 
 func (x *extractor) selfFulfilling(rec types.CommitmentRecord, desk string) bool {
-	if e := strings.TrimSpace(rec.SubjectRefs["outcome_emitter"]); e != "" && e == desk {
+	if e := strings.TrimSpace(rec.SubjectRefs[types.OutcomeEmitterRef]); e != "" && e == desk {
 		return true
 	}
 	return x.in.SelfFulfilling != nil && x.in.SelfFulfilling(rec)

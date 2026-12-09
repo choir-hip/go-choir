@@ -550,3 +550,75 @@ func TestInstallReviewSeatIsReviewerEvidence(t *testing.T) {
 		t.Fatalf("reviewer rows %+v", v.Rows)
 	}
 }
+
+// G10 slice 2: the guard's field. A stamp naming another desk drops nothing,
+// and a record with no stamp (every record written before the host wrote
+// one) counts as it always did.
+func TestOutcomeEmitterGuardOnPrecommits(t *testing.T) {
+	mk := func(refs map[string]string) []types.CommitmentRecord {
+		pre := types.CommitmentRecord{
+			RecordID: "pc1", Kind: types.CommitmentKindPrecommit, SubjectRefs: refs,
+			Provenance: types.CommitmentProvenance{AgentID: "management:a1", Desk: "management", ModelID: "m", CommittedAt: ts(0)},
+			Precommit:  &types.CommitmentPrecommit{Question: "verify passes", Distribution: map[string]float64{"yes": 0.9, "no": 0.1}, ImpactClass: types.ImpactI4},
+		}
+		res := types.CommitmentRecord{
+			RecordID: "pc1:resolve", Kind: types.CommitmentKindResolve, ParentID: "pc1",
+			Provenance: types.CommitmentProvenance{AgentID: "system:rule", CommittedAt: ts(time.Hour)},
+			Resolve:    &types.CommitmentResolve{Verdict: "yes"},
+		}
+		return []types.CommitmentRecord{pre, res}
+	}
+	cases := map[string]struct {
+		refs  map[string]string
+		count bool
+	}{
+		"no field, as before":      {refs: nil, count: true},
+		"another actor's outcome":  {refs: map[string]string{types.OutcomeEmitterRef: "engineering"}, count: true},
+		"its own outcome":          {refs: map[string]string{types.OutcomeEmitterRef: "management"}, count: false},
+		"blank field, as no field": {refs: map[string]string{types.OutcomeEmitterRef: "  "}, count: true},
+	}
+	for name, tc := range cases {
+		v := Derive(Inputs{Records: mk(tc.refs)}, baseParams())
+		_, ok := row(v, SubjectAgent, "management", ActionClass{Grant: "desk.request", Impact: types.ImpactI4})
+		if ok != tc.count {
+			t.Errorf("%s: counted=%v want %v (rows %+v excluded %+v)", name, ok, tc.count, v.Rows, v.Excluded)
+		}
+	}
+}
+
+// Review G1: the guard names the desk of the record with recordDesk
+// (Provenance.Desk first, then the agent id), exported as RecordDesk. A stamp
+// is compared to that, whichever form the record carries.
+func TestOutcomeEmitterIsComparedToTheRecordsDesk(t *testing.T) {
+	mk := func(desk, agent, emitter string) []types.CommitmentRecord {
+		pre := types.CommitmentRecord{
+			RecordID: "pc1", Kind: types.CommitmentKindPrecommit, SubjectRefs: map[string]string{types.OutcomeEmitterRef: emitter},
+			Provenance: types.CommitmentProvenance{AgentID: agent, Desk: desk, ModelID: "m", CommittedAt: ts(0)},
+			Precommit:  &types.CommitmentPrecommit{Question: "verify passes", Distribution: map[string]float64{"yes": 0.9, "no": 0.1}, ImpactClass: types.ImpactI4},
+		}
+		res := types.CommitmentRecord{
+			RecordID: "pc1:resolve", Kind: types.CommitmentKindResolve, ParentID: "pc1",
+			Provenance: types.CommitmentProvenance{AgentID: "system:rule", CommittedAt: ts(time.Hour)},
+			Resolve:    &types.CommitmentResolve{Verdict: "yes"},
+		}
+		return []types.CommitmentRecord{pre, res}
+	}
+	if got := RecordDesk(mk("management", "ops:z", "")[0]); got != "management" {
+		t.Fatalf("RecordDesk = %q", got)
+	}
+	// Desk and agent id differ: the guard fires on the Desk form.
+	v := Derive(Inputs{Records: mk("management", "ops:z", "management")}, baseParams())
+	if len(v.Rows) != 0 || len(v.Excluded) == 0 || v.Excluded[0].Reason != ExcludedSelfFulfilling {
+		t.Fatalf("desk form: rows %+v excluded %+v", v.Rows, v.Excluded)
+	}
+	// A stamp in the agent-id form does not match when a Desk is carried.
+	v = Derive(Inputs{Records: mk("management", "ops:z", "ops")}, baseParams())
+	if len(v.Rows) == 0 {
+		t.Fatalf("a stamp naming the agent-id desk dropped a record whose desk is management: %+v", v.Excluded)
+	}
+	// No Desk: the agent id's desk.
+	v = Derive(Inputs{Records: mk("", "management:a1", "management")}, baseParams())
+	if len(v.Rows) != 0 || v.Excluded[0].Reason != ExcludedSelfFulfilling {
+		t.Fatalf("agent-id form: rows %+v excluded %+v", v.Rows, v.Excluded)
+	}
+}

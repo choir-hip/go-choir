@@ -118,9 +118,9 @@ var rows = []row{
 		Carrier:  []string{"internal/agentcore.roundPredictionRecords"},
 		Forecast: precDist, Named: precRes,
 		SettlerClass: senderClass, Settler: "internal/types.SettleRuleOnVerify",
-		Note: "settled by management's own Verify and by where the operation stands after management's verdict (rlm_reduce.go); the outcome_emitter guard has no writer",
-		Probes: []probe{{What: "the self-settlement guard is read in internal/trust and written nowhere", Needle: "outcome_emitter", Under: "internal",
-			Files: []string{"internal/trust/evidence.go", "internal/trust/extract.go"}}},
+		Note: "settled by management's own Verify and by where the operation stands after management's verdict (rlm_reduce.go); the host stamps outcome_emitter on both records (roundPredictionRecords), so the trust view drops them as self_fulfilling; they are not yet read by the view at all",
+		Probes: []probe{{What: "the self-settlement guard's field is named once (types.OutcomeEmitterRef) and a doc comment in internal/trust", Needle: "outcome_emitter", Under: "internal",
+			Files: []string{"internal/trust/evidence.go", "internal/types/commitment_rules.go"}}},
 	},
 	{
 		ID: "F05", Name: "Ask",

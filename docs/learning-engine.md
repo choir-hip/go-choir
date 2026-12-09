@@ -338,10 +338,15 @@ document where the forecaster settles; it is not code and is not counted.
 | Waiting on a script nothing schedules | (11) a Cast's hypotheses, by an independent scorer, and (12) a final research Report's `p_complete`, a self-score by construction (`inbox_records.go:416-422`). Both settle only through `POST /api/calibration/settlements`. The only caller found is `scripts/icrl_calibration.py settle --write`; no timer, job or nix unit names it |
 | Settled by a resolver it names, how often not read | (14) (`rlm_reduce.go:1252-1260`, `:1551`) |
 
-The guard that should catch self-settlement reads a field with no writer. It
-reads `SubjectRefs["outcome_emitter"]` and a `SelfFulfilling` hook
-(`internal/trust/extract.go:264-269`); nothing outside `internal/trust` sets
-either.
+The guard that catches self-settlement reads `SubjectRefs["outcome_emitter"]`
+(`types.OutcomeEmitterRef`) and a `SelfFulfilling` hook
+(`internal/trust/extract.go`, `selfFulfilling`). One writer exists since
+2026-12-09: `roundPredictionRecords` stamps the Cast sender's desk on
+`verify_pass` and `judge_accepts`. Nothing sets the hook, and no other record
+kind is stamped (engineering's own claims, Casts whose outcome is the sender's
+act and `/api/precommit` self-settlements are not). The trust view's inputs
+(`trustInputs`) read no precommit record, so today the guard is a dormant
+fence: it bites on the day rule precommits are fed to the view.
 
 **Outcome.** The trust view reads three kinds of evidence, not accuracy only
 (section 9.1, Trust). The other two outcome questions (section 10) never
@@ -442,8 +447,8 @@ From the audit of 2026-12-08:
   held (section 9.1 and evidence file).
 - Still true: Ask, Escalate, Feed, Decline, lease requests and the install
   review are never scored; `verify_pass`, Cast hypotheses and the claims API
-  can settle by the party; the self-settlement guard reads a field with no
-  writer; the gate enforces only on installed app desks; a replayed skip stays
+  can settle by the party; the self-settlement guard's field is written for `verify_pass` and
+  `judge_accepts` only, and no precommit reaches the view; the gate enforces only on installed app desks; a replayed skip stays
   false; nothing calls the take outcome.
 
 ## 10. The outcome stroke has three questions

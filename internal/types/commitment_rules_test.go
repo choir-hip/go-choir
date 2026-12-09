@@ -261,3 +261,16 @@ func TestRulePrecommitSayDo(t *testing.T) {
 	}
 	approx("tests_pass brier", tp.Brier, (0.01+0.36)/2)
 }
+
+// G10 slice 2 (review G3): the kinds the stater's own Verify can decide are
+// one list, beside the settler. A kind SettleRuleOnVerify settles on a passing
+// Verify of an operation awaiting approval must be in it, and no other.
+func TestRuleSelfDecidedKindsAreTheOnesTheVerifySettles(t *testing.T) {
+	obs := EngineeringVerifyObservation{Decision: "pass", OperationState: "awaiting_approval", BundleDigest: "sha256:x", OperationID: "op"}
+	for _, kind := range PrecommitRuleKinds {
+		_, settled := SettleRuleOnVerify(PrecommitRule{Kind: kind}, obs)
+		if settled != RuleDecidedByStatersOwnAct(kind) {
+			t.Errorf("%s: SettleRuleOnVerify settles it=%v, RuleDecidedByStatersOwnAct=%v: keep them one list", kind, settled, RuleDecidedByStatersOwnAct(kind))
+		}
+	}
+}

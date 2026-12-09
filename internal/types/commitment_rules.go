@@ -536,6 +536,13 @@ func ClockRule(k PrecommitRuleKind) bool {
 	return k == PrecommitRuleFreezeWithin || k.clock()
 }
 
+// OutcomeEmitterRef is the SubjectRefs key naming the desk whose own later
+// act can decide the record's outcome. Only host code writes it, with the
+// desk the trust view itself names for the record (trust.RecordDesk); the
+// view excludes a record whose emitter is the desk judged (trust
+// selfFulfilling), so an actor's own outcome never settles its own forecast.
+const OutcomeEmitterRef = "outcome_emitter"
+
 // Calibration experiment E1 (docs/design/calibration-experiment-e1-2026-11-04.md):
 // a restatement is a second statement of a claim already stated, recorded
 // as its own rule precommit (stage p1) that names the first (p0) and is
@@ -692,6 +699,18 @@ func SettleRuleOnFreeze(rule PrecommitRule, obs EngineeringFreezeObservation) (R
 		return retiredRuleSettlement(rule), true
 	}
 	return RuleSettlement{}, false
+}
+
+// RuleDecidedByStatersOwnAct reports whether a rule kind's outcome can be
+// decided by the stating desk's own later act: management's Verify decides
+// verify_pass, and judge_accepts is settled from where the operation stands
+// after that verdict (SettleRuleOnVerify). The trust view's self-settlement
+// guard is stamped for exactly these kinds. judge_accepts can also be settled
+// at terminal by another's outcome, so the stamp over-excludes: conservative.
+// TestRuleSelfDecidedKindsAreTheOnesTheVerifySettles keeps this one list with
+// the settler.
+func RuleDecidedByStatersOwnAct(kind PrecommitRuleKind) bool {
+	return kind == PrecommitRuleVerifyPass || kind == PrecommitRuleJudgeAccepts
 }
 
 // SettleRuleOnVerify decides verify_pass from management's Verify, and

@@ -12,6 +12,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
 	"github.com/yusefmosiah/go-choir/internal/selfdev"
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/trust"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
@@ -325,5 +326,201 @@ func TestCalibrationClaimsListStatedAgainstActual(t *testing.T) {
 	h.HandleCalibrationClaims(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("another computer's id: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// G10 slice 2: the self-settlement guard's writer. Management states
+// verify_pass and judge_accepts, and management's own Verify settles them
+// (types.SettleRuleOnVerify): an outcome the sender emits itself. The host
+// stamps SubjectRefs["outcome_emitter"] on exactly those two records, from
+// the Cast's own provenance, so the trust view's guard (trust.selfFulfilling)
+// has something to read.
+func guardTestCast(spec string) types.CommitmentRecord {
+	return types.CommitmentRecord{
+		RecordID:   "cast-g10",
+		Directive:  &types.CommitmentDirective{Body: spec},
+		Provenance: types.CommitmentProvenance{AgentID: "management:run-1", CommittedAt: "2026-12-01T10:00:00Z"},
+	}
+}
+
+func guardTestRecords(t *testing.T, spec string) map[types.PrecommitRuleKind]types.CommitmentRecord {
+	t.Helper()
+	recs, err := roundPredictionRecords(guardTestCast(spec), types.EngineeringAssignment{AssignmentID: "a-g10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[types.PrecommitRuleKind]types.CommitmentRecord{}
+	for _, r := range recs {
+		out[r.Precommit.Rule.Kind] = r
+	}
+	return out
+}
+
+// Fails before the change: no record carries the stamp. Fails if the stamp
+// is too wide: the host-settled records (freeze_minutes, owner_approves) are
+// outcomes another actor decides and must stay in the view.
+func TestRoundPredictionStampsTheEmitterOnlyOnItsOwnOutcomes(t *testing.T) {
+	recs := guardTestRecords(t, `{"predictions":`+testRoundPredictions+`}`)
+	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts} {
+		rec, ok := recs[kind]
+		if !ok {
+			t.Fatalf("no %s record", kind)
+		}
+		if got := rec.SubjectRefs[types.OutcomeEmitterRef]; got != "management" {
+			t.Fatalf("%s: outcome_emitter %q, want management (refs %v)", kind, got, rec.SubjectRefs)
+		}
+	}
+	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleFreezeMinutes, types.PrecommitRuleOwnerApproves, types.PrecommitRuleApprovalMinutes} {
+		rec, ok := recs[kind]
+		if !ok {
+			t.Fatalf("no %s record", kind)
+		}
+		if got, has := rec.SubjectRefs[types.OutcomeEmitterRef]; has {
+			t.Fatalf("%s: stamped %q on an outcome another actor decides", kind, got)
+		}
+	}
+}
+
+// The stamp is host code from the Cast's provenance: a predictions block
+// that tries to carry its own refs is refused by the strict decode, and a
+// Cast from a system agent (no desk) gets no stamp rather than a guessed one.
+func TestRoundPredictionEmitterIsNotTheActorsToSet(t *testing.T) {
+	spec := `{"predictions":` + strings.TrimSuffix(testRoundPredictions, "}") + `, "subject_refs": {"outcome_emitter": "texture"}}}`
+	if _, err := roundPredictionRecords(guardTestCast(spec), types.EngineeringAssignment{AssignmentID: "a-g10"}); err == nil {
+		t.Fatal("a predictions block carrying its own subject_refs was accepted")
+	}
+	cast := guardTestCast(`{"predictions":` + testRoundPredictions + `}`)
+	cast.Provenance.AgentID = "system:host"
+	recs, err := roundPredictionRecords(cast, types.EngineeringAssignment{AssignmentID: "a-g10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if _, has := r.SubjectRefs[types.OutcomeEmitterRef]; has {
+			t.Fatalf("%s: a system Cast produced a stamp %v", r.Precommit.Rule.Kind, r.SubjectRefs)
+		}
+	}
+}
+
+// The test the station asks for: derive the round's records exactly as the
+// runtime does, settle them as the runtime does (a system:rule resolve), and
+// run the trust view. The verify_pass and judge_accepts Items must not reach
+// it (excluded self_fulfilling); a freeze_minutes Item, decided by the clock,
+// still does.
+func TestVerifyPassItemNeverReachesTheTrustView(t *testing.T) {
+	recs := guardTestRecords(t, `{"predictions":`+testRoundPredictions+`}`)
+	resolve := func(rec types.CommitmentRecord) types.CommitmentRecord {
+		return types.CommitmentRecord{
+			RecordID: types.RuleResolveRecordID(rec.RecordID), Kind: types.CommitmentKindResolve, ParentID: rec.RecordID,
+			Provenance: types.CommitmentProvenance{AgentID: "system:rule", CommittedAt: "2026-12-01T11:00:00Z"},
+			Resolve:    &types.CommitmentResolve{Verdict: types.PrecommitAnswerYes},
+		}
+	}
+	var in trust.Inputs
+	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts, types.PrecommitRuleFreezeMinutes} {
+		in.Records = append(in.Records, recs[kind], resolve(recs[kind]))
+	}
+	p := trust.DefaultParams()
+	p.Now = time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	view := trust.Derive(in, p)
+	self := map[string]bool{}
+	for _, e := range view.Excluded {
+		if e.Reason == trust.ExcludedSelfFulfilling {
+			self[e.RecordID] = true
+		}
+	}
+	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts} {
+		if !self[recs[kind].RecordID] {
+			t.Fatalf("%s was not excluded as self_fulfilling: excluded %+v rows %+v", kind, view.Excluded, view.Rows)
+		}
+	}
+	if self[recs[types.PrecommitRuleFreezeMinutes].RecordID] {
+		t.Fatal("freeze_minutes, decided by the clock, was excluded as self_fulfilling")
+	}
+	counted := 0
+	for _, r := range view.Rows {
+		counted += r.Evidence[trust.E1]
+	}
+	if counted != 1 {
+		t.Fatalf("E1 evidence %v, want exactly the freeze_minutes Item: rows %+v", counted, view.Rows)
+	}
+}
+
+// G1: the writer and the guard name the desk with one function
+// (trust.RecordDesk, the guard's own derivation applied to the record the
+// writer built). A self-decided record with no derivable desk is stamped
+// with nothing and the view counts nothing from it (it skips a record with no
+// desk), so it is never a counted self-decided record.
+func TestRoundPredictionEmitterIsTheGuardsOwnDeskOfTheRecord(t *testing.T) {
+	recs := guardTestRecords(t, `{"predictions":`+testRoundPredictions+`}`)
+	for kind, rec := range recs {
+		want := ""
+		if types.RuleDecidedByStatersOwnAct(kind) {
+			want = trust.RecordDesk(rec)
+		}
+		if got := rec.SubjectRefs[types.OutcomeEmitterRef]; got != want {
+			t.Fatalf("%s: stamp %q, the guard's desk of the record %q", kind, got, want)
+		}
+	}
+}
+
+func TestSelfDecidedRoundRecordWithNoDeskCountsForNothing(t *testing.T) {
+	for _, agent := range []string{"system:host", "", "  "} {
+		cast := guardTestCast(`{"predictions":` + testRoundPredictions + `}`)
+		cast.Provenance.AgentID = agent
+		cast.Provenance.Desk = "management" // the Cast's desk is not the derived record's: the guard reads the record
+		recs, err := roundPredictionRecords(cast, types.EngineeringAssignment{AssignmentID: "a-g10"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in trust.Inputs
+		for _, r := range recs {
+			if trust.RecordDesk(r) != "" {
+				t.Fatalf("agent %q: record %s has a desk %q", agent, r.RecordID, trust.RecordDesk(r))
+			}
+			in.Records = append(in.Records, r, types.CommitmentRecord{
+				RecordID: types.RuleResolveRecordID(r.RecordID), Kind: types.CommitmentKindResolve, ParentID: r.RecordID,
+				Provenance: types.CommitmentProvenance{AgentID: "system:rule", CommittedAt: "2026-12-01T11:00:00Z"},
+				Resolve:    &types.CommitmentResolve{Verdict: types.PrecommitAnswerYes},
+			})
+		}
+		p := trust.DefaultParams()
+		p.Now = time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+		if v := trust.Derive(in, p); len(v.Rows) != 0 {
+			t.Fatalf("agent %q: a record with no desk moved a posterior: %+v", agent, v.Rows)
+		}
+	}
+}
+
+// G2: the Cast's provenance reaches roundPredictionRecords host-set. The Cast
+// record is built by commitmentRecordForIntent (inboxRecordForIntent calls it,
+// engineering_assignment_runtime.go, the Cast plan): AgentID is
+// scope.FromAgentID (rlm_reduce.go, the record literal) and Desk is stamped by
+// stampRequestRecord from scope.DeskAgentID. A StagedIntent has no provenance
+// field, and ParseRequestFields refuses agent_id, desk and provenance keys in
+// a cell's request fields (types/request_record.go cellForbiddenRequestKeys).
+func TestCastProvenanceIsTheHostsNotTheCallers(t *testing.T) {
+	scope := ReductionScope{FromAgentID: "texture:doc-1", DeskAgentID: "texture:doc-1", RunID: "run-7", CellID: "cell-7", ModelID: "p/m", OwnerID: "o"}
+	body := `{"agent_id":"management:forged","desk":"management","provenance":{"agent_id":"management:forged"},"predictions":` + testRoundPredictions + `}`
+	in := yaegikernel.StagedIntent{Kind: yaegikernel.IntentCast, LocalID: "t1", ToDesk: "engineering", Objective: "x", Statement: body, Req: testRequest()}
+	rec := commitmentRecordForIntent(scope, in)
+	if rec.Provenance.AgentID != "texture:doc-1" || strings.Contains(rec.Provenance.Desk, "management") {
+		t.Fatalf("a caller's agent id or desk reached provenance: %+v", rec.Provenance)
+	}
+	rec.Directive = &types.CommitmentDirective{Body: body}
+	recs, err := roundPredictionRecords(rec, types.EngineeringAssignment{AssignmentID: "a"})
+	if err != nil {
+		// the strict decode refuses unknown keys outside predictions only if present there
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if got := r.SubjectRefs[types.OutcomeEmitterRef]; got != "" && got != "texture" {
+			t.Fatalf("%s: emitter %q came from the caller's body", r.Precommit.Rule.Kind, got)
+		}
+	}
+	for _, key := range []string{"agent_id", "desk", "provenance"} {
+		if _, err := types.ParseRequestFields(`{"p_success":0.5,"weight":0.5,"settlement":"recipient","` + key + `":"management"}`); err == nil {
+			t.Fatalf("a cell's request fields carrying %q were accepted", key)
+		}
 	}
 }
