@@ -21,7 +21,9 @@ package podcastworker
 //	    one twice, or loses the in-flight marker of the others;
 //	T8. one engine's second submit sweeps the files of a job still in flight;
 //	T9. real tstt JSON (a fixture) does not go through the decode side, the
-//	    feeds side's parse and the matcher to a clip.
+//	    feeds side's parse and the matcher to a clip;
+//	T10. an engine built with no HTTP client, used by several episodes at once
+//	    (the production feeds process), races on building the client.
 
 import (
 	"context"
@@ -29,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -556,5 +559,31 @@ func TestT9_RealTSTTJSONGoesThroughTheSpoolAndTheMatcherToAClip(t *testing.T) {
 	c := b.puts[0][0]
 	if c.StoryRoute != "/pub/texture/aoc" || c.EpisodeID != "ep-1" || c.End-c.Start < 20 || !strings.Contains(strings.ToLower(c.Quote), "senate") {
 		t.Fatalf("T9: clip %+v", c)
+	}
+}
+
+// T10: cmd/podcast-feeds builds the engine with no HTTP client and Serve calls
+// it from Concurrency goroutines; the lazily built client must be built once.
+// Fails under -race (and by returning different clients) before the fix.
+func TestT10_AnEngineWithNoHTTPClientBuildsOneClientForConcurrentEpisodes(t *testing.T) {
+	e := &SpoolEngine{}
+	const n = 16
+	got := make([]*http.Client, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			got[i] = e.client()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i := 1; i < n; i++ {
+		if got[i] == nil || got[i] != got[0] {
+			t.Fatalf("goroutine %d got client %p, goroutine 0 got %p: the client was built more than once", i, got[i], got[0])
+		}
 	}
 }

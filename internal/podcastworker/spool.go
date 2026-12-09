@@ -418,6 +418,8 @@ func writeFileAtomic(path string, data []byte) error {
 type SpoolEngine struct {
 	Dir  SpoolDirs
 	HTTP *http.Client
+	// clientOnce guards the lazy build of HTTP.
+	clientOnce sync.Once
 	// Label is the engine's name for the transcript's record.
 	Label string
 	// MaxMinutes limits the audio transcribed from the start of an episode.
@@ -452,10 +454,14 @@ func (e *SpoolEngine) Engine() string {
 	return DefaultEngineLabel
 }
 
+// client builds the guarded client once: Serve calls the engine from several
+// goroutines, and cmd/podcast-feeds leaves HTTP nil.
 func (e *SpoolEngine) client() *http.Client {
-	if e.HTTP == nil {
-		e.HTTP = SafeClient(30 * time.Minute)
-	}
+	e.clientOnce.Do(func() {
+		if e.HTTP == nil {
+			e.HTTP = SafeClient(30 * time.Minute)
+		}
+	})
 	return e.HTTP
 }
 
