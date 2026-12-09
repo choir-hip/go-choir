@@ -668,6 +668,14 @@ func (h *Handler) authorizeAPIKeyScope(w http.ResponseWriter, r *http.Request, a
 	if hasAPIKeyScope(authResult.Scopes, auth.PodcastOperatorScope) && podcastKeyRoute(r) {
 		return true
 	}
+	// BV2: the builder queue's two scopes, each passing only its own exact
+	// table. A key that holds neither is decided exactly as above.
+	if hasAPIKeyScope(authResult.Scopes, auth.JobsScope) && jobsSubmitterKeyRoute(r) {
+		return true
+	}
+	if hasAPIKeyScope(authResult.Scopes, auth.BuilderScope) && jobsBuilderKeyRoute(r) {
+		return true
+	}
 	writeJSON(w, http.StatusForbidden, errorResponse{Error: "missing required scope: " + requiredScope})
 	return false
 }
@@ -1172,6 +1180,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case isPodcastOperatorPath(path):
 		h.HandlePlatformOperatorPodcasts(w, r)
+		return
+	case isJobsOperatorPath(path):
+		h.HandlePlatformOperatorJobs(w, r)
 		return
 	case path == platformOperatorYankPath:
 		h.HandlePlatformOperatorYank(w, r)

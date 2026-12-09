@@ -1721,6 +1721,12 @@ var validScopes = map[string]bool{
 	// operator routes and the transcript read, nothing else (proxy
 	// podcastKeyRoute). A literal so cmd/choir's registry test can read it.
 	"operator:podcasts": true,
+	// JobsScope and BuilderScope are the builder queue's two keys
+	// (docs/design/builder-service-vm-2026-12-08.md): submitters, and the
+	// runner. Literals so cmd/choir's registry test can read them. The
+	// proxy admits each on its own exact route table.
+	"service:jobs":    true,
+	"service:builder": true,
 	// OwnerActsScope lets a key perform owner acts (arm, approve, restore,
 	// rematerialize, bootstrap-chain). Only the owner's signed-in session may
 	// grant it; no key, `admin` included, can mint or delegate it.
@@ -1735,6 +1741,21 @@ const OwnerActsScope = "owner:acts"
 // (docs/design/service-vm-worker-slice-2026-12-07.md section 6.4). It is
 // delegable like any data scope; the proxy admits it on a fixed route table only.
 const PodcastOperatorScope = "operator:podcasts"
+
+// JobsScope is the submitters' key scope: submit, list, result and cancel of
+// builder jobs. BuilderScope is the runner's: claim, heartbeat and result.
+// BuilderScope is granted only by naming it (explicitOnlyScopes): a key made
+// by omission never holds the power to claim jobs and post their results.
+const (
+	JobsScope    = "service:jobs"
+	BuilderScope = "service:builder"
+)
+
+// explicitOnlyScopes are accepted but left out of every default set.
+var explicitOnlyScopes = map[string]bool{BuilderScope: true}
+
+// ValidScope reports whether the auth service accepts the scope string.
+func ValidScope(s string) bool { return validScopes[s] }
 
 // retiredScopeSelfDevPropose is accepted but never granted by default.
 const retiredScopeSelfDevPropose = "computer:self_development:propose"
@@ -1761,7 +1782,7 @@ func DelegableScopes() []string {
 func registryScopes(delegable bool) []string {
 	out := make([]string, 0, len(validScopes))
 	for s := range validScopes {
-		if s != retiredScopeSelfDevPropose && !(delegable && sessionOnlyScopes[s]) {
+		if s != retiredScopeSelfDevPropose && !explicitOnlyScopes[s] && !(delegable && sessionOnlyScopes[s]) {
 			out = append(out, s)
 		}
 	}
@@ -1782,7 +1803,7 @@ func defaultKeyScopes(callerKey *APIKey) []string {
 	}
 	out := make([]string, 0, len(from))
 	for _, s := range from {
-		if !sessionOnlyScopes[s] && s != retiredScopeSelfDevPropose && validScopes[s] && !apiKeyHasScope(out, s) {
+		if !sessionOnlyScopes[s] && !explicitOnlyScopes[s] && s != retiredScopeSelfDevPropose && validScopes[s] && !apiKeyHasScope(out, s) {
 			out = append(out, s)
 		}
 	}

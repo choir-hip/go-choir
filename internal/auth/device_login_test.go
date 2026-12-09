@@ -77,7 +77,8 @@ func scopesOf(t *testing.T, v any) []string {
 	return out
 }
 
-// S2: AllScopes is validScopes minus the retired scope, sorted.
+// S2: AllScopes is validScopes minus the retired scope and the scopes granted
+// only by name (BV2's service:builder), sorted.
 func TestAllScopesIsTheRegistryMinusRetired(t *testing.T) {
 	all := AllScopes()
 	if !sort.StringsAreSorted(all) {
@@ -85,7 +86,7 @@ func TestAllScopesIsTheRegistryMinusRetired(t *testing.T) {
 	}
 	want := 0
 	for s := range validScopes {
-		if s != retiredScopeSelfDevPropose {
+		if s != retiredScopeSelfDevPropose && !explicitOnlyScopes[s] {
 			want++
 		}
 	}
