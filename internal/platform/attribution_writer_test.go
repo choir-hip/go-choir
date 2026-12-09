@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,7 +56,9 @@ import (
 //     are missed). TestPurgeRemovesOneOwnersAttributionRows.
 //  D6 No retention or sweep reaches the rows: search_leads prune leaves them,
 //     and no non-test platform code deletes og_objects or og_edges outside the
-//     named stores (one sweep deletes by kind).
+//     named stores, except attribution_rollback.go, whose every delete text must
+//     be an element of AttributionRollbackSQL and which declares no function
+//     (one sweep deletes by kind; a planted extra DELETE in the exempt file).
 //     TestNoRetentionDeletesAttributionRows.
 //  D7 The documented rollback statements remove only the two edge kinds and the
 //     two object kinds (widen the WHERE). TestRollbackStatementsRemoveOnlyAttributionRows.
@@ -421,7 +427,12 @@ func TestNoRetentionDeletesAttributionRows(t *testing.T) {
 	if after := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(after, "\n") != strings.Join(before, "\n") {
 		t.Fatal("a sweep changed the rows")
 	}
-	// No platform code outside the stores deletes graph rows.
+	// No platform code outside the stores deletes graph rows. One file is
+	// exempt in exactly one sense: attribution_rollback.go holds the manual
+	// rollback statements, so every `DELETE FROM og_` text in it must be an
+	// element of AttributionRollbackSQL, and it may declare only consts and vars
+	// (no function that could run them). Any other file stays refused; a
+	// planted extra DELETE in the exempt file turns this red.
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") || f == "objectgraph_store.go" || f == "retrieval_schema.go" {
@@ -431,10 +442,45 @@ func TestNoRetentionDeletesAttributionRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if f == "attribution_rollback.go" {
+			assertOnlyTheRollbackStatements(t, f, raw)
+			continue
+		}
 		if strings.Contains(string(raw), "DELETE FROM og_objects") || strings.Contains(string(raw), "DELETE FROM og_edges") {
 			t.Errorf("%s deletes graph rows: a retention path may reach the attribution rows", f)
 		}
 	}
+}
+
+func assertOnlyTheRollbackStatements(t *testing.T, name string, raw []byte) {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), name, raw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range file.Decls {
+		if g, ok := d.(*ast.GenDecl); !ok || (g.Tok != token.VAR && g.Tok != token.CONST) {
+			t.Errorf("%s declares something other than a const or var: it may only hold the statements, not run them", name)
+		}
+	}
+	allowed := map[string]bool{}
+	for _, stmt := range AttributionRollbackSQL {
+		allowed[stmt] = true
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		text, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "DELETE FROM og_") && !allowed[text] {
+			t.Errorf("%s holds a delete that is not an element of AttributionRollbackSQL: %q", name, text)
+		}
+		return true
+	})
 }
 
 func TestRollbackStatementsRemoveOnlyAttributionRows(t *testing.T) {

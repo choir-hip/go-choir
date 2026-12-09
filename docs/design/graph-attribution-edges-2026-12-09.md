@@ -175,7 +175,7 @@ function; **G3's re-fetch audit reads these rows** as the claim it audits. The o
 method `DeleteEdgesFrom(ctx, ownerID string, fromIDs []string, kinds []EdgeKind) (int64, error)`: `DELETE FROM og_edges WHERE from_id IN (...) AND kind IN
 (...)`, chunks of 500, each committing alone (a retry is safe). `og_edges` has no owner column, so every from id must carry `ownerID` in its canonical id; one that does not, or is malformed, refuses the whole call before any delete. Purge lists the owner's `choir.attribution` objects, reads each `capture_id`, deletes the two edge kinds from those ids
 (which reaches orphan rows), then deletes the resolution and node objects; counts go in `AccountPurgeCounts`; `RemainingByKind` shows none.
-**Retention:** no time-based delete reaches corpus `og_objects` (`grep DELETE FROM og_objects`, `internal/platform`: none; the guest store's
+**Retention:** no time-based delete reaches corpus `og_objects` (`grep DELETE FROM og_objects`, `internal/platform`: none except the manual rollback statements in `internal/platform/attribution_rollback.go`, a file of consts and vars that nothing runs, pinned by `TestNoRetentionDeletesAttributionRows`; the guest store's
 `store/object_retire.go:205` is another store: INFERENCE). A test writes the rows with an old `created_at`, runs every retention and sweep entry
 the host has (`artifact_gc`, `search_leads` prune, `pruneSnapshotRoots`) and expects all present. Not exempt from purge.
 
