@@ -425,8 +425,20 @@ func TestNoRetentionDeletesAttributionRows(t *testing.T) {
 	if len(before) != 5 {
 		t.Fatalf("%d rows written", len(before))
 	}
-	if _, err := svc.store.PruneSearchLeads(ctx, time.Second, 1000); err != nil && !strings.Contains(err.Error(), "not ready") {
-		t.Fatal(err)
+	// The sweep must really run: make the table ready, give it an old row to
+	// delete, require the prune to succeed and to remove exactly that row.
+	if err := svc.store.ensureSearchLeads(ctx); err != nil {
+		t.Fatalf("the search_leads table could not be made ready: %v", err)
+	}
+	if _, err := svc.store.corpus().ExecContext(ctx, `INSERT INTO search_leads (owner_id, computer_id, url_key, url, first_returned_at, last_returned_at) VALUES ('owner-a', 'computer-a', 'old-lead', 'https://example.com/old-lead', ?, ?)`, old, old); err != nil {
+		t.Fatalf("insert an old search lead: %v", err)
+	}
+	pruned, err := svc.store.PruneSearchLeads(ctx, time.Second, 1000)
+	if err != nil {
+		t.Fatalf("the prune did not run: %v", err)
+	}
+	if pruned != 1 || attrCount(t, svc, `SELECT COUNT(*) FROM search_leads WHERE url_key = 'old-lead'`) != 0 {
+		t.Fatalf("the prune removed %d rows and the old lead is still there: it did not demonstrably run", pruned)
 	}
 	if after := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(after, "\n") != strings.Join(before, "\n") {
 		t.Fatal("a sweep changed the rows")
@@ -455,13 +467,23 @@ func TestOnlyTheStoreAndTheRollbackFileHoldGraphDeleteText(t *testing.T) {
 	if len(files) < 50 {
 		t.Fatalf("the scan found %d files: it would check nothing", len(files))
 	}
+	storeMatches, rollbackMatches := 0, 0
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "objectgraph_store.go" {
+		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// Positive control: the pattern must match where the text is known to be,
+		// so a broken pattern cannot make the scan vacuous.
+		switch f {
+		case "objectgraph_store.go":
+			storeMatches = len(graphDeleteText.FindAll(raw, -1))
+			continue
+		case "attribution_rollback.go":
+			rollbackMatches = len(graphDeleteText.FindAll(raw, -1))
 		}
 		if f == "attribution_rollback.go" {
 			assertOnlyTheRollbackStatements(t, f, raw)
@@ -470,6 +492,9 @@ func TestOnlyTheStoreAndTheRollbackFileHoldGraphDeleteText(t *testing.T) {
 		if graphDeleteText.Match(raw) {
 			t.Errorf("%s holds a statement that deletes graph rows: a retention path may reach the attribution rows", f)
 		}
+	}
+	if storeMatches < 2 || rollbackMatches != 2 {
+		t.Fatalf("positive control: the pattern matched %d times in objectgraph_store.go (want at least 2) and %d in attribution_rollback.go (want 2): the scan would be vacuous", storeMatches, rollbackMatches)
 	}
 }
 
