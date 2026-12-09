@@ -12,7 +12,8 @@
 # handshake at all, and the seam is down until they match):
 #   1. Deploy the change to both hosts. With no key file nothing changes.
 #   2. On ONE host: `generate`. Copy the file to the other host over ssh, to the
-#      same path and mode 0600 root, so that both hold it. Place it on both back
+#      same path and mode 0600 root, so that both hold it (copy to psk.new then
+#      mv: the path unit reloads on any change, and a half-written file is refused). Place it on both back
 #      to back, then reload each peer (`systemctl reload go-choir-tunnel-peer`;
 #      the path unit reloads on its own when the file appears).
 #   3. Check a fresh handshake on both ends: `status` on each, and

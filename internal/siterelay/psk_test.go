@@ -84,13 +84,16 @@ func TestPeerUpRefusesAMalformedPresharedKey(t *testing.T) {
 		body string
 		mode os.FileMode
 	}{
-		"empty":      {"", 0o600},
-		"not base64": {"this is not a key at all, it is long enough though!!\n", 0o600},
-		"too short":  {"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ==\n", 0o600},
-		"too long":   {validPSK + "AAAA\n", 0o600},
-		"two lines":  {validPSK + "\n" + validPSK + "\n", 0o600},
-		"mode 0644":  {validPSK + "\n", 0o644},
-		"mode 0640":  {validPSK + "\n", 0o640},
+		"empty":          {"", 0o600},
+		"not base64":     {"this is not a key at all, it is long enough though!!\n", 0o600},
+		"too short":      {"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ==\n", 0o600},
+		"too long":       {validPSK + "AAAA\n", 0o600},
+		"two lines":      {validPSK + "\n" + validPSK + "\n", 0o600},
+		"mode 0644":      {validPSK + "\n", 0o644},
+		"mode 0640":      {validPSK + "\n", 0o640},
+		"embedded space": {validPSK[:20] + " " + validPSK[21:] + "\n", 0o600},
+		"embedded tab":   {validPSK[:20] + "\t" + validPSK[21:] + "\n", 0o600},
+		"leading space":  {" " + validPSK + "\n", 0o600},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := pskRig(t)
@@ -119,14 +122,33 @@ func TestPeerUpRefusesAMalformedPresharedKey(t *testing.T) {
 
 // --- the handshake check -------------------------------------------------
 
-func checkRig(t *testing.T, peers, handshakes string, now int) (string, error) {
+type chk struct {
+	peers, hs, held string // wg output: peers, latest-handshakes, preshared-keys
+	enrolled        bool   // the peer-key file exists
+	psk             string // the psk file's content ("" = no file)
+	stamp           int    // epoch of the peer-up stamp (0 = none)
+}
+
+func checkRun(t *testing.T, c chk, now int) (string, error) {
 	dir := t.TempDir()
 	wg := filepath.Join(dir, "wg")
-	stub := "#!/usr/bin/env bash\nshift\ncase \"$1 $2\" in\n  'wg-test peers') printf '%s' \"$STUB_PEERS\" ;;\n  'wg-test latest-handshakes') printf '%s' \"$STUB_HS\" ;;\nesac\n"
+	stub := "#!/usr/bin/env bash\nshift\ncase \"$1 $2\" in\n  'wg-test peers') printf '%s' \"$STUB_PEERS\" ;;\n  'wg-test latest-handshakes') printf '%s' \"$STUB_HS\" ;;\n  'wg-test preshared-keys') printf '%s' \"$STUB_HELD\" ;;\nesac\n"
 	os.WriteFile(wg, []byte(stub), 0o755)
+	env := append(os.Environ(), "SEAM_WG="+wg, "SEAM_IF=wg-test", "SEAM_HANDSHAKE_MAX=300",
+		"SEAM_NOW="+itoa(now), "STUB_PEERS="+c.peers, "STUB_HS="+c.hs, "STUB_HELD="+c.held,
+		"SEAM_PEER_KEY_FILE="+filepath.Join(dir, "peer-public-key"), "SEAM_PEER_ENDPOINT_FILE="+filepath.Join(dir, "peer-endpoint"),
+		"SEAM_PSK_FILE="+filepath.Join(dir, "psk"), "SEAM_STAMP_FILE="+filepath.Join(dir, "stamp"))
+	if c.enrolled {
+		os.WriteFile(filepath.Join(dir, "peer-public-key"), []byte("K=\n"), 0o600)
+	}
+	if c.psk != "" {
+		os.WriteFile(filepath.Join(dir, "psk"), []byte(c.psk+"\n"), 0o600)
+	}
+	if c.stamp != 0 {
+		os.WriteFile(filepath.Join(dir, "stamp"), []byte(itoa(c.stamp)+"\n"), 0o600)
+	}
 	cmd := exec.Command("bash", filepath.Join("..", "..", "nix", "tunnel-handshake-check.sh"))
-	cmd.Env = append(os.Environ(), "SEAM_WG="+wg, "SEAM_IF=wg-test", "SEAM_HANDSHAKE_MAX=180",
-		"SEAM_NOW="+itoa(now), "STUB_PEERS="+peers, "STUB_HS="+handshakes)
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -135,22 +157,56 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 func TestHandshakeCheckAge(t *testing.T) {
 	const now = 1800000000
-	if out, err := checkRig(t, "K=\n", "K=\t"+itoa(now-60)+"\n", now); err != nil {
-		t.Errorf("a 60 s handshake failed: %v\n%s", err, out)
+	hs := func(age int) string { return "K=\t" + itoa(now-age) + "\n" }
+	for _, ok := range []int{60, 300} {
+		if out, err := checkRun(t, chk{peers: "K=\n", hs: hs(ok), enrolled: true}, now); err != nil {
+			t.Errorf("a %d s handshake failed: %v\n%s", ok, err, out)
+		}
 	}
-	if out, err := checkRig(t, "K=\n", "K=\t"+itoa(now-180)+"\n", now); err != nil {
-		t.Errorf("a handshake at the bound failed: %v\n%s", err, out)
-	}
-	out, err := checkRig(t, "K=\n", "K=\t"+itoa(now-181)+"\n", now)
+	out, err := checkRun(t, chk{peers: "K=\n", hs: hs(301), enrolled: true}, now)
 	if err == nil || !strings.Contains(out, "preshared") {
-		t.Errorf("a stale handshake passed, or does not name the preshared key as a cause: %v\n%s", err, out)
+		t.Errorf("a stale handshake passed, or does not name the preshared key: %v\n%s", err, out)
 	}
-	if out, err := checkRig(t, "K=\n", "K=\t0\n", now); err == nil {
+	if out, err := checkRun(t, chk{peers: "K=\n", hs: "K=\t0\n", enrolled: true}, now); err == nil {
 		t.Errorf("no handshake ever (the PSK mismatch case) passed:\n%s", out)
 	}
-	out, err = checkRig(t, "", "", now)
+	if out, err := checkRun(t, chk{peers: "K=\n", hs: hs(-50), enrolled: true}, now); err == nil {
+		t.Errorf("a handshake in the future passed:\n%s", out)
+	}
+	// Nothing enrolled: closed on purpose, passes.
+	out, err = checkRun(t, chk{}, now)
 	if err != nil || !strings.Contains(out, "closed") {
-		t.Errorf("no peer must report closed and pass: %v\n%s", err, out)
+		t.Errorf("nothing enrolled must report closed and pass: %v\n%s", err, out)
+	}
+	// Enrolled but no peer (peer-up refused, e.g. a malformed key): FAILS.
+	if out, err := checkRun(t, chk{enrolled: true}, now); err == nil || !strings.Contains(out, "refused") {
+		t.Errorf("an enrolled peer that is not configured passed: %v\n%s", err, out)
+	}
+	// Just after a reload: NEVER is a grace, for 30 s only.
+	if out, err := checkRun(t, chk{peers: "K=\n", hs: "K=\t0\n", enrolled: true, stamp: now - 10}, now); err != nil {
+		t.Errorf("no grace after a reload: %v\n%s", err, out)
+	}
+	if _, err := checkRun(t, chk{peers: "K=\n", hs: "K=\t0\n", enrolled: true, stamp: now - 31}, now); err == nil {
+		t.Error("the grace outlasted 30 s")
+	}
+}
+
+func TestHandshakeCheckShowsTheKeyIsInUseAndNeverPrintsIt(t *testing.T) {
+	const now = 1800000000
+	fresh := "K=\t" + itoa(now-5) + "\n"
+	out, err := checkRun(t, chk{peers: "K=\n", hs: fresh, enrolled: true, psk: validPSK, held: "K=\t" + validPSK + "\n"}, now)
+	if err != nil || !strings.Contains(out, "matches") || strings.Contains(out, validPSK) {
+		t.Errorf("a held key: %v\n%s", err, out)
+	}
+	// A file is there but the live peer has none (set before the file, or never reloaded).
+	out, err = checkRun(t, chk{peers: "K=\n", hs: fresh, enrolled: true, psk: validPSK, held: "K=\t(none)\n"}, now)
+	if err == nil || !strings.Contains(out, "MISSING") || strings.Contains(out, validPSK) {
+		t.Errorf("a classical peer under a key file passed: %v\n%s", err, out)
+	}
+	other := "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // same shape, a different key below
+	other = strings.Replace(other, "MDEy", "MDEz", 1)
+	if _, err = checkRun(t, chk{peers: "K=\n", hs: fresh, enrolled: true, psk: validPSK, held: "K=\t" + other + "\n"}, now); err == nil {
+		t.Error("a different live key passed")
 	}
 }
 
@@ -162,6 +218,8 @@ func TestSeamModuleCarriesThePresharedKeyAndTheCheck(t *testing.T) {
 		`pskFile = "${keyDir}/psk";`,
 		`export SEAM_PSK_FILE=${pskFile}`,
 		`PathChanged = [ peerKeyFile peerEndpointFile pskFile ];`,
+		`export SEAM_HANDSHAKE_MAX=300`,
+		`export SEAM_STAMP_FILE=${stampFile}`,
 		`systemd.services.go-choir-tunnel-handshake-check`,
 		`systemd.timers.go-choir-tunnel-handshake-check`,
 		`builtins.readFile ./tunnel-handshake-check.sh`,
@@ -224,5 +282,33 @@ func TestOperatorScript(t *testing.T) {
 	sc, _ := os.ReadFile(filepath.Join(dir, "sc"))
 	if !strings.Contains(string(sc), "reload go-choir-tunnel-peer.service") {
 		t.Errorf("remove did not reload the peer: %q", sc)
+	}
+}
+
+func TestPeerUpRefusesADanglingSymlinkAtTheKeyPath(t *testing.T) {
+	r := pskRig(t)
+	p := filepath.Join(r.dir, "psk")
+	if err := os.Symlink(filepath.Join(r.dir, "nowhere"), p); err != nil {
+		t.Fatal(err)
+	}
+	r.env = append(r.env, "SEAM_PSK_FILE="+p)
+	out, err := r.run("peer-up")
+	if err == nil || !strings.Contains(out, "preshared key") {
+		t.Errorf("a dangling symlink was read as no key: %v\n%s", err, out)
+	}
+}
+
+func TestAMalformedKeyOnReloadRemovesTheRunningPeer(t *testing.T) {
+	r := pskRig(t)
+	p := r.psk(validPSK+"\n", 0o600)
+	r.must("peer-up")
+	os.WriteFile(p, []byte("garbage\n"), 0o600)
+	if _, err := r.run("peer-up"); err == nil {
+		t.Fatal("a reload with a malformed key succeeded")
+	}
+	snaps := checkAll(t, r, 0, "")
+	last := snaps[len(snaps)-1]
+	if len(last.peers) != 0 || has(last.rules["INPUT"], "CHOIR-TUNNEL-UDP") && len(last.rules["CHOIR-TUNNEL-UDP"]) != 0 {
+		t.Errorf("after the refused reload: peers %v udp %v", last.peers, last.rules["CHOIR-TUNNEL-UDP"])
 	}
 }

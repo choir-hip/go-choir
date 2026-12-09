@@ -99,6 +99,7 @@ let
   peerEndpointFile = "${cfg.peerDir}/peer-endpoint";
   # The optional preshared key (Station Q1). Made and rolled by scripts/choir-seam-psk.
   pskFile = "${keyDir}/psk";
+  stampFile = "/run/go-choir-tunnel-peer-up";
 
   siterelay = (pkgs.buildGoModule.override { go = cfg.go; }) {
     pname = "choir-siterelay";
@@ -173,6 +174,7 @@ let
     export SEAM_PEER_KEY_FILE=${peerKeyFile}
     export SEAM_PEER_ENDPOINT_FILE=${peerEndpointFile}
     export SEAM_PSK_FILE=${pskFile}
+    export SEAM_STAMP_FILE=${stampFile}
     export SEAM_INGRESS_PORTS=${csv peerTcpPorts}
     ${builtins.readFile ./site-tunnel-rules.sh}
   '';
@@ -524,7 +526,7 @@ in
       };
 
       # The handshake check (Station Q1), on both hosts: fails loudly when the
-      # last handshake is older than 180 s, as a preshared key that differs
+      # last handshake is older than 300 s, as a preshared key that differs
       # between the hosts makes it. With no peer it reports the tunnel closed
       # and passes. wg show reads the interface through netlink, so the unit
       # runs as root with the netlink family and no capability beyond that.
@@ -535,7 +537,11 @@ in
         script = ''
           export SEAM_WG=${pkgs.wireguard-tools}/bin/wg
           export SEAM_IF=${ifName}
-          export SEAM_HANDSHAKE_MAX=180
+          export SEAM_HANDSHAKE_MAX=300
+          export SEAM_STAMP_FILE=${stampFile}
+          export SEAM_PEER_KEY_FILE=${peerKeyFile}
+          export SEAM_PEER_ENDPOINT_FILE=${peerEndpointFile}
+          export SEAM_PSK_FILE=${pskFile}
           ${builtins.readFile ./tunnel-handshake-check.sh}
         '';
         serviceConfig = hardening // {
