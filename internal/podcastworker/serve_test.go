@@ -117,11 +117,15 @@ func runServe(t *testing.T, b *fakeBackend, e Engine, stopAfterSleeps int, cfg S
 	defer cancel()
 	clk := &clock{t: time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)}
 	cfg.Now = clk.now
-	cfg.Logf = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+	var hm sync.Mutex // Serve calls these from several goroutines when it has several episodes in flight
+	cfg.Logf = func(f string, a ...any) { hm.Lock(); logs = append(logs, fmt.Sprintf(f, a...)); hm.Unlock() }
 	cfg.Sleep = func(_ context.Context, d time.Duration) {
+		hm.Lock()
 		sleeps = append(sleeps, d)
+		n := len(sleeps)
+		hm.Unlock()
 		clk.advance(d)
-		if len(sleeps) >= stopAfterSleeps {
+		if n >= stopAfterSleeps {
 			cancel()
 		}
 	}
