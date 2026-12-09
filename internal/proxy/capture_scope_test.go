@@ -1,0 +1,130 @@
+package proxy
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
+)
+
+// A guest's GET under /internal/platform/captures/ that names an owner or a
+// computer names only its own. corpusd sees the proxy as an internal caller
+// and takes those names at face value, so the proxy compares them with the
+// binding. A request that names neither (the shared by-id and by-hash reads)
+// passes as before. A by-url request that names neither passes the proxy and
+// corpusd answers 400 (its own required-parameter check), so the proxy needs
+// no rule for omission.
+func TestGuestCaptureReadsNameOnlyTheGuestsOwnOwnerAndComputer(t *testing.T) {
+	var reached atomic.Int32
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer corpusd.Close()
+	guests := map[string]vmctl.GuestOwnership{
+		"10.200.1.2": {Found: true, UserID: "paper-owner", ComputerID: "computer-paper"},
+		"10.200.9.2": {Found: true, UserID: "reader-owner", ComputerID: "computer-reader"},
+	}
+	vmctlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RemoteAddr string `json:"remote_addr"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(guests[strings.Split(req.RemoteAddr, ":")[0]])
+	}))
+	defer vmctlServer.Close()
+	handler, _, _ := testProxyEnv(t)
+	handler.cfg.CorpusdURL = corpusd.URL
+	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
+	srv := server.NewServer("proxy-test", "0")
+	RegisterRoutes(srv, handler)
+
+	const u = "url=https%3A%2F%2Fexample.com%2Fa"
+	const p = "/internal/platform/captures/"
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		from   string
+		want   int // 403 refused (corpusd not reached); 200 reached
+	}{
+		{"1 by-url other owner and computer", "GET", p + "by-url?owner=reader-owner&computer=computer-reader&" + u, "10.200.1.2", 403},
+		{"2 by-url own owner, other computer", "GET", p + "by-url?owner=paper-owner&computer=computer-reader&" + u, "10.200.1.2", 403},
+		{"3 by-url other owner, own computer", "GET", p + "by-url?owner=reader-owner&computer=computer-paper&" + u, "10.200.1.2", 403},
+		{"4 by-url naming neither passes; corpusd answers 400", "GET", p + "by-url?" + u, "10.200.1.2", 200},
+		{"5 by-url own values first, other values after", "GET", p + "by-url?owner=paper-owner&computer=computer-paper&owner=reader-owner&computer=computer-reader&" + u, "10.200.1.2", 403},
+		{"5b by-url other values first, own after", "GET", p + "by-url?owner=reader-owner&owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 403},
+		{"6 by-url trimmed own values", "GET", p + "by-url?owner=%20paper-owner%20&computer=%20computer-paper&" + u, "10.200.1.2", 200},
+		{"6b by-url other owner after an empty own value", "GET", p + "by-url?owner=&owner=reader-owner&computer=computer-paper&" + u, "10.200.1.2", 403},
+		{"6c by-url body-style names, other owner", "GET", p + "by-url?owner_id=reader-owner&" + u, "10.200.1.2", 403},
+		{"6d by-url body-style names, other computer", "GET", p + "by-url?computer_id=computer-reader&" + u, "10.200.1.2", 403},
+		{"6e by-url body-style names, own", "GET", p + "by-url?owner_id=paper-owner&computer_id=computer-paper&owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 200},
+		{"6f by-url case-variant key is not the key corpusd reads", "GET", p + "by-url?Owner=reader-owner&owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 200},
+		{"7 by-id with a stray other owner", "GET", p + "obj:choir.web_capture:x:y?owner=reader-owner", "10.200.1.2", 403},
+		{"8 body by hash with a stray other computer", "GET", p + "bodies/abc?computer=computer-reader", "10.200.1.2", 403},
+		{"9a search GET other owner", "GET", p + "search?owner=reader-owner&computer=computer-paper", "10.200.1.2", 403},
+		{"9b neighbours GET other computer", "GET", p + "neighbours?owner=paper-owner&computer=computer-reader", "10.200.1.2", 403},
+		{"9c page GET other owner", "GET", p + "page?owner=reader-owner", "10.200.1.2", 403},
+		{"9d near GET other owner", "GET", p + "near?owner_id=reader-owner", "10.200.1.2", 403},
+		{"9e edges GET other computer", "GET", p + "edges?computer_id=computer-reader", "10.200.1.2", 403},
+		{"9f texts GET other owner", "GET", p + "texts?owner=reader-owner", "10.200.1.2", 403},
+		{"9g search POST", "POST", p + "search", "10.200.1.2", 403},
+		{"9h neighbours POST", "POST", p + "neighbours", "10.200.1.2", 403},
+		{"9i page POST", "POST", p + "page", "10.200.1.2", 403},
+		{"9j near POST", "POST", p + "near", "10.200.1.2", 403},
+		{"9k edges POST", "POST", p + "edges", "10.200.1.2", 403},
+		{"9l texts POST", "POST", p + "texts", "10.200.1.2", 403},
+		{"10 by-url own owner and computer", "GET", p + "by-url?owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 200},
+		{"10b by-url, second guest, its own values", "GET", p + "by-url?owner=reader-owner&computer=computer-reader&" + u, "10.200.9.2", 200},
+		{"11 by-id, no names, second computer", "GET", p + "obj:choir.web_capture:x:y", "10.200.9.2", 200},
+		{"12 body by hash, no names, second computer", "GET", p + "bodies/abc", "10.200.9.2", 200},
+		{"14 unbound address, own values", "GET", p + "by-url?owner=paper-owner&computer=computer-paper&" + u, "10.200.5.5", 403},
+	}
+	for _, c := range cases {
+		before := reached.Load()
+		req := httptest.NewRequest(c.method, c.path, nil)
+		req.RemoteAddr = c.from + ":40000"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		hit := reached.Load() != before
+		if rec.Code != c.want {
+			t.Errorf("%s: %s %s = %d, want %d", c.name, c.method, c.path, rec.Code, c.want)
+		}
+		if (c.want == 403) == hit {
+			t.Errorf("%s: corpusd reached = %v, want %v", c.name, hit, c.want != 403)
+		}
+	}
+}
+
+// A host-internal caller (loopback, host marker, credential) may name any
+// owner and computer on the capture routes.
+func TestHostInternalCaptureReadMayNameAnyOwner(t *testing.T) {
+	defer hostauth.SetForTesting(hostauth.ModeEnforce, objectGraphTestToken)()
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandler(&Config{AllowDirectAutoputerForTests: true, Port: "0", ComputerURL: "http://127.0.0.1:1",
+		AuthPublicKeyPath: "/unused/in/test", CorpusdURL: "http://127.0.0.1:1", ObjectGraphInternalAuth: hostauth.ModeEnforce}, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var passed bool
+	req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/by-url?owner=anyone&computer=any-computer&url=u", nil)
+	req.RemoteAddr = "127.0.0.1:40000"
+	req.Header.Set(hostauth.MarkerHeader, "true")
+	req.Header.Set(hostauth.Header, objectGraphTestToken)
+	hostauth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		passed = h.requirePlatformObjectGraphCaller(r) == nil
+	})).ServeHTTP(httptest.NewRecorder(), req)
+	if !passed {
+		t.Fatal("host-internal caller naming another owner was refused")
+	}
+}

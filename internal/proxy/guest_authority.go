@@ -95,8 +95,25 @@ func (h *Handler) requirePlatformObjectGraphCaller(r *http.Request) error {
 	}
 	if r.Method == http.MethodGet {
 		// Captures and their bodies are shared Autopaper content: any bound
-		// guest reads them (W1b2).
+		// guest reads them by id or by hash (W1b2). A read that names an
+		// owner or a computer names only the guest's own, as for the object
+		// list below: corpusd sees this request as the proxy's and takes the
+		// names at face value. Every value of every such key is checked, and
+		// the body-style spellings too, so an alias cannot slip through. A
+		// by-url read that names neither passes here and corpusd answers 400
+		// (it requires both).
 		if strings.HasPrefix(r.URL.Path, "/internal/platform/captures/") {
+			query := r.URL.Query()
+			for key, own := range map[string]string{
+				"owner": ownership.UserID, "owner_id": ownership.UserID,
+				"computer": ownership.ComputerID, "computer_id": ownership.ComputerID,
+			} {
+				for _, value := range query[key] {
+					if strings.TrimSpace(value) != strings.TrimSpace(own) {
+						return fmt.Errorf("guest capture read must name its own owner and computer")
+					}
+				}
+			}
 			return nil
 		}
 		// Published Autopaper stories and opinion pieces are public: any
