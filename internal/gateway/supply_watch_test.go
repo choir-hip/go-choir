@@ -59,7 +59,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -995,5 +997,39 @@ func TestSupplyWatchLinesReachTheJournalInDecisionOrder(t *testing.T) {
 	defer mu.Unlock()
 	if len(order) != 2 || !strings.Contains(order[0], "SUPPLY-MODEL-DOWN") || !strings.Contains(order[1], "SUPPLY-MODEL-UP") {
 		t.Fatalf("the journal holds %v; the DOWN decided first and must be written first", order)
+	}
+}
+
+// G17 the shell suite names every catalogue model through the real mail path of the
+// sweep (a model id is never redacted in a subject or a body, 2026-12-09: the 35
+// characters of opencode-go/iceman-contributor-free were taken for a credential). It
+// reads the ids from the catalogue source with a small awk reader; this holds that
+// reader to the catalogue itself, so a new model reaches that test or this one fails.
+func TestSweepCatalogueReaderEqualsTheCatalogue(t *testing.T) {
+	cmd := exec.Command("bash", "../../scripts/test-node-b-host-alerts.sh")
+	cmd.Env = append(os.Environ(), "CATALOG_KEYS_ONLY=1")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the shell suite's catalogue reader: %v", err)
+	}
+	var want []string
+	for _, m := range modelcatalog.SupportedModels() {
+		want = append(want, m.Provider+"/"+strings.TrimSpace(m.ID))
+	}
+	sort.Strings(want)
+	got := strings.Fields(string(out))
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("the shell suite reads %d catalogue models, the catalogue has %d\ngot:  %v\nwant: %v", len(got), len(want), got, want)
+	}
+	// and every one is a name the sweep's patterns read back whole (the pool-less ones too)
+	down := shellConst(t, "DOWN_PATTERN")
+	for _, k := range want {
+		i := strings.Index(k, "/")
+		line := "2026-12-08T05:42:45+0000 host gateway[1]: gateway: SUPPLY-MODEL-DOWN provider=" + k[:i] + " model=" + k[i+1:] + " since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=-"
+		m := down.FindStringSubmatch(line)
+		if m == nil || m[2]+"/"+m[3] != k {
+			t.Errorf("the sweep does not read %s whole from its down line", k)
+		}
 	}
 }
