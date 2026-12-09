@@ -84,6 +84,8 @@ ci_deploy_script_path() {
     scripts/proofs/podcast-worker-host.sh) return 0 ;;
     # Run (--selftest, through scripts/selftest-service-worker-proof) by scripts/gates, with fixtures under scripts/fixtures/service-worker-proof.
     scripts/proofs/service-worker.sh) return 0 ;;
+    # Sourced by scripts/proofs/service-vm.sh and scripts/proofs/service-worker.sh (the Node A refresh-plan rule).
+    scripts/proofs/deploy-plan-scope.sh) return 0 ;;
     # Run by scripts/selftest-e1, which scripts/gates runs.
     scripts/e1) return 0 ;;
     # Run (the installer: read) by scripts/selftest-drive-backup-sync, which scripts/gates runs.
