@@ -98,6 +98,34 @@ Android and no-cgo Go together**, and no Go engine has a post-quantum suite
   against 716. **Verified**, an old measurement with no group size given.
 - So a welcome or a large commit is fetched, never pushed.
 
+## Federation: MIMI (read 2026-12-09)
+
+MLS says nothing about several servers carrying one group, except that the
+group needs one commit per epoch. The IETF's MIMI working group is the
+effort to federate MLS rooms. As read on the datatracker on 2026-12-09:
+
+- `draft-ietf-mimi-protocol` is at revision 07 (2026-11-02),
+  `draft-ietf-mimi-arch` at 03, `draft-ietf-mimi-room-policy` at 04,
+  `draft-ietf-mimi-content` at 10. None is in last call or with the IESG.
+- Shape: each room is hosted by one hub provider that orders and fans out;
+  follower providers serve their own users; consent before key packages
+  are released; a hub "frank" so a recipient can prove what was sent; a
+  well-known directory of endpoints.
+- Its own text lists what it lacks: invitation flows, a concrete
+  identifier syntax, user authentication, a threat model. Anti-spam is
+  outside the charter.
+- Draft 07 requires mutual TLS between providers with certificates for
+  both domains. Let's Encrypt retired its last client-authentication
+  profile on 2026-07-08; an individual draft
+  (`draft-atwood-mimi-provider-auth-00`) proposes signed HTTP requests
+  (RFC 9421) instead.
+- One small open-source provider was found, named by its own author; no
+  interoperability report.
+
+The room protocol sketch follows MIMI's shape with its own profile and
+claims no conformance. Detail and sources: appendix H of
+`docs/research/chat-protocol-2026-12-09/`.
+
 ## Surprises
 
 - "Hybrid" in the draft means the key agreement. Authentication stays
