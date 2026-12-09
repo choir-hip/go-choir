@@ -50,7 +50,12 @@ recommendation for the room layer:
    crypto library with no change to it, in a browser, carrying a real
    room key between the two homes, and an unmodified Matrix client in
    the room could not read the message. What remains is in the SDK's
-   crypto layer above the library. The AT
+   crypto layer above the library. The owner then ruled "Cheap
+   groundwork only": the handshake now has a written specification,
+   checks that fail closed, every identifier bound, an analysis that
+   says what is argued and what is assumed, the standard's vectors run
+   in the browser build, and a second implementation in Go that agrees
+   byte for byte; no app work. [T] [U] The AT
    Protocol is not a messaging system. Items 2 and 10 and section 4
    stand as the fallback. [I] [R] [S]
 
@@ -668,6 +673,9 @@ submission no longer waits on the hardest agent questions.
 - [Q: who ships post-quantum messaging, and how](appendix-q-who-ships-pq.md)
 - [R: libsignal, a homeserver on Workers, the re-ranked options, and an experiment that ran](appendix-r-rerank-and-experiment.md)
 - [S: the hybrid handshake on Matrix's crypto library, in its web build: an experiment that ran](appendix-s-hybrid-handshake-experiment.md)
+- [T: the hybrid handshake against PQXDH and Olm: what is argued, what is assumed](appendix-t-handshake-analysis.md)
+- [U: the handshake's groundwork: what was built to the specification, the vectors, the cross-test, and the ML-KEM options](appendix-u-handshake-groundwork-run.md)
+- [The handshake's specification](../../design/hybrid-olm-handshake-spec-2026-12-09.md)
 - F, the decisions for the owner, is the `decisions_for_the_owner` list of
   [the draft goal file](../../definitions/choir-chat-protocol-2026-12-09.md).
 

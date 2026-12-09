@@ -12,6 +12,12 @@ app's repository was not touched. This is an experiment: the code has
 had no review and no audit, and nothing here is a claim that it is
 secure.
 
+This page describes revision 1. The owner then ruled "Cheap groundwork
+only"; revision 2 has a [specification](../../design/hybrid-olm-handshake-spec-2026-12-09.md),
+an [analysis](appendix-t-handshake-analysis.md) and a
+[run with vectors and a cross-test](appendix-u-handshake-groundwork-run.md),
+and its key derivation and names differ from what is listed below.
+
 ## The answer
 
 - **Size of the change to the crypto library: zero lines.** Release

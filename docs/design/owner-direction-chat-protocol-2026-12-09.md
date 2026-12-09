@@ -157,6 +157,19 @@ and right after:
 - The linked post is to be read as a possible path: a Matrix homeserver
   without a server to run.
 
+## The ruling on the hybrid handshake
+
+After the second experiment and the post-quantum program's review of
+it, the owner picked, from options put by the interface: "Cheap
+groundwork only". As relayed: write the handshake's specification, add
+the fail-closed checks and the identifier binding, run the standard
+test vectors and a cross-test; no app work.
+
+The lead's reading: the post-quantum program's items 1 to 5 and
+nothing in the chat app or the SDK's crypto layer. Done in
+[the specification](hybrid-olm-handshake-spec-2026-12-09.md) and
+appendices T and U of the report; the code stays in scratch.
+
 What the research found, the recommended shape and the questions it could
 not settle are in the report and the design sketch; this file holds only the
 words and their reading.

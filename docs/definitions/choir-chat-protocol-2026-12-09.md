@@ -142,7 +142,7 @@ stations:
     status: pending
   - id: R2a
     name: the deciding experiment
-    scope: 'appendix R. Done once in scratch on 2026-12-09: two stock homeservers federating, a post-quantum prekey and a room key carried between them under a libsignal session. Done too (appendix S): a hybrid handshake (ML-KEM-768 with X25519) on Matrix''s published crypto library with no change to it, in its web build, carrying a real room key, with a stock client shut out. Next, hours each: the same inside the SDK''s crypto layer; then the client library inside the signed app, content-free push, report and block. It settles D24 and reshapes R3 to R8.'
+    scope: 'appendix R. Done once in scratch on 2026-12-09: two stock homeservers federating, a post-quantum prekey and a room key carried between them under a libsignal session. Done too (appendix S): a hybrid handshake (ML-KEM-768 with X25519) on Matrix''s published crypto library with no change to it, in its web build, carrying a real room key, with a stock client shut out. Then, by the owner''s ruling "Cheap groundwork only": a specification, fail-closed checks, bound identifiers, an analysis, the standard''s vectors and a Go cross-test (appendices T and U); no app work. Next, hours each, when the owner asks: the same inside the SDK''s crypto layer; then the client library inside the signed app, content-free push, report and block. It settles D24 and reshapes R3 to R8.'
     class: yellow
     review: none
     depends_on: [R1]
@@ -389,7 +389,7 @@ now:
   belief:
     believed_state: the shape is sound on paper and most of its parts are unbuilt on both sides; human-only rooms keep the messaging protocol plain and the room readable and leave no way round the record rule through a room; the model is untried by anyone found, and shared computers are its least grounded part
     main_uncertainty: whether one engine carries a post-quantum group on every runtime, and whether people will attend to an agent's embeds when they would not attend to its text, which is a guess about why two larger makers withdrew chat with an agent in it
-    next_observation: the owner's ruling on D24, knowing that its default makes our encrypted rooms an island; the post-quantum program's reading of appendix S; then the owner's rulings on D1, D2, D12, D17 and D5, then the IESG's action on the suites draft
+    next_observation: the owner's ruling on D24, knowing that its default makes our encrypted rooms an island; the post-quantum program's second review of the handshake specification (docs/design/hybrid-olm-handshake-spec-2026-12-09.md); then the owner's rulings on D1, D2, D12, D17 and D5, then the IESG's action on the suites draft
   blocker_or_risk: every station after R0 needs an owner act (a ruling, a name, a lawyer, leave to change the Mike repository); the identity work is red and comes before any room
   next_action: the interface and the owner decide where this mission sits and rule on D24 first, then D1, D2, D12, D17 and D5
 ---
