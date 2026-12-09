@@ -67,16 +67,16 @@
 # round two after review rewrote the rule and the parse):
 #  J1  a SUPPLY-MODEL-DOWN line in the gateway window sends no mail, or the mail
 #      lacks the provider, model, pools (information only), since, counts, last
-#      success; the same line on later sweeps mails again; the incident ends before
-#      6.5 hours without one (a computer holds a refused model and probes it once per
-#      hold, up to 6 hours), or never ends
+#      success; the same line on later sweeps mails again; a silence ends the incident
+#      (a computer holds a refused model and probes it once per hold, up to 6 hours: only
+#      the gateway's UP line, or 7 days with no line at all, may end it)
 #  J2  a gateway journal of ordinary lines mails
 #  J3  the 2026-12-08 shape (the gateway's real line, golden file, written 15
 #      minutes in) is not mailed by the next sweep
 #  J4  a trip line sends no mail; later trips of one sequence mail again; a
 #      second catalogued model does not mail; uncatalogued names are not one
-#      incident per provider (no name in the mail, the count in it); an incident
-#      ends before 6.5 hours of silence, or never
+#      incident per provider (no name in the mail, the count in it); a silence ends
+#      a trip incident (only the UP line or 7 days with no line at all may)
 #  J5  spend under cap/24 an hour mails; over it sends no mail; the mail lacks the
 #      provider or the dollars an hour; the GATEWAY'S REAL spend line (golden
 #      file) is not parsed
@@ -94,7 +94,8 @@
 #  J14 a provider absent from the base line is read as spend since midnight, or a
 #      provider absent from the newest line is closed as recovered; one line is
 #      divided by the time since midnight
-#  J15 a failing awk is silent (no exit status, no line saying which parse)
+#  J15 a failing awk, or a failing grep (exit 2 or more; exit 1 is "no match" and is
+#      not a failure), is silent (no exit status, no line saying which parse)
 #  J16 a silence closes a down incident (recovered mail with the model still dead), or
 #      the reminder says the model has refused every call for N minutes; an UP line
 #      closes it more than once, or a forged UP inside quoted text closes it; seven
@@ -117,6 +118,8 @@
 #  J13 a forged line (the gateway's own text inside a quoted upstream error, a
 #      "|" or a shell metacharacter in a name) sends a mail, shifts a field,
 #      runs anything or prints garbled text
+#  J25 a supply incident's title, detail or day is written after its state, so a failure
+#      between the writes leaves a usable state with no text to mail
 #  J24 a catalogue id with a tilde, a colon, a capital or a dot in it (the four ids
 #      openrouter/~recursive/flint-latest:free, openrouter/meta/muse-ember-1.1:free,
 #      synthetic/hf:thinkingmachines/Inkling-2-Mini, opencode-go/subq-savant-1.4-free)
@@ -795,6 +798,28 @@ run $NOW; expect "J15 the payment mail is still sent when awk fails" 1 "$(sent)"
 case "$(subj 1)" in *payment*) ok ;; *) bad "J15 payment subject: $(subj 1)" ;; esac
 rm -f "$root/bin/awk"
 
+# J15 a failing grep (exit 2) of either supply read is not silent; "no match" (exit 1, every healthy case) is not a failure.
+# The shim fails only the two supply greps and runs the real grep for everything else.
+realgrep="$(command -v grep)"
+printf '#!/bin/sh\ncase "$*" in *SUPPLY-MODEL-DOWN*|*"spend today"*) exit 2 ;; esac\nexec %s "$@"\n' "$realgrep" >"$root/bin/grep"; chmod +x "$root/bin/grep"
+reset; gw "$(gl 2)" >"$root/gateway-journal"
+run $NOW; expect "J15 grep failing: exit status" 1 $rc; expect "J15 grep failing: no model mail" 0 "$(sent)"
+case "$out" in *"<3>"*"cannot parse the model and breaker lines"*) ok ;; *) bad "J15 grep failing: model-down parse not named: $out" ;; esac
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"
+run $NOW; expect "J15 grep failing: spend exit status" 1 $rc; expect "J15 grep failing: no spend mail" 0 "$(sent)"
+case "$out" in *"<3>"*"cannot parse the spend lines"*) ok ;; *) bad "J15 grep failing: spend parse not named: $out" ;; esac
+rm -f "$root/bin/grep"
+# J25 a supply incident's title, detail and day are in the SAME write as the rest of its state: a sed that fails
+# when a field is replaced (set_field of title, detail or day) changes nothing about the first record.
+realsed="$(command -v sed)"
+printf '#!/bin/sh\ncase "$*" in *"/^title=/d"*|*"/^detail=/d"*|*"/^day=/d"*) exit 2 ;; esac\nexec %s "$@"\n' "$realsed" >"$root/bin/sed"; chmod +x "$root/bin/sed"
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+expect "J25 first record: rc with a failing field replace" 0 $rc; expect "J25 first record: one state" 1 "$(states)"
+st1="$(ls "$root/state"/*.state | head -n 1)"
+case "$(grep '^title=' "$st1" | head -n 1)" in title=?*) ok ;; *) bad "J25 the first write of the state has no title: $(cat "$st1")" ;; esac
+case "$(grep '^detail=' "$st1" | head -n 1)" in detail=?*) ok ;; *) bad "J25 the first write of the state has no detail" ;; esac
+grep -q '^day=' "$st1" && ok || bad "J25 the first write of the state has no day line"
+rm -f "$root/bin/sed"
 # J8 a failed spend read closes nothing and raises the exit status
 reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"; run $NOW
 rm "$root/spend-journal"; touch "$root/spend-fail"; run $((NOW + 300))
@@ -886,13 +911,21 @@ w="$(grep -o 'ALERT_PAYMENT_WINDOW:-[0-9]*min' "$SCRIPT" | head -n 1 | grep -o '
 [ -n "$w" ] && [ "$w" -lt 15 ] && ok || bad "J23 the gateway window is [$w] minutes, not under 15"
 
 # J24 the four ids of the catalogue that carry a tilde, a colon, a capital or a dot; each opens and
-# closes exactly its own down and trip incident, under every awk there is
+# closes exactly its own down and trip incident, once under the awk on PATH ("system": BSD awk on a
+# Mac, mawk or gawk on Linux, whatever PATH gives) and once more under a gawk shim when gawk is
+# installed (which is the same binary again where the system awk already is gawk). Each pass PRINTS
+# the awk it used, so a CI log shows which implementations ran. J24 only checks the model, trip and
+# up name parse; the spend arithmetic runs under the system awk alone (J1 to J23).
 IDS="openrouter|~recursive/flint-latest:free openrouter|meta/muse-ember-1.1:free synthetic|hf:thinkingmachines/Inkling-2-Mini opencode-go|subq-savant-1.4-free"
 mline() { gl "$1" | sed -e "s#provider=devin model=swe-2-flash#provider=$2 model=$3#"; } # a golden line for another model
 shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
 awks="system"; command -v gawk >/dev/null 2>&1 && awks="system gawk"
 for A in $awks; do
   rm -f "$root/bin/awk"; [ "$A" = gawk ] && { printf '#!/bin/sh\nexec gawk "$@"\n' >"$root/bin/awk"; chmod +x "$root/bin/awk"; }
+  used="$(PATH="$root/bin:$PATH" awk --version 2>/dev/null | head -n 1)"
+  [ -n "$used" ] || used="$(PATH="$root/bin:$PATH" awk -W version 2>/dev/null | head -n 1)"
+  [ -n "$used" ] || used="no version flag (BSD awk or mawk)"
+  echo "J24 pass [$A] awk: $used"
   reset
   for id in $IDS; do
     p="${id%%|*}"; m="${id#*|}"; k="$p/$m"

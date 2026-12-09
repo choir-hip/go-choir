@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Node B host alerts: mail the owner when something on the host needs a person.
 # Every 5 minutes the go-choir-host-alerts timer runs this sweeper, which
-# looks for three things:
+# looks for four things:
 #   1. a host unit that ended failed (`systemctl list-units --failed`). This is
 #      how a failed off-host backup, a stale backup (go-choir-offhost-backup-
 #      freshness fails when the last good backup is over 36 h old) or any other
@@ -504,7 +504,7 @@ supply_emit() {
 supply_gateway_lines() {
   local jout="$1" kind name a b c d e f prov m parsed
   SUPPLY_UPD=" "; SUPPLY_UPT=" "
-  if ! parsed="$(set -o pipefail; printf '%s\n' "$jout" | { grep -E -e "$DOWN_PATTERN" -e "$TRIP_PATTERN" -e "$UP_PATTERN" || true; } |
+  if ! parsed="$(set -o pipefail; printf '%s\n' "$jout" | { grep -E -e "$DOWN_PATTERN" -e "$TRIP_PATTERN" -e "$UP_PATTERN" || [ $? -eq 1 ]; } |
     sed -nE -e "s#${DOWN_PATTERN}#D|\\2/\\3|\\8|\\4|\\5|\\6|\\7|&#p" -e "s#${TRIP_PATTERN}#T|\\2/\\3|\\4|\\6|&#p" -e "s#${UP_PATTERN}#U|\\2/\\3|&#p" |
     awk -F'|' '
       $1 == "D" { ds[$2] = "D"; dl[$2] = $0 }
@@ -514,7 +514,7 @@ supply_gateway_lines() {
         for (k in ds) { if (ds[k] == "D") print "down" substr(dl[k], 2); else print "upd|" k }
         for (k in ts) { if (ts[k] == "T") print "trip|" k "|" tt[k] "|" tc[k] "|" tn[k] "|" tw[k] "|" te[k]; else print "upt|" k }
       }' | sort)"; then
-    err "cannot parse the model and breaker lines of $GATEWAY_UNIT (sed or awk failed); no model or trip incident opened or closed this sweep"
+    err "cannot parse the model and breaker lines of $GATEWAY_UNIT (grep, sed or awk failed); no model or trip incident opened or closed this sweep"
     rc=1; GW_OK=0; parsed=""
   fi
   while IFS='|' read -r kind name a b c d e f; do
@@ -551,8 +551,8 @@ supply_gateway_lines() {
 supply_spend() {
   local out="$1" kind name rate line lv cap lt bt delta bv parsed
   SPEND_OBSERVED=0; SPEND_SEEN=" "; SPEND_LISTED=" "; SPEND_LATEST_DAY=""; SPEND_LATEST_SECS=0
-  if ! parsed="$(set -o pipefail; printf '%s\n' "$out" | { grep -E "$SPEND_PATTERN" || true; } | awk -v gap="$SPEND_MIN_GAP_SECS" -v hours="$SPEND_LINE_HOURS" -v mincents="$UNCAPPED_MIN_CENTS" "$SPEND_AWK")"; then
-    err "cannot parse the spend lines of $GATEWAY_UNIT (awk failed); no spend incident opened or closed this sweep"
+  if ! parsed="$(set -o pipefail; printf '%s\n' "$out" | { grep -E "$SPEND_PATTERN" || [ $? -eq 1 ]; } | awk -v gap="$SPEND_MIN_GAP_SECS" -v hours="$SPEND_LINE_HOURS" -v mincents="$UNCAPPED_MIN_CENTS" "$SPEND_AWK")"; then
+    err "cannot parse the spend lines of $GATEWAY_UNIT (grep or awk failed); no spend incident opened or closed this sweep"
     rc=1; SPEND_OK=0; return 0
   fi
   while IFS='|' read -r kind name rate line lv cap lt bt delta; do
@@ -614,7 +614,7 @@ supply_carry() {
 
 sweep() {
   local ex props astate lstate cont
-  local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev
+  local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev extra
   local units_ok=1 payment_ok=1 sout
   t="$(now)"
   mkdir -p "$STATE_DIR" || { err "cannot create $STATE_DIR"; return 1; }
@@ -777,13 +777,16 @@ sweep() {
     usable "$st" || continue
     if [ ! -f "$st" ]; then
       ev="$(capture_evidence "$f")"
-      # the state file first, then its evidence; each is written whole or not at all
-      if ! printf 'key=%s\nkind=%s\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=0\n' \
-        "$(field "$f" key)" "$(field "$f" kind)" "$(field "$f" name)" "$(field "$f" since)" "$t" "$t" | write_file "$st"; then
-        err "cannot write $st"; rc=1; continue
-      fi
+      # the state file first, then its evidence; each is written whole or not at all.
+      # A supply incident's title, detail and day go in the SAME write as the rest of
+      # its state, so a crash can never leave a usable state with no text to mail.
+      extra=""
       if [ "$(field "$f" kind)" = supply ]; then
-        set_field "$st" title "$(field "$f" title)" && set_field "$st" detail "$(field "$f" detail)" && set_field "$st" day "$(field "$f" day)" || { err "cannot write the text of $base"; rc=1; }
+        extra="$(printf 'title=%s\ndetail=%s\nday=%s\n' "$(field "$f" title)" "$(field "$f" detail)" "$(field "$f" day)")"
+      fi
+      if ! { printf 'key=%s\nkind=%s\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=0\n' \
+        "$(field "$f" key)" "$(field "$f" kind)" "$(field "$f" name)" "$(field "$f" since)" "$t" "$t"; [ -z "$extra" ] || printf '%s\n' "$extra"; } | write_file "$st"; then
+        err "cannot write $st"; rc=1; continue
       fi
       printf '%s\n' "$st" >>"$cur/states"
       printf '%s\n' "$ev" | write_file "$(evidence_of "$st")" || { err "cannot write the evidence for $base"; rc=1; }
