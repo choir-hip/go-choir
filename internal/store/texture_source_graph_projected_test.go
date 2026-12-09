@@ -1,0 +1,682 @@
+package store
+
+// K7 station W2, commit 1 (the readers). A revision whose object carries the
+// source_set marker has no source rows and its set is derived from the
+// revision. No writer writes the marker yet; these tests make one by taking a
+// revision the old writer wrote WITH rows, recording what every reader
+// answers from those rows (the independent oracle: the real writer's rows,
+// read through the real readers), then deleting the rows and marking the
+// revision. Failure list, each with what makes its test fail:
+//
+//  1. a reader finds nothing or another set for a marked revision (fails if a
+//     reader is not taught the marker): TestMarkedRevisionsReadTheSetTheirRowsHeld;
+//  2. order, created_at, ids differ from the rows (fails if the projection
+//     differs from the old writer's records in any field): same test, whose
+//     oracle is the rows read back, and whose sets are asserted non-empty;
+//  3. a removed source still shown, a revert showing the older ids, a first and
+//     a sourceless revision: TestMarkedRevisionsFollowChangedRemovedAndRevertedSources,
+//     TestFirstAndSourcelessRevisionsHaveEmptySets;
+//  4. old rows beside marked revisions in one batch:
+//     TestOldFormRowsAndMarkedRevisionsReadSideBySide;
+//  5. a malformed or unknown marker, a missing run id, a null body with
+//     entities, an unreadable revision read as an empty set (fails if any is
+//     answered empty or accepted): TestMarkerErrorsAreNotEmptySets;
+//  6. another document's revision answered for this document:
+//     TestMarkedRevisionOfAnotherDocumentHasNoSetHere;
+//  7. a missing revision is an empty set, not an error: TestMissingRevisionHasNoSet;
+//  8. one marked revision with a bad marker hiding every other revision's
+//     set in a batch read: TestOneBadMarkerDoesNotHideTheOtherRevisions;
+//  9. a legacy revision object whose metadata is empty or not JSON read as an
+//     error, not as unmarked: TestLegacyRevisionMetadataReadsAsUnmarked;
+// 10. version 1 silently re-ided or reshaped by a later change to the
+//     projection, and the derived path differing from the rows path (fails if
+//     either moves): TestProjectedSourceSetVersion1IsFrozenAsLiteralRecords,
+//     whose expected records are literals, compared with BOTH the real rows
+//     path (lifecycleSourceGraphBatch read back by the real readers) and the
+//     derived path.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/texturedoc"
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+type projectedFixture struct {
+	s      *Store
+	start  types.StartLifecycleRequest
+	caller types.RunRecord
+	n      int
+}
+
+func newProjectedFixture(t *testing.T) *projectedFixture {
+	s, start, caller, _ := setupLifecycleTextureTargetFixture(t)
+	return &projectedFixture{s: s, start: start, caller: caller}
+}
+
+func projectedEntity(id, uri string) texturedoc.SourceEntity {
+	return texturedoc.SourceEntity{
+		SourceEntityID: id, Target: texturedoc.SourceTarget{Kind: "web_url", URI: uri},
+		Selectors:  []texturedoc.SourceSelector{{Kind: "text_quote", Data: map[string]any{"exact": id}}},
+		Display:    texturedoc.SourceDisplay{Mode: "numbered_ref", Title: "Title " + id},
+		Evidence:   texturedoc.SourceEvidence{State: "confirms", OpenSurface: "source"},
+		Provenance: texturedoc.SourceEntityProvenance{CreatedBy: "agent-" + id}, ReaderSnapshot: map[string]any{"text": "snapshot " + id},
+	}
+}
+
+func projectedBody(text string, refs []string) texturedoc.StructuredTextureDoc {
+	content := []texturedoc.Node{{Type: "text", Text: text}}
+	for i, id := range refs {
+		content = append(content, texturedoc.Node{Type: "source_ref", Attrs: map[string]any{"id": fmt.Sprintf("ref-%d", i), "source_entity_id": id}})
+	}
+	return texturedoc.StructuredTextureDoc{Schema: texturedoc.SchemaV1, Doc: texturedoc.Node{Type: "doc", Attrs: map[string]any{"id": "doc-root"},
+		Content: []texturedoc.Node{{Type: "paragraph", Attrs: map[string]any{"id": "p-one"}, Content: content}}}}
+}
+
+// commit commits one turn revision through the writer as it stands (rows).
+func (f *projectedFixture) commit(t *testing.T, revisionID, text string, entities []texturedoc.SourceEntity, refs []string) types.Revision {
+	t.Helper()
+	f.n++
+	req := textureTurnBaseRequest(t, f.s, f.start, f.caller, types.TextureTurnRevision)
+	req.CommandID, req.Reason = fmt.Sprintf("texture-turn-projected-%d", f.n), "source set"
+	doc := projectedBody(text, refs)
+	req.Revision = types.Revision{RevisionID: revisionID, ParentRevisionID: req.ExpectedHeadRevisionID,
+		AuthorKind: types.AuthorAppAgent, AuthorLabel: "appagent", BodyDoc: mustJSONRaw(t, doc), SourceEntities: mustJSONRaw(t, entities)}
+	preview := req.Revision
+	preview.OwnerID, preview.ComputerID, preview.TrajectoryID, preview.DocID = f.start.OwnerID, f.start.ComputerID, f.start.TrajectoryID, f.start.InitialDocument.DocID
+	preview, _, _, err := prepareTextureRevisionV2(preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byLegacy := map[string]TextureSourceEntityGraphRecord{}
+	var graph TextureSourceGraphWriteSet
+	for _, entity := range entities {
+		rec, err := textureTurnExpectedSourceEntity(preview, entity, f.caller.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byLegacy[entity.SourceEntityID] = rec
+		graph.SourceEntities = append(graph.SourceEntities, rec)
+	}
+	graph.SourceRefs, err = textureTurnExpectedSourceRefs(preview, doc, byLegacy, f.caller.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setTextureTurnDigest(t, &req, graph)
+	result, err := f.s.ApplyTextureTurnWithSourceGraph(context.Background(), req, graph)
+	if err != nil {
+		t.Fatalf("apply turn %s: %v", revisionID, err)
+	}
+	return *result.Revision
+}
+
+type sourceSetAnswers struct {
+	Refs     []TextureSourceRefGraphRecord
+	Pinned   []TextureSourceEntityGraphRecord
+	BatchSet TextureSourceGraphWriteSet
+}
+
+func (f *projectedFixture) answers(t *testing.T, revisionID string) sourceSetAnswers {
+	t.Helper()
+	ctx := context.Background()
+	st := f.start
+	doc := st.InitialDocument.DocID
+	refs, err := f.s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, revisionID)
+	if err != nil {
+		t.Fatalf("refs of %s: %v", revisionID, err)
+	}
+	pinned, err := f.s.ListTextureSourceEntitiesForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, revisionID)
+	if err != nil {
+		t.Fatalf("entities of %s: %v", revisionID, err)
+	}
+	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, doc, []string{revisionID})
+	if err != nil {
+		t.Fatalf("batch of %s: %v", revisionID, err)
+	}
+	return sourceSetAnswers{Refs: refs, Pinned: pinned, BatchSet: batch[revisionID]}
+}
+
+// markProjected deletes every source row of the scope and marks the given
+// revisions: what the writer of commit 2 leaves behind.
+func (f *projectedFixture) markProjected(t *testing.T, revisionIDs ...string) {
+	t.Helper()
+	ctx := context.Background()
+	st := f.start
+	for _, kind := range []objectgraph.ObjectKind{TextureSourceRefObjectKind, TextureSourceEntityObjectKind} {
+		objs, err := f.s.ogStore.ListObjects(ctx, objectgraph.ListFilter{Kind: kind, OwnerID: st.OwnerID, ComputerID: st.ComputerID, Limit: 100000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range objs {
+			if err := f.s.ogDelete(ctx, o.CanonicalID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, id := range revisionIDs {
+		f.setMarker(t, id, textureSourceSetMarker(f.caller.RunID))
+	}
+}
+
+func (f *projectedFixture) setMarker(t *testing.T, revisionID string, marker any) {
+	t.Helper()
+	ctx := context.Background()
+	st := f.start
+	obj, err := f.s.lifecycleGetObject(objectgraph.WithCustodianReader(ctx, ogKindTexRev), ogKindTexRev, st.OwnerID, st.ComputerID, revisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(obj.Metadata, &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta[textureSourceSetMarkerKey] = marker
+	updated := obj
+	if updated.Metadata, err = objectgraph.NormalizeMetadata(meta); err != nil {
+		t.Fatal(err)
+	}
+	updated.ContentHash = objectgraph.ContentHash(updated.ObjectKind, updated.Body, updated.Metadata)
+	if err := f.s.ogStore.PutBatchConditional(objectgraph.WithWriter(ctx, objectgraph.WriterTexture),
+		[]objectgraph.ObjectCondition{{CanonicalID: obj.CanonicalID, Exists: true, ExpectedContentHash: obj.ContentHash}},
+		objectgraph.Batch{Objects: []objectgraph.Object{updated}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireSameJSON(t *testing.T, label string, got, want any) {
+	t.Helper()
+	g, _ := json.Marshal(got)
+	w, _ := json.Marshal(want)
+	if string(g) != string(w) {
+		t.Fatalf("%s differs:\n got %s\nwant %s", label, g, w)
+	}
+}
+
+func requireSizes(t *testing.T, label string, a sourceSetAnswers, refs, entities int) {
+	t.Helper()
+	if len(a.Refs) != refs || len(a.BatchSet.SourceRefs) != refs || len(a.Pinned) != entities || len(a.BatchSet.SourceEntities) != entities {
+		t.Fatalf("%s: refs=%d/%d entities=%d/%d, want %d refs and %d entities", label,
+			len(a.Refs), len(a.BatchSet.SourceRefs), len(a.Pinned), len(a.BatchSet.SourceEntities), refs, entities)
+	}
+}
+
+func TestMarkedRevisionsReadTheSetTheirRowsHeld(t *testing.T) {
+	f := newProjectedFixture(t)
+	a, b := projectedEntity("src-a", "https://example.com/a"), projectedEntity("src-b", "https://example.com/b")
+	r1 := f.commit(t, "rev-p1", "One.", []texturedoc.SourceEntity{a, b}, []string{"src-b", "src-a", "src-b"})
+	before := f.answers(t, r1.RevisionID)
+	requireSizes(t, "rows", before, 3, 2)
+	f.markProjected(t, r1.RevisionID)
+	if refs, entities := sourceRowCount(t, f.s, f.start.OwnerID, f.start.ComputerID); refs != 0 || entities != 0 {
+		t.Fatalf("setup: %d refs and %d entities remain", refs, entities)
+	}
+	after := f.answers(t, r1.RevisionID)
+	requireSizes(t, "derived", after, 3, 2)
+	requireSameJSON(t, "refs", after.Refs, before.Refs)
+	requireSameJSON(t, "pinned entities", after.Pinned, before.Pinned)
+	requireSameJSON(t, "batch refs", after.BatchSet.SourceRefs, before.BatchSet.SourceRefs)
+	requireSameJSON(t, "batch entities", after.BatchSet.SourceEntities, before.BatchSet.SourceEntities)
+	// created_at is the transaction time the old writer used.
+	for _, ref := range after.Refs {
+		if !ref.CreatedAt.Equal(r1.CreatedAt) {
+			t.Fatalf("derived created_at %v, revision created_at %v", ref.CreatedAt, r1.CreatedAt)
+		}
+	}
+}
+
+func TestMarkedRevisionsFollowChangedRemovedAndRevertedSources(t *testing.T) {
+	f := newProjectedFixture(t)
+	a, b, c := projectedEntity("src-a", "https://example.com/a"), projectedEntity("src-b", "https://example.com/b"), projectedEntity("src-c", "https://example.com/c")
+	ids := []string{"rev-q1", "rev-q2", "rev-q3", "rev-q4"}
+	f.commit(t, ids[0], "One.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"})
+	f.commit(t, ids[1], "Two, same sources.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"})
+	f.commit(t, ids[2], "Three, b removed, c added.", []texturedoc.SourceEntity{a, c}, []string{"src-a", "src-c"})
+	f.commit(t, ids[3], "One.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"})
+	want := map[string]sourceSetAnswers{}
+	for _, id := range ids {
+		want[id] = f.answers(t, id)
+		requireSizes(t, id+" rows", want[id], 2, 2)
+	}
+	f.markProjected(t, ids...)
+	for _, id := range ids {
+		got := f.answers(t, id)
+		requireSizes(t, id+" derived", got, 2, 2)
+		requireSameJSON(t, id, got, want[id])
+		for _, ref := range got.Refs {
+			if ref.TextureRevisionID != id {
+				t.Fatalf("%s shows %s's ref", id, ref.TextureRevisionID)
+			}
+			if id == ids[2] && ref.LegacySourceEntityID == "src-b" {
+				t.Fatalf("revision 3 shows the removed source b")
+			}
+		}
+	}
+	if want[ids[0]].Refs[0].CanonicalID == want[ids[3]].Refs[0].CanonicalID {
+		t.Fatal("setup: a revert shares ids with the revision it reverts to")
+	}
+	// One batch call over all four.
+	st := f.start
+	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(context.Background(), st.OwnerID, st.ComputerID, st.InitialDocument.DocID, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		requireSameJSON(t, "batch "+id, batch[id], want[id].BatchSet)
+	}
+}
+
+func TestFirstAndSourcelessRevisionsHaveEmptySets(t *testing.T) {
+	f := newProjectedFixture(t)
+	first := f.start.InitialRevision.RevisionID
+	if a := f.answers(t, first); len(a.Refs) != 0 || len(a.Pinned) != 0 || len(a.BatchSet.SourceRefs) != 0 {
+		t.Fatalf("first revision has a set: %+v", a)
+	}
+	r := f.commit(t, "rev-none", "No sources.", nil, nil)
+	want := f.answers(t, r.RevisionID)
+	f.markProjected(t, r.RevisionID)
+	requireSameJSON(t, "sourceless", f.answers(t, r.RevisionID), want)
+}
+
+func TestOldFormRowsAndMarkedRevisionsReadSideBySide(t *testing.T) {
+	f := newProjectedFixture(t)
+	ctx := context.Background()
+	st := f.start
+	a := projectedEntity("src-a", "https://example.com/a")
+	old := writeRevisionSourceGraph(t, f.s, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, "rev-old", "https://example.com/old")
+	r := f.commit(t, "rev-new", "New.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	want := f.answers(t, r.RevisionID)
+	// Only the new revision's rows go; the old-form revision keeps its rows.
+	var objs []objectgraph.Object
+	var err error
+	for _, kind := range []objectgraph.ObjectKind{TextureSourceRefObjectKind, TextureSourceEntityObjectKind} {
+		objs, err = f.s.ogStore.ListObjects(ctx, objectgraph.ListFilter{Kind: kind, OwnerID: st.OwnerID, ComputerID: st.ComputerID, Limit: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range objs {
+			var rec struct {
+				Metadata map[string]any `json:"metadata"`
+			}
+			if err := json.Unmarshal(o.Body, &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Metadata["texture_revision_id"] == "rev-new" {
+				if err := f.s.ogDelete(ctx, o.CanonicalID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	f.setMarker(t, "rev-new", textureSourceSetMarker(f.caller.RunID))
+	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, []string{"rev-old", "rev-new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batch["rev-old"].SourceRefs) != 1 || len(batch["rev-old"].SourceEntities) != 1 || batch["rev-old"].SourceEntities[0].CanonicalID != old.CanonicalID {
+		t.Fatalf("old-form revision read %+v", batch["rev-old"])
+	}
+	requireSameJSON(t, "marked beside old", batch["rev-new"], want.BatchSet)
+	requireSameJSON(t, "marked single", f.answers(t, "rev-new"), want)
+}
+
+func TestMarkerErrorsAreNotEmptySets(t *testing.T) {
+	ctx := context.Background()
+	a := projectedEntity("src-a", "https://example.com/a")
+	cases := map[string]struct {
+		marker any
+		mutate func(t *testing.T, f *projectedFixture, rev types.Revision)
+	}{
+		"unknown version":   {marker: map[string]any{"form": "projected", "version": 2, "run_id": "run"}},
+		"unknown form":      {marker: map[string]any{"form": "inherited", "version": 1, "run_id": "run"}},
+		"marker not object": {marker: "projected"},
+		"no run id":         {marker: map[string]any{"form": "projected", "version": 1}},
+		"null body with entities": {marker: map[string]any{"form": "projected", "version": 1, "run_id": "run"},
+			mutate: func(t *testing.T, f *projectedFixture, rev types.Revision) {
+				rev.BodyDoc = json.RawMessage("null")
+				f.rewriteRevisionBody(t, rev)
+			}},
+		"unreadable body": {marker: map[string]any{"form": "projected", "version": 1, "run_id": "run"},
+			mutate: func(t *testing.T, f *projectedFixture, rev types.Revision) {
+				rev.BodyDoc = json.RawMessage(`"not a doc"`)
+				f.rewriteRevisionBody(t, rev)
+			}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newProjectedFixture(t)
+			rev := f.commit(t, "rev-bad", "Bad.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+			f.markProjected(t, rev.RevisionID)
+			f.setMarker(t, rev.RevisionID, tc.marker)
+			if tc.mutate != nil {
+				tc.mutate(t, f, rev)
+			}
+			st := f.start
+			doc := st.InitialDocument.DocID
+			if refs, err := f.s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, rev.RevisionID); err == nil {
+				t.Fatalf("refs read as %+v with no error", refs)
+			}
+			if ents, err := f.s.ListTextureSourceEntitiesForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, rev.RevisionID); err == nil {
+				t.Fatalf("entities read as %+v with no error", ents)
+			}
+			set, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, doc, []string{rev.RevisionID})
+			var bad *TextureSourceSetError
+			if !errors.As(err, &bad) || bad.Revisions[rev.RevisionID] == nil {
+				t.Fatalf("batch read as %+v with error %v, want a per-revision source set error", set, err)
+			}
+		})
+	}
+}
+
+// rewriteRevisionBody replaces the stored revision object's body (and keeps
+// its marker), as a corrupted or hand-made revision.
+func (f *projectedFixture) rewriteRevisionBody(t *testing.T, rev types.Revision) {
+	t.Helper()
+	ctx := context.Background()
+	st := f.start
+	obj, err := f.s.lifecycleGetObject(objectgraph.WithCustodianReader(ctx, ogKindTexRev), ogKindTexRev, st.OwnerID, st.ComputerID, rev.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := obj
+	if updated.Body, err = json.Marshal(rev); err != nil {
+		t.Fatal(err)
+	}
+	updated.ContentHash = objectgraph.ContentHash(updated.ObjectKind, updated.Body, updated.Metadata)
+	if err := f.s.ogStore.PutBatchConditional(objectgraph.WithWriter(ctx, objectgraph.WriterTexture),
+		[]objectgraph.ObjectCondition{{CanonicalID: obj.CanonicalID, Exists: true, ExpectedContentHash: obj.ContentHash}},
+		objectgraph.Batch{Objects: []objectgraph.Object{updated}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMarkedRevisionOfAnotherDocumentHasNoSetHere(t *testing.T) {
+	f := newProjectedFixture(t)
+	a := projectedEntity("src-a", "https://example.com/a")
+	r := f.commit(t, "rev-doc", "Doc.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	f.markProjected(t, r.RevisionID)
+	st := f.start
+	ctx := context.Background()
+	refs, err := f.s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, "doc-other", r.RevisionID)
+	if err != nil || len(refs) != 0 {
+		t.Fatalf("another document read %+v, %v", refs, err)
+	}
+	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, "doc-other", []string{r.RevisionID})
+	if err != nil || len(batch[r.RevisionID].SourceRefs) != 0 || len(batch[r.RevisionID].SourceEntities) != 0 {
+		t.Fatalf("another document batch read %+v, %v", batch, err)
+	}
+}
+
+func TestMissingRevisionHasNoSet(t *testing.T) {
+	f := newProjectedFixture(t)
+	st := f.start
+	ctx := context.Background()
+	refs, err := f.s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, "rev-never-written")
+	if err != nil || len(refs) != 0 {
+		t.Fatalf("missing revision read %+v, %v", refs, err)
+	}
+	ents, err := f.s.ListTextureSourceEntitiesForRevisionByScope(ctx, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, "rev-never-written")
+	if err != nil || len(ents) != 0 {
+		t.Fatalf("missing revision entities %+v, %v", ents, err)
+	}
+}
+
+func sourceRowCount(t *testing.T, s *Store, owner, computer string) (refs, entities int) {
+	t.Helper()
+	for kind, dst := range map[objectgraph.ObjectKind]*int{TextureSourceRefObjectKind: &refs, TextureSourceEntityObjectKind: &entities} {
+		objs, err := s.ogStore.ListObjects(context.Background(), objectgraph.ListFilter{Kind: kind, OwnerID: owner, ComputerID: computer, Limit: 100000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		*dst = len(objs)
+	}
+	return refs, entities
+}
+
+func TestOneBadMarkerDoesNotHideTheOtherRevisions(t *testing.T) {
+	f := newProjectedFixture(t)
+	st := f.start
+	a := projectedEntity("src-a", "https://example.com/a")
+	r1 := f.commit(t, "rev-b1", "One.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	r2 := f.commit(t, "rev-b2", "Two.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	r3 := f.commit(t, "rev-b3", "Three.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	want := map[string]sourceSetAnswers{r1.RevisionID: f.answers(t, r1.RevisionID), r3.RevisionID: f.answers(t, r3.RevisionID)}
+	f.markProjected(t, r1.RevisionID, r3.RevisionID)
+	f.setMarker(t, r2.RevisionID, map[string]any{"form": "projected", "version": 2, "run_id": "run"})
+	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(context.Background(), st.OwnerID, st.ComputerID, st.InitialDocument.DocID,
+		[]string{r1.RevisionID, r2.RevisionID, r3.RevisionID})
+	var bad *TextureSourceSetError
+	if !errors.As(err, &bad) || len(bad.Revisions) != 1 || bad.Revisions[r2.RevisionID] == nil {
+		t.Fatalf("error = %v, want one per-revision error naming %s", err, r2.RevisionID)
+	}
+	if got, present := batch[r2.RevisionID]; present {
+		t.Fatalf("the unreadable revision is in the result as %+v; it must be absent, not an empty set", got)
+	}
+	for id, w := range want {
+		requireSameJSON(t, "good revision "+id, batch[id], w.BatchSet)
+		if len(batch[id].SourceRefs) != 1 {
+			t.Fatalf("good revision %s lost its set", id)
+		}
+	}
+}
+
+// og_objects.metadata is a JSON column (SQLite refuses text that is not JSON), so
+// the legacy shapes that can exist are the JSON ones below; the reader also
+// treats empty or non-JSON metadata as unmarked.
+func TestLegacyRevisionMetadataReadsAsUnmarked(t *testing.T) {
+	f := newProjectedFixture(t)
+	st := f.start
+	ctx := context.Background()
+	for name, metadata := range map[string]string{"null": "null", "array": "[]", "object without a marker": "{}"} {
+		t.Run(name, func(t *testing.T) {
+			obj, err := f.s.lifecycleGetObject(objectgraph.WithCustodianReader(ctx, ogKindTexRev), ogKindTexRev, st.OwnerID, st.ComputerID, st.InitialRevision.RevisionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.s.DB().ExecContext(ctx, `UPDATE og_objects SET metadata = ? WHERE canonical_id = ?`, metadata, obj.CanonicalID); err != nil {
+				t.Fatal(err)
+			}
+			refs, err := f.s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, st.InitialRevision.RevisionID)
+			if err != nil || len(refs) != 0 {
+				t.Fatalf("legacy metadata %q read %+v, %v; want unmarked and empty", metadata, refs, err)
+			}
+			batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, []string{st.InitialRevision.RevisionID})
+			if err != nil || len(batch[st.InitialRevision.RevisionID].SourceRefs) != 0 {
+				t.Fatalf("legacy metadata %q batch %+v, %v", metadata, batch, err)
+			}
+		})
+	}
+}
+
+// The expected records of one fixed input, written out. Both the real rows
+// path (lifecycleSourceGraphBatch, then the real readers) and the derived
+// path must return exactly these, so a change to a canonical id, a metadata
+// field, created_at or the order moves a literal here and nowhere else.
+func frozenRevision() types.Revision {
+	entity := projectedEntity("src-a", "https://example.com/a")
+	return types.Revision{RevisionID: "rev-frozen", DocID: "doc-frozen", OwnerID: "owner-frozen", ComputerID: "computer-frozen", ParentRevisionID: "rev-parent",
+		BodyDoc:        mustJSONRawT(projectedBody("Frozen.", []string{"src-a", "src-a"})),
+		SourceEntities: mustJSONRawT([]texturedoc.SourceEntity{entity}),
+		CreatedAt:      time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
+}
+
+func mustJSONRawT(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func TestProjectedSourceSetVersion1IsFrozenAsLiteralRecords(t *testing.T) {
+	rev := frozenRevision()
+	ctx := context.Background()
+	derived, err := textureTurnProjectSourceSet(rev, "run-frozen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The rows path: the writer's function writes the rows of the same
+	// revision into a second store and the readers read them back.
+	b := openTestStore(t)
+	byLegacy := map[string]TextureSourceEntityGraphRecord{}
+	var graph TextureSourceGraphWriteSet
+	for _, e := range []texturedoc.SourceEntity{projectedEntity("src-a", "https://example.com/a")} {
+		rec, err := textureTurnExpectedSourceEntity(rev, e, "run-frozen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		byLegacy[e.SourceEntityID] = rec
+		graph.SourceEntities = append(graph.SourceEntities, rec)
+	}
+	var doc texturedoc.StructuredTextureDoc
+	if err := json.Unmarshal(rev.BodyDoc, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if graph.SourceRefs, err = textureTurnExpectedSourceRefs(rev, doc, byLegacy, "run-frozen"); err != nil {
+		t.Fatal(err)
+	}
+	objects, conditions, err := b.lifecycleSourceGraphBatch(ctx, rev, graph, rev.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ogStore.PutBatchConditional(ctx, conditions, objectgraph.Batch{Objects: objects}); err != nil {
+		t.Fatal(err)
+	}
+	rows := sourceSetAnswers{}
+	if rows.Refs, err = b.ListTextureSourceRefsForRevisionByScope(ctx, rev.OwnerID, rev.ComputerID, rev.DocID, rev.RevisionID); err != nil {
+		t.Fatal(err)
+	}
+	if rows.Pinned, err = b.ListTextureSourceEntitiesForRevisionByScope(ctx, rev.OwnerID, rev.ComputerID, rev.DocID, rev.RevisionID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.MarshalIndent(derived, "", " ")
+	rowsJSON, _ := json.MarshalIndent(TextureSourceGraphWriteSet{SourceEntities: rows.Pinned, SourceRefs: rows.Refs}, "", " ")
+	if string(got) != string(rowsJSON) {
+		t.Fatalf("derived path differs from the rows path:\n derived %s\n rows %s", got, rowsJSON)
+	}
+	if string(got) != frozenVersion1Records {
+		t.Fatalf("version 1 records changed:\n%s", got)
+	}
+}
+
+const frozenVersion1Records = `{
+ "SourceEntities": [
+  {
+   "canonical_id": "obj:choir.source_entity:b3duZXItZnJvemVu:key-21d02cc67d6dc3248b699019f228d06c4230dbcdf9106bfb40352b590ddc79dd",
+   "owner_id": "owner-frozen",
+   "computer_id": "computer-frozen",
+   "version_id": "ver-dd4d237fe0254abecd6b92b9399a0117d811840313cdc1bfa4f1231da9334594",
+   "content_hash": "sha256:dd4d237fe0254abecd6b92b9399a0117d811840313cdc1bfa4f1231da9334594",
+   "body": "c25hcHNob3Qgc3JjLWE=",
+   "metadata": {
+    "computer_id": "computer-frozen",
+    "created_run_id": "run-frozen",
+    "display": {
+     "display_mode": "numbered_ref",
+     "title": "Title src-a"
+    },
+    "evidence": {
+     "open_surface": "source",
+     "state": "confirms"
+    },
+    "legacy_entity_id": "src-a",
+    "provenance": {
+     "created_by": "agent-src-a"
+    },
+    "schema_version": "choir.source_entity.v1",
+    "selectors": [
+     {
+      "data": {
+       "exact": "src-a"
+      },
+      "kind": "text_quote"
+     }
+    ],
+    "source_kind": "web_url",
+    "target": {
+     "identity": "https://example.com/a",
+     "kind": "web_url",
+     "uri": "https://example.com/a"
+    },
+    "texture_doc_id": "doc-frozen",
+    "texture_parent_revision": "rev-parent",
+    "texture_revision_id": "rev-frozen"
+   },
+   "legacy_source_entity_id": "src-a",
+   "created_at": "2026-12-08T12:00:00Z"
+  }
+ ],
+ "SourceRefs": [
+  {
+   "canonical_id": "obj:choir.source_ref:b3duZXItZnJvemVu:key-e4caf9310bd559f3e0cde62b9e46dcf7cc2237ae8f649dfdc542a805769d05d3",
+   "owner_id": "owner-frozen",
+   "computer_id": "computer-frozen",
+   "version_id": "ver-f50976066772c35fa7081e624c1558506cfac4553229647ce8d27bc407e7538d",
+   "content_hash": "sha256:f50976066772c35fa7081e624c1558506cfac4553229647ce8d27bc407e7538d",
+   "doc_id": "doc-frozen",
+   "texture_revision_id": "rev-frozen",
+   "body_node_id": "ref-1",
+   "body_node_path_hash": "sha256:57dfd24e3e901bcbcbce586a301753d45689496cde4f1452b19c5807bb166543",
+   "legacy_source_entity_id": "src-a",
+   "source_entity_canonical_id": "obj:choir.source_entity:b3duZXItZnJvemVu:key-21d02cc67d6dc3248b699019f228d06c4230dbcdf9106bfb40352b590ddc79dd",
+   "source_entity_version_id": "ver-dd4d237fe0254abecd6b92b9399a0117d811840313cdc1bfa4f1231da9334594",
+   "display_mode": "numbered_ref",
+   "citation_state": "cited",
+   "metadata": {
+    "body_node_id": "ref-1",
+    "body_node_path_hash": "sha256:57dfd24e3e901bcbcbce586a301753d45689496cde4f1452b19c5807bb166543",
+    "citation_state": "cited",
+    "computer_id": "computer-frozen",
+    "created_run_id": "run-frozen",
+    "display_mode": "numbered_ref",
+    "doc_id": "doc-frozen",
+    "identity_key": "sha256:57dfd24e3e901bcbcbce586a301753d45689496cde4f1452b19c5807bb166543\u0000ref-1\u0000src-a",
+    "legacy_source_entity_id": "src-a",
+    "schema_version": "choir.source_ref.v1",
+    "source_entity_canonical_id": "obj:choir.source_entity:b3duZXItZnJvemVu:key-21d02cc67d6dc3248b699019f228d06c4230dbcdf9106bfb40352b590ddc79dd",
+    "source_entity_version_id": "ver-dd4d237fe0254abecd6b92b9399a0117d811840313cdc1bfa4f1231da9334594",
+    "texture_parent_revision_id": "rev-parent",
+    "texture_revision_id": "rev-frozen"
+   },
+   "created_at": "2026-12-08T12:00:00Z"
+  },
+  {
+   "canonical_id": "obj:choir.source_ref:b3duZXItZnJvemVu:key-f3caa87baf8920473cbf29f0c99024f0dae3e7f1da149c718b8ac595e50bb1a4",
+   "owner_id": "owner-frozen",
+   "computer_id": "computer-frozen",
+   "version_id": "ver-8cc5a0aea0c0c4859727b3518409369bc68595e4269fb79de20d26437882fc4f",
+   "content_hash": "sha256:8cc5a0aea0c0c4859727b3518409369bc68595e4269fb79de20d26437882fc4f",
+   "doc_id": "doc-frozen",
+   "texture_revision_id": "rev-frozen",
+   "body_node_id": "ref-0",
+   "body_node_path_hash": "sha256:03f5c856498a881be5f77f0dec7f705905cfadc0654de0e3a7ebd6af1c9c977d",
+   "legacy_source_entity_id": "src-a",
+   "source_entity_canonical_id": "obj:choir.source_entity:b3duZXItZnJvemVu:key-21d02cc67d6dc3248b699019f228d06c4230dbcdf9106bfb40352b590ddc79dd",
+   "source_entity_version_id": "ver-dd4d237fe0254abecd6b92b9399a0117d811840313cdc1bfa4f1231da9334594",
+   "display_mode": "numbered_ref",
+   "citation_state": "cited",
+   "metadata": {
+    "body_node_id": "ref-0",
+    "body_node_path_hash": "sha256:03f5c856498a881be5f77f0dec7f705905cfadc0654de0e3a7ebd6af1c9c977d",
+    "citation_state": "cited",
+    "computer_id": "computer-frozen",
+    "created_run_id": "run-frozen",
+    "display_mode": "numbered_ref",
+    "doc_id": "doc-frozen",
+    "identity_key": "sha256:03f5c856498a881be5f77f0dec7f705905cfadc0654de0e3a7ebd6af1c9c977d\u0000ref-0\u0000src-a",
+    "legacy_source_entity_id": "src-a",
+    "schema_version": "choir.source_ref.v1",
+    "source_entity_canonical_id": "obj:choir.source_entity:b3duZXItZnJvemVu:key-21d02cc67d6dc3248b699019f228d06c4230dbcdf9106bfb40352b590ddc79dd",
+    "source_entity_version_id": "ver-dd4d237fe0254abecd6b92b9399a0117d811840313cdc1bfa4f1231da9334594",
+    "texture_parent_revision_id": "rev-parent",
+    "texture_revision_id": "rev-frozen"
+   },
+   "created_at": "2026-12-08T12:00:00Z"
+  }
+ ]
+}`

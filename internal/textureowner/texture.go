@@ -233,13 +233,20 @@ type textureRevisionResponse struct {
 	SourceEntities      json.RawMessage                     `json:"source_entities,omitempty"`
 	SourceEntityObjects []textureSourceEntityObjectResponse `json:"source_entity_objects,omitempty"`
 	SourceRefs          []textureSourceRefObjectResponse    `json:"source_refs,omitempty"`
-	Citations           json.RawMessage                     `json:"citations,omitempty"`
-	Metadata            json.RawMessage                     `json:"metadata,omitempty"`
-	Provenance          json.RawMessage                     `json:"provenance,omitempty"`
-	RevisionHash        string                              `json:"revision_hash,omitempty"`
-	ParentRevisionID    string                              `json:"parent_revision_id,omitempty"`
-	CreatedAt           string                              `json:"created_at"`
+	// SourceGraphStatus is "unreadable" when the revision's source records
+	// could not be read: a revision whose set could not be read is not shown
+	// as a revision without sources. The inline source_entities are the
+	// revision's own and are always present.
+	SourceGraphStatus string          `json:"source_graph_status,omitempty"`
+	Citations         json.RawMessage `json:"citations,omitempty"`
+	Metadata          json.RawMessage `json:"metadata,omitempty"`
+	Provenance        json.RawMessage `json:"provenance,omitempty"`
+	RevisionHash      string          `json:"revision_hash,omitempty"`
+	ParentRevisionID  string          `json:"parent_revision_id,omitempty"`
+	CreatedAt         string          `json:"created_at"`
 }
+
+const textureSourceGraphUnreadable = "unreadable"
 
 type textureSourceEntityObjectResponse struct {
 	ObjectKind           string          `json:"object_kind"`
@@ -1290,6 +1297,7 @@ func (h *Handler) attachTextureSourceGraphObjects(ctx context.Context, rev types
 	totalMS := time.Since(started).Milliseconds()
 	if err != nil {
 		log.Printf("texture api: list source graph objects for revision %s: %v (after %d ms)", rev.RevisionID, err, totalMS)
+		resp.SourceGraphStatus = textureSourceGraphUnreadable
 		return
 	}
 	fallback := 0
@@ -1310,6 +1318,7 @@ func (h *Handler) revisionResponsesFromRecords(ctx context.Context, revs []types
 		revisionIDs = append(revisionIDs, rev.RevisionID)
 	}
 	graphByRevision := map[string]store.TextureSourceGraphWriteSet{}
+	unreadableRevisions := map[string]bool{}
 	if h != nil && h.Store != nil {
 		var err error
 		computerID := strings.TrimSpace(revs[0].ComputerID)
@@ -1318,15 +1327,33 @@ func (h *Handler) revisionResponsesFromRecords(ctx context.Context, revs []types
 		} else {
 			graphByRevision, err = h.Store.ListTextureSourceGraphForRevisions(ctx, graphReadOwnerID, graphDocID, revisionIDs)
 		}
+		var unreadable *store.TextureSourceSetError
+		if errors.As(err, &unreadable) {
+			// One revision's source set could not be derived: the others keep
+			// theirs, and the unreadable one is answered with an explicit
+			// source_graph_status, never as a revision with no sources.
+			for revisionID, revErr := range unreadable.Revisions {
+				log.Printf("texture api: source set of revision %s of document %s is unreadable: %v", revisionID, graphDocID, revErr)
+				unreadableRevisions[revisionID] = true
+			}
+			err = nil
+		}
 		if err != nil {
 			log.Printf("texture api: batch list source graph objects for document %s: %v", graphDocID, err)
 			graphByRevision = map[string]store.TextureSourceGraphWriteSet{}
+			for _, revisionID := range revisionIDs {
+				unreadableRevisions[revisionID] = true
+			}
 		}
 	}
 	for _, rev := range revs {
 		resp := revisionResponseFromRecord(rev)
-		graph := graphByRevision[rev.RevisionID]
-		attachTextureSourceGraphObjectRecords(&resp, graph.SourceEntities, graph.SourceRefs)
+		if unreadableRevisions[rev.RevisionID] {
+			resp.SourceGraphStatus = textureSourceGraphUnreadable
+		} else {
+			graph := graphByRevision[rev.RevisionID]
+			attachTextureSourceGraphObjectRecords(&resp, graph.SourceEntities, graph.SourceRefs)
+		}
 		responses = append(responses, resp)
 	}
 	return responses
