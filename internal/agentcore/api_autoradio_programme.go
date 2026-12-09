@@ -91,6 +91,17 @@ func (c *programmeCall) maxSegments() int {
 	return programmeMaxSegments
 }
 
+// programmeCauseTakes is the one rule of which line kinds a cause can commit: an
+// open request is answered by an opening and nothing else, every other cause by
+// anything but an opening. handleLine drops what it refuses, and a podcast_clip
+// is looked up and prompted for only where it takes one.
+func programmeCauseTakes(cause, kind string) bool {
+	if cause == "open" {
+		return kind == "opening"
+	}
+	return kind != "opening"
+}
+
 // programmePrompt is the programme prompt; a variable so a test can empty it.
 var programmePrompt = appdesk.ProgrammePrompt
 
@@ -668,9 +679,14 @@ func (h *APIHandler) HandleAutoradioProgramme(w http.ResponseWriter, r *http.Req
 	}
 	// Candidates that came without clips get the paper's, in one call; a
 	// failure goes on without them (api_autoradio_programme_serverclips.go).
-	c.req = rt.withServerClips(ctx, c.req)
+	// Only where the cause can commit a podcast_clip line: an opening cannot, so
+	// it neither waits on the read nor is told about clips.
+	clipsUsable := programmeCauseTakes(c.req.Cause, "podcast_clip")
+	if clipsUsable {
+		c.req = rt.withServerClips(ctx, c.req)
+	}
 	req = c.req
-	if req.hasClips() {
+	if clipsUsable && req.hasClips() {
 		clips, ok := programmeClipsPrompt()
 		if !ok || strings.TrimSpace(clips) == "" {
 			log.Printf("autoradio programme: request %s: the podcast clips prompt is not shipped", req.RequestID)
@@ -922,10 +938,10 @@ func (c *programmeCall) handleLine(line string, tooLong bool) bool {
 		}
 		return false
 	}
-	if c.req.Cause == "open" && seg.Kind != "opening" {
+	if c.req.Cause == "open" && !programmeCauseTakes(c.req.Cause, seg.Kind) {
 		return c.drop(fmt.Sprintf("an open request is answered by an opening, not a %s", seg.Kind))
 	}
-	if c.req.Cause != "open" && seg.Kind == "opening" {
+	if c.req.Cause != "open" && !programmeCauseTakes(c.req.Cause, seg.Kind) {
 		// An opening exists only when the radio is opened, so a second greeting
 		// mid-programme is not sent and not written. It is not a malformed
 		// line: it is noted and counted in dropped, but it is not one of the

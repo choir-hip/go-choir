@@ -58,7 +58,8 @@ type platformClipsAnswer struct {
 	Clips []struct {
 		ClipID string `json:"clip_id"`
 		Story  struct {
-			Route string `json:"route"`
+			Route   string `json:"route"`
+			Version int    `json:"version"`
 		} `json:"story"`
 		Show         string  `json:"show"`
 		EpisodeTitle string  `json:"episode_title"`
@@ -67,6 +68,11 @@ type platformClipsAnswer struct {
 		End          float64 `json:"end"`
 		Quote        string  `json:"quote"`
 	} `json:"clips"`
+}
+
+// candidateVersion is the candidate's version as text, number or string.
+func candidateVersion(c programmeCandidate) string {
+	return strings.Trim(strings.TrimSpace(string(c.Version)), `"`)
 }
 
 func clipRouteKey(route string) string { return strings.TrimLeft(strings.TrimSpace(route), "/") }
@@ -103,7 +109,9 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 	}
 	// Clip ids the request already holds are not attached twice.
 	held := map[string]bool{}
-	for _, c := range req.Candidates {
+	arrivedClipless := make([]bool, len(req.Candidates))
+	for i, c := range req.Candidates {
+		arrivedClipless[i] = !c.isTake() && len(c.Clips) == 0
 		for _, k := range c.Clips {
 			held[k.ClipID] = true
 		}
@@ -114,20 +122,33 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 		if !wanted[key] || held[a.ClipID] {
 			continue
 		}
+		// Only a candidate that arrived with no clips takes one, the one of the
+		// clip's own story version when the route has several, else the first.
+		target := -1
 		for i := range req.Candidates {
-			c := &req.Candidates[i]
-			if c.isTake() || clipRouteKey(c.Route) != key || len(c.Clips) >= programmeMaxClipsPerCand {
+			c := req.Candidates[i]
+			if !arrivedClipless[i] || clipRouteKey(c.Route) != key || len(c.Clips) >= programmeMaxClipsPerCand {
 				continue
 			}
-			k := programmeClip{ClipID: a.ClipID, Show: a.Show, EpisodeTitle: a.EpisodeTitle, Published: a.Published, Seconds: a.End - a.Start, Quote: a.Quote}
-			if err := k.check(i, len(c.Clips)); err != nil {
-				break // the programme's own check: a clip it would refuse is not attached
+			if candidateVersion(c) == fmt.Sprint(a.Story.Version) {
+				target = i
+				break
 			}
-			c.Clips = append(c.Clips, k)
-			held[k.ClipID] = true
-			attached++
-			break // a clip goes to the first candidate of its story only
+			if target < 0 {
+				target = i
+			}
 		}
+		if target < 0 {
+			continue
+		}
+		c := &req.Candidates[target]
+		k := programmeClip{ClipID: a.ClipID, Show: a.Show, EpisodeTitle: a.EpisodeTitle, Published: a.Published, Seconds: a.End - a.Start, Quote: a.Quote}
+		if err := k.check(target, len(c.Clips)); err != nil {
+			continue // the programme's own check: a clip it would refuse is not attached
+		}
+		c.Clips = append(c.Clips, k)
+		held[k.ClipID] = true
+		attached++
 	}
 	log.Printf("autoradio programme: request %s: podcast clips attached %d for %d routes in %d ms", req.RequestID, attached, len(routes), time.Since(start).Milliseconds())
 	return req

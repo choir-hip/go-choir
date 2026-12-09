@@ -18,6 +18,10 @@ package agentcore
 //       URL) fails the programme, or leaves no log line;
 //   S6. a request with nothing to look up (every candidate has clips, or only
 //       takes) still calls the proxy;
+//   S8. an open request (answered by one opening line, where no clip can be
+//       used) looks clips up, waits on the read, or gets the clips prompt;
+//   S9. a clip is attached to a candidate that arrived with clips, or to the
+//       wrong version when two candidates share a route;
 //   S7. more candidate routes than the public route takes could be sent in one
 //       call.
 
@@ -83,8 +87,9 @@ func clipRuntime(t *testing.T, p *clipProxy) (*Runtime, *fakeRadio) {
 
 func clipCaptureLog(t *testing.T) *bytes.Buffer {
 	var buf bytes.Buffer
+	prev := log.Writer()
 	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(log.Writer()) })
+	t.Cleanup(func() { log.SetOutput(prev) })
 	return &buf
 }
 
@@ -272,5 +277,55 @@ func TestS7_TheRoutesOfACallFitThePublicRoute(t *testing.T) {
 	}
 	if got := capClipRoutes(routes); len(got) != programmeClipRoutesMax {
 		t.Errorf("S7: %d routes kept, want %d", len(got), programmeClipRoutesMax)
+	}
+}
+
+func TestS8_AnOpenRequestLooksUpNothingAndGetsNoClipsPrompt(t *testing.T) {
+	p := newClipProxy(t, clipReply(platformClip(srvClipA, "/harbour-1", 10, 66.5)))
+	rt, fake := clipRuntime(t, p)
+	open := func(m map[string]any) { m["cause"] = "open" }
+	progRun(t, rt, progBody(open, withRequestID("s8-open")))
+	if p.count() != 0 {
+		t.Errorf("S8: an open request made %d lookups: %v", p.count(), p.calls)
+	}
+	clips, ok := programmeClipsPrompt()
+	if !ok {
+		t.Fatal("no clips prompt shipped")
+	}
+	if strings.Contains(fake.calls[0].req.System, strings.TrimSpace(clips)) {
+		t.Errorf("S8: the opening's prompt carries the clips section")
+	}
+	// Even clips the phone sent do not add the section to an opening.
+	progRun(t, rt, progBody(open, withClips(clipFixture(srvClipB)), withRequestID("s8-open-phone")))
+	if strings.Contains(fake.calls[1].req.System, strings.TrimSpace(clips)) {
+		t.Errorf("S8: an opening with phone clips carries the clips section")
+	}
+	// The same request on another cause does both.
+	progRun(t, rt, progBody(withRequestID("s8-extend")))
+	if p.count() != 1 || !strings.Contains(fake.calls[2].req.System, strings.TrimSpace(clips)) {
+		t.Errorf("S8: an extend request: %d lookups, clips section %v", p.count(), strings.Contains(fake.calls[2].req.System, strings.TrimSpace(clips)))
+	}
+}
+
+func TestS9_ClipsGoToClipLessCandidatesOfTheirOwnVersion(t *testing.T) {
+	v2 := platformClip(srvClipB, "/harbour-1", 10, 66)
+	v2["story"] = map[string]any{"route": "/harbour-1", "version": 2, "title": "t"}
+	p := newClipProxy(t, clipReply(v2))
+	rt, fake := clipRuntime(t, p)
+	progRun(t, rt, progBody(func(m map[string]any) {
+		c := progCandidates()
+		c[1] = map[string]any{"route": "harbour-1", "version": 2, "title": "Harbour, later", "dek": "More.", "text": "The harbour reopened.", "clips": nil}
+		delete(c[1], "clips")
+		c[0]["clips"] = []any{clipFixture(srvClipA)} // v1 arrived with a clip
+		m["candidates"] = c
+	}))
+	input := fake.calls[0].req.StableUser
+	if strings.Count(input, "clip: clip-") != 2 {
+		t.Fatalf("S9: want the phone's clip and one attached:\n%s", input)
+	}
+	// The attached clip is listed under the v2 candidate, after its title.
+	i2, iB, iA := strings.Index(input, "pub:harbour-1@v2"), strings.Index(input, "clip: "+srvClipB), strings.Index(input, "clip: "+srvClipA)
+	if i2 < 0 || iB < i2 || iA > i2 {
+		t.Errorf("S9: clip B is not under the v2 candidate (v2 at %d, B at %d, A at %d)", i2, iB, iA)
 	}
 }
