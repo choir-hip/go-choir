@@ -7,7 +7,7 @@ p: 0.70
 settle_by: 2026-12-09T12:00Z
 evidence_source: the fresh design-review seat's written verdict on docs/design/graph-event-identity-2026-12-09.md, read by whoever settles this
 status: settled
-settled: 2026-12-09T09:00Z
+settled: 2026-12-09T06:01Z
 outcome: true
 evidence: seat 1 (Claude Sonnet) and seat 2 (DeepSeek v4.1 flash) both returned REVISE at round 1 on 2026-12-09; seat 2's verdict names blocking findings B1 to B10
 brier: 0.09
