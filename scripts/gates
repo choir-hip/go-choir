@@ -265,6 +265,27 @@ gates_self_certifying() { # 0 when the path matches a pattern of gates-self-cert
   done <"$list"
   return 1
 }
+# A gap between the lane and origin/main that needs no CI: every path any commit of merge-base..origin/main touches is
+# docs-like by the repo's own classifier (read from origin/main, so a lane cannot loosen it) and none of those paths is
+# one the lane touches. Prints one line and returns 0 then; returns 1 on anything else (a git error, or a classifier that
+# is missing or does not source, included) and the caller refuses as it always did.
+gates_docs_only_gap() {
+  local mb cls n gap lane
+  mb=$(git merge-base HEAD origin/main 2>/dev/null) && [ -n "$mb" ] || return 1
+  cls=$(git show origin/main:.github/scripts/ci-docs-like-paths 2>/dev/null) && [ -n "$cls" ] || return 1
+  n=$(git rev-list --count "$mb..origin/main" 2>/dev/null) && [ "${n:-0}" -gt 0 ] || return 1
+  gap=$(git -c core.quotepath=off log -m --no-renames --format= --name-only "$mb..origin/main" 2>/dev/null) || return 1
+  lane=$(git -c core.quotepath=off diff --name-only --no-renames "$mb" HEAD 2>/dev/null) || return 1
+  # a subshell, so the sourced classifier leaks nothing; a path it refuses, or one the lane touches, fails the gap
+  ( . <(printf '%s\n' "$cls") 2>/dev/null && command -v is_docs_like_path >/dev/null 2>&1 || exit 1
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      is_docs_like_path "$p" || exit 1
+      printf '%s\n' "$lane" | grep -Fxq -- "$p" && exit 1
+    done <<<"$gap"
+    exit 0 ) || return 1
+  echo "gates: origin/main is $n commit(s) ahead of the base $(git rev-parse --short=10 "$mb") (origin/main $(git rev-parse --short=10 origin/main)): docs-only, no path the lane touches; not a reason to rebase"
+}
 gates_setup() {
   [ "$mode" != all ] || return 0
   local head helper why files f err why_p why_n
@@ -278,7 +299,7 @@ gates_setup() {
     [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] || gates_refuse "the clone is shallow; the range origin/main..HEAD needs full history"
     err=$(git fetch -q --no-tags origin main 2>&1) || gates_refuse "cannot fetch origin main: $(printf '%s' "$err" | tail -n1 | cut -c1-200)"
     git rev-parse --verify -q origin/main^{commit} >/dev/null || gates_refuse "there is no origin/main after the fetch"
-    git merge-base --is-ancestor origin/main HEAD 2>/dev/null || gates_refuse "HEAD does not contain origin/main ($(git rev-parse --short=10 origin/main)); rebase the lane onto it"
+    git merge-base --is-ancestor origin/main HEAD 2>/dev/null || gates_docs_only_gap || gates_refuse "HEAD does not contain origin/main ($(git rev-parse --short=10 origin/main)); rebase the lane onto it"
     return 0
   fi
   head=$(git rev-parse HEAD 2>/dev/null) || { gates_unnarrowed "git cannot resolve HEAD"; return 0; }
@@ -322,6 +343,7 @@ run scripts/selftest-gates-cover-ci
 # the parallel runner and the fixture lint's selftests (about 10 s; they run beside the others)
 run scripts/selftest-gates-runner
 run scripts/selftest-gates-covered
+run scripts/selftest-gates-docs-gap
 run scripts/selftest-lane-run-green
 run scripts/selftest-check-gatefixture-imports
 # local-only: its local run reads the land script, which CI's verdict must not depend on

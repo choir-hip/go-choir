@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Selftest for gates_docs_only_gap (scripts/gates): --ci and --nix accept a lane whose HEAD lacks origin/main only when
+# every commit in merge-base..origin/main touches docs-like paths alone (the classifier read from origin/main) and none
+# of them is a path the lane touches. Throwaway repos; the real function is sourced from scripts/gates.
+#
+# Failure list (written before the code), and the case that covers each:
+#   a docs-only gap, lane elsewhere, refused     "a"  -> accepted, one line naming count, both short SHAs, docs-only
+#   a code path in the gap accepted              "b"  -> refused
+#   a docs path the lane also touches accepted   "c"  -> refused
+#   a missing, empty or unsourceable classifier  "d1" absent at origin/main, "d2" empty, "d3" fails to source
+#     accepted                                        -> refused
+#   HEAD already holding origin/main refused     "e"  -> the ancestor test passes first, the helper is not needed
+#   a mixed docs and code gap accepted           "f"  -> refused (also a code file in an otherwise docs commit)
+#   a lane that loosens its own classifier       "g"  -> the lane's copy is not read; refused
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P); root=$(cd "$here/.." && pwd -P)
+T=$(mktemp -d "${TMPDIR:-/tmp}/gates-docs-gap.XXXXXX"); trap 'rm -rf "$T"' EXIT
+pass=0; failn=0
+ok() { pass=$((pass+1)); echo "  ok   $1"; }
+bad() { failn=$((failn+1)); echo "  FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | sed 's/^/       /'; }
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want: $2" "got:  $3"; fi; }
+G() { git -c user.name=t -c user.email=t@example.com "$@"; }
+
+# a repo whose origin/main is a local ref: main has the classifier; the lane branches from it
+mk() { # mk <name>: repo at $T/<name> on branch lane at the base commit, main = base
+  local d=$T/$1; mkdir -p "$d/.github/scripts" "$d/docs" "$d/internal"; cd "$d" || exit 2
+  G init -q -b main . ; cp "$root/.github/scripts/ci-docs-like-paths" .github/scripts/
+  echo a >docs/a.md; echo a >internal/x.go; echo a >README.md
+  G add -A; G commit -qm base
+  G update-ref refs/remotes/origin/main HEAD
+  G checkout -q -b lane
+}
+adv() { # adv <path> : a commit on origin/main touching <path>
+  G checkout -q --detach origin/main; mkdir -p "$(dirname "$1")"; echo "$RANDOM$RANDOM" >>"$1"; G add -A; G commit -qm "adv $1"
+  G update-ref refs/remotes/origin/main HEAD; G checkout -q lane
+}
+lane() { echo "$RANDOM" >>"$1"; G add -A; G commit -qm "lane $1"; }
+run() { # run the helper in the current repo: prints its stdout, then the status
+  local out; out=$(GATES_SOURCE_ONLY=1 bash -c ". '$root/scripts/gates'; gates_docs_only_gap" 2>&1); echo "$out"; }
+verdict() { local out rc; out=$(GATES_SOURCE_ONLY=1 bash -c ". '$root/scripts/gates' >/dev/null 2>&1; gates_docs_only_gap" 2>&1); rc=$?; echo "$rc|$out"; }
+
+mk a; adv docs/new.md; adv skills/s.md; lane internal/x.go
+v=$(verdict); expect "a docs-only gap, lane elsewhere: accepted" 0 "${v%%|*}"
+b=$(G rev-parse --short=10 "$(G merge-base HEAD origin/main)"); m=$(G rev-parse --short=10 origin/main)
+case "${v#*|}" in *"2 commit"*"$b"*"$m"*"docs-only"*) ok "a: the line names the count, both SHAs and docs-only";; *) bad "a: the line" "got: ${v#*|}";; esac
+
+mk b; adv docs/new.md; adv internal/y.go; lane docs/other.md
+v=$(verdict); expect "b a code path in the gap: refused" 1 "${v%%|*}"
+
+mk c; adv docs/a.md; lane docs/a.md
+v=$(verdict); expect "c a docs path the lane also touches: refused" 1 "${v%%|*}"
+
+mk d1; adv docs/new.md; lane internal/x.go
+# origin/main without a classifier: a commit that deletes it
+G checkout -q --detach origin/main; G rm -q .github/scripts/ci-docs-like-paths; G commit -qm rmclassifier; G update-ref refs/remotes/origin/main HEAD; G checkout -q lane
+v=$(verdict); expect "d1 the classifier absent at origin/main: refused" 1 "${v%%|*}"
+
+mk d2; adv docs/new.md; lane internal/x.go
+G checkout -q --detach origin/main; : >.github/scripts/ci-docs-like-paths; G add -A; G commit -qm empty; G update-ref refs/remotes/origin/main HEAD; G checkout -q lane
+v=$(verdict); expect "d2 an empty classifier: refused" 1 "${v%%|*}"
+
+mk d3; adv docs/new.md; lane internal/x.go
+G checkout -q --detach origin/main; echo 'is_docs_like_path() { return 0; }; return 7 2>/dev/null; exit 7' >.github/scripts/ci-docs-like-paths
+G add -A; G commit -qm broken; G update-ref refs/remotes/origin/main HEAD; G checkout -q lane
+v=$(verdict); expect "d3 a classifier that fails to source: refused" 1 "${v%%|*}"
+
+mk e; lane internal/x.go; G merge -q --no-edit origin/main 2>/dev/null
+ok_e=$(G merge-base --is-ancestor origin/main HEAD && echo anc)
+expect "e HEAD already holds origin/main: the ancestor test passes (no gap)" anc "$ok_e"
+v=$(verdict); expect "e the helper has no gap to accept" 1 "${v%%|*}"
+
+mk f; adv docs/new.md; adv internal/y.go; adv docs/more.md; lane docs/other.md
+v=$(verdict); expect "f docs and code commits mixed: refused" 1 "${v%%|*}"
+mk f2; G checkout -q --detach origin/main; echo q >docs/q.md; echo q >internal/q.go; G add -A; G commit -qm both; G update-ref refs/remotes/origin/main HEAD; G checkout -q lane; lane docs/other.md
+v=$(verdict); expect "f2 one commit with a docs and a code path: refused" 1 "${v%%|*}"
+
+mk g; adv internal/y.go; echo 'is_docs_like_path() { return 0; }' >.github/scripts/ci-docs-like-paths; G add -A; G commit -qm loosen
+v=$(verdict); expect "g a lane that loosens its own classifier: refused" 1 "${v%%|*}"
+
+echo "gates-docs-gap: $pass passed, $failn failed"
+[ "$failn" = 0 ]
