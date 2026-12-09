@@ -143,11 +143,21 @@ fails.
 
 ## Driver
 
-`scripts/guest_diag_probe.py --guest-ip 10.200.X.2 [--probe dns|body-cap|all]
+`scripts/guest_diag_probe.py --guest-ip 10.200.X.2 [--probe dns|body-cap|capture-scope|all]
 [--expect-udp53 open|closed|any] [--json-out FILE] [--dry-run]`, run on Node B
 like `scripts/host_floor_probe.py`. It judges the dns reads against the tap
 host address (guest ip minus one) and the body-cap legs against 413. Its
 fake-guest test is `scripts/guest_diag_probe_test.py`.
+
+## A third route (2026-12-09)
+
+`GET /internal/diag/capture-scope` is the same kind of route for the capture
+read scope refusals of
+[the change entry](../changes/2026-12-09-capture-reads-name-only-the-guests-own-owner.md)
+([problem](guest-capture-read-scope-2026-12-09.md)): a fixed set of seven reads
+sent as a bound guest, answering statuses only. Entry:
+[the capture-scope diagnostic](../changes/2026-12-09-capture-scope-diagnostic-route.md).
+The driver takes `--probe capture-scope`.
 
 ## What the probes do not show
 
