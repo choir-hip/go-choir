@@ -22,7 +22,8 @@ Appendices: [A the news](appendix-a-news.md),
 [E the plan](appendix-e-plan.md),
 [F decisions](appendix-f-decisions.md),
 [M messaging](appendix-m-messaging.md),
-[N Matrix and hybrid](appendix-n-matrix-hybrid.md).
+[N Matrix and hybrid](appendix-n-matrix-hybrid.md),
+[O review of the experimental handshake](appendix-o-handshake-review.md).
 
 ## The answer
 
@@ -202,6 +203,11 @@ written for that program. In short:
   classical key backup on the server, an audit before the product says
   "post-quantum", an algorithm recorded on everything stored). It makes
   our encrypted rooms unreadable to stock Matrix clients.
+- **The chat program then ran such a handshake** on Matrix's unchanged
+  crypto library with standard ML-KEM-768. The lead's design review is
+  [O]: sound in shape, its three departures from PQXDH are not flaws, and
+  it is still an experiment until it has a written specification, checks
+  that fail closed, an analysis, vectors, an audited KEM and an audit.
 
 ## 6. The plan
 
