@@ -51,6 +51,18 @@
 #       option, the workload is the decode unit, the users have fixed ids
 #   W3-5, W3-6 deployed proof only (boot with loop and nf_tables and the CPU flags; a kill during an
 #       episode): scripts/proofs/service-worker.sh of station W4. Not covered here.
+#   E14 (K6 W4 part 2) the host modules declare the podcast worker beside the probe, from the one declaration:
+#       (a) home's catalog and Node A's ceiling (the three-file stand-in, which imports no host module) each name
+#           podcast-worker exactly once with ONE image id, the one nix/service-images.nix computes for it;
+#       (b) the sizes are the design's (2 vCPU max 4, 2048 MiB max 4096, 8 GiB max 8), the reach is dns and
+#           public tcp 80 and 443 in both files, cache, running, port 8085;
+#       (c) the secret NAME podcast-api-key is in the ceiling only and no value, path or key-shaped text is in
+#           either file; the probe's row and entry are byte for byte what they were (no reach, no secrets);
+#       (d) a third host (a site that is not node-a) renders a ceiling with no service, and home's catalog
+#           names the worker with the site node-a;
+#       (e) Node A materializes exactly the probe and the worker images, once each, and its summed charges
+#           (MiB plus the VMM overhead, GiB of disk) fit the budget it renders;
+#       (f) home's toplevel does not reference the worker image's derivation; the site's does.
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -58,12 +70,14 @@ import json, os, re, shutil, subprocess, sys, tempfile
 repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 os.chdir(repo)
 base = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
-def activation_ok(text, image_id):
-    """Every materialize line names this image and ends in the service directory, and none names another."""
+def activation_ok(text, image_ids):
+    """Every materialize line names one of these images and ends in the service directory, each image
+    is named exactly once, and none names another."""
+    ids = [image_ids] if isinstance(image_ids, str) else list(image_ids)
     lines = [l for l in text.splitlines() if l.strip()]
-    return bool(lines) and all(
-        re.fullmatch(r'\S*go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-[a-z0-9-]+" /var/lib/go-choir/service-releases \|\| true' % re.escape(image_id), l.strip())
-        for l in lines) and "guest-releases" not in text
+    pat = "(%s)" % "|".join(re.escape(i) for i in ids)
+    found = [re.fullmatch(r'\S*go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-[a-z0-9-]+" /var/lib/go-choir/service-releases \|\| true' % pat, l.strip()) for l in lines]
+    return bool(lines) and all(found) and sorted(m.group(1) for m in found) == sorted(ids) and "guest-releases" not in text
 
 RULE = "d /var/lib/go-choir/service-releases 0755 root root -"
 RO = "-/var/lib/go-choir/service-releases"
@@ -79,7 +93,9 @@ def host_ok(tmpfiles, ro, etc, services, activation):
     return bad
 
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
-def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a"):
+PROBE_SHAPE = {"sizes": (1, 256, 1), "maxes": (1, 256, 1), "reach": {}, "secrets": None}
+WORKER_SHAPE = {"sizes": (2, 2048, 8), "maxes": (4, 4096, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
+def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a", shape=PROBE_SHAPE):
     """Problems with what the host modules declare (empty is good): home's catalog and the site's ceiling
     name the service with one image id and every shared fact, and only home's vmctl is told where its
     catalog is. A key either file lost is named, never a KeyError."""
@@ -97,13 +113,23 @@ def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="no
             if r["image"] != cs["image"]: bad.append("the catalog and the ceiling name different images")
             # every fact the two files share: the sizes the catalog asks for are the ceiling's maxima
             # (the default), and the rest of the row is the slice-1 shape
-            if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (cs["max_vcpu"], cs["max_mem_mib"], cs["max_disk_gib"]): bad.append("the catalog's sizes are not the ceiling's maxima")
+            if (cs["max_vcpu"], cs["max_mem_mib"], cs["max_disk_gib"]) != shape["maxes"]: bad.append("the ceiling's maxima are not %s" % (shape["maxes"],))
+            if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != shape["sizes"]: bad.append("the catalog's sizes are not %s" % (shape["sizes"],))
             if r["site"] != site: bad.append("the catalog row names site %s, not %s" % (r["site"], site))
-            if (r["persistence"], r["desired"], r["reach"]) != ("cache", "running", {}): bad.append("the row is not cache, running, no reach")
+            if (r["persistence"], r["desired"], r["reach"]) != ("cache", "running", shape["reach"]): bad.append("the row is not cache, running, reach %s" % (shape["reach"],))
+            if cs.get("reach") != (shape["reach"] or None): bad.append("the ceiling's reach is not the catalog's")
+            if cs.get("secrets") != shape["secrets"]: bad.append("the ceiling's secret names are not %s" % (shape["secrets"],))
+            if "secrets" in r: bad.append("home's catalog row carries secrets")
             if r["guest_port"] != 8085: bad.append("the guest port is not 8085")
-            if (r["vcpu"], r["mem_mib"], r["disk_gib"]) != (1, 256, 1): bad.append("the probe is not 1 vCPU, 256 MiB, 1 GiB")
     if home_env.count(CATALOG_ENV) != 1: bad.append("home's vmctl is not told where its catalog is")
     if any(e.startswith("VMCTL_SERVICE_CATALOG=") for e in site_env): bad.append("a site's vmctl is told a catalog path")
+    return bad
+
+def budget_bad(mem_charge, mem_budget, disk, disk_budget):
+    """Problems with the summed charges against the rendered budget (empty is good)."""
+    bad = []
+    if mem_charge > mem_budget: bad.append("memory %d MiB with overhead is over the budget %d MiB" % (mem_charge, mem_budget))
+    if disk > disk_budget: bad.append("disk %d GiB is over the budget %d GiB" % (disk, disk_budget))
     return bad
 
 if "--selftest" in sys.argv:
@@ -139,6 +165,26 @@ if "--selftest" in sys.argv:
     assert declared_ok(cat, json.dumps({"services": {"probe": {"image": "b" * 32, "max_vcpu": 1, "max_mem_mib": 256, "max_disk_gib": 1}}}), [CATALOG_ENV], []), "two images passed"
     assert declared_ok(cat, cei, [], []), "home with no catalog path passed"
     assert declared_ok(cat, cei, [CATALOG_ENV], [CATALOG_ENV]), "a site with a catalog path passed"
+    # the worker's shape: sizes, maxima, reach in both files, the secret name in the ceiling only
+    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 2, "mem_mib": 2048, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
+            "reach": {"dns": True, "public_tcp": [80, 443]}, "desired": "running"}
+    wcei = {"image": "c" * 32, "max_vcpu": 4, "max_mem_mib": 4096, "max_disk_gib": 8, "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
+    def wd(row=wrow, cei=wcei, **kw):
+        return declared_ok(json.dumps({"services": [row]}), json.dumps({"services": {"podcast-worker": cei}}), [CATALOG_ENV], [], services="podcast-worker", shape=WORKER_SHAPE, **kw)
+    assert wd() == [], "the good worker declaration was refused"
+    assert wd(cei=dict(wcei, secrets=[])), "a worker with no secret name passed"
+    assert wd(cei={k: v for k, v in wcei.items() if k != "secrets"}), "a worker whose ceiling lost its secrets passed"
+    assert wd(cei=dict(wcei, secrets=["podcast-api-key", "other-key"])), "a second secret passed"
+    assert wd(row=dict(wrow, secrets=["podcast-api-key"])), "a catalog row carrying secrets passed"
+    assert wd(cei={k: v for k, v in wcei.items() if k != "reach"}), "a ceiling with no reach passed"
+    assert wd(cei=dict(wcei, reach={"dns": True, "public_tcp": [443]})), "a narrower ceiling reach passed"
+    assert wd(row=dict(wrow, reach={})), "a catalog row with no reach passed"
+    assert wd(cei=dict(wcei, image="d" * 32)), "two images passed"
+    assert wd(row=dict(wrow, vcpu=1)), "a smaller worker passed"
+    assert wd(cei=dict(wcei, max_mem_mib=8192)), "a bigger ceiling passed"
+    assert wd(cei=dict(wcei, max_disk_gib=9)), "a disk ceiling above the design passed"
+    assert declared_ok(json.dumps({"services": [wrow]}), json.dumps({"services": {"podcast-worker": wcei}}), [CATALOG_ENV], [], services="podcast-worker"), "the worker passed as a probe"
+    assert not budget_bad(2432, 4096, 9, 64) and budget_bad(4100, 4096, 9, 64) and budget_bad(100, 4096, 65, 64), "the budget check cannot fail"
     print("selftest: ok (a wrong directory, another image, an empty snippet, and a host missing or doubling the rule, the read-only path or the catalog are each refused)"); sys.exit(0)
 
 if shutil.which("nix") is None:
@@ -153,6 +199,10 @@ def check(name, ok, detail=""):
     print(("ok   " if ok else "FAIL ") + name + ("" if ok else ": " + str(detail)))
     if not ok: fail.append(name)
 def short(p): return os.path.basename(p)[:12]
+def rowof(catalog_text, name):
+    """The one catalog row of this name (a missing or doubled row fails the caller's check, never an IndexError)."""
+    rows = [r for r in json.loads(catalog_text)["services"] if r["name"] == name]
+    return rows[0] if len(rows) == 1 else {"image": None}
 
 def copy_tree(dst):
     os.makedirs(dst)
@@ -205,9 +255,10 @@ let
       { boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = { device = "none"; fsType = "tmpfs"; }; system.stateVersion = "25.11"; } SITE ];
   };
   im = import (f.outPath + "/nix/service-images.nix") { };
-  p = im.probe;
+  p = im.probe; wk = im."podcast-worker";
   hc = home.config; sc = site.config;
 in {
+  workerId = wk.id; workerImageDrv = wk.image.drvPath;
   imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
   healthScript = p.facts.healthUnit;
   catalog = hc.environment.etc."choir/service-catalog.json".text;
@@ -264,7 +315,7 @@ def wrapped(*extra):
 w1 = wrapped()
 w2 = wrapped("--override-input", "go-choir/nixpkgs", f"github:{kern['owner']}/{kern['repo']}/{kern['rev']}")
 check("E4 the two evaluations really had different host nixpkgs", w1["hostRev"] != w2["hostRev"], w1["hostRev"])
-check("E4 two host nixpkgs give one image id (home's catalog names it)", json.loads(w1["catalog"])["services"][0]["image"] == json.loads(w2["catalog"])["services"][0]["image"] == h["id"], f"{w1['catalog']} / {w2['catalog']}")
+check("E4 two host nixpkgs give one image id (home's catalog names it)", rowof(w1["catalog"], "probe")["image"] == rowof(w2["catalog"], "probe")["image"] == h["id"] and rowof(w1["catalog"], "podcast-worker")["image"] == rowof(w2["catalog"], "podcast-worker")["image"] == h["workerId"], f"{w1['catalog']} / {w2['catalog']}")
 print(f"     host nixpkgs {w1['hostRev'][:8]} vs {w2['hostRev'][:8]}: one id {h['id'][:12]}")
 
 # --- E5: what the host carries (absolute; the predicate is host_ok, mutated in --selftest) ----
@@ -276,7 +327,7 @@ check("E5 home has the catalog file, the one service-releases rule, vmctl's read
 cat, ceil = json.loads(h["catalog"]), json.loads(h["ceiling"])
 CATALOG_KEYS = {"name", "image", "site", "vcpu", "mem_mib", "disk_gib", "guest_port", "persistence", "reach", "desired"}
 RID = re.compile(r"^[0-9a-df-np-sv-z]{32}$")
-row = cat["services"][0]
+row = rowof(h["catalog"], "probe")
 check("E6 the catalog has schema 1 and exactly the required keys", cat["schema"] == 1 and set(row) == CATALOG_KEYS, row)
 check("E6 the catalog row: image is the release id, cache, running, zero reach", RID.match(row["image"]) and row["persistence"] == "cache" and row["desired"] == "running" and row["reach"] == {}, row)
 check("E6 the catalog row is in the Go bounds", 1 <= row["vcpu"] <= 8 and 128 <= row["mem_mib"] <= 8192 and 1 <= row["disk_gib"] <= 256 and 1024 <= row["guest_port"] <= 65535, row)
@@ -292,15 +343,30 @@ check("E6 a site that declares nothing still renders a valid, empty ceiling", e[
 # --- E11: the host modules declare the probe, both sides from the one declaration -----------
 bad = declared_ok(h["headCatalog"], h["headCeiling"], h["headHomeEnv"], h["headSiteEnv"])
 check("E11 the host modules (no extra module) declare the probe: catalog, ceiling and the catalog path agree", not bad, bad)
-check("E11 that image id is the one the image expression computes", json.loads(h["headCatalog"])["services"][0]["image"] == h["id"], h["headCatalog"][:200])
+check("E11 that image id is the one the image expression computes", rowof(h["headCatalog"], "probe")["image"] == h["id"], h["headCatalog"][:200])
 
 bad = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["nodeASiteEnv"], site=h["nodeASiteId"])
 check("E11 home's catalog row and Node A's ceiling (the three-file stand-in) agree on every shared fact: image, site, sizes, port, cache, running", not bad, bad)
 check("E11 a site that is not named in the declaration renders a ceiling without the probe (why the host check reads /etc/choir/site-id)", json.loads(h["nodeBCeiling"])["services"] == {}, h["nodeBCeiling"])
 nceil = json.loads(h["nodeACeiling"])["services"]
-check("E11 a Node A that imports only choir-site.nix, the pins and the seam (not choir-host.nix) has a ceiling that names the probe, with home's image id",
-      h["nodeAHasHostModule"] is False and not h["nodeAHasCatalog"] and list(nceil) == ["probe"] and nceil["probe"]["image"] == json.loads(h["headCatalog"])["services"][0]["image"] == h["id"], (h["nodeAHasHostModule"], nceil))
-check("E11 and it materializes exactly the probe image into service-releases", activation_ok(h["nodeAActivation"], h["id"]), h["nodeAActivation"])
+check("E11 a Node A that imports only choir-site.nix, the pins and the seam (not choir-host.nix) has a ceiling that names the probe and the worker, with home's image ids",
+      h["nodeAHasHostModule"] is False and not h["nodeAHasCatalog"] and sorted(nceil) == ["podcast-worker", "probe"] and nceil["probe"]["image"] == rowof(h["headCatalog"], "probe")["image"] == h["id"], (h["nodeAHasHostModule"], nceil))
+check("E11 and it materializes exactly the probe and the worker images into service-releases, once each", activation_ok(h["nodeAActivation"], [h["id"], h["workerId"]]), h["nodeAActivation"])
+
+# --- E14: the podcast worker is declared beside the probe -------------------------------------------
+bad = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["nodeASiteEnv"], services="podcast-worker", site=h["nodeASiteId"], shape=WORKER_SHAPE)
+check("E14 home's catalog row and Node A's ceiling name podcast-worker with every shared fact (sizes, maxima, reach, secret name, port, cache, running)", not bad, bad)
+wrow = rowof(h["headCatalog"], "podcast-worker")
+check("E14 one image id: the catalog, Node A's ceiling and the image expression agree for the worker, and it is not the probe's",
+      wrow["image"] == nceil["podcast-worker"]["image"] == h["workerId"] and h["workerId"] != h["id"] and RID.match(h["workerId"]), (wrow["image"], nceil["podcast-worker"]["image"], h["workerId"]))
+check("E14 the probe's ceiling entry has no reach and no secrets (what it always was) and the worker's secret is a name, never a value or a path",
+      set(nceil["probe"]) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib"} and nceil["podcast-worker"]["secrets"] == ["podcast-api-key"]
+      and "podcast-api-key" not in h["headCatalog"] and "/" not in "".join(nceil["podcast-worker"]["secrets"]) and h["headCatalog"].count("secret") == 0, (nceil, h["headCatalog"][:300]))
+check("E14 a third host (a site that is not node-a) renders a ceiling with no service, and home's row names site node-a", json.loads(h["nodeBCeiling"])["services"] == {} and wrow.get("site") == "node-a", (h["nodeBCeiling"], wrow))
+bud = json.loads(h["nodeACeiling"])["budget"]
+charge = sum(rowof(h["headCatalog"], n)["mem_mib"] + 64 for n in nceil); disk = sum(rowof(h["headCatalog"], n)["disk_gib"] for n in nceil)
+bad = budget_bad(charge, bud["mem_mib"], disk, bud["disk_gib"])
+check("E14 the declared services' summed charges (MiB plus 64 VMM overhead, GiB of disk) fit the budget Node A renders", not bad, (bad, charge, disk, bud))
 
 # --- E7: the image ---------------------------------------------------------------------
 f = h["facts"]
@@ -313,7 +379,7 @@ check("E7 the workload unit is probe-workload and the responder starts the handl
 check("E7 the responder is the handler with the reach program", "choir-service-health-handler" in h["healthScript"] and "probe-reach" in h["healthScript"])
 
 # --- E8: activation and retention on a site ----------------------------------------------
-check("E8 a site that declares a service materializes exactly that image into service-releases and nothing into guest-releases", activation_ok(h["siteActivation"], h["id"]), h["siteActivation"])
+check("E8 a site that declares services materializes exactly those images into service-releases and nothing into guest-releases", activation_ok(h["siteActivation"], [h["id"], h["workerId"]]), h["siteActivation"])
 check("E8 a site that declares nothing has no activation snippet", h["emptyHasActivation"] is False)
 check("E8 a site has the retention unit", "go-choir-service-release-retention" in h["retentionUnit"])
 
@@ -327,6 +393,7 @@ home_cl, site_cl = closure(h["homeTop"]), closure(h["siteTop"])
 print(f"     image drv {short(h['imageDrv'])}: home toplevel {short(h['homeTop'])} closure has it: {h['imageDrv'] in home_cl}; site toplevel {short(h['siteTop'])} closure has it: {h['imageDrv'] in site_cl}")
 check("E10 home's toplevel derivation does not reference the service image's derivation", h["imageDrv"] not in home_cl)
 check("E10 the site's toplevel derivation does reference it (through its activation snippet)", h["imageDrv"] in site_cl)
+check("E14 home's toplevel derivation does not reference the worker image's derivation, and the site's does", h["workerImageDrv"] not in home_cl and h["workerImageDrv"] in site_cl, (h["workerImageDrv"] in home_cl, h["workerImageDrv"] in site_cl))
 
 # --- E9: refused declarations (assertions), and the fixtures the Go tests read -------------
 HOMEREL = '{ choirSite.siteId = lib.mkForce "node-a"; }'

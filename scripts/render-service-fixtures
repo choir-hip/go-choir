@@ -28,9 +28,10 @@ out_root = repo
 SITE = ('{ choirSite.isHome = lib.mkForce false; choirSite.siteId = lib.mkForce "node-a"; choirSite.snapshotReleaseRetain = false;'
         ' choirSite.guestLayeredComputers = [ ]; choirSite.guestToolProfile = "x"; choirSite.jailerOnly = "class:test";'
         ' choirSite.vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; }')
-MODS = '{ choirSite.services.probe = { site = "node-a"; }; }'
+# the host modules declare the probe and the podcast worker; the fixtures are the probe alone
+MODS = '{ choirSite.services = lib.mkForce { probe = { site = "node-a"; }; }; }'
 # revision 7: ports given out of order render sorted
-MODS_R = '{ choirSite.services.probe = { site = "node-a"; reach = { dns = true; publicTcp = [ 443 80 ]; }; secrets = [ "podcast-api-key" ]; }; }'
+MODS_R = '{ choirSite.services = lib.mkForce { probe = { site = "node-a"; reach = { dns = true; publicTcp = [ 443 80 ]; }; secrets = [ "podcast-api-key" ]; }; }; }'
 EXPR = '''
 let f = builtins.getFlake "path:%s"; lib = f.inputs.nixpkgs.lib;
     home = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s ]; };

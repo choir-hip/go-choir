@@ -374,6 +374,29 @@ in
     # the service VM working (owner, 2026-12-08). node-a is a site while
     # nix/home.nix names node-b; a home runs no service yet (S5b).
     { choirSite.services.probe = { site = "node-a"; }; }
+    # The podcast worker (station W4 of docs/design/service-vm-worker-slice-2026-12-07.md,
+    # sections 8 and 9): declared HERE for the same reason as the probe, so home's catalog
+    # row and Node A's ceiling and image come from this one line and cannot disagree.
+    # Image: nix/services/podcast-worker.nix. Sizes (design 9): 2 vCPU, 2048 MiB, an 8 GiB
+    # data disk, which never changes without a new disk (plan F18), with the ceiling at the
+    # same disk and twice the memory and four times the vCPU. Reach (what the module's
+    # fence allows the feeds unit): dns, and public tcp 80 and 443. The one secret is the
+    # operator key's NAME; the value is a file the site's operator puts at
+    # /var/lib/go-choir/service-secrets/podcast-worker/podcast-api-key, never here and never
+    # in the store. Charges against the default budget: 320 + 2112 MiB of 4096, 9 of 64 GiB.
+    {
+      choirSite.services.podcast-worker = {
+        site = "node-a";
+        vcpu = 2;
+        memMiB = 2048;
+        diskGiB = 8;
+        maxVcpu = 4;
+        maxMemMiB = 4096;
+        maxDiskGiB = 8;
+        reach = { dns = true; publicTcp = [ 80 443 ]; };
+        secrets = [ "podcast-api-key" ];
+      };
+    }
     {
       assertions = [{
         assertion = cfg.isHome || cfg.siteId != null;

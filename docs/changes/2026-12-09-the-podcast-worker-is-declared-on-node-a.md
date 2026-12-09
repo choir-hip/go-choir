@@ -1,0 +1,18 @@
+---
+date: 2026-12-09
+title: The podcast worker is declared as a service VM on Node A
+class: red
+---
+What: station W4 part 2. `nix/choir-site.nix` declares `choirSite.services.podcast-worker` beside the probe, in the file both hosts import: home renders the catalog row, Node A renders the ceiling entry and materializes the image (`nix/services/podcast-worker.nix`). Sizes are the design's: 2 vCPU (max 4), 2048 MiB (max 4096), an 8 GiB data disk (max 8; never changes without a new disk), reach dns and public tcp 80 and 443, the one secret NAME `podcast-api-key`. The charges (320 + 2112 MiB of 4096, 9 of 64 GiB) fit the default budget. `scripts/test-service-image-eval.py` gains E14 (one image id in the catalog, the ceiling and the image expression; sizes, maxima, reach and the secret name; no value in either file; a third host renders no service; the activation names exactly two images; the budget fits; home's closure lacks the worker image, the site's has it) with selftest cases that fail on a lost secret, a lost reach, two images, a smaller worker. `scripts/render-service-fixtures` forces the probe alone so the checked-in fixtures do not change.
+Why: transcription waits on the worker running in its VM (owner, 2026-12-08). The owner ruled on 2026-12-09 that the worker's key may be placed on Node A through the secrets path; it is never in the store, the repository or any output.
+Proof: not proved on a host; the evaluation test passes locally (see the lane report). The deployed proof is `scripts/proofs/service-worker.sh` (lane w4-proof).
+Replaced: nothing. Node B's host unit stays until the proof's step 3 passes.
+Undo: revert; the next deploy removes the catalog row, and Node A's vmctl stops the worker (stop it first with the CLI if a revert is slower than you want; the data disk stays).
+
+Operator steps (a host act by the lead, after this lands; no key is in this repository):
+1. Mint the worker's key as the owner (the caller needs `manage:keys`): `choir api-key create --label podcast-worker-vm --scopes operator:podcasts`. That scope passes the podcast operator routes and the transcript read and nothing else (the proxy's `podcastKeyRoute`); a key with only it is refused elsewhere. Put the printed key in a mode 0600 file on the lead's machine; never in a command line, a log or a note. If the deployed platform does not yet carry that scope, the proof's first run may use `read:runtime,write:runtime` and step 8 rotates to the narrow one.
+2. Place it on Node A as root, before the deploy or after (the service waits with `secret_missing` until it is there): directory `/var/lib/go-choir/service-secrets/podcast-worker` mode 0700 root:root, file `podcast-api-key` inside it mode 0400 root:root, no trailing newline needed, not empty. The site's secrets drive is built from it at each start; vmctl reads the directory read-only.
+3. Stop the Mac worker and Node B's host units (`go-choir-podcast-worker`, `go-choir-podcast-decode`) for the proof window: two workers read one list.
+4. Land and deploy (push main, watch CI, the staging deploy; Node A follows). Check `service_status` for podcast-worker: healthy, boot epoch 1, the declared image. The first boot downloads the models; it is not healthy until both verify.
+5. Run the first-episode proof: `scripts/proofs/service-worker.sh --observe --out DIR`, then `--full --out DIR` (steps 0 to 5 and 9 by default; 6, 7 and 8 after the lead's acts), with the PROOF_* environment its header names. Step 3 is the reading: an episode that had no transcript has one, posted from the VM.
+6. After step 3 passes: revoke nothing yet; remove Node B's host unit and retire the Mac worker (design Q3), then rotate (step 8).
