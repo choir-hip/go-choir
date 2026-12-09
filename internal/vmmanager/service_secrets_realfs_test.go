@@ -31,6 +31,12 @@ func TestW2RealMkfsDisk(t *testing.T) {
 	if v := os.Getenv("VM_MKFS_EXT4_BIN"); v != "" {
 		s.mgr.cfg.MkfsExt4Path = v
 	}
+	// the real debugfs, not newSecFix's stand-in (which prints a canned 0700 and changes nothing): the
+	// image root stays at mke2fs's 0755 unless the code under test really sets and reads back 0700
+	s.mgr.cfg.DebugfsPath = "debugfs"
+	if v := os.Getenv("VM_DEBUGFS_BIN"); v != "" {
+		s.mgr.cfg.DebugfsPath = v
+	}
 	s.mgr.serviceSecretsOwnerUID = 0
 	s.mgr.chownFn = func(p string, u, g int) error { return os.Chown(p, u, g) }
 	s.put("alpha-key", "alpha-"+w2Canary, 0o400)
