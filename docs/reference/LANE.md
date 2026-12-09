@@ -64,6 +64,7 @@ Actions is unreachable or the run is unknown the script exits 5 and prints the t
   deleting it took the Mac from 30 to 154 GiB free. `scripts/gc-build-output`
   removes that output from idle trees and is safe to rerun
   (`CLAUDE.md`, "Build output lives in one place").
+- Run Go in a lane with `GOFLAGS=-mod=mod` (for example `GOFLAGS=-mod=mod go test -count=1 ./internal/vmctl`). The primary checkout holds a stale, ignored `vendor/` from 2026-10-30 that every lane copies. With it present, `go` defaults to `-mod=vendor` and refuses at module load ("is marked as explicit in vendor/modules.txt, but not explicitly required in go.mod"). The flag reads go.mod and the module cache, as CI does. Record: `docs/problems/a-stale-ignored-vendor-directory-stops-go-tests-in-every-lane-2026-12-09.md`. A review seat that runs tests uses the same flag.
 - Untracked, non-ignored files are not carried (`--dirty` carries them). Do
   not use `--dirty` from the primary checkout: it would carry the kept
   secret backup file.
