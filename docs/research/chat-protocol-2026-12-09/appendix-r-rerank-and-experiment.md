@@ -116,6 +116,9 @@ use was not confirmed.
 
 ## The options, re-ranked
 
+SimpleX was added later and the order of the first three did not
+change: [appendix V](appendix-v-simplex.md).
+
 | Rank | Option | For | Against |
 | --- | --- | --- | --- |
 | 1 | Matrix homeservers; room keys carried by a PQXDH-shaped hybrid handshake written into Matrix's crypto library; libsignal as the test oracle | federation, servers, moderation and the client library exist; one Apache-licensed Rust library covers the web, iPhone and Android; the pattern every shipping system used; the transport half is now seen working | our own change to a crypto library until upstream lands theirs, needing an audit; encrypted rooms readable only by our clients; signatures classical; interim by ruling |

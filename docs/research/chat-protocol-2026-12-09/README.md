@@ -55,7 +55,11 @@ recommendation for the room layer:
    checks that fail closed, every identifier bound, an analysis that
    says what is argued and what is assumed, the standard's vectors run
    in the browser build, and a second implementation in Go that agrees
-   byte for byte; no app work. [T] [U] The AT
+   byte for byte; no app work. [T] [U] SimpleX was then compared at
+   the owner's request: it has shipped a hybrid post-quantum ratchet
+   for direct chats, but its groups are not post-quantum, its relays do
+   not talk to each other, it has no web client, one device per
+   profile and no names; the recommendation stands. [V] The AT
    Protocol is not a messaging system. Items 2 and 10 and section 4
    stand as the fallback. [I] [R] [S]
 
@@ -676,6 +680,7 @@ submission no longer waits on the hardest agent questions.
 - [T: the hybrid handshake against PQXDH and Olm: what is argued, what is assumed](appendix-t-handshake-analysis.md)
 - [U: the handshake's groundwork: what was built to the specification, the vectors, the cross-test, and the ML-KEM options](appendix-u-handshake-groundwork-run.md)
 - [The handshake's specification](../../design/hybrid-olm-handshake-spec-2026-12-09.md)
+- [V: SimpleX compared: the room layer, its post-quantum ratchet, and what to take from it](appendix-v-simplex.md)
 - F, the decisions for the owner, is the `decisions_for_the_owner` list of
   [the draft goal file](../../definitions/choir-chat-protocol-2026-12-09.md).
 

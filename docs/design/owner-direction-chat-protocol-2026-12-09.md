@@ -170,6 +170,16 @@ nothing in the chat app or the SDK's crypto layer. Done in
 [the specification](hybrid-olm-handshake-spec-2026-12-09.md) and
 appendices T and U of the report; the code stays in scratch.
 
+## SimpleX
+
+Later the same day: "also, more chat research: instead of matrix, how
+does simplex compare: https://github.com/simplex-chat/simplex-chat".
+
+The lead's reading: SimpleX is to be put against the same eight
+criteria as Matrix, as a room layer and as a source of parts, with its
+post-quantum state checked from its own sources. Done in appendix V of
+the report; the recommendation did not change.
+
 What the research found, the recommended shape and the questions it could
 not settle are in the report and the design sketch; this file holds only the
 words and their reading.
