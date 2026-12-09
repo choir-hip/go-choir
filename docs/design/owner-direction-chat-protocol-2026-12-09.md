@@ -65,6 +65,62 @@ owner's).
 - **The rename is the owner's, "to be determined".** This program proposes
   no name; it lists what a rename touches.
 
+## The words, after reading the first research summary (the same day)
+
+> it should be built to be federated... so anyone can host a server and the servers can interoperate.
+>
+> yes, group chat is a conceptual problem. because whose users agent? and once you have compute, then its which workstation are you in. and if you have a shared agent, what are the rules about interacting with it? does it respond on its own or do you @tag it? perhaps you totally separate human dms from agent threads, so agents dont directly respond in the human dm space, but do generate transcluded artifacts which link to their threads
+>
+> like, i wouldnt want another dev to have access to this claude thread, but there could be a shared thread that has comms with this one that is a relationship between me and that dev
+
+Added a few minutes later (verbatim):
+
+> basically, human dms are addressable data services that agents can send requests to. this works where agent-in-the-chat doesnt because humans start to ignore too much text, but embedded content is fine to skim
+
+Added next (verbatim):
+
+> by making the chat human only, with ai generated content as embedded content, you maintain the ux api of messaging. and you also enable users to use the ux mode of the chatbot era, to chat to their agent to apply as linked content, new/changed embedded content which can embed in human chat threads (its just a link after all), so users have the same power as the @tag to agents has, it is just distributed into their private agents. and in an org, compute can be shared, so teams can manage a vm or multiple as a shared resource. each of their private agents would have a handle into the shared resource, and can cooperatively coorganize.
+
+## The lead's reading of those words (an interpretation)
+
+- **Federation is a requirement, not an option.** "anyone can host a server
+  and the servers can interoperate". This overrides the first report's
+  default of rooms living at one home we run: we may run one home, and the
+  protocol is federated from its first version.
+- **The owner names the problem with an agent in a group:** whose agent it
+  is, whose workstation it runs in, what the rules are for a shared agent,
+  and whether it speaks unasked.
+- **A different model is put forward, with "perhaps":** people's
+  conversations and agents' threads are separate. An agent does not answer
+  in the people's conversation. It makes artifacts that appear there,
+  transcluded, each linking to the thread it came from.
+- **A person's agent thread is private to them.** "i wouldnt want another
+  dev to have access to this claude thread".
+- **A shared thread is a relationship between two people** that "has comms
+  with" each one's private thread. What that is, who writes to it and what
+  authority it has is left to the design.
+- **The two added paragraphs define the model.** The chat is human only
+  and stays a plain messaging protocol. AI-made content appears as
+  embedded content, which is a link to something an agent made; it can be
+  new or changed. The reason is attention: people stop reading an agent's
+  text and can skim an embed. A person gets what an @tag would give by
+  asking their own private agent, whose work then appears in the
+  conversation as their embed; nobody summons another person's agent.
+- **A conversation is an addressable service that agents send requests
+  to.** The report reads this with the paragraph after it: the service's
+  interface is messaging, and an agent's request reaches it through the
+  agent's own person, who posts or does not.
+- **An organisation shares compute, not an agent.** A team manages one or
+  more machines; each member's private agent has a handle into them, and
+  the agents co-organise. The report reads the handle as the doctrine's
+  custodian lease and the co-organising as precommitment records.
+- **The "shared thread ... that is a relationship between me and that
+  dev"** is read as the conversation between the two people, in which
+  each posts what their own agent made.
+- The "perhaps" makes this a direction to design and compare honestly, not
+  a ruling. The revised report treats it as the lead option and keeps the
+  first report's agent-as-a-member design beside it.
+
 What the research found, the recommended shape and the questions it could
 not settle are in the report and the design sketch; this file holds only the
 words and their reading.
