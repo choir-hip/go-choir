@@ -53,6 +53,12 @@
 #         a day, one recovery: the 2026-12-09 flood (8 mails in 35 minutes for models
 #         that rate-limit and recover every few minutes) came from a trip opening its
 #         own incident and an UP closing it.
+#         The gateway lines are read from the last COMPLETE sweep (a stamp in the
+#         state directory, .supply-through; see SUPPLY_READ_SLACK_SECS), every line of a
+#         model walked in time order: the hold runs from the journal line's own time of the
+#         last UP no later trip or DOWN followed. An unknown gap (no stamp, or over 7 days)
+#         is "not held". A down incident's mail is rebuilt from its name, never from text an
+#         older version stored.
 #      b. "trip": a model breaker tripped ("gateway: SUPPLY-BREAKER-TRIP
 #         provider=... model=... trip=N", one per trip, written by the gateway
 #         beside its own trip lines). A trip is NEVER an incident and NEVER a mail:
@@ -183,6 +189,17 @@ UNOBSERVED_SECS=604800
 # longest flap seen is a recovery, a shorter one is a flap inside the same incident. The hold is kept in the state
 # file (up_at), not re-read from the journal, whose window is 10 minutes.
 SUPPLY_UP_HOLD_SECS=3300
+# The hold starts at the time of the UP line itself (the journal line's own time, not the sweep's), so it is exactly the
+# 55 minutes of the derivation above from the success, however late the sweep reads it.
+# The gateway lines are read from the last COMPLETE sweep, not from a fixed window (a sweep that is late, or a host that was
+# down, would otherwise never read the trip or DOWN that fell in the gap, and a hold could run out over it): the time
+# is kept in $STATE_DIR/.supply-through, written at the end of a sweep whose gateway read, parse and state writes all
+# succeeded, never by a failed or partial one. The read starts this many seconds before it, the lines being
+# idempotent (a trip is counted once by its time, an UP only restarts the same hold). With no stamp, or a stamp over
+# 7 days old (the read is then bounded to 7 days), the gap is UNKNOWN and an UP's hold from before it is not believed:
+# unknown is "not held", never "closed". A read after a long outage costs one journal read from the stamp (the journal
+# keeps what it keeps; nothing is capped).
+SUPPLY_READ_SLACK_SECS=60
 # The spend lines are read over this window (they come hourly): enough for the
 # newest and one 45 minutes or more before it, with a missed line.
 SPEND_WINDOW="${ALERT_SPEND_WINDOW:-150min}"
@@ -199,6 +216,8 @@ UNCAPPED_MIN_CENTS=1
 now() { if [ -n "${ALERT_NOW:-}" ]; then echo "$ALERT_NOW"; else date +%s; fi; }
 iso() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%M:%S UTC'; }
 info() { echo "<6>host-alerts: $*"; }
+# fail_sup: a failure that leaves the supply state unsure; the stamp of the last complete sweep is not advanced.
+fail_sup() { rc=1; SUP_OK=0; }
 err() { echo "<3>host-alerts: $*"; }
 
 # ci WORD: a sed bracket pattern that matches WORD in any case (portable; BSD sed has no I flag).
@@ -309,6 +328,13 @@ valid_state_text() {
     [ -n "$v" ] || return 1
     case "$k" in first|last_seen|mailed) case "$v" in *[!0-9]*) return 1 ;; esac ;; esac
   done
+  # the supply hold and trip fields, when present, are whole numbers (up_at may be empty) and a time stamp
+  for k in trips trip_markn up_at; do
+    v="$(printf '%s\n' "$text" | sed -n "s/^$k=//p" | head -n 1)"
+    case "$v" in *[!0-9]*) return 1 ;; esac
+  done
+  v="$(printf '%s\n' "$text" | sed -n 's/^trip_mark=//p' | head -n 1)"
+  case "$v" in *[!0-9A-Za-z:+.T-]*) return 1 ;; esac
   v="$(printf '%s\n' "$text" | sed -n 's/^kind=//p' | head -n 1)"
   [ "$v" = unit ] || [ "$v" = payment ] || [ "$v" = drive ] || [ "$v" = supply ]
 }
@@ -328,12 +354,32 @@ capture_evidence() { # observed-file
   esac
 }
 
+# supply_title STATE and supply_detail STATE: what a mail says of a supply incident. A down incident's title is built from its
+# name and since, never taken from the file: the version of 2026-12-09 stored "model [redacted]" for a 35-character id,
+# and an old file is mailed on a reminder or a recovery that no new down line refreshed. The detail's head is repaired the same way.
+supply_title() {
+  local n
+  n="$(field "$1" name)"
+  case "$n" in
+    down:*) printf 'model supply: model %s has had no success since %s' "${n#down:}" "$(field "$1" since)" ;;
+    *) field "$1" title ;;
+  esac
+}
+supply_detail() {
+  local n d
+  n="$(field "$1" name)"; d="$(field "$1" detail)"
+  case "$n" in
+    down:*) printf '%s' "${d/Model \[redacted\]:/Model ${n#down:}:}" ;;
+    *) printf '%s' "$d" ;;
+  esac
+}
+
 incident_title() { # state-file kind(alert|reminder|recovered|combined)
   local what
   case "$(field "$1" kind)" in
     unit) what="unit $(field "$1" name) failed" ;;
     payment) what="a model provider refused payment (credits)" ;;
-    supply) what="$(field "$1" title)" ;;
+    supply) what="$(supply_title "$1")" ;;
     drive) case "$(field "$1" name)" in
         drive-failed) what="the drive copy of the backups failed its last run" ;;
         *) what="the drive copy of the backups is stale" ;;
@@ -365,16 +411,16 @@ incident_body() { # state-file kind
   case "$(field "$f" kind)" in
     supply)
       case "$kind" in
-        combined) printf '%s\n\nThis had already cleared when you are told: maild did not accept the earlier mails, so this is the only one. First seen %s.\n' "$(field "$f" detail)" "$first" ;;
+        combined) printf '%s\n\nThis had already cleared when you are told: maild did not accept the earlier mails, so this is the only one. First seen %s.\n' "$(supply_detail "$f")" "$first" ;;
         recovered)
           case "$(field "$f" name)" in
-            down:*) printf 'Recovered: %s. The gateway saw the model succeed after its refusals, and it kept succeeding for %s minutes with no new refusal line and no breaker trip. First seen %s.\n' "$(field "$f" title)" "$((SUPPLY_UP_HOLD_SECS / 60))" "$first"
+            down:*) printf 'Recovered: %s. The gateway saw the model succeed after its refusals, and it kept succeeding for %s minutes with no new refusal line and no breaker trip. First seen %s.\n' "$(supply_title "$f")" "$((SUPPLY_UP_HOLD_SECS / 60))" "$first"
                     supply_trips_line "$f" ;;
-            spend:*) printf 'Recovered: %s. Paid spend is no longer at or over its line: a later comparison of the hourly lines is under it, or the later day'"'"'s line no longer lists the provider (it spent nothing that day). First seen %s.\n' "$(field "$f" title)" "$first" ;;
-            *) printf 'Recovered: %s. A later comparison of the hourly lines shows no spend on the provider in the compared time, or the later day'"'"'s line no longer lists it. First seen %s.\n' "$(field "$f" title)" "$first" ;;
+            spend:*) printf 'Recovered: %s. Paid spend is no longer at or over its line: a later comparison of the hourly lines is under it, or the later day'"'"'s line no longer lists the provider (it spent nothing that day). First seen %s.\n' "$(supply_title "$f")" "$first" ;;
+            *) printf 'Recovered: %s. A later comparison of the hourly lines shows no spend on the provider in the compared time, or the later day'"'"'s line no longer lists it. First seen %s.\n' "$(supply_title "$f")" "$first" ;;
           esac ;;
-        unobserved) printf 'No line about this has been seen for %s days (the last was seen %s): the incident is closed because it is no longer observed. THIS IS NOT A RECOVERY: a gateway restart loses the sequence, and nobody may be calling the model. %s. First seen %s.\n' "$((UNOBSERVED_SECS / 86400))" "$(iso "$(field "$f" last_seen)")" "$(field "$f" title)" "$first" ;;
-        *) printf '%s\n' "$(field "$f" detail)"
+        unobserved) printf 'No line about this has been seen for %s days (the last was seen %s): the incident is closed because it is no longer observed. THIS IS NOT A RECOVERY: a gateway restart loses the sequence, and nobody may be calling the model. %s. First seen %s.\n' "$((UNOBSERVED_SECS / 86400))" "$(iso "$(field "$f" last_seen)")" "$(supply_title "$f")" "$first" ;;
+        *) printf '%s\n' "$(supply_detail "$f")"
            supply_trips_line "$f"
            [ "$kind" = reminder ] && printf 'First seen %s; it has not cleared.\n' "$first" ;;
       esac
@@ -550,13 +596,23 @@ supply_emit() {
   } >"$cur/$(state_name "supply:$name")"
 }
 
+# epoch_of_ts TIME: the seconds of a journal line's own time (short-iso, a numeric offset). GNU date reads it; BSD date
+# (a developer's Mac, where the suite runs) reads the UTC forms only.
+epoch_of_ts() {
+  local ts="$1" e
+  if e="$(date -d "$ts" +%s 2>/dev/null)" && [ -n "$e" ]; then printf '%s' "$e"; return 0; fi
+  e="$(date -u -j -f '%Y-%m-%dT%H:%M:%S' "${ts%[+-][0-9][0-9]*}" +%s 2>/dev/null)" && [ -n "$e" ] && { printf '%s' "$e"; return 0; }
+  return 1
+}
+
 # supply_hold MODEL EVENT: the trip count and the hold of MODEL's down incident this sweep, in H_TRIPS, H_MARK,
-# H_MARKN and H_UP. EVENT is the last of the model's lines in the window read: D (a down line), T (a trip), U (an
-# UP) or none. A trip is counted once, however many windows hold its line: the state keeps the time of the newest
-# counted trip line and how many lines of that same second were counted. The hold is the time (a sweep's clock, in
-# seconds) at which an UP was first the last word; a down line or a trip after it clears it, a later UP starts it again.
+# H_MARKN and H_UP. EVENT is the last of the model's lines in the read: D (a down line), T (a trip), U (an
+# UP) or none; every line is walked in time order, so a trip or DOWN clears the hold and the hold runs from the time of the last UP that
+# no later trip or DOWN followed (SUPPLY_UPTS, the journal line's own time). A trip is counted once, however many windows hold its line: the state keeps the time of the newest
+# counted trip line and how many lines of that same second were counted. With no line for the model, the hold carried in the state
+# goes on, unless the gap since the last complete sweep is unknown (GAP_UNKNOWN): then it is not believed.
 supply_hold() {
-  local m="$1" ev="$2" st o_trips=0 o_mark="" o_markn=0 o_up="" res n
+  local m="$1" ev="$2" st o_trips=0 o_mark="" o_markn=0 o_up="" res n uts
   st="$STATE_DIR/$(state_name "supply:down:$m")"
   if [ -f "$st" ] && usable "$st"; then
     o_trips="$(field "$st" trips)"; o_mark="$(field "$st" trip_mark)"; o_markn="$(field "$st" trip_markn)"; o_up="$(field "$st" up_at)"
@@ -570,35 +626,35 @@ supply_hold() {
       if (ts == mark) { seen++; if (seen <= mn) next }
       n++
       if (ts == cm) cn++; else { cm = ts; cn = 1 } }
-    END { print n, cm, cn }' "$cur/trips")" || { err "cannot count the trip lines of $m"; rc=1; res="0 $o_mark $o_markn"; }
+    END { print n, cm, cn }' "$cur/trips")" || { err "cannot count the trip lines of $m"; rc=1; SUP_OK=0; res="0 $o_mark $o_markn"; }
   read -r n H_MARK H_MARKN <<<"$res"
   H_MARK="${H_MARK:-}"; H_MARKN="${H_MARKN:-0}"
   H_TRIPS=$((o_trips + ${n:-0}))
   case "$ev" in
     D|T) H_UP="" ;;
-    U) H_UP="${o_up:-$t}" ;;
-    *) H_UP="$o_up" ;;
+    U) uts="${SUPPLY_UPTS#* $m=}"; uts="${uts%% *}"; H_UP="$(epoch_of_ts "$uts")" || H_UP="$t" ;;
+    *) H_UP="$o_up"; [ "$GAP_UNKNOWN" = 0 ] || H_UP="" ;;
   esac
 }
 
-# supply_gateway_lines JOUT: the model-down, trip and up lines of the gateway journal window the payment check
-# already read, applied IN TIME ORDER. One incident per catalogued model: it opens on a down line that no UP
+# supply_gateway_lines JOUT: the model-down, trip and up lines of the gateway journal read since the last complete sweep
+# (see SUPPLY_READ_SLACK_SECS), every line of a model applied IN TIME ORDER. One incident per catalogued model: it opens on a down line that no UP
 # followed (a DOWN then UP in one read never opens it), and it is the only incident a model has. A breaker trip is
 # never an incident and never a mail: it is counted inside the model's open down incident (supply_hold), and with
 # none open it is dropped. An UP does not close the incident, it starts the hold (supply_hold, SUPPLY_UP_HOLD_SECS); a
 # down line or a trip after it clears the hold. The trip line of a name the catalogue does not hold ("model=*", the
-# gateway prints no name) opens one retired:<provider> incident, mailed once. This is correct for a window shorter than
-# the 15 minutes a sequence needs before its first DOWN line (the window is ALERT_PAYMENT_WINDOW, 10 minutes; a test
-# holds it under 15).
+# gateway prints no name) opens one retired:<provider> incident, mailed once. A DOWN then an UP in one read never opens
+# the incident (it recovered before this sweep saw it); that was sure for the 10-minute window of the first version and
+# is the reading for a longer read too.
 supply_gateway_lines() {
   local jout="$1" kind name a b c d e f parsed row
-  SUPPLY_LAST=" "
+  SUPPLY_LAST=" "; SUPPLY_UPTS=" "
   : >"$cur/trips"; : >"$cur/downrows"; : >"$cur/retrows"
   if ! parsed="$(set -o pipefail; printf '%s\n' "$jout" | { grep -E -e "$DOWN_PATTERN" -e "$TRIP_PATTERN" -e "$UP_PATTERN" || [ $? -eq 1 ]; } |
     sed -nE -e "s#${DOWN_PATTERN}#D|\\2/\\3|\\8|\\4|\\5|\\6|\\7|&#p" -e "s#${TRIP_PATTERN}#T|\\2/\\3|\\4|\\6|&#p" -e "s#${UP_PATTERN}#U|\\2/\\3|&#p" |
     awk -F'|' '
       $1 == "D" { ds[$2] = "D"; dl[$2] = $0; ls[$2] = "D" }
-      $1 == "U" { ds[$2] = "U"; ls[$2] = "U" }
+      $1 == "U" { ds[$2] = "U"; ls[$2] = "U"; split($3, u, " "); lu[$2] = u[1] }
       $1 == "T" {
         split($5, w, " ")
         if ($2 ~ /\/[*]$/) { rc[$2] = $4; rl[$2] = $5; if (!($2 in rw)) rw[$2] = w[1] }
@@ -606,16 +662,16 @@ supply_gateway_lines() {
       }
       END {
         for (k in ds) if (ds[k] == "D") print "down" substr(dl[k], 2)
-        for (k in ls) print "last|" k "|" ls[k]
+        for (k in ls) print "last|" k "|" ls[k] "|" (ls[k] == "U" ? lu[k] : "")
         for (i = 1; i <= nt; i++) print "tl|" tr[i]
         for (k in rc) print "ret|" k "|" rc[k] "|" rw[k] "|" rl[k]
       }' | sort -s -t'|' -k1,1)"; then
     err "cannot parse the model and breaker lines of $GATEWAY_UNIT (grep, sed or awk failed); no model incident opened or closed this sweep"
-    rc=1; GW_OK=0; parsed=""
+    rc=1; GW_OK=0; SUP_OK=0; parsed=""
   fi
   while IFS='|' read -r kind name a b c d e f; do
     case "$kind" in
-      last) SUPPLY_LAST="$SUPPLY_LAST$a:$name " ;;
+      last) SUPPLY_LAST="$SUPPLY_LAST$a:$name "; [ "$a" != U ] || SUPPLY_UPTS="$SUPPLY_UPTS$name=$b " ;;
       tl) case "$a" in *[!0-9A-Za-z:+.T-]*|"") ;; *) printf '%s|%s\n' "$name" "$a" >>"$cur/trips" ;; esac ;;
       down) printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$name" "$a" "$b" "$c" "$d" "$e" "$f" >>"$cur/downrows" ;;
       ret) printf '%s|%s|%s|%s\n' "$name" "$a" "$b" "$c" >>"$cur/retrows" ;;
@@ -691,16 +747,23 @@ supply_carry() {
         m="${name#*:}"; ev=none
         case "$SUPPLY_LAST" in *" D:$m "*) ev=D ;; *" T:$m "*) ev=T ;; *" U:$m "*) ev=U ;; esac
         supply_hold "$m" "$ev"
-        if [ "$GW_OK" = 1 ] && [ -n "$H_UP" ] && [ $((t - H_UP)) -ge "$SUPPLY_UP_HOLD_SECS" ]; then continue; fi
+        if [ "$GW_OK" = 1 ] && [ -n "$H_UP" ] && [ $((t - H_UP)) -ge "$SUPPLY_UP_HOLD_SECS" ]; then
+          # closing: the recovered mail is built from the file, so the trips of this very sweep go in it first
+          if usable "$st"; then set_field "$st" trips "$H_TRIPS" || { rc=1; SUP_OK=0; }; fi
+          continue
+        fi
         if [ "$GW_OK" = 1 ] && [ -z "$H_UP" ] && [ "$ev" = none ] && [ $((t - last)) -ge "$UNOBSERVED_SECS" ]; then
           printf '%s\n' "$(basename "$st")" >>"$cur/unobserved"
           continue
         fi
+        # any line of the model seen (a trip is a line) counts as seen: it refreshes last_seen, the 7-day close's clock
         printf 'key=%s\nkind=supply\nname=%s\ncarried=1\ntrips=%s\ntrip_mark=%s\ntrip_markn=%s\nup_at=%s\n' \
           "$(field "$st" key)" "$name" "$H_TRIPS" "$H_MARK" "$H_MARKN" "$H_UP" >"$cur/$(basename "$st")"
+        [ "$ev" = none ] || printf 'touch=1\n' >>"$cur/$(basename "$st")"
         continue ;;
       retired:*)
-        if [ "$GW_OK" = 1 ] && [ $((t - last)) -ge "$UNOBSERVED_SECS" ]; then
+        # a retired mail maild never accepted is not dropped: it is still owed (at least once)
+        if [ "$GW_OK" = 1 ] && [ "$(field "$st" mailed)" != 0 ] && [ $((t - last)) -ge "$UNOBSERVED_SECS" ]; then
           printf '%s\n' "$(basename "$st")" >>"$cur/unobserved"
           continue
         fi ;;
@@ -717,7 +780,7 @@ supply_carry() {
 }
 
 sweep() {
-  local ex props astate lstate cont
+  local ex props astate lstate cont nm pv mm rst
   local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev extra
   local units_ok=1 payment_ok=1 sout
   t="$(now)"
@@ -754,7 +817,24 @@ sweep() {
       # A trip incident, left by the version of 2026-12-09 that mailed every trip and every recovery of a flapping
       # model. A trip is no incident now: it is dropped in silence (no recovered or combined mail), and the
       # model's down incident, if it has one, is untouched.
-      info "dropped an old breaker-trip incident without a mail: $(printf '%s\n' "$text" | sed -n 's/^name=//p' | head -n 1)"
+      nm="$(printf '%s\n' "$text" | sed -n 's/^name=//p' | head -n 1)"
+      info "dropped an old breaker-trip incident without a mail: $nm"
+      case "$nm" in
+        trip:*/'*')
+          # The owner was already told once of uncatalogued names tripping on this provider (when it was mailed): that
+          # is the retired-model mail, so it is carried over as the retired incident, with its mail time, not told again.
+          pv="${nm#trip:}"; pv="${pv%/\*}"; mm="$(printf '%s\n' "$text" | sed -n 's/^mailed=//p' | head -n 1)"
+          if [ "$mm" != 0 ] && [ ! -e "$STATE_DIR/$(state_name "supply:retired:$pv")" ]; then
+            rst="$STATE_DIR/$(state_name "supply:retired:$pv")"
+            if { printf 'key=supply:retired:%s\nkind=supply\nname=retired:%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=%s\n' "$pv" "$pv" \
+                "$(printf '%s\n' "$text" | sed -n 's/^since=//p' | head -n 1)" "$(printf '%s\n' "$text" | sed -n 's/^first=//p' | head -n 1)" \
+                "$(printf '%s\n' "$text" | sed -n 's/^last_seen=//p' | head -n 1)" "$mm"
+               printf 'title=model supply: retired model still being called on %s\ndetail=A model that is not in the catalogue (a retired model, or a name an old run chose) trips breakers on %s: by an old run. The owner was told by the earlier trip mail; this is the one incident for it and it is not mailed again.\nday=\n' "$pv" "$pv"; } | write_file "$rst"; then
+              cp "$(evidence_of "$st")" "$(evidence_of "$rst")" 2>/dev/null
+              printf '%s\n' "$rst" >>"$cur/states"
+            else err "cannot write $rst"; rc=1; fi
+          fi ;;
+      esac
       drop_incident "$st"
     else
       err "state file $(basename "$st") is incomplete or malformed; set aside as .corrupt"
@@ -870,8 +950,28 @@ sweep() {
   # 2b. model supply: the lead and trip lines of the gateway window just read,
   # and the hourly spend lines (a second read, over SPEND_WINDOW). A failed read
   # closes nothing of its own kind.
-  GW_OK="$payment_ok"; SPEND_OK=1; SPEND_OBSERVED=0; SPEND_SEEN=" "
-  if [ "$GW_OK" = 1 ]; then supply_gateway_lines "$jout"; fi
+  GW_OK=0; SUP_OK=1; SPEND_OK=1; SPEND_OBSERVED=0; SPEND_SEEN=" "
+  # The gateway lines are read from the last complete sweep (see SUPPLY_READ_SLACK_SECS); with none, or one over 7 days
+  # old, the gap is unknown. With no stamp the payment read's own 10 minutes are the supply read too.
+  local stamp="" sj_since=fallback sjout=""
+  GAP_UNKNOWN=1
+  [ ! -f "$STATE_DIR/.supply-through" ] || stamp="$(head -n 1 "$STATE_DIR/.supply-through" 2>/dev/null)"
+  case "$stamp" in
+    ""|*[!0-9]*) ;;
+    *) if [ "$stamp" -gt "$t" ]; then :
+       elif [ $((t - stamp)) -lt "$UNOBSERVED_SECS" ]; then sj_since="@$((stamp - SUPPLY_READ_SLACK_SECS))"; GAP_UNKNOWN=0
+       else sj_since="@$((t - UNOBSERVED_SECS))"; fi ;;
+  esac
+  if [ "$sj_since" = fallback ]; then
+    if [ "$payment_ok" = 1 ]; then sjout="$jout"; GW_OK=1; fi
+  elif sjout="$(journalctl -u "$GATEWAY_UNIT" --since "$sj_since" --no-pager -o short-iso 2>&1)"; then
+    GW_OK=1
+  else
+    err "journalctl for the model lines of $GATEWAY_UNIT failed: $(printf '%s' "$sjout" | head -c 200 | tr '\n' ' ')"
+    rc=1
+  fi
+  if [ "$GW_OK" = 1 ]; then supply_gateway_lines "$sjout"; fi
+  [ "$GW_OK" = 1 ] || SUP_OK=0
   if sout="$(journalctl -u "$GATEWAY_UNIT" --since "-$SPEND_WINDOW" --no-pager -o short-unix -g 'gateway: spend today' 2>&1)"; then
     supply_spend "$sout"
   else
@@ -892,26 +992,26 @@ sweep() {
       # its state, so a crash can never leave a usable state with no text to mail.
       extra=""
       if [ "$(field "$f" kind)" = supply ]; then
-        extra="$(printf 'title=%s\ndetail=%s\nday=%s\n' "$(field "$f" title)" "$(field "$f" detail)" "$(field "$f" day)")"
+        extra="$(printf 'title=%s\ndetail=%s\nday=%s\n' "$(supply_title "$f")" "$(supply_detail "$f")" "$(field "$f" day)")"
       fi
       if ! { printf 'key=%s\nkind=%s\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=0\n' \
         "$(field "$f" key)" "$(field "$f" kind)" "$(field "$f" name)" "$(field "$f" since)" "$t" "$t"; [ -z "$extra" ] || printf '%s\n' "$extra"; } | write_file "$st"; then
-        err "cannot write $st"; rc=1; continue
+        err "cannot write $st"; fail_sup; continue
       fi
       printf '%s\n' "$st" >>"$cur/states"
-      printf '%s\n' "$ev" | write_file "$(evidence_of "$st")" || { err "cannot write the evidence for $base"; rc=1; }
+      printf '%s\n' "$ev" | write_file "$(evidence_of "$st")" || { err "cannot write the evidence for $base"; fail_sup; }
       info "recorded: $(incident_title "$st" alert)"
     elif [ -z "$(field "$f" carried)" ]; then
-      set_field "$st" last_seen "$t" || { err "cannot update $base"; rc=1; }
+      set_field "$st" last_seen "$t" || { err "cannot update $base"; fail_sup; }
       # a supply incident's mail carries the newest figures: refresh its text and its line
       if [ "$(field "$st" kind)" = supply ]; then
-        set_field "$st" title "$(field "$f" title)" && set_field "$st" detail "$(field "$f" detail)" && set_field "$st" day "$(field "$f" day)" || rc=1
-        capture_evidence "$f" | write_file "$(evidence_of "$st")" || rc=1
+        set_field "$st" title "$(supply_title "$f")" && set_field "$st" detail "$(supply_detail "$f")" && set_field "$st" day "$(field "$f" day)" || fail_sup
+        capture_evidence "$f" | write_file "$(evidence_of "$st")" || fail_sup
       fi
       # a refusal still unmailed keeps its newest lines
       if [ "$(field "$st" kind)" = payment ] && [ "$(field "$st" mailed)" = 0 ]; then
         ev="$(capture_evidence "$f")"
-        printf '%s\n' "$ev" | write_file "$(evidence_of "$st")" || rc=1
+        printf '%s\n' "$ev" | write_file "$(evidence_of "$st")" || fail_sup
       fi
     fi
   done
@@ -922,8 +1022,9 @@ sweep() {
     st="$STATE_DIR/$(basename "$f")"
     [ -f "$st" ] && usable "$st" || continue
     [ "$(field "$f" kind)" = supply ] && [ -n "$(field "$f" trips)" ] || continue
+    [ "$(field "$f" touch)" != 1 ] || set_field "$st" last_seen "$t" || fail_sup
     set_field "$st" trips "$(field "$f" trips)" && set_field "$st" trip_mark "$(field "$f" trip_mark)" &&
-      set_field "$st" trip_markn "$(field "$f" trip_markn)" && set_field "$st" up_at "$(field "$f" up_at)" || { err "cannot update the hold of $(basename "$st")"; rc=1; }
+      set_field "$st" trip_markn "$(field "$f" trip_markn)" && set_field "$st" up_at "$(field "$f" up_at)" || { err "cannot update the hold of $(basename "$st")"; fail_sup; }
   done
 
   # 4. send from the files: pending ones until maild accepts, reminders after 24 h
@@ -979,6 +1080,8 @@ sweep() {
       rc=1
     fi
   done <"$cur/states"
+  # the stamp of this complete sweep: its gateway read and parse and its state writes all succeeded
+  if [ "$SUP_OK" = 1 ] && [ "$GW_OK" = 1 ]; then printf '%s\n' "$t" | write_file "$STATE_DIR/.supply-through" || { err "cannot write the supply stamp"; rc=1; }; fi
   return "$rc"
 }
 

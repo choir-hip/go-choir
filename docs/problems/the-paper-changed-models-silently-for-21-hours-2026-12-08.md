@@ -134,3 +134,12 @@ Remaining error: which computer calls a retired model (not on the gateway line);
 catalogued model that a policy retired (beam-free, 410) still reads as a model down;
 nothing yet re-proves this on the host.
 
+Review round 1 of that fix found three more defects, fixed in the next commit: only the
+last trip, DOWN or UP line of a model in a read counted (a trip then an UP in one read
+neither cleared nor restarted the hold, which is the real order of 2026-12-09's subq
+lines); a gap between sweeps longer than the 10-minute window let a hold run out over a
+trip and a DOWN nobody read (the gateway lines are now read from the last complete
+sweep, and an unknown gap is "not held"); and an old state's stored "[redacted]" title
+was mailed on a reminder or recovery (the title is rebuilt from the name). Open question
+for the owner, unchanged: every incident kind reminds every 24 hours.
+

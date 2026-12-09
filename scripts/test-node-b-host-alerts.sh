@@ -182,9 +182,21 @@ case "$*" in
     cat "$R/spend-journal" 2>/dev/null ;;
   *"-u go-choir-gateway.service"*)
     echo "journalctl gateway $*" >>"$R/calls"
-    has --since "$@" && has -10min "$@" || { echo "fake journalctl: gateway needs --since -10min" >&2; exit 64; }
+    since=""; prev=""; for a in "$@"; do [ "$prev" = --since ] && since="$a"; prev="$a"; done
+    case "$since" in -10min) lo=$((ALERT_NOW - 600)) ;; @[0-9]*) lo="${since#@}" ;; *) echo "fake journalctl: gateway needs --since -10min or @epoch" >&2; exit 64 ;; esac
     [ -f "$R/journal-fail" ] && { echo "journal read failed" >&2; exit 1; }
-    cat "$R/gateway-journal" 2>/dev/null ;;
+    # A line that starts "@@NOW@@" is stamped with the sweep's own time, "@@AT<epoch>@@" with that time; both are kept only
+    # inside --since .. now, as journalctl does. Any other line (payment lines, ordinary traffic) passes as written.
+    [ -f "$R/gateway-journal" ] && while IFS= read -r l; do
+      case "$l" in
+        "@@NOW@@ "*) e="$ALERT_NOW"; l="${l#@@NOW@@ }" ;;
+        "@@AT"*) e="${l#@@AT}"; e="${e%%@@*}"; l="${l#*@@ }" ;;
+        *) printf '%s\n' "$l"; continue ;;
+      esac
+      [ "$e" -ge "$lo" ] && [ "$e" -le "$ALERT_NOW" ] || continue
+      printf '%s %s\n' "$(date -u -d "@$e" +%Y-%m-%dT%H:%M:%S+0000 2>/dev/null || date -u -r "$e" +%Y-%m-%dT%H:%M:%S+0000)" "$l"
+    done <"$R/gateway-journal"
+    true ;;
   *"-u "*)
     prev=""; for a in "$@"; do [ "$prev" = "-u" ] && echo "journalctl unit $a" >>"$R/calls"; prev="$a"; done
     has -n "$@" && has 15 "$@" || { echo "fake journalctl: unit tail needs -n 15" >&2; exit 64; }
@@ -400,13 +412,13 @@ case "$(subj 1 2>/dev/null)" in *x.service*) ok ;; *) bad "B15 wrong unit: $(sub
 # B16 (review 4) a journal read that fails never closes the payment incident; one read per tick
 reset; echo "2026-12-01T10:00:00+0000 gw: the Jev judgment provider refused payment (402)" >"$root/gateway-journal"
 run $NOW; expect "B16 mail" 1 "$(sent)"
-expect "B16 one gateway read at first sight" 1 "$(grep -c 'journalctl gateway' "$root/calls")"
+expect "B16 one gateway read at first sight" 1 "$(grep -c 'journalctl gateway.*-10min' "$root/calls")"
 rm "$root/gateway-journal"; touch "$root/journal-fail"
 run $((NOW + 5000)); expect "B16 rc" 1 $rc; expect "B16 no false recovery" 1 "$(sent)"; expect "B16 state kept" 1 "$(states)"
 case "$out" in *"<3>"*) ok ;; *) bad "B16 no err line" ;; esac
 rm "$root/journal-fail"; rm -f "$root/calls"; run $((NOW + 6000))
 expect "B16 recovers once the read works" 2 "$(sent)"
-expect "B16 one gateway read per tick" 1 "$(grep -c 'journalctl gateway' "$root/calls")"
+expect "B16 one gateway read per tick" 1 "$(grep -c 'journalctl gateway.*-10min' "$root/calls")"
 # a failed journal read with no incident is an error line, not a mail
 reset; touch "$root/journal-fail"; run $NOW; expect "B16 no incident rc" 1 $rc; expect "B16 no incident mail" 0 "$(sent)"
 
@@ -664,8 +676,9 @@ rm -rf "$root/drive"
 # ---- Round five: model supply (J1..J13) ----
 GOLD="$HERE/testdata/gateway-supply-lines.golden"
 gl() { sed -n "$1p" "$GOLD"; }                     # a line the gateway really writes
-gw() { echo "2026-12-08T05:42:45+0000 host gateway[1]: $1"; }
-gwat() { echo "$1 host gateway[1]: $2"; }                  # a journal line at a chosen time (a trip line seen in two windows is counted once)
+gw() { echo "@@NOW@@ host gateway[1]: $1"; }                       # a journal line stamped with the sweep's own time
+gwat() { echo "@@AT$1@@ host gateway[1]: $2"; }                 # a journal line at a chosen epoch (a trip line seen in two windows is counted once)
+isoz() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S+0000 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S+0000; }
 shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
 # the hold the script keeps an incident open after an UP line, read from the script itself
 HOLD="$(sed -n 's/^SUPPLY_UP_HOLD_SECS=\([0-9]*\).*/\1/p' "$SCRIPT" | head -n 1)"
@@ -686,7 +699,7 @@ reset; { ordinary; gw "$(gl 2)"; } >"$root/gateway-journal"
 run $NOW; expect "J3 mail by the next sweep" 1 "$(sent)"
 case "$(subj 1)" in *"model devin/swe-2-flash has had no success since 2026-12-08T05:27:45Z"*) ok ;; *) bad "J1 subject: $(subj 1)" ;; esac
 b="$(body 1)"
-for w in "devin/swe-2-flash" "since 2026-12-08T05:27:45Z" "last refusal seen at 2026-12-08T05:42:45+0000" "no success seen since 2026-12-08T05:27:45Z" "16 refusals" "last success 2026-12-08T05:26:45Z" "default:lead" "information only" "refuses, slows and reroutes no call"; do
+for w in "devin/swe-2-flash" "since 2026-12-08T05:27:45Z" "last refusal seen at $(isoz $NOW)" "no success seen since 2026-12-08T05:27:45Z" "16 refusals" "last success 2026-12-08T05:26:45Z" "default:lead" "information only" "refuses, slows and reroutes no call"; do
   case "$b" in *"$w"*) ok ;; *) bad "J1 body lacks [$w]: $b" ;; esac
 done
 run $((NOW + 300)); run $((NOW + 600)); expect "J1 silent while the lines come" 1 "$(sent)"
@@ -695,7 +708,7 @@ rm "$root/gateway-journal"
 run $((NOW + 600 + 72000)); expect "J16 twenty hours of silence: no recovery mail" 1 "$(sent)"; expect "J16 still open" 1 "$(states)"
 run $((NOW + 90000)); expect "J16 the 24-hour reminder: one" 2 "$(sent)"
 case "$(subj 2)" in "still failing: model supply: model devin/swe-2-flash has had no success since"*) ok ;; *) bad "J16 reminder subject: $(subj 2)" ;; esac
-case "$(body 2)" in *"last refusal seen at 2026-12-08T05:42:45+0000; no success seen since 2026-12-08T05:27:45Z"*"silence here is not recovery"*) ok ;; *) bad "J16 reminder text: $(body 2)" ;; esac
+case "$(body 2)" in *"last refusal seen at $(isoz $((NOW + 600))); no success seen since 2026-12-08T05:27:45Z"*"silence here is not recovery"*) ok ;; *) bad "J16 reminder text: $(body 2)" ;; esac
 case "$(body 2)" in *"has refused every call for"*) bad "J16 reminder claims continuous refusal" ;; *) ok ;; esac
 # an UP line for that model starts the hold; a forged one inside quoted text starts nothing
 gw "gateway: provider call failed for autoputer x: \"devin: $(gl 5)\"" >"$root/gateway-journal"; run $((NOW + 90300))
@@ -733,9 +746,9 @@ expect "J4 no combined, recovered or no-longer-observed mail for a trip, ever" 0
 # a trip inside an OPEN down incident is counted in it, not mailed
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; expect "J4 the down incident mails once" 1 "$(sent)"
 TR='gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash'
-{ gwat 2026-12-08T05:50:00+0000 "$TR trip=1"; gwat 2026-12-08T05:51:00+0000 "$TR trip=2"; } >"$root/gateway-journal"; run $((NOW + 300))
-{ gwat 2026-12-08T05:51:00+0000 "$TR trip=2"; gwat 2026-12-08T05:55:00+0000 "$TR trip=3"; } >"$root/gateway-journal"; run $((NOW + 600))
-{ gwat 2026-12-08T05:55:00+0000 "$TR trip=3"; gwat 2026-12-08T05:56:00+0000 "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=beam-free trip=1"; } >"$root/gateway-journal"; run $((NOW + 900))
+{ gwat $((NOW + 240)) "$TR trip=1"; gwat $((NOW + 270)) "$TR trip=2"; } >"$root/gateway-journal"; run $((NOW + 300))
+{ gwat $((NOW + 270)) "$TR trip=2"; gwat $((NOW + 570)) "$TR trip=3"; } >"$root/gateway-journal"; run $((NOW + 600))
+{ gwat $((NOW + 570)) "$TR trip=3"; gwat $((NOW + 870)) "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=beam-free trip=1"; } >"$root/gateway-journal"; run $((NOW + 900))
 expect "J4 trips inside an open incident send nothing" 1 "$(sent)"; expect "J4 and open no second incident" 1 "$(states)"
 grep -q '^trips=3$' "$root/state/$(shaof 'supply:down:devin/swe-2-flash').state" && ok || bad "J4 the trip lines (3 distinct, two seen in two windows) are not counted once each: $(cat "$root/state/$(shaof 'supply:down:devin/swe-2-flash').state")"
 rm "$root/gateway-journal"; run $((NOW + 90000))
@@ -899,20 +912,20 @@ reset; { gw "$(gl 2)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $NOW
 expect "J19 DOWN then UP, never mailed: no mail at all" 0 "$(sent)"; expect "J19 and no state" 0 "$(states)"
 # an UP, then a trip inside the hold: the incident stays open, nothing is mailed, the hold starts over
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
-{ gwat 2026-12-08T06:00:00+0000 "$(gl 5)"; gwat 2026-12-08T06:01:00+0000 "$(gl 3)"; } >"$root/gateway-journal"; run $((NOW + 300))
+{ gwat $((NOW + 250)) "$(gl 5)"; gwat $((NOW + 280)) "$(gl 3)"; } >"$root/gateway-journal"; run $((NOW + 300))
 expect "J19 UP then TRIP: no recovered mail" 1 "$(sent)"; expect "J19 UP then TRIP: still open" 1 "$(states)"
 rm "$root/gateway-journal"; run $((NOW + 300 + HOLD + 300))
 expect "J19 the trip cleared the hold: silence does not close it" 1 "$(sent)"
-{ gwat 2026-12-08T07:00:00+0000 "$(gl 3)"; gwat 2026-12-08T07:01:00+0000 "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 7200))
+{ gwat $((NOW + 7100)) "$(gl 3)"; gwat $((NOW + 7150)) "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 7200))
 expect "J19 TRIP then UP: the hold starts, no mail" 1 "$(sent)"
-rm "$root/gateway-journal"; run $((NOW + 7200 + HOLD - 10)); expect "J19 TRIP then UP: not closed short of the hold" 1 "$(sent)"
-run $((NOW + 7200 + HOLD)); expect "J19 TRIP then UP: closed once held" 2 "$(sent)"
+rm "$root/gateway-journal"; run $((NOW + 7150 + HOLD - 10)); expect "J19 TRIP then UP: not closed short of the hold (counted from the UP line's own time)" 1 "$(sent)"
+run $((NOW + 7150 + HOLD)); expect "J19 TRIP then UP: closed once held" 2 "$(sent)"
 
 # J20 the flood of 2026-12-09 in one model: DOWN, then a trip, an UP, a trip, an UP within the hold each time:
 # one incident, one mail while it flaps, one recovery when a success holds
 reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; expect "J20 opens: one mail" 1 "$(sent)"
 for i in 1 2 3 4 5 6; do
-  { gwat "2026-12-08T06:0$i:00+0000" "$(gl 3)"; gwat "2026-12-08T06:0$i:30+0000" "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + i * 600))
+  { gwat $((NOW + i * 600 - 100)) "$(gl 3)"; gwat $((NOW + i * 600 - 70)) "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + i * 600))
 done
 expect "J20 six trips and six UPs, each trip within the hold of the UP before: still one mail" 1 "$(sent)"; expect "J20 still one incident" 1 "$(states)"
 rm "$root/gateway-journal"; run $((NOW + 3600 + HOLD))
@@ -1015,8 +1028,8 @@ CKEYS="$(catalog_keys)"; NCAT="$(printf '%s\n' "$CKEYS" | wc -l | tr -d ' ')"
 [ "$NCAT" -ge 20 ] && ok || bad "K5 the catalogue source gave $NCAT models"
 downline() { echo "gateway: SUPPLY-MODEL-DOWN provider=${1%%/*} model=${1#*/} since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:fallback"; }
 upline() { echo "gateway: SUPPLY-MODEL-UP provider=${1%%/*} model=${1#*/} down_since=2026-12-08T05:27:45Z refusals=16"; }
-alldown() { local k n=0; for k in $CKEYS; do n=$((n + 1)); gwat "2026-12-08T05:42:$(printf '%02d' $((n % 60)))+0000" "$(downline "$k")"; done; }
-allup() { local k n=0; for k in $CKEYS; do n=$((n + 1)); gwat "2026-12-08T06:42:$(printf '%02d' $((n % 60)))+0000" "$(upline "$k")"; done; }
+alldown() { local k n=0; for k in $CKEYS; do n=$((n + 1)); gw "$(downline "$k")"; done; }
+allup() { local k n=0; for k in $CKEYS; do n=$((n + 1)); gw "$(upline "$k")"; done; }
 check_mails() { # label from to: every catalogue id named whole in exactly one subject and in that body, no redaction mark
   local label="$1" from="$2" to="$3" i k s b hit=0 all=""
   for ((i = from; i <= to; i++)); do
@@ -1083,7 +1096,7 @@ mkold down:opencode-go/iceman-contributor-free "2026-12-09T13:58:22Z" $((NOW - 6
 sed 's/^title=.*/title=model supply: model [redacted] has had no success since 2026-12-09T13:58:22Z/' "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state" >"$root/x" && mv "$root/x" "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state"
 gw "$(mline 2 opencode-go iceman-contributor-free)" >"$root/gateway-journal"
 run $NOW; expect "K8 rc" 0 $rc; expect "K8 the first sweep of the new version sends no mail" 0 "$(sent)"
-expect "K8 the old trip incidents are gone, the down incident stays" 1 "$(states)"; expect "K8 and their evidence is gone" 2 "$(states_all)"
+expect "K8 the old trip incidents are gone (the mailed one for uncatalogued names carried as the retired incident), the down incident stays" 2 "$(states)"; expect "K8 and their evidence is gone" 4 "$(states_all)"
 [ -f "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state" ] && ok || bad "K8 the open down incident was dropped"
 case "$(cat "$root/state/$(shaof 'supply:down:opencode-go/iceman-contributor-free').state")" in *"[redacted]"*) bad "K8 the old redacted title is not refreshed" ;; *"mailed=$((NOW - 600))"*) ok ;; *) bad "K8 the down incident was mailed again or lost its mark" ;; esac
 run $((NOW + 300)); expect "K8 the next sweep is silent too" 0 "$(sent)"
@@ -1091,24 +1104,120 @@ rm "$root/gateway-journal"; run $((NOW + 300 + 86400)); expect "K8 the old down 
 case "$(subj 1)" in "still failing: model supply: model $ICE has"*) ok ;; *) bad "K8 reminder subject: $(subj 1)" ;; esac
 
 # K9 the replay: the real SUPPLY lines of 2026-12-09 13:53 to 14:30 (scripts/testdata/supply-lines-2026-12-09.txt,
-# host and unit prefix removed), the sweep run every 5 minutes over the 10 minutes of journal it reads. The deployed version mailed
-# 8 times in 35 minutes. Expected: iceman down (14:13:34) and nemotron down (14:25:21), and nothing for the trips of
-# subq-savant, flint-latest, devin and of nemotron before it was down.
+# host and unit prefix removed), the sweep run every 5 minutes against a journal that holds them all at their own times
+# (the fake journalctl keeps what --since asks for, as journalctl does). The deployed version mailed 8 times in 35 minutes.
+# Expected 2: iceman down (14:13:34) and nemotron down (14:25:21), and nothing for the trips of subq-savant,
+# flint-latest, devin and of nemotron before it was down.
 REPLAY="$HERE/testdata/supply-lines-2026-12-09.txt"
 epoch_of() { date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' "$1" +%s; }
-reset; : >"$root/replay"
-while IFS= read -r l; do printf '%s %s\n' "$(epoch_of "${l%%+*}")" "$l" >>"$root/replay"; done <"$REPLAY"
 T0="$(epoch_of 2026-12-09T13:54:04)"
-for k in 0 1 2 3 4 5 6 7 8; do
-  T=$((T0 + k * 300))
-  awk -v lo=$((T - 600)) -v hi="$T" '$1 > lo && $1 <= hi { $1 = ""; sub(/^ /, ""); print }' "$root/replay" | while IFS= read -r l; do printf '%s host gateway[1]: %s\n' "${l%% *}" "${l#* }"; done >"$root/gateway-journal"
-  run $T; expect "K9 sweep $k rc" 0 $rc
-done
+replay_journal() { while IFS= read -r l; do printf '@@AT%s@@ host gateway[1]: %s\n' "$(epoch_of "${l%%+*}")" "${l#* }"; done <"$REPLAY" >"$root/gateway-journal"; }
+replay_sweeps() { local k; for ((k = 0; k < $1; k++)); do run $((T0 + k * 300)); [ "$rc" = 0 ] || bad "K9 sweep $k rc $rc"; done; }
+reset; replay_journal; replay_sweeps 9
 expect "K9 the replay of the real lines: iceman down and nemotron down, no other mail" 2 "$(sent)"
 case "$(subj 1)" in *" opencode-go/iceman-contributor-free has had no success since 2026-12-09T13:58:22Z") ok ;; *) bad "K9 first mail: $(subj 1)" ;; esac
 case "$(subj 2)" in *" openrouter/nvidia/nemotron-3.5-super-vl:free has had no success since 2026-12-09T13:58:37Z") ok ;; *) bad "K9 second mail: $(subj 2)" ;; esac
 case "$(subj 1)$(subj 2)" in *"[redacted]"*) bad "K9 redacted" ;; *) ok ;; esac
 expect "K9 two incidents open" 2 "$(states)"
+# K9b the same day with a down incident already open for subq-savant (as an earlier down line would have opened it): its trips and UPs come in the order
+# trip 14:00:03 / UP 14:00:07, trip 14:07:56 / UP 14:09:17, trip 14:24:16 / UP 14:24:26, each pair inside one read. The hold runs from the LAST
+# UP (14:24:26), so it stays open to 15:19:26 and closes with ONE recovered mail at the first sweep after that.
+reset; replay_journal
+mkold down:opencode-go/subq-savant-1.4-free "2026-12-09T13:50:00Z" $((T0 - 600)) $((T0 - 1200))
+replay_sweeps 18   # the sweeps of 13:54:04 to 15:19:04
+expect "K9b no recovery before the last UP has held 55 minutes (sweeps to 15:19:04): only iceman and nemotron down were mailed" 2 "$(sent)"; expect "K9b three incidents open" 3 "$(states)"
+run $((T0 + 18 * 300))
+expect "K9b the sweep of 15:24:04: one recovered mail" 3 "$(sent)"; expect "K9b subq closed, the other two open" 2 "$(states)"
+case "$(subj 3)" in "recovered: "*"subq-savant-1.4-free "*) ok ;; *) bad "K9b subject: $(subj 3)" ;; esac
+
+# ---- Round seven (review af-r1 of the commit above; failure list, written before the fix) ----
+#  M1  a trip then an UP in one read does not clear and restart the hold (the hold keeps the older UP's time)
+#  M2  a gap between sweeps longer than the 10-minute window loses a trip and a DOWN, and the hold closes the incident
+#  M3  an old state's stored "[redacted]" title and detail are mailed on a reminder or a recovery no down line refreshed
+#  M4  a trip seen in an open incident does not refresh last_seen, so the 7-day close can fire minutes after a trip
+#  M5  the recovered mail does not count the trips of its own closing sweep
+#  M6  a corrupt trips, up_at, trip_markn, trip_mark is used instead of the state being set aside
+#  M7  the first sweep after the deploy mails "retired" for the uncatalogued trip line whose old trip state it just dropped
+#  M8  a retired mail maild never accepted is dropped at 7 days
+#  M9  the stamp of the last complete sweep is not kept, or is advanced by a sweep whose journal read failed
+#  M10 a hold carried across an unknown gap (no stamp, or a stamp over 7 days old) closes the incident
+mkhold() { # name since mailed first up_at: a state of this version, with a hold, and the mail text of the title it would have
+  local key="supply:$1" k="${1#*:}"
+  printf 'key=%s\nkind=supply\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=%s\ntitle=model supply: model %s has had no success since %s\ndetail=Model %s: stored detail\nday=\ntrips=0\ntrip_mark=\ntrip_markn=0\nup_at=%s\n' \
+    "$key" "$1" "$2" "$4" "$4" "$3" "$k" "$2" "$k" "$5" >"$root/state/$(shaof "$key").state"
+  echo "old evidence" >"$root/state/$(shaof "$key").evidence"
+}
+SQ=opencode-go/subq-savant-1.4-free
+# M1
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 300))                                   # the hold runs from NOW+300
+{ gwat $((NOW + 1100)) "$(gl 3)"; gwat $((NOW + 1130)) "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 1200))   # a trip, then an UP, in one read
+rm "$root/gateway-journal"; run $((NOW + 300 + HOLD + 60))
+expect "M1 past the first UP's hold, inside the second's: still open, no mail" 1 "$(sent)"; expect "M1 still open" 1 "$(states)"
+run $((NOW + 1130 + HOLD - 10)); expect "M1 ten seconds short of the second UP's hold: open" 1 "$(sent)"
+run $((NOW + 1130 + HOLD + 10)); expect "M1 the second UP has held: one recovery" 2 "$(sent)"; expect "M1 closed" 0 "$(states)"
+# M2 a 65-minute gap with a trip and a DOWN in it
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 300))
+{ gwat $((NOW + 1800)) "$(gl 3)"; gwat $((NOW + 2700)) "$(gl 2)"; } >"$root/gateway-journal"
+run $((NOW + 300 + 3900))
+expect "M2 a 65-minute gap holding a trip and a DOWN: no recovered mail" 1 "$(sent)"; expect "M2 the incident is open" 1 "$(states)"
+grep -q '^trips=1$' "$root/state/$(shaof 'supply:down:devin/swe-2-flash').state" && ok || bad "M2 the trip of the gap is not counted: $(cat "$root/state/$(shaof 'supply:down:devin/swe-2-flash').state")"
+# M3 the host's real old iceman state, no gateway line at all
+reset; ICE=opencode-go/iceman-contributor-free; key="supply:down:$ICE"
+printf 'key=%s\nkind=supply\nname=down:%s\nsince=2026-12-09T13:58:22Z\nfirst=%s\nlast_seen=%s\nmailed=%s\ntitle=model supply: model [redacted] has had no success since 2026-12-09T13:58:22Z\ndetail=Model [redacted]: last refusal seen at 2026-12-09T14:29:54+0000; no success seen since 2026-12-09T13:58:22Z (6 refusals since then, no success since the gateway started). Stored text.\nday=\n' \
+  "$key" "$ICE" $((NOW - 1500)) $((NOW - 300)) $((NOW - 600)) >"$root/state/$(shaof "$key").state"
+echo "gateway: SUPPLY-MODEL-DOWN provider=opencode-go model=iceman-contributor-free since=2026-12-09T13:58:22Z minutes=31 refusals=6" >"$root/state/$(shaof "$key").evidence"
+run $((NOW + 86400)); expect "M3 the 24-hour reminder of an old state, no down line: one mail" 1 "$(sent)"
+case "$(subj 1)" in *"[redacted]"*) bad "M3 redacted reminder subject: $(subj 1)" ;; "still failing: model supply: model $ICE has had no success since 2026-12-09T13:58:22Z") ok ;; *) bad "M3 reminder subject: $(subj 1)" ;; esac
+case "$(body 1)" in *"[redacted]"*) bad "M3 redacted reminder body: $(body 1)" ;; *"$ICE"*) ok ;; *) bad "M3 reminder body lacks the id: $(body 1)" ;; esac
+gw "gateway: SUPPLY-MODEL-UP provider=opencode-go model=iceman-contributor-free down_since=2026-12-09T13:58:22Z refusals=6" >"$root/gateway-journal"; run $((NOW + 86700)); rm "$root/gateway-journal"
+run $((NOW + 86700 + HOLD)); expect "M3 held: one recovery" 2 "$(sent)"
+case "$(subj 2)" in *"[redacted]"*) bad "M3 redacted recovery subject: $(subj 2)" ;; "recovered: model supply: model $ICE has"*) ok ;; *) bad "M3 recovery subject: $(subj 2)" ;; esac
+case "$(body 2)" in *"[redacted]"*) bad "M3 redacted recovery body: $(body 2)" ;; *"$ICE"*) ok ;; *) bad "M3 recovery body lacks the id: $(body 2)" ;; esac
+# M4 a trip seen near day 7 keeps the incident open past day 7
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+gw "$(gl 3)" >"$root/gateway-journal"; run $((NOW + 604800 - 300)); rm "$root/gateway-journal"
+before="$(sent)"; run $((NOW + 604800 + 300))
+expect "M4 a trip 10 minutes before the seventh day: not closed as no longer observed (no mail)" "$before" "$(sent)"; expect "M4 still open" 1 "$(states)"
+# M5 the trip of the closing sweep is in the recovered mail
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+{ gwat $((NOW + 100)) "$(gl 3)"; gwat $((NOW + 200)) "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 4000))
+expect "M5 a trip and an UP inside a long gap, the hold already past at the sweep: one recovery" 2 "$(sent)"; expect "M5 closed" 0 "$(states)"
+case "$(body 2)" in *"1 breaker trip"*) ok ;; *) bad "M5 the recovery does not count the trip of its closing sweep: $(body 2)" ;; esac
+# M6 corrupt new fields set the state aside
+for f in 'trips=abc' 'up_at=12x' 'trip_markn=-1' 'trip_mark=a b|c'; do
+  reset; mkhold "down:$SQ" "2026-12-09T13:50:00Z" $((NOW - 600)) $((NOW - 1200)) ""
+  stf="$root/state/$(shaof "supply:down:$SQ").state"; { grep -v "^${f%%=*}=" "$stf"; echo "$f"; } >"$root/x"; mv "$root/x" "$stf"
+  run $NOW; expect "M6 [$f] rc" 1 $rc; expect "M6 [$f] no mail" 0 "$(sent)"; expect "M6 [$f] set aside" 1 "$(ls "$root/state" | grep -c '\.corrupt$')"
+done
+# M7 the first sweep after the deploy, with the old trip incident of an uncatalogued name on file and its trip line in the window
+reset; mkold 'trip:devin/*' "2026-12-09T14:00:00Z" $((NOW - 900)) $((NOW - 1000))
+gw "$(gl 4)" >"$root/gateway-journal"; run $NOW
+expect "M7 no retired mail for what the owner was already told" 0 "$(sent)"
+[ -f "$root/state/$(shaof 'supply:retired:devin').state" ] && ok || bad "M7 the old mailed trip incident was not carried into the retired incident"
+[ -f "$root/state/$(shaof 'supply:trip:devin/*').state" ] && bad "M7 the old trip state is still there" || ok
+gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=* trip=0 uncatalogued=30" >"$root/gateway-journal"; run $((NOW + 300)); expect "M7 and later lines of it mail nothing" 0 "$(sent)"
+# M8 a retired mail that maild did not accept is not dropped at 7 days
+reset; echo 500 >"$root/curl-code"; gw "$(gl 4)" >"$root/gateway-journal"; run $NOW; rm "$root/gateway-journal"
+run $((NOW + 604800 + 1000)); expect "M8 seven days with maild down: the incident is kept" 1 "$(states)"
+rm "$root/curl-code"; run $((NOW + 604800 + 1300))
+expect "M8 maild back: the one mail is accepted" 1 "$(acc)"; expect "M8 and then it ends in silence at the next 7 days" 1 "$(states)"
+# M9 the stamp of the last complete sweep
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+expect "M9 a complete sweep writes its time" "$NOW" "$(cat "$root/state/.supply-through" 2>/dev/null)"
+touch "$root/journal-fail"; run $((NOW + 300)); rm "$root/journal-fail"
+expect "M9 a sweep whose journal read failed does not advance it" "$NOW" "$(cat "$root/state/.supply-through" 2>/dev/null)"
+run $((NOW + 600)); expect "M9 the next complete sweep does" $((NOW + 600)) "$(cat "$root/state/.supply-through" 2>/dev/null)"
+# M10 a hold carried over an unknown gap closes nothing
+reset; mkhold "down:$SQ" "2026-12-09T13:50:00Z" $((NOW - 600)) $((NOW - 1200)) $((NOW - HOLD - 100))
+run $NOW; expect "M10 no stamp (unknown gap): a hold from before it is not believed, no recovery" 0 "$(sent)"; expect "M10 open" 1 "$(states)"
+run $((NOW + 300)); expect "M10 the next sweep does not revive it" 0 "$(sent)"
+reset; mkhold "down:$SQ" "2026-12-09T13:50:00Z" $((NOW - 600)) $((NOW - 1200)) $((NOW - HOLD - 100)); echo $((NOW - 300)) >"$root/state/.supply-through"
+run $NOW; expect "M10 with a stamp five minutes old the same hold closes: one recovery" 1 "$(sent)"
+reset; mkhold "down:$SQ" "2026-12-09T13:50:00Z" $((NOW - 600)) $((NOW - 1200)) $((NOW - HOLD - 100)); echo $((NOW - 8 * 86400)) >"$root/state/.supply-through"
+run $NOW; expect "M10 a stamp 8 days old is an unknown gap: no recovery" 0 "$(sent)"
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
+
