@@ -24,6 +24,10 @@
 #                      only peer-up and peer-down act, on the peer alone)
 #   SEAM_PEER_KEY_FILE, SEAM_PEER_ENDPOINT_FILE   the peer's public key and
 #                      IPv4:port on the internet (files the host holds)
+#   SEAM_PSK_FILE      optional: the WireGuard preshared key (Station Q1, the
+#                      interim post-quantum measure). Absent or unset: the peer is
+#                      configured as it always was. Present: it must be valid
+#                      (psk_check below) or peer-up refuses, and the tunnel stays closed.
 #
 # THE RULE: at no instant, in any command or between two, including a start,
 # a reload, a restart, a stop and a failed start, is the tunnel interface
@@ -87,6 +91,36 @@ remove_peers() {
     "$SEAM_WG" set "$SEAM_IF" peer "$p" remove
   done
 }
+
+# THE PRESHARED KEY, in one place so a later key-exchange unit can replace it.
+# psk_check prints nothing and returns 0 when SEAM_PSK_FILE is absent (no key: the
+# peer is as before), 0 when it is present and valid (mode 0600, owned by the
+# caller, one line, a 32-byte base64 key), and 1 with the reason in $psk_bad
+# otherwise. psk_args then names the wg argument. The key is only ever passed as a
+# FILE path, never on a command line, and is never printed.
+# A LATER KEY-EXCHANGE MECHANISM may own this slot: it owns the file (or calls `wg set IF peer KEY
+# preshared-key FILE` on the live peer, which rotates the key with no handshake
+# gap). peer-up removing and re-creating the peer on every rotation must then
+# change: a rotation every few minutes must not drop the peer.
+psk_bad=""
+psk_present() { [ -n "${SEAM_PSK_FILE:-}" ] && [ -e "$SEAM_PSK_FILE" ]; }
+psk_check() {
+  psk_bad=""
+  psk_present || return 0
+  local mode owner line
+  if [ ! -f "$SEAM_PSK_FILE" ] || [ -L "$SEAM_PSK_FILE" ]; then psk_bad="is not a regular file"; return 1; fi
+  mode=$(stat -c %a "$SEAM_PSK_FILE" 2>/dev/null || stat -f %Lp "$SEAM_PSK_FILE")
+  owner=$(stat -c %u "$SEAM_PSK_FILE" 2>/dev/null || stat -f %u "$SEAM_PSK_FILE")
+  if [ "$mode" != 600 ]; then psk_bad="has mode $mode, not 600"; return 1; fi
+  if [ "$owner" != "$(id -u)" ]; then psk_bad="is not owned by the user running this (uid $(id -u))"; return 1; fi
+  if [ "$(wc -l < "$SEAM_PSK_FILE" | tr -d ' ')" -gt 1 ]; then psk_bad="has more than one line"; return 1; fi
+  line=$(tr -d ' \t\r\n' < "$SEAM_PSK_FILE")
+  # 44 characters of base64 ending in one '=': 32 bytes. The 43rd character
+  # carries 4 bits only, so it is one of the sixteen that end a canonical key.
+  if ! [[ $line =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then psk_bad="is empty or not a 32-byte base64 key"; return 1; fi
+  return 0
+}
+psk_args() { psk_present && printf '%s\n' preshared-key "$SEAM_PSK_FILE"; return 0; }
 
 drop_chain() { ipt -F "$1" 2>/dev/null || true; ipt -X "$1" 2>/dev/null || true; }
 
@@ -195,7 +229,11 @@ case "${1:-}" in
       key=$(tr -d ' \t\r\n' < "$SEAM_PEER_KEY_FILE")
       endpoint=$(tr -d ' \t\r\n' < "$SEAM_PEER_ENDPOINT_FILE")
       bad=""
-      if ! [[ $endpoint =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}):([0-9]{1,5})$ ]]; then
+      # Before the endpoint match: psk_check's own match would overwrite BASH_REMATCH.
+      if ! psk_check; then bad="the preshared key file $SEAM_PSK_FILE $psk_bad"; fi
+      if [ -n "$bad" ]; then
+        :
+      elif ! [[ $endpoint =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}):([0-9]{1,5})$ ]]; then
         bad="endpoint '$endpoint' is not IPv4:port"
       else
         for octet in 1 2 3 4; do
@@ -214,8 +252,10 @@ case "${1:-}" in
         jump_udp
         echo "site-tunnel-rules: UDP $SEAM_PORT admitted from $peer_ip only"
       fi
-      "$SEAM_WG" set "$SEAM_IF" peer "$key" allowed-ips "$SEAM_PEER_ADDR/32" endpoint "$endpoint" persistent-keepalive 25
-      echo "site-tunnel-rules: peer configured"
+      psk=()
+      while IFS= read -r a; do psk+=("$a"); done < <(psk_args)
+      "$SEAM_WG" set "$SEAM_IF" peer "$key" allowed-ips "$SEAM_PEER_ADDR/32" endpoint "$endpoint" persistent-keepalive 25 ${psk[@]+"${psk[@]}"}
+      if [ "${#psk[@]}" -gt 0 ]; then echo "site-tunnel-rules: peer configured with a preshared key"; else echo "site-tunnel-rules: peer configured"; fi
     else
       if [ "$fw" = iptables ]; then udp_close; fi
       echo "site-tunnel-rules: no peer enrolled (missing $SEAM_PEER_KEY_FILE or $SEAM_PEER_ENDPOINT_FILE): the tunnel stays closed"

@@ -97,6 +97,8 @@ let
   keyDir = "/var/lib/go-choir/secrets/tunnel";
   peerKeyFile = "${cfg.peerDir}/peer-public-key";
   peerEndpointFile = "${cfg.peerDir}/peer-endpoint";
+  # The optional preshared key (Station Q1). Made and rolled by scripts/choir-seam-psk.
+  pskFile = "${keyDir}/psk";
 
   siterelay = (pkgs.buildGoModule.override { go = cfg.go; }) {
     pname = "choir-siterelay";
@@ -170,6 +172,7 @@ let
     export SEAM_LOCAL_ADDR=${localAddr}${lib.optionalString vmctlOn "\n    export SEAM_VMCTL_PORT=${toString cfg.vmctlPort}"}
     export SEAM_PEER_KEY_FILE=${peerKeyFile}
     export SEAM_PEER_ENDPOINT_FILE=${peerEndpointFile}
+    export SEAM_PSK_FILE=${pskFile}
     export SEAM_INGRESS_PORTS=${csv peerTcpPorts}
     ${builtins.readFile ./site-tunnel-rules.sh}
   '';
@@ -508,7 +511,7 @@ in
         description = "go-choir tunnel peer files";
         wantedBy = [ "multi-user.target" ];
         pathConfig = {
-          PathChanged = [ peerKeyFile peerEndpointFile ];
+          PathChanged = [ peerKeyFile peerEndpointFile pskFile ];
           Unit = "go-choir-tunnel-peer-reload.service";
         };
       };
@@ -518,6 +521,34 @@ in
           Type = "oneshot";
           ExecStart = "${pkgs.systemd}/bin/systemctl reload go-choir-tunnel-peer.service";
         };
+      };
+
+      # The handshake check (Station Q1), on both hosts: fails loudly when the
+      # last handshake is older than 180 s, as a preshared key that differs
+      # between the hosts makes it. With no peer it reports the tunnel closed
+      # and passes. wg show reads the interface through netlink, so the unit
+      # runs as root with the netlink family and no capability beyond that.
+      systemd.services.go-choir-tunnel-handshake-check = {
+        description = "go-choir tunnel handshake check (fails when the peer's last handshake is stale)";
+        after = [ "go-choir-tunnel-peer.service" ];
+        path = [ pkgs.coreutils ];
+        script = ''
+          export SEAM_WG=${pkgs.wireguard-tools}/bin/wg
+          export SEAM_IF=${ifName}
+          export SEAM_HANDSHAKE_MAX=180
+          ${builtins.readFile ./tunnel-handshake-check.sh}
+        '';
+        serviceConfig = hardening // {
+          Type = "oneshot";
+          User = "root";
+          RestrictAddressFamilies = [ "AF_UNIX" "AF_NETLINK" ];
+          CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+        };
+      };
+      systemd.timers.go-choir-tunnel-handshake-check = {
+        description = "go-choir tunnel handshake check";
+        wantedBy = [ "timers.target" ];
+        timerConfig = { OnBootSec = "5min"; OnUnitInactiveSec = "1min"; };
       };
     }
 

@@ -44,7 +44,9 @@ not released [6][CH].
   the per-tap NAT already sends a guest's calls). The relay signs each call
   with the site key; the ingress admits it only for an `active` site whose
   enrolled key signed it, relays only the listed routes, and forwards from the tunnel
-  address, never from loopback. Node B's own guests are untouched. A relayed guest is a guest to the home
+  address, never from loopback. The tunnel is classical-only until the optional
+  preshared key is placed on both hosts (Q1, `scripts/choir-seam-psk`; a mismatch
+  means no handshake, which `go-choir-tunnel-handshake-check` reports). Node B's own guests are untouched. A relayed guest is a guest to the home
   services as the pair (site, address) (station R1, `internal/guestident`):
   believed only from the ingress's tunnel address, bound to a computer only
   while its placement serves that site, and the ingress relays only the routes
