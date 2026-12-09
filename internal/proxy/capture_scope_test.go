@@ -32,6 +32,11 @@ func TestGuestCaptureReadsNameOnlyTheGuestsOwnOwnerAndComputer(t *testing.T) {
 	var reached atomic.Int32
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached.Add(1)
+		// corpusd's by-url route requires both names.
+		if strings.HasSuffix(r.URL.Path, "/by-url") && (r.URL.Query().Get("owner") == "" || r.URL.Query().Get("computer") == "") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer corpusd.Close()
@@ -60,12 +65,12 @@ func TestGuestCaptureReadsNameOnlyTheGuestsOwnOwnerAndComputer(t *testing.T) {
 		method string
 		path   string
 		from   string
-		want   int // 403 refused (corpusd not reached); 200 reached
+		want   int // 403 refused (corpusd not reached); otherwise corpusd answered this
 	}{
 		{"1 by-url other owner and computer", "GET", p + "by-url?owner=reader-owner&computer=computer-reader&" + u, "10.200.1.2", 403},
 		{"2 by-url own owner, other computer", "GET", p + "by-url?owner=paper-owner&computer=computer-reader&" + u, "10.200.1.2", 403},
 		{"3 by-url other owner, own computer", "GET", p + "by-url?owner=reader-owner&computer=computer-paper&" + u, "10.200.1.2", 403},
-		{"4 by-url naming neither passes; corpusd answers 400", "GET", p + "by-url?" + u, "10.200.1.2", 200},
+		{"4 by-url naming neither passes; corpusd answers 400", "GET", p + "by-url?" + u, "10.200.1.2", 400},
 		{"5 by-url own values first, other values after", "GET", p + "by-url?owner=paper-owner&computer=computer-paper&owner=reader-owner&computer=computer-reader&" + u, "10.200.1.2", 403},
 		{"5b by-url other values first, own after", "GET", p + "by-url?owner=reader-owner&owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 403},
 		{"6 by-url trimmed own values", "GET", p + "by-url?owner=%20paper-owner%20&computer=%20computer-paper&" + u, "10.200.1.2", 200},
@@ -82,12 +87,10 @@ func TestGuestCaptureReadsNameOnlyTheGuestsOwnOwnerAndComputer(t *testing.T) {
 		{"9d near GET other owner", "GET", p + "near?owner_id=reader-owner", "10.200.1.2", 403},
 		{"9e edges GET other computer", "GET", p + "edges?computer_id=computer-reader", "10.200.1.2", 403},
 		{"9f texts GET other owner", "GET", p + "texts?owner=reader-owner", "10.200.1.2", 403},
-		{"9g search POST", "POST", p + "search", "10.200.1.2", 403},
-		{"9h neighbours POST", "POST", p + "neighbours", "10.200.1.2", 403},
-		{"9i page POST", "POST", p + "page", "10.200.1.2", 403},
-		{"9j near POST", "POST", p + "near", "10.200.1.2", 403},
-		{"9k edges POST", "POST", p + "edges", "10.200.1.2", 403},
-		{"9l texts POST", "POST", p + "texts", "10.200.1.2", 403},
+		// The POST routes under the prefix (search, neighbours, page, near, edges,
+		// texts) are refused for a guest by the generic write rule, which
+		// TestGuestCannotWriteTheSharedGraphThroughGenericRoutes pins; they are
+		// not listed here because they do not exercise the capture read rule.
 		{"10 by-url own owner and computer", "GET", p + "by-url?owner=paper-owner&computer=computer-paper&" + u, "10.200.1.2", 200},
 		{"10b by-url, second guest, its own values", "GET", p + "by-url?owner=reader-owner&computer=computer-reader&" + u, "10.200.9.2", 200},
 		{"11 by-id, no names, second computer", "GET", p + "obj:choir.web_capture:x:y", "10.200.9.2", 200},

@@ -291,14 +291,18 @@ func (h *ObjectGraphHandler) HandleCaptureBody(w http.ResponseWriter, r *http.Re
 }
 
 // HandleCaptureRead handles GET /internal/platform/captures/<capture id>
-// (?max_chars=) for any bound guest or internal caller: one shared capture's
-// metadata and body text, read from Store B and host disk.
+// (?max_chars=) for any bound guest or internal caller: one capture's
+// metadata and body text, read from Store B and host disk. A world capture is
+// shared content and any bound guest reads it; an owner-private capture is
+// read only by the host and by guests of its owner. The caller is bound once,
+// before the capture is looked up.
 func (h *ObjectGraphHandler) HandleCaptureRead(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
 		return
 	}
-	if err := h.requireInternalOrBoundGuest(r, "", "", true); err != nil {
+	caller, err := h.admitCaptureRead(r)
+	if err != nil {
 		writeJSON(w, http.StatusForbidden, apiError{Error: err.Error()})
 		return
 	}
@@ -322,10 +326,14 @@ func (h *ObjectGraphHandler) HandleCaptureRead(w http.ResponseWriter, r *http.Re
 		return
 	}
 	// An owner-private capture is read only by its owner's computers and by
-	// the host; to anyone else it is a capture that is not found, so the
-	// route does not confirm that it exists (the same predicate the list, text
-	// and full-text routes apply).
-	if types.LabelsFromMetadata(obj.Metadata).OwnerPrivate() && !h.callerMayReadPrivateOf(r, obj.OwnerID) {
+	// the host; to anyone else the answer is a missing id's: the same status
+	// and body, and the same one binding lookup (admission above). The test
+	// is the union of the parsed labels and the substring the corpus list and
+	// text routes use (vecCaptureEligibleSQL), so a label the parser drops
+	// still keeps the capture from another owner.
+	private := types.LabelsFromMetadata(obj.Metadata).OwnerPrivate() ||
+		strings.Contains(string(obj.Metadata), types.LabelOwnerPrivatePrefix)
+	if private && !caller.mayReadPrivateOf(obj.OwnerID) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "capture not found"})
 		return
 	}
@@ -419,21 +427,40 @@ func (s *CaptureBodyStore) Range(hash string, start, end int) ([]byte, error) {
 	return buf[:n], nil
 }
 
-// callerMayReadPrivateOf reports whether the caller of an already admitted
-// capture read may read what is owner-private to ownerID. A host-internal
-// caller may, unless it carries the owner the proxy bound for a guest it
-// relays (guestident.HeaderBoundOwner): then that owner must be ownerID. A
-// guest that reaches corpusd directly must be bound to ownerID by vmctl.
-// Anything unclear is refused.
-func (h *ObjectGraphHandler) callerMayReadPrivateOf(r *http.Request, ownerID string) bool {
-	ownerID = strings.TrimSpace(ownerID)
+// captureReadCaller is who an admitted capture read is for: the host, or an
+// owner (empty when the caller's owner is unknown or unclear).
+type captureReadCaller struct {
+	host  bool
+	owner string
+}
+
+// admitCaptureRead admits a capture read and binds its caller, once. A
+// host-internal caller is the host unless it carries the owner the proxy bound
+// for a guest it relays (guestident.HeaderBoundOwner): exactly one such value
+// makes that owner the caller; two or more leave the caller with no owner. A
+// guest that reaches corpusd directly is the owner vmctl binds it to.
+func (h *ObjectGraphHandler) admitCaptureRead(r *http.Request) (captureReadCaller, error) {
 	if trustedInternalCaller(r) {
 		bound := r.Header.Values(guestident.HeaderBoundOwner)
-		if len(bound) == 0 {
-			return true
+		switch len(bound) {
+		case 0:
+			return captureReadCaller{host: true}, nil
+		case 1:
+			return captureReadCaller{owner: strings.TrimSpace(bound[0])}, nil
 		}
-		return len(bound) == 1 && ownerID != "" && strings.TrimSpace(bound[0]) == ownerID
+		return captureReadCaller{}, nil
 	}
 	ownership, err := bindTapCaller(r.Context(), h.guestLookup, r)
-	return err == nil && ownerID != "" && strings.TrimSpace(ownership.UserID) == ownerID
+	if err != nil {
+		return captureReadCaller{}, errInternalCallerRequired
+	}
+	return captureReadCaller{owner: strings.TrimSpace(ownership.UserID)}, nil
+}
+
+// mayReadPrivateOf reports whether the caller may read what is owner-private
+// to ownerID. Anything unclear, an empty owner on either side included, is
+// refused.
+func (c captureReadCaller) mayReadPrivateOf(ownerID string) bool {
+	ownerID = strings.TrimSpace(ownerID)
+	return c.host || (c.owner != "" && c.owner == ownerID)
 }

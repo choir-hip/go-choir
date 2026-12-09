@@ -111,6 +111,7 @@ host:internal/proxy/guest_authority.go
 host:internal/proxy/guest_feeds.go
 host:internal/proxy/guest_reach.go
 host:internal/platform/authority.go
+host:internal/platform/captures.go
 host:internal/platform/objectgraph_handlers.go
 host:internal/platform/key_escrow_http.go
 host:internal/platform/event_capability.go

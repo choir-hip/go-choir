@@ -6,7 +6,7 @@ package researchtools
 //   T2 a page through corpusd's real route is not what the tool returns, or a
 //      cursor does not continue it;
 //   T3 corpus_texts asks for a scope from its arguments, or reads by the older
-//      read by id (which serves any capture id to any bound guest);
+//      read by id (which serves a world capture to any bound guest);
 //   T4 corpus_near routes a capture id, a publication id and a text to the
 //      wrong request field.
 
