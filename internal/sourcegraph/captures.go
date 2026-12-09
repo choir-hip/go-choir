@@ -150,7 +150,7 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	var batch attributionBatch
+	batch := attributionBatch{remaining: attributionDeadline}
 	defer batch.finish()
 	for _, in := range items {
 		item := in.Item

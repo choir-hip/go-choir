@@ -226,6 +226,7 @@ type failStore struct {
 	blockKind   objectgraph.ObjectKind // InsertObjectIfAbsent of this kind blocks until its context ends
 	failNth     int                    // the Nth InsertObjectIfAbsent of a resolution fails (1-based; 0: none)
 	resolutions int                    // attempts to insert a resolution
+	delay       time.Duration          // each attribution insert takes this long (or until its context ends)
 	failGetKind objectgraph.ObjectKind // GetObject of this kind fails (not ErrNotFound)
 	edges       []objectgraph.Edge
 	inserts     map[objectgraph.ObjectKind]int
@@ -249,6 +250,13 @@ func (f *failStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Ob
 	doPanic := f.panicKind != "" && obj.ObjectKind == f.panicKind
 	block := f.blockKind != "" && obj.ObjectKind == f.blockKind
 	f.mu.Unlock()
+	if f.delay > 0 && (obj.ObjectKind == AttributionObjectKind || obj.ObjectKind == AttributionNodeObjectKind) {
+		select {
+		case <-time.After(f.delay):
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
 	if nth {
 		return false, errInjected
 	}
@@ -795,5 +803,65 @@ func TestAnUnknownResolutionInTheMiddleSkipsNothing(t *testing.T) {
 	}
 	if AttributionFailureCounts()["batch_skipped"] != before {
 		t.Fatal("an unknown resolution skipped captures")
+	}
+}
+
+func bitlyItems(now time.Time, n int) []CaptureItem {
+	var items []CaptureItem
+	for i := 0; i < n; i++ {
+		items = append(items, oneItem(fmt.Sprintf("https://bit.ly/a%d", i), "rss:forged", now)...)
+	}
+	return items
+}
+
+// Round 3, 2: a slow store that SUCCEEDS cannot add more than the batch's
+// budget (one deadline of cumulative attribution time). Each statement takes
+// 0.3 of the deadline; a batch of 10 one-statement captures would take 3
+// deadlines, so the first captures have rows, the rest are counted skipped with
+// reason `budget`, and the call stays under 2 deadlines. Red when only a
+// failure stops the batch.
+func TestASlowButSuccessfulStoreCannotAddMoreThanTheBudget(t *testing.T) {
+	old := attributionDeadline
+	attributionDeadline = 400 * time.Millisecond
+	defer func() { attributionDeadline = old }()
+	logs := captureLog(t)
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	f.delay = 120 * time.Millisecond
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	before := AttributionFailureCounts()["batch_skipped"]
+	start := time.Now()
+	res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, bitlyItems(now, 10), attrCfg(now))
+	took := time.Since(start)
+	if err != nil || res.New != 10 {
+		t.Fatalf("batch = %+v %v", res, err)
+	}
+	if took > 2*attributionDeadline {
+		t.Fatalf("the batch took %v, want under two deadlines (%v)", took, 2*attributionDeadline)
+	}
+	rows := f.count(AttributionObjectKind)
+	if rows < 2 || rows >= 10 {
+		t.Fatalf("%d resolutions: the first captures should have rows and the rest not", rows)
+	}
+	skipped := AttributionFailureCounts()["batch_skipped"] - before
+	if int(skipped) != 10-f.resolutions {
+		t.Fatalf("skipped %d, attempted %d of 10", skipped, f.resolutions)
+	}
+	if n := strings.Count(logs.String(), "reason=batch_skipped"); n != 1 || !strings.Contains(logs.String(), "first_failure=budget") && !strings.Contains(logs.String(), "first_failure=deadline") {
+		t.Fatalf("batch log lines = %d:\n%s", n, logs.String())
+	}
+}
+
+// A fast store with a batch of 10 skips nothing. Red when the budget is spent by anything but time.
+func TestAFastStoreSkipsNothing(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	before := AttributionFailureCounts()["batch_skipped"]
+	if res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, bitlyItems(now, 10), attrCfg(now)); err != nil || res.New != 10 {
+		t.Fatalf("batch = %+v %v", res, err)
+	}
+	if f.count(AttributionObjectKind) != 10 || AttributionFailureCounts()["batch_skipped"] != before {
+		t.Fatalf("%d resolutions, skipped moved", f.count(AttributionObjectKind))
 	}
 }

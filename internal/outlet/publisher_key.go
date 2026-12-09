@@ -37,10 +37,10 @@ const (
 	ReasonProxyUnresolved = "proxy_unresolved"
 )
 
-// neverAKeyHosts is the never-a-key table: 90 hosts and 2 path patterns (the
+// neverAKeyHosts is the never-a-key table: 92 hosts and 2 path patterns (the
 // design's 59, tumblr.com (a social platform the pinned public suffix list holds
 // only under the ICANN suffix com), the fix-forward's 11 and the closing
-// review's 19 platforms).
+// review's 19 platforms and naver.com and baidu.com).
 // Hosting suffixes (netlify.app, pages.dev, amazonaws.com ...) are not listed:
 // they come from the private section of the public suffix list (keyOfHost). A host matches when it
 // equals an entry or ends with "." plus the entry (a label boundary: box.com
@@ -67,6 +67,9 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 	ReasonAggregatorHost: {
 		"ycombinator.com", "google.com", "reddit.com", "lobste.rs", "yahoo.com", "aol.com", "aol.co.uk",
 		"msn.com", "bing.com", "duckduckgo.com", "flipboard.com", "newsbreak.com", "europesays.com",
+		// search portals whose subdomains are user-content platforms (blog.naver.com/<user>,
+		// baijiahao.baidu.com): no key for the host and every subdomain.
+		"naver.com", "baidu.com",
 	},
 	ReasonFeedProxy: {
 		"feedburner.com", "rsshub.app", "archive.ph", "archive.today", "archive.is", "12ft.io",
@@ -83,7 +86,7 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 // a portal missing here resolves to its registrable domain (residual R3).
 var multiPublisherDomains = map[string]bool{
 	"go.com": true, "uol.com.br": true, "europa.eu": true, "indiatimes.com": true,
-	"naver.com": true, "baidu.com": true, "globo.com": true, "sapo.pt": true, "abril.com.br": true,
+	"globo.com": true, "sapo.pt": true, "abril.com.br": true,
 }
 
 func buildNeverAKeyHosts(byReason map[string][]string) map[string]string {
@@ -152,7 +155,8 @@ var hostProfile = idna.New(idna.MapForLookup(), idna.BidiRule())
 // cleanHost lower-cases the host of u, removes one trailing dot and a leading
 // "www.", and refuses what is not a name: an empty label, no dot, an IP
 // literal, or a last label that is all digits or hex (127.1, 0x7f.0x1). The
-// checks run on the host AFTER www. is stripped.
+// host is mapped to ASCII first, the 253 byte limit is checked on the name as
+// written, and the other checks run AFTER www. is stripped.
 func cleanHost(u *url.URL) (string, bool) {
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if ascii, err := hostProfile.ToASCII(host); err != nil {
@@ -306,6 +310,9 @@ func keyOfHost(host, path string) (key, keyKind, reason string) {
 		// The label next to the portal, not the leftmost: www1.folha.uol.com.br
 		// is folha.uol.com.br.
 		rest := strings.TrimSuffix(host, "."+registrable)
+		if rest == "m" {
+			return registrable, KeyKindOutlet, "" // a mobile host of the portal's own site
+		}
 		if i := strings.LastIndex(rest, "."); i >= 0 {
 			rest = rest[i+1:]
 		}

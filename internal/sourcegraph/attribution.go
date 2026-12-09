@@ -62,8 +62,9 @@ var AttributionRollbackSQL = []string{
 // CountNotAttributedSQL is the read-only count of an owner's captures with no
 // resolution (the argument is the owner id): the honest count of "no attribution
 // yet", which includes every capture written before the writer and every
-// capture a batch skipped after a failure. Nothing backfills them.
-const CountNotAttributedSQL = `SELECT COUNT(*) FROM og_objects c WHERE c.object_kind = 'choir.web_capture' AND c.owner_id = ?
+// capture a batch skipped after a failure or a spent budget; a capture deleted
+// in place (tombstoned) is not counted. Nothing backfills them.
+const CountNotAttributedSQL = `SELECT COUNT(*) FROM og_objects c WHERE c.object_kind = 'choir.web_capture' AND c.owner_id = ? AND NOT c.tombstone
 	AND NOT EXISTS (SELECT 1 FROM og_objects a WHERE a.object_kind = 'choir.attribution' AND a.owner_id = c.owner_id
 		AND (a.metadata::jsonb)->>'capture_id' = c.canonical_id)`
 
@@ -313,6 +314,19 @@ func attributionRegistry(cfg CaptureWriteConfig) (sources.Registry, string, erro
 type attributionBatch struct {
 	reason  string // the first failure's reason; empty while attribution runs
 	skipped int
+	// remaining is the batch's budget of cumulative attribution time: one
+	// deadline. Each capture's own deadline is the smaller of the deadline and
+	// what is left; when it is spent the rest of the batch skips attribution
+	// (reason `budget`), so attribution adds at most about one deadline to any
+	// batch, failing or merely slow.
+	remaining time.Duration
+}
+
+func (b *attributionBatch) spend(d time.Duration) {
+	b.remaining -= d
+	if b.remaining <= 0 {
+		b.stop("budget")
+	}
 }
 
 func (b *attributionBatch) stopped() bool { return b.reason != "" }
@@ -344,13 +358,15 @@ func writeAttribution(parent context.Context, batch *attributionBatch, graph *ob
 		batch.skipped++
 		return
 	}
+	started := time.Now()
+	defer func() { batch.spend(time.Since(started)) }()
 	defer func() {
 		if r := recover(); r != nil {
 			batch.stop("panic")
 			recordAttributionFailure("panic", captureID, fmt.Errorf("recovered: %v", r))
 		}
 	}()
-	ctx, cancel := context.WithTimeout(parent, attributionDeadline)
+	ctx, cancel := context.WithTimeout(parent, min(attributionDeadline, batch.remaining))
 	defer cancel()
 	// A failure that is the writer's own deadline (the parent still live) is
 	// counted as `deadline`, whichever statement it stopped.

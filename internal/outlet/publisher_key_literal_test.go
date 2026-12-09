@@ -109,9 +109,18 @@ func TestPublisherKeyAgainstHandWrittenExpectations(t *testing.T) {
 		{"https://u.blogspot.de/x", "", ReasonPlatformHost},
 		{"https://googleplex.de/x", "googleplex.de", ""},
 		// closing review: more portals
-		{"https://news.naver.com/x", "news.naver.com", ""},
-		{"https://blog.naver.com/x", "blog.naver.com", ""},
-		{"https://baijiahao.baidu.com/x", "baijiahao.baidu.com", ""},
+		// naver.com and baidu.com are search portals whose subdomains are user-content
+		// platforms: no key for the host and every subdomain (round 3, blocking)
+		{"https://blog.naver.com/u/1", "", ReasonAggregatorHost},
+		{"https://news.naver.com/x", "", ReasonAggregatorHost},
+		{"https://naver.com/", "", ReasonAggregatorHost},
+		{"https://baijiahao.baidu.com/s?id=1", "", ReasonAggregatorHost},
+		{"https://www.baidu.com/s?wd=x", "", ReasonAggregatorHost},
+		// a mobile host of a portal's own site keys the portal; m. before a publisher label is dropped
+		{"https://m.sapo.pt/x", "sapo.pt", ""},
+		{"https://m.globo.com/x", "globo.com", ""},
+		{"https://m.abril.com.br/x", "abril.com.br", ""},
+		{"https://m.g1.globo.com/x", "g1.globo.com", ""},
 		{"https://g1.globo.com/x", "g1.globo.com", ""},
 		{"https://ge.globo.com/x", "ge.globo.com", ""},
 		{"https://24.sapo.pt/x", "24.sapo.pt", ""},
@@ -145,8 +154,9 @@ func TestPublisherKeyAgainstHandWrittenExpectations(t *testing.T) {
 	}
 }
 
-// A 254-byte host that is 253 only after www. is stripped is still too long
-// (the check runs before the strip). Red when the strip comes first.
+// A 254-byte host that is 250 bytes once www. is stripped is still too long
+// (the check is on the name as written, before the strip). Red when the strip
+// comes first.
 func TestTheLengthCheckRunsBeforeWwwIsStripped(t *testing.T) {
 	l63 := strings.Repeat("a", 63)
 	host := "www." + strings.Join([]string{l63, l63, l63, strings.Repeat("b", 54)}, ".") + ".com"

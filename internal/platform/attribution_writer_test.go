@@ -685,6 +685,13 @@ func TestTheNotAttributedCountMatchesWhatABatchSkipped(t *testing.T) {
 	if got := attrCount(t, svc, sourcegraph.CountNotAttributedSQL, "owner-a"); got != 3 {
 		t.Fatalf("not attributed = %d, want 3 (one failure and two skipped)", got)
 	}
+	// A capture deleted in place is not "no attribution yet": it is gone.
+	if _, err := svc.store.corpus().ExecContext(ctx, `UPDATE og_objects SET tombstone = true WHERE canonical_id = (SELECT canonical_id FROM og_objects WHERE object_kind = 'choir.web_capture' AND owner_id = 'owner-a' AND canonical_id NOT IN (SELECT (metadata::jsonb)->>'capture_id' FROM og_objects WHERE object_kind = 'choir.attribution') LIMIT 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := attrCount(t, svc, sourcegraph.CountNotAttributedSQL, "owner-a"); got != 2 {
+		t.Fatalf("not attributed after a tombstone = %d, want 2", got)
+	}
 	if got := attrCount(t, svc, sourcegraph.CountNotAttributedSQL, "owner-b"); got != 0 {
 		t.Fatalf("another owner's count = %d", got)
 	}
