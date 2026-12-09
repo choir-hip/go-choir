@@ -140,6 +140,8 @@ func (m *Manager) openServiceSecrets(service string, names []string) (srcs []sec
 			return nil, secretMissing(service, n, "is not owned by root")
 		case uint32(st.Mode)&0o7077 != 0:
 			return nil, secretMissing(service, n, "is accessible to a group or others, or carries a special bit")
+		case st.Size == 0:
+			return nil, secretMissing(service, n, "is empty")
 		case st.Size > serviceSecretMaxBytes:
 			return nil, secretMissing(service, n, "is over 64 KiB")
 		}

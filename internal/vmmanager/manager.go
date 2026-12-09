@@ -1406,6 +1406,8 @@ func (m *Manager) applyLaunchDefaults(cfg *VMConfig) {
 // two unlinks. Callers that hold r.mu while they stop a VM (logout,
 // rescue) wait as long (review 365, DeepSeek 7).
 func (m *Manager) StopVM(vmID string) error {
+	// lockVMOperation is held through the secrets disk's removal below (W2: the
+	// alive check and the unlink are one step against a concurrent boot).
 	unlock := m.lockVMOperation(vmID)
 	defer unlock()
 	m.mu.Lock()
