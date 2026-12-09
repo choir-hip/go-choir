@@ -827,7 +827,8 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			}
 			// The tool call that ran this cell: the id its tool.result, its
 			// cell_fate ("cell:"+run+":"+call) and the loop.progress that
-			// issued it carry. A choir.Research child's cell has none.
+			// issued it carry. A choir.Research child's cell carries one too (the
+			// executor sets it for every loop) but no loop.progress names it.
 			if callID := strings.TrimSpace(execCtx.ToolCallID); callID != "" {
 				cellEvent["call_id"] = callID
 			}

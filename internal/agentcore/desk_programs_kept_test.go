@@ -429,6 +429,85 @@ func TestPromptRecorderBacksOffAStoreThatKeepsRefusing(t *testing.T) {
 	}
 }
 
+// Round 2, item 1: the background attempt cannot take the process down, cannot
+// stay in flight for ever, and does not retry a refusal that cannot change.
+func TestPromptRecorderSurvivesAPanickingStore(t *testing.T) {
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	calls := 0
+	st := &systemPromptState{now: func() time.Time { return now }, spawn: func(f func()) { f() }}
+	st.write = func(context.Context, string, string, string, string) (bool, error) {
+		calls++
+		if calls == 1 {
+			panic("store blew up")
+		}
+		return true, nil
+	}
+	rec := st.recorder("o", "c", "run")
+	sha := strings.Repeat("e", 64)
+	rec(context.Background(), sha, "text") // the panic is contained
+	rec(context.Background(), sha, "text") // inside the backoff: no attempt
+	if calls != 1 {
+		t.Fatalf("%d calls inside the backoff", calls)
+	}
+	now = now.Add(promptRetryBase + time.Second)
+	rec(context.Background(), sha, "text")
+	if calls != 2 {
+		t.Fatalf("the hash was not retried after the panic: %d calls", calls)
+	}
+}
+
+func TestPromptRecorderAbandonsAWriteThatIgnoresItsDeadlineBoundedly(t *testing.T) {
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	release := make(chan struct{})
+	defer close(release)
+	var mu sync.Mutex
+	started := 0
+	st := &systemPromptState{now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }, timeout: 20 * time.Millisecond}
+	st.write = func(context.Context, string, string, string, string) (bool, error) {
+		mu.Lock()
+		started++
+		mu.Unlock()
+		<-release // ignores its context
+		return true, nil
+	}
+	rec := st.recorder("o", "c", "run")
+	sha := strings.Repeat("f", 64)
+	for i := 0; i < 20; i++ {
+		rec(context.Background(), sha, "text")
+		time.Sleep(60 * time.Millisecond) // past the deadline
+		mu.Lock()
+		now = now.Add(11 * time.Minute) // past any backoff
+		mu.Unlock()
+	}
+	mu.Lock()
+	got := started
+	mu.Unlock()
+	if got < 2 {
+		t.Fatalf("a hash whose write ignored its deadline was never retried (%d attempts)", got)
+	}
+	if got > maxAbandonedPromptWrites {
+		t.Fatalf("%d goroutines abandoned for one hash, bound is %d", got, maxAbandonedPromptWrites)
+	}
+}
+
+func TestPromptRecorderDoesNotRetryAPermanentRefusal(t *testing.T) {
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	attempts := 0
+	st := &systemPromptState{now: func() time.Time { return now }, spawn: func(f func()) { f() }}
+	st.write = func(context.Context, string, string, string, string) (bool, error) {
+		attempts++
+		return false, fmt.Errorf("%w: too big", store.ErrSystemPromptPermanent)
+	}
+	rec := st.recorder("o", "c", "run")
+	for i := 0; i < 500; i++ {
+		now = now.Add(time.Hour)
+		rec(context.Background(), strings.Repeat("9", 64), "text")
+	}
+	if attempts != 1 {
+		t.Fatalf("a permanent refusal was tried %d times", attempts)
+	}
+}
+
 // P1: what could vary in the text the model is sent, measured. Two runs of
 // one desk that differ in every per-run field (ids, times, prompt, metadata)
 // send the same bytes, for every desk that has a prompt of its own, rendered

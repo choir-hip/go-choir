@@ -10,6 +10,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -40,10 +41,20 @@ const ogKindSystemPrompt = objectgraph.ObjectKind("choir.system_prompt")
 // because a cut text would sit under a hash it does not have.
 const maxSystemPromptBytes = 1 << 20
 
+// ErrSystemPromptPermanent marks a refusal that a retry cannot change (a text
+// over the bound, not valid UTF-8, not of the hash it was given, or a row under
+// the hash holding other text). The runtime does not retry it.
+var ErrSystemPromptPermanent = errors.New("system prompt: permanent refusal")
+
 // systemPromptBetweenCheckAndWrite is a test seam: it runs after the unlocked
 // check and before the locked one, where another process's append can land.
-// Nil in the product.
-var systemPromptBetweenCheckAndWrite func()
+// systemPromptAfterLockedCheck runs after the locked check and before the
+// append, where only the append's condition can refuse. Both nil in the
+// product.
+var (
+	systemPromptBetweenCheckAndWrite func()
+	systemPromptAfterLockedCheck     func()
+)
 
 // SystemPrompt is the body of a system prompt record.
 //
@@ -89,13 +100,17 @@ func (s *Store) RecordSystemPrompt(ctx context.Context, ownerID, computerID, sha
 	case ownerID == "" || computerID == "":
 		return false, errors.New("system prompt: owner and computer are required")
 	case text == "":
-		return false, errors.New("system prompt: the text is empty")
+		return false, fmt.Errorf("%w: the text is empty", ErrSystemPromptPermanent)
 	case len(text) > maxSystemPromptBytes:
-		return false, fmt.Errorf("system prompt: %d bytes is over the %d bound; not recorded", len(text), maxSystemPromptBytes)
+		return false, fmt.Errorf("%w: %d bytes is over the %d bound; not recorded", ErrSystemPromptPermanent, len(text), maxSystemPromptBytes)
+	case !utf8.ValidString(text):
+		// JSON would store U+FFFD for the bad bytes and the row would not hash
+		// back to its key.
+		return false, fmt.Errorf("%w: the text is not valid UTF-8", ErrSystemPromptPermanent)
 	}
 	sum := sha256.Sum256([]byte(text))
 	if hex.EncodeToString(sum[:]) != sha256Hex {
-		return false, fmt.Errorf("system prompt: the text does not have the sha256 %q it was given", sha256Hex)
+		return false, fmt.Errorf("%w: the text does not have the sha256 %q it was given", ErrSystemPromptPermanent, sha256Hex)
 	}
 	ctx = objectgraph.WithReader(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), objectgraph.WriterKernel)
 
@@ -129,6 +144,9 @@ func (s *Store) RecordSystemPrompt(ctx context.Context, ownerID, computerID, sha
 	if err != nil {
 		return false, err
 	}
+	if systemPromptAfterLockedCheck != nil {
+		systemPromptAfterLockedCheck()
+	}
 	parts := []objectgraph.WriterBatch{{Writer: objectgraph.WriterKernel, Batch: objectgraph.Batch{Objects: []objectgraph.Object{obj}}}}
 	err = s.ogStore.PutBatchSegments(ctx, []objectgraph.ObjectCondition{{CanonicalID: obj.CanonicalID}}, parts)
 	if errors.Is(err, objectgraph.ErrConflict) {
@@ -156,16 +174,19 @@ func sameSystemPrompt(obj objectgraph.Object, sha256Hex, text string) error {
 		if have.SHA256 == sha256Hex && withheldReason(text) != "" {
 			return nil
 		}
-		return fmt.Errorf("system prompt: row %s is a withheld record for other text than the %s it is keyed by", obj.CanonicalID, sha256Hex)
+		return fmt.Errorf("%w: row %s is a withheld record for other text than the %s it is keyed by", ErrSystemPromptPermanent, obj.CanonicalID, sha256Hex)
 	}
 	if have.SHA256 != sha256Hex || have.Text != text {
-		return fmt.Errorf("system prompt: row %s holds other text than the %s it is keyed by; not overwritten", obj.CanonicalID, sha256Hex)
+		return fmt.Errorf("%w: row %s holds other text than the %s it is keyed by; not overwritten", ErrSystemPromptPermanent, obj.CanonicalID, sha256Hex)
 	}
 	return nil
 }
 
 // GetSystemPrompt reads the record of a system prompt by the sha256 a
-// loop.progress line carries. A hash never recorded is ErrNotFound.
+// loop.progress line carries. A hash never recorded is ErrNotFound. HOST CODE
+// ONLY: it declares the kernel as the reader over the caller's, so a guest- or
+// desk-reachable caller would read the owner's prompt
+// (TestSystemPromptStoreMethodsAreCalledFromHostCodeOnly).
 func (s *Store) GetSystemPrompt(ctx context.Context, ownerID, computerID, sha256Hex string) (SystemPrompt, error) {
 	ctx = objectgraph.WithReader(ctx, objectgraph.WriterKernel)
 	obj, err := s.lifecycleGetObject(ctx, ogKindSystemPrompt, strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(sha256Hex))
