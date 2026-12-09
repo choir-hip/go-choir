@@ -1,0 +1,561 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/sources"
+)
+
+// Failure list for the attribution writer on the corpus store (G2a commit 2;
+// docs/design/graph-attribution-edges-2026-12-09.md sections 3, 6 and 8, tests
+// 1, 3, 4, 9, 10, 22, and the orchestrator's cost and isolation rules).
+// Postgres-backed: the memory store is not the corpus store. The pure half is
+// internal/sourcegraph/attribution_test.go. Each clause names the change that
+// turns its test red.
+//
+//  D1 A repeat poll and two concurrent writers of one capture leave one
+//     resolution, one published_by and one relayed_by, and a third write leaves
+//     every row byte-identical (the id includes the clock or a counter; the
+//     insert becomes an upsert). TestAttributionRowsAreWriteOnceAndIdentical.
+//  D2 A crash between the resolution and the capture (the capture write fails
+//     as it can today): the retry completes and its rows equal a no-crash run;
+//     after a key-function version change the retry leaves the counts and the
+//     stored body unchanged (the capture is written first; the body is
+//     recomputed instead of read back). TestACrashBeforeTheCaptureIsCompletedByTheRetry.
+//  D3 Concurrent writers with different source ids leave one resolution body
+//     (the first inserter's) and the reader's disagreement flag agrees with
+//     the capture's own source (the second overwrites; the reader drops the
+//     comparison). TestConcurrentWritersOfDifferentSourcesLeaveOneBody.
+//  D4 Two owners with the same publisher get different node ids, and no edge of
+//     one owner names the other's node (the node id loses the owner).
+//     TestNodesAreOwnerScoped.
+//  D5 Purge of owner A removes A's resolutions, nodes and edges, orphans
+//     included, and none of owner B's; RemainingByKind has none of the new
+//     kinds (the node id loses the owner; the edges are not deleted; orphans
+//     are missed). TestPurgeRemovesOneOwnersAttributionRows.
+//  D6 No retention or sweep reaches the rows: search_leads prune leaves them,
+//     and no non-test platform code deletes og_objects or og_edges outside the
+//     named stores (one sweep deletes by kind).
+//     TestNoRetentionDeletesAttributionRows.
+//  D7 The documented rollback statements remove only the two edge kinds and the
+//     two object kinds (widen the WHERE). TestRollbackStatementsRemoveOnlyAttributionRows.
+//  D8 The added statements per new capture are exactly: resolved registered 5,
+//     resolved unregistered 3, unknown 1, repeated 0 (the writer reads or writes
+//     more; a repeat writes). TestAddedStatementsPerCapture; the added time is
+//     measured and logged by TestAddedTimePerCapture.
+//  D9 The capture route passes the paper's key: a capture from the paper's own
+//     host reads own (the field is left unset at captures.go).
+//     TestCaptureRoutePassesThePapersKey.
+
+type attrBodies struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (b *attrBodies) PutBody(body []byte) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.n++
+	return fmt.Sprintf("mem:%d", b.n), nil
+}
+
+// attrStore counts the calls the writer makes, fails the ones asked for, and
+// is the durable store of a Service over the Postgres-backed ObjectGraphStore.
+type attrStore struct {
+	*ObjectGraphStore
+	mu          sync.Mutex
+	gets        int
+	inserts     map[objectgraph.ObjectKind]int
+	edgeInserts int
+	failKind    map[objectgraph.ObjectKind]bool
+	failEdges   bool
+}
+
+func newAttrStore(og *ObjectGraphStore) *attrStore {
+	return &attrStore{ObjectGraphStore: og, inserts: map[objectgraph.ObjectKind]int{}, failKind: map[objectgraph.ObjectKind]bool{}}
+}
+
+var errAttrInjected = errors.New("injected store failure")
+
+func (s *attrStore) GetObject(ctx context.Context, id string) (objectgraph.Object, error) {
+	s.mu.Lock()
+	s.gets++
+	s.mu.Unlock()
+	return s.ObjectGraphStore.GetObject(ctx, id)
+}
+
+func (s *attrStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Object) (bool, error) {
+	s.mu.Lock()
+	s.inserts[obj.ObjectKind]++
+	fail := s.failKind[obj.ObjectKind]
+	s.mu.Unlock()
+	if fail {
+		return false, errAttrInjected
+	}
+	return s.ObjectGraphStore.InsertObjectIfAbsent(ctx, obj)
+}
+
+func (s *attrStore) InsertEdgeIfAbsent(ctx context.Context, e objectgraph.Edge) error {
+	s.mu.Lock()
+	s.edgeInserts++
+	fail := s.failEdges
+	s.mu.Unlock()
+	if fail {
+		return errAttrInjected
+	}
+	return s.ObjectGraphStore.InsertEdgeIfAbsent(ctx, e)
+}
+
+// statements is the writes and reads counted so far, the capture's own insert
+// included.
+func (s *attrStore) statements() (n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n = s.gets + s.edgeInserts
+	for _, v := range s.inserts {
+		n += v
+	}
+	return n
+}
+
+func attrFixture(t *testing.T) (*Service, *attrStore, *objectgraph.Service) {
+	t.Helper()
+	svc := newTakesService(t)
+	st := newAttrStore(svc.ogStore())
+	return svc, st, objectgraph.NewService(objectgraph.Config{Durable: st})
+}
+
+func attrRegistry() *sources.Registry {
+	return &sources.Registry{Sources: []sources.Source{
+		{ID: "rss:orig", URL: "https://www.example.com/feed.xml", RelayKind: sources.RelayKindOriginal},
+		{ID: "rss:agg", URL: "https://news.agg.org/rss", RelayKind: sources.RelayKindAggregator},
+	}}
+}
+
+func attrCfg(owner string, now time.Time) sourcegraph.CaptureWriteConfig {
+	return sourcegraph.CaptureWriteConfig{OwnerID: owner, ComputerID: "computer-" + owner, Now: now, PaperKey: "paper.example", Registry: attrRegistry()}
+}
+
+func attrItems(source string, urls ...string) []sourcegraph.CaptureItem {
+	fetched := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	var out []sourcegraph.CaptureItem
+	for _, u := range urls {
+		out = append(out, sourcegraph.CaptureItem{Item: sources.Item{ID: "item:" + u, SourceID: source, SourceType: sources.SourceTypeRSS,
+			Title: "T " + u, Body: "Body of " + u, URL: u, FetchedAt: fetched}})
+	}
+	return out
+}
+
+// attrDump lists every attribution row of an owner as text, ordered, with
+// created_at, so two runs can be compared byte for byte.
+func attrDump(t *testing.T, og *ObjectGraphStore, owner string) []string {
+	t.Helper()
+	ctx := context.Background()
+	var out []string
+	var fromIDs []string
+	for _, kind := range []objectgraph.ObjectKind{sourcegraph.AttributionObjectKind, sourcegraph.AttributionNodeObjectKind} {
+		objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: kind, OwnerID: owner, Limit: 10000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range objs {
+			out = append(out, fmt.Sprintf("%s|%s|%s|%s|%s|%s", o.CanonicalID, o.ObjectKind, o.ComputerID, o.Metadata, o.CreatedAt.UTC().Format(time.RFC3339Nano), o.Body))
+			if kind == sourcegraph.AttributionObjectKind {
+				var b sourcegraph.Attribution
+				if err := json.Unmarshal(o.Metadata, &b); err != nil {
+					t.Fatal(err)
+				}
+				fromIDs = append(fromIDs, b.CaptureID)
+			}
+		}
+	}
+	for _, from := range fromIDs {
+		edges, err := og.ListEdgesFrom(ctx, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range edges {
+			if e.Kind == sourcegraph.EdgeRelayedBy || e.Kind == sourcegraph.EdgePublishedBy {
+				out = append(out, fmt.Sprintf("%s|%s|%s|%s|%s|%s", e.EdgeID, e.Kind, e.FromID, e.ToID, e.Metadata, e.CreatedAt.UTC().Format(time.RFC3339Nano)))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func attrCount(t *testing.T, svc *Service, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := svc.store.corpus().QueryRowContext(context.Background(), q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestAttributionRowsAreWriteOnceAndIdentical(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	items := attrItems("rss:orig", "https://example.com/story-1")
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, items, attrCfg("owner-a", now)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	first := attrDump(t, st.ObjectGraphStore, "owner-a")
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.attribution'`); got != 1 {
+		t.Fatalf("%d resolutions, want 1", got)
+	}
+	for _, kind := range []string{"relayed_by", "published_by"} {
+		if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges WHERE kind = ?`, kind); got != 1 {
+			t.Fatalf("%d %s edges, want 1", got, kind)
+		}
+	}
+	// A third write, later, from the same item: nothing changes.
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, items, attrCfg("owner-a", now.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if again := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(again, "\n") != strings.Join(first, "\n") {
+		t.Fatalf("rows changed on a repeat:\n%s\n---\n%s", strings.Join(first, "\n"), strings.Join(again, "\n"))
+	}
+}
+
+func TestACrashBeforeTheCaptureIsCompletedByTheRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	items := attrItems("rss:orig", "https://example.com/story-1")
+
+	// The no-crash run, for comparison.
+	_, cleanSt, cleanGraph := attrFixture(t)
+	if _, err := sourcegraph.WriteCaptures(ctx, cleanGraph, &attrBodies{}, items, attrCfg("owner-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	want := attrDump(t, cleanSt.ObjectGraphStore, "owner-a")
+	if len(want) != 5 {
+		t.Fatalf("a clean run left %d rows, want 5 (resolution, 2 nodes, 2 edges):\n%s", len(want), strings.Join(want, "\n"))
+	}
+
+	// The crash: the capture's insert fails, as it can today; everything the
+	// writer wrote before it stays.
+	svc, st, graph := attrFixture(t)
+	st.failKind[objectgraph.WebCaptureObjectKind] = true
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, items, attrCfg("owner-a", now)); err == nil {
+		t.Fatal("the capture write failure was swallowed")
+	}
+	if got := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("rows after the crash differ from a clean run:\n%s", strings.Join(got, "\n"))
+	}
+	// The retry runs under another key-function version and registry: the
+	// stored body is read back, so no row changes and the capture lands.
+	st.failKind[objectgraph.WebCaptureObjectKind] = false
+	cfg := attrCfg("owner-a", now)
+	cfg.KeyFuncVersion = "publisher-key-v999"
+	cfg.PaperKey = "other-paper.example"
+	res, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, items, cfg)
+	if err != nil || res.New != 1 {
+		t.Fatalf("retry = %+v %v", res, err)
+	}
+	if got := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("the retry changed rows:\n%s", strings.Join(got, "\n"))
+	}
+	if n := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.web_capture'`); n != 1 {
+		t.Fatalf("%d captures", n)
+	}
+}
+
+func TestConcurrentWritersOfDifferentSourcesLeaveOneBody(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	var wg sync.WaitGroup
+	for _, src := range []string{"rss:orig", "rss:agg"} {
+		src := src
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems(src, "https://example.com/story-1"), attrCfg("owner-a", now)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.attribution'`); got != 1 {
+		t.Fatalf("%d resolutions, want 1", got)
+	}
+	objs, err := st.ListObjects(ctx, objectgraph.ListFilter{Kind: objectgraph.WebCaptureObjectKind, OwnerID: "owner-a", Limit: 10})
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("captures = %d %v", len(objs), err)
+	}
+	meta, err := objectgraph.WebCaptureMetadataFromObject(objs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := sourcegraph.ReadAttribution(ctx, graph, objs[0].CanonicalID, "paper.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Body.SourceIDClaimed != "rss:orig" && read.Body.SourceIDClaimed != "rss:agg" {
+		t.Fatalf("body names %q", read.Body.SourceIDClaimed)
+	}
+	if want := read.Body.SourceIDClaimed != meta.SourceID; read.SourceDisagrees != want {
+		t.Fatalf("disagreement = %v with body %q and capture %q", read.SourceDisagrees, read.Body.SourceIDClaimed, meta.SourceID)
+	}
+}
+
+func TestNodesAreOwnerScoped(t *testing.T) {
+	_, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	for _, owner := range []string{"owner-a", "owner-b"} {
+		if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-1"), attrCfg(owner, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodes := map[string]string{}
+	for _, owner := range []string{"owner-a", "owner-b"} {
+		objs, err := st.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionNodeObjectKind, OwnerID: owner, Limit: 100})
+		if err != nil || len(objs) != 2 {
+			t.Fatalf("%s nodes = %d %v", owner, len(objs), err)
+		}
+		for _, o := range objs {
+			nodes[o.CanonicalID] = owner
+		}
+		for _, line := range attrDump(t, st.ObjectGraphStore, owner) {
+			if strings.HasPrefix(line, "edge:") {
+				parts := strings.Split(line, "|")
+				if nodes[parts[3]] != owner {
+					t.Fatalf("an edge of %s names a node of %q: %s", owner, nodes[parts[3]], line)
+				}
+			}
+		}
+	}
+	if len(nodes) != 4 {
+		t.Fatalf("two owners share a node id: %v", nodes)
+	}
+}
+
+func TestPurgeRemovesOneOwnersAttributionRows(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	for _, owner := range []string{"user-a", "user-b"} {
+		if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-1", "https://example.com/story-2"), attrCfg(owner, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An orphan of user-a: rows written, the capture never was.
+	st.failKind[objectgraph.WebCaptureObjectKind] = true
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-3"), attrCfg("user-a", now)); err == nil {
+		t.Fatal("expected the capture write to fail")
+	}
+	st.failKind[objectgraph.WebCaptureObjectKind] = false
+	wantB := attrDump(t, st.ObjectGraphStore, "user-b")
+	if n := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.attribution' AND owner_id = 'user-a'`); n != 3 {
+		t.Fatalf("user-a has %d resolutions, want 3 (two captures and an orphan)", n)
+	}
+	c, err := svc.PurgeAccountData(ctx, "user-a", nil, acctOld, acctNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AttributionDeleted != 3 || c.AttributionNodesDeleted != 2 || c.AttributionEdgesDeleted != 6 {
+		t.Fatalf("purge counts = %+v, want 3 resolutions, 2 nodes, 6 edges", c)
+	}
+	if left := attrDump(t, st.ObjectGraphStore, "user-a"); len(left) != 0 {
+		t.Fatalf("user-a rows remain: %v", left)
+	}
+	for _, kind := range []string{"choir.attribution", "choir.attribution_node"} {
+		if c.RemainingByKind[kind] != 0 {
+			t.Fatalf("RemainingByKind[%s] = %d", kind, c.RemainingByKind[kind])
+		}
+	}
+	if gotB := attrDump(t, st.ObjectGraphStore, "user-b"); strings.Join(gotB, "\n") != strings.Join(wantB, "\n") {
+		t.Fatalf("user-b rows changed by user-a's purge")
+	}
+	if n := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges WHERE kind IN ('relayed_by','published_by')`); n != 4 {
+		t.Fatalf("%d edges remain, want user-b's 4", n)
+	}
+	// Idempotent: a second purge deletes nothing and fails nothing.
+	if c2, err := svc.PurgeAccountData(ctx, "user-a", nil, acctOld, acctNow); err != nil || c2.AttributionDeleted != 0 {
+		t.Fatalf("second purge = %+v %v", c2, err)
+	}
+}
+
+func TestNoRetentionDeletesAttributionRows(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	old := time.Now().UTC().AddDate(-3, 0, 0)
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-1"), attrCfg("owner-a", old)); err != nil {
+		t.Fatal(err)
+	}
+	before := attrDump(t, st.ObjectGraphStore, "owner-a")
+	if len(before) != 5 {
+		t.Fatalf("%d rows written", len(before))
+	}
+	if _, err := svc.store.PruneSearchLeads(ctx, time.Second, 1000); err != nil && !strings.Contains(err.Error(), "not ready") {
+		t.Fatal(err)
+	}
+	if after := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Fatal("a sweep changed the rows")
+	}
+	// No platform code outside the stores deletes graph rows.
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "objectgraph_store.go" || f == "retrieval_schema.go" {
+			continue
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "DELETE FROM og_objects") || strings.Contains(string(raw), "DELETE FROM og_edges") {
+			t.Errorf("%s deletes graph rows: a retention path may reach the attribution rows", f)
+		}
+	}
+}
+
+func TestRollbackStatementsRemoveOnlyAttributionRows(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-1"), attrCfg("owner-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	// A row of another edge kind from the capture must survive.
+	capIDs, _ := st.ListObjects(ctx, objectgraph.ListFilter{Kind: objectgraph.WebCaptureObjectKind, OwnerID: "owner-a", Limit: 10})
+	if len(capIDs) != 1 {
+		t.Fatal("no capture")
+	}
+	if err := graph.PutEdgeUnchecked(ctx, capIDs[0].CanonicalID, capIDs[0].CanonicalID, "cites_capture", now); err != nil {
+		t.Fatal(err)
+	}
+	totalObjects := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects`)
+	totalEdges := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges`)
+	for _, stmt := range sourcegraph.AttributionRollbackSQL {
+		if _, err := svc.store.corpus().ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects`); got != totalObjects-3 {
+		t.Fatalf("objects %d -> %d, want 3 fewer (resolution, 2 nodes)", totalObjects, got)
+	}
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges`); got != totalEdges-2 {
+		t.Fatalf("edges %d -> %d, want 2 fewer", totalEdges, got)
+	}
+	if n := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.web_capture'`); n != 1 {
+		t.Fatalf("the capture went with the rollback")
+	}
+	if n := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges WHERE kind = 'cites_capture'`); n != 1 {
+		t.Fatalf("another edge kind went with the rollback")
+	}
+}
+
+func TestAddedStatementsPerCapture(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, source, url string
+		added             int
+	}{
+		{"resolved, registered source", "rss:orig", "https://example.com/a", 5},
+		{"resolved, unregistered source", "rss:forged", "https://example.com/b", 3},
+		{"unknown (no key)", "rss:forged", "https://bit.ly/c", 1},
+	} {
+		_, st, graph := attrFixture(t)
+		if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems(c.source, c.url), attrCfg("owner-a", now)); err != nil {
+			t.Fatal(err)
+		}
+		// Without the writer a new capture costs a lookup and an insert.
+		if got := st.statements() - 2; got != c.added {
+			t.Errorf("%s: %d added statements, want %d", c.name, got, c.added)
+		}
+		before := st.statements()
+		if res, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems(c.source, c.url), attrCfg("owner-a", now)); err != nil || res.Repeated != 1 {
+			t.Fatalf("repeat = %+v %v", res, err)
+		}
+		if got := st.statements() - before; got != 1 { // the lookup the repeat has always cost
+			t.Errorf("%s: a repeat cost %d statements, want 1 (its lookup only)", c.name, got)
+		}
+	}
+}
+
+// A later capture of the same source and publisher finds both nodes: each
+// existing node costs its insert attempt and the read of the stored node, so a
+// resolved, registered capture adds 7, not 5.
+func TestAddedStatementsWhenTheNodesExist(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	_, st, graph := attrFixture(t)
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/a"), attrCfg("owner-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	before := st.statements()
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/b"), attrCfg("owner-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.statements() - before - 2; got != 7 {
+		t.Fatalf("%d added statements with both nodes present, want 7", got)
+	}
+}
+
+// TestAddedTimePerCapture measures, and logs, the median time of a new
+// capture with the writer and with the writer's rows refused before any
+// statement (the stand-in for no writer: the resolve step still runs). It
+// asserts only that every capture landed.
+func TestAddedTimePerCapture(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	const n = 200
+	run := func(refuse bool) time.Duration {
+		_, st, graph := attrFixture(t)
+		if refuse {
+			st.failKind[sourcegraph.AttributionObjectKind] = true
+		}
+		var durs []time.Duration
+		for i := 0; i < n; i++ {
+			items := attrItems("rss:orig", fmt.Sprintf("https://example.com/story-%d", i))
+			start := time.Now()
+			res, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, items, attrCfg("owner-a", now))
+			durs = append(durs, time.Since(start))
+			if err != nil || res.New != 1 {
+				t.Fatalf("capture %d = %+v %v", i, res, err)
+			}
+		}
+		sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+		return durs[n/2]
+	}
+	with, without := run(false), run(true)
+	t.Logf("median per new capture over %d: with the writer %v, with the writer's rows refused before any statement %v, added %v", n, with, without, with-without)
+}
+
+func TestCaptureRoutePassesThePapersKey(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	h := NewObjectGraphHandler(graph, st)
+	h.ConfigureReadyList(svc)
+	svc.SetPublicBaseURL("https://paper.example")
+	if got := h.paperKey(); got != "paper.example" {
+		t.Fatalf("paperKey = %q, want paper.example", got)
+	}
+	if key, _ := outlet.PublisherKey(DefaultPublicBaseURL); (&ObjectGraphHandler{}).paperKey() != key {
+		t.Fatalf("a handler with no service must default to the default base URL's key %q", key)
+	}
+}

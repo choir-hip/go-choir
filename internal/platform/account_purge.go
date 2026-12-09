@@ -52,6 +52,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/purgeguard"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -170,10 +171,17 @@ func (s *Service) SetAccountTakesState(ctx context.Context, userID, from, to str
 // AccountPurgeCounts is what a purge removed or changed, and what it did not
 // reach.
 type AccountPurgeCounts struct {
-	TakesDeleted    int              `json:"takes_deleted"`
-	AuthorsDetached int              `json:"authors_detached"`
-	CapturesDeleted int              `json:"captures_deleted"`
-	ProjectionRows  map[string]int64 `json:"projection_rows,omitempty"`
+	TakesDeleted    int `json:"takes_deleted"`
+	AuthorsDetached int `json:"authors_detached"`
+	CapturesDeleted int `json:"captures_deleted"`
+	// AttributionDeleted, AttributionNodesDeleted and AttributionEdgesDeleted
+	// are the rows the capture writer's attribution step wrote for the account
+	// (resolutions, source and publisher nodes, relayed_by and published_by
+	// edges); orphans of a capture that was never written included.
+	AttributionDeleted      int              `json:"attribution_deleted"`
+	AttributionNodesDeleted int              `json:"attribution_nodes_deleted"`
+	AttributionEdgesDeleted int64            `json:"attribution_edges_deleted"`
+	ProjectionRows          map[string]int64 `json:"projection_rows,omitempty"`
 	// TextureDocumentsDeleted and TextureRevisionsDeleted are the person's
 	// synced documents; nothing a published piece reads (a piece carries its
 	// own text), so they go.
@@ -310,6 +318,13 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 				break
 			}
 		}
+	}
+	// 3b. The attribution rows of those captures (G2a): the edges first, found
+	// from each resolution's capture id (which reaches an orphan), then the
+	// resolutions, then the nodes. Node ids carry the owner, so no other
+	// account's row is touched.
+	if err := s.purgeAttribution(ctx, og, userID, &c); err != nil {
+		errs = append(errs, err)
 	}
 	c.ProjectionRows = map[string]int64{}
 	for _, table := range purgeProjectionTables {
@@ -701,4 +716,74 @@ func (h *Handler) HandleAccountPurgeTape(w http.ResponseWriter, r *http.Request)
 		status = http.StatusAccepted
 	}
 	writeJSON(w, status, job)
+}
+
+// purgeAttribution removes the account's attribution rows: for each page of
+// resolutions the relayed_by and published_by edges from their captures, then
+// the resolutions; then the nodes. An edge removal that fails leaves the
+// resolution in place so the retry still finds the capture id.
+func (s *Service) purgeAttribution(ctx context.Context, og *ObjectGraphStore, userID string, c *AccountPurgeCounts) error {
+	var errs []error
+	for {
+		objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionObjectKind, OwnerID: userID, Limit: accountPurgeScan})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list %s: %w", sourcegraph.AttributionObjectKind, err))
+			break
+		}
+		if len(objs) == 0 {
+			break
+		}
+		var captureIDs []string
+		for _, o := range objs {
+			var body struct {
+				CaptureID string `json:"capture_id"`
+			}
+			if json.Unmarshal(o.Metadata, &body) != nil || body.CaptureID == "" {
+				errs = append(errs, fmt.Errorf("attribution %s: capture id unreadable", o.CanonicalID))
+				continue
+			}
+			captureIDs = append(captureIDs, body.CaptureID)
+		}
+		n, err := og.DeleteEdgesFrom(ctx, userID, captureIDs, []objectgraph.EdgeKind{sourcegraph.EdgeRelayedBy, sourcegraph.EdgePublishedBy})
+		c.AttributionEdgesDeleted += n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("attribution edges: %w", err))
+			break
+		}
+		progressed := false
+		for _, o := range objs {
+			if err := og.DeleteObject(ctx, o.CanonicalID); err != nil {
+				errs = append(errs, fmt.Errorf("delete %s: %w", o.CanonicalID, err))
+				continue
+			}
+			c.AttributionDeleted++
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	for {
+		objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionNodeObjectKind, OwnerID: userID, Limit: accountPurgeScan})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list %s: %w", sourcegraph.AttributionNodeObjectKind, err))
+			break
+		}
+		if len(objs) == 0 {
+			break
+		}
+		progressed := false
+		for _, o := range objs {
+			if err := og.DeleteObject(ctx, o.CanonicalID); err != nil {
+				errs = append(errs, fmt.Errorf("delete %s: %w", o.CanonicalID, err))
+				continue
+			}
+			c.AttributionNodesDeleted++
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	return errors.Join(errs...)
 }

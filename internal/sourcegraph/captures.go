@@ -25,6 +25,15 @@ type CaptureWriteConfig struct {
 	OwnerID    string
 	ComputerID string
 	Now        time.Time
+	// PaperKey is the publisher key of the paper's own public base URL: the
+	// key an address is judged `own` against (attribution.go).
+	PaperKey string
+	// Registry is the source registry the attribution writer reads; nil means
+	// the embedded one. KeyFuncVersion is stored in each resolution; empty
+	// means outlet.KeyFuncVersion. Both exist so a test can show that a change
+	// after a write rewrites nothing.
+	Registry       *sources.Registry
+	KeyFuncVersion string
 }
 
 // CaptureItem is one item for the capture writer: a polled feed item, or a
@@ -226,6 +235,9 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 		req.Language = item.Language
 		req.Region = item.Region
 		req.BodyKind = item.BodyKind
+		// The attribution rows come before the capture and can never fail it
+		// (attribution.go): a failure is counted and the capture is written.
+		writeAttribution(ctx, graph, req, id, cfg, now)
 		obj, created, err := graph.CreateWebCaptureIfAbsent(ctx, req)
 		if err != nil {
 			return result, fmt.Errorf("write captures: capture %s: %w", item.ID, err)

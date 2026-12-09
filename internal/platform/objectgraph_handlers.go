@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/server"
 )
 
@@ -56,6 +57,17 @@ func (h *ObjectGraphHandler) ConfigureReadyList(svc *Service) {
 	if h != nil {
 		h.readyService = svc
 	}
+}
+
+// paperKey is the publisher key of the paper's public base URL, the key a
+// capture's address is judged own against (sourcegraph attribution).
+func (h *ObjectGraphHandler) paperKey() string {
+	base := DefaultPublicBaseURL
+	if h != nil && h.readyService != nil {
+		base = h.readyService.publicBase()
+	}
+	key, _ := outlet.PublisherKey(base)
+	return key
 }
 
 // NewObjectGraphHandler builds a handler that exposes both Service-level

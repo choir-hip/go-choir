@@ -250,6 +250,7 @@ func (h *ObjectGraphHandler) HandleCaptures(w http.ResponseWriter, r *http.Reque
 	}
 	result, err := sourcegraph.WriteCaptures(r.Context(), h.service, h.captureBodies, req.Items, sourcegraph.CaptureWriteConfig{
 		OwnerID: strings.TrimSpace(req.OwnerID), ComputerID: strings.TrimSpace(req.ComputerID), Now: time.Now().UTC(),
+		PaperKey: h.paperKey(),
 	})
 	if err != nil {
 		log.Printf("corpusd: write captures for %s: %v", req.ComputerID, err)

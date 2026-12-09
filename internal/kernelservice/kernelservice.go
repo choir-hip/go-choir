@@ -100,7 +100,7 @@ var builtin = []Manifest{
 		"choir.desk_package_event",
 	}},
 	{Name: Corpusd, OwnedKinds: []string{
-		"choir.web_capture", "choir.subject", "choir.publication", "choir.publication_version",
+		"choir.web_capture", "choir.attribution", "choir.attribution_node", "choir.subject", "choir.publication", "choir.publication_version",
 		"choir.publication_proposal", "choir.public_route", "choir.artifact_manifest", "choir.artifact_blob",
 		"choir.provenance_entity", "choir.provenance_activity", "choir.provenance_agent",
 		"choir.consent_record", "choir.review_record", "choir.retrieval_source", "choir.retrieval_span",

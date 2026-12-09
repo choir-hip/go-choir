@@ -20,10 +20,8 @@ import (
 //     ends use do not form canonical ids (the ends are ids of kinds the
 //     registry does not hold yet, which must not matter to an id).
 //     TestAttributionIDsBuild.
-//  A3 The object kinds are registered before their writer exists (the
-//     registry would state a custodian that does not write them).
-//     TestAttributionObjectKindsAreNotRegisteredBeforeTheirWriter; commit 2
-//     deletes that test with the registration.
+//  A3 (commit 2) The object kinds are registered with their writer, owned by
+//     corpusd and not Reserved. TestAttributionObjectKindsAreRegisteredWithTheirWriter.
 
 func TestAttributionEdgeKindsAreRegistered(t *testing.T) {
 	reg := DefaultRegistry()
@@ -57,11 +55,18 @@ func TestAttributionIDsBuild(t *testing.T) {
 	}
 }
 
-func TestAttributionObjectKindsAreNotRegisteredBeforeTheirWriter(t *testing.T) {
+// A3 (commit 2): the object kinds are registered, owned by corpusd, not
+// Reserved, with the corpusd custodian. Red if registered Reserved or owned by
+// autoradio (the writer gate and coverage tests would also fail).
+func TestAttributionObjectKindsAreRegisteredWithTheirWriter(t *testing.T) {
 	reg := DefaultRegistry()
 	for _, kind := range []ObjectKind{"choir.attribution", "choir.attribution_node"} {
-		if _, err := reg.LookupKind(kind); err == nil {
-			t.Errorf("%s is registered with no writer; commit 2 registers it with its writer", kind)
+		k, err := reg.LookupKind(kind)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if k.Reserved || k.Owner != OwnerCorpusd || k.Writer != WriterCorpusd {
+			t.Errorf("%s = %+v, want owned by corpusd, writer corpusd, not Reserved", kind, k)
 		}
 	}
 }

@@ -1,7 +1,9 @@
 package sources
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -31,4 +33,20 @@ func (r Registry) Lookup(id string) (Source, bool) {
 		}
 	}
 	return Source{}, false
+}
+
+// RegistryHash is the sha256 of the embedded registry.json, hex. The G2a
+// attribution writer records it in every resolution, so a later change of the
+// file is visible beside the decision it did not rewrite.
+func RegistryHash() string {
+	sum := sha256.Sum256(registryJSON)
+	return hex.EncodeToString(sum[:])
+}
+
+// Hash is the sha256 of the registry's JSON encoding, hex: the hash of a
+// registry that is not the embedded file (a test registry).
+func (r Registry) Hash() string {
+	raw, _ := json.Marshal(r)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

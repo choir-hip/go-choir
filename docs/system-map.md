@@ -309,13 +309,13 @@ Entities: 78 export lines in 3.6 h, a hand read found 29% not entities and
 were 144 publishes of 70 stories and 173 holds, about 84 of them for fewer
 than 2 outlets [4]. Intake: 63 of 121 flushes held one capture [4].
 
-Attribution of a capture to its source and publisher (G2a): the edge kinds
-`relayed_by` and `published_by` are registered and nothing writes them; the
-object kinds `choir.attribution` and `choir.attribution_node` are not
-registered until the writer lands (commit 1 added the edge kinds,
-`outlet.PublisherKey`, `relay_kind` on every registry row and two graph-store
-methods; the capture write is unchanged), so a capture has no
-attribution today: read "not attributed", not "unknown".
+Attribution of a capture to its source and publisher (G2a, built in lane
+g2a-step2, not landed): a new capture writes a resolution object (what the host
+computed from the guest's address and source id), source and publisher nodes
+per owner, and the edges `relayed_by` and `published_by`; the write can never
+fail or slow the capture. A capture written before it, or one whose attribution
+write failed, reads "not attributed", which is not "unknown" (an address with no
+key). Nothing here counts toward any score.
 
 Key paths: `internal/agentcore/source_schedule.go`,
 `intake_labels.go`, `intake_job.go`, `event_layer.go`,

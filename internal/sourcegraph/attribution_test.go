@@ -1,0 +1,493 @@
+package sourcegraph
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/sources"
+)
+
+// Failure list for the attribution writer, pure and memory-store half (G2a
+// commit 2; docs/design/graph-attribution-edges-2026-12-09.md sections 2 to 4
+// and 6, section 8 tests 2, 5, 6, 8, 16, 18, 19, 20, 21; and the orchestrator's
+// binding rule that the writer can never fail or slow a capture). The
+// Postgres half is internal/platform/attribution_writer_test.go. Each clause
+// names the change that turns its test red.
+//
+//  R1 Resolve decides the source side and the publisher side apart: a forged,
+//     custom:, read, malformed or 300-byte id makes no registered source but
+//     the address still resolves (drop the registry lookup; gate the publisher
+//     on source status). TestResolveSourceStatusIsSeparateFromThePublisher.
+//  R2 An original row with an address on another host reads host_mismatch; a
+//     relay, aggregator or mixed row on its own host reads relay_own_host; a
+//     Telegram row with a t.me address reads platform_host (drop a rule;
+//     exempt mixed). TestResolvePublisherRules.
+//  R3 An address with no key is unknown with its reason and has no publisher
+//     key or kind (resolve a key anyway). TestResolveNoKeyIsUnknownWithItsReason.
+//  R4 The paper's own key is resolved with own true (drop the own rule).
+//     TestResolveOwnPaperKey.
+//  R5 The resolution records every input; Resolve fed the stored inputs returns
+//     the stored decision, and a changed registry row changes nothing already
+//     written (record only the row id). TestResolveIsReproducibleFromItsStoredInputs.
+//  R6 Validate refuses resolved without a key or key kind, unknown without a
+//     reason, and an empty capture id, address, versions or valid_at (drop a
+//     check). TestAttributionValidate.
+//  W1 An attribution failure at the resolution insert, a node insert or an edge
+//     insert is counted and never returned: the capture is written and the
+//     call returns no error (return the error; abort the item). The reader
+//     tolerates the gap. TestAttributionFailureNeverFailsTheCapture.
+//  W2 A capture the metadata check refuses writes no attribution row and fails
+//     exactly as before (the step moved below the resolution insert, or the
+//     writer swallows the refusal). TestARefusedCaptureWritesNoAttributionRow.
+//  W3 A repeated capture writes nothing (the step moved above the lookup).
+//     TestARepeatedCaptureWritesNothingNew.
+//  W4 valid_at equals the capture's stored fetched_at string (taken from
+//     cfg.Now). TestValidAtIsTheCapturesFetchedAt.
+//  X1 ReadAttribution: no resolution is not_attributed, a store error is an
+//     error, never not_attributed (map every error to absence); the paper's key
+//     reads own after the base URL changes (trust the stored flag only); a
+//     source id that differs from the capture's reads disagreement (drop the
+//     comparison). TestReadAttribution*.
+
+func regRows() *sources.Registry {
+	return &sources.Registry{Sources: []sources.Source{
+		{ID: "rss:orig", URL: "https://www.example.com/feed.xml", RelayKind: sources.RelayKindOriginal},
+		{ID: "rss:agg", URL: "https://news.agg.org/rss", RelayKind: sources.RelayKindAggregator},
+		{ID: "rss:mixed", URL: "https://mixed.org/rss", RelayKind: sources.RelayKindMixed},
+		{ID: "rss:relay", URL: "https://relay.net/rss", RelayKind: sources.RelayKindRelay},
+		{ID: "tg:chan", URL: "https://t.me/s/chan", RelayKind: sources.RelayKindRelay},
+	}}
+}
+
+func testInput(sourceID, address string, reg *sources.Registry) ResolveInput {
+	in := ResolveInput{CaptureID: "obj:cap", Address: address, SourceID: sourceID, PaperKey: "paper.example",
+		RegistryHash: reg.Hash(), KeyFuncVersion: outlet.KeyFuncVersion,
+		RecordedAt: "2026-12-09T10:00:00Z", ValidAt: "2026-12-09T09:59:00Z"}
+	if row, ok := reg.Lookup(sourceID); ok {
+		in.Registered = &RegisteredSource{URL: row.URL, RelayKind: row.RelayKind}
+	}
+	return in
+}
+
+func TestResolveSourceStatusIsSeparateFromThePublisher(t *testing.T) {
+	reg := regRows()
+	long := strings.Repeat("a", 300)
+	for _, c := range []struct {
+		id, status string
+	}{
+		{"rss:orig", "registered"}, {"rss:forged", "unregistered"}, {"custom:mine", "owner_claimed"},
+		{"web:read", "read"}, {long, "malformed"}, {"has space", "malformed"}, {"", "malformed"},
+	} {
+		got := Resolve(testInput(c.id, "https://example.com/a", reg))
+		if got.SourceStatus != c.status {
+			t.Errorf("id %.20q: source_status = %q, want %q", c.id, got.SourceStatus, c.status)
+		}
+		if got.Resolution != "resolved" || got.PublisherKey != "example.com" {
+			t.Errorf("id %.20q: publisher side = %q %q, want resolved example.com (source status must not gate it)", c.id, got.Resolution, got.PublisherKey)
+		}
+		if c.status != "registered" && (got.SourceURL != "" || got.RelayKind != "" || got.SourceKey != "") {
+			t.Errorf("id %.20q: unregistered source carries registry fields: %+v", c.id, got)
+		}
+		if len(got.SourceIDClaimed) > 128 {
+			t.Errorf("claimed id is %d bytes, want at most 128", len(got.SourceIDClaimed))
+		}
+		if err := got.Validate(); err != nil {
+			t.Errorf("id %.20q: %v", c.id, err)
+		}
+	}
+	got := Resolve(testInput("rss:orig", "https://example.com/a", reg))
+	if got.RelayKind != "original" || got.SourceURL != "https://www.example.com/feed.xml" || got.SourceKey != "example.com" {
+		t.Errorf("registered row fields = %+v", got)
+	}
+}
+
+func TestResolvePublisherRules(t *testing.T) {
+	reg := regRows()
+	for _, c := range []struct {
+		name, id, addr, resolution, reason string
+	}{
+		{"original on another host", "rss:orig", "https://other.org/a", "unknown", "host_mismatch"},
+		{"original on its host", "rss:orig", "https://example.com/a", "resolved", ""},
+		{"relay own host", "rss:relay", "https://relay.net/a", "unknown", "relay_own_host"},
+		{"aggregator own host", "rss:agg", "https://agg.org/a", "unknown", "relay_own_host"},
+		{"mixed own host", "rss:mixed", "https://mixed.org/a", "unknown", "relay_own_host"},
+		{"aggregator elsewhere", "rss:agg", "https://story.org/a", "resolved", ""},
+		{"telegram address", "tg:chan", "https://t.me/chan/1", "unknown", "platform_host"},
+	} {
+		got := Resolve(testInput(c.id, c.addr, reg))
+		if got.Resolution != c.resolution || got.Reason != c.reason {
+			t.Errorf("%s: %q %q, want %q %q", c.name, got.Resolution, got.Reason, c.resolution, c.reason)
+		}
+	}
+}
+
+func TestResolveNoKeyIsUnknownWithItsReason(t *testing.T) {
+	reg := regRows()
+	for addr, reason := range map[string]string{
+		"https://bit.ly/x": "shortener", "https://x.com/someone/status/1": "platform_host",
+		"https://news.ycombinator.com/item?id=1": "aggregator_host", "https://feedburner.com/x": "feed_proxy",
+		"https://127.0.0.1/x": "bad_address", "https://r.jina.ai/not-a-url": "proxy_unresolved",
+	} {
+		got := Resolve(testInput("rss:forged", addr, reg))
+		if got.Resolution != "unknown" || got.Reason != reason || got.PublisherKey != "" || got.KeyKind != "" || got.Own {
+			t.Errorf("%s: %+v, want unknown %s with no key", addr, got, reason)
+		}
+		if err := got.Validate(); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+}
+
+func TestResolveOwnPaperKey(t *testing.T) {
+	got := Resolve(testInput("rss:forged", "https://paper.example/story/1", regRows()))
+	if got.Resolution != "resolved" || !got.Own || got.PublisherKey != "paper.example" || got.PaperKey != "paper.example" {
+		t.Fatalf("own address = %+v", got)
+	}
+	if other := Resolve(testInput("rss:forged", "https://example.com/a", regRows())); other.Own {
+		t.Fatalf("another host is own: %+v", other)
+	}
+}
+
+func TestResolveIsReproducibleFromItsStoredInputs(t *testing.T) {
+	reg := regRows()
+	stored := Resolve(testInput("rss:orig", "https://example.com/a", reg))
+	// The registry row changes after the write (a test registry): the stored
+	// body keeps the row's fields, the hash and the versions, and Resolve fed
+	// the stored inputs returns the stored decision.
+	reg.Sources[0].URL = "https://changed.example.net/feed"
+	reg.Sources[0].RelayKind = sources.RelayKindRelay
+	if again := Resolve(stored.Inputs()); again != stored {
+		t.Fatalf("stored inputs resolve to %+v, want %+v", again, stored)
+	}
+	for name, v := range map[string]string{"source_url": stored.SourceURL, "relay_kind": stored.RelayKind,
+		"registry_hash": stored.RegistryHash, "key_func_version": stored.KeyFuncVersion, "paper_key": stored.PaperKey} {
+		if v == "" {
+			t.Errorf("stored body has no %s", name)
+		}
+	}
+	if stored.Basis != AttributionBasis {
+		t.Errorf("basis = %q", stored.Basis)
+	}
+	if stored.RegistryHash == reg.Hash() {
+		t.Errorf("registry hash did not change with the registry")
+	}
+}
+
+func TestAttributionValidate(t *testing.T) {
+	good := Resolve(testInput("rss:orig", "https://example.com/a", regRows()))
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	unknown := Resolve(testInput("rss:orig", "https://other.org/a", regRows()))
+	if err := unknown.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mut := range map[string]func(a *Attribution){
+		"resolved no key":      func(a *Attribution) { a.PublisherKey = "" },
+		"resolved no key kind": func(a *Attribution) { a.KeyKind = "" },
+		"no capture id":        func(a *Attribution) { a.CaptureID = "" },
+		"no address":           func(a *Attribution) { a.Address = "" },
+		"no key func version":  func(a *Attribution) { a.KeyFuncVersion = "" },
+		"no registry hash":     func(a *Attribution) { a.RegistryHash = "" },
+		"no valid_at":          func(a *Attribution) { a.ValidAt = "" },
+		"bad resolution":       func(a *Attribution) { a.Resolution = "maybe" },
+	} {
+		a := good
+		mut(&a)
+		if a.Validate() == nil {
+			t.Errorf("%s: Validate accepted it", name)
+		}
+	}
+	unknown.Reason = ""
+	if unknown.Validate() == nil {
+		t.Error("unknown with no reason: Validate accepted it")
+	}
+}
+
+// failStore wraps the memory store: it records the edges (the memory store has
+// no insert-only edge) and fails a write on demand.
+type failStore struct {
+	*objectgraph.MemoryStore
+	mu          sync.Mutex
+	failKind    objectgraph.ObjectKind // InsertObjectIfAbsent of this kind fails
+	failEdges   bool
+	failGetKind objectgraph.ObjectKind // GetObject of this kind fails (not ErrNotFound)
+	edges       []objectgraph.Edge
+	inserts     map[objectgraph.ObjectKind]int
+	edgeInserts int
+}
+
+var errInjected = errors.New("injected store failure")
+
+func newFailStore() *failStore {
+	return &failStore{MemoryStore: objectgraph.NewMemoryStore(), inserts: map[objectgraph.ObjectKind]int{}}
+}
+
+func (f *failStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Object) (bool, error) {
+	f.mu.Lock()
+	f.inserts[obj.ObjectKind]++
+	fail := f.failKind != "" && obj.ObjectKind == f.failKind
+	f.mu.Unlock()
+	if fail {
+		return false, errInjected
+	}
+	return f.MemoryStore.InsertObjectIfAbsent(ctx, obj)
+}
+
+func (f *failStore) InsertEdgeIfAbsent(_ context.Context, e objectgraph.Edge) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.edgeInserts++
+	if f.failEdges {
+		return errInjected
+	}
+	for _, have := range f.edges {
+		if have.EdgeID == e.EdgeID {
+			return nil
+		}
+	}
+	f.edges = append(f.edges, e)
+	return nil
+}
+
+func (f *failStore) GetObject(ctx context.Context, id string) (objectgraph.Object, error) {
+	if f.failGetKind != "" && strings.HasPrefix(id, "obj:"+string(f.failGetKind)+":") {
+		return objectgraph.Object{}, errInjected
+	}
+	return f.MemoryStore.GetObject(ctx, id)
+}
+
+func (f *failStore) count(kind objectgraph.ObjectKind) int {
+	objs, _ := f.MemoryStore.ListObjects(context.Background(), objectgraph.ListFilter{Kind: kind, Limit: 1000})
+	return len(objs)
+}
+
+func (f *failStore) totalInserts() (n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, v := range f.inserts {
+		n += v
+	}
+	return n
+}
+
+func attrCfg(now time.Time) CaptureWriteConfig {
+	return CaptureWriteConfig{OwnerID: "owner-1", ComputerID: "computer-1", Now: now, PaperKey: "paper.example", Registry: regRows()}
+}
+
+func oneItem(url, source string, fetched time.Time) []CaptureItem {
+	return feedItems(sources.Item{ID: "item:" + url, SourceID: source, SourceType: sources.SourceTypeRSS, Title: "T", Body: "Body " + url, URL: url, FetchedAt: fetched})
+}
+
+func TestAttributionFailureNeverFailsTheCapture(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		set      func(f *failStore)
+		reason   string
+		wantRead string // what the reader says afterwards
+	}{
+		{"resolution insert", func(f *failStore) { f.failKind = AttributionObjectKind }, "resolution_insert", "not_attributed"},
+		{"node insert", func(f *failStore) { f.failKind = AttributionNodeObjectKind }, "node_insert", "resolved"},
+		{"edge insert", func(f *failStore) { f.failEdges = true }, "edge_insert", "resolved"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFailStore()
+			c.set(f)
+			graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+			before := AttributionFailureCounts()[c.reason]
+			res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now))
+			if err != nil {
+				t.Fatalf("an attribution failure reached the capture path: %v", err)
+			}
+			if res.New != 1 || f.count(objectgraph.WebCaptureObjectKind) != 1 {
+				t.Fatalf("capture not written: %+v, %d captures", res, f.count(objectgraph.WebCaptureObjectKind))
+			}
+			if got := AttributionFailureCounts()[c.reason]; got != before+1 {
+				t.Fatalf("failure counter %q = %d, want %d", c.reason, got, before+1)
+			}
+			read, err := ReadAttribution(context.Background(), graph, res.CaptureIDs[0], "paper.example")
+			if err != nil || read.Status != c.wantRead {
+				t.Fatalf("reader after the failure = %+v %v, want %s (the gap is tolerated; a repeat writes nothing to complete it)", read, err, c.wantRead)
+			}
+			again, err := WriteCaptures(context.Background(), graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now))
+			if err != nil || again.Repeated != 1 || again.New != 0 {
+				t.Fatalf("repeat = %+v %v", again, err)
+			}
+		})
+	}
+	t.Run("resolution unreadable", func(t *testing.T) {
+		// The resolution already exists (an earlier writer) and cannot be read
+		// back: counted, and the capture is still written.
+		f := newFailStore()
+		graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+		cfg := attrCfg(now)
+		item := oneItem("https://example.com/1", "rss:orig", now)
+		first, err := WriteCaptures(context.Background(), graph, memoryBodies{}, item, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Remove the capture only: the resolution stays, as after a crash
+		// before the capture write.
+		if err := f.MemoryStore.DeleteObject(context.Background(), first.CaptureIDs[0]); err != nil {
+			t.Fatal(err)
+		}
+		f.failGetKind = AttributionObjectKind
+		before := AttributionFailureCounts()["resolution_insert"]
+		res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, item, cfg)
+		if err != nil || res.New != 1 {
+			t.Fatalf("capture after an unreadable resolution = %+v %v", res, err)
+		}
+		if got := AttributionFailureCounts()["resolution_insert"]; got != before+1 {
+			t.Fatalf("resolution_insert counter = %d, want %d", got, before+1)
+		}
+	})
+}
+
+func TestARefusedCaptureWritesNoAttributionRow(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	// A body store that returns no ref makes BuildWebCaptureMetadata refuse
+	// (content_blob_id is required): today that fails the call.
+	_, err := WriteCaptures(context.Background(), graph, emptyRefBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now))
+	if err == nil {
+		t.Fatal("the refusal that exists without the writer was swallowed")
+	}
+	for _, kind := range []objectgraph.ObjectKind{AttributionObjectKind, AttributionNodeObjectKind} {
+		if n := f.count(kind); n != 0 {
+			t.Errorf("%d %s rows written for a refused capture", n, kind)
+		}
+	}
+	if f.edgeInserts != 0 {
+		t.Errorf("%d edges written for a refused capture", f.edgeInserts)
+	}
+}
+
+type emptyRefBodies struct{}
+
+func (emptyRefBodies) PutBody([]byte) (string, error) { return "", nil }
+
+func TestARepeatedCaptureWritesNothingNew(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	items := oneItem("https://example.com/1", "rss:orig", now)
+	if _, err := WriteCaptures(context.Background(), graph, memoryBodies{}, items, attrCfg(now)); err != nil {
+		t.Fatal(err)
+	}
+	insertsBefore, edgesBefore := f.totalInserts(), f.edgeInserts
+	res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, items, attrCfg(now))
+	if err != nil || res.Repeated != 1 {
+		t.Fatalf("repeat = %+v %v", res, err)
+	}
+	if f.totalInserts() != insertsBefore || f.edgeInserts != edgesBefore {
+		t.Fatalf("a repeat wrote: inserts %d -> %d, edges %d -> %d", insertsBefore, f.totalInserts(), edgesBefore, f.edgeInserts)
+	}
+	if f.count(AttributionObjectKind) != 1 || f.count(AttributionNodeObjectKind) != 2 || len(f.edges) != 2 {
+		t.Fatalf("rows: %d resolutions, %d nodes, %d edges, want 1, 2, 2",
+			f.count(AttributionObjectKind), f.count(AttributionNodeObjectKind), len(f.edges))
+	}
+}
+
+func TestValidAtIsTheCapturesFetchedAt(t *testing.T) {
+	// Now (the poll's clock) differs from the item's fetched_at.
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	fetched := time.Date(2026, 12, 8, 7, 6, 5, 123456789, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", fetched), attrCfg(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	capObj, err := graph.GetObject(context.Background(), res.CaptureIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := objectgraph.WebCaptureMetadataFromObject(capObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := ReadAttribution(context.Background(), graph, res.CaptureIDs[0], "paper.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Body.ValidAt != meta.FetchedAt || read.Body.ValidAt == "" {
+		t.Fatalf("valid_at = %q, the capture's fetched_at = %q", read.Body.ValidAt, meta.FetchedAt)
+	}
+	if read.Body.RecordedAt != now.Format(time.RFC3339Nano) {
+		t.Fatalf("recorded_at = %q, want the poll's clock %q", read.Body.RecordedAt, now.Format(time.RFC3339Nano))
+	}
+}
+
+func TestReadAttributionNotAttributedIsNotUnknownAndAnErrorIsNotAbsence(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	ctx := context.Background()
+	id, _ := objectgraph.BuildCanonicalID(objectgraph.WebCaptureObjectKind, "owner-1", objectgraph.StableSuffixFromKey("nothing"))
+	read, err := ReadAttribution(ctx, graph, id, "paper.example")
+	if err != nil || read.Status != "not_attributed" {
+		t.Fatalf("no resolution = %+v %v, want not_attributed and no error", read, err)
+	}
+	// An address with no key is unknown, a different answer from not attributed.
+	res, err := WriteCaptures(ctx, graph, memoryBodies{}, oneItem("https://bit.ly/abc", "rss:forged", now), attrCfg(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err = ReadAttribution(ctx, graph, res.CaptureIDs[0], "paper.example")
+	if err != nil || read.Status != "unknown" || read.Reason != "shortener" {
+		t.Fatalf("shortener = %+v %v", read, err)
+	}
+	if f.count(AttributionNodeObjectKind) != 0 || len(f.edges) != 0 {
+		t.Fatalf("an unknown wrote %d nodes and %d edges, want none (the unknown is the resolution alone)", f.count(AttributionNodeObjectKind), len(f.edges))
+	}
+	f.failGetKind = AttributionObjectKind
+	if read, err = ReadAttribution(ctx, graph, res.CaptureIDs[0], "paper.example"); err == nil {
+		t.Fatalf("a failing store read as %+v with no error", read)
+	}
+}
+
+func TestReadAttributionOwnFollowsTodaysPaperKeyAndDisagreementIsCounted(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	ctx := context.Background()
+	res, err := WriteCaptures(ctx, graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.CaptureIDs[0]
+	read, err := ReadAttribution(ctx, graph, id, "paper.example")
+	if err != nil || read.Status != "resolved" || read.PublisherKey != "example.com" || read.SourceDisagrees {
+		t.Fatalf("read = %+v %v", read, err)
+	}
+	// The paper's base URL changed to this publisher after the write: the stored
+	// flag says not own, today's key says own.
+	if read, err = ReadAttribution(ctx, graph, id, "example.com"); err != nil || read.Status != "own" {
+		t.Fatalf("after the base URL changed = %+v %v, want own", read, err)
+	}
+	// An orphan resolution from source A reused by a retry from source B (the
+	// capture id ignores the source): the capture says B, the body says A.
+	capObj, _ := graph.GetObject(ctx, id)
+	meta, _ := objectgraph.WebCaptureMetadataFromObject(capObj)
+	meta.SourceID = "rss:mixed"
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capObj.Metadata = raw
+	if err := f.MemoryStore.PutObject(ctx, capObj); err != nil {
+		t.Fatal(err)
+	}
+	if read, err = ReadAttribution(ctx, graph, id, "paper.example"); err != nil || !read.SourceDisagrees {
+		t.Fatalf("read = %+v %v, want the source disagreement flagged", read, err)
+	}
+}

@@ -76,6 +76,11 @@ func DefaultRegistry() *Registry {
 		{Kind: "choir.source_entity", Store: StoreTypeDolt, IdentityMode: IdentityContentHash, Owner: OwnerVMStore},
 		{Kind: "choir.source_ref", Store: StoreTypeDolt, IdentityMode: IdentityContentHash, Owner: OwnerVMStore},
 		{Kind: "choir.web_capture", Store: StoreTypeDolt, IdentityMode: IdentityContentHash, Owner: OwnerCorpusd, Schema: "objectgraph.WebCaptureMetadata"},
+		// G2a: the resolution of one capture and the owner-scoped source and
+		// publisher nodes; written by sourcegraph.WriteCaptures on the corpus
+		// service (docs/design/graph-attribution-edges-2026-12-09.md).
+		{Kind: "choir.attribution", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "sourcegraph.Attribution"},
+		{Kind: "choir.attribution_node", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd},
 		// Reserved for Autoradio and Autopaper media
 		// (docs/research/autopaper-media-and-rights-2026-10-14/repo-media-survey.md).
 		{Kind: "choir.media_item", Store: StoreTypeDolt, IdentityMode: IdentityContentHash, Owner: OwnerAutoradio, Reserved: true},

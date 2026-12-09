@@ -95,6 +95,13 @@ func PublisherKey(rawURL string) (key, keyKind string) {
 	return key, keyKind
 }
 
+// ResolvePublisher is PublisherKey with the reason an address has no key
+// (the Reason constants; empty when there is a key). The attribution writer
+// records the reason in the resolution row.
+func ResolvePublisher(rawURL string) (key, keyKind, reason string) {
+	return resolvePublisher(rawURL)
+}
+
 // maxProxyLayers is how many reader-proxy or archive layers resolvePublisher
 // unwraps; a deeper address is proxy_unresolved (the address is guest-supplied,
 // so the loop is bounded and never recursive).

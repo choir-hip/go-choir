@@ -2,7 +2,7 @@
 
 Standing: undecided | kind: wanted | settled-by: the design review's verdict and the owner's answers in section 9, then the deployed proof of section 7 and the acceptance reading of section 9
 
-**Status: commit 1 is built in lane `g2a-step1` (not landed, no writer); commit 2, the writer, is a proposal, not built.** Station G2 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). Sections 3 to 5 and 7 are corrected where the build and its review (r1) differ; sections 8 and 9 are still the plan.
+**Status: commit 1 is built in lane `g2a-step1` (not landed, no writer); commit 2, the writer, is built in lane `g2a-step2` (not landed, not proved on staging), with one rule added by the orchestrator: an attribution failure is counted and never returned to the capture path, so section 3's "retry completes" holds only for a crash before the capture write, and the stored body is not read back after a winning insert (see the change entry).** Station G2 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). Sections 3 to 5 and 7 are corrected where the build and its review (r1) differ; sections 8 and 9 are still the plan.
 Revision 2 CUT revision 1 (`bf5edddd5`); revision 3 is the closing fix of round 3 and adds no mechanism: it adds fields to the one resolution
 object, one rule, one order and one test list. Every file:line was read in lane `g2-design` at origin/main `f73c5ed0c` (2026-12-09; lane head
 `7057cd6ff` before this commit). A guess is marked INFERENCE or UNVERIFIED. The sibling G1 design (another lane, not in this tree: cited
