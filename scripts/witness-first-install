@@ -7,7 +7,7 @@
 # what a NixOS install has.
 #
 #   scripts/witness-first-install --dry-run              print every step; run nothing
-#   scripts/witness-first-install                        steps 0 to 10, then 12 (stops at the first refusal)
+#   scripts/witness-first-install                        steps 0 to 10, then 12 (the manual steps; stops at the first refusal)
 #   scripts/witness-first-install --only 4,5             named steps only (always ascending)
 #   scripts/witness-first-install --only 11 --confirm-remove-launch-key
 #   scripts/witness-first-install --selftest             a fake ssh; touches nothing real
@@ -34,9 +34,12 @@
 #   If the instance were not NixOS or not aarch64 the script refuses at step 1: a
 #   conversion is the owner's decision and nothing here converts.
 #   NO credential is needed by the watcher and none is used: no DNS credential (later
-#   station), no S3 or restic key, no mail credential, no AWS call. The instance's IAM
-#   role was emptied by the owner (no policies); step 12 reports whether instance
-#   credentials are still reachable from the box, as a finding, and does not use them.
+#   station), no S3 or restic key, no mail credential. The witness has NO AWS access,
+#   by the owner's act (its IAM role was emptied). This script makes no AWS call and
+#   does not query the instance metadata service either (no token, no credential
+#   endpoint, no link-local request: the selftest's fake ssh refuses such a command).
+#   Whether a role is still attached is the owner's console check, manual step M0 of
+#   step 12.
 #
 # Environment (host values come only from here):
 #   WITNESS_ADDR WITNESS_JUMP WITNESS_KEY   as above; ssh is
@@ -92,14 +95,24 @@ refuse() { say "REFUSED: $*"; return 1; }
 
 # One remote command on the instance. $1 is a tag the selftest's fake ssh answers by.
 # stdin passes through. stderr is shown redacted; BatchMode so nothing prompts.
+# stderr goes to a file and is redacted after ssh exits, so the redaction has finished
+# before the caller sees the exit status (no asynchronous process substitution).
 R() {
-	local tag=$1; shift
-	ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i "$WITNESS_KEY" -J "$WITNESS_JUMP" "root@$WITNESS_ADDR" ": $tag; $*" 2> >(redact >&2)
+	local tag=$1 ef rc; shift
+	ef=$(mktemp "${TMPDIR:-/tmp}/witness-install-err.XXXXXX") || return 1
+	ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -i "$WITNESS_KEY" -J "$WITNESS_JUMP" "root@$WITNESS_ADDR" ": $tag; $*" 2>"$ef"
+	rc=$?
+	redact <"$ef" >&2; rm -f "$ef"
+	return $rc
 }
 # a fresh, separate connection (no multiplexing): the "second session" check
 RO() {
-	local tag=$1; shift
-	ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -i "$WITNESS_KEY" -J "$WITNESS_JUMP" "root@$WITNESS_ADDR" ": $tag; $*" 2> >(redact >&2)
+	local tag=$1 ef rc; shift
+	ef=$(mktemp "${TMPDIR:-/tmp}/witness-install-err.XXXXXX") || return 1
+	ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -i "$WITNESS_KEY" -J "$WITNESS_JUMP" "root@$WITNESS_ADDR" ": $tag; $*" 2>"$ef"
+	rc=$?
+	redact <"$ef" >&2; rm -f "$ef"
+	return $rc
 }
 
 need_env() {
@@ -224,15 +237,23 @@ s7() {
 	say "ok: switched; hostname choir-witness, probe timer enabled"
 }
 
-s8_what() { say "wait for the first look, then read the record: append-only flag set, first look-end present, the chain intact (verified on this Mac by scripts/choir-witness-verify over a copy), and the results per target (all unresolvable/unreachable with curl_exit 6 or 7 is a refusal: the witness's own network or resolver)"; }
+s8_what() { say "read the record: append-only flag set (lsattr must succeed), then wait for the first look-end in a one-shot snapshot (a partial last line is dropped), the chain intact (verified on this Mac by scripts/choir-witness-verify over the snapshot), and the results per target (all unresolvable/unreachable with curl_exit 6 or 7 is a refusal: the witness's own network or resolver)"; }
 s8() {
-	local o i=0 rec
-	o=$(R lsattr "lsattr $RECORD_F 2>&1 | cut -d' ' -f1") || return 1
-	case "$o" in *a*) ;; *) refuse "the record does not carry the append-only flag (lsattr: '$(printf %s "$o" | cut -c1-30)'); the unit's pre-start step may not have run: is the timer firing? (OnBootSec 1min)"; return 1 ;; esac
+	local o i=0 rec flags
+	# fail closed: lsattr's own exit status decides, stderr is not merged into the
+	# output, and only the attribute field (the first word) of a successful run is read
+	o=$(R lsattr "lsattr -d $RECORD_F") || { refuse "cannot read the record's attributes (lsattr failed, or the record is absent): the unit's pre-start step may not have run: is the timer firing? (OnBootSec 1min)"; return 1; }
+	flags=${o%% *}
+	case "$flags" in ""|*[!A-Za-z-]*) refuse "lsattr gave no attribute field ('$(printf %s "$o" | cut -c1-30)')"; return 1 ;; esac
+	case "$flags" in *a*) ;; *) refuse "the record does not carry the append-only flag (attributes '$flags'); the unit's pre-start step may not have run"; return 1 ;; esac
 	TMP=${TMP:-$(mktemp -d "${TMPDIR:-/tmp}/witness-install.XXXXXX")}
 	rec=$TMP/record.jsonl
 	while [ "$i" -lt "$POLL_MAX" ]; do
-		R record "cat $RECORD_F" >"$rec" 2>/dev/null
+		# one consistent snapshot: the size is read once and exactly that many bytes
+		# are copied, so a look being appended meanwhile is not copied half-way; a
+		# partial last line (no newline) is dropped before anything reads the copy
+		R record "f=$RECORD_F; n=\$(stat -c %s \$f) && head -c \$n \$f" >"$rec" 2>/dev/null
+		if [ -s "$rec" ] && [ -n "$(tail -c 1 "$rec")" ]; then sed '$d' "$rec" >"$rec.t" && mv "$rec.t" "$rec"; fi
 		jq -e -s 'any(.[]; .kind == "look-end" or .type == "look-end" or .event == "look-end")' "$rec" >/dev/null 2>&1 && break
 		i=$((i+1)); [ "$i" -lt "$POLL_MAX" ] && sleep "$POLL_SLEEP"
 	done
@@ -288,9 +309,10 @@ s11() {
 	if [ -z "$strangers" ]; then say "ok: every key in /root/.ssh/authorized_keys is an operator key; nothing to remove"
 	else
 		need_env WITNESS_LAUNCH_KEY_FP || return 1
-		case "$WITNESS_LAUNCH_KEY_FP" in SHA256:?*) ;; *) refuse "WITNESS_LAUNCH_KEY_FP must be a SHA256:... fingerprint"; return 1 ;; esac
+		# strict: it goes to a root shell's stdin, never into the command text
+		[[ "$WITNESS_LAUNCH_KEY_FP" =~ ^SHA256:[A-Za-z0-9+/=]+$ ]] || { refuse "WITNESS_LAUNCH_KEY_FP must be SHA256: followed by base64 characters only"; return 1; }
 		for k in $strangers; do [ "$k" = "$WITNESS_LAUNCH_KEY_FP" ] || { refuse "another key remains in /root/.ssh/authorized_keys that is neither an operator key nor the named launch key (fingerprint $k): decide by hand"; return 1; }; done
-		R rmkey "f=/root/.ssh/authorized_keys; FP='$WITNESS_LAUNCH_KEY_FP'; : > \$f.new; while IFS= read -r l; do [ -z \"\$l\" ] && continue; fp=\$(printf '%s\\n' \"\$l\" | ssh-keygen -lf - 2>/dev/null | awk '{print \$2}'); [ \"\$fp\" = \"\$FP\" ] || printf '%s\\n' \"\$l\" >> \$f.new; done < \$f; chmod 600 \$f.new; mv \$f.new \$f" || { refuse "removal failed"; return 1; }
+		printf '%s\n' "$WITNESS_LAUNCH_KEY_FP" | R rmkey "f=/root/.ssh/authorized_keys; IFS= read -r FP || exit 1; : > \$f.new; while IFS= read -r l; do [ -z \"\$l\" ] && continue; fp=\$(printf '%s\\n' \"\$l\" | ssh-keygen -lf - 2>/dev/null | awk '{print \$2}'); [ \"\$fp\" = \"\$FP\" ] || printf '%s\\n' \"\$l\" >> \$f.new; done < \$f; chmod 600 \$f.new; mv \$f.new \$f" >/dev/null || { refuse "removal failed"; return 1; }
 		o=$(R launchkeys 'f=/root/.ssh/authorized_keys; [ -e "$f" ] && ssh-keygen -lf "$f" | awk "{print \$2}"; true') || return 1
 		printf '%s\n' "$o" | grep -qxF "$WITNESS_LAUNCH_KEY_FP" && { refuse "the launch key is still in the file"; return 1; }
 		say "ok: launch key line removed"
@@ -301,17 +323,10 @@ s11() {
 	[ "$o" = absent ] && say "ok: no boot-time metadata key fetcher" || say "WARNING (named residual, UNVERIFIED): fetch-ec2-metadata.service is present; in nixpkgs' EC2 image it can put the launch key back in /root/.ssh/authorized_keys at boot. Re-run step 11 after the next reboot; the owner decides whether a module change should disable it (not made here)"
 }
 
-s12_what() { say "report whether instance (cloud) credentials are reachable from the box, as a finding: the witness has no AWS access (the owner emptied the role) and this script makes no AWS call and never uses or prints a credential, role, bucket or instance id; then print the manual steps that remain"; }
+s12_what() { say "print the manual steps that remain; nothing is run and nothing is sent (the witness has no AWS access by the owner's act: no AWS call and no metadata-service request is made here)"; }
 s12() {
-	local o
-	o=$(R imds 't=$(curl -s -m 5 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) || t=; curl -s -m 5 -o /dev/null -w "%{http_code}" -H "X-aws-ec2-metadata-token: $t" http://169.254.169.254/latest/meta-data/iam/security-credentials/ || true') || return 1
-	case "$o" in
-	404) say "FINDING: no instance role is attached (metadata lists none). The witness has no AWS access." ;;
-	200) say "FINDING: instance credentials ARE reachable from the box (a role is attached; its name is not printed). The owner emptied its policies, so every action should be denied; this script did not call AWS to test that and did not read the credentials. Design input: detach the role entirely (owner's act) so there is nothing to reach" ;;
-	000) say "FINDING: instance metadata did not answer (blocked or unreachable): credentials are not reachable from the box by this route (unverified beyond that)" ;;
-	*) say "FINDING: instance metadata answered an unexpected status ($o) to a role listing; unclassified" ;;
-	esac
 	say "MANUAL STEPS (named, not done by this script):"
+	say "  M0 the owner checks in the console that the instance has no IAM role attached (or an empty one): the witness has no AWS access, and this script does not look from the box"
 	say "  M1 pin the witness's host key at the servers out of band: read it on the machine (run 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' on the box over ssh); ssh-keyscan from a server is not proof"
 	say "  M2 the security group allows inbound 22 only (console; the instance's own firewall already does)"
 	say "  M3 nothing reaches the owner when a look fails (WITNESS.md residual: the owner chooses the alert path)"
@@ -322,7 +337,7 @@ s12() {
 
 # ---------------------------------------------------------------- driver
 
-STEP_TITLES=("preflight (local)" "the instance: root, NixOS, arm64" "disk layout and chattr +a" "clock" "targets file" "operator keys file" "local evaluation of the flake" "switch to the witness flake" "the first look and the record" "time sync" "ssh and ports" "remove the launch key (only with --only 11)" "cloud role and the manual steps")
+STEP_TITLES=("preflight (local)" "the instance: root, NixOS, arm64" "disk layout and chattr +a" "clock" "targets file" "operator keys file" "local evaluation of the flake" "switch to the witness flake" "the first look and the record" "time sync" "ssh and ports" "remove the launch key (only with --only 11)" "the manual steps")
 
 in_list() { case ",$1," in *",$2,"*) return 0 ;; *) return 1 ;; esac; }
 
@@ -363,36 +378,49 @@ host=${@: -2:1}
 cmd=${@: -1}
 tag=$(printf '%s' "$cmd" | sed -n 's/^: \([a-z0-9_]*\);.*/\1/p')
 echo "$host $tag" >>"$W/calls"
+bad() { echo "fake ssh: $*" >&2; exit 98; }
+need() { case "$cmd" in *"$1"*) ;; *) bad "the body of '$tag' lacks '$1'" ;; esac; }
+# the connection itself: the right host, the jump host, the key
+[ "$host" = "root@${FADDR:?}" ] || bad "wrong host '$host'"
+case " $* " in *" -J jumphost-x "*) ;; *) bad "no jump host" ;; esac
+case "$cmd" in *169.254*|*token-ttl*|*" aws "*) bad "a metadata-service or AWS command: '$tag'" ;; esac
 k() { [ -e "$W/knob.$1" ]; }
 [ "$tag" = opid ] && { k op_broken && exit 255; echo 0; exit 0; }
 k unreachable && { echo "ssh: connect to host 203.0.113.9 port 22: timed out" >&2; exit 255; }
 state() { cat "$W/world/$1" 2>/dev/null; }
 case "$tag" in
-id) echo 0 ;;
-osrel) k notnixos && echo ubuntu || echo nixos ;;
+id) need "id -u"; echo 0 ;;
+osrel) need "/etc/os-release"; k notnixos && echo ubuntu || echo nixos ;;
 arch) k x86 && echo x86_64 || echo aarch64 ;;
-rootfs) k badroot && echo "xfs nolabel" || echo "ext4 label" ;;
-chattr) k nochattr && echo fail || echo ok ;;
+rootfs) need "findmnt"; need "/dev/disk/by-label/nixos"; k badroot && echo "xfs nolabel" || echo "ext4 label" ;;
+chattr) need "chattr +a"; k nochattr && echo fail || echo ok ;;
 clock) k skew && echo $(( $(date +%s) + 3600 )) || date +%s ;;
 ntp) if k switched_done && ! k notsync; then echo yes; else echo no; fi ;;
 ntpsvc) echo "systemd-timesyncd " ;;
-get_targets) if [ -e "$W/world/targets" ]; then echo PRESENT; cat "$W/world/targets"; else echo ABSENT; fi ;;
-get_keys) if [ -e "$W/world/keys" ]; then echo PRESENT; cat "$W/world/keys"; else echo ABSENT; fi ;;
-back_targets) cat "$W/world/targets" ;;
-back_keys) cat "$W/world/keys" ;;
-put_targets) cat >"$W/world/targets" ;;
-put_keys) cat >"$W/world/keys" ;;
+get_targets) need "/var/lib/choir-witness/targets"; if [ -e "$W/world/targets" ]; then echo PRESENT; cat "$W/world/targets"; else echo ABSENT; fi ;;
+get_keys) need "/var/lib/choir-witness/keys/operator"; if [ -e "$W/world/keys" ]; then echo PRESENT; cat "$W/world/keys"; else echo ABSENT; fi ;;
+back_targets) need "cat /var/lib/choir-witness/targets"; cat "$W/world/targets" ;;
+back_keys) need "cat /var/lib/choir-witness/keys/operator"; cat "$W/world/keys" ;;
+put_targets) need "cat > /var/lib/choir-witness/targets.new"; need "mv /var/lib/choir-witness/targets.new /var/lib/choir-witness/targets"; need "chmod 0644"; cat >"$W/world/targets" ;;
+put_keys) need "cat > /var/lib/choir-witness/keys/operator.new"; need "mv /var/lib/choir-witness/keys/operator.new /var/lib/choir-witness/keys/operator"; need "chmod 0644"; cat >"$W/world/keys" ;;
 switched) if [ -e "$W/world/switched" ]; then echo "choir-witness enabled"; else echo "bare none"; fi ;;
-lsattr) k noattr && echo "--------------e-------" || echo "-----a--------e-------" ;;
-record) if [ -e "$W/world/switched" ]; then cat "$W/record"; fi ;;
-sshd) printf '%s\n' "authorizedkeysfile /var/lib/choir-witness/keys/operator" "kbdinteractiveauthentication no" "passwordauthentication no" "permitrootlogin prohibit-password" "strictmodes yes" ;;
+lsattr) need "lsattr -d /var/lib/choir-witness/record/witness.jsonl"
+	k lsattrfail && { echo "lsattr: Operation not supported While reading flags on x (a)" >&2; exit 1; }
+	k noattr && echo "--------------e------- /var/lib/choir-witness/record/witness.jsonl" || echo "-----a--------e------- /var/lib/choir-witness/record/witness.jsonl" ;;
+record) need "head -c"; need "stat -c %s"; need "/var/lib/choir-witness/record/witness.jsonl"
+	if [ -e "$W/world/switched" ]; then cat "$W/record"; k partial && printf '{"kind":"observ'; fi; true ;;
+sshd) need "sshd -T"; printf '%s\n' "authorizedkeysfile /var/lib/choir-witness/keys/operator" "kbdinteractiveauthentication no" "passwordauthentication no" "permitrootlogin prohibit-password" "strictmodes yes" ;;
 modes) echo "root 755,root 755,root 644," ;;
 ports) echo "22 " ;;
 failed) k failedunit && echo 1 || echo 0 ;;
 launchkeys) ssh-keygen -lf "$W/world/authkeys" | awk '{print $2}' ;;
-rmkey) grep -v " launch$" "$W/world/authkeys" >"$W/world/a.new"; mv "$W/world/a.new" "$W/world/authkeys" ;;
+rmkey) IFS= read -r FP; [ -n "$FP" ] || bad "no fingerprint on stdin"
+	case "$cmd" in *"$FP"*) bad "the fingerprint is in the command text" ;; esac
+	need "IFS= read -r FP"; need "/root/.ssh/authorized_keys"; need "ssh-keygen -lf"; need "mv "
+	: >"$W/world/a.new"
+	while IFS= read -r l; do fp=$(printf '%s\n' "$l" | ssh-keygen -lf - | awk '{print $2}'); [ "$fp" = "$FP" ] || printf '%s\n' "$l" >>"$W/world/a.new"; done <"$W/world/authkeys"
+	mv "$W/world/a.new" "$W/world/authkeys" ;;
 ec2fetch) echo absent ;;
-imds) k role && echo 200 || echo 404 ;;
 *) echo "fake ssh: unknown tag '$tag'" >&2; exit 99 ;;
 esac
 FAKE
@@ -422,9 +450,9 @@ FAKE
 
 	reset() { rm -rf "$W/world" "$W"/knob.* "$W/calls" "$W/rebuild-args"; mkdir -p "$W/world"; cat "$W/launchkey" "$W/opkeys" >"$W/world/authkeys"; }
 	run() { # extra args...; env for the child
-		out=$(env PATH="$B:$PATH" FW="$W" LAUNCHFP="$LFP" WITNESS_ADDR=203.0.113.9 WITNESS_JUMP=jumphost-x WITNESS_KEY="$W/opkey" \
+		out=$(env PATH="$B:$PATH" FW="$W" FADDR=203.0.113.9 LAUNCHFP="$LFP" WITNESS_ADDR=203.0.113.9 WITNESS_JUMP=jumphost-x WITNESS_KEY="$W/opkey" \
 			WITNESS_TARGETS="https://a.example/health https://b.example/health" WITNESS_OPERATOR_KEYS="$W/opkeys" \
-			WITNESS_LAUNCH_KEY_FP="$LFP" WITNESS_SRC="$S" WITNESS_POLL_MAX=2 WITNESS_POLL_SLEEP=0 \
+			WITNESS_LAUNCH_KEY_FP="${FPOVR:-$LFP}" WITNESS_SRC="$S" WITNESS_POLL_MAX=2 WITNESS_POLL_SLEEP=0 \
 			"$SELF" "$@" 2>&1); rc=$?
 	}
 	chk() { # name, condition result
@@ -476,8 +504,12 @@ FAKE
 	chk "T4 time not synchronised: refused at step 9" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 9')" = 1 ] && echo 1 || echo 0)"
 	reset; touch "$W/knob.op_broken"; run
 	chk "T4 operator login broken: refused at step 10" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 10')" = 1 ] && echo 1 || echo 0)"
-	reset; touch "$W/knob.role"; run
-	chk "T4 a reachable cloud role is a finding, not a refusal, and is not named" "$([ $rc = 0 ] && [ "$(has 'FINDING: instance credentials ARE reachable')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.lsattrfail"; run
+	chk "T4 lsattr fails: refused at step 8 (fails closed)" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 8')" = 1 ] && [ "$(has 'cannot read the record')" = 1 ] && echo 1 || echo 0)"
+	reset; touch "$W/knob.partial"; run
+	chk "T4 a partial last line in the record does not break the verify" "$([ $rc = 0 ] && echo 1 || echo 0)"
+	reset; run
+	chk "T4 no metadata-service or AWS call is made, and the manual step M0 is named" "$([ $rc = 0 ] && [ "$(has 'M0 the owner checks')" = 1 ] && ! grep -q imds "$W/calls" && echo 1 || echo 0)"
 	reset; touch "$W/knob.unreachable"; run
 	chk "T4 unreachable instance: refused at step 1, address redacted" "$([ $rc = 1 ] && [ "$(has 'STOPPED at step 1')" = 1 ] && [ "$(hasnt 203.0.113)" = 1 ] && echo 1 || echo 0)"
 
@@ -506,6 +538,10 @@ FAKE
 	chk "T6 step 11 refuses when an unknown key remains" "$([ $rc = 1 ] && [ "$(has 'neither an operator key')" = 1 ] && echo 1 || echo 0)"
 	reset; cp "$W/opkeys" "$W/world/authkeys"; run --only 11 --confirm-remove-launch-key
 	chk "T6 step 11 with only operator keys has nothing to remove" "$([ $rc = 0 ] && [ "$(has 'nothing to remove')" = 1 ] && echo 1 || echo 0)"
+	reset; FPOVR="SHA256:abc'; touch $W/pwned; '" run --only 11 --confirm-remove-launch-key
+	chk "T6 a fingerprint with a quote is refused before any remote command, nothing runs" "$([ $rc = 1 ] && [ "$(has 'base64 characters only')" = 1 ] && ! grep -q rmkey "$W/calls" && [ ! -e "$W/pwned" ] && grep -q launch "$W/world/authkeys" && echo 1 || echo 0)"
+	reset; FPOVR="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" run --only 11 --confirm-remove-launch-key
+	chk "T6 a well-formed fingerprint that is not the launch key's removes nothing" "$([ $rc = 1 ] && grep -q launch "$W/world/authkeys" && echo 1 || echo 0)"
 	reset; run --only 99
 	chk "T7 a bad --only list is usage (exit 2)" "$([ $rc = 2 ] && echo 1 || echo 0)"
 
