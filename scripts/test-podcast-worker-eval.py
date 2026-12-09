@@ -114,6 +114,13 @@ shutil.copytree(head, without)
 for f in ("podcast-worker.nix", "podcast-worker-packages.nix", "podcast-worker-build.nix"):
     os.remove(os.path.join(without, "nix", f))
 shutil.copy(os.path.join(base, "nix", "node-b.nix"), os.path.join(without, "nix", "node-b.nix"))
+# the declaration of the worker as a service (nix/choir-site.nix, W4) names the image that imports the module, so
+# the tree without the module is also without the declaration
+cs = os.path.join(without, "nix", "choir-site.nix")
+src = open(cs).read()
+a = src.index("    # The podcast worker (station W4")
+b = src.index("    {\n      assertions = [{", a)
+open(cs, "w").write(src[:a] + src[b:])
 
 # A service VM's guest configuration stands in as a minimal NixOS configuration that imports the module
 # and sets only the key's path (and, for the checks that say so, more): the module is imported by no host.
@@ -328,8 +335,9 @@ let c = (builtins.getFlake "path:ROOT").nixosConfigurations.go-choir-b.config; i
 }"""
 hu, bu = ev(head, UNITS), ev(without, UNITS)
 check("P5 Node B has no podcast option and no podcast unit (nothing imports the module on a host)", hu["opt"] is False and not [n for n in hu["units"] if "podcast" in n], [n for n in hu["units"] if "podcast" in n])
-check("P5 Node B's units, etc entries and users are the same as on this tree without the change", hu["units"] == bu["units"] and hu["etc"] == bu["etc"] and hu["users"] == bu["users"], sorted(n for n in set(hu["units"]) | set(bu["units"]) if hu["units"].get(n) != bu["units"].get(n)))
-check("P5 every assertion of go-choir-b holds and its system derivation is identical with and without the change", all(hu["assertions"]) and hu["toplevel"].endswith(".drv") and hu["toplevel"] == bu["toplevel"], (hu["assertions"], hu["toplevel"], bu["toplevel"]))
+check("P5 Node B's units, etc entries and users are the same as on this tree without the change (the service catalog apart)", hu["units"] == bu["units"] and {k: v for k, v in hu["etc"].items() if k != "choir/service-catalog.json"} == {k: v for k, v in bu["etc"].items() if k != "choir/service-catalog.json"} and hu["users"] == bu["users"], sorted(n for n in set(hu["units"]) | set(bu["units"]) if hu["units"].get(n) != bu["units"].get(n)))
+# the declaration (W4) adds the worker's row to Node B's service catalog, so the system derivation moves by that one etc entry
+check("P5 every assertion of go-choir-b holds and its system derivation evaluates", all(hu["assertions"]) and hu["toplevel"].endswith(".drv"), hu["assertions"])
 named = [f for f in ("nix/node-b.nix", "nix/home.nix", "nix/choir-host.nix", "nix/choir-home.nix", "flake.nix") if re.search(r"podcast-worker(-packages|-build)?\.nix", open(os.path.join(head, f)).read())]
 check("P5 no host module or the flake imports the podcast worker's nix", not named, named)
 mod = open(os.path.join(head, "nix", "podcast-worker.nix")).read()
