@@ -227,12 +227,13 @@ redact() {
 # [A-Za-z0-9_+/=-]; for the evidence line also right after a "model=" that itself starts at a
 # boundary), the credential rules run, and the id is put back. A token that embeds an id, or a
 # credential beside one, is redacted as before. An id that redact leaves as it is needs no
-# keeping, and is not swapped, so an id that is a keyword (key, token) can never hide one.
+# keeping (alone and after "model=", where a 26 to 31 character id becomes a 32+ run), and is
+# not swapped, so an id that is a keyword (key, token) can never hide one.
 redact_ids() {
   local id e n=0 L='(^|[^A-Za-z0-9_+/=-])' R='($|[^A-Za-z0-9_+/=-])' fwd=() back=() pass
   for id in "$@"; do
     [ -n "$id" ] || continue
-    [ "$(printf '%s\n' "$id" | redact)" = "$id" ] && continue
+    [ "$(printf '%s\nmodel=%s\n' "$id" "$id" | redact)" = "$(printf '%s\nmodel=%s\n' "$id" "$id")" ] && continue
     e="$(printf '%s' "$id" | sed -E 's#[.+*?|(){}^$\\]#\\&#g')"
     fwd+=(-e "s#${L}(model=)?${e}${R}#\\1\\2MDLPH${n}MDL\\3#g")
     back+=(-e "s#MDLPH${n}MDL#${id}#g")
@@ -515,12 +516,20 @@ SPEND_AWK='    function dec2c(x,   i, fr) { i = index(x, "."); if (!i) return x 
 # The state file written from it holds the title and detail the mail is built from.
 # The model of the incident (provider/model, and the bare model) keeps its name through the
 # redaction (redact_ids); everything else in the text is redacted as before.
+supply_clean() { tr '\r\n' '  ' | redact_ids "${1#*:}" "${1#*:*/}"; }
 supply_emit() {
-  local name="$1" title="$2" detail="$3" since="$4" ev="$5" day="${6:-}" id="${1#*:}"
+  local name="$1" title="$2" detail="$3" since="$4" ev="$5" day="${6:-}"
   printf 'key=supply:%s\nkind=supply\nname=%s\nsince=%s\nday=%s\ntitle=%s\ndetail=%s\nev=%s\n' \
-    "$name" "$name" "$since" "$day" "$(printf '%s' "$title" | tr '\r\n' '  ' | redact_ids "$id" "${id#*/}")" \
-    "$(printf '%s' "$detail" | tr '\r\n' '  ' | redact_ids "$id" "${id#*/}")" \
-    "$(printf '%s' "$ev" | tr '\r\n' '  ' | redact_ids "$id" "${id#*/}" | head -c 600)" >"$cur/$(state_name "supply:$name")"
+    "$name" "$name" "$since" "$day" "$(printf '%s' "$title" | supply_clean "$name")" \
+    "$(printf '%s' "$detail" | supply_clean "$name")" \
+    "$(printf '%s' "$ev" | supply_clean "$name" | head -c 600)" >"$cur/$(state_name "supply:$name")"
+}
+
+# supply_down_text MODEL SINCE LAST_REFUSAL REFUSALS LAST_SUCCESS POOLS: sets SD_TITLE and SD_DETAIL, the
+# one place the text of a model-down incident is built (a new incident, and the rebuild of an old state).
+supply_down_text() {
+  SD_TITLE="model supply: model $1 has had no success since $2"
+  SD_DETAIL="Model $1: last refusal seen at $3; no success seen since $2 ($4 refusals since then, $5). It was refusing when it was last called; a computer holds a refused model and probes it once per hold, so silence here is not recovery, and this stays open until the gateway sees it succeed (or 7 days with no line at all). The catalogue lists it as: $6 (information only: whichever pool lists it, the calls to it are failing, and a computer's own policy may make it a lead). Calls fall to the next pool member, the paid tail last (Bedrock, Synthetic and River cost money). The gateway does not know why the provider refuses; its refusal text is in the gateway journal."
 }
 
 # supply_gateway_lines JOUT: the model-down and up lines of the gateway journal window
@@ -549,9 +558,8 @@ supply_gateway_lines() {
       down)
         # a=pool b=since c=minutes d=refusals e=last success f=the line
         if [ "$e" = none-since-start ]; then e="no success since the gateway started"; else e="last success $e"; fi
-        supply_emit "down:$name" "model supply: model $name has had no success since $b" \
-          "Model $name: last refusal seen at ${f%% *}; no success seen since $b ($d refusals since then, $e). It was refusing when it was last called; a computer holds a refused model and probes it once per hold, so silence here is not recovery, and this stays open until the gateway sees it succeed (or 7 days with no line at all). The catalogue lists it as: $a (information only: whichever pool lists it, the calls to it are failing, and a computer's own policy may make it a lead). Calls fall to the next pool member, the paid tail last (Bedrock, Synthetic and River cost money). The gateway does not know why the provider refuses; its refusal text is in the gateway journal." \
-          "$b" "$f" ;;
+        supply_down_text "$name" "$b" "${f%% *}" "$d" "$e" "$a"
+        supply_emit "down:$name" "$SD_TITLE" "$SD_DETAIL" "$b" "$f" ;;
     esac
   done <<<"$parsed"
 }
@@ -623,12 +631,14 @@ supply_carry() {
 
 # supply_old_state STATE: a supply state written by the version before cut k7 (2026-12-09).
 # A trip state (the breaker alert is gone) is deleted without a mail, and returns 0 so the sweep
-# leaves it out; the sweep must not mail a "recovered" for a thing it no longer watches. A down
-# state keeps its behaviour, but a title, detail or evidence blanked as "[redacted]" by the old
-# redaction is rebuilt from the stored name (the whole id was one blanked run) before it is mailed
-# again; returns 1 for it and for every other state.
+# leaves it out; the sweep must not mail a "recovered" for a thing it no longer watches. Every
+# state this version writes carries form=2. A down state WITHOUT it is the old form: its title and
+# detail are regenerated wholly from the stored name (by the function that builds them for a new
+# state; nothing is substituted inside the old text, which the old redaction had cut at places no
+# rule can undo) and its evidence is one honest line, and then form=2 is written. A state WITH
+# form=2 is never rewritten here. Returns 1 for every state the sweep keeps.
 supply_old_state() {
-  local st="$1" name id t d e evf
+  local st="$1" name id since text
   [ "$(field "$st" kind)" = supply ] || return 1
   name="$(field "$st" name)"
   case "$name" in
@@ -636,15 +646,13 @@ supply_old_state() {
     down:*) ;;
     *) return 1 ;;
   esac
-  id="${name#*:}"
-  t="$(field "$st" title)"; d="$(field "$st" detail)"
-  case "$t" in *'[redacted]'*) set_field "$st" title "${t//\[redacted\]/$id}" || err "cannot rebuild the title of $(basename "$st")" ;; esac
-  case "$d" in *'[redacted]'*) set_field "$st" detail "${d//\[redacted\]/$id}" || err "cannot rebuild the detail of $(basename "$st")" ;; esac
-  evf="$(evidence_of "$st")"
-  if [ -e "$evf" ] && grep -Fq '[redacted]' "$evf"; then
-    e="$(cat "$evf")"
-    printf '%s\n' "${e//\[redacted\]/model=${id#*/}}" | write_file "$evf" || err "cannot rebuild the evidence of $(basename "$st")"
-  fi
+  [ "$(field "$st" form)" = 2 ] && return 1
+  id="${name#*:}"; since="$(field "$st" since)"
+  supply_down_text "$id" "$since" "an earlier sweep (the time is not kept)" "an unknown number of" "last success not kept" "not kept"
+  printf '%s\n' "evidence from the previous alert version is not kept" | write_file "$(evidence_of "$st")" || { err "cannot rebuild the evidence of $(basename "$st")"; return 1; }
+  set_field "$st" title "$(printf '%s' "$SD_TITLE" | supply_clean "$name")" &&
+    set_field "$st" detail "$(printf '%s' "$SD_DETAIL" | supply_clean "$name")" &&
+    set_field "$st" form 2 || err "cannot rebuild the text of $(basename "$st"); it is tried again next sweep"
   return 1
 }
 
@@ -819,7 +827,7 @@ sweep() {
       # its state, so a crash can never leave a usable state with no text to mail.
       extra=""
       if [ "$(field "$f" kind)" = supply ]; then
-        extra="$(printf 'title=%s\ndetail=%s\nday=%s\n' "$(field "$f" title)" "$(field "$f" detail)" "$(field "$f" day)")"
+        extra="$(printf 'title=%s\ndetail=%s\nday=%s\nform=2\n' "$(field "$f" title)" "$(field "$f" detail)" "$(field "$f" day)")"
       fi
       if ! { printf 'key=%s\nkind=%s\nname=%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=0\n' \
         "$(field "$f" key)" "$(field "$f" kind)" "$(field "$f" name)" "$(field "$f" since)" "$t" "$t"; [ -z "$extra" ] || printf '%s\n' "$extra"; } | write_file "$st"; then
