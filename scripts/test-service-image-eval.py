@@ -320,7 +320,7 @@ in {
   workload = c.choirService.workloadUnit; secrets = c.choirService.secrets;
   threads = c.choirPodcastWorker.threads; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
   uids = map (n: c.users.users.${n}.uid) [ "go-choir-podcast-worker" "go-choir-podcast-decode" "go-choir-podcast-models" ];
-  sourceDirs = ((builtins.head c.nixpkgs.overlays) { } { }).choirPodcastWorkerSourceDirs;
+  sourceDirs = c.system.build.podcastWorkerSourceDirs;
   health = c.systemd.services.choir-service-health.environment;
 }
 '''
