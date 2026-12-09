@@ -114,7 +114,7 @@ assert_output module-files-build-the-home-relay $'go.mod\ngo.sum\n' \
 assert_output nix-workflow-wiring $'.github/workflows/ci.yml\n' \
   'guest_unit=true'
 
-assert_output nix-docs-and-dev-scripts-do-not-select-it $'docs/problems/x.md\nscripts/land\nskills/throughline/SKILL.md\n' \
+assert_output nix-docs-and-dev-scripts-do-not-select-it $'docs/problems/x.md\nscripts/land-timings\nskills/throughline/SKILL.md\n' \
   'docs_only=true' 'guest_unit=false'
 
 # The phone app's shared code (mobile/AutoradioLab: Exact contracts and TypeScript, with its own `bun test`) has a lane of its own: it must run when that code, the
@@ -150,7 +150,7 @@ assert_output skills-text-only $'skills/throughline/SKILL.md\nskills/throughline
 assert_output skills-go-file $'skills/throughline/check/main.go\n' \
   'docs_only=false' 'go=true' 'flakehub=true'
 
-assert_output dev-scripts-only $'scripts/land\nscripts/system_briefing.py\nscripts/probes/x.sh\nscripts/prove-autoradio-turns\n' \
+assert_output dev-scripts-only $'scripts/land-timings\nscripts/system_briefing.py\nscripts/probes/x.sh\nscripts/prove-autoradio-turns\n' \
   'docs_only=true' 'non_docs=false' 'go=false' 'flakehub=false'
 
 # The program that decides which CI jobs a run must have run is CI tooling: the plan job's tests run for it.
@@ -164,7 +164,7 @@ assert_output go-run-script $'scripts/spend-report\n' \
 assert_output mixed-skill-and-code $'skills/throughline/SKILL.md\ninternal/auth/service.go\n' \
   'docs_only=false' 'go=true' 'sbom=true' 'flakehub=true'
 
-assert_output mixed-script-and-docs $'scripts/land\ndocs/x.md\n' \
+assert_output mixed-script-and-docs $'scripts/land-timings\ndocs/x.md\n' \
   'docs_only=true'
 
 assert_output ci-gate-script $'scripts/check-guest-security-epoch\n' \

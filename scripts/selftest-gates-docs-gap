@@ -24,7 +24,7 @@ G() { git -c user.name=t -c user.email=t@example.com "$@"; }
 # a repo whose origin/main is a local ref: main has the classifier; the lane branches from it
 mk() { # mk <name>: repo at $T/<name> on branch lane at the base commit, main = base
   local d=$T/$1; mkdir -p "$d/.github/scripts" "$d/docs" "$d/internal"; cd "$d" || exit 2
-  G init -q -b main . ; cp "$root/.github/scripts/ci-docs-like-paths" .github/scripts/
+  { G init -q -b main . 2>/dev/null || { G init -q . && G checkout -q -b main; }; }; cp "$root/.github/scripts/ci-docs-like-paths" .github/scripts/
   echo a >docs/a.md; echo a >internal/x.go; echo a >README.md
   G add -A; G commit -qm base
   G update-ref refs/remotes/origin/main HEAD
@@ -35,8 +35,6 @@ adv() { # adv <path> : a commit on origin/main touching <path>
   G update-ref refs/remotes/origin/main HEAD; G checkout -q lane
 }
 lane() { echo "$RANDOM" >>"$1"; G add -A; G commit -qm "lane $1"; }
-run() { # run the helper in the current repo: prints its stdout, then the status
-  local out; out=$(GATES_SOURCE_ONLY=1 bash -c ". '$root/scripts/gates'; gates_docs_only_gap" 2>&1); echo "$out"; }
 verdict() { local out rc; out=$(GATES_SOURCE_ONLY=1 bash -c ". '$root/scripts/gates' >/dev/null 2>&1; gates_docs_only_gap" 2>&1); rc=$?; echo "$rc|$out"; }
 
 mk a; adv docs/new.md; adv skills/s.md; lane internal/x.go
@@ -76,6 +74,36 @@ v=$(verdict); expect "f2 one commit with a docs and a code path: refused" 1 "${v
 
 mk g; adv internal/y.go; echo 'is_docs_like_path() { return 0; }' >.github/scripts/ci-docs-like-paths; G add -A; G commit -qm loosen
 v=$(verdict); expect "g a lane that loosens its own classifier: refused" 1 "${v%%|*}"
+
+# --- review round 2: fail-closed cases (each seen failing before its fix)
+# h: a lane of thousands of paths that touches a gap path (the old pipe to grep -q died of SIGPIPE under pipefail)
+mk h; adv docs/a.md; mkdir -p internal/many; for i in $(seq 1 6000); do echo $i >internal/many/file-with-a-long-name-$i.go; done
+echo z >>docs/a.md; G add -A; G commit -qm big
+v=$(verdict); expect "h a lane of 6000 paths that touches a gap path: refused" 1 "${v%%|*}"
+# h2: the same lane without the overlap is accepted (the large lane alone is not a refusal)
+mk h2; adv docs/new.md; mkdir -p internal/many; for i in $(seq 1 6000); do echo $i >internal/many/file-with-a-long-name-$i.go; done
+G add -A; G commit -qm big; v=$(verdict); expect "h2 a lane of 6000 paths, no overlap: accepted" 0 "${v%%|*}"
+# i: a path the lane touched and then reverted is still one its commits touch
+mk i; adv docs/a.md; echo t >>docs/a.md; G add -A; G commit -qm touch; G revert --no-edit HEAD >/dev/null
+v=$(verdict); expect "i a lane that touched a gap path and reverted it: refused" 1 "${v%%|*}"
+# j: a classifier that ends the subshell with status 0 before it classifies anything
+for body in 'exit 0' 'is_docs_like_path() { return 0; }; exit 0' 'exec true'; do
+  n=$((${n:-0}+1)); mk j$n; adv docs/new.md; lane internal/x.go
+  G checkout -q --detach origin/main; echo "$body" >.github/scripts/ci-docs-like-paths; echo c >internal/code.go
+  G add -A; G commit -qm evil; G update-ref refs/remotes/origin/main HEAD; G checkout -q lane
+  v=$(verdict); expect "j$n a classifier that runs '$body': refused" 1 "${v%%|*}"
+done
+# k: the files the gate itself sources or runs are not docs-like (the lane's classifier, which the next main will hold)
+. "$root/.github/scripts/ci-docs-like-paths"
+for f in land-timing.sh gates-self-certifying.txt lane-run-green land-stage.sh land land-queue; do
+  if is_docs_like_path "scripts/$f"; then bad "k scripts/$f is read by the gate and must not be docs-like"; else ok "k scripts/$f is not docs-like"; fi
+done
+# k2: and so is anything scripts/gates names, whatever the spelling
+for f in $(grep -o 'scripts/[A-Za-z0-9_./-]*' "$root/scripts/gates" | sort -u); do
+  [ -f "$root/$f" ] && is_docs_like_path "$f" && bad "k2 $f is named by scripts/gates and is docs-like"
+done; ok "k2 every existing script scripts/gates names was checked"
+# l: the call site: ancestor test, then the helper, then the refusal
+grep -q 'merge-base --is-ancestor origin/main HEAD 2>/dev/null || gates_docs_only_gap || gates_refuse' "$root/scripts/gates" && ok "l the call site is ancestor || helper || refuse" || bad "l the call site"
 
 echo "gates-docs-gap: $pass passed, $failn failed"
 [ "$failn" = 0 ]

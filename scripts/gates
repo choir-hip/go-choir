@@ -9,8 +9,8 @@
 #   scripts/gates               every check
 #   scripts/gates --ci          what CI's "Landing Gates" job runs on a lane push, on the Linux runner: every check
 #                               except the local-only ones (below). It REFUSES (exit 1) unless a full fetch of
-#                               origin main succeeds and HEAD contains origin/main, so its range is origin/main..HEAD,
-#                               exactly the range of a local run.
+#                               origin main succeeds and HEAD contains origin/main (or origin/main is ahead only by docs-like commits that touch no
+#                               path the lane touches: gates_docs_only_gap), so its range is origin/main..HEAD.
 #   scripts/gates --nix         what CI's "Nix Evaluation Gates" job runs on a lane push, on the Linux runner with nix:
 #                               only the checks tagged `nix` (the nix evaluation checks). Like --ci it REFUSES unless a full
 #                               fetch of origin main succeeds and HEAD contains it (test-state-paths-eval.py diffs against
@@ -270,20 +270,30 @@ gates_self_certifying() { # 0 when the path matches a pattern of gates-self-cert
 # one the lane touches. Prints one line and returns 0 then; returns 1 on anything else (a git error, or a classifier that
 # is missing or does not source, included) and the caller refuses as it always did.
 gates_docs_only_gap() {
-  local mb cls n gap lane
+  local mb cls n gap lane lf sentinel out
   mb=$(git merge-base HEAD origin/main 2>/dev/null) && [ -n "$mb" ] || return 1
   cls=$(git show origin/main:.github/scripts/ci-docs-like-paths 2>/dev/null) && [ -n "$cls" ] || return 1
   n=$(git rev-list --count "$mb..origin/main" 2>/dev/null) && [ "${n:-0}" -gt 0 ] || return 1
   gap=$(git -c core.quotepath=off log -m --no-renames --format= --name-only "$mb..origin/main" 2>/dev/null) || return 1
-  lane=$(git -c core.quotepath=off diff --name-only --no-renames "$mb" HEAD 2>/dev/null) || return 1
-  # a subshell, so the sourced classifier leaks nothing; a path it refuses, or one the lane touches, fails the gap
-  ( . <(printf '%s\n' "$cls") 2>/dev/null && command -v is_docs_like_path >/dev/null 2>&1 || exit 1
+  # "touches" is every path any of the lane's commits touches, not only the net diff (a touched and reverted path counts)
+  lane=$(git -c core.quotepath=off log -m --no-renames --format= --name-only "$mb..HEAD" 2>/dev/null) || return 1
+  lane=$lane$'\n'$(git -c core.quotepath=off diff --name-only --no-renames "$mb" HEAD 2>/dev/null) || return 1
+  lf=$(mktemp "${TMPDIR:-/tmp}/gates-lane.XXXXXX") || return 1
+  printf '%s\n' "$lane" >"$lf" || { rm -f "$lf"; return 1; }
+  sentinel="gap-checked-$$-$RANDOM$RANDOM"
+  # A subshell, so the sourced classifier leaks nothing. Acceptance needs positive proof that the loop ran to its end: the
+  # sentinel, printed only after it, is the whole of the subshell's output (the classifier's own output is discarded, and
+  # an exit or exec inside it never reaches the sentinel). A path the classifier refuses, or one the lane touches (grep
+  # status 0), or any grep status but 1, fails the gap.
+  out=$( . <(printf '%s\n' "$cls") >/dev/null 2>&1 && command -v is_docs_like_path >/dev/null 2>&1 || exit 1
     while IFS= read -r p; do
       [ -n "$p" ] || continue
       is_docs_like_path "$p" || exit 1
-      printf '%s\n' "$lane" | grep -Fxq -- "$p" && exit 1
+      grep -Fxq -- "$p" "$lf"; [ $? -eq 1 ] || exit 1
     done <<<"$gap"
-    exit 0 ) || return 1
+    printf '%s' "$sentinel" )
+  rm -f "$lf"
+  [ "$out" = "$sentinel" ] || return 1
   echo "gates: origin/main is $n commit(s) ahead of the base $(git rev-parse --short=10 "$mb") (origin/main $(git rev-parse --short=10 origin/main)): docs-only, no path the lane touches; not a reason to rebase"
 }
 gates_setup() {

@@ -76,6 +76,10 @@ ci_deploy_script_path() {
     # (CI's step comment names it) and the exemption file: a change to either
     # changes what a CI step checks. scripts/land stays a developer script.
     scripts/gates|scripts/gates-ci-exemptions.txt) return 0 ;;
+    # Read by scripts/gates itself, through $gates_dir (the reviewer of gates-docs-gap found them docs-like): sourced at
+    # startup (land-timing.sh), the self-certification list, the lane-run authority, and the lander that stages the gates.
+    scripts/land-timing.sh|scripts/gates-self-certifying.txt|scripts/lane-run-green) return 0 ;;
+    scripts/land|scripts/land-queue|scripts/land-stage.sh) return 0 ;;
     # Run by scripts/test-status-scripts.sh, which scripts/gates runs.
     scripts/status-hourly|scripts/status-paper-usage|scripts/status-storage) return 0 ;;
     # Run (--selftest, through scripts/selftest-service-vm-proof) by scripts/gates, with fixtures under scripts/fixtures/service-vm-proof.
