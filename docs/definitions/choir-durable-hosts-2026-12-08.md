@@ -288,6 +288,15 @@ stations:
       - D1
     carrier: none yet (waits for P1 and design revision 7)
     status: pending
+  - id: E2
+    name: service VMs as the elastic class under users' computers
+    scope: 'Owner direction of 2026-12-09 (not the highest priority; it displaces none of P1, the tstt worker, the site lanes or the runner): service VMs (the podcast worker, the builder, later others on a general compute platform that will gain nodes and become more homogeneous) use what users'' computers leave idle and give it back. Users'' computers keep priority and their latency. Today each site has a fixed service budget of 4096 MiB (the serviceBudget default of nix/choir-site.nix, set at station S4, 393ab35b6 of 2026-12-06, from the build plan''s review finding 2, "a static per-site budget": a judgement, not a measurement), charged only by service VMs (memory plus 64 MiB of VMM overhead; the probe 320 and the worker 3136 today), plus a MemAvailable floor of 4096 MiB at each start. docs/design/resource-fabric-2026-10-31.md section 3.2 already says leaves burst on the host with CPU oversubscribed and admission per owner; it does not cover service VMs. CPU and memory are separate problems. CPU can be lent today by weight: more vCPUs at a low CPUWeight and IOWeight on the service VM''s unit, the weights question 6 found missing on home''s nix daemon and corpusd. Memory cannot be lent without a balloon, a resize or a restart. The smallest honest step: the host publishes a grant (the worker''s job count, from the host''s measured idle), the worker reads it between episodes and runs that many jobs; the VM is sized for the largest grant, and memory is taken back by pausing jobs when the grant falls, not by shrinking the VM. What must be measured first: how idle each host is by hour (CPU, MemAvailable, and the computers active; today''s reads show three of six computers active in a day), so the grant follows a real curve and not a guess'
+    class: orange (host scheduling and service admission); red where it touches vmctl admission
+    review: two seats when built
+    depends_on:
+      - S1
+    carrier: none yet (named and scoped, not started)
+    status: pending
   - id: W-DNS
     name: the witness flips the public name on a valid epoch record
     scope: 'the witness flips choir.news to the server that holds a valid signed epoch record, verifying with the public key; it holds no signing key and no data. It holds a Cloudflare credential scoped to that one record, read at run time from a file on the witness, never in the repository. Built after the witness is installed and live. Owner, D4: "Install and build auto-DNS now"'
