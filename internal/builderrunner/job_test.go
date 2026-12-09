@@ -138,6 +138,8 @@ func TestCommandEnvIsBuiltNotInherited(t *testing.T) {
 	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/builder-runner.service")
 	t.Setenv("GOFLAGS", "-mod=vendor")
 	t.Setenv("PATH", "/unit/bin")
+	t.Setenv("SSL_CERT_FILE", "/unit/ca.crt")
+	t.Setenv("NIX_CONFIG", "experimental-features = nix-command")
 	env := CommandEnv("/ws")
 	joined := strings.Join(env, "\n")
 	for _, banned := range []string{"must-not-leak", "BUILDER_KEY", "CREDENTIALS_DIRECTORY", "-mod=vendor", "builder-runner.service"} {
@@ -145,7 +147,7 @@ func TestCommandEnvIsBuiltNotInherited(t *testing.T) {
 			t.Errorf("the job's environment carries %q:\n%s", banned, joined) // J-3
 		}
 	}
-	for _, want := range []string{"PATH=/unit/bin", "HOME=/ws/home", "TMPDIR=/ws/tmp", "GOCACHE=/ws/gocache", "GOMODCACHE=/ws/gomod", "GOTOOLCHAIN=local", "GATES_JOBS=4", "CGO_ENABLED=0"} {
+	for _, want := range []string{"PATH=/unit/bin", "HOME=/ws/home", "TMPDIR=/ws/tmp", "GOCACHE=/ws/gocache", "GOMODCACHE=/ws/gomod", "GOTOOLCHAIN=local", "GATES_JOBS=4", "CGO_ENABLED=0", "SSL_CERT_FILE=/unit/ca.crt", "NIX_CONFIG=experimental-features = nix-command"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("job environment lacks %q:\n%s", want, joined)
 		}

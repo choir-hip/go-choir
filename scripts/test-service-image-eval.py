@@ -76,7 +76,7 @@
 #       B-5 the writable nix store: an overlay on /nix/store over the read-only one with its upper layer on
 #           the data disk (mounted in the initrd), the nix daemon on, root the only trusted user, the sandbox on
 #       B-6 the job's PATH has Go, git, nix and PostgreSQL 17
-#       B-7 the declaration renders 4 vCPU, 8192 MiB, 96 GiB, reach {dns, 443}, the one secret, and a budget
+#       B-7 the declaration (nix/choir-site.nix, beside the probe's) renders 4 vCPU, 8192 MiB, 96 GiB, reach {dns, 443}, the one secret, and a budget
 #           that holds the builder, the worker at its ceiling and the probe, with the floors unchanged
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
@@ -251,7 +251,9 @@ def ev2(root, expr): return json.loads(nix("eval", "--impure", "--json", "--expr
 hh = ev2(head, TREE)
 
 # --- the module under test, in one expression -------------------------------------------
-MODS = '{ choirSite.services.probe = { site = "node-a"; }; }'
+# the module's mechanics are tested on the probe alone: the site's own declarations (the builder's, in
+# nix/choir-site.nix) are forced out of these evaluations; the checks about HEAD's own declarations say so
+MODS = '({ lib, ... }: { choirSite.services = lib.mkForce { probe = { site = "node-a"; }; }; })'
 # a host that is not home: home's own module defines none of the ring values then, so they are given
 SITE = '{ choirSite.isHome = lib.mkForce false; choirSite.siteId = lib.mkForce "node-a"; choirSite.snapshotReleaseRetain = false; choirSite.guestLayeredComputers = [ ]; choirSite.guestToolProfile = "x"; choirSite.jailerOnly = "class:test"; choirSite.vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; }'
 FACTS = r'''
@@ -297,6 +299,7 @@ in {
   headCeiling = headSite.config.environment.etc."choir/service-ceiling.json".text;
   headHomeEnv = f.nixosConfigurations.go-choir-b.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
   headSiteEnv = headSite.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+  builderId = im.builder.id;
   hostNixpkgs = lib.version;
   hostPkgsPath = toString f.inputs.nixpkgs.outPath;
 }
@@ -559,8 +562,8 @@ check("B-2 the runner is not root, loads the one key by LoadCredential, and the 
       bc["runUser"] == "builder" and bc["runCred"] == "builder-api-key:/run/choir-secrets/builder-api-key" and "--api-key-file %d/builder-api-key" in bc["runStart"]
       and bc["runStart"].count("choir-secrets") == 0 and bc["runNoNewPrivs"] is True and bc["runEnvFile"] is None, (bc["runUser"], bc["runCred"], bc["runStart"]))
 j = bc["jobCfg"]
-check("B-3 the job unit is the fixed user `job`, bound to the runner unit, with a private /tmp and /dev, a strict system, no new privileges and a full cgroup kill",
-      j.get("User") == "job" and "DynamicUser" not in j and bc["jobBinds"] == ["go-choir-builder-runner.service"] and bc["jobUid"] != bc["runUid"] and j.get("PrivateTmp") is True and j.get("PrivateDevices") is True and j.get("ProtectSystem") == "strict" and j.get("ProtectHome") is True
+check("B-3 the job unit is the fixed user `job`, bound to the runner unit, with /tmp on its workspace and a private /dev, a strict system, no new privileges and a full cgroup kill",
+      j.get("User") == "job" and "DynamicUser" not in j and bc["jobBinds"] == ["go-choir-builder-runner.service"] and bc["jobUid"] != bc["runUid"] and sorted(j.get("BindPaths", [])) == ["/var/lib/builder-work/%i/tmp:/tmp", "/var/lib/builder-work/%i/tmp:/var/tmp"] and "PrivateTmp" not in j and j.get("PrivateDevices") is True and j.get("ProtectSystem") == "strict" and j.get("ProtectHome") is True
       and j.get("NoNewPrivileges") is True and j.get("KillMode") == "control-group" and j.get("SendSIGKILL") is True, j)
 check("B-3 the job's only credential is its spec, the workspace image is made by a privileged ExecStartPre and removed by a privileged ExecStopPost, and the key's drive and the runner's state are hidden",
       j.get("LoadCredential") == "spec:/var/lib/builder-runner/jobs/%i/spec.json" and str(j.get("ExecStopPost", "")).startswith("+") and str(j.get("ExecStartPre", "")).startswith("+") and "/run/choir-secrets" in j.get("InaccessiblePaths", [])
@@ -583,7 +586,7 @@ pp = bc["jobPath"]
 check("B-6 the job's PATH carries Go, git, nix and PostgreSQL 17", all(re.search(x, pp) for x in (r"-go-1\.", r"-git-\d", r"-nix-\d", r"-postgresql-17\.")), pp)
 check("B-6 the source set is exactly internal/builderrunner (the package imports only the standard library, a Go test checks it)", bc["sourceDirs"] == ["internal/builderrunner"], bc["sourceDirs"])
 
-DECL = '{ imports = [ (f.outPath + "/nix/services/declarations/builder.nix") ]; }'
+DECL = '{ }'  # the declaration is in nix/choir-site.nix itself, beside the probe's
 BFACTS = r'''
 let
   site = f.nixosConfigurations.go-choir-b.extendModules { modules = [ DECL SITE ]; };
@@ -604,7 +607,7 @@ check("B-7 the catalog row says the same and carries no secret", (row["vcpu"], r
 bud = ceil["budget"]
 need_mem = (8192 + 64) + (4096 + 64) + (256 + 64)
 check("B-7 the budget holds the builder, the worker at its ceiling and the probe, with the floors unchanged", bud["mem_mib"] >= need_mem and bud["disk_gib"] >= 96 + 8 + 1 and bud["min_free_mem_mib"] == 4096 and bud["min_free_disk_gib"] == 20, (bud, need_mem))
-check("B-7 the declaration passes every assertion of a site", bf["failed"] == [], bf["failed"])
+check("B-7 the site passes every assertion with the builder declared in nix/choir-site.nix", bf["failed"] == [], bf["failed"])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:

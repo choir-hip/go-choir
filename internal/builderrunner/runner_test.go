@@ -511,3 +511,71 @@ func TestNothingIsClaimedWhileAUnitIsLiveOrTheDiskIsTooFull(t *testing.T) {
 		t.Fatalf("room for image plus reserve: ran %v err %v claims %d", ran, err, claims(api))
 	}
 }
+
+func TestParseUnitListKeepsOnlyActiveUnits(t *testing.T) {
+	id1, id2, id3 := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	out := "builder-job@" + id1 + ".service loaded active running Builder job\n" +
+		"builder-job@" + id2 + ".service loaded failed failed Builder job\n" +
+		"builder-job@" + id3 + ".service loaded activating start Builder job\n"
+	ids, err := parseUnitList(out)
+	if err != nil || len(ids) != 2 || ids[0] != id1 || ids[1] != id3 {
+		t.Fatalf("ids = %v, %v", ids, err) // N-3: a failed leftover does not hold the queue
+	}
+	for _, bad := range []string{"builder-job@x.service loaded active running\n", "other.service loaded active running\n", "builder-job@" + id1 + ".service loaded wedged running\n"} {
+		if _, err := parseUnitList(bad); err == nil {
+			t.Errorf("%q was read as a list", bad)
+		}
+	}
+	if ids, err := parseUnitList(""); err != nil || len(ids) != 0 {
+		t.Errorf("empty list = %v, %v", ids, err)
+	}
+}
+
+func TestAdmissionCollectsGarbageBetweenTheFloors(t *testing.T) {
+	// free space between a collection floor (20 GiB) and an image plus the reserve (60 GiB): the runner
+	// collects instead of wedging
+	r, api, _ := rig(t)
+	free := uint64(30 << 30)
+	r.FreeBytes = func() (uint64, error) { return free, nil }
+	gcs := 0
+	r.GC = func(ctx context.Context) error { gcs++; free = 70 << 30; return nil }
+	if ran, err := r.RunOne(ctx5(t)); !ran || err != nil || gcs != 1 {
+		t.Fatalf("collect then claim: ran %v err %v gcs %d", ran, err, gcs)
+	}
+	// a collection that does not free enough claims nothing
+	r2, api2, _ := rig(t)
+	free2 := uint64(30 << 30)
+	r2.FreeBytes = func() (uint64, error) { return free2, nil }
+	r2.GC = func(ctx context.Context) error { return nil }
+	if ran, _ := r2.RunOne(ctx5(t)); ran {
+		t.Fatal("claimed with the disk still short")
+	}
+	for _, e := range func() []string { ev, _ := api2.snapshot(); return ev }() {
+		if e == "claim" {
+			t.Fatal("the queue was touched")
+		}
+	}
+	_ = api
+}
+
+func TestBoundedLogKeepsHeadAndTailAndSaysWhatWasCut(t *testing.T) {
+	var out strings.Builder
+	b := &BoundedLog{W: &out, Head: 4, Tail: 6}
+	b.Write([]byte("HEAD"))
+	b.Write([]byte("0123456789"))
+	b.Write([]byte("ABCDEF"))
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.HasPrefix(got, "HEAD") || !strings.HasSuffix(got, "ABCDEF") || !strings.Contains(got, "10 bytes of the log were cut here; the last 6 bytes follow") || strings.Contains(got, "0123456789") {
+		t.Fatalf("log = %q", got) // N2
+	}
+	var small strings.Builder
+	s := &BoundedLog{W: &small, Head: 4, Tail: 6}
+	s.Write([]byte("abcdefgh"))
+	s.Close()
+	if small.String() != "abcdefgh" {
+		t.Fatalf("an uncut log changed: %q", small.String())
+	}
+}

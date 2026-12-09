@@ -1,1 +1,1 @@
-{"budget":{"disk_gib":64,"mem_mib":4096,"min_free_disk_gib":20,"min_free_mem_mib":4096},"schema":1,"services":{"probe":{"image":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","max_disk_gib":1,"max_mem_mib":256,"max_vcpu":1}}}
+{"budget":{"disk_gib":128,"mem_mib":14336,"min_free_disk_gib":20,"min_free_mem_mib":4096},"schema":1,"services":{"probe":{"image":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","max_disk_gib":1,"max_mem_mib":256,"max_vcpu":1}}}

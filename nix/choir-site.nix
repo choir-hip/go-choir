@@ -273,8 +273,12 @@ in
       });
     };
     serviceBudget = {
-      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 4096; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
-      diskGiB = lib.mkOption { type = lib.types.ints.positive; default = 64; description = "The sum of the virtual data disks."; };
+      # 14336 MiB and 128 GiB hold the builder (8192 + 64 MiB VMM overhead, 96 GiB), the podcast worker
+      # at its ceiling (4096 + 64 MiB, 8 GiB) and the probe (256 + 64 MiB, 1 GiB): 12736 MiB and 105 GiB,
+      # with slack. They are defaults, not per-declaration values, so a second declaration (the worker's)
+      # cannot conflict with this one. The start floors below still refuse a start that would cross them.
+      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 14336; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
+      diskGiB = lib.mkOption { type = lib.types.ints.positive; default = 128; description = "The sum of the virtual data disks."; };
       minFreeDiskGiB = lib.mkOption { type = lib.types.ints.unsigned; default = 20; description = "Free space the state filesystem keeps after a start."; };
       minFreeMemMiB = lib.mkOption { type = lib.types.ints.unsigned; default = 4096; description = "MemAvailable kept after a start."; };
     };
@@ -407,6 +411,22 @@ in
         maxDiskGiB = 8;
         reach = { dns = true; publicTcp = [ 80 443 ]; };
         secrets = [ "podcast-api-key" ];
+      };
+    }
+    # The builder (station BV3, docs/design/builder-service-vm-2026-12-08.md section 5; image
+    # nix/services/builder.nix): 4 vCPU, 8 GiB, a 96 GiB data disk, the reach {dns, 443} and one
+    # secret NAME (the service:builder key, which the site puts on the secrets disk; never a value).
+    # Declared here, beside the probe, so one declaration renders home's catalog row and node-a's
+    # ceiling and image. The budget below holds it, the podcast worker at its ceiling and the probe.
+    # Rollback: remove this declaration and deploy; revoke the key.
+    {
+      choirSite.services.builder = {
+        site = "node-a";
+        vcpu = 4;
+        memMiB = 8192;
+        diskGiB = 96;
+        reach = { dns = true; publicTcp = [ 443 ]; };
+        secrets = [ "builder-api-key" ];
       };
     }
     {

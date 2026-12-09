@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -23,7 +24,10 @@ import (
 // commit itself, from the public repository, and runs the requested command.
 
 // ExitSetupFailed is the status of `builder-runner job` when the checkout could
-// not be made: the command never ran.
+// not be made: the command never ran. The reason is the first line of the log. The exit codes
+// the result can carry: the command's own status; 128 plus the signal that ended it; 124 the
+// deadline; 125 this; and -1, posted by the runner alone, for a job it could not start or had to
+// stop (a cancel, its own deadline, an unreadable or signalled unit), with the reason in the log.
 const ExitSetupFailed = 125
 
 // ExitTimedOut is the status when the deadline killed the command (the
@@ -124,7 +128,7 @@ func GitEnv(home string) []string {
 // workspace for HOME, TMPDIR and the Go caches (a job builds cold), and the
 // builder's fixed settings. Nothing is inherited.
 func CommandEnv(ws string) []string {
-	return []string{
+	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + filepath.Join(ws, "home"),
 		"TMPDIR=" + filepath.Join(ws, "tmp"),
@@ -137,6 +141,79 @@ func CommandEnv(ws string) []string {
 		"GATES_JOBS=4",
 		"LANG=C.UTF-8",
 	}
+	// the unit's own CA bundle and nix settings, by name, and nothing else of its environment
+	for _, k := range []string{"SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "NIX_CONFIG"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+// Log bounds: the job's output goes to a file on the data disk, so it is bounded there. The first
+// LogHeadBytes pass through; after that only the last LogTailBytes are kept, and Close writes them
+// after a line that says how much was cut. The runner posts at most 64 MiB, so the file never
+// exceeds LogHeadBytes + LogTailBytes + one line.
+const (
+	LogHeadBytes = 16 << 20
+	LogTailBytes = 47 << 20
+)
+
+// BoundedLog is an io.Writer over w with the head and tail bounds above (set per instance for tests).
+type BoundedLog struct {
+	W          io.Writer
+	Head, Tail int
+	written    int
+	ring       []byte
+	pos        int // next write in ring once full
+	full       bool
+	dropped    int64
+	mu         sync.Mutex
+}
+
+func (b *BoundedLog) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(p)
+	if b.written < b.Head {
+		k := min(len(p), b.Head-b.written)
+		if _, err := b.W.Write(p[:k]); err != nil {
+			return 0, err
+		}
+		b.written += k
+		p = p[k:]
+	}
+	for _, c := range p {
+		if len(b.ring) < b.Tail {
+			b.ring = append(b.ring, c)
+			continue
+		}
+		b.full = true
+		b.ring[b.pos] = c
+		b.pos = (b.pos + 1) % b.Tail
+		b.dropped++
+	}
+	return n, nil
+}
+
+// Close writes the kept tail, after a line saying how much of the middle was cut.
+func (b *BoundedLog) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.dropped > 0 {
+		if _, err := fmt.Fprintf(b.W, "\nbuilder: %d bytes of the log were cut here; the last %d bytes follow\n", b.dropped, len(b.ring)); err != nil {
+			return err
+		}
+	}
+	if b.full {
+		if _, err := b.W.Write(b.ring[b.pos:]); err != nil {
+			return err
+		}
+		_, err := b.W.Write(b.ring[:b.pos])
+		return err
+	}
+	_, err := b.W.Write(b.ring)
+	return err
 }
 
 func runSteps(ctx context.Context, steps [][]string, env []string, dir string, out io.Writer) error {

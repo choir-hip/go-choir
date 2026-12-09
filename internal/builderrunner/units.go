@@ -39,12 +39,19 @@ func (s SystemdUnits) run(ctx context.Context, args ...string) (string, error) {
 	return out.String(), nil
 }
 
-// Live lists the ids of the job units that exist, in any state.
+// Live lists the ids of the job units that are active, activating or deactivating (a failed or
+// inactive instance has no process and its image is removed by its ExecStopPost, so it does not
+// hold the queue).
 func (s SystemdUnits) Live(ctx context.Context) ([]string, error) {
 	out, err := s.run(ctx, "list-units", "--all", "--plain", "--no-legend", "--no-pager", "builder-job@*.service")
 	if err != nil {
 		return nil, err
 	}
+	return parseUnitList(out)
+}
+
+// parseUnitList reads `systemctl list-units --plain --no-legend` of the job units.
+func parseUnitList(out string) ([]string, error) {
 	var ids []string
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
@@ -55,7 +62,16 @@ func (s SystemdUnits) Live(ctx context.Context) ([]string, error) {
 		if !strings.HasPrefix(f[0], "builder-job@") || !idPattern.MatchString(name) {
 			return nil, fmt.Errorf("unexpected unit %q in the list", f[0])
 		}
-		ids = append(ids, name)
+		if len(f) < 3 {
+			return nil, fmt.Errorf("unexpected line %q in the unit list", line)
+		}
+		switch f[2] { // the ACTIVE column
+		case "active", "activating", "deactivating", "reloading":
+			ids = append(ids, name)
+		case "inactive", "failed":
+		default:
+			return nil, fmt.Errorf("unit %s is %q: not a state the runner knows", f[0], f[2])
+		}
 	}
 	return ids, nil
 }

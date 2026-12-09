@@ -29,8 +29,10 @@
 # directories (its rw-sysroot-nix-store unit, which requires the mounts of both paths: read from the
 # evaluated initrd, not booted). The first boot on Node A settles it (BV4's proof).
 #
-# Memory: the guest's root is a memory-backed filesystem; nix builds and every job's scratch space are
-# on the data disk (TMPDIR below), so the 8 GiB of the declaration are for processes and the page cache.
+# Memory: the guest's root is a memory-backed filesystem, sized at half of RAM. Nix builds (the daemon's
+# TMPDIR) and every job's /tmp and /var/tmp (bind-mounted from the job's workspace image) are on the data
+# disk, so the 8 GiB of the declaration are for processes and the page cache. The runner's own /tmp is
+# the unit's private one and holds nothing.
 # Nothing here holds a host name, an address or a secret value; the platform's name is the public one
 # the podcast worker also uses.
 { config, lib, pkgs, ... }:
@@ -107,8 +109,10 @@ let
     mkfs.ext4 -q -F -m 0 -L builder-job "$img"
     mkdir -p "$mnt"
     mount -o loop,nodev,nosuid "$img" "$mnt"
-    chown job:job "$mnt"
+    mkdir -p "$mnt/tmp"
+    chown job:job "$mnt" "$mnt/tmp"
     chmod 0700 "$mnt"
+    chmod 1777 "$mnt/tmp"
   '';
   # Removes the image and its mount: after the command ends, after a failed start, after a stop (ExecStopPost=+).
   clean = pkgs.writeShellScript "builder-job-clean" ''
@@ -257,12 +261,16 @@ in
       ExecStopPost = "+${clean} %i";
       # the spec is a credential: a job sees its own and no other job's
       LoadCredential = "spec:${jobsDir}/%i/spec.json";
-      WorkingDirectory = "${workDir}/%i";
+      # the workspace is made by ExecStartPre; the main process's namespace and directory are set up
+      # after it, and the "-" keeps the privileged steps from needing it earlier
+      WorkingDirectory = "-${workDir}/%i";
       ReadWritePaths = [ "${workDir}/%i" ];
+      # /tmp and /var/tmp are the workspace's, on the data disk, not the guest's memory-backed root
+      # (a PrivateTmp would be tmpfs-sized by the root); private to the job because the workspace is
+      BindPaths = [ "${workDir}/%i/tmp:/tmp" "${workDir}/%i/tmp:/var/tmp" ];
       StandardOutput = "append:${jobsDir}/%i/log";
       StandardError = "inherit";
       Environment = jobEnvironment ++ [ "BUILDER_WORKSPACE=${workDir}/%i" ];
-      PrivateTmp = true;
       PrivateDevices = true;
       ProtectSystem = "strict";
       ProtectHome = true;

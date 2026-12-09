@@ -105,17 +105,20 @@ func jobMode() {
 	credDir := os.Getenv("CREDENTIALS_DIRECTORY")
 	ws := os.Getenv("BUILDER_WORKSPACE")
 	if credDir == "" || ws == "" {
-		fmt.Fprintln(os.Stderr, "builder-runner job: CREDENTIALS_DIRECTORY (systemd's) and BUILDER_WORKSPACE (the unit's) are required")
+		fmt.Fprintln(os.Stdout, "builder-runner job: CREDENTIALS_DIRECTORY (systemd's) and BUILDER_WORKSPACE (the unit's) are required")
 		os.Exit(builderrunner.ExitSetupFailed)
 	}
 	spec, err := builderrunner.ReadSpec(credDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "builder-runner job: %v\n", err)
+		fmt.Fprintf(os.Stdout, "builder-runner job: %v\n", err)
 		os.Exit(builderrunner.ExitSetupFailed)
 	}
-	code, err := builderrunner.RunJob(context.Background(), spec, filepath.Join(ws, "ws"), os.Stdout, builderrunner.RunOptions{})
+	out := &builderrunner.BoundedLog{W: os.Stdout, Head: builderrunner.LogHeadBytes, Tail: builderrunner.LogTailBytes}
+	code, err := builderrunner.RunJob(context.Background(), spec, filepath.Join(ws, "ws"), out, builderrunner.RunOptions{})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "builder-runner job: %v\n", err)
+		// into the log the runner posts, not the journal
+		fmt.Fprintf(out, "builder-runner job: %v\n", err)
 	}
+	out.Close()
 	os.Exit(code)
 }

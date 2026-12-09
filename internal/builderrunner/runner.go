@@ -133,7 +133,20 @@ func (r *Runner) admit(ctx context.Context) (bool, error) {
 			r.logf("free space unreadable (%v): claiming nothing", err)
 			return false, nil
 		}
-		if free < r.JobImageBytes+r.ReserveBytes {
+		need := r.JobImageBytes + r.ReserveBytes
+		if free < need && r.GC != nil {
+			// between the collection floor and the admission floor nothing else would ever free the disk:
+			// collect, then read again
+			r.logf("free space %d GiB is under a job's image plus the reserve: collecting garbage", free>>30)
+			if err := r.GC(ctx); err != nil {
+				r.logf("garbage collection: %v", err)
+			}
+			if free, err = r.FreeBytes(); err != nil {
+				r.logf("free space unreadable after collection (%v): claiming nothing", err)
+				return false, nil
+			}
+		}
+		if free < need {
 			r.logf("free space %d GiB is under a job's image plus the reserve: claiming nothing", free>>30)
 			return false, nil
 		}
