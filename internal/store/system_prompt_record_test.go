@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -284,8 +286,8 @@ func TestSystemPromptRefusesWhatDoesNotMatch(t *testing.T) {
 	if _, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(text), text); err == nil {
 		t.Fatal("a record under the hash with other text was accepted as the same")
 	}
-	if got, _ := h.store.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(text)); got.Text != "different text" || len(promptOps(t, h)) != before {
-		t.Fatalf("the existing row was overwritten: %+v", got)
+	if _, err := h.store.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(text)); err == nil || len(promptOps(t, h)) != before {
+		t.Fatalf("a row that does not hash to its key was served (or overwritten): %v", err)
 	}
 }
 
@@ -301,5 +303,139 @@ func TestSystemPromptIsScopedToTheOwner(t *testing.T) {
 	}
 	if created, err := h.store.RecordSystemPrompt(ctx, "owner-b", h.computerID, spSHA(text), text); err != nil || !created {
 		t.Fatalf("the second owner's record: created=%v err=%v", created, err)
+	}
+}
+
+// Review round 1 (seat 1), items 2 and 4.
+//
+//  10. a prompt holding text the secret scan matches is stored as text: a
+//     snapshot then blanks the column value, the body no longer hashes to
+//     its key, and the secret sits durably on the tape as a new copy
+//     (TestSystemPromptWithSecretIsWithheld...)
+//  11. a snapshot of a store holding a recorded prompt restores a body that
+//     does not hash to its key (TestSnapshotOfARecordedPromptHashesToItsKey)
+//  12. two appends of one hash (two processes, the condition is not atomic
+//     with the append) replay to one row, byte for byte
+//     (TestSystemPromptTwoAppendsOfOneHashReplayToOneRow)
+const secretPrompt = "You are a desk.\nUse api_key=abcdefgh12345678 when you call the vendor."
+
+func TestSystemPromptWithSecretIsWithheldAndSaysSo(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := context.Background()
+	created, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(secretPrompt), secretPrompt)
+	if err != nil || !created {
+		t.Fatalf("a withheld record: created=%v err=%v", created, err)
+	}
+	got, err := h.store.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(secretPrompt))
+	if err != nil || !got.Withheld || got.Text != "" || got.Reason == "" || got.SHA256 != spSHA(secretPrompt) {
+		t.Fatalf("the join must say withheld, not a hole: %+v, %v", got, err)
+	}
+	for _, op := range promptOps(t, h) {
+		if strings.Contains(string(op.Body), "abcdefgh12345678") {
+			t.Fatalf("the secret reached the tape: %s", op.Body)
+		}
+	}
+	if created, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(secretPrompt), secretPrompt); err != nil || created {
+		t.Fatalf("the second sight of a withheld text: created=%v err=%v, want found", created, err)
+	}
+	if n := len(promptOps(t, h)); n != 1 {
+		t.Fatalf("%d ops, want 1", n)
+	}
+	// A clean text beside it is recorded whole.
+	clean := "You are a desk with no credentials in it."
+	if _, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(clean), clean); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := h.store.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(clean)); g.Withheld || g.Text != clean {
+		t.Fatalf("a clean text was withheld: %+v", g)
+	}
+}
+
+func TestSnapshotOfARecordedPromptHashesToItsKey(t *testing.T) {
+	s, _ := compactTestStore(t, 3, 1, 0)
+	ctx := context.Background()
+	text := "You are the Texture desk.\n\nRole-specific instructions:\nwrite well; the token budget is a limit, not a secret.\n\nAvailable tools:\n- desk_go_eval"
+	if _, err := s.RecordSystemPrompt(ctx, spOwner, compactTestComputer, spSHA(text), text); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := s.SnapshotTo(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	copyStore, err := Open(filepath.Join(dir, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyStore.Close()
+	got, err := copyStore.GetSystemPrompt(ctx, spOwner, compactTestComputer, spSHA(text))
+	if err != nil || got.Text != text || spSHA(got.Text) != got.SHA256 {
+		t.Fatalf("the snapshot's body does not hash to its key: %+v, %v", got, err)
+	}
+}
+
+func TestSystemPromptTwoAppendsOfOneHashReplayToOneRow(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := context.Background()
+	text := "prompt appended twice by two processes"
+	if _, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(text), text); err != nil {
+		t.Fatal(err)
+	}
+	ops := promptOps(t, h)
+	if len(ops) != 1 {
+		t.Fatalf("premise: %d ops", len(ops))
+	}
+	// The second process's op: same id, same text, its own creation time.
+	var obj objectgraph.Object
+	if err := json.Unmarshal(ops[0].Body, &obj); err != nil {
+		t.Fatal(err)
+	}
+	obj.CreatedAt, obj.UpdatedAt = obj.CreatedAt.Add(1e9), obj.UpdatedAt.Add(1e9)
+	body, _ := json.Marshal(obj)
+	second := ops[0]
+	second.Body = body
+	replay := openProjectStore(t)
+	projectAt(t, replay, 1, ops[0])
+	projectAt(t, replay, 2, second)
+	var rows int
+	if err := replay.db.QueryRow(`SELECT COUNT(*) FROM og_objects WHERE object_kind='choir.system_prompt'`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("rows = %d, %v", rows, err)
+	}
+	got, err := replay.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(text))
+	if err != nil || got.Text != text {
+		t.Fatalf("read = %+v, %v", got, err)
+	}
+	// And a different text under the hash is refused by the writer (above,
+	// TestSystemPromptRefusesWhatDoesNotMatch): the projector upserts what the
+	// tape holds, which only a SHA-256 collision could make differ.
+}
+
+// Seat 2, finding 6: another process appends the row after this one's check.
+// The condition on the write refuses the second append; nothing is doubled,
+// and a failed append leaves no local row (the write goes through the
+// projection tape, so the row exists only once the event is finalized).
+func TestSystemPromptARacingProcessIsRefusedByTheConditionNotTheLock(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := objectgraph.WithReader(objectgraph.WithWriter(context.Background(), objectgraph.WriterKernel), objectgraph.WriterKernel)
+	text := "prompt two processes both see unseen"
+	systemPromptBetweenCheckAndWrite = func() {
+		systemPromptBetweenCheckAndWrite = nil
+		now := time.Now().UTC()
+		obj, err := lifecycleObject(ogKindSystemPrompt, spOwner, h.computerID, spSHA(text), SystemPrompt{SHA256: spSHA(text), Text: text}, map[string]any{"sha256": spSHA(text)}, now, now)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		parts := []objectgraph.WriterBatch{{Writer: objectgraph.WriterKernel, Batch: objectgraph.Batch{Objects: []objectgraph.Object{obj}}}}
+		if err := h.store.ogStore.PutBatchSegments(ctx, []objectgraph.ObjectCondition{{CanonicalID: obj.CanonicalID}}, parts); err != nil {
+			t.Errorf("the other process's append: %v", err)
+		}
+	}
+	defer func() { systemPromptBetweenCheckAndWrite = nil }()
+	created, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(text), text)
+	if err != nil || created {
+		t.Fatalf("created=%v err=%v; the second append must be refused and the row found", created, err)
+	}
+	if n := len(promptOps(t, h)); n != 1 {
+		t.Fatalf("%d ops, want the other process's one", n)
 	}
 }

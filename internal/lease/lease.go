@@ -465,6 +465,9 @@ func (s *Service) decide(req Request) (string, objectgraph.Writer, []string, err
 		if k == "choir.lease" {
 			return "", "", nil, refuse("a lease does not open the lease kind")
 		}
+		if k == "choir.system_prompt" {
+			return "", "", nil, refuse("a lease does not open the system prompt kind")
+		}
 		c, known := objectgraph.CustodianOf(objectgraph.ObjectKind(k))
 		if !known {
 			return "", "", nil, refuse("kind %q is not registered", k)

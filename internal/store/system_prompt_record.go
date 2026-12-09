@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
@@ -38,10 +40,35 @@ const ogKindSystemPrompt = objectgraph.ObjectKind("choir.system_prompt")
 // because a cut text would sit under a hash it does not have.
 const maxSystemPromptBytes = 1 << 20
 
+// systemPromptBetweenCheckAndWrite is a test seam: it runs after the unlocked
+// check and before the locked one, where another process's append can land.
+// Nil in the product.
+var systemPromptBetweenCheckAndWrite func()
+
 // SystemPrompt is the body of a system prompt record.
+//
+// A text the private-secret scan matches is not kept: Withheld is set, Text is
+// empty and Reason names the pattern kinds, so a join by hash reads "withheld"
+// and not a hole or a body that no longer hashes to its key (a snapshot blanks
+// a column value that matches the scan, snapshot_to.go scanColumnForSecrets).
 type SystemPrompt struct {
-	SHA256 string `json:"sha256"`
-	Text   string `json:"text"`
+	SHA256   string `json:"sha256"`
+	Text     string `json:"text,omitempty"`
+	Withheld bool   `json:"withheld,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// withheldReason reports why text must not be kept, or "". The scan is the
+// snapshot's own (LocatePrivateSecrets), run over the text and over the JSON
+// body it would be stored in.
+func withheldReason(text string) string {
+	if len(computerevent.LocatePrivateSecrets([]byte(text))) > 0 {
+		return "the text matches the private-secret scan"
+	}
+	if body, err := json.Marshal(SystemPrompt{Text: text}); err == nil && len(computerevent.LocatePrivateSecrets(body)) > 0 {
+		return "the stored body matches the private-secret scan"
+	}
+	return ""
 }
 
 // RecordSystemPrompt keeps text under sha256Hex (the lowercase hex digest of
@@ -72,6 +99,15 @@ func (s *Store) RecordSystemPrompt(ctx context.Context, ownerID, computerID, sha
 	}
 	ctx = objectgraph.WithReader(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), objectgraph.WriterKernel)
 
+	// The common case, a hash already kept, takes no lock: a loop start never
+	// waits for another loop's append.
+	if existing, err := s.lifecycleGetObject(ctx, ogKindSystemPrompt, ownerID, computerID, sha256Hex); err == nil {
+		return false, sameSystemPrompt(existing, sha256Hex, text)
+	}
+
+	if systemPromptBetweenCheckAndWrite != nil {
+		systemPromptBetweenCheckAndWrite()
+	}
 	s.systemPromptMu.Lock()
 	defer s.systemPromptMu.Unlock()
 	existing, err := s.lifecycleGetObject(ctx, ogKindSystemPrompt, ownerID, computerID, sha256Hex)
@@ -83,7 +119,12 @@ func (s *Store) RecordSystemPrompt(ctx context.Context, ownerID, computerID, sha
 		return false, fmt.Errorf("system prompt: read %s: %w", sha256Hex, err)
 	}
 	now := time.Now().UTC()
-	obj, err := lifecycleObject(ogKindSystemPrompt, ownerID, computerID, sha256Hex, SystemPrompt{SHA256: sha256Hex, Text: text},
+	body := SystemPrompt{SHA256: sha256Hex, Text: text}
+	if reason := withheldReason(text); reason != "" {
+		body = SystemPrompt{SHA256: sha256Hex, Withheld: true, Reason: reason}
+		log.Printf("system prompt record: %s withheld (%s): a role prompt or skill holds credential-shaped text", sha256Hex, reason)
+	}
+	obj, err := lifecycleObject(ogKindSystemPrompt, ownerID, computerID, sha256Hex, body,
 		map[string]any{"sha256": sha256Hex, "computer_id": computerID}, now, now)
 	if err != nil {
 		return false, err
@@ -111,6 +152,12 @@ func sameSystemPrompt(obj objectgraph.Object, sha256Hex, text string) error {
 	if err := json.Unmarshal(obj.Body, &have); err != nil {
 		return fmt.Errorf("system prompt: row %s is unreadable: %w", obj.CanonicalID, err)
 	}
+	if have.Withheld {
+		if have.SHA256 == sha256Hex && withheldReason(text) != "" {
+			return nil
+		}
+		return fmt.Errorf("system prompt: row %s is a withheld record for other text than the %s it is keyed by", obj.CanonicalID, sha256Hex)
+	}
 	if have.SHA256 != sha256Hex || have.Text != text {
 		return fmt.Errorf("system prompt: row %s holds other text than the %s it is keyed by; not overwritten", obj.CanonicalID, sha256Hex)
 	}
@@ -128,6 +175,11 @@ func (s *Store) GetSystemPrompt(ctx context.Context, ownerID, computerID, sha256
 	var out SystemPrompt
 	if err := json.Unmarshal(obj.Body, &out); err != nil {
 		return SystemPrompt{}, fmt.Errorf("system prompt: decode %s: %w", obj.CanonicalID, err)
+	}
+	// A row is never served as the text behind a hash it does not have.
+	sum := sha256.Sum256([]byte(out.Text))
+	if out.SHA256 != strings.TrimSpace(sha256Hex) || (!out.Withheld && hex.EncodeToString(sum[:]) != out.SHA256) {
+		return SystemPrompt{}, fmt.Errorf("system prompt: row %s does not hash to its key; not served", obj.CanonicalID)
 	}
 	return out, nil
 }

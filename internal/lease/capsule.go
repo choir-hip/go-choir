@@ -16,6 +16,7 @@ var capsuleWithheld = map[string]bool{
 	"choir.texture_document": true,
 	"choir.texture_revision": true,
 	"choir.lease":            true,
+	"choir.system_prompt":    true, // an owner's role prompt text
 }
 
 // CapsuleStoreKinds is the default kind set of a capsule's store lease: every

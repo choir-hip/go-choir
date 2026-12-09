@@ -4,8 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -264,6 +269,7 @@ func TestDeskTurnJoinsByIdFromTheTape(t *testing.T) {
 	rt, s, model, _ := newProgramRuntime(t)
 	owner := "owner-programs"
 	runID := managementTurn(t, rt, s, owner, 1)
+	eventually(t, func() bool { return promptOpCount(s) == 1 }) // the record is written off the loop's path
 	model.mu.Lock()
 	callID := model.callIDs[0]
 	model.mu.Unlock()
@@ -288,6 +294,7 @@ func TestDeskTurnWritesThePromptOnce(t *testing.T) {
 	owner := "owner-programs-once"
 	before := s.TelemetryStats().TapeOps
 	managementTurn(t, rt, s, owner, 1)
+	eventually(t, func() bool { return promptOpCount(s) == 1 }) // written off the loop's path
 	afterFirst := s.TelemetryStats().TapeOps
 	firstPrompt := promptOpCount(s)
 	managementTurn(t, rt, s, owner, 2)
@@ -321,20 +328,104 @@ func TestDeskTurnWritesThePromptOnce(t *testing.T) {
 }
 
 // P7: the prompt record is a record of what happened, never a gate on it.
+// The real loop runs with a recorder whose store refuses every write.
 func TestAFailedPromptRecordNeverFailsTheRun(t *testing.T) {
-	rt, s, _, _ := newProgramRuntime(t)
-	// A recorder that cannot write: the owner is empty, which the store
-	// refuses.
-	rec := rt.systemPromptRecorder(&types.RunRecord{RunID: "r", OwnerID: ""})
-	rec(context.Background(), strings.Repeat("0", 64), "text")
-	if n := promptOpCount(s); n != 0 {
-		t.Fatalf("a refused record wrote %d ops", n)
+	rt, s, model, _ := newProgramRuntime(t)
+	var mu sync.Mutex
+	attempts := 0
+	rt.systemPrompts.spawn = func(f func()) { f() } // inline: the attempt is over when the loop moves on
+	rt.systemPrompts.write = func(context.Context, string, string, string, string) (bool, error) {
+		mu.Lock()
+		attempts++
+		mu.Unlock()
+		return false, errors.New("store refuses")
 	}
-	// And the turn itself is unaffected by a refusing store path: a nil
-	// recorder is simply not installed.
-	var nilRT *Runtime
-	if r := nilRT.systemPromptRecorder(&types.RunRecord{}); r != nil {
-		t.Fatal("a nil runtime returned a recorder")
+	managementTurn(t, rt, s, "owner-refused", 1)
+	mu.Lock()
+	got := attempts
+	mu.Unlock()
+	model.mu.Lock()
+	calls := len(model.system)
+	model.mu.Unlock()
+	if got != 1 || calls != 2 {
+		t.Fatalf("a turn of %d model calls made %d record attempts, want 1 (once per loop)", calls, got)
+	}
+	if n := promptOpCount(s); n != 0 {
+		t.Fatalf("a refusing store was written %d prompt ops", n)
+	}
+}
+
+// Review item 1: a prompt record never delays a run without bound.
+//
+//	R1 one stuck append makes every other loop start wait;
+//	R2 a store that refuses for ever gets a write attempt at every loop start;
+//	R3 a hash recorded is asked about again.
+func TestPromptRecorderNeverBlocksALoopStart(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	st := &systemPromptState{}
+	st.write = func(context.Context, string, string, string, string) (bool, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return true, nil
+	}
+	rec := st.recorder("o", "c", "run")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for i := 0; i < 50; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				rec(context.Background(), strings.Repeat("a", 64), "text")
+				rec(context.Background(), strings.Repeat("b", 64), "other text")
+			}()
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no write started")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("loop starts waited on a stuck append")
+	}
+	close(release)
+}
+
+func TestPromptRecorderBacksOffAStoreThatKeepsRefusing(t *testing.T) {
+	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	attempts := 0
+	st := &systemPromptState{now: func() time.Time { return now }, spawn: func(f func()) { f() }}
+	st.write = func(context.Context, string, string, string, string) (bool, error) {
+		attempts++
+		return false, errors.New("refused")
+	}
+	rec := st.recorder("o", "c", "run")
+	sha := strings.Repeat("c", 64)
+	for sec := 0; sec < 3600; sec++ { // a loop start every second for an hour
+		now = now.Add(time.Second)
+		rec(context.Background(), sha, "text")
+	}
+	if attempts < 3 || attempts > 12 {
+		t.Fatalf("an hour of loop starts made %d attempts for one hash; want a handful (30 s doubling to 10 min)", attempts)
+	}
+	// A hash that succeeded is never asked about again.
+	st.write = func(context.Context, string, string, string, string) (bool, error) { attempts++; return true, nil }
+	other := strings.Repeat("d", 64)
+	before := attempts
+	for i := 0; i < 100; i++ {
+		rec(context.Background(), other, "t")
+	}
+	if attempts != before+1 {
+		t.Fatalf("a recorded hash was written or read %d times", attempts-before)
 	}
 }
 
@@ -382,5 +473,87 @@ func TestSystemPromptIsByteStablePerDesk(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Review item 6: every input of the prompt builder, varied one at a time. A
+// hash changes exactly when its input changes, and a run's own fields change
+// nothing. The inputs not varied here, with the reason: the overlays (embedded
+// files: a change is a new prompt_version and a new commit) and the
+// self-development operation flags (they need the operation store; read in
+// systemPromptForRun: four fixed overlay variants).
+func TestSystemPromptHashChangesOnlyWithItsInputs(t *testing.T) {
+	rt, s := testRuntime(t)
+	skills := t.TempDir()
+	rt.cfg.SkillsRoot = skills
+	owner := "owner-matrix"
+	hash := func(profile string, md map[string]any) string {
+		t.Helper()
+		rec := &types.RunRecord{RunID: fmt.Sprintf("run-%d", time.Now().UnixNano()), OwnerID: owner, ComputerID: rt.cfg.ComputerID,
+			AgentID: profile + ":x", AgentProfile: profile, AgentRole: profile, Metadata: md}
+		text, err := rt.systemPromptForRun(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry, err := toolregistry.NewToolRegistryWithTools(newDeskGoEvalTool(rt, newDeskSessionWorkers(), profile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(toolregistry.BuildSystemPrompt(text, registry)))
+		return hex.EncodeToString(sum[:])
+	}
+	mgmt, texture, eng := agentprofile.Management, deskmanifest.DocumentCustodianName(), deskmanifest.PerformerName()
+	base := map[string]string{mgmt: hash(mgmt, nil), texture: hash(texture, nil), eng: hash(eng, nil)}
+	// Run fields: nothing.
+	if hash(mgmt, map[string]any{"doc_id": "d-1"}) != base[mgmt] {
+		t.Fatal("a run's metadata changed the prompt")
+	}
+	// The owner's role prompt: its desk only.
+	if _, err := rt.promptStore.Save(owner, mgmt, "A different management role prompt."); err != nil {
+		t.Fatal(err)
+	}
+	if hash(mgmt, nil) == base[mgmt] {
+		t.Fatal("an edited role prompt did not change the hash")
+	}
+	if hash(texture, nil) != base[texture] {
+		t.Fatal("management's role prompt changed texture's hash")
+	}
+	// The intake.labels setting: management only.
+	beforeIntake := hash(mgmt, nil)
+	if err := s.PutComputerSetting(context.Background(), store.ComputerSetting{OwnerID: owner, ComputerID: rt.cfg.ComputerID, Key: store.SettingIntakeLabels, Value: true}); err != nil {
+		t.Fatal(err)
+	}
+	if hash(mgmt, nil) == beforeIntake {
+		t.Fatal("the intake.labels setting did not change management's hash")
+	}
+	if hash(texture, nil) != base[texture] {
+		t.Fatal("the intake.labels setting changed texture's hash")
+	}
+	// The skills file: the desks that receive skill context.
+	before := hash(texture, nil)
+	if err := os.MkdirAll(filepath.Join(skills, "cognitive-transform-portfolio"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skills, "cognitive-transform-portfolio", "SKILL.md"), []byte("---\nname: cognitive-transform-portfolio\ndescription: use when stuck\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hash(texture, nil) == before {
+		t.Fatal("a skills file did not change the hash of a desk that receives it")
+	}
+	// The engineering slot and the capsule network mode.
+	slotless := hash(eng, nil)
+	if hash(eng, map[string]any{runMetadataEngineeringSlot: "verifier"}) == slotless {
+		t.Fatal("the engineering slot did not change the hash")
+	}
+	if hash(eng, map[string]any{"capsule_network_mode": types.EngineeringCapsuleNetworkClaude}) == slotless {
+		t.Fatal("the capsule network mode did not change the hash")
+	}
+	// The tool catalog.
+	rec := &types.RunRecord{OwnerID: owner, AgentProfile: mgmt, AgentRole: mgmt}
+	text, _ := rt.systemPromptForRun(rec)
+	r1, _ := toolregistry.NewToolRegistryWithTools(newDeskGoEvalTool(rt, newDeskSessionWorkers(), mgmt))
+	r2, _ := toolregistry.NewToolRegistryWithTools(toolregistry.Tool{Name: "other_tool", Description: "x", Func: func(context.Context, json.RawMessage) (string, error) { return "", nil }})
+	if toolregistry.BuildSystemPrompt(text, r1) == toolregistry.BuildSystemPrompt(text, r2) {
+		t.Fatal("the tool catalog did not change the prompt")
 	}
 }
