@@ -119,3 +119,94 @@ func TestCaptureReadRefusesAnOwnerPrivateCaptureToOtherOwners(t *testing.T) {
 		t.Fatalf("unbound caller = %d, want 403", rec.Code)
 	}
 }
+
+// The edges of the owner predicate: what a trusted caller's header may hold,
+// an empty owner on either side, and whitespace.
+func TestCaptureReadPrivateOwnerPredicateEdges(t *testing.T) {
+	mem := objectgraph.NewMemoryStore()
+	svc := objectgraph.NewService(objectgraph.Config{Memory: mem, Durable: mem})
+	defer svc.Close()
+	h := NewObjectGraphHandler(svc, mem)
+	if err := h.ConfigureGuestBinding(fakeGuestLookup{
+		"10.200.1.2": {Found: true, UserID: "paper-owner", ComputerID: "computer-paper"},
+		"10.200.7.7": {Found: true, UserID: "", ComputerID: "computer-nameless"},
+		"10.200.8.8": {Found: true, UserID: " paper-owner ", ComputerID: "computer-spaced"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.ConfigureCaptureBodies(t.TempDir())
+	items := []sourcegraph.CaptureItem{{Item: sources.Item{ID: "i", SourceID: "rss:example", SourceType: sources.SourceTypeRSS,
+		Title: "T", Body: "Body text", URL: "https://example.com/p", FetchedAt: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)}}}
+	raw, _ := json.Marshal(CaptureWriteRequest{OwnerID: "paper-owner", ComputerID: "computer-paper", Items: items})
+	req := httptest.NewRequest(http.MethodPost, "/internal/platform/captures", bytes.NewReader(raw))
+	req.RemoteAddr = "10.200.1.2:40000"
+	rec := httptest.NewRecorder()
+	h.HandleCaptures(rec, req)
+	var wrote CaptureWriteResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &wrote); rec.Code != http.StatusOK || err != nil || wrote.New != 1 {
+		t.Fatalf("write = %d %s", rec.Code, rec.Body)
+	}
+	id := wrote.Captured[0].CaptureID
+	obj, err := svc.GetObject(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.Metadata = types.StampMetadataLabels(obj.Metadata, types.NewLabelSet(types.OwnerPrivateLabel("capture")))
+	if err := mem.PutObject(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	read := func(from string, headers ...string) int {
+		req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/"+id, nil)
+		req.RemoteAddr = from + ":40000"
+		if len(headers) > 0 || from == "" {
+			req.RemoteAddr = "127.0.0.1:40000"
+			req.Header.Set("X-Internal-Caller", "true")
+		}
+		for _, v := range headers {
+			req.Header.Add(guestident.HeaderBoundOwner, v)
+		}
+		rec := httptest.NewRecorder()
+		h.HandleCaptureRead(rec, req)
+		return rec.Code
+	}
+	// (a) two header values, even when both are the owner's, are refused.
+	if code := read("", "paper-owner", "paper-owner"); code != http.StatusNotFound {
+		t.Fatalf("(a) two header values = %d, want 404", code)
+	}
+	if code := read("", ""); code != http.StatusNotFound {
+		t.Fatalf("an empty header value = %d, want 404", code)
+	}
+	// (c) whitespace around the header value and around the bound owner.
+	if code := read("", "  paper-owner \t"); code != http.StatusOK {
+		t.Fatalf("(c) a padded header value = %d, want 200", code)
+	}
+	if code := read("10.200.8.8"); code != http.StatusOK {
+		t.Fatalf("(c) a guest bound to a padded owner id = %d, want 200", code)
+	}
+
+	obj.OwnerID = " paper-owner "
+	if err := mem.PutObject(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	if code := read("", "paper-owner"); code != http.StatusOK {
+		t.Fatalf("(c) a capture whose stored owner id is padded = %d, want 200", code)
+	}
+
+	// (b) a capture with an empty owner id is read by no guest and no header.
+	obj.OwnerID = " "
+	if err := mem.PutObject(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	if code := read("", ""); code != http.StatusNotFound {
+		t.Fatalf("(b) empty owner, empty header = %d, want 404", code)
+	}
+	if code := read("", " "); code != http.StatusNotFound {
+		t.Fatalf("(b) empty owner, blank header = %d, want 404", code)
+	}
+	if code := read("10.200.7.7"); code != http.StatusNotFound {
+		t.Fatalf("(b) empty owner, a guest with an empty owner id = %d, want 404", code)
+	}
+	if code := read("10.200.1.2"); code != http.StatusNotFound {
+		t.Fatalf("(b) empty owner, another owner's guest = %d, want 404", code)
+	}
+}

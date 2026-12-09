@@ -76,23 +76,40 @@ func (h *Handler) boundProxyGuest(r *http.Request) (*vmctl.GuestOwnership, error
 }
 
 func (h *Handler) requirePlatformObjectGraphCaller(r *http.Request) error {
+	_, err := h.authorizePlatformObjectGraphCaller(r)
+	return err
+}
+
+// authorizePlatformObjectGraphCaller is the one check of a request to the
+// object-graph routes. It returns the guest vmctl bound (nil for a
+// host-internal caller), so the relay names that same owner to corpusd with no
+// second lookup.
+func (h *Handler) authorizePlatformObjectGraphCaller(r *http.Request) (*vmctl.GuestOwnership, error) {
 	if trustedInternalProxyTransport(r) {
 		// Loopback is a location, not a credential: a host caller also
 		// presents the host credential (SEC-11;
 		// docs/problems/loopback-is-a-credential-2026-10-14.md). The route's
 		// own mode lets it observe while the proxy enforces elsewhere.
 		if r.Header.Get(hostauth.MarkerHeader) != "true" {
-			return fmt.Errorf("internal caller required")
+			return nil, fmt.Errorf("internal caller required")
 		}
 		if !hostauth.AuthorizeAtMost(r, h.objectGraphInternalAuth()) {
-			return fmt.Errorf("internal caller credential required")
+			return nil, fmt.Errorf("internal caller credential required")
 		}
-		return nil
+		return nil, nil
 	}
 	ownership, err := h.boundProxyGuest(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if err := h.checkGuestObjectGraphRequest(r, ownership); err != nil {
+		return nil, err
+	}
+	return ownership, nil
+}
+
+// checkGuestObjectGraphRequest is the rule for what a bound guest may send.
+func (h *Handler) checkGuestObjectGraphRequest(r *http.Request, ownership *vmctl.GuestOwnership) error {
 	if r.Method == http.MethodGet {
 		// Captures and their bodies are shared Autopaper content: any bound
 		// guest reads them by id or by hash (W1b2). A read that names an

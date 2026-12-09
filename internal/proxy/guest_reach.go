@@ -26,7 +26,8 @@ import (
 // source address to the owning computer before the proxy becomes corpusd's
 // loopback internal caller.
 func (h *Handler) HandlePlatformObjectGraph(w http.ResponseWriter, r *http.Request) {
-	if err := h.requirePlatformObjectGraphCaller(r); err != nil {
+	guest, err := h.authorizePlatformObjectGraphCaller(r)
+	if err != nil {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error()})
 		return
 	}
@@ -58,13 +59,10 @@ func (h *Handler) HandlePlatformObjectGraph(w http.ResponseWriter, r *http.Reque
 	// corpusd cannot tell a relayed guest from the host, so the proxy names
 	// the owner it bound; corpusd uses it to keep an owner's private
 	// captures from another owner's guest.
-	if !trustedInternalProxyTransport(r) {
-		ownership, err := h.boundProxyGuest(r)
-		if err != nil {
-			writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error()})
-			return
-		}
-		httpReq.Header.Set(guestident.HeaderBoundOwner, strings.TrimSpace(ownership.UserID))
+	// A guest-bound request always carries the header, empty when the bound
+	// owner is empty (corpusd then refuses private captures), never absent.
+	if guest != nil {
+		httpReq.Header.Set(guestident.HeaderBoundOwner, strings.TrimSpace(guest.UserID))
 	}
 	if v := r.Header.Get("Content-Type"); v != "" {
 		httpReq.Header.Set("Content-Type", v)

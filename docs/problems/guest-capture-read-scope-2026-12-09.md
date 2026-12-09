@@ -88,3 +88,6 @@ across owners, so a hash is not secret from someone who holds the bytes.
   proxy path to the by-id read that forgets it would read as host-internal.
 - Whether a computer acting for another owner than its vmctl binding exists was
   not found; such a caller would now be refused on by-url through the proxy.
+- The read by body hash has no label check and relies on the hash being learnt
+  only from the by-id read and the owner's own list; that matters only once
+  something stamps private labels on a stored capture.

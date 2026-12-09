@@ -202,3 +202,80 @@ func TestGuestPrivateCaptureReadThroughProxyFollowsTheBoundOwner(t *testing.T) {
 		t.Fatalf("private capture, its owner's guest through the proxy = %d %s, want 200", rec.Code, rec.Body)
 	}
 }
+
+// What the relay hands corpusd: for a guest, one vmctl lookup and exactly one
+// X-Choir-Bound-Owner value, the bound owner's, whatever the guest sent (and
+// present, though empty, when the bound owner id is empty); for a host-internal
+// caller, no such header and no lookup at all.
+func TestRelayNamesTheBoundOwnerToCorpusdOnlyForGuests(t *testing.T) {
+	defer hostauth.SetForTesting(hostauth.ModeEnforce, objectGraphTestToken)()
+	var seen [][]string
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Values("X-Choir-Bound-Owner"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer corpusd.Close()
+	var lookups atomic.Int32
+	guests := map[string]vmctl.GuestOwnership{
+		"10.200.1.2": {Found: true, UserID: " paper-owner ", ComputerID: "computer-paper"},
+		"10.200.7.7": {Found: true, UserID: "", ComputerID: "computer-nameless"},
+	}
+	vmctlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
+		var req struct {
+			RemoteAddr string `json:"remote_addr"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(guests[strings.Split(req.RemoteAddr, ":")[0]])
+	}))
+	defer vmctlServer.Close()
+	handler, _, _ := testProxyEnv(t)
+	handler.cfg.CorpusdURL = corpusd.URL
+	handler.cfg.ObjectGraphInternalAuth = hostauth.ModeEnforce
+	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
+	relay := hostauth.Middleware(http.HandlerFunc(handler.HandlePlatformObjectGraph))
+	do := func(from string, headers map[string][]string) int {
+		req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/obj:choir.web_capture:x:y", nil)
+		req.RemoteAddr = from + ":40000"
+		for k, vs := range headers {
+			for _, v := range vs {
+				req.Header.Add(k, v)
+			}
+		}
+		rec := httptest.NewRecorder()
+		relay.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// (f) a client-supplied header never reaches corpusd as given; one lookup.
+	seen, lookups = nil, atomic.Int32{}
+	if code := do("10.200.1.2", map[string][]string{"X-Choir-Bound-Owner": {"reader-owner", "other"}}); code != http.StatusOK {
+		t.Fatalf("guest relay = %d", code)
+	}
+	if len(seen) != 1 || len(seen[0]) != 1 || seen[0][0] != "paper-owner" {
+		t.Fatalf("(f) corpusd saw bound-owner values %v, want the one bound owner", seen)
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("a guest relay made %d vmctl lookups, want 1", lookups.Load())
+	}
+	// (e) a bound guest with an empty owner id: the header is there, empty.
+	seen = nil
+	if code := do("10.200.7.7", nil); code != http.StatusOK {
+		t.Fatalf("nameless guest relay = %d", code)
+	}
+	if len(seen) != 1 || len(seen[0]) != 1 || seen[0][0] != "" {
+		t.Fatalf("(e) corpusd saw bound-owner values %v, want one empty value", seen)
+	}
+	// (d) a host-internal caller: passes, no header, no lookup.
+	seen, lookups = nil, atomic.Int32{}
+	code := do("127.0.0.1", map[string][]string{hostauth.MarkerHeader: {"true"}, hostauth.Header: {objectGraphTestToken}, "X-Choir-Bound-Owner": {"reader-owner"}})
+	if code != http.StatusOK || len(seen) != 1 {
+		t.Fatalf("(d) host-internal relay = %d, reached corpusd %d times, want 200 and once", code, len(seen))
+	}
+	if len(seen[0]) != 0 {
+		t.Fatalf("(d) corpusd saw bound-owner values %v from a host-internal caller, want none", seen[0])
+	}
+	if lookups.Load() != 0 {
+		t.Fatalf("(d) a host-internal relay made %d vmctl lookups, want 0", lookups.Load())
+	}
+}
