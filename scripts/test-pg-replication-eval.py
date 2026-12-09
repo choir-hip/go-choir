@@ -93,16 +93,18 @@ for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA), ("
     check(f"E1 {name}: wal_log_hints on, so pg_rewind can rejoin an old primary", h["settings"].get("wal_log_hints") == "on", h["settings"].get("wal_log_hints"))
 for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA)):
     s = h["settings"]; sv = h["services"]
-    check(f"E1 {name}: role primary, archive_mode on, archive-push", h["role"] == "primary" and s.get("archive_mode") == "on" and "archive-push %p" in s.get("archive_command", "") and s["archive_command"].startswith("/nix/store/") and "choir-pgbackrest" in s["archive_command"], (h["role"], s.get("archive_mode"), s.get("archive_command")))
+    check(f"E1 {name}: role primary, archive_mode on, archive-push", h["role"] == "primary" and s.get("archive_mode") == "on" and s.get("archive_command", "").endswith("-choir-archive-push %p") and s["archive_command"].startswith("/nix/store/"), (h["role"], s.get("archive_mode"), s.get("archive_command")))
     check(f"E1 {name}: archive_timeout bounds the loss window", isinstance(s.get("archive_timeout"), int) and 0 < s["archive_timeout"] <= 600, s.get("archive_timeout"))
     check(f"E1 {name}: no standby settings", not any(k in s for k in ("primary_conninfo", "restore_command", "primary_slot_name")), [k for k in s if k.startswith(("primary", "restore"))])
     check(f"E1 {name}: stanza, backup, password units and the backup timer", all(u in sv for u in ("go-choir-pgbackrest-stanza", "go-choir-pgbackrest-backup", "go-choir-pg-replication-password")) and "go-choir-pgbackrest-backup" in h["timers"], list(sv))
+    check(f"E1 {name}: the latency probe is installed on the primary", "choir-pg-latency-probe" in h["packages"], h["packages"])
     check(f"E1 {name}: no seed command and no pgpass unit", "choir-pg-standby-seed" not in " ".join(h["packages"]) and "go-choir-pg-replication-pgpass" not in sv)
     check(f"E1 {name}: the password file is the host's own path, generated on the host", h["replPw"] == "/var/lib/go-choir/secrets/pg-replication-password" and "openssl rand" in sv["go-choir-pg-replication-password"]["script"], h["replPw"])
     st = sv["go-choir-pgbackrest-stanza"]
     check(f"E1 {name}: the stanza unit retries on failure, with a delay, and the retry is bounded", st["sc"].get("Restart") == "on-failure" and st["sc"].get("RestartSec") not in (None, "", "0") and [str(x) for x in st.get("startLimit")] == ["3600", "10"], st.get("startLimit"))
     cf = sv["go-choir-pgbackrest-conf"]
-    check(f"E1 {name}: the config unit asks for bounded asynchronous archiving and a lock path", any("CHOIR_PGB_SPOOL_PATH=" in e for e in cf["sc"]["Environment"]) and any("CHOIR_PGB_LOCK_PATH=" in e for e in cf["sc"]["Environment"]), cf["sc"].get("Environment"))
+    check(f"E1 {name}: the config unit names a lock path, and PostgreSQL may write the lock directory and the gap latch's directory", any("CHOIR_PGB_LOCK_PATH=" in e for e in cf["sc"]["Environment"]) and any("choir-pgbackrest-lock" in x for x in sv["postgresql"]["sc"].get("ReadWritePaths", [])) and any("/var/lib/choir-pgbackrest" in x for x in sv["postgresql"]["sc"].get("ReadWritePaths", [])), (cf["sc"].get("Environment"), sv["postgresql"]["sc"].get("ReadWritePaths")))
+    check(f"E1 {name}: THE PRIMARY'S CHECK RUNS: no condition on its unit (a standby.signal there would silence the alarm)", sv["go-choir-pg-replication-check"]["unitConfig"].get("ConditionPathExists") is None, sv["go-choir-pg-replication-check"]["unitConfig"])
     check(f"E1 {name}: the roles unit follows the password unit", "go-choir-pg-replication-password.service" in sv["go-choir-postgresql-roles"]["after"], sv["go-choir-postgresql-roles"]["after"])
     check(f"E1 {name}: PostgreSQL is not held back by a data-directory condition", "ConditionPathExists" not in sv["postgresql"]["unitConfig"], sv["postgresql"]["unitConfig"])
     check(f"E1 {name}: pg_hba admits the replicator from the peer's tunnel address only", re.search(r"host\s+replication\s+replicator\s+10\.66\.0\.2/32\s+scram-sha-256", h["hba"]) is not None, h["hba"])
@@ -114,6 +116,7 @@ check("E2 site: slot, hot_standby, restore_command archive-get", s.get("primary_
 check("E2 site: archive_mode on with the home's archive_command (PostgreSQL archives only outside recovery, so a promoted standby archives into the same stanza at once)", s.get("archive_mode") == "on" and s.get("archive_command") == homeA["settings"]["archive_command"] and s.get("archive_timeout") == 300, (s.get("archive_mode"), s.get("archive_command")))
 check("E2 site: no stanza, backup or password-generating unit; no backup timer", not any(u in sv for u in ("go-choir-pgbackrest-stanza", "go-choir-pgbackrest-backup", "go-choir-pg-replication-password")) and "go-choir-pgbackrest-backup" not in siteA["timers"], list(sv))
 check("E2 site: the pgpass unit exists and renders from the copied file", "go-choir-pg-replication-pgpass" in sv and "pg-replication-password" in sv["go-choir-pg-replication-pgpass"]["script"])
+check("E2 site: no latency probe (it writes a scratch database; primary only)", "choir-pg-latency-probe" not in siteA["packages"])
 check("E2 site: the seed and drill commands are installed", "choir-pg-standby-seed" in siteA["packages"] and "choir-pg-restore-drill" in siteA["packages"], siteA["packages"])
 cond = f"/var/lib/postgresql/{re.search(r'postgresql-(\d+)', siteA['pgPackage']).group(1)}/standby.signal" if re.search(r"postgresql-(\d+)", siteA["pgPackage"]) else None
 check("E2 site: the seed condition is standby.signal, never PG_VERSION (a half copy has PG_VERSION)", cond is not None and cond.endswith("/standby.signal") and "PG_VERSION" not in json.dumps({u: sv[u]["unitConfig"] for u in sv}), cond)
@@ -140,7 +143,7 @@ for name, h in (("home", homeA), ("site", siteA)):
 check("E6 both roles run the same PostgreSQL package", homeA["pgPackage"] == siteA["pgPackage"] == homeB["pgPackage"], (homeA["pgPackage"], siteA["pgPackage"]))
 print("NOTE pgBackRest package in the pinned nixpkgs:", [n for n in homeA["packages"] if "pgbackrest" in n])
 # the scripts' own text: nothing in the repository promotes or holds a credential
-for f in ("scripts/choir-pgbackrest-conf", "scripts/choir-pg-replication-check", "scripts/choir-pg-standby-seed", "scripts/choir-pg-restore-drill", "nix/choir-site-pg-replication.nix"):
+for f in ("scripts/choir-archive-push", "scripts/choir-pg-latency-probe", "scripts/choir-pgbackrest-conf", "scripts/choir-pg-replication-check", "scripts/choir-pg-standby-seed", "scripts/choir-pg-restore-drill", "nix/choir-site-pg-replication.nix"):
     body = "\n".join(l for l in open(f).read().splitlines() if not l.lstrip().startswith("#"))
     check(f"E5 {f}: no promotion command", not re.search(r"pg_ctl[^\n]*promote|pg_promote\(", body.replace("--target-action=promote", "")), f)
     check(f"E4 {f}: no key id shape, repository string or host name", not re.search(r"AKIA[0-9A-Z]{12}|s3:https?://[a-z0-9.-]+\.[a-z]|\.amazonaws\.com", body), f)

@@ -36,7 +36,9 @@ let
   drillBase = "/choir-pgbackrest-drill";
   confDir = "/run/choir-pgbackrest";
   lockDir = "/run/choir-pgbackrest-lock";
-  spoolDir = "/var/spool/choir-pgbackrest";
+  stateDir = "/var/lib/choir-pgbackrest";
+  gapFile = "${stateDir}/archive-gap";
+  archiveLimit = 1024; # segments of 16 MiB: 16 GiB of pg_wal at most while the archive is broken
   conf = "${confDir}/pgbackrest.conf";
   pgDir = "/run/choir-pg";
   pgpass = "${pgDir}/pgpass";
@@ -56,6 +58,12 @@ let
   seedNeedGiB = 61;
   seedMarginGiB = 20;
 
+  archivePush = pkgs.writeShellScript "choir-archive-push" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.findutils ]}
+    export CHOIR_PGB_BIN=${pkgs.pgbackrest}/bin/pgbackrest CHOIR_PGB_CONF=${conf} CHOIR_PGB_STANZA=${stanza}
+    export CHOIR_ARCHIVE_GAP_FILE=${gapFile} CHOIR_ARCHIVE_LIMIT=${toString archiveLimit}
+    ${builtins.readFile ../scripts/choir-archive-push}
+  '';
   pgb = pkgs.writeShellScriptBin "choir-pgbackrest" ''
     exec ${pkgs.pgbackrest}/bin/pgbackrest --config=${conf} --stanza=${stanza} "$@"
   '';
@@ -68,7 +76,7 @@ let
     export CHOIR_PG_CHECK_ROLE=${role}
     export CHOIR_PG_PSQL='${pg}/bin/psql -X -At -F | -h ${sockDir} -d postgres'
     export CHOIR_PGB=${pgb}/bin/choir-pgbackrest
-    export READY_MAX=64
+    export READY_MAX=64 GAP_FILE=${gapFile}
     export LAG_MAX_BYTES=${toString lagBytes} LAG_MAX_SECONDS=${toString lagSeconds}
     export ARCHIVE_MAX_AGE=${toString archiveMaxAge} BACKUP_MAX_AGE=${toString backupMaxAge} SLOT=${slot}
     ${builtins.readFile ../scripts/choir-pg-replication-check}
@@ -78,6 +86,11 @@ let
     export CHOIR_S3_SECRETS_DIR=${s3Dir} CHOIR_PGB_CONF_SCRIPT=${renderer}
     export CHOIR_PG_DRILL_REPO_BASE=${drillBase} CHOIR_PG_DRILL_PRODUCTION_PATH=${repoPath}
     ${builtins.readFile ../scripts/choir-pg-restore-drill}
+  '';
+  probe = pkgs.writeShellScriptBin "choir-pg-latency-probe" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.util-linux pkgs.iputils pg ]}
+    export CHOIR_PROBE_PEER=${config.choirSeam.siteAddress}
+    ${builtins.readFile ../scripts/choir-pg-latency-probe}
   '';
   seed = pkgs.writeShellScriptBin "choir-pg-standby-seed" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.util-linux pkgs.systemd pg ]}
@@ -97,10 +110,7 @@ let
       RemainAfterExit = true;
       User = "root";
       ExecStart = "${renderer} ${conf} ${repoPath} ${stanza} ${dataDir} ${sockDir} postgres";
-      # Asynchronous archiving with a bounded queue: a broken archive (a secret that is missing at the first deploy,
-      # S3 down) cannot fill home's disk; it fills at most 16 GiB of pg_wal, then pgBackRest drops WAL (point-in-time
-      # restore past that point needs a new full backup) and the check has long since failed (64 segments, 1 GiB).
-      Environment = [ "CHOIR_S3_SECRETS_DIR=${s3Dir}" "CHOIR_PGB_SPOOL_PATH=${spoolDir}" "CHOIR_PGB_LOCK_PATH=${lockDir}" ];
+      Environment = [ "CHOIR_S3_SECRETS_DIR=${s3Dir}" "CHOIR_PGB_LOCK_PATH=${lockDir}" ];
       ReadWritePaths = [ confDir ];
       ProtectSystem = "strict";
       PrivateTmp = true;
@@ -116,15 +126,15 @@ let
     PrivateTmp = true;
     ProtectHome = true;
     ProtectSystem = "strict";
-    ReadWritePaths = [ dataDir sockDir lockDir spoolDir ];
+    ReadWritePaths = [ dataDir sockDir lockDir stateDir ];
   };
-  checkUnits = role: {
+  checkUnits = role: cond: {
     systemd.services.go-choir-pg-replication-check = {
       description = "go-choir PostgreSQL replication and archive check (${role}; fails on lag, a lost slot, a failing archive or an old backup)";
       restartIfChanged = false;
       stopIfChanged = false;
       after = [ "postgresql.service" ];
-      unitConfig.ConditionPathExists = "${dataDir}/standby.signal";
+      unitConfig = lib.optionalAttrs (cond != null) { ConditionPathExists = cond; };
       serviceConfig = pgUser // {
         Type = "oneshot";
         ExecStart = "${check role}";
@@ -154,18 +164,20 @@ in
       services.postgresql.settings = {
         archive_mode = "on";
         archive_timeout = 300;
-        archive_command = "${pgb}/bin/choir-pgbackrest archive-push %p";
+        archive_command = "${archivePush} %p";
         wal_log_hints = "on";
       };
       systemd.tmpfiles.rules = [
         "d ${confDir} 0750 root postgres -"
         "d ${lockDir} 0770 postgres postgres -"
-        "d ${spoolDir} 0750 postgres postgres -"
+        "d ${stateDir} 0750 postgres postgres -"
       ];
       systemd.services.go-choir-pgbackrest-conf = confUnit;
       # PostgreSQL wants the config and does not require it: a missing secret must not stop the database
       # (the check then fails loudly, and archive_command fails visibly until the file exists).
       systemd.services.postgresql = {
+        # archive_command runs inside this unit and writes the lock files and the gap latch.
+        serviceConfig.ReadWritePaths = [ "-${lockDir}" "-${stateDir}" ];
         after = [ "go-choir-pgbackrest-conf.service" ];
         wants = [ "go-choir-pgbackrest-conf.service" ];
       };
@@ -230,8 +242,15 @@ in
             Type = "oneshot";
             ExecStart = pkgs.writeShellScript "go-choir-pgbackrest-backup" ''
               set -eu
+              started=$(${pkgs.coreutils}/bin/date +%s)
               t=incr; [ "$(${pkgs.coreutils}/bin/date +%u)" = 7 ] && t=full
-              exec ${pgb}/bin/choir-pgbackrest --type=$t backup
+              # A hole in the archive (the archive was broken past its bound) is covered only by a full backup.
+              if [ -e ${gapFile} ]; then t=full; fi
+              ${pgb}/bin/choir-pgbackrest --type=$t backup
+              if [ "$t" = full ] && [ -e ${gapFile} ] && [ "$(${pkgs.coreutils}/bin/stat -c %Y ${gapFile})" -le "$started" ]; then
+                ${pkgs.coreutils}/bin/rm -f ${gapFile}
+                echo "go-choir-pgbackrest-backup: a full backup covers the archive gap; the latch is removed"
+              fi
             '';
             TimeoutStartSec = "12h";
             MemoryMax = "1G";
@@ -244,7 +263,8 @@ in
           timerConfig = { OnCalendar = "*-*-* 03:30:00"; RandomizedDelaySec = "20min"; Persistent = false; };
         };
       }
-      (checkUnits "primary")
+      { environment.systemPackages = [ probe ]; }
+      (checkUnits "primary" null)
     ]))
 
     # A site: the standby.
@@ -286,7 +306,7 @@ in
           wants = [ "go-choir-pg-replication-pgpass.service" ];
         };
       }
-      (checkUnits "standby")
+      (checkUnits "standby" "${dataDir}/standby.signal")
     ]))
   ]);
 }

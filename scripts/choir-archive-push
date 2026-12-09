@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# PostgreSQL's archive_command on both servers (nix/choir-site-pg-replication.nix; tests: scripts/test-choir-pg-replication.sh).
+# Called as `choir-archive-push <path of the WAL segment>` from the data directory. It pushes the segment with pgBackRest,
+# and it bounds what a BROKEN archive can do to the disk: PostgreSQL itself keeps every segment that fails to archive, so
+# a missing config (a secret that is absent at the first deploy), S3 down, or a wrong key would fill pg_wal without limit.
+#
+#   pgBackRest ok                                  exit 0
+#   pgBackRest fails or its config is missing, and
+#     fewer than LIMIT segments are waiting         exit 1 (PostgreSQL keeps the segment and retries)
+#     LIMIT or more are waiting                     write the GAP latch, say so, exit 0: the segment is given up so
+#                                                   pg_wal is bounded. Point-in-time restore across the gap is
+#                                                   impossible; the check (scripts/choir-pg-replication-check) FAILS
+#                                                   for as long as the latch exists, and the backup unit takes a full
+#                                                   backup and removes the latch once that backup has succeeded.
+# The latch is never removed here: a later push that succeeds does not make the gap go away.
+# Environment (set by the nix wrapper): CHOIR_PGB_BIN, CHOIR_PGB_CONF, CHOIR_ARCHIVE_GAP_FILE, CHOIR_ARCHIVE_LIMIT (default 1024 = 16 GiB).
+set -u
+seg="${1:?path of the WAL segment}"
+pgb="${CHOIR_PGB_BIN:?}"; conf="${CHOIR_PGB_CONF:?}"; gap="${CHOIR_ARCHIVE_GAP_FILE:?}"; limit="${CHOIR_ARCHIVE_LIMIT:-1024}"
+rc=0
+if [ ! -r "$conf" ]; then echo "choir-archive-push: $conf is missing or unreadable (the secrets were not rendered)" >&2; rc=1
+else "$pgb" --config="$conf" --stanza="${CHOIR_PGB_STANZA:-choir}" archive-push "$seg"; rc=$?; fi
+[ "$rc" = 0 ] && exit 0
+st="$(dirname "$seg")/archive_status"
+[ -d "$st" ] || { echo "choir-archive-push: $st is not a directory; cannot count the waiting segments, keeping $seg" >&2; exit 1; }
+n="$(find "$st" -maxdepth 1 -name '*.ready' 2>/dev/null | wc -l | tr -d ' ')"
+case "$n" in ""|*[!0-9]*) echo "choir-archive-push: cannot count the waiting segments; keeping $seg" >&2; exit 1 ;; esac
+[ "$n" -ge "$limit" ] || exit "$rc"
+{ date -u +%Y-%m-%dT%H:%M:%SZ; echo "gave up $(basename "$seg") with $n segments waiting"; } >>"$gap" 2>/dev/null || { echo "choir-archive-push: cannot write the gap latch $gap; keeping $seg" >&2; exit 1; }
+echo "choir-archive-push: GAP: gave up $(basename "$seg") with $n segments waiting (limit $limit); point-in-time restore across it is impossible until the next full backup" >&2
+exit 0

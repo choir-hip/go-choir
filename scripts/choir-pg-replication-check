@@ -11,7 +11,7 @@
 #
 # Environment (set by the unit): CHOIR_PG_CHECK_ROLE, CHOIR_PG_PSQL (the psql command line, default as the
 # postgres user over the socket), CHOIR_PGB (the pgbackrest wrapper), LAG_MAX_BYTES, LAG_MAX_SECONDS,
-# ARCHIVE_MAX_AGE, BACKUP_MAX_AGE, SLOT, READY_MAX (segments waiting to be archived, default 64 = 1 GiB).
+# ARCHIVE_MAX_AGE, BACKUP_MAX_AGE, SLOT, GAP_FILE (the archive-gap latch), READY_MAX (segments waiting to be archived, default 64 = 1 GiB).
 set -u
 role="${CHOIR_PG_CHECK_ROLE:?role}"
 psqlcmd="${CHOIR_PG_PSQL:-psql -X -At -F | -h /run/postgresql -d postgres}"
@@ -51,6 +51,8 @@ primary)
   elif [ -z "$aage" ]; then say "no WAL segment has ever been archived"
   elif ! isint "$aage"; then say "the archiver's age is unreadable ('$aage')"
   elif [ "$aage" -gt "$arch_age" ]; then say "the last archived WAL is $aage s old (bound $arch_age s)"; fi
+  # A given-up segment (scripts/choir-archive-push): the archive has a hole, the check stays red until a full backup has covered it.
+  if [ -n "${GAP_FILE:-}" ] && [ -e "$GAP_FILE" ]; then say "the archive has a GAP ($(tr '\n' ' ' <"$GAP_FILE" | cut -c1-160)): point-in-time restore across it is impossible until a full backup runs and removes $GAP_FILE"; fi
   # WAL waiting to be archived (a segment is .ready until pgBackRest has it): the early warning that comes long before
   # pg_wal fills home's disk or pgBackRest's queue bound (16 GiB) makes it drop WAL and break point-in-time restore.
   q "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready'" || exit 1; ready="$ans"

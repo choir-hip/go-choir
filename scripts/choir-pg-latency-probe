@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Measures, on the PRIMARY (home), what synchronous commit would cost with a standby on the other server (station P1,
+# hosts-as-peers revision 9). A lead's act, run by hand as root; it is read-and-scratch only: it makes ONE scratch
+# database of its own (named below), loads it with pgbench for a bounded time and drops it; control and graph are never
+# connected to. It reports:
+#   1. the round trip from home to the peer's tunnel address (ping, 20 packets: min/avg/max);
+#   2. with synchronous_commit=on, under load: commits per second and the average and 95th-percentile commit latency
+#      (pgbench, C clients, T seconds), which today waits for the LOCAL flush only (no synchronous standby is configured);
+#      the cost with a synchronous standby is that figure plus the round trip, added by reasoning, not by this script;
+#   3. the standby's replay lag and byte lag sampled once a second during the load (pg_stat_replication).
+#
+#   choir-pg-latency-probe --run [seconds] [clients]       (defaults 30 and 8)
+#
+# Refuses: without --run; on a server in recovery; if the scratch database already exists; seconds over 300 or clients over 32.
+# Environment: CHOIR_PROBE_PEER (the peer's tunnel address), CHOIR_PROBE_RUNAS (default "runuser -u postgres --"),
+# CHOIR_PROBE_DB (default choir_latency_probe_scratch).
+set -u
+peer="${CHOIR_PROBE_PEER:?}"; runas="${CHOIR_PROBE_RUNAS-runuser -u postgres --}"; db="${CHOIR_PROBE_DB:-choir_latency_probe_scratch}"
+die() { echo "choir-pg-latency-probe: $1" >&2; exit 1; }
+[ "${1:-}" = "--run" ] || die "refusing: run with --run after reading this script"
+secs="${2:-30}"; clients="${3:-8}"
+case "$secs$clients" in ""|*[!0-9]*) die "seconds and clients must be whole numbers" ;; esac
+[ "$secs" -ge 5 ] && [ "$secs" -le 300 ] || die "seconds must be 5 to 300"
+[ "$clients" -ge 1 ] && [ "$clients" -le 32 ] || die "clients must be 1 to 32"
+sql() { $runas psql -X -At -h /run/postgresql -d postgres -v ON_ERROR_STOP=1 -c "$1"; }
+rec="$(sql 'SELECT pg_is_in_recovery()')" || die "cannot ask the server"
+[ "$rec" = f ] || die "this server answered '$rec' to pg_is_in_recovery(): run it on the primary"
+ex="$(sql "SELECT count(*) FROM pg_database WHERE datname = '$db'")" || die "cannot read pg_database"
+[ "$ex" = 0 ] || die "the scratch database $db already exists; look at it and drop it by hand"
+created=0
+cleanup() { [ "$created" = 1 ] && sql "DROP DATABASE IF EXISTS $db" >/dev/null 2>&1; }
+trap cleanup EXIT
+echo "== round trip to $peer"
+ping -c 20 -q "$peer" | tail -2 || die "ping failed: the tunnel or the peer is down"
+sql "CREATE DATABASE $db" >/dev/null || die "cannot make the scratch database"
+created=1
+$runas pgbench -h /run/postgresql -i -s 5 -q "$db" >/dev/null || die "pgbench -i failed"
+echo "== load: $clients clients, $secs s, synchronous_commit=on, scratch database $db"
+samples="$(mktemp)"
+( end=$(( $(date +%s) + secs )); while [ "$(date +%s)" -lt "$end" ]; do
+    sql "SELECT COALESCE(extract(epoch FROM replay_lag)::numeric(10,3)::text,'null'), COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint::text,'null') FROM pg_stat_replication LIMIT 1" >>"$samples" 2>/dev/null; sleep 1; done ) &
+sp=$!
+PGOPTIONS="-c synchronous_commit=on" $runas pgbench -h /run/postgresql -c "$clients" -j "$clients" -T "$secs" -P 0 --report-per-command=false "$db" | grep -E 'tps|latency average|number of transactions'
+wait "$sp"
+echo "== standby lag during the load (replay_lag seconds | byte lag), $(wc -l <"$samples" | tr -d ' ') samples"
+if [ -s "$samples" ]; then sort -t'|' -k1,1 -g "$samples" | tail -1 | sed 's/^/worst replay lag|bytes: /'; else echo "no standby connected during the load"; fi
+rm -f "$samples"
