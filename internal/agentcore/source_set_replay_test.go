@@ -181,9 +181,18 @@ func TestSourceSetsSurviveTapeReplayOnAMixedTape(t *testing.T) {
 
 	// The path each revision took: rows per revision, and the marker.
 	for _, id := range revisions {
-		var rows int
-		if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects o JOIN og_bodies b ON b.obj_id=o.obj_id WHERE o.object_kind IN ('choir.source_ref','choir.source_entity') AND CAST(b.body AS TEXT) LIKE '%"texture_revision_id":"`+id+`"%'`).Scan(&rows); err != nil {
+		// Rows of both kinds that belong to the revision: a ref names it at the
+		// top of its record, an entity in the record's metadata.
+		var refRows, entityRows int
+		if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects o JOIN og_bodies b ON b.obj_id=o.obj_id WHERE o.object_kind='choir.source_ref' AND json_extract(CAST(b.body AS TEXT),'$.texture_revision_id')=?`, id).Scan(&refRows); err != nil {
 			t.Fatal(err)
+		}
+		if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects o JOIN og_bodies b ON b.obj_id=o.obj_id WHERE o.object_kind='choir.source_entity' AND json_extract(CAST(b.body AS TEXT),'$.metadata.texture_revision_id')=?`, id).Scan(&entityRows); err != nil {
+			t.Fatal(err)
+		}
+		rows := refRows + entityRows
+		if rowRevisions[id] && (refRows != 1 || entityRows != 1) {
+			t.Fatalf("%s: %d ref rows and %d entity rows, want one of each", id, refRows, entityRows)
 		}
 		var marked int
 		if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects WHERE object_kind='choir.texture_revision' AND json_extract(metadata,'$.source_set') IS NOT NULL AND json_extract(metadata,'$.revision_id')=?`, id).Scan(&marked); err != nil {
