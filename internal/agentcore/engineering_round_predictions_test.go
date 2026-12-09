@@ -357,26 +357,32 @@ func guardTestRecords(t *testing.T, spec string) map[types.PrecommitRuleKind]typ
 }
 
 // Fails before the change: no record carries the stamp. Fails if the stamp
-// is too wide: the host-settled records (freeze_minutes, owner_approves) are
-// outcomes another actor decides and must stay in the view.
+// is too wide: the host-settled record (freeze_minutes) is
+// an outcome the clock decides and must stay in the view.
 func TestRoundPredictionStampsTheEmitterOnlyOnItsOwnOutcomes(t *testing.T) {
 	recs := guardTestRecords(t, `{"predictions":`+testRoundPredictions+`}`)
-	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts} {
-		rec, ok := recs[kind]
-		if !ok {
-			t.Fatalf("no %s record", kind)
+	stamped := map[types.PrecommitRuleKind]bool{
+		types.PrecommitRuleVerifyPass: true, types.PrecommitRuleJudgeAccepts: true,
+		types.PrecommitRuleOwnerApproves: true, types.PrecommitRuleApprovalMinutes: true,
+	}
+	if len(recs) != 5 {
+		t.Fatalf("the round states %d kinds, want 5", len(recs))
+	}
+	for kind, rec := range recs { // every kind the predictions emit
+		got, has := rec.SubjectRefs[types.OutcomeEmitterRef]
+		if stamped[kind] {
+			if got != "management" {
+				t.Fatalf("%s: outcome_emitter %q, want management (refs %v)", kind, got, rec.SubjectRefs)
+			}
+			continue
 		}
-		if got := rec.SubjectRefs[types.OutcomeEmitterRef]; got != "management" {
-			t.Fatalf("%s: outcome_emitter %q, want management (refs %v)", kind, got, rec.SubjectRefs)
+		if has {
+			t.Fatalf("%s: stamped %q on an outcome the clock decides", kind, got)
 		}
 	}
-	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleFreezeMinutes, types.PrecommitRuleOwnerApproves, types.PrecommitRuleApprovalMinutes} {
-		rec, ok := recs[kind]
-		if !ok {
+	for kind := range stamped {
+		if _, ok := recs[kind]; !ok {
 			t.Fatalf("no %s record", kind)
-		}
-		if got, has := rec.SubjectRefs[types.OutcomeEmitterRef]; has {
-			t.Fatalf("%s: stamped %q on an outcome another actor decides", kind, got)
 		}
 	}
 }
@@ -404,7 +410,7 @@ func TestRoundPredictionEmitterIsNotTheActorsToSet(t *testing.T) {
 
 // The test the station asks for: derive the round's records exactly as the
 // runtime does, settle them as the runtime does (a system:rule resolve), and
-// run the trust view. The verify_pass and judge_accepts Items must not reach
+// run the trust view. The verify_pass, judge_accepts, owner_approves and approval_minutes Items must not reach
 // it (excluded self_fulfilling); a freeze_minutes Item, decided by the clock,
 // still does.
 func TestVerifyPassItemNeverReachesTheTrustView(t *testing.T) {
@@ -417,7 +423,7 @@ func TestVerifyPassItemNeverReachesTheTrustView(t *testing.T) {
 		}
 	}
 	var in trust.Inputs
-	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts, types.PrecommitRuleFreezeMinutes} {
+	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts, types.PrecommitRuleOwnerApproves, types.PrecommitRuleApprovalMinutes, types.PrecommitRuleFreezeMinutes} {
 		in.Records = append(in.Records, recs[kind], resolve(recs[kind]))
 	}
 	p := trust.DefaultParams()
@@ -429,7 +435,7 @@ func TestVerifyPassItemNeverReachesTheTrustView(t *testing.T) {
 			self[e.RecordID] = true
 		}
 	}
-	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts} {
+	for _, kind := range []types.PrecommitRuleKind{types.PrecommitRuleVerifyPass, types.PrecommitRuleJudgeAccepts, types.PrecommitRuleOwnerApproves, types.PrecommitRuleApprovalMinutes} {
 		if !self[recs[kind].RecordID] {
 			t.Fatalf("%s was not excluded as self_fulfilling: excluded %+v rows %+v", kind, view.Excluded, view.Rows)
 		}
@@ -454,12 +460,39 @@ func TestVerifyPassItemNeverReachesTheTrustView(t *testing.T) {
 func TestRoundPredictionEmitterIsTheGuardsOwnDeskOfTheRecord(t *testing.T) {
 	recs := guardTestRecords(t, `{"predictions":`+testRoundPredictions+`}`)
 	for kind, rec := range recs {
+		// A literal on the other side: the guard's desk of this Cast's
+		// agent ("management:run-1") is management, written out here.
+		if got := trust.RecordDesk(rec); got != "management" {
+			t.Fatalf("%s: the guard's desk of the record is %q, want management", kind, got)
+		}
 		want := ""
 		if types.RuleDecidedByStatersOwnAct(kind) {
-			want = trust.RecordDesk(rec)
+			want = "management"
 		}
 		if got := rec.SubjectRefs[types.OutcomeEmitterRef]; got != want {
-			t.Fatalf("%s: stamp %q, the guard's desk of the record %q", kind, got, want)
+			t.Fatalf("%s: stamp %q, want %q", kind, got, want)
+		}
+	}
+}
+
+// A restated record copies p0's SubjectRefs and replaces provenance
+// (restatementRecord). This pins only the case that exists today: a
+// restatement run as management of a management-stated record keeps the stamp
+// and it equals the guard's desk of the restated record. It does not pin
+// which desk restates (restatementRecord does not re-derive the emitter); if
+// another desk restates a management Cast, the stamp would still name
+// management, the desk that decides, and this test would then fail on the
+// equality so the question is decided on purpose.
+func TestRestatedRoundRecordKeepsTheEmitterEqualToItsDesk(t *testing.T) {
+	recs := guardTestRecords(t, `{"predictions":`+testRoundPredictions+`}`)
+	scope := ReductionScope{FromAgentID: "management:run-2", CellID: "cell-9", ModelID: "p/m"}
+	for kind, p0 := range recs {
+		if !types.RuleDecidedByStatersOwnAct(kind) {
+			continue
+		}
+		r := restatementRecord(p0, *p0.Precommit, scope, "restate")
+		if got, want := r.SubjectRefs[types.OutcomeEmitterRef], trust.RecordDesk(r); got != "management" || got != want {
+			t.Fatalf("%s: restated emitter %q, guard desk of the restated record %q, want management", kind, got, want)
 		}
 	}
 }
@@ -513,14 +546,26 @@ func TestCastProvenanceIsTheHostsNotTheCallers(t *testing.T) {
 		// the strict decode refuses unknown keys outside predictions only if present there
 		t.Fatal(err)
 	}
+	stamped := 0
 	for _, r := range recs {
-		if got := r.SubjectRefs[types.OutcomeEmitterRef]; got != "" && got != "texture" {
-			t.Fatalf("%s: emitter %q came from the caller's body", r.Precommit.Rule.Kind, got)
+		got, has := r.SubjectRefs[types.OutcomeEmitterRef]
+		if has != types.RuleDecidedByStatersOwnAct(r.Precommit.Rule.Kind) || (has && got != "texture") {
+			t.Fatalf("%s: emitter %q (stamped %v) did not come from the Cast's host-set agent", r.Precommit.Rule.Kind, got, has)
+		}
+		if has {
+			stamped++
 		}
 	}
+	if stamped == 0 {
+		t.Fatal("no record was stamped: the forgery check proved nothing")
+	}
+	// The named-key refusal itself (cellForbiddenRequestKeys), not the
+	// unknown-field refusal that would also stop these keys: emptying the
+	// list changes the message.
 	for _, key := range []string{"agent_id", "desk", "provenance"} {
-		if _, err := types.ParseRequestFields(`{"p_success":0.5,"weight":0.5,"settlement":"recipient","` + key + `":"management"}`); err == nil {
-			t.Fatalf("a cell's request fields carrying %q were accepted", key)
+		_, err := types.ParseRequestFields(`{"p_success":0.5,"weight":0.5,"settlement":"recipient","` + key + `":"management"}`)
+		if err == nil || !strings.Contains(err.Error(), "stamped by the reducer") {
+			t.Fatalf("a cell's request fields carrying %q: want the stamped-by-the-reducer refusal, got %v", key, err)
 		}
 	}
 }

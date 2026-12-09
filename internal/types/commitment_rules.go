@@ -701,16 +701,43 @@ func SettleRuleOnFreeze(rule PrecommitRule, obs EngineeringFreezeObservation) (R
 	return RuleSettlement{}, false
 }
 
+// verifyProbeDecisions and verifyProbeStates are the Verify observations
+// SettleRuleOnVerify tells apart: the Verify decision, and where the
+// operation stands after the independent judgment. Add a state here in the
+// same change that adds one to the settler;
+// TestRuleSelfDecidedKindsAreTheOnesTheVerifySettles probes with its own copy.
+var (
+	verifyProbeDecisions = []string{"", "pass", "fail"}
+	verifyProbeStates    = []string{"", "awaiting_approval", "failed"}
+)
+
 // RuleDecidedByStatersOwnAct reports whether a rule kind's outcome can be
-// decided by the stating desk's own later act: management's Verify decides
-// verify_pass, and judge_accepts is settled from where the operation stands
-// after that verdict (SettleRuleOnVerify). The trust view's self-settlement
-// guard is stamped for exactly these kinds. judge_accepts can also be settled
-// at terminal by another's outcome, so the stamp over-excludes: conservative.
-// TestRuleSelfDecidedKindsAreTheOnesTheVerifySettles keeps this one list with
-// the settler.
+// decided by the stating desk's own Verify under any decision and state the
+// settler handles (checked by a test that parses the settler). It is derived from SettleRuleOnVerify
+// by probing it, so it is not a second list: verify_pass (Verify's decision),
+// judge_accepts (where the operation stands after that verdict) and, when the
+// Verify fails the candidate, owner_approves and approval_minutes ("no": the
+// owner never decided). freeze_minutes is settled at Freeze or terminal,
+// never by a Verify observation.
+//
+// The stamp built on it over-excludes, the conservative side: judge_accepts
+// can also be settled at terminal by another's outcome, and owner_approves
+// can also be settled by the owner's own act. Nothing reads these records
+// into a live trust view yet.
+//
+// It is desk-relative: it holds for the desk whose Verify it is, which for
+// round predictions is management (the Cast's author, the only desk that can
+// stage an engineering Cast). It names no desk; the writer
+// (agentcore.roundPredictionRecords) names the emitter.
 func RuleDecidedByStatersOwnAct(kind PrecommitRuleKind) bool {
-	return kind == PrecommitRuleVerifyPass || kind == PrecommitRuleJudgeAccepts
+	for _, decision := range verifyProbeDecisions {
+		for _, state := range verifyProbeStates {
+			if _, ok := SettleRuleOnVerify(PrecommitRule{Kind: kind}, EngineeringVerifyObservation{Decision: decision, OperationState: state}); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SettleRuleOnVerify decides verify_pass from management's Verify, and

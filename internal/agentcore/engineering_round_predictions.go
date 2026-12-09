@@ -118,16 +118,22 @@ func roundPredictionRecords(cast types.CommitmentRecord, assignment types.Engine
 			ComputerID:  assignment.Binding.ComputerID,
 			SubjectRefs: map[string]string{"assignment": assignment.AssignmentID, "cast": cast.RecordID},
 		})
-		// verify_pass can be decided by management's own Verify and
-		// judge_accepts by where the operation stands after that verdict
-		// (types.RuleDecidedByStatersOwnAct). The host names that emitter
+		// A kind management's own Verify can decide under any observation
+		// (types.RuleDecidedByStatersOwnAct, derived from the settler):
+		// verify_pass, judge_accepts, and owner_approves and approval_minutes
+		// when its Verify fails the candidate. The host names the emitter
 		// with the guard's own derivation (trust.RecordDesk) of this record,
-		// never from the spec. judge_accepts can also be settled at terminal
-		// by another's outcome: the stamp over-excludes, which is
-		// conservative. A record with no derivable desk is stamped with
-		// nothing and the view counts nothing from it (it skips a record
-		// with no desk). A record written before this stamp existed has no
-		// field and is read as it was: counted.
+		// never from the spec. The stamp over-excludes (judge_accepts can be
+		// settled at terminal by another's outcome, owner_approves by the
+		// owner's act): the conservative side while nothing reads these
+		// records into a live view. The stater is management: this derives
+		// from the Cast, and only the parent (management) stages an
+		// engineering Cast (planEngineeringCast,
+		// engineering_assignment_runtime.go, reached from the parent branch); engineering's own verify_pass or
+		// judge_accepts, if it states them, are not round predictions and
+		// are not stamped here. A record with no derivable desk is stamped
+		// with nothing and the view counts nothing from it. A record written
+		// before this stamp existed has no field and is read as it was.
 		if types.RuleDecidedByStatersOwnAct(rule.Kind) {
 			if emitter := trust.RecordDesk(out[len(out)-1]); emitter != "" {
 				out[len(out)-1].SubjectRefs[types.OutcomeEmitterRef] = emitter

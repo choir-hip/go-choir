@@ -342,7 +342,13 @@ The guard that catches self-settlement reads `SubjectRefs["outcome_emitter"]`
 (`types.OutcomeEmitterRef`) and a `SelfFulfilling` hook
 (`internal/trust/extract.go`, `selfFulfilling`). One writer exists since
 2026-12-09: `roundPredictionRecords` stamps the Cast sender's desk on
-`verify_pass` and `judge_accepts`. Nothing sets the hook, and no other record
+`verify_pass`, `judge_accepts`, `owner_approves` and `approval_minutes` (the
+kinds management's own Verify can decide under any decision and state the
+settler handles, checked by a test: a failed Verify settles `owner_approves`
+"no", and `approval_minutes` "no" once the stated interval has closed or
+unresolved (censored) before it, `commitment_rules.go` `missedClock`; the stamp
+over-excludes, the conservative side;
+`freeze_minutes` is the clock's and is not stamped). Nothing sets the hook, and no other record
 kind is stamped (engineering's own claims, Casts whose outcome is the sender's
 act and `/api/precommit` self-settlements are not). The trust view's inputs
 (`trustInputs`) read no precommit record, so today the guard is a dormant
@@ -447,8 +453,8 @@ From the audit of 2026-12-08:
   held (section 9.1 and evidence file).
 - Still true: Ask, Escalate, Feed, Decline, lease requests and the install
   review are never scored; `verify_pass`, Cast hypotheses and the claims API
-  can settle by the party; the self-settlement guard's field is written for `verify_pass` and
-  `judge_accepts` only, and no precommit reaches the view; the gate enforces only on installed app desks; a replayed skip stays
+  can settle by the party; the self-settlement guard's field is written for `verify_pass`, `judge_accepts`,
+  `owner_approves` and `approval_minutes` only, and no precommit reaches the view; the gate enforces only on installed app desks; a replayed skip stays
   false; nothing calls the take outcome.
 
 ## 10. The outcome stroke has three questions

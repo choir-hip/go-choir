@@ -1,7 +1,12 @@
 package types
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -262,15 +267,113 @@ func TestRulePrecommitSayDo(t *testing.T) {
 	approx("tests_pass brier", tp.Brier, (0.01+0.36)/2)
 }
 
-// G10 slice 2 (review G3): the kinds the stater's own Verify can decide are
-// one list, beside the settler. A kind SettleRuleOnVerify settles on a passing
-// Verify of an operation awaiting approval must be in it, and no other.
+// G10 slice 2 (review G3, fixed forward after the tree review): the kinds
+// the stater's own Verify can decide, under any decision and state the settler
+// handles (a passing or a failing Verify, every operation state), are the
+// kinds RuleDecidedByStatersOwnAct names. The probe here is written out
+// apart from the one in the code, and the set is pinned by name: a failed
+// Verify also settles owner_approves and approval_minutes "no".
 func TestRuleSelfDecidedKindsAreTheOnesTheVerifySettles(t *testing.T) {
-	obs := EngineeringVerifyObservation{Decision: "pass", OperationState: "awaiting_approval", BundleDigest: "sha256:x", OperationID: "op"}
+	want := map[PrecommitRuleKind]bool{
+		PrecommitRuleVerifyPass: true, PrecommitRuleJudgeAccepts: true,
+		PrecommitRuleOwnerApproves: true, PrecommitRuleApprovalMinutes: true,
+	}
 	for _, kind := range PrecommitRuleKinds {
-		_, settled := SettleRuleOnVerify(PrecommitRule{Kind: kind}, obs)
+		settled := false
+		for _, decision := range []string{"", "pass", "fail", "other"} {
+			for _, state := range []string{"", "awaiting_approval", "failed", "verified", "other"} {
+				obs := EngineeringVerifyObservation{Decision: decision, OperationState: state, BundleDigest: "sha256:x", OperationID: "op"}
+				if _, ok := SettleRuleOnVerify(PrecommitRule{Kind: kind}, obs); ok {
+					settled = true
+				}
+			}
+		}
 		if settled != RuleDecidedByStatersOwnAct(kind) {
-			t.Errorf("%s: SettleRuleOnVerify settles it=%v, RuleDecidedByStatersOwnAct=%v: keep them one list", kind, settled, RuleDecidedByStatersOwnAct(kind))
+			t.Errorf("%s: SettleRuleOnVerify settles it under some observation=%v, RuleDecidedByStatersOwnAct=%v: one list", kind, settled, RuleDecidedByStatersOwnAct(kind))
+		}
+		if want[kind] != RuleDecidedByStatersOwnAct(kind) {
+			t.Errorf("%s: RuleDecidedByStatersOwnAct=%v, the pinned set says %v", kind, RuleDecidedByStatersOwnAct(kind), want[kind])
+		}
+	}
+	if RuleDecidedByStatersOwnAct(PrecommitRuleFreezeMinutes) {
+		t.Error("freeze_minutes is decided by the clock at Freeze or terminal, never by a Verify observation")
+	}
+}
+
+// The probe in RuleDecidedByStatersOwnAct goes stale if the settler learns a
+// new Verify decision or operation state. Parse the settler: every string
+// literal it switches on or compares with obs.Decision or obs.OperationState
+// must be in the probe vocabulary.
+func TestVerifyProbeVocabularyCoversTheSettlersLiterals(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "commitment_rules.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := func(e ast.Expr) string { // "Decision", "OperationState" or ""
+		found := ""
+		ast.Inspect(e, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Decision" || sel.Sel.Name == "OperationState") {
+				found = sel.Sel.Name
+			}
+			return true
+		})
+		return found
+	}
+	lit := func(e ast.Expr) (string, bool) {
+		b, ok := e.(*ast.BasicLit)
+		if !ok || b.Kind != token.STRING {
+			return "", false
+		}
+		v, err := strconv.Unquote(b.Value)
+		return v, err == nil
+	}
+	used := map[string]map[string]bool{"Decision": {}, "OperationState": {}}
+	var fn *ast.FuncDecl
+	for _, d := range file.Decls {
+		if f, ok := d.(*ast.FuncDecl); ok && f.Name.Name == "SettleRuleOnVerify" {
+			fn = f
+		}
+	}
+	if fn == nil {
+		t.Fatal("SettleRuleOnVerify not found in commitment_rules.go")
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SwitchStmt:
+			if x.Tag == nil || field(x.Tag) == "" {
+				return true
+			}
+			for _, c := range x.Body.List {
+				for _, e := range c.(*ast.CaseClause).List {
+					if v, ok := lit(e); ok {
+						used[field(x.Tag)][v] = true
+					}
+				}
+			}
+		case *ast.BinaryExpr:
+			if x.Op != token.EQL && x.Op != token.NEQ {
+				return true
+			}
+			for _, pair := range [][2]ast.Expr{{x.X, x.Y}, {x.Y, x.X}} {
+				if f := field(pair[0]); f != "" {
+					if v, ok := lit(pair[1]); ok {
+						used[f][v] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	if len(used["Decision"]) == 0 || len(used["OperationState"]) == 0 {
+		t.Fatalf("the parse found no literals (%v): the test proves nothing", used)
+	}
+	probe := map[string][]string{"Decision": verifyProbeDecisions, "OperationState": verifyProbeStates}
+	for f, vals := range used {
+		for v := range vals {
+			if !slices.Contains(probe[f], v) {
+				t.Errorf("SettleRuleOnVerify handles %s %q, which the probe vocabulary (verifyProbe*) lacks", f, v)
+			}
 		}
 	}
 }
