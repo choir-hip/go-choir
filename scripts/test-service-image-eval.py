@@ -523,7 +523,12 @@ def bvariant(name, rel, text):
     return ev(d, BIMG)
 bd = bvariant("bdocs", "docs/system-map.md", "\nA docs-only change.\n")
 bg = bvariant("bgo", "internal/proxy/handlers.go", "\n// An unrelated change.\n")
-bl = bvariant("blisted", "nix/services/builder.nix", "\n# A change inside the image.\n")
+def breplace(name, rel, old, new):
+    d = f"{tmp}/{name}"; shutil.copytree(head, d, symlinks=True)
+    t = open(f"{d}/{rel}").read(); assert old in t
+    open(f"{d}/{rel}", "w").write(t.replace(old, new))
+    return ev(d, BIMG)
+bl = breplace("blisted", "nix/services/builder.nix", 'RuntimeMaxSec = "23400s"', 'RuntimeMaxSec = "23401s"')
 check("B-1 the builder image's output path and id are equal across a docs-only change", bd["out"] == b0["out"] and bd["id"] == b0["id"], (short(b0["out"]), short(bd["out"])))
 check("B-1 the builder image's output path and id are equal across an unrelated Go change", bg["out"] == b0["out"] and bg["id"] == b0["id"], (short(b0["out"]), short(bg["out"])))
 check("B-1 control: a change in nix/services/builder.nix moves the builder image's output path (the check can fail)", bl["out"] != b0["out"], short(bl["out"]))
