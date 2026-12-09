@@ -520,6 +520,35 @@ owner_rulings:
     question: 'May the lander skip its own local gates when the lane CI run is green on exactly the commit being landed?'
     said: 'yes, skip local gates when feasible.'
     read_as: 'skip only when the lane run for that head SHA is completed and green, the head fast-forwards origin/main at the push (if main moved: rebase, push the lane, wait for the new run), and the run''s Landing Gates job ran. A docs-like change still runs the local docs checks. Otherwise the local gates run behind ~/.cache/choir-heavy.lock. Each landing logs its path. CLAUDE.md Review carries the line.'
+  - 'on': '2026-12-09'
+    decision: 'R13: computers on Node A self-develop, identically; the servers converge'
+    question: 'owner question 6 of docs/design/the-paper-on-a-site-2026-12-07.md: may a computer on a site run self-development and package work?'
+    said: 'Yes, computers on Node A should be able to do self-development. It should be totally identical. I know that there''s some differences, but we should be converging towards Node A and Node B are identical.'
+    read_as: 'question 6 is answered yes. A computer''s abilities must not depend on which server carries it; a difference between the servers is a debt to remove, not a rule to encode. The list node_differences below is driven to empty. First step: a one-page design choosing whether a computer''s own host runs its self-development build or home does through the relay, with CPU and IO weight on builds and a per-owner submit bound. Until that lands, the placement-refusal stopgap (lane site-selfdev-refusal) stops the futile runs, and it clears itself as soon as the route answers.'
+node_differences:
+  # Ways Node A and Node B differ today (owner ruling R13, 2026-12-09: "we should be converging towards
+  # Node A and Node B are identical"). Each row names its station. The list is driven to empty; a row
+  # leaves only when the difference is gone, not when it is explained.
+  - what: 'self-development on a site: the relay does not carry the host build (/internal/computers/selfdev-builds), so a computer on Node A cannot build a candidate; it retried at every deploy until the stopgap'
+    station: 'SD1, the self-development build for a site computer (design pending, two seats); stopgap: lane site-selfdev-refusal'
+  - what: 'the capsule mirrors (ports 8088 and 8089: Go modules, npm, PyPI, crates, git) are not relayed, so a capsule on Node A cannot fetch dependencies'
+    station: SD1
+  - what: 'package work on a site (the paper-on-a-site design, rows 47 and 49) stays closed'
+    station: SD1
+  - what: 'home''s site watch ignored the maintenance hold, so a hold (operator or crash-loop) did not stop it from refreshing or restarting a computer on Node A'
+    station: 'lane site-watch-hold (in review)'
+  - what: 'no host alert sweep on Node A: the alert units (scripts/node-b-host-alerts) run on home only'
+    station: N1
+  - what: 'service VM ceilings and site budgets are declared per site in nix/choir-site.nix, and the builder''s larger budget is declared for Node A only'
+    station: 'S1 and BV (the site budgets)'
+  - what: 'home''s registry keeps a stale row (state hibernated) for a computer placed on Node A, and home''s ring walk tries to wake it locally every 20 minutes ("not placed on this host")'
+    station: 'A4 (bind and refresh on a site)'
+  - what: 'a relayed guest reaches only the routes in internal/siterelay/routes.go; several proxy and platform routes a computer at home reaches are closed to a computer on a site (the routes.go header lists them)'
+    station: 'SD1 for the self-development rows; the rest are audited row by row by the route parity test (internal/siterelay/routes_parity_test.go) and each one named closed is a row here until opened or shown unneeded'
+  - what: 'account deletion of a computer on a site is unverified (the paper-on-a-site design, question 7)'
+    station: 'A4 (a drill on the drill account)'
+  - what: 'home holds the control plane and data the site lacks (PostgreSQL primary, corpusd, the gateway, mail, sign-in); a site relays to it'
+    station: 'P1, P2, C1 and D1 (the standby, state into PostgreSQL, promotion)'
 now:
   status: working
   slice: 'train 1 is landing (A3, B1, A4, land-run-by-sha, the proof-script fixes); S6 landed 7bb14086d and its probe service is running on Node A; in builders: P1 (the Postgres standby), design revision 7 (lane hap-rev7) and the witness install script; the transcription stations R7, W1, W2, W3, W4 and the podcast module are in review or build; the site-watch content-digest fix is in review, and until it lands every deploy restarts every Node A computer'
