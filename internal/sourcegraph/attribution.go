@@ -28,8 +28,12 @@ import (
 //
 // The writer can never fail or slow a capture: every error is logged and
 // counted (AttributionFailureCounts) and the capture is written as it would be
-// without the writer. The work is at most six bounded statements, no retry and
-// no wait.
+// without the writer. The work is bounded: at most 8 statements (a retry after a
+// crash past the resolution: resolution insert and read, two node inserts and
+// reads, two edges; 5 for a fresh resolved capture of a registered source, 7
+// when both nodes exist), no retry, and one 2 second deadline of its own
+// (attributionDeadline), after which the capture is written on the parent
+// context. A panic is recovered. A deadline is not a limit on calls.
 
 const (
 	// AttributionObjectKind is the resolution of one capture.
@@ -71,6 +75,9 @@ const (
 	ResolutionUnknown  = "unknown"
 	ReasonHostMismatch = "host_mismatch"
 	ReasonRelayOwnHost = "relay_own_host"
+	// ReasonRelayKindMissing: a looked-up row with no relay_kind (an owner-added
+	// feed): the key cannot be judged against it, so it is unknown, never resolved.
+	ReasonRelayKindMissing = "relay_kind_missing"
 )
 
 // Reading statuses.
@@ -111,7 +118,14 @@ type Attribution struct {
 	Basis          string `json:"basis"`
 	RecordedAt     string `json:"recorded_at"`
 	ValidAt        string `json:"valid_at"`
+	ValidAtBasis   string `json:"valid_at_basis"`
 }
+
+// ValidAtGuestFetchedAt marks valid_at as the guest's own fetched_at claim.
+const ValidAtGuestFetchedAt = "guest_fetched_at"
+
+// attributionDeadline bounds the attribution step of one capture.
+var attributionDeadline = 2 * time.Second
 
 // RegisteredSource is the registry row's two fields the decision reads.
 type RegisteredSource struct {
@@ -131,6 +145,9 @@ type ResolveInput struct {
 	KeyFuncVersion string
 	RecordedAt     string
 	ValidAt        string
+	// SourceStatus is set only by Attribution.Inputs: the stored status wins, so a
+	// malformed id longer than the recorded 128 bytes re-resolves to the same row.
+	SourceStatus string
 }
 
 // Resolve is the pure decision (design section 4). Source and publisher are
@@ -140,9 +157,11 @@ func Resolve(in ResolveInput) Attribution {
 		CaptureID: in.CaptureID, Address: in.Address, PaperKey: in.PaperKey,
 		RegistryHash: in.RegistryHash, KeyFuncVersion: in.KeyFuncVersion,
 		Basis: AttributionBasis, RecordedAt: in.RecordedAt, ValidAt: in.ValidAt,
-		SourceIDClaimed: truncateClaimed(in.SourceID),
+		SourceIDClaimed: truncateClaimed(in.SourceID), ValidAtBasis: ValidAtGuestFetchedAt,
 	}
 	switch {
+	case in.SourceStatus != "" && in.SourceStatus != SourceRegistered:
+		a.SourceStatus = in.SourceStatus
 	case in.Registered != nil:
 		a.SourceStatus = SourceRegistered
 		a.SourceURL = in.Registered.URL
@@ -163,9 +182,11 @@ func Resolve(in ResolveInput) Attribution {
 	switch {
 	case key == "":
 		a.Resolution, a.Reason = ResolutionUnknown, reason
+	case registered && a.RelayKind == "":
+		a.Resolution, a.Reason = ResolutionUnknown, ReasonRelayKindMissing
 	case registered && a.RelayKind == string(sources.RelayKindOriginal) && key != a.SourceKey:
 		a.Resolution, a.Reason = ResolutionUnknown, ReasonHostMismatch
-	case registered && a.RelayKind != string(sources.RelayKindOriginal) && a.RelayKind != "" && key == a.SourceKey:
+	case registered && a.RelayKind != string(sources.RelayKindOriginal) && key == a.SourceKey:
 		a.Resolution, a.Reason = ResolutionUnknown, ReasonRelayOwnHost
 	default:
 		a.Resolution, a.PublisherKey, a.KeyKind = ResolutionResolved, key, keyKind
@@ -177,7 +198,7 @@ func Resolve(in ResolveInput) Attribution {
 // Inputs are the stored inputs of a body: Resolve fed them returns the body.
 func (a Attribution) Inputs() ResolveInput {
 	in := ResolveInput{CaptureID: a.CaptureID, Address: a.Address, SourceID: a.SourceIDClaimed, PaperKey: a.PaperKey,
-		RegistryHash: a.RegistryHash, KeyFuncVersion: a.KeyFuncVersion, RecordedAt: a.RecordedAt, ValidAt: a.ValidAt}
+		RegistryHash: a.RegistryHash, KeyFuncVersion: a.KeyFuncVersion, RecordedAt: a.RecordedAt, ValidAt: a.ValidAt, SourceStatus: a.SourceStatus}
 	if a.SourceStatus == SourceRegistered {
 		in.Registered = &RegisteredSource{URL: a.SourceURL, RelayKind: sources.RelayKind(a.RelayKind)}
 	}
@@ -235,7 +256,7 @@ var (
 
 // AttributionFailureCounts returns the attribution write failures seen since
 // the process started, by reason: registry, resolve, resolution_insert,
-// resolution_decode, node_insert, edge_insert. The same events are logged as
+// resolution_decode, node_insert, edge_insert, panic, deadline. The same events are logged as
 // "corpusd: operation=attribution_write reason=...".
 func AttributionFailureCounts() map[string]uint64 {
 	attributionFailMu.Lock()
@@ -247,7 +268,7 @@ func AttributionFailureCounts() map[string]uint64 {
 	return out
 }
 
-func attributionFailed(reason, captureID string, err error) {
+func recordAttributionFailure(reason, captureID string, err error) {
 	attributionFailMu.Lock()
 	attributionFails[reason]++
 	attributionFailMu.Unlock()
@@ -278,7 +299,22 @@ func attributionRegistry(cfg CaptureWriteConfig) (sources.Registry, string, erro
 // caller writes the capture as it would without this step. A capture the
 // metadata check refuses gets no row, and the caller's capture write fails as
 // it always did.
-func writeAttribution(ctx context.Context, graph *objectgraph.Service, req objectgraph.CreateWebCaptureRequest, captureID string, cfg CaptureWriteConfig, now time.Time) {
+func writeAttribution(parent context.Context, graph *objectgraph.Service, req objectgraph.CreateWebCaptureRequest, captureID string, cfg CaptureWriteConfig, now time.Time) {
+	defer func() {
+		if r := recover(); r != nil {
+			recordAttributionFailure("panic", captureID, fmt.Errorf("recovered: %v", r))
+		}
+	}()
+	ctx, cancel := context.WithTimeout(parent, attributionDeadline)
+	defer cancel()
+	// A failure that is the writer's own deadline (the parent still live) is
+	// counted as `deadline`, whichever statement it stopped.
+	attributionFailed := func(reason, captureID string, err error) {
+		if parent.Err() == nil && ctx.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
+			reason = "deadline"
+		}
+		recordAttributionFailure(reason, captureID, err)
+	}
 	meta, err := objectgraph.BuildWebCaptureMetadata(req)
 	if err != nil {
 		return // step 1: nothing is written for a capture that will be refused

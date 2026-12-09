@@ -1,10 +1,13 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +20,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/sources"
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
 // Failure list for the attribution writer on the corpus store (G2a commit 2;
@@ -557,5 +561,108 @@ func TestCaptureRoutePassesThePapersKey(t *testing.T) {
 	}
 	if key, _ := outlet.PublisherKey(DefaultPublicBaseURL); (&ObjectGraphHandler{}).paperKey() != key {
 		t.Fatalf("a handler with no service must default to the default base URL's key %q", key)
+	}
+}
+
+// T2 (review r1): the capture ROUTE passes the paper's key. A POST through
+// HandleCaptures of an address on the paper's own host reads own. Red when
+// `PaperKey: h.paperKey()` is removed at captures.go (the row says resolved).
+func TestCaptureRoutePostReadsOwnForThePapersAddress(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	svc.SetPublicBaseURL("https://paper.example")
+	h := NewObjectGraphHandler(graph, st)
+	h.ConfigureReadyList(svc)
+	if err := h.ConfigureGuestBinding(fakeGuestLookup{"10.200.1.2": &vmctl.GuestOwnership{Found: true, UserID: "owner-a", ComputerID: "computer-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	h.ConfigureCaptureBodies(t.TempDir())
+	raw, _ := json.Marshal(CaptureWriteRequest{OwnerID: "owner-a", ComputerID: "computer-a", Items: attrItems("rss:forged", "https://paper.example/story/1")})
+	req := httptest.NewRequest(http.MethodPost, "/internal/platform/captures", bytes.NewReader(raw))
+	req.RemoteAddr = "10.200.1.2:40000"
+	rec := httptest.NewRecorder()
+	h.HandleCaptures(rec, req)
+	var out CaptureWriteResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.New != 1 {
+		t.Fatalf("route = %d %s", rec.Code, rec.Body)
+	}
+	read, err := sourcegraph.ReadAttribution(context.Background(), graph, out.Captured[0].CaptureID, "")
+	if err != nil || read.Status != sourcegraph.StatusOwn || !read.Body.Own {
+		t.Fatalf("route-written attribution = %+v %v, want own (the route did not pass the paper's key)", read, err)
+	}
+}
+
+// D1 (review r1): the purge. A resolution whose capture id cannot be read is
+// NOT deleted (counted; its edges stay reachable for a later run); a
+// resolution naming another owner's capture is deleted without touching that
+// owner's edges and does not block the chunk. Red when the unreadable one is
+// deleted, or the foreign id is passed to DeleteEdgesFrom (the whole chunk is
+// refused and the real rows stay).
+func TestPurgeLeavesAnUnreadableResolutionAndSurvivesAForeignId(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	var capB string
+	for _, owner := range []string{"user-a", "user-b"} {
+		res, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-1"), attrCfg(owner, now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner == "user-b" {
+			capB = res.CaptureIDs[0]
+		}
+	}
+	insert := func(key, meta string) {
+		id := canonicalForTest(t, sourcegraph.AttributionObjectKind, "user-a", key)
+		if _, err := svc.store.corpus().ExecContext(ctx, `INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by) VALUES (?, 'choir.attribution', 'user-a', 'c', '', 'h', ?, '', 0, ?, now(), now(), false, '')`, id, []byte{}, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("attribution:unreadable", `{}`)
+	insert("attribution:foreign", fmt.Sprintf(`{"capture_id":%q}`, capB))
+	bEdges := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges WHERE from_id = ?`, capB)
+	c, err := svc.PurgeAccountData(ctx, "user-a", nil, acctOld, acctNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AttributionSkipped != 1 {
+		t.Fatalf("skipped = %d, want 1 (counts %+v)", c.AttributionSkipped, c)
+	}
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.attribution' AND owner_id = 'user-a'`); got != 1 {
+		t.Fatalf("%d user-a resolutions remain, want only the unreadable one", got)
+	}
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges WHERE from_id = ?`, capB); got != bEdges || bEdges == 0 {
+		t.Fatalf("user-b's edges %d -> %d: another owner's edges were touched", bEdges, got)
+	}
+	if left := attrDump(t, st.ObjectGraphStore, "user-a"); len(left) != 1 {
+		t.Fatalf("user-a rows left: %v", left)
+	}
+}
+
+type failingEdgeDelete struct{ *ObjectGraphStore }
+
+func (failingEdgeDelete) DeleteEdgesFrom(context.Context, string, []string, []objectgraph.EdgeKind) (int64, error) {
+	return 0, errAttrInjected
+}
+
+// D1: when the edges of a chunk could not be deleted, neither the resolutions
+// nor the nodes are deleted (the retry still finds the capture ids and the
+// nodes the edges name). Red when the node loop runs after an edge failure.
+func TestPurgeLeavesNodesWhenTheEdgesWereNotDeleted(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/story-1"), attrCfg("user-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	var c AccountPurgeCounts
+	err := svc.purgeAttribution(ctx, failingEdgeDelete{st.ObjectGraphStore}, "user-a", &c)
+	if err == nil {
+		t.Fatal("the edge failure was not reported")
+	}
+	if left := attrDump(t, st.ObjectGraphStore, "user-a"); len(left) != 5 {
+		t.Fatalf("%d rows left, want all 5 (resolution, 2 nodes, 2 edges)", len(left))
+	}
+	if c.AttributionDeleted != 0 || c.AttributionNodesDeleted != 0 {
+		t.Fatalf("counts = %+v", c)
 	}
 }

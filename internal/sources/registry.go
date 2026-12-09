@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // registryJSON is the source list Autopaper polls (formerly
@@ -39,9 +40,17 @@ func (r Registry) Lookup(id string) (Source, bool) {
 // attribution writer records it in every resolution, so a later change of the
 // file is visible beside the decision it did not rewrite.
 func RegistryHash() string {
-	sum := sha256.Sum256(registryJSON)
-	return hex.EncodeToString(sum[:])
+	registryHashOnce.Do(func() {
+		sum := sha256.Sum256(registryJSON)
+		registryHash = hex.EncodeToString(sum[:])
+	})
+	return registryHash
 }
+
+var (
+	registryHashOnce sync.Once
+	registryHash     string
+)
 
 // Hash is the sha256 of the registry's JSON encoding, hex: the hash of a
 // registry that is not the embedded file (a test registry).

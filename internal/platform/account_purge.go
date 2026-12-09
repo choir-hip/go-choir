@@ -178,10 +178,13 @@ type AccountPurgeCounts struct {
 	// are the rows the capture writer's attribution step wrote for the account
 	// (resolutions, source and publisher nodes, relayed_by and published_by
 	// edges); orphans of a capture that was never written included.
-	AttributionDeleted      int              `json:"attribution_deleted"`
-	AttributionNodesDeleted int              `json:"attribution_nodes_deleted"`
-	AttributionEdgesDeleted int64            `json:"attribution_edges_deleted"`
-	ProjectionRows          map[string]int64 `json:"projection_rows,omitempty"`
+	AttributionDeleted      int   `json:"attribution_deleted"`
+	AttributionNodesDeleted int   `json:"attribution_nodes_deleted"`
+	AttributionEdgesDeleted int64 `json:"attribution_edges_deleted"`
+	// AttributionSkipped counts resolutions left in place because their capture
+	// id could not be read: deleting them would strand their edges.
+	AttributionSkipped int              `json:"attribution_skipped"`
+	ProjectionRows     map[string]int64 `json:"projection_rows,omitempty"`
 	// TextureDocumentsDeleted and TextureRevisionsDeleted are the person's
 	// synced documents; nothing a published piece reads (a piece carries its
 	// own text), so they go.
@@ -720,38 +723,55 @@ func (h *Handler) HandleAccountPurgeTape(w http.ResponseWriter, r *http.Request)
 
 // purgeAttribution removes the account's attribution rows: for each page of
 // resolutions the relayed_by and published_by edges from their captures, then
-// the resolutions; then the nodes. An edge removal that fails leaves the
-// resolution in place so the retry still finds the capture id.
-func (s *Service) purgeAttribution(ctx context.Context, og *ObjectGraphStore, userID string, c *AccountPurgeCounts) error {
+// the resolutions; then the nodes. A resolution whose capture id cannot be read
+// is left in place and counted (deleting it would strand its edges); a capture
+// id of another owner is not passed to DeleteEdgesFrom (it would refuse the
+// whole chunk), and that resolution is deleted. When a chunk's edges could not
+// be deleted nothing else is: neither the resolutions nor the nodes the edges
+// name, so a later run finds them all.
+func (s *Service) purgeAttribution(ctx context.Context, og attributionPurgeStore, userID string, c *AccountPurgeCounts) error {
 	var errs []error
 	for {
 		objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionObjectKind, OwnerID: userID, Limit: accountPurgeScan})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("list %s: %w", sourcegraph.AttributionObjectKind, err))
-			break
+			return errors.Join(append(errs, fmt.Errorf("list %s: %w", sourcegraph.AttributionObjectKind, err))...)
 		}
 		if len(objs) == 0 {
 			break
 		}
 		var captureIDs []string
+		var deletable []objectgraph.Object
+		skipped := 0
 		for _, o := range objs {
 			var body struct {
 				CaptureID string `json:"capture_id"`
 			}
 			if json.Unmarshal(o.Metadata, &body) != nil || body.CaptureID == "" {
-				errs = append(errs, fmt.Errorf("attribution %s: capture id unreadable", o.CanonicalID))
+				skipped++
 				continue
 			}
-			captureIDs = append(captureIDs, body.CaptureID)
+			if _, owner, _, err := objectgraph.ParseCanonicalID(body.CaptureID); err != nil {
+				skipped++
+				continue
+			} else if owner == userID {
+				captureIDs = append(captureIDs, body.CaptureID)
+			}
+			deletable = append(deletable, o)
+		}
+		if len(deletable) == 0 {
+			c.AttributionSkipped = skipped
+			if skipped > 0 {
+				log.Printf("corpusd: ALERT account_purge left %d attribution rows with an unreadable capture id", skipped)
+			}
+			break
 		}
 		n, err := og.DeleteEdgesFrom(ctx, userID, captureIDs, []objectgraph.EdgeKind{sourcegraph.EdgeRelayedBy, sourcegraph.EdgePublishedBy})
 		c.AttributionEdgesDeleted += n
 		if err != nil {
-			errs = append(errs, fmt.Errorf("attribution edges: %w", err))
-			break
+			return errors.Join(append(errs, fmt.Errorf("attribution edges: %w", err))...)
 		}
 		progressed := false
-		for _, o := range objs {
+		for _, o := range deletable {
 			if err := og.DeleteObject(ctx, o.CanonicalID); err != nil {
 				errs = append(errs, fmt.Errorf("delete %s: %w", o.CanonicalID, err))
 				continue
@@ -759,15 +779,21 @@ func (s *Service) purgeAttribution(ctx context.Context, og *ObjectGraphStore, us
 			c.AttributionDeleted++
 			progressed = true
 		}
+		c.AttributionSkipped = skipped
 		if !progressed {
 			break
 		}
+		if len(objs) < accountPurgeScan {
+			break // the page held every remaining resolution: the skipped ones are all that is left
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...) // a resolution could not be deleted: its nodes stay for the retry
 	}
 	for {
 		objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionNodeObjectKind, OwnerID: userID, Limit: accountPurgeScan})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("list %s: %w", sourcegraph.AttributionNodeObjectKind, err))
-			break
+			return fmt.Errorf("list %s: %w", sourcegraph.AttributionNodeObjectKind, err)
 		}
 		if len(objs) == 0 {
 			break
@@ -786,4 +812,12 @@ func (s *Service) purgeAttribution(ctx context.Context, og *ObjectGraphStore, us
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// attributionPurgeStore is the part of the object graph store the attribution
+// purge uses; a test replaces DeleteEdgesFrom with a failing one.
+type attributionPurgeStore interface {
+	ListObjects(ctx context.Context, filter objectgraph.ListFilter) ([]objectgraph.Object, error)
+	DeleteObject(ctx context.Context, id string) error
+	DeleteEdgesFrom(ctx context.Context, ownerID string, fromIDs []string, kinds []objectgraph.EdgeKind) (int64, error)
 }

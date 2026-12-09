@@ -20,7 +20,7 @@ from a seat's quotation, UNVERIFIED here) uses section 5 as its seam. A builder 
    station.** The claim that a link-forwarding aggregator's item address is the article is INFERENCE: no code was found that sets it (the item URL
    is the feed's item link); the acceptance reading (section 9) measures it. Redirects are not followed (G2b).
 3. **Precondition: nothing written here counts toward any score until station G3's re-fetch audit exists.** The resolution's `basis` is
-   `host_computed_from_guest_address`: the host computed the key from an address and a source id the guest supplied (custody page
+   `host_computed_from_guest_address`: the host computed the key from an address and a source id the guest supplied, and `valid_at` is the guest's own `fetched_at` (the row carries `valid_at_basis: guest_fetched_at`) (custody page
    `evidence-custody.md` is not in this tree: UNVERIFIED; the owner has been sent the options, Q0). G2a records structure, not truth.
 4. **No correction.** The resolution records every input of the decision and the key function's version (section 2); a later change of the registry
    or the key function rewrites nothing. Supersession of permanent rows is a named residual for G3. Old captures are not backfilled: a capture with
@@ -80,7 +80,7 @@ In `WriteCaptures`, for each item that passed the `Repeated` lookup at `:182`, a
 
 1. `BuildWebCaptureMetadata(req)`: if it refuses the capture, stop; **no graph row has been written** (blobs are stored earlier; seat 1 finding 1).
 2. `InsertObjectIfAbsent` the resolution built from the pure resolver (section 4).
-3. **Read the stored body back** and use it, whether or not step 2 inserted. **The winner is the first writer to insert**; a later writer, from
+3. **Use the stored body**, whether or not step 2 inserted: `CreateObjectIfAbsent` returns the winner's stored object (the one just built when this call inserted it, the stored one when it lost), and the body is decoded and validated unconditionally; nodes and edges are built only from it (as built: no separate read statement after a winning insert). **The winner is the first writer to insert**; a later writer, from
    another source or after a key-function change, finds that body.
 4. `InsertObjectIfAbsent` the nodes the stored body names, and `PutEdgeUnchecked` the edges the stored body names.
 5. `CreateWebCaptureIfAbsent` the capture last.

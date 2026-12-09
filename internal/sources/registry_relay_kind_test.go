@@ -148,3 +148,16 @@ func TestOriginalRowsHaveAPublisherKeyOfTheirOwn(t *testing.T) {
 		}
 	}
 }
+
+// D2 (review r1): the embedded registry is hashed once per process, not once
+// per captured item. Red when RegistryHash hashes the file on every call
+// (it allocates).
+func TestRegistryHashIsComputedOnce(t *testing.T) {
+	first := RegistryHash()
+	if first == "" {
+		t.Fatal("empty hash")
+	}
+	if allocs := testing.AllocsPerRun(50, func() { _ = RegistryHash() }); allocs != 0 {
+		t.Fatalf("RegistryHash allocates %v per call: it is hashing the file each time", allocs)
+	}
+}

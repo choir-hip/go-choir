@@ -218,6 +218,8 @@ type failStore struct {
 	mu          sync.Mutex
 	failKind    objectgraph.ObjectKind // InsertObjectIfAbsent of this kind fails
 	failEdges   bool
+	panicKind   objectgraph.ObjectKind // InsertObjectIfAbsent of this kind panics
+	blockKind   objectgraph.ObjectKind // InsertObjectIfAbsent of this kind blocks until its context ends
 	failGetKind objectgraph.ObjectKind // GetObject of this kind fails (not ErrNotFound)
 	edges       []objectgraph.Edge
 	inserts     map[objectgraph.ObjectKind]int
@@ -234,7 +236,16 @@ func (f *failStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Ob
 	f.mu.Lock()
 	f.inserts[obj.ObjectKind]++
 	fail := f.failKind != "" && obj.ObjectKind == f.failKind
+	doPanic := f.panicKind != "" && obj.ObjectKind == f.panicKind
+	block := f.blockKind != "" && obj.ObjectKind == f.blockKind
 	f.mu.Unlock()
+	if doPanic {
+		panic("injected panic in the store")
+	}
+	if block {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	if fail {
 		return false, errInjected
 	}
@@ -489,5 +500,181 @@ func TestReadAttributionOwnFollowsTodaysPaperKeyAndDisagreementIsCounted(t *test
 	}
 	if read, err = ReadAttribution(ctx, graph, id, "paper.example"); err != nil || !read.SourceDisagrees {
 		t.Fatalf("read = %+v %v, want the source disagreement flagged", read, err)
+	}
+}
+
+// B1 (review r1): a panic inside the writer is recovered, counted as `panic`,
+// and the capture is written with no error. Red when the deferred recover in
+// writeAttribution is removed (the panic unwinds WriteCaptures).
+func TestAPanicInTheWriterNeverFailsTheCapture(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	f.panicKind = AttributionNodeObjectKind
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	before := AttributionFailureCounts()["panic"]
+	res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now))
+	if err != nil || res.New != 1 || f.count(objectgraph.WebCaptureObjectKind) != 1 {
+		t.Fatalf("a panic reached the capture path: %+v %v", res, err)
+	}
+	if got := AttributionFailureCounts()["panic"]; got != before+1 {
+		t.Fatalf("panic counter = %d, want %d", got, before+1)
+	}
+}
+
+// B2 (review r1): the writer runs under its own deadline; when a store blocks
+// the capture is still written, on the parent context, soon after the
+// deadline, and the failure is counted as `deadline`. Red when the writer runs
+// on the parent context (the call hangs to the test's own bound) or the
+// deadline is not counted under its own reason.
+func TestABlockedStoreCostsTheCaptureOnlyTheDeadline(t *testing.T) {
+	old := attributionDeadline
+	attributionDeadline = 80 * time.Millisecond
+	defer func() { attributionDeadline = old }()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	f.blockKind = AttributionObjectKind
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	parent, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	before := AttributionFailureCounts()["deadline"]
+	start := time.Now()
+	res, err := WriteCaptures(parent, graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now))
+	if err != nil || res.New != 1 {
+		t.Fatalf("a blocked store failed the capture: %+v %v", res, err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("the capture waited %v for attribution", took)
+	}
+	if got := AttributionFailureCounts()["deadline"]; got != before+1 {
+		t.Fatalf("deadline counter = %d, want %d", got, before+1)
+	}
+}
+
+// D3: a looked-up row with no relay_kind (an owner-added feed) is unknown, never resolved.
+// Red when the empty relay kind falls through to the resolved case.
+func TestARowWithNoRelayKindIsUnknown(t *testing.T) {
+	in := testInput("rss:orig", "https://example.com/a", regRows())
+	in.Registered = &RegisteredSource{URL: "https://example.com/feed", RelayKind: ""}
+	got := Resolve(in)
+	if got.Resolution != "unknown" || got.Reason != "relay_kind_missing" || got.PublisherKey != "" {
+		t.Fatalf("empty relay_kind = %+v", got)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// D4: Resolve(stored.Inputs()) is an identity for every case, including a
+// malformed id longer than 128 bytes. Red when Inputs drops the stored source
+// status (the truncated id re-resolves as unregistered).
+func TestResolveStoredInputsAreAnIdentityForEveryCase(t *testing.T) {
+	reg := regRows()
+	long := strings.Repeat("a", 300)
+	for _, c := range []struct{ id, addr string }{
+		{"rss:orig", "https://example.com/a"}, {"rss:orig", "https://other.org/a"}, {"rss:agg", "https://agg.org/a"},
+		{"rss:forged", "https://example.com/a"}, {"custom:mine", "https://example.com/a"}, {"web:read", "https://example.com/a"},
+		{long, "https://example.com/a"}, {"has space", "https://example.com/a"}, {"", "https://example.com/a"},
+		{"rss:orig", "https://bit.ly/x"}, {"rss:forged", "https://paper.example/p"}, {"tg:chan", "https://t.me/chan/1"},
+	} {
+		stored := Resolve(testInput(c.id, c.addr, reg))
+		if again := Resolve(stored.Inputs()); again != stored {
+			t.Errorf("id %.20q addr %s: stored inputs resolve to %+v, want %+v", c.id, c.addr, again, stored)
+		}
+	}
+}
+
+// D5: valid_at is the guest's fetched_at and the row says so. Red when the
+// marker is dropped.
+func TestValidAtIsMarkedGuestSet(t *testing.T) {
+	got := Resolve(testInput("rss:orig", "https://example.com/a", regRows()))
+	if got.ValidAtBasis != ValidAtGuestFetchedAt {
+		t.Fatalf("valid_at_basis = %q", got.ValidAtBasis)
+	}
+}
+
+// T1 (review r1): nodes and edges come from the STORED body, not the fresh
+// one. The first run writes everything and then loses its capture write; the
+// nodes and edges are removed; the retry runs with a registry that no longer
+// holds the source, so its fresh body would name no source node. Red when the
+// targets are built from the fresh body (one node and one edge are missing).
+func TestTargetsComeFromTheStoredBodyNotTheFreshOne(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	ctx := context.Background()
+	f.failKind = objectgraph.WebCaptureObjectKind
+	if _, err := WriteCaptures(ctx, graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now)); err == nil {
+		t.Fatal("expected the capture write to fail")
+	}
+	f.failKind = ""
+	nodes, _ := f.MemoryStore.ListObjects(ctx, objectgraph.ListFilter{Kind: AttributionNodeObjectKind, Limit: 100})
+	if len(nodes) != 2 || len(f.edges) != 2 {
+		t.Fatalf("the first run wrote %d nodes and %d edges", len(nodes), len(f.edges))
+	}
+	for _, n := range nodes {
+		_ = f.MemoryStore.DeleteObject(ctx, n.CanonicalID)
+	}
+	f.edges = nil
+	cfg := attrCfg(now)
+	cfg.Registry = &sources.Registry{} // the retry's fresh body would say unregistered
+	cfg.KeyFuncVersion = "publisher-key-v999"
+	if res, err := WriteCaptures(ctx, graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), cfg); err != nil || res.New != 1 {
+		t.Fatalf("retry = %+v %v", res, err)
+	}
+	if n := f.count(AttributionNodeObjectKind); n != 2 || len(f.edges) != 2 {
+		t.Fatalf("the retry wrote %d nodes and %d edges, want the stored body's 2 and 2", n, len(f.edges))
+	}
+}
+
+// T3 (review r1): write-once. A second write with a DIFFERENT body (another
+// version, registry, paper key and clock) leaves the first resolution
+// byte-identical. Red when the insert becomes an overwrite.
+func TestASecondWriteWithADifferentBodyLeavesTheFirstRowIdentical(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	ctx := context.Background()
+	f.failKind = objectgraph.WebCaptureObjectKind
+	if _, err := WriteCaptures(ctx, graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), attrCfg(now)); err == nil {
+		t.Fatal("expected the capture write to fail")
+	}
+	f.failKind = ""
+	rows, _ := f.MemoryStore.ListObjects(ctx, objectgraph.ListFilter{Kind: AttributionObjectKind, Limit: 10})
+	if len(rows) != 1 {
+		t.Fatalf("%d resolutions", len(rows))
+	}
+	first := rows[0]
+	cfg := attrCfg(now.Add(time.Hour))
+	cfg.KeyFuncVersion, cfg.PaperKey, cfg.Registry = "publisher-key-v999", "example.com", &sources.Registry{}
+	if _, err := WriteCaptures(ctx, graph, memoryBodies{}, oneItem("https://example.com/1", "rss:orig", now), cfg); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.MemoryStore.GetObject(ctx, first.CanonicalID)
+	if err != nil || string(after.Metadata) != string(first.Metadata) || !after.CreatedAt.Equal(first.CreatedAt) {
+		t.Fatalf("the resolution changed: %s -> %s (%v)", first.Metadata, after.Metadata, err)
+	}
+}
+
+// T4 (review r1): a repeated capture reaches no attribution store call and no
+// failure counter. Every attribution write fails on the repeat, so a writer
+// that ran (moved above the dedupe) is counted. Red when it runs.
+func TestARepeatedCaptureNeverReachesTheWriter(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	items := oneItem("https://example.com/1", "rss:orig", now)
+	if _, err := WriteCaptures(context.Background(), graph, memoryBodies{}, items, attrCfg(now)); err != nil {
+		t.Fatal(err)
+	}
+	f.failKind, f.failEdges = AttributionObjectKind, true
+	before := AttributionFailureCounts()
+	if res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, items, attrCfg(now)); err != nil || res.Repeated != 1 {
+		t.Fatalf("repeat = %+v %v", res, err)
+	}
+	after := AttributionFailureCounts()
+	for k, v := range after {
+		if v != before[k] {
+			t.Errorf("a repeat moved the failure counter %q (%d -> %d): the writer ran", k, before[k], v)
+		}
 	}
 }
