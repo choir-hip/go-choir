@@ -24,6 +24,9 @@ func LoadConfigFromEnv() ManagerConfig {
 	if v := os.Getenv("VM_MKFS_EXT4_BIN"); v != "" {
 		cfg.MkfsExt4Path = v
 	}
+	if v := os.Getenv("VM_DEBUGFS_BIN"); v != "" {
+		cfg.DebugfsPath = v
+	}
 
 	if v := os.Getenv("VM_KERNEL_IMAGE"); v != "" {
 		cfg.KernelImagePath = v

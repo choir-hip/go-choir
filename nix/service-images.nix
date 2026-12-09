@@ -80,6 +80,7 @@ let
       guest = {
         mounts = map (m: { inherit (m) what where type options; mountConfig = m.mountConfig or { }; }) cfg.systemd.mounts;
         healthEnvironment = cfg.systemd.services.choir-service-health.environment;
+        failedAssertions = map (a: a.message) (lib.filter (a: !a.assertion) cfg.assertions);
         healthServiceConfig = cfg.systemd.services.choir-service-health.serviceConfig;
       };
       facts = {

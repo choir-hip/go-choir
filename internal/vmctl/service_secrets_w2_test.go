@@ -99,6 +99,49 @@ func TestW2AStartThatDiesBeforeTheBootRemovesTheDisk(t *testing.T) {
 	}
 }
 
+// The image step and the boot are given one config: the stamp of the disk (boot
+// epoch and names) is the boot's own, never an epoch assigned later.
+func TestW2TheImageStepAndTheBootGetTheSameEpochAndNames(t *testing.T) {
+	r := w2Rig(t, "api-key")
+	r.SetSecret("probe", "api-key", true)
+	if err := w2Start(r, 7); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.host.imageCfgs) != 1 || len(r.host.boots) != 1 {
+		t.Fatalf("image steps %d, boots %d", len(r.host.imageCfgs), len(r.host.boots))
+	}
+	a, b := r.host.imageCfgs[0].Service, r.host.boots[0].Service
+	if a.BootEpoch != 7 || a.BootEpoch != b.BootEpoch || strings.Join(a.Secrets, ",") != strings.Join(b.Secrets, ",") {
+		t.Fatalf("image step %+v, boot %+v", a, b)
+	}
+}
+
+// A failed boot that cannot be proven down keeps its record AND its disk: the
+// controller removes the disk only after the proof.
+func TestW2AFailedBootThatIsNotProvenDownKeepsTheDisk(t *testing.T) {
+	r := w2Rig(t, "api-key")
+	r.SetSecret("probe", "api-key", true)
+	r.host.smu.Lock()
+	r.host.failBootAlive["probe"] = true
+	r.host.failStop["probe"] = true
+	r.host.smu.Unlock()
+	err := w2Start(r, 1)
+	if sc.CodeOf(err) != sc.CodeStarting {
+		t.Fatalf("start: %v, want starting (unproven)", err)
+	}
+	for _, e := range r.host.eventsCopy() {
+		if e == "remove_secrets" {
+			t.Fatal("the disk was removed although the process was not proven down")
+		}
+	}
+	r.host.smu.Lock()
+	_, built := r.host.secretsBuilt["probe"]
+	r.host.smu.Unlock()
+	if !built {
+		t.Fatal("the disk (modelled) is gone")
+	}
+}
+
 func TestW2AFailedBootRemovesTheDiskAfterProvenDown(t *testing.T) {
 	r := w2Rig(t, "api-key")
 	r.SetSecret("probe", "api-key", true)
@@ -112,6 +155,12 @@ func TestW2AFailedBootRemovesTheDiskAfterProvenDown(t *testing.T) {
 	}
 	if !removed {
 		t.Fatal("a failed boot did not remove the secrets disk")
+	}
+	r.host.smu.Lock()
+	_, built := r.host.secretsBuilt["probe"]
+	r.host.smu.Unlock()
+	if built {
+		t.Fatal("the (modelled) disk is still there after the failed boot")
 	}
 }
 

@@ -358,6 +358,11 @@ mnt = [m for m in g1["mounts"] if m["where"] == "/run/choir-secrets"]
 check("E12 choirService.secrets mounts the CHOIR_SVCSEC label read-only, nodev,nosuid,noexec, at /run/choir-secrets, mode 0700",
       len(mnt) == 1 and mnt[0]["what"] == "/dev/disk/by-label/CHOIR_SVCSEC" and mnt[0]["where"] == "/run/choir-secrets" and mnt[0]["type"] == "ext4"
       and mnt[0]["options"] == "ro,nodev,nosuid,noexec" and mnt[0]["mountConfig"].get("DirectoryMode") == "0700", mnt)
+g2 = ev(head, 'let p = (import (f.outPath + "/nix/service-images.nix") { extraModules = [ { choirService.secrets = [ "alpha-key" ]; systemd.services.probe-workload.serviceConfig.User = "nobody"; } ]; }).probe; in p.guest')
+g3 = ev(head, 'let p = (import (f.outPath + "/nix/service-images.nix") { extraModules = [ { choirService.secrets = [ "alpha-key" ]; systemd.services.probe-workload.serviceConfig = { User = "nobody"; LoadCredential = "k:/run/choir-secrets/alpha-key"; }; } ]; }).probe; in p.guest')
+check("E12 the consumer: a root workload with secrets passes, a non-root workload without LoadCredential is refused at evaluation, one with LoadCredential passes",
+      g1["failedAssertions"] == [] and len(g2["failedAssertions"]) == 1 and "cannot read /run/choir-secrets" in g2["failedAssertions"][0] and g3["failedAssertions"] == [],
+      (g1["failedAssertions"], g2["failedAssertions"], g3["failedAssertions"]))
 hs = g1["healthServiceConfig"]
 check("E12 the health responder runs as root (no User, no DynamicUser): the secrets root is 0700 root, so a check as anyone else would be 503 for ever",
       "User" not in hs and "Group" not in hs and not hs.get("DynamicUser", False), hs)

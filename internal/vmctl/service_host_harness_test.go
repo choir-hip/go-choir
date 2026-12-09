@@ -63,6 +63,8 @@ type svcFakeHost struct {
 	secrets map[string]bool
 	// secretNames are the names the last boot config carried per service.
 	secretsBuilt map[string][]string
+	// imageCfgs are the configs CreateServiceDataImage was given.
+	imageCfgs []VMManagerConfig
 }
 
 func newSvcFakeHost() *svcFakeHost {
@@ -119,6 +121,7 @@ func (h *svcFakeHost) CreateServiceDataImage(cfg VMManagerConfig) error {
 	h.smu.Lock()
 	defer h.smu.Unlock()
 	h.event("create_image")
+	h.imageCfgs = append(h.imageCfgs, cfg)
 	for _, sn := range cfg.Service.Secrets {
 		if !h.secrets[name+"/"+sn] {
 			return sc.Refuse(sc.CodeSecretMissing, "secret %q of %s is not held", sn, name)

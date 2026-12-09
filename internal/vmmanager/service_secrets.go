@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -310,8 +311,11 @@ func (m *Manager) buildServiceSecretsDisk(vmID, service string, names []string) 
 	}
 	// -d populates from the staging directory with its owners and modes; no journal
 	// (read-only), no reserved blocks.
-	if out, cerr := execMkfs(mkfsBin, "-F", "-q", "-L", serviceSecretsLabel, "-m", "0", "-O", "^has_journal", "-d", stage, tmp); cerr != nil {
+	if out, cerr := execMkfs(mkfsBin, "-F", "-q", "-L", serviceSecretsLabel, "-m", "0", "-E", "root_owner=0:0", "-O", "^has_journal", "-d", stage, tmp); cerr != nil {
 		return "", fmt.Errorf("mkfs.ext4: %v (%s)", cerr, out)
+	}
+	if err := m.setSecretsRootMode(tmp); err != nil {
+		return "", err
 	}
 	if err := os.Chmod(tmp, 0o600); err != nil {
 		return "", fmt.Errorf("mode of the image: %w", err)
@@ -324,6 +328,26 @@ func (m *Manager) buildServiceSecretsDisk(vmID, service string, names []string) 
 	}
 	log.Printf("vmmanager: built the secrets disk of service %s (%d secrets)", service, len(names))
 	return path, nil
+}
+
+var debugfsRootModeRE = regexp.MustCompile(`Mode:\s+0?0700\b`)
+
+// setSecretsRootMode makes the image's root directory 0700 root. mke2fs makes
+// the root inode 0755 and -d does not carry the staging directory's mode, so the
+// mode is set explicitly with debugfs and read back: anything but 0700 is an error.
+func (m *Manager) setSecretsRootMode(img string) error {
+	bin := strings.TrimSpace(m.cfg.DebugfsPath)
+	if bin == "" || bin == "debugfs" {
+		bin = findBinary("debugfs", "/run/current-system/sw/bin/debugfs")
+	}
+	if out, err := execMkfs(bin, "-w", "-R", "set_inode_field <2> mode 040700", img); err != nil {
+		return fmt.Errorf("debugfs set the root mode: %v (%s)", err, out)
+	}
+	out, err := execMkfs(bin, "-R", "stat <2>", img)
+	if err != nil || !debugfsRootModeRE.MatchString(out) {
+		return fmt.Errorf("the image's root directory is not mode 0700 after debugfs (%v)", err)
+	}
+	return nil
 }
 
 // requireServiceSecretsDisk: a service that names secrets boots only with its
@@ -368,16 +392,32 @@ func (m *Manager) RemoveServiceSecretsDisk(vmID string) {
 // removeServiceSecretsDiskIfDown removes the disk only when no process of the
 // service is alive AND that is proven: an error reading the process table, or a
 // live process, leaves it (a running service's disk is never taken away).
+//
+// The caller HOLDS lockVMOperation(vmID) (BootVM, StopVM, ReapUnmanagedVM and
+// RemoveServiceSecretsDisk all do), so the check and the unlink are one step
+// against a concurrent boot of the same service. A dying process is waited for,
+// bounded (secretsDownWait, 3 s), because a stop returns when the kill is sent.
 func (m *Manager) removeServiceSecretsDiskIfDown(vmID string) {
-	alive, err := m.serviceAlive(vmID)
-	if err != nil {
-		log.Printf("vmmanager: the secrets disk of %s is kept: cannot prove it down: %v", vmID, err)
-		return
+	wait := m.secretsDownWait
+	if wait == 0 {
+		wait = 3 * time.Second
 	}
-	if alive {
-		return
+	deadline := time.Now().Add(wait)
+	for {
+		alive, err := m.serviceAlive(vmID)
+		if err != nil {
+			log.Printf("vmmanager: the secrets disk of %s is kept: cannot prove it down: %v", vmID, err)
+			return
+		}
+		if !alive {
+			m.removeServiceSecretsDisk(vmID)
+			return
+		}
+		if !time.Now().Before(deadline) {
+			return // a live process: its disk stays
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	m.removeServiceSecretsDisk(vmID)
 }
 
 // removeServiceSecretsDiskIfService is removeServiceSecretsDiskIfDown for a VM

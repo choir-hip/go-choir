@@ -76,6 +76,14 @@ func newSecFix(t *testing.T) *secFix {
 		t.Fatal(err)
 	}
 	f.mgr.cfg.MkfsExt4Path = script
+	// a stand-in debugfs: it logs its arguments and, asked to stat the root, says 0700
+	dbg := filepath.Join(f.state, "fake-debugfs")
+	dbgLog := filepath.Join(f.state, "debugfs.log")
+	if err := os.WriteFile(dbg, []byte("#!/bin/sh\necho \"$@\" >> "+dbgLog+"\ncase \"$*\" in *stat*) echo 'Inode: 2   Type: directory    Mode:  0700   Flags: 0x0';; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.mgr.cfg.DebugfsPath = dbg
+	f.mgr.secretsDownWait = 300 * time.Millisecond
 	return s
 }
 
@@ -656,5 +664,85 @@ func TestW2DuplicateNamesAndUnsafeSecretsDirectory(t *testing.T) {
 	s.mgr.cfg.ServiceSecretsDir = link
 	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); refusalCode(err) != sc.CodeSecretMissing {
 		t.Fatalf("a symlinked secrets directory: %v", err)
+	}
+}
+
+// G1: the image's root mode is set and read back, and a stat that says otherwise fails the build.
+func TestW2TheRootModeIsSetWithDebugfsAndReadBack(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); err != nil {
+		t.Fatal(err)
+	}
+	log := string(mustRead(t, filepath.Join(s.state, "debugfs.log")))
+	if !strings.Contains(log, "set_inode_field <2> mode 040700") || !strings.Contains(log, "stat <2>") {
+		t.Fatalf("debugfs was not asked to set and read the root mode: %q", log)
+	}
+	if mk := string(mustRead(t, s.mkfsLog)); !strings.Contains(mk, "root_owner=0:0") {
+		t.Fatalf("mkfs did not set the root owner: %s", mk)
+	}
+	// a debugfs that reports 0755 fails the build and leaves nothing
+	bad := filepath.Join(s.state, "bad-debugfs")
+	if err := os.WriteFile(bad, []byte("#!/bin/sh\ncase \"$*\" in *stat*) echo 'Inode: 2   Type: directory    Mode:  0755';; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.mgr.cfg.DebugfsPath = bad
+	if err := s.mgr.CreateServiceDataImage(s.cfgWith("api-key")); refusalCode(err) != sc.CodeImageCreateFailed {
+		t.Fatalf("a root mode of 0755: %v", err)
+	}
+	if exists(s.imgPath()) {
+		t.Fatal("a disk with the wrong root mode was kept")
+	}
+}
+
+// G4: the alive check and the unlink are one step under the VM operation lock.
+func TestW2RemovalWaitsForTheVMOperationLockAndAliveBlocksIt(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	s.mustBoot(s.cfgWith("api-key"))
+	// a live process blocks removal (the exported entry, which takes the lock)
+	s.mgr.RemoveServiceSecretsDisk("service-probe")
+	if !exists(s.imgPath()) || !exists(s.jailImg()) {
+		t.Fatal("a live service lost its disk")
+	}
+	s.kill()
+	unlock := s.mgr.lockVMOperation("service-probe")
+	done := make(chan struct{})
+	go func() { s.mgr.RemoveServiceSecretsDisk("service-probe"); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the removal ran while the VM operation lock was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the removal never ran after the lock was released")
+	}
+	if exists(s.imgPath()) || exists(s.jailImg()) {
+		t.Fatal("a dead service kept its disk")
+	}
+}
+
+// a stale jail copy (a crashed earlier boot) does not fail the next boot
+func TestW2AStaleJailCopyDoesNotFailTheNextBoot(t *testing.T) {
+	s := newSecFix(t)
+	s.put("api-key", "v", 0o400)
+	s.mustBoot(s.cfgWith("api-key"))
+	s.kill() // crashed: nothing stopped, the jail copy stays
+	if !exists(s.jailImg()) {
+		t.Fatal("no jail copy to be stale")
+	}
+	next := s.cfgWith("api-key")
+	next.Service.BootEpoch = 2
+	m2 := s.restart() // the controller restarted over the crashed service
+	m2.cfg.ServiceSecretsDir, m2.serviceSecretsOwnerUID = s.mgr.cfg.ServiceSecretsDir, s.mgr.serviceSecretsOwnerUID
+	m2.cfg.MkfsExt4Path, m2.cfg.DebugfsPath, m2.secretsDownWait = s.mgr.cfg.MkfsExt4Path, s.mgr.cfg.DebugfsPath, s.mgr.secretsDownWait
+	if _, err := bootService(m2, next); err != nil {
+		t.Fatalf("a stale jail copy failed the boot: %v", err)
+	}
+	if !exists(s.jailImg()) {
+		t.Fatal("the second boot has no jail copy")
 	}
 }

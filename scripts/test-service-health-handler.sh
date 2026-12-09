@@ -104,6 +104,8 @@ asks() { # like ask, with the secrets environment
 		| env PATH="$root/bin:$PATH" STATE="$root/state" CHOIR_SERVICE_SECRETS="alpha-key beta-key" CHOIR_SERVICE_SECRETS_DIR="$root/sec" bash "$handler" w.service | head -1 | tr -d '\r'
 }
 [ "$(asks)" = "HTTP/1.1 503 Service Unavailable" ] || bad "W2-8: no drive (no files) but not 503"
+printf 'GET /health HTTP/1.1\r\nHost: x\r\n\r\n' | env PATH="$root/bin:$PATH" STATE="$root/state" CHOIR_SERVICE_SECRETS="alpha-key beta-key" CHOIR_SERVICE_SECRETS_DIR="$root/sec" bash "$handler" w.service >"$root/resp503"
+if grep -q 'alpha-key\|beta-key' "$root/resp503"; then bad "W2-8: the 503 names a secret"; fi
 echo v >"$root/sec/alpha-key"
 [ "$(asks)" = "HTTP/1.1 503 Service Unavailable" ] || bad "W2-8: one of two files missing but not 503"
 : >"$root/sec/beta-key"
