@@ -49,6 +49,21 @@ env:
     go-choir-node-b ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDENbH4x5c1yY6hNtkplDlrbcrs+3ZALkk7FeaOGKP4hHuqOnWAiZ4//Y/JMhxFsZrb70TvLBro3EZ63Z57r3zAtlo+zu41rsxDQbY0YBiHNZI5nEDRK7mqzit5u+4GN/to4o6Gd90pLRm6FOi8xUMlL1g6m9T7M04YOmooHjoIhlLmdQ6lpLtMuR1pxopCyNFyk+1Z/zqDqPT3/EfiwDW7HbLDvGXfVD5vI93r4983k5RfyJsY5vUUnzatQ9tZmk1cLAk5tUg/6jTychGoKicf+zyHYgkFM7UibCHrlgoirq1Ld8yA7vF3vhYQHEymxeDOO0gnDeu/cWlHUvZgGPyg7Nmz6rdqc9R8UbIIl5NntBD3pwuwPrp2k2gh6CYVa93lr1BIuhwArbP0PJ8vLgSFDuveHaOdzp4ZQ+M6RJjlsJsFeYP7vhvNiqAguJo83xKKKmAHINYfPw0DeyBpQWxhAiuupwjueI1NMan1sPbDSXhmV95aSUQfeXqlP+BhXaVNRTtLVi6eHBQpvGbUueeWgorQXvkrg9ttgCW9xPJaSvOtIOQKTMY2rkcOJUk+KPNR2/hd54vU8vlwVZ89ohFvP9syUryVLezh3NTquQdptE7uHSC07dBBK8gZNxvcxngtr+HFHGAevGq/dIpNB4obSWPUyQedMkeTlAP2sPOo/w==
 
 jobs:
+  # Where later jobs run (docs/design/self-hosted-runner-2026-12-09.md). It always answers the hosted label
+  # for now and no job reads it yet; when one does, a pull request and any API error still answer ubuntu-latest.
+  # scripts/check-runner-labels requires this job on a hosted runner with a push guard before a job may be routed.
+  route:
+    name: Route Runner Labels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      labels: ${{ steps.labels.outputs.labels }}
+    steps:
+      - id: labels
+        name: Choose runner labels (always hosted until a runner of ours is registered)
+        run: echo 'labels=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+
   plan:
     name: Plan CI Lanes
     runs-on: ubuntu-latest
