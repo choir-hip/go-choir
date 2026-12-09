@@ -10,16 +10,16 @@ The owner, 2026-12-08: "we should be using service vms on nodes a and b to offlo
 
 **Estimate as written** (builder-days, one builder each, review rounds included): BV2 3 (a new database, corpusd routes and ticker, two scopes, five CLI commands, the proof script, two seats); BV3 4 to 5 (runner, job unit and polkit rule, image with a writable nix store, overlay caches, per-service weights, the declaration, W1 to W3 landed first); BV4 1 to 2. About 9 days: more than a week.
 
-**The three-day version** is the smallest builder a Mac agent can use (BV2 about 1.5 days, BV3 about 1.5, BV4's drills cut to two):
+**The three-day version** is the smallest builder a Mac agent can use (BV2 about 1.5 days, BV3 about 2 with the per-service CPU weight, BV4's drills cut to two: about 3.5 days):
 
 - One builder, one job at a time. Submit names a commit already pushed to `lane/<branch>` (lanes are pushed for CI anyway); no bundle.
 - The lease and the corpusd ticker stay (they are the only writer of `lost` and `timed_out`); no other sweep.
 - No streaming: the runner posts the whole log once with the result (64 MiB bound, else its last 64 MiB); `--follow` polls the state and prints the log at the end.
 - Per job: the transient unit with a fresh uid, private `/tmp`, cgroup kill, a wiped workspace. No shared Go caches (each job builds cold); the nix store is kept, since jobs write it only through the daemon as untrusted users.
-- CPU weight: the owner's pick in Q5. Option A needs no code; B or C adds a per-service `cpu.weight` to BV3 (about half a day, inside the three).
+- CPU weight: option C, the owner's ruling (Q5): a per-service `cpu.weight` of 25 in BV3 (the half day in its estimate). Fixed weights are the first step; the design leaves room for a priority that adapts to load, not built now.
 - Deferred: bundles and unpushed lanes, live logs, cache overlays, per-service `io.weight`, the other drills, a second builder.
 
-Red surfaces it still touches: auth (two scopes and their proxy tables), corpusd (the `jobs` database), the Node A service declaration and its secrets disk. Safety cost: cold Go builds make each job slower, not less safe; until per-service weights land, the builder competes for CPU as one more computer would (option A), bounded at 5 cores by `cpu.max`; only the key and reach drills are run before use.
+Red surfaces it still touches: auth (two scopes and their proxy tables), corpusd (the `jobs` database), the Node A service declaration and its secrets disk. Safety cost: cold Go builds make each job slower, not less safe; under contention the builder takes a quarter of a computer's share (option C), bounded at 5 cores by `cpu.max`; only the key and reach drills are run before use.
 
 ## 1. The job queue
 
@@ -78,12 +78,12 @@ Each red station needs a claim in `docs/calibration/claims/`, a `docs/changes/` 
 
 ## 8. Owner questions, each with a default
 
-- **Q1** Queue in corpusd's own `jobs` database. Default stands (interface, 2026-12-09).
-- **Q2** A second builder on Node B. No for now. Default stands (interface, 2026-12-09).
-- **Q3** Bounds: 16 MiB bundle, 64 MiB log, 20 GiB store, 6 h deadline, 14 days. Default stands (interface, 2026-12-09).
-- **Q4** Uncommitted changes in a submit: no. Default stands (interface, 2026-12-09).
-- **Q6** A per-job builder token in place of one key: no until a key is seen misused. Default stands (interface, 2026-12-09).
-- **Q5, the owner's choice: how much CPU a service gets when Node A is busy.** It bounds how fast builds and transcription run. When Node A is not contended every option gives the builder its full 4 vCPU (5 cores with `cpu.max`) and the podcast worker its 2; weight decides shares only when demand passes Node A's 12 cores. Shares below are arithmetic for an example of five busy computers at weight 100 each and the builder busy, not measurements:
+- **Q1** Queue in corpusd's own `jobs` database. Default stands.
+- **Q2** A second builder on Node B. No for now. Default stands.
+- **Q3** Bounds: 16 MiB bundle, 64 MiB log, 20 GiB store, 6 h deadline, 14 days. Default stands.
+- **Q4** Uncommitted changes in a submit: no. Default stands.
+- **Q6** A per-job builder token in place of one key: no until a key is seen misused. Default stands.
+- **Q5, ruled by the owner: how much CPU a service gets when Node A is busy.** It bounds how fast builds and transcription run. When Node A is not contended every option gives the builder its full 4 vCPU (5 cores with `cpu.max`) and the podcast worker its 2; weight decides shares only when demand passes Node A's 12 cores. Shares below are arithmetic for an example of five busy computers at weight 100 each and the builder busy, not measurements:
 
   | Option | Service weight | Builder's share under full contention | A job's time then | Each busy computer's share |
   |---|---|---|---|---|
@@ -91,7 +91,7 @@ Each red station needs a claim in `docs/calibration/claims/`, a `docs/changes/` 
   | B | 50 | 50/550, about 1.1 cores | about 4 times | about 1/5.5 |
   | C | 25 | 25/525, about 0.6 cores | about 7 times | about 1/5.25, nearly as if no builder ran |
 
-  Lean: C protects people's computers and keeps builds fast whenever Node A is idle, which today is most of the time; A is what the three-day version ships with no new code. No default is taken.
+  C protects people's computers and keeps builds fast whenever Node A is idle, which today is most of the time. Decided: option C, weight 25. The owner, 2026-12-09: "yes, sounds good. the point is for the compute platform to be adaptive. the 1/4 priority is a good start at that. we are just at the very beginning of this."
 
 ## 9. Review dispositions (seat 1 Sonnet, seat 2 DeepSeek, on e45167bf6)
 
