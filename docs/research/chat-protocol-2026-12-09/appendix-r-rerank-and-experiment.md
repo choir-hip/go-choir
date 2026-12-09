@@ -206,12 +206,17 @@ ML-KEM-768 prekey type and a PQXDH session set-up; pass a real Megolm
 room key over it between two instances of the library's web build;
 compare transcripts with libsignal for the same inputs. It decides
 whether option 1 is a contained change or spreads through the library.
+It was run: [appendix S](appendix-s-hybrid-handshake-experiment.md).
+The library needed no change; libsignal could not serve as the oracle.
 
 ## Time, in agent-hours
 
 Guesses, now in the right unit. The experiment above is the only
 measured point: about one agent-hour. An audit, a lawyer and App Review
-are calendar time and are not in these figures.
+are calendar time and are not in these figures. The first two rows are
+replaced by [appendix S](appendix-s-hybrid-handshake-experiment.md):
+that experiment took about one agent-hour and the shippable handshake
+is now put at 15 to 30.
 
 | Work | Agent-hours |
 | --- | --- |
