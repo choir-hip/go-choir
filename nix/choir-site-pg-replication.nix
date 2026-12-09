@@ -61,7 +61,11 @@ let
   seedNeedGiB = 61;
   seedMarginGiB = 20;
 
-  archivePush = pkgs.writeShellScript "choir-archive-push" ''
+  # The store name contains "pgbackrest" on purpose: with archive-check on (the default), pgBackRest 2.58
+  # refuses a backup whose archive_command does not contain its binary name
+  # (src/command/check/common.c:30, checkArchiveCommand), and the first full on home failed with
+  # "ERROR: [068]: archive_command ... must contain pgbackrest". The wrapper does call pgbackrest's archive-push.
+  archivePush = pkgs.writeShellScript "choir-pgbackrest-archive-push" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.findutils ]}
     export CHOIR_PGB_BIN=${pkgs.pgbackrest}/bin/pgbackrest CHOIR_PGB_CONF=${conf} CHOIR_PGB_STANZA=${stanza}
     export CHOIR_ARCHIVE_GAP_FILE=${gapFile} CHOIR_ARCHIVE_LIMIT=${toString archiveLimit}

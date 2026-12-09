@@ -10,7 +10,7 @@
 #
 # FAILURE LIST (written before the module; each fails on a tree without it):
 #   E1 a home (Node B, and the stand-in as home) has archive_mode on, an archive_command that is pgBackRest's
-#      archive-push, role primary, the stanza unit, a backup unit and timer, the replication password unit, and
+#      archive-push (a command whose name contains "pgbackrest": pgBackRest refuses a backup otherwise), role primary, the stanza unit, a backup unit and timer, the replication password unit, and
 #      NO primary_conninfo, no restore_command, no seed
 #   E2 a site (the stand-in) has role standby, wal_log_hints and archive_mode on with the home's archive_command (a promoted
 #      standby archives into the same stanza), a primary_conninfo that names the home's tunnel address, the
@@ -99,7 +99,7 @@ for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA), ("
     check(f"E1 {name}: wal_log_hints on, so pg_rewind can rejoin an old primary", h["settings"].get("wal_log_hints") == "on", h["settings"].get("wal_log_hints"))
 for name, h in (("Node B (home)", homeB), ("stand-in Node A as home", homeA)):
     s = h["settings"]; sv = h["services"]
-    check(f"E1 {name}: role primary, archive_mode on, archive-push", h["role"] == "primary" and s.get("archive_mode") == "on" and s.get("archive_command", "").endswith("-choir-archive-push %p") and s["archive_command"].startswith("/nix/store/"), (h["role"], s.get("archive_mode"), s.get("archive_command")))
+    check(f"E1 {name}: role primary, archive_mode on, archive-push whose command names pgbackrest (pgBackRest 2.58 src/command/check/common.c:30 refuses a backup otherwise)", h["role"] == "primary" and s.get("archive_mode") == "on" and s.get("archive_command", "").endswith("-choir-pgbackrest-archive-push %p") and "pgbackrest" in s["archive_command"].split("/")[-1] and s["archive_command"].startswith("/nix/store/"), (h["role"], s.get("archive_mode"), s.get("archive_command")))
     check(f"E1 {name}: archive_timeout bounds the loss window", isinstance(s.get("archive_timeout"), int) and 0 < s["archive_timeout"] <= 600, s.get("archive_timeout"))
     check(f"E1 {name}: no standby settings", not any(k in s for k in ("primary_conninfo", "restore_command", "primary_slot_name")), [k for k in s if k.startswith(("primary", "restore"))])
     check(f"E1 {name}: stanza, backup, password units and the backup timer", all(u in sv for u in ("go-choir-pgbackrest-stanza", "go-choir-pgbackrest-backup", "go-choir-pg-replication-password")) and "go-choir-pgbackrest-backup" in h["timers"], list(sv))
