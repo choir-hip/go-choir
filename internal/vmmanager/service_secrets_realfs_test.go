@@ -39,8 +39,10 @@ func TestW2RealMkfsDisk(t *testing.T) {
 	}
 	s.mgr.serviceSecretsOwnerUID = 0
 	s.mgr.chownFn = func(p string, u, g int) error { return os.Chown(p, u, g) }
-	s.put("alpha-key", "alpha-"+w2Canary, 0o400)
-	s.put("beta-key", "beta-"+w2Canary, 0o400)
+	// The sources are 0600 (W2 admits a root file with no group or other bit), so the
+	// 0400 read back below is the code's own mode on the copy, not the fixture's.
+	s.put("alpha-key", "alpha-"+w2Canary, 0o600)
+	s.put("beta-key", "beta-"+w2Canary, 0o600)
 	s.put("not-named", "x", 0o400)
 	cfg := s.cfgWith("alpha-key", "beta-key")
 	if err := s.mgr.CreateServiceDataImage(cfg); err != nil {
