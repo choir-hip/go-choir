@@ -2,6 +2,8 @@
 
 Read 2026-12-09.
 
+> Lead's note, 2026-12-09 (later): the chat program asked whether Matrix with a hybrid handshake carried by us meets the requirement. The answer is in [appendix N](appendix-n-matrix-hybrid.md): acceptable only as an interim with a named exit. The pick in section 8 stands as the stronger cryptography and as that exit.
+
 > Lead's note, 2026-12-09: one row gives `crypto/mldsa` as available from Go 1.26; it is from Go 1.27 (appendix D, read from the release notes). Our pin is 1.26.
 
 Scope: research for the chat protocol program. Group chat in the chat app

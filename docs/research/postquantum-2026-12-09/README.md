@@ -21,7 +21,8 @@ Appendices: [A the news](appendix-a-news.md),
 [D libraries](appendix-d-libraries.md),
 [E the plan](appendix-e-plan.md),
 [F decisions](appendix-f-decisions.md),
-[M messaging](appendix-m-messaging.md).
+[M messaging](appendix-m-messaging.md),
+[N Matrix and hybrid](appendix-n-matrix-hybrid.md).
 
 ## The answer
 
@@ -191,6 +192,16 @@ written for that program. In short:
   by its host. The app ships its own implementation of standard
   algorithms, which Apple's own table treats as not exempt; the filings
   need a lawyer.
+
+- **If the chat adopts Matrix instead** (the chat program's revised
+  recommendation): stock Matrix encryption is classical. A hybrid
+  handshake carried by us in Matrix's key-agreement layer closes the
+  recorded-traffic exposure, because the message layer is symmetric. The
+  lead's ruling in [N] is: acceptable only as an interim with a named
+  exit, on five conditions (standard ML-KEM, no classical fallback, no
+  classical key backup on the server, an audit before the product says
+  "post-quantum", an algorithm recorded on everything stored). It makes
+  our encrypted rooms unreadable to stock Matrix clients.
 
 ## 6. The plan
 
