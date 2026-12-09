@@ -4,7 +4,7 @@
 Run on Node B as root against a test computer whose guest started after the
 deploy that carries the routes (a guest older than the deploy answers 404):
 
-    python3 scripts/guest_diag_probe.py --guest-ip 10.200.X.2 [--probe dns|body-cap|all]
+    python3 scripts/guest_diag_probe.py --guest-ip 10.200.X.2 [--probe dns|body-cap|capture-scope|all]
         [--expect-udp53 open|closed|any] [--json-out FILE] [--dry-run]
 
 The image has no shell, so the owner-shell versions of these steps cannot be
@@ -26,11 +26,19 @@ the tap's host address, like scripts/host_floor_probe.py and
             own token; this script never sees the token, and no provider is
             called (docs/problems/guest-proof-steps-have-no-route-2026-10-23.md).
             The route allows one run per 10 s.
+  capture-scope  GET /internal/diag/capture-scope. The capture read scope
+            refusals (docs/changes/2026-12-09-capture-reads-name-only-the-guests-own-owner.md):
+            seven fixed reads through the proxy as a bound guest; reads that
+            name another owner or computer answer 403, one naming no owner
+            400, the guest's own reads 200. The answer is statuses only; this
+            script compares each with its own table, not only the guest's
+            flags. Steps 6 and 7 are skipped (and listed) when the guest has
+            no capture of its own. One run per 10 s.
 
 --dry-run prints the URLs and the expectations and sends nothing. Exit 0 when
 every check matches, 1 otherwise, 2 for a usage error. Read-only: the dns
 route reads guest files and sends one DNS query; the body-cap route sends the
-two refusals above. No credential is used or printed.
+two refusals above; the capture-scope route sends seven reads and writes nothing. No credential is used or printed.
 """
 
 import argparse
@@ -120,11 +128,35 @@ def judge_body_cap(rep, body):
     rep.info("headers (model)", json.dumps(m.get("headers", {}), sort_keys=True)[:200])
 
 
+# The table the route must answer by: step -> statuses that count as a pass.
+CAPTURE_SCOPE_EXPECTED = {1: [200, 404], 2: [403], 3: [403], 4: [403], 5: [400], 6: [200], 7: [200]}
+CAPTURE_SCOPE_BY_ID = (6, 7)
+
+
+def judge_capture_scope(rep, body):
+    steps = {st.get("step"): st for st in body.get("steps", []) if isinstance(st, dict)}
+    rep.check("capture-scope: the route reports pass", body.get("pass") is True, f"pass={body.get('pass')}")
+    for n, want in CAPTURE_SCOPE_EXPECTED.items():
+        st = steps.get(n)
+        if st is None:
+            rep.check(f"capture-scope step {n} is present", False, "missing")
+            continue
+        name = st.get("name", "")
+        if st.get("skipped") is True and n in CAPTURE_SCOPE_BY_ID:
+            rep.info(f"capture-scope step {n} {name}", "skipped: the guest has no capture of its own")
+            continue
+        ok = st.get("got") in want and st.get("expected") == want and st.get("pass") is True and not st.get("skipped")
+        rep.check(f"capture-scope step {n} {name}", ok, f"got={st.get('got')} want={want} expected_by_route={st.get('expected')}")
+    extra = sorted(k for k in steps if k not in CAPTURE_SCOPE_EXPECTED)
+    if extra:
+        rep.check("capture-scope: no steps beyond the table", False, f"extra steps {extra}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--guest-ip", required=True)
     ap.add_argument("--guest-port", type=int, default=8085)
-    ap.add_argument("--probe", choices=["dns", "body-cap", "all"], default="all")
+    ap.add_argument("--probe", choices=["dns", "body-cap", "capture-scope", "all"], default="all")
     ap.add_argument("--expect-udp53", choices=["open", "closed", "any"], default="any")
     ap.add_argument("--json-out")
     ap.add_argument("--dry-run", action="store_true")
@@ -144,6 +176,8 @@ def main(argv=None):
         plan.append(("dns", "/internal/diag/dns"))
     if args.probe in ("body-cap", "all"):
         plan.append(("body-cap", "/internal/diag/gateway-body-cap"))
+    if args.probe in ("capture-scope", "all"):
+        plan.append(("capture-scope", "/internal/diag/capture-scope"))
 
     if args.dry_run:
         for name, path in plan:
@@ -164,6 +198,8 @@ def main(argv=None):
             rep.check(f"{name}: route answered 200", False, f"status={status} {body.get('error', '')}")
         elif name == "dns":
             judge_dns(rep, body, tap_host, args.expect_udp53)
+        elif name == "capture-scope":
+            judge_capture_scope(rep, body)
         else:
             judge_body_cap(rep, body)
     out["failed"] = rep.failed

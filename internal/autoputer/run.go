@@ -782,6 +782,10 @@ func Run() {
 	// docs/problems/guest-proof-steps-have-no-route-2026-10-23.md).
 	s.HandleFunc("/internal/diag/dns", handleDiagDNS)
 	s.HandleFunc("/internal/diag/gateway-body-cap", handleDiagGatewayBodyCap)
+	// The capture read scope refusals, seen from a bound guest (host peer only,
+	// fixed reads, statuses only; diag_capture_scope.go).
+	s.HandleFunc("/internal/diag/capture-scope", captureScopeHandler(liveCaptureScopeDeps(
+		envCaptureScopeOwner, rt.Runtime.TextureComputerID, rt.Runtime.CorpusdURL)))
 	// The isolation drill load (diag_drill.go): host peer only, bounded, run
 	// on d@e for the guest isolation drills.
 	s.Handle("/internal/diag/drill", newDiagDrill(drillScratchDir))

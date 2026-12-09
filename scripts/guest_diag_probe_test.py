@@ -38,6 +38,18 @@ GOOD_CAP = {"gateway": "http://x:8084", "probes": [
     {"name": "model_declared", "status": 413, "body_prefix": "request body too large", "body_bytes_sent": 0, "headers": {}},
 ]}
 
+EXPECTED_SCOPE = [[200, 404], [403], [403], [403], [400], [200], [200]]
+GOOD_SCOPE = {"schema_version": 1, "kind": "guest_capture_scope", "pass": True, "skipped": 0, "steps": [
+    {"step": i + 1, "name": f"s{i + 1}", "got": exp[0], "expected": exp, "pass": True, "skipped": False}
+    for i, exp in enumerate(EXPECTED_SCOPE)]}
+
+
+def scope(**changes):
+    body = json.loads(json.dumps(GOOD_SCOPE))
+    for idx, patch in changes.items():
+        body["steps"][int(idx[1:]) - 1].update(patch)
+    return body
+
 
 def serve(responses):
     hits = []
@@ -83,9 +95,11 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(hits, [])
         self.assertIn("/internal/diag/dns", out)
         self.assertIn("/internal/diag/gateway-body-cap", out)
+        self.assertIn("/internal/diag/capture-scope", out)
 
     def test_good_guest_passes(self):
-        code, out, _ = self.go({"/internal/diag/dns": (200, GOOD_DNS), "/internal/diag/gateway-body-cap": (200, GOOD_CAP)},
+        code, out, _ = self.go({"/internal/diag/dns": (200, GOOD_DNS), "/internal/diag/gateway-body-cap": (200, GOOD_CAP),
+                                "/internal/diag/capture-scope": (200, GOOD_SCOPE)},
                                "--expect-udp53", "closed")
         self.assertEqual(code, 0, out)
 
@@ -128,6 +142,54 @@ class DriverTest(unittest.TestCase):
     def test_rate_limited_body_probe_fails(self):
         code, out, _ = self.go({"/internal/diag/gateway-body-cap": (429, {"error": "rate limited"})}, "--probe", "body-cap")
         self.assertEqual(code, 1, out)
+
+    CS = "/internal/diag/capture-scope"
+
+    def test_capture_scope_good_passes(self):
+        code, out, hits = self.go({self.CS: (200, GOOD_SCOPE)}, "--probe", "capture-scope")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(hits, [self.CS])
+
+    def test_capture_scope_a_refusal_missing_fails(self):
+        # a step the guest itself calls passing is checked against the table here
+        code, out, _ = self.go({self.CS: (200, scope(s2={"got": 200}))}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+
+    def test_capture_scope_overall_flag_false_fails(self):
+        body = scope()
+        body["pass"] = False
+        code, out, _ = self.go({self.CS: (200, body)}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+
+    def test_capture_scope_step_flag_false_fails(self):
+        code, out, _ = self.go({self.CS: (200, scope(s5={"pass": False}))}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+
+    def test_capture_scope_wrong_expectation_fails(self):
+        # the route claiming a laxer expectation than the table must not pass
+        code, out, _ = self.go({self.CS: (200, scope(s3={"got": 200, "expected": [200], "pass": True}))}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+
+    def test_capture_scope_missing_steps_fail(self):
+        body = scope()
+        body["steps"] = body["steps"][:5]
+        code, out, _ = self.go({self.CS: (200, body)}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+
+    def test_capture_scope_skipped_by_id_steps_pass_and_are_listed(self):
+        body = scope(s6={"got": 0, "pass": False, "skipped": True}, s7={"got": 0, "pass": False, "skipped": True})
+        code, out, _ = self.go({self.CS: (200, body)}, "--probe", "capture-scope")
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipped", out)
+
+    def test_capture_scope_skip_of_a_refusal_step_fails(self):
+        code, out, _ = self.go({self.CS: (200, scope(s2={"got": 0, "pass": False, "skipped": True}))}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+
+    def test_capture_scope_missing_route_fails(self):
+        code, out, _ = self.go({}, "--probe", "capture-scope")
+        self.assertEqual(code, 1, out)
+        self.assertIn("404", out)
 
 
 if __name__ == "__main__":
