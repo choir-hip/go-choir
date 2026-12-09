@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,12 +55,15 @@ import (
 //     included, and none of owner B's; RemainingByKind has none of the new
 //     kinds (the node id loses the owner; the edges are not deleted; orphans
 //     are missed). TestPurgeRemovesOneOwnersAttributionRows.
-//  D6 No retention or sweep reaches the rows: search_leads prune leaves them,
-//     and no non-test platform code deletes og_objects or og_edges outside the
-//     named stores, except attribution_rollback.go, whose every delete text must
-//     be an element of AttributionRollbackSQL and which declares no function
-//     (one sweep deletes by kind; a planted extra DELETE in the exempt file).
-//     TestNoRetentionDeletesAttributionRows.
+//  D6 No retention or sweep reaches the rows: search_leads prune leaves them
+//     (TestNoRetentionDeletesAttributionRows), and a static scan with no
+//     database (TestOnlyTheStoreAndTheRollbackFileHoldGraphDeleteText) finds
+//     delete text for og_objects or og_edges only in objectgraph_store.go and in
+//     attribution_rollback.go, whose every delete text must be an element of
+//     AttributionRollbackSQL and which declares no function (a planted extra
+//     DELETE, in any case or spacing, turns it red). The slice is pinned to its
+//     two documented texts and to the change entry by
+//     TestAttributionRollbackSQLIsExactlyTheDocumentedText.
 //  D7 The documented rollback statements remove only the two edge kinds and the
 //     two object kinds (widen the WHERE). TestRollbackStatementsRemoveOnlyAttributionRows.
 //  D8 The added statements per new capture are exactly: resolved registered 5,
@@ -427,15 +431,32 @@ func TestNoRetentionDeletesAttributionRows(t *testing.T) {
 	if after := attrDump(t, st.ObjectGraphStore, "owner-a"); strings.Join(after, "\n") != strings.Join(before, "\n") {
 		t.Fatal("a sweep changed the rows")
 	}
-	// No platform code outside the stores deletes graph rows. One file is
-	// exempt in exactly one sense: attribution_rollback.go holds the manual
-	// rollback statements, so every `DELETE FROM og_` text in it must be an
-	// element of AttributionRollbackSQL, and it may declare only consts and vars
-	// (no function that could run them). Any other file stays refused; a
-	// planted extra DELETE in the exempt file turns this red.
+}
+
+// graphDeleteText matches a statement that deletes og_objects or og_edges rows,
+// in any case and with any whitespace (the guard in internal/store does the
+// same).
+var graphDeleteText = regexp.MustCompile(`(?i)DELETE\s+FROM\s+og_(objects|edges)\b`)
+
+// A static scan of the non-test files of internal/platform for statements that
+// delete graph rows; no database, so it runs where the Postgres fixture skips.
+// It covers WHICH FILES hold the text: the store's own delete methods
+// (objectgraph_store.go: DeleteObject, DeleteEdgesFrom, called by the account
+// purge, the graph event purge and the takes code) and the manual rollback
+// file. It does NOT run a sweep or prove no code path calls those methods on a
+// timer; that part is the retention drill above (search_leads prune only) and
+// the reading of the callers. One file is exempt in exactly one sense:
+// attribution_rollback.go holds the manual rollback statements, so every delete
+// text in it must be an element of AttributionRollbackSQL and it may declare
+// only consts and vars. A planted extra DELETE in any other file, or in the
+// exempt file outside the slice, turns this red.
+func TestOnlyTheStoreAndTheRollbackFileHoldGraphDeleteText(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
+	if len(files) < 50 {
+		t.Fatalf("the scan found %d files: it would check nothing", len(files))
+	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "objectgraph_store.go" || f == "retrieval_schema.go" {
+		if strings.HasSuffix(f, "_test.go") || f == "objectgraph_store.go" {
 			continue
 		}
 		raw, err := os.ReadFile(f)
@@ -446,8 +467,30 @@ func TestNoRetentionDeletesAttributionRows(t *testing.T) {
 			assertOnlyTheRollbackStatements(t, f, raw)
 			continue
 		}
-		if strings.Contains(string(raw), "DELETE FROM og_objects") || strings.Contains(string(raw), "DELETE FROM og_edges") {
-			t.Errorf("%s deletes graph rows: a retention path may reach the attribution rows", f)
+		if graphDeleteText.Match(raw) {
+			t.Errorf("%s holds a statement that deletes graph rows: a retention path may reach the attribution rows", f)
+		}
+	}
+}
+
+// The rollback statements are exactly the two documented texts, and the change
+// entry carries the same texts. Red when the kind list is widened, a statement
+// is added, or the entry drifts from the code.
+func TestAttributionRollbackSQLIsExactlyTheDocumentedText(t *testing.T) {
+	want := []string{
+		`DELETE FROM og_edges WHERE kind IN ('relayed_by','published_by')`,
+		`DELETE FROM og_objects WHERE object_kind IN ('choir.attribution','choir.attribution_node')`,
+	}
+	if strings.Join(AttributionRollbackSQL, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("AttributionRollbackSQL = %q, want exactly %q", AttributionRollbackSQL, want)
+	}
+	entry, err := os.ReadFile("../../docs/changes/2026-12-09-a-new-capture-writes-its-attribution-rows.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range want {
+		if !strings.Contains(string(entry), stmt) {
+			t.Errorf("the change entry does not carry the statement %q", stmt)
 		}
 	}
 }
@@ -476,7 +519,7 @@ func assertOnlyTheRollbackStatements(t *testing.T, name string, raw []byte) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(text, "DELETE FROM og_") && !allowed[text] {
+		if graphDeleteText.MatchString(text) && !allowed[text] {
 			t.Errorf("%s holds a delete that is not an element of AttributionRollbackSQL: %q", name, text)
 		}
 		return true
