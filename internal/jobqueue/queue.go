@@ -52,11 +52,17 @@ const (
 	MaxDeadlineSeconds     = 6 * 3600
 	MaxLogBytes            = 64 << 20
 	MaxStoreBytes          = 20 << 30
-	Retention              = 14 * 24 * time.Hour
-	MaxArgs                = 64
-	MaxArgBytes            = 4096
-	MaxArgvBytes           = 64 << 10
-	MaxListRows            = 200
+	// MinFreeDiskBytes is the free space the host's database volume keeps:
+	// below it a submit is refused and a result keeps its exit code but drops
+	// its log, so the jobs database can never starve control and graph, which
+	// share that volume.
+	MinFreeDiskBytes = 20 << 30
+	storeFullMarker  = "[log dropped: store_full]\n"
+	Retention        = 14 * 24 * time.Hour
+	MaxArgs          = 64
+	MaxArgBytes      = 4096
+	MaxArgvBytes     = 64 << 10
+	MaxListRows      = 200
 )
 
 var (
@@ -124,6 +130,46 @@ type Queue struct {
 	db *sql.DB
 	// storeBytes reads the size of the jobs database (replaced in tests).
 	storeBytes func(context.Context) (int64, error)
+	// diskFree is the free bytes of the volume the databases live on; nil
+	// means the floor is not checked (a caller that never set one).
+	diskFree func() (int64, error)
+}
+
+// SetDiskFloor makes submits and logs obey MinFreeDiskBytes on the volume
+// that holds path (the host's PostgreSQL data directory).
+func (q *Queue) SetDiskFloor(path string) {
+	q.diskFree = func() (int64, error) { return freeBytes(path) }
+}
+
+// room reports whether the store may grow: under its own bound and with the
+// disk's floor kept. A reading that fails is an error, not room.
+func (q *Queue) room(ctx context.Context) (bool, error) {
+	size, err := q.storeBytes(ctx)
+	if err != nil {
+		return false, err
+	}
+	if size >= MaxStoreBytes {
+		return false, nil
+	}
+	if q.diskFree != nil {
+		free, err := q.diskFree()
+		if err != nil {
+			return false, err
+		}
+		if free < MinFreeDiskBytes {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// lockGrowth serializes the writers that grow the store, so the check in
+// room and the insert that follows are one step: the bound is then
+// overshot by at most the one row (or one log, at most MaxLogBytes) that
+// passed it, not by the number of concurrent writers.
+func lockGrowth(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7203002)`)
+	return err
 }
 
 func New(db *sql.DB) *Queue {
@@ -259,16 +305,29 @@ func (q *Queue) Submit(ctx context.Context, r SubmitRequest) (*Job, error) {
 	if r.DeadlineSeconds == 0 {
 		r.DeadlineSeconds = DefaultDeadlineSeconds
 	}
-	size, err := q.storeBytes(ctx)
+	tx, err := q.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	if size >= MaxStoreBytes {
+	defer tx.Rollback()
+	if err := lockGrowth(ctx, tx); err != nil {
+		return nil, err
+	}
+	if ok, err := q.room(ctx); err != nil {
+		return nil, err
+	} else if !ok {
 		return nil, ErrStoreFull
 	}
 	argv, _ := json.Marshal(r.Argv)
-	return scanJob(q.db.QueryRowContext(ctx, `INSERT INTO jobs (id, submitter, lane, commit_sha, argv, state, deadline_seconds)
+	j, err := scanJob(tx.QueryRowContext(ctx, `INSERT INTO jobs (id, submitter, lane, commit_sha, argv, state, deadline_seconds)
 		VALUES ($1,$2,$3,$4,$5,'queued',$6) RETURNING `+cols, randomHex(16), r.Submitter, r.Lane, r.Commit, argv, r.DeadlineSeconds))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return j, nil
 }
 
 // Claim hands the oldest queued job to the builder under a fresh lease, or
@@ -290,13 +349,16 @@ func (q *Queue) Claim(ctx context.Context) (*Claimed, error) {
 	return &Claimed{Job: j, LeaseToken: token, LeaseSeconds: LeaseSeconds}, nil
 }
 
-// Heartbeat extends the lease; the first one moves claimed to running.
+// Heartbeat extends the lease; the first one moves claimed to running. A
+// lease or deadline already past on the database clock is refused: only the
+// ticker moves such a job (to lost or timed_out), and nothing revives it.
 func (q *Queue) Heartbeat(ctx context.Context, id, token string) (*Beat, error) {
 	var b Beat
 	err := q.db.QueryRowContext(ctx, `UPDATE jobs SET state='running',
 			started_at = COALESCE(started_at, now()),
 			lease_expires = now() + make_interval(secs => $3)
 		WHERE id=$1 AND lease_token=$2 AND state IN ('claimed','running')
+			AND lease_expires > now() AND deadline_at > now()
 		RETURNING state, cancel_requested`, id, token, LeaseSeconds).Scan(&b.State, &b.CancelRequested)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrLeaseGone
@@ -321,9 +383,20 @@ func (q *Queue) Result(ctx context.Context, id, token string, exitCode int, log 
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := lockGrowth(ctx, tx); err != nil {
+		return nil, err
+	}
+	// The bound holds where the store grows: a result that finds no room
+	// keeps its exit code (the job ran) and drops its log for a marker.
+	if ok, err := q.room(ctx); err != nil {
+		return nil, err
+	} else if !ok {
+		log = []byte(storeFullMarker)
+	}
 	j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET exit_code=$3, finished_at=now(), log_bytes=$4,
 			state = CASE WHEN cancel_requested THEN 'cancelled' WHEN $3 = 0 THEN 'succeeded' ELSE 'failed' END
 		WHERE id=$1 AND lease_token=$2 AND state IN ('claimed','running')
+			AND lease_expires > now() AND deadline_at > now()
 		RETURNING `+cols, id, token, exitCode, len(log)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrLeaseGone

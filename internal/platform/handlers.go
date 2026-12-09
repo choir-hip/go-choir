@@ -21,7 +21,7 @@ import (
 
 type Handler struct {
 	service              *Service
-	jobs                 *jobqueue.Queue
+	jobs                 atomic.Pointer[jobqueue.Queue]
 	eventCAS             *ComputerEventCAS
 	eventArtifacts       *EventArtifactService
 	eventAuth            EventCapabilityAuthorizer

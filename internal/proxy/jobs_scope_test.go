@@ -21,6 +21,9 @@ package proxy
 //	P6 the proxy forwards what the caller wrote instead of its own account id
 //	   as the submitter, forwards a parameter outside id, limit and exit_code,
 //	   or loses the lease header (TestJobsProxyForwardsOnlyWhatItShould)
+//	P8 a roster key holding only the broad runtime scopes submits, or an exit
+//	   code outside int32 reaches corpusd (TestBuilderRoutesNeedTheBuilderScope,
+//	   TestJobsProxyForwardsOnlyWhatItShould)
 //	P7 either scope is missing from the auth service's validScopes
 //	   (TestJobsScopesAreIssuable)
 
@@ -162,11 +165,19 @@ func TestBuilderRoutesNeedTheBuilderScope(t *testing.T) {
 			}
 		}
 	}
-	// A roster key with the broad scopes may submit, as the owner's agents do.
+	// A roster key with only the broad scopes does not submit: the queue's
+	// own scope (or the owner's session) is what makes a submitter.
 	e := newPodcastKeyEnv(t, scopedKeys{scopes: []string{"read:runtime", "write:runtime"}})
 	for _, rt := range jobsKeySet {
+		if code, hits := e.call(rt.method, rt.path, true); code != http.StatusForbidden || hits != 0 {
+			t.Fatalf("broad scopes %s %s = %d with %d, want 403 and none", rt.method, rt.path, code, hits)
+		}
+	}
+	// The default key sets hold service:jobs, so the owner's agents submit.
+	e = newPodcastKeyEnv(t, scopedKeys{scopes: append([]string{"read:runtime", "write:runtime"}, jobsOnly...)})
+	for _, rt := range jobsKeySet {
 		if code, hits := e.call(rt.method, rt.path, true); code != http.StatusOK || hits != 1 {
-			t.Fatalf("broad scopes %s %s = %d with %d, want 200 and 1", rt.method, rt.path, code, hits)
+			t.Fatalf("broad scopes with service:jobs %s %s = %d with %d, want 200 and 1", rt.method, rt.path, code, hits)
 		}
 	}
 	// The builder's key does not submit or read jobs.
@@ -260,6 +271,12 @@ func TestJobsProxyForwardsOnlyWhatItShould(t *testing.T) {
 	last = seen[len(seen)-1]
 	if last.Header.Get("X-Choir-Lease") != "abc123" || last.URL.Query().Get("exit_code") != "7" || last.URL.Query().Get("x") != "" || bodies[len(bodies)-1] != "the log" {
 		t.Fatalf("result forwarded as %v %q %q", last.Header, last.URL.RawQuery, bodies[len(bodies)-1])
+	}
+	for _, bad := range []string{"2147483648", "-2147483649", "x", "", "99999999999999999999"} {
+		n := len(seen)
+		if w := send(http.MethodPost, "/api/platform/operator/builder/result?id=0123456789abcdef0123456789abcdef&exit_code="+bad, "x", map[string]string{"X-Choir-Lease": "abc123"}); w.Code != http.StatusBadRequest || len(seen) != n {
+			t.Fatalf("exit_code %q = %d, forwarded %d calls, want 400 and none", bad, w.Code, len(seen)-n)
+		}
 	}
 	if w := send(http.MethodPost, "/api/platform/operator/builder/result?id=0123456789abcdef0123456789abcdef&exit_code=7", "x", map[string]string{"X-Choir-Lease": "bad lease!"}); w.Code != http.StatusBadRequest {
 		t.Fatalf("a malformed lease = %d, want 400", w.Code)

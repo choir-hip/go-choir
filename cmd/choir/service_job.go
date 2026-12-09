@@ -224,13 +224,20 @@ func serviceJobSubmit(x *call) (any, error) {
 		return nil, fmt.Errorf("the server's answer names no job: %s", truncate(string(out.raw), 200))
 	}
 	fmt.Fprintf(x.c.stderr, "job %s queued\n", job.ID)
+	// From here the job exists: whatever goes wrong, the answer is "did not
+	// run to the end known" (255 and the state unknown), never a code that
+	// could be a job's own.
+	unknown := func(err error) (any, error) {
+		return &serviceJobOutcome{code: jobDidNotRun,
+			stateLine: fmt.Sprintf("job %s state: unknown (%v); `choir service job result %s` is the authority", job.ID, err, job.ID)}, nil
+	}
 	for {
 		raw, err := getRaw(x, serviceJobRoute+"?id="+job.ID)
 		if err != nil {
-			return nil, err
+			return unknown(err)
 		}
 		if err := json.Unmarshal(raw.(json.RawMessage), &job); err != nil {
-			return nil, err
+			return unknown(err)
 		}
 		switch job.State {
 		case "queued", "claimed", "running":
@@ -246,11 +253,13 @@ func serviceJobSubmit(x *call) (any, error) {
 	out = &serviceJobOutcome{log: logBytes, printLog: true}
 	switch {
 	case job.State == "succeeded" || job.State == "failed":
-		code := 0
+		// A failed job with no exit code, and a code of 255 or more (255 is
+		// "did not run to the end"), are 254.
+		code := 254
 		if job.ExitCode != nil {
 			code = *job.ExitCode
 		}
-		if code < 0 || code > 254 {
+		if code < 0 || code > 254 || (job.State == "failed" && code == 0) {
 			code = 254
 		}
 		out.code = code

@@ -68,21 +68,6 @@ func main() {
 	// (docs/archive/problems/corpus-retrieval-windowed-unindexed-untimed-2026-10-14.md).
 	store.StartRetrievalMigrations(context.Background(), 10*time.Minute)
 
-	// The builder's job queue (docs/design/builder-service-vm-2026-12-08.md):
-	// its own database, corpusd its only client. A database that cannot be
-	// opened never stops corpusd: the queue's routes answer 503 jobs_unavailable.
-	var jobsQueue *jobqueue.Queue
-	for attempt := 1; attempt <= 5 && jobsQueue == nil; attempt++ {
-		jobsCtx, cancelJobs := context.WithTimeout(context.Background(), storeOpenTimeout)
-		q, err := openJobQueue(jobsCtx, cfg.JobsDSN)
-		cancelJobs()
-		if err != nil {
-			log.Printf("corpusd jobs: attempt %d/5: %v", attempt, err)
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
-			continue
-		}
-		jobsQueue = q
-	}
 	svc := platform.NewService(store, cfg.ArtifactsRoot, cfg.SigningKeyPath)
 	// Published versions' check overlay reads quote checks and support
 	// verdicts from Store B, never from a paper computer (Cut 2 2b).
@@ -271,13 +256,14 @@ func main() {
 	}
 	s := server.NewServer("corpusd", cfg.Port)
 	platform.RegisterRoutes(s, handler)
-	if jobsQueue != nil {
-		handler.ConfigureJobs(jobsQueue)
-		jobsCtx, cancelJobsTicker := context.WithCancel(context.Background())
-		defer cancelJobsTicker()
-		go jobsQueue.Run(jobsCtx, log.Printf)
-		s.AddShutdownHook(func(context.Context) { cancelJobsTicker() })
-	}
+	// The builder's job queue (docs/design/builder-service-vm-2026-12-08.md):
+	// its own database, corpusd its only client. Opened beside the listener,
+	// retried until it opens; until then its routes answer 503
+	// jobs_unavailable and corpusd serves everything else.
+	jobsCtx, cancelJobs := context.WithCancel(context.Background())
+	defer cancelJobs()
+	go openJobsInBackground(jobsCtx, cfg.JobsDSN, handler)
+	s.AddShutdownHook(func(context.Context) { cancelJobs() })
 	platform.RegisterJobRoutes(s, handler)
 	// A scheduled tape sweep is stopped at a batch boundary and waited for
 	// up to the shutdown deadline, before the store closes (its tombstone
@@ -327,6 +313,44 @@ func main() {
 	store.StartAppendTimingLog(context.Background())
 
 	s.Start()
+}
+
+// jobsDiskPathEnv names the directory whose volume holds the host's databases
+// (its free space is the queue's floor); the default is the PostgreSQL data
+// directory's parent (nix/postgresql.nix).
+const jobsDiskPathEnv = "CHOIR_JOBS_DISK_PATH"
+
+// openJobsInBackground opens the jobs database, retrying with a growing pause
+// (at most a minute) until it opens or ctx ends, then hands it to the handler
+// and runs the ticker.
+func openJobsInBackground(ctx context.Context, dsn string, handler *platform.Handler) {
+	for attempt := 1; ; attempt++ {
+		openCtx, cancel := context.WithTimeout(ctx, storeOpenTimeout)
+		q, err := openJobQueue(openCtx, dsn)
+		cancel()
+		if err == nil {
+			path := os.Getenv(jobsDiskPathEnv)
+			if path == "" {
+				path = "/var/lib/postgresql"
+			}
+			q.SetDiskFloor(path)
+			handler.ConfigureJobs(q)
+			log.Printf("corpusd jobs: open (disk floor read on %s)", path)
+			q.Run(ctx, log.Printf)
+			_ = q.Close()
+			return
+		}
+		log.Printf("corpusd jobs: attempt %d: %v", attempt, err)
+		pause := time.Duration(attempt) * 2 * time.Second
+		if pause > time.Minute {
+			pause = time.Minute
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
 }
 
 // openJobQueue opens the jobs database and makes its tables.

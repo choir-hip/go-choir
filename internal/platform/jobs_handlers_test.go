@@ -162,8 +162,10 @@ func TestJobRoutesEndToEnd(t *testing.T) {
 	if rec := jobsCall(h, "POST", res, "boom\n", map[string]string{"X-Choir-Lease": "nope"}); rec.Code != 409 {
 		t.Fatalf("bad result = %d", rec.Code)
 	}
-	if rec := jobsCall(h, "POST", BuilderResultPath+"?id="+job.ID+"&exit_code=x", "", map[string]string{"X-Choir-Lease": claim.LeaseToken}); rec.Code != 400 {
-		t.Fatalf("bad exit code = %d, want 400", rec.Code)
+	for _, bad := range []string{"x", "2147483648", "-2147483649"} {
+		if rec := jobsCall(h, "POST", BuilderResultPath+"?id="+job.ID+"&exit_code="+bad, "", map[string]string{"X-Choir-Lease": claim.LeaseToken}); rec.Code != 400 {
+			t.Fatalf("bad exit code %q = %d, want 400", bad, rec.Code)
+		}
 	}
 	if rec := jobsCall(h, "POST", res, "boom\n", map[string]string{"X-Choir-Lease": claim.LeaseToken}); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"failed"`) {
 		t.Fatalf("result = %d %s", rec.Code, rec.Body)

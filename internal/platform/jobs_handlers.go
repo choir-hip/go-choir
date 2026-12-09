@@ -31,7 +31,9 @@ const (
 )
 
 // ConfigureJobs gives the handler its queue (the `jobs` database).
-func (h *Handler) ConfigureJobs(q *jobqueue.Queue) { h.jobs = q }
+// It may be called after corpusd is serving (the database is opened in the
+// background until it opens).
+func (h *Handler) ConfigureJobs(q *jobqueue.Queue) { h.jobs.Store(q) }
 
 // RegisterJobRoutes registers the queue's routes on corpusd's server.
 func RegisterJobRoutes(s *server.Server, h *Handler) {
@@ -45,24 +47,25 @@ func RegisterJobRoutes(s *server.Server, h *Handler) {
 
 // jobsGate answers the method, host and configuration refusals; true means
 // the request was refused.
-func (h *Handler) jobsGate(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+func (h *Handler) jobsGate(w http.ResponseWriter, r *http.Request, methods ...string) (*jobqueue.Queue, bool) {
 	ok := false
 	for _, m := range methods {
 		ok = ok || r.Method == m
 	}
 	if !ok {
 		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
-		return true
+		return nil, true
 	}
 	if !trustedInternalCaller(r) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
-		return true
+		return nil, true
 	}
-	if h.jobs == nil {
+	q := h.jobs.Load()
+	if q == nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "jobs_unavailable"})
-		return true
+		return nil, true
 	}
-	return false
+	return q, false
 }
 
 func jobsFail(w http.ResponseWriter, what string, err error) {
@@ -85,12 +88,13 @@ func jobsFail(w http.ResponseWriter, what string, err error) {
 
 // HandleJobs serves POST (submit) and GET (list).
 func (h *Handler) HandleJobs(w http.ResponseWriter, r *http.Request) {
-	if h.jobsGate(w, r, http.MethodGet, http.MethodPost) {
+	q, refused := h.jobsGate(w, r, http.MethodGet, http.MethodPost)
+	if refused {
 		return
 	}
 	if r.Method == http.MethodGet {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		jobs, err := h.jobs.List(r.Context(), limit)
+		jobs, err := q.List(r.Context(), limit)
 		if err != nil {
 			jobsFail(w, "list", err)
 			return
@@ -110,7 +114,7 @@ func (h *Handler) HandleJobs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
 		return
 	}
-	job, err := h.jobs.Submit(r.Context(), jobqueue.SubmitRequest{
+	job, err := q.Submit(r.Context(), jobqueue.SubmitRequest{
 		Submitter: strings.TrimSpace(r.Header.Get("X-Choir-Submitter")),
 		Lane:      req.Lane, Commit: req.Commit, Argv: req.Argv, DeadlineSeconds: req.DeadlineSeconds,
 	})
@@ -123,16 +127,17 @@ func (h *Handler) HandleJobs(w http.ResponseWriter, r *http.Request) {
 
 // HandleJob serves GET (result) and POST (cancel), the id in the query.
 func (h *Handler) HandleJob(w http.ResponseWriter, r *http.Request) {
-	if h.jobsGate(w, r, http.MethodGet, http.MethodPost) {
+	q, refused := h.jobsGate(w, r, http.MethodGet, http.MethodPost)
+	if refused {
 		return
 	}
 	id := r.URL.Query().Get("id")
 	var job *jobqueue.Job
 	var err error
 	if r.Method == http.MethodGet {
-		job, err = h.jobs.Get(r.Context(), id)
+		job, err = q.Get(r.Context(), id)
 	} else {
-		job, err = h.jobs.Cancel(r.Context(), id)
+		job, err = q.Cancel(r.Context(), id)
 	}
 	if err != nil {
 		jobsFail(w, "job", err)
@@ -143,10 +148,11 @@ func (h *Handler) HandleJob(w http.ResponseWriter, r *http.Request) {
 
 // HandleJobLog serves the whole log posted with the result, as text.
 func (h *Handler) HandleJobLog(w http.ResponseWriter, r *http.Request) {
-	if h.jobsGate(w, r, http.MethodGet) {
+	q, refused := h.jobsGate(w, r, http.MethodGet)
+	if refused {
 		return
 	}
-	logBytes, err := h.jobs.Log(r.Context(), r.URL.Query().Get("id"))
+	logBytes, err := q.Log(r.Context(), r.URL.Query().Get("id"))
 	if err != nil {
 		jobsFail(w, "log", err)
 		return
@@ -158,10 +164,11 @@ func (h *Handler) HandleJobLog(w http.ResponseWriter, r *http.Request) {
 
 // HandleBuilderClaim serves POST: the oldest queued job under a new lease, or {"job":null}.
 func (h *Handler) HandleBuilderClaim(w http.ResponseWriter, r *http.Request) {
-	if h.jobsGate(w, r, http.MethodPost) {
+	q, refused := h.jobsGate(w, r, http.MethodPost)
+	if refused {
 		return
 	}
-	c, err := h.jobs.Claim(r.Context())
+	c, err := q.Claim(r.Context())
 	if err != nil {
 		jobsFail(w, "claim", err)
 		return
@@ -175,10 +182,11 @@ func (h *Handler) HandleBuilderClaim(w http.ResponseWriter, r *http.Request) {
 
 // HandleBuilderHeartbeat serves POST: extends the lease, answers cancel_requested.
 func (h *Handler) HandleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) {
-	if h.jobsGate(w, r, http.MethodPost) {
+	q, refused := h.jobsGate(w, r, http.MethodPost)
+	if refused {
 		return
 	}
-	beat, err := h.jobs.Heartbeat(r.Context(), r.URL.Query().Get("id"), r.Header.Get("X-Choir-Lease"))
+	beat, err := q.Heartbeat(r.Context(), r.URL.Query().Get("id"), r.Header.Get("X-Choir-Lease"))
 	if err != nil {
 		jobsFail(w, "heartbeat", err)
 		return
@@ -189,12 +197,14 @@ func (h *Handler) HandleBuilderHeartbeat(w http.ResponseWriter, r *http.Request)
 // HandleBuilderResult serves POST: the exit code in the query, the whole log
 // as the body (at most 64 MiB).
 func (h *Handler) HandleBuilderResult(w http.ResponseWriter, r *http.Request) {
-	if h.jobsGate(w, r, http.MethodPost) {
+	q, refused := h.jobsGate(w, r, http.MethodPost)
+	if refused {
 		return
 	}
-	code, err := strconv.Atoi(r.URL.Query().Get("exit_code"))
+	code64, err := strconv.ParseInt(r.URL.Query().Get("exit_code"), 10, 32)
+	code := int(code64)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "exit_code must be an integer"})
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "exit_code must be a 32-bit integer"})
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, jobqueue.MaxLogBytes))
@@ -202,7 +212,7 @@ func (h *Handler) HandleBuilderResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "log_too_large"})
 		return
 	}
-	job, err := h.jobs.Result(r.Context(), r.URL.Query().Get("id"), r.Header.Get("X-Choir-Lease"), code, body)
+	job, err := q.Result(r.Context(), r.URL.Query().Get("id"), r.Header.Get("X-Choir-Lease"), code, body)
 	if err != nil {
 		jobsFail(w, "result", err)
 		return

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/auth"
@@ -105,6 +106,13 @@ func (h *Handler) HandlePlatformOperatorJobs(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	// The submitter routes: the owner's session, or a key that holds the
+	// queue's own scope. A roster key with only the broad runtime scopes
+	// passed the gate above for other routes; it does not become a submitter.
+	if !route.builder && authResult.AuthMethod == "api_key" && !hasAPIKeyScope(authResult.Scopes, auth.JobsScope) {
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: "missing required scope: " + auth.JobsScope})
+		return
+	}
 	if route.builder && (authResult.AuthMethod != "api_key" || !hasAPIKeyScope(authResult.Scopes, auth.BuilderScope)) {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "missing required scope: " + auth.BuilderScope})
 		return
@@ -115,6 +123,12 @@ func (h *Handler) HandlePlatformOperatorJobs(w http.ResponseWriter, r *http.Requ
 	for _, k := range jobsQueryParams[r.URL.Path] {
 		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" {
 			q.Set(k, v)
+		}
+	}
+	if r.URL.Path == jobsOperatorPrefix+"builder/result" {
+		if _, err := strconv.ParseInt(q.Get("exit_code"), 10, 32); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "exit_code must be a 32-bit integer"})
+			return
 		}
 	}
 	if id := q.Get("id"); id != "" && !jobIDParam.MatchString(id) {

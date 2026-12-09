@@ -28,6 +28,16 @@ package jobqueue
 //	Q9  retention deletes a live job or keeps an old terminal one, or leaves
 //	    its log behind (TestRetention)
 //	Q10 a list shows a log, or not newest first (TestList)
+//	Q12 a result is refused or dropped when the store is over its bound: the
+//	    bound must hold where the store grows (the result's log), the exit
+//	    code kept and the log replaced by a marker (TestResultWhenStoreFull)
+//	Q13 the host disk's free space under its floor does not refuse a submit
+//	    or truncate a log, so jobs could starve control and graph
+//	    (TestDiskFloor)
+//	Q14 a heartbeat or a result after lease_expires or deadline_at revives
+//	    the job before the ticker has moved it (TestExpiredLeaseCannotBeRevived)
+//	Q15 concurrent submits at the bound overshoot it by more than one row
+//	    (TestSubmitBoundIsAtomic)
 //	Q11 the database accepts a state outside the eight (TestStateConstraint)
 
 import (
@@ -499,5 +509,102 @@ func TestStateConstraint(t *testing.T) {
 		if _, err := q.db.Exec(`UPDATE jobs SET state = $2 WHERE id = $1`, j.ID, string(s)); err != nil {
 			t.Fatalf("state %s refused: %v", s, err)
 		}
+	}
+}
+
+func TestResultWhenStoreFull(t *testing.T) {
+	q := newQueue(t)
+	ctx := context.Background()
+	submit(t, q)
+	c, _ := q.Claim(ctx)
+	q.storeBytes = func(context.Context) (int64, error) { return MaxStoreBytes, nil }
+	j, err := q.Result(ctx, c.Job.ID, c.LeaseToken, 5, []byte("a long log that does not fit"))
+	if err != nil {
+		t.Fatalf("a full store refused a finished job's result: %v", err)
+	}
+	if j.State != StateFailed || j.ExitCode == nil || *j.ExitCode != 5 {
+		t.Fatalf("job = %+v, want failed with exit 5 kept", j)
+	}
+	log, _ := q.Log(ctx, c.Job.ID)
+	if !strings.Contains(string(log), "store_full") || len(log) > 256 || j.LogBytes != int64(len(log)) {
+		t.Fatalf("log = %q (log_bytes %d), want a short store_full marker", log, j.LogBytes)
+	}
+}
+
+func TestDiskFloor(t *testing.T) {
+	q := newQueue(t)
+	ctx := context.Background()
+	q.diskFree = func() (int64, error) { return MinFreeDiskBytes - 1, nil }
+	if _, err := q.Submit(ctx, SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"x"}}); !errors.Is(err, ErrStoreFull) {
+		t.Fatalf("submit under the disk floor: %v, want ErrStoreFull", err)
+	}
+	q.diskFree = func() (int64, error) { return MinFreeDiskBytes, nil }
+	submit(t, q)
+	c, _ := q.Claim(ctx)
+	q.diskFree = func() (int64, error) { return 0, nil }
+	j, err := q.Result(ctx, c.Job.ID, c.LeaseToken, 0, []byte("log"))
+	if err != nil || j.State != StateSucceeded {
+		t.Fatalf("result under the disk floor = %+v, %v; want accepted", j, err)
+	}
+	if log, _ := q.Log(ctx, c.Job.ID); !strings.Contains(string(log), "store_full") {
+		t.Fatalf("log under the disk floor = %q, want the marker", log)
+	}
+	q.diskFree = func() (int64, error) { return 0, errors.New("statfs failed") }
+	if _, err := q.Submit(ctx, SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"x"}}); err == nil {
+		t.Fatal("a disk that cannot be read admitted a submit")
+	}
+}
+
+func TestExpiredLeaseCannotBeRevived(t *testing.T) {
+	q := newQueue(t)
+	ctx := context.Background()
+	for _, col := range []string{"lease_expires", "deadline_at"} {
+		submit(t, q)
+		c, _ := q.Claim(ctx)
+		exec(t, q, `UPDATE jobs SET `+col+` = now() - interval '1 second' WHERE id = $1`, c.Job.ID)
+		if _, err := q.Heartbeat(ctx, c.Job.ID, c.LeaseToken); !errors.Is(err, ErrLeaseGone) {
+			t.Fatalf("%s: heartbeat after expiry: %v, want ErrLeaseGone", col, err)
+		}
+		if _, err := q.Result(ctx, c.Job.ID, c.LeaseToken, 0, []byte("x")); !errors.Is(err, ErrLeaseGone) {
+			t.Fatalf("%s: result after expiry: %v, want ErrLeaseGone", col, err)
+		}
+		if s := get(t, q, c.Job.ID).State; s != StateClaimed {
+			t.Fatalf("%s: a refused call moved the job to %s", col, s)
+		}
+		q.Sweep(ctx)
+		if s := get(t, q, c.Job.ID).State; !s.Terminal() {
+			t.Fatalf("%s: the ticker left it %s", col, s)
+		}
+	}
+}
+
+func TestSubmitBoundIsAtomic(t *testing.T) {
+	q := newQueue(t)
+	// The store reports room for exactly one more row: the count of rows the
+	// bound lets in is read under the same lock as the insert.
+	q.storeBytes = func(ctx context.Context) (int64, error) {
+		var n int64
+		if err := q.db.QueryRowContext(ctx, `SELECT count(*) FROM jobs`).Scan(&n); err != nil {
+			return 0, err
+		}
+		return MaxStoreBytes - 1 + n*MaxStoreBytes, nil // full once one row exists
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := q.Submit(context.Background(), SubmitRequest{Submitter: "u", Lane: "bv2", Commit: commitA, Argv: []string{"x"}}); err == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if ok != 1 {
+		t.Fatalf("%d submits got in past a bound with room for one", ok)
 	}
 }

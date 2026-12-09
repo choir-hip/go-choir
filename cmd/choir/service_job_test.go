@@ -14,12 +14,14 @@ package main
 //	                                                       (TestServiceJobFollowExitCodes)
 //	C4 list, result and cancel call other routes or methods; result --log
 //	   does not print the log                              (TestServiceJobListResultCancel)
+//	C6 under --follow a poll or network error after the job exists exits with
+//	   a job's code instead of 255, or a failed job with no exit code exits 0
+//	   (TestServiceJobFollowErrorsExit255)
 //	C5 a missing --lane or argv is sent to the server      (TestServiceJobSubmitNeedsLaneAndArgv)
 
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -265,5 +267,30 @@ func TestServiceJobListResultCancel(t *testing.T) {
 	if code := run([]string{"service", "job", "result", "not-an-id"}, io.Discard, io.Discard); code != 2 {
 		t.Fatalf("a malformed id: exit %d, want 2", code)
 	}
-	_ = fmt.Sprint
+}
+
+func TestServiceJobFollowErrorsExit255(t *testing.T) {
+	laneRepo(t)
+	// A failed job with no exit code is 254, never 0.
+	s := &jobServer{state: []string{"failed"}, log: "x\n"}
+	s.start(t)
+	if code := run([]string{"service", "job", "submit", "--lane", "bv2", "--follow", "--", "true"}, io.Discard, io.Discard); code != 254 {
+		t.Fatalf("failed without an exit code: exit %d, want 254", code)
+	}
+	// The server goes away after the submit: 255 and the job on stderr.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"id":"` + strings.Repeat("b", 32) + `","state":"queued"}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	t.Setenv(hostEnvVar, srv.URL)
+	var errb bytes.Buffer
+	code := run([]string{"service", "job", "submit", "--lane", "bv2", "--follow", "--", "true"}, io.Discard, &errb)
+	lines := strings.Split(strings.TrimRight(errb.String(), "\n"), "\n")
+	if code != 255 || !strings.Contains(lines[len(lines)-1], strings.Repeat("b", 32)) || !strings.Contains(lines[len(lines)-1], "state: unknown") {
+		t.Fatalf("poll error: exit %d, stderr %q, want 255 and the job's state unknown", code, errb.String())
+	}
 }
