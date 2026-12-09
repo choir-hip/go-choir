@@ -90,6 +90,8 @@
 #   --since TS           journal start for steps 5 to 8 (journalctl --since; name the zone)
 #   --old-key-file PATH  step 8: a file on this machine holding the revoked key
 #   --mac-worker-stopped step 0: the lead stopped the Mac worker
+#   --first-deploy       step 1: also require BootEpoch 1 (the first start after the declaring deploy; PROOF_FIRST_DEPLOY=1).
+#                        Without it step 1 takes any BootEpoch >= 1: a later run finds the worker past its first start
 #   --expect-commit SHA  step 0: the deployed commit the public health header names
 # Environment: PROOF_NODE_A PROOF_HOME CHOIR_HOST (the public site, step 8)
 #   PROOF_STATE_DIR (default /var/lib/go-choir/vm-state)
@@ -134,6 +136,7 @@ OUT=""
 STEPS=""
 SINCE=""
 EXPECT_COMMIT=""
+FIRST_DEPLOY=${PROOF_FIRST_DEPLOY:-}
 OLD_KEY_FILE=""
 MAC_STOPPED=0
 FAILED=0
@@ -778,16 +781,21 @@ step_0() {
 
 step_1() {
 	local pl epoch t0 t1
+	# BootEpoch 1 is the first start after the declaring deploy; a later run finds the service
+	# past it, so epoch 1 is required only with --first-deploy. The baseline is written either way.
+	local EPOCH_TEST EPOCH_WORD
+	if [ -n "$FIRST_DEPLOY" ]; then EPOCH_TEST="== 1"; EPOCH_WORD="1 (first-deploy mode)"; else EPOCH_TEST=">= 1"; EPOCH_WORD=">= 1 (later-run mode)"; fi
+	out "step 1 mode: $([ -n "$FIRST_DEPLOY" ] && echo first-deploy || echo later-run)"
 	step_preconditions 1
 	pl=$(placements_json | jq -c --arg id "$SVC_ID" '[.placements[]? | select(.computer_id == $id)] | first // empty' 2>/dev/null) || pl=""
 	[ -n "$pl" ] || record 1 "read the worker's placement through home" "a placement row" "none" false
 	epoch=$(jqs "$pl" '.epoch')
 	t0=$(now_s)
-	if poll_status ".running == true and (.unknown // false) == false and .healthy == true and .boot_epoch == 1 and .obeyed_epoch == ${epoch:-0} and .running_image == \"$CATALOG_IMAGE\" and (.launch_secrets == [\"$SECRET_NAME\"])"; then
+	if poll_status ".running == true and (.unknown // false) == false and .healthy == true and .boot_epoch $EPOCH_TEST and .obeyed_epoch == ${epoch:-0} and .running_image == \"$CATALOG_IMAGE\" and (.launch_secrets == [\"$SECRET_NAME\"])"; then
 		t1=$(now_s)
-		record 1 "waited for the worker to be healthy" "healthy, the declared image, BootEpoch 1, ObeyedEpoch ${epoch:-?}, the launch record names [$SECRET_NAME]" "$(status_line); first boot to healthy within $((t1 - t0)) s of this look" true
+		record 1 "waited for the worker to be healthy" "healthy, the declared image, BootEpoch $EPOCH_WORD, ObeyedEpoch ${epoch:-?}, the launch record names [$SECRET_NAME]" "$(status_line); first boot to healthy within $((t1 - t0)) s of this look" true
 	else
-		record 1 "waited for the worker to be healthy" "healthy, the declared image, BootEpoch 1, ObeyedEpoch ${epoch:-?}, the launch record names [$SECRET_NAME]" "$(status_line); launch secrets $(jqs "$STATUS" '.launch_secrets')" false
+		record 1 "waited for the worker to be healthy" "healthy, the declared image, BootEpoch $EPOCH_WORD, ObeyedEpoch ${epoch:-?}, the launch record names [$SECRET_NAME]" "$(status_line); launch secrets $(jqs "$STATUS" '.launch_secrets')" false
 	fi
 	printf '%s\n' "$STATUS" >"$OUT/base.service"
 	assert_computers_same 1 "after the deploy"
@@ -1115,6 +1123,16 @@ selftest() {
 	CASE_SETUP="printf '%s' '{\"candidates\":[],\"pending\":\"x\"}' >\$w/deploy_plan.json"
 	run_case plan-pending-not-array 1 $FULL --steps 0
 
+	# a later run finds the worker past its first start (BootEpoch 6): step 1 passes without
+	# --first-deploy, writes the baseline step 2 loads, and fails with it
+	CASE_SETUP="jq '.vms[\"service-podcast-worker\"].boot_epoch=6' \$w/host_state.json >\$w/hs.tmp && mv \$w/hs.tmp \$w/host_state.json"
+	run_case later-run-epoch6 0 $FULL --steps 0,1,2
+	expect_out later-run-epoch6 "step 1 mode: later-run"
+	expect_no later-run-epoch6 "missing: run step 1 first"
+	run_case first-deploy-epoch6 1 $FULL --steps 0,1,2 --first-deploy
+	expect_out first-deploy-epoch6 "step 1 mode: first-deploy"
+	CASE_SETUP="" run_case first-deploy-epoch1 0 $FULL --steps 0,1,2 --first-deploy
+
 	CASE_SETUP="touch \$w/knob.key_unreadable"; run_case f1-key-unreadable 1 $FULL --steps 0
 	expect_out f1-key-unreadable "an error is not absence"
 	CASE_SETUP="touch \$w/knob.key_absent"; run_case f1-key-absent-step0 1 $FULL --steps 0
@@ -1253,6 +1271,7 @@ while [ $# -gt 0 ]; do
 	--old-key-file) OLD_KEY_FILE=${2:-}; shift ;;
 	--mac-worker-stopped) MAC_STOPPED=1 ;;
 	--expect-commit) EXPECT_COMMIT=${2:-}; shift ;;
+	--first-deploy) FIRST_DEPLOY=1 ;;
 	-h | --help) usage ;;
 	*) echo "unknown argument: $1" >&2; usage ;;
 	esac
