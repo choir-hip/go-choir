@@ -1,3 +1,0 @@
-# The repository packages the builder image builds from (nix/services/builder.nix). The runner imports the
-# standard library only (internal/builderrunner TestPackageImportsOnlyTheStandardLibrary fails otherwise).
-internal/builderrunner
