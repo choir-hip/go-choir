@@ -43,6 +43,8 @@ in
   choirService = {
     workloadUnit = "go-choir-podcast-decode.service";
     secrets = [ "podcast-api-key" ];
+    # the feeds unit reads the key (LoadCredential); the workload (decode) unit has none, by design
+    secretUnits = [ "go-choir-podcast-worker.service" ];
     # the probe's reach script: the deployed proof asks this guest, over the health port only the host
     # can reach, what it can reach; the caller names every target (nix/services/probe-reach.sh)
     reachProgram = pkgs.writeShellScript "podcast-worker-reach" ''

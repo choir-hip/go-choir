@@ -51,6 +51,11 @@ in
         LoadCredential) and hands it to its process only. Nothing here holds a value.
       '';
     };
+    secretUnits = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9_.@-]+\\.service");
+      default = [ ];
+      description = "The units that read the secret files, when that is not the workload unit (empty: the workload unit). Each must run as root or take the file through LoadCredential.";
+    };
     reachProgram = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -185,12 +190,12 @@ EOF
     # for each named file).
     # The consumer must be able to read a 0400 root file under a 0700 root: its unit
     # runs as root, or takes the file through LoadCredential (systemd reads it as root).
-    assertions = lib.optional (cfg.secrets != [ ]) {
+    assertions = lib.optionals (cfg.secrets != [ ]) (map (unit: {
       assertion =
-        let u = (config.systemd.services.${lib.removeSuffix ".service" cfg.workloadUnit} or { }).serviceConfig or { };
+        let u = (config.systemd.services.${lib.removeSuffix ".service" unit} or { }).serviceConfig or { };
         in !(u ? User) || u.User == "root" || u ? LoadCredential;
-      message = "choirService.secrets: the workload unit ${cfg.workloadUnit} runs as a non-root User without LoadCredential, so it cannot read /run/choir-secrets (0400 root files under a 0700 root)";
-    };
+      message = "choirService.secrets: the unit ${unit} runs as a non-root User without LoadCredential, so it cannot read /run/choir-secrets (0400 root files under a 0700 root)";
+    }) (if cfg.secretUnits == [ ] then [ cfg.workloadUnit ] else cfg.secretUnits));
     systemd.mounts = lib.mkIf (cfg.secrets != [ ]) [{
       what = "/dev/disk/by-label/CHOIR_SVCSEC";
       where = "/run/choir-secrets";
