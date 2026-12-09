@@ -475,8 +475,9 @@ func (l *promptLogSink) String() string { l.mu.Lock(); defer l.mu.Unlock(); retu
 // resume under the backoff and a healthy store records the hash.
 func TestPromptRecorderAbandonsAtMostThreeOutstandingWritesAndResumes(t *testing.T) {
 	logs := &promptLogSink{}
+	prior := log.Writer()
 	log.SetOutput(logs)
-	defer log.SetOutput(os.Stderr)
+	defer log.SetOutput(prior)
 	var cmu sync.Mutex
 	now := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
 	started := make(chan int, 16)
@@ -531,19 +532,29 @@ func TestPromptRecorderAbandonsAtMostThreeOutstandingWritesAndResumes(t *testing
 		rec(context.Background(), sha, "text")
 		advance()
 	}
-	select {
-	case id := <-started:
-		t.Fatalf("a write %d started with %d outstanding", id, maxAbandonedPromptWrites)
-	case <-time.After(50 * time.Millisecond):
+	// A started attempt is in flight from the moment the recorder decides it
+	// (before its goroutine runs), so this is checked without waiting.
+	st.mu.Lock()
+	if st.tries[key].inflight || len(started) != 0 {
+		st.mu.Unlock()
+		t.Fatalf("a fourth write started with %d outstanding", maxAbandonedPromptWrites)
 	}
-	if !strings.Contains(logs.String(), "no new attempt until one returns") {
-		t.Fatalf("entering the capped state was not logged: %s", logs.String())
+	st.mu.Unlock()
+	if c := strings.Count(logs.String(), "no new attempt until one returns"); c != 1 {
+		t.Fatalf("entering the capped state was logged %d times, want once: %s", c, logs.String())
 	}
 	// (b) one hung write returns: attempts resume, and a healthy store records.
 	close(releases[0])
 	waitFor("the released write to give back its slot", func() bool { return outstanding() == maxAbandonedPromptWrites-1 })
-	if !strings.Contains(logs.String(), "a hung write returned") {
-		t.Fatalf("leaving the capped state was not logged: %s", logs.String())
+	if c := strings.Count(logs.String(), "a hung write returned"); c != 1 {
+		t.Fatalf("leaving the capped state was logged %d times, want once: %s", c, logs.String())
+	}
+	// The abandoned write returned success, and that alone records nothing.
+	st.mu.Lock()
+	recordedByTheLateReturn := st.recorded[key]
+	st.mu.Unlock()
+	if recordedByTheLateReturn {
+		t.Fatal("an abandoned write returning success marked the hash recorded by itself")
 	}
 	st.write = func(context.Context, string, string, string, string) (bool, error) { return true, nil }
 	advance()
@@ -552,6 +563,77 @@ func TestPromptRecorderAbandonsAtMostThreeOutstandingWritesAndResumes(t *testing
 	// A returning abandoned write never marks anything recorded by itself.
 	for _, ch := range releases[1:] {
 		close(ch)
+	}
+}
+
+// Round 4: the write returns exactly as the deadline fires. Whatever the
+// order, `abandoned` is back where it was (the slot is never leaked), a nil
+// result is a normal completion, and ten repetitions never cap the hash.
+func TestPromptRecorderAWriteReturningAsTheDeadlineFiresLeaksNoSlot(t *testing.T) {
+	for _, result := range []error{nil, errors.New("store refused")} {
+		for _, order := range []string{"timer first, then the write returns", "write returns, then the timer fires"} {
+			t.Run(fmt.Sprintf("%s/%v", order, result), func(t *testing.T) {
+				try := &promptTry{}
+				for i := 0; i < 10; i++ {
+					st := &systemPromptState{timeout: time.Second}
+					st.write = func(context.Context, string, string, string, string) (bool, error) { return false, result }
+					timerCh := make(chan time.Time, 1)
+					st.newTimer = func(time.Duration) (<-chan time.Time, func()) { return timerCh, func() {} }
+					var got error
+					finished := make(chan struct{})
+					call := func() {
+						got = st.callWrite(context.Background(), try, "o", "c", strings.Repeat("a", 64), "text")
+						close(finished)
+					}
+					if order == "timer first, then the write returns" {
+						reached, gate := make(chan struct{}), make(chan struct{})
+						st.beforePublish = func() { close(reached); <-gate }
+						go call()
+						<-reached
+						timerCh <- time.Now()
+						<-finished // the waiter gave up
+						st.mu.Lock()
+						if try.abandoned != 1 {
+							st.mu.Unlock()
+							t.Fatalf("round %d: abandoned = %d after giving up, want 1", i, try.abandoned)
+						}
+						st.mu.Unlock()
+						close(gate) // the write now returns: it must give the slot back
+						deadline := time.Now().Add(10 * time.Second)
+						for {
+							st.mu.Lock()
+							n := try.abandoned
+							st.mu.Unlock()
+							if n == 0 {
+								break
+							}
+							if time.Now().After(deadline) {
+								t.Fatalf("round %d: the slot of a write that returned was never given back (abandoned = %d)", i, n)
+							}
+							time.Sleep(time.Millisecond)
+						}
+					} else {
+						published := make(chan struct{})
+						st.afterPublish = func() { close(published) }
+						st.beforeSelect = func() { <-published; timerCh <- time.Now() } // both the result and the timer are ready
+						go call()
+						<-finished
+						if !errors.Is(got, result) && got != result {
+							t.Fatalf("round %d: the write's real result %v was reported as %v", i, result, got)
+						}
+						st.mu.Lock()
+						n := try.abandoned
+						st.mu.Unlock()
+						if n != 0 {
+							t.Fatalf("round %d: a write that returned counted as abandoned (%d)", i, n)
+						}
+					}
+				}
+				if try.abandoned >= maxAbandonedPromptWrites {
+					t.Fatal("ten rounds capped the hash")
+				}
+			})
+		}
 	}
 }
 

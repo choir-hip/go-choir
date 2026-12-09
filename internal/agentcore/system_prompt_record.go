@@ -59,6 +59,13 @@ type systemPromptState struct {
 	now     func() time.Time
 	spawn   func(func())
 	timeout time.Duration
+	// Seams for the race between a write's return and the deadline: the
+	// goroutine's publication point, the end of its publication, the wait, and
+	// the deadline timer.
+	beforePublish func()
+	afterPublish  func()
+	beforeSelect  func()
+	newTimer      func(d time.Duration) (<-chan time.Time, func())
 }
 
 func (st *systemPromptState) clock() time.Time {
@@ -73,7 +80,13 @@ func (st *systemPromptState) clock() time.Time {
 // is abandoned (it keeps its goroutine until it returns, and its return
 // releases its slot in try.abandoned) and reported as an error. With an inline
 // spawn (tests) the write runs on the caller's goroutine.
-func (st *systemPromptState) callWrite(ctx context.Context, key string, try *promptTry, ownerID, computerID, sha256, text string) (error, bool) {
+//
+// Invariant, at every instant under st.mu: try.abandoned is the number of
+// goroutines given up on that have not yet returned. The goroutine's
+// publication and the waiter's decision to give up are each one critical
+// section on st.mu, so a result is either seen by the waiter or finds gaveUp
+// set by the goroutine: there is no third state.
+func (st *systemPromptState) callWrite(ctx context.Context, try *promptTry, ownerID, computerID, sha256, text string) error {
 	timeout := st.timeout
 	if timeout <= 0 {
 		timeout = promptRecordTimeout
@@ -91,33 +104,51 @@ func (st *systemPromptState) callWrite(ctx context.Context, key string, try *pro
 		return err
 	}
 	if st.spawn != nil {
-		return run(), false
+		return run()
 	}
 	var gaveUp bool // guarded by st.mu
 	done := make(chan error, 1)
 	go func() {
 		err := run()
+		if st.beforePublish != nil {
+			st.beforePublish()
+		}
 		st.mu.Lock()
 		if gaveUp {
 			try.abandoned--
 			if try.abandoned == maxAbandonedPromptWrites-1 {
 				log.Printf("system prompt record: %.8s: a hung write returned (%d outstanding); attempts resume under the backoff", sha256, try.abandoned)
 			}
+		} else {
+			done <- err // buffered and empty: cannot block
 		}
 		st.mu.Unlock()
-		done <- err
+		if st.afterPublish != nil {
+			st.afterPublish()
+		}
 	}()
-	timer := time.NewTimer(timeout + timeout/4)
-	defer timer.Stop()
+	var expired <-chan time.Time
+	if st.newTimer != nil {
+		var stop func()
+		expired, stop = st.newTimer(timeout + timeout/4)
+		defer stop()
+	} else {
+		timer := time.NewTimer(timeout + timeout/4)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	if st.beforeSelect != nil {
+		st.beforeSelect()
+	}
 	select {
 	case err := <-done:
-		return err, false
-	case <-timer.C:
+		return err
+	case <-expired:
 		st.mu.Lock()
+		defer st.mu.Unlock()
 		select {
-		case err := <-done: // it returned as the timer fired
-			st.mu.Unlock()
-			return err, false
+		case err := <-done: // it returned as the timer fired: a normal completion
+			return err
 		default:
 		}
 		gaveUp = true
@@ -125,8 +156,7 @@ func (st *systemPromptState) callWrite(ctx context.Context, key string, try *pro
 		if try.abandoned == maxAbandonedPromptWrites {
 			log.Printf("system prompt record: %.8s: %d writes outstanding past their deadline; no new attempt until one returns", sha256, try.abandoned)
 		}
-		st.mu.Unlock()
-		return fmt.Errorf("the write ignored its %s deadline", timeout), true
+		return fmt.Errorf("the write ignored its %s deadline", timeout)
 	}
 }
 
@@ -155,11 +185,10 @@ func (st *systemPromptState) recorder(ownerID, computerID, runID string) toolreg
 		st.mu.Unlock()
 
 		attempt := func() {
-			err, abandoned := st.callWrite(ctx, key, try, ownerID, computerID, sha256, text)
+			err := st.callWrite(ctx, try, ownerID, computerID, sha256, text)
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			try.inflight = false
-			_ = abandoned // counted in callWrite, under mu, with the goroutine's release
 			if err == nil {
 				if st.recorded == nil {
 					st.recorded = map[string]bool{}
