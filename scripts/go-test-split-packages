@@ -9,3 +9,6 @@
 ./internal/platform
 ./internal/objectgraph
 ./internal/actorruntime
+./internal/vmctl
+./internal/capsule
+./internal/snapshot
