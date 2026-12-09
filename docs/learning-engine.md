@@ -722,6 +722,7 @@ re-read.
 | Lease request (10) | yes | no | no | no |
 | Install review seat prediction (17) | yes | no | no | no |
 | Prompt-bar route (18), disclosure gate (19) | yes | no | no | no |
+| Op-ed gate's per-question distribution (not in the 19; `oped_gate.go:271-273`) | yes, a model's judgment of a text | no, and none is possible: it is a classification, not an outcome | no | no |
 
 Of these rows none passes all four. Three pass three: the two Casts and the
 radio. The audit reached the same result (none passes all four, three pass
@@ -729,10 +730,20 @@ three) over a longer list. "Returned to the sender" is no for the Casts
 because the acting pack is score-free by construction and the digest does not
 reach the desks that send them (section 9.1).
 
-**Planned (G10, not built).** One rule applied everywhere: a message names its
+**Built, G10 slice 1 (2026-12-09, yellow).** The enumeration is a test:
+`internal/messagekinds` (`table_test.go` is the table of 22 forecast rows,
+where this page's sites 3 and 10 are split in two by who settles, and 13 rows
+that carry no number; `kinds_test.go` derives every intent, request kind,
+directive subtype, record kind and record body from the code and fails if one
+has no row). It pins today's failures as a ratchet, so a fix must remove its
+pin. It reads one thing the table above does not say: the install seat
+prediction has a trust reader (`package_reputation.go` `reviewOutcomes`, which
+reads a seat prediction that has a resolve), but no code writes that resolve,
+so nothing reaches it.
+
+**Planned (G10, the rest).** One rule applied everywhere: a message names its
 settler when it is sent; the settler is host code or a third party; the score
 comes back at the sender's next decision; a message with no possible settler
-carries no number. A test that enumerates the kinds is part of G10. The
-mailbox between computers (station N8 of the newsroom mission) applies the
+carries no number. The mailbox between computers (station N8 of the newsroom mission) applies the
 same rule across computers. G10 follows G7, so the list above is the one to
 start from.
