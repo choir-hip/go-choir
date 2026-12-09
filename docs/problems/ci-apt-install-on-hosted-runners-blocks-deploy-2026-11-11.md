@@ -51,3 +51,25 @@ best-effort step that warns on failure, then a launch check fails the job
 loudly if Chromium cannot start. No checking step was changed or relaxed.
 Not yet shown: that Chromium launches on ubuntu-24.04 without the apt step; the
 first CI run with the mirrors down is that proof.
+
+## Recurrence, 2026-12-08 and 2026-12-09
+
+The step that installs PostgreSQL on the runner (`.github/actions/install-postgres`, `apt-get install postgresql` when the image lacks it) failed with exit 100 in these lane runs. In each, the failing step read no line of the change:
+
+- 47981988804 (snapshot-alarm, 12-08 03:50Z);
+- 48032535354 and 48049476578 (s6-proof-fit, 12-08 09:44Z and 11:24Z);
+- 48141146857 (r7-contract, 12-08 19:21Z);
+- 48249342635 (k7-train5, 12-09 07:07Z);
+- 48334918886 (tstt-worker, 12-09 15:19Z);
+- 48337320970 (k7-alert-flood, 12-09 15:31Z);
+- 48379821076 (k7-alert-cut, 12-09, beside a vmctl test flake).
+
+That is 7 of the 80 most recent failed runs, found by grepping each run's failed log for exit code 100 and apt errors. Two landings on 12-09 were delayed by it.
+
+Cause, found on run 48337320970: this is not a network flake. The failing job ran on `Image: ubuntu-26.04` (runner-images ubuntu26/20261207.23) and failed with `E: Unable to locate package postgresql-18-pgvector`. Twenty-six jobs in `.github/workflows/ci.yml` ask for `ubuntu-latest`, which GitHub is moving to 26.04 job by job. 26.04 ships PostgreSQL 18, and its own archive has no `postgresql-18-pgvector` (that package comes from PGDG). `install-postgres` finds the binaries, sees pgvector missing, and `apt-get install` fails. Jobs still on 24.04 pass, which is why it looks intermittent. It will become every job as the rollout completes.
+
+Fix, not yet made (yellow, CI only), two options:
+1. pin `runs-on: ubuntu-24.04` on the jobs that use `install-postgres`, as two jobs already do; or
+2. have `install-postgres` add the PGDG apt source before installing pgvector.
+
+Option 1 is the smaller change and keeps PostgreSQL at the version tested today. Option 2 keeps up with the image. Either way the version the tests run on should be stated, since home runs PostgreSQL 17.
