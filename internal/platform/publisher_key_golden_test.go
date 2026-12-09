@@ -13,6 +13,11 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/sources"
 )
 
+// This golden is a PARITY record, not a correctness proof: it lists where
+// PublisherKey differs from the older key functions. What the key SHOULD be is
+// pinned by the hand-written table in internal/outlet
+// (publisher_key_literal_test.go).
+//
 // Failure list for the PublisherKey golden (G2a commit 1; design section 5
 // "Gate before commit 1", section 8 test 13). PublisherKey is compared with
 // registrableDomain (the public suffix list, which feeds ReadyCapture.Outlet)

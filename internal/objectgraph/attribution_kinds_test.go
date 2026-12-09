@@ -16,10 +16,11 @@ import (
 //
 //  A1 relayed_by or published_by is not a registered edge kind, or is owned
 //     by another package. TestAttributionEdgeKindsAreRegistered.
-//  A2 The edge ids cannot be built for them, or the object kind names the
-//     ends use do not form canonical ids (the ends are ids of kinds the
-//     registry does not hold yet, which must not matter to an id).
-//     TestAttributionIDsBuild.
+//  A2 The canonical ids and edge ids of the two object kinds and two edge
+//     kinds cannot be built (formatting only: this test calls no store). The
+//     real write of these ids through PutEdgeUnchecked and the Postgres store
+//     is proved by the writer tests in internal/platform
+//     (attribution_writer_test.go). TestAttributionIDsBuild.
 //  A3 (commit 2) The object kinds are registered with their writer, owned by
 //     corpusd and not Reserved. TestAttributionObjectKindsAreRegisteredWithTheirWriter.
 

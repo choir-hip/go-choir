@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -49,11 +50,12 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 		"t.me", "telegram.me", "x.com", "twitter.com", "mobile.twitter.com", "bsky.app", "facebook.com",
 		"instagram.com", "threads.net", "tiktok.com", "youtube.com", "youtu.be", "linkedin.com", "medium.com",
 		"substack.com", "wordpress.com", "blogspot.com", "github.com", "github.io", "gitlab.io", "vk.com",
-		"weibo.com", "spotify.com", "anchor.fm", "tumblr.com",
+		"weibo.com", "spotify.com", "anchor.fm", "tumblr.com", "pinterest.com", "vimeo.com",
 	},
 	ReasonShortener: {
 		"bit.ly", "t.co", "tinyurl.com", "ow.ly", "buff.ly", "goo.gl", "is.gd", "lnkd.in", "fb.me", "wp.me",
 		"dlvr.it", "trib.al", "ift.tt", "cutt.ly", "rebrand.ly", "shorturl.at",
+		"nyti.ms", "wapo.st", "bbc.in", "redd.it", "g.co", "forms.gle",
 	},
 	// The whole of notOutlets today.
 	ReasonAggregatorHost: {
@@ -62,8 +64,20 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 	},
 	ReasonFeedProxy: {
 		"feedburner.com", "rsshub.app", "archive.ph", "archive.today", "archive.is", "12ft.io",
+		// Resolvers and archives: a DOI or an archived copy names no publisher.
+		"doi.org", "dx.doi.org", "archive.org",
 	},
 })
+
+// multiPublisherDomains are registrable domains that host several publishers
+// under their subdomains (a portal): a host under one keys the registrable
+// domain plus the label next to it (abcnews.go.com, folha.uol.com.br for
+// www1.folha.uol.com.br), and the portal's own host keys the portal. A hand
+// list, found among the registry's own hosts and the cases the review named;
+// a portal missing here resolves to its registrable domain (residual R3).
+var multiPublisherDomains = map[string]bool{
+	"go.com": true, "uol.com.br": true, "europa.eu": true, "indiatimes.com": true,
+}
 
 func buildNeverAKeyHosts(byReason map[string][]string) map[string]string {
 	out := map[string]string{}
@@ -121,19 +135,32 @@ func proxyHostOf(host string) (string, bool) {
 	return "", false
 }
 
+// hostProfile maps a host to its ASCII (punycode) form before every rule, so
+// bücher.de and xn--bcher-kva.de give one key and an ideographic full stop is
+// a dot. It is not the strict STD3 profile: an underscore in a label is kept.
+var hostProfile = idna.New(idna.MapForLookup(), idna.BidiRule())
+
 // cleanHost lower-cases the host of u, removes one trailing dot and a leading
 // "www.", and refuses what is not a name: an empty label, no dot, an IP
 // literal, or a last label that is all digits or hex (127.1, 0x7f.0x1). The
 // checks run on the host AFTER www. is stripped.
 func cleanHost(u *url.URL) (string, bool) {
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ascii, err := hostProfile.ToASCII(host); err != nil {
+		return "", false // an invalid IDN
+	} else {
+		host = ascii
+	}
 	host = strings.TrimPrefix(host, "www.")
+	if len(host) > 253 {
+		return "", false
+	}
 	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
 		return "", false
 	}
 	labels := strings.Split(host, ".")
 	for _, l := range labels {
-		if l == "" {
+		if l == "" || len(l) > 63 {
 			return "", false
 		}
 	}
@@ -186,7 +213,7 @@ func resolvePublisher(rawURL string) (key, keyKind, reason string) {
 			if layer >= maxProxyLayers {
 				return "", "", ReasonProxyUnresolved
 			}
-			wrapped, ok := unwrapProxy(proxy, raw)
+			wrapped, ok := unwrapParsed(proxy, u)
 			if !ok {
 				return "", "", ReasonProxyUnresolved
 			}
@@ -195,6 +222,31 @@ func resolvePublisher(rawURL string) (key, keyKind, reason string) {
 		}
 		return keyOfHost(host, u.Path)
 	}
+}
+
+// unwrapParsed returns the URL a reader proxy or archive wraps, read from the
+// parsed URL (so host case, a port and a trailing dot do not matter): r.jina.ai
+// carries it as the path and query, web.archive.org after /web/<stamp>/.
+func unwrapParsed(proxy string, u *url.URL) (string, bool) {
+	rest := strings.TrimPrefix(u.Path, "/")
+	switch proxy {
+	case "r.jina.ai":
+	case "web.archive.org":
+		after, ok := strings.CutPrefix(u.Path, "/web/")
+		if !ok {
+			return "", false
+		}
+		_, rest, _ = strings.Cut(after, "/")
+	default:
+		return "", false
+	}
+	if u.RawQuery != "" {
+		rest += "?" + u.RawQuery
+	}
+	if !strings.HasPrefix(rest, "http://") && !strings.HasPrefix(rest, "https://") {
+		return "", false
+	}
+	return rest, true
 }
 
 // keyOfHost applies the table, the public suffix list and the fold to a
@@ -218,6 +270,15 @@ func keyOfHost(host, path string) (key, keyKind, reason string) {
 	registrable, err := publicsuffix.EffectiveTLDPlusOne(host)
 	if err != nil {
 		return "", "", ReasonBadAddress // the host is itself a public suffix
+	}
+	if multiPublisherDomains[registrable] && host != registrable {
+		// The label next to the portal, not the leftmost: www1.folha.uol.com.br
+		// is folha.uol.com.br.
+		rest := strings.TrimSuffix(host, "."+registrable)
+		if i := strings.LastIndex(rest, "."); i >= 0 {
+			rest = rest[i+1:]
+		}
+		return rest + "." + registrable, KeyKindOutlet, ""
 	}
 	if folded, ok := sameOutlet[registrable]; ok {
 		registrable = folded
