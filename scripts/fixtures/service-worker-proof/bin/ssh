@@ -25,7 +25,13 @@ host_state|read_catalog|read_ceiling)
 	esac ;;
 placements) cat "$W/placements.json" ;;
 site_id) echo node-a ;;
-deploy_plan) cat "$W/deploy_plan.json" ;;
+deploy_plan)
+	# knob.phase_flips_at_plan holds a phase: the plan is read after the step 0 baseline, so a
+	# computer in that phase now has moved off the phase it had at the baseline
+	if [ -s "$W/knob.phase_flips_at_plan" ]; then
+		jq -c --arg ph "$(cat "$W/knob.phase_flips_at_plan")" '.vms["computer-00000000000000000000000000000001"].phase = $ph' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
+	fi
+	cat "$W/deploy_plan.json" ;;
 key_file)
 	if knob key_unreadable; then exit 1; fi
 	if knob key_absent; then echo ABSENT; exit 0; fi
