@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""The self-hosted runner label gate (docs/design/self-hosted-runner-2026-12-09.md).
+
+Only trusted pushes (main, lane/**, land-verify/**) may run on our own runner. Fork pull
+requests and the deploy path stay on GitHub-hosted runners. For every workflow under
+.github/workflows this FAILS when:
+  R1  the workflow uses the pull_request_target event;
+  R2  a workflow that runs on pull_request has a job whose runs-on names a self-hosted label
+      (`self-hosted` or `choir`), unless the label comes from the route job
+      (`needs.route.outputs.labels`) and the route job is a GitHub-hosted job with a push guard
+      (its text carries `github.event_name == 'push'` or `github.event_name != 'pull_request'`);
+  R3  a deploy job (id starting `deploy` or `prebuild`, or one with an `environment:`) names a
+      self-hosted label or takes its runner from the route job;
+  R4  the route job itself runs on anything but a GitHub-hosted label.
+
+  scripts/check-runner-labels [--root D]      (D holds .github/workflows; default: the repo)
+  scripts/check-runner-labels --selftest
+Run with python3 -I (scripts/gates does).
+"""
+import argparse, glob, json, os, re, sys, tempfile
+
+import yaml
+
+SELF = re.compile(r"(?<![\w-])(self-hosted|choir)(?![\w-])", re.I)
+ROUTED = re.compile(r"needs\.route\.outputs\.labels")
+HOSTED = re.compile(r"^(ubuntu|windows|macos)-[\w.-]+$")
+GUARD = ("github.event_name == 'push'", "github.event_name != 'pull_request'")
+
+
+def events(doc):
+    on = doc.get("on", doc.get(True))
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return set(on)
+    return set(on or {})
+
+
+def check(doc, name):
+    errs = []
+    ev = events(doc)
+    jobs = doc.get("jobs") or {}
+    if "pull_request_target" in ev:
+        errs.append("%s: uses pull_request_target" % name)
+    route = jobs.get("route")
+    ro = json.dumps(route.get("runs-on")) if route else ""
+    if route is not None:
+        labels = route.get("runs-on")
+        labels = labels if isinstance(labels, list) else [labels]
+        if not all(isinstance(x, str) and HOSTED.match(x) for x in labels):
+            errs.append("%s: route job must run on a GitHub-hosted label, not %s" % (name, ro))
+    for jid, job in jobs.items():
+        ro = json.dumps(job.get("runs-on"))
+        selfhosted = bool(SELF.search(ro))
+        routed = bool(ROUTED.search(ro))
+        deploy = jid.startswith(("deploy", "prebuild")) or "environment" in job
+        if deploy and (selfhosted or routed):
+            errs.append("%s: deploy job %s must stay on a GitHub-hosted runner (%s)" % (name, jid, ro))
+            continue
+        if "pull_request" not in ev:
+            continue
+        if routed:
+            if route is None or not any(g in json.dumps(route) for g in GUARD):
+                errs.append("%s: job %s is routed but the route job has no push guard" % (name, jid))
+        elif selfhosted:
+            errs.append("%s: job %s names a self-hosted label and the workflow runs on pull_request" % (name, jid))
+    return errs
+
+
+def run(root):
+    errs, n = [], 0
+    for p in sorted(glob.glob(os.path.join(root, ".github", "workflows", "*.y*ml"))):
+        n += 1
+        errs += check(yaml.safe_load(open(p)) or {}, os.path.relpath(p, root))
+    if n == 0:
+        errs.append("no workflow found under %s/.github/workflows" % root)
+    return errs
+
+
+GOOD = """
+on: {push: {branches: [main]}, pull_request: {branches: [main]}}
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    outputs: {labels: '["ubuntu-latest"]'}
+    steps: [{run: echo hi}]
+  build:
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.labels) }}
+    steps: [{run: echo hi}]
+  deploy-staging:
+    runs-on: ubuntu-latest
+    steps: [{run: echo hi}]
+"""
+
+
+def selftest():
+    cases = [
+        ("good", GOOD, 0),
+        ("R1 pull_request_target", GOOD.replace("pull_request:", "pull_request_target:"), 1),
+        ("R2 literal self-hosted on a PR workflow", GOOD.replace("runs-on: ${{ fromJSON(needs.route.outputs.labels) }}", "runs-on: [self-hosted, choir]"), 1),
+        ("R2 label choir alone", GOOD.replace("runs-on: ${{ fromJSON(needs.route.outputs.labels) }}", "runs-on: choir"), 1),
+        ("R2 routed with no push guard", GOOD.replace("if: github.event_name == 'push'", "if: always()"), 1),
+        ("R2 routed with no route job", GOOD.replace("  route:", "  other:").replace("needs: route", "needs: other"), 1),
+        ("R3 deploy self-hosted", GOOD.rsplit("runs-on: ubuntu-latest", 1)[0] + "runs-on: [self-hosted]\n    steps: [{run: echo hi}]\n", 1),
+        ("R3 deploy routed", GOOD.rsplit("runs-on: ubuntu-latest", 1)[0] + "runs-on: ${{ fromJSON(needs.route.outputs.labels) }}\n    steps: [{run: echo hi}]\n", 1),
+        ("R3 environment job self-hosted", GOOD + "  publish:\n    environment: production\n    runs-on: self-hosted\n    steps: [{run: echo hi}]\n", 1),
+        ("R4 route on self-hosted", GOOD.replace("  route:\n    runs-on: ubuntu-latest", "  route:\n    runs-on: self-hosted"), 1),
+        ("push-only workflow may use self-hosted", GOOD.replace("pull_request: {branches: [main]}", "workflow_dispatch: {}").replace("runs-on: ${{ fromJSON(needs.route.outputs.labels) }}", "runs-on: [self-hosted, choir]"), 0),
+    ]
+    bad = 0
+    for label, text, want_fail in cases:
+        got = check(yaml.safe_load(text), label)
+        if bool(got) != bool(want_fail):
+            bad += 1
+            print("SELFTEST FAIL: %s: expected %s, got %s" % (label, "failure" if want_fail else "pass", got))
+    with tempfile.TemporaryDirectory() as d:
+        if not run(d):
+            bad += 1
+            print("SELFTEST FAIL: an empty root must fail")
+    if bad:
+        return 1
+    print("check-runner-labels selftest: %d cases ok" % (len(cases) + 1))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    errs = run(a.root)
+    for e in errs:
+        print("FAIL: " + e)
+    if not errs:
+        print("check-runner-labels: ok")
+    return 1 if errs else 0
+
+
+sys.exit(main())
