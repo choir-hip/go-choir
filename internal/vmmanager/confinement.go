@@ -37,6 +37,13 @@ const (
 	DefaultJailerUIDCount  = 4096
 	DefaultJailerPidsMax   = 128
 	DefaultJailerCPUWeight = 100
+	// ServiceJailerCPUWeight is a service VM's cpu.weight, against a computer's
+	// DefaultJailerCPUWeight (owner, 2026-12-09, builder design Q5 option C:
+	// "the 1/4 priority is a good start"). Under full contention a service
+	// takes about a quarter of a computer's share; with the host idle it takes
+	// all it can (cpu.max still bounds it). A ceiling, never a raise: a host
+	// whose global weight is lower keeps the lower one.
+	ServiceJailerCPUWeight = 25
 	DefaultJailerIOWeight  = 100
 	// DefaultJailerMemoryHighHeadroomMiB is the memory backstop above the
 	// guest's own size (guest isolation I6).
@@ -387,6 +394,17 @@ func jailFirecrackerRestoreArgs() []string {
 // jailShape is the guest's size, for the leaf's backstops; zero omits them.
 type jailShape struct{ MemMiB, VCPUs int }
 
+// jailerCPUWeight is the leaf's cpu.weight: the global weight for a computer,
+// at most ServiceJailerCPUWeight for a service (either kind witness), 0 when
+// the host omits the property.
+func (m *Manager) jailerCPUWeight(vmID string) int {
+	w := m.cfg.Jailer.CPUWeight
+	if w > 0 && m.vmIsService(vmID) {
+		return min(w, ServiceJailerCPUWeight)
+	}
+	return w
+}
+
 // jailerArgs is the jailer's command line (without argv[0]).
 func (m *Manager) jailerArgs(vmID string, uid int, shape jailShape, firecrackerArgs []string) []string {
 	j := m.cfg.Jailer
@@ -412,8 +430,8 @@ func (m *Manager) jailerArgs(vmID string, uid int, shape jailShape, firecrackerA
 	if j.PidsMax > 0 {
 		args = append(args, "--cgroup", "pids.max="+strconv.Itoa(j.PidsMax))
 	}
-	if j.CPUWeight > 0 {
-		args = append(args, "--cgroup", "cpu.weight="+strconv.Itoa(j.CPUWeight))
+	if weight := m.jailerCPUWeight(vmID); weight > 0 {
+		args = append(args, "--cgroup", "cpu.weight="+strconv.Itoa(weight))
 	}
 	if j.IOWeight > 0 {
 		args = append(args, "--cgroup", "io.weight="+strconv.Itoa(j.IOWeight))
