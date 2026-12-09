@@ -73,7 +73,8 @@ other capture routes have.
 The by-url gap was real on the proxy path and is closed by one rule for the
 whole captures prefix: a guest's GET naming `owner`, `computer`, `owner_id` or
 `computer_id` (any value of any of them) names only its own. By-id and by-hash
-reads, which name neither, stay shared by design. A by-url read naming neither
+reads, which name neither, are not restricted by this proxy rule; the by-id
+private check below still applies. A by-url read naming neither
 passes the proxy and corpusd answers 400.
 
 The by-id read now answers 404, the answer for a missing id (same status,
@@ -82,7 +83,7 @@ unless the caller is host-internal or a guest of the capture's owner. "Private"
 is the union of the parsed labels and the substring `owner_private:` in the
 record's metadata, the test the corpus routes use, so a label the parser drops
 still hides the capture; the union can also hide a capture whose title holds
-that text, as the corpus routes do. Because corpusd cannot tell a relayed guest from the host,
+that text, as the corpus routes do. Because corpusd cannot tell a guest the proxy relays from the host,
 the proxy names the owner it bound in a header (`X-Choir-Bound-Owner`) that
 corpusd reads only from a host-internal caller. `GET captures/bodies/<hash>` is
 unchanged: the hash is returned only in the by-id response
