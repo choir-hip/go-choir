@@ -1,14 +1,13 @@
 # The packages of the podcast worker (cmd/podcast-worker): the speech
-# recogniser it runs, parakeet.cpp's CLI, and the worker itself. Plain
+# recogniser it runs, tstt's CLI, and the worker itself. Plain
 # functions of a package set and the Go toolchain, so that the module
 # (nix/podcast-worker.nix) and a build by hand (nix/podcast-worker-build.nix)
 # use the same text. Read by nix/podcast-worker.nix, which a service VM's guest
 # configuration imports (no host does; no computer's guest image does).
 #
-# Built on Node B on 2026-12-06: parakeet.cpp with this derivation's patch step
-# and flags, and the three binaries of lane commit 6748f8136 (podcast-worker,
-# podcast-feeds, podcast-decode). Not built there yet: podcast-spoolcheck and
-# everything after 6748f8136; only evaluated here.
+# Built on Node B on 2026-12-06: the Go binaries of lane commit 6748f8136
+# (podcast-worker, podcast-feeds, podcast-decode). The tstt derivation has not
+# been built on a Linux machine by hand; the lane's CI run builds it.
 #
 # vendorHash: pass it in (the flake's specialArgs is the clean way, and needs a
 # flake.nix edit that refreshes every computer, so it is not done). Without it
@@ -28,89 +27,43 @@
 let
   inherit (pkgs) lib;
 
-  # parakeet.cpp (github.com/mudler/parakeet.cpp, MIT) at master commit 2eac2e7,
-  # 2026-10-30: the commit the x86 benchmark ran (docs/evidence/asr-x86-bench-
-  # 2026-11-10.md). It carries what the worker's command line needs:
-  # `transcribe --model --input --vad --vad-model --threads --timestamps --json`
-  # (examples/cli/main.cpp at that commit). The v0.5.0 release does not carry
-  # the VAD commands. The source is fetched with submodules (ggml, ced.cpp,
-  # voice-detect.cpp); the hash is that of nix-prefetch-git --fetch-submodules.
-  parakeetRev = "2eac2e77d9c7ef8899f7a86a46e693ac5ac1a5cd";
-
-  # Which instruction sets are on. The build is portable: it is made on one
-  # machine and run on another, so GGML_NATIVE (-march=native) is OFF, and the
-  # sets are named instead of left to ggml's default (with NATIVE off ggml's own
-  # default turns them on when it is not cross-compiling, and off when it is, so
-  # the default is not relied on). On: SSE4.2, AVX, AVX2, FMA, F16C, BMI2 (every
-  # x86_64 machine since Haswell, 2013, and the benchmark machine and Node B's
-  # Xeon E-2236). Off: AVX-512 (the E-2236 has none), AVX-VNNI. A machine
-  # without AVX2 gets an illegal instruction, not a slow run.
-  parakeet = pkgs.stdenv.mkDerivation {
-    pname = "parakeet-cpp";
-    version = "unstable-2026-10-30";
+  # tstt (github.com/spelabs-ai/tstt, MIT; docs/reference/tstt.md) at the commit the
+  # benchmark ran (v0.2.0's successor, db11cbe), plus one patch, the word
+  # timestamps (`--json`: {"text", "words":[{"w","start","end"}]}), which is the
+  # fork branch word-timestamps' one commit 074c78b over that commit (the owner
+  # sends it upstream; nix/patches/tstt-word-timestamps.patch is its diff).
+  #
+  # The build is portable: it is made on one machine and run on another, and
+  # there is no -march flag. tstt's Makefile compiles src/kernels.c once for the
+  # baseline x86-64, once with -mavx2 -mfma and once with -mavxvnni, and
+  # src/dispatch.c picks a table from the CPU's features at load, so an old CPU
+  # runs the baseline kernels (slower, not an illegal instruction) and Node A's
+  # Xeon E-2236 (AVX2, no AVX-512, no AVX-VNNI) runs the AVX2 one. `-O3` and
+  # `-std=c99` are the Makefile's own; CC is gcc as in the benchmark. The tarball
+  # has no .git, so the version string is given.
+  tsttRev = "db11cbe26a9dab8fa2aa15af8bd40fcccc312a0c";
+  tstt = pkgs.stdenv.mkDerivation {
+    pname = "tstt";
+    version = "0.2.0-word-timestamps";
     src = pkgs.fetchFromGitHub {
-      owner = "mudler";
-      repo = "parakeet.cpp";
-      rev = parakeetRev;
-      fetchSubmodules = true;
-      hash = "sha256-JH0Ga6Yzn8GNzYnsRXhJzG04Yu2OO7xcJEFjwGyFfv0=";
+      owner = "spelabs-ai";
+      repo = "tstt";
+      rev = tsttRev;
+      hash = "sha256-zCPaABlJSUtqqplfOTIoa3k53e5JNygsDiEdsCcLknU=";
     };
-    nativeBuildInputs = [ pkgs.cmake ];
-    # Upstream applies third_party/ggml-patches at configure time with `git
-    # apply` inside the submodule; a Nix source has no .git, so that step
-    # would only warn and apply nothing. Apply them here, in filename order
-    # (0001 is the CPU one, a faster sgemm dispatch; 0002 to 0004 are Metal
-    # and CUDA and change nothing in a CPU build), then make the configure
-    # step a no-op so it cannot fight them.
-    postPatch = ''
-      shopt -s nullglob
-      for p in third_party/ggml-patches/*.patch; do
-        echo "applying $p"
-        patch -p1 -d third_party/ggml < "$p"
-      done
-      printf '#!/bin/sh\nexit 0\n' > scripts/apply_ggml_patches.sh
-      chmod +x scripts/apply_ggml_patches.sh
-    '';
-    cmakeFlags = [
-      "-DCMAKE_BUILD_TYPE=Release"
-      # One static executable: no libggml*.so to find at run time.
-      "-DBUILD_SHARED_LIBS=OFF"
-      "-DPARAKEET_SHARED=OFF"
-      "-DPARAKEET_BUILD_CLI=ON"
-      "-DPARAKEET_BUILD_SERVER=OFF"
-      "-DPARAKEET_BUILD_TESTS=OFF"
-      "-DPARAKEET_WITH_CED=OFF"
-      "-DPARAKEET_WITH_VOICEDETECT=OFF"
-      "-DPARAKEET_GGML_CUDA=OFF"
-      "-DPARAKEET_GGML_METAL=OFF"
-      "-DPARAKEET_GGML_VULKAN=OFF"
-      "-DPARAKEET_GGML_HIP=OFF"
-      "-DGGML_NATIVE=OFF"
-      "-DGGML_LLAMAFILE=ON"
-      "-DGGML_BLAS=OFF"
-    ] ++ lib.optionals pkgs.stdenv.hostPlatform.isx86_64 [
-      # x86_64 only: on another architecture these options do not exist and
-      # ggml picks its own (NEON). The module checks /proc/cpuinfo for them
-      # at start and refuses with a clear line instead of dying on SIGILL.
-      "-DGGML_SSE42=ON"
-      "-DGGML_AVX=ON"
-      "-DGGML_AVX2=ON"
-      "-DGGML_FMA=ON"
-      "-DGGML_F16C=ON"
-      "-DGGML_BMI2=ON"
-      "-DGGML_AVX512=OFF"
-      "-DGGML_AVX_VNNI=OFF"
-    ];
-    # upstream installs no CLI; the build tree holds it.
+    patches = [ ./patches/tstt-word-timestamps.patch ];
+    enableParallelBuilding = true;
+    makeFlags = [ "CC=${pkgs.stdenv.cc.targetPrefix}cc" "VERSION=v0.2.0-word-timestamps" ];
+    buildFlags = [ "build/tstt" ];
     installPhase = ''
       runHook preInstall
-      install -Dm755 examples/cli/parakeet-cli $out/bin/parakeet-cli
+      install -Dm755 build/tstt $out/bin/tstt
       runHook postInstall
     '';
     meta = {
-      description = "parakeet.cpp speech recogniser CLI (CPU, portable x86_64)";
+      description = "tstt speech recogniser CLI (CPU, x86-64 with runtime kernel dispatch)";
       license = lib.licenses.mit;
-      mainProgram = "parakeet-cli";
+      mainProgram = "tstt";
     };
   };
 
@@ -181,4 +134,4 @@ let
     overrideModAttrs = _: { src = workerSrc; };
   });
 in
-{ inherit parakeet worker vendorHashFrom parakeetRev; vendorHash = vendorHashUsed; }
+{ inherit tstt worker vendorHashFrom tsttRev; vendorHash = vendorHashUsed; }

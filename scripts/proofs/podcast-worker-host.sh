@@ -4,8 +4,8 @@
 #
 #   scripts/proofs/podcast-worker-host.sh --selftest        (no root, no host: the harness against fakes)
 #   scripts/proofs/podcast-worker-host.sh \
-#     --feeds-bin P --decode-bin P --spoolcheck-bin P --parakeet P --ffmpeg P \
-#     --model P --vad-model P --fence-rules FILE \
+#     --feeds-bin P --decode-bin P --spoolcheck-bin P --tstt P --ffmpeg P \
+#     --model P --fence-rules FILE \
 #     --feeds-props FILE --decode-props FILE \
 #     [--feeds-uid 61997] [--decode-uid 61998] [--other-uid 61999] [--spool-gid 61996] \
 #     [--outside-host example.com] [--key-path PATH] [--audio FILE]
@@ -124,17 +124,16 @@ if [ "${1:-}" = "--selftest" ]; then
   [ "$failn" = 0 ]; exit $?
 fi
 
-feeds_bin= decode_bin= check_bin= parakeet= ffmpeg= model= vad= fence= fprops= dprops=
+feeds_bin= decode_bin= check_bin= tstt= ffmpeg= model= fence= fprops= dprops=
 fuid=61997 duid=61998 ouid=61999 sgid=61996 outside=example.com keypath=/var/lib/go-choir/secrets/podcast-worker-api-key audio_in=
 while [ $# -gt 0 ]; do
   case "$1" in
     --feeds-bin) feeds_bin=$2; shift 2 ;;
     --decode-bin) decode_bin=$2; shift 2 ;;
     --spoolcheck-bin) check_bin=$2; shift 2 ;;
-    --parakeet) parakeet=$2; shift 2 ;;
+    --tstt) tstt=$2; shift 2 ;;
     --ffmpeg) ffmpeg=$2; shift 2 ;;
     --model) model=$2; shift 2 ;;
-    --vad-model) vad=$2; shift 2 ;;
     --fence-rules) fence=$2; shift 2 ;;
     --feeds-props) fprops=$2; shift 2 ;;
     --decode-props) dprops=$2; shift 2 ;;
@@ -148,7 +147,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-for v in feeds_bin decode_bin check_bin parakeet ffmpeg model vad fence fprops dprops; do
+for v in feeds_bin decode_bin check_bin tstt ffmpeg model fence fprops dprops; do
   [ -n "${!v}" ] || { echo "missing --${v//_/-}" >&2; exit 2; }
 done
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
@@ -285,8 +284,8 @@ dargs=()
 while IFS= read -r line; do dargs+=(-p "$line"); done < <(props "$dprops")
 unitn=$((unitn + 1)); D="$RUN-decode"; units+=("$D")
 systemd-run --quiet --collect --unit="$D" -p "User=$duid" -p "Group=$duid" -p "SupplementaryGroups=$sgid" -p DynamicUser=no \
-  -p "ReadWritePaths=$SP" "${dargs[@]}" -- "$decode_bin" --spool-dir "$SP" --ffmpeg "$ffmpeg" --parakeet "$parakeet" \
-  --model "$model" --vad-model "$vad" --poll 1s
+  -p "ReadWritePaths=$SP" "${dargs[@]}" -- "$decode_bin" --spool-dir "$SP" --ffmpeg "$ffmpeg" --tstt "$tstt" \
+  --model "$model" --poll 1s
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -e "$SP/out/alive" ] && break; sleep 1; done
 [ -e "$SP/out/alive" ] && ok "the decode side's heartbeat appears" || bad "the decode side's heartbeat appears"
 out=$(RUNTO=330 DROP="IPAddressDeny,IPAddressAllow,RestrictAddressFamilies" feeds "$check_bin" --spool-dir "$SP" --audio "$audio" --timeout 300s 2>"$tmp/check.err")

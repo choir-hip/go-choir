@@ -1,6 +1,7 @@
 # The podcast worker as services: it polls the operator's feed list,
-# transcribes the episodes that have no transcript with parakeet.cpp (Parakeet
-# TDT-CTC 110M, 8-bit, plus the Silero VAD) and posts the timed transcripts and
+# transcribes the episodes that have no transcript with tstt (Parakeet
+# TDT-CTC 110M, 8-bit, in tstt's own format; docs/reference/tstt.md), N episodes
+# at once on one thread each, and posts the timed transcripts and
 # clips to the platform through the operator routes
 # (docs/design/podcast-clips-2026-11-15.md section 3.1).
 #
@@ -16,7 +17,7 @@
 #       Network: tcp 80 and 443 and port 53, nothing else, and of this
 #       machine's own addresses tcp 443 only (the fence below).
 #   go-choir-podcast-decode  "decode"  cmd/podcast-decode. Runs ffmpeg and
-#       parakeet-cli. A different fixed user, PrivateNetwork=yes (no network at
+#       tstt. A different fixed user, PrivateNetwork=yes (no network at
 #       all), no credential, no access to the feeds unit's state, models
 #       read-only. It takes jobs as files from the spool and writes transcript
 #       JSON back as files, which the feeds side reads as untrusted input
@@ -57,8 +58,7 @@
 # A full spool: the decode side keeps a 4 MiB reserve in work/ and frees it when
 # a write fails for lack of space, so a result (an error one, flagged low_disk)
 # can always be written; the feeds side maps it to a back-off at once. The decode
-# side also writes a heartbeat; with none (the unit is not running, or exited 78
-# on a CPU without AVX2) the feeds side downloads nothing and waits, instead of
+# side also writes a heartbeat; with none (the unit is not running) the feeds side downloads nothing and waits, instead of
 # filling the spool and waiting out a three hour job timeout.
 #
 # THE KEY. The key carries today the scopes read:runtime and write:runtime
@@ -75,13 +75,16 @@
 #
 # The models are fetched by go-choir-podcast-models.service (an unprivileged
 # fixed user, hardened, a long-running loop that never fails the deploy) by
-# SHA-256 from one Hub revision of mudler/parakeet-cpp-gguf into
+# SHA-256 from one tagged release of spelabs-ai/tstt into
 # /var/lib/go-choir-podcast-models, and re-verified every 15 minutes (a damaged or
 # deleted file is fetched again); decode can only read that directory, and
-# verifies both hashes before it starts, waiting at most an hour and saying so. Hashes are the LFS object ids the Hub reports for that revision
-# (X-Linked-ETag on the resolve URL, and the model API's lfs.sha256), read
-# 2026-12-06. The weights are NVIDIA's Parakeet-TDT-CTC-110M, CC-BY-4.0
-# (converted by the parakeet.cpp project, MIT) and Silero VAD (MIT).
+# verifies the hash before it starts, waiting at most an hour and saying so. The
+# hash is that of the release asset v0.2.0/accurate.q8.tstt, computed on the
+# downloaded file 2026-12-09 and equal to the release's own SHA256SUMS. The
+# weights are NVIDIA's Parakeet-TDT-CTC-110M, CC-BY-4.0 (converted by the tstt
+# project, MIT; the release carries NVIDIA's notice as MODELS-LICENSE.txt). The
+# parakeet.cpp model and the Silero VAD of the earlier engine are removed from the
+# directory when this unit runs.
 #
 # A DEPLOY MUST NEVER BE FAILED OR STALLED BY THESE UNITS. NixOS's switch-to-
 # configuration starts a new unit with a start job and waits for it
@@ -142,7 +145,14 @@
 # Residuals, stated plainly: the key's scope is broad (above); an RCE in the
 # feeds process (Go HTTP or XML, or the decode JSON) yields it; the decode
 # unit can write anything within the spool (bounded) and read what the group
-# can; MemoryDenyWriteExecute is on for both after a live parakeet run.
+# can; MemoryDenyWriteExecute is on for both (tstt maps its model read-only and makes no code).
+#
+# N JOBS AT ONCE. `jobs` episodes are in flight on each side, each tstt on one thread
+# (docs/reference/tstt.md: one thread is the efficient point, four threads give 3.2 times the
+# speed for 4 times the CPU, so several episodes beat several threads on one). The jobs
+# share the decode user; each has its own mode 0700 work directory in the spool, which keeps
+# one job's code path from naming another's files and claims no more. The decode unit's
+# memory limits are computed from `jobs` (below).
 #
 # Rollback: remove the import from the importer's configuration. The spool image and
 # /var/lib/go-choir-podcast-worker (match state, tracks), and the models, are
@@ -163,17 +173,20 @@ let
   fenceTable = "choir-podcast-worker";
   fenceFlag = "/run/go-choir-podcast-fence.ok";
 
-  hub = "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad";
+  hub = "https://github.com/spelabs-ai/tstt/releases/download/v0.2.0";
   models = [
     {
-      file = "tdt_ctc-110m-q8_0.gguf";
-      sha256 = "614feee3a990cf0e672b0314f4da0c80ae8da9094507f5ccb7c42e43b5fc5a12"; # 177796224 bytes
-    }
-    {
-      file = "silero-vad-f16.gguf";
-      sha256 = "8160489282352accc0e95925c2f6bf3d76fb8f7bccdce5c7e46808cb15e8443c"; # 1264928 bytes
+      file = "accurate.q8.tstt";
+      sha256 = "2a817b96d9c9e134d413fbab0d6815bc95dd320a9bafb75f8d03434f04bfbc70"; # 116518407 bytes
     }
   ];
+  # the earlier engine's files, removed by the models unit
+  retiredModels = [ "tdt_ctc-110m-q8_0.gguf" "silero-vad-f16.gguf" ];
+  # The decode unit's memory, from `jobs`: a base for the process and ffmpeg's
+  # buffers, and per job the tstt call (0.25 to 0.35 GB measured, 30 minute
+  # pieces) and an ffmpeg decode. MemoryMax is MemoryHigh plus a margin.
+  decodeHighMiB = 300 + 450 * cfg.jobs;
+  decodeMaxMiB = decodeHighMiB + 350;
   verifyModels = ''
     ${lib.concatMapStrings (m: ''
       [ -f ${modelDir}/${m.file} ] && [ "$(sha256sum ${modelDir}/${m.file} | cut -d' ' -f1)" = ${m.sha256} ] || return 1
@@ -241,7 +254,8 @@ let
     ProtectHostname = true;
     ProtectProc = "invisible";
     LockPersonality = true;
-    # parakeet-cli transcribed normally under it on Node B (2026-12-06).
+    # the decoders ran normally under it (parakeet-cli on Node B, 2026-12-06; tstt
+    # maps the model read-only and generates no code).
     MemoryDenyWriteExecute = true;
     RestrictNamespaces = true;
     RestrictRealtime = true;
@@ -282,6 +296,7 @@ let
     "--feeds" "${cfg.feedsFile}"
     "--spool-dir" spoolDir
     "--state-dir" stateDir
+    "--jobs" (toString cfg.jobs)
   ];
   quoteArg = a: if lib.hasPrefix "\"" a then a else lib.escapeShellArg a;
   feedsScript = pkgs.writeShellScript "${feedsName}-start" ''
@@ -296,16 +311,6 @@ let
   decodeScript = pkgs.writeShellScript "${decodeName}-start" ''
     set -euo pipefail
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.util-linux ]}
-    ${lib.optionalString pkgs.stdenv.hostPlatform.isx86_64 ''
-    # parakeet-cli is built for AVX2 (nix/podcast-worker-packages.nix); a CPU
-    # without it would die on an illegal instruction. 78 is not restarted.
-    for flag in avx2 fma f16c bmi2; do
-      if ! grep -qw "$flag" /proc/cpuinfo; then
-        echo "podcast decode: this CPU lacks $flag; parakeet-cli is built for AVX2, FMA, F16C and BMI2. Not starting." >&2
-        exit 78
-      fi
-    done
-    ''}
     ${waitSpool}
     verify() {
       ${verifyModels}
@@ -325,10 +330,9 @@ let
     exec ${built.worker}/bin/podcast-decode \
       --spool-dir ${spoolDir} \
       --ffmpeg ${pkgs.ffmpeg-headless}/bin/ffmpeg \
-      --parakeet ${built.parakeet}/bin/parakeet-cli \
-      --model ${modelDir}/tdt_ctc-110m-q8_0.gguf \
-      --vad-model ${modelDir}/silero-vad-f16.gguf \
-      --threads ${toString cfg.threads}
+      --tstt ${built.tstt}/bin/tstt \
+      --model ${modelDir}/accurate.q8.tstt \
+      --jobs ${toString cfg.jobs}
   '';
 
   # ---- the environment units (never fail the switch)
@@ -424,6 +428,7 @@ let
     trap 'rm -f ${modelDir}/*.part' EXIT
     trap 'exit 143' TERM INT
     mkdir -p ${modelDir}
+    rm -f ${lib.concatMapStringsSep " " (f: "${modelDir}/${f}") retiredModels}
     verify() {
       ${verifyModels}
     }
@@ -473,10 +478,10 @@ in
         The key's scopes today are read:runtime and write:runtime, which the proxy accepts on the operator routes (the four podcast routes, the capacity read, the operator status, the platform computers' acts and guest routes, the take yank) and on the account's generic /api/* runtime routes; no narrower scope exists (docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md).
       '';
     };
-    threads = lib.mkOption {
-      type = lib.types.ints.between 1 4;
-      default = 4;
-      description = "Model threads; the worker lowers anything above four (the benchmark: eight give nothing over four).";
+    jobs = lib.mkOption {
+      type = lib.types.ints.between 1 8;
+      default = 2;
+      description = "Episodes decoded at once, on both sides (feeds --jobs, decode --jobs). Each runs tstt on ONE thread. Keep it under the machine's vCPUs by at least one (ffmpeg, the feeds process and the system need one); the decode unit's MemoryHigh is 300 MiB plus 450 MiB a job. Docs: docs/reference/tstt.md.";
     };
     spoolGiB = lib.mkOption {
       type = lib.types.ints.positive;
@@ -545,7 +550,7 @@ in
       isSystemUser = true;
       group = decodeName;
       extraGroups = [ spoolGroup ];
-      description = "go-choir podcast worker, decode (ffmpeg and parakeet-cli; no key, no network)";
+      description = "go-choir podcast worker, decode (ffmpeg and tstt; no key, no network)";
     };
     users.users.go-choir-podcast-models = {
       isSystemUser = true;
@@ -599,7 +604,7 @@ in
     };
 
     systemd.services.go-choir-podcast-models = {
-      description = "go-choir podcast worker models: fetched by SHA-256 from one pinned Hub revision";
+      description = "go-choir podcast worker models: fetched by SHA-256 from one tagged release";
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
@@ -690,7 +695,7 @@ in
 
     # ---- decode: runs the native decoders over untrusted audio; no key, no network
     systemd.services.${decodeName} = {
-      description = "go-choir podcast worker, decode: ffmpeg and parakeet-cli over downloaded audio (no key, no network)";
+      description = "go-choir podcast worker, decode: ffmpeg and tstt over downloaded audio (no key, no network)";
       wantedBy = [ "multi-user.target" ];
       after = [ "go-choir-podcast-spool.service" "go-choir-podcast-models.service" ];
       wants = [ "go-choir-podcast-models.service" ];
@@ -703,8 +708,8 @@ in
         SupplementaryGroups = [ spoolGroup ];
         ReadWritePaths = [ "-${spoolDir}" ];
         ExecStart = decodeScript;
-        MemoryHigh = "1700M";
-        MemoryMax = "2G";
+        MemoryHigh = "${toString decodeHighMiB}M";
+        MemoryMax = "${toString decodeMaxMiB}M";
         # No network at all: a network namespace with nothing in it, and no
         # socket family a decoder could use to reach a host socket.
         PrivateNetwork = true;

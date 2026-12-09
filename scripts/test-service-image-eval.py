@@ -54,7 +54,7 @@
 #   E14 (K6 W4 part 2) the host modules declare the podcast worker beside the probe, from the one declaration:
 #       (a) home's catalog and Node A's ceiling (the three-file stand-in, which imports no host module) each name
 #           podcast-worker exactly once with ONE image id, the one nix/service-images.nix computes for it;
-#       (b) the sizes are the design's (2 vCPU max 4, 2048 MiB max 4096, 8 GiB max 8), the reach is dns and
+#       (b) the sizes are the design's (4 vCPU max 4, 3072 MiB max 4096, 8 GiB max 8; owner ruling R16, 2026-12-09), the reach is dns and
 #           public tcp 80 and 443 in both files, cache, running, port 8085;
 #       (c) the secret NAME podcast-api-key is in the ceiling only and no value, path or key-shaped text is in
 #           either file; the probe's row and entry are byte for byte what they were (no reach, no secrets);
@@ -110,7 +110,7 @@ def host_ok(tmpfiles, ro, etc, services, activation):
 
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
 PROBE_SHAPE = {"sizes": (1, 256, 1), "maxes": (1, 256, 1), "reach": {}, "secrets": None}
-WORKER_SHAPE = {"sizes": (2, 2048, 8), "maxes": (4, 4096, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
+WORKER_SHAPE = {"sizes": (4, 3072, 8), "maxes": (4, 4096, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
 def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a", shape=PROBE_SHAPE):
     """Problems with what the host modules declare (empty is good): home's catalog and the site's ceiling
     name the service with one image id and every shared fact, and only home's vmctl is told where its

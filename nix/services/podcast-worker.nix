@@ -34,7 +34,8 @@ in
 
   choirPodcastWorker = {
     apiKeyFile = "/run/choir-secrets/podcast-api-key";
-    threads = 2;
+    # three tstt jobs at once, one thread each, on the VM's four vCPUs (docs/reference/tstt.md)
+    jobs = 3;
     spoolGiB = 4;
     spoolFloorGiB = 1;
     ownAddressTcpPorts = [ ];
