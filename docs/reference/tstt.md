@@ -17,7 +17,7 @@ from memory.
 - **Pinned source:** upstream `spelabs-ai/tstt` at commit
   `db11cbe26a9dab8fa2aa15af8bd40fcccc312a0c` (the commit after tag v0.2.0), fetched by
   hash in `nix/podcast-worker-packages.nix` (`tsttRev`, `tstt`).
-- **Our patch:** `nix/patches/tstt-word-timestamps.patch` is the diff of the fork
+- **Our patch:** `nix/services/patches/tstt-word-timestamps.patch` is the diff of the fork
   branch `word-timestamps` (github.com/yusefmosiah/tstt, commit `074c78b`, one
   commit over the pinned one). Upstream tstt had no word times; the patch adds
   `tstt_transcribe_words`, the CLI's `--json` (`{"text": ..., "words":
@@ -76,7 +76,7 @@ So the decode side never gives tstt more than 30 minutes (`MaxPieceSeconds`):
 
 1. The 16 kHz WAV is read once, in blocks, into 20 ms frame energies.
 2. For each cut, the quietest 300 ms window (lowest sum of 15 frames; the first on
-   a tie) between 25 and 29.8 minutes after the piece's own start is chosen, and the
+   a tie) between 25 and about 29.84 minutes (`cutTo`, 1790 s) after the piece's own start is chosen, and the
    cut is its middle.
 3. Each piece is the audio between its cuts plus one second of overlap past each
    cut, written as its own WAV in the job's work directory, and run by its own tstt
@@ -85,11 +85,17 @@ So the decode side never gives tstt more than 30 minutes (`MaxPieceSeconds`):
    the words whose midpoint lies between its own cuts, so every word comes from
    exactly one piece and nothing is matched by text. A word that both pieces heard
    at a cut, put on different sides of it a frame apart, is dropped from the second
-   when it is the same word as the last one kept.
+   when it is the same word as the last one kept. "Exactly one piece" holds when
+   the two alignments agree on a word's midpoint to within a frame, which a cut at
+   the quietest 300 ms makes likely and the code does not enforce: a word whose
+   midpoint falls either side of the cut in the two pieces can survive twice when
+   a later word was also kept, or be dropped from both, and a word longer than
+   about 2 s across a cut can be cut short by the second piece (one second of
+   overlap).
 5. An episode of 30 minutes or less is one call with no splitting.
 
 **The 90 minute cut** (`--max-minutes`) is not tstt's: it was parakeet's. It is
-now 180 (a default; `0` is all), bounded by the spool, not by tstt: one job holds
+now 180 (the feeds side's and the decode side's default; the decode side's own `--max-minutes 0` means all, but the feeds side sends no value for 0 and then the decode side's 180 holds, so `0` is all only in the standalone `podcast-worker` path), bounded by the spool, not by tstt: one job holds
 the download (at most 600 MiB, `maxDownload`), the decoded WAV (3 hours is 346 MB)
 and one piece (58 MB) in the spool, about 1 GiB, and three jobs about 3 GiB of the
 service VM's 4 GiB spool. A full spool is a back-off on the feeds side
@@ -123,7 +129,7 @@ VM is 4 vCPU and 3072 MiB (`nix/choir-site.nix`), up from 2 vCPU and 2048 MiB, w
 `jobs = 3`: three CPU-bound threads leave one vCPU for ffmpeg, the feeds process and
 the system. The decode unit's `MemoryHigh` is `300 + 450 * jobs` MiB (1650 MiB) and
 `MemoryMax` is 350 MiB more (2000 MiB); the feeds unit keeps 800M and 1G. The sum of
-the highs is 2.45 GiB of 3. 3072 MiB charges 3136 MiB against the site's 4096 MiB
+the highs is 2450 MiB (2.39 GiB) of 3072 MiB, and the sum of the two units' `MemoryMax` is 3000 MiB, which leaves 72 MiB for the guest's own processes and takes no account of the page cache of three 346 MB WAV writes charged to the decode unit's cgroup. The `jobs` option allows more than 3, but the formula gives 3900 and 4250 MiB for 8, over the 3072 MiB VM: only 3 is sized. 3072 MiB charges 3136 MiB against the site's 4096 MiB
 budget with the probe's 320, so it fits; 4096 MiB would not. **Not measured on the
 VM:** the figures come from the Node A benchmark and the arithmetic above.
 

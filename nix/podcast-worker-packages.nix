@@ -31,7 +31,12 @@ let
   # benchmark ran (v0.2.0's successor, db11cbe), plus one patch, the word
   # timestamps (`--json`: {"text", "words":[{"w","start","end"}]}), which is the
   # fork branch word-timestamps' one commit 074c78b over that commit (the owner
-  # sends it upstream; nix/patches/tstt-word-timestamps.patch is its diff).
+  # sends it upstream; nix/services/patches/tstt-word-timestamps.patch is its diff).
+  # It lives under nix/services/ on purpose: that directory is already left out of
+  # the guest content digest, the guest fileset (nix/guest-content-paths.txt) and
+  # the classifier's refresh paths, so a change to the patch refreshes no computer.
+  # (A file under nix/ elsewhere moves a guest image's content_digest, proved by
+  # scripts/test-guest-digest-closure-eval.sh.)
   #
   # The build is portable: it is made on one machine and run on another, and
   # there is no -march flag. tstt's Makefile compiles src/kernels.c once for the
@@ -51,7 +56,7 @@ let
       rev = tsttRev;
       hash = "sha256-zCPaABlJSUtqqplfOTIoa3k53e5JNygsDiEdsCcLknU=";
     };
-    patches = [ ./patches/tstt-word-timestamps.patch ];
+    patches = [ ./services/patches/tstt-word-timestamps.patch ];
     enableParallelBuilding = true;
     makeFlags = [ "CC=${pkgs.stdenv.cc.targetPrefix}cc" "VERSION=v0.2.0-word-timestamps" ];
     buildFlags = [ "build/tstt" ];

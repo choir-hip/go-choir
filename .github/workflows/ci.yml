@@ -933,6 +933,25 @@ jobs:
         shell: bash
         run: nix build --no-link --print-out-paths '.#nixosConfigurations.go-choir-b.config.system.build.siterelay'
 
+      # The podcast worker's speech recogniser (nix/podcast-worker-packages.nix):
+      # the pinned upstream source, our patch and the make run. Nothing else builds
+      # it before the site that runs the service switches to a configuration that
+      # holds the service image (nix/choir-site.nix, activation script), so a stale
+      # source hash or a patch that no longer applies would fail that switch.
+      # Same job, same required name; selected by any nix/ change (ci-impact-classify guest_unit).
+      - name: The podcast worker's tstt package builds
+        shell: bash
+        run: |
+          nix build --no-link --print-out-paths --impure --expr '
+            let
+              f = builtins.getFlake "path:${builtins.getEnv "PWD"}";
+              pkgs = f.inputs.nixpkgs.legacyPackages.x86_64-linux;
+            in (import ./nix/podcast-worker-packages.nix {
+              inherit pkgs;
+              choirGo = null;
+              repoRoot = ./.;
+            }).tstt'
+
   # The phone app's shared code: Exact contracts and TypeScript under mobile/AutoradioLab, with their own `bun test` (about 20 s on a runner, plus the Bun download).
   # No Exact checkout, no Xcode: the suite is pure TypeScript over the committed fixtures. Selected by ci-impact-classify `mobile`.
   autoradio-shared-tests:

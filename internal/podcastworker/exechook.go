@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-// ExecRun is the one way this package starts a decoder (ffmpeg, parakeet-cli,
+// ExecRun is the one way this package starts a decoder (ffmpeg, tstt,
 // ionice). It is nil until a binary that is meant to run decoders installs it
 // (internal/podcastexec.Install: cmd/podcast-decode and cmd/podcast-worker).
 // cmd/podcast-feeds, the process that holds the operator API key, never does,
