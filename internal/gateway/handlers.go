@@ -451,7 +451,7 @@ func (h *Handler) HandleInference(w http.ResponseWriter, r *http.Request) {
 	// Step 1: Authenticate the autoputer caller.
 	computerID, err := h.authenticateAutoputer(r)
 	if err != nil {
-		log.Printf("gateway: authentication denied: %v", err)
+		log.Printf("gateway: authentication denied: %s", logText(err.Error()))
 		writeAuthFailure(w, err)
 		return
 	}
@@ -777,7 +777,7 @@ func (h *Handler) HandleIssueCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	log.Printf("gateway: issued credential for autoputer %s (computer=%q, expires=%s)", req.ComputerID, product, result.ExpiresAt)
+	log.Printf("gateway: issued credential for autoputer %s (computer=%q, expires=%s)", logModelField(req.ComputerID), product, result.ExpiresAt)
 
 	writeGatewayJSON(w, http.StatusCreated, result)
 }
@@ -850,7 +850,7 @@ func (h *Handler) HandleForgetCredential(w http.ResponseWriter, r *http.Request)
 		writeGatewayJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "failed to remove identity"})
 		return
 	}
-	log.Printf("gateway: account deletion removed identity of %s (existed=%v)", req.ComputerID, existed)
+	log.Printf("gateway: account deletion removed identity of %s (existed=%v)", logModelField(req.ComputerID), existed)
 	writeGatewayJSON(w, http.StatusOK, map[string]bool{"existed": existed})
 }
 
@@ -1024,7 +1024,7 @@ func (h *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	// Step 1: Authenticate the autoputer caller.
 	computerID, err := h.authenticateAutoputer(r)
 	if err != nil {
-		log.Printf("gateway: search authentication denied: %v", err)
+		log.Printf("gateway: search authentication denied: %s", logText(err.Error()))
 		writeAuthFailure(w, err)
 		return
 	}

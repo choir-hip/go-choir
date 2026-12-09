@@ -89,6 +89,9 @@ type CircuitBreakingProvider struct {
 	pacer *hourPacer
 	// probeDeadline bounds a half-open probe after a quota hold.
 	probeDeadline time.Duration
+	// supply watches a pool's lead model for a long run of refusals. It only
+	// observes the answer a call already has (supply_watch.go).
+	supply *supplyWatch
 }
 
 // quotaHold is a model's exhausted quota: when it is expected to reset, and
@@ -170,6 +173,7 @@ func NewCircuitBreakingProvider(p provider.Provider, cfg health.BreakerConfig) *
 		recovering:        make(map[string]bool),
 		quotaCooldownMax:  qMax,
 		probeDeadline:     quotaProbeDeadline,
+		supply:            defaultSupplyWatch,
 	}
 	if p.Name() == "devin" {
 		// In memory only: a restart relearns the ceiling.
@@ -261,6 +265,7 @@ func (c *CircuitBreakingProvider) Call(ctx context.Context, req provider.LLMRequ
 		return callErr
 	})
 	c.recordUsage(req, resp, err)
+	c.supply.observe(c.inner.Name(), req.Model, ctx, err)
 	return resp, err
 }
 
@@ -276,6 +281,7 @@ func (c *CircuitBreakingProvider) Stream(ctx context.Context, req provider.LLMRe
 		return streamErr
 	})
 	c.recordUsage(req, resp, err)
+	c.supply.observe(c.inner.Name(), req.Model, ctx, err)
 	return resp, err
 }
 
@@ -491,6 +497,7 @@ func (c *CircuitBreakingProvider) observeModelOutcome(ctx context.Context, model
 			c.markOpenLogged(key, snap.Opens)
 			log.Printf("gateway: model %s/%s provider quota exhausted (trip %d, half-opens at %s, reset expected %s%s)",
 				c.inner.Name(), modelLabel(model), snap.Trips, formatUntil(snap.OpenUntil), formatUntil(&hold.retryAt), estimatedLabel(hold.estimated))
+			c.supply.trip(c.inner.Name(), model, snap.Trips)
 		}
 	case errors.Is(err, provider.ErrUpstreamConcurrencyLimit):
 		c.mu.Lock()
@@ -505,6 +512,7 @@ func (c *CircuitBreakingProvider) observeModelOutcome(ctx context.Context, model
 			c.markOpenLogged(key, snap.Opens)
 			log.Printf("gateway: model %s/%s cooling down (%d concurrency 429s in a row, trip %d, until %s)",
 				c.inner.Name(), modelLabel(model), streak, snap.Trips, formatUntil(snap.OpenUntil))
+			c.supply.trip(c.inner.Name(), model, snap.Trips)
 		}
 	case isHardUpstreamError(err) && ctx.Err() == nil:
 		// A refused key or a model that is gone: a short probe schedule
@@ -516,6 +524,7 @@ func (c *CircuitBreakingProvider) observeModelOutcome(ctx context.Context, model
 			c.markOpenLogged(key, snap.Opens)
 			log.Printf("gateway: model %s/%s refused as a hard failure (%s; trip %d, half-opens at %s)",
 				c.inner.Name(), modelLabel(model), logText(err.Error()), snap.Trips, formatUntil(snap.OpenUntil))
+			c.supply.trip(c.inner.Name(), model, snap.Trips)
 		}
 	case providerFailureCounts(ctx, err):
 		// The model now fails for another reason. The breaker is no longer
@@ -556,6 +565,7 @@ func (c *CircuitBreakingProvider) logOrdinaryNarrowing(ctx context.Context, mode
 	if opened {
 		log.Printf("gateway: model %s/%s narrowed by a provider failure (%s; trip %d, half-opens at %s)",
 			c.inner.Name(), modelLabel(model), logText(err.Error()), snap.Trips, formatUntil(snap.OpenUntil))
+		c.supply.trip(c.inner.Name(), model, snap.Trips)
 	}
 }
 

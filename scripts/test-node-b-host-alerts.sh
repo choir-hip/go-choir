@@ -63,6 +63,60 @@
 #      (LoadState=not-found), does NOT close it and reminds for ever
 #  F6  a unit whose state cannot be read closes its incident, or does not raise
 #      the exit status and log at err
+# Round five (model supply, station N14; failure list written before the code;
+# round two after review rewrote the rule and the parse):
+#  J1  a SUPPLY-MODEL-DOWN line in the gateway window sends no mail, or the mail
+#      lacks the provider, model, pools (information only), since, counts, last
+#      success; the same line on later sweeps mails again; the incident ends before
+#      6.5 hours without one (a computer holds a refused model and probes it once per
+#      hold, up to 6 hours), or never ends
+#  J2  a gateway journal of ordinary lines mails
+#  J3  the 2026-12-08 shape (the gateway's real line, golden file, written 15
+#      minutes in) is not mailed by the next sweep
+#  J4  a trip line sends no mail; later trips of one sequence mail again; a
+#      second catalogued model does not mail; uncatalogued names are not one
+#      incident per provider (no name in the mail, the count in it); an incident
+#      ends before 6.5 hours of silence, or never
+#  J5  spend under cap/24 an hour mails; over it sends no mail; the mail lacks the
+#      provider or the dollars an hour; the GATEWAY'S REAL spend line (golden
+#      file) is not parsed
+#  J6  an uncapped provider mails with no spend in the compared time, or does NOT
+#      mail at exactly one cent (integer cents, not floats)
+#  J7  after midnight UTC a figure at least 45 minutes into the day is not
+#      compared with zero at midnight; a figure earlier than that is compared; a
+#      line of the day before is compared with today's
+#  J8  a spend read that fails closes a spend incident or does not raise the exit
+#      status
+#  J9  a later pair under the line sends no recovered mail
+#  J10 a credential in a gateway line reaches the supply mail
+#  J11 the alert changes anything it observes: the sweep calls only journalctl,
+#      systemctl and curl
+#  J14 a provider absent from the base line is read as spend since midnight, or a
+#      provider absent from the newest line is closed as recovered; one line is
+#      divided by the time since midnight
+#  J15 a failing awk is silent (no exit status, no line saying which parse)
+#  J16 a silence closes a down incident (recovered mail with the model still dead), or
+#      the reminder says the model has refused every call for N minutes; an UP line
+#      closes it more than once, or a forged UP inside quoted text closes it; seven
+#      days of nothing is mailed as a recovery
+#  J17 a provider missing from a later UTC day's line stays open for ever, or one
+#      missing within the same day closes
+#  J18 a restart's first success writes no UP, so a model that came back mails "still failing"
+#      for 7 days; an UP with no incident mails
+#  J19 an UP then a DOWN or TRIP in one read closes the incident and loses the later line; DOWN
+#      then UP does not close; a never-mailed DOWN then UP mails
+#  J20 one UP for a model with a down and a trip incident closes one of them, or the mails do
+#      not say which
+#  J21 a later day's line closes a spend incident within the first hour of the day, or while it
+#      still lists the provider
+#  J22 a probed dead model mails more or less than one reminder a day
+#  J23 the gateway window is 15 minutes or more
+#  J12 mutations that survived round one: with the 45-minute minimum gap removed,
+#      two lines ten minutes apart alert; with the fall (restart) guard removed, a
+#      counter that fell is read as no spend or as negative
+#  J13 a forged line (the gateway's own text inside a quoted upstream error, a
+#      "|" or a shell metacharacter in a name) sends a mail, shifts a field,
+#      runs anything or prints garbled text
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/node-b-host-alerts"
@@ -105,6 +159,11 @@ R="${FAKE_ROOT:?}"
 has() { local w; for w in "${@:2}"; do [ "$w" = "$1" ] && return 0; done; return 1; }
 has --no-pager "$@" && has -o "$@" || { echo "fake journalctl: missing --no-pager/-o" >&2; exit 64; }
 case "$*" in
+  *"-u go-choir-gateway.service"*-g*)
+    echo "journalctl spend $*" >>"$R/calls"
+    has --since "$@" && has -150min "$@" && has short-unix "$@" || { echo "fake journalctl: spend needs --since -150min -o short-unix" >&2; exit 64; }
+    [ -f "$R/spend-fail" ] && { echo "spend read failed" >&2; exit 1; }
+    cat "$R/spend-journal" 2>/dev/null ;;
   *"-u go-choir-gateway.service"*)
     echo "journalctl gateway $*" >>"$R/calls"
     has --since "$@" && has -10min "$@" || { echo "fake journalctl: gateway needs --since -10min" >&2; exit 64; }
@@ -168,7 +227,7 @@ states() { ls "$root/state" | grep -c '\.state$' || true; }
 states_all() { ls "$root/state" | wc -l | tr -d ' '; }
 acc() { if [ -f "$root/accepted" ]; then wc -l <"$root/accepted" | tr -d ' '; else echo 0; fi; }
 sent() { ls "$root/sent" | wc -l | tr -d ' '; }
-reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root"/props.* "$root"/props-fail.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
+reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/spend-journal" "$root/spend-fail" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root"/props.* "$root"/props-fail.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
 subj() { jq -r .subject "$root/sent/$1.json"; }
 body() { jq -r .body "$root/sent/$1.json"; }
 expect() { # name want got
@@ -585,6 +644,240 @@ reset; rm -rf "$root/drive"; drive_status $((NOW - 60)) failed "the drive copy i
 drive_status $((NOW + 590)) ok "fine now"; drun $((NOW + 600)); expect "H12 recovered" 2 "$(sent)"
 case "$(body 2)" in *"Last report from the Mac when first seen"*"result=failed"*"Latest report from the Mac"*"result=ok"*) ok ;; *) bad "H12 body: $(body 2)" ;; esac
 rm -rf "$root/drive"
+
+# ---- Round five: model supply (J1..J13) ----
+GOLD="$HERE/testdata/gateway-supply-lines.golden"
+gl() { sed -n "$1p" "$GOLD"; }                     # a line the gateway really writes
+gw() { echo "2026-12-08T05:42:45+0000 host gateway[1]: $1"; }
+SNOW=1800014400                                    # 12:00:00 UTC of its day
+spend_line() { # epoch day providers...
+  local e="$1" d="$2"; shift 2
+  echo "$e.123456 host gateway[1]: 2026/12/08 22:00:02 gateway: spend today $d $*"
+}
+ordinary() { for i in 1 2 3; do echo "2026-12-08T05:2$i:00+0000 host gateway[1]: gateway: inference request from autoputer abc (provider=devin model=swe-2-flash messages=3)"; done; }
+D1=2026-12-08; D2=2026-12-09
+
+# J2
+reset; ordinary >"$root/gateway-journal"
+run $NOW; expect "J2 rc" 0 $rc; expect "J2 no mail" 0 "$(sent)"; expect "J2 no state" 0 "$(states)"
+
+# J1 and J3: the gateway's real model-down line
+reset; { ordinary; gw "$(gl 2)"; } >"$root/gateway-journal"
+run $NOW; expect "J3 mail by the next sweep" 1 "$(sent)"
+case "$(subj 1)" in *"model devin/swe-2-flash has had no success since 2026-12-08T05:27:45Z"*) ok ;; *) bad "J1 subject: $(subj 1)" ;; esac
+b="$(body 1)"
+for w in "devin/swe-2-flash" "since 2026-12-08T05:27:45Z" "last refusal seen at 2026-12-08T05:42:45+0000" "no success seen since 2026-12-08T05:27:45Z" "16 refusals" "last success 2026-12-08T05:26:45Z" "default:lead" "information only" "refuses, slows and reroutes no call"; do
+  case "$b" in *"$w"*) ok ;; *) bad "J1 body lacks [$w]: $b" ;; esac
+done
+run $((NOW + 300)); run $((NOW + 600)); expect "J1 silent while the lines come" 1 "$(sent)"
+# J16 recovery is an observed success, never a silence: 20 hours of nothing keep the incident open
+rm "$root/gateway-journal"
+run $((NOW + 600 + 72000)); expect "J16 twenty hours of silence: no recovery mail" 1 "$(sent)"; expect "J16 still open" 1 "$(states)"
+run $((NOW + 90000)); expect "J16 the 24-hour reminder: one" 2 "$(sent)"
+case "$(subj 2)" in "still failing: model supply: model devin/swe-2-flash has had no success since"*) ok ;; *) bad "J16 reminder subject: $(subj 2)" ;; esac
+case "$(body 2)" in *"last refusal seen at 2026-12-08T05:42:45+0000; no success seen since 2026-12-08T05:27:45Z"*"silence here is not recovery"*) ok ;; *) bad "J16 reminder text: $(body 2)" ;; esac
+case "$(body 2)" in *"has refused every call for"*) bad "J16 reminder claims continuous refusal" ;; *) ok ;; esac
+# an UP line for that model closes it, once; a forged one inside quoted text closes nothing
+gw "gateway: provider call failed for autoputer x: \"devin: $(gl 5)\"" >"$root/gateway-journal"; run $((NOW + 90300))
+expect "J16 a forged UP line closes nothing" 2 "$(sent)"; expect "J16 still open after the forgery" 1 "$(states)"
+gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 90600))
+expect "J16 the UP line: one recovery mail" 3 "$(sent)"
+case "$(subj 3)" in recovered*"devin/swe-2-flash"*) ok ;; *) bad "J16 recovered subject: $(subj 3)" ;; esac
+case "$(body 3)" in *"saw the model succeed"*) ok ;; *) bad "J16 recovered body: $(body 3)" ;; esac
+expect "J16 state gone" 0 "$(states)"; run $((NOW + 90900)); expect "J16 the UP line seen again mails nothing" 3 "$(sent)"
+# seven days of nothing: closed as no longer observed, not as a recovery
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; rm "$root/gateway-journal"
+run $((NOW + 604800 - 10)); expect "J16 one second short of seven days: still open" 1 "$(states)"
+before="$(sent)"; run $((NOW + 604800 + 10)); expect "J16 seven days: closed" 0 "$(states)"
+case "$(subj $(sent))" in "no longer observed (not a recovery): "*) ok ;; *) bad "J16 unobserved subject: $(subj $(sent))" ;; esac
+case "$(body $(sent))" in *"NOT A RECOVERY"*) ok ;; *) bad "J16 unobserved body: $(body $(sent))" ;; esac
+# a model dead for days: one mail, the 24-hour reminder, one recovery
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+for i in 1 2 3 4 5 6; do run $((NOW + i * 14400)); done   # 24 h of five-minute-ish sweeps stands for the lines coming
+expect "J1 day 2: one alert and at most one reminder" 2 "$(sent)"
+
+# J4 trips: the gateway's real trip lines
+reset; gw "$(gl 3)" >"$root/gateway-journal"
+run $NOW; expect "J4 one mail" 1 "$(sent)"
+case "$(subj 1)" in *"breaker for devin/swe-2-flash tripped"*) ok ;; *) bad "J4 subject: $(subj 1)" ;; esac
+gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=2" >"$root/gateway-journal"; run $((NOW + 300))
+gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=3" >"$root/gateway-journal"; run $((NOW + 3600))
+expect "J4 later trips of one sequence do not mail" 1 "$(sent)"
+{ gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=4"; gw "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=beam-free trip=1"; } >"$root/gateway-journal"; run $((NOW + 7200))
+expect "J4 a second model is its own incident" 2 "$(sent)"
+{ gw "$(gl 4)"; gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=* trip=0 uncatalogued=7"; } >"$root/gateway-journal"; run $((NOW + 7300))
+expect "J4 uncatalogued names are one incident" 3 "$(sent)"
+case "$(subj 3)" in *"not in the catalog tripped on devin"*) ok ;; *) bad "J4 uncatalogued subject: $(subj 3)" ;; esac
+case "$(body 3)" in *"7 time(s)"*) ok ;; *) bad "J4 count missing: $(body 3)" ;; esac
+gw "gateway: SUPPLY-BREAKER-TRIP provider=devin model=* trip=0 uncatalogued=900" >"$root/gateway-journal"; run $((NOW + 7600))
+expect "J4 more uncatalogued trips do not mail" 3 "$(sent)"
+rm "$root/gateway-journal"; run $((NOW + 7600 + 72000))
+expect "J4 twenty hours of silence closes nothing" 3 "$(sent)"
+{ gw "gateway: SUPPLY-MODEL-UP provider=devin model=swe-2-flash down_since=2026-12-08T05:27:45Z refusals=4"; gw "gateway: SUPPLY-MODEL-UP provider=opencode-go model=beam-free down_since=2026-12-08T05:00:00Z refusals=1"; } >"$root/gateway-journal"
+run $((NOW + 7600 + 72300)); expect "J4 an UP line closes each trip incident of its model" 5 "$(sent)"; expect "J4 the uncatalogued one is still open" 1 "$(states)"
+rm "$root/gateway-journal"; run $((NOW + 7600 + 604800 + 10)); expect "J4 the uncatalogued incident ends after seven days, as not observed" 6 "$(sent)"
+case "$(subj 6)" in "no longer observed (not a recovery): "*) ok ;; *) bad "J4 unobserved subject: $(subj 6)" ;; esac
+
+# J5 spend, with the gateway's real line as the newest and a copy with other figures as the oldest
+real="$(gl 6)"; real="${real#gateway: spend today 2026-12-08 }"      # the providers' text as the gateway prints it
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.89/40 river $2.91/10'; spend_line $SNOW $D1 'bedrock $21.14/40 river $3.18/10'; } >"$root/spend-journal"
+run $NOW; expect "J5 under the line (1.25 an hour on 1.67; 0.27 on 0.42): no mail" 0 "$(sent)"
+reset; { spend_line $((SNOW - 3600)) $D1 "$(printf '%s' "$real" | sed 's/bedrock \$21.14/bedrock $19.34/; s/synthetic \$21.35/synthetic $21.35/')"; spend_line $SNOW $D1 "$real"; } >"$root/spend-journal"
+run $NOW; expect "J5 the gateway's real line: bedrock over the line mails once (synthetic had no spend)" 1 "$(sent)"
+case "$(subj 1)" in *"paid spend on bedrock is \$1.80 an hour"*) ok ;; *) bad "J5 subject: $(subj 1)" ;; esac
+for w in '$1.67 an hour' '$40.00 daily cap' '$21.14 of $40.00'; do case "$(body 1)" in *"$w"*) ok ;; *) bad "J5 body lacks [$w]: $(body 1)" ;; esac; done
+{ spend_line $SNOW $D1 "$real"; spend_line $((SNOW + 3600)) $D1 'bedrock $21.64/40 river $3.22/10 synthetic $21.35 (est)'; } >"$root/spend-journal"
+run $((NOW + 3600)); expect "J9 recovered" 2 "$(sent)"
+case "$(subj 2)" in recovered*bedrock*) ok ;; *) bad "J9 subject: $(subj 2)" ;; esac
+case "$(body 2)" in *"saw the model succeed"*) bad "J9 a spend recovery says a model succeeded: $(body 2)" ;; *"no longer at or over its line"*) ok ;; *) bad "J9 spend recovered body: $(body 2)" ;; esac
+
+# J6 uncapped, in integer cents
+reset; { spend_line $((SNOW - 3600)) $D1 'synthetic $21.35 (est)'; spend_line $SNOW $D1 'synthetic $21.35 (est)'; } >"$root/spend-journal"
+run $NOW; expect "J6 no spend: no mail" 0 "$(sent)"
+{ spend_line $((SNOW - 3600)) $D1 'synthetic $21.35 (est)'; spend_line $SNOW $D1 'synthetic $21.36 (est)'; } >"$root/spend-journal"
+run $((NOW + 300)); expect "J6 exactly one cent mails" 1 "$(sent)"
+case "$(subj 1)" in *"spend on synthetic, which has no daily cap"*) ok ;; *) bad "J6 subject: $(subj 1)" ;; esac
+case "$(body 1)" in *'spent $0.01'*) ok ;; *) bad "J6 body: $(body 1)" ;; esac
+reset; { spend_line $((SNOW - 3600)) $D1 "$real"; spend_line $SNOW $D1 "$real"; } >"$root/spend-journal"
+run $NOW; case "$out" in *"<3>"*) bad "J6 real line: $out" ;; *) ok ;; esac; expect "J6 the gateway's real line twice, nothing spent: no mail" 0 "$(sent)"
+
+# J7 the UTC day roll
+reset; { spend_line $((SNOW - 3600 * 13)) $D1 'bedrock $39.00/40'; spend_line $((SNOW - 3600 * 12 + 1200)) $D2 'bedrock $3.00/40'; } >"$root/spend-journal"   # 00:20 of D2: not observable
+run $NOW; expect "J7 twenty minutes into the day: not compared" 0 "$(sent)"
+{ spend_line $((SNOW - 3600 * 13)) $D1 'bedrock $39.00/40'; spend_line $((SNOW - 3600 * 12)) $D2 'bedrock $0.05/40'; spend_line $((SNOW - 3600 * 11)) $D2 'bedrock $3.00/40'; } >"$root/spend-journal"   # 00:00 and 01:00
+run $((NOW + 300)); expect "J7 an hour into the day, against the 00:00 line: mail" 1 "$(sent)"
+case "$(body 1)" in *'$2.95 in the 3600s'*) ok ;; *) bad "J7 body: $(body 1)" ;; esac
+reset; { spend_line $((SNOW - 3600 * 13)) $D1 'bedrock $39.00/40'; spend_line $((SNOW - 3600 * 11)) $D2 'bedrock $0.01/40'; } >"$root/spend-journal"
+run $NOW; expect "J7 yesterday's figure is not compared with today's" 0 "$(sent)"
+reset; spend_line $SNOW $D1 'bedrock $39.00/40' >"$root/spend-journal"; run $NOW
+expect "J7 one line is never divided by the time since midnight (a restart may have left it only part of the day): no mail" 0 "$(sent)"
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"; run $NOW
+spend_line $((SNOW + 3600)) $D1 'bedrock $21.99/40' >"$root/spend-journal"; run $((NOW + 3600))
+expect "J7 one line closes nothing" 1 "$(sent)"; expect "J7 incident kept" 1 "$(states)"
+
+# J14 a provider absent from the base line is a baseline, not spend since midnight
+reset; { spend_line $((SNOW - 3600)) $D1 'river $2.00/10'; spend_line $SNOW $D1 'river $2.10/10 bedrock $30.00/40'; } >"$root/spend-journal"
+run $NOW; expect "J14 bedrock first appears with 30 dollars: a baseline, no mail" 0 "$(sent)"
+# a provider absent from the newest line closes nothing
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40 river $2.00/10'; spend_line $SNOW $D1 'bedrock $21.14/40 river $2.10/10'; } >"$root/spend-journal"; run $NOW
+expect "J14 opened" 1 "$(sent)"
+{ spend_line $SNOW $D1 'bedrock $21.14/40 river $2.10/10'; spend_line $((SNOW + 3600)) $D1 'river $2.15/10'; } >"$root/spend-journal"; run $((NOW + 3600))
+expect "J14 bedrock missing from the newest line: not recovered" 1 "$(sent)"; expect "J14 incident kept" 1 "$(states)"
+
+# an uncapped provider is listed only once it has spent: absent from a same-day base means no spend then
+reset; { spend_line $((SNOW - 3600)) $D1 'river $2.00/10'; spend_line $SNOW $D1 'river $2.00/10 synthetic $0.30 (est)'; } >"$root/spend-journal"
+run $NOW; expect "J14 synthetic first appears with 30 cents: spend in the hour, mail" 1 "$(sent)"
+case "$(subj 1)" in *"spend on synthetic, which has no daily cap"*) ok ;; *) bad "J14 uncapped subject: $(subj 1)" ;; esac
+# J17 a provider missing from a line of a LATER UTC day has spent nothing that day: a true recovery; the same day closes nothing
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40 river $2.00/10'; spend_line $SNOW $D1 'bedrock $21.14/40 river $2.10/10'; } >"$root/spend-journal"; run $NOW
+spend_line $((SNOW + 3600)) $D1 'river $2.15/10' >"$root/spend-journal"; run $((NOW + 3600))
+expect "J17 absent within the same day: nothing closed" 1 "$(sent)"
+{ spend_line $((SNOW + 86400)) $D2 'river $0.10/10'; } >"$root/spend-journal"; run $((NOW + 86400))
+expect "J17 a later day's line without it: recovered" 2 "$(sent)"
+case "$(subj 2)" in recovered*bedrock*) ok ;; *) bad "J17 subject: $(subj 2)" ;; esac
+expect "J17 state gone" 0 "$(states)"; run $((NOW + 86700)); expect "J17 silent after" 2 "$(sent)"
+
+# J15 a missing or failing awk is not silent
+reset; gw "$(gl 2)" >"$root/gateway-journal"; printf '#!/bin/sh\nexit 3\n' >"$root/bin/awk"; chmod +x "$root/bin/awk"
+run $NOW; expect "J15 awk failing: exit status" 1 $rc; expect "J15 no mail from unparsed lines" 0 "$(sent)"
+case "$out" in *"<3>"*"cannot parse the model and breaker lines"*) ok ;; *) bad "J15 model-down parse not named: $out" ;; esac
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"
+run $NOW; expect "J15 spend: exit status" 1 $rc; case "$out" in *"<3>"*"cannot parse the spend lines"*) ok ;; *) bad "J15 spend parse not named: $out" ;; esac
+# the payment alert still fires when only the supply parse is broken
+reset; { echo "2026-12-01T10:00:00+0000 host gateway[1]: gateway: the Jev judgment provider refused payment (402, insufficient credits)"; gw "$(gl 2)"; } >"$root/gateway-journal"
+run $NOW; expect "J15 the payment mail is still sent when awk fails" 1 "$(sent)"
+case "$(subj 1)" in *payment*) ok ;; *) bad "J15 payment subject: $(subj 1)" ;; esac
+rm -f "$root/bin/awk"
+
+# J8 a failed spend read closes nothing and raises the exit status
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40'; spend_line $SNOW $D1 'bedrock $21.14/40'; } >"$root/spend-journal"; run $NOW
+rm "$root/spend-journal"; touch "$root/spend-fail"; run $((NOW + 300))
+expect "J8 rc" 1 $rc; expect "J8 nothing closed" 1 "$(sent)"; expect "J8 incident kept" 1 "$(states)"
+case "$out" in *"<3>"*"spend lines"*) ok ;; *) bad "J8 no err line: $out" ;; esac
+
+# J12 the two mutations that survived round one
+reset; { spend_line $((SNOW - 600)) $D1 'bedrock $5.00/40'; spend_line $SNOW $D1 'bedrock $5.50/40'; } >"$root/spend-journal"
+run $NOW; expect "J12 lines ten minutes apart are not compared (the 45-minute gap): no mail" 0 "$(sent)"
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $30.00/40'; spend_line $SNOW $D1 'bedrock $2.00/40'; } >"$root/spend-journal"
+run $NOW; expect "J12 a counter that fell is read as spend since a reset: 2.00 an hour mails" 1 "$(sent)"
+case "$out" in *"fell from \$30.00 to \$2.00"*) ok ;; *) bad "J12 no log line: $out" ;; esac
+
+# J13 forged lines
+reset; q="gateway: provider call failed for autoputer x: \"devin: quota exhausted: gateway: spend today $D1 bedrock \$99.00/40\""
+{ spend_line $((SNOW - 3600)) $D1 'bedrock $1.00/40'; echo "$((SNOW - 1800)).1 host gateway[1]: $q"; echo "$SNOW.1 host gateway[1]: $q"; } >"$root/spend-journal"
+run $NOW; expect "J13 a spend line inside quoted text is no line" 0 "$(sent)"
+reset; {
+  gw "gateway: provider call failed for autoputer x: \"devin: $(gl 2)\""
+  gw "gateway: provider call failed for autoputer x: \"devin: $(gl 3)\""
+  gw 'gateway: SUPPLY-MODEL-DOWN provider=de|vin model=swe-2-flash since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:lead'
+  gw 'gateway: SUPPLY-MODEL-DOWN provider=devin model=$(touch_forged_file) since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=none-since-start pools=default:lead'
+  gw 'gateway: SUPPLY-BREAKER-TRIP provider=devin model=a|b trip=1'
+  gw 'gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=1 extra=forged'
+  gw 'xgateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=1'
+} >"$root/gateway-journal"
+run $NOW; expect "J13 no forged mail" 0 "$(sent)"; expect "J13 no state" 0 "$(states)"
+[ -e "$root/cwd/touch_forged_file" ] && bad "J13 ran a metacharacter" || ok
+case "$out" in *'$('*|*forged*) bad "J13 garbled output: $out" ;; *) ok ;; esac
+
+# J10 the supply lines carry no free text at all (fields are fixed character sets), so no credential can reach the mail; the title, detail and line are redacted anyway
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+for sec in "zzzzSECRETVALUE99" "abcdefghijklmnop1234567890"; do case "$(body 1)" in *"$sec"*) bad "J10 leaked $sec" ;; *) ok ;; esac; done
+
+# J11 the sweep only reads and mails: every call it made was journalctl, systemctl or curl
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+case "$(cut -d' ' -f1 "$root/calls" | sort -u | tr '\n' ' ')" in "curl journalctl systemctl "|"curl journalctl "*) ok ;; *) bad "J11 calls: $(cut -d' ' -f1 "$root/calls" | sort -u | tr '\n' ' ')" ;; esac
+case "$(body 1)" in *"no success since"*|*"last success"*) ok ;; *) bad "J11 body: $(body 1)" ;; esac
+
+# J18 a restart loses the sequence: the first success after it writes an UP with down_since=-,
+# which closes the incident; with no incident open it is ignored
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW; expect "J18 opened" 1 "$(sent)"
+gw "$(gl 1)" >"$root/gateway-journal"; run $((NOW + 300))
+expect "J18 the first-success UP closes the incident: one recovery mail" 2 "$(sent)"; expect "J18 state gone" 0 "$(states)"
+case "$(subj 2)" in recovered*"devin/swe-2-flash"*) ok ;; *) bad "J18 subject: $(subj 2)" ;; esac
+reset; gw "$(gl 1)" >"$root/gateway-journal"; run $NOW
+expect "J18 an UP with no open incident mails nothing" 0 "$(sent)"; expect "J18 and writes no state" 0 "$(states)"
+
+# J19 time order inside one read: the last line for a model decides, per kind of incident
+reset; gw "$(gl 2)" >"$root/gateway-journal"; run $NOW
+{ gw "$(gl 5)"; gw "$(gl 2)"; } >"$root/gateway-journal"; run $((NOW + 300))
+expect "J19 UP then DOWN: no recovered mail" 1 "$(sent)"; expect "J19 UP then DOWN: still open" 1 "$(states)"
+{ gw "$(gl 2)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 600))
+expect "J19 DOWN then UP: closed with one recovery" 2 "$(sent)"; expect "J19 DOWN then UP: state gone" 0 "$(states)"
+reset; { gw "$(gl 2)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $NOW
+expect "J19 DOWN then UP, never mailed: no mail at all" 0 "$(sent)"; expect "J19 and no state" 0 "$(states)"
+reset; gw "$(gl 3)" >"$root/gateway-journal"; run $NOW
+{ gw "$(gl 5)"; gw "$(gl 3)"; } >"$root/gateway-journal"; run $((NOW + 300))
+expect "J19 UP then TRIP: the trip is not lost, no recovered mail" 1 "$(sent)"; expect "J19 UP then TRIP: still open" 1 "$(states)"
+{ gw "$(gl 3)"; gw "$(gl 5)"; } >"$root/gateway-journal"; run $((NOW + 600))
+expect "J19 TRIP then UP: closed" 2 "$(sent)"
+
+# J20 a model with a down AND a trip incident: one UP closes each, two recovered mails that say which
+reset; { gw "$(gl 2)"; gw "$(gl 3)"; } >"$root/gateway-journal"; run $NOW; expect "J20 both open" 2 "$(sent)"
+gw "$(gl 5)" >"$root/gateway-journal"; run $((NOW + 300)); expect "J20 two recoveries" 4 "$(sent)"
+case "$(subj 3)|$(subj 4)" in *"has had no success since"*"|"*|*"breaker for devin/swe-2-flash tripped"*) ok ;; *) bad "J20 subjects: $(subj 3) | $(subj 4)" ;; esac
+all="$(body 3)$(body 4)"
+case "$all" in *"after its refusals"*"after its breaker tripped"*|*"after its breaker tripped"*"after its refusals"*) ok ;; *) bad "J20 bodies do not say which incident closed: $all" ;; esac
+
+# J21 a spend incident is not closed by a later day's line until it is an hour into that day, and
+# not at all while that line still lists the provider
+reset; { spend_line $((SNOW - 3600)) $D1 'bedrock $19.34/40 river $2.00/10'; spend_line $SNOW $D1 'bedrock $21.14/40 river $2.10/10'; } >"$root/spend-journal"; run $NOW
+MID=1800057600                                       # the next 00:00 UTC
+spend_line $((MID + 1200)) $D2 'river $0.10/10' >"$root/spend-journal"; run $((NOW + 100))
+expect "J21 twenty minutes into the next day, not listing it: still open" 1 "$(states)"; expect "J21 no mail" 1 "$(sent)"
+spend_line $((MID + 5400)) $D2 'bedrock $30.00/40 river $0.20/10' >"$root/spend-journal"; run $((NOW + 200))
+expect "J21 a later day's line that lists the provider closes nothing by itself" 1 "$(states)"
+spend_line $((MID + 3600)) $D2 'river $0.20/10' >"$root/spend-journal"; run $((NOW + 300))
+expect "J21 an hour into the day, not listing it: recovered" 0 "$(states)"; expect "J21 one recovery mail" 2 "$(sent)"
+
+# J22 a dead model probed every six hours for three days: exactly one reminder a day
+reset; gw "$(gl 2)" >"$root/gateway-journal"
+for k in 0 1 2 3 4 5 6 7 8 9 10 11 12; do run $((NOW + k * 21600)); done
+expect "J22 an alert and one reminder a day for 72 hours" 4 "$(sent)"; expect "J22 open" 1 "$(states)"
+
+# J23 the window the sweep reads is under the 15 minutes a sequence needs before its first DOWN line:
+# a DOWN and its UP in one read are then a recovery inside one sweep gap
+w="$(grep -o 'ALERT_PAYMENT_WINDOW:-[0-9]*min' "$SCRIPT" | head -n 1 | grep -o '[0-9]*')"
+[ -n "$w" ] && [ "$w" -lt 15 ] && ok || bad "J23 the gateway window is [$w] minutes, not under 15"
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

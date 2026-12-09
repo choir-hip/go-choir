@@ -243,7 +243,7 @@ func (h *Handler) HandleModels(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) authorizeOpenAICompatibleRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	computerID, err := h.authenticateAutoputer(r)
 	if err != nil {
-		log.Printf("gateway: openai-compatible authentication denied: %v", err)
+		log.Printf("gateway: openai-compatible authentication denied: %s", logText(err.Error()))
 		status, retry, message := authFailure(err)
 		if retry != "" {
 			w.Header().Set("Retry-After", retry)

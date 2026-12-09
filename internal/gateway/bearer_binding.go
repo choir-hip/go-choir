@@ -212,7 +212,7 @@ func (h *Handler) checkBearerBinding(computerID string, r *http.Request) error {
 		return nil
 	case PeerBound:
 		h.binding.bound.Add(1)
-		log.Printf("gateway: bearer binding %s: %s pinned to %s on first use", mode, computerID, peer)
+		log.Printf("gateway: bearer binding %s: %s pinned to %s on first use", mode, logModelField(computerID), logModelField(peer))
 		return nil
 	case PeerUnpinned:
 		if mode == BindingStrict {
