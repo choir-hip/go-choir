@@ -378,6 +378,14 @@ check("P6 a minimal configuration gets the same feeds unit (whole serviceConfig,
 mr = ev(head, minimal('(mk { choirPodcastWorker.apiKeyFile = "/etc/choir/key"; choirPodcastWorker.dnsAddresses = [ "10.1.2.3/32" "fe80::1" ]; }).config.choirPodcastWorker.fenceRules'))
 check("S6 a listed resolver is accepted for port 53 only, ahead of the first reject, and a loopback one needs it",
       mr.index('ip daddr 10.1.2.3/32 meta l4proto { tcp, udp } th dport 53 accept') < mr.index("reject") and 'ip6 daddr fe80::1 meta l4proto { tcp, udp } th dport 53 accept' in mr, mr)
+# S6e: an empty own-address port list must render no empty nft set (`tcp dport {  }` is a syntax error,
+# the fence then never loads and feeds never starts: the service VM's defect of 2026-12-09)
+EMPTY = ev(head, minimal('(mk { choirPodcastWorker.apiKeyFile = "/etc/choir/key"; choirPodcastWorker.ownAddressTcpPorts = [ ]; }).config.choirPodcastWorker.fenceRules'))
+MULTI = ev(head, minimal('(mk { choirPodcastWorker.apiKeyFile = "/etc/choir/key"; choirPodcastWorker.ownAddressTcpPorts = [ 443 8443 ]; }).config.choirPodcastWorker.fenceRules'))
+check("S6e no rendered fence (default, empty, two ports, with and without resolvers) has an empty set", all(re.search(r"\{\s*\}", t) is None for t in (U["rules"], EMPTY, MULTI, mr)), (EMPTY, MULTI))
+check("S6e an empty own-address port list renders no lo accept line and keeps every other rule in order",
+      'oifname "lo" tcp dport' not in EMPTY and EMPTY.index('oifname "lo" reject') < EMPTY.index("tcp dport { 80, 443 } accept") < EMPTY.index("th dport 53 accept") < EMPTY.rindex("reject"), EMPTY)
+check("S6e two own-address ports render one set", 'oifname "lo" tcp dport { 443, 8443 } accept' in MULTI, MULTI)
 rows = ev(head, minimal('map (x: x.message) (builtins.filter (x: !x.assertion) (mk { choirPodcastWorker.apiKeyFile = "/k"; networking.nftables.enable = true; }).config.assertions)'))
 check("S6 a host whose nftables manager is on is refused, by our assertion only", len(rows) == 1 and "nftables manager" in rows[0], rows)
 ASSERT = 'map (x: x.message) (builtins.filter (x: !x.assertion) (mk { choirPodcastWorker.apiKeyFile = "KEY"; }).config.assertions)'

@@ -476,6 +476,7 @@ in {
   mounts = map (m: { inherit (m) what where type options; }) c.systemd.mounts;
   nameservers = c.networking.nameservers; resolved = c.services.resolved.enable;
   nftables = c.networking.nftables.enable;
+  fence = c.choirPodcastWorker.fenceRules; ports = c.choirPodcastWorker.ownAddressTcpPorts;
   workload = c.choirService.workloadUnit; secrets = c.choirService.secrets;
   threads = c.choirPodcastWorker.threads; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
   uids = map (n: c.users.users.${n}.uid) [ "go-choir-podcast-worker" "go-choir-podcast-decode" "go-choir-podcast-models" ];
@@ -489,6 +490,7 @@ check("W3-4 the feeds unit loads the key from /run/choir-secrets and the decode 
 check("W3-4 every assertion of the guest holds and there is no nftables manager", wc["failed"] == [] and wc["nftables"] is False, wc["failed"])
 vl = [m for m in wc["mounts"] if m["where"] == "/var/lib"]
 check("W3-4 /var/lib is the bind mount of /mnt/persistent/var-lib", len(vl) == 1 and vl[0]["what"] == "/mnt/persistent/var-lib" and vl[0]["options"] == "bind", wc["mounts"])
+check("W3-4 the image has no own-address port and its fence has no empty set (an empty `tcp dport {  }` fails to load and feeds never starts)", wc["ports"] == [] and re.search(r"\{\s*\}", wc["fence"]) is None and 'oifname "lo" reject' in wc["fence"], (wc["ports"], wc["fence"]))
 check("W3-4 the secrets drive is mounted for the key's name and the health responder is given it", any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in wc["mounts"]) and wc["secrets"] == ["podcast-api-key"] and wc["health"].get("CHOIR_SERVICE_SECRETS") == "podcast-api-key", (wc["mounts"], wc["health"]))
 check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2 and wc["resolved"] is False, wc["nameservers"])
 check("W3-4 the workload is the decode unit; two threads, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["threads"], wc["spool"], wc["floor"]) == (2, 4, 1), wc)
