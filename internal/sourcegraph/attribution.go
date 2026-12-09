@@ -50,15 +50,6 @@ const (
 // the guest supplied.
 const AttributionBasis = "host_computed_from_guest_address"
 
-// AttributionRollbackSQL are the statements a person runs to remove every row
-// the writer wrote (after a revert, if the rows are unwanted). They touch only
-// the two edge kinds and the two object kinds, for every owner. Nothing a
-// capture needs is in them.
-var AttributionRollbackSQL = []string{
-	`DELETE FROM og_edges WHERE kind IN ('relayed_by','published_by')`,
-	`DELETE FROM og_objects WHERE object_kind IN ('choir.attribution','choir.attribution_node')`,
-}
-
 // CountNotAttributedSQL is the read-only count of an owner's captures with no
 // resolution (the argument is the owner id): the honest count of "no attribution
 // yet", which includes every capture written before the writer and every

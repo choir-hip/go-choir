@@ -454,7 +454,7 @@ func TestRollbackStatementsRemoveOnlyAttributionRows(t *testing.T) {
 	}
 	totalObjects := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects`)
 	totalEdges := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges`)
-	for _, stmt := range sourcegraph.AttributionRollbackSQL {
+	for _, stmt := range AttributionRollbackSQL {
 		if _, err := svc.store.corpus().ExecContext(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
