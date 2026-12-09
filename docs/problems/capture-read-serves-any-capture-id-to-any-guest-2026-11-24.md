@@ -29,3 +29,10 @@ story would be readable by id). Not measured.
 corpusd's `/captures/texts` reads under the scope and eligibility of every
 corpus list. The older route is unchanged here; narrowing it changes
 `choir.ReadCapture` for every desk and is the owner's call.
+
+**Superseded in part, 2026-12-09.** For owner-private captures the by-id read
+now answers 404 to every caller but the host and guests of the capture's owner
+([guest-capture-read-scope-2026-12-09](guest-capture-read-scope-2026-12-09.md));
+that closes the "Remaining error" above for them. Still open, and still the
+owner's call: a tombstoned or superseded capture is served by id, and a world
+capture is read by any bound guest by design.
