@@ -478,7 +478,7 @@ in {
   nftables = c.networking.nftables.enable;
   fence = c.choirPodcastWorker.fenceRules; ports = c.choirPodcastWorker.ownAddressTcpPorts;
   workload = c.choirService.workloadUnit; secrets = c.choirService.secrets;
-  threads = c.choirPodcastWorker.threads; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
+  jobs = c.choirPodcastWorker.jobs; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
   uids = map (n: c.users.users.${n}.uid) [ "go-choir-podcast-worker" "go-choir-podcast-decode" "go-choir-podcast-models" ];
   sourceDirs = c.system.build.podcastWorkerSourceDirs;
   health = c.systemd.services.choir-service-health.environment;
@@ -493,7 +493,7 @@ check("W3-4 /var/lib is the bind mount of /mnt/persistent/var-lib", len(vl) == 1
 check("W3-4 the image has no own-address port and its fence has no empty set (an empty `tcp dport {  }` fails to load and feeds never starts)", wc["ports"] == [] and re.search(r"\{\s*\}", wc["fence"]) is None and 'oifname "lo" reject' in wc["fence"], (wc["ports"], wc["fence"]))
 check("W3-4 the secrets drive is mounted for the key's name and the health responder is given it", any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in wc["mounts"]) and wc["secrets"] == ["podcast-api-key"] and wc["health"].get("CHOIR_SERVICE_SECRETS") == "podcast-api-key", (wc["mounts"], wc["health"]))
 check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2 and wc["resolved"] is False, wc["nameservers"])
-check("W3-4 the workload is the decode unit; two threads, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["threads"], wc["spool"], wc["floor"]) == (2, 4, 1), wc)
+check("W3-4 the workload is the decode unit; three tstt jobs, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["jobs"], wc["spool"], wc["floor"]) == (3, 4, 1), wc)
 check("W3-4 the module's users have fixed ids", all(isinstance(u, int) for u in wc["uids"]) and len(set(wc["uids"])) == 3, wc["uids"])
 check("W3-4 the package set carries the listed source directories (that the narrow source is used is W3-1's control)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
 
