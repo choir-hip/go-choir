@@ -1912,9 +1912,10 @@ in
   # Gap, named: go-choir-host-disk-alarm only writes journal lines and does not
   # mail. Rollback: remove these two services and the timer.
   systemd.services.go-choir-host-alerts = {
-    description = "go-choir host alerts sweep (failed units, provider payment refusal; mails the owner)";
+    description = "go-choir host alerts sweep (failed units, provider payment refusal, model supply; mails the owner)";
     after = [ "go-choir-maild.service" ];
-    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.jq pkgs.curl pkgs.systemd pkgs.util-linux ];
+    # gawk: the model supply spend read (scripts/node-b-host-alerts, step 2b)
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.jq pkgs.curl pkgs.systemd pkgs.util-linux ];
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
       TimeoutStartSec = "3min";

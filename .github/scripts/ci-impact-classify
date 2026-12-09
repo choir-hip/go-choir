@@ -155,7 +155,7 @@ else
     esac
 
     case "$path" in
-      cmd/*|internal/*|configs/*|mobile/AutoradioLab/app.json|scripts/*.go|skills/*.go|skills/*/go.mod|skills/*/go.sum|go.mod|go.sum|scripts/go-test-*)
+      cmd/*|internal/*|configs/*|mobile/AutoradioLab/app.json|scripts/*.go|skills/*.go|skills/*/go.mod|skills/*/go.sum|go.mod|go.sum|scripts/go-test-*|scripts/node-b-host-alerts|scripts/testdata/gateway-supply-lines.golden)
         mark go "$path -> Go verification"
         ;;
     esac

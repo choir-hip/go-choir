@@ -677,7 +677,7 @@ func (h *Handler) HandleSourceAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	computerID, err := h.authenticateAutoputer(r)
 	if err != nil {
-		log.Printf("gateway: source-api authentication denied: %v", err)
+		log.Printf("gateway: source-api authentication denied: %s", logText(err.Error()))
 		writeAuthFailure(w, err)
 		return
 	}

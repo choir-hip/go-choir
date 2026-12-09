@@ -664,7 +664,7 @@ func (h *Handler) HandleAnthropicRelay(w http.ResponseWriter, r *http.Request) {
 	// writes identity state, whatever it answers (problem record, finding 12).
 	vmID, computerID, err := h.relayCaller(r)
 	if err != nil {
-		log.Printf("gateway: anthropic relay authentication denied: %v", err)
+		log.Printf("gateway: anthropic relay authentication denied: %s", logText(err.Error()))
 		relayAuthFailure(w, err)
 		return
 	}
