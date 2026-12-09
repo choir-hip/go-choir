@@ -205,6 +205,9 @@ FAKE
 cat >"$fakebin/psql" <<FAKE
 #!/usr/bin/env bash
 echo "psql \$*" >>"$calls"
+# libpq looks the password up by database name; the pgpass line says "replication", and psql (unlike pg_basebackup) does not
+# set it: a conninfo without dbname=replication would not match the passfile (it asks for a password instead).
+case "\$*" in *dbname=replication*) ;; *) echo "psql: fe_sendauth: no password supplied (the passfile does not match: no dbname=replication)" >&2; exit 2 ;; esac
 case "\$*" in
   *"SHOW in_hot_standby"*) echo "\${F_HOT_STANDBY:-off}" ;;
   *"SHOW max_slot_wal_keep_size"*) echo "\${F_SLOTBOUND:-32GB}" ;;

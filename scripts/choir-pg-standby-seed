@@ -46,7 +46,7 @@ systemctl restart "$pgpass_unit" || die "$pgpass_unit failed: copy the primary's
 [ -s "$pgpass" ] || die "$pgpass is missing or empty after $pgpass_unit ran: copy the primary's replication password file (/var/lib/go-choir/secrets/pg-replication-password) here, mode 0600"
 # Home, over the replication connection (the password from the pgpass file): is it a primary, does it hold a slot of this name
 # already, and how much WAL may a slot retain there.
-rq() { env PGPASSFILE="$pgpass" $runas psql -X -At -d "host=$host port=5432 user=replicator replication=true connect_timeout=10" -c "$1"; }
+rq() { env PGPASSFILE="$pgpass" $runas psql -X -At -d "host=$host port=5432 dbname=replication user=replicator replication=true connect_timeout=10" -c "$1"; }
 rec="$(rq 'SHOW in_hot_standby')" || die "cannot ask home ($host) over the replication connection (tunnel up? replicator password right?)"
 [ "$rec" = off ] || die "refusing: home answered '$rec' to in_hot_standby: the remote is in recovery, not a primary"
 existing="$(rq "READ_REPLICATION_SLOT $slot")" || die "cannot read the slots of home over the replication connection"
