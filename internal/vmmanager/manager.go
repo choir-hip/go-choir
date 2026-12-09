@@ -293,6 +293,10 @@ type ManagerConfig struct {
 	FirecrackerBinPath string
 	// MkfsExt4Path formats the tiny per-realization appender credential disk.
 	MkfsExt4Path string
+	// DebugfsPath is e2fsprogs' debugfs (VM_DEBUGFS_BIN): the secrets disk's root
+	// directory mode is set and checked with it (service_secrets.go). Empty means
+	// "debugfs" on PATH or the NixOS system path.
+	DebugfsPath string
 
 	// KernelImagePath is the default kernel image for all VMs.
 	KernelImagePath string
@@ -612,6 +616,9 @@ type Manager struct {
 	// serviceSecretsOwnerUID is the uid a service secret and its directory must
 	// belong to: 0 (root). A field only so a test, which is not root, can name itself.
 	serviceSecretsOwnerUID int
+	// secretsDownWait is how long a removal waits for a dying process of the
+	// service to be gone before it leaves the disk (the next boot rebuilds it).
+	secretsDownWait time.Duration
 	// launchedVMMs is the VMM build each VM last launched with, mirrored in
 	// its state dir (vmm_next.go).
 	launchedMu   sync.Mutex
