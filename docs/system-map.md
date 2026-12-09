@@ -55,7 +55,8 @@ not released [6][CH].
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the
   Autopaper object graph and platform store), maild (:8087), checkpointd (a
-  timer, not a daemon), PostgreSQL 17 with databases `control` and `graph`
+  timer, not a daemon), PostgreSQL 17 with databases `control`, `graph` and (from BV2, built
+  not deployed) `jobs`, the builder job queue that only corpusd reads
   [1][3][7].
 - A computer is a Firecracker microVM plus its own data image holding
   `state.db` (SQLite). Its identity (`computer-<hex>`) is stable; the VM is

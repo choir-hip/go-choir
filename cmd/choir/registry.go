@@ -123,6 +123,9 @@ type command struct {
 	lead        func(result any) string                    // MCP: a text block before the JSON
 	mcpOut      func(result any, x *call) mcpToolResult    // MCP result override (image blocks)
 	legacy      func(args []string, stdout, stderr io.Writer) int
+	// afterDash: every argument after a bare -- is positional, dashes and all
+	// (the argv of a job), instead of being parsed as flags again.
+	afterDash bool
 }
 
 func (cmd *command) name() string { return strings.Join(cmd.path, " ") }
@@ -382,6 +385,21 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 // (so the text may contain dashes); every other command accepts flags
 // before and after its positional arguments.
 func (cmd *command) cliParse(fs *flag.FlagSet, args []string) ([]string, error) {
+	if cmd.afterDash {
+		for i, a := range args {
+			if a == "--" {
+				head, err := cmd.cliParseFlags(fs, args[:i])
+				if err != nil {
+					return nil, err
+				}
+				return append(head, args[i+1:]...), nil
+			}
+		}
+	}
+	return cmd.cliParseFlags(fs, args)
+}
+
+func (cmd *command) cliParseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	interleaved := true
 	for _, p := range cmd.params {
 		if p.pos == posJoin {

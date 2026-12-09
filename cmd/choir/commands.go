@@ -908,6 +908,7 @@ func buildRegistry() []*command {
 	}
 	cmds = append(cmds, packageCommands()...)
 	cmds = append(cmds, policyCommands()...)
+	cmds = append(cmds, serviceJobCommands()...)
 	return append(cmds, paperCommands()...)
 }
 
