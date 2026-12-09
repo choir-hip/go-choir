@@ -279,10 +279,10 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		matchDirty = true
 		stats.stored++
 		stats.audio += res.Seconds
-		mu.Unlock()
 		if cfg.Stored != nil {
-			cfg.Stored(next, res)
+			cfg.Stored(next, res) // under mu: the callback is called one at a time, as it always was
 		}
+		mu.Unlock()
 		cfg.Logf("podcast-worker: episode %s (%s): %d segments, %.0f s of audio in %.0f s", next.EpisodeID, next.Show, len(res.Segments), res.Seconds, cfg.Now().Sub(started).Seconds())
 	}
 	done := make(chan struct{}, 1)
