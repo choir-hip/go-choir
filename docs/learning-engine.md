@@ -6,6 +6,12 @@ The theory of how a Choir computer learns, and the one current home for it.
 Written 2026-11-14 from the owner's statements of 2026-11-13 and 2026-11-14
 (section 12) and a read of the code and docs at `origin/main` 5af04baad.
 
+Sections 8 and 9 were rewritten on 2026-12-09 from a read of the code at
+`4a08761de`, each line re-read in code or marked as not re-read, and
+sections 14 to 17 were added from
+the owner's words of 2026-12-08 (station G7 of
+[the graph mission](definitions/choir-learning-trust-2026-12-08.md)).
+
 **Authority.** This page is the theory. The as-built reference is
 [precommitment-records-practice-2026-11-08.md](precommitment-records-practice-2026-11-08.md).
 Architecture stays normative in [choir-doctrine.md](choir-doctrine.md). This
@@ -24,7 +30,7 @@ section 9 says which is the plan and which is the fact.
 |---|---|---|
 | **Forecast** | Before acting, say what you expect, with a probability. | precommitment record; `Precommit`, `Cast` with `p_success` |
 | **Outcome** | Someone else says what happened. | settlement, resolve, score |
-| **Lesson** | Write down the most general thing learned, where the next actor and whoever it is about can read it. | not built (section 9) |
+| **Lesson** | Write down the most general thing learned, where the next actor and whoever it is about can read it. | built for Autoradio's notebook only (section 9) |
 | **Trust** | Be given more, or less, ahead of the next outcome. | ceiling, lease, act gate, breaker |
 
 The strokes run in that order and a skipped stroke means the engine does not
@@ -138,8 +144,9 @@ fourth stroke back to the first.
 
 ## 5. Lessons
 
-The lesson stroke is the one the system lacks, and the measured evidence says
-it is where the gain is (section 9.2).
+The lesson stroke is the one the system lacks outside Autoradio's notebook
+(section 9.1), and the measured evidence says it is where the gain is
+(section 9.2).
 
 - **The student writes it.** The actor writes the lesson at the outcome, in
   its own words. The teacher marks; it does not dictate the takeaway. No text
@@ -198,58 +205,200 @@ identity labels: "you said 0.8 on these and 5 of 9 held", not "over-confident".
 
 ## 8. Where it is built, in order
 
-Fastest and best teacher first.
+Fastest and best teacher first. Read in code on 2026-12-09 at `4a08761de`.
+Each line says whether it is built, partly built, planned or theory. Planned
+work is named by its station (G1 to G10) in
+[the graph mission](definitions/choir-learning-trust-2026-12-08.md). At that
+commit the mission lists every station except G7 (this page) as pending, so
+nothing marked planned below is built.
 
 1. **Autoradio.** The DJ forecasts each segment. The listener's act settles
-   it. Lessons will go in a notebook the listener can read and edit; on
-   2026-11-18 only the forecast is built, and nothing settles one or writes a
-   lesson yet
-   ([goal](definitions/choir-autoradio-learning-loop-2026-11-18.md)). See
-   [design/autoradio-learning-engine-2026-11-14.md](design/autoradio-learning-engine-2026-11-14.md).
+   it. Forecast, outcome and lesson run in code. Trust does not
+   ([goal](definitions/choir-autoradio-learning-loop-2026-11-18.md);
+   [design](design/autoradio-learning-engine-2026-11-14.md)).
+   - *Forecast, built.* Each content segment carries one `p_heard` and a
+     `caused_by` (`internal/agentcore/api_autoradio_programme.go:964`, checked
+     at `api_autoradio_programme_lines.go:261-272`). A podcast clip carries no
+     forecast.
+   - *Outcome, built.* Only the listener's end-of-segment act settles, once,
+     by rule (`api_autoradio_settle.go:92-110`). An ending that a desk op
+     caused writes a no-verdict notice and settles nothing. An entry the
+     phone placed itself has no forecast and settles nothing (`:101`). A
+     settled claim is never settled again, so a replayed skip stays as it was
+     (`:134-140`). Planned fix: G8.
+   - *Lesson, built.* The notebook. A new line cites at least two settled
+     forecasts (`api_autoradio_notebook.go:675`). The next call is shown
+     "heard h of m" for each line, read from the ledger (`:252-263`). The DJ
+     retires a line by an op that cites one settled forecast (`:707`).
+   - *Trust, not built.* Nothing in the radio path reads the trust view, and
+     no rule retires or promotes a line. The function that turns a
+     settlement into a take's outcome (`internal/calibration/autoradio_take.go:34`)
+     has no caller outside tests, so a publisher's record does not fill.
+     Planned: G8.
+   - *On the device, nothing is forecast.* The phone shows the desk's
+     forecast (`mobile/AutoradioLab/radio-model.ts:225-230`) and writes none.
+   - *Not measured.* Whether the lessons help is ledger claim C120, listed
+     open on 2026-11-19 (`docs/calibration/claude-ledger.md:403`); not
+     re-read for a later settlement.
 2. **Autopaper.** A source's dated claim is a forecast and the world settles
    it. For one reader, a story's importance is a forecast and that reader's
    listening settles it. The listener's edition is the junction between the
-   two. Not built: Autopaper reads the edition nowhere today.
+   two. This is theory. In code, the paper learns nothing about a source, an
+   entity, a story or its own front page:
+   - *No claim, no score.* The graph registers the edges `captured_from`,
+     `cites_capture`, `relies_on`, `mentions_entity` and `in_event`
+     (`internal/objectgraph/registry.go:289,361,370,374,378`). No node is a
+     claim and no edge says who said what. No code writes `relayed_by` or
+     `published_by`. The source table has no field that says a source is a
+     relay (`internal/sources/registry.json`, 253 sources: 179 rss, 73
+     telegram, 1 gdelt). Planned: G2, G3, G6.
+   - *A capture's outlet is the domain of its address.* A capture records the
+     feed it came through and the item's address (`internal/sources/types.go`,
+     `Item`); its outlet is the registrable domain of that address
+     (`internal/platform/capture_ready.go:128`). Nothing records "came
+     through X, said by Y".
+   - *The paper's importance is one model's opinion.* A host job asks a model
+     for a rating from 1 to 10 against a rubric
+     (`internal/frontimportance/scorer.go:626`); I found nothing that checks
+     it against what happens. A score row is kept for 14 days after its story
+     leaves the scored window (`:45`).
+   - *The front.* Order is importance times a depth factor times a decay with
+     a 24-hour half-life (`internal/frontrank/rank.go:177-190`). The
+     canonical first page's renders are recorded
+     (`internal/platform/front_render_record.go:163`), so its history could be
+     scored. Nothing scores it. Planned: G4.
+   - *No reader signal reaches the paper.* I found no code in
+     `internal/platform` that reads a listener's edition or a listening act.
+     (`internal/frontrank` uses "edition" for the time of a digest, which is
+     another thing.) This matches decision GD5 of the mission, whose default
+     is that listening stays on the person's computer.
+   - *The root Texture is built and off by default*
+     (`internal/store/computer_setting.go:127,190`). It predicts nothing.
+     Planned: G5.
+   - *The edition is a topic file on the phone.* The edition text the phone
+     sends the DJ is hard-coded empty
+     (`mobile/AutoradioLab/radio-bridge.ts:195`), and the server's own
+     notebook wins over any edition the phone sent
+     (`api_autoradio_notebook.go:150-151`). Candidates are the paper's first
+     40 in the paper's weight order (`radio-writer.ts:13,41`). Stories the
+     phone places itself carry no forecast, so playing them teaches nothing
+     (`api_autoradio_settle.go:101`). Planned: G9.
 3. **Self-development.** A mission forecasts, CI and staging settle, the
-   lesson goes into the operating contract. The forecasts and outcomes exist;
-   the lesson stroke is done by hand.
+   lesson goes into the operating contract. The forecasts and their rule
+   settlements are built (section 9.1). The lesson stroke is done by hand.
+   Not re-read in code on this reading: CI and staging as teachers.
 
-## 9. The state on 2026-11-14
+What is planned, all pending at `4a08761de` unless the line says otherwise:
+
+| Station | What | Section here |
+|---|---|---|
+| G1 | an event or story has one identity however many computers saw it; today the event id hashes the computer id with the opening capture (`internal/agentcore/event_layer.go:296-299`) | 16 |
+| G2 | `relayed_by` and `published_by` edges on every new capture | 15 |
+| G3 | do-say for original publishers, settled by corroboration counted in host code | 14 |
+| G4 | the front page scored on the same table | 14 |
+| G5 | the graph's nowcast, and the paper's root stating forecasts | 16 |
+| G6 | claims and entity do-say, in shadow | 14, 15 |
+| G7 | this page, corrected (done by the change that wrote this section) | all |
+| G8 | the radio desk's trust stroke; the take outcome called; a replayed skip re-settles | 8, 9.1 |
+| G9 | every story the edition plays is a settled forecast | 8 |
+| G10 | every message kind passes the four checks or carries no number | 17 |
+
+## 9. The state on 2026-12-09
+
+Read in code on 2026-12-09 at `4a08761de`. A line with no file reference was
+not re-read in code on this reading and says so. Section 9.3 lists where this
+reading differs from the earlier page and from the audit of 2026-12-08
+([design/learning-paper-edition-radio-2026-12-08.md](design/learning-paper-edition-radio-2026-12-08.md)),
+which is evidence and not authority.
 
 ### 9.1 The strokes as built
 
-**Forecast.** Fourteen places write a forecast.
+**Forecast.** Nineteen places in code write a forecast: a record or a field
+that carries a probability stated before the outcome. That is my count under
+that definition, counted by writer. The earlier page said fourteen and the
+audit said 17; neither gave a list, so I could not reproduce either.
+
+The sites, numbered once each: (1) engineering's own rule claims; (2) their
+restatement; (3) management's round predictions on its Cast; (4) a
+desk-to-desk Cast's `p_success`; (5) a sub-call Cast, research included; (6)
+`Ask`; (7) `Escalate`; (8) `Feed`; (9) `Decline`; (10) a lease request; (11) a
+Cast's hypotheses; (12) a final research Report's `p_complete`; (13) a Texture
+write's `pSupported`; (14) a desk's own `choir.Precommit` with no rule; (15) a
+claim posted to `/api/precommit`; (16) the radio's `p_heard`; (17) the install
+review's seat prediction; (18) the prompt-bar route; (19) the disclosure
+gate's distribution. A site can be in two rows when its kinds settle
+differently. The Claude ledger (`docs/calibration/claude-ledger.md`) is a
+document where the forecaster settles; it is not code and is not counted.
 
 | State | Sites |
 |---|---|
-| Settled by an independent rule or a blind judge | engineering rule precommits (tests, freeze, paths, completes); desk-to-desk `Cast` `p_success`; research sub-calls; Texture write support |
-| Settled by the party itself (fails rule 1) | `verify_pass`, which management states and management's own Verify settles; Cast hypotheses, settled by the recipient's own Report; `/api/precommit` claims, where the caller may settle as `self`; the Claude ledger, where the forecaster settles |
-| Stated and never scored (no teacher) | `Ask` `p_success`; `Escalate`, `Feed`, `Decline`; lease-request `p_success`; the install-review prediction |
-| Waiting on a script nothing schedules | Cast hypotheses by `resolves_by`; research `p_complete` |
+| Settled by a host rule, the owner's act, or a blind judge that is not the party | (1) tests_pass, freeze_within, paths_confined and completes, by host rules from receipts the runtime holds (`engineering_precommit_rules.go`); (2) the same claims restated (`calibration_e1.go:401`), off by default (`computer_setting.go:194`); (3) all but `verify_pass`: `owner_approves` and `approval_minutes` by the owner's act, `freeze_minutes` and `approved_within_rounds` by host events, `judge_accepts` by where the operation stands after management's verdict, which the per-shot review can change (`engineering_round_predictions.go:83`, `rlm_reduce.go:2014-2029`); (4) by a blind model judge once the round closes (`desk_cast_judge.go:392`, `types/desk_cast_judge.go:60`); (5) by the same kind of judge (`subcall_record.go`, `subcall_judge.go`); (13) by the support judge, a model (`textureowner/texture_cell_author.go:404`, `support_judge.go:546`); (16) by the listener's act (section 8) |
+| Settled by the party itself (fails rule 1) | (3) `verify_pass`, which management states and management's own Verify settles (`rlm_reduce.go:2014-2029`; `types/commitment_rules.go:100-102` calls that Verify "the independent judgment"); (11) a Cast's hypotheses, settled by the recipient's own Report (`calibration_feedback.go:352-356`); (15) a claim, where the settler is the claimant unless another name is given (`calibration/records.go:375-388`) |
+| Stated and never scored (no settler found in code) | (6) `Ask`: a linked Report or Reply writes a mechanical resolve whose verdict is "answered", which is not a score (`store/lifecycle_commit_act.go:142-188`); (7) `Escalate`, (8) `Feed` and (9) `Decline` are directive records, and the mechanical resolve applies only to a precommit-kind target (`:160`); (10) a lease request (`lease/lease.go:308-345`; the lease package writes no resolve); (17) the seat prediction (`installreview/review.go:439-470`; `agentcore/package_reputation.go:131` says "none is written yet"); (18) the prompt-bar route (`agentcore/prompt_router.go:333`) and (19) the disclosure gate (`disclosure_gate.go:611`), each a precommit record made from a host model's answer, with no resolve writer found |
+| Waiting on a script nothing schedules | (11) a Cast's hypotheses, by an independent scorer, and (12) a final research Report's `p_complete`, a self-score by construction (`inbox_records.go:416-422`). Both settle only through `POST /api/calibration/settlements`. The only caller found is `scripts/icrl_calibration.py settle --write`; no timer, job or nix unit names it |
+| Settled by a resolver it names, how often not read | (14) (`rlm_reduce.go:1252-1260`, `:1551`) |
 
-The guard that should catch the second row reads a field with no writer.
+The guard that should catch self-settlement reads a field with no writer. It
+reads `SubjectRefs["outcome_emitter"]` and a `SelfFulfilling` hook
+(`internal/trust/extract.go:264-269`); nothing outside `internal/trust` sets
+either.
 
-**Outcome.** Trust reads accuracy only. The other two outcome questions
-(section 10) never emit because nothing produces their inputs.
+**Outcome.** The trust view reads three kinds of evidence, not accuracy only
+(section 9.1, Trust). The other two outcome questions (section 10) never
+emit: no code writes a record's `Consequences` or the `Materialized` and
+`Realized` inputs their extractors read (`internal/trust/extract.go:79,651,704`;
+no writer found in `internal`).
 
-**Lesson.** Absent. `CommitmentRevision` and `RetrievedByIDs` exist in
-`internal/types/commitment.go` with no writer and no reader. The engineer's
-prompt says `choir.Pack` shows how each claim settled; the capsule request
-carries no Pack, so it is always empty. Management states about half of each
-round's claims and is never shown how they settled. The calibration digest
-reaches engineering only and ends in an instruction.
+**Lesson.** Absent for desks. Present for Autoradio's notebook (section 8).
 
-**Trust.** Forecast evidence sets lease duration and feeds the act gate. The
-gate enforces only on third-party app desks.
+- `CommitmentRevision` and `RetrievedByIDs` exist in
+  `internal/types/commitment.go` (`:222-264`, `:336`) and nothing else
+  references them.
+- The acting pack is score-free by construction
+  (`internal/types/commitment_views.go:105`), so it carries no settled
+  outcome. The earlier page said the engineer's prompt tells it that
+  `choir.Pack` shows how each claim settled; I did not find that sentence in
+  code, so it is not confirmed.
+- The calibration digest is an aggregate and reaches only desks that hold the
+  perform-assignment grant, in the digest arm of a salted split
+  (`calibration_feedback.go:69-71,575-581`). It ends in an instruction:
+  "State your next probabilities with this record in mind."
+  (`internal/calibration/calibration.go:410`). Management, Texture and
+  research are not push desks, so the digest is not shown to them.
 
-**Hidden today (the rule 2 surface).** The 10% held-out sample, the control
-arm and its salt, management's round predictions (dropped from the engineer's
-view), and the owner-only trust and calibration routes. The visibility
-classes and hidden audits of the earlier design were never built.
+**Trust.** `GET /api/trust` derives a view from three inputs
+(`internal/agentcore/api_trust.go:111-127`, `act_gate.go:250-285`):
+
+- **E1, outcome:** desk Casts and sub-call Casts that a judge settled;
+- **E3, fidelity:** each breaker trip, as evidence about the desk;
+- **E6, owner:** each owner answer to a gated act, approve or reject.
+
+The view has extractors for four more classes (refusals, platform events,
+costs, and the peer and rule-claim branches). Nothing in `internal/agentcore`
+supplies them, so they are empty. Rule claims, radio forecasts, claims-API
+claims and every "never scored" site above never reach the view.
+
+The view sets lease duration and feeds the act gate, at most every 30 seconds
+(`internal/agentcore/leases.go:116-150`). The gate enforces only on installed
+app desks that are not first-party; a first-party or unknown desk is observed
+(`act_gate.go:87-96`). A publisher's record, as sentences with n, gates the
+install ceiling (`install_review.go:275-295`, `package_reputation.go`).
+
+**Hidden today (the rule 2 surface).**
+
+- The 10% held-out sample of observations (`calibration/calibration.go:143-145`).
+- The control arm and its salt: runs and Casts split by a salted hash
+  (`calibration.go:160-175`, `calibration_feedback.go:114`).
+- The owner-only trust and calibration routes (`api_trust.go`,
+  `internal/apihandler/routes.go:39,55-56`).
+- Not re-read in code: management's round predictions being dropped from the
+  engineer's view, and whether the visibility classes and hidden audits of
+  the earlier design were ever built.
 
 ### 9.2 What the evidence says
 
-From 341 settled claims across five test arms
+This is a measurement of 2026-11-04 from a document, not a reading of code,
+and it was not re-read. From 341 settled claims across five test arms
 ([design/calibration-wiring-permutations-2026-11-04.md](design/calibration-wiring-permutations-2026-11-04.md),
 section 0):
 
@@ -263,6 +412,39 @@ section 0):
 
 A number about the self can fix only the small term. Knowing which situations
 fail is the large term, and that is what a lesson about the task carries.
+
+### 9.3 Where this reading differs
+
+From the earlier page of 2026-11-14:
+
+- Forecast sites: 19 by my count, not fourteen. The earlier page's table
+  does not name the radio's `p_heard`, the prompt-bar route, the disclosure
+  gate, the restatement, or the round predictions other than `verify_pass`.
+- Trust reads accuracy only: changed. It also reads breaker trips and owner
+  answers to gated acts.
+- The radio's lesson stroke is built, and its outcome stroke runs.
+- The engineer's prompt and the empty `choir.Pack`: not confirmed.
+- "Management states about half of each round's claims": not re-read.
+
+From the audit of 2026-12-08:
+
+- 17 forecast sites: I count 19.
+- 21 message kinds: I could not rebuild that list; section 17 gives the one I
+  could read.
+- Importance rows "deleted after 14 days": they are kept for 14 days after
+  their story leaves the scored window (`scorer.go:43-45`).
+- 27 social accounts that often relay: not confirmed. The source table has
+  three types (rss, telegram, gdelt).
+- "Sent back six times" for the root Texture: not confirmed in code.
+- Line numbers: `frontrank/rank.go:216-290` is `:177-190`;
+  `notebook/notebook.go:270-287` is `agentcore/api_autoradio_notebook.go:252-263`;
+  `api_autoradio_settle.go:139-141` is `:134-140`. The other lines I checked
+  held (section 9.1 and evidence file).
+- Still true: Ask, Escalate, Feed, Decline, lease requests and the install
+  review are never scored; `verify_pass`, Cast hypotheses and the claims API
+  can settle by the party; the self-settlement guard reads a field with no
+  writer; the gate enforces only on installed app desks; a replayed skip stays
+  false; nothing calls the take outcome.
 
 ## 10. The outcome stroke has three questions
 
@@ -299,7 +481,7 @@ notebook, the pitch.
 and stays out of product language.
 
 **Not renamed on the wire.** The record kind `"precommit"` is in the desk
-protocol lock (14.0.0), there is a `choir precommit` command, and `precommit`
+protocol lock (20.0.0 on 2026-12-09, `internal/deskprotocol/version.go:6`), there is a `choir precommit` command, and `precommit`
 appears in 51 Go files. Those names stay until a protocol bump is wanted for
 another reason. Two words already have another meaning in the code and must
 not be changed by search and replace: "forecast" is also a hypothesis kind for
@@ -348,8 +530,9 @@ makes the plurality argument in the repo.
    frame log are the only defence.
 3. **Who is "someone else"?** Two judges from one model family share blind
    spots.
-4. **The home of a lesson.** No kind, no custodian and no reader exists yet.
-   Autoradio's notebook is designed to be the first; it does not exist yet.
+4. **The home of a lesson.** Autoradio's notebook is the first home and exists
+   in code (section 9.1). For desks no kind, no custodian and no reader
+   exists.
 5. **A forecast open at a crash.** Today it closes as interrupted and is
    excluded. The engine says nothing more.
 6. **The actor's read route.** Rule 2 needs one. `GET /api/trust` is an owner
@@ -358,3 +541,198 @@ makes the plurality argument in the repo.
    with the computer they ran on.
 8. **Does the lesson stroke work?** Nothing has shown it. Autoradio is the
    experiment.
+9. **Is trust the score, or what the score earns?** Section 4 says trust is
+   what you are given ahead of the outcome. The owner of 2026-12-08 says the
+   do-say score is "basically the 'trust' which gets learned" (section 14).
+   The October design says say-do is never folded into one trust number.
+10. **How independent are the origins?** Corroboration counts original
+    publishers once each, but nothing records a capture's original publisher
+    yet (section 15). Until station G2 lands, a count of sources overstates
+    independence.
+
+## 14. Do-say: what is learned about a source or an actor
+
+Added 2026-12-09 from the owner's words of 2026-12-08
+([direction](design/owner-direction-autopaper-scale-and-learning-2026-12-08.md)).
+Where a line below is a reading, it says so; the words are the authority.
+
+The owner, 2026-12-08: "for the paper, the goal is to learn do-say scores for
+entities and sources. thats basically the 'trust' which gets learned for
+everything. indeed, the point is to learn trust. thats 4 stroke learning
+theory".
+
+**The lead's reading** (not the owner's words): a do-say score is how far
+what an actor says matches what then happens or what it then does. Forecast,
+outcome and lesson exist to produce it. The same holds for a source, an
+entity, a desk, a publisher and another computer. The October design of
+2026-10-14 defines the same relation under the name say-do (section 7 of
+[reports/claims-events-entities-ontology-2026-10-14.md](reports/claims-events-entities-ontology-2026-10-14.md)):
+the weighted share of an actor's checkable commitments that were kept, shown
+with n and an interval, never as a bare number. This page uses the owner's
+word.
+
+**Status.** Theory, with one built relative and nothing built for sources.
+
+- Built: `RulePrecommitSayDo` (`internal/types/commitment_rules.go:991`)
+  scores our own engineering desk and has no caller outside tests. The
+  October design's laboratory (`internal/claimslab/doc.go:3`) has no runtime
+  wiring.
+- Planned: G3 (original publishers, settled by corroboration counted in host
+  code), G4 (the front page on the same table), G6 (claims and entities, in
+  shadow), G8 (the radio desk's DJ, lesson lines and a take's publisher), G9
+  (the edition). None is built.
+
+**Rules the mission binds the build to** (planned, not built): host code
+settles, never a desk; the paper's own stories never count as evidence for a
+source; a score is shown with n, an interval and "n too small" where it is,
+never as a number alone; an actor that says only safe things reads
+"uninformative", not "reliable"; no named person is scored in public.
+
+**No penalty on agreement.** The owner, 2026-12-08, correcting the lead on
+the front page: "the autopaper front page is a commitment to cover the
+world's key events. the reason its all osint is its all stuff that is common
+knowledge. if we show wacky or boring stories on the front page why are we
+even doing it? so, we arent chasing the herd (other sources), we are
+following what is heard around the world", and "i think youre trying to solve
+for a bias which isnt there". So no term in a score penalises agreement with
+what many sources carried. The measures are coverage, rank and lead time,
+tracked over time.
+
+**Two statements to keep apart** (open question 9). Section 4 says trust is
+what you are given ahead of the outcome. The owner says the do-say score is
+"basically the 'trust' which gets learned". This page does not choose between
+them. It keeps both: the score is the record that a grant of trust rests on.
+The October design adds that say-do never folds into one goodness or trust
+number; the owner's words do not say whether that still holds.
+
+## 15. Attribution is structure
+
+Added 2026-12-09. The owner, 2026-12-08: "many of our current sources are
+themselves aggregators"; "indeed, we actually need to do a better job of
+extracting sources from sources"; and when the lead filed that as a later
+tactical item: "well, it actually isnt. its key for attribution and trust
+learning"; "and for structuring the object graph".
+
+**The lead's reading:** attribution is structure. The chain from a capture to
+its original publisher, to the entity quoted and to the document cited is a
+set of edges of the Autopaper object graph, not a side table. A do-say score
+hangs on a source or an entity node, and a settled claim moves the
+originator's score, never the relay's. A relay is scored only for what it is
+responsible for: what it selects and how soon.
+
+Why the theory needs it. Section 3 says the world settling a source's claim
+cannot be flattered. That holds only if the settling reports are independent.
+If two sources are relays of one origin they confirm each other falsely.
+"N independent sources" therefore counts original publishers once each,
+however many relays carried them. That is the problem of open question 1, a
+teacher the student can write toward, in its source form.
+
+**Status.**
+
+| Part | State |
+|---|---|
+| Edges `captured_from`, `cites_capture`, `relies_on`, `mentions_entity`, `in_event` are registered | built (`internal/objectgraph/registry.go:289,361,370,374,378`) |
+| A capture records its feed and its item's address; its outlet is that address's domain | built (`internal/sources/types.go`, `platform/capture_ready.go:128`) |
+| Edges `relayed_by` and `published_by` on a capture | planned, G2; no code writes either |
+| A claim node, and edges that say who said it and where | planned, G6; none exists |
+| A source says whether it is a relay | planned, G2; the source table has no such field |
+| Do-say hangs on source and entity nodes | planned, G3 and G6 |
+
+Planned rules (mission, not built): attribution, scores and settlements are
+append-only, carry when a thing was true and when it was recorded, and are
+exempt from retention; extraction rides the capture batch's existing model
+call and a quote that does not match its capture is dropped.
+
+## 16. The learning is learning on a graph
+
+Added 2026-12-09. The owner, 2026-12-08: "hmm, i realize that for the
+learning really we are doing graph learning. we need to think of it that way.
+the autopaper is really to be thought of as secondary to the corpus graph.
+the corpus graph is evolving towards nowcasting and forecasting the world. we
+learn dependability of entities, sources, and claims". And on the order of
+work: "its all about the "object graph" -- learning trust".
+
+**The lead's reading:** the system's primary object is the corpus graph (the
+Autopaper object graph), not the paper. What is learned sits on its nodes:
+the dependability of each entity, each source and each claim. A paper, an
+edition and a newsroom are readers of the graph and contributors to it. The
+graph's job is to say what is happening now and what will happen.
+
+What this changes in the theory. The table in section 7 reads "across
+computers" as published objects and their records. With a primary graph, the
+cycle's last row is the graph's own: a forecast about the world is made on
+it, settled by later captures, and written back to the node it is about. The
+loop is the same four strokes; the place the lesson and the score live is the
+node, not the desk.
+
+**Status.** Planned. In code today an event's identity is made per computer:
+`eventID` hashes the computer's id with the opening capture's id
+(`internal/agentcore/event_layer.go:296-299`), so two computers that open an
+event on one occurrence mint two ids. The graph registers an `in_event` edge
+(`registry.go:378`). Station G1 moves identity into the graph; G5 builds the
+nowcast and the paper root's forecasts on it. Neither is built. What the root
+Texture is when the paper is several computers is the owner's open question,
+carried by decisions GD4 and GD9 of the mission.
+
+## 17. Every message is a learning signal
+
+Added 2026-12-09. The owner, 2026-12-08: "the precommitment records protocol
+is of course correct. philosophically it includes other terms like psa and
+now 'four stroke learning engine'. every message must be a learning signal".
+
+**The lead's reading:** the protocol between computers is the precommitment
+record, not a new thing. Every message that crosses is a forecast that some
+outcome later settles, so no message is only traffic.
+
+**The rule, with its four checks.** A message is a learning signal when all
+four hold:
+
+1. **It carries a forecast.** A probability stated before the outcome.
+2. **Another party settles it.** Not the sender, and not a recipient who
+   judges the sender's forecast about the recipient's own work (rule 1, both
+   parts). Host code or a third party.
+3. **The result returns to the sender.** At its next decision, in a form it
+   can read (rule 2 and section 6).
+4. **It moves trust.** The score changes what the sender is given.
+
+A message with no possible settler carries no number.
+
+**Where the code stands**, read on 2026-12-09 at `4a08761de`. The numbers
+refer to the sites of section 9.1. I could not rebuild the audit's list of
+21 kinds from code. This table is over the 19 forecast sites; the acts that
+carry no forecast (Reply, Resolve, Disagreement, Retract, and the platform
+Notice, `internal/types/commitment.go:46-75`) fail the first check by
+definition. The audit's product events (capture arrival, op-ed and feed
+records, steer and topic pick, take published, story version) were not
+re-read.
+
+| Message (site) | Forecast | Another settles | Returned to sender | Moves trust |
+|---|---|---|---|---|
+| Desk-to-desk Cast `p_success` (4) | yes | yes, blind judge | no | yes |
+| Sub-call Cast (5) | yes | yes, blind judge | no | yes |
+| Radio `p_heard` (16) | yes | yes, the listener | yes | no |
+| Engineering rule claims and restatement (1, 2) | yes | yes, host rule | partly: aggregate digest, engineering only | no |
+| Round predictions (3) | yes | yes, except `verify_pass` | no: the stater is not a digest desk | no |
+| Texture write `pSupported` (13) | yes | yes, a model | no | no |
+| Cast hypotheses (11) | yes | no: the recipient, or an unscheduled script | no | no |
+| `/api/precommit` claim (15) | yes | the claimant may settle | partly: it reads its own calibration | no |
+| Final Report `p_complete` (12) | yes | no: an unscheduled script | no | no |
+| A desk's own `choir.Precommit` (14) | yes | not read | no | no |
+| Ask (6), Escalate (7), Feed (8), Decline (9) | yes | no | no | no |
+| Lease request (10) | yes | no | no | no |
+| Install review seat prediction (17) | yes | no | no | no |
+| Prompt-bar route (18), disclosure gate (19) | yes | no | no | no |
+
+Of these rows none passes all four. Three pass three: the two Casts and the
+radio. The audit reached the same result (none passes all four, three pass
+three) over a longer list. "Returned to the sender" is no for the Casts
+because the acting pack is score-free by construction and the digest does not
+reach the desks that send them (section 9.1).
+
+**Planned (G10, not built).** One rule applied everywhere: a message names its
+settler when it is sent; the settler is host code or a third party; the score
+comes back at the sender's next decision; a message with no possible settler
+carries no number. A test that enumerates the kinds is part of G10. The
+mailbox between computers (station N8 of the newsroom mission) applies the
+same rule across computers. G10 follows G7, so the list above is the one to
+start from.
