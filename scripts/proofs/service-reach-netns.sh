@@ -121,12 +121,12 @@ must() { "$@" || die "$*"; }
 
 cat > "$WORK/net.py" <<'PY'
 import socket, sys
-def serve(proto, port, v6=False):
+def serve(proto, port, v6=False, bind=""):
     s = socket.socket(socket.AF_INET6 if v6 else socket.AF_INET, socket.SOCK_DGRAM if proto == "udp" else socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     if v6:  # so the v4 listener on the same port still binds
         s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-    s.bind(("::" if v6 else "0.0.0.0", port))
+    s.bind((bind or ("::" if v6 else "0.0.0.0"), port))
     if proto == "tcp":
         s.listen(8)
     print("LISTENING", flush=True)
@@ -157,7 +157,7 @@ def tcp6(ifname, dst, port):
     s.connect((dst, port, 0, socket.if_nametoindex(ifname))); sys.exit(0 if s.recv(10) == b"ok" else 1)
 cmd, a = sys.argv[1], sys.argv[2:]
 try:
-    if cmd == "serve": serve(a[0], int(a[1]), len(a) > 2 and a[2] == "6")
+    if cmd == "serve": serve(a[0], int(a[1]), len(a) > 2 and a[2] == "6", a[3] if len(a) > 3 else "")
     elif cmd == "tcp": tcp(a[0], a[1], int(a[2]))
     elif cmd == "udp": udp(a[1], int(a[2]))
     elif cmd == "icmp": icmp(a[0])
@@ -195,9 +195,9 @@ must $HX ip route add $BLOCKED_IP/32 via $OUT_NET_O
 for ifc in all default eth0; do must $OX sysctl -qw net.ipv4.conf.$ifc.rp_filter=0; must $G2X sysctl -qw net.ipv4.conf.$ifc.rp_filter=0; done
 
 n=0
-start() { # start <ns> <proto> <port> [6]
+start() { # start <ns> <proto> <port> [4|6 [bind address]]
   n=$((n+1)); local log="$WORK/srv-$n.log"
-  ip netns exec "$1" python3 "$WORK/net.py" serve "$2" "$3" ${4:-} >"$log" 2>&1 &
+  ip netns exec "$1" python3 "$WORK/net.py" serve "$2" "$3" ${4:-} ${5:-} >"$log" 2>&1 &
   local pid=$!; PIDS="$PIDS $pid"
   for _ in $(seq 1 50); do
     grep -q LISTENING "$log" 2>/dev/null && return 0
@@ -211,7 +211,13 @@ start "$H" udp 53
 start "$H" tcp 22 6   # the IPv6 probe's listener: without it the control could not pass
 start "$G" tcp 8085
 for p in 22 25 53 80 443 8080; do start "$O" tcp $p; done
-start "$O" udp 53; start "$O" udp 123; start "$O" udp 443
+# A UDP server on a wildcard address answers from the address ROUTING picks
+# (the link address toward the host), not the one the request was sent to; once
+# the policy turns connection tracking on, that reply matches no flow and is
+# dropped. (CI run 48210714296: the DNS-over-UDP probe failed for this reason
+# alone.) So the outside UDP servers bind OUT_IP, as a real resolver answers
+# from the address it was asked on.
+start "$O" udp 53 4 $OUT_IP; start "$O" udp 123 4 $OUT_IP; start "$O" udp 443 4 $OUT_IP
 start "$G2" tcp 443
 for spec in "$H 127.0.0.1 22" "$G 127.0.0.1 8085" "$O $OUT_IP 443" "$O $BLOCKED_IP 443"; do
   set -- $spec; ip netns exec "$1" $NET tcp - "$2" "$3" || die "listener on $1 $2:$3 does not answer locally"
