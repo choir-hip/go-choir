@@ -1,0 +1,11 @@
+---
+id: 20261209T1500Z-programme-route-attaches-clips
+recorded: 2026-12-09T15:00Z
+who: lead
+kind: landing
+p: 0.7
+settle_by: 2026-12-11T15:00Z
+evidence_source: the deployed programme route called as the drill account, and the computer's log line
+status: open
+---
+After the deploy of the commit that adds the computer's own clip lookup to the programme route, a POST to the programme route as the drill account, with candidate stories whose routes have clips on the public clips route and no clips in the request, returns a stream carrying at least one `podcast_clip` segment whose clip id is one the public route lists for that story, and the computer's log shows "podcast clips attached" with a count above zero. The model choosing to play a clip is part of the claim; if it declines, the log line and the clip lines in the model's input (an attached count above zero) settle it as partial. The main risk is that a guest's request does not reach `/api/platform/*` on the proxy port.

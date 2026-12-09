@@ -666,6 +666,10 @@ func (h *APIHandler) HandleAutoradioProgramme(w http.ResponseWriter, r *http.Req
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "the programme prompt is not available"})
 		return
 	}
+	// Candidates that came without clips get the paper's, in one call; a
+	// failure goes on without them (api_autoradio_programme_serverclips.go).
+	c.req = rt.withServerClips(ctx, c.req)
+	req = c.req
 	if req.hasClips() {
 		clips, ok := programmeClipsPrompt()
 		if !ok || strings.TrimSpace(clips) == "" {

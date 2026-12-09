@@ -1,0 +1,168 @@
+package agentcore
+
+// Podcast clips attached by the computer, not the phone (owner ruling R43: "The
+// autoradio desk on the server side should be able to include podcast clips").
+//
+// The old Swift app copied up to 3 clips per candidate from the public clips
+// route; the Exact phone writer sends none, so no programme has carried a clip
+// since. A programme call for candidates that arrive without clips therefore
+// asks the paper once, for all their routes together, and attaches what it
+// finds. It is the shape of askPaper (api_autoradio_paper.go): a public read
+// through the host proxy a guest reaches (cfg.ProxyURL, the route
+// internal/proxy/podcast_clips.go serves with no sign-in), its own deadline, one
+// log line, and never a failed programme.
+//
+// No new authority: the route is public and read-only, and the guest sends only
+// story routes it was already given by the phone.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	// programmeClipRoutesMax is how many routes one public read takes
+	// (internal/proxy/podcast_clips.go podcastPublicMaxRoutes). A request holds
+	// at most programmeMaxCands (40) candidates, so it cannot be exceeded; if the
+	// candidate bound ever rises past it, the first routes are asked about and the
+	// rest go without clips (capClipRoutes), and the log line says so.
+	programmeClipRoutesMax = 60
+	// programmeClipLimit is the most clips the public route answers in one call
+	// (internal/platform/podcast_read.go podcastClipsMaxLimit). Its default, 120,
+	// is below 60 routes x 3 clips a story, so the largest is asked for.
+	programmeClipLimit = 200
+	// programmeClipBody bounds what is read of the answer: memory, not a limit on
+	// calls. An answer cut by it does not parse and the programme goes without
+	// clips.
+	programmeClipBody = 4 << 20
+)
+
+// capClipRoutes keeps the first programmeClipRoutesMax routes.
+func capClipRoutes(routes []string) []string {
+	if len(routes) > programmeClipRoutesMax {
+		return routes[:programmeClipRoutesMax]
+	}
+	return routes
+}
+
+// platformClipsAnswer is the part of the public route's answer (platform.
+// PodcastClipsResponse) the programme reads.
+type platformClipsAnswer struct {
+	Clips []struct {
+		ClipID string `json:"clip_id"`
+		Story  struct {
+			Route string `json:"route"`
+		} `json:"story"`
+		Show         string  `json:"show"`
+		EpisodeTitle string  `json:"episode_title"`
+		Published    string  `json:"published"`
+		Start        float64 `json:"start"`
+		End          float64 `json:"end"`
+		Quote        string  `json:"quote"`
+	} `json:"clips"`
+}
+
+func clipRouteKey(route string) string { return strings.TrimLeft(strings.TrimSpace(route), "/") }
+
+// withServerClips attaches clips to the candidates that came without any. It
+// returns the request unchanged when there is nothing to ask or the paper does
+// not answer.
+func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) programmeRequest {
+	var routes []string
+	seenRoute := map[string]bool{}
+	for _, c := range req.Candidates {
+		if c.isTake() || len(c.Clips) > 0 || c.Route == "" || seenRoute[clipRouteKey(c.Route)] {
+			continue
+		}
+		seenRoute[clipRouteKey(c.Route)] = true
+		routes = append(routes, c.Route)
+	}
+	if len(routes) == 0 {
+		return req
+	}
+	if len(routes) > programmeClipRoutesMax {
+		log.Printf("autoradio programme: request %s: podcast clips asked for %d of %d routes (the public route's bound)", req.RequestID, programmeClipRoutesMax, len(routes))
+		routes = capClipRoutes(routes)
+	}
+	start := time.Now()
+	ans, err := askPodcastClips(ctx, strings.TrimSpace(rt.cfg.ProxyURL), routes)
+	if err != nil {
+		log.Printf("autoradio programme: request %s: podcast clips skipped after %d ms: %v", req.RequestID, time.Since(start).Milliseconds(), err)
+		return req
+	}
+	wanted := map[string]bool{}
+	for _, r := range routes {
+		wanted[clipRouteKey(r)] = true
+	}
+	// Clip ids the request already holds are not attached twice.
+	held := map[string]bool{}
+	for _, c := range req.Candidates {
+		for _, k := range c.Clips {
+			held[k.ClipID] = true
+		}
+	}
+	attached := 0
+	for _, a := range ans.Clips {
+		key := clipRouteKey(a.Story.Route)
+		if !wanted[key] || held[a.ClipID] {
+			continue
+		}
+		for i := range req.Candidates {
+			c := &req.Candidates[i]
+			if c.isTake() || clipRouteKey(c.Route) != key || len(c.Clips) >= programmeMaxClipsPerCand {
+				continue
+			}
+			k := programmeClip{ClipID: a.ClipID, Show: a.Show, EpisodeTitle: a.EpisodeTitle, Published: a.Published, Seconds: a.End - a.Start, Quote: a.Quote}
+			if err := k.check(i, len(c.Clips)); err != nil {
+				break // the programme's own check: a clip it would refuse is not attached
+			}
+			c.Clips = append(c.Clips, k)
+			held[k.ClipID] = true
+			attached++
+			break // a clip goes to the first candidate of its story only
+		}
+	}
+	log.Printf("autoradio programme: request %s: podcast clips attached %d for %d routes in %d ms", req.RequestID, attached, len(routes), time.Since(start).Milliseconds())
+	return req
+}
+
+// askPodcastClips is the one public read for all the routes. The deadline is
+// the paper search's (autoradioPaperDeadline): the same kind of read, on the
+// same path to the same host, with the first segment waiting on it.
+func askPodcastClips(ctx context.Context, base string, routes []string) (platformClipsAnswer, error) {
+	var ans platformClipsAnswer
+	if base == "" {
+		return ans, fmt.Errorf("this computer has no proxy to ask")
+	}
+	ctx, cancel := context.WithTimeout(ctx, autoradioPaperDeadline)
+	defer cancel()
+	q := url.Values{"route": routes, "limit": {fmt.Sprint(programmeClipLimit)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/api/platform/podcast-clips?"+q.Encode(), nil)
+	if err != nil {
+		return ans, err
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ans, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, programmeClipBody))
+	if err != nil {
+		return ans, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return ans, fmt.Errorf("the paper answered %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, &ans); err != nil {
+		return ans, fmt.Errorf("the clips answer is not readable: %v", err)
+	}
+	return ans, nil
+}
