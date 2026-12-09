@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -413,7 +414,7 @@ func TestSystemPromptTwoAppendsOfOneHashReplayToOneRow(t *testing.T) {
 // The condition on the write refuses the second append; nothing is doubled,
 // and a failed append leaves no local row (the write goes through the
 // projection tape, so the row exists only once the event is finalized).
-func TestSystemPromptARacingProcessIsRefusedByTheConditionNotTheLock(t *testing.T) {
+func TestSystemPromptARowThatLandsAfterTheUnlockedCheckIsFoundByTheLockedOne(t *testing.T) {
 	h := newTapeHarness(t)
 	ctx := objectgraph.WithReader(objectgraph.WithWriter(context.Background(), objectgraph.WriterKernel), objectgraph.WriterKernel)
 	text := "prompt two processes both see unseen"
@@ -437,5 +438,103 @@ func TestSystemPromptARacingProcessIsRefusedByTheConditionNotTheLock(t *testing.
 	}
 	if n := len(promptOps(t, h)); n != 1 {
 		t.Fatalf("%d ops, want the other process's one", n)
+	}
+}
+
+// Round 2, item 3: the racing row lands after the locked re-read and before
+// the append, so only the append's condition can refuse the second write. Two
+// ops on the tape would mean it did not.
+func TestSystemPromptTheAppendConditionRefusesARowThatLandsAfterTheLockedCheck(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := objectgraph.WithReader(objectgraph.WithWriter(context.Background(), objectgraph.WriterKernel), objectgraph.WriterKernel)
+	text := "prompt another process appends between the locked check and the append"
+	fired := false
+	systemPromptAfterLockedCheck = func() {
+		systemPromptAfterLockedCheck = nil
+		fired = true
+		now := time.Now().UTC()
+		obj, err := lifecycleObject(ogKindSystemPrompt, spOwner, h.computerID, spSHA(text), SystemPrompt{SHA256: spSHA(text), Text: text}, map[string]any{"sha256": spSHA(text)}, now, now)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		parts := []objectgraph.WriterBatch{{Writer: objectgraph.WriterKernel, Batch: objectgraph.Batch{Objects: []objectgraph.Object{obj}}}}
+		if err := h.store.ogStore.PutBatchSegments(ctx, []objectgraph.ObjectCondition{{CanonicalID: obj.CanonicalID}}, parts); err != nil {
+			t.Errorf("the other process's append: %v", err)
+		}
+	}
+	defer func() { systemPromptAfterLockedCheck = nil }()
+	created, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(text), text)
+	if !fired {
+		t.Fatal("the seam did not fire: the append was not reached after the locked check")
+	}
+	if err != nil || created {
+		t.Fatalf("created=%v err=%v; the second append must be refused by its condition", created, err)
+	}
+	if n := len(promptOps(t, h)); n != 1 {
+		t.Fatalf("%d ops on the tape: the condition did not refuse the second append", n)
+	}
+}
+
+// Round 2, item 4: the withheld form replays from the tape.
+func TestSystemPromptWithheldFormReplaysFromTheTape(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := context.Background()
+	if _, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, spSHA(secretPrompt), secretPrompt); err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.store.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(secretPrompt))
+	if err != nil || !live.Withheld {
+		t.Fatalf("live = %+v, %v", live, err)
+	}
+	replay := openProjectStore(t)
+	for i, op := range promptOps(t, h) {
+		projectAt(t, replay, uint64(i+1), op)
+	}
+	got, err := replay.GetSystemPrompt(ctx, spOwner, h.computerID, spSHA(secretPrompt))
+	if err != nil || got != live {
+		t.Fatalf("rebuilt = %+v, %v; live = %+v", got, err, live)
+	}
+}
+
+// Round 2, item 1c: what can never be recorded is a permanent refusal, so the
+// runtime does not retry it for ever.
+func TestSystemPromptPermanentRefusalsAreTyped(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := context.Background()
+	bad := "invalid \xff utf-8"
+	big := strings.Repeat("x", maxSystemPromptBytes+1)
+	for name, c := range map[string][2]string{"invalid utf-8": {spSHA(bad), bad}, "over the bound": {spSHA(big), big}, "wrong hash": {spSHA("other"), "text"}, "empty": {spSHA(""), ""}} {
+		if _, err := h.store.RecordSystemPrompt(ctx, spOwner, h.computerID, c[0], c[1]); !errors.Is(err, ErrSystemPromptPermanent) {
+			t.Errorf("%s: %v is not a permanent refusal", name, err)
+		}
+	}
+}
+
+// Round 2, item 2: GetSystemPrompt and RecordSystemPrompt declare the kernel
+// as reader and writer over the caller's, so they are host code. No guest or
+// desk-reachable package may call them.
+func TestSystemPromptStoreMethodsAreCalledFromHostCodeOnly(t *testing.T) {
+	allowed := map[string]bool{"internal/store": true, "internal/agentcore/system_prompt_record.go": true}
+	root := "../.."
+	err := filepath.Walk(filepath.Join(root, "internal"), func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		if allowed[filepath.Dir(rel)] || allowed[rel] {
+			return nil
+		}
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		if strings.Contains(string(b), ".GetSystemPrompt(") || strings.Contains(string(b), ".RecordSystemPrompt(") {
+			t.Errorf("%s calls the kernel-declared system prompt methods", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

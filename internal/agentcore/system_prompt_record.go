@@ -2,12 +2,15 @@ package agentcore
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/runtimeprompts"
+	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -27,10 +30,17 @@ const (
 	promptRetryMax      = 10 * time.Minute
 )
 
+// maxAbandonedPromptWrites bounds the goroutines left behind, per hash, by a
+// store call that ignored its deadline: after this many, the hash is not
+// attempted again by this process (a store that hangs three times for one text
+// is not helped by a fourth goroutine).
+const maxAbandonedPromptWrites = 3
+
 type promptTry struct {
-	failures int
-	next     time.Time
-	inflight bool
+	failures  int
+	next      time.Time
+	inflight  bool
+	abandoned int
 }
 
 // systemPromptState is the process's memory of which prompts it has seen kept.
@@ -39,12 +49,14 @@ type promptTry struct {
 type systemPromptState struct {
 	mu       sync.Mutex
 	recorded map[string]bool
+	refused  map[string]bool
 	tries    map[string]*promptTry
-	// write, now and spawn are test seams; nil means the store, the clock and
-	// a goroutine.
-	write func(ctx context.Context, ownerID, computerID, sha256, text string) (bool, error)
-	now   func() time.Time
-	spawn func(func())
+	// write, now, spawn and timeout are test seams; nil or zero means the
+	// store, the clock, a goroutine and promptRecordTimeout.
+	write   func(ctx context.Context, ownerID, computerID, sha256, text string) (bool, error)
+	now     func() time.Time
+	spawn   func(func())
+	timeout time.Duration
 }
 
 func (st *systemPromptState) clock() time.Time {
@@ -54,12 +66,45 @@ func (st *systemPromptState) clock() time.Time {
 	return time.Now()
 }
 
+// callWrite runs the store write with a panic turned into an error, and gives
+// up waiting for it after the deadline: a call that ignores its context is
+// abandoned (it keeps its goroutine until it returns) and reported as an error.
+// With an inline spawn (tests) the write runs on the caller's goroutine.
+func (st *systemPromptState) callWrite(ctx context.Context, ownerID, computerID, sha256, text string) (err error, abandoned bool) {
+	timeout := st.timeout
+	if timeout <= 0 {
+		timeout = promptRecordTimeout
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	run := func() (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("the store panicked: %v", r)
+			}
+		}()
+		_, err = st.write(wctx, ownerID, computerID, sha256, text)
+		return err
+	}
+	if st.spawn != nil {
+		return run(), false
+	}
+	done := make(chan error, 1)
+	go func() { done <- run() }()
+	select {
+	case err := <-done:
+		return err, false
+	case <-time.After(timeout + timeout/4):
+		return fmt.Errorf("the write ignored its %s deadline", timeout), true
+	}
+}
+
 // recorder returns the loop's SystemPromptRecorder for one owner and computer.
 func (st *systemPromptState) recorder(ownerID, computerID, runID string) toolregistry.SystemPromptRecorder {
 	return func(ctx context.Context, sha256, text string) {
 		key := ownerID + "\x00" + computerID + "\x00" + sha256
 		st.mu.Lock()
-		if st.recorded[key] {
+		if st.recorded[key] || st.refused[key] {
 			st.mu.Unlock()
 			return
 		}
@@ -71,7 +116,7 @@ func (st *systemPromptState) recorder(ownerID, computerID, runID string) toolreg
 			try = &promptTry{}
 			st.tries[key] = try
 		}
-		if try.inflight || st.clock().Before(try.next) {
+		if try.inflight || try.abandoned >= maxAbandonedPromptWrites || st.clock().Before(try.next) {
 			st.mu.Unlock()
 			return
 		}
@@ -79,18 +124,28 @@ func (st *systemPromptState) recorder(ownerID, computerID, runID string) toolreg
 		st.mu.Unlock()
 
 		attempt := func() {
-			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), promptRecordTimeout)
-			defer cancel()
-			_, err := st.write(wctx, ownerID, computerID, sha256, text)
+			err, abandoned := st.callWrite(ctx, ownerID, computerID, sha256, text)
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			try.inflight = false
+			if abandoned {
+				try.abandoned++
+			}
 			if err == nil {
 				if st.recorded == nil {
 					st.recorded = map[string]bool{}
 				}
 				st.recorded[key] = true
 				delete(st.tries, key)
+				return
+			}
+			if errors.Is(err, store.ErrSystemPromptPermanent) {
+				if st.refused == nil {
+					st.refused = map[string]bool{}
+				}
+				st.refused[key] = true
+				delete(st.tries, key)
+				log.Printf("system prompt record: run %s: %v (refused for good; not retried)", runID, err)
 				return
 			}
 			try.failures++
