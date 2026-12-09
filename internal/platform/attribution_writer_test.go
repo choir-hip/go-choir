@@ -598,7 +598,7 @@ func TestCaptureRoutePostReadsOwnForThePapersAddress(t *testing.T) {
 // deleted, or the foreign id is passed to DeleteEdgesFrom (the whole chunk is
 // refused and the real rows stay).
 func TestPurgeLeavesAnUnreadableResolutionAndSurvivesAForeignId(t *testing.T) {
-	svc, st, graph := attrFixture(t)
+	svc, _, graph := attrFixture(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	var capB string
@@ -633,8 +633,10 @@ func TestPurgeLeavesAnUnreadableResolutionAndSurvivesAForeignId(t *testing.T) {
 	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_edges WHERE from_id = ?`, capB); got != bEdges || bEdges == 0 {
 		t.Fatalf("user-b's edges %d -> %d: another owner's edges were touched", bEdges, got)
 	}
-	if left := attrDump(t, st.ObjectGraphStore, "user-a"); len(left) != 1 {
-		t.Fatalf("user-a rows left: %v", left)
+	// The nodes stay too: the skipped resolution's edges may still exist, and
+	// deleting their nodes would leave them dangling (closing review r2).
+	if got := attrCount(t, svc, `SELECT COUNT(*) FROM og_objects WHERE object_kind = 'choir.attribution_node' AND owner_id = 'user-a'`); got != 2 || c.AttributionNodesSkipped != 2 {
+		t.Fatalf("%d user-a nodes remain (counted %d), want the 2 nodes kept", got, c.AttributionNodesSkipped)
 	}
 }
 
@@ -664,5 +666,26 @@ func TestPurgeLeavesNodesWhenTheEdgesWereNotDeleted(t *testing.T) {
 	}
 	if c.AttributionDeleted != 0 || c.AttributionNodesDeleted != 0 {
 		t.Fatalf("counts = %+v", c)
+	}
+}
+
+// The documented count of captures with no attribution matches what the
+// writer skipped. Red when the SQL does not join the resolution to its capture.
+func TestTheNotAttributedCountMatchesWhatABatchSkipped(t *testing.T) {
+	svc, st, graph := attrFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/a"), attrCfg("owner-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	st.failKind[sourcegraph.AttributionObjectKind] = true
+	if _, err := sourcegraph.WriteCaptures(ctx, graph, &attrBodies{}, attrItems("rss:orig", "https://example.com/b", "https://example.com/c", "https://example.com/d"), attrCfg("owner-a", now)); err != nil {
+		t.Fatal(err)
+	}
+	if got := attrCount(t, svc, sourcegraph.CountNotAttributedSQL, "owner-a"); got != 3 {
+		t.Fatalf("not attributed = %d, want 3 (one failure and two skipped)", got)
+	}
+	if got := attrCount(t, svc, sourcegraph.CountNotAttributedSQL, "owner-b"); got != 0 {
+		t.Fatalf("another owner's count = %d", got)
 	}
 }

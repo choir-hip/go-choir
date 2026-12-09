@@ -1,9 +1,13 @@
 package sourcegraph
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -220,6 +224,8 @@ type failStore struct {
 	failEdges   bool
 	panicKind   objectgraph.ObjectKind // InsertObjectIfAbsent of this kind panics
 	blockKind   objectgraph.ObjectKind // InsertObjectIfAbsent of this kind blocks until its context ends
+	failNth     int                    // the Nth InsertObjectIfAbsent of a resolution fails (1-based; 0: none)
+	resolutions int                    // attempts to insert a resolution
 	failGetKind objectgraph.ObjectKind // GetObject of this kind fails (not ErrNotFound)
 	edges       []objectgraph.Edge
 	inserts     map[objectgraph.ObjectKind]int
@@ -236,9 +242,16 @@ func (f *failStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Ob
 	f.mu.Lock()
 	f.inserts[obj.ObjectKind]++
 	fail := f.failKind != "" && obj.ObjectKind == f.failKind
+	if obj.ObjectKind == AttributionObjectKind {
+		f.resolutions++
+	}
+	nth := f.failNth != 0 && obj.ObjectKind == AttributionObjectKind && f.resolutions == f.failNth
 	doPanic := f.panicKind != "" && obj.ObjectKind == f.panicKind
 	block := f.blockKind != "" && obj.ObjectKind == f.blockKind
 	f.mu.Unlock()
+	if nth {
+		return false, errInjected
+	}
 	if doPanic {
 		panic("injected panic in the store")
 	}
@@ -676,5 +689,111 @@ func TestARepeatedCaptureNeverReachesTheWriter(t *testing.T) {
 		if v != before[k] {
 			t.Errorf("a repeat moved the failure counter %q (%d -> %d): the writer ran", k, before[k], v)
 		}
+	}
+}
+
+func tenItems(now time.Time, mid string) []CaptureItem {
+	var items []CaptureItem
+	for i := 0; i < 10; i++ {
+		url := fmt.Sprintf("https://example.com/story-%d", i)
+		if i == 4 && mid != "" {
+			url = mid
+		}
+		items = append(items, oneItem(url, "rss:orig", now)...)
+	}
+	return items
+}
+
+// captureLog collects the process log for the length of a test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &buf
+}
+
+// Batch bound (a): a store whose attribution statements hang until their
+// context ends. A batch of 10 new captures waits for ONE deadline, writes all
+// 10 captures, attempts attribution for exactly one, counts 9 skipped and logs
+// the batch once. Red when each capture gets its own deadline (ten of them) or
+// when the skip is counted or logged per capture.
+func TestABatchWaitsForOneDeadlineWhenAttributionHangs(t *testing.T) {
+	old := attributionDeadline
+	attributionDeadline = 300 * time.Millisecond
+	defer func() { attributionDeadline = old }()
+	logs := captureLog(t)
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	f.blockKind = AttributionObjectKind
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	before := AttributionFailureCounts()
+	start := time.Now()
+	res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, tenItems(now, ""), attrCfg(now))
+	took := time.Since(start)
+	if err != nil || res.New != 10 || f.count(objectgraph.WebCaptureObjectKind) != 10 {
+		t.Fatalf("batch = %+v %v, %d captures", res, err, f.count(objectgraph.WebCaptureObjectKind))
+	}
+	if took > 2*attributionDeadline {
+		t.Fatalf("the batch took %v, want about one deadline (%v)", took, attributionDeadline)
+	}
+	if f.resolutions != 1 {
+		t.Fatalf("attribution attempted for %d captures, want exactly 1", f.resolutions)
+	}
+	after := AttributionFailureCounts()
+	if after["batch_skipped"] != before["batch_skipped"]+9 || after["deadline"] != before["deadline"]+1 {
+		t.Fatalf("counters: batch_skipped %d -> %d, deadline %d -> %d", before["batch_skipped"], after["batch_skipped"], before["deadline"], after["deadline"])
+	}
+	if n := strings.Count(logs.String(), "reason=batch_skipped"); n != 1 {
+		t.Fatalf("%d batch_skipped log lines, want 1:\n%s", n, logs.String())
+	}
+}
+
+// (b) A store error on the third capture's attribution: captures 4 to 10 are
+// skipped, 1 and 2 have their rows. Red when the skip starts later or never.
+func TestAStoreErrorSkipsTheRestOfTheBatch(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	f.failNth = 3
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	before := AttributionFailureCounts()["batch_skipped"]
+	res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, tenItems(now, ""), attrCfg(now))
+	if err != nil || res.New != 10 {
+		t.Fatalf("batch = %+v %v", res, err)
+	}
+	if n := f.count(AttributionObjectKind); n != 2 {
+		t.Fatalf("%d resolutions, want captures 1 and 2 only", n)
+	}
+	if f.resolutions != 3 {
+		t.Fatalf("attribution attempted for %d captures, want 3", f.resolutions)
+	}
+	if got := AttributionFailureCounts()["batch_skipped"]; got != before+7 {
+		t.Fatalf("batch_skipped = %d, want %d", got, before+7)
+	}
+	// (c) The next batch attempts attribution again: the skip is the batch's, not the process's.
+	f.failNth = 0
+	f.resolutions = 0
+	if res, err = WriteCaptures(context.Background(), graph, memoryBodies{}, oneItem("https://example.com/next", "rss:orig", now), attrCfg(now)); err != nil || res.New != 1 {
+		t.Fatalf("next batch = %+v %v", res, err)
+	}
+	if f.resolutions != 1 || f.count(AttributionObjectKind) != 3 {
+		t.Fatalf("the next batch attempted %d, resolutions now %d: the skip outlived its batch", f.resolutions, f.count(AttributionObjectKind))
+	}
+}
+
+// (d) An `unknown` resolution is not a failure: a batch with one in the middle
+// skips nothing. Red when unknown stops the batch.
+func TestAnUnknownResolutionInTheMiddleSkipsNothing(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	f := newFailStore()
+	graph := objectgraph.NewService(objectgraph.Config{Memory: f.MemoryStore, Durable: f})
+	before := AttributionFailureCounts()["batch_skipped"]
+	if res, err := WriteCaptures(context.Background(), graph, memoryBodies{}, tenItems(now, "https://bit.ly/abc"), attrCfg(now)); err != nil || res.New != 10 {
+		t.Fatalf("batch = %+v %v", res, err)
+	}
+	if f.resolutions != 10 || f.count(AttributionObjectKind) != 10 {
+		t.Fatalf("attempted %d, wrote %d resolutions, want 10", f.resolutions, f.count(AttributionObjectKind))
+	}
+	if AttributionFailureCounts()["batch_skipped"] != before {
+		t.Fatal("an unknown resolution skipped captures")
 	}
 }

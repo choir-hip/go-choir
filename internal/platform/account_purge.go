@@ -183,8 +183,11 @@ type AccountPurgeCounts struct {
 	AttributionEdgesDeleted int64 `json:"attribution_edges_deleted"`
 	// AttributionSkipped counts resolutions left in place because their capture
 	// id could not be read: deleting them would strand their edges.
-	AttributionSkipped int              `json:"attribution_skipped"`
-	ProjectionRows     map[string]int64 `json:"projection_rows,omitempty"`
+	AttributionSkipped int `json:"attribution_skipped"`
+	// AttributionNodesSkipped counts the nodes left in place because a resolution
+	// was skipped: its edges may still name them.
+	AttributionNodesSkipped int              `json:"attribution_nodes_skipped"`
+	ProjectionRows          map[string]int64 `json:"projection_rows,omitempty"`
 	// TextureDocumentsDeleted and TextureRevisionsDeleted are the person's
 	// synced documents; nothing a published piece reads (a piece carries its
 	// own text), so they go.
@@ -789,6 +792,12 @@ func (s *Service) purgeAttribution(ctx context.Context, og attributionPurgeStore
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...) // a resolution could not be deleted: its nodes stay for the retry
+	}
+	if c.AttributionSkipped > 0 {
+		// A skipped resolution still has edges that name nodes: delete none.
+		kept, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionNodeObjectKind, OwnerID: userID, Limit: accountPurgeScan})
+		c.AttributionNodesSkipped = len(kept)
+		return err
 	}
 	for {
 		objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: sourcegraph.AttributionNodeObjectKind, OwnerID: userID, Limit: accountPurgeScan})

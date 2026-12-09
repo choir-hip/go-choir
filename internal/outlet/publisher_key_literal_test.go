@@ -79,6 +79,58 @@ func TestPublisherKeyAgainstHandWrittenExpectations(t *testing.T) {
 		{"https://r.jina.ai./https://www.bbc.com/x", "bbc.com", ""},
 		{"https://r.jina.ai/https://www.bbc.com/x?a=1", "bbc.com", ""},
 		{"https://r.jina.ai/not-a-url", "", ReasonProxyUnresolved},
+		// closing review: platforms outside the table
+		{"https://some.beehiiv.com/p/1", "", ReasonPlatformHost},
+		{"https://some.ameblo.jp/p/1", "", ReasonPlatformHost},
+		{"https://some.note.com/p/1", "", ReasonPlatformHost},
+		{"https://some.hashnode.dev/p/1", "", ReasonPlatformHost},
+		{"https://some.ghost.io/p/1", "", ReasonPlatformHost},
+		{"https://some.livejournal.com/p/1", "", ReasonPlatformHost},
+		{"https://some.weebly.com/p/1", "", ReasonPlatformHost},
+		{"https://some.squarespace.com/p/1", "", ReasonPlatformHost},
+		{"https://some.fandom.com/p/1", "", ReasonPlatformHost},
+		{"https://some.mirror.xyz/p/1", "", ReasonPlatformHost},
+		{"https://some.buzzsprout.com/p/1", "", ReasonPlatformHost},
+		{"https://some.dev.to/p/1", "", ReasonPlatformHost},
+		{"https://some.soundcloud.com/p/1", "", ReasonPlatformHost},
+		{"https://some.linktr.ee/p/1", "", ReasonPlatformHost},
+		{"https://some.apple.news/p/1", "", ReasonPlatformHost},
+		{"https://some.twimg.com/p/1", "", ReasonPlatformHost},
+		{"https://some.nitter.net/p/1", "", ReasonPlatformHost},
+		{"https://some.mailchi.mp/p/1", "", ReasonPlatformHost},
+		{"https://some.telegra.ph/p/1", "", ReasonPlatformHost},
+		// closing review: country forms of tabled brands, one rule by brand label
+		{"https://news.google.de/x", "", ReasonAggregatorHost},
+		{"https://news.google.co.uk/x", "", ReasonAggregatorHost},
+		{"https://news.yahoo.co.jp/x", "", ReasonAggregatorHost},
+		{"https://news.yahoo.com/x", "", ReasonAggregatorHost},
+		{"https://u.blogspot.co.uk/x", "", ReasonPlatformHost},
+		{"https://u.blogspot.com.br/x", "", ReasonPlatformHost},
+		{"https://u.blogspot.de/x", "", ReasonPlatformHost},
+		{"https://googleplex.de/x", "googleplex.de", ""},
+		// closing review: more portals
+		{"https://news.naver.com/x", "news.naver.com", ""},
+		{"https://blog.naver.com/x", "blog.naver.com", ""},
+		{"https://baijiahao.baidu.com/x", "baijiahao.baidu.com", ""},
+		{"https://g1.globo.com/x", "g1.globo.com", ""},
+		{"https://ge.globo.com/x", "ge.globo.com", ""},
+		{"https://24.sapo.pt/x", "24.sapo.pt", ""},
+		{"https://expresso.sapo.pt/x", "expresso.sapo.pt", ""},
+		{"https://veja.abril.com.br/x", "veja.abril.com.br", ""},
+		{"https://exame.abril.com.br/x", "exame.abril.com.br", ""},
+		{"https://m.timesofindia.indiatimes.com/x", "timesofindia.indiatimes.com", ""},
+		{"https://europa.eu/x", "europa.eu", ""},
+		{"https://www.consilium.europa.eu/x", "consilium.europa.eu", ""},
+		// closing review: proxies
+		{"https://r.jina.ai/HTTPS://www.bbc.com/x", "bbc.com", ""},
+		{"https://web.archive.org/web/https://www.bbc.com/x", "bbc.com", ""},
+		// closing review: IDN profile. The UTS-46 lookup profile is strict (STD3):
+		// an underscore host is bad_address by intent; sharp s is kept (not
+		// transitional), so straße.de and strasse.de are two keys.
+		{"https://foo_bar.example.com/", "", ReasonBadAddress},
+		{"https://xn--a.com/", "", ReasonBadAddress},
+		{"https://straße.de/", "xn--strae-oqa.de", ""},
+		{"https://strasse.de/", "strasse.de", ""},
 		// bad addresses
 		{"https://127.0.0.1/", "", ReasonBadAddress},
 		{"https://www.gov.uk/x", "", ReasonBadAddress},
@@ -90,6 +142,19 @@ func TestPublisherKeyAgainstHandWrittenExpectations(t *testing.T) {
 		if key != c.key || reason != c.reason || (key != "") != (kind == KeyKindOutlet) {
 			t.Errorf("%s: key %q kind %q reason %q, want key %q reason %q", c.addr, key, kind, reason, c.key, c.reason)
 		}
+	}
+}
+
+// A 254-byte host that is 253 only after www. is stripped is still too long
+// (the check runs before the strip). Red when the strip comes first.
+func TestTheLengthCheckRunsBeforeWwwIsStripped(t *testing.T) {
+	l63 := strings.Repeat("a", 63)
+	host := "www." + strings.Join([]string{l63, l63, l63, strings.Repeat("b", 54)}, ".") + ".com"
+	if len(host) != 254 {
+		t.Fatalf("fixture is %d bytes", len(host))
+	}
+	if key, _, reason := ResolvePublisher("https://" + host + "/"); key != "" || reason != ReasonBadAddress {
+		t.Errorf("254-byte host: key %q reason %q, want bad_address", key, reason)
 	}
 }
 

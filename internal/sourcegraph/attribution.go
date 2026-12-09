@@ -59,6 +59,14 @@ var AttributionRollbackSQL = []string{
 	`DELETE FROM og_objects WHERE object_kind IN ('choir.attribution','choir.attribution_node')`,
 }
 
+// CountNotAttributedSQL is the read-only count of an owner's captures with no
+// resolution (the argument is the owner id): the honest count of "no attribution
+// yet", which includes every capture written before the writer and every
+// capture a batch skipped after a failure. Nothing backfills them.
+const CountNotAttributedSQL = `SELECT COUNT(*) FROM og_objects c WHERE c.object_kind = 'choir.web_capture' AND c.owner_id = ?
+	AND NOT EXISTS (SELECT 1 FROM og_objects a WHERE a.object_kind = 'choir.attribution' AND a.owner_id = c.owner_id
+		AND (a.metadata::jsonb)->>'capture_id' = c.canonical_id)`
+
 // Source status values.
 const (
 	SourceRegistered   = "registered"
@@ -256,7 +264,7 @@ var (
 
 // AttributionFailureCounts returns the attribution write failures seen since
 // the process started, by reason: registry, resolve, resolution_insert,
-// resolution_decode, node_insert, edge_insert, panic, deadline. The same events are logged as
+// resolution_decode, node_insert, edge_insert, panic, deadline, batch_skipped (the captures of a batch after its first failure). The same events are logged as
 // "corpusd: operation=attribution_write reason=...".
 func AttributionFailureCounts() map[string]uint64 {
 	attributionFailMu.Lock()
@@ -294,14 +302,51 @@ func attributionRegistry(cfg CaptureWriteConfig) (sources.Registry, string, erro
 	return embeddedRegistry, sources.RegistryHash(), nil
 }
 
+// attributionBatch is the state of ONE WriteCaptures call: after the first
+// attribution failure (a deadline, a store error, a recovered panic; not an
+// `unknown` resolution) attribution is skipped for every remaining capture of
+// the batch, so the worst added delay is about one deadline per batch. The
+// skipped captures are written as usual; they have no resolution, a repeat is
+// deduped before the writer and so does not pick them up, and ReadAttribution
+// reads them `not_attributed`. Nothing outlives the call: no process-wide
+// switch, no backoff state.
+type attributionBatch struct {
+	reason  string // the first failure's reason; empty while attribution runs
+	skipped int
+}
+
+func (b *attributionBatch) stopped() bool { return b.reason != "" }
+
+func (b *attributionBatch) stop(reason string) {
+	if b.reason == "" {
+		b.reason = reason
+	}
+}
+
+// finish counts and logs the skipped captures once for the batch.
+func (b *attributionBatch) finish() {
+	if b.skipped == 0 {
+		return
+	}
+	attributionFailMu.Lock()
+	attributionFails["batch_skipped"] += uint64(b.skipped)
+	attributionFailMu.Unlock()
+	log.Printf("corpusd: operation=attribution_write reason=batch_skipped skipped=%d first_failure=%s", b.skipped, b.reason)
+}
+
 // writeAttribution writes the rows of one NEW capture, before the capture
 // itself (design section 3). It returns nothing: a failure is counted and the
 // caller writes the capture as it would without this step. A capture the
 // metadata check refuses gets no row, and the caller's capture write fails as
 // it always did.
-func writeAttribution(parent context.Context, graph *objectgraph.Service, req objectgraph.CreateWebCaptureRequest, captureID string, cfg CaptureWriteConfig, now time.Time) {
+func writeAttribution(parent context.Context, batch *attributionBatch, graph *objectgraph.Service, req objectgraph.CreateWebCaptureRequest, captureID string, cfg CaptureWriteConfig, now time.Time) {
+	if batch.stopped() {
+		batch.skipped++
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
+			batch.stop("panic")
 			recordAttributionFailure("panic", captureID, fmt.Errorf("recovered: %v", r))
 		}
 	}()
@@ -313,6 +358,7 @@ func writeAttribution(parent context.Context, graph *objectgraph.Service, req ob
 		if parent.Err() == nil && ctx.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
 			reason = "deadline"
 		}
+		batch.stop(reason)
 		recordAttributionFailure(reason, captureID, err)
 	}
 	meta, err := objectgraph.BuildWebCaptureMetadata(req)

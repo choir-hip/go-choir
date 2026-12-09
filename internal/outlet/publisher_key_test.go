@@ -56,14 +56,14 @@ func TestNeverAKeyTableHasTheDesignedShape(t *testing.T) {
 		}
 		counts[reason]++
 	}
-	want := map[string]int{ReasonPlatformHost: 27, ReasonShortener: 22, ReasonAggregatorHost: 13, ReasonFeedProxy: 9}
+	want := map[string]int{ReasonPlatformHost: 46, ReasonShortener: 22, ReasonAggregatorHost: 13, ReasonFeedProxy: 9}
 	for reason, n := range want {
 		if counts[reason] != n {
 			t.Errorf("reason %s: %d hosts, the design lists %d", reason, counts[reason], n)
 		}
 	}
-	if len(neverAKeyHosts) != 71 {
-		t.Errorf("table holds %d hosts, want 71: the design lists 59, review r1 added tumblr.com and the fix-forward added 11 (doi.org, dx.doi.org, archive.org, six shorteners, pinterest.com, vimeo.com)", len(neverAKeyHosts))
+	if len(neverAKeyHosts) != 90 {
+		t.Errorf("table holds %d hosts, want 90: the design lists 59, review r1 added tumblr.com, the fix-forward 11 and the closing review 19 platforms", len(neverAKeyHosts))
 	}
 	if len(neverAKeyPaths) != 2 {
 		t.Errorf("table holds %d path patterns, the design lists 2", len(neverAKeyPaths))

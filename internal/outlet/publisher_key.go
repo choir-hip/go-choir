@@ -37,9 +37,10 @@ const (
 	ReasonProxyUnresolved = "proxy_unresolved"
 )
 
-// neverAKeyHosts is the never-a-key table: 60 hosts (the design's 59 and tumblr.com,
-// a social platform the public suffix list does not hold: checked, tumblr.com is
-// under the ICANN suffix com in the list this module pins).
+// neverAKeyHosts is the never-a-key table: 90 hosts and 2 path patterns (the
+// design's 59, tumblr.com (a social platform the pinned public suffix list holds
+// only under the ICANN suffix com), the fix-forward's 11 and the closing
+// review's 19 platforms).
 // Hosting suffixes (netlify.app, pages.dev, amazonaws.com ...) are not listed:
 // they come from the private section of the public suffix list (keyOfHost). A host matches when it
 // equals an entry or ends with "." plus the entry (a label boundary: box.com
@@ -51,6 +52,11 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 		"instagram.com", "threads.net", "tiktok.com", "youtube.com", "youtu.be", "linkedin.com", "medium.com",
 		"substack.com", "wordpress.com", "blogspot.com", "github.com", "github.io", "gitlab.io", "vk.com",
 		"weibo.com", "spotify.com", "anchor.fm", "tumblr.com", "pinterest.com", "vimeo.com",
+		// newsletter, blog, podcast and link platforms (closing review r2): none is a
+		// private suffix of the pinned public suffix list, so each keyed itself.
+		"beehiiv.com", "ameblo.jp", "note.com", "hashnode.dev", "ghost.io", "livejournal.com", "weebly.com",
+		"squarespace.com", "fandom.com", "mirror.xyz", "buzzsprout.com", "dev.to", "soundcloud.com", "linktr.ee",
+		"apple.news", "twimg.com", "nitter.net", "mailchi.mp", "telegra.ph",
 	},
 	ReasonShortener: {
 		"bit.ly", "t.co", "tinyurl.com", "ow.ly", "buff.ly", "goo.gl", "is.gd", "lnkd.in", "fb.me", "wp.me",
@@ -77,6 +83,7 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 // a portal missing here resolves to its registrable domain (residual R3).
 var multiPublisherDomains = map[string]bool{
 	"go.com": true, "uol.com.br": true, "europa.eu": true, "indiatimes.com": true,
+	"naver.com": true, "baidu.com": true, "globo.com": true, "sapo.pt": true, "abril.com.br": true,
 }
 
 func buildNeverAKeyHosts(byReason map[string][]string) map[string]string {
@@ -137,7 +144,9 @@ func proxyHostOf(host string) (string, bool) {
 
 // hostProfile maps a host to its ASCII (punycode) form before every rule, so
 // bücher.de and xn--bcher-kva.de give one key and an ideographic full stop is
-// a dot. It is not the strict STD3 profile: an underscore in a label is kept.
+// a dot. MapForLookup is the UTS-46 lookup profile and it is strict (STD3):
+// an underscore in a label makes the host a bad_address, by intent; the sharp s
+// is kept (not transitional), so straße.de and strasse.de are two keys.
 var hostProfile = idna.New(idna.MapForLookup(), idna.BidiRule())
 
 // cleanHost lower-cases the host of u, removes one trailing dot and a leading
@@ -151,10 +160,10 @@ func cleanHost(u *url.URL) (string, bool) {
 	} else {
 		host = ascii
 	}
-	host = strings.TrimPrefix(host, "www.")
-	if len(host) > 253 {
+	if len(host) > 253 { // before www. is stripped: the limit is the name as written
 		return "", false
 	}
+	host = strings.TrimPrefix(host, "www.")
 	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
 		return "", false
 	}
@@ -236,18 +245,33 @@ func unwrapParsed(proxy string, u *url.URL) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		_, rest, _ = strings.Cut(after, "/")
+		if hasHTTPScheme(after) {
+			rest = after // no timestamp
+		} else {
+			_, rest, _ = strings.Cut(after, "/")
+		}
 	default:
 		return "", false
 	}
 	if u.RawQuery != "" {
 		rest += "?" + u.RawQuery
 	}
-	if !strings.HasPrefix(rest, "http://") && !strings.HasPrefix(rest, "https://") {
+	if !hasHTTPScheme(rest) {
 		return "", false
 	}
 	return rest, true
 }
+
+// hasHTTPScheme reports whether s starts with http:// or https://, any case.
+func hasHTTPScheme(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// brandReasons are brands whose country forms (google.de, yahoo.co.jp,
+// blogspot.com.br) are the tabled .com host under another ICANN suffix: one
+// rule by brand label, not a list of suffixes.
+var brandReasons = map[string]string{"google": ReasonAggregatorHost, "yahoo": ReasonAggregatorHost, "blogspot": ReasonPlatformHost}
 
 // keyOfHost applies the table, the public suffix list and the fold to a
 // cleaned host that is not a proxy.
@@ -270,6 +294,13 @@ func keyOfHost(host, path string) (key, keyKind, reason string) {
 	registrable, err := publicsuffix.EffectiveTLDPlusOne(host)
 	if err != nil {
 		return "", "", ReasonBadAddress // the host is itself a public suffix
+	}
+	if brand, _, ok := strings.Cut(registrable, "."); ok {
+		if reason, tabled := brandReasons[brand]; tabled {
+			if sfx, icann := publicsuffix.PublicSuffix(registrable); icann && registrable == brand+"."+sfx {
+				return "", "", reason
+			}
+		}
 	}
 	if multiPublisherDomains[registrable] && host != registrable {
 		// The label next to the portal, not the leftmost: www1.folha.uol.com.br

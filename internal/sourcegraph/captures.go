@@ -150,6 +150,8 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	var batch attributionBatch
+	defer batch.finish()
 	for _, in := range items {
 		item := in.Item
 		blocks, extractor, err := captureBlocks(in)
@@ -237,7 +239,7 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 		req.BodyKind = item.BodyKind
 		// The attribution rows come before the capture and can never fail it
 		// (attribution.go): a failure is counted and the capture is written.
-		writeAttribution(ctx, graph, req, id, cfg, now)
+		writeAttribution(ctx, &batch, graph, req, id, cfg, now)
 		obj, created, err := graph.CreateWebCaptureIfAbsent(ctx, req)
 		if err != nil {
 			return result, fmt.Errorf("write captures: capture %s: %w", item.ID, err)
