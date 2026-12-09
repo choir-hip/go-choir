@@ -371,7 +371,7 @@ func TestCommitmentClaimObjectsExcludeForecastKinds(t *testing.T) {
 	putTestObject(t, store, "old-precommit", commitmentRecordKind, map[string]any{}, `{"precommit":{"question":"q"}}`, at.Add(time.Second))
 	putTestObject(t, store, "null-kind", commitmentRecordKind, map[string]any{}, `{"precommit":{"forecast_kind":null}}`, at.Add(2*time.Second))
 	putTestObject(t, store, "other-kind", commitmentRecordKind, map[string]any{}, `{"precommit":{"forecast_kind":"commitment"}}`, at.Add(3*time.Second))
-	for i, kind := range ForecastKinds {
+	for i, kind := range forecastKinds {
 		putTestObject(t, store, "fc-"+kind, commitmentRecordKind, map[string]any{}, `{"precommit":{"forecast_kind":"`+kind+`"}}`, at.Add(time.Minute+time.Duration(i)*time.Second))
 	}
 	got, ok, err := store.ListCommitmentClaimObjects(ctx, "owner", 4)
@@ -388,9 +388,16 @@ func TestCommitmentClaimObjectsExcludeForecastKinds(t *testing.T) {
 	// The unindexed predicate agrees.
 	want, err := store.ListObjectsByOwnerAndBody(ctx, string(commitmentRecordKind), "owner", []JSONFieldMatch{
 		{JSONPath: "$.directive", Value: "", MissingMatchesEmpty: true},
-		{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: ForecastKinds},
+		{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: ForecastKindList()},
 	}, 4)
-	if err != nil || len(want) != 4 {
-		t.Fatalf("unindexed claims = %d, %v; want 4", len(want), err)
+	if err != nil {
+		t.Fatalf("unindexed claims: %v", err)
+	}
+	wantIDs := make([]string, len(want))
+	for i := range want {
+		wantIDs[i] = want[i].CanonicalID
+	}
+	if fmt.Sprint(wantIDs) != "[other-kind null-kind old-precommit old-a]" {
+		t.Fatalf("unindexed claims = %v, want the four non-forecast rows newest first", wantIDs)
 	}
 }

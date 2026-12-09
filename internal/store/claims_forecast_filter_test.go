@@ -53,7 +53,7 @@ func TestClaimsExcludeEveryForecastKindAndKeepOldPrecommits(t *testing.T) {
 	s := openTestStore(t)
 	now := time.Now().UTC()
 	appendClaimRecord(t, s, claimPrecommit("old-no-kind", "", now))
-	for i, kind := range objectgraph.ForecastKinds {
+	for i, kind := range objectgraph.ForecastKindList() {
 		appendClaimRecord(t, s, claimPrecommit("fc-"+kind, kind, now.Add(time.Duration(i+1)*time.Second)))
 	}
 	if got := claimIDs(t, s, 100); fmt.Sprint(got) != "[old-no-kind]" {
@@ -62,7 +62,7 @@ func TestClaimsExcludeEveryForecastKindAndKeepOldPrecommits(t *testing.T) {
 	// The unindexed read (ListObjectsByOwnerAndBody with the same predicate).
 	matches := []objectgraph.JSONFieldMatch{
 		{JSONPath: "$.directive", Value: "", MissingMatchesEmpty: true},
-		{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: objectgraph.ForecastKinds},
+		{JSONPath: "$.precommit.forecast_kind", MissingOrNotIn: objectgraph.ForecastKindList()},
 	}
 	objs, err := s.ogListByOwnerAndBody(context.Background(), ogKindCommitmentRecord, inboxTestOwner, matches, 100)
 	if err != nil || len(objs) != 1 || objs[0].CanonicalID == "" {
@@ -79,7 +79,7 @@ func TestClaimsLimitHasNoEmptyWindowWhenForecastsInterleave(t *testing.T) {
 		appendClaimRecord(t, s, claimPrecommit(fmt.Sprintf("claim-%d", i), "", now.Add(time.Duration(i)*time.Second)))
 	}
 	for i := 0; i < 30; i++ {
-		appendClaimRecord(t, s, claimPrecommit(fmt.Sprintf("fc-%02d", i), objectgraph.ForecastKinds[i%len(objectgraph.ForecastKinds)], now.Add(time.Minute+time.Duration(i)*time.Second)))
+		appendClaimRecord(t, s, claimPrecommit(fmt.Sprintf("fc-%02d", i), objectgraph.ForecastKindList()[i%len(objectgraph.ForecastKindList())], now.Add(time.Minute+time.Duration(i)*time.Second)))
 	}
 	if got := claimIDs(t, s, 3); fmt.Sprint(got) != "[claim-2 claim-1 claim-0]" {
 		t.Fatalf("claims at limit 3 = %v, want the 3 claims", got)
