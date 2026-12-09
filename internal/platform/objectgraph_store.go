@@ -417,6 +417,71 @@ func (o *ObjectGraphStore) PutEdge(ctx context.Context, edge objectgraph.Edge) e
 	return nil
 }
 
+// InsertEdgeIfAbsent writes the edge only if no row has its edge id. ON
+// CONFLICT DO NOTHING leaves an existing row, its created_at and tombstone
+// included, so a repeat call changes nothing. It reads neither end of the
+// edge.
+func (o *ObjectGraphStore) InsertEdgeIfAbsent(ctx context.Context, edge objectgraph.Edge) error {
+	if o == nil || o.store == nil || o.store.db == nil {
+		return fmt.Errorf("platform objectgraph: nil store")
+	}
+	if err := objectgraph.CheckWrite(nil, []objectgraph.Edge{edge}); err != nil {
+		return err
+	}
+	_, err := o.store.corpus().ExecContext(ctx, `INSERT INTO og_edges
+		(edge_id, from_id, to_id, kind, metadata, created_at, tombstone)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (edge_id) DO NOTHING`,
+		edge.EdgeID, edge.FromID, edge.ToID, string(edge.Kind), string(edge.Metadata),
+		edge.CreatedAt.UTC(), edge.Tombstone)
+	if err != nil {
+		return fmt.Errorf("platform objectgraph: insert edge: %w", err)
+	}
+	return nil
+}
+
+// ogDeleteEdgesChunk is how many from ids one DeleteEdgesFrom statement names.
+const ogDeleteEdgesChunk = 500
+
+// DeleteEdgesFrom deletes every edge, live or tombstoned, of one of the given
+// kinds that leaves one of the given objects, and returns how many rows went.
+// The kinds are required (a call that names none is refused, never read as
+// "all"); no ids is a no-op. It deletes in chunks of 500 ids.
+func (o *ObjectGraphStore) DeleteEdgesFrom(ctx context.Context, fromIDs []string, kinds []objectgraph.EdgeKind) (int64, error) {
+	if o == nil || o.store == nil || o.store.db == nil {
+		return 0, fmt.Errorf("platform objectgraph: nil store")
+	}
+	if len(kinds) == 0 {
+		return 0, fmt.Errorf("platform objectgraph: delete edges: no edge kinds named")
+	}
+	var total int64
+	for start := 0; start < len(fromIDs); start += ogDeleteEdgesChunk {
+		end := start + ogDeleteEdgesChunk
+		if end > len(fromIDs) {
+			end = len(fromIDs)
+		}
+		chunk := fromIDs[start:end]
+		args := make([]any, 0, len(chunk)+len(kinds))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		for _, k := range kinds {
+			args = append(args, string(k))
+		}
+		res, err := o.store.corpus().ExecContext(ctx, `DELETE FROM og_edges WHERE from_id IN (?`+
+			strings.Repeat(",?", len(chunk)-1)+`) AND kind IN (?`+strings.Repeat(",?", len(kinds)-1)+`)`, args...)
+		if err != nil {
+			return total, fmt.Errorf("platform objectgraph: delete edges: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, fmt.Errorf("platform objectgraph: delete edges: %w", err)
+		}
+		total += n
+	}
+	return total, nil
+}
+
 func (o *ObjectGraphStore) ListEdges(ctx context.Context, filter objectgraph.EdgeFilter) (out []objectgraph.Edge, err error) {
 	if o == nil || o.store == nil || o.store.db == nil {
 		return nil, fmt.Errorf("platform objectgraph: nil store")

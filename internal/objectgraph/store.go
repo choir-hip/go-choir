@@ -29,6 +29,15 @@ type InsertOnlyStore interface {
 	InsertObjectIfAbsent(ctx context.Context, obj Object) (bool, error)
 }
 
+// InsertOnlyEdgeStore is an optional interface for stores that can write an
+// edge only when its id is absent: a second call leaves the first row, its
+// created_at included, and reports no error. Service.PutEdgeUnchecked
+// refuses a store without it rather than fall back to the upsert.
+type InsertOnlyEdgeStore interface {
+	Store
+	InsertEdgeIfAbsent(ctx context.Context, edge Edge) error
+}
+
 // Batch is a list of object and edge mutations to apply atomically.
 type Batch struct {
 	Objects []Object

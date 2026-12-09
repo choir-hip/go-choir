@@ -31,18 +31,51 @@ const SourceStandingSocialLead = "social_lead"
 // fixture run, and research's PollSource refuses it.
 const TOSClassTestFixture = "test_fixture"
 
+// RelayKind says how a source row stands to the publishers of its items
+// (G2a, docs/design/graph-attribution-edges-2026-12-09.md section 6). A
+// person sets it in the registry file; it is independent of Official and
+// SourceStanding, and an owner-added feed has none.
+//
+//   - original: the feed's host is the publisher of what it carries.
+//   - aggregator: a list of links to, or copies of, other publishers' items
+//     (a link board, an event index).
+//   - relay: a channel or account that forwards or summarises others' reports
+//     (a Telegram channel, an outlet's social account).
+//   - mixed: a publisher that also carries syndicated copy; the conservative
+//     value where a row is not clearly original (a mixed row reads unknown
+//     on its own host).
+type RelayKind string
+
+const (
+	RelayKindOriginal   RelayKind = "original"
+	RelayKindAggregator RelayKind = "aggregator"
+	RelayKindRelay      RelayKind = "relay"
+	RelayKindMixed      RelayKind = "mixed"
+)
+
+// Valid reports whether k is one of the four values.
+func (k RelayKind) Valid() bool {
+	switch k {
+	case RelayKindOriginal, RelayKindAggregator, RelayKindRelay, RelayKindMixed:
+		return true
+	}
+	return false
+}
+
 type Source struct {
-	ID                  string     `json:"id"`
-	Type                SourceType `json:"type"`
-	Name                string     `json:"name"`
-	URL                 string     `json:"url"`
-	Verticals           []string   `json:"verticals"`
-	Languages           []string   `json:"languages,omitempty"`
-	Regions             []string   `json:"regions,omitempty"`
-	Jurisdictions       []string   `json:"jurisdictions,omitempty"`
-	Tier                string     `json:"tier,omitempty"`
-	PollIntervalSeconds int        `json:"poll_interval_seconds"`
-	MaxItemsPerPoll     int        `json:"max_items_per_poll,omitempty"`
+	ID   string     `json:"id"`
+	Type SourceType `json:"type"`
+	Name string     `json:"name"`
+	URL  string     `json:"url"`
+	// RelayKind: see RelayKind. Empty only on an owner-added feed.
+	RelayKind           RelayKind `json:"relay_kind,omitempty"`
+	Verticals           []string  `json:"verticals"`
+	Languages           []string  `json:"languages,omitempty"`
+	Regions             []string  `json:"regions,omitempty"`
+	Jurisdictions       []string  `json:"jurisdictions,omitempty"`
+	Tier                string    `json:"tier,omitempty"`
+	PollIntervalSeconds int       `json:"poll_interval_seconds"`
+	MaxItemsPerPoll     int       `json:"max_items_per_poll,omitempty"`
 	// MaxBodyBytes is the most of a feed response the RSS poller reads.
 	// Zero or negative is DefaultMaxFeedBodyBytes; a value above
 	// MaxFeedBodyBytesCeiling is clamped to it.

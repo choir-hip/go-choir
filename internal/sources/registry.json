@@ -6,6 +6,7 @@
       "type": "gdelt",
       "name": "GDELT 15-Minute Global Event Stream",
       "url": "http://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+      "relay_kind": "aggregator",
       "verticals": [
         "supply_chain",
         "conflict",
@@ -35,6 +36,7 @@
       "type": "telegram",
       "name": "Conflict Monitor (Telegram)",
       "url": "https://t.me/s/conflict_monitor",
+      "relay_kind": "relay",
       "verticals": [
         "conflict"
       ],
@@ -59,6 +61,7 @@
       "type": "rss",
       "name": "arXiv cs.AI",
       "url": "https://rss.arxiv.org/rss/cs.AI",
+      "relay_kind": "original",
       "verticals": [
         "ai"
       ],
@@ -83,6 +86,7 @@
       "type": "rss",
       "name": "Nikkei Asia",
       "url": "https://asia.nikkei.com/rss/feed/nar",
+      "relay_kind": "original",
       "verticals": [
         "supply_chain"
       ],
@@ -107,6 +111,7 @@
       "type": "rss",
       "name": "Federal Reserve Press Releases",
       "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -137,6 +142,7 @@
       "type": "rss",
       "name": "BBC News World",
       "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -166,6 +172,7 @@
       "type": "rss",
       "name": "Al Jazeera All News",
       "url": "https://www.aljazeera.com/xml/rss/all.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -195,6 +202,7 @@
       "type": "rss",
       "name": "France 24 English",
       "url": "https://www.france24.com/en/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -222,6 +230,7 @@
       "type": "rss",
       "name": "UN News All Stories",
       "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "health",
@@ -251,6 +260,7 @@
       "type": "rss",
       "name": "European Central Bank Press Releases",
       "url": "https://www.ecb.europa.eu/rss/press.html",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -281,6 +291,7 @@
       "type": "rss",
       "name": "NASA News Releases",
       "url": "https://www.nasa.gov/news-release/feed/",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "space",
@@ -308,6 +319,7 @@
       "type": "telegram",
       "name": "Liveuamap Telegram",
       "url": "https://t.me/s/liveuamap",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security"
@@ -333,6 +345,7 @@
       "type": "telegram",
       "name": "Rybar Telegram",
       "url": "https://t.me/s/rybar",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security"
@@ -358,6 +371,7 @@
       "type": "rss",
       "name": "CDC Newsroom",
       "url": "https://tools.cdc.gov/api/v2/resources/media/132608.rss",
+      "relay_kind": "original",
       "verticals": [
         "health",
         "public_health",
@@ -388,6 +402,7 @@
       "type": "rss",
       "name": "European Commission Press Corner",
       "url": "https://ec.europa.eu/commission/presscorner/api/rss?language=en",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -418,6 +433,7 @@
       "type": "rss",
       "name": "NOAA National Hurricane Center",
       "url": "https://www.nhc.noaa.gov/index-at.xml",
+      "relay_kind": "original",
       "verticals": [
         "climate",
         "disaster",
@@ -449,6 +465,7 @@
       "type": "rss",
       "name": "UN News French",
       "url": "https://news.un.org/feed/subscribe/fr/news/all/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -479,6 +496,7 @@
       "type": "rss",
       "name": "UN News Russian",
       "url": "https://news.un.org/feed/subscribe/ru/news/all/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -509,6 +527,7 @@
       "type": "rss",
       "name": "USGS All Earthquakes",
       "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.atom",
+      "relay_kind": "original",
       "verticals": [
         "climate",
         "disaster",
@@ -537,6 +556,7 @@
       "type": "rss",
       "name": "WTO News",
       "url": "https://www.wto.org/library/rss/latest_news_e.xml",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -564,6 +584,7 @@
       "type": "rss",
       "name": "ABC Australia World",
       "url": "https://www.abc.net.au/news/feed/51120/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -593,6 +614,7 @@
       "type": "rss",
       "name": "Africanews English",
       "url": "https://www.africanews.com/feed/rss",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -622,6 +644,7 @@
       "type": "rss",
       "name": "Africanews French",
       "url": "https://fr.africanews.com/feed/rss",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -651,6 +674,7 @@
       "type": "rss",
       "name": "Agencia Brasil",
       "url": "https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -680,6 +704,7 @@
       "type": "rss",
       "name": "AllAfrica Top Stories",
       "url": "https://allafrica.com/tools/headlines/rdf/latest/headlines.rdf",
+      "relay_kind": "aggregator",
       "verticals": [
         "conflict",
         "elections",
@@ -709,6 +734,7 @@
       "type": "rss",
       "name": "Arab News",
       "url": "https://www.arabnews.com/rss.xml",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -738,6 +764,7 @@
       "type": "rss",
       "name": "Buenos Aires Herald",
       "url": "https://buenosairesherald.com/feed",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -767,6 +794,7 @@
       "type": "rss",
       "name": "CNA Asia",
       "url": "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6936",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -796,6 +824,7 @@
       "type": "rss",
       "name": "CoinDesk",
       "url": "https://www.coindesk.com/arc/outboundfeeds/rss/",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -822,6 +851,7 @@
       "type": "rss",
       "name": "Daily Maverick",
       "url": "https://www.dailymaverick.co.za/dmrss/",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -851,6 +881,7 @@
       "type": "rss",
       "name": "Deutsche Welle Arabic",
       "url": "https://rss.dw.com/rdf/rss-ar-all",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -880,6 +911,7 @@
       "type": "rss",
       "name": "Deutsche Welle German",
       "url": "https://rss.dw.com/rdf/rss-de-all",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -909,6 +941,7 @@
       "type": "rss",
       "name": "Deutsche Welle English",
       "url": "https://rss.dw.com/rdf/rss-en-all",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -938,6 +971,7 @@
       "type": "rss",
       "name": "Deutsche Welle Russian",
       "url": "https://rss.dw.com/rdf/rss-ru-all",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -967,6 +1001,7 @@
       "type": "rss",
       "name": "El Mundo",
       "url": "https://e00-elmundo.uecdn.es/elmundo/rss/portada.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -996,6 +1031,7 @@
       "type": "rss",
       "name": "El Pais",
       "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1025,6 +1061,7 @@
       "type": "rss",
       "name": "Euronews Deutsch",
       "url": "https://de.euronews.com/rss",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1054,6 +1091,7 @@
       "type": "rss",
       "name": "Euronews Espanol",
       "url": "https://es.euronews.com/rss",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1083,6 +1121,7 @@
       "type": "rss",
       "name": "Euronews Francais",
       "url": "https://fr.euronews.com/rss",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1112,6 +1151,7 @@
       "type": "rss",
       "name": "Folha de S.Paulo",
       "url": "https://feeds.folha.uol.com.br/emcimadahora/rss091.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1141,6 +1181,7 @@
       "type": "rss",
       "name": "France 24 Arabic",
       "url": "https://www.france24.com/ar/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1170,6 +1211,7 @@
       "type": "rss",
       "name": "France 24 Spanish",
       "url": "https://www.france24.com/es/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1199,6 +1241,7 @@
       "type": "rss",
       "name": "France 24 French",
       "url": "https://www.france24.com/fr/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1228,6 +1271,7 @@
       "type": "rss",
       "name": "Financial Times Markets",
       "url": "https://www.ft.com/markets?format=rss",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -1254,6 +1298,7 @@
       "type": "rss",
       "name": "The Guardian World",
       "url": "https://www.theguardian.com/world/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1283,6 +1328,7 @@
       "type": "rss",
       "name": "Health Affairs",
       "url": "https://www.healthaffairs.org/action/showFeed?type=etoc&feed=rss&jc=hlthaff",
+      "relay_kind": "original",
       "verticals": [
         "health",
         "public_health",
@@ -1312,6 +1358,7 @@
       "type": "rss",
       "name": "Indian Express World",
       "url": "https://indianexpress.com/section/world/feed/",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1341,6 +1388,7 @@
       "type": "rss",
       "name": "The Japan Times",
       "url": "https://www.japantimes.co.jp/feed/",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1370,6 +1418,7 @@
       "type": "rss",
       "name": "The Korea Herald",
       "url": "https://www.koreaherald.com/rss/kh_National",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1399,6 +1448,7 @@
       "type": "rss",
       "name": "Kyiv Independent",
       "url": "https://kyivindependent.com/news-archive/rss/",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "security",
@@ -1425,6 +1475,7 @@
       "type": "rss",
       "name": "La Prensa Latina",
       "url": "https://www.laprensalatina.com/feed/",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1454,6 +1505,7 @@
       "type": "rss",
       "name": "MarketWatch Top Stories",
       "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "economics",
@@ -1480,6 +1532,7 @@
       "type": "rss",
       "name": "Meduza English",
       "url": "https://meduza.io/rss2/en/all",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "security",
@@ -1506,6 +1559,7 @@
       "type": "rss",
       "name": "Nature News",
       "url": "https://www.nature.com/nature.rss",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "health",
@@ -1532,6 +1586,7 @@
       "type": "rss",
       "name": "NHK News (Japanese)",
       "url": "https://www.nhk.or.jp/rss/news/cat0.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1561,6 +1616,7 @@
       "type": "rss",
       "name": "NPR World",
       "url": "https://feeds.npr.org/1004/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1590,6 +1646,7 @@
       "type": "rss",
       "name": "RFI English",
       "url": "https://www.rfi.fr/en/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1619,6 +1676,7 @@
       "type": "rss",
       "name": "RFI Spanish",
       "url": "https://www.rfi.fr/es/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1648,6 +1706,7 @@
       "type": "rss",
       "name": "RFI French",
       "url": "https://www.rfi.fr/fr/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1677,6 +1736,7 @@
       "type": "rss",
       "name": "RFI Hausa",
       "url": "https://www.rfi.fr/ha/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1706,6 +1766,7 @@
       "type": "rss",
       "name": "RFI Portuguese",
       "url": "https://www.rfi.fr/br/rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1735,6 +1796,7 @@
       "type": "rss",
       "name": "ScienceDaily Top News",
       "url": "https://www.sciencedaily.com/rss/top.xml",
+      "relay_kind": "mixed",
       "verticals": [
         "science",
         "health",
@@ -1761,6 +1823,7 @@
       "type": "rss",
       "name": "South China Morning Post Asia",
       "url": "https://www.scmp.com/rss/3/feed",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1790,6 +1853,7 @@
       "type": "rss",
       "name": "Sky News World",
       "url": "https://feeds.skynews.com/feeds/rss/world.xml",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1819,6 +1883,7 @@
       "type": "rss",
       "name": "STAT News",
       "url": "https://www.statnews.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "health",
         "public_health",
@@ -1848,6 +1913,7 @@
       "type": "rss",
       "name": "The Straits Times Asia",
       "url": "https://www.straitstimes.com/news/asia/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1877,6 +1943,7 @@
       "type": "rss",
       "name": "MIT Technology Review",
       "url": "https://www.technologyreview.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -1903,6 +1970,7 @@
       "type": "rss",
       "name": "The Hindu News",
       "url": "https://www.thehindu.com/news/feeder/default.rss",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "elections",
@@ -1932,6 +2000,7 @@
       "type": "rss",
       "name": "Times of India World",
       "url": "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms",
+      "relay_kind": "mixed",
       "verticals": [
         "conflict",
         "elections",
@@ -1961,6 +2030,7 @@
       "type": "telegram",
       "name": "Africanews Telegram",
       "url": "https://t.me/s/africanews",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "elections",
@@ -1990,6 +2060,7 @@
       "type": "telegram",
       "name": "AJ English Telegram",
       "url": "https://t.me/s/AJEnglish",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "elections",
@@ -2019,6 +2090,7 @@
       "type": "telegram",
       "name": "BBC Persian Telegram",
       "url": "https://t.me/s/bbcpersian",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "elections",
@@ -2048,6 +2120,7 @@
       "type": "telegram",
       "name": "Euronews Telegram",
       "url": "https://t.me/s/euronews",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "elections",
@@ -2077,6 +2150,7 @@
       "type": "telegram",
       "name": "Kyiv Independent Telegram",
       "url": "https://t.me/s/KyivIndependent_official",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -2103,6 +2177,7 @@
       "type": "telegram",
       "name": "NEXTA Live Telegram",
       "url": "https://t.me/s/nexta_live",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -2129,6 +2204,7 @@
       "type": "telegram",
       "name": "RIA Novosti Telegram",
       "url": "https://t.me/s/rian_ru",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -2155,6 +2231,7 @@
       "type": "telegram",
       "name": "SCMP Telegram",
       "url": "https://t.me/s/scmp_news",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "elections",
@@ -2184,6 +2261,7 @@
       "type": "telegram",
       "name": "TASS Telegram",
       "url": "https://t.me/s/tass_agency",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -2210,6 +2288,7 @@
       "type": "telegram",
       "name": "Times of India Telegram",
       "url": "https://t.me/s/timesofindia",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "elections",
@@ -2239,6 +2318,7 @@
       "type": "telegram",
       "name": "Ukrainska Pravda Telegram",
       "url": "https://t.me/s/ukrpravda_news",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -2265,6 +2345,7 @@
       "type": "rss",
       "name": "Ars Technica",
       "url": "https://feeds.arstechnica.com/arstechnica/index",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2292,6 +2373,7 @@
       "type": "rss",
       "name": "bioRxiv",
       "url": "https://connect.biorxiv.org/biorxiv_xml.php?subject=all",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "health",
@@ -2318,6 +2400,7 @@
       "type": "rss",
       "name": "BleepingComputer",
       "url": "https://www.bleepingcomputer.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "security",
         "technology"
@@ -2343,6 +2426,7 @@
       "type": "rss",
       "name": "Calculated Risk",
       "url": "https://www.calculatedriskblog.com/feeds/posts/default",
+      "relay_kind": "original",
       "verticals": [
         "finance",
         "markets",
@@ -2369,6 +2453,7 @@
       "type": "rss",
       "name": "CNBC Markets",
       "url": "https://www.cnbc.com/id/15839135/device/rss/rss.html",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "markets",
@@ -2395,6 +2480,7 @@
       "type": "rss",
       "name": "CNBC World News",
       "url": "https://www.cnbc.com/id/100727362/device/rss/rss.html",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "markets",
@@ -2421,6 +2507,7 @@
       "type": "rss",
       "name": "Dark Reading",
       "url": "https://www.darkreading.com/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "security",
         "technology"
@@ -2446,6 +2533,7 @@
       "type": "rss",
       "name": "EE Times",
       "url": "https://www.eetimes.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "semiconductors",
         "technology",
@@ -2472,6 +2560,7 @@
       "type": "rss",
       "name": "ForexLive",
       "url": "https://www.forexlive.com/feed/news",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "markets",
@@ -2498,6 +2587,7 @@
       "type": "rss",
       "name": "FreightWaves",
       "url": "https://www.freightwaves.com/news/feed",
+      "relay_kind": "original",
       "verticals": [
         "supply_chain",
         "logistics",
@@ -2524,6 +2614,7 @@
       "type": "rss",
       "name": "Golem.de",
       "url": "https://rss.golem.de/rss.php?feed=RSS2.0",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2551,6 +2642,7 @@
       "type": "rss",
       "name": "Habr",
       "url": "https://habr.com/ru/rss/articles/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2578,6 +2670,7 @@
       "type": "rss",
       "name": "Heise Online News",
       "url": "https://www.heise.de/rss/heise-atom.xml",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2605,6 +2698,7 @@
       "type": "rss",
       "name": "Hacker News Front Page",
       "url": "https://hnrss.org/frontpage",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "ai",
@@ -2632,6 +2726,7 @@
       "type": "rss",
       "name": "Hacker News Newest",
       "url": "https://hnrss.org/newest",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "ai",
@@ -2659,6 +2754,7 @@
       "type": "rss",
       "name": "Hacker News Show HN",
       "url": "https://hnrss.org/show",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "ai",
@@ -2686,6 +2782,7 @@
       "type": "rss",
       "name": "Investing.com News",
       "url": "https://www.investing.com/rss/news.rss",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "markets",
@@ -2712,6 +2809,7 @@
       "type": "rss",
       "name": "ITmedia News",
       "url": "https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2739,6 +2837,7 @@
       "type": "rss",
       "name": "Krebs on Security",
       "url": "https://krebsonsecurity.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "security",
         "technology"
@@ -2764,6 +2863,7 @@
       "type": "rss",
       "name": "Lobsters",
       "url": "https://lobste.rs/rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "ai",
@@ -2791,6 +2891,7 @@
       "type": "rss",
       "name": "Medical Xpress",
       "url": "https://medicalxpress.com/rss-feed/",
+      "relay_kind": "mixed",
       "verticals": [
         "science",
         "health",
@@ -2817,6 +2918,7 @@
       "type": "rss",
       "name": "medRxiv",
       "url": "https://connect.medrxiv.org/medrxiv_xml.php?subject=medrxiv",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "health",
@@ -2843,6 +2945,7 @@
       "type": "rss",
       "name": "MINING.com",
       "url": "https://www.mining.com/feed/",
+      "relay_kind": "mixed",
       "verticals": [
         "energy",
         "commodities",
@@ -2870,6 +2973,7 @@
       "type": "rss",
       "name": "Nikkei XTech",
       "url": "https://xtech.nikkei.com/rss/xtech-it.rdf",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2897,6 +3001,7 @@
       "type": "rss",
       "name": "Numerama",
       "url": "https://www.numerama.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -2924,6 +3029,7 @@
       "type": "rss",
       "name": "OilPrice.com",
       "url": "https://oilprice.com/rss/main",
+      "relay_kind": "mixed",
       "verticals": [
         "energy",
         "commodities",
@@ -2951,6 +3057,7 @@
       "type": "rss",
       "name": "Phys.org",
       "url": "https://phys.org/rss-feed/",
+      "relay_kind": "mixed",
       "verticals": [
         "science",
         "health",
@@ -2977,6 +3084,7 @@
       "type": "rss",
       "name": "PLOS Blogs",
       "url": "https://theplosblog.plos.org/feed/",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "health",
@@ -3003,6 +3111,7 @@
       "type": "rss",
       "name": "PV Magazine",
       "url": "https://www.pv-magazine.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "energy",
         "commodities",
@@ -3030,6 +3139,7 @@
       "type": "rss",
       "name": "RailFreight.com",
       "url": "https://www.railfreight.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "supply_chain",
         "logistics",
@@ -3056,6 +3166,7 @@
       "type": "rss",
       "name": "Science Magazine News",
       "url": "https://www.science.org/action/showFeed?type=etoc&feed=rss&jc=science",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "health",
@@ -3082,6 +3193,7 @@
       "type": "rss",
       "name": "SecurityWeek",
       "url": "https://www.securityweek.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "security",
         "technology"
@@ -3107,6 +3219,7 @@
       "type": "rss",
       "name": "Semiconductor Engineering",
       "url": "https://semiengineering.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "semiconductors",
         "technology",
@@ -3133,6 +3246,7 @@
       "type": "rss",
       "name": "Slashdot",
       "url": "http://rss.slashdot.org/Slashdot/slashdotMain",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "ai",
@@ -3160,6 +3274,7 @@
       "type": "rss",
       "name": "Splash 247",
       "url": "https://splash247.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "supply_chain",
         "logistics",
@@ -3186,6 +3301,7 @@
       "type": "rss",
       "name": "Supply Chain Dive",
       "url": "https://www.supplychaindive.com/feeds/news/",
+      "relay_kind": "original",
       "verticals": [
         "supply_chain",
         "logistics",
@@ -3212,6 +3328,7 @@
       "type": "rss",
       "name": "TechCrunch",
       "url": "https://techcrunch.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -3239,6 +3356,7 @@
       "type": "rss",
       "name": "The Register",
       "url": "https://www.theregister.com/headlines.atom",
+      "relay_kind": "original",
       "verticals": [
         "security",
         "technology"
@@ -3264,6 +3382,7 @@
       "type": "rss",
       "name": "The Verge",
       "url": "https://www.theverge.com/rss/index.xml",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -3291,6 +3410,7 @@
       "type": "rss",
       "name": "Wired",
       "url": "https://www.wired.com/feed/rss",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -3318,6 +3438,7 @@
       "type": "rss",
       "name": "Xataka",
       "url": "https://www.xataka.com/feedburner.xml",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -3345,6 +3466,7 @@
       "type": "rss",
       "name": "ZeroHedge",
       "url": "https://feeds.feedburner.com/zerohedge/feed",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "markets",
@@ -3371,6 +3493,7 @@
       "type": "telegram",
       "name": "Africa Intelligence Telegram",
       "url": "https://t.me/s/africaintelligence",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3398,6 +3521,7 @@
       "type": "telegram",
       "name": "Babel UA Telegram",
       "url": "https://t.me/s/babel",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3424,6 +3548,7 @@
       "type": "telegram",
       "name": "Baza Telegram",
       "url": "https://t.me/s/bazabazon",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3450,6 +3575,7 @@
       "type": "telegram",
       "name": "Belsat Telegram",
       "url": "https://t.me/s/belsat",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3476,6 +3602,7 @@
       "type": "telegram",
       "name": "BleepingComputer Telegram",
       "url": "https://t.me/s/bleepingcomputer",
+      "relay_kind": "relay",
       "verticals": [
         "security",
         "technology"
@@ -3501,6 +3628,7 @@
       "type": "telegram",
       "name": "BNO News Telegram",
       "url": "https://t.me/s/BNOFeed",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3528,6 +3656,7 @@
       "type": "telegram",
       "name": "Clash Report Telegram",
       "url": "https://t.me/s/clashreport",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3554,6 +3683,7 @@
       "type": "telegram",
       "name": "Cointelegraph Telegram",
       "url": "https://t.me/s/cointelegraph",
+      "relay_kind": "relay",
       "verticals": [
         "finance",
         "markets",
@@ -3580,6 +3710,7 @@
       "type": "telegram",
       "name": "Cyber Security News Telegram",
       "url": "https://t.me/s/cybersecuritynews",
+      "relay_kind": "relay",
       "verticals": [
         "security",
         "technology"
@@ -3605,6 +3736,7 @@
       "type": "telegram",
       "name": "DeepState UA Telegram",
       "url": "https://t.me/s/DeepStateUA",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3631,6 +3763,7 @@
       "type": "telegram",
       "name": "Disclose.tv Telegram",
       "url": "https://t.me/s/disclosetv",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3658,6 +3791,7 @@
       "type": "telegram",
       "name": "El Pitazo Telegram",
       "url": "https://t.me/s/elpitazo",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3685,6 +3819,7 @@
       "type": "telegram",
       "name": "Gaza Now Telegram",
       "url": "https://t.me/s/gazaalanpa",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3711,6 +3846,7 @@
       "type": "telegram",
       "name": "Hacker News 100 Telegram",
       "url": "https://t.me/s/hacker_news_feed",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "ai",
@@ -3738,6 +3874,7 @@
       "type": "telegram",
       "name": "Hindustan Times Telegram",
       "url": "https://t.me/s/hindustantimes",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3765,6 +3902,7 @@
       "type": "telegram",
       "name": "HK01 Telegram",
       "url": "https://t.me/s/hk01official",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3792,6 +3930,7 @@
       "type": "telegram",
       "name": "Hong Kong Free Press Telegram",
       "url": "https://t.me/s/hongkongfp",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3819,6 +3958,7 @@
       "type": "telegram",
       "name": "Hromadske Telegram",
       "url": "https://t.me/s/hromadske_ua",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3845,6 +3985,7 @@
       "type": "telegram",
       "name": "Insider Paper Telegram",
       "url": "https://t.me/s/insiderpaper",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3872,6 +4013,7 @@
       "type": "telegram",
       "name": "Intel Slava Z Telegram",
       "url": "https://t.me/s/intelslava",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3898,6 +4040,7 @@
       "type": "telegram",
       "name": "Iran International English Telegram",
       "url": "https://t.me/s/IranIntl_En",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -3924,6 +4067,7 @@
       "type": "telegram",
       "name": "Kompas Telegram",
       "url": "https://t.me/s/kompascom",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3951,6 +4095,7 @@
       "type": "telegram",
       "name": "Metropoles Telegram",
       "url": "https://t.me/s/metropoles",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -3978,6 +4123,7 @@
       "type": "telegram",
       "name": "Middle East Observer Telegram",
       "url": "https://t.me/s/Middle_East_Spectator",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4004,6 +4150,7 @@
       "type": "telegram",
       "name": "Mothership SG Telegram",
       "url": "https://t.me/s/mothershipsg",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -4031,6 +4178,7 @@
       "type": "telegram",
       "name": "Motolko Help Telegram",
       "url": "https://t.me/s/motolkohelp",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4057,6 +4205,7 @@
       "type": "telegram",
       "name": "NDTV Telegram",
       "url": "https://t.me/s/ndtv",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -4084,6 +4233,7 @@
       "type": "telegram",
       "name": "NEXTA Telegram",
       "url": "https://t.me/s/nexta_tv",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4110,6 +4260,7 @@
       "type": "telegram",
       "name": "Novaya Gazeta Europe Telegram",
       "url": "https://t.me/s/novaya_europe",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4136,6 +4287,7 @@
       "type": "telegram",
       "name": "Operativno ZSU Telegram",
       "url": "https://t.me/s/operativnoZSU",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4162,6 +4314,7 @@
       "type": "telegram",
       "name": "Ostorozhno Novosti Telegram",
       "url": "https://t.me/s/ostorozhno_novosti",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4188,6 +4341,7 @@
       "type": "telegram",
       "name": "Palestine Chronicle Telegram",
       "url": "https://t.me/s/palestinechronicle",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4214,6 +4368,7 @@
       "type": "telegram",
       "name": "Poder360 Telegram",
       "url": "https://t.me/s/poder360",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -4241,6 +4396,7 @@
       "type": "telegram",
       "name": "Pulse Nigeria Telegram",
       "url": "https://t.me/s/pulsenigeria247",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -4268,6 +4424,7 @@
       "type": "telegram",
       "name": "Readovka Telegram",
       "url": "https://t.me/s/readovkanews",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4294,6 +4451,7 @@
       "type": "telegram",
       "name": "Taiwan News Telegram",
       "url": "https://t.me/s/taiwannews",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -4321,6 +4479,7 @@
       "type": "telegram",
       "name": "Thaiger Telegram",
       "url": "https://t.me/s/thethaiger",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -4348,6 +4507,7 @@
       "type": "telegram",
       "name": "The Verge Telegram",
       "url": "https://t.me/s/verge",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "ai",
@@ -4375,6 +4535,7 @@
       "type": "telegram",
       "name": "Ukraine NOW Telegram",
       "url": "https://t.me/s/UkraineNow",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4401,6 +4562,7 @@
       "type": "telegram",
       "name": "Ukraine NOW Ukrainian Telegram",
       "url": "https://t.me/s/UkraineNow_UA",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4427,6 +4589,7 @@
       "type": "telegram",
       "name": "UNIAN Telegram",
       "url": "https://t.me/s/uniannet",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4453,6 +4616,7 @@
       "type": "telegram",
       "name": "Varlamov Telegram",
       "url": "https://t.me/s/varlamov_news",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4479,6 +4643,7 @@
       "type": "telegram",
       "name": "War Monitor Telegram",
       "url": "https://t.me/s/warmonitors",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4505,6 +4670,7 @@
       "type": "telegram",
       "name": "Whale Alert Telegram",
       "url": "https://t.me/s/whale_alert_io",
+      "relay_kind": "relay",
       "verticals": [
         "finance",
         "markets",
@@ -4531,6 +4697,7 @@
       "type": "telegram",
       "name": "Mediazona Telegram",
       "url": "https://t.me/s/mediazzzona",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -4557,6 +4724,7 @@
       "type": "rss",
       "name": "Hacker News Best",
       "url": "https://hnrss.org/best",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "ai",
@@ -4584,6 +4752,7 @@
       "type": "rss",
       "name": "Hacker News Ask HN",
       "url": "https://hnrss.org/ask",
+      "relay_kind": "aggregator",
       "verticals": [
         "technology",
         "startups",
@@ -4611,6 +4780,7 @@
       "type": "rss",
       "name": "Phoronix",
       "url": "https://www.phoronix.com/rss.php",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "semiconductors",
@@ -4637,6 +4807,7 @@
       "type": "rss",
       "name": "LWN Headlines",
       "url": "https://lwn.net/headlines/rss",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "security",
@@ -4663,6 +4834,7 @@
       "type": "rss",
       "name": "XDA Developers",
       "url": "https://www.xda-developers.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "consumer_tech",
@@ -4689,6 +4861,7 @@
       "type": "rss",
       "name": "Netzpolitik",
       "url": "https://netzpolitik.org/feed/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "policy",
@@ -4715,6 +4888,7 @@
       "type": "rss",
       "name": "LinuxFr News",
       "url": "https://linuxfr.org/news.atom",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "open_source",
@@ -4741,6 +4915,7 @@
       "type": "rss",
       "name": "OpenAI News",
       "url": "https://openai.com/news/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -4767,6 +4942,7 @@
       "type": "rss",
       "name": "Inside Climate News",
       "url": "https://insideclimatenews.org/feed/",
+      "relay_kind": "original",
       "verticals": [
         "climate",
         "energy",
@@ -4793,6 +4969,7 @@
       "type": "rss",
       "name": "Carbon Brief",
       "url": "https://www.carbonbrief.org/feed/",
+      "relay_kind": "original",
       "verticals": [
         "climate",
         "energy",
@@ -4820,6 +4997,7 @@
       "type": "rss",
       "name": "Wolf Street",
       "url": "https://wolfstreet.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "finance",
         "markets",
@@ -4847,6 +5025,7 @@
       "type": "rss",
       "name": "Seeking Alpha Market Currents",
       "url": "https://seekingalpha.com/market_currents.xml",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "markets",
@@ -4873,6 +5052,7 @@
       "type": "rss",
       "name": "Finextra Headlines",
       "url": "https://www.finextra.com/rss/headlines.aspx",
+      "relay_kind": "mixed",
       "verticals": [
         "finance",
         "technology",
@@ -4899,6 +5079,7 @@
       "type": "rss",
       "name": "Bank Underground",
       "url": "https://bankunderground.co.uk/feed/",
+      "relay_kind": "original",
       "verticals": [
         "finance",
         "markets",
@@ -4926,6 +5107,7 @@
       "type": "rss",
       "name": "NBER New Working Papers",
       "url": "https://www.nber.org/rss/new.xml",
+      "relay_kind": "original",
       "verticals": [
         "economics",
         "research",
@@ -4953,6 +5135,7 @@
       "type": "rss",
       "name": "ScienceAlert",
       "url": "https://www.sciencealert.com/feed",
+      "relay_kind": "mixed",
       "verticals": [
         "science",
         "health",
@@ -4979,6 +5162,7 @@
       "type": "rss",
       "name": "Futurism",
       "url": "https://futurism.com/feed",
+      "relay_kind": "mixed",
       "verticals": [
         "science",
         "technology",
@@ -5006,6 +5190,7 @@
       "type": "rss",
       "name": "Space.com",
       "url": "https://www.space.com/feeds/all",
+      "relay_kind": "original",
       "verticals": [
         "science",
         "space",
@@ -5032,6 +5217,7 @@
       "type": "rss",
       "name": "IEEE Spectrum",
       "url": "https://spectrum.ieee.org/feeds/feed.rss",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -5059,6 +5245,7 @@
       "type": "rss",
       "name": "Rest of World",
       "url": "https://restofworld.org/feed/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "policy",
@@ -5086,6 +5273,7 @@
       "type": "rss",
       "name": "Semiconductor Digest",
       "url": "https://www.semiconductor-digest.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "semiconductors",
         "technology",
@@ -5113,6 +5301,7 @@
       "type": "rss",
       "name": "Data Center Dynamics",
       "url": "https://www.datacenterdynamics.com/en/rss/",
+      "relay_kind": "original",
       "verticals": [
         "technology",
         "ai",
@@ -5140,6 +5329,7 @@
       "type": "rss",
       "name": "The Loadstar",
       "url": "https://theloadstar.com/feed/",
+      "relay_kind": "original",
       "verticals": [
         "supply_chain",
         "logistics",
@@ -5166,6 +5356,7 @@
       "type": "rss",
       "name": "Utility Dive",
       "url": "https://www.utilitydive.com/feeds/news/",
+      "relay_kind": "original",
       "verticals": [
         "energy",
         "climate",
@@ -5193,6 +5384,7 @@
       "type": "rss",
       "name": "PV Tech",
       "url": "https://www.pv-tech.org/feed/",
+      "relay_kind": "original",
       "verticals": [
         "energy",
         "climate",
@@ -5220,6 +5412,7 @@
       "type": "rss",
       "name": "Energy Storage News",
       "url": "https://www.energy-storage.news/feed/",
+      "relay_kind": "original",
       "verticals": [
         "energy",
         "climate",
@@ -5247,6 +5440,7 @@
       "type": "telegram",
       "name": "Sputnik Africa Telegram",
       "url": "https://t.me/s/sputnik_africa",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment",
@@ -5274,6 +5468,7 @@
       "type": "telegram",
       "name": "Android Police Telegram",
       "url": "https://t.me/s/androidpolice",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "consumer_tech"
@@ -5299,6 +5494,7 @@
       "type": "telegram",
       "name": "Crypto News Telegram",
       "url": "https://t.me/s/Crypto_News",
+      "relay_kind": "relay",
       "verticals": [
         "finance",
         "markets",
@@ -5325,6 +5521,7 @@
       "type": "telegram",
       "name": "CryptoNews Telegram",
       "url": "https://t.me/s/cryptonews_official",
+      "relay_kind": "relay",
       "verticals": [
         "finance",
         "markets",
@@ -5351,6 +5548,7 @@
       "type": "telegram",
       "name": "Energy News Telegram",
       "url": "https://t.me/s/energynews",
+      "relay_kind": "relay",
       "verticals": [
         "energy",
         "climate",
@@ -5377,6 +5575,7 @@
       "type": "telegram",
       "name": "LinuxGram Telegram",
       "url": "https://t.me/s/linuxgram",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "open_source",
@@ -5403,6 +5602,7 @@
       "type": "telegram",
       "name": "OMG Ubuntu Telegram",
       "url": "https://t.me/s/omgubuntu",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "open_source",
@@ -5429,6 +5629,7 @@
       "type": "telegram",
       "name": "ScienceAlert Telegram",
       "url": "https://t.me/s/sciencealert",
+      "relay_kind": "relay",
       "verticals": [
         "science",
         "health",
@@ -5455,6 +5656,7 @@
       "type": "telegram",
       "name": "Tech Guide Telegram",
       "url": "https://t.me/s/techguide",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "consumer_tech",
@@ -5481,6 +5683,7 @@
       "type": "telegram",
       "name": "DD Geopolitics Telegram",
       "url": "https://t.me/s/DDGeopolitics",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -5507,6 +5710,7 @@
       "type": "telegram",
       "name": "Science Telegram",
       "url": "https://t.me/s/science",
+      "relay_kind": "relay",
       "verticals": [
         "science",
         "health",
@@ -5533,6 +5737,7 @@
       "type": "telegram",
       "name": "Slavyangrad Telegram",
       "url": "https://t.me/s/Slavyangrad",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -5559,6 +5764,7 @@
       "type": "telegram",
       "name": "Watcher Guru Telegram",
       "url": "https://t.me/s/WatcherGuru",
+      "relay_kind": "relay",
       "verticals": [
         "finance",
         "markets",
@@ -5585,6 +5791,7 @@
       "type": "telegram",
       "name": "Pravda Gerashchenko English Telegram",
       "url": "https://t.me/s/pravdagerashchenko_en",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security",
@@ -5611,6 +5818,7 @@
       "type": "rss",
       "name": "Choir L2a multilingual fixture",
       "url": "https://raw.githubusercontent.com/choir-hip/go-choir/main/testdata/fixtures/l2a-multilingual-2026-10-14.xml",
+      "relay_kind": "original",
       "verticals": [
         "test_fixture"
       ],
@@ -5635,6 +5843,7 @@
       "type": "rss",
       "name": "NPR Politics",
       "url": "https://feeds.npr.org/1014/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "elections",
@@ -5661,6 +5870,7 @@
       "type": "rss",
       "name": "Politico Politics",
       "url": "https://rss.politico.com/politics-news.xml",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "elections",
@@ -5687,6 +5897,7 @@
       "type": "rss",
       "name": "The Hill News",
       "url": "https://thehill.com/homenews/feed/",
+      "relay_kind": "mixed",
       "verticals": [
         "politics",
         "elections",
@@ -5713,6 +5924,7 @@
       "type": "rss",
       "name": "PBS NewsHour Politics",
       "url": "https://www.pbs.org/newshour/feeds/rss/politics",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "elections",
@@ -5739,6 +5951,7 @@
       "type": "rss",
       "name": "The Guardian US Politics",
       "url": "https://www.theguardian.com/us-news/us-politics/rss",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "elections",
@@ -5765,6 +5978,7 @@
       "type": "rss",
       "name": "BBC News US & Canada",
       "url": "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "elections",
@@ -5793,6 +6007,7 @@
       "type": "rss",
       "name": "BBC News Business",
       "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+      "relay_kind": "original",
       "verticals": [
         "finance",
         "markets",
@@ -5820,6 +6035,7 @@
       "type": "rss",
       "name": "The Guardian Business",
       "url": "https://www.theguardian.com/business/rss",
+      "relay_kind": "original",
       "verticals": [
         "finance",
         "markets",
@@ -5847,6 +6063,7 @@
       "type": "rss",
       "name": "White House News",
       "url": "https://www.whitehouse.gov/news/feed/",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "policy"
@@ -5878,6 +6095,7 @@
       "type": "rss",
       "name": "U.S. Securities and Exchange Commission Press Releases",
       "url": "https://www.sec.gov/news/pressreleases.rss",
+      "relay_kind": "original",
       "verticals": [
         "finance",
         "markets",
@@ -5910,6 +6128,7 @@
       "type": "rss",
       "name": "U.S. Department of Justice News",
       "url": "https://www.justice.gov/news/rss?m=1",
+      "relay_kind": "original",
       "verticals": [
         "politics",
         "policy",
@@ -5942,6 +6161,7 @@
       "type": "rss",
       "name": "Federal Register Significant Rules",
       "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Btype%5D%5B%5D=RULE&conditions%5Bsignificant%5D=1",
+      "relay_kind": "original",
       "verticals": [
         "policy",
         "economics"
@@ -5973,6 +6193,7 @@
       "type": "rss",
       "name": "Federal Register: Bureau of Industry and Security (export controls)",
       "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau",
+      "relay_kind": "original",
       "verticals": [
         "policy",
         "semiconductors",
@@ -6006,6 +6227,7 @@
       "type": "rss",
       "name": "UK Foreign, Commonwealth and Development Office (GOV.UK)",
       "url": "https://www.gov.uk/government/organisations/foreign-commonwealth-development-office.atom",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "politics",
@@ -6038,6 +6260,7 @@
       "type": "rss",
       "name": "UK Department for Science, Innovation and Technology (GOV.UK)",
       "url": "https://www.gov.uk/government/organisations/department-for-science-innovation-and-technology.atom",
+      "relay_kind": "original",
       "verticals": [
         "ai",
         "technology",
@@ -6070,6 +6293,7 @@
       "type": "rss",
       "name": "Central Bank of the Republic of China (Taiwan) Press Releases (zh)",
       "url": "https://www.cbc.gov.tw/tw/rss-302-1.xml",
+      "relay_kind": "original",
       "verticals": [
         "macro_policy",
         "finance",
@@ -6103,6 +6327,7 @@
       "type": "rss",
       "name": "President of Russia: News (Kremlin, English; state media)",
       "url": "http://en.kremlin.ru/events/president/news/feed",
+      "relay_kind": "original",
       "verticals": [
         "conflict",
         "politics"
@@ -6134,6 +6359,7 @@
       "type": "rss",
       "name": "U.S. Energy Information Administration: Today in Energy",
       "url": "https://www.eia.gov/rss/todayinenergy.xml",
+      "relay_kind": "original",
       "verticals": [
         "energy",
         "economics"
@@ -6165,6 +6391,7 @@
       "type": "rss",
       "name": "Bluesky @apnews.com (The Associated Press), social lead",
       "url": "https://bsky.app/profile/did:plc:a67zdrt4nl2tv2qojpngogbq/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news"
       ],
@@ -6190,6 +6417,7 @@
       "type": "rss",
       "name": "Bluesky @reuters.com (Reuters), social lead",
       "url": "https://bsky.app/profile/did:plc:jbvnehrrdqoulco4rf5gxg5r/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "finance"
@@ -6216,6 +6444,7 @@
       "type": "rss",
       "name": "Bluesky @afp.com (Agence France-Presse), social lead",
       "url": "https://bsky.app/profile/did:plc:ffccycfh6c6pmxwkhvq5clkv/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news"
       ],
@@ -6241,6 +6470,7 @@
       "type": "rss",
       "name": "Bluesky @npr.org (NPR), social lead",
       "url": "https://bsky.app/profile/did:plc:ln72v57ivz2g46uqf4xxqiuh/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6267,6 +6497,7 @@
       "type": "rss",
       "name": "Bluesky @aljazeera.com (Al Jazeera English), social lead",
       "url": "https://bsky.app/profile/did:plc:2lofqead276vtc5647ye7sl2/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "conflict"
@@ -6293,6 +6524,7 @@
       "type": "rss",
       "name": "Bluesky @theguardian.com (The Guardian), social lead",
       "url": "https://bsky.app/profile/did:plc:vovinwhtulbsx4mwfw26r5ni/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6319,6 +6551,7 @@
       "type": "rss",
       "name": "Bluesky @france24.com (FRANCE 24), social lead",
       "url": "https://bsky.app/profile/did:plc:wkreszch2k4mumsrlkeaflgn/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "conflict"
@@ -6345,6 +6578,7 @@
       "type": "rss",
       "name": "Bluesky @spiegel.de (DER SPIEGEL), social lead",
       "url": "https://bsky.app/profile/did:plc:6xofcnvvojjnmggqx43zghwh/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6371,6 +6605,7 @@
       "type": "rss",
       "name": "Bluesky @lemonde.fr (Le Monde), social lead",
       "url": "https://bsky.app/profile/did:plc:qqxqxgdu5z3he2piqfbfaku4/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6397,6 +6632,7 @@
       "type": "rss",
       "name": "Bluesky @elpais.com (EL PAIS), social lead",
       "url": "https://bsky.app/profile/did:plc:u6mkbcgviwlbhuwqirmhcgu3/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6423,6 +6659,7 @@
       "type": "rss",
       "name": "Bluesky @kyivindependent.com (The Kyiv Independent), social lead",
       "url": "https://bsky.app/profile/did:plc:yazbevg3wkzp5llnzb44tqgh/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "conflict"
@@ -6449,6 +6686,7 @@
       "type": "rss",
       "name": "Bluesky @meduza.io (Meduza in English), social lead",
       "url": "https://bsky.app/profile/did:plc:kpkqu7odzhelr2idxytethe7/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "conflict"
@@ -6475,6 +6713,7 @@
       "type": "rss",
       "name": "Bluesky @timesofisrael.com (The Times of Israel), social lead",
       "url": "https://bsky.app/profile/did:plc:pcqzb7h2f5f3hyxvjuphjvdm/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "conflict"
@@ -6501,6 +6740,7 @@
       "type": "rss",
       "name": "Bluesky @thehindu.com (The Hindu), social lead",
       "url": "https://bsky.app/profile/did:plc:ppvk7zgqniviafvy46nl6op3/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6527,6 +6767,7 @@
       "type": "rss",
       "name": "Bluesky @japantimes.co.jp (The Japan Times), social lead",
       "url": "https://bsky.app/profile/did:plc:rddeinqb45gzem3n3zyma7im/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "politics"
@@ -6553,6 +6794,7 @@
       "type": "rss",
       "name": "Bluesky @bellingcat.com (Bellingcat), social lead",
       "url": "https://bsky.app/profile/did:plc:sb54dpdfefflykmf5bcfvr7t/rss",
+      "relay_kind": "relay",
       "verticals": [
         "conflict",
         "security"
@@ -6579,6 +6821,7 @@
       "type": "rss",
       "name": "Bluesky @icij.org (ICIJ), social lead",
       "url": "https://bsky.app/profile/did:plc:qnhy4hutfhm2lyx4geipgoer/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "policy"
@@ -6605,6 +6848,7 @@
       "type": "rss",
       "name": "Bluesky @occrp.org (Organized Crime and Corruption Reporting Project), social lead",
       "url": "https://bsky.app/profile/did:plc:axqfxntrrgfanh4pguuhsknp/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "security"
@@ -6631,6 +6875,7 @@
       "type": "rss",
       "name": "Bluesky @globalvoices.org (Global Voices), social lead",
       "url": "https://bsky.app/profile/did:plc:5x3a6jke5p3ni7mnpd57ijhw/rss",
+      "relay_kind": "relay",
       "verticals": [
         "news",
         "regional_sentiment"
@@ -6657,6 +6902,7 @@
       "type": "rss",
       "name": "Bluesky @restofworld.org (Rest of World), social lead",
       "url": "https://bsky.app/profile/did:plc:hbdc3q6k5lforao5vyuarvsp/rss",
+      "relay_kind": "relay",
       "verticals": [
         "technology",
         "regional_sentiment"
@@ -6683,6 +6929,7 @@
       "type": "rss",
       "name": "Mastodon #news on mastodon.social, social lead",
       "url": "https://mastodon.social/tags/news.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "news"
       ],
@@ -6708,6 +6955,7 @@
       "type": "rss",
       "name": "Mastodon #breaking on mastodon.social, social lead",
       "url": "https://mastodon.social/tags/breaking.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "news"
       ],
@@ -6733,6 +6981,7 @@
       "type": "rss",
       "name": "Mastodon #breakingnews on mastodon.social, social lead",
       "url": "https://mastodon.social/tags/breakingnews.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "news"
       ],
@@ -6758,6 +7007,7 @@
       "type": "rss",
       "name": "Mastodon #osint on mastodon.social, social lead",
       "url": "https://mastodon.social/tags/osint.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "conflict",
         "security"
@@ -6784,6 +7034,7 @@
       "type": "rss",
       "name": "Mastodon #news on journa.host, social lead",
       "url": "https://journa.host/tags/news.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "news"
       ],
@@ -6809,6 +7060,7 @@
       "type": "rss",
       "name": "Mastodon #breaking on journa.host, social lead",
       "url": "https://journa.host/tags/breaking.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "news"
       ],
@@ -6834,6 +7086,7 @@
       "type": "rss",
       "name": "Mastodon #news on newsie.social, social lead",
       "url": "https://newsie.social/tags/news.rss",
+      "relay_kind": "aggregator",
       "verticals": [
         "news"
       ],

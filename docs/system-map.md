@@ -308,6 +308,13 @@ Entities: 78 export lines in 3.6 h, a hand read found 29% not entities and
 were 144 publishes of 70 stories and 173 holds, about 84 of them for fewer
 than 2 outlets [4]. Intake: 63 of 121 flushes held one capture [4].
 
+Attribution of a capture to its source and publisher (G2a): the kinds
+`choir.attribution`, `choir.attribution_node` and the edges `relayed_by`,
+`published_by` are registered and nothing writes them yet (commit 1 landed
+the registry, `outlet.PublisherKey`, `relay_kind` on every registry row and
+two graph-store methods; the capture write is unchanged), so a capture has no
+attribution today: read "not attributed", not "unknown".
+
 Key paths: `internal/agentcore/source_schedule.go`,
 `intake_labels.go`, `intake_job.go`, `event_layer.go`,
 `management_tasks.go`, `research_digest.go`, `story_publish.go`,

@@ -123,6 +123,12 @@ var builtin = []Manifest{
 	{Name: Decisions, OwnedKinds: []string{"choir.decision_record"}},
 	{Name: Autoradio, OwnedKinds: []string{
 		"choir.media_item", "choir.audio_recording", "choir.transcript",
+		// Held here, with Owner autoradio, while Reserved: a Reserved kind's
+		// writer must be system:autoradio (writer_gate_test.go) and a
+		// corpusd-owned kind's writer corpusd, so a Reserved corpusd kind
+		// has no consistent home. G2a commit 2 writes them, drops Reserved
+		// and moves both claims to corpusd.
+		"choir.attribution", "choir.attribution_node",
 	}},
 }
 

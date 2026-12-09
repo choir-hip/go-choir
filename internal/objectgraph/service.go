@@ -2,6 +2,7 @@ package objectgraph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -214,6 +215,52 @@ func (s *Service) PutEdge(ctx context.Context, fromID, toID string, kind EdgeKin
 		return Edge{}, err
 	}
 	return edge, nil
+}
+
+// PutEdgeUnchecked writes the edge from fromID to toID of the given kind with
+// no metadata, reading neither end (G2a, docs/design/
+// graph-attribution-edges-2026-12-09.md section 3). Service.PutEdge reads both
+// ends first and picks its store by the from-object's kind; the attribution
+// rows are written before the capture they describe exists, so this method
+// takes the ends as ids alone and always writes through s.durable (the corpus
+// store), as an insert that leaves an existing row, and its created_at,
+// untouched. Nothing calls it yet; the writer of the second G2a commit does.
+//
+// It refuses an empty or non-canonical from or to id, an unregistered edge
+// kind, a zero createdAt, and a durable store that cannot insert only; it
+// writes nothing when it refuses.
+func (s *Service) PutEdgeUnchecked(ctx context.Context, fromID, toID string, kind EdgeKind, createdAt time.Time) error {
+	if _, err := s.registry.LookupEdge(kind); err != nil {
+		return err
+	}
+	for _, end := range []struct{ name, id string }{{"from", fromID}, {"to", toID}} {
+		if end.id == "" {
+			return fmt.Errorf("objectgraph: unchecked edge: empty %s id", end.name)
+		}
+		if _, _, _, err := ParseCanonicalID(end.id); err != nil {
+			return fmt.Errorf("objectgraph: unchecked edge: %s id: %w", end.name, err)
+		}
+	}
+	if createdAt.IsZero() {
+		return fmt.Errorf("objectgraph: unchecked edge: created_at is required")
+	}
+	store, ok := s.durable.(InsertOnlyEdgeStore)
+	if !ok {
+		return fmt.Errorf("objectgraph: unchecked edge: the durable store cannot insert an edge only if absent")
+	}
+	meta := json.RawMessage(`{}`)
+	id, err := BuildEdgeID(fromID, toID, kind, meta)
+	if err != nil {
+		return err
+	}
+	return store.InsertEdgeIfAbsent(ctx, Edge{
+		EdgeID:    id,
+		FromID:    fromID,
+		ToID:      toID,
+		Kind:      kind,
+		Metadata:  meta,
+		CreatedAt: createdAt.UTC(),
+	})
 }
 
 func (s *Service) ListEdges(ctx context.Context, filter EdgeFilter) ([]Edge, error) {
