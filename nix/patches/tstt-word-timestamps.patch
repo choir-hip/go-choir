@@ -1,0 +1,580 @@
+diff --git a/Makefile b/Makefile
+index c072007..14878ec 100644
+--- a/Makefile
++++ b/Makefile
+@@ -139,6 +139,8 @@ build/test_loader: tests/test_loader.c build/libtstt.a | build
+ 	$(CC) $(CFLAGS) $(BASEFLAGS) $^ $(LIBS) -o $@
+ build/test_serve: tests/test_serve.c cli/ws.c cli/segmenter.c $(SERVE_HDRS) | build
+ 	$(CC) $(CFLAGS) tests/test_serve.c cli/ws.c cli/segmenter.c -lm -o $@
++build/test_words: tests/test_words.c build/libtstt.a | build
++	$(CC) $(CFLAGS) $(BASEFLAGS) $^ $(LIBS) -o $@
+ build/bench_gemm: tests/bench_gemm.c build/libtstt.a | build
+ 	$(CC) $(CFLAGS) $(BASEFLAGS) -DTSTT_BENCH_THREADS $^ $(LIBS) -o $@
+ 
+@@ -154,13 +156,15 @@ build/asan/tstt: cli/main.c $(SERVE_SRC) $(SERVE_HDRS) $(ASAN_LIB)
+ build/asan/test_serve: tests/test_serve.c cli/ws.c cli/segmenter.c $(SERVE_HDRS)
+ 	@mkdir -p build/asan
+ 	$(CC) $(CFLAGS) $(SAN) tests/test_serve.c cli/ws.c cli/segmenter.c -lm -o $@
++build/asan/test_words: tests/test_words.c $(ASAN_LIB)
++	$(CC) $(CFLAGS) $(SAN) $(BASEFLAGS) $^ $(LIBS) -o $@
+ build/asan/test_loader: tests/test_loader.c $(ASAN_LIB)
+ 	$(CC) $(CFLAGS) $(SAN) $(BASEFLAGS) $^ $(LIBS) -o $@
+ build/asan/test_kernels: tests/test_kernels.c $(ASAN_KOBJ) build/asan/dispatch.o build/asan/threads.o
+ 	$(CC) $(CFLAGS) $(SAN) $(BASEFLAGS) $^ $(LIBS) -o $@
+ 
+ test: build/tstt build/test_kernels build/test_loader build/asan/tstt build/asan/test_loader build/asan/test_kernels \
+-      build/test_serve build/asan/test_serve
++      build/test_serve build/asan/test_serve build/asan/test_words
+ 	./build/test_kernels
+ 	./build/asan/test_kernels
+ 	./build/test_serve
+diff --git a/README.md b/README.md
+index 2e470c1..8fe72e3 100644
+--- a/README.md
++++ b/README.md
+@@ -116,6 +116,7 @@ The transcript goes to stdout; the engine's info lines (model, kernel table, tim
+ 
+ ```sh
+ build/tstt -m models/accurate.q8.tstt -t 4 hello.wav     # 4 threads (same output for any thread count)
++build/tstt -m models/accurate.q8.tstt --chunk --json a.wav   # {"text": ..., "words": [{"w", "start", "end"}, ...]}: word times in seconds
+ build/tstt -m models/tiny.q8.tstt a.wav b.wav c.wav      # several files, model loaded once
+ build/tstt -m models/tiny.q8.tstt -l list.tsv            # rows: id<TAB>wav_path  ->  id<TAB>transcript
+ tools/transcribe.sh -m models/tiny.q8.tstt memo.m4a      # macOS: any format afconvert reads
+@@ -130,6 +131,12 @@ demo/run.sh      # builds the shared library, starts a server on 127.0.0.1:8765
+ The page sends microphone audio to the local server, which re-decodes the current utterance every 250 ms and
+ finalizes it after 700 ms of silence. Nothing leaves `127.0.0.1`. See [demo/README.md](demo/README.md).
+ 
++With `--json` the output is one JSON object per file with the transcript and one entry per word, with start and end
++times in seconds. They come from the model's own alignment (the encoder frame at which the decoder emitted the word's
++first piece, and where its last piece ends), so they are good to one encoder frame: 80 ms for the Accurate model, 40 ms
++for the Tiny one. No second model or pass is used. `tstt_transcribe_words` and `tstt_transcribe_chunked_words` in
++`src/tstt.h` return the same to a program.
++
+ **Use it as a library.** Link `build/libtstt.a` (or `make shared`) and include `src/tstt.h`:
+ 
+ ```c
+@@ -266,7 +273,7 @@ The details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+   `tstt_transcribe` accepts at most one hour per call.
+ - **16 kHz WAV input only;** there is no resampler in the engine (use `ffmpeg` or `afconvert`).
+ - **English only,** and accuracy is far lower on noisy, accented or telephone audio than on LibriSpeech.
+-- **Greedy decoding** only: no beam search, no language model, no timestamps yet.
++- **Greedy decoding** only: no beam search, no language model. Word timestamps (`--json`) are good to one encoder frame (80 ms Accurate, 40 ms Tiny).
+ 
+ ## Roadmap
+ 
+@@ -277,7 +284,7 @@ The details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+ | Raspberry Pi (tested on real hardware) | 🔭 planned |
+ | Microcontrollers (ESP32-S3 class: int4 kernels, static memory) | 🔭 planned |
+ | Native Windows build | 🔭 planned |
+-| Chunking for long audio, timestamps | 🔭 planned |
++| Chunking for long audio | 🔭 planned |
+ 
+ Nothing in this table works today. If one of these matters to you, open an issue.
+ 
+diff --git a/cli/main.c b/cli/main.c
+index 1960e3f..b3ff703 100644
+--- a/cli/main.c
++++ b/cli/main.c
+@@ -11,6 +11,8 @@
+  *   --no-fp16      arm64: no f16 GEMM (f16 weights -> f32 at load)
+  *   --no-pos-cache recompute the attention position rows per utterance (A/B; same results)
+  *   --fast-lstm    TDT: vectorized LSTM sigmoid / tanh (not libm; LSTM state differs in the last bits)
++ *   --json         print one JSON object per file: {"text": ..., "words": [{"w": ..., "start": s, "end": s}, ...]} with word
++ *                  timestamps in seconds from the model's own alignment (see tstt_word in src/tstt.h)
+  *   --no-file-rowsums  x86 AVX-VNNI: compute int8 weight row sums at load even if the file has them (A/B; same results)
+  *   -t N           N threads (default 1; results are identical for any N)
+  * Timing (model load, total audio, total compute, RTF) goes to stderr. Compute time excludes WAV file I/O. */
+@@ -42,13 +44,64 @@ static double now(void) {
+ 
+ static double total_audio = 0, total_compute = 0;
+ static char text[1 << 16];
+-static int use_chunk = 0;
++static int use_chunk = 0, use_json = 0;
+ static float chunk_s = 20.0f;
+ 
++static void json_str(const char *s, size_t n) {
++    putchar('"');
++    for (size_t i = 0; i < n; i++) {
++        const unsigned char c = (unsigned char)s[i];
++        if (c == '"' || c == '\\') printf("\\%c", c);
++        else if (c < 0x20) printf("\\u%04x", c);
++        else putchar(c);
++    }
++    putchar('"');
++}
++
++/* --json: the transcript and its words. The buffers are sized from the audio (the model emits well under 40 characters
++ * per second, and a word needs a character and a space), so a long file is not cut off at sizeof text. */
++static int run_json(tstt_model *m, const char *path, const float *a, int n, double *compute) {
++    const size_t cap = (size_t)(n / 400 + 256);
++    char *buf = (char *)malloc(cap);
++    tstt_word *w = (tstt_word *)malloc(sizeof *w * (cap / 2 + 1));
++    int nw = 0, r = -1;
++    if (buf && w) {
++        double t0 = now();
++        r = use_chunk ? tstt_transcribe_chunked_words(m, a, n, chunk_s, buf, cap, w, (int)(cap / 2 + 1), &nw)
++                      : tstt_transcribe_words(m, a, n, buf, cap, w, (int)(cap / 2 + 1), &nw);
++        *compute = now() - t0;
++    }
++    if (r < 0) fprintf(stderr, "%s: transcription failed (invalid samples or out of memory)\n", path);
++    else {
++        if (nw > (int)(cap / 2 + 1)) nw = (int)(cap / 2 + 1);
++        printf("{\"text\":");
++        json_str(buf, (size_t)r);
++        printf(",\"words\":[");
++        for (int i = 0; i < nw; i++) {
++            printf("%s{\"w\":", i ? "," : "");
++            json_str(buf + w[i].off, (size_t)w[i].len);
++            printf(",\"start\":%.3f,\"end\":%.3f}", w[i].start, w[i].end);
++        }
++        printf("]}\n");
++        fflush(stdout);
++    }
++    free(buf);
++    free(w);
++    return r < 0;
++}
++
+ static int run(tstt_model *m, const char *id, const char *path) {
+     float *a = NULL;
+     int n = 0;
+     if (tstt_read_wav(path, &a, &n) != 0) { fprintf(stderr, "cannot read %s\n", path); return 1; }
++    if (use_json) {
++        double compute = 0;
++        const int e = run_json(m, path, a, n, &compute);
++        total_compute += compute;
++        total_audio += n / 16000.0;
++        free(a);
++        return e;
++    }
+     double t0 = now();
+     int r = use_chunk ? tstt_transcribe_chunked(m, a, n, chunk_s, text, sizeof text)
+                       : tstt_transcribe(m, a, n, text, sizeof text);
+@@ -82,13 +135,14 @@ int main(int argc, char **argv) {
+         else if (!strcmp(argv[i], "--no-pos-cache")) flags |= TSTT_FLAG_NO_POS_CACHE;
+         else if (!strcmp(argv[i], "--fast-lstm")) flags |= TSTT_FLAG_FAST_LSTM;
+         else if (!strcmp(argv[i], "--no-file-rowsums")) flags |= TSTT_FLAG_NO_FILE_ROWSUMS;
++        else if (!strcmp(argv[i], "--json")) use_json = 1;
+         else if (!strcmp(argv[i], "--chunk")) use_chunk = 1;
+         else if (!strcmp(argv[i], "--chunk-s") && i + 1 < argc) { use_chunk = 1; chunk_s = (float)atof(argv[++i]); }
+         else if (!strcmp(argv[i], "-t") && i + 1 < argc) threads = atoi(argv[++i]);
+         else { first = i; break; }
+     }
+     if (!model || (!list && first >= argc)) {
+-        fprintf(stderr, "usage: %s -m model.tstt [--dump DIR] [--q4-grouped] [--attn-f32] [--baseline] [--dequant] [--no-vnni] [--ctc] [--no-fp16] [--no-pos-cache] [--fast-lstm] [--no-file-rowsums]"
++        fprintf(stderr, "usage: %s -m model.tstt [--dump DIR] [--q4-grouped] [--attn-f32] [--baseline] [--dequant] [--no-vnni] [--ctc] [--no-fp16] [--no-pos-cache] [--fast-lstm] [--no-file-rowsums] [--json]"
+                         " [-t threads] (-l list.tsv | file.wav ...)\n"
+                         "       %s serve [--port N] [--model FILE] ...   local app for the web app (--help for options)\n",
+                 argv[0], argv[0]);
+diff --git a/src/model.c b/src/model.c
+index 502ad62..06da11a 100644
+--- a/src/model.c
++++ b/src/model.c
+@@ -109,6 +109,16 @@ struct tstt_model {
+ #endif
+ };
+ 
++/* Collects the words of one utterance for tstt_transcribe_words: `w` has room for `cap` words, `n` counts every word
++ * found. off0 and t0 place the utterance in a larger transcript and audio (chunked transcription). */
++typedef struct {
++    tstt_word *w;
++    int cap, n;
++    size_t off0;
++    float t0, fs;
++    int open, pend; /* a word is open (later pieces extend it); a bare word boundary is waiting for its piece */
++} wsink_t;
++
+ struct tstt_state {
+     const tstt_model *m;
+     /* execution: main context (pool when threads > 1) and one pool-less context per thread for attention tasks */
+@@ -122,6 +132,7 @@ struct tstt_state {
+     int8_t *pc_q;
+     float *pc_s;
+     int32_t *pc_sum;
++    wsink_t *ws; /* set for the duration of a tstt_transcribe_words call, else NULL */
+     uint8_t *arena; /* per-utterance work memory, kept between calls (or caller-provided when arena_ext != 0) */
+     size_t arena_cap;
+     int arena_ext;
+@@ -1137,15 +1148,54 @@ static void put_piece(const char *pc, char *out, size_t out_cap, size_t *n) {
+     }
+ }
+ 
++/* Word timing: called after a piece was appended at out[n0..n). A piece that starts with U+2581 (or follows a bare
++ * one) opens a word; any other piece extends the open word. The word starts at its first piece's emission frame and
++ * ends where its last piece's span ends. */
++static void ws_piece(wsink_t *s, const char *pc, const char *out, size_t n0, size_t n, int frame, int span) {
++    const int bnd = (unsigned char)pc[0] == 0xE2 && (unsigned char)pc[1] == 0x96 && (unsigned char)pc[2] == 0x81;
++    size_t b = n0;
++    while (b < n && out[b] == ' ') b++;
++    if (b == n) { /* nothing visible: a bare boundary piece (or one cut off by out_cap) */
++        if (bnd) s->pend = 1;
++        return;
++    }
++    const float end = s->t0 + (float)(frame + span) * s->fs;
++    /* Sentence punctuation joins the word before it and leaves its end alone: the model spreads a pause over the mark
++     * (NeMo's _refine_timestamps pins such a token to the previous token's end for the same reason). */
++    int punct = s->open;
++    for (size_t i = b; i < n && punct; i++) punct = strchr(".,?!;:\"", out[i]) != NULL;
++    if (!punct && (bnd || s->pend || !s->open)) {
++        if (s->n < s->cap) s->w[s->n] = (tstt_word){(int)(s->off0 + b), (int)(n - b), s->t0 + (float)frame * s->fs, end};
++        s->n++;
++        s->open = 1;
++        s->pend = 0;
++    } else if (s->n <= s->cap) {
++        tstt_word *w = &s->w[s->n - 1];
++        w->len = (int)(s->off0 + n) - w->off;
++        if (!punct && end > w->end) w->end = end;
++    }
++}
++/* CTC: a repeated label lengthens the last piece's run, so the word ends where the run ends. */
++static void ws_run(wsink_t *s, int frame_end) {
++    if (!s->open || s->pend || s->n < 1 || s->n > s->cap) return;
++    const float end = s->t0 + (float)frame_end * s->fs;
++    if (end > s->w[s->n - 1].end) s->w[s->n - 1].end = end;
++}
++
+ /* CTC greedy step: argmax per frame, collapse repeats, drop blanks (index V - 1). */
+-static void ctc_greedy_step(const tstt_model *m, const float *logits, int T, int *prev, char *out, size_t out_cap, size_t *n) {
++static void ctc_greedy_step(const tstt_model *m, const float *logits, int T, int *prev, char *out, size_t out_cap, size_t *n,
++                            wsink_t *ws, int tbase) {
+     const int V = m->n_vocab + 1;
+     int p = *prev;
+     for (int t = 0; t < T; t++) {
+         const float *r = logits + (size_t)t * V;
+         int best = 0;
+         for (int c = 1; c < V; c++) if (r[c] > r[best]) best = c;
+-        if (best != p && best != V - 1) put_piece(m->vocab[best], out, out_cap, n);
++        if (best != p && best != V - 1) {
++            const size_t n0 = *n;
++            put_piece(m->vocab[best], out, out_cap, n);
++            if (ws) ws_piece(ws, m->vocab[best], out, n0, *n, tbase + t, 1);
++        } else if (ws && best == p && best != V - 1) ws_run(ws, tbase + t + 1);
+         p = best;
+     }
+     *prev = p;
+@@ -1226,7 +1276,9 @@ static size_t tdt_greedy(const tstt_model *m, tstt_state *st, const float *x, in
+             for (int i = 1; i < nd; i++) if (l[V + 1 + i] > l[V + 1 + di]) di = i;
+             const int dur = m->dur[di];
+             if (k == V) { t += dur > 0 ? dur : 1; nsym = 0; continue; }
++            const size_t n0 = n;
+             put_piece(m->vocab[k], out, out_cap, &n);
++            if (st->ws) ws_piece(st->ws, m->vocab[k], out, n0, n, t, dur);
+             tdt_predict(m, st, k, h, c, gates, P);
+             if (dur > 0) { t += dur; nsym = 0; }
+             else if (++nsym >= m->max_sym) { t += 1; nsym = 0; }
+@@ -1460,12 +1512,12 @@ int tstt_transcribe_state(const tstt_model *m, tstt_state *st, const float *audi
+         if (want_dump) {
+             linear(st, &m->dec, x, T, logits);
+             dump(m, "logits", logits, (size_t)T * V);
+-            if (!st->err) ctc_greedy_step(m, logits, T, &prev, out, out_cap, &n);
++            if (!st->err) ctc_greedy_step(m, logits, T, &prev, out, out_cap, &n, st->ws, 0);
+         } else {
+             for (int t0 = 0; t0 < T && !st->err; t0 += CTC_STRIP) {
+                 const int nt = T - t0 < CTC_STRIP ? T - t0 : CTC_STRIP;
+                 linear(st, &m->dec, x + (size_t)t0 * d, nt, logits);
+-                if (!st->err) ctc_greedy_step(m, logits, nt, &prev, out, out_cap, &n);
++                if (!st->err) ctc_greedy_step(m, logits, nt, &prev, out, out_cap, &n, st->ws, t0);
+             }
+         }
+         PE(8);
+@@ -1483,6 +1535,38 @@ int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out,
+     return tstt_transcribe_state(m, m ? m->def : NULL, audio, n_samples, out, out_cap);
+ }
+ 
++float tstt_frame_seconds(const tstt_model *m) {
++    /* 10 ms mel hop (HOP in frontend.c) times the subsampling factor */
++    return m ? (float)(160 * (m->sub_type == SUB_STRIDING ? 4 : 8)) / 16000.f : 0.f;
++}
++
++/* One utterance with its words collected into `s` (which the caller has placed with off0, t0 and open = 0). */
++static int transcribe_words_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out,
++                                  size_t out_cap, wsink_t *s) {
++    st->ws = s;
++    const int r = tstt_transcribe_state(m, st, audio, n_samples, out, out_cap);
++    st->ws = NULL;
++    return r;
++}
++
++static void ws_init(wsink_t *s, const tstt_model *m, tstt_word *words, int max_words) {
++    memset(s, 0, sizeof *s);
++    s->w = words;
++    s->cap = words ? (max_words > 0 ? max_words : 0) : 0;
++    s->fs = tstt_frame_seconds(m);
++}
++
++int tstt_transcribe_words(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap, tstt_word *words,
++                          int max_words, int *n_words) {
++    if (n_words) *n_words = 0;
++    if (!m) return -1;
++    wsink_t s;
++    ws_init(&s, m, words, max_words);
++    const int r = transcribe_words_state(m, m->def, audio, n_samples, out, out_cap, &s);
++    if (r >= 0 && n_words) *n_words = s.n;
++    return r;
++}
++
+ /* ------------------------------------------------------------------ core chunked transcription */
+ /* Splits long audio at quietest 300 ms energy dips (O(1) scratch, zero audio copy, float32 only) and runs chunks
+  * concurrently over the model's thread pool using one shared immutable model and per-worker tstt_state. */
+@@ -1493,6 +1577,7 @@ typedef struct {
+     const chunk_span_t *spans;
+     tstt_state **states;
+     char **texts;
++    wsink_t *sinks; /* one per chunk, or NULL when the words are not wanted */
+ } chunk_job_t;
+ 
+ static void chunk_worker(void *a, int task, int th) {
+@@ -1501,7 +1586,14 @@ static void chunk_worker(void *a, int task, int th) {
+     const size_t cap = (size_t)(sp.len / 400 + 256); /* >= 40 chars/sec + headroom */
+     char *buf = (char *)malloc(cap);
+     if (!buf) return;
+-    if (tstt_transcribe_state(j->m, j->states[th], j->audio + sp.start, sp.len, buf, cap) < 0) {
++    wsink_t *ws = j->sinks ? &j->sinks[task] : NULL;
++    if (ws) { /* a word needs a character and a space, so at most cap / 2 + 1 of them */
++        ws->w = (tstt_word *)malloc(sizeof(tstt_word) * (cap / 2 + 1));
++        if (!ws->w) { free(buf); return; }
++        ws->cap = (int)(cap / 2 + 1);
++        ws->t0 = (float)((double)sp.start / 16000.0);
++    }
++    if (transcribe_words_state(j->m, j->states[th], j->audio + sp.start, sp.len, buf, cap, ws) < 0) {
+         free(buf);
+         return;
+     }
+@@ -1514,8 +1606,13 @@ static float frame_energy(const float *x, int n) {
+     return s / (float)n;
+ }
+ 
+-int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap) {
++static int chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap,
++                   tstt_word *words, int max_words, int *n_words) {
+     if (out && out_cap) out[0] = 0;
++    if (n_words) *n_words = 0;
++    const int want_words = n_words != NULL;
++    wsink_t gs; /* the words of the whole transcript */
++    ws_init(&gs, m, words, max_words);
+     if (!m || !m->def || n_samples < 0 || n_samples > TSTT_MAX_SAMPLES || (!audio && n_samples > 0) || (!out && out_cap))
+         return -1;
+     if (max_chunk_s <= 0.f) max_chunk_s = 20.0f;
+@@ -1523,7 +1620,11 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
+     const int CF = 320; /* 20 ms at 16 kHz */
+     const int max_f = (int)(max_chunk_s * (16000.f / CF));
+     const int max_s = max_f * CF;
+-    if (n_samples <= max_s) return tstt_transcribe_state(m, m->def, audio, n_samples, out, out_cap);
++    if (n_samples <= max_s) {
++        const int r = transcribe_words_state(m, m->def, audio, n_samples, out, out_cap, want_words ? &gs : NULL);
++        if (r >= 0 && want_words) *n_words = gs.n;
++        return r;
++    }
+     for (int i = 0; i < n_samples; i++)
+         if (!isfinite(audio[i])) return -1;
+ 
+@@ -1569,8 +1670,11 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
+         /* Serial path (1 thread / MCU): reuses def->arena with zero extra states or text buffers. */
+         for (int i = 0; i < n_sp && !err; i++) {
+             if (pos > 0 && pos + 1 < out_cap) out[pos++] = ' ';
+-            const int r = tstt_transcribe_state(m, def, audio + spans[i].start, spans[i].len,
+-                                                out + pos, out_cap > pos ? out_cap - pos : 0);
++            gs.off0 = pos;
++            gs.t0 = (float)((double)spans[i].start / 16000.0);
++            gs.open = gs.pend = 0;
++            const int r = transcribe_words_state(m, def, audio + spans[i].start, spans[i].len, out + pos,
++                                                 out_cap > pos ? out_cap - pos : 0, want_words ? &gs : NULL);
+             if (r < 0) err = 1;
+             else if (r == 0 && pos > 0 && out[pos - 1] == ' ') pos--;
+             else pos += (size_t)r;
+@@ -1582,7 +1686,9 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
+         const int nw = n_sp < saved_nt ? n_sp : saved_nt;
+         tstt_state *states[64] = {0};
+         char **texts = (char **)calloc((size_t)n_sp, sizeof(char *));
+-        if (!texts) { free(spans); return -1; }
++        wsink_t *sinks = want_words ? (wsink_t *)calloc((size_t)n_sp, sizeof *sinks) : NULL;
++        if (!texts || (want_words && !sinks)) { free(texts); free(sinks); free(spans); return -1; }
++        for (int i = 0; i < n_sp && sinks; i++) sinks[i].fs = gs.fs;
+         def->ctx.pool = NULL;
+         def->nthreads = 1;
+         states[0] = def;
+@@ -1591,7 +1697,7 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
+             if (!states[i]) { err = 1; break; }
+         }
+         if (!err) {
+-            chunk_job_t job = {m, audio, spans, states, texts};
++            chunk_job_t job = {m, audio, spans, states, texts, sinks};
+             tstt_pool_run(pool, n_sp, chunk_worker, &job);
+             for (int i = 0; i < n_sp; i++)
+                 if (!texts[i]) err = 1;
+@@ -1606,13 +1712,35 @@ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, fl
+                 const size_t len = strlen(texts[i]);
+                 const size_t take = out_cap > pos + 1 ? (len < out_cap - pos - 1 ? len : out_cap - pos - 1) : 0;
+                 if (take) memcpy(out + pos, texts[i], take);
++                for (int k = 0; sinks && k < sinks[i].n && k < sinks[i].cap; k++) {
++                    tstt_word w = sinks[i].w[k];
++                    if ((size_t)(w.off + w.len) > take) break; /* cut off by out_cap */
++                    w.off += (int)pos;
++                    if (gs.n < gs.cap) gs.w[gs.n] = w;
++                    gs.n++;
++                }
+                 pos += take;
+             }
+         }
+-        for (int i = 0; i < n_sp; i++) free(texts[i]);
++        for (int i = 0; i < n_sp; i++) {
++            free(texts[i]);
++            if (sinks) free(sinks[i].w);
++        }
+         free(texts);
++        free(sinks);
+     }
+     free(spans);
+     if (out_cap) out[pos < out_cap ? pos : out_cap - 1] = 0;
++    if (!err && want_words) *n_words = gs.n;
+     return err ? -1 : (int)pos;
+ }
++
++int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap) {
++    return chunked(m, audio, n_samples, max_chunk_s, out, out_cap, NULL, 0, NULL);
++}
++
++int tstt_transcribe_chunked_words(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out,
++                                  size_t out_cap, tstt_word *words, int max_words, int *n_words) {
++    int dummy;
++    return chunked(m, audio, n_samples, max_chunk_s, out, out_cap, words, max_words, n_words ? n_words : &dummy);
++}
+diff --git a/src/tstt.h b/src/tstt.h
+index 6cf12f6..da2af4d 100644
+--- a/src/tstt.h
++++ b/src/tstt.h
+@@ -59,6 +59,28 @@ int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out,
+  * model, and joins transcripts in exact chronological order (deterministic across any thread count). */
+ int tstt_transcribe_chunked(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out, size_t out_cap);
+ 
++/* Word timestamps. One word of the transcript with its position in the audio, from the model's own alignment:
++ * the encoder frame at which the decoder emitted the word's first piece, and the frame at which its last piece's
++ * span ends (TDT: the emission frame plus the predicted duration, NeMo's word offsets; CTC: the last frame of the
++ * last piece's run). A frame is tstt_frame_seconds() long (80 ms for FastConformer, 40 ms for Conformer), so times
++ * are good to about one frame. `off` and `len` are the byte range of the word in the transcript. */
++typedef struct {
++    int off, len;
++    float start, end; /* seconds from the start of the audio */
++} tstt_word;
++
++/* Seconds per encoder frame: hop (10 ms) times the subsampling factor of the model. */
++float tstt_frame_seconds(const tstt_model *m);
++
++/* tstt_transcribe / tstt_transcribe_chunked that also fill `words` (at most max_words entries; may be NULL when
++ * max_words is 0). *n_words (may be NULL) receives the number of words in the transcript, which can exceed max_words,
++ * as snprintf's return value can exceed its buffer. The transcript is the same bytes as without words. In the
++ * chunked call times are from the start of the whole audio and offsets index the joined transcript. */
++int tstt_transcribe_words(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap,
++                          tstt_word *words, int max_words, int *n_words);
++int tstt_transcribe_chunked_words(tstt_model *m, const float *audio, int n_samples, float max_chunk_s, char *out,
++                                  size_t out_cap, tstt_word *words, int max_words, int *n_words);
++
+ /* Per-session mutable state (work arena, quantization scratch, optional position cache, thread pool).
+  * An immutable tstt_model loaded once (e.g. from XIP flash or mmap) can be shared concurrently by multiple states. */
+ tstt_state *tstt_state_new(const tstt_model *m);
+diff --git a/tests/run_tests.sh b/tests/run_tests.sh
+index b73a83a..0378bbf 100644
+--- a/tests/run_tests.sh
++++ b/tests/run_tests.sh
+@@ -112,5 +112,10 @@ else
+ fi
+ if $PY tests/test_segmenter_parity.py build/asan/test_serve > "$T/segparity.txt" 2>&1; then tail -1 "$T/segparity.txt"
+ else grep -E "FAIL|Error" "$T/segparity.txt"; echo "FAIL: segmenter parity"; fail=1; fi
++# 7. word timestamps (needs a real TDT/CTC model and speech; the ASan build)
++WM=models/accurate.q8.tstt
++if [ -f "$WM" ] && [ -f "$LS" ]; then
++    if run build/asan/test_words "$WM" "$LS"; then tail -1 "$T/out.txt"; else echo "FAIL: test_words"; cat "$T/out.txt"; fail=1; fi
++else echo "skip test_words (models/accurate.q8.tstt or $LS not present)"; fi
+ [ $fail -eq 0 ] && echo "ALL ROBUSTNESS TESTS PASSED" || echo "ROBUSTNESS TESTS FAILED"
+ exit $fail
+diff --git a/tests/test_words.c b/tests/test_words.c
+new file mode 100644
+index 0000000..487bcf3
+--- /dev/null
++++ b/tests/test_words.c
+@@ -0,0 +1,85 @@
++/* Word timestamp test: tstt_transcribe_words / tstt_transcribe_chunked_words against the plain calls.
++ *
++ *   test_words MODEL.tstt AUDIO.wav
++ *
++ * The transcript must be the same bytes as without words; the words must be exactly the space-separated tokens of the
++ * transcript, in order, with start <= end and non-decreasing starts inside the audio; the count must survive a
++ * too-small array; chunked results must not depend on the thread count. Model and audio are real files (the models
++ * are not in git); with a CTC-only or a TDT model both heads are run when the file has both. */
++#define _POSIX_C_SOURCE 200809L
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "../src/tstt.h"
++
++static int failures = 0;
++#define CHECK(c, ...) do { if (!(c)) { failures++; fprintf(stderr, "FAIL line %d: ", __LINE__); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
++
++static void check_words(const char *what, const char *text, const tstt_word *w, int n, double seconds, float fs) {
++    int k = 0;
++    const char *p = text;
++    float prev = 0.f;
++    while (*p) {
++        while (*p == ' ') p++;
++        if (!*p) break;
++        const char *e = p;
++        while (*e && *e != ' ') e++;
++        CHECK(k < n, "%s: transcript has more words than the %d reported", what, n);
++        if (k >= n) return;
++        CHECK(w[k].off == (int)(p - text) && w[k].len == (int)(e - p), "%s: word %d is [%d,+%d), the text has [%d,+%d)", what, k, w[k].off, w[k].len, (int)(p - text), (int)(e - p));
++        CHECK(w[k].start <= w[k].end, "%s: word %d ends (%.3f) before it starts (%.3f)", what, k, w[k].end, w[k].start);
++        CHECK(w[k].start >= prev, "%s: word %d starts (%.3f) before the previous word (%.3f)", what, k, w[k].start, prev);
++        CHECK(w[k].start >= 0.f && w[k].end <= seconds + 2 * fs, "%s: word %d [%.3f, %.3f] outside the %.2f s audio", what, k, w[k].start, w[k].end, seconds);
++        prev = w[k].start;
++        k++;
++        p = e;
++    }
++    CHECK(k == n, "%s: %d words in the text, %d reported", what, k, n);
++}
++
++int main(int argc, char **argv) {
++    if (argc < 3) { fprintf(stderr, "usage: %s MODEL.tstt AUDIO.wav\n", argv[0]); return 2; }
++    float *a = NULL;
++    int n = 0;
++    if (tstt_read_wav(argv[2], &a, &n)) { fprintf(stderr, "cannot read %s\n", argv[2]); return 2; }
++    const double seconds = n / 16000.0;
++    const size_t cap = (size_t)(n / 400 + 256);
++    char *ref = malloc(cap), *txt = malloc(cap);
++    tstt_word *w = malloc(sizeof *w * (cap / 2 + 1)), *w3 = malloc(sizeof *w3 * (cap / 2 + 1));
++    for (int ctc = 0; ctc < 2; ctc++) {
++        tstt_model *m = tstt_load_ex(argv[1], ctc ? TSTT_FLAG_CTC : 0);
++        if (!m) return 2;
++        const float fs = tstt_frame_seconds(m);
++        CHECK(fs > 0.f && fs < 0.2f, "frame seconds %f", fs);
++        int nw = -1;
++        const char *h = ctc ? "ctc" : "default";
++        CHECK(tstt_transcribe(m, a, n, ref, cap) >= 0, "plain transcribe");
++        CHECK(tstt_transcribe_words(m, a, n, txt, cap, w, (int)(cap / 2 + 1), &nw) >= 0, "words");
++        CHECK(!strcmp(ref, txt), "%s: transcript changed by the words call", h);
++        check_words(h, txt, w, nw, seconds, fs);
++        /* a too small array still counts every word and fills the first ones */
++        tstt_word few[3];
++        int nf = -1;
++        CHECK(tstt_transcribe_words(m, a, n, txt, cap, few, 3, &nf) >= 0 && nf == nw, "%s: count with 3 slots: %d, expected %d", h, nf, nw);
++        CHECK(nw < 3 || (few[2].off == w[2].off && few[2].start == w[2].start), "%s: first words differ with 3 slots", h);
++        CHECK(tstt_transcribe_words(m, a, n, txt, cap, NULL, 0, &nf) >= 0 && nf == nw, "%s: count with no array", h);
++        CHECK(tstt_transcribe_words(m, a, n, txt, cap, NULL, 0, NULL) >= 0, "%s: no array, no count", h);
++        /* chunked: windows of 5 s, times and offsets in the whole audio, any thread count */
++        CHECK(tstt_transcribe_chunked(m, a, n, 5.f, ref, cap) >= 0, "plain chunked");
++        int nc = -1, nc3 = -1;
++        CHECK(tstt_transcribe_chunked_words(m, a, n, 5.f, txt, cap, w, (int)(cap / 2 + 1), &nc) >= 0, "chunked words");
++        CHECK(!strcmp(ref, txt), "%s: chunked transcript changed by the words call", h);
++        check_words("chunked", txt, w, nc, seconds, fs);
++        tstt_set_threads(m, 3);
++        char *txt3 = malloc(cap);
++        CHECK(tstt_transcribe_chunked_words(m, a, n, 5.f, txt3, cap, w3, (int)(cap / 2 + 1), &nc3) >= 0, "chunked words, 3 threads");
++        CHECK(!strcmp(txt, txt3) && nc == nc3 && !memcmp(w, w3, sizeof *w * (size_t)nc), "%s: chunked words differ between 1 and 3 threads", h);
++        free(txt3);
++        printf("%s: %d words (%d chunked), %.2f s per frame\n", h, nw, nc, fs);
++        tstt_free(m);
++        if (ctc) break;
++    }
++    free(a); free(ref); free(txt); free(w); free(w3);
++    printf(failures ? "FAIL: %d\n" : "PASS test_words\n", failures);
++    return failures != 0;
++}

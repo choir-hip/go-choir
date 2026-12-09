@@ -2,7 +2,7 @@
 # FAILURE LIST (written before nix/podcast-worker.nix; each fails on origin/main,
 # where the module, the unit and the options do not exist; the second round,
 # after review, added A1-A3, P2b, P9-P11 and tightened P1, P4, P5, P7). Evaluation only;
-# nothing is built or started, and the worker and parakeet-cli are NOT compiled
+# nothing is built or started, and the worker and tstt are NOT compiled
 # here (no Linux builder).
 #
 #   scripts/test-podcast-worker-eval.py            (BASE=<ref> to compare against another base)
@@ -17,9 +17,9 @@
 #      CREDENTIALS_DIRECTORY in its script, PrivateNetwork, a deny list for every
 #      socket family (no AF_INET, no AF_UNIX), the feeds unit's state and the host
 #      secrets unreachable, another fixed user that shares only the spool group
-#   S3 the feeds unit starts no decoder: its script names no ffmpeg, parakeet or
+#   S3 the feeds unit starts no decoder: its script names no ffmpeg, tstt or
 #      model, it execs podcast-feeds, it needs a mounted spool and the fence's flag
-#   S4 the decode unit waits for the models by SHA-256, refuses a CPU without AVX2
+#   S4 the decode unit waits for the models by SHA-256, needs no CPU check (tstt dispatches its kernels at run time)
 #      with status 78, and execs podcast-decode on the spool
 #   S5 nothing in the environment can fail a deploy's switch: feeds and decode are
 #      Type=simple with no pre-start, post-start or condition command; the spool and
@@ -186,7 +186,7 @@ want_feeds = dict(common, User=FEEDS, Group=FEEDS, SupplementaryGroups=[SPOOLG],
                   MemoryHigh="800M", MemoryMax="1G", ProcSubset="pid", RestrictAddressFamilies=["AF_INET", "AF_INET6"],
                   IPAddressDeny=DENY, IPAddressAllow=[])
 want_decode = dict(common, User=DECODE, Group=DECODE, SupplementaryGroups=[SPOOLG], ReadWritePaths=["-" + SPOOL],
-                   MemoryHigh="1700M", MemoryMax="2G", PrivateNetwork=True,
+                   MemoryHigh="1200M", MemoryMax="1550M", PrivateNetwork=True,
                    RestrictAddressFamilies="~AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_VSOCK AF_BLUETOOTH AF_ALG AF_KEY",
                    InaccessiblePaths=common["InaccessiblePaths"] + ["-" + STATE, "-/run/credentials"])
 def diff(a, b): return {k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)}
@@ -202,16 +202,17 @@ check("S2 two different fixed users that share only the spool group",
       U["users"]["feeds"] == {"group": FEEDS, "extraGroups": [SPOOLG], "isSystemUser": True} and U["users"]["decode"] == {"group": DECODE, "extraGroups": [SPOOLG], "isSystemUser": True} and U["users"]["models"]["extraGroups"] == [], U["users"])
 
 check("S3 the feeds script execs podcast-feeds with the key from the credential, the spool and the state",
-      re.search(r'^exec /nix/store/[^ ]+/bin/podcast-feeds --server https://choir\.news --api-key-file "\$CREDENTIALS_DIRECTORY/podcast-api-key" --feeds /nix/store/[^ ]+podcast-feeds\.json --spool-dir ' + SPOOL + ' --state-dir ' + STATE + r'$', fs, re.M) is not None, fs[-500:])
-check("S3 the feeds unit names no decoder, no model, no ffmpeg", not re.search(r"ffmpeg|parakeet|\.gguf|podcast-decode|podcast-worker serve", fs) and not any("ffmpeg" in p for p in U["feeds"]["path"]), fs)
+      re.search(r'^exec /nix/store/[^ ]+/bin/podcast-feeds --server https://choir\.news --api-key-file "\$CREDENTIALS_DIRECTORY/podcast-api-key" --feeds /nix/store/[^ ]+podcast-feeds\.json --spool-dir ' + SPOOL + ' --state-dir ' + STATE + r' --jobs 2$', fs, re.M) is not None, fs[-500:])
+check("S3 the feeds unit names no decoder, no model, no ffmpeg", not re.search(r"ffmpeg|tstt|\.gguf|podcast-decode|podcast-worker serve", fs) and not any("ffmpeg" in p for p in U["feeds"]["path"]), fs)
 check("S3 the feeds script needs the spool mounted and the fence's flag", "mountpoint -q " + SPOOL in fs and "[ -f " + FLAG + " ]" in fs and fs.count("exit 1") == 2, fs)
 
-m1, m2 = "614feee3a990cf0e672b0314f4da0c80ae8da9094507f5ccb7c42e43b5fc5a12", "8160489282352accc0e95925c2f6bf3d76fb8f7bccdce5c7e46808cb15e8443c"
-check("S4 decode waits for both models by SHA-256 and has the models directory read from the models unit's",
-      all(x in ds for x in [m1, m2, MODELS + "/tdt_ctc-110m-q8_0.gguf", MODELS + "/silero-vad-f16.gguf", "until verify"]), ds)
-check("S4 decode refuses a CPU without AVX2 with 78", all(x in ds for x in ["for flag in avx2 fma f16c bmi2", "exit 78", "this CPU lacks"]), ds[:700])
-check("S4 decode execs podcast-decode on the spool with ffmpeg and parakeet-cli by flag",
-      re.search(r"exec /nix/store/[^ ]+/bin/podcast-decode \\\n\s+--spool-dir " + SPOOL + r" \\\n\s+--ffmpeg /nix/store/[^ ]+-bin/bin/ffmpeg \\\n\s+--parakeet /nix/store/[^ ]+/bin/parakeet-cli \\\n\s+--model " + MODELS + r"/tdt_ctc-110m-q8_0\.gguf \\\n\s+--vad-model " + MODELS + r"/silero-vad-f16\.gguf \\\n\s+--threads 4", ds) is not None, ds[-600:])
+m1 = "2a817b96d9c9e134d413fbab0d6815bc95dd320a9bafb75f8d03434f04bfbc70"
+check("S4 decode waits for the model by SHA-256 and has the models directory read from the models unit's",
+      all(x in ds for x in [m1, MODELS + "/accurate.q8.tstt", "until verify"]) and "tdt_ctc" not in ds and "silero" not in ds, ds)
+check("S4 decode has no CPU check: tstt picks its kernels at run time, an old CPU is slower, not killed",
+      "/proc/cpuinfo" not in ds and "exit 78" not in ds, ds[:700])
+check("S4 decode execs podcast-decode on the spool with ffmpeg and tstt by flag, N jobs at once",
+      re.search(r"exec /nix/store/[^ ]+/bin/podcast-decode \\\n\s+--spool-dir " + SPOOL + r" \\\n\s+--ffmpeg /nix/store/[^ ]+-bin/bin/ffmpeg \\\n\s+--tstt /nix/store/[^ ]+/bin/tstt \\\n\s+--model " + MODELS + r"/accurate\.q8\.tstt \\\n\s+--jobs 2", ds) is not None, ds[-600:])
 
 forbidden = {"ExecStartPre", "ExecStartPost", "ExecCondition", "TimeoutStartSec", "TimeoutSec", "WatchdogSec"}
 check("S5 feeds and decode are Type=simple with no pre-start, post-start or condition command or start timeout",
@@ -222,8 +223,8 @@ check("S5 the spool and fence oneshots end in exit 0 whatever happened (no exit 
 check("R2 the spool unit runs the mount script and nothing else can fail it", re.search(r"if ! /nix/store/[^ ]+-go-choir-podcast-spool-mount; then", sp) is not None, sp)
 check("S5 the models unit is a retry loop, not a one-shot fetch", U["models"]["sc"]["Type"] == "simple" and "while ! verify" in script_of("go-choir-podcast-models") and "sleep 300" in script_of("go-choir-podcast-models"), "")
 ms = script_of("go-choir-podcast-models")
-check("S4 the models unit has curl limits, a mismatch removed, and both hashes",
-      all(x in ms for x in ["--connect-timeout 30", "--speed-limit 10240", "--speed-time 60", "--max-time 3600", "sha256 mismatch", m1, m2, "07a08a3a405d20c5434b9a1442f6e6cf571f57ad"]) and "trap 'rm -f " + MODELS + "/*.part' EXIT" in ms, ms[:300])
+check("S4 the models unit has curl limits, a mismatch removed, and the hash",
+      all(x in ms for x in ["--connect-timeout 30", "--speed-limit 10240", "--speed-time 60", "--max-time 3600", "sha256 mismatch", m1, "github.com/spelabs-ai/tstt/releases/download/v0.2.0"]) and "trap 'rm -f " + MODELS + "/*.part' EXIT" in ms, ms[:300])
 
 want_models = {"Type": "simple", "RemainAfterExit": True, "User": "go-choir-podcast-models", "Group": "go-choir-podcast-models",
                "StateDirectory": "go-choir-podcast-models", "StateDirectoryMode": "0755", "UMask": "0022", "Restart": "on-failure", "RestartSec": 300,
@@ -240,18 +241,18 @@ check("R4 decode's wait for the models is bounded and visible", all(x in ds for 
 import tempfile as _tf, hashlib as _hl, stat as _st
 def run_models_script():
     work = _tf.mkdtemp(prefix="models-test-")
-    fx = {m1: b"model-one", m2: b"model-two"}
+    fx = {m1: b"model-one"}
     # fixtures: the script's two real hashes are replaced by the hashes of two small files
     h = {k: _hl.sha256(v).hexdigest() for k, v in fx.items()}
     text = ms
-    for k in (m1, m2):
+    for k in (m1,):
         text = text.replace(k, h[k])
     mdir = os.path.join(work, "models"); os.makedirs(mdir)
     text = text.replace(MODELS, mdir)
     text = re.sub(r"^export PATH=.*$", "", text, flags=re.M)
     text = re.sub(r"^#!.*$", "", text, count=1, flags=re.M)
     bindir = os.path.join(work, "bin"); os.makedirs(bindir)
-    files = {"tdt_ctc-110m-q8_0.gguf": fx[m1], "silero-vad-f16.gguf": fx[m2]}
+    files = {"accurate.q8.tstt": fx[m1]}
     for name, data in files.items():
         open(os.path.join(work, "fixture-" + name), "wb").write(data)
     def tool(n, body):
@@ -261,7 +262,7 @@ def run_models_script():
     tool("curl", 'out=; url=; while [ $# -gt 0 ]; do case "$1" in --output) out=$2; shift 2;; http*) url=$1; shift;; *) shift;; esac; done; echo "$url" >> "%s/curl.log"; cp "%s/fixture-$(basename "$url")" "$out"' % (work, work))
     # a fake sleep: the first call (after the first verification) damages one model, the
     # second ends the script (kill its parent: the script's own shell)
-    tool("sleep", 'n=$(cat "%s/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "%s/n"; if [ $n = 1 ]; then echo damaged > "%s/silero-vad-f16.gguf"; elif [ $n -ge 2 ]; then kill -9 $PPID; fi' % (work, work, mdir))
+    tool("sleep", 'n=$(cat "%s/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "%s/n"; if [ $n = 1 ]; then echo damaged > "%s/accurate.q8.tstt"; elif [ $n -ge 2 ]; then kill -9 $PPID; fi' % (work, work, mdir))
     open(os.path.join(work, "script.sh"), "w").write("#!/bin/bash\n" + text)
     # no BASH_ENV: the dev shell's direnv hook, run by every non-interactive bash, puts the real
     # `sleep` back in front of the fakes and the run hangs for the whole timeout
@@ -274,7 +275,7 @@ def run_models_script():
     shutil.rmtree(work, ignore_errors=True)
     return log, ok_files, sleeps
 mlog, mok, msleeps = run_models_script()
-check("R4 the models script fetches both files, then after one is damaged fetches that one again (ran it against fakes)", len(mlog) == 3 and mlog.count(mlog[-1]) == 2 and msleeps == 2, (mlog, mok, msleeps))
+check("R4 the models script fetches the file, then after it is damaged fetches it again (ran it against fakes)", len(mlog) == 2 and mlog[0] == mlog[1] and msleeps == 2, (mlog, mok, msleeps))
 
 exp_rules = """table inet choir-podcast-worker
 delete table inet choir-podcast-worker
@@ -443,11 +444,13 @@ check("P9 the real flake.nix yields the hash it holds", r.returncode == 0 and r.
 r = nix(["eval", "--impure", "--raw", "--expr", 'let p = import %s { pkgs = (builtins.getFlake "path:%s").inputs.nixpkgs.legacyPackages.x86_64-linux; choirGo = null; vendorHash = "sha256-passedin"; }; in p.vendorHash' % (PK, head)], expect_ok=False)
 check("P9 a vendorHash passed in is used, and flake.nix is not read", r.returncode == 0 and r.stdout == "sha256-passedin", r.stderr[-300:])
 
-# P10: the x86 flags
-FL = 'let f = builtins.getFlake "path:ROOT"; mk = system: (import ROOT/nix/podcast-worker-packages.nix { pkgs = f.inputs.nixpkgs.legacyPackages.${system}; choirGo = null; repoRoot = ROOT; }).parakeet.cmakeFlags; in { x = mk "x86_64-linux"; a = mk "aarch64-linux"; }'
+# P10: the tstt build: the pinned commit, our patch, no -march anywhere (the runtime dispatch is the portability)
+FL = 'let f = builtins.getFlake "path:ROOT"; mk = system: let p = (import ROOT/nix/podcast-worker-packages.nix { pkgs = f.inputs.nixpkgs.legacyPackages.${system}; choirGo = null; repoRoot = ROOT; }); in { patches = map toString p.tstt.patches; makeFlags = p.tstt.makeFlags; buildFlags = p.tstt.buildFlags; rev = p.tsttRev; }; in { x = mk "x86_64-linux"; a = mk "aarch64-linux"; }'
 fl = ev(head, FL)
-check("P10 AVX2 on x86_64 only, native off on both", "-DGGML_AVX2=ON" in fl["x"] and "-DGGML_AVX512=OFF" in fl["x"] and "-DGGML_NATIVE=OFF" in fl["x"]
-      and not any("AVX" in x or "FMA" in x or "BMI2" in x or "F16C" in x or "SSE42" in x for x in fl["a"]) and "-DGGML_NATIVE=OFF" in fl["a"], fl)
+check("P10 tstt is the pinned commit plus one patch, built by make with no -march flag", fl["x"]["rev"] == "db11cbe26a9dab8fa2aa15af8bd40fcccc312a0c"
+      and len(fl["x"]["patches"]) == 1 and fl["x"]["patches"][0].endswith("tstt-word-timestamps.patch") and "native" not in json.dumps(fl) and "march" not in json.dumps(fl)
+      and fl["x"]["buildFlags"] == ["build/tstt"], fl)
+check("P10 the patch file is in the repo and adds the word timestamps", "tstt_transcribe_words" in open(os.path.join(head, "nix/patches/tstt-word-timestamps.patch")).read(), "")
 
 # P11: the worker's source set covers the services' external imports
 gocheck = shutil.which("go")

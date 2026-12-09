@@ -3,7 +3,7 @@
 # running on a shared host (docs/design/podcast-clips-2026-11-15.md 3.1).
 #
 #   scripts/podcast-worker-user-unit --worker-bin B --key-file K --model M \
-#       --vad-model V --ffmpeg F --parakeet P --feeds FEEDS [--ld-library-path L]
+#       --ffmpeg F --tstt T --feeds FEEDS [--ld-library-path L]
 #   ... --install   writes ~/.config/systemd/user/choir-podcast-worker.service
 #                   and reloads the user manager; it does not enable or start it
 #
@@ -11,22 +11,21 @@
 # memory ceiling, restarts it after a crash, and never touches the host's own
 # configuration. The key file is read by the worker; this script never reads it.
 set -euo pipefail
-worker="" key="" model="" vad="" ffmpeg="" parakeet="" feeds="" ld="" install=0
+worker="" key="" model="" ffmpeg="" tstt="" feeds="" ld="" install=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --worker-bin) worker=$2; shift 2 ;;
     --key-file) key=$2; shift 2 ;;
     --model) model=$2; shift 2 ;;
-    --vad-model) vad=$2; shift 2 ;;
     --ffmpeg) ffmpeg=$2; shift 2 ;;
-    --parakeet) parakeet=$2; shift 2 ;;
+    --tstt) tstt=$2; shift 2 ;;
     --feeds) feeds=$2; shift 2 ;;
     --ld-library-path) ld=$2; shift 2 ;;
     --install) install=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-for v in worker key model vad ffmpeg parakeet feeds; do
+for v in worker key model ffmpeg tstt feeds; do
   [ -n "${!v}" ] || { echo "missing --${v//_/-}" >&2; exit 2; }
 done
 unit=$(cat <<UNIT
@@ -36,7 +35,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=$worker serve --server https://choir.news --api-key-file $key --feeds $feeds --ffmpeg $ffmpeg --parakeet $parakeet --model $model --vad-model $vad --threads 4
+ExecStart=$worker serve --server https://choir.news --api-key-file $key --feeds $feeds --ffmpeg $ffmpeg --tstt $tstt --model $model
 ${ld:+Environment=LD_LIBRARY_PATH=$ld}
 Restart=on-failure
 RestartSec=30
