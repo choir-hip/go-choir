@@ -37,7 +37,8 @@ const (
 )
 
 // neverAKeyHosts is the never-a-key table: 60 hosts (the design's 59 and tumblr.com,
-// a social platform the public suffix list does not hold as a hosting suffix).
+// a social platform the public suffix list does not hold: checked, tumblr.com is
+// under the ICANN suffix com in the list this module pins).
 // Hosting suffixes (netlify.app, pages.dev, amazonaws.com ...) are not listed:
 // they come from the private section of the public suffix list (keyOfHost). A host matches when it
 // equals an entry or ends with "." plus the entry (a label boundary: box.com

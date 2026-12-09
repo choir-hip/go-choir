@@ -110,11 +110,14 @@ func TestTelegramRowsAreRelay(t *testing.T) {
 // whose own URL has no key cannot be original" collides with primary_government
 // rows that must be original: www.gov.uk is a public suffix (PublisherKey gives
 // it no key: a registry, not a publisher) and the test fixture lives on a
-// hosting host. For such a row source_key is empty, so every address of its
-// items reads unknown host_mismatch: safe, never a wrong key. rss:zerohedge
-// (feedburner, a feed_proxy host) is not here: it is set mixed, and the row
-// with a CDN host that does have a key (rss:marketwatch_top, dowjones.io) is
-// original and reads host_mismatch for the article host, a listed false positive.
+// hosting host. The cost: such a row has an empty source_key, and an address of
+// its items with no key reads its own reason (bad_address for www.gov.uk,
+// platform_host for raw.githubusercontent.com); only a keyed foreign address
+// reads host_mismatch. So these rows' items never resolve to a publisher under
+// publisher-key-v1: a miss, never a wrong merge. rss:zerohedge (feedburner, a
+// feed_proxy host) is not here: it is set mixed. rss:marketwatch_top
+// (dowjones.io, which has a key) is original and reads host_mismatch for the
+// article host, a listed false positive.
 var noKeyOriginals = map[string]string{
 	"official:uk_fcdo:news":               "www.gov.uk is a public suffix: no key",
 	"official:uk_dsit:news":               "www.gov.uk is a public suffix: no key",
@@ -123,7 +126,9 @@ var noKeyOriginals = map[string]string{
 
 func TestOriginalRowsHaveAPublisherKeyOfTheirOwn(t *testing.T) {
 	reg, _ := DefaultRegistry()
+	seen := map[string]bool{}
 	for _, s := range reg.Sources {
+		seen[s.ID] = true
 		key, _ := outlet.PublisherKey(s.URL)
 		reason, exempt := noKeyOriginals[s.ID]
 		switch {
@@ -135,6 +140,11 @@ func TestOriginalRowsHaveAPublisherKeyOfTheirOwn(t *testing.T) {
 			t.Errorf("row %s is original but its URL %s has no publisher key (%s); fix the row or name it in noKeyOriginals with a reason", s.ID, s.URL, strings.TrimSpace(s.Name))
 		case key != "" && exempt:
 			t.Errorf("row %s is exempt (%s) but its URL now has key %q; drop it from noKeyOriginals", s.ID, reason, key)
+		}
+	}
+	for id := range noKeyOriginals {
+		if !seen[id] {
+			t.Errorf("noKeyOriginals names %s, which is no row of the registry; drop it", id)
 		}
 	}
 }
