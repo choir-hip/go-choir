@@ -364,12 +364,11 @@ func TestOpenRouterAttributionAndInklingToolChoice(t *testing.T) {
 
 // N15: the OpenRouter listing for meta/muse-ember-1.1:free supports tool_choice
 // "auto" only (upstream endpoints: required and function are refused), and
-// ~recursive/flint-latest:free lists no tool_choice at all. A forced choice
-// ("required", "function:<name>") must not reach either; "auto" and no choice
-// pass to muse; a model that lists tool_choice keeps a forced one. The tools
-// are always sent, and a request names reasoning only in a value the
-// listing advertises.
-func TestOpenRouterOwnerModelsToolChoiceAndReasoning(t *testing.T) {
+// ~recursive/flint-latest:free (and its resolved id recursive/flint-v1.1, with
+// and without :free) lists no tool_choice and no reasoning_effort. The rules
+// key on the exact ids. This asserts the outgoing JSON body: tool_choice,
+// tools and reasoning_effort, for each id and choice.
+func TestOpenRouterOwnerModelsRequestBody(t *testing.T) {
 	var raw map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw = nil
@@ -380,30 +379,60 @@ func TestOpenRouterOwnerModelsToolChoiceAndReasoning(t *testing.T) {
 	defer server.Close()
 	p := newTestOpenRouter(t, server)
 	tools := []ToolDef{{Name: "t", Description: "d", InputSchema: map[string]any{"type": "object"}}}
+	const muse = "meta/muse-ember-1.1:free"
+	flints := []string{"~recursive/flint-latest:free", "recursive/flint-v1.1", "recursive/flint-v1.1:free"}
+	type want struct {
+		choice any    // nil: tool_choice absent
+		tools  bool   // tools present
+		effort string // "": reasoning_effort absent
+	}
 	cases := []struct {
-		model, choice string
-		want          any
+		model, choice, effort string
+		want                  want
 	}{
-		{"meta/muse-ember-1.1:free", "required", nil},
-		{"meta/muse-ember-1.1:free", "function:t", nil},
-		{"meta/muse-ember-1.1:free", "any", nil},
-		{"meta/muse-ember-1.1:free", "auto", "auto"},
-		{"meta/muse-ember-1.1:free", "", nil},
-		{"~recursive/flint-latest:free", "required", nil},
-		{"~recursive/flint-latest:free", "auto", nil},
-		{"recursive/flint-v1.0:free", "required", "required"},
-		{"nvidia/nemotron-3.5-super-vl:free", "required", "required"},
+		// Muse: auto only; a forced choice is dropped (the loop re-prompts on
+		// the response, see toolregistry); an explicit "none" cannot be sent
+		// (auto only) so the tools are withheld instead, which is what none means.
+		{muse, "required", "low", want{nil, true, "low"}},
+		{muse, "function:t", "low", want{nil, true, "low"}},
+		{muse, "any", "low", want{nil, true, "low"}},
+		{muse, "auto", "low", want{"auto", true, "low"}},
+		{muse, "", "low", want{nil, true, "low"}},
+		{muse, "none", "low", want{nil, false, "low"}},
+		// Muse reasoning is mandatory: the disable spellings floor at minimal.
+		{muse, "auto", "none", want{"auto", true, "minimal"}},
+		// Not the listed id: the rule does not reach it.
+		{"meta/muse-ember-1.1", "required", "low", want{"required", true, "low"}},
+		{"meta/muse-ember-2:free", "required", "low", want{"required", true, "low"}},
+		{"recursive/flint-v1.0:free", "required", "low", want{"required", true, "low"}},
+		{"nvidia/nemotron-3.5-super-vl:free", "required", "low", want{"required", true, "low"}},
+	}
+	for _, f := range flints {
+		for _, choice := range []string{"required", "function:t", "any", "auto", "none", ""} {
+			for _, effort := range []string{"low", "high", "none", ""} {
+				// No tool_choice and no reasoning_effort for Flint, whatever was asked.
+				cases = append(cases, struct {
+					model, choice, effort string
+					want                  want
+				}{f, choice, effort, want{nil, true, ""}})
+			}
+		}
 	}
 	for _, c := range cases {
-		_, err := p.Call(context.Background(), LLMRequest{Model: c.model, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}, Tools: tools, ToolChoice: c.choice, ReasoningEffort: "low"})
+		_, err := p.Call(context.Background(), LLMRequest{Model: c.model, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}, Tools: tools, ToolChoice: c.choice, ReasoningEffort: c.effort})
 		if err != nil {
 			t.Fatalf("%s: %v", c.model, err)
 		}
-		if got := raw["tool_choice"]; got != c.want {
-			t.Fatalf("%s choice %q: tool_choice = %v, want %v", c.model, c.choice, got, c.want)
+		label := fmt.Sprintf("%s choice %q effort %q", c.model, c.choice, c.effort)
+		if got := raw["tool_choice"]; got != c.want.choice {
+			t.Fatalf("%s: tool_choice = %v, want %v", label, got, c.want.choice)
 		}
-		if raw["tools"] == nil {
-			t.Fatalf("%s: tools dropped", c.model)
+		if has := raw["tools"] != nil; has != c.want.tools {
+			t.Fatalf("%s: tools present = %v, want %v", label, has, c.want.tools)
+		}
+		got, has := raw["reasoning_effort"]
+		if c.want.effort == "" && has || c.want.effort != "" && got != c.want.effort {
+			t.Fatalf("%s: reasoning_effort = %v (present %v), want %q", label, got, has, c.want.effort)
 		}
 	}
 }

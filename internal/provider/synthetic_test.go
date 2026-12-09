@@ -327,26 +327,46 @@ func TestSyntheticQuotaSummary(t *testing.T) {
 }
 
 // N15: Inkling 2 Mini advertises reasoning efforts low, medium, xhigh (GET
-// /openai/v1/models, 2026-12-09): no high, max or none. Any other string is
-// a 400 on Synthetic, so the request names only an advertised value, and
-// DeepSeek keeps its own mapping.
-func TestSyntheticInklingReasoningEffortIsAnAdvertisedValue(t *testing.T) {
+// /openai/v1/models, 2026-12-09): no high, max or none. Any other string is a
+// 400 on Synthetic. This goes through SyntheticProvider.Call, so it proves the
+// request's model reaches syntheticReasoningEffortFor, and asserts the JSON
+// body: each asked effort maps to the stated value, an unknown or empty one is
+// omitted, and the DeepSeek model keeps its own mapping.
+func TestSyntheticCallMapsReasoningEffortForTheRequestsModel(t *testing.T) {
+	var raw map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw = nil
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"c","model":"m","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer server.Close()
+	p := newTestSynthetic(server)
 	const inkling = "hf:thinkingmachines/Inkling-2-Mini"
-	advertised := map[string]bool{"low": true, "medium": true, "xhigh": true}
-	for _, e := range []string{"none", "minimal", "off", "low", "medium", "high", "xhigh", "max"} {
-		if got := syntheticReasoningEffortFor(inkling, e); !advertised[got] {
-			t.Fatalf("inkling effort %q -> %q, not advertised", e, got)
+	const deepseek = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"
+	cases := []struct{ model, effort, want string }{
+		{inkling, "none", "low"}, {inkling, "minimal", "low"}, {inkling, "off", "low"}, {inkling, "low", "low"},
+		{inkling, "medium", "medium"}, {inkling, "high", "medium"},
+		{inkling, "xhigh", "xhigh"}, {inkling, "max", "xhigh"},
+		{inkling, "warp", ""}, {inkling, "", ""},
+		// DeepSeek on the same provider is not touched: max stays max, high stays high.
+		{deepseek, "max", "max"}, {deepseek, "high", "high"},
+		// The provider's default model is DeepSeek: a request naming Inkling
+		// must not fall back to it.
+		{"", "max", "max"},
+	}
+	for _, c := range cases {
+		req := syntheticUserRequest()
+		req.Model, req.ReasoningEffort = c.model, c.effort
+		if _, err := p.Call(context.Background(), req); err != nil {
+			t.Fatalf("%q: %v", c.model, err)
 		}
-	}
-	if got := syntheticReasoningEffortFor(inkling, "warp"); got != "" {
-		t.Fatalf("unknown effort -> %q, want omitted", got)
-	}
-	if got := syntheticReasoningEffortFor("hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", "max"); got != "max" {
-		t.Fatalf("deepseek max -> %q", got)
-	}
-	p := &SyntheticProvider{}
-	body := p.buildChatCompletionsRequestBody(LLMRequest{Model: inkling, ReasoningEffort: "high"}, inkling)
-	if !advertised[body.ReasoningEffort] {
-		t.Fatalf("request carries reasoning_effort %q", body.ReasoningEffort)
+		got, has := raw["reasoning_effort"]
+		if c.want == "" && has || c.want != "" && got != c.want {
+			t.Fatalf("model %q effort %q: reasoning_effort = %v (present %v), want %q", c.model, c.effort, got, has, c.want)
+		}
+		if wantModel := c.model; wantModel != "" && raw["model"] != wantModel {
+			t.Fatalf("model %q: body model = %v", c.model, raw["model"])
+		}
 	}
 }

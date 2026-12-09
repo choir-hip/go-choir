@@ -1107,22 +1107,54 @@ func TestRequiredOutputBudgetIsTheModelsMaximum(t *testing.T) {
 
 // N15 (owner ruling 2026-12-09): SubQ Savant 1.4 Free on opencode-go is served
 // on the Responses wire (the vendor's Go list: recommended_api responses), and
-// its tool_choice is "auto" or "none" only, so a forced choice never reaches it.
-func TestOpenCodeSubQSavantResponsesWireAndToolChoice(t *testing.T) {
-	shape, err := openCodeWireShapeForModel("subq-savant-1.4-free")
-	if err != nil || shape != openCodeResponses {
-		t.Fatalf("shape = %v, err %v", shape, err)
+// its tool_choice is "auto" or "none" only. This goes through Call and asserts
+// the JSON body that reaches the server: the path, and tool_choice for each
+// choice (a forced one never reaches it; the tool loop decides from the
+// response, see the toolregistry test); a model without that limit keeps it.
+func TestOpenCodeSubQSavantResponsesWireBodyAndToolChoice(t *testing.T) {
+	var path string
+	var raw map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		raw = nil
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r\",\"model\":\"m\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
+	}))
+	defer server.Close()
+	p, err := NewOpenCodeProvider(OpenCodeConfig{APIKey: "test-key", BaseURL: server.URL, ModelID: "subq-savant-1.4-free"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	p := &OpenCodeProvider{}
+	p.httpClient = server.Client()
 	tools := []ToolDef{{Name: "t", Description: "d", InputSchema: map[string]any{"type": "object"}}}
-	for choice, want := range map[string]any{"required": nil, "function:t": nil, "any": nil, "": nil, "auto": "auto", "none": "none"} {
-		body := p.buildResponsesRequestBody(LLMRequest{Tools: tools, ToolChoice: choice}, "subq-savant-1.4-free")
-		if body.ToolChoice != want {
-			t.Fatalf("choice %q -> %v, want %v", choice, body.ToolChoice, want)
+	for _, c := range []struct {
+		model, choice string
+		want          any
+	}{
+		{"subq-savant-1.4-free", "required", nil},
+		{"subq-savant-1.4-free", "function:t", nil},
+		{"subq-savant-1.4-free", "any", nil},
+		{"subq-savant-1.4-free", "", nil},
+		{"subq-savant-1.4-free", "auto", "auto"},
+		{"subq-savant-1.4-free", "none", "none"},
+		{"subq-savant-1.4-free", " Auto ", "auto"},
+		// A model without that limit keeps a forced choice, as before.
+		{"muse-spark-1.3-contributor", "required", "required"},
+	} {
+		if _, err := p.Call(context.Background(), LLMRequest{Model: c.model, ConversationID: "run-subq", Tools: tools, ToolChoice: c.choice,
+			Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}}); err != nil {
+			t.Fatalf("%s %q: %v", c.model, c.choice, err)
 		}
-	}
-	// A model without that limit keeps a forced choice.
-	if body := p.buildResponsesRequestBody(LLMRequest{Tools: tools, ToolChoice: "required"}, "muse-spark-1.3-contributor"); body.ToolChoice != "required" {
-		t.Fatalf("muse-spark choice = %v", body.ToolChoice)
+		if path != "/responses" {
+			t.Fatalf("%s: path %q", c.model, path)
+		}
+		if got := raw["tool_choice"]; got != c.want {
+			t.Fatalf("%s choice %q: tool_choice = %v, want %v", c.model, c.choice, got, c.want)
+		}
+		if raw["tools"] == nil {
+			t.Fatalf("%s: tools dropped", c.model)
+		}
 	}
 }

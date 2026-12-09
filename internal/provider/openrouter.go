@@ -94,6 +94,9 @@ func (p *OpenRouterProvider) call(ctx context.Context, req LLMRequest, onChunk f
 		ReasoningEffort: openRouterReasoningEffort(modelID, req.ReasoningEffort),
 		SessionID:       openRouterSessionID(req),
 	}
+	if openRouterIsMuse(modelID) && strings.EqualFold(strings.TrimSpace(req.ToolChoice), "none") {
+		body.Tools = nil // tool_choice "none" is not accepted: no tools is none
+	}
 	if req.MaxTokens > 0 {
 		maxTokens := req.MaxTokens
 		body.MaxTokens = &maxTokens
@@ -171,24 +174,47 @@ func setOpenRouterAttribution(h http.Header) {
 // answers a turn that did not call the tool it was asked to.
 //
 // meta/muse-ember-1.1:free lists tool_choice, but both of its upstreams
-// support "auto" only (required and a named function are refused; the
-// endpoints read of mission note M9, 2026-12-09: the public listing's
-// endpoints array is empty without a key, so this is not re-read here), so only "auto" reaches it. ~recursive/flint-
-// latest:free (and the flint ids it aliases) lists no tool_choice and gets
-// none. The catalogue cannot express "auto only"; this function does.
+// support "auto" only (a forced choice is refused; mission note M9,
+// 2026-12-09, relayed: the public listing's endpoints array is empty without
+// a key, so this is not re-read here), so only "auto" reaches it. An explicit
+// "none" cannot be sent either, so call() withholds the tools instead, which
+// is what none asks for. ~recursive/flint-latest:free and the ids it resolves
+// to list no tool_choice and get none. A dropped "required" or
+// "function:<name>" is not lost: the tool loop decides from the RESPONSE, and
+// re-prompts a prose turn after an exact "function:<name>" choice
+// (internal/toolregistry/toolloop.go, the end_turn case, initial and required
+// next tool; pinned by TestRunToolLoopExactChoiceRepromptsUntilBoundThenFailsButBareRequiredAcceptsProse).
+// It does not re-prompt after a bare "required" or "any": that prose turn is
+// accepted. The rules key on exact ids, not families: openRouterIsMuse and
+// openRouterIsFlint. The catalogue cannot express "auto only"; this does.
 func openRouterToolChoice(model, choice string) any {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch {
-	case strings.HasPrefix(m, "thinkingmachines/inkling-"),
-		strings.HasPrefix(m, "~recursive/flint-"), strings.HasPrefix(m, "recursive/flint-v1.1"):
+	case strings.HasPrefix(m, "thinkingmachines/inkling-"), openRouterIsFlint(m):
 		return nil
-	case strings.HasPrefix(m, "meta/muse-ember"):
+	case openRouterIsMuse(m):
 		if strings.EqualFold(strings.TrimSpace(choice), "auto") {
 			return "auto"
 		}
 		return nil
 	}
 	return openAIChatToolChoice(choice)
+}
+
+// openRouterIsMuse is Muse Ember 1.1 free, by its exact id.
+func openRouterIsMuse(model string) bool {
+	return strings.EqualFold(strings.TrimSpace(model), "meta/muse-ember-1.1:free")
+}
+
+// openRouterIsFlint is the Flint alias and the id it resolves to today
+// (recursive/flint-v1.1, which OpenRouter returns with or without ":free").
+// flint-v1.0:free is a different, dead id and keeps the default rules.
+func openRouterIsFlint(model string) bool {
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "~recursive/flint-latest:free", "recursive/flint-v1.1", "recursive/flint-v1.1:free":
+		return true
+	}
+	return false
 }
 
 // openRouterRateLimitIsQuota reports whether an OpenRouter 429 is a spent
@@ -214,6 +240,12 @@ func openRouterRateLimitIsQuota(reason string) bool {
 // listing lacks, is max. An unknown value is a 400 on either, so it is
 // omitted (model default).
 func openRouterReasoningEffort(model, effort string) string {
+	if openRouterIsFlint(model) {
+		// The vendor's listing for the Flint alias advertises no
+		// reasoning_effort (2026-12-09); its reasoning is mandatory and
+		// not settable, so none is sent.
+		return ""
+	}
 	e := strings.ToLower(strings.TrimSpace(effort))
 	if strings.HasPrefix(strings.ToLower(model), "deepseek/") {
 		switch e {

@@ -1,6 +1,9 @@
 package llmcost
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestLookupPricingDatedSnapshot(t *testing.T) {
 	t.Parallel()
@@ -131,32 +134,69 @@ func TestDevinSweModelsPriceAtZero(t *testing.T) {
 	}
 }
 
-// N15: the owner's models are priced. The two OpenRouter free models cost
-// nothing (listing price 0/0, 2026-12-09), so a call is $0; Synthetic's
-// Inkling 2 Mini is at the vendor's listed per-token rate ($0.08 in, $0.02
-// cache read, $0.40 out per million, GET /openai/v1/models 2026-12-09), an
-// estimate on a subscription route.
+// N15: the owner's models are priced. The two OpenRouter free models list
+// price 0/0 (2026-12-09); Synthetic's Inkling 2 Mini is at the vendor's listed
+// per-token rate ($0.08 in, $0.02 cache read, $0.40 out per million, GET
+// /openai/v1/models 2026-12-09), an estimate on a subscription route. Each is
+// priced through the estimator production calls (a call of one million tokens
+// in and out), by the id a request names and by the id the vendor serves.
 func TestOwnerModelsPriced(t *testing.T) {
-	for _, q := range []string{"meta/muse-ember-1.1:free", "~recursive/flint-latest:free"} {
-		entry, ok := LookupProviderPricing("openrouter", q)
-		if !ok || entry.Provider != "openrouter" || entry.InputPerMillion != 0 || entry.OutputPerMillion != 0 || entry.CachedInputPerMillion != 0 {
-			t.Fatalf("%s = %+v, %v", q, entry, ok)
-		}
-		if cost := entry.InputPerMillion*1_000_000/1e6 + entry.OutputPerMillion; cost != 0 {
-			t.Fatalf("%s call cost %v", q, cost)
+	for _, c := range []struct {
+		provider, model string
+		found           bool
+		usd             float64
+	}{
+		{"openrouter", "meta/muse-ember-1.1:free", true, 0},
+		{"openrouter", "~recursive/flint-latest:free", true, 0},
+		// The id the vendor resolves the Flint alias to, with and without :free.
+		{"openrouter", "recursive/flint-v1.1", true, 0},
+		{"openrouter", "recursive/flint-v1.1:free", true, 0},
+		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", true, 0.08 + 0.40},
+		// A paid Muse Ember (no :free) is a different rate and is not this row.
+		{"openrouter", "meta/muse-ember-1.1", false, 0},
+		{"openrouter", "meta/muse-ember-2.0:free", false, 0},
+	} {
+		got := EstimateProviderCallWithCache(c.provider, c.model, 1_000_000, 0, 1_000_000)
+		if got.Found != c.found || math.Abs(got.USD-c.usd) > 1e-9 {
+			t.Fatalf("%s/%s: found %v usd %v, want found %v usd %v", c.provider, c.model, got.Found, got.USD, c.found, c.usd)
 		}
 	}
-	entry, ok := LookupProviderPricing("synthetic", "hf:thinkingmachines/Inkling-2-Mini")
-	if !ok || entry.Provider != "synthetic" || entry.InputPerMillion != 0.08 || entry.CachedInputPerMillion != 0.02 || entry.OutputPerMillion != 0.40 {
-		t.Fatalf("inkling-2-mini = %+v, %v", entry, ok)
+	// Cache reads at Inkling's cached rate: 1M cached input = $0.02.
+	if got := EstimateProviderCallWithCache("synthetic", "hf:thinkingmachines/Inkling-2-Mini", 1_000_000, 1_000_000, 0); math.Abs(got.USD-0.02) > 1e-9 {
+		t.Fatalf("inkling 1M cached input = %v, want 0.02", got.USD)
+	}
+}
+
+// ServedPricingModel: the id a call is priced by. A free request (an id ending
+// :free or -free whose own row is priced at zero) is priced by what was asked,
+// because the vendor serves a different id than the request names (the Flint
+// alias resolves to recursive/flint-v1.1; Muse Ember may come back without
+// :free), so the served id cannot tell a free call from a paid one. A request
+// that is not free is priced by the served id.
+func TestServedPricingModel(t *testing.T) {
+	for _, c := range []struct{ provider, requested, served, want string }{
+		{"openrouter", "~recursive/flint-latest:free", "recursive/flint-v1.1", "~recursive/flint-latest:free"},
+		{"openrouter", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1", "meta/muse-ember-1.1:free"},
+		{"opencode-go", "subq-savant-1.4-free", "subq-savant-1.4", "subq-savant-1.4-free"},
+		// A paid request keeps the served id, so a paid Muse is not the free row.
+		{"openrouter", "meta/muse-ember-1.1", "meta/muse-ember-1.1", "meta/muse-ember-1.1"},
+		// A free-looking id with no zero row is not trusted as free.
+		{"openrouter", "acme/unknown:free", "acme/unknown", "acme/unknown"},
+		// A paid request that was served a free-named id is the served id.
+		{"openrouter", "meta/muse-ember-1.1", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1:free"},
+		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", "", "hf:thinkingmachines/Inkling-2-Mini"},
+	} {
+		if got := ServedPricingModel(c.provider, c.requested, c.served); got != c.want {
+			t.Fatalf("%s %q served %q -> %q, want %q", c.provider, c.requested, c.served, got, c.want)
+		}
 	}
 }
 
 // SubQ Savant 1.4 Free on opencode-go: listed at price 0 (vendor's Go list,
 // 2026-12-09), free "for a limited time" with no end date.
 func TestSubQSavantFreeIsPricedAtZero(t *testing.T) {
-	entry, ok := LookupProviderPricing("opencode-go", "subq-savant-1.4-free")
-	if !ok || entry.Provider != "opencode-go" || entry.InputPerMillion != 0 || entry.CachedInputPerMillion != 0 || entry.OutputPerMillion != 0 {
-		t.Fatalf("subq = %+v, %v", entry, ok)
+	got := EstimateProviderCallWithCache("opencode-go", "subq-savant-1.4-free", 1_000_000, 500_000, 1_000_000)
+	if !got.Found || got.USD != 0 || got.Provider != "opencode-go" {
+		t.Fatalf("subq = %+v", got)
 	}
 }

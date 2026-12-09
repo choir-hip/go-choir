@@ -1599,8 +1599,8 @@ func (p *OpenCodeProvider) buildResponsesRequestBody(req LLMRequest, modelID str
 // the tool loop's required-tool re-prompt answers a turn that did not call
 // the tool it was asked to. Other models keep the choice as given.
 func openCodeResponsesToolChoice(modelID, choice string) any {
-	if strings.TrimSpace(modelID) == "subq-savant-1.4-free" {
-		switch c := strings.TrimSpace(choice); c {
+	if strings.EqualFold(strings.TrimSpace(modelID), "subq-savant-1.4-free") {
+		switch c := strings.ToLower(strings.TrimSpace(choice)); c {
 		case "auto", "none":
 			return c
 		}

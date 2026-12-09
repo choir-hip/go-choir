@@ -21,13 +21,12 @@ that day are the sources.
 ## OpenRouter free tier (relayed from M9's read of /docs/api/reference/limits)
 
 - Under 10 credits purchased: 20 requests a minute, 50 a day. At 10 credits or
-  more: 20 a minute, 1,000 a day. The journal's "free-models-per-day-high-balance"
-  refusals say this account is in the 1,000-a-day class (40 refusals in 7 days;
-  110 "free-models-per-min").
-- The paper makes about 22,000 model calls a day (M8: 22,049 in 24 h). One
-  free model at 1,000 a day serves under 5% of that. The daily cap is per
-  account, not per model, as the refusal code names it ("free-models-per-day"):
-  UNVERIFIED whether a second free model adds allowance.
+  more: 20 a minute, 1,000 a day (the vendor's published limits). The refusal
+  codes name the day cap "free-models-per-day" and the minute cap
+  "free-models-per-min", per account and not per model: UNVERIFIED whether a
+  second free model adds allowance.
+- The paper makes about 22,000 model calls a day (M8). One free model at the
+  published 1,000 a day serves under 5% of that.
 - Data: providers that log are not routed to unless the account's
   model-training toggle is on. This model's endpoint policy is UNVERIFIED.
   Terms (Aug 31, 2026) 5.1 allow use "to the extent you incorporate the Service
@@ -39,15 +38,22 @@ that day are the sources.
   image, video, file and audio in; price 0/0; tools, tool_choice, structured
   outputs, reasoning_effort. Reasoning is mandatory, default effort max. Both
   upstreams take tool_choice "auto" only (M9, relayed; the public list's
-  endpoints array is empty without a key), so the gateway sends "auto" or none.
+  endpoints array is empty without a key), so the gateway sends "auto" or no
+  tool_choice. An explicit "none" cannot be sent (auto only), so the tools are
+  withheld from that request instead. Accepted reasoning_effort values are not
+  recorded: UNVERIFIED (we send the same mapping as for other OpenRouter models).
+  The rules match the exact id `meta/muse-ember-1.1:free`; a paid
+  `meta/muse-ember-1.1` is a different, unpriced id.
 - `~recursive/flint-latest:free`: an alias ("always redirects to the latest
   model in the Flint family"), today `recursive/flint-v1.1`; 262,144 context,
   235,929 max output; text only; tools but no tool_choice and no
-  reasoning_effort listed; reasoning mandatory; price 0/0. The model behind
-  the id changes without a release. `recursive/flint-v1.0:free` is gone from
+  reasoning_effort listed (neither is sent); reasoning mandatory; price 0/0.
+  The model behind the id changes without a release; the vendor returns the
+  resolved id `recursive/flint-v1.1`, with or without `:free`, and the same
+  request rules apply to it. `recursive/flint-v1.0:free` is gone from
   the list and answers 404 on every call (495 of 495 in 7 days).
 - Synthetic `hf:thinkingmachines/Inkling-2-Mini`: public `GET /openai/v1/models`:
-  always on, Beta, context 1,024,000 (the models page says "1000k"), max output
+  always on, Beta, context_length 1,024,000 on the endpoint while the models page says "1000k"; we store the lower, 1,000,000, max output
   65,536, text and image in, tools, json_mode, structured_outputs, reasoning;
   efforts low, medium, xhigh only; list price $0.08 in, $0.02 cache read, $0.40
   out per million. Included in every subscription (M8). Cache reporting and
@@ -72,13 +78,12 @@ that day are the sources.
   (2026-12-09). Our requests send `User-Agent: choir-gateway/0.1` and
   `x-opencode-session` on every call. Undo: remove the members from the policy.
 
-## Synthetic's allowance (M8, 04:23Z)
+## Synthetic's allowance
 
-A subscription of 500 requests (`subscription_requests=0/500` at the read) and
-a weekly percentage (67.34% remaining, regenerating at a stated time). The
-pricing page says every plan "allows extra usage at API pricing"; whether the
-account has it on is UNKNOWN. The allowance is shared with the DeepSeek model
-the paper already uses.
+Synthetic's plans are priced and limited on its pricing page; its pricing
+page says every plan "allows extra usage at API pricing". The allowance is
+shared with the DeepSeek model the paper already uses. Whether a given
+account has extra usage on is not recorded here.
 
 ## Rules we follow
 

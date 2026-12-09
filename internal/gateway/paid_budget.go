@@ -641,10 +641,9 @@ func (p *paidSpendProvider) count(ctx context.Context, req provider.LLMRequest, 
 	if err != nil || resp == nil {
 		return
 	}
-	model := resp.Model
-	if model == "" {
-		model = req.Model
-	}
+	// A free request is priced by the id asked: the vendor's served id may
+	// name another model (an alias's target) or lack ":free".
+	model := llmcost.ServedPricingModel(p.inner.Name(), req.Model, resp.Model)
 	p.spend.Record(p.inner.Name(), provider.ImageDecodeCaller(ctx), model, resp.Usage)
 }
 

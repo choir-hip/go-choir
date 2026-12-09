@@ -65,8 +65,9 @@ func TestPolicyRefusesAMisspeltOwnerModel(t *testing.T) {
 }
 
 // This lane catalogues and orders nothing: the release's own default policy
-// text and every compiled pool are byte-identical to origin/main's
-// (hashes taken before the entries, 2026-12-09).
+// text and every compiled pool equal the recorded pre-change values (hashes
+// taken from origin/main before the entries, 2026-12-09). A pool or policy
+// change by anyone fails this test and must update the recorded hashes.
 func TestCompiledPoliciesAndPoolsAreUnchangedByTheCatalogueEntries(t *testing.T) {
 	got := fmt.Sprintf("%x", sha256.Sum256([]byte(defaultPolicyText(provideriface.Config{}))))
 	if want := "10c6791d1cc2a8abf48956193cb6061e594b63e9422b92623f4f66934b76c59c"; got != want {

@@ -177,6 +177,34 @@ var pricingTable = []ModelPricing{
 	// match: the ids differ by the "-1.1:free" suffix.
 	{Provider: "openrouter", Model: "muse-ember-1.1:free", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "openrouter", Model: "flint-latest:free", InputPerMillion: 0, OutputPerMillion: 0},
+	// The id the Flint alias resolves to today, which the vendor returns as
+	// the served model, with or without :free (the prefix covers both).
+	// ServedPricingModel prices a free request by the id asked; this row is
+	// for a path that has only the served id (the cost ledger), where a paid
+	// direct flint-v1.1 request, if one exists, would also read as free.
+	{Provider: "openrouter", Model: "flint-v1.1", InputPerMillion: 0, OutputPerMillion: 0},
+}
+
+// ServedPricingModel is the model id a finished call is priced by. A request
+// for a free id (ending ":free" or "-free", with its own table row priced at
+// zero) is priced by that id: the vendor reports the id it resolved to or
+// served ("recursive/flint-v1.1" for the Flint alias, Muse Ember without
+// ":free"), which names neither the free row nor tells a free call from a
+// paid one. Any other request is priced by the served id (the requested id
+// when none was reported), so a paid "meta/muse-ember-1.1" does not match the
+// free row and is unpriced until it has its own.
+func ServedPricingModel(providerName, requested, served string) string {
+	requested, served = strings.TrimSpace(requested), strings.TrimSpace(served)
+	r := strings.ToLower(requested)
+	if strings.HasSuffix(r, ":free") || strings.HasSuffix(r, "-free") {
+		if e, ok := LookupProviderPricing(providerName, requested); ok && e.InputPerMillion == 0 && e.OutputPerMillion == 0 && e.CachedInputPerMillion == 0 {
+			return requested
+		}
+	}
+	if served == "" {
+		return requested
+	}
+	return served
 }
 
 // LookupPricing returns the pricing entry for the given model identifier. The
