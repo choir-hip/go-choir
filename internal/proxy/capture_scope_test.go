@@ -288,3 +288,36 @@ func TestRelayNamesTheBoundOwnerToCorpusdOnlyForGuests(t *testing.T) {
 		t.Fatalf("(d) a host-internal relay made %d vmctl lookups, want 0", lookups.Load())
 	}
 }
+
+// A guest vmctl binds with padded owner and computer ids names them unpadded
+// in a by-url read, and no other owner.
+func TestGuestCaptureReadComparesTheBoundIdsTrimmed(t *testing.T) {
+	var reached atomic.Int32
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+	}))
+	defer corpusd.Close()
+	vmctlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(vmctl.GuestOwnership{Found: true, UserID: " paper-owner ", ComputerID: " computer-paper\t"})
+	}))
+	defer vmctlServer.Close()
+	handler, _, _ := testProxyEnv(t)
+	handler.cfg.CorpusdURL = corpusd.URL
+	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
+	srv := server.NewServer("proxy-test", "0")
+	RegisterRoutes(srv, handler)
+	get := func(query string) (int, bool) {
+		before := reached.Load()
+		req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/by-url?url=u&"+query, nil)
+		req.RemoteAddr = "10.200.1.2:40000"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code, reached.Load() != before
+	}
+	if code, hit := get("owner=paper-owner&computer=computer-paper"); code != http.StatusOK || !hit {
+		t.Fatalf("a padded binding naming its own ids = %d (reached %v), want 200 reached", code, hit)
+	}
+	if code, hit := get("owner=reader-owner&computer=computer-paper"); code != http.StatusForbidden || hit {
+		t.Fatalf("a padded binding naming another owner = %d (reached %v), want 403 not reached", code, hit)
+	}
+}

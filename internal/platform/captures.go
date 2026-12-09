@@ -27,7 +27,8 @@ import (
 // docs/archive/definitions/choir-autopaper-w1-content-in-the-graph-2026-10-11.md):
 // the paper's computer writes them here, into Store B, and any bound
 // computer reads a world capture by id or by hash; a capture labelled
-// owner-private is read by id only by the host and by guests of its owner.
+// owner-private is read by the by-id read only by the host and by guests of
+// its owner. The body-by-hash read is not restricted.
 // Bodies live on host disk by sha256, never in Dolt rows (the 104 G lesson).
 const (
 	maxCaptureItemsPerRequest = 100

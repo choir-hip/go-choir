@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/guestident"
+	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/sources"
@@ -245,5 +247,61 @@ func TestCaptureReadPrivateCheckPrecedesTheRecordAndBodyReads(t *testing.T) {
 		if rec := f.read(f.direct(f.id, "10.200.9.9")); rec.Code != http.StatusNotFound {
 			t.Errorf("%s: another owner's guest got %d %s, want 404", name, rec.Code, rec.Body)
 		}
+	}
+}
+
+// With hostauth enforcing, a loopback request that carries the internal marker
+// but not the host credential is not the host: the bound-owner header it sends
+// is not read, and it is refused; with the credential, the header it names is
+// the owner it reads as.
+func TestCaptureReadTrustsTheBoundOwnerHeaderOnlyWithTheHostCredential(t *testing.T) {
+	const token = "capture-read-test-token-0123456789abcdef0123456789"
+	defer hostauth.SetForTesting(hostauth.ModeEnforce, token)()
+	f := newCaptureReadFixture(t)
+	f.setLabels(t, `["owner_private:capture"]`)
+	readHost := func(req *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		hostauth.Middleware(http.HandlerFunc(f.h.HandleCaptureRead)).ServeHTTP(rec, req)
+		return rec
+	}
+	loopback := func(owner string, credential bool) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/"+f.id, nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Header.Set("X-Internal-Caller", "true")
+		if credential {
+			req.Header.Set(hostauth.Header, token)
+		}
+		req.Header.Set(guestident.HeaderBoundOwner, owner)
+		return req
+	}
+	// The marker without the credential: not the host, and not a guest; the
+	// header, which here names the capture's owner, buys nothing.
+	if rec := readHost(loopback("paper-owner", false)); rec.Code == http.StatusOK {
+		t.Fatalf("a loopback request with the marker and no credential read a private capture: %d", rec.Code)
+	}
+	// With the credential the header is the proxy's, and names the reader.
+	if rec := readHost(loopback("reader-owner", true)); rec.Code != http.StatusNotFound {
+		t.Fatalf("the proxy naming another owner: %d, want 404", rec.Code)
+	}
+	if rec := readHost(loopback("paper-owner", true)); rec.Code != http.StatusOK {
+		t.Fatalf("the proxy naming the owner: %d, want 200", rec.Code)
+	}
+}
+
+// A refused private read and a missing id answer with the same headers as
+// well as the same status and body.
+func TestCaptureReadRefusalHasTheHeadersOfAMissingID(t *testing.T) {
+	f := newCaptureReadFixture(t)
+	f.setLabels(t, `["owner_private:capture"]`)
+	missing := f.id[:len(f.id)-1] + "0"
+	if missing == f.id {
+		missing = f.id[:len(f.id)-1] + "1"
+	}
+	a, b := f.read(f.direct(missing, "10.200.9.9")), f.read(f.direct(f.id, "10.200.9.9"))
+	if a.Code != http.StatusNotFound || b.Code != http.StatusNotFound {
+		t.Fatalf("statuses %d, %d, want 404 for both", a.Code, b.Code)
+	}
+	if !reflect.DeepEqual(a.Header(), b.Header()) || a.Body.String() != b.Body.String() {
+		t.Fatalf("a refused private read differs from a missing id: headers %v vs %v, bodies %q vs %q", b.Header(), a.Header(), b.Body, a.Body)
 	}
 }
