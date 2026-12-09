@@ -221,8 +221,8 @@ stations:
     review: two seats
     depends_on:
       - D1
-    carrier: none yet
-    status: superseded pending design revision 7 (D5b moved sign-in and mail into PostgreSQL, so Litestream is not needed for them; kept, not deleted, until revision 7 says what the stores that stay SQLite need)
+    carrier: none yet; superseded pending design revision 7 (D5b moved sign-in and mail into PostgreSQL, so Litestream is not needed for them; kept, not deleted, until revision 7 says what the stores that stay SQLite need)
+    status: superseded
   - id: R1
     name: the shipping code is removed
     scope: internal/stateship, cmd/stateship and their routes leave main; the state-move program's lane and the site-form branch are dropped; every document and comment that cites them is repaired or redirected in the same change (standing question 3)
@@ -248,8 +248,8 @@ stations:
       - D1
       - E1
       - C1
-    carrier: none yet
-    status: superseded pending design revision 7 (its Litestream replication of sign-in and mail is replaced by P1 and P2; the signed epoch, the promote command and the stale-epoch refusals are kept for revision 7 to place)
+    carrier: none yet; superseded pending design revision 7 (its Litestream replication of sign-in and mail is replaced by P1 and P2; the signed epoch, the promote command and the stale-epoch refusals are kept for revision 7 to place)
+    status: superseded
   - id: U2
     name: a lost server, drilled
     scope: with the write probe running, the writer's server is cut off, the follower promoted, the loss counted, the old writer's refusal read; first planned, then unplanned, on the drill account in a window the owner agrees
@@ -426,11 +426,13 @@ owner_rulings:
     read_as: 'the interface''s reading, recorded as a reading: a drill that restarts a host service on Node A may interrupt other accounts'' computers on that host for a few minutes; it is not leave for a longer outage, for risk to data, or for drills on the paper or the owner''s computers. Before it, no drill that restarts a host service or acts host-wide runs while another account''s computer is on that host unless the owner agrees (interface rule, 2026-12-08).'
   - 'on': '2026-12-08'
     decision: 'the rulings of ~23:00Z, taken by interview through the coordinator (the owner chose among options the coordinator wrote; typed words are quoted verbatim)'
+    said: '[the interview: the owner selected among written options, and typed words where an entry quotes them]'
     read_as: 'the entries below, D1 to D9 and the rest, each with the question and the option chosen'
   - 'on': '2026-12-08'
     decision: 'D1: the loss window'
     question: 'Is a loss of about a second of writes on a hard kill acceptable?'
     chose: 'Accept, after measuring'
+    said: '[the option the owner selected in the interview] Accept, after measuring'
     read_as: 'accept the window once measured on the real servers; build no gate; ask again if the real numbers are worse. Taken ~23:00Z by interview through the coordinator.'
   - 'on': '2026-12-08'
     decision: 'D2: acts after a restore'
@@ -442,6 +444,7 @@ owner_rulings:
     decision: 'D3: who signs a promotion'
     question: 'Who holds the key that signs an epoch record?'
     chose: 'Home server and owner (not owner alone)'
+    said: '[the option the owner selected in the interview] Home server and owner (not owner alone)'
     read_as: 'the sign-in unit''s writer and the owner can sign; the root stays offline. This reverses the default of design revisions 5 and 6 and returns to the mission file''s.'
   - 'on': '2026-12-08'
     decision: 'D4: the public name'
@@ -453,40 +456,48 @@ owner_rulings:
     decision: 'D5a: the restic password'
     question: 'Is the cold store''s password kept on both servers?'
     chose: 'Keep on both until organisations'
+    said: '[the option the owner selected in the interview] Keep on both until organisations'
   - 'on': '2026-12-08'
     decision: 'D5b: replica reads'
     question: 'May a server read the replica?'
     chose: 'Write-only for servers; then, shown that write-only blocks automatic failover of sign-in and mail under Litestream, Move sign-in and mail into Postgres'
+    said: '[the option the owner selected in the interview] Write-only for servers; then, shown that write-only blocks automatic failover of sign-in and mail under Litestream, Move sign-in and mail into Postgres'
     read_as: 'the survivor has sign-in and mail through the streaming standby: no restore, no S3 read; Litestream is not needed for them. Stations P1 and P2; E1 and U1 superseded pending revision 7. This supersedes the ruling ''sign-in and mail stay SQLite'' above for these two stores.'
   - 'on': '2026-12-08'
     decision: 'D6: the loss drill'
     question: 'What may the unplanned-loss drill use?'
     chose: 'Synthetic, then drill account'
+    said: '[the option the owner selected in the interview] Synthetic, then drill account'
     read_as: 'no real server is cut until the owner names a night.'
   - 'on': '2026-12-08'
     decision: 'D7: the old nightly repository on the other server'
     question: 'When may it be deleted?'
     chose: 'Delete after the first proved restore'
+    said: '[the option the owner selected in the interview] Delete after the first proved restore'
     read_as: 'one proved S3 restore is the bar; still an owner-confirmed delete when the time comes.'
   - 'on': '2026-12-08'
     decision: 'D8: the Postgres standby'
     question: 'Is the standby accepted and when does it start?'
     chose: 'Accept now, build next; then, on the follow-up, Start now, in parallel'
+    said: '[the option the owner selected in the interview] Accept now, build next; then, on the follow-up, Start now, in parallel'
     read_as: 'station P1, builder started.'
   - 'on': '2026-12-08'
     decision: 'D9: the witness'
     question: 'What does the witness do?'
     chose: 'Watcher, no data'
+    said: '[the option the owner selected in the interview] Watcher, no data'
     read_as: 'with D4''s addition: it also flips DNS on a verified record; it still holds no data and no signing key.'
   - 'on': '2026-12-08'
     decision: 'tstt upstream'
     question: 'Does the word-timings work in tstt go upstream?'
     chose: 'Offer upstream once it works'
+    said: '[the option the owner selected in the interview] Offer upstream once it works'
     read_as: 'a pull request after it passes on two real episodes; ask the owner before it is opened, since it is outward-facing.'
   - 'on': '2026-12-08'
     decision: 'the build VM'
     question: 'What carries builds?'
     chose: 'CI now; builder as a service VM later'
+    said: '[the option the owner selected in the interview] CI now; builder as a service VM later'
   - 'on': '2026-12-08'
     decision: 'the Opus orchestrator'
     question: 'Does the Opus orchestrator need replacing?'
@@ -504,6 +515,11 @@ owner_rulings:
     decision: 'BV goes through the choir CLI'
     said: 'should be doable with the choir cli'
     read_as: 'a Mac-side agent hands compute to the servers through the choir CLI, not ssh to a host: either a run on a cloud computer today, or a small `choir service ...` family over the S7a service operator routes. The investigator answers both.'
+  - 'on': '2026-12-09'
+    decision: 'the lander skips its local gates when the lane run already proved the landed commit'
+    question: 'May the lander skip its own local gates when the lane CI run is green on exactly the commit being landed?'
+    said: 'yes, skip local gates when feasible.'
+    read_as: 'skip only when the lane run for that head SHA is completed and green, the head fast-forwards origin/main at the push (if main moved: rebase, push the lane, wait for the new run), and the run''s Landing Gates job ran. A docs-like change still runs the local docs checks. Otherwise the local gates run behind ~/.cache/choir-heavy.lock. Each landing logs its path. CLAUDE.md Review carries the line.'
 now:
   status: working
   slice: 'train 1 is landing (A3, B1, A4, land-run-by-sha, the proof-script fixes); S6 landed 7bb14086d and its probe service is running on Node A; in builders: P1 (the Postgres standby), design revision 7 (lane hap-rev7) and the witness install script; the transcription stations R7, W1, W2, W3, W4 and the podcast module are in review or build; the site-watch content-digest fix is in review, and until it lands every deploy restarts every Node A computer'

@@ -128,7 +128,17 @@ A commit subject ends with its class and rollback, for example
 - Cheap checks run before every landing: `scripts/land` (when present) or, by
   hand, the build, the repo gates, the **whole** uncached suite of every
   touched package and of every package that imports it, a nix eval of both
-  systems when `nix/` changed, and a rebase onto main.
+  systems when `nix/` changed, and a rebase onto main. A green lane CI run on
+  exactly the commit that lands is those checks (owner, 2026-12-09: "yes, skip
+  local gates when feasible"). The lander skips its local gates only when:
+  - the lane run for that head SHA is complete and green;
+  - the head fast-forwards origin/main as it stands at the push (if main moved,
+    rebase, push the lane and wait for the new run);
+  - the lane run's Landing Gates job ran.
+
+  A docs-like change whose CI is skipped by design still runs check-entries,
+  check-doc-standing and check-goal-files locally. Anything else runs the local
+  gates behind the heavy lock. Each landing logs which path it took.
 - **Read the diff against every outside contract it touches** (a vendor API,
   a file read at boot, a tool result another package parses). Use the primary
   source.
