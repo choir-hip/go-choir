@@ -186,6 +186,11 @@ let
   dnsRules = lib.concatMapStrings (a: ''
     meta skuid "${feedsName}" oifname "lo" ${if isV6 a then "ip6" else "ip"} daddr ${a} meta l4proto { tcp, udp } th dport 53 accept
   '') cfg.dnsAddresses;
+  # An empty port list renders no accept line: `tcp dport {  }` is a syntax error
+  # to nft, the whole ruleset would not load, and feeds would never start. With
+  # none, every lo packet of the feeds user is rejected (the resolvers above stay).
+  ownRule = lib.optionalString (cfg.ownAddressTcpPorts != [ ])
+    "meta skuid \"${feedsName}\" oifname \"lo\" tcp dport { ${lib.concatMapStringsSep ", " toString cfg.ownAddressTcpPorts} } accept\n    ";
   # One atomic transaction: declare, delete, define (idempotent, and a stale
   # table of an earlier start is replaced).
   fenceText = ''
@@ -195,8 +200,7 @@ let
       chain output {
         type filter hook output priority filter; policy accept;
         ${dnsRules}
-        meta skuid "${feedsName}" oifname "lo" tcp dport { ${lib.concatMapStringsSep ", " toString cfg.ownAddressTcpPorts} } accept
-        meta skuid "${feedsName}" oifname "lo" reject
+        ${ownRule}meta skuid "${feedsName}" oifname "lo" reject
         meta skuid "${feedsName}" tcp dport { 80, 443 } accept
         meta skuid "${feedsName}" meta l4proto { tcp, udp } th dport 53 accept
         meta skuid "${feedsName}" reject
