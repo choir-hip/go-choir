@@ -133,6 +133,32 @@ func (c *RunMemoryCensus) add(name string, g runMemoryGroup) {
 	c.Dispositions = append(c.Dispositions, RunMemoryDisposition{Disposition: name, Runs: 1, Entries: g.entries, RetirableEntries: g.retirable})
 }
 
+// remove takes a group out of a disposition.
+func (c *RunMemoryCensus) remove(from string, g runMemoryGroup) {
+	for i := range c.Dispositions {
+		if c.Dispositions[i].Disposition == from {
+			d := &c.Dispositions[i]
+			d.Runs--
+			d.Entries -= g.entries
+			d.RetirableEntries -= g.retirable
+		}
+	}
+}
+
+// move takes a group out of one disposition and counts it under another (a run
+// the safety pass took back out of the plan).
+func (c *RunMemoryCensus) move(from, to string, g runMemoryGroup) {
+	for i := range c.Dispositions {
+		if c.Dispositions[i].Disposition == from {
+			d := &c.Dispositions[i]
+			d.Runs--
+			d.Entries -= g.entries
+			d.RetirableEntries -= g.retirable
+		}
+	}
+	c.add(to, g)
+}
+
 // unretire moves a planned run the pass did not apply from the retired
 // disposition from to kept_append_failed (a run the append failed on, or never
 // reached because the context ended). The totals do not change.

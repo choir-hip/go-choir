@@ -71,6 +71,7 @@ func censusByName(c RunMemoryCensus) map[string]RunMemoryDisposition {
 }
 
 func TestRunMemoryCensusCountsEveryGroupExactlyOnce(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	memCensusScript(t, h, now)
@@ -154,6 +155,7 @@ func TestRunMemoryCensusCountsEveryGroupExactlyOnce(t *testing.T) {
 // C3: runs beyond the cap are counted as not reached, and the set is still the
 // legacy set.
 func TestRunMemoryCensusCountsRunsBeyondTheCap(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -186,6 +188,7 @@ func TestRunMemoryCensusCountsRunsBeyondTheCap(t *testing.T) {
 
 // C5: a pass records its census with its times; none before the first pass.
 func TestRunMemoryCensusIsKeptFromTheLastPass(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	withRetireKnobs(t)
 	h := newTapeHarness(t)

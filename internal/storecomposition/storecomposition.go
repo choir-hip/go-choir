@@ -1264,7 +1264,24 @@ func (r *run) walkPair(ctx context.Context, header, body, id string) error {
 		publish(false, false)
 		return err
 	}
-	q := `SELECT h.` + id + `, h.object_kind, h.tombstone, h.superseded_by <> '', h.content_hash, ` + sumExpr(hcols, "h") + `, b.` + id + ` IS NOT NULL, ` + valBytes("b.body") + `
+	// An event line's kind is its object kind and its event kind: the paper's
+	// choir.event rows were 2.99 million and 5.5 GiB on 2026-11-23 in one line
+	// of this report, which could not say which event kinds hold them (the
+	// retention rules, docs/design/retention-as-tape-operations-2026-12-08.md,
+	// are chosen from that). The suffix is the typed event_kind column where the
+	// table has one; a kind that does not look like a kind is counted as other.
+	kindExpr := "h.object_kind"
+	// event_kind is a virtual generated column, which columns() leaves out of
+	// the bytes it sums (hidden 2), so it is looked up on its own.
+	var hasEventKind int
+	if err := pdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_xinfo(?) WHERE name = 'event_kind'`, header).Scan(&hasEventKind); err != nil {
+		publish(false, false)
+		return err
+	}
+	if hasEventKind > 0 {
+		kindExpr = "CASE WHEN h.object_kind = 'choir.event' AND COALESCE(h.event_kind, '') <> '' THEN h.object_kind || '.' || h.event_kind ELSE h.object_kind END"
+	}
+	q := `SELECT h.` + id + `, ` + kindExpr + `, h.tombstone, h.superseded_by <> '', h.content_hash, ` + sumExpr(hcols, "h") + `, b.` + id + ` IS NOT NULL, ` + valBytes("b.body") + `
 FROM ` + quoteIdent(header) + ` h LEFT JOIN ` + quoteIdent(body) + ` b ON b.` + id + ` = h.` + id + `
 WHERE h.` + id + ` >= ? ORDER BY h.` + id + ` LIMIT ?`
 	// next is the inclusive lower bound of the next header batch.

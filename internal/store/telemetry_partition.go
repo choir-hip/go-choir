@@ -383,7 +383,10 @@ type partitionBatch struct {
 	// cited, when set, is the telemetry run's snapshot of the cited event ids
 	// (Store.retireCited), a JSON array; the retire ops read it instead of
 	// the run acceptances.
-	cited   *string
+	cited *string
+	// citedFP is the acceptances' fingerprint when cited was read; the snapshot
+	// is used only while it still holds (retireCitedFingerprint).
+	citedFP *string
 	actions []partitionAction
 	retired []string
 }
@@ -400,7 +403,7 @@ type partitionAction struct {
 
 // newPartitionBatch returns the collector for one projection batch.
 func (s *Store) newPartitionBatch(dry bool) *partitionBatch {
-	return &partitionBatch{set: s.partitions, dry: dry, cited: s.retireCited.Load()}
+	return &partitionBatch{set: s.partitions, dry: dry, cited: s.retireCited.Load(), citedFP: s.retireCitedFP.Load()}
 }
 
 // flush commits the collected writes, one transaction per partition, in op

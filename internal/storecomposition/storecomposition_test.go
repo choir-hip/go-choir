@@ -1183,3 +1183,50 @@ func TestSeenBeforeAllocatesNothing(t *testing.T) {
 		t.Fatal("first sighting must be new, second a repeat")
 	}
 }
+
+// An event line is counted under its event kind, so a reading can say which
+// kinds of the event layer hold the bytes (K7 R1): choir.event.<event kind>.
+// A header with no event kind column or an empty one stays under its object
+// kind; a hostile event kind lands in "other".
+func TestEventLinesAreCountedByEventKind(t *testing.T) {
+	db := openDB(t)
+	ev := func(id, meta string, n int) {
+		res, err := db.Write.Exec(`INSERT INTO og_objects(canonical_id, object_kind, owner_id, content_hash, metadata, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`,
+			id, "choir.event", "o", "h"+id, meta, "2026-11-01 00:00:00", "2026-11-01 00:00:00")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rid, _ := res.LastInsertId()
+		if _, err := db.Write.Exec(`INSERT INTO og_bodies(obj_id, body) VALUES (?,?)`, rid, []byte(strings.Repeat("x", n))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev("e1", `{"kind":"loop.delta"}`, 100)
+	ev("e2", `{"kind":"loop.delta"}`, 200)
+	ev("e3", `{"kind":"model.served"}`, 50)
+	ev("e4", `{"kind":"Not A Kind!"}`, 10)
+	ev("e5", `{}`, 5)
+	put(t, db.Write, obj{id: "o1", kind: "choir.commitment_record", hash: "c1", body: []byte("abc")})
+	rep := readAll(t, Open("", Config{BatchRows: 2, MinYield: time.Microsecond}), db.Read)
+	if rep.Objects == nil || !rep.Objects.Complete {
+		t.Fatalf("report = %+v", rep)
+	}
+	if d := kindOf(t, rep.Objects, "choir.event.loop.delta"); d.Objects != 2 || d.BodyBytes != 300 {
+		t.Fatalf("loop.delta = %+v", d)
+	}
+	if m := kindOf(t, rep.Objects, "choir.event.model.served"); m.Objects != 1 || m.BodyBytes != 50 {
+		t.Fatalf("model.served = %+v", m)
+	}
+	if o := kindOf(t, rep.Objects, OtherKind); o.Objects != 1 {
+		t.Fatalf("other = %+v", o)
+	}
+	if e := kindOf(t, rep.Objects, "choir.event"); e.Objects != 1 || e.BodyBytes != 5 {
+		t.Fatalf("an event with no kind = %+v", e)
+	}
+	if c := kindOf(t, rep.Objects, "choir.commitment_record"); c.Objects != 1 {
+		t.Fatalf("commitment = %+v", c)
+	}
+	if rep.Objects.Total.Objects != 6 {
+		t.Fatalf("total = %+v", rep.Objects.Total)
+	}
+}

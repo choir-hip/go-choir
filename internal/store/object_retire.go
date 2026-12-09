@@ -27,7 +27,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -163,6 +165,18 @@ func projectObjectRetire(ctx context.Context, tx *sql.Tx, body []byte, derived *
 	var cited *string
 	if pb != nil {
 		cited = pb.cited
+		if cited != nil && pb.citedFP != nil {
+			// The snapshot is good only while no acceptance changed since it was
+			// read; otherwise read them in this transaction, as replay does.
+			fp, err := retireCitedFingerprint(ctx, tx)
+			if err != nil {
+				return 0, fmt.Errorf("object retire: acceptance fingerprint: %w", err)
+			}
+			if fp != *pb.citedFP {
+				cited = nil
+				pb.cited = nil // the partitions of this batch read them too
+			}
+		}
 	}
 	p, err := computerevent.DecodeObjectRetire(body)
 	if err != nil {
@@ -340,4 +354,63 @@ func citedEventIDsJSON(ctx context.Context, q interface {
 	}
 	out := string(raw)
 	return &out, nil
+}
+
+// retireRowBound returns the end of the slice [from, end) cut so that it holds
+// about telemetryRetireMaxRows matching rows: the updated_at of the row that
+// many past the start, in either table, when that is after from and before end;
+// else end. The op names the cut slice, so the bound is on the tape.
+func (s *Store) retireRowBound(ctx context.Context, p computerevent.ObjectRetireProjection, from, end time.Time) (time.Time, error) {
+	if telemetryRetireMaxRows <= 0 {
+		return end, nil
+	}
+	cited := s.retireCited.Load()
+	where, args := retireOGWhere(p, from, end, cited)
+	twhere, targs := retireTableWhere(p, from, end, cited)
+	cut := end
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`SELECT updated_at FROM ` + retireOGTableFor(p) + ` WHERE ` + where + ` ORDER BY updated_at LIMIT 1 OFFSET ?`, args},
+		{`SELECT updated_at FROM ` + choirEventsTable + ` WHERE ` + twhere + ` ORDER BY updated_at LIMIT 1 OFFSET ?`, targs},
+	} {
+		var raw any
+		err := s.retireReader().QueryRowContext(ctx, q.sql, append(append([]any{}, q.args...), telemetryRetireMaxRows)...).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return time.Time{}, err
+		}
+		at, err := retireParseTime(raw)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if at.After(from) && at.Before(cut) {
+			cut = at
+		}
+	}
+	return cut, nil
+}
+
+// retireCitedFingerprint names the state of the run acceptances: a hash over
+// every acceptance's canonical id, content hash (which covers its body, so the
+// ids it cites), tombstone and superseded_by, in id order. The cited-id snapshot
+// of a telemetry run is used by an apply only while this is unchanged, so an
+// acceptance recorded or changed after the snapshot is read by the apply from its
+// own transaction, as replay reads it at the op's position: live and replay then
+// keep the same rows. Nothing in it depends on a clock, so a clock stepping back
+// cannot hide a change. Cost: one pass over the acceptance headers (no bodies).
+const retireCitedFingerprintSQL = `SELECT COALESCE(group_concat(x, ','), '') FROM (SELECT COALESCE(canonical_id, '') || ':' || COALESCE(content_hash, '') || ':' || COALESCE(tombstone, 0) || ':' || COALESCE(superseded_by, '') AS x FROM og_objects WHERE object_kind = '` + string(ogKindRunAccept) + `' ORDER BY canonical_id)`
+
+func retireCitedFingerprint(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (string, error) {
+	var joined string
+	if err := q.QueryRowContext(ctx, retireCitedFingerprintSQL).Scan(&joined); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(joined))
+	return hex.EncodeToString(sum[:]), nil
 }
