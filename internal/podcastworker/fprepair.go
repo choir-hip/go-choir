@@ -436,12 +436,11 @@ func (t *Transcriber) CutSpans(ctx context.Context, src, dir string, spans []Spa
 			return file, nil, errors.New("the cut audio could not be fingerprinted")
 		}
 		var spoken []Word
-		if t.Parakeet != "" { // none: the caller trusts the times and wants only the track
-			parsed, err := t.runParakeet(ctx, wav)
-			if err != nil {
-				return file, nil, err
+		if t.TSTT != "" { // none: the caller trusts the times and wants only the track
+			var terr error
+			if spoken, terr = t.transcribeWAV(ctx, wav, dir); terr != nil {
+				return file, nil, terr
 			}
-			spoken = parsed.Words
 		}
 		os.Remove(wav)
 		words := make([]Word, len(spoken))

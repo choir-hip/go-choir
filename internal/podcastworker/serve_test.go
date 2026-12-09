@@ -240,9 +240,6 @@ func TestPoliteNeighbourSetsPriority(t *testing.T) {
 	for _, p := range problems {
 		t.Logf("polite: %v", p)
 	}
-	if MaxThreads != 4 {
-		t.Fatal("the thread cap is four")
-	}
 }
 
 // The disk guard (owner and lead, 2026-11-16: the service must never fill the
@@ -255,7 +252,7 @@ func TestPoliteNeighbourSetsPriority(t *testing.T) {
 //	    ends, whatever the outcome.
 func TestD1_TheDownloadIsRefusedUnderTheFloor(t *testing.T) {
 	var asked string
-	tr := &Transcriber{WorkDir: t.TempDir(), MinFreeBytes: 15 << 30, FFmpeg: "false", Parakeet: "false",
+	tr := &Transcriber{WorkDir: t.TempDir(), MinFreeBytes: 15 << 30, FFmpeg: "false", TSTT: "false",
 		FreeBytes: func(dir string) (uint64, error) { asked = dir; return 14 << 30, nil }}
 	_, err := tr.Transcribe(context.Background(), "http://127.0.0.1:1/never")
 	if !errors.Is(err, ErrLowDisk) || !strings.Contains(err.Error(), "14.0 GiB free") || asked != tr.WorkDir {
@@ -357,9 +354,9 @@ func TestD3_NoAudioSurvivesATranscription(t *testing.T) {
 	// writes a 10 second WAV-sized file to the last argument.
 	ffmpeg := write("ffmpeg", `for last; do :; done
 case "$last" in *.wav) head -c 320044 /dev/zero > "$last" ;; *) echo "  Duration: 00:01:05.50, start: 0.0" >&2; exit 1 ;; esac`)
-	parakeet := write("parakeet", `echo '{"text":"x","words":[{"w":"Hello","start":0.1,"end":0.4},{"w":"world.","start":0.5,"end":0.9}]}'`)
+	tstt := write("tstt", `echo '{"text":"x","words":[{"w":"Hello","start":0.1,"end":0.4},{"w":"world.","start":0.5,"end":0.9}]}'`)
 	work := t.TempDir()
-	tr := &Transcriber{FFmpeg: ffmpeg, Parakeet: parakeet, Model: "m/tdt_ctc-110m-q8_0.gguf", VAD: "v", WorkDir: work, MinFreeBytes: -1, HTTP: srv.Client()}
+	tr := &Transcriber{FFmpeg: ffmpeg, TSTT: tstt, Model: "m/accurate.q8.tstt", WorkDir: work, MinFreeBytes: -1, HTTP: srv.Client()}
 	res, err := tr.Transcribe(context.Background(), srv.URL+"/a.mp3")
 	if err != nil {
 		t.Fatal(err)
@@ -402,7 +399,7 @@ func TestD4_TheWorkDirIsBoundedAndSweptAndOnlyTheWorkersOwnIsTouched(t *testing.
 	if err := os.MkdirAll(foreignDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tr := &Transcriber{WorkDir: work, MinFreeBytes: -1, WorkDirMaxBytes: 2000, FFmpeg: "false", Parakeet: "false"}
+	tr := &Transcriber{WorkDir: work, MinFreeBytes: -1, WorkDirMaxBytes: 2000, FFmpeg: "false", TSTT: "false"}
 	// The leftover (3000 bytes) is over the 2000-byte bound: refused as a full disk.
 	if _, err := tr.Transcribe(context.Background(), "http://127.0.0.1:1/x"); !errors.Is(err, ErrLowDisk) || !strings.Contains(err.Error(), "work directory") {
 		t.Fatalf("D4: err = %v", err)

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -44,6 +45,9 @@ type ServeConfig struct {
 	MaxIdle     time.Duration // longest idle sleep (default 10 min)
 	FailBackoff time.Duration // first skip of a failing episode (default 15 min)
 	MaxFailSkip time.Duration // longest skip (default 6 h)
+	// Concurrency is how many episodes are transcribed at once (0: one). The
+	// decode side runs as many (SpoolDecoder.Workers).
+	Concurrency int
 	Intake      func(ctx context.Context) error
 	IntakeEvery time.Duration // how often Intake runs (default 30 min); 0 with Intake nil is never
 	ReportEvery time.Duration // the volume line (default 1 h)
@@ -76,6 +80,9 @@ type ServeConfig struct {
 }
 
 func (c *ServeConfig) defaults() {
+	if c.Concurrency < 1 {
+		c.Concurrency = 1
+	}
 	if c.Since == 0 {
 		c.Since = 72 * time.Hour
 	}
@@ -147,12 +154,15 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			audio          float64
 			wall           time.Duration
 		}
-		mu sync.Mutex
+		mu       sync.Mutex
+		inflight = map[string]bool{} // episodes being transcribed or stored now: not handed out again
+		decoding = map[string]bool{} // of those, the ones still inside the engine (the kill marker)
+		holds    int                 // refusals for lack of space or a decoder in a row
 	)
-	// What the last run left: an episode it died on and how many times in a row.
+	// What the last run left: the episodes it died on and how many times in a row.
 	carry := map[string]int{}
 	if cfg.KillMarkerPath != "" {
-		if m, ok := readKillMarker(cfg.KillMarkerPath); ok {
+		for _, m := range readKillMarker(cfg.KillMarkerPath) {
 			kills := m.Kills + 1
 			skip := backoff(cfg.FailBackoff, kills, cfg.MaxFailSkip)
 			failed[m.EpisodeID] = failure{count: kills, until: cfg.Now().Add(skip)}
@@ -174,64 +184,39 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		windowFrom = now
 	}
 	runMatch := func() {
+		mu.Lock()
 		lastMatch, matchDirty = cfg.Now(), false
+		mu.Unlock()
 		if err := cfg.Match(ctx); err != nil && ctx.Err() == nil {
 			cfg.Logf("podcast-worker: match failed: %v", err)
 		}
 	}
-	for ctx.Err() == nil {
-		report(false)
-		if cfg.Match != nil && cfg.Now().Sub(lastMatch) >= cfg.MatchEvery {
-			runMatch()
+	// writeMarker records every episode in flight (mu held).
+	writeMarker := func() {
+		if cfg.KillMarkerPath == "" {
+			return
 		}
-		if cfg.Intake != nil && cfg.Now().Sub(lastIntake) >= cfg.IntakeEvery {
-			lastIntake = cfg.Now()
-			if err := cfg.Intake(ctx); err != nil && ctx.Err() == nil {
-				cfg.Logf("podcast-worker: intake failed: %v", err)
-			}
-		}
-		pending, err := b.PendingEpisodes(ctx, cfg.Now().Add(-cfg.Since), cfg.ListLimit)
-		if err != nil {
-			if ctx.Err() != nil {
-				break
-			}
-			cfg.Logf("podcast-worker: listing failed: %v", err)
-			cfg.Sleep(ctx, idle)
-			idle = min(idle*2, cfg.MaxIdle)
-			continue
-		}
-		var next *PendingEpisode
-		for i := range pending {
-			if f, bad := failed[pending[i].EpisodeID]; bad && cfg.Now().Before(f.until) {
-				continue
-			}
-			next = &pending[i]
-			break
-		}
-		if next == nil {
-			if cfg.Match != nil && matchDirty {
-				runMatch()
-			}
-			if cfg.Repair != nil && cfg.Now().Sub(lastRepair) >= cfg.RepairEvery {
-				lastRepair = cfg.Now()
-				if err := cfg.Repair(ctx); err != nil && ctx.Err() == nil {
-					cfg.Logf("podcast-worker: fingerprint repair failed: %v", err)
-				}
-			}
-			cfg.Sleep(ctx, idle)
-			idle = min(idle*2, cfg.MaxIdle)
-			continue
-		}
-		idle = cfg.MinIdle
-		started := cfg.Now()
-		if cfg.KillMarkerPath != "" {
-			writeKillMarker(cfg.KillMarkerPath, killMarker{EpisodeID: next.EpisodeID, Kills: carry[next.EpisodeID]}, cfg.Logf)
-		}
-		res, err := e.Transcribe(ctx, next.EnclosureURL)
-		if cfg.KillMarkerPath != "" {
+		if len(decoding) == 0 {
 			os.Remove(cfg.KillMarkerPath)
-			delete(carry, next.EpisodeID)
+			return
 		}
+		var ms []killMarker
+		for id := range decoding {
+			ms = append(ms, killMarker{EpisodeID: id, Kills: carry[id]})
+		}
+		sort.Slice(ms, func(i, j int) bool { return ms[i].EpisodeID < ms[j].EpisodeID })
+		writeKillMarker(cfg.KillMarkerPath, ms, cfg.Logf)
+	}
+	// process transcribes and stores one episode. It runs in its own goroutine,
+	// one per episode in flight (at most cfg.Concurrency).
+	process := func(next PendingEpisode) {
+		started := cfg.Now()
+		res, err := e.Transcribe(ctx, next.EnclosureURL)
+		mu.Lock()
+		delete(decoding, next.EpisodeID)
+		delete(carry, next.EpisodeID)
+		writeMarker()
+		mu.Unlock()
 		if err == nil {
 			var rep Repairs
 			if res, rep, err = PrepareResult(res); rep.Any() {
@@ -248,16 +233,19 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			} else {
 				cfg.Logf("podcast-worker: download refused, the episode stays pending: %v", err)
 			}
-			cfg.Sleep(ctx, idle)
-			idle = min(idle*2, cfg.MaxIdle)
-			continue
+			mu.Lock()
+			holds++
+			d := backoff(cfg.MinIdle, holds, cfg.MaxIdle)
+			mu.Unlock()
+			cfg.Sleep(ctx, d)
+			return
 		}
 		mu.Lock()
 		stats.wall += cfg.Now().Sub(started)
 		if err != nil {
 			if ctx.Err() != nil {
 				mu.Unlock()
-				break // killed mid-episode: it stays pending
+				return // killed mid-episode: it stays pending
 			}
 			f := failed[next.EpisodeID]
 			f.count++
@@ -278,19 +266,112 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			} else {
 				cfg.Logf("podcast-worker: episode %s (%s) failed (%d): %v; skipped for %s", next.EpisodeID, next.Show, f.count, err, skip)
 			}
-			continue
+			return
 		}
 		delete(failed, next.EpisodeID)
-		if cfg.Stored != nil {
-			cfg.Stored(*next, res)
-		}
+		holds = 0
 		matchDirty = true
 		stats.stored++
 		stats.audio += res.Seconds
 		mu.Unlock()
+		if cfg.Stored != nil {
+			cfg.Stored(next, res)
+		}
 		cfg.Logf("podcast-worker: episode %s (%s): %d segments, %.0f s of audio in %.0f s", next.EpisodeID, next.Show, len(res.Segments), res.Seconds, cfg.Now().Sub(started).Seconds())
 	}
-	report(true)
+	done := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	defer func() { wg.Wait(); report(true) }()
+	for ctx.Err() == nil {
+		report(false)
+		mu.Lock()
+		busy := len(inflight)
+		mu.Unlock()
+		if cfg.Match != nil && cfg.Now().Sub(lastMatch) >= cfg.MatchEvery {
+			runMatch()
+		}
+		if cfg.Intake != nil && cfg.Now().Sub(lastIntake) >= cfg.IntakeEvery {
+			lastIntake = cfg.Now()
+			if err := cfg.Intake(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logf("podcast-worker: intake failed: %v", err)
+			}
+		}
+		if busy >= cfg.Concurrency {
+			// every slot is working: wait for one to end
+			select {
+			case <-ctx.Done():
+			case <-done:
+			}
+			continue
+		}
+		pending, err := b.PendingEpisodes(ctx, cfg.Now().Add(-cfg.Since), cfg.ListLimit)
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			cfg.Logf("podcast-worker: listing failed: %v", err)
+			cfg.Sleep(ctx, idle)
+			idle = min(idle*2, cfg.MaxIdle)
+			continue
+		}
+		var next *PendingEpisode
+		mu.Lock()
+		for i := range pending {
+			if inflight[pending[i].EpisodeID] {
+				continue
+			}
+			if f, bad := failed[pending[i].EpisodeID]; bad && cfg.Now().Before(f.until) {
+				continue
+			}
+			next = &pending[i]
+			break
+		}
+		dirty := matchDirty
+		mu.Unlock()
+		if next == nil {
+			if cfg.Match != nil && dirty {
+				runMatch()
+			}
+			if busy == 0 && cfg.Repair != nil && cfg.Now().Sub(lastRepair) >= cfg.RepairEvery {
+				lastRepair = cfg.Now()
+				if err := cfg.Repair(ctx); err != nil && ctx.Err() == nil {
+					cfg.Logf("podcast-worker: fingerprint repair failed: %v", err)
+				}
+			}
+			if busy > 0 {
+				// work is in flight: wake when one ends or when the idle time is up
+				t := time.NewTimer(idle)
+				select {
+				case <-ctx.Done():
+				case <-done:
+				case <-t.C:
+				}
+				t.Stop()
+				continue
+			}
+			cfg.Sleep(ctx, idle)
+			idle = min(idle*2, cfg.MaxIdle)
+			continue
+		}
+		mu.Lock()
+		idle = cfg.MinIdle
+		inflight[next.EpisodeID] = true
+		decoding[next.EpisodeID] = true
+		writeMarker()
+		mu.Unlock()
+		wg.Add(1)
+		go func(ep PendingEpisode) {
+			defer wg.Done()
+			process(ep)
+			mu.Lock()
+			delete(inflight, ep.EpisodeID) // only now may it be handed out again
+			mu.Unlock()
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}(*next)
+	}
 	return ctx.Err()
 }
 
@@ -320,28 +401,44 @@ func IsRefusal(err error) bool {
 	return errors.Is(err, ErrInvalidTranscript)
 }
 
-// killMarker is what a run leaves behind while it transcribes an episode.
+// killMarker is what a run leaves behind for each episode it is transcribing.
 type killMarker struct {
 	EpisodeID string `json:"episode_id"`
 	Kills     int    `json:"kills"`
 }
 
-func readKillMarker(path string) (killMarker, bool) {
+type killMarkerFile struct {
+	Episodes []killMarker `json:"episodes"`
+}
+
+// readKillMarker reads the marker: the list of episodes in flight, or the
+// single-episode object an earlier build wrote.
+func readKillMarker(path string) []killMarker {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return killMarker{}, false
+		return nil
+	}
+	var f killMarkerFile
+	if json.Unmarshal(raw, &f) == nil && len(f.Episodes) > 0 {
+		var ok []killMarker
+		for _, m := range f.Episodes {
+			if m.EpisodeID != "" && m.Kills >= 0 {
+				ok = append(ok, m)
+			}
+		}
+		return ok
 	}
 	var m killMarker
 	if json.Unmarshal(raw, &m) != nil || m.EpisodeID == "" || m.Kills < 0 {
-		return killMarker{}, false
+		return nil
 	}
-	return m, true
+	return []killMarker{m}
 }
 
 // writeKillMarker is best effort: a marker that cannot be written costs the
 // protection, never the episode.
-func writeKillMarker(path string, m killMarker, logf func(string, ...any)) {
-	raw, _ := json.Marshal(m)
+func writeKillMarker(path string, ms []killMarker, logf func(string, ...any)) {
+	raw, _ := json.Marshal(killMarkerFile{Episodes: ms})
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		err = os.WriteFile(path, raw, 0o600)
 		if err == nil {

@@ -9,10 +9,6 @@ import (
 	"syscall"
 )
 
-// MaxThreads is the most model threads the worker uses: the benchmark showed
-// eight give nothing over four (docs/problems/podcast-clipping-work-was-never-written-down-2026-11-15.md).
-const MaxThreads = 4
-
 // BeAPoliteNeighbour lowers this process to the lowest CPU priority (nice 19)
 // and, where `ionice` exists, the idle I/O class. ffmpeg and the model run as
 // children and inherit both. These are manners on a host the worker shares,

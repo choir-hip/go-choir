@@ -8,15 +8,15 @@ import (
 	"unicode/utf8"
 )
 
-// Word is one word of parakeet.cpp's JSON output (`--timestamps --json`).
+// Word is one word of tstt's JSON output (`--chunk --json`: {"w","start","end"}).
 type Word struct {
 	W     string  `json:"w"`
 	Start float64 `json:"start"`
 	End   float64 `json:"end"`
 }
 
-// ParakeetOutput is the part of the CLI's JSON this worker reads.
-type ParakeetOutput struct {
+// DecoderOutput is the part of the CLI's JSON this worker reads.
+type DecoderOutput struct {
 	Text  string `json:"text"`
 	Words []Word `json:"words"`
 }
@@ -28,14 +28,12 @@ type Segment struct {
 	Text  string  `json:"text"`
 }
 
-// ParseParakeet decodes the CLI's output.
-func ParseParakeet(raw []byte) (*ParakeetOutput, error) {
-	var out ParakeetOutput
+// ParseDecoderOutput decodes the CLI's output. A piece of silence has no
+// words; the caller decides whether an episode with none is an error.
+func ParseDecoderOutput(raw []byte) (*DecoderOutput, error) {
+	var out DecoderOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("parse parakeet output: %w", err)
-	}
-	if len(out.Words) == 0 {
-		return nil, fmt.Errorf("parakeet output has no words")
+		return nil, fmt.Errorf("parse tstt output: %w", err)
 	}
 	return &out, nil
 }

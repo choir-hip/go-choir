@@ -1,11 +1,11 @@
 // Command podcast-worker is the operator's podcast job: it polls the feed
 // list, posts the episodes to the platform, transcribes the ones that need a
-// transcript with parakeet.cpp and posts the timed transcripts back
+// transcript with tstt and posts the timed transcripts back
 // (docs/design/podcast-clips-2026-11-15.md section 3).
 //
 //	podcast-worker run --server https://choir.news --api-key-file KEYFILE \
-//	    --ffmpeg /path/ffmpeg --parakeet /path/parakeet-cli \
-//	    --model /path/tdt_ctc-110m-q8_0.gguf --vad-model /path/silero-vad-f16.gguf
+//	    --ffmpeg /path/ffmpeg --tstt /path/tstt \
+//	    --model /path/accurate.q8.tstt
 //
 // Commands: intake (feeds to episodes), transcribe (episodes to transcripts),
 // run (both, once), candidates (rank the paper's stories against the stored
@@ -16,7 +16,7 @@
 // it too), match-eval (precision and recall against judged candidates files,
 // no key needed) and serve (intake and transcribe, for good: it polls for episodes that need
 // a transcript, transcribes one at a time at the lowest CPU and I/O priority
-// with at most four threads, and sleeps with a backoff when idle; SIGTERM
+// on one thread, and sleeps with a backoff when idle; SIGTERM
 // stops it and an unfinished episode stays pending). The API key is read from
 // the file and never printed.
 package main
@@ -53,12 +53,10 @@ func main() {
 	perFeed := fs.Int("per-feed", 3, "newest items of each feed to record")
 	sinceHours := fs.Int("since-hours", 72, "transcribe episodes published within this many hours")
 	maxEpisodes := fs.Int("max-episodes", 40, "most episodes to transcribe in one run")
-	maxMinutes := fs.Int("max-minutes", 90, "transcribe at most this many minutes from the start of an episode")
+	maxMinutes := fs.Int("max-minutes", 180, "transcribe at most this many minutes from the start of an episode (0: all)")
 	ffmpeg := fs.String("ffmpeg", "ffmpeg", "ffmpeg binary")
-	parakeet := fs.String("parakeet", "parakeet-cli", "parakeet.cpp CLI binary")
-	model := fs.String("model", "", "parakeet GGUF model (the 110M q8_0)")
-	vad := fs.String("vad-model", "", "silero VAD GGUF")
-	threads := fs.Int("threads", 4, "model threads")
+	tstt := fs.String("tstt", "tstt", "tstt CLI binary")
+	model := fs.String("model", "", "tstt model (accurate.q8.tstt)")
 	minFreeGB := fs.Float64("min-free-gb", 15, "refuse to start a download when the work directory's filesystem has less than this many GiB free")
 	workDir := fs.String("work-dir", "", "scratch directory for downloads (default: the system temp)")
 	stories := fs.Int("stories", 60, "candidates: how many of the front's newest stories")
@@ -109,11 +107,11 @@ func main() {
 		// Read only: no platform route, no API key.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, Parakeet: *parakeet, Model: *model, VAD: *vad, Threads: *threads, WorkDir: *workDir, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
+		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, TSTT: *tstt, Model: *model, WorkDir: *workDir, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
 		if *fpQuote == "" {
-			t.Parakeet = "" // the seconds are trusted: nothing is recognised
-		} else if *model == "" || *vad == "" {
-			log.Fatal("fingerprint with --quote needs --model and --vad-model")
+			t.TSTT = "" // the seconds are trusted: nothing is recognised
+		} else if *model == "" {
+			log.Fatal("fingerprint with --quote needs --model")
 		}
 		clip, err := podcastworker.LocalFingerprint(ctx, t, *audioURL, *fpStart, *fpEnd, *fpQuote)
 		if err != nil {
@@ -132,21 +130,17 @@ func main() {
 		log.Fatal(err)
 	}
 	ctx := context.Background()
-	if *threads > podcastworker.MaxThreads {
-		log.Printf("threads lowered from %d to %d: more gives nothing on this model", *threads, podcastworker.MaxThreads)
-		*threads = podcastworker.MaxThreads
-	}
 	if cmd == "serve" {
 		for _, problem := range podcastworker.BeAPoliteNeighbour() {
 			log.Printf("politeness: %v", problem)
 		}
-		if *model == "" || *vad == "" {
-			log.Fatal("serve needs --model and --vad-model")
+		if *model == "" {
+			log.Fatal("serve needs --model")
 		}
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, Parakeet: *parakeet, Model: *model, VAD: *vad, Threads: *threads, WorkDir: *workDir, MaxMinutes: *maxMinutes, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
+		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, TSTT: *tstt, Model: *model, WorkDir: *workDir, MaxMinutes: *maxMinutes, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
 		matcher := &podcastworker.Matcher{B: client, Params: params, StatePath: *matchState, Logf: log.Printf, Tracks: tracks}
 		repairer := &podcastworker.Repairer{B: client, Eng: t, Logf: log.Printf, MaxSeconds: float64(*maxMinutes * 60)}
 		cfg := podcastworker.ServeConfig{
@@ -166,7 +160,7 @@ func main() {
 		if n, err := t.SweepWorkDir(); err != nil || n > 0 {
 			log.Printf("work directory swept: %d leftover episode directories removed (%v)", n, err)
 		}
-		log.Printf("podcast-worker serving: engine %q, %d threads, one episode at a time", t.Engine(), *threads)
+		log.Printf("podcast-worker serving: engine %q, one thread, one episode at a time", t.Engine())
 		if err := podcastworker.Serve(ctx, client, t, cfg); err != nil && ctx.Err() == nil {
 			log.Fatalf("serve: %v", err)
 		}
@@ -183,12 +177,12 @@ func main() {
 		return
 	}
 	if cmd == "repair" {
-		if *model == "" || *vad == "" {
-			log.Fatal("repair needs --model and --vad-model")
+		if *model == "" {
+			log.Fatal("repair needs --model")
 		}
 		ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, Parakeet: *parakeet, Model: *model, VAD: *vad, Threads: *threads, WorkDir: *workDir, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
+		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, TSTT: *tstt, Model: *model, WorkDir: *workDir, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
 		if _, err := (&podcastworker.Repairer{B: client, Eng: t, DryRun: *dryRun, Logf: log.Printf, MaxSeconds: float64(*maxMinutes * 60)}).Run(ctx); err != nil {
 			log.Fatalf("repair: %v", err)
 		}
@@ -236,10 +230,10 @@ func main() {
 		log.Print(podcastworker.DescribeFreeSpace(*workDir))
 	}
 	if cmd == "transcribe" || cmd == "run" {
-		if *model == "" || *vad == "" {
-			log.Fatal("transcribe needs --model and --vad-model")
+		if *model == "" {
+			log.Fatal("transcribe needs --model")
 		}
-		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, Parakeet: *parakeet, Model: *model, VAD: *vad, Threads: *threads, WorkDir: *workDir, MaxMinutes: *maxMinutes, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
+		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, TSTT: *tstt, Model: *model, WorkDir: *workDir, MaxMinutes: *maxMinutes, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
 		if err := transcribe(ctx, client, t, tracks, time.Duration(*sinceHours)*time.Hour, *maxEpisodes); err != nil {
 			log.Fatalf("transcribe: %v", err)
 		}

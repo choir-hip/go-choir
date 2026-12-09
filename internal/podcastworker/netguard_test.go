@@ -181,7 +181,7 @@ func TestN7_ADownloadedPlaylistStopsBeforeFfmpegRuns(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\ntouch "+ran+"\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tr := &Transcriber{FFmpeg: stub, Parakeet: "false", WorkDir: t.TempDir(), MinFreeBytes: -1, HTTP: srv.Client()}
+	tr := &Transcriber{FFmpeg: stub, TSTT: "false", WorkDir: t.TempDir(), MinFreeBytes: -1, HTTP: srv.Client()}
 	_, err := tr.Transcribe(context.Background(), srv.URL+"/a.mp3")
 	if err == nil || !strings.Contains(err.Error(), "playlist") {
 		t.Fatalf("N7: err = %v", err)
@@ -200,7 +200,7 @@ func TestN8_ProbeAndFetchRefuseAPrivateHostThroughTheDefaultClient(t *testing.T)
 	if _, err := FetchFeed(context.Background(), SafeClient(5*time.Second), srv.URL, "x"); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Fatalf("N8: a feed on a loopback host was fetched: %v", err)
 	}
-	tr := &Transcriber{FFmpeg: "false", Parakeet: "false", WorkDir: t.TempDir(), MinFreeBytes: -1}
+	tr := &Transcriber{FFmpeg: "false", TSTT: "false", WorkDir: t.TempDir(), MinFreeBytes: -1}
 	if _, err := tr.Transcribe(context.Background(), srv.URL+"/a.mp3"); err == nil || !strings.Contains(err.Error(), "not permitted") {
 		t.Fatalf("N8: an enclosure on a loopback host was downloaded: %v", err)
 	}

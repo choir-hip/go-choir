@@ -4,7 +4,7 @@ package podcastworker
 // same fault: the native decoders ran in the process that held the operator
 // key). The feeds process (cmd/podcast-feeds) holds the key, downloads and
 // posts, and can start no decoder; the decode process (cmd/podcast-decode) runs
-// ffmpeg and parakeet-cli with no key and no network; they meet in a spool
+// ffmpeg and tstt with no key and no network; they meet in a spool
 // directory, files only. The failure list, written before spool.go:
 //   D1. a result larger than the cap is read as far as the cap and refused;
 //   D2. a malformed result is refused;
@@ -218,8 +218,8 @@ func TestD7_AFullSpoolIsABackOffNotAnEpisodeFailure(t *testing.T) {
 	}
 }
 
-// fakeDecoders makes ffmpeg and parakeet stubs like TestD3 does.
-func fakeDecoders(t *testing.T) (ffmpeg, parakeet string) {
+// fakeDecoders makes ffmpeg and tstt stubs like TestD3 does.
+func fakeDecoders(t *testing.T) (ffmpeg, tstt string) {
 	t.Helper()
 	bin := t.TempDir()
 	write := func(name, body string) string {
@@ -252,7 +252,7 @@ func fakeDecoders(t *testing.T) (ffmpeg, parakeet string) {
 	}
 	ffmpeg = write("ffmpeg", `for last; do :; done
 case "$last" in *.wav) cp `+tpl+` "$last" ;; *) echo "  Duration: 00:01:05.50, start: 0.0" >&2; exit 1 ;; esac`)
-	parakeet = write("parakeet", `echo '{"text":"x","words":[{"w":"Hello","start":0.1,"end":0.4},{"w":"world.","start":0.5,"end":0.9}]}'`)
+	tstt = write("tstt", `echo '{"text":"x","words":[{"w":"Hello","start":0.1,"end":0.4},{"w":"world.","start":0.5,"end":0.9}]}'`)
 	return
 }
 
@@ -276,12 +276,12 @@ func TestD8_OneJobThroughBothHalves(t *testing.T) {
 	}
 	srv := audioServer(t)
 	d := newSpool(t)
-	ffmpeg, parakeet := fakeDecoders(t)
-	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ffmpeg, Parakeet: parakeet, Model: "m/tdt_ctc-110m-q8_0.gguf", VAD: "v", MinFreeBytes: -1}, Poll: 20 * time.Millisecond, Logf: t.Logf}
+	ffmpeg, tstt := fakeDecoders(t)
+	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ffmpeg, TSTT: tstt, Model: "m/accurate.q8.tstt", MinFreeBytes: -1}, Poll: 20 * time.Millisecond, Logf: t.Logf}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	startDecoder(t, ctx, d, dec)
-	e := &SpoolEngine{Dir: d, HTTP: srv.Client(), Label: "parakeet.cpp tdt_ctc-110m-q8_0", MinFreeBytes: -1, Poll: 20 * time.Millisecond, Logf: t.Logf}
+	e := &SpoolEngine{Dir: d, HTTP: srv.Client(), Label: DefaultEngineLabel, MinFreeBytes: -1, Poll: 20 * time.Millisecond, Logf: t.Logf}
 	res, err := e.Transcribe(ctx, srv.URL+"/a.mp3")
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +292,7 @@ func TestD8_OneJobThroughBothHalves(t *testing.T) {
 	if res.StableFile == nil || !*res.StableFile {
 		t.Fatalf("D8: StableFile = %v", res.StableFile)
 	}
-	if e.Engine() != "parakeet.cpp tdt_ctc-110m-q8_0" {
+	if e.Engine() != DefaultEngineLabel {
 		t.Fatalf("D8: engine %q", e.Engine())
 	}
 	// windows through both halves
@@ -332,8 +332,8 @@ func TestD9_TheDecodeSideIgnoresWhatIsNotAJobAndAnswersAMissingFile(t *testing.T
 		t.Skip("shell stubs")
 	}
 	d := newSpool(t)
-	ffmpeg, parakeet := fakeDecoders(t)
-	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ffmpeg, Parakeet: parakeet, Model: "m", VAD: "v", MinFreeBytes: -1}, Logf: t.Logf}
+	ffmpeg, tstt := fakeDecoders(t)
+	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ffmpeg, TSTT: tstt, Model: "m", MinFreeBytes: -1}, Logf: t.Logf}
 	// a name that is not an id, in a dozen shapes of path trouble
 	for _, name := range []string{"../x.job.json", "x.job.json", "ABC.job.json", goodID + "x.job.json", ".job.json"} {
 		_ = os.WriteFile(filepath.Join(d.In(), strings.ReplaceAll(name, "/", "_")), []byte(`{"id":"x","kind":"transcribe"}`), 0o600)
@@ -441,12 +441,12 @@ func TestD12_ADecoderThatDiesOnAJobTwiceIsNotRunAgain(t *testing.T) {
 		t.Skip("shell stubs")
 	}
 	d := newSpool(t)
-	ffmpeg, parakeet := fakeDecoders(t)
+	ffmpeg, tstt := fakeDecoders(t)
 	ran := filepath.Join(t.TempDir(), "ran")
 	script := "#!/bin/sh\ntouch " + ran + "\nexec " + ffmpeg + " \"$@\"\n"
 	wrapped := filepath.Join(t.TempDir(), "ffmpeg")
 	_ = os.WriteFile(wrapped, []byte(script), 0o755)
-	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: wrapped, Parakeet: parakeet, Model: "m", VAD: "v", MinFreeBytes: -1}, Logf: t.Logf}
+	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: wrapped, TSTT: tstt, Model: "m", MinFreeBytes: -1}, Logf: t.Logf}
 	id := "cccccccccccccccccccccccccccccccc"
 	_ = os.WriteFile(d.AudioPath(id), make([]byte, 100), 0o600)
 	_ = os.WriteFile(d.JobPath(id), []byte(`{"id":"`+id+`","kind":"transcribe"}`), 0o600)
@@ -522,8 +522,8 @@ func TestD15_AFullSpoolIsAFastBackOffAndTheResultCanAlwaysBeWritten(t *testing.T
 	bin := t.TempDir()
 	ff := filepath.Join(bin, "ffmpeg")
 	_ = os.WriteFile(ff, []byte("#!/bin/sh\nfor last; do :; done\ncase \"$last\" in *.wav) echo 'Error writing trailer: No space left on device' >&2; exit 1 ;; *) echo '  Duration: 00:01:05.50' >&2; exit 1 ;; esac\n"), 0o755)
-	_, parakeet := fakeDecoders(t)
-	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ff, Parakeet: parakeet, Model: "m", VAD: "v", MinFreeBytes: -1}, Poll: 20 * time.Millisecond, Logf: t.Logf}
+	_, tstt := fakeDecoders(t)
+	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ff, TSTT: tstt, Model: "m", MinFreeBytes: -1}, Poll: 20 * time.Millisecond, Logf: t.Logf}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	startDecoder(t, ctx, d, dec)
