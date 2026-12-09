@@ -114,6 +114,8 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SELF=$ROOT/scripts/proofs/service-worker.sh
+# shellcheck source=scripts/proofs/deploy-plan-scope.sh
+. "$ROOT/scripts/proofs/deploy-plan-scope.sh"
 
 SVC_ID=service:podcast-worker
 SVC_VMID=service-podcast-worker
@@ -389,15 +391,6 @@ held_row() {
 	"$SVC_NAME|f|"* | "") echo free ;;
 	*) return 1 ;;
 	esac
-}
-
-deploy_plan_empty() {
-	local raw n
-	raw=$(rsh home deploy_plan "choir_internal_curl 'http://127.0.0.1:8083/internal/vmctl/deploy-refresh' -fsS --max-time 30" lib) || return 2
-	n=$(printf '%s' "$raw" | jq -r '.candidates | length' 2>/dev/null) || return 2
-	[ -n "$n" ] || return 2
-	printf '%s' "$n"
-	[ "$n" = 0 ]
 }
 
 placements_json() {
@@ -753,10 +746,10 @@ step_0() {
 	fi
 	printf '%s\n' "$snap" >"$OUT/base.computers"
 	record 0 "recorded each computer's boot epoch and running release" "$(expect_computers) computers" "$(printf '%s\n' "$snap" | tr '\n' ';')" true
-	if plan=$(deploy_plan_empty); then
-		record 0 "read the refresh plan" "no computer in it" "candidates $plan" true
+	if plan=$(deploy_plan_clear); then
+		record 0 "read the refresh plan" "no Node A computer in the plan, none in flight (home-only entries are information)" "$plan" true
 	else
-		record 0 "read the refresh plan" "no computer in it" "candidates ${plan:-unreadable}" false
+		record 0 "read the refresh plan" "no Node A computer in the plan, none in flight (home-only entries are information)" "${plan:-unreadable}" false
 	fi
 	if check_key 0; then
 		printf '%s\n' "$KEYSTATE" >"$OUT/base.key"
@@ -891,10 +884,10 @@ step_6() {
 	else
 		record 6 "read the worker after a deploy that changes Go outside its directories" "BootEpoch unchanged ($SBASE_EPOCH), the same image, healthy" "$(status_line)" false
 	fi
-	if plan=$(deploy_plan_empty); then
-		record 6 "read the refresh plan" "no computer in it" "candidates $plan" true
+	if plan=$(deploy_plan_clear); then
+		record 6 "read the refresh plan" "no Node A computer in the plan, none in flight (home-only entries are information)" "$plan" true
 	else
-		record 6 "read the refresh plan" "no computer in it" "candidates ${plan:-unreadable}" false
+		record 6 "read the refresh plan" "no Node A computer in the plan, none in flight (home-only entries are information)" "${plan:-unreadable}" false
 	fi
 	assert_computers_same 6 "after the deploy"
 }
@@ -1070,6 +1063,58 @@ selftest() {
 	# F1: a missing or unreadable answer is a FAIL, never a verdict
 	CASE_SETUP="touch \$w/knob.record_missing"; run_case f1-record-missing 1 --observe
 	expect_out f1-record-missing "unreadable"
+	# 4d4. the refresh-plan precondition is scoped to Node A (the paper is a standing candidate on
+	# home): a home-only entry passes and is printed; an entry of Node A's, in any of the plan's three
+	# lists, or a walk with a Node A member, or a Node A computer in motion, or a plan that cannot be
+	# read, fails
+	A1=computer-00000000000000000000000000000001
+	HOMEC='{"vm_id":"vm-paper","computer_id":"computer-paper","warmness_class":"critical_protected"}'
+	CASE_SETUP="printf '%s' '{\"candidates\":[$HOMEC],\"skipped\":[],\"pending\":[{\"vm_id\":\"vm-paper\",\"computer_id\":\"computer-paper\"}],\"ring_waiting\":[$HOMEC],\"ring_walk\":{\"id\":\"w\",\"status\":\"walking\"}}' >\$w/deploy_plan.json"
+	run_case plan-home-only 0 $FULL --steps 0
+	expect_out plan-home-only "candidates 1 (node a 0)"
+	expect_out plan-home-only "ring_walk walking"
+	CASE_SETUP="printf '%s' '{\"candidates\":[{\"vm_id\":\"$A1\"}],\"skipped\":[]}' >\$w/deploy_plan.json"
+	run_case plan-node-a-candidate 1 $FULL --steps 0
+	expect_out plan-node-a-candidate "candidates 1 (node a 1)"
+	CASE_SETUP="printf '%s' '{\"candidates\":[$HOMEC],\"skipped\":[],\"pending\":[{\"computer_id\":\"$A1\"}]}' >\$w/deploy_plan.json"
+	run_case plan-node-a-pending 1 $FULL --steps 0
+	expect_out plan-node-a-pending "pending 1 (node a 1)"
+	CASE_SETUP="printf '%s' '{\"candidates\":[],\"skipped\":[],\"ring_waiting\":[{\"vm_id\":\"$A1\"}],\"ring_walk\":{\"id\":\"w\",\"status\":\"walking\"}}' >\$w/deploy_plan.json"
+	run_case plan-node-a-walking 1 $FULL --steps 0
+	expect_out plan-node-a-walking "ring_waiting 1 (node a 1)"
+	# an entry that names neither a vm nor a computer cannot be placed: it blocks
+	CASE_SETUP="printf '%s' '{\"candidates\":[{}],\"skipped\":[]}' >\$w/deploy_plan.json"
+	run_case plan-unplaceable 1 $FULL --steps 0
+	CASE_SETUP="jq '.vms[\"$A1\"].phase=\"starting\"' \$w/host_state.json >\$w/hs.tmp && mv \$w/hs.tmp \$w/host_state.json"
+	run_case plan-transitional-phase 1 $FULL --steps 0
+	expect_out plan-transitional-phase "transitional phase"
+	# the paper on home shares its vm id with Node A's stale stopped copy: an entry matching only a
+	# stopped record (stopped at the baseline and now) is information, one matching a running record fails
+	CASE_SETUP="jq '.vms[\"$A1\"].phase=\"stopped\"' \$w/host_state.json >\$w/hs.tmp && mv \$w/hs.tmp \$w/host_state.json; printf '%s' '{\"candidates\":[{\"vm_id\":\"$A1\",\"computer_id\":\"computer-paper\"}],\"skipped\":[],\"ring_walk\":{\"id\":\"w\",\"status\":\"walking\"}}' >\$w/deploy_plan.json"
+	run_case plan-matches-only-stopped-record 0 $FULL --steps 0
+	expect_out plan-matches-only-stopped-record "match only a stopped node a record"
+	CASE_SETUP="printf '%s' '{\"candidates\":[{\"vm_id\":\"computer-00000000000000000000000000000002\",\"computer_id\":\"computer-paper\"}],\"skipped\":[]}' >\$w/deploy_plan.json"
+	run_case plan-matches-running-record 1 $FULL --steps 0
+	expect_out plan-matches-running-record "candidates 1 (node a 1)"
+	# both phases are valid, but the phase moved after the step 0 baseline: running to stopped and
+	# stopped to running each fail (a refresh in place stops a computer and boots it again)
+	CASE_SETUP="printf stopped >\$w/knob.phase_flips_at_plan"
+	run_case plan-phase-running-to-stopped 1 $FULL --steps 0
+	expect_out plan-phase-running-to-stopped "off their step 0 phase"
+	CASE_SETUP="jq '.vms[\"$A1\"].phase=\"stopped\"' \$w/host_state.json >\$w/hs.tmp && mv \$w/hs.tmp \$w/host_state.json; printf running >\$w/knob.phase_flips_at_plan"
+	run_case plan-phase-stopped-to-running 1 $FULL --steps 0
+	expect_out plan-phase-stopped-to-running "off their step 0 phase"
+	CASE_SETUP="jq '.vms[\"$A1\"].phase=\"stopped\"' \$w/host_state.json >\$w/hs.tmp && mv \$w/hs.tmp \$w/host_state.json"
+	run_case plan-stable-stopped 0 $FULL --steps 0
+	expect_out plan-stable-stopped "1 node a records stably stopped"
+	CASE_SETUP="printf 'not json' >\$w/deploy_plan.json"
+	run_case plan-unreadable 1 $FULL --steps 0
+	expect_out plan-unreadable "unreadable"
+	CASE_SETUP="printf '%s' '{\"skipped\":[]}' >\$w/deploy_plan.json"
+	run_case plan-no-candidates-key 1 $FULL --steps 0
+	CASE_SETUP="printf '%s' '{\"candidates\":[],\"pending\":\"x\"}' >\$w/deploy_plan.json"
+	run_case plan-pending-not-array 1 $FULL --steps 0
+
 	CASE_SETUP="touch \$w/knob.key_unreadable"; run_case f1-key-unreadable 1 $FULL --steps 0
 	expect_out f1-key-unreadable "an error is not absence"
 	CASE_SETUP="touch \$w/knob.key_absent"; run_case f1-key-absent-step0 1 $FULL --steps 0
