@@ -21,10 +21,9 @@ import (
 //  R4 One of the 73 Telegram rows is not relay (design section 6).
 //     TestTelegramRowsAreRelay.
 //  R5 A row set original whose own URL has no publisher key (a platform,
-//     shortener or aggregator host): the host_mismatch rule could never be
-//     satisfied. TestOriginalRowsHaveAPublisherKeyOfTheirOwn lists the rows
-//     that are exempt by name (Bluesky and Telegram are not original anyway;
-//     the CDN-hosted original feeds still have a key, of the CDN).
+//     shortener, aggregator or public-suffix host): the host_mismatch rule could
+//     never be satisfied. TestOriginalRowsHaveAPublisherKeyOfTheirOwn names the
+//     three exempt rows (noKeyOriginals) and fails a stale exemption.
 //  R6 RelayKind.Valid accepts the empty string or an unknown word.
 //     TestRelayKindValid.
 
@@ -106,14 +105,36 @@ func TestTelegramRowsAreRelay(t *testing.T) {
 	}
 }
 
+// noKeyOriginals are the original rows whose own URL has no publisher key,
+// named with the reason (review r1 of G2a commit 1). The design's rule "a row
+// whose own URL has no key cannot be original" collides with primary_government
+// rows that must be original: www.gov.uk is a public suffix (PublisherKey gives
+// it no key: a registry, not a publisher) and the test fixture lives on a
+// hosting host. For such a row source_key is empty, so every address of its
+// items reads unknown host_mismatch: safe, never a wrong key. rss:zerohedge
+// (feedburner, a feed_proxy host) is not here: it is set mixed, and the row
+// with a CDN host that does have a key (rss:marketwatch_top, dowjones.io) is
+// original and reads host_mismatch for the article host, a listed false positive.
+var noKeyOriginals = map[string]string{
+	"official:uk_fcdo:news":               "www.gov.uk is a public suffix: no key",
+	"official:uk_dsit:news":               "www.gov.uk is a public suffix: no key",
+	"fixture:l2a_multilingual_2026_10_14": "raw.githubusercontent.com is a hosting host: no key (a test fixture)",
+}
+
 func TestOriginalRowsHaveAPublisherKeyOfTheirOwn(t *testing.T) {
 	reg, _ := DefaultRegistry()
 	for _, s := range reg.Sources {
-		if s.RelayKind != RelayKindOriginal {
-			continue
-		}
-		if key, _ := outlet.PublisherKey(s.URL); key == "" {
-			t.Errorf("row %s is original but its URL %s has no publisher key (%s)", s.ID, s.URL, strings.TrimSpace(s.Name))
+		key, _ := outlet.PublisherKey(s.URL)
+		reason, exempt := noKeyOriginals[s.ID]
+		switch {
+		case s.RelayKind != RelayKindOriginal:
+			if exempt {
+				t.Errorf("row %s is exempt as an original but is %q; drop it from noKeyOriginals", s.ID, s.RelayKind)
+			}
+		case key == "" && !exempt:
+			t.Errorf("row %s is original but its URL %s has no publisher key (%s); fix the row or name it in noKeyOriginals with a reason", s.ID, s.URL, strings.TrimSpace(s.Name))
+		case key != "" && exempt:
+			t.Errorf("row %s is exempt (%s) but its URL now has key %q; drop it from noKeyOriginals", s.ID, reason, key)
 		}
 	}
 }

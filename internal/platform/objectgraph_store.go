@@ -445,14 +445,32 @@ const ogDeleteEdgesChunk = 500
 
 // DeleteEdgesFrom deletes every edge, live or tombstoned, of one of the given
 // kinds that leaves one of the given objects, and returns how many rows went.
-// The kinds are required (a call that names none is refused, never read as
-// "all"); no ids is a no-op. It deletes in chunks of 500 ids.
-func (o *ObjectGraphStore) DeleteEdgesFrom(ctx context.Context, fromIDs []string, kinds []objectgraph.EdgeKind) (int64, error) {
+// og_edges has no owner column, so the owner is the one embedded in each from
+// id: the call is refused, before any delete, if an id is empty, malformed or
+// belongs to another owner (a purge of one owner never reaches another's
+// edges). The kinds are required (a call that names none is refused, never
+// read as "all"); no ids is a no-op. It deletes in chunks of 500 ids, and each
+// chunk commits on its own: an error part-way leaves the earlier chunks
+// deleted, and a retry with the same arguments is safe (the delete is
+// idempotent and counts only what remains).
+func (o *ObjectGraphStore) DeleteEdgesFrom(ctx context.Context, ownerID string, fromIDs []string, kinds []objectgraph.EdgeKind) (int64, error) {
 	if o == nil || o.store == nil || o.store.db == nil {
 		return 0, fmt.Errorf("platform objectgraph: nil store")
 	}
 	if len(kinds) == 0 {
 		return 0, fmt.Errorf("platform objectgraph: delete edges: no edge kinds named")
+	}
+	if strings.TrimSpace(ownerID) == "" {
+		return 0, fmt.Errorf("platform objectgraph: delete edges: owner id is required")
+	}
+	for _, id := range fromIDs {
+		_, owner, _, err := objectgraph.ParseCanonicalID(id)
+		if err != nil {
+			return 0, fmt.Errorf("platform objectgraph: delete edges: from id: %w", err)
+		}
+		if owner != ownerID {
+			return 0, fmt.Errorf("platform objectgraph: delete edges: from id %q belongs to another owner", id)
+		}
 	}
 	var total int64
 	for start := 0; start < len(fromIDs); start += ogDeleteEdgesChunk {

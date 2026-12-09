@@ -51,6 +51,8 @@ var publisherKeyFixture = []string{
 	"https://news.bbc.co.uk/1", "https://www.abc.net.au/news/1",
 	"https://mastodon.social/@alice/109876543210", "https://example.social/users/alice/statuses/12345",
 	"https://r.jina.ai/https://www.example.com/a", "https://web.archive.org/web/2024/https://www.example.com/a",
+	"https://mysite.netlify.app/", "https://mysite.vercel.app/", "https://mysite.pages.dev/", "https://bucket.s3.amazonaws.com/x",
+	"https://someone.tumblr.com/post/1", "https://www.co.uk/", "https://www.example.gov.uk/a", "http://www.127.0.0.1/a",
 	"https://box.com/a", "https://cvt.co/a", "https://www.example.com/a", "https://example.co.uk/a",
 }
 

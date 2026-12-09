@@ -2,7 +2,7 @@
 
 Standing: undecided | kind: wanted | settled-by: the design review's verdict and the owner's answers in section 9, then the deployed proof of section 7 and the acceptance reading of section 9
 
-**Status: a proposal, not built.** Station G2 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). No code.
+**Status: commit 1 is built in lane `g2a-step1` (not landed, no writer); commit 2, the writer, is a proposal, not built.** Station G2 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). Sections 3 to 5 and 7 are corrected where the build and its review (r1) differ; sections 8 and 9 are still the plan.
 Revision 2 CUT revision 1 (`bf5edddd5`); revision 3 is the closing fix of round 3 and adds no mechanism: it adds fields to the one resolution
 object, one rule, one order and one test list. Every file:line was read in lane `g2-design` at origin/main `f73c5ed0c` (2026-12-09; lane head
 `7057cd6ff` before this commit). A guess is marked INFERENCE or UNVERIFIED. The sibling G1 design (another lane, not in this tree: cited
@@ -113,7 +113,7 @@ One pure function `resolve(address, source_id, source row, paper_key, versions) 
 | Publisher side: first matching row | Result |
 |---|---|
 | address has no key (`resolvePublisher`) | **unknown**, its reason: `platform_host`, `shortener`, `aggregator_host`, `feed_proxy`, `proxy_unresolved`, `bad_address` |
-| `registered`, `relay_kind` original, address key not equal to `source_key` | **unknown `host_mismatch`**; a row whose own URL has no key cannot be `original` (registry test) |
+| `registered`, `relay_kind` original, address key not equal to `source_key` | **unknown `host_mismatch`**; a row whose own URL has no key cannot be `original` (registry test) except the three named in `noKeyOriginals` (`official:uk_fcdo:news` and `official:uk_dsit:news` on `www.gov.uk`, a public suffix, and the test fixture on `raw.githubusercontent.com`): their `source_key` is empty, so every address reads `host_mismatch`, never a wrong key |
 | `registered`, `relay_kind` aggregator, relay **or mixed**, address key equal to `source_key` (the relay's own page) | **unknown `relay_own_host`** (`mixed` stays so until a per-item signal exists) |
 | address key equals `paper_key` | **resolved, `own: true`**, excluded by the reader |
 | otherwise | **resolved**, key and `key_kind` |
@@ -131,13 +131,13 @@ from the Service's `publicBase()` (`publication_pieces.go:64`). `own` also exclu
 
 `outlet.PublisherKey(rawURL) (key, keyKind string)` in `internal/outlet`, pure, no I/O; `keyKind` is `"outlet"` or `""` (no key). It wraps
 `resolvePublisher(rawURL) (key, keyKind, reason)`; `KeyFuncVersion` is a constant stored in each row. Rules: scheme http or https; lower-case
-host, no trailing dot, no `www.`; proxy and archive unwrap as `Of` does; the never-a-key table first, **matched on label boundaries** (the host
-equals the entry or ends with `.` plus the entry: `box.com` is not `x.com`, `cvt.co` is not `t.co`); then the registrable domain; then
-`sameOutlet`. IP literals and single-label hosts: no key, `bad_address`. A reader-proxy or archive URL (`r.jina.ai`, `web.archive.org`) whose inner address cannot be unwrapped has no key, reason `proxy_unresolved`: the proxy's own host is never the publisher. `outlet.Of` and `registrableDomain` are left as they are.
+host, no trailing dot, no `www.`; proxy and archive unwrap in a loop of at most 4 layers (no recursion; proxy hosts matched on label boundaries, so `foo.r.jina.ai` is a proxy, never keyed `jina.ai`); the never-a-key table first, **matched on label boundaries** (the host
+equals the entry or ends with `.` plus the entry: `box.com` is not `x.com`, `cvt.co` is not `t.co`); then the **public suffix list** (`golang.org/x/net/publicsuffix`, already imported by `internal/platform` and `internal/yaegikernel`, so no module changes): a host under a *private* suffix of the list (`netlify.app`, `vercel.app`, `pages.dev`, `amazonaws.com`, `githubusercontent.com`, `herokuapp.com` ...) is a hosting platform, `platform_host`; a host that is itself a public suffix (`www.co.uk`, `www.gov.uk`) names no publisher, `bad_address`; otherwise its registrable domain; then
+`sameOutlet`. Malformed hosts have no key, `bad_address`, checked after `www.` is stripped: an empty label (`a..com`, `example.com..`), an IP literal, a last label that is all digits or `0x` hex (`127.1`, `www.10.1.2.3`). A reader-proxy or archive URL (`r.jina.ai`, `web.archive.org`) whose inner address cannot be unwrapped has no key, reason `proxy_unresolved`: the proxy's own host is never the publisher. `outlet.Of` and `registrableDomain` are left as they are.
 **`PublisherKey` is stricter than `Of`:** `Of` gives `t.me/<channel>` and `x.com/<handle>`; `PublisherKey` gives no key. If G1 switches from `Of`
 to `PublisherKey`, channels and handles stop counting as outlets; until then agentcore (`event_layer.go:774`, `story_publish.go:319`) keeps `Of`.
 
-**The never-a-key table: 59 hosts and 2 path patterns.** Unlisted platforms are the gap: such a host resolves to its registrable domain.
+**The never-a-key table: 60 hosts and 2 path patterns** (the 59 below and `tumblr.com`, a social platform the list does not hold as a hosting suffix; review r1). Hosting suffixes come from the public suffix list, not from this table. **Residual (R3):** the table is still a hand list for social, shortener and proxy hosts; a social platform that is neither in it nor a private suffix resolves to its registrable domain (pinned by a test).
 
 | Reason | Hosts |
 |---|---|
@@ -159,8 +159,8 @@ file**. Listed: every table host (against both), `t.me/<channel>` and `x.com/<ha
 registry test fails on a row without one, on a value outside the four, on a `social_lead` row set `original`, and on a `primary_government` row
 not set `original`. It is independent of `Official`/`SourceStanding`. The 73 Telegram rows are `relay`. The values are reviewed like code by both
 seats and listed for the owner (default: the proposed values stand; a later commit corrects one without rewriting old rows).
-**Known false positives:** `host_mismatch` hits original feeds on CDN or feed hosts (`rss:marketwatch_top`, `rss:zerohedge`, bsky and t.me
-rows): safe (they read unknown) but they skew the acceptance reading; section 9 reports them apart. No per-row host list is added.
+**Known false positives:** `host_mismatch` hits original feeds on CDN or feed hosts (`rss:marketwatch_top`, whose key is `dowjones.io`; bsky and t.me
+rows; `rss:zerohedge` on feedburner is set `mixed`, and feedburner has no key, so its `source_key` is empty): safe (they read unknown) but they skew the acceptance reading; section 9 reports them apart. No per-row host list is added.
 
 **Reads.** One reader, `ReadAttribution(ctx, captureID)`, returns `not_attributed` (no resolution object: absent, not an error), `unknown`
 and its reason, or `resolved` and the key, with the body's provenance and the source disagreement flag. **A store or validation error is returned
@@ -170,8 +170,8 @@ function; **G3's re-fetch audit reads these rows** as the claim it audits. The o
 (`service_publication_read.go:412`), never a capture.
 
 **Purge, owner-scoped** (commit 2). Node ids carry the owner, so purging one owner touches no other owner's rows. New `ObjectGraphStore`
-method `DeleteEdgesFrom(ctx, fromIDs []string, kinds []EdgeKind) (int64, error)`: `DELETE FROM og_edges WHERE from_id IN (...) AND kind IN
-(...)`, chunks of 500. Purge lists the owner's `choir.attribution` objects, reads each `capture_id`, deletes the two edge kinds from those ids
+method `DeleteEdgesFrom(ctx, ownerID string, fromIDs []string, kinds []EdgeKind) (int64, error)`: `DELETE FROM og_edges WHERE from_id IN (...) AND kind IN
+(...)`, chunks of 500, each committing alone (a retry is safe). `og_edges` has no owner column, so every from id must carry `ownerID` in its canonical id; one that does not, or is malformed, refuses the whole call before any delete. Purge lists the owner's `choir.attribution` objects, reads each `capture_id`, deletes the two edge kinds from those ids
 (which reaches orphan rows), then deletes the resolution and node objects; counts go in `AccountPurgeCounts`; `RemainingByKind` shows none.
 **Retention:** no time-based delete reaches corpus `og_objects` (`grep DELETE FROM og_objects`, `internal/platform`: none; the guest store's
 `store/object_retire.go:205` is another store: INFERENCE). A test writes the rows with an old `created_at`, runs every retention and sweep entry
@@ -230,7 +230,7 @@ Postgres-backed unless noted. Tests 11, 12 are guards (they pin existing behavio
 | 4 | Concurrent writers with different source ids: one body, the first inserter's; the reader's disagreement count is 1 | the second writer overwrites; the reader drops the comparison |
 | 5 | Forged `source_id` (and a `custom:` id, and a 300-byte id): no node, no `relayed_by`, `source_status` `unregistered`/`owner_claimed`/`malformed`; **the address still yields `published_by`** and no `unregistered_source` reason exists | skip the registry lookup; make source status gate the publisher |
 | 6 | `original` row, address on another host: `host_mismatch`; `relay` row on its own host: `relay_own_host`; **`mixed` row with its own-host address: `relay_own_host`, no `published_by`**; Telegram row with a `t.me` address: `platform_host` | drop either rule; exempt `mixed` |
-| 7 | Every table host (59) and both patterns: no key and the right reason, subdomains too; **boundary: `box.com` and `cvt.co` resolve**; ordinary outlets (`www.bbc.com`, `bbc.co.uk/news`) give one key, and an unlisted platform host gives its registrable domain (the pinned gap) | match by `HasSuffix` without the dot; drop a table host |
+| 7 | Every table host (60) and both patterns: no key and the right reason, subdomains too; **boundary: `box.com` and `cvt.co` resolve**; ordinary outlets (`www.bbc.com`, `bbc.co.uk/news`) give one key, hosting-suffix hosts (`netlify.app`, `pages.dev`, `amazonaws.com`, `tumblr.com`, `githubusercontent.com`) and public-suffix hosts give no key, malformed and IP-like hosts (`a..com`, `127.1`, `www.10.1.2.3`) give no key, proxy unwrapping stops at 4 layers, and an unlisted social platform host gives its registrable domain (the pinned gap) | match by `HasSuffix` without the dot; drop a table host |
 | 8 | The paper's address: resolved, `own: true`, excluded by the reader, also after the base URL changes | the reader trusts the stored flag only |
 | 9 | Purge of owner A leaves owner B's rows for the same key and removes A's, with an orphan row; `RemainingByKind` has none of the new kinds | the node id loses the owner |
 | 10 | Retention drill (section 6): old rows survive every sweep | one sweep deletes by kind |

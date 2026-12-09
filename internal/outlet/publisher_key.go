@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // PublisherKey is the key function of the Autopaper object graph's
@@ -34,7 +36,10 @@ const (
 	ReasonProxyUnresolved = "proxy_unresolved"
 )
 
-// neverAKeyHosts is the never-a-key table: 59 hosts. A host matches when it
+// neverAKeyHosts is the never-a-key table: 60 hosts (the design's 59 and tumblr.com,
+// a social platform the public suffix list does not hold as a hosting suffix).
+// Hosting suffixes (netlify.app, pages.dev, amazonaws.com ...) are not listed:
+// they come from the private section of the public suffix list (keyOfHost). A host matches when it
 // equals an entry or ends with "." plus the entry (a label boundary: box.com
 // is not x.com, cvt.co is not t.co). A platform missing here resolves to its
 // registrable domain: the table is a list, and the gap is pinned by a test.
@@ -43,7 +48,7 @@ var neverAKeyHosts = buildNeverAKeyHosts(map[string][]string{
 		"t.me", "telegram.me", "x.com", "twitter.com", "mobile.twitter.com", "bsky.app", "facebook.com",
 		"instagram.com", "threads.net", "tiktok.com", "youtube.com", "youtu.be", "linkedin.com", "medium.com",
 		"substack.com", "wordpress.com", "blogspot.com", "github.com", "github.io", "gitlab.io", "vk.com",
-		"weibo.com", "spotify.com", "anchor.fm",
+		"weibo.com", "spotify.com", "anchor.fm", "tumblr.com",
 	},
 	ReasonShortener: {
 		"bit.ly", "t.co", "tinyurl.com", "ow.ly", "buff.ly", "goo.gl", "is.gd", "lnkd.in", "fb.me", "wp.me",
@@ -89,49 +94,127 @@ func PublisherKey(rawURL string) (key, keyKind string) {
 	return key, keyKind
 }
 
+// maxProxyLayers is how many reader-proxy or archive layers resolvePublisher
+// unwraps; a deeper address is proxy_unresolved (the address is guest-supplied,
+// so the loop is bounded and never recursive).
+const maxProxyLayers = 4
+
+// proxyHosts are the reader proxies and archives whose URLs wrap another URL.
+var proxyHosts = []string{"r.jina.ai", "web.archive.org"}
+
+// proxyHostOf returns the proxy a host is, on a label boundary: the host
+// equals the proxy or ends with "." plus it.
+func proxyHostOf(host string) (string, bool) {
+	for _, p := range proxyHosts {
+		if host == p || strings.HasSuffix(host, "."+p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// cleanHost lower-cases the host of u, removes one trailing dot and a leading
+// "www.", and refuses what is not a name: an empty label, no dot, an IP
+// literal, or a last label that is all digits or hex (127.1, 0x7f.0x1). The
+// checks run on the host AFTER www. is stripped.
+func cleanHost(u *url.URL) (string, bool) {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	host = strings.TrimPrefix(host, "www.")
+	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
+		return "", false
+	}
+	labels := strings.Split(host, ".")
+	for _, l := range labels {
+		if l == "" {
+			return "", false
+		}
+	}
+	if last := labels[len(labels)-1]; allDigits(last) || (strings.HasPrefix(last, "0x") && allHex(last[2:])) {
+		return "", false
+	}
+	return host, true
+}
+
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func allHex(s string) bool {
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // resolvePublisher is PublisherKey with the reason an address has no key.
 // Rules: scheme http or https; host lower-cased, no trailing dot, no www.;
-// a reader proxy or archive is unwrapped as Of does; the never-a-key table
-// first; then the registrable domain; then sameOutlet. IP literals and
-// single-label hosts have no key (bad_address).
+// a reader proxy or archive is unwrapped (at most maxProxyLayers, proxy hosts
+// matched on label boundaries) and an address that cannot be unwrapped has no
+// key (proxy_unresolved); the never-a-key table first; then the public suffix
+// list: a host under a private suffix (netlify.app, pages.dev, amazonaws.com,
+// tumblr.com ...) is a hosting platform (platform_host), a host that is itself
+// a public suffix (co.uk, gov.uk) names no publisher (bad_address), and
+// otherwise the registrable domain is the key; then sameOutlet. IP literals,
+// single-label hosts and malformed hosts have no key (bad_address).
 func resolvePublisher(rawURL string) (key, keyKind, reason string) {
 	raw := strings.TrimSpace(rawURL)
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", "", ReasonBadAddress
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
-		return "", "", ReasonBadAddress
-	}
-	host = strings.TrimPrefix(host, "www.")
-	if host == "r.jina.ai" || host == "web.archive.org" {
-		if wrapped, ok := unwrapProxy(host, raw); ok {
-			return resolvePublisher(wrapped)
+	for layer := 0; ; layer++ {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return "", "", ReasonBadAddress
 		}
-		return "", "", ReasonProxyUnresolved
+		host, ok := cleanHost(u)
+		if !ok {
+			return "", "", ReasonBadAddress
+		}
+		if proxy, isProxy := proxyHostOf(host); isProxy {
+			if layer >= maxProxyLayers {
+				return "", "", ReasonProxyUnresolved
+			}
+			wrapped, ok := unwrapProxy(proxy, raw)
+			if !ok {
+				return "", "", ReasonProxyUnresolved
+			}
+			raw = wrapped
+			continue
+		}
+		return keyOfHost(host, u.Path)
 	}
+}
+
+// keyOfHost applies the table, the public suffix list and the fold to a
+// cleaned host that is not a proxy.
+func keyOfHost(host, path string) (key, keyKind, reason string) {
 	for _, p := range neverAKeyPaths {
-		if p.re.MatchString(u.Path) {
+		if p.re.MatchString(path) {
 			return "", "", p.reason
 		}
 	}
 	if reason, ok := neverAKeyReason(host); ok {
 		return "", "", reason
 	}
-	labels := strings.Split(host, ".")
-	keep := 2
-	if n := len(labels); n >= 3 && len(labels[n-1]) == 2 && secondLevel[labels[n-2]] {
-		keep = 3
+	suffix, icann := publicsuffix.PublicSuffix(host)
+	// A dotted suffix the ICANN section does not hold is a private suffix of
+	// the list (a hosting platform); the implicit rule for an unknown top
+	// level is one label and is not.
+	if !icann && strings.Contains(suffix, ".") {
+		return "", "", ReasonPlatformHost
 	}
-	if len(labels) < keep {
-		return "", "", ReasonBadAddress
+	registrable, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return "", "", ReasonBadAddress // the host is itself a public suffix
 	}
-	key = strings.Join(labels[len(labels)-keep:], ".")
-	if folded, ok := sameOutlet[key]; ok {
-		key = folded
+	if folded, ok := sameOutlet[registrable]; ok {
+		registrable = folded
 	}
-	return key, KeyKindOutlet, ""
+	return registrable, KeyKindOutlet, ""
 }
 
 // neverAKeyReason matches host against the table on label boundaries: the

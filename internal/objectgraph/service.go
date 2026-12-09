@@ -226,6 +226,15 @@ func (s *Service) PutEdge(ctx context.Context, fromID, toID string, kind EdgeKin
 // store), as an insert that leaves an existing row, and its created_at,
 // untouched. Nothing calls it yet; the writer of the second G2a commit does.
 //
+// INVARIANT: the ids are host-built, never taken from a request. This method
+// must not be wired to a route, a generic handler or a reflective call. What it
+// skips: the existence of both ends, the from-object's kind (and so the
+// registry's store choice) and the writer gate of the objects. What it keeps:
+// the edge kind must be registered, both ids must be canonical, the time must
+// be set, CheckWrite runs in the store, and the write inserts only. With no
+// foreign key on og_edges an edge may name an end that does not exist yet
+// (the orphan is intended, and the owner purge reaches it by from id).
+//
 // It refuses an empty or non-canonical from or to id, an unregistered edge
 // kind, a zero createdAt, and a durable store that cannot insert only; it
 // writes nothing when it refuses.

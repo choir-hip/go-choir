@@ -75,6 +75,11 @@ func snapshotReaders(t *testing.T, l *relatedLab, routes []string, versionIDs []
 			snap.Related = append(snap.Related, route+"->"+link.Title)
 		}
 	}
+	// The walk orders its links by score, then newest, then publication id; the
+	// snapshot compares them as a set so a tie broken another way is not a
+	// reader changing its answer. The front page order stays as returned: it is
+	// newest first and stable.
+	sort.Strings(snap.Related)
 	ready, err := l.svc.CaptureReadyList(ctx, CaptureNeighboursRequest{OwnerID: labOwner, ComputerID: "computer-paper", Ready: true})
 	if err != nil {
 		t.Fatalf("ready list: %v", err)

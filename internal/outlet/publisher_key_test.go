@@ -10,7 +10,7 @@ import (
 // clause names the change that turns its test red.
 //
 //  K1 The never-a-key table loses or gains a host: a deleted entry, or a
-//     reason bucket that no longer counts 24, 16, 13 and 6 hosts and 2 path
+//     reason bucket that no longer counts 25, 16, 13 and 6 hosts and 2 path
 //     patterns. TestNeverAKeyTableHasTheDesignedShape.
 //  K2 A table host, or a subdomain of one, resolves to a key or to the wrong
 //     reason. TestEveryTableHostAndItsSubdomainsHaveNoKeyAndTheRightReason.
@@ -19,7 +19,7 @@ import (
 //     TestTableMatchingIsOnLabelBoundaries.
 //  K4 An ordinary outlet resolves to no key or to two keys, the bbc fold or
 //     the www strip is lost, or an unlisted platform stops resolving to its
-//     registrable domain (the pinned gap). TestOrdinaryOutletsGiveOneKey.
+//     registrable domain (the pinned gap, now only for a host the public suffix list does not know as a hosting suffix). TestOrdinaryOutletsGiveOneKey.
 //  K5 The two path patterns (Mastodon post, ActivityPub status) stop giving
 //     no key, or match a path that is not a post. TestSocialPostPathsHaveNoKey.
 //  K6 A bad address resolves: not http(s), no host, an IP literal, a single
@@ -29,6 +29,21 @@ import (
 //     cannot be unwrapped yields a key (its own host) and not proxy_unresolved. TestProxyAndArchiveUnwrap.
 //  K8 PublisherKey disagrees with resolvePublisher, or reports a key kind
 //     other than "outlet" for a key. TestPublisherKeyWrapsTheResolver.
+//  K10 (review r1) A malformed or IP-like host gets a key: an empty label
+//     (a..com, .com, example.com..), an all-digit or hex last label (127.1,
+//     0x7f.0x1), or an IP-like host that only appears after www. is stripped
+//     (www.127.0.0.1, www.10.1.2.3). TestMalformedAndIPLikeHostsHaveNoKey.
+//  K11 A host that is itself a public suffix gets a key (www.co.uk, www.gov.uk,
+//     co.uk): reason bad_address. A private-suffix host (pages.dev) is a
+//     platform_host. TestAPublicSuffixHostIsNoPublisher.
+//  K12 A host under a private suffix of the public suffix list (netlify.app,
+//     vercel.app, pages.dev, amazonaws.com, tumblr.com, githubusercontent.com,
+//     herokuapp.com) resolves to its registrable domain and so to one key for
+//     many publishers. TestHostingHostsAreNotPublishers.
+//  K13 Proxy unwrapping recurses without a bound, or stops at the first layer
+//     only, or keys a subdomain of a proxy host as the proxy (foo.r.jina.ai as
+//     jina.ai): the loop unwraps at most 4 layers; deeper, or an unwrappable
+//     one, is proxy_unresolved. TestProxyUnwrapIsBoundedAndMatchesLabelBoundaries.
 //  K9 Of changes: t.me/<channel> and x.com/<handle> must still be outlets for
 //     Of while PublisherKey gives no key (design: stricter than Of).
 //     TestPublisherKeyIsStricterThanOf.
@@ -41,14 +56,14 @@ func TestNeverAKeyTableHasTheDesignedShape(t *testing.T) {
 		}
 		counts[reason]++
 	}
-	want := map[string]int{ReasonPlatformHost: 24, ReasonShortener: 16, ReasonAggregatorHost: 13, ReasonFeedProxy: 6}
+	want := map[string]int{ReasonPlatformHost: 25, ReasonShortener: 16, ReasonAggregatorHost: 13, ReasonFeedProxy: 6}
 	for reason, n := range want {
 		if counts[reason] != n {
 			t.Errorf("reason %s: %d hosts, the design lists %d", reason, counts[reason], n)
 		}
 	}
-	if len(neverAKeyHosts) != 59 {
-		t.Errorf("table holds %d hosts, the design lists 59", len(neverAKeyHosts))
+	if len(neverAKeyHosts) != 60 {
+		t.Errorf("table holds %d hosts, the design lists 59 and review r1 added tumblr.com", len(neverAKeyHosts))
 	}
 	if len(neverAKeyPaths) != 2 {
 		t.Errorf("table holds %d path patterns, the design lists 2", len(neverAKeyPaths))
@@ -96,8 +111,7 @@ func TestOrdinaryOutletsGiveOneKey(t *testing.T) {
 		"https://example.org:8443/a":            "example.org",
 		"https://user:pw@www.nature.com/a":      "nature.com",
 		"http://en.kremlin.ru/events":           "kremlin.ru",
-		"https://tumblr.com/post":               "tumblr.com", // an unlisted platform: the pinned gap
-		"https://someone.tumblr.com/post/1":     "tumblr.com",
+		"https://mastodon.example.org/about":    "example.org", // an unlisted platform host that is no suffix: the pinned gap
 		"https://mastodon.social/@a":            "mastodon.social",
 		"https://www.theguardian.com/world/rss": "theguardian.com",
 	} {
@@ -197,5 +211,104 @@ func TestPublisherKeyIsStricterThanOf(t *testing.T) {
 		if key, _ := PublisherKey(raw); key != "" {
 			t.Errorf("PublisherKey(%s) = %q, want no key", raw, key)
 		}
+	}
+}
+
+func TestMalformedAndIPLikeHostsHaveNoKey(t *testing.T) {
+	for _, raw := range []string{
+		"https://a..com/x", "https://.com/x", "https://example.com../x", "https://..example.com/x",
+		"http://127.1/a", "http://www.127.0.0.1/a", "http://www.10.1.2.3/", "http://www.20.1.2.3/",
+		"http://0x7f.0x1/a", "http://1.2.3/a", "http://www.1/a", "https://www./a", "https://www..com/a",
+		"https://example.123/a", "https://www.com/a", "https://www.localhost/a", "http://www.[::1]/a",
+	} {
+		key, kind, reason := resolvePublisher(raw)
+		if key != "" || kind != "" || reason != ReasonBadAddress {
+			t.Errorf("%s: key %q kind %q reason %q, want no key and bad_address", raw, key, kind, reason)
+		}
+	}
+	// A real host that merely begins with digits or www is still a host.
+	for raw, want := range map[string]string{
+		"https://www.1password.com/a": "1password.com", "https://3m.com/a": "3m.com", "https://www.wwwexample.com/": "wwwexample.com",
+	} {
+		if key, _ := PublisherKey(raw); key != want {
+			t.Errorf("%s: key %q, want %q", raw, key, want)
+		}
+	}
+}
+
+func TestAPublicSuffixHostIsNoPublisher(t *testing.T) {
+	for _, raw := range []string{
+		"https://www.co.uk/a", "https://co.uk/a", "https://www.gov.uk/a", "https://gov.uk/a", "https://com.au/a", "https://www.org.uk/x",
+	} {
+		key, kind, reason := resolvePublisher(raw)
+		if key != "" || kind != "" || reason != ReasonBadAddress {
+			t.Errorf("%s: key %q kind %q reason %q, want no key and bad_address (a registry, not a publisher)", raw, key, kind, reason)
+		}
+	}
+	// A private suffix named as a host is a hosting platform.
+	for _, raw := range []string{"https://pages.dev/a", "https://www.netlify.app/", "https://vercel.app/"} {
+		key, _, reason := resolvePublisher(raw)
+		if key != "" || reason != ReasonPlatformHost {
+			t.Errorf("%s: key %q reason %q, want no key and platform_host", raw, key, reason)
+		}
+	}
+	// A host under a public suffix is a publisher: gov.uk departments have
+	// their own registrable domain.
+	if key, _ := PublisherKey("https://www.example.gov.uk/a"); key != "example.gov.uk" {
+		t.Errorf("www.example.gov.uk: key %q", key)
+	}
+}
+
+func TestHostingHostsAreNotPublishers(t *testing.T) {
+	for _, raw := range []string{
+		"https://mysite.netlify.app/", "https://a.b.netlify.app/", "https://mysite.vercel.app/", "https://mysite.pages.dev/",
+		"https://bucket.s3.amazonaws.com/x", "https://s3.amazonaws.com/bucket/x", "https://x.s3.us-east-1.amazonaws.com/y",
+		"https://someone.tumblr.com/post/1", "https://tumblr.com/post", "https://raw.githubusercontent.com/a/b/main/x",
+		"https://myapp.herokuapp.com/", "https://a.github.io/", "https://a.blogspot.com/2020/01/x.html",
+	} {
+		key, kind, reason := resolvePublisher(raw)
+		if key != "" || kind != "" || reason != ReasonPlatformHost {
+			t.Errorf("%s: key %q kind %q reason %q, want no key and platform_host", raw, key, kind, reason)
+		}
+	}
+}
+
+func TestProxyUnwrapIsBoundedAndMatchesLabelBoundaries(t *testing.T) {
+	nest := func(n int) string {
+		raw := "https://www.bbc.com/news/x"
+		for i := 0; i < n; i++ {
+			raw = "https://r.jina.ai/" + raw
+		}
+		return raw
+	}
+	if key, _, reason := resolvePublisher(nest(4)); key != "bbc.com" || reason != "" {
+		t.Errorf("4 layers: key %q reason %q, want bbc.com", key, reason)
+	}
+	for _, n := range []int{5, 6, 200} {
+		if key, _, reason := resolvePublisher(nest(n)); key != "" || reason != ReasonProxyUnresolved {
+			t.Errorf("%d layers: key %q reason %q, want proxy_unresolved", n, key, reason)
+		}
+	}
+	mixed := "https://web.archive.org/web/2024/https://r.jina.ai/https://web.archive.org/web/2023/https://www.bbc.com/x"
+	if key, _, reason := resolvePublisher(mixed); key != "bbc.com" || reason != "" {
+		t.Errorf("mixed layers: key %q reason %q", key, reason)
+	}
+	for _, raw := range []string{
+		"https://foo.r.jina.ai/https://www.bbc.com/x", "https://x.web.archive.org/web/2024/https://www.bbc.com/x",
+		"https://www.r.jina.ai/https://www.bbc.com/x",
+	} {
+		key, _, reason := resolvePublisher(raw)
+		if key != "bbc.com" || reason != "" {
+			t.Errorf("%s: key %q reason %q, want the inner publisher bbc.com, never jina.ai or archive.org", raw, key, reason)
+		}
+	}
+	for _, raw := range []string{"https://foo.r.jina.ai/", "https://x.web.archive.org/", "https://foo.r.jina.ai/ftp://a.example/b"} {
+		if key, _, reason := resolvePublisher(raw); key != "" || reason != ReasonProxyUnresolved {
+			t.Errorf("%s: key %q reason %q, want proxy_unresolved", raw, key, reason)
+		}
+	}
+	// A look-alike is not a proxy.
+	if key, _ := PublisherKey("https://notr.jina.ai.example.com/a"); key != "example.com" {
+		t.Errorf("look-alike: key %q", key)
 	}
 }

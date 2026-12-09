@@ -35,6 +35,11 @@ import (
 //     from filter (deletes another object's edges), or the chunking is off by
 //     one at 500 (the 501st id is skipped or the call fails): 501 ids.
 //     TestDeleteEdgesFromRemovesOnlyTheNamedKindsFromTheNamedIdsAcrossAChunk.
+//  P8 DeleteEdgesFrom deletes an edge leaving another owner's object, or
+//     accepts a malformed id or an empty owner, or deletes part of a call that
+//     it then refuses (og_edges has no owner column: the owner is the one
+//     embedded in the from id, checked for every id before any delete).
+//     TestDeleteEdgesFromRefusesAnotherOwnersIdAndDeletesNothing.
 //  P7 DeleteEdgesFrom with no kinds deletes everything or errors late; with no
 //     ids deletes anything. TestDeleteEdgesFromRefusesNoKindsAndIgnoresNoIds.
 
@@ -210,7 +215,7 @@ func TestDeleteEdgesFromRemovesOnlyTheNamedKindsFromTheNamedIdsAcrossAChunk(t *t
 			t.Fatal(err)
 		}
 	}
-	got, err := og.DeleteEdgesFrom(ctx, froms, []objectgraph.EdgeKind{"relayed_by", "published_by"})
+	got, err := og.DeleteEdgesFrom(ctx, "owner-1", froms, []objectgraph.EdgeKind{"relayed_by", "published_by"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +232,7 @@ func TestDeleteEdgesFromRemovesOnlyTheNamedKindsFromTheNamedIdsAcrossAChunk(t *t
 		t.Errorf("an id not named lost edges: %d left, want 2", len(left))
 	}
 	// A second call finds nothing.
-	if again, err := og.DeleteEdgesFrom(ctx, froms, []objectgraph.EdgeKind{"relayed_by", "published_by"}); err != nil || again != 0 {
+	if again, err := og.DeleteEdgesFrom(ctx, "owner-1", froms, []objectgraph.EdgeKind{"relayed_by", "published_by"}); err != nil || again != 0 {
 		t.Errorf("repeat = %d, %v; want 0, nil", again, err)
 	}
 }
@@ -239,13 +244,53 @@ func TestDeleteEdgesFromRefusesNoKindsAndIgnoresNoIds(t *testing.T) {
 	if err := svc.PutEdgeUnchecked(ctx, from, from, "relayed_by", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := og.DeleteEdgesFrom(ctx, []string{from}, nil); err == nil {
+	if _, err := og.DeleteEdgesFrom(ctx, "owner-1", []string{from}, nil); err == nil {
 		t.Error("no kinds: no refusal")
 	}
-	if n, err := og.DeleteEdgesFrom(ctx, nil, []objectgraph.EdgeKind{"relayed_by"}); err != nil || n != 0 {
+	if n, err := og.DeleteEdgesFrom(ctx, "owner-1", nil, []objectgraph.EdgeKind{"relayed_by"}); err != nil || n != 0 {
 		t.Errorf("no ids = %d, %v; want 0, nil", n, err)
 	}
 	if left := edgesOf(t, og, from); len(left) != 1 {
 		t.Errorf("%d edges left, want 1", len(left))
+	}
+}
+
+func TestDeleteEdgesFromRefusesAnotherOwnersIdAndDeletesNothing(t *testing.T) {
+	svc, og := newUncheckedService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	node := canonicalForTest(t, "choir.attribution_node", "owner-1", "publisher:example.com")
+	mine := canonicalForTest(t, objectgraph.WebCaptureObjectKind, "owner-1", "mine")
+	theirs := canonicalForTest(t, objectgraph.WebCaptureObjectKind, "owner-2", "theirs")
+	for _, from := range []string{mine, theirs} {
+		if err := svc.PutEdgeUnchecked(ctx, from, node, "published_by", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kinds := []objectgraph.EdgeKind{"published_by"}
+	// One id of another owner among the listed: the whole call is refused and
+	// nothing is deleted, not even the owner's own listed edge.
+	if n, err := og.DeleteEdgesFrom(ctx, "owner-1", []string{mine, theirs}, kinds); err == nil || n != 0 {
+		t.Fatalf("mixed owners = %d, %v; want a refusal and 0", n, err)
+	}
+	for _, from := range []string{mine, theirs} {
+		if got := edgesOf(t, og, from); len(got) != 1 {
+			t.Errorf("%s keeps %d edges, want 1 after a refused call", from, len(got))
+		}
+	}
+	for name, c := range map[string]struct {
+		owner string
+		ids   []string
+	}{"empty owner": {"", []string{mine}}, "malformed id": {"owner-1", []string{"not-an-id"}}, "empty id": {"owner-1", []string{""}}} {
+		if _, err := og.DeleteEdgesFrom(ctx, c.owner, c.ids, kinds); err == nil {
+			t.Errorf("%s: no refusal", name)
+		}
+	}
+	// The owner's own id deletes its own edge and not the other owner's.
+	if n, err := og.DeleteEdgesFrom(ctx, "owner-1", []string{mine}, kinds); err != nil || n != 1 {
+		t.Fatalf("own id = %d, %v; want 1", n, err)
+	}
+	if got := edgesOf(t, og, theirs); len(got) != 1 {
+		t.Errorf("the other owner's edge was deleted")
 	}
 }
