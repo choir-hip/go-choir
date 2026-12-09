@@ -33,7 +33,7 @@ import (
 // itself: placementRefusal asks the host build route one cheap question (the
 // status of a job that cannot exist; no model call, nothing queued) at the
 // moment work would start. The relay answers 403 service_restricted while the
-// route is closed; a real answer from a host build service (a 2xx, a 404 for the
+// route is closed; a real answer from a host build service (a 2xx, the host's 404 for the
 // unknown job, a 503 naming host_builder_unconfigured) means the placement now reaches the host, so the
 // record is deleted and work resumes (owner ruling R13, 2026-12-09: computers on
 // a site will self-develop, so this stopgap must clear itself when the route is
@@ -107,8 +107,11 @@ func (rt *Runtime) recordPlacementRefusal() {
 	log.Printf("selfdev: %s; no new self-development work starts until the relay's answer changes", placementRefusalSentence)
 }
 
+// hostBuildJobNotFound is the body corpusd answers for a job it does not hold.
+const hostBuildJobNotFound = "host build job not found"
+
 // hostServesBuildRoute reads the probe's answer. Only a real answer from a host
-// build service lifts the refusal: a 2xx, a 404 (job not found), or a 503 that
+// build service lifts the refusal: a 2xx, a 404 whose body is the host's "host build job not found", or a 503 that
 // names host_builder_unconfigured. A relay's typed refusal, any other 403, a
 // 429, any other 5xx, a timeout and a transport error say nothing about the
 // host and keep it.
@@ -119,7 +122,10 @@ func hostServesBuildRoute(status int, err error) bool {
 	case errors.Is(err, computerevent.ErrServiceRestricted):
 		return false
 	case status == http.StatusNotFound:
-		return true
+		// The host's own answer ("host build job not found",
+		// internal/platform/host_build.go), not any 404 a proxy or a replaced
+		// relay might send.
+		return strings.Contains(err.Error(), hostBuildJobNotFound)
 	case status == http.StatusServiceUnavailable:
 		return strings.Contains(err.Error(), hostbuild.ReasonHostBuilderUnconfigured)
 	}

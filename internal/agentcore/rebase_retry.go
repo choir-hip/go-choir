@@ -64,6 +64,13 @@ func (rt *Runtime) retryRebaseNotice(ctx context.Context, ownerID string) (rebas
 	if !sourceproj.HasCommit(ctx, rt.releaseRepo(), booted) {
 		return rebaseRetryResult{}, refuseRebaseRetry("rebase_retry_base_missing", "the booted base's objects are not in the guest repository yet")
 	}
+	// The same gate as the timer's: a placement the host build is closed to
+	// cannot build the rebase, so the owner's retry sends no notice either.
+	if rt.rebaseNeedsHostBuild(ctx, computerID, operationID) {
+		if msg, refused := rt.placementRefusal(ctx); refused {
+			return rebaseRetryResult{}, refuseRebaseRetry("rebase_retry_placement_refused", "%s", msg)
+		}
+	}
 	addr, err := rt.rebaseTexture(ctx, ownerID, computerID, operationID)
 	if err != nil {
 		return rebaseRetryResult{}, fmt.Errorf("rebase Texture: %w", err)

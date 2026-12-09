@@ -233,7 +233,13 @@ func TestOnlyARealHostAnswerLiftsThePlacementRefusal(t *testing.T) {
 		lifts  bool
 	}{
 		{"2xx", http.StatusOK, nil, true},
-		{"404 job not found", http.StatusNotFound, errors.New("computer event client: corpusd returned 404: host build job not found"), true},
+		{"404 host build job not found", http.StatusNotFound, errors.New("computer event client: corpusd returned 404: host build job not found"), true},
+		{"404 from a proxy or a replaced relay", http.StatusNotFound, errors.New("computer event client: corpusd returned 404: page not found"), false},
+		{"relay site_not_active", http.StatusForbidden, errors.New("computer event client: corpusd returned 403: site node-a is not active (state \"frozen\")"), false},
+		{"relay site_key_mismatch", http.StatusForbidden, errors.New("computer event client: corpusd returned 403: the signing key is not the site's enrolled key"), false},
+		{"relay registry_unavailable", http.StatusServiceUnavailable, errors.New("computer event client: corpusd returned 503: the site registry could not be read; refusing"), false},
+		{"relay relay_unsigned", http.StatusUnauthorized, errors.New("computer event client: corpusd returned 401: the relayed call is not signed by a site"), false},
+		{"200 whose body does not decode", http.StatusOK, errors.New("computer event client: decode response: unexpected EOF"), false},
 		{"503 host_builder_unconfigured", http.StatusServiceUnavailable, errors.New("computer event client: corpusd returned 503: host_builder_unconfigured: this host has no build service configured"), true},
 		{"503 from the relay or a proxy", http.StatusServiceUnavailable, errors.New("computer event client: corpusd returned 503: relay_busy"), false},
 		{"502", http.StatusBadGateway, errors.New("computer event client: corpusd returned 502: Bad Gateway"), false},
@@ -263,7 +269,7 @@ func TestAdvertisingAProposalNeverProbesOrDeletes(t *testing.T) {
 	f, builder := placementFixture(t)
 	ctx := context.Background()
 	f.rt.recordPlacementRefusal()
-	builder.custom.Store(&customAnswer{status: http.StatusNotFound, err: errors.New("404 job not found")}) // the relay now serves the route
+	builder.custom.Store(&customAnswer{status: http.StatusNotFound, err: errors.New("computer event client: corpusd returned 404: host build job not found")}) // the relay now serves the route
 	before := builder.statuses.Load()
 	if f.rt.selfDevelopmentProposalAdvertised(ctx) {
 		t.Fatal("a recorded refusal was advertised as a possible proposal")
@@ -331,5 +337,36 @@ func TestPlacementRefusalClearsItselfWhenTheRelayServesTheRoute(t *testing.T) {
 	}
 	if err := f.rt.selfDevelopmentProposalAuthorized(ctx); err != nil {
 		t.Fatalf("a new candidate is still refused: %v", err)
+	}
+}
+
+// The owner's rebase retry mints a notice too, so it takes the same gate: with
+// a standing record it refuses with a typed code and the sentence, mints
+// nothing, and a changed answer lifts it.
+func TestRebaseRetryIsGatedByThePlacementRefusal(t *testing.T) {
+	f := newRebaseFixture(t)
+	f.exhaust(t) // three automatic notices on the tape
+	if f.rt.selfdevUpdaterRoot == "" {
+		f.rt.selfdevUpdaterRoot = t.TempDir()
+	}
+	builder := &answeringBuilder{}
+	f.rt.selfdevHostBuilder = builder
+	builder.restricted.Store(true)
+	f.rt.recordPlacementRefusal()
+	before := f.noticeCount(t)
+	_, err := f.retry(t)
+	var refusal *rebaseRetryRefusal
+	if !errors.As(err, &refusal) || refusal.Code != "rebase_retry_placement_refused" || !strings.Contains(refusal.Reason, wantPlacementSentence) {
+		t.Fatalf("retry under a standing record: %v", err)
+	}
+	if f.noticeCount(t) != before {
+		t.Fatal("a refused retry minted a notice")
+	}
+	// The relay's answer changes: the probe clears the record and the retry goes on.
+	builder.restricted.Store(false)
+	builder.custom.Store(&customAnswer{status: http.StatusNotFound, err: errors.New("computer event client: corpusd returned 404: host build job not found")})
+	res, err := f.retry(t)
+	if err != nil || res.Attempt != 4 || f.rt.placementRefusalRecorded() {
+		t.Fatalf("retry after the answer changed: %+v %v (recorded %v)", res, err, f.rt.placementRefusalRecorded())
 	}
 }
