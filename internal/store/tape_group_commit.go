@@ -139,7 +139,7 @@ func groupableOps(ops []computerevent.ProjectionOp) bool {
 	}
 	for _, op := range ops {
 		switch op.Kind {
-		case computerevent.ProjectionOpObject, computerevent.ProjectionOpObjectEdge, computerevent.ProjectionOpRunMemoryEntry:
+		case computerevent.ProjectionOpObject, computerevent.ProjectionOpObjectEdge, computerevent.ProjectionOpRunMemoryEntry, computerevent.ProjectionOpRunMemoryEntries:
 		default:
 			return false
 		}

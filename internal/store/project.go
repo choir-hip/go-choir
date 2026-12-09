@@ -89,6 +89,8 @@ func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, p
 		return projectObjectEdge(ctx, tx, op.Body)
 	case computerevent.ProjectionOpRunMemoryEntry:
 		return projectRunMemoryEntry(ctx, tx, op.Body)
+	case computerevent.ProjectionOpRunMemoryEntries:
+		return projectRunMemoryEntries(ctx, tx, op.Body)
 	case computerevent.ProjectionOpSelfDevelopmentStartIntent:
 		return projectSelfDevelopmentStartIntent(ctx, tx, op.Body)
 	case computerevent.ProjectionOpSelfDevelopmentOperation:
@@ -305,11 +307,30 @@ func projectObjectEdge(ctx context.Context, tx *sql.Tx, body json.RawMessage) er
 	return nil
 }
 
+// projectRunMemoryEntries projects the entries of one batched op in order,
+// each exactly as a single-entry op would be.
+func projectRunMemoryEntries(ctx context.Context, tx *sql.Tx, body json.RawMessage) error {
+	p, err := computerevent.DecodeRunMemoryEntries(body)
+	if err != nil {
+		return err
+	}
+	for _, entry := range p.Entries {
+		if err := projectRunMemoryEntryRow(ctx, tx, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func projectRunMemoryEntry(ctx context.Context, tx *sql.Tx, body json.RawMessage) error {
 	var entry computerevent.RunMemoryEntryProjection
 	if err := json.Unmarshal(body, &entry); err != nil {
 		return fmt.Errorf("decode run memory entry: %w", err)
 	}
+	return projectRunMemoryEntryRow(ctx, tx, entry)
+}
+
+func projectRunMemoryEntryRow(ctx context.Context, tx *sql.Tx, entry computerevent.RunMemoryEntryProjection) error {
 	if strings.TrimSpace(entry.EntryID) == "" || strings.TrimSpace(entry.RunID) == "" || entry.Seq <= 0 || strings.TrimSpace(entry.Kind) == "" {
 		return fmt.Errorf("run memory entry identity is required")
 	}

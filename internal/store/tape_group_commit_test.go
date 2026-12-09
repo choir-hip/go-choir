@@ -267,7 +267,7 @@ func TestGroupCommitUnknownOutcomeIsNotRetried(t *testing.T) {
 // F4: only unconditional upserts group; every guarded or unknown kind goes
 // direct.
 func TestGroupCommitOnlyUnconditionalOpsGroup(t *testing.T) {
-	yes := []string{computerevent.ProjectionOpObject, computerevent.ProjectionOpObjectEdge, computerevent.ProjectionOpRunMemoryEntry}
+	yes := []string{computerevent.ProjectionOpObject, computerevent.ProjectionOpObjectEdge, computerevent.ProjectionOpRunMemoryEntry, computerevent.ProjectionOpRunMemoryEntries}
 	no := []string{
 		computerevent.ProjectionOpDesktopState, computerevent.ProjectionOpSelfDevelopmentStartIntent,
 		computerevent.ProjectionOpSelfDevelopmentOperation, computerevent.ProjectionOpTextureAgentMutation,

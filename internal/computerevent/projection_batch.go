@@ -30,10 +30,18 @@ const (
 	// Nothing writes this version yet; the reader ships first.
 	ProjectionBatchV3 = 3
 
-	ProjectionOpDesktopState               = "desktop_state_recorded"
-	ProjectionOpObject                     = "object_recorded"
-	ProjectionOpObjectEdge                 = "object_edge_recorded"
-	ProjectionOpRunMemoryEntry             = "run_memory_entry_recorded"
+	ProjectionOpDesktopState   = "desktop_state_recorded"
+	ProjectionOpObject         = "object_recorded"
+	ProjectionOpObjectEdge     = "object_edge_recorded"
+	ProjectionOpRunMemoryEntry = "run_memory_entry_recorded"
+	// ProjectionOpRunMemoryEntries is several entries of one run in one op: a
+	// turn's messages written together (K7 W1, run memory written once a
+	// turn). Its body is a RunMemoryEntriesProjection; every entry projects
+	// exactly as a ProjectionOpRunMemoryEntry op would. A binary that predates
+	// it refuses the batch at Validate (unknown kind), which is the fence: it
+	// cannot replay a tape that holds the form. Tapes written before it hold
+	// only the single-entry kind, which every binary still reads.
+	ProjectionOpRunMemoryEntries           = "run_memory_entries_recorded"
 	ProjectionOpSelfDevelopmentStartIntent = "self_development_start_intent_recorded"
 	ProjectionOpSelfDevelopmentOperation   = "self_development_operation_recorded"
 	ProjectionOpTextureAgentMutation       = "texture_agent_mutation_recorded"
@@ -70,6 +78,7 @@ var projectionOpKinds = map[string]struct{}{
 	ProjectionOpObject:                     {},
 	ProjectionOpObjectEdge:                 {},
 	ProjectionOpRunMemoryEntry:             {},
+	ProjectionOpRunMemoryEntries:           {},
 	ProjectionOpSelfDevelopmentStartIntent: {},
 	ProjectionOpSelfDevelopmentOperation:   {},
 	ProjectionOpTextureAgentMutation:       {},
@@ -85,7 +94,7 @@ var projectionOpKinds = map[string]struct{}{
 
 func isProjectionV2OnlyKind(kind string) bool {
 	switch kind {
-	case ProjectionOpRunMemoryEntry, ProjectionOpSelfDevelopmentStartIntent, ProjectionOpSelfDevelopmentOperation, ProjectionOpTextureAgentMutation, ProjectionOpTextureDocumentAlias, ProjectionOpTextureDocumentAliasDelete,
+	case ProjectionOpRunMemoryEntry, ProjectionOpRunMemoryEntries, ProjectionOpSelfDevelopmentStartIntent, ProjectionOpSelfDevelopmentOperation, ProjectionOpTextureAgentMutation, ProjectionOpTextureDocumentAlias, ProjectionOpTextureDocumentAliasDelete,
 		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire:
 		return true
 	default:
@@ -122,6 +131,33 @@ type RunMemoryEntryProjection struct {
 	Model            string `json:"model"`
 	DetailsJSON      string `json:"details_json"`
 	CreatedAt        string `json:"created_at"`
+}
+
+// RunMemoryEntriesMax is the most entries one ProjectionOpRunMemoryEntries op
+// holds. The writer splits a longer list into several ops in order; a reader
+// refuses a longer one. It bounds what one op can ask a projector to do.
+const RunMemoryEntriesMax = 32
+
+// RunMemoryEntriesProjection is the body of a ProjectionOpRunMemoryEntries op:
+// the entries in write order, which is seq order for one run.
+type RunMemoryEntriesProjection struct {
+	Entries []RunMemoryEntryProjection `json:"entries"`
+}
+
+// DecodeRunMemoryEntries parses and bounds the body of a
+// ProjectionOpRunMemoryEntries op: between one and RunMemoryEntriesMax entries.
+func DecodeRunMemoryEntries(body json.RawMessage) (RunMemoryEntriesProjection, error) {
+	var p RunMemoryEntriesProjection
+	if err := json.Unmarshal(body, &p); err != nil {
+		return RunMemoryEntriesProjection{}, fmt.Errorf("decode run memory entries: %w", err)
+	}
+	if len(p.Entries) == 0 {
+		return RunMemoryEntriesProjection{}, fmt.Errorf("run memory entries op holds no entries")
+	}
+	if len(p.Entries) > RunMemoryEntriesMax {
+		return RunMemoryEntriesProjection{}, fmt.Errorf("run memory entries op holds %d entries, the most is %d", len(p.Entries), RunMemoryEntriesMax)
+	}
+	return p, nil
 }
 
 // SelfDevelopmentStartIntentProjection is the canonical row snapshot for a
@@ -407,6 +443,11 @@ func (b ProjectionBatch) Validate() error {
 		}
 		if kind == ProjectionOpObjectRetire {
 			if _, err := DecodeObjectRetire(op.Body); err != nil {
+				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+			}
+		}
+		if kind == ProjectionOpRunMemoryEntries {
+			if _, err := DecodeRunMemoryEntries(op.Body); err != nil {
 				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
 			}
 		}
