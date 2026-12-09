@@ -28,6 +28,16 @@ reading it changed that:
 The first version's agent-as-a-member design is kept in section 10 and
 compared.
 
+**The room layer may be adopted, not built.** The owner then asked
+"should we just use a messaging system already built like matrix?". The
+report's [appendix I](../research/chat-protocol-2026-12-09/appendix-i-build-or-adopt.md)
+recommends Matrix for rooms on one condition about post-quantum
+encryption. If that holds, sections 3 and 6 and the room flows of
+section 7 describe what the room layer must do and are our fallback,
+not what we write; sections 4, 5, 8, 9, 10 and 11 stand either way,
+with an embed as a Matrix message carrying a link and an edit
+announcing a new version.
+
 Working words, none of them a product name: a **room** is a conversation
 between people (a direct message is a room of two). An **agent thread** is
 one person's private conversation with their own agent. An **artifact** is
