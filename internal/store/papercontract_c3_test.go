@@ -381,3 +381,28 @@ func TestPaperContractC3OpeningIDs(t *testing.T) {
 		t.Fatal("derived route ids are not pure in the doc id")
 	}
 }
+
+// ST1 flip: the new records ride notices with a body kind (D1), not new
+// subtypes. A well-formed reparent, retire or delivery notice is admitted; the
+// same body with a broken shape is refused; a body with no kind is a plain
+// notice, as before.
+func TestPaperContractC3NewKindsRideNotices(t *testing.T) {
+	s := openTestStore(t)
+	for id, body := range map[string]string{
+		"c3-k-reparent": c3JSON(t, map[string]any{"kind": "reparent", "from": "offbeat:beat:world", "to": "beat:world.tech-ai"}),
+		"c3-k-retire":   c3JSON(t, map[string]any{"kind": "retire", "why": "quiet"}),
+		"c3-k-delivery": c3JSON(t, map[string]any{"kind": "delivery", "reason": "match", "wake": true, "items": []any{map[string]any{"collision_id": "c1", "capture_id": "cap-1"}}}),
+		"c3-k-plain":    c3JSON(t, types.Delivery{Reason: "match", Wake: true, Items: []types.DeliveryItem{{CollisionID: "c1", CaptureID: "cap-1"}}}),
+	} {
+		rec := inboxRecord(id, "beat:world", "texture:s1")
+		rec.Kind = types.CommitmentKindDirective
+		rec.Directive = &types.CommitmentDirective{Subtype: types.CommitmentDirectiveNotice, Body: body}
+		mustCommitInbox(t, s, id, nil, rec)
+	}
+	bad := inboxRecord("c3-k-bad", "beat:world", "texture:s1")
+	bad.Kind = types.CommitmentKindDirective
+	bad.Directive = &types.CommitmentDirective{Subtype: types.CommitmentDirectiveNotice, Body: c3JSON(t, map[string]any{"kind": "reparent", "from": "beat:a", "to": "beat:a"})}
+	if msg := c3Refusal(t, s, "c3-k-bad", bad); !strings.Contains(msg, "distinct") {
+		t.Fatalf("bad reparent refusal = %q", msg)
+	}
+}

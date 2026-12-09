@@ -168,6 +168,12 @@ func validateInboxRecordShape(rec types.CommitmentRecord) error {
 		if (rec.Directive.Subtype.IsNotice() || rec.Directive.Subtype == types.CommitmentDirectiveFeed || rec.Directive.Subtype == types.CommitmentDirectiveDecline) && strings.TrimSpace(rec.Directive.Body) == "" {
 			return inboxRefused("%s record %s requires a body", rec.Directive.Subtype, rec.RecordID)
 		}
+		// A notice whose body is a typed JSON object with a "kind"
+		// of one of the nine paper kinds is checked by that kind's shape
+		// (ST1). Every other notice body passes untouched, as before.
+		if err := types.ValidateNoticeBody(rec); err != nil {
+			return inboxRefused("%v", err)
+		}
 	default:
 		return inboxRefused("record %s kind %q is not a mintable act", rec.RecordID, rec.Kind)
 	}

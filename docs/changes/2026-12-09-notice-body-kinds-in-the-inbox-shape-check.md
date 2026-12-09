@@ -1,0 +1,10 @@
+---
+date: 2026-12-09
+title: notice body kinds checked in the inbox shape check (paper redesign ST1)
+class: orange
+---
+What: `validateInboxRecordShape` now checks a notice whose `Directive.Body` is a JSON object with a string `kind` of delivery, rollup, reparent, retire, trust, lesson, order, graphed or retract, by that kind's shape (`types.ValidateNoticeBody`, `internal/types/notice_body.go`): unknown keys, enums, sums, duplicates and required fields are refused with a named reason. A retract must sit in `ledger:<sender>` (X3, author-only); whether the lesson exists and is the author's own is the planner's check, later. A notice with no `kind`, a body that is not a JSON object, or a kind outside the nine is untouched and behaves exactly as before; a typed notice wakes as a plain notice does (the wake rules are ST3). Nothing writes the kinds yet. Choices: the kind is read from any position in the object, not only first (Go maps and many encoders sort keys); the ledger-sender rule for lesson, trust and order is ST7's and is not applied here; a retire states `why`, a delivery names at least one item, an order may be empty with no cap on its length. S1 (cell verbs and kernel exports per kind) is not built here: each kind's verb ships with the station that writes it (ST7 for lesson, trust, retract and order; ST8 for delivery, reparent and retire; ST10/ST11 for rollup and graphed). The desk protocol surface did not move, so the version stays 20.2.0.
+Why: dormant substrate for the paper redesign (SPINE.v3 13.5 D1, X3), so later stations can write typed notices that are validated at admission and old binaries keep as plain notices.
+Proof: not proved. Local: new store and types tests failed with the check removed (24 expected refusals missing) and pass with it; the contract tests C3, C6, ST7_02, ST7_03 and ST8_07 are flipped. Deployed proof not run.
+Replaced: nothing; notice bodies were opaque.
+Undo: revert the commit. Old binaries keep typed notices as plain notices; no data is written today.

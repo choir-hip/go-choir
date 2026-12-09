@@ -91,6 +91,8 @@ func st7Collision(id, captureID string, dist map[string]float64) types.Commitmen
 
 var st7Good = map[string]float64{"adds": 0.5, "repeats": 0.3, "conflicts": 0.2}
 
+var st7Lesson = map[string]any{"kind": "lesson", "text": "t", "about_kind": "read", "effect": map[string]float64{"better": 0.5, "same": 0.3, "worse": 0.2}}
+
 func st7Notice(id, from, to string, body any) types.CommitmentRecord {
 	rec := inboxRecord(id, from, to)
 	rec.Kind = types.CommitmentKindDirective
@@ -220,20 +222,20 @@ func TestPaperPathST7_02_foreign_sender_into_ledger(t *testing.T) {
 		t.Fatalf("foreign sender into ledger: refused today? %v", err)
 	}
 	// A foreign non-collision record is admitted the same way.
-	note := st7Notice("st7-02-note", "beat:world", st7Ledger, map[string]any{"kind": "lesson"})
+	note := st7Notice("st7-02-note", "beat:world", st7Ledger, st7Lesson)
 	if _, err := commitInbox(t, s, "st7-02-note", nil, note); err != nil {
 		t.Fatalf("foreign notice into ledger: refused today? %v", err)
 	}
 	// A foreign sender into another desk's own ledger.
-	other := st7Notice("st7-02-other", "texture:b", "ledger:texture:a", map[string]any{"kind": "trust"})
+	other := st7Notice("st7-02-other", "texture:b", "ledger:texture:a", map[string]any{"kind": "trust", "truster": "texture:b", "trustee": "capture:o", "claim_kind": "collision"})
 	if _, err := commitInbox(t, s, "st7-02-other", nil, other); err != nil {
 		t.Fatalf("texture:b into ledger:texture:a refused today? %v", err)
 	}
 	// Controls that must stay admitted: the owner of the ledger, and a system
 	// emitter (host:settle).
-	own := st7Notice("st7-02-own", "texture:a", "ledger:texture:a", map[string]any{"kind": "lesson"})
+	own := st7Notice("st7-02-own", "texture:a", "ledger:texture:a", st7Lesson)
 	mustCommitInbox(t, s, "st7-02-own", nil, own)
-	host := st7Notice("st7-02-host", "host:settle", "ledger:texture:a", map[string]any{"kind": "delivery"})
+	host := st7Notice("st7-02-host", "host:settle", "ledger:texture:a", map[string]any{"kind": "delivery", "reason": "tree", "wake": false, "items": []any{map[string]any{"doc": "d1"}}})
 	host.EmitterKind = types.CommitmentEmitterSystem
 	mustCommitInbox(t, s, "st7-02-host", nil, host)
 	// The ledger class is registered in agentcore/address_resolver.go, not in the
@@ -270,15 +272,20 @@ func TestPaperPathST7_03_graphed_in_same_command(t *testing.T) {
 	if d, found, err := s.CaptureDispositionOf(ctx, inboxTestOwner, inboxTestComputer, "cap-1"); err != nil || found {
 		t.Fatalf("graphed reached the disposition index: %+v found=%v err=%v", d, found, err)
 	}
-	// TODAY the graphed body may name a capture that is not the collision's, or
-	// come from any sender, or be malformed, and is admitted.
+	// ST1 flip: a graphed body with no capture is refused by its shape. It may
+	// still come from any sender and name a capture that is not the
+	// collision's (those are ST7's checks).
 	bad := st7Notice("st7-03-g2", "texture:other", "source:rss-a", map[string]any{"kind": "graphed", "captures": []string{}})
-	if _, err := commitInbox(t, s, "st7-03-bad", nil, bad); err != nil {
-		t.Fatalf("malformed graphed from a foreign sender refused today? %v", err)
+	if _, err := commitInbox(t, s, "st7-03-bad", nil, bad); !errors.Is(err, ErrInboxRefused) || !strings.Contains(err.Error(), "at least one capture") {
+		t.Fatalf("malformed graphed body: %v", err)
+	}
+	foreign := st7Notice("st7-03-g2b", "texture:other", "source:rss-a", map[string]any{"kind": "graphed", "captures": []string{"cap-77"}})
+	if _, err := commitInbox(t, s, "st7-03-foreign", nil, foreign); err != nil {
+		t.Fatalf("well-formed graphed from a foreign sender refused today? %v", err)
 	}
 	// A graphed notice is not a Disposition: attaching one is refused today by
 	// the shape check (inbox.go:200-208), the F2 reason the body carries none.
-	withDisp := st7Notice("st7-03-g3", st7Capture, "source:rss-a", map[string]any{"kind": "graphed"})
+	withDisp := st7Notice("st7-03-g3", st7Capture, "source:rss-a", map[string]any{"kind": "graphed", "captures": []string{"cap-9"}})
 	withDisp.Disposition = &types.CommitmentDisposition{Kind: "graphed", Captures: []string{"cap-9"}}
 	_, err = commitInbox(t, s, "st7-03-disp", nil, withDisp)
 	if !errors.Is(err, ErrInboxRefused) || !strings.Contains(err.Error(), "must be management's Feed or Decline") {

@@ -544,3 +544,19 @@ func TestPaperContractC6RecipientRules(t *testing.T) {
 		t.Fatalf("child_change cases")
 	}
 }
+
+// ST1 flip: a graphed record is a notice with body kind graphed (D1). A body
+// naming no capture is refused by its shape.
+func TestPaperContractC6GraphedKindNotice(t *testing.T) {
+	s := openTestStore(t)
+	ok := types.C6GraphedRecord("c6-gk-1", c6Owner, "rss-a", "ct-1", types.C6Graphed{Captures: []string{"cap-1"}})
+	ok.Provenance.ActingTask = ""
+	ok.Directive.Body = `{"kind":"graphed","captures":["cap-1"],"change":{"entity_keys":["entity:acme"]}}`
+	mustCommitInbox(t, s, "c6-gk-1", nil, ok)
+	empty := types.C6GraphedRecord("c6-gk-2", c6Owner, "rss-a", "ct-2", types.C6Graphed{})
+	empty.Provenance.ActingTask = ""
+	empty.Directive.Body = `{"kind":"graphed","captures":[]}`
+	if _, err := commitInbox(t, s, "c6-gk-2", nil, empty); !errors.Is(err, ErrInboxRefused) || !strings.Contains(err.Error(), "at least one capture") {
+		t.Fatalf("graphed with no capture: %v", err)
+	}
+}

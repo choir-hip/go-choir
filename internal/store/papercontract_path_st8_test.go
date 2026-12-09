@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -241,13 +242,23 @@ func TestPaperPathST8_06_RestartAndExpiredClosuresMintNoDeliveries(t *testing.T)
 // 07
 func TestPaperPathST8_07_RetireNoticeRetiresNothing(t *testing.T) {
 	s := openTestStore(t)
-	body, _ := json.Marshal(map[string]string{"kind": "retire", "reason": "done"})
+	// ST1 flip: a retire notice carries body kind retire and states why. The
+	// old body (a "reason" key) is no longer a retire shape and is refused.
+	old, _ := json.Marshal(map[string]string{"kind": "retire", "reason": "done"})
+	oldRec := inboxRecord("st8-7-old", "beat:world", "beat:world.markets")
+	oldRec.Kind = types.CommitmentKindDirective
+	oldRec.Directive = &types.CommitmentDirective{Subtype: types.CommitmentDirectiveNotice, Body: string(old)}
+	if _, err := commitInbox(t, s, "st8-7-old", nil, oldRec); !errors.Is(err, ErrInboxRefused) || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("retire body with a reason key: %v", err)
+	}
+	body, _ := json.Marshal(map[string]string{"kind": "retire", "why": "done"})
 	rec := inboxRecord("st8-7-retire", "beat:world", "beat:world.markets")
 	rec.Kind = types.CommitmentKindDirective
 	rec.Directive = &types.CommitmentDirective{Subtype: types.CommitmentDirectiveNotice, Body: string(body)}
 	if _, err := commitInbox(t, s, "st8-7", nil, rec); err != nil {
-		t.Logf("retire notice refused today: %v", err)
+		t.Fatalf("a well-formed retire notice refused: %v", err)
 	}
+	// Admitted, but its effect (og_desk_tree.open = 0) is ST8's, not ST1's.
 	if st8TableExists(t, s, "og_desk_tree") {
 		t.Fatal("og_desk_tree exists; ST8 premise changed")
 	}
