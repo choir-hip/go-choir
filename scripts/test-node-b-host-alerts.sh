@@ -117,6 +117,12 @@
 #  J13 a forged line (the gateway's own text inside a quoted upstream error, a
 #      "|" or a shell metacharacter in a name) sends a mail, shifts a field,
 #      runs anything or prints garbled text
+#  J24 a catalogue id with a tilde, a colon, a capital or a dot in it (the four ids
+#      openrouter/~recursive/flint-latest:free, openrouter/meta/muse-ember-1.1:free,
+#      synthetic/hf:thinkingmachines/Inkling-2-Mini, opencode-go/subq-savant-1.4-free)
+#      is not read from the gateway's DOWN, TRIP or UP line, or is read with another
+#      name, or is redacted or mangled in a mail, or two such models share an incident
+#      or a state file, or a DOWN then UP of one does not open and close exactly its own
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/node-b-host-alerts"
@@ -878,6 +884,51 @@ expect "J22 an alert and one reminder a day for 72 hours" 4 "$(sent)"; expect "J
 # a DOWN and its UP in one read are then a recovery inside one sweep gap
 w="$(grep -o 'ALERT_PAYMENT_WINDOW:-[0-9]*min' "$SCRIPT" | head -n 1 | grep -o '[0-9]*')"
 [ -n "$w" ] && [ "$w" -lt 15 ] && ok || bad "J23 the gateway window is [$w] minutes, not under 15"
+
+# J24 the four ids of the catalogue that carry a tilde, a colon, a capital or a dot; each opens and
+# closes exactly its own down and trip incident, under every awk there is
+IDS="openrouter|~recursive/flint-latest:free openrouter|meta/muse-ember-1.1:free synthetic|hf:thinkingmachines/Inkling-2-Mini opencode-go|subq-savant-1.4-free"
+mline() { gl "$1" | sed -e "s#provider=devin model=swe-2-flash#provider=$2 model=$3#"; } # a golden line for another model
+shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
+awks="system"; command -v gawk >/dev/null 2>&1 && awks="system gawk"
+for A in $awks; do
+  rm -f "$root/bin/awk"; [ "$A" = gawk ] && { printf '#!/bin/sh\nexec gawk "$@"\n' >"$root/bin/awk"; chmod +x "$root/bin/awk"; }
+  reset
+  for id in $IDS; do
+    p="${id%%|*}"; m="${id#*|}"; k="$p/$m"
+    { gw "$(mline 2 "$p" "$m")"; gw "$(mline 3 "$p" "$m")"; } >>"$root/gateway-journal"
+  done
+  run $NOW; expect "J24 [$A] rc" 0 $rc
+  expect "J24 [$A] eight incidents (a down and a trip for each of four ids), eight mails" 8 "$(sent)"; expect "J24 [$A] eight states" 8 "$(states)"
+  n=0
+  for id in $IDS; do
+    p="${id%%|*}"; m="${id#*|}"; k="$p/$m"
+    for kind in down trip; do
+      [ -f "$root/state/$(shaof "supply:$kind:$k").state" ] && ok || bad "J24 [$A] no state file named for supply:$kind:$k"
+    done
+    all=""; for i in 1 2 3 4 5 6 7 8; do case "$(subj $i)" in *"$k "*|*"$k") all="$all$i " ;; esac; done
+    cnt=$(printf '%s' "$all" | wc -w | tr -d ' '); expect "J24 [$A] $k: two mails name exactly it in the subject" 2 "$cnt"
+    for i in $all; do
+      case "$(body $i)" in *"$k"*) ok ;; *) bad "J24 [$A] body $i lacks [$k]: $(body $i)" ;; esac
+      case "$(subj $i)$(body $i)" in *"[redacted]"*) bad "J24 [$A] $k mangled by redaction: $(subj $i) $(body $i)" ;; *) ok ;; esac
+    done
+  done
+  # one UP closes only its own incidents
+  p="${IDS%% *}"; p="${p%%|*}"; m="${IDS%% *}"; m="${m#*|}"
+  gw "$(mline 5 "$p" "$m")" >"$root/gateway-journal"; run $((NOW + 300))
+  expect "J24 [$A] one UP: two recovered mails" 10 "$(sent)"; expect "J24 [$A] one UP: six states left" 6 "$(states)"
+  case "$(subj 9)$(subj 10)" in *"recovered: "*"$p/$m"*"recovered: "*"$p/$m"*) ok ;; *) bad "J24 [$A] recovered subjects: $(subj 9) | $(subj 10)" ;; esac
+  for id in ${IDS#* }; do
+    p="${id%%|*}"; m="${id#*|}"
+    gw "$(mline 5 "$p" "$m")" >"$root/gateway-journal"; run $((NOW + 600))
+  done
+  expect "J24 [$A] every UP closes its own: all mails" 16 "$(sent)"; expect "J24 [$A] nothing open" 0 "$(states)"
+  # two models that differ only in case, or in : against /, are two incidents and two state files
+  reset
+  { gw "$(mline 2 synthetic hf:thinkingmachines/Inkling-2-Mini)"; gw "$(mline 2 synthetic hf:thinkingmachines/inkling-2-mini)"; gw "$(mline 2 synthetic hf/thinkingmachines/Inkling-2-Mini)"; } >"$root/gateway-journal"
+  run $NOW; expect "J24 [$A] case and : / spellings are three incidents" 3 "$(states)"; expect "J24 [$A] three mails" 3 "$(sent)"
+done
+rm -f "$root/bin/awk"
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
