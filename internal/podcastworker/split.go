@@ -42,8 +42,6 @@ import (
 const (
 	// wavSampleRate is the rate the decode side converts to (ffmpeg -ar 16000).
 	wavSampleRate = 16000
-	// tsttMaxSeconds is tstt's real limit: n_samples > TSTT_MAX_SAMPLES fails.
-	tsttMaxSeconds = 3600
 	// MaxPieceSeconds is the longest audio one tstt call is given, overlap
 	// included: half of tstt's limit, for memory (see above), not for the limit.
 	MaxPieceSeconds = 1800.0
