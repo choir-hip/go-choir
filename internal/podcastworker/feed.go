@@ -1,5 +1,5 @@
 // Package podcastworker is the operator's podcast worker: it polls feeds,
-// transcribes episodes with parakeet.cpp and posts timed transcripts to the
+// transcribes episodes with tstt and posts timed transcripts to the
 // platform (docs/design/podcast-clips-2026-11-15.md section 3). It holds the
 // logic; cmd/podcast-worker is its command line.
 package podcastworker

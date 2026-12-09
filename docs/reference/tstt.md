@@ -77,7 +77,7 @@ So the decode side never gives tstt more than 30 minutes (`MaxPieceSeconds`):
 1. The 16 kHz WAV is read once, in blocks, into 20 ms frame energies.
 2. For each cut, the quietest 300 ms window (lowest sum of 15 frames; the first on
    a tie) between 25 and about 29.84 minutes (`cutTo`, 1790 s) after the piece's own start is chosen, and the
-   cut is its middle.
+   cut is about 140 ms into that window (`best + quietFrames/2`); when the quiet run is shorter than the window the cut can fall just outside it, which the overlap and the midpoint ownership cover.
 3. Each piece is the audio between its cuts plus one second of overlap past each
    cut, written as its own WAV in the job's work directory, and run by its own tstt
    call, one after the other, on one thread.
@@ -129,7 +129,7 @@ VM is 4 vCPU and 3072 MiB (`nix/choir-site.nix`), up from 2 vCPU and 2048 MiB, w
 `jobs = 3`: three CPU-bound threads leave one vCPU for ffmpeg, the feeds process and
 the system. The decode unit's `MemoryHigh` is `300 + 450 * jobs` MiB (1650 MiB) and
 `MemoryMax` is 350 MiB more (2000 MiB); the feeds unit keeps 800M and 1G. The sum of
-the highs is 2450 MiB (2.39 GiB) of 3072 MiB, and the sum of the two units' `MemoryMax` is 3000 MiB, which leaves 72 MiB for the guest's own processes and takes no account of the page cache of three 346 MB WAV writes charged to the decode unit's cgroup. The `jobs` option allows more than 3, but the formula gives 3900 and 4250 MiB for 8, over the 3072 MiB VM: only 3 is sized. 3072 MiB charges 3136 MiB against the site's 4096 MiB
+the highs is 2450 MiB (2.39 GiB) of 3072 MiB, and the sum of the two units' `MemoryMax` is 3024 MiB (2000M plus 1G), which leaves 48 MiB for the guest's own processes and takes no account of the page cache of three 346 MB WAV writes charged to the decode unit's cgroup. The `jobs` option allows more than 3, but the formula gives 3900 and 4250 MiB for 8, over the 3072 MiB VM: only 3 is sized. 3072 MiB charges 3136 MiB against the site's 4096 MiB
 budget with the probe's 320, so it fits; 4096 MiB would not. **Not measured on the
 VM:** the figures come from the Node A benchmark and the arithmetic above.
 

@@ -14,8 +14,9 @@ import (
 )
 
 // The long-running mode (docs/design/podcast-clips-2026-11-15.md section 3.1):
-// poll the platform for episodes that need a transcript, transcribe ONE at a
-// time, post it, and sleep with a backoff when there is nothing to do.
+// poll the platform for episodes that need a transcript, transcribe up to
+// cfg.Concurrency of them at once (one thread each), post each, and sleep with a
+// backoff when there is nothing to do.
 //
 // Restarting is safe by construction: the platform's episode list is the
 // queue, and an episode leaves it only when its transcript is stored, so a
