@@ -126,16 +126,16 @@ stations:
     class: red
     review: two seats, after a design review
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: 'designed and accepted in review (2026-12-09), in steps, none landed. Step 1a: a test that only new captures are queued for events (the premise of the design; yellow), built in a lane, waiting to land. Step 1b (host: graph event objects, export and read routes, owner-scope neighbours, purge; red) needs G2a commit 1. Step 1c (the corroboration count) needs G2a commit 2, the writer. Step 2 (guest export and the owner-scope ask; red). These deliver sequential identity only: a computer opening an event after another computer has exported its own. Two computers opening one occurrence at the same time is a separate design, in review in a lane (graph event sameness, 2026-12-09), not on main. Where the station text above differs (an owner-hash id, merged_into, aliases), the reviewed design governs: ev- ids are kept, no owner-hash id, joined through the graph'
+    status: working
   - id: G2
     name: attribution as edges of the object graph
     scope: relayed_by and published_by on every new capture, written by host code in the corpus service; extraction of the original publisher from an aggregator's or a relay's item inside the capture batch's existing call; a source row says whether it is a relay; old captures are not backfilled. Key for trust learning and for the structure of the graph (owner, 2026-12-08)
     class: red
     review: two seats
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: 'split. G2a (host-computed publisher identity from the stored address, a write-once attribution object per new capture, relayed_by and published_by edges) is designed and accepted in review (2026-12-09); commit 1 (no writer) is in build in a lane, commit 2 (the writer) follows. G2b (credit lines read from text, the wire fold, corrections) is deferred until the first acceptance reading. G2a alone does not finish G2. Nothing counts toward a score until G3''s re-fetch audit exists'
+    status: working
   - id: G3
     name: dependability of sources, do-say
     scope: 'say: a capture''s report that an event happened. Do: at least N other original publishers carry it within H hours, counted in host code over the graph''s events, each origin once. A table of say, outcome and evidence captures, bi-temporal and kept; a read route with n, an interval and ''n too small'' where it is; for at least five original publishers'
@@ -180,8 +180,8 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: a02c6d61d (docs/learning-engine.md corrected, 2026-12-09)
+    status: landed
   - id: G8
     name: the radio desk's trust stroke
     scope: a lesson line whose forecasts do worse than the rest is retired by rule and one that holds is offered for promotion; the take outcome is called, so a publisher's record fills; a replayed skip re-settles; claim C120 is settled from the proof
@@ -205,8 +205,8 @@ stations:
     review: two seats
     depends_on:
       - G7
-    carrier: none yet
-    status: pending
+    carrier: 'the failure list exists: 20 forecast-carrying message paths and 12 groups that carry no number; none passes all four checks. Slice 1 landed as 227c9c6a3 (test-only package internal/messagekinds: a table of the kinds, a test that enumerates them from code, and a ratchet of pinned failures). Slices 2 onward are not started'
+    status: working
 decisions_for_the_owner:
   - id: GD1
     question: What is the paper's first 'say'?
@@ -300,8 +300,8 @@ owner_rulings:
     read_as: 'and: "indeed, we actually need to do a better job of extracting sources from sources"; when the lead filed that as a later item: "well, it actually isnt. its key for attribution and trust learning"; "and for structuring the object graph". Station G2 is first among the paper''s stations and writes edges of the Autopaper object graph, not a side table.'
 now:
   status: working
-  slice: none in motion here; G1, G2, G7, G8 and G9 have no dependency and may start in parallel lanes. The newsroom mission's prerequisites N1 to N3 are in motion in their own lanes
-  source_ref: origin/main f5621382c
+  slice: 'G7 landed (a02c6d61d) and G10 slice 1 landed (227c9c6a3). In lanes, none landed: G2a commit 1 (in build), G1 step 1a (built, waiting to land). Landing order: G2a commit 1, then G2a commit 2 (the writer), then G1 step 1c; G1 step 1b needs G2a commit 1. G8 and G9 not started. The newsroom mission is in motion in its own lanes'
+  source_ref: origin/main a3f8f5d09 (2026-12-09)
   deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown; the phone build unknown
   candidate:
     id: none
@@ -327,11 +327,16 @@ now:
     evidence_ref: docs/design/learning-paper-edition-radio-2026-12-08.md, section 4; the event-identity investigator's reading at origin/main f5621382c, not yet an accepted design
     owner_ratification_ref: the owner's words of 2026-12-08 cover do-say as trust, attribution as structure, the corpus graph as primary, deduplication in the graph, the corpus as the scorer of prominence and no penalty on agreement; the order of stations and every default in decisions_for_the_owner are the lead's and unratified
   belief:
-    believed_state: the radio desk runs three strokes; the paper and the edition run none that the world or a listener settles; an event's id depends on the computer that minted it; no message kind passes all four checks; the theory page is stale in two sections and lacks do-say; no code for any station here exists
+    believed_state: the radio desk runs three strokes; the paper and the edition run none that the world or a listener settles; an event's id depends on the computer that minted it; no message kind passes all four checks (a test on main pins the failures); the theory page is corrected (G7); no behaviour code for G1 or G2 is on main
     main_uncertainty: whether enough events are carried by two or more independent original publishers among 253 sources for corroboration to settle anything, and whether the smallest identity design holds when read against live counts
+    open_owner_decisions:
+      - 'evidence custody. Default in force: publisher identity is computed by host code from the stored address; an edge asserted by text is weaker; a sampled re-fetch audit is built in G3 and nothing counts toward a score until it exists'
+      - 'acceptance wording: "one event id per occurrence across computers" or "one group of linked events with one group id". Default in force: the host step may be built in a lane and is not landed until the owner answers'
+      - 'relay_kind values for 253 registry rows await the owner''s read. No default needed: the values are set, the read is a check'
+      - 'G8 and G9: not started'
     next_observation: the investigator's four live readings of the paper's events (read only); a count on the host of original publishers per event over one week, once G2's edges exist; before that, the share of aggregator items whose link already resolves to the original publisher
-  blocker_or_risk: the audit behind the start receipt was read, not run, and most of its line numbers came from search agents; the identity design is one agent's reading and unreviewed
-  next_action: start G1's live readings and its design review, G7 re-reading each line of sections 8 and 9 in code, and the failure lists for G2 and G8
+  blocker_or_risk: the identity and attribution designs passed review (2026-12-09) but no step of either is on main; the acceptance wording and evidence custody wait for the owner; the identity G1 delivers is sequential only until the sameness design is accepted and landed
+  next_action: land G2a commit 1, then G2a commit 2, then G1 steps 1b and 1c; the owner's answers on custody and the acceptance wording; G10 slice 2; G8 and G9 when started
 ---
 
 # The Autopaper object graph: identity, attribution and trust
