@@ -127,7 +127,7 @@ type CommitmentPrecommit struct {
 	ImpactClass ImpactClass `json:"impact_class,omitempty"`
 	// ForecastKind marks a forecast precommit (a read, collision, prominence,
 	// child, lesson_effect, retire or delegation_forecast forecast). The
-	// claim reads exclude those kinds (objectgraph.ForecastKinds); a precommit
+	// claim reads exclude those kinds (objectgraph.ForecastKindList); a precommit
 	// with none is a claim. No producer sets it yet.
 	ForecastKind string `json:"forecast_kind,omitempty"`
 }
