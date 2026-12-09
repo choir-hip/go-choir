@@ -90,6 +90,8 @@ ci_deploy_script_path() {
     scripts/choir-follow-home|scripts/choir-follow-command|scripts/choir-follow-journal) return 0 ;;
     # Read into the host system (nix/choir-site-s3-backup.nix); run by scripts/test-choir-s3-restic.sh, which scripts/gates runs.
     scripts/choir-s3-restic) return 0 ;;
+    # Read into the host system (nix/choir-site-pg-replication.nix); run by scripts/test-choir-pg-replication.sh, which scripts/gates runs.
+    scripts/choir-pgbackrest-conf|scripts/choir-pg-replication-check|scripts/choir-pg-standby-seed|scripts/choir-pg-restore-drill) return 0 ;;
     # Read by a gate CI runs (check-jev-entry).
     scripts/jev-entry-baseline.txt) return 0 ;;
     # Read by a gate scripts/gates runs (check-autoradio-native-boundary).

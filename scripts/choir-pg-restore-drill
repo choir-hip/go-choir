@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# The point-in-time restore drill (station P1; docs/design/postgres-standby-and-wal-archive-2026-12-08.md).
+# Run as root by hand, after it has been read. It proves, against S3 and on SYNTHETIC data only, that a
+# base backup plus archived WAL restores to a chosen moment:
+#   1. a temporary cluster of its own (its own directory, socket directory and port; never the host's
+#      /run/postgresql, never the host's data directory) gets a table of synthetic rows;
+#   2. a scratch pgBackRest stanza ("drill<id>", repository path <base>/<id>, never the production stanza or
+#      path) takes a full backup after the 'before' rows, archives the 'window' rows, and a time T is read;
+#      'after' rows are written after T and archived;
+#   3. a second directory is restored from S3 with --type=time --target=T --target-action=promote, started on
+#      another socket with archiving off, and the three row counts must be exactly 1000, 100 and 0;
+#   4. the scratch stanza is stopped and deleted from S3 and the work directory removed, on success and failure.
+# It never connects to control or graph and never names the production stanza. Exit 0 only if the counts match
+# and the cleanup finished.
+#
+# Environment: CHOIR_S3_SECRETS_DIR, CHOIR_PGB_CONF_SCRIPT (the renderer), CHOIR_PG_DRILL_WORKROOT (default
+# /var/tmp), CHOIR_PG_DRILL_REPO_BASE (default /choir-pgbackrest-drill), CHOIR_PG_DRILL_PRODUCTION_PATH (default
+# /choir-pgbackrest), CHOIR_PG_DRILL_GROUP (postgres), CHOIR_PG_DRILL_RUNAS (default "runuser -u postgres --"), CHOIR_PG_DRILL_NEED_GIB (default 2).
+set -u
+runas="${CHOIR_PG_DRILL_RUNAS-runuser -u postgres --}"
+workroot="${CHOIR_PG_DRILL_WORKROOT:-/var/tmp}"
+base="${CHOIR_PG_DRILL_REPO_BASE:-/choir-pgbackrest-drill}"
+prod="${CHOIR_PG_DRILL_PRODUCTION_PATH:-/choir-pgbackrest}"
+renderer="${CHOIR_PGB_CONF_SCRIPT:?CHOIR_PGB_CONF_SCRIPT is not set}"
+need="${CHOIR_PG_DRILL_NEED_GIB:-2}"
+pgroup="${CHOIR_PG_DRILL_GROUP:-postgres}"
+die() { echo "choir-pg-restore-drill: $1" >&2; exit 1; }
+# Refusals, before any command that touches anything.
+secdir="${CHOIR_S3_SECRETS_DIR:-/var/lib/go-choir/secrets/s3-backup}"
+[ -d "$secdir" ] || die "no secrets directory $secdir"
+case "$base" in "$prod"|"$prod"/*|"") die "the drill repository path $base is the production path or inside it" ;; esac
+case "$base" in /*) ;; *) die "the drill repository path must be absolute" ;; esac
+avail_kib="$(df -Pk "$workroot" | awk 'NR==2 {print $4}')"
+case "$avail_kib" in ""|*[!0-9]*) die "cannot read the free space under $workroot" ;; esac
+[ $(( avail_kib / 1048576 )) -ge "$need" ] || die "refusing: under $need GiB free under $workroot"
+
+id="$(date +%Y%m%d%H%M%S)-$$"
+stanza="drill${id//-/}"
+repo="$base/$id"
+work="$(mktemp -d "$workroot/choir-pg-drill.XXXXXX")" || die "cannot make a work directory"
+case "$work" in "$workroot"/choir-pg-drill.*) ;; *) die "unexpected work directory $work" ;; esac
+chown "postgres:$pgroup" "$work" 2>/dev/null; chmod 0755 "$work"
+conf="$work/pgbackrest.conf"
+p1="$work/primary"; p2="$work/restored"; s1="$work/s1"; s2="$work/s2"
+started1=0; started2=0; stanza_made=0; rc=1
+pgb() { $runas env PGBACKREST_CONFIG="$conf" pgbackrest --config="$conf" --stanza="$stanza" "$@"; }
+cleanup() {
+  [ "$started2" = 1 ] && $runas pg_ctl -D "$p2" -m immediate stop >/dev/null 2>&1
+  [ "$started1" = 1 ] && $runas pg_ctl -D "$p1" -m immediate stop >/dev/null 2>&1
+  if [ "$stanza_made" = 1 ]; then
+    if pgb stop >/dev/null 2>&1 && pgb --force stanza-delete >/dev/null 2>&1; then :; else
+      echo "choir-pg-restore-drill: the scratch stanza $stanza at $repo in S3 was NOT deleted; remove that path by hand" >&2; rc=1
+    fi
+  fi
+  case "$work" in "$workroot"/choir-pg-drill.*) rm -rf "$work" ;; esac
+}
+trap cleanup EXIT
+mkdir -p "$s1" "$s2" "$p1" "$p2" && chown -R "postgres:$pgroup" "$work" 2>/dev/null; chmod 0700 "$p1" "$p2" "$s1" "$s2"
+bash "$renderer" "$conf" "$repo" "$stanza" "$p1" "$s1" "$pgroup" >/dev/null || die "the config renderer refused (see above)"
+c() { echo "choir-pg-restore-drill: $*"; }
+sql1() { $runas psql -X -At -h "$s1" -p 54329 -d postgres -v ON_ERROR_STOP=1 -c "$1"; }
+sql2() { $runas psql -X -At -h "$s2" -p 54330 -d postgres -v ON_ERROR_STOP=1 -c "$1"; }
+
+c "making the scratch cluster in $p1 (synthetic data, socket $s1)"
+$runas initdb -D "$p1" -A trust -U postgres >/dev/null || die "initdb failed"
+cat >>"$p1/postgresql.conf" <<CONF
+listen_addresses = ''
+port = 54329
+unix_socket_directories = '$s1'
+wal_level = replica
+archive_mode = on
+archive_command = 'pgbackrest --config=$conf --stanza=$stanza archive-push %p'
+CONF
+$runas env PGBACKREST_CONFIG="$conf" pg_ctl -D "$p1" -w -l "$work/p1.log" start >/dev/null || die "the scratch cluster did not start"
+started1=1
+pgb stanza-create >/dev/null && stanza_made=1 || die "stanza-create failed"
+stanza_made=1
+sql1 "CREATE TABLE drill(phase text, n int)" >/dev/null || die "cannot create the scratch table"
+sql1 "INSERT INTO drill SELECT 'before', g FROM generate_series(1,1000) g" >/dev/null || die "insert before failed"
+c "full backup to the scratch repository $repo"
+pgb --type=full backup >/dev/null || die "the full backup failed"
+sql1 "INSERT INTO drill SELECT 'window', g FROM generate_series(1,100) g" >/dev/null || die "insert window failed"
+sql1 "SELECT pg_switch_wal()" >/dev/null || die "wal switch failed"
+sleep 2
+target="$(sql1 "SELECT clock_timestamp()")"; [ -n "$target" ] || die "cannot read the target time"
+sleep 2
+sql1 "INSERT INTO drill SELECT 'after', g FROM generate_series(1,50) g" >/dev/null || die "insert after failed"
+pgb check >/dev/null || die "pgbackrest check failed: the WAL after the backup is not in the repository"
+$runas pg_ctl -D "$p1" -m fast -w stop >/dev/null || die "the scratch cluster did not stop"
+started1=0
+c "restoring to $target from S3 into $p2"
+pgb --pg1-path="$p2" --type=time "--target=$target" --target-action=promote restore >/dev/null || die "the restore failed"
+$runas env PGBACKREST_CONFIG="$conf" pg_ctl -D "$p2" -w -l "$work/p2.log" -o "-c port=54330 -c unix_socket_directories=$s2 -c listen_addresses= -c archive_mode=off" start >/dev/null || die "the restored cluster did not start (see $work/p2.log; kept until exit)"
+started2=1
+i=0; rec=t
+while [ "$i" -lt 60 ]; do rec="$(sql2 "SELECT pg_is_in_recovery()" 2>/dev/null)"; [ "$rec" = f ] && break; sleep 1; i=$((i + 1)); done
+[ "$rec" = f ] || die "the restored cluster did not finish recovery and promote"
+b="$(sql2 "SELECT count(*) FROM drill WHERE phase = 'before'")"
+w="$(sql2 "SELECT count(*) FROM drill WHERE phase = 'window'")"
+a="$(sql2 "SELECT count(*) FROM drill WHERE phase = 'after'")"
+c "restored counts: before=$b window=$w after=$a (wanted 1000, 100, 0)"
+[ "$b" = 1000 ] || die "FAILED: rows before the backup: $b, wanted 1000"
+[ "$w" = 100 ] || die "FAILED: rows between the backup and the target: $w, wanted 100 (WAL replay to the target is not proved)"
+[ "$a" = 0 ] || die "FAILED: $a rows written after the target time are present"
+rc=0
+c "drill passed (cleanup follows)"
+trap - EXIT
+cleanup
+[ "$rc" = 0 ] || exit 1
+exit 0
