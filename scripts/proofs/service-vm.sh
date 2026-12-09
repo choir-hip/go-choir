@@ -373,6 +373,31 @@ held_row() {
 	esac
 }
 
+# The supervisor's bound: at most SERVICE_MAX_RESTARTS restarts inside SERVICE_RESTART_WINDOW_S,
+# counted from the restart times stored in service_state.restarts. These are the constants of
+# sc.ServiceMaxRestarts and sc.ServiceRestartWindow (internal/servicecontract/sql.go, used by
+# internal/vmctl/service_supervisor.go); the selftest checks them against that file.
+SERVICE_MAX_RESTARTS=3
+SERVICE_RESTART_WINDOW_S=3600
+
+# prior_restarts: how many restarts the supervisor already holds inside its window, read from
+# service_state.restarts (a JSON array of RFC3339 times) through PROOF_HOME_SQL, against home's
+# own clock (the same SELECT returns now()). Prints the count; fails, never guesses, when the
+# command is unset or refused, the row is absent, or anything is unparsable. Same guards as held_row.
+prior_restarts() {
+	[ -n "${PROOF_HOME_SQL:-}" ] || return 1
+	local row js now sql="SELECT restarts, floor(extract(epoch from now())) FROM service_state WHERE name = '$SVC_NAME'"
+	case "$PROOF_HOME_SQL" in
+	*[\;\&\|\`\$\<\>\"\'\\]* | *$'\n'*) out "REFUSED: PROOF_HOME_SQL holds a shell operator, quote or newline"; return 3 ;;
+	esac
+	row=$(rsh home restarts_row "printf '%s\n' \"$sql\" | $PROOF_HOME_SQL") || return 1
+	[ -n "$row" ] || return 1
+	js=${row%|*} now=${row##*|}
+	case "$now" in '' | *[!0-9]*) return 1 ;; esac
+	printf '%s' "$js" | jq -e --argjson now "$now" --argjson w "$SERVICE_RESTART_WINDOW_S" \
+		'if type == "array" then map(sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) | map(select(. > $now - $w)) | length else error("not an array") end' 2>/dev/null
+}
+
 # service_rows: home's service placements, one "computer_id|site_id|state|epoch" line per
 # row. No route lists them (GET /internal/vmctl/placements lists computers only), so this
 # reads the control database through PROOF_HOME_SQL, as held_row does, with the same
@@ -774,7 +799,7 @@ watch_stopped() {
 }
 
 step_6() {
-	local k t0 t1 pid want held log nheld stop_seen
+	local k t0 t1 pid want held log nheld stop_seen prior allowed nkills
 	load_service_base 6
 	[ -n "$SINCE" ] || SINCE=$(date -u -v-5M '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u -d '5 minutes ago' '+%Y-%m-%d %H:%M:%S UTC')
 	STATUS=$(read_service_status)
@@ -785,16 +810,27 @@ step_6() {
 	if [ "$(held_row 2>/dev/null)" != free ]; then
 		record 6 "read the service_state row before the kills" "readable and not held (set PROOF_HOME_SQL)" "$(held_row 2>&1 || echo unreadable)" false
 	fi
+	# the supervisor already holds some restarts inside its window (a deploy restarts the probe):
+	# the hold comes on the kill after (max - prior) restarts, not on the fourth
+	if ! prior=$(prior_restarts); then
+		record 6 "read the restarts the supervisor already holds in its window" "a count from service_state.restarts" "unreadable (set PROOF_HOME_SQL to a read-only command on home)" false
+	fi
+	if [ "$prior" -ge "$SERVICE_MAX_RESTARTS" ]; then
+		record 6 "read the restarts the supervisor already holds in its window" "fewer than $SERVICE_MAX_RESTARTS" "$prior inside the window: already held, release it first (S7a); no kill was made" false
+	fi
+	allowed=$((SERVICE_MAX_RESTARTS - prior))
+	nkills=$((allowed + 1))
+	record 6 "read the restarts the supervisor already holds in its window" "fewer than $SERVICE_MAX_RESTARTS" "prior restarts in the window: $prior; the probe is restarted after kills 1 to $allowed and held after kill $nkills" true
 	t0=$(date +%s)
-	for k in 1 2 3 4; do
+	for k in $(seq 1 "$nkills"); do
 		pid=$(jqs "$STATUS" '.pid')
-		mutating 6 "kill the probe's Firecracker (kill $k of 4, pid read just now)"
+		mutating 6 "kill the probe's Firecracker (kill $k of $nkills, pid read just now)"
 		if kill_service_pid "$pid"; then
-			record 6 "killed the probe's Firecracker, kill $k of 4" "the one process of the probe was killed" "killed" true
+			record 6 "killed the probe's Firecracker, kill $k of $nkills" "the one process of the probe was killed" "killed" true
 		else
-			record 6 "killed the probe's Firecracker, kill $k of 4" "the one process of the probe was killed" "refused or not the one process" false
+			record 6 "killed the probe's Firecracker, kill $k of $nkills" "the one process of the probe was killed" "refused or not the one process" false
 		fi
-		if [ "$k" -lt 4 ]; then
+		if [ "$k" -le "$allowed" ]; then
 			want=$((SBASE_EPOCH + k))
 			# the supervisor restarts after two looks (30 s ticks)
 			if poll_status ".running == true and (.unknown // false) == false and .healthy == true and .boot_epoch == $want"; then
@@ -807,10 +843,10 @@ step_6() {
 	done
 	t1=$(date +%s)
 	if [ $((t1 - t0)) -gt 3600 ]; then
-		record 6 "the four kills" "inside one hour" "took $((t1 - t0)) s" false
+		record 6 "the $nkills kills" "inside one hour" "took $((t1 - t0)) s" false
 	fi
-	want=$((SBASE_EPOCH + 3))
-	# the fourth kill must be left stopped: down for a settle, never up again
+	want=$((SBASE_EPOCH + allowed))
+	# the last kill must be left stopped: down for a settle, never up again
 	stop_seen=1
 	if poll_status ".running == false and (.unknown // false) == false and .boot_epoch == $want"; then
 		sleep "${PROOF_POLL_SLEEP:-5}"
@@ -818,9 +854,9 @@ step_6() {
 		[ "$(jqs "$STATUS" '.running')" = false ] && [ "$(jqs "$STATUS" '.unknown // false')" = false ] && stop_seen=0
 	fi
 	if [ "$stop_seen" = 0 ]; then
-		record 6 "read the service after the fourth kill" "exactly three restarts (BootEpoch $want), left stopped (not unknown)" "$(status_line)" true
+		record 6 "read the service after kill $nkills" "exactly $allowed restarts (BootEpoch $want), left stopped (not unknown)" "$(status_line)" true
 	else
-		record 6 "read the service after the fourth kill" "exactly three restarts (BootEpoch $want), left stopped (not unknown)" "$(status_line)" false
+		record 6 "read the service after kill $nkills" "exactly $allowed restarts (BootEpoch $want), left stopped (not unknown)" "$(status_line)" false
 	fi
 	# the supervisor decides after two looks on 30 s ticks: wait for the hold, and fail on any
 	# restart during the wait
@@ -863,7 +899,7 @@ step_6() {
 		record 6 "read the service after home's controller restarted" "still held and stopped, BootEpoch $want, at every look in $(hold_iters) looks" "row=$held; $(status_line)" false
 	fi
 	assert_computers_same 6 "after home's controller restart"
-	out "NOTE: the probe is left held. Clearing a hold is an operator act (S7a); this script does not change configuration or state."
+	out "NOTE: the probe is LEFT HELD and stopped at BootEpoch $want. Clearing a hold is an operator act (S7a); this script does not change configuration or state."
 }
 
 step_7() {
@@ -1145,6 +1181,29 @@ selftest() {
 	expect_out first-deploy-epoch6 "step 1 mode: first-deploy"
 	CASE_SETUP="touch \$w/knob.observe_ready"
 	run_case first-deploy-epoch1 0 --full --steps 0,1,2 --first-deploy --base-ref HEAD --head-ref HEAD
+
+	# 4d6. step 6 counts the restarts the supervisor already holds in its window (a deploy restarts
+	# the probe): prior 0 holds on kill 4, prior 1 on kill 3, prior 3 is already held and is refused
+	# before any kill, an unreadable row fails before any kill; a restart older than the window is
+	# not counted (the fixture always lists one at 05:00)
+	CASE_SETUP="touch \$w/knob.observe_ready"
+	run_case kills-prior0 0 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out kills-prior0 "prior restarts in the window: 0; the probe is restarted after kills 1 to 3 and held after kill 4"
+	expect_out kills-prior0 "LEFT HELD"
+	CASE_SETUP="touch \$w/knob.observe_ready; echo 1 >\$w/knob.restarts_prior"
+	run_case kills-prior1 0 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out kills-prior1 "prior restarts in the window: 1; the probe is restarted after kills 1 to 2 and held after kill 3"
+	expect_no kills-prior1 "kill 4 of"
+	CASE_SETUP="touch \$w/knob.observe_ready; echo 3 >\$w/knob.restarts_prior"
+	run_case kills-prior3 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out kills-prior3 "already held, release it first"
+	expect_no kills-prior3 "killed the probe"
+	CASE_SETUP="touch \$w/knob.observe_ready; touch \$w/knob.restarts_unreadable"
+	run_case kills-unreadable 1 --full --steps 0,1,6 --base-ref HEAD --head-ref HEAD
+	expect_out kills-unreadable "unreadable (set PROOF_HOME_SQL"
+	expect_no kills-unreadable "killed the probe"
+	# the constants are the contract's
+	if grep -q "ServiceMaxRestarts *= *$SERVICE_MAX_RESTARTS\$" "$ROOT/internal/servicecontract/sql.go" && grep -q 'ServiceRestartWindow *= time.Hour' "$ROOT/internal/servicecontract/sql.go" && [ "$SERVICE_RESTART_WINDOW_S" = 3600 ]; then echo "ok   the restart bound is the contract's"; else echo "FAIL the restart bound differs from internal/servicecontract/sql.go"; fails=$((fails + 1)); fi
 
 	# 4e. a tap with no rule is "no rule names the tap", not every rule (the fake answers only for the name asked)
 	PROOF_SERVICE_TAP=vm-0zzzzzzzzzzz CASE_SETUP="" run_case tap-without-rules 1 --observe
