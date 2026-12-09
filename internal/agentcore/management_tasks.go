@@ -523,7 +523,18 @@ func (rt *Runtime) closeManagementTask(ctx context.Context, task types.Managemen
 	if _, err := rt.store.CommitInboxRecords(ctx, req); err != nil {
 		if !errors.Is(err, store.ErrInboxRefused) {
 			log.Printf("runtime: close management task %s (%s): %v", task.TaskID, reason, err)
+			return
 		}
+		// A refused closure closes nothing, so the task row is still
+		// running. A refusal because another path closed the round first
+		// is not a defect; any other is said once here, with the store's
+		// text (docs/problems/refused-task-closure-is-silent-2026-12-09.md).
+		// No retry here: the slot starter's next pass reaches this again
+		// through managementTaskHoldsSlot, which frees the slot meanwhile.
+		if after, getErr := rt.store.GetManagementTask(taskCustodianReads(ctx), task.OwnerID, task.ComputerID, task.TaskID); getErr == nil && after.State == types.ManagementTaskClosed {
+			return
+		}
+		log.Printf("runtime: management task %s closing Report refused (%s): %v; the task stays running", task.TaskID, reason, err)
 		return
 	}
 	log.Printf("runtime: closed management task %s: %s", task.TaskID, reason)
