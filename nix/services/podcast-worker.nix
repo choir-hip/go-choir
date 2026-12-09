@@ -29,6 +29,8 @@ in
 
   _module.args.choirGo = chosen pkgs;
   nixpkgs.overlays = [ (_: _: { choirPodcastWorkerSourceDirs = sourceDirs; }) ];
+  # the same list, for the evaluation test to read (the overlays are merged with the microvm module's)
+  system.build.podcastWorkerSourceDirs = sourceDirs;
 
   choirPodcastWorker = {
     apiKeyFile = "/run/choir-secrets/podcast-api-key";
