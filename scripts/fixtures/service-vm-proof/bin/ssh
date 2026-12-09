@@ -50,7 +50,13 @@ service_rows)
 	if knob stale_service_row; then echo "service:old|node-a|placed|1"; fi
 	if knob removed_service_row; then echo "service:gone|node-a|removed|2"; fi ;;
 site_id) if knob site_id_mismatch; then echo node-x; else echo node-a; fi ;;
-deploy_plan) cat "$W/deploy_plan.json" ;;
+deploy_plan)
+	# knob.phase_flips_at_plan holds a phase: the plan is read after the step 0 baseline, so a
+	# computer that is in that phase now has moved off the phase it had at the baseline
+	if [ -s "$W/knob.phase_flips_at_plan" ]; then
+		jq -c --arg ph "$(cat "$W/knob.phase_flips_at_plan")" '.vms["computer-00000000000000000000000000000001"].phase = $ph' "$W/host_state.json" >"$W/hs.tmp" && mv "$W/hs.tmp" "$W/host_state.json"
+	fi
+	cat "$W/deploy_plan.json" ;;
 tap_rules)
 	# the rules the host holds for the tap the script asks about, as grep -F gives them
 	tap=$(printf '%s\n' "$script" | sed -n "s/.*grep -F -- '\([^']*\)'.*/\1/p" | head -1)
