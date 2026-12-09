@@ -143,3 +143,11 @@ sweep, and an unknown gap is "not held"); and an old state's stored "[redacted]"
 was mailed on a reminder or recovery (the title is rebuilt from the name). Open question
 for the owner, unchanged: every incident kind reminds every 24 hours.
 
+Review round 2 found, in the same code, that the close was still not tied to proven
+coverage: the post-gap read was unfiltered and unbounded, the journal's retention was
+not checked against the stamp, temp-directory write failures did not stop the stamp,
+and the evidence the deployed version stored (`model=[redacted]`) was still mailed.
+The sweep now closes only on proven coverage (a valid stamp, a journal that reaches
+back to it, and a filtered read that succeeded); otherwise the gap is unknown and
+nothing is closed. Residuals are listed in the change entry.
+
