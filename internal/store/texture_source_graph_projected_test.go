@@ -26,14 +26,16 @@ package store
 //  7. a missing revision is an empty set, not an error: TestMissingRevisionHasNoSet;
 //  8. one marked revision with a bad marker hiding every other revision's
 //     set in a batch read: TestOneBadMarkerDoesNotHideTheOtherRevisions;
-//  9. a legacy revision object whose metadata is empty or not JSON read as an
-//     error, not as unmarked: TestLegacyRevisionMetadataReadsAsUnmarked;
-// 10. version 1 silently re-ided or reshaped by a later change to the
-//     projection, and the derived path differing from the rows path (fails if
-//     either moves): TestProjectedSourceSetVersion1IsFrozenAsLiteralRecords,
-//     whose expected records are literals, compared with BOTH the real rows
-//     path (lifecycleSourceGraphBatch read back by the real readers) and the
-//     derived path.
+//  9. a legacy revision object whose metadata is not an object with the
+//     marker read as an error: TestLegacyRevisionMetadataReadsAsUnmarked;
+// 10. version 1 silently re-ided or reshaped, and the derived path differing
+//     from the rows path: TestProjectedSourceSetVersion1IsFrozenAsLiteralRecords
+//     (literal expected records, compared with both paths);
+// 11. a revision a replay could change marked and derived (fails if the safety
+//     test is dropped or weakened): TestWriterMarksOnlyReplaySafeRevisions,
+//     TestReplaySafetyOfEveryInput;
+// 12. a marker the writer emits that its readers refuse:
+//     TestEveryMarkerTheWriterEmitsIsReadable.
 
 import (
 	"context"
@@ -79,8 +81,15 @@ func projectedBody(text string, refs []string) texturedoc.StructuredTextureDoc {
 		Content: []texturedoc.Node{{Type: "paragraph", Attrs: map[string]any{"id": "p-one"}, Content: content}}}}
 }
 
-// commit commits one turn revision through the writer as it stands (rows).
 func (f *projectedFixture) commit(t *testing.T, revisionID, text string, entities []texturedoc.SourceEntity, refs []string) types.Revision {
+	t.Helper()
+	rev, _ := f.commitGraph(t, revisionID, text, entities, refs)
+	return rev
+}
+
+// commitGraph commits one turn revision through the writer (which writes the
+// marker and no rows) and returns it with the write set the caller supplied.
+func (f *projectedFixture) commitGraph(t *testing.T, revisionID, text string, entities []texturedoc.SourceEntity, refs []string) (types.Revision, TextureSourceGraphWriteSet) {
 	t.Helper()
 	f.n++
 	req := textureTurnBaseRequest(t, f.s, f.start, f.caller, types.TextureTurnRevision)
@@ -113,7 +122,25 @@ func (f *projectedFixture) commit(t *testing.T, revisionID, text string, entitie
 	if err != nil {
 		t.Fatalf("apply turn %s: %v", revisionID, err)
 	}
-	return *result.Revision
+	return *result.Revision, graph
+}
+
+// oracle is what the readers answered when the old writer wrote the rows: the
+// real lifecycleSourceGraphBatch (still the writer of the owner-editor and
+// update paths) writes the revision's rows into a second store, and the real
+// readers read them back. Independent of the projection.
+func (f *projectedFixture) oracle(t *testing.T, rev types.Revision, graph TextureSourceGraphWriteSet) sourceSetAnswers {
+	t.Helper()
+	ctx := context.Background()
+	b := openTestStore(t)
+	objects, conditions, err := b.lifecycleSourceGraphBatch(ctx, rev, graph, rev.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ogStore.PutBatchConditional(ctx, conditions, objectgraph.Batch{Objects: objects}); err != nil {
+		t.Fatal(err)
+	}
+	return answersOn(t, b, f.start, rev.RevisionID)
 }
 
 type sourceSetAnswers struct {
@@ -124,18 +151,22 @@ type sourceSetAnswers struct {
 
 func (f *projectedFixture) answers(t *testing.T, revisionID string) sourceSetAnswers {
 	t.Helper()
+	return answersOn(t, f.s, f.start, revisionID)
+}
+
+func answersOn(t *testing.T, s *Store, st types.StartLifecycleRequest, revisionID string) sourceSetAnswers {
+	t.Helper()
 	ctx := context.Background()
-	st := f.start
 	doc := st.InitialDocument.DocID
-	refs, err := f.s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, revisionID)
+	refs, err := s.ListTextureSourceRefsForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, revisionID)
 	if err != nil {
 		t.Fatalf("refs of %s: %v", revisionID, err)
 	}
-	pinned, err := f.s.ListTextureSourceEntitiesForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, revisionID)
+	pinned, err := s.ListTextureSourceEntitiesForRevisionByScope(ctx, st.OwnerID, st.ComputerID, doc, revisionID)
 	if err != nil {
 		t.Fatalf("entities of %s: %v", revisionID, err)
 	}
-	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, doc, []string{revisionID})
+	batch, err := s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, doc, []string{revisionID})
 	if err != nil {
 		t.Fatalf("batch of %s: %v", revisionID, err)
 	}
@@ -206,24 +237,33 @@ func requireSizes(t *testing.T, label string, a sourceSetAnswers, refs, entities
 	}
 }
 
+func TestTurnRevisionWritesNoSourceRows(t *testing.T) {
+	f := newProjectedFixture(t)
+	a, b := projectedEntity("src-a", "https://example.com/a"), projectedEntity("src-b", "https://example.com/b")
+	f.commit(t, "rev-n1", "One.", []texturedoc.SourceEntity{a, b}, []string{"src-b", "src-a", "src-b"})
+	refs, entities := sourceRowCount(t, f.s, f.start.OwnerID, f.start.ComputerID)
+	// Measured on the writer before this change (the same revision, 2 entities
+	// and 3 refs): 3 refs and 2 entities, 5 rows.
+	t.Logf("source rows written by one revision of 2 entities and 3 refs: refs=%d entities=%d (5 before the change)", refs, entities)
+	if refs != 0 || entities != 0 {
+		t.Fatalf("a turn revision wrote %d source-ref and %d source-entity rows; want 0 and 0", refs, entities)
+	}
+}
+
 func TestMarkedRevisionsReadTheSetTheirRowsHeld(t *testing.T) {
 	f := newProjectedFixture(t)
 	a, b := projectedEntity("src-a", "https://example.com/a"), projectedEntity("src-b", "https://example.com/b")
-	r1 := f.commit(t, "rev-p1", "One.", []texturedoc.SourceEntity{a, b}, []string{"src-b", "src-a", "src-b"})
-	before := f.answers(t, r1.RevisionID)
-	requireSizes(t, "rows", before, 3, 2)
-	f.markProjected(t, r1.RevisionID)
-	if refs, entities := sourceRowCount(t, f.s, f.start.OwnerID, f.start.ComputerID); refs != 0 || entities != 0 {
-		t.Fatalf("setup: %d refs and %d entities remain", refs, entities)
-	}
-	after := f.answers(t, r1.RevisionID)
-	requireSizes(t, "derived", after, 3, 2)
-	requireSameJSON(t, "refs", after.Refs, before.Refs)
-	requireSameJSON(t, "pinned entities", after.Pinned, before.Pinned)
-	requireSameJSON(t, "batch refs", after.BatchSet.SourceRefs, before.BatchSet.SourceRefs)
-	requireSameJSON(t, "batch entities", after.BatchSet.SourceEntities, before.BatchSet.SourceEntities)
-	// created_at is the transaction time the old writer used.
-	for _, ref := range after.Refs {
+	r1, g1 := f.commitGraph(t, "rev-p1", "One.", []texturedoc.SourceEntity{a, b}, []string{"src-b", "src-a", "src-b"})
+	want := f.oracle(t, r1, g1)
+	requireSizes(t, "oracle rows", want, 3, 2)
+	got := f.answers(t, r1.RevisionID)
+	requireSizes(t, "derived", got, 3, 2)
+	requireSameJSON(t, "refs", got.Refs, want.Refs)
+	requireSameJSON(t, "pinned entities", got.Pinned, want.Pinned)
+	requireSameJSON(t, "batch refs", got.BatchSet.SourceRefs, want.BatchSet.SourceRefs)
+	requireSameJSON(t, "batch entities", got.BatchSet.SourceEntities, want.BatchSet.SourceEntities)
+	// created_at is the transaction time the old writer used (the revision's).
+	for _, ref := range got.Refs {
 		if !ref.CreatedAt.Equal(r1.CreatedAt) {
 			t.Fatalf("derived created_at %v, revision created_at %v", ref.CreatedAt, r1.CreatedAt)
 		}
@@ -234,16 +274,24 @@ func TestMarkedRevisionsFollowChangedRemovedAndRevertedSources(t *testing.T) {
 	f := newProjectedFixture(t)
 	a, b, c := projectedEntity("src-a", "https://example.com/a"), projectedEntity("src-b", "https://example.com/b"), projectedEntity("src-c", "https://example.com/c")
 	ids := []string{"rev-q1", "rev-q2", "rev-q3", "rev-q4"}
-	f.commit(t, ids[0], "One.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"})
-	f.commit(t, ids[1], "Two, same sources.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"})
-	f.commit(t, ids[2], "Three, b removed, c added.", []texturedoc.SourceEntity{a, c}, []string{"src-a", "src-c"})
-	f.commit(t, ids[3], "One.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"})
 	want := map[string]sourceSetAnswers{}
-	for _, id := range ids {
-		want[id] = f.answers(t, id)
-		requireSizes(t, id+" rows", want[id], 2, 2)
+	for i, x := range []struct {
+		text     string
+		entities []texturedoc.SourceEntity
+		refs     []string
+	}{
+		{"One.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"}},
+		{"Two, same sources.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"}},
+		{"Three, b removed, c added.", []texturedoc.SourceEntity{a, c}, []string{"src-a", "src-c"}},
+		{"One.", []texturedoc.SourceEntity{a, b}, []string{"src-a", "src-b"}},
+	} {
+		rev, graph := f.commitGraph(t, ids[i], x.text, x.entities, x.refs)
+		want[ids[i]] = f.oracle(t, rev, graph)
+		requireSizes(t, ids[i]+" oracle", want[ids[i]], 2, 2)
 	}
-	f.markProjected(t, ids...)
+	if refs, entities := sourceRowCount(t, f.s, f.start.OwnerID, f.start.ComputerID); refs != 0 || entities != 0 {
+		t.Fatalf("four revisions left %d source-ref and %d source-entity rows", refs, entities)
+	}
 	for _, id := range ids {
 		got := f.answers(t, id)
 		requireSizes(t, id+" derived", got, 2, 2)
@@ -277,10 +325,8 @@ func TestFirstAndSourcelessRevisionsHaveEmptySets(t *testing.T) {
 	if a := f.answers(t, first); len(a.Refs) != 0 || len(a.Pinned) != 0 || len(a.BatchSet.SourceRefs) != 0 {
 		t.Fatalf("first revision has a set: %+v", a)
 	}
-	r := f.commit(t, "rev-none", "No sources.", nil, nil)
-	want := f.answers(t, r.RevisionID)
-	f.markProjected(t, r.RevisionID)
-	requireSameJSON(t, "sourceless", f.answers(t, r.RevisionID), want)
+	r, g := f.commitGraph(t, "rev-none", "No sources.", nil, nil)
+	requireSameJSON(t, "sourceless", f.answers(t, r.RevisionID), f.oracle(t, r, g))
 }
 
 func TestOldFormRowsAndMarkedRevisionsReadSideBySide(t *testing.T) {
@@ -289,31 +335,8 @@ func TestOldFormRowsAndMarkedRevisionsReadSideBySide(t *testing.T) {
 	st := f.start
 	a := projectedEntity("src-a", "https://example.com/a")
 	old := writeRevisionSourceGraph(t, f.s, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, "rev-old", "https://example.com/old")
-	r := f.commit(t, "rev-new", "New.", []texturedoc.SourceEntity{a}, []string{"src-a"})
-	want := f.answers(t, r.RevisionID)
-	// Only the new revision's rows go; the old-form revision keeps its rows.
-	var objs []objectgraph.Object
-	var err error
-	for _, kind := range []objectgraph.ObjectKind{TextureSourceRefObjectKind, TextureSourceEntityObjectKind} {
-		objs, err = f.s.ogStore.ListObjects(ctx, objectgraph.ListFilter{Kind: kind, OwnerID: st.OwnerID, ComputerID: st.ComputerID, Limit: 1000})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, o := range objs {
-			var rec struct {
-				Metadata map[string]any `json:"metadata"`
-			}
-			if err := json.Unmarshal(o.Body, &rec); err != nil {
-				t.Fatal(err)
-			}
-			if rec.Metadata["texture_revision_id"] == "rev-new" {
-				if err := f.s.ogDelete(ctx, o.CanonicalID); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-	}
-	f.setMarker(t, "rev-new", textureSourceSetMarker(f.caller.RunID))
+	r, g := f.commitGraph(t, "rev-new", "New.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	want := f.oracle(t, r, g)
 	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(ctx, st.OwnerID, st.ComputerID, st.InitialDocument.DocID, []string{"rev-old", "rev-new"})
 	if err != nil {
 		t.Fatal(err)
@@ -442,11 +465,10 @@ func TestOneBadMarkerDoesNotHideTheOtherRevisions(t *testing.T) {
 	f := newProjectedFixture(t)
 	st := f.start
 	a := projectedEntity("src-a", "https://example.com/a")
-	r1 := f.commit(t, "rev-b1", "One.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	r1, g1 := f.commitGraph(t, "rev-b1", "One.", []texturedoc.SourceEntity{a}, []string{"src-a"})
 	r2 := f.commit(t, "rev-b2", "Two.", []texturedoc.SourceEntity{a}, []string{"src-a"})
-	r3 := f.commit(t, "rev-b3", "Three.", []texturedoc.SourceEntity{a}, []string{"src-a"})
-	want := map[string]sourceSetAnswers{r1.RevisionID: f.answers(t, r1.RevisionID), r3.RevisionID: f.answers(t, r3.RevisionID)}
-	f.markProjected(t, r1.RevisionID, r3.RevisionID)
+	r3, g3 := f.commitGraph(t, "rev-b3", "Three.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	want := map[string]sourceSetAnswers{r1.RevisionID: f.oracle(t, r1, g1), r3.RevisionID: f.oracle(t, r3, g3)}
 	f.setMarker(t, r2.RevisionID, map[string]any{"form": "projected", "version": 2, "run_id": "run"})
 	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(context.Background(), st.OwnerID, st.ComputerID, st.InitialDocument.DocID,
 		[]string{r1.RevisionID, r2.RevisionID, r3.RevisionID})
@@ -680,3 +702,122 @@ const frozenVersion1Records = `{
   }
  ]
 }`
+
+// revisionHasMarker reads the revision object the writer stored.
+func (f *projectedFixture) revisionHasMarker(t *testing.T, revisionID string) bool {
+	t.Helper()
+	obj, err := f.s.lifecycleGetObject(objectgraph.WithCustodianReader(context.Background(), ogKindTexRev), ogKindTexRev, f.start.OwnerID, f.start.ComputerID, revisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]json.RawMessage
+	if err := json.Unmarshal(obj.Metadata, &meta); err != nil {
+		t.Fatal(err)
+	}
+	_, ok := meta[textureSourceSetMarkerKey]
+	return ok
+}
+
+// The writer marks a revision (and writes no rows) only when a replay could
+// change no input of the projection; any other revision writes its rows as
+// before, with no marker, and its readers answer from the rows.
+func TestWriterMarksOnlyReplaySafeRevisions(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(e *texturedoc.SourceEntity)
+		marked bool
+	}{
+		{"plain strings", func(e *texturedoc.SourceEntity) {}, true},
+		{"a title equal to a desk token", func(e *texturedoc.SourceEntity) { e.Display.Title = "Research" }, false},
+		{"created_by equal to a desk token", func(e *texturedoc.SourceEntity) { e.Provenance.CreatedBy = "Texture" }, false},
+		{"a researcher: prefix", func(e *texturedoc.SourceEntity) { e.Display.Description = "researcher:doc-1" }, false},
+		{"an obj: id quoted in a command_output snapshot", func(e *texturedoc.SourceEntity) {
+			e.Target.Kind = "command_output"
+			e.ReaderSnapshot = map[string]any{"text": "see obj:choir.texture_revision:b3duZXI:key-abc for details"}
+		}, false},
+		{"an edge: token in prose", func(e *texturedoc.SourceEntity) { e.Display.Label = "the edge:abc link" }, false},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProjectedFixture(t)
+			e := projectedEntity("src-a", "https://example.com/a")
+			tc.mutate(&e)
+			id := fmt.Sprintf("rev-safe-%d", i)
+			rev, graph := f.commitGraph(t, id, "Safe.", []texturedoc.SourceEntity{e}, []string{"src-a"})
+			refs, entities := sourceRowCount(t, f.s, f.start.OwnerID, f.start.ComputerID)
+			if got := f.revisionHasMarker(t, id); got != tc.marked {
+				t.Fatalf("marker = %v, want %v", got, tc.marked)
+			}
+			if tc.marked && (refs != 0 || entities != 0) {
+				t.Fatalf("a marked revision wrote %d refs and %d entities", refs, entities)
+			}
+			if !tc.marked && (refs != 1 || entities != 1) {
+				t.Fatalf("an unmarked revision wrote %d refs and %d entities, want its rows (1 and 1)", refs, entities)
+			}
+			// Either way the readers answer what the old writer's rows say.
+			requireSameJSON(t, "readers", f.answers(t, id), f.oracle(t, rev, graph))
+		})
+	}
+}
+
+func TestReplaySafetyOfEveryInput(t *testing.T) {
+	base := func() types.Revision {
+		return types.Revision{RevisionID: "rev-1", DocID: "doc-1", OwnerID: "owner-1", ComputerID: "computer-1", ParentRevisionID: "rev-0",
+			BodyDoc: mustJSONRawT(projectedBody("Plain text.", []string{"src-a"})), SourceEntities: mustJSONRawT([]texturedoc.SourceEntity{projectedEntity("src-a", "https://example.com/a")})}
+	}
+	if !textureSourceSetReplaySafe(base(), "run-1") {
+		t.Fatal("setup: the plain revision is not safe")
+	}
+	if textureSourceSetReplaySafe(base(), "") || textureSourceSetReplaySafe(base(), "  ") {
+		t.Fatal("an empty run id is safe; the marker needs one")
+	}
+	if textureSourceSetReplaySafe(base(), "researcher:run-1") {
+		t.Fatal("a run id the replay rewrites is safe")
+	}
+	for name, mutate := range map[string]func(r *types.Revision){
+		"owner":    func(r *types.Revision) { r.OwnerID = "Texture" },
+		"computer": func(r *types.Revision) { r.ComputerID = "Email" },
+		"doc":      func(r *types.Revision) { r.DocID = "Research" },
+		"revision": func(r *types.Revision) { r.RevisionID = "Engineering" },
+		"parent":   func(r *types.Revision) { r.ParentRevisionID = "Verifier" },
+		"body": func(r *types.Revision) {
+			r.BodyDoc = mustJSONRawT(projectedBody("Texture", []string{"src-a"}))
+		},
+		"body obj token": func(r *types.Revision) {
+			r.BodyDoc = mustJSONRawT(projectedBody("see obj:choir.x:abc:key-1 here", []string{"src-a"}))
+		},
+		"entities not json": func(r *types.Revision) { r.SourceEntities = json.RawMessage("{") },
+		"body not json":     func(r *types.Revision) { r.BodyDoc = json.RawMessage("{") },
+	} {
+		r := base()
+		mutate(&r)
+		if textureSourceSetReplaySafe(r, "run-1") {
+			t.Fatalf("%s: a revision a replay could change was judged safe", name)
+		}
+	}
+}
+
+// Every marker the writer can emit is one the readers accept: the writer's
+// own test decides, and the reader accepts exactly the marker form it writes.
+func TestEveryMarkerTheWriterEmitsIsReadable(t *testing.T) {
+	f := newProjectedFixture(t)
+	a := projectedEntity("src-a", "https://example.com/a")
+	for i, runID := range []string{f.caller.RunID} {
+		if !textureSourceSetReplaySafe(types.Revision{RevisionID: "r", DocID: "d", OwnerID: "o", ComputerID: "c", BodyDoc: mustJSONRawT(projectedBody("x", []string{"src-a"})), SourceEntities: mustJSONRawT([]texturedoc.SourceEntity{a})}, runID) {
+			t.Fatalf("setup %d", i)
+		}
+	}
+	rev := f.commit(t, "rev-readable", "Readable.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	if !f.revisionHasMarker(t, rev.RevisionID) {
+		t.Fatal("setup: no marker")
+	}
+	if got := f.answers(t, rev.RevisionID); len(got.Refs) != 1 {
+		t.Fatalf("the marker the writer wrote did not read: %+v", got)
+	}
+	// A run id the safety test refuses never reaches a marker.
+	for _, runID := range []string{"", " ", "run obj:x", "researcher:run"} {
+		if textureSourceSetReplaySafe(rev, runID) {
+			t.Fatalf("run id %q judged safe", runID)
+		}
+	}
+}
