@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# The operator's tool for the seam's WireGuard preshared key (Station Q1, the
+# interim post-quantum measure: a later key-exchange mechanism may own this
+# slot; nix/site-tunnel-rules.sh says what must change then). Run as root on
+# the host it names. It NEVER prints the key.
+#
+#   choir-seam-psk generate   make the key under umask 077 (refuses to overwrite)
+#   choir-seam-psk status     presence, mode, handshake age
+#   choir-seam-psk remove     remove the key and reload the peer
+#
+# ROLL ORDER (the two ends must hold the same key: with different keys there is no
+# handshake at all, and the seam is down until they match):
+#   1. Deploy the change to both hosts. With no key file nothing changes.
+#   2. On ONE host: `generate`. Copy the file to the other host over ssh, to the
+#      same path and mode 0600 root, so that both hold it. Place it on both back
+#      to back, then reload each peer (`systemctl reload go-choir-tunnel-peer`;
+#      the path unit reloads on its own when the file appears).
+#   3. Check a fresh handshake on both ends: `status` on each, and
+#      go-choir-tunnel-handshake-check.service must pass.
+#   Fallback: `remove` on both. That reloads each peer without a key.
+# The tunnel is down between the two placements if they are far apart; the check
+# fails loudly in that window. That is the cost of a key with no fallback.
+#
+# Environment (tests): SEAM_KEY_DIR SEAM_WG SEAM_IF SEAM_SYSTEMCTL SEAM_NOW.
+set -eu
+dir=${SEAM_KEY_DIR:-/var/lib/go-choir/secrets/tunnel}
+wg=${SEAM_WG:-wg}
+iface=${SEAM_IF:-wg-choir}
+systemctl=${SEAM_SYSTEMCTL:-systemctl}
+file="$dir/psk"
+
+case "${1:-}" in
+  generate)
+    if [ -e "$file" ]; then echo "choir-seam-psk: $file exists; remove it first (this never overwrites)" >&2; exit 1; fi
+    umask 077
+    mkdir -p "$dir"
+    "$wg" genpsk > "$file.next"
+    mv "$file.next" "$file"
+    chmod 0600 "$file"
+    echo "choir-seam-psk: wrote $file (mode 0600). Copy it to the other host, place it on both, reload each peer."
+    ;;
+  status)
+    if [ -e "$file" ]; then
+      mode=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file")
+      echo "preshared key: present, mode 0$mode (want 0600)"
+    else
+      echo "preshared key: absent (the tunnel runs without one)"
+    fi
+    now=${SEAM_NOW:-$(date +%s)}
+    newest=0
+    while IFS=$'\t' read -r _ ts; do
+      ts=${ts//[^0-9]/}
+      if [ -n "$ts" ] && [ "$ts" -gt "$newest" ]; then newest=$ts; fi
+    done < <("$wg" show "$iface" latest-handshakes 2>/dev/null || true)
+    if [ "$newest" -eq 0 ]; then echo "handshake: none"; else echo "handshake age: $(( now - newest )) s"; fi
+    ;;
+  remove)
+    rm -f "$file"
+    "$systemctl" reload go-choir-tunnel-peer.service
+    echo "choir-seam-psk: removed $file and reloaded the peer; do the same on the other host"
+    ;;
+  *) echo "usage: choir-seam-psk generate|status|remove" >&2; exit 2 ;;
+esac
