@@ -40,6 +40,25 @@ not name the paper.
   healthy. Deploys still refresh it: there were refreshes at 06:40Z and
   07:50Z today, with retry-sweep attempts from 04:34Z to 04:43Z.
 
+## Update 2026-12-09 (read-only, measured on home)
+
+Verdict: watch.
+
+- Probes are `GET /health` with a 3 s timeout every 15 s
+  (`internal/vmmanager/manager.go:532-533`, 1882).
+- Failures per half hour: 58 at 05:00-05:30Z on 12-08; 67 at 04:00-04:30Z
+  and 82 at 05:00-05:28Z on 12-09.
+- The refresh at 05:28:12Z lowered settled RSS from 7409 to 5097 MiB and
+  gave 3.5 minutes without failures. They resumed at 05:31:48Z at about
+  1.7 a minute.
+- One `guest_unhealthy` crash was counted at 05:16:45Z. Three in 30
+  minutes holds the computer (`internal/vmctl/crash_loop.go:30-31`),
+  which is the real risk.
+- The log line does not say why a probe failed (timeout, refused or
+  non-200). That is a gap of its own.
+- The paper still serves: liveness ok at 05:37Z, 169 inference calls in
+  30 minutes.
+
 ## Belief
 
 The paper's store answers four small reads slower than 1 s some of the
