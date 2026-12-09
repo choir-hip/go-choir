@@ -17,6 +17,7 @@ go	prefix	8	Go Test (race, non-runtime shard
 go	prefix	8	Go Test (race, agentcore/textureowner shard 
 go	exact	1	Go Test (scale, isolated load-sensitive tests)
 go	exact	1	Desk Protocol Lock
+go	exact	1	Linux Root Proofs
 frontend	exact	1	Package Modularity
 frontend	exact	1	Build Frontend
 mobile	exact	1	Autoradio Shared-Code Tests

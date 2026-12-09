@@ -364,7 +364,7 @@ case "$1 $2" in
       # every job any lane can require, each success unless its name starts with a prefix in FAKE_JOBS_SKIP (| separated)
       { echo "Plan CI Lanes"; echo "Docs Truth Check"; echo "Go Vet + Test + Build"; echo "Heresy Detector"; echo "Vocabulary Gates"
         echo "Go Vet + Build"; echo "Go Test (scale, isolated load-sensitive tests)"; echo "Desk Protocol Lock"; echo "Package Modularity"
-        echo "Build Frontend"; echo "Autoradio Shared-Code Tests"; echo "Receipts Index Swap Script"; echo "Boot Prune Unit Ordering"; echo "Guest Floor Digest Is Commit-Free"
+        echo "Build Frontend"; echo "Autoradio Shared-Code Tests"; echo "Receipts Index Swap Script"; echo "Boot Prune Unit Ordering"; echo "Guest Floor Digest Is Commit-Free"; echo "Linux Root Proofs"
         for i in 0 1 2 3 4 5 6 7; do echo "Go Test (race, non-runtime shard $i)"; echo "Go Test (race, agentcore/textureowner shard $i)"; done; } |
       while IFS= read -r n; do
         c=success; IFS='|' read -ra sk <<<"${FAKE_JOBS_SKIP:-}"
@@ -380,7 +380,7 @@ case "$1 $2" in
     # the paginated jobs API (scripts/lane-run-green): every job any lane can require, each success unless its name
     # starts with a prefix in FAKE_JOBS_SKIP (| separated)
     [ "${FAKE_JOBS_FAIL:-0}" = 1 ] && exit 1
-    names=("Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates" "Go Vet + Build" "Go Test (scale, isolated load-sensitive tests)" "Desk Protocol Lock" "Package Modularity" "Build Frontend" "Autoradio Shared-Code Tests" "Receipts Index Swap Script" "Boot Prune Unit Ordering" "Guest Floor Digest Is Commit-Free")
+    names=("Plan CI Lanes" "Docs Truth Check" "Go Vet + Test + Build" "Heresy Detector" "Vocabulary Gates" "Go Vet + Build" "Go Test (scale, isolated load-sensitive tests)" "Desk Protocol Lock" "Package Modularity" "Build Frontend" "Autoradio Shared-Code Tests" "Receipts Index Swap Script" "Boot Prune Unit Ordering" "Guest Floor Digest Is Commit-Free" "Linux Root Proofs")
     for i in 0 1 2 3 4 5 6 7; do names+=("Go Test (race, non-runtime shard $i)" "Go Test (race, agentcore/textureowner shard $i)"); done
     docs=()
     for n in "${names[@]}"; do
