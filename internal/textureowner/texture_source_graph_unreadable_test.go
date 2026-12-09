@@ -88,6 +88,15 @@ func TestUnreadableSourceSetIsServedAsUnreadableNotAsSourceless(t *testing.T) {
 		t.Fatal("the revision's own inline source_entities must still be served")
 	}
 
+	// A legacy revision with no marker and no rows is not unreadable on the
+	// single-revision route either.
+	firstW := httptest.NewRecorder()
+	handler.HandleTextureRevision(firstW, textureRequest(t, http.MethodGet, textureRevisionsPathPrefix+start.InitialRevision.RevisionID, nil))
+	var first textureRevisionResponse
+	if err := json.NewDecoder(firstW.Body).Decode(&first); err != nil || firstW.Code != http.StatusOK || first.SourceGraphStatus != "" {
+		t.Fatalf("unmarked legacy revision on the single route = %d %+v (%v); want no source_graph_status", firstW.Code, first, err)
+	}
+
 	// The single-revision route.
 	oneW := httptest.NewRecorder()
 	handler.HandleTextureRevision(oneW, textureRequest(t, http.MethodGet, textureRevisionsPathPrefix+revision.RevisionID, nil))
@@ -100,5 +109,58 @@ func TestUnreadableSourceSetIsServedAsUnreadableNotAsSourceless(t *testing.T) {
 	}
 	if one.SourceGraphStatus != textureSourceGraphUnreadable || len(one.SourceRefs) != 0 {
 		t.Fatalf("single-revision route served %+v; want source_graph_status %q", one, textureSourceGraphUnreadable)
+	}
+}
+
+// A read error on the whole batch (here a ref row whose body cannot be
+// decoded, which the document's ref scan trips over) answers every revision of
+// the list as unreadable, and the single-revision route does the same on any
+// source read error, including a transient one on an unmarked revision.
+func TestWholeBatchSourceReadErrorAnswersEveryRevisionUnreadable(t *testing.T) {
+	rt, handler := testAPISetup(t)
+	start := types.StartLifecycleRequest{
+		OwnerID: "user-1", ComputerID: rt.TextureComputerID(), CommandID: "start-batch-error",
+		TrajectoryID: "trajectory-batch-error", Kind: types.TrajectoryKindDocument,
+		SubjectRefs:     map[string]string{"artifact": "texture://document/batch-error", "doc_id": "document-batch-error"},
+		SettlementRule:  types.SettlementRule{Version: types.LifecycleReducerVersion, RequireNoOpenWorkItems: true, RequiredSubjectRefs: []string{"artifact"}},
+		InitialWork:     types.WorkItemRecord{WorkItemID: "work-batch-error", Objective: "revise artifact"},
+		InitialDocument: types.Document{DocID: "document-batch-error", Title: "Batch error"},
+		InitialRevision: types.Revision{RevisionID: "revision-batch-error-v0", AuthorKind: types.AuthorAppAgent, AuthorLabel: "Choir", BodyDoc: observationBodyDoc("Initial")},
+		Agent:           types.AgentRecord{AgentID: "texture:document-batch-error", Profile: "texture", Role: "texture", ChannelID: "document-batch-error"},
+	}
+	start.StartRequestDigest, _ = store.ComputeStartLifecycleRequestDigest(start)
+	if _, err := rt.Store().StartLifecycle(t.Context(), start); err != nil {
+		t.Fatalf("start lifecycle: %v", err)
+	}
+	bodyDoc, sourceEntities := runtimeStructuredRevisionFixture(t)
+	postW := httptest.NewRecorder()
+	handler.HandleTextureRevisions(postW, textureRequest(t, http.MethodPost, "/api/texture/documents/"+start.InitialDocument.DocID+"/revisions", textureCreateRevisionRequest{
+		BodyDoc: bodyDoc, SourceEntities: sourceEntities, ParentRevisionID: start.InitialRevision.RevisionID,
+		IdempotencyKey: "batch-error-command", ExpectedLifecycleVersion: 1,
+	}))
+	if postW.Code != http.StatusCreated {
+		t.Fatalf("create revision status = %d body=%s", postW.Code, postW.Body.String())
+	}
+	if _, err := rt.Store().DB().ExecContext(t.Context(), `UPDATE og_bodies SET body = X'6e6f74206a736f6e' WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind = 'choir.source_ref')`); err != nil {
+		t.Fatal(err)
+	}
+	listW := httptest.NewRecorder()
+	handler.HandleTextureRevisions(listW, textureRequest(t, http.MethodGet, "/api/texture/documents/"+start.InitialDocument.DocID+"/revisions", nil))
+	var list struct {
+		Revisions []textureRevisionResponse `json:"revisions"`
+	}
+	if err := json.NewDecoder(listW.Body).Decode(&list); err != nil || len(list.Revisions) < 2 {
+		t.Fatalf("list = %d %+v (%v)", listW.Code, list, err)
+	}
+	for _, r := range list.Revisions {
+		if r.SourceGraphStatus != textureSourceGraphUnreadable {
+			t.Fatalf("revision %s answered %q after a whole-batch read error; want %q", r.RevisionID, r.SourceGraphStatus, textureSourceGraphUnreadable)
+		}
+	}
+	oneW := httptest.NewRecorder()
+	handler.HandleTextureRevision(oneW, textureRequest(t, http.MethodGet, textureRevisionsPathPrefix+start.InitialRevision.RevisionID, nil))
+	var one textureRevisionResponse
+	if err := json.NewDecoder(oneW.Body).Decode(&one); err != nil || one.SourceGraphStatus != textureSourceGraphUnreadable {
+		t.Fatalf("unmarked revision on the single route after a source read error = %d %+v (%v); want %q", oneW.Code, one, err, textureSourceGraphUnreadable)
 	}
 }

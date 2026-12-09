@@ -821,3 +821,117 @@ func TestEveryMarkerTheWriterEmitsIsReadable(t *testing.T) {
 		}
 	}
 }
+
+// The writer never marks a revision whose derivation then fails. Each malformed
+// input is refused exactly as the turn refuses it (prepareTextureRevisionV2 and
+// validateTextureTurnSourceManifest, before any marker is built) or is written
+// on the rows path; and every revision the writer does mark derives right after
+// the write.
+func TestWriterNeverMarksARevisionItCannotDerive(t *testing.T) {
+	entity := projectedEntity("src-a", "https://example.com/a")
+	good := mustJSONRawT(projectedBody("Body.", []string{"src-a"}))
+	goodEntities := mustJSONRawT([]texturedoc.SourceEntity{entity})
+	cases := map[string]struct{ body, entities json.RawMessage }{
+		"body is a JSON string":             {json.RawMessage(`"hello"`), goodEntities},
+		"body is JSON null with an entity":  {json.RawMessage(`null`), goodEntities},
+		"body is not a structured doc":      {json.RawMessage(`{"schema":"x"}`), goodEntities},
+		"entities is an empty object":       {good, json.RawMessage(`{}`)},
+		"entities is a number":              {good, json.RawMessage(`5`)},
+		"entities is null":                  {good, json.RawMessage(`null`)},
+		"entities not an array of entities": {good, json.RawMessage(`["x"]`)},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newProjectedFixture(t)
+			req := textureTurnBaseRequest(t, f.s, f.start, f.caller, types.TextureTurnRevision)
+			req.CommandID, req.Reason = "texture-turn-malformed", "malformed"
+			req.Revision = types.Revision{RevisionID: "rev-malformed", ParentRevisionID: req.ExpectedHeadRevisionID,
+				AuthorKind: types.AuthorAppAgent, AuthorLabel: "appagent", BodyDoc: tc.body, SourceEntities: tc.entities}
+			setTextureTurnDigest(t, &req, TextureSourceGraphWriteSet{})
+			result, err := f.s.ApplyTextureTurnWithSourceGraph(context.Background(), req, TextureSourceGraphWriteSet{})
+			if err != nil {
+				t.Logf("refused as the turn always refuses it: %v", err)
+				return
+			}
+			// Written: it must not be marked unless it derives.
+			if f.revisionHasMarker(t, result.Revision.RevisionID) {
+				set, derived, derr := f.s.derivedTextureSourceSet(context.Background(), f.start.OwnerID, f.start.ComputerID, f.start.InitialDocument.DocID, result.Revision.RevisionID)
+				if derr != nil || !derived {
+					t.Fatalf("marked but not derivable: derived=%v err=%v set=%+v", derived, derr, set)
+				}
+			}
+		})
+	}
+}
+
+// Every revision the writer marks derives at once (the readers' preconditions
+// hold for what the writer writes): a plain turn, with and without sources.
+func TestEveryMarkedRevisionDerivesRightAfterTheWrite(t *testing.T) {
+	f := newProjectedFixture(t)
+	a := projectedEntity("src-a", "https://example.com/a")
+	for i, entities := range [][]texturedoc.SourceEntity{nil, {a}} {
+		refs := []string{}
+		if len(entities) > 0 {
+			refs = []string{"src-a"}
+		}
+		id := fmt.Sprintf("rev-derive-%d", i)
+		rev, graph := f.commitGraph(t, id, "Derive.", entities, refs)
+		if !f.revisionHasMarker(t, id) {
+			t.Fatalf("%s: a plain revision was not marked", id)
+		}
+		set, derived, err := f.s.derivedTextureSourceSet(context.Background(), f.start.OwnerID, f.start.ComputerID, f.start.InitialDocument.DocID, id)
+		if err != nil || !derived || len(set.SourceRefs) != len(refs) {
+			t.Fatalf("%s: derived=%v err=%v set=%+v", id, derived, err, set)
+		}
+		requireSameJSON(t, id, f.answers(t, id), f.oracle(t, rev, graph))
+	}
+}
+
+// The turn refuses a missing owner, computer, document or revision id before
+// it builds a marker (so the readers' "not derived for an empty computer" never
+// meets a marked revision), or writes it on the rows path.
+func TestWriterRefusesOrUnmarksMissingIdentifiers(t *testing.T) {
+	good := mustJSONRawT(projectedBody("Body.", nil))
+	for name, mutate := range map[string]func(req *types.ApplyTextureTurnRequest){
+		"empty computer": func(req *types.ApplyTextureTurnRequest) { req.ComputerID = "" },
+		"empty owner":    func(req *types.ApplyTextureTurnRequest) { req.OwnerID = "" },
+		"empty document": func(req *types.ApplyTextureTurnRequest) { req.DocumentID = "" },
+		"empty revision": func(req *types.ApplyTextureTurnRequest) { req.Revision.RevisionID = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProjectedFixture(t)
+			req := textureTurnBaseRequest(t, f.s, f.start, f.caller, types.TextureTurnRevision)
+			req.CommandID, req.Reason = "texture-turn-ids", "ids"
+			req.Revision = types.Revision{RevisionID: "rev-ids", ParentRevisionID: req.ExpectedHeadRevisionID,
+				AuthorKind: types.AuthorAppAgent, AuthorLabel: "appagent", BodyDoc: good, SourceEntities: json.RawMessage(`[]`)}
+			mutate(&req)
+			setTextureTurnDigest(t, &req, TextureSourceGraphWriteSet{})
+			result, err := f.s.ApplyTextureTurnWithSourceGraph(context.Background(), req, TextureSourceGraphWriteSet{})
+			if err != nil {
+				return // refused
+			}
+			id := result.Revision.RevisionID
+			if f.revisionHasMarker(t, id) {
+				if _, derived, derr := f.s.derivedTextureSourceSet(context.Background(), f.start.OwnerID, f.start.ComputerID, f.start.InitialDocument.DocID, id); derr != nil || !derived {
+					t.Fatalf("%s: marked but not derivable (derived=%v err=%v)", name, derived, derr)
+				}
+			}
+		})
+	}
+}
+
+// A revision with rows is old-form whatever its metadata says: rows win, by
+// design, over a malformed or unknown marker (nothing in the writer produces
+// that combination; a revision with no rows and such a marker is an error).
+func TestRowsWinOverAMalformedMarker(t *testing.T) {
+	f := newProjectedFixture(t)
+	e := projectedEntity("src-a", "https://example.com/a")
+	e.Display.Title = "Research" // unsafe: rows are written whatever the writer's rule is
+	rev, graph := f.commitGraph(t, "rev-rows-marker", "Rows.", []texturedoc.SourceEntity{e}, []string{"src-a"})
+	if f.revisionHasMarker(t, rev.RevisionID) {
+		t.Fatal("setup: the unsafe revision was marked")
+	}
+	want := f.oracle(t, rev, graph)
+	f.setMarker(t, rev.RevisionID, map[string]any{"form": "projected", "version": 99})
+	requireSameJSON(t, "rows beside a malformed marker", f.answers(t, rev.RevisionID), want)
+}
