@@ -182,7 +182,7 @@ if "--selftest" in sys.argv:
     assert declared_ok(cat, cei, [], []), "home with no catalog path passed"
     assert declared_ok(cat, cei, [CATALOG_ENV], [CATALOG_ENV]), "a site with a catalog path passed"
     # the worker's shape: sizes, maxima, reach in both files, the secret name in the ceiling only
-    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 2, "mem_mib": 2048, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
+    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 4, "mem_mib": 3072, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
             "reach": {"dns": True, "public_tcp": [80, 443]}, "desired": "running"}
     wcei = {"image": "c" * 32, "max_vcpu": 4, "max_mem_mib": 4096, "max_disk_gib": 8, "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
     def wd(row=wrow, cei=wcei, **kw):
