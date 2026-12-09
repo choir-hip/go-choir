@@ -115,6 +115,12 @@ var pricingTable = []ModelPricing{
 	// docs/problems/synthetic-provider-onboarding-2026-10-22.md). Exact, or
 	// the prefix match below prices it at DeepSeek's own rate.
 	{Provider: "synthetic", Model: "deepseek-v4.1-flash-1017", InputPerMillion: 0.60, CachedInputPerMillion: 0.03, OutputPerMillion: 1.20},
+	// Inkling 2 Mini on Synthetic: the vendor's per-token list rate, $0.08 in,
+	// $0.02 cache read, $0.40 out per million (GET /openai/v1/models,
+	// 2026-12-09). The subscription includes the model, so this is an
+	// estimate at list rate, as the DeepSeek row above. Whether the route
+	// reports cached tokens is UNVERIFIED.
+	{Provider: "synthetic", Model: "inkling-2-mini", InputPerMillion: 0.08, CachedInputPerMillion: 0.02, OutputPerMillion: 0.40},
 	// Claude Haiku 5.5 on Bedrock (2026-11-09): $0.10/M in, $0.50/M out. The
 	// cached rate is an estimate at Anthropic's usual tenth of input; caching
 	// is confirmed live (a 12k system prefix written, then read back whole).
@@ -163,6 +169,11 @@ var pricingTable = []ModelPricing{
 	// usage.cost 0. The paid nemotron endpoints do not match this entry.
 	{Provider: "openrouter", Model: "flint-v1.0:free", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "openrouter", Model: "nemotron-3.5-super-vl:free", InputPerMillion: 0, OutputPerMillion: 0},
+	// The owner's OpenRouter free models (2026-12-09), listing price 0/0.
+	// The paid meta/muse-ember (no :free) is a different rate and does not
+	// match: the ids differ by the "-1.1:free" suffix.
+	{Provider: "openrouter", Model: "muse-ember-1.1:free", InputPerMillion: 0, OutputPerMillion: 0},
+	{Provider: "openrouter", Model: "flint-latest:free", InputPerMillion: 0, OutputPerMillion: 0},
 }
 
 // LookupPricing returns the pricing entry for the given model identifier. The

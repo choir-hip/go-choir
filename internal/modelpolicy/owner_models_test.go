@@ -1,0 +1,85 @@
+package modelpolicy
+
+// N15, the model catalogue knows the owner's models (owner 2026-12-09:
+// "free models first, then luna, then synthentic"). Ways this could fail,
+// written before the entries: a policy that names one of the three ids is
+// refused by ValidateText (the paper's file cannot carry the owner's models);
+// a misspelt id is accepted (a typo serves nothing and says nothing); a pool
+// member naming one is dropped at load; the compiled default policy or a
+// compiled pool changed (this lane catalogues; it orders nothing).
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
+	"github.com/yusefmosiah/go-choir/internal/provideriface"
+)
+
+var ownerModels = []string{
+	"openrouter/meta/muse-ember-1.1:free",
+	"openrouter/~recursive/flint-latest:free",
+	"synthetic/hf:thinkingmachines/Inkling-2-Mini",
+}
+
+func TestPolicyCanNameTheOwnersModelsAsPoolMembersAndPins(t *testing.T) {
+	for _, member := range ownerModels {
+		provider, model, _ := strings.Cut(member, "/")
+		text := "[pools.paper]\nmembers = [\"" + member + "\", \"" + memLuna + "\"]\n\n" + rolesAndDefaults()
+		if err := ValidateText(text); err != nil {
+			t.Fatalf("pool member %s refused: %v", member, err)
+		}
+		p := parseOK(t, text)
+		if len(p.Diagnostics) != 0 {
+			t.Fatalf("%s: diagnostics %v", member, p.Diagnostics)
+		}
+		pin := "[defaults]\nprovider = \"" + provider + "\"\nmodel = \"" + model + "\"\nreasoning = \"low\"\n"
+		if err := ValidateText(pin); err != nil {
+			t.Fatalf("pin %s refused: %v", member, err)
+		}
+	}
+}
+
+func TestPolicyRefusesAMisspeltOwnerModel(t *testing.T) {
+	for _, member := range []string{
+		"openrouter/meta/muse-ember-1.1",
+		"openrouter/meta/muse-embr-1.1:free",
+		"openrouter/recursive/flint-latest:free",
+		"openrouter/~recursive/flint-latest",
+		"synthetic/hf:thinkingmachines/inkling-2-mini",
+		"synthetic/thinkingmachines/Inkling-2-Mini",
+	} {
+		provider, model, _ := strings.Cut(member, "/")
+		if err := ValidateText("[pools.paper]\nmembers = [\"" + member + "\"]\n\n" + rolesAndDefaults()); err == nil {
+			t.Fatalf("misspelt pool member %s accepted", member)
+		}
+		if err := ValidateText("[defaults]\nprovider = \"" + provider + "\"\nmodel = \"" + model + "\"\n"); err == nil {
+			t.Fatalf("misspelt pin %s accepted", member)
+		}
+	}
+}
+
+// This lane catalogues and orders nothing: the release's own default policy
+// text and every compiled pool are byte-identical to origin/main's
+// (hashes taken before the entries, 2026-12-09).
+func TestCompiledPoliciesAndPoolsAreUnchangedByTheCatalogueEntries(t *testing.T) {
+	got := fmt.Sprintf("%x", sha256.Sum256([]byte(defaultPolicyText(provideriface.Config{}))))
+	if want := "10c6791d1cc2a8abf48956193cb6061e594b63e9422b92623f4f66934b76c59c"; got != want {
+		t.Fatalf("default policy text hash %s, want %s", got, want)
+	}
+	var names []string
+	for n := range modelcatalog.Pools() {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	s := ""
+	for _, n := range names {
+		s += fmt.Sprintf("%s=%v\n", n, modelcatalog.Pools()[n])
+	}
+	if got, want := fmt.Sprintf("%x", sha256.Sum256([]byte(s))), "a0f759d579abe40022db370a658eb698c7a3294eecd6f818a6f014bba255f8a6"; got != want {
+		t.Fatalf("compiled pools hash %s, want %s", got, want)
+	}
+}

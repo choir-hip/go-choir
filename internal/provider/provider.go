@@ -1042,13 +1042,37 @@ func (p *SyntheticProvider) buildChatCompletionsRequestBody(req LLMRequest, mode
 		Tools:           convertOpenAIChatTools(req.Tools),
 		ToolChoice:      openAIChatToolChoice(req.ToolChoice),
 		Stream:          req.Stream,
-		ReasoningEffort: syntheticReasoningEffort(req.ReasoningEffort),
+		ReasoningEffort: syntheticReasoningEffortFor(modelID, req.ReasoningEffort),
 	}
 	if req.MaxTokens > 0 {
 		maxTokens := req.MaxTokens
 		body.MaxTokens = &maxTokens
 	}
 	return body
+}
+
+// syntheticReasoningEffortFor is syntheticReasoningEffort for the model's own
+// advertised set. hf:thinkingmachines/Inkling-2-Mini advertises low, medium
+// and xhigh only (GET /openai/v1/models, 2026-12-09; no high, max or none),
+// and any other string is a 400, so: the floor and the disable spellings are
+// low (thinking is never off, owner 2026-11-09), medium and high are medium,
+// xhigh and max are xhigh. UNPROVED by a call: whether Synthetic maps a
+// value it does not list (the DeepSeek probe says it accepts minimal and
+// medium) is not known for this model.
+func syntheticReasoningEffortFor(model, effort string) string {
+	if strings.EqualFold(strings.TrimSpace(model), "hf:thinkingmachines/Inkling-2-Mini") {
+		switch strings.ToLower(strings.TrimSpace(effort)) {
+		case "none", "minimal", "off", "disabled", "false", "low":
+			return "low"
+		case "medium", "high":
+			return "medium"
+		case "xhigh", "max":
+			return "xhigh"
+		default:
+			return ""
+		}
+	}
+	return syntheticReasoningEffort(effort)
 }
 
 // syntheticReasoningEffort maps Choir's effort to the values Synthetic

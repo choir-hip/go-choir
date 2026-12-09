@@ -73,6 +73,7 @@ func TextOnlyModels() map[string]string {
 		"iceman-contributor-free":         unverified,
 		"beam-free":                       unverified,
 		"recursive/flint-v1.0:free":       "text-only: the OpenRouter listing gives text input only (2026-11-05)",
+		"~recursive/flint-latest:free":    "text-only: the OpenRouter listing gives text input only (2026-12-09)",
 		"swe-2-flash":                     "text-only: the Devin model catalog lists text input only for swe-2-flash (2026-11-09)",
 	}
 }
@@ -260,6 +261,21 @@ func SupportedModels() []ModelInfo {
 			MaxOutputTokens:     65536,
 			ContextWindowTokens: 524288,
 		},
+		// Inkling 2 Mini (owner 2026-12-09: "for synthetic we should use this
+		// model (after we prove it works)"). Synthetic's public GET
+		// /openai/v1/models, 2026-12-09: always on, Beta, context_length
+		// 1024000 (the models page says "1000k"), max_output_length 65536,
+		// text and image input, features tools, json_mode, structured_outputs
+		// and reasoning, reasoning efforts low, medium and xhigh only
+		// (syntheticReasoningEffortFor). Nothing on tool_choice or on cache
+		// reporting for this model. UNPROVED by a call.
+		{
+			ID:                  "hf:thinkingmachines/Inkling-2-Mini",
+			DisplayName:         "Inkling 2 Mini (Synthetic)",
+			Provider:            "synthetic",
+			MaxOutputTokens:     65536,
+			ContextWindowTokens: 1024000,
+		},
 
 		// River (owner 2026-11-09: self-development while Synthetic DeepSeek
 		// is spent). The same DeepSeek V4.1 Flash 1017 snapshot; the window
@@ -316,6 +332,15 @@ func SupportedModels() []ModelInfo {
 		// usage.cost 0 and every reasoning effort from minimal to max that
 		// day. Flint: a 262144-token window, text only. Nemotron 3.5 Super
 		// VL: a 1000000-token window, text, image and video input.
+		// DEAD since 2026-12-09: OpenRouter answers recursive/flint-v1.0:free
+		// 404 "no longer available on OpenRouter" (495 of 495 calls in the
+		// journal's last 7 days, mission note M9) and the public models list
+		// no longer carries the id. Kept catalogued only because the
+		// compiled default pool still names it and a stored policy that
+		// names a removed id is dropped from its pool (pools.go) or
+		// remapped (model_policy.go, "retired_remapped"). Delete it with
+		// the pool members that name it; ~recursive/flint-latest:free
+		// below is its successor.
 		{
 			ID:                  "recursive/flint-v1.0:free",
 			DisplayName:         "Flint 1.0 (OpenRouter free)",
@@ -329,6 +354,39 @@ func SupportedModels() []ModelInfo {
 			Provider:            "openrouter",
 			MaxOutputTokens:     65536,
 			ContextWindowTokens: 1000000,
+		},
+		// The owner's models (2026-12-09), each from the vendor's public
+		// listing fetched that day, none yet proved by a call; in no pool.
+		//
+		// meta/muse-ember-1.1:free (owner: "it should work through
+		// openrouter"): 1048576-token window, 524288 max completion, text,
+		// image, video, file and audio input, tools, tool_choice, structured
+		// outputs, reasoning_effort; price 0/0. Reasoning is mandatory with
+		// default effort max. Both upstreams accept tool_choice "auto" only
+		// (internal/provider/openrouter.go sends nothing else). The
+		// catalogue has no capability flags, only the TextOnlyModels
+		// opt-out; this model takes images.
+		{
+			ID:                  "meta/muse-ember-1.1:free",
+			DisplayName:         "Muse Ember 1.1 (OpenRouter free)",
+			Provider:            "openrouter",
+			MaxOutputTokens:     524288,
+			ContextWindowTokens: 1048576,
+		},
+		// ~recursive/flint-latest:free (owner: "no subq on openrouter. but
+		// this instead"): the id exactly as the public list gives it, an alias
+		// that "always redirects to the latest model in the Flint family",
+		// today recursive/flint-v1.1 (alias_target), so the model behind it
+		// changes without a release. 262144-token window, 235929 max
+		// completion, text only, tools but no tool_choice and no
+		// reasoning_effort in its supported parameters; reasoning mandatory;
+		// price 0/0.
+		{
+			ID:                  "~recursive/flint-latest:free",
+			DisplayName:         "Flint Latest (OpenRouter free)",
+			Provider:            "openrouter",
+			MaxOutputTokens:     235929,
+			ContextWindowTokens: 262144,
 		},
 
 		// No DeepSeek through OpenRouter (owner, 2026-11-04: "only use Jev

@@ -169,8 +169,23 @@ func setOpenRouterAttribution(h http.Header) {
 // (thinkingmachines/inkling-2-small:free, 2026-11-09) is called without one:
 // the tools are still sent, and the tool loop's required-tool re-prompt
 // answers a turn that did not call the tool it was asked to.
+//
+// meta/muse-ember-1.1:free lists tool_choice, but both of its upstreams
+// support "auto" only (required and a named function are refused; the
+// endpoints read of mission note M9, 2026-12-09: the public listing's
+// endpoints array is empty without a key, so this is not re-read here), so only "auto" reaches it. ~recursive/flint-
+// latest:free (and the flint ids it aliases) lists no tool_choice and gets
+// none. The catalogue cannot express "auto only"; this function does.
 func openRouterToolChoice(model, choice string) any {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "thinkingmachines/inkling-") {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.HasPrefix(m, "thinkingmachines/inkling-"),
+		strings.HasPrefix(m, "~recursive/flint-"), strings.HasPrefix(m, "recursive/flint-v1.1"):
+		return nil
+	case strings.HasPrefix(m, "meta/muse-ember"):
+		if strings.EqualFold(strings.TrimSpace(choice), "auto") {
+			return "auto"
+		}
 		return nil
 	}
 	return openAIChatToolChoice(choice)

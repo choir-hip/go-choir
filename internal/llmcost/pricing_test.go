@@ -130,3 +130,24 @@ func TestDevinSweModelsPriceAtZero(t *testing.T) {
 		}
 	}
 }
+
+// N15: the owner's models are priced. The two OpenRouter free models cost
+// nothing (listing price 0/0, 2026-12-09), so a call is $0; Synthetic's
+// Inkling 2 Mini is at the vendor's listed per-token rate ($0.08 in, $0.02
+// cache read, $0.40 out per million, GET /openai/v1/models 2026-12-09), an
+// estimate on a subscription route.
+func TestOwnerModelsPriced(t *testing.T) {
+	for _, q := range []string{"meta/muse-ember-1.1:free", "~recursive/flint-latest:free"} {
+		entry, ok := LookupProviderPricing("openrouter", q)
+		if !ok || entry.Provider != "openrouter" || entry.InputPerMillion != 0 || entry.OutputPerMillion != 0 || entry.CachedInputPerMillion != 0 {
+			t.Fatalf("%s = %+v, %v", q, entry, ok)
+		}
+		if cost := entry.InputPerMillion*1_000_000/1e6 + entry.OutputPerMillion; cost != 0 {
+			t.Fatalf("%s call cost %v", q, cost)
+		}
+	}
+	entry, ok := LookupProviderPricing("synthetic", "hf:thinkingmachines/Inkling-2-Mini")
+	if !ok || entry.Provider != "synthetic" || entry.InputPerMillion != 0.08 || entry.CachedInputPerMillion != 0.02 || entry.OutputPerMillion != 0.40 {
+		t.Fatalf("inkling-2-mini = %+v, %v", entry, ok)
+	}
+}
