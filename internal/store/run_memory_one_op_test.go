@@ -185,7 +185,8 @@ func fingerprints(t *testing.T, s *Store) []RunMemoryEntryFingerprint {
 
 // A rebuilt store equals the live one (must_preserve), across a tape that holds
 // both forms: single-entry ops (today's tapes) and batched ops (new ones), a
-// compaction, and a retirement.
+// and a compaction. (A retirement is replayed by its own test, in
+// run_memory_one_op_writer_test.go, over rows the real writer wrote.)
 func TestARebuiltStoreEqualsTheLiveOneAcrossBothRunMemoryForms(t *testing.T) {
 	ctx := context.Background()
 	h := newReplayHarness(t, "computer-rm-replay")
