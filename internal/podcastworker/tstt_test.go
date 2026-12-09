@@ -322,29 +322,44 @@ func TestPlanPiecesTilesTheAudioAndCutsAtTheQuietest(t *testing.T) {
 
 // ---- T6: the decode side, N jobs at once
 
-func concurrencyStub(t *testing.T, dir string) string {
+// concurrencyStub records how many jobs ran at once. With want > 0 it is a
+// barrier: every job marks itself started (start.PID, never removed) and holds
+// until want jobs have started, so none can finish before the last one begins;
+// the count it records is then the number started, reached on a real condition
+// and not on a sleep. With want == 0 it holds for a fixed time and counts the
+// jobs inside (used where the ceiling is the thing checked, and a count below
+// the ceiling is the pass).
+func concurrencyStub(t *testing.T, dir string, want int) string {
 	t.Helper()
 	body := fmt.Sprintf(`d=%q
+want=%d
 echo $$ > "$d/run.$$"
-sleep 0.7
-ls "$d" | grep -c '^run\.' >> "$d/counts"
+if [ "$want" -gt 0 ]; then
+  : > "$d/start.$$"
+  i=0
+  while [ "$(ls "$d" | grep -c '^start\.')" -lt "$want" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
+  ls "$d" | grep -c '^start\.' >> "$d/counts"
+else
+  sleep 0.7
+  ls "$d" | grep -c '^run\.' >> "$d/counts"
+fi
 for last; do :; done
 stat -c %%a "$(dirname "$last")" >> "$d/modes" 2>/dev/null || stat -f %%Lp "$(dirname "$last")" >> "$d/modes"
 dirname "$last" >> "$d/dirs"
 rm "$d/run.$$"
 echo '{"text":"x","words":[{"w":"Hello","start":0.1,"end":0.4},{"w":"world.","start":0.5,"end":0.9}]}'
-`, dir)
+`, dir, want)
 	p := filepath.Join(t.TempDir(), "tstt")
 	os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755)
 	return p
 }
 
-func runJobs(t *testing.T, workers, jobs int) (counts, dirs, modes []string) {
+func runJobs(t *testing.T, workers, jobs, want int) (counts, dirs, modes []string) {
 	d := newSpool(t)
 	srv := audioServer(t)
 	ffmpeg, _ := fakeDecoders(t)
 	rec := t.TempDir()
-	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ffmpeg, TSTT: concurrencyStub(t, rec), Model: "m", MinFreeBytes: -1}, Workers: workers, Poll: 20 * time.Millisecond, Logf: t.Logf}
+	dec := &SpoolDecoder{Dir: d, T: &Transcriber{FFmpeg: ffmpeg, TSTT: concurrencyStub(t, rec, want), Model: "m", MinFreeBytes: -1}, Workers: workers, Poll: 20 * time.Millisecond, Logf: t.Logf}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	startDecoder(t, ctx, d, dec)
@@ -380,7 +395,7 @@ func TestT6_TheDecodeSideRunsNJobsAtOnceEachInItsOwnPrivateDirectory(t *testing.
 	if runtime.GOOS == "windows" {
 		t.Skip("shell stubs")
 	}
-	counts, dirs, modes := runJobs(t, 3, 3)
+	counts, dirs, modes := runJobs(t, 3, 3, 3)
 	if len(counts) != 3 {
 		t.Fatalf("T6: %d runs", len(counts))
 	}
@@ -402,13 +417,13 @@ func TestT6_TheDecodeSideRunsNJobsAtOnceEachInItsOwnPrivateDirectory(t *testing.
 		}
 	}
 	// the default is one at a time, and Workers is a ceiling
-	counts, _, _ = runJobs(t, 0, 3)
+	counts, _, _ = runJobs(t, 0, 3, 0)
 	for _, c := range counts {
 		if c != "1" {
 			t.Fatalf("T6: Workers 0 ran %s at once", c)
 		}
 	}
-	counts, _, _ = runJobs(t, 2, 4)
+	counts, _, _ = runJobs(t, 2, 4, 0)
 	for _, c := range counts {
 		if c == "3" || c == "4" {
 			t.Fatalf("T6: Workers 2 ran %s at once", c)
