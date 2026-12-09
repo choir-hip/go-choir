@@ -19,8 +19,10 @@ import (
 // allowlist row that matched ("PUT /path/"), never the raw path, so an id in
 // a path never reaches a log line; a route the door does not relay is
 // "(not relayed)". Once a minute, for each site that had any traffic in the
-// window, one line gives the totals, the five busiest pairs and the replay
-// memory's live size and cap.
+// window, one line gives the totals, the five busiest pairs, every pair that
+// was refused (however quiet) and the replay memory's live size and cap. A
+// refused route the table names on purpose (ClosedRoutePattern) carries its
+// own fixed label; any other is "(not relayed)".
 //
 // Memory is constant: at most statsMaxPairs pairs per site per window, the
 // rest folded into "other"; at most maxNonceSites sites (the same bound as the
@@ -164,8 +166,14 @@ func (s *ingressStats) flushLocked(now time.Time) (lines []string) {
 			}
 			return all[i].p.route < all[j].p.route
 		})
+		// The busiest five, and every pair that was refused whatever its
+		// traffic: a refused route that is not among the busiest is the one a
+		// reader needs named (the pairs are bounded, so the line is too).
 		var top []string
-		for i := 0; i < len(all) && i < statsTop; i++ {
+		for i := 0; i < len(all); i++ {
+			if i >= statsTop && all[i].c.refused == 0 {
+				continue
+			}
 			top = append(top, fmt.Sprintf("guest %q %s accepted %d refused %d", all[i].p.guest, all[i].p.route, all[i].c.accepted, all[i].c.refused))
 		}
 		if o := st.other; o.accepted+o.refused > 0 {

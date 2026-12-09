@@ -143,7 +143,11 @@ func NewIngressHandler(cfg IngressConfig) (http.Handler, error) {
 			return
 		}
 		if !allow(cfg.Service, r.Method, r.RequestURI) {
-			stats.record(v.Site, guest, "(not relayed)", false, 0, 0, now())
+			closed := ClosedRoutePattern(cfg.Service, r.Method, r.RequestURI)
+			if closed == "" {
+				closed = "(not relayed)"
+			}
+			stats.record(v.Site, guest, closed, false, 0, 0, now())
 			code, msg := RefusalFor(cfg.Service, r.Method, r.RequestURI)
 			writeError(w, http.StatusForbidden, code, msg, false)
 			return

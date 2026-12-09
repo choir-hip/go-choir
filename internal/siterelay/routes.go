@@ -208,6 +208,37 @@ func RelayedRoutes() map[int][]string {
 	return out
 }
 
+// namedClosedRoutes are routes the door keeps closed on purpose and that a
+// refusal log should name, because their refusal is the cause of work a site's
+// computer cannot finish. They are not an allowlist: nothing here is relayed,
+// and Allowed never reads this table. A name is a fixed label, never the raw
+// path, so a job id in the path does not reach the log.
+var namedClosedRoutes = map[int][]route{
+	// owner question 6 of docs/design/the-paper-on-a-site-2026-12-07.md: the
+	// host build stays closed from a site.
+	8086: {
+		exact("/internal/computers/selfdev-builds", "POST"),
+		prefix("/internal/computers/selfdev-builds", "GET"),
+	},
+}
+
+// ClosedRoutePattern is the fixed label of a closed route named in
+// namedClosedRoutes ("POST /path (closed)", a prefix row with its trailing
+// slash), or "" for any other route. Call it only for a request Allowed
+// refused.
+func ClosedRoutePattern(service int, method, requestURI string) string {
+	t, err := url.ParseRequestURI(requestURI)
+	if err != nil {
+		return ""
+	}
+	for _, r := range namedClosedRoutes[service] {
+		if r.matches(method, t.Path) {
+			return method + " " + r.path + " (closed)"
+		}
+	}
+	return ""
+}
+
 // RefusalFor is the typed refusal of a route the door does not relay. Every
 // closed route answers the same: restricted.
 func RefusalFor(service int, method, requestURI string) (code, message string) {

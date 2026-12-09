@@ -71,11 +71,13 @@ func TestStatsOneLinePerSitePerMinuteWithTopFiveAndCache(t *testing.T) {
 			t.Errorf("line lacks %q: %s", want, a)
 		}
 	}
-	if strings.Count(a, `guest "192.0.2.`) != 5 {
-		t.Errorf("top 5 only: %s", a)
+	// The busiest five, and guest 1's pair, which is below them but was
+	// refused once: a refused pair is always named.
+	if strings.Count(a, `guest "192.0.2.`) != 6 || !strings.Contains(a, `guest "192.0.2.1" PUT /files/ accepted 1 refused 1`) {
+		t.Errorf("top 5 and the refused pair: %s", a)
 	}
 	if strings.Contains(a, `guest "192.0.2.2" `) {
-		t.Errorf("the sixth and seventh pair are not in the top 5: %s", a)
+		t.Errorf("a quiet pair that was not refused is not in the top 5: %s", a)
 	}
 	if !strings.Contains(a, "ingress 8086") {
 		t.Errorf("the port is named: %s", a)
@@ -274,4 +276,91 @@ func TestStatsLineIsWrittenAfterTheLockIsReleased(t *testing.T) {
 	}
 	close(block)
 	<-done
+}
+
+// A refused route is never left out of the line (docs/problems/a-computer-on-
+// a-site-retries-self-development-it-cannot-build-at-every-deploy-2026-12-09.md:
+// the line printed the five busiest pairs, so thirty refusals of the host
+// build were counted and never named). Every pair with refused > 0 is on the
+// line, however quiet; the busiest five stay as before.
+func TestStatsAlwaysListsRefusedRoutes(t *testing.T) {
+	s, buf, now := statsFixture()
+	for g := 1; g <= 7; g++ {
+		for i := 0; i < 10+g; i++ {
+			s.record("site-a", fmt.Sprintf("192.0.2.%d", g), "PUT /files/", true, 10, 1000, *now)
+		}
+	}
+	// Two quiet refusals, far below the five busiest pairs.
+	s.record("site-a", "192.0.2.8", "POST /internal/computers/selfdev-builds (closed)", false, 0, 0, *now)
+	s.record("site-a", "192.0.2.9", "(not relayed)", false, 0, 0, *now)
+	*now = now.Add(time.Minute)
+	s.flush(*now)
+	line := strings.TrimSpace(buf.String())
+	for _, want := range []string{
+		`guest "192.0.2.8" POST /internal/computers/selfdev-builds (closed) accepted 0 refused 1`,
+		`guest "192.0.2.9" (not relayed) accepted 0 refused 1`,
+		`guest "192.0.2.7" PUT /files/ accepted 17 refused 0`,
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("line lacks %q: %s", want, line)
+		}
+	}
+	if strings.Count(line, `refused 0`) != statsTop {
+		t.Errorf("the busiest five stay, and no quiet accepted pair joins them: %s", line)
+	}
+}
+
+// The host build is closed on purpose (owner question 6), so its refusal is
+// named by a fixed label, never by the raw path: a job id in the path does not
+// reach the log.
+func TestStatsNamesTheClosedHostBuildRouteAndNoJobID(t *testing.T) {
+	if allowed := Allowed(8086, "POST", "/internal/computers/selfdev-builds"); allowed {
+		t.Fatal("the host build must stay closed; this change names the refusal, it does not relay the route")
+	}
+	if allowed := Allowed(8086, "GET", "/internal/computers/selfdev-builds/abc"); allowed {
+		t.Fatal("the host build job read must stay closed")
+	}
+	var buf bytes.Buffer
+	r := newRig(t, "active")
+	st := newIngressStats(8086, func(format string, args ...any) { fmt.Fprintf(&buf, format+"\n", args...) })
+	ing, err := NewIngressHandler(IngressConfig{Service: 8086, Backend: strings.TrimPrefix(r.backend.URL, "http://"), Registry: r.reg,
+		Now: func() time.Time { return *r.clock }, Nonces: NewNonceCache(8, 2*DefaultSkew), stats: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(ing)
+	defer srv.Close()
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/internal/computers/selfdev-builds"},
+		{"GET", "/internal/computers/selfdev-builds/0123456789abcdef-secret-job?computer_id=c"},
+		{"GET", "/secret/closed/ab12"},
+	} {
+		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
+		req.RequestURI = c.path
+		r.signer().Sign(req, 8086, "10.200.0.2")
+		req.RequestURI = ""
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s %s: status %d", c.method, c.path, resp.StatusCode)
+		}
+	}
+	*r.clock = r.clock.Add(time.Minute)
+	st.flush(*r.clock)
+	out := buf.String()
+	for _, want := range []string{
+		"POST /internal/computers/selfdev-builds (closed) accepted 0 refused 1",
+		"GET /internal/computers/selfdev-builds/ (closed) accepted 0 refused 1",
+		"(not relayed) accepted 0 refused 1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "secret") || strings.Contains(out, "ab12") {
+		t.Errorf("a raw path reached the log: %s", out)
+	}
 }
