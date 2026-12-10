@@ -1121,6 +1121,7 @@
     }
 
     .prompt-btn,
+    .primary-action,
     .secondary-action,
     .tb-menu :global(.tb-item .ap-expand-button) {
       height: auto;
