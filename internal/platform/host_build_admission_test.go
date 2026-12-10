@@ -498,18 +498,144 @@ func TestHostBuildRouteAnswersTheAdmissionsRefusals(t *testing.T) {
 	}
 }
 
-// The relayed identity names the site of the call.
+// The relayed identity names the site of the call, and a relayed submit whose
+// placement moved off that site before admission is refused under FOR SHARE.
 func TestHostBuildAdmitRelayedCallIsThatSite(t *testing.T) {
 	f := newAdmissionDBFixture(t)
-	ctx := guestident.WithIdentity(context.Background(), guestident.Identity{Site: "site-r", Address: "10.200.0.2"})
+	ctx := context.Background()
+	for _, site := range []string{"site-r", "site-other"} {
+		if _, err := f.store.db.Exec(`INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES (?, 'platform-server', 'site', 'active', 1, now()) ON CONFLICT DO NOTHING`, site); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := f.places.Ensure(ctx, "computer-relayed", placement.DefaultHomeSiteID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.places.Get(ctx, "computer-relayed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.places.Move(ctx, "computer-relayed", p.Epoch, "site-r", placement.StatePlaced, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	relayedCtx := guestident.WithIdentity(ctx, guestident.Identity{Site: "site-r", Address: "10.200.0.2"})
 	req := f.request("computer-relayed", admitPatch)
 	id := mustJobID(t, req)
-	class, tx, err := f.admission.admit(ctx, req, id)
+	class, tx, err := f.admission.admit(relayedCtx, req, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tx.Rollback()
 	if class.SiteID != "site-r" || class.HomePlaced {
 		t.Fatalf("relayed = %+v", class)
+	}
+	// If the computer moved to site-other before admit takes FOR SHARE, site-r
+	// is refused with SiteMismatchError (never admitted under a stale auth check).
+	p2, err := f.places.Get(ctx, "computer-relayed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.places.Move(ctx, "computer-relayed", p2.Epoch, "site-other", placement.StatePlaced, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	var mismatch *placement.SiteMismatchError
+	if _, _, err := f.admission.admit(relayedCtx, req, id); !errors.As(err, &mismatch) {
+		t.Fatalf("moved off relayed site: err = %v, want SiteMismatchError", err)
+	}
+}
+
+// Seat 1 finding #1: resubmitting the same deterministic jobID after a prior
+// attempt ended (e.g. after the 24 h job-record prune within the 48 h row
+// retention window, or after an ambiguous post-commit retry) must not collide
+// on a job_id primary key, must keep the prior attempt's row intact for the
+// 24 h budget, and onTerminal must update only the new active row.
+func TestHostBuildAdmitAllowsResubmitOfSameJobIDAfterTerminalEnd(t *testing.T) {
+	f := newAdmissionDBFixture(t)
+	computer := computerIDForRouteSlot(admitOwner, "primary")
+	f.route("computer:" + admitOwner + ":primary")
+	req := f.request(computer, admitPatch)
+	id := mustJobID(t, req)
+
+	// First start commits and ends failed after starting a build.
+	_, tx1, err := f.admission.admit(context.Background(), req, id)
+	if err != nil {
+		t.Fatalf("first admit: %v", err)
+	}
+	if err := tx1.Commit(); err != nil {
+		t.Fatalf("first commit: %v", err)
+	}
+	started1 := f.now.Add(10 * time.Second)
+	finished1 := f.now.Add(2 * time.Minute)
+	f.admission.onTerminal(hostbuild.Job{
+		JobID: id, State: hostbuild.StateFailed, Reason: hostbuild.ReasonBuildFailed,
+		StartedAt: &started1, FinishedAt: &finished1,
+	})
+
+	// Resubmit the exact same jobID 25 minutes later (as after prune/eviction).
+	f.now = f.now.Add(25 * time.Minute)
+	_, tx2, err := f.admission.admit(context.Background(), req, id)
+	if err != nil {
+		t.Fatalf("resubmit of same jobID failed (PK collision?): %v", err)
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatalf("second commit: %v", err)
+	}
+
+	// End the second start as done; the first row must remain failed with its
+	// original reason and built_at intact.
+	started2 := f.now.Add(5 * time.Second)
+	finished2 := f.now.Add(3 * time.Minute)
+	f.admission.onTerminal(hostbuild.Job{
+		JobID: id, State: hostbuild.StateDone, StartedAt: &started2, FinishedAt: &finished2,
+	})
+	rows, err := f.store.db.Query(`SELECT state, reason, built_at FROM host_build_starts WHERE job_id=? ORDER BY start_id`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type rec struct {
+		state, reason string
+		builtAt       sql.NullTime
+	}
+	var got []rec
+	for rows.Next() {
+		var r rec
+		if err := rows.Scan(&r.state, &r.reason, &r.builtAt); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rows for resubmitted jobID, want 2: %+v", len(got), got)
+	}
+	if got[0].state != "failed" || got[0].reason != hostbuild.ReasonBuildFailed || !got[0].builtAt.Valid {
+		t.Fatalf("first row mutated: %+v", got[0])
+	}
+	if got[1].state != "done" || got[1].reason != "" || !got[1].builtAt.Valid {
+		t.Fatalf("second row unexpected: %+v", got[1])
+	}
+}
+
+// Seat 1 finding #2: home identity is read from the sites table's home role,
+// not hardcoded to DefaultHomeSiteID.
+func TestHostBuildAdmitUsesSitesHomeRoleNotDefaultHomeSiteID(t *testing.T) {
+	f := newAdmissionDBFixture(t)
+	// Adopt a non-default home site ("node-x") in a fresh control store.
+	if _, err := f.store.db.Exec(`DELETE FROM sites`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO sites (site_id, class, roles, state, epoch, updated_at) VALUES ('node-x', 'server', 'edge,home,site', 'active', 1, now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO placements (computer_id, site_id, epoch, state, target_site_id, updated_at) VALUES ('comp-adopted-home', 'node-x', 1, 'placed', '', now())`); err != nil {
+		t.Fatal(err)
+	}
+	class, tx, err := f.admit(f.request("comp-adopted-home", admitPatch))
+	if err != nil {
+		t.Fatalf("admit on adopted home: %v", err)
+	}
+	tx.Rollback()
+	if !class.HomePlaced || class.SiteID != "" {
+		t.Fatalf("adopted home = %+v, want HomePlaced=true SiteID=\"\"", class)
 	}
 }

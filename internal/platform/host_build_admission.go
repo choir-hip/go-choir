@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS admitted_source_patches (
   PRIMARY KEY (computer_id, source_patch_sha256)
 );
 CREATE TABLE IF NOT EXISTS host_build_starts (
+  start_id BIGSERIAL PRIMARY KEY,
   job_id CHAR(64) NOT NULL,
   owner_id VARCHAR(255) NOT NULL,
   computer_id VARCHAR(128) NOT NULL,
@@ -66,9 +68,9 @@ CREATE TABLE IF NOT EXISTS host_build_starts (
   state VARCHAR(16) NOT NULL,
   ended_at TIMESTAMPTZ NULL,
   reason VARCHAR(255) NOT NULL DEFAULT '',
-  built_at TIMESTAMPTZ NULL,
-  PRIMARY KEY (job_id)
+  built_at TIMESTAMPTZ NULL
 );
+CREATE INDEX IF NOT EXISTS host_build_starts_job_idx ON host_build_starts (job_id);
 CREATE INDEX IF NOT EXISTS host_build_starts_owner_idx ON host_build_starts (owner_id, started_at);
 CREATE INDEX IF NOT EXISTS host_build_starts_started_idx ON host_build_starts (started_at);`
 
@@ -95,7 +97,8 @@ func markSourcePatchAdmitted(ctx context.Context, tx *sql.Tx, computerID, patchS
 
 // hostBuildAdmission is corpusd's side of hostbuild.Admit.
 type hostBuildAdmission struct {
-	db *sql.DB
+	db     *sql.DB
+	places *placement.Store
 	// deployed is home's deployed guest image: its manifest digest and the
 	// commit it was built from (hostbuild.Service.DeployedBase).
 	deployed func() (manifestDigest, buildCommit string, err error)
@@ -103,7 +106,12 @@ type hostBuildAdmission struct {
 }
 
 func newHostBuildAdmission(db *sql.DB, deployed func() (string, string, error)) *hostBuildAdmission {
-	return &hostBuildAdmission{db: db, deployed: deployed, now: func() time.Time { return time.Now().UTC() }}
+	return &hostBuildAdmission{
+		db:       db,
+		places:   placement.NewControlStore(db),
+		deployed: deployed,
+		now:      func() time.Time { return time.Now().UTC() },
+	}
 }
 
 type hostBuildAdmitTx struct{ tx *sql.Tx }
@@ -144,15 +152,30 @@ func (a *hostBuildAdmission) admit(ctx context.Context, req hostbuild.Request, j
 	}
 	// The placement is read in this transaction, from the database the fence
 	// reads, and held FOR SHARE until it ends, so the placer cannot move the
-	// computer between this read and the commit. A relayed call is the site
-	// the fence verified (the placement's site, or a move's target).
+	// computer between this read and the commit. Re-check the relayed site
+	// under FOR SHARE so a move between authorizeHostBuild and admit cannot
+	// slip through. Home identity comes from the sites table's home role
+	// (never a hardcoded site ID).
 	site := ""
 	p, found, err := readPlacement(ctx, tx, req.ComputerID, true)
 	if err != nil {
 		return none, nil, err
 	}
-	if found && p.SiteID != placement.DefaultHomeSiteID {
-		site = p.SiteID
+	if !found {
+		if err := requirePlacementForRelayed(ctx, req.ComputerID); err != nil {
+			return none, nil, err
+		}
+	} else {
+		if err := checkRelayedSite(ctx, p); err != nil {
+			return none, nil, err
+		}
+		homeSite, err := a.places.HomeSite(ctx)
+		if err != nil && !errors.Is(err, placement.ErrNoHome) {
+			return none, nil, placement.Unavailable(err)
+		}
+		if err != nil || p.SiteID != homeSite {
+			site = p.SiteID
+		}
 	}
 	if id, ok := guestident.FromContext(ctx); ok && id.Relayed() {
 		site = id.Site

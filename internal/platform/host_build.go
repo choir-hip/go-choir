@@ -175,6 +175,11 @@ func (h *Handler) HandleHostBuilds(w http.ResponseWriter, r *http.Request) {
 			// computer): a terminal 400 with its reason code leading.
 			writeJSON(w, http.StatusBadRequest, apiError{Error: refusal.Error()})
 			return
+		case err != nil && writeFenceRefusal(w, err):
+			// A placement refusal caught under FOR SHARE inside admission
+			// (site mismatch, missing placement, or unreadable placement):
+			// typed 403 or retriable 503 with Retry-After.
+			return
 		case errors.As(err, &unavailable):
 			// Admission could not be decided or recorded (a database blip):
 			// retriable, and never a 403 or a 400.
