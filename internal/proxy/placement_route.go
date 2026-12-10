@@ -448,10 +448,22 @@ type siteRouteCtxKey struct{}
 // and the release to defer. A refusal means the placement moved between the
 // resolve and now: nothing was sent.
 func (h *Handler) beginRoute(r *http.Request, route *computerRoute) (*http.Request, func(), *routeRefusal) {
-	if route == nil || (route.Want == nil && route.Site == nil) {
-		return r, func() {}, nil
+	ctx, release, ref := h.beginRouteContext(r.Context(), route)
+	if ref != nil {
+		return r, func() {}, ref
 	}
-	ctx := r.Context()
+	if ctx == r.Context() {
+		return r, release, nil
+	}
+	return r.WithContext(ctx), release, nil
+}
+
+// beginRouteContext is beginRoute for a caller that holds a context and no
+// request (an operator's call of a computer's guest).
+func (h *Handler) beginRouteContext(ctx context.Context, route *computerRoute) (context.Context, func(), *routeRefusal) {
+	if route == nil || (route.Want == nil && route.Site == nil) {
+		return ctx, func() {}, nil
+	}
 	if route.Site != nil {
 		ctx = context.WithValue(ctx, siteRouteCtxKey{}, route.Site)
 	}
@@ -462,11 +474,11 @@ func (h *Handler) beginRoute(r *http.Request, route *computerRoute) (*http.Reque
 		unpin, ref := h.placementRouter().view.register(*route.Want, func(ref *routeRefusal) { cancel(ref) })
 		if ref != nil {
 			cancel(ref)
-			return r, func() {}, ref
+			return ctx, func() {}, ref
 		}
 		release = func() { unpin(); cancel(nil) }
 	}
-	return r.WithContext(ctx), release, nil
+	return ctx, release, nil
 }
 
 // cutCause is the route refusal that ended a request's context, or nil.

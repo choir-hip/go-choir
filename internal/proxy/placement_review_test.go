@@ -184,7 +184,7 @@ func TestRouterDoesNotHoldAReadThatMustNotWait(t *testing.T) {
 	h := e.h
 	target := &resolvedComputerTarget{ComputerID: "computer-nw", UserID: "nw", DesktopID: "primary", State: "active", ComputerURL: e.home.URL}
 	start := time.Now()
-	_, err := h.resolveActiveComputerURLForComputerTarget(context.Background(), &AuthResult{UserID: "nw", AuthMethod: "api_key", ComputerID: "computer-nw"}, target, "primary")
+	_, err := h.resolveActiveComputerRouteForComputerTarget(context.Background(), &AuthResult{UserID: "nw", AuthMethod: "api_key", ComputerID: "computer-nw"}, target, "primary")
 	var ref *routeRefusal
 	if !errors.As(err, &ref) || ref.Kind != routeKindMoving || time.Since(start) > time.Second {
 		t.Fatalf("err=%v after %v, want an immediate moving refusal", err, time.Since(start))

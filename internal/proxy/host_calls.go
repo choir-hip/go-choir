@@ -56,15 +56,72 @@ func (h *Handler) ownedComputerRoute(w http.ResponseWriter, r *http.Request, aut
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "computer authority unavailable", err)
 		return nil, "", nil, false
 	}
-	if route.Site == nil {
-		return r, route.URL, func() {}, true
-	}
-	fetchR, release, ref := h.beginRoute(r, route)
+	fetchR, release, ref := h.beginOwnerAct(r, route)
 	if ref != nil {
 		writeRouteRefusal(w, ref)
 		return nil, "", nil, false
 	}
 	return fetchR, route.URL, release, true
+}
+
+// ownerActRoute is the route to a computer the caller was just shown to own
+// (a session's ownership join, a key's join, or an operator's gate), for an
+// act that forwards a request to the computer's guest (owner ruling R13: the
+// act does not depend on which server carries the computer). A key resolves
+// as it always has, waking the joined computer only when wake is true; a
+// session reads the placement and never wakes (ownedComputerPlacement), so a
+// computer on a site is its site's route whatever home's stale registry row
+// says (hibernated, no address), and a computer here must be active, as
+// before.
+func (h *Handler) ownerActRoute(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, wake bool) (*computerRoute, error) {
+	if authResult != nil && authResult.AuthMethod == "api_key" {
+		if wake {
+			return h.resolveComputerRouteForComputerTarget(ctx, authResult, target, target.DesktopID)
+		}
+		return h.resolveActiveComputerRouteForComputerTarget(ctx, authResult, target, target.DesktopID)
+	}
+	return h.ownedComputerPlacement(ctx, target)
+}
+
+// beginOwnerAct is the request an owner's act forwards on. For a computer on
+// this host it is r itself, as ever; for a computer on a site it is r pinned
+// to the placement the route was resolved on and carrying the site route, so
+// the act is the signed forward to that computer at that epoch (a placement
+// that moves under the act cuts it). It sets no deadline of its own: the act's
+// client does, as it does for a computer here, because some of these acts
+// (restore, rematerialize) run for minutes.
+func (h *Handler) beginOwnerAct(r *http.Request, route *computerRoute) (*http.Request, func(), *routeRefusal) {
+	if route == nil || route.Site == nil {
+		return r, func() {}, nil
+	}
+	return h.beginRoute(r, route)
+}
+
+// beginOwnerActContext is beginOwnerAct for a caller that holds a context.
+func (h *Handler) beginOwnerActContext(ctx context.Context, route *computerRoute) (context.Context, func(), *routeRefusal) {
+	if route == nil || route.Site == nil {
+		return ctx, func() {}, nil
+	}
+	return h.beginRouteContext(ctx, route)
+}
+
+// clientForRoute is the client to forward an owner's act on. For a computer on
+// this host it is base, as ever. For a computer on a site (ctx carries the site
+// route) it keeps base's timeout and sends the signed forward; a redirect from
+// the site is never followed.
+func (h *Handler) clientForRoute(ctx context.Context, base *http.Client) *http.Client {
+	if base == nil {
+		base = http.DefaultClient
+	}
+	if siteRouteFrom(ctx) == nil {
+		return base
+	}
+	timeout := base.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return &http.Client{Timeout: timeout, Transport: &siteTransport{h: h},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // ownedComputerPlacement is the route to a computer the session's owner was
@@ -113,20 +170,7 @@ func (h *Handler) guestJSONLimit(ctx context.Context, guestURL, method, path str
 	if len(authResult.Scopes) > 0 {
 		request.Header.Set("X-Authenticated-Scopes", strings.Join(authResult.Scopes, ","))
 	}
-	client := h.autoputerHTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	if siteRouteFrom(ctx) != nil {
-		// A computer on a site (ownedComputerRoute): the signed forward, and a
-		// redirect from the site is never followed.
-		timeout := client.Timeout
-		if timeout <= 0 {
-			timeout = 30 * time.Second
-		}
-		client = &http.Client{Timeout: timeout, Transport: &siteTransport{h: h},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	}
+	client := h.clientForRoute(ctx, h.autoputerHTTP)
 	response, err := client.Do(request)
 	if err != nil {
 		return 0, nil, err

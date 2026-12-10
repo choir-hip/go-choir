@@ -376,7 +376,7 @@ func (h *Handler) handlePlatformOperatorGuest(w http.ResponseWriter, r *http.Req
 		if act == operatorActSchedule {
 			probe = schedulesGuest
 		}
-		if _, _, _, err := h.operatorGuestCall(r.Context(), pa, http.MethodGet, probe, "", "", nil, true); err != nil {
+		if _, _, _, err := h.operatorGuestCall(r.Context(), pa, http.MethodGet, probe, "", "", nil, true, true); err != nil {
 			writeAutoputerResolveFailure(w, http.StatusBadGateway, "platform computer unavailable", err)
 			return
 		}
@@ -385,7 +385,7 @@ func (h *Handler) handlePlatformOperatorGuest(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	status, header, raw, err := h.operatorGuestCall(r.Context(), pa, r.Method, guestPath, rawQuery, r.Header.Get("Content-Type"), body, true)
+	status, header, raw, err := h.operatorGuestCall(r.Context(), pa, r.Method, guestPath, rawQuery, r.Header.Get("Content-Type"), body, true, act == operatorActPolicy || act == operatorActSchedule)
 	if err != nil {
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "platform computer unavailable", err)
 		return
@@ -397,23 +397,41 @@ func (h *Handler) handlePlatformOperatorGuest(w http.ResponseWriter, r *http.Req
 	_, _ = w.Write(raw)
 }
 
+// operatorSiteWriteRefusal is the answer to an operator act that needs the
+// guest's receipt on a computer on a site. The marker that asks the guest to
+// record a receipt (server.PlatformOperatorHeader) is one of the headers the
+// site's forward strips (siteforward.StripFromGuest): it is the proxy's word
+// alone, the forward's signature does not cover it, and a site's controller is
+// not trusted to speak for the operator. So no operator write can have its
+// receipt recorded on a site, and none is sent. The operator's reads pass: a
+// read records no receipt.
+func operatorSiteWriteRefusal() *routeRefusal {
+	return &routeRefusal{Kind: routeKindOtherSite, Message: "This computer runs on another host, and an operator's write is not available for it yet: the operator's receipt cannot be recorded there.", RetryAfterSeconds: 30}
+}
+
 // operatorGuestCall sends one request to the target's guest as its owner.
 // The request is built here from nothing; the response is returned as status,
 // content type and body only, so no header of the guest's reaches the caller.
-func (h *Handler) operatorGuestCall(ctx context.Context, pa *platformActTarget, method, guestPath, rawQuery, contentType string, body io.Reader, wake bool) (int, string, []byte, error) {
+// A computer on a site is asked through the signed forward (owner ruling R13);
+// receipt says the call is one the guest must record an operator receipt for
+// (a write, and the probe before it), which a site cannot do
+// (operatorSiteWriteRefusal).
+func (h *Handler) operatorGuestCall(ctx context.Context, pa *platformActTarget, method, guestPath, rawQuery, contentType string, body io.Reader, wake, receipt bool) (int, string, []byte, error) {
 	target := *pa.Target
 	owner := ownerAuthFor(&target, nil)
-	var base string
-	var err error
-	if wake {
-		base, err = h.resolveComputerURLForComputerTarget(ctx, owner, &target, target.DesktopID)
-	} else {
-		base, err = h.resolveActiveComputerURLForComputerTarget(ctx, owner, &target, target.DesktopID)
-	}
+	route, err := h.ownerActRoute(ctx, owner, &target, wake)
 	if err != nil {
 		return 0, "", nil, err
 	}
-	full, err := joinBasePath(base, guestPath)
+	if route.Site != nil && receipt {
+		return 0, "", nil, operatorSiteWriteRefusal()
+	}
+	ctx, release, ref := h.beginOwnerActContext(ctx, route)
+	if ref != nil {
+		return 0, "", nil, ref
+	}
+	defer release()
+	full, err := joinBasePath(route.URL, guestPath)
 	if err != nil {
 		return 0, "", nil, err
 	}
@@ -430,11 +448,7 @@ func (h *Handler) operatorGuestCall(ctx context.Context, pa *platformActTarget, 
 	req.Header.Set("X-Authenticated-User", target.UserID)
 	req.Header.Set("X-Authenticated-Computer", target.ComputerID)
 	req.Header.Set(server.PlatformOperatorHeader, pa.OperatorID)
-	client := h.autoputerHTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := h.clientForRoute(ctx, h.autoputerHTTP).Do(req)
 	if err != nil {
 		return 0, "", nil, err
 	}
@@ -510,7 +524,7 @@ func (h *Handler) handlePlatformOperatorStatus(w http.ResponseWriter, r *http.Re
 			}
 		}
 		// Status reads never wake a stopped guest.
-		if status, _, raw, err := h.operatorGuestCall(ctx, pa, http.MethodGet, "/api/autopaper/sources/schedules", "", "", nil, false); err != nil {
+		if status, _, raw, err := h.operatorGuestCall(ctx, pa, http.MethodGet, "/api/autopaper/sources/schedules", "", "", nil, false, false); err != nil {
 			st.Errors = append(st.Errors, "schedules: guest not reachable ("+shortOperatorErr(err)+")")
 		} else if status != http.StatusOK {
 			st.Errors = append(st.Errors, fmt.Sprintf("schedules: guest answered %d", status))
@@ -519,7 +533,7 @@ func (h *Handler) handlePlatformOperatorStatus(w http.ResponseWriter, r *http.Re
 		}
 		st.Policy = map[string]json.RawMessage{}
 		for _, role := range operatorPolicyRoles() {
-			status, _, raw, err := h.operatorGuestCall(ctx, pa, http.MethodGet, "/api/model-policy/resolve", "role="+url.QueryEscape(role), "", nil, false)
+			status, _, raw, err := h.operatorGuestCall(ctx, pa, http.MethodGet, "/api/model-policy/resolve", "role="+url.QueryEscape(role), "", nil, false, false)
 			if err != nil {
 				st.Errors = append(st.Errors, "policy "+role+": guest not reachable ("+shortOperatorErr(err)+")")
 				break
@@ -581,7 +595,7 @@ func (h *Handler) handlePlatformOperatorRestart(w http.ResponseWriter, r *http.R
 		return
 	}
 	reqBody, _ := json.Marshal(map[string]string{"reason": in.Reason})
-	status, _, raw, err := h.operatorGuestCall(r.Context(), pa, http.MethodPost, restartReceiptGuest, "", "application/json", strings.NewReader(string(reqBody)), false)
+	status, _, raw, err := h.operatorGuestCall(r.Context(), pa, http.MethodPost, restartReceiptGuest, "", "application/json", strings.NewReader(string(reqBody)), false, true)
 	if err != nil {
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "platform computer unavailable", err)
 		return

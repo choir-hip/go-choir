@@ -53,9 +53,11 @@ not released [6][CH].
   owner's own publish, opinion, proposal, package release and the paper's
   expand ask read a computer on a site the same way, and the site's forward
   passes the computer binding (`X-Authenticated-Computer`) only as the signed
-  computer (2026-12-10, built, not deployed). The owner's self-development,
-  lifecycle and producer-report acts still refuse a computer on a site
-  (`urlOnly`; node_differences in the durable-hosts definition).
+  computer (2026-12-10, built, not deployed). So do the owner's
+  self-development, lifecycle and producer-report acts and the operator's
+  reads (`ownerActRoute`; `urlOnly` is gone). Only the operator's writes and
+  planned restart still refuse a computer on a site (node_differences in the
+  durable-hosts definition).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the

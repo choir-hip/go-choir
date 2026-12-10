@@ -176,7 +176,7 @@ const (
 // touchedAPIKeyTarget returns target after scheduling a best-effort refresh of
 // the computer's idle clock. An authenticated API-key request is activity, but
 // the touch never resolves a computer (a hibernated one is woken separately,
-// by resolveComputerURLForComputerTarget), so
+// by resolveComputerRouteForComputerTarget), so
 // LastActiveAt was never refreshed and the idle sweep hibernated a computer
 // that a CLI was driving
 // (docs/problems/idle-sweep-hibernates-a-computer-just-after-its-apply-restart-2026-10-24.md).
@@ -206,7 +206,7 @@ func (h *Handler) touchedAPIKeyTarget(target *resolvedComputerTarget) *resolvedC
 	return target
 }
 
-// resolveComputerURLForComputerTarget serves a bearer request from the exact
+// resolveComputerRouteForComputerTarget serves a bearer request from the exact
 // stable-computer join. A cookie request resolves by (user, desktop); a bearer
 // request never re-resolves to a different realization than the (UserID,
 // ComputerID) ownership join that authorized it (fbc7ff5a0). Waking the joined
@@ -218,41 +218,30 @@ func (h *Handler) touchedAPIKeyTarget(target *resolvedComputerTarget) *resolvedC
 // *computerWakeError, answered as an honest 503 by the writers, never the
 // opaque 502 (docs/problems/api-key-request-to-a-hibernated-computer-gets-502-2026-10-26.md).
 // On a successful wake target is updated to the re-joined realization.
-func (h *Handler) resolveComputerURLForComputerTarget(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string) (string, error) {
+//
+// The route carries the placement (owner ruling R13): a computer on a site is
+// a route with a site, which the caller reads through the signed forward
+// (beginOwnerAct, clientForRoute) and never wakes from here.
+func (h *Handler) resolveComputerRouteForComputerTarget(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string) (*computerRoute, error) {
 	if h.testWakingResolverHook != nil {
 		h.testWakingResolverHook()
 	}
-	return h.resolveAPIKeyComputerURL(ctx, authResult, target, desktopID, true)
+	return h.resolveAPIKeyRoute(ctx, authResult, target, desktopID, true)
 }
 
 // errAPIKeyRealizationUnavailable is the strict resolver's answer for a computer
 // that is not active or has no address.
 var errAPIKeyRealizationUnavailable = errors.New("api key computer realization unavailable")
 
-// resolveActiveComputerURLForComputerTarget is the strict variant: it serves
-// only the joined computer's current active realization and never wakes. Owner
-// acts that rewrite guest state (restore, replace-workspace,
-// rematerialize-from-tape, import-residue-snapshot, bootstrap-chain) use it;
-// the cookie path does not wake for them either.
-func (h *Handler) resolveActiveComputerURLForComputerTarget(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string) (string, error) {
-	return h.resolveAPIKeyComputerURL(ctx, authResult, target, desktopID, false)
-}
-
-func (h *Handler) resolveAPIKeyComputerURL(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string, wake bool) (string, error) {
-	route, err := h.resolveAPIKeyRoute(ctx, authResult, target, desktopID, wake)
-	if err != nil {
-		return "", err
-	}
-	return urlOnly(route)
-}
-
-// resolveComputerRouteForComputerTarget is resolveComputerURLForComputerTarget
-// with the placement: the callers that can forward to another site take this.
-func (h *Handler) resolveComputerRouteForComputerTarget(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string) (*computerRoute, error) {
-	if h.testWakingResolverHook != nil {
-		h.testWakingResolverHook()
-	}
-	return h.resolveAPIKeyRoute(ctx, authResult, target, desktopID, true)
+// resolveActiveComputerRouteForComputerTarget is the strict variant: it serves
+// only the joined computer's current active realization and never wakes, and
+// it does not hold for a placement that is changing (a refusal is immediate).
+// Owner acts that rewrite guest state (restore, replace-workspace,
+// rematerialize-from-tape, import-residue-snapshot, bootstrap-chain) and the
+// diagnostic reads use it; the cookie path does not wake for them either
+// (ownedComputerPlacement).
+func (h *Handler) resolveActiveComputerRouteForComputerTarget(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string) (*computerRoute, error) {
+	return h.resolveAPIKeyRoute(ctx, authResult, target, desktopID, false)
 }
 
 func (h *Handler) resolveAPIKeyRoute(ctx context.Context, authResult *AuthResult, target *resolvedComputerTarget, desktopID string, wake bool) (*computerRoute, error) {

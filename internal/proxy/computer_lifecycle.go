@@ -415,16 +415,16 @@ func (h *Handler) HandleComputerWorkspaceReplace(w http.ResponseWriter, r *http.
 		return
 	}
 
-	var autoputerURL string
-	if authResult.AuthMethod == "api_key" {
-		autoputerURL, err = h.resolveActiveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-	} else if target.State == "active" && strings.TrimSpace(target.ComputerURL) != "" {
-		autoputerURL = target.ComputerURL
-	} else {
-		err = fmt.Errorf("computer realization is not active")
-	}
+	// These acts rewrite guest state: they never wake. A computer on a site is
+	// asked through the signed forward (owner ruling R13), pinned to its
+	// placement, with the act's own client and timeout (restore and
+	// rematerialize run for minutes).
+	route, err := h.ownerActRoute(r.Context(), authResult, target, false)
 	if err != nil {
-		if isComputerRematerializePath(r.URL.Path) && coldRecoverOwnerAuthorized(r, authResult, target) {
+		// A placement that refuses (the computer is moving, or recovering on
+		// another site) is the answer; a cold recovery runs on this host's
+		// vmctl, which does not carry a computer on a site.
+		if routeRefusalFromError(err) == nil && isComputerRematerializePath(r.URL.Path) && coldRecoverOwnerAuthorized(r, authResult, target) {
 			if r.Body != nil {
 				body, readErr := io.ReadAll(io.LimitReader(r.Body, 1))
 				if readErr != nil || len(body) != 0 {
@@ -438,8 +438,14 @@ func (h *Handler) HandleComputerWorkspaceReplace(w http.ResponseWriter, r *http.
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "computer authority unavailable", err)
 		return
 	}
+	actR, release, ref := h.beginOwnerAct(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
+	defer release()
 
-	targetURL, err := joinBasePath(autoputerURL, r.URL.Path)
+	targetURL, err := joinBasePath(route.URL, r.URL.Path)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build workspace replace request"})
 		return
@@ -454,7 +460,7 @@ func (h *Handler) HandleComputerWorkspaceReplace(w http.ResponseWriter, r *http.
 	if isComputerRematerializePath(r.URL.Path) || isComputerRestorePath(r.URL.Path) {
 		maxBody = 1 << 20
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, u.String(), http.MaxBytesReader(w, r.Body, maxBody))
+	upstream, err := http.NewRequestWithContext(actR.Context(), http.MethodPost, u.String(), http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid workspace replace request"})
 		return
@@ -479,10 +485,8 @@ func (h *Handler) HandleComputerWorkspaceReplace(w http.ResponseWriter, r *http.
 	} else if (isComputerRestorePath(r.URL.Path) || isComputerRematerializePath(r.URL.Path)) && h.replayAutoputerHTTP != nil {
 		client = h.replayAutoputerHTTP
 	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	if client != nil && client.Timeout > 0 {
+	client = h.clientForRoute(actR.Context(), client)
+	if client.Timeout > 0 {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(client.Timeout + 30*time.Second))
 	}
 	response, err := client.Do(upstream)
@@ -651,20 +655,19 @@ func (h *Handler) HandleComputerBootstrapChain(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	var autoputerURL string
-	if authResult.AuthMethod == "api_key" {
-		autoputerURL, err = h.resolveActiveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-	} else if target.State == "active" && strings.TrimSpace(target.ComputerURL) != "" {
-		autoputerURL = target.ComputerURL
-	} else {
-		err = fmt.Errorf("computer realization is not active")
-	}
+	route, err := h.ownerActRoute(r.Context(), authResult, target, false)
 	if err != nil {
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "computer authority unavailable", err)
 		return
 	}
+	actR, release, ref := h.beginOwnerAct(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
+	defer release()
 
-	targetURL, err := joinBasePath(autoputerURL, r.URL.Path)
+	targetURL, err := joinBasePath(route.URL, r.URL.Path)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build chain bootstrap request"})
 		return
@@ -675,7 +678,7 @@ func (h *Handler) HandleComputerBootstrapChain(w http.ResponseWriter, r *http.Re
 		return
 	}
 	u.RawQuery = r.URL.RawQuery
-	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, u.String(), http.MaxBytesReader(w, r.Body, 64<<10))
+	upstream, err := http.NewRequestWithContext(actR.Context(), http.MethodPost, u.String(), http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid chain bootstrap request"})
 		return
@@ -691,10 +694,7 @@ func (h *Handler) HandleComputerBootstrapChain(w http.ResponseWriter, r *http.Re
 	if len(authResult.Scopes) > 0 {
 		upstream.Header.Set("X-Authenticated-Scopes", strings.Join(authResult.Scopes, ","))
 	}
-	client := h.autoputerHTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := h.clientForRoute(actR.Context(), h.autoputerHTTP)
 	response, err := client.Do(upstream)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "chain bootstrap authority unavailable"})

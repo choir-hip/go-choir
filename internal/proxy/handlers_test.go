@@ -202,6 +202,18 @@ func wsDialWithCookie(t *testing.T, proxyURL string, accessToken string) *websoc
 
 // issueTestAccessJWT creates a signed Ed25519 JWT for the given user ID
 // with a 5-minute TTL and "access" scope.
+// resolveComputerURL is the resolve of a computer's route read as its URL, for
+// the tests that check the resolve itself. No production caller reads a URL
+// alone: every caller that forwards reads the route (a route with a site is
+// read through the signed forward, never at its URL).
+func (h *Handler) resolveComputerURL(ctx context.Context, userID, desktopID string) (string, error) {
+	route, err := h.resolveComputerRoute(ctx, userID, desktopID)
+	if err != nil {
+		return "", err
+	}
+	return route.URL, nil
+}
+
 func issueTestAccessJWT(priv ed25519.PrivateKey, userID string) string {
 	return issueTestAccessJWTWithTTL(priv, userID, 5*time.Minute)
 }
