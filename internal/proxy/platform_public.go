@@ -308,14 +308,22 @@ func (h *Handler) HandlePublicationProposal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	autoputerURL, err := h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	route, err := h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
 	if err != nil {
 		log.Printf("proxy: platform proposal resolve autoputer: %v", err)
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "failed to resolve user autoputer", err)
 		return
 	}
+	// A computer on a site is read through the signed forward (beginComputerReads).
+	fetchR, release, ref := h.beginComputerReads(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
+	defer release()
+	autoputerURL := route.URL
 	var doc autoputerTextureDocument
-	if err := h.fetchAutoputerJSON(r, autoputerURL, "/api/texture/documents/"+url.PathEscape(req.DocID), authResult.UserID, &doc); err != nil {
+	if err := h.fetchAutoputerJSON(fetchR, autoputerURL, "/api/texture/documents/"+url.PathEscape(req.DocID), authResult.UserID, &doc); err != nil {
 		log.Printf("proxy: platform proposal fetch document: %v", err)
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to load private texture document"})
 		return
@@ -332,7 +340,7 @@ func (h *Handler) HandlePublicationProposal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var rev autoputerTextureRevision
-	if err := h.fetchAutoputerJSON(r, autoputerURL, "/api/texture/revisions/"+url.PathEscape(req.RevisionID), authResult.UserID, &rev); err != nil {
+	if err := h.fetchAutoputerJSON(fetchR, autoputerURL, "/api/texture/revisions/"+url.PathEscape(req.RevisionID), authResult.UserID, &rev); err != nil {
 		log.Printf("proxy: platform proposal fetch revision: %v", err)
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to load private texture revision"})
 		return

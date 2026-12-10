@@ -128,10 +128,11 @@ func (h *Handler) HandleComputerPackagePublish(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "package must be a package name"})
 		return
 	}
-	guestURL, ok := h.ownedComputerURL(w, r, authResult, computerID)
+	guestR, guestURL, release, ok := h.ownedComputerRoute(w, r, authResult, computerID)
 	if !ok {
 		return
 	}
+	defer release()
 
 	// The owner's track head, read for the owner the proxy authenticated.
 	draftQuery := url.Values{"package": {name}}
@@ -158,7 +159,7 @@ func (h *Handler) HandleComputerPackagePublish(w http.ResponseWriter, r *http.Re
 
 	// The computer drafts the release from its own tape and source.
 	draftPath := "/api/computers/" + url.PathEscape(computerID) + "/packages/operations/" + url.PathEscape(strings.TrimSpace(body.OperationID)) + "/release-draft?" + draftQuery.Encode()
-	status, raw, err = h.guestJSONLimit(r.Context(), guestURL, http.MethodGet, draftPath, authResult, computerID, nil, maxPackageDraftBytes)
+	status, raw, err = h.guestJSONLimit(guestR.Context(), guestURL, http.MethodGet, draftPath, authResult, computerID, nil, maxPackageDraftBytes)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "package draft unavailable"})
 		return
@@ -203,7 +204,7 @@ func (h *Handler) HandleComputerPackagePublish(w http.ResponseWriter, r *http.Re
 	media := make([][]byte, 0, len(record.Media))
 	for _, item := range record.Media {
 		mediaPath := "/api/computers/" + url.PathEscape(computerID) + "/packages/operations/" + url.PathEscape(record.Operation.OperationID) + "/media/" + item.SHA256
-		status, raw, err := h.guestJSONLimit(r.Context(), guestURL, http.MethodGet, mediaPath, authResult, computerID, nil, pkgrelease.MaxMediaBytes+1)
+		status, raw, err := h.guestJSONLimit(guestR.Context(), guestURL, http.MethodGet, mediaPath, authResult, computerID, nil, pkgrelease.MaxMediaBytes+1)
 		if err != nil || status != http.StatusOK {
 			writeJSON(w, http.StatusBadGateway, errorResponse{Error: "the computer did not answer the release's media item " + item.Name})
 			return
@@ -436,9 +437,12 @@ func (h *Handler) handlePackageListingAct(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "computer_id and state (withdraw, reinstate) are required"})
 		return
 	}
-	if _, ok := h.ownedComputerURL(w, r, authResult, computerID); !ok {
+	// Ownership only: nothing is read from the computer.
+	_, _, release, ok := h.ownedComputerRoute(w, r, authResult, computerID)
+	if !ok {
 		return
 	}
+	release()
 	change := platform.ListingChange{State: strings.TrimSpace(body.State), Reason: strings.TrimSpace(body.Reason)}
 	headers := map[string]string{}
 	if h.ownerActSigner != nil {
@@ -497,9 +501,12 @@ func (h *Handler) handlePackageForceRequest(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "computer_id and note are required"})
 		return
 	}
-	if _, ok := h.ownedComputerURL(w, r, authResult, strings.TrimSpace(body.ComputerID)); !ok {
+	// Ownership only: nothing is read from the computer.
+	_, _, release, ok := h.ownedComputerRoute(w, r, authResult, strings.TrimSpace(body.ComputerID))
+	if !ok {
 		return
 	}
+	release()
 	act, _ := json.Marshal(platform.PackageForceRequest{OwnerID: authResult.UserID, ComputerID: strings.TrimSpace(body.ComputerID), Note: body.Note})
 	status, raw, err := h.corpusdCall(r.Context(), http.MethodPost, "/internal/platform/packages/releases/"+releaseID+"/force-requests", "application/json", act)
 	if err != nil {
