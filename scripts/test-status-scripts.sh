@@ -13,8 +13,8 @@
 #   P2  other computers' calls are counted in the paper's call counts, or are
 #       left out of the Bedrock dollars (the budget is platform-wide)
 #   P3  a "streaming inference succeeded" line is not counted
-#   P4  shares: devin/swe-2-flash, the free fallbacks (iceman, beam, flint,
-#       nemotron by model name) and Bedrock Haiku are not fractions of the
+#   P4  shares: devin/swe-2-flash, the free fallbacks (iceman, nemotron,
+#       flint, and beam in old lines, by model name) and Bedrock Haiku are not fractions of the
 #       paper's calls in the window
 #   P5  one Bedrock call is not priced from the repo price table with cache
 #       read, 5m write, 1h write, uncached input and output split as the log

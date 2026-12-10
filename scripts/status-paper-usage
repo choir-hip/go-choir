@@ -64,8 +64,6 @@ LINE_RE = re.compile(
 SEARCH_RE = re.compile(r"answered (\d+) of (\d+) providers.*?skipped=\[([^\]]*)\]")
 SEARCH_RESULTS_RE = re.compile(r"\bresults=(\d+)")
 SEARCH_TODAY_RE = re.compile(r"\btoday=\[([^\]]*)\]")
-ERROR_KINDS = (("429", re.compile(r"\b429\b")), ("quota", re.compile(r"quota", re.I)),
-               ("hold", re.compile(r"\bhold", re.I)), ("error", re.compile(r"error", re.I)))
 
 
 def stamp_epoch(s):

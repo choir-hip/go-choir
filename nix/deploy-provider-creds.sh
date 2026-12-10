@@ -148,11 +148,14 @@ done
 if [ -n "${OPENROUTER_API_KEY:-}" ] || has_env_key "OPENROUTER_API_KEY"; then
   ENVS+=("GATEWAY_JEV_JUDGMENTS_ENABLED=${GATEWAY_JEV_JUDGMENTS_ENABLED:-1}")
   # The OpenRouter chat provider (owner 2026-11-03). Crouton Alpha was retired
-  # 2026-11-09; the list is the free members the pools name plus inkling,
-  # which is routable but in no pool while OpenRouter gates it
+  # 2026-11-09 and Flint 1.0 was removed 2026-12-10; the list is the free
+  # member the pools name plus inkling, which is routable but in no pool while
+  # OpenRouter gates it
   # (docs/problems/crouton-retired-inkling-gated-2026-11-09.md). The gateway
-  # defaults to the same list.
-  ENVS+=("GATEWAY_OPENROUTER_MODELS=${GATEWAY_OPENROUTER_MODELS:-recursive/flint-v1.0:free,nvidia/nemotron-3.5-super-vl:free,thinkingmachines/inkling-2-small:free}")
+  # defaults to the same list (cmd/gateway/main.go). The first entry seeds
+  # the provider: a call that names a model uses it, and one that names none
+  # gets the seed.
+  ENVS+=("GATEWAY_OPENROUTER_MODELS=${GATEWAY_OPENROUTER_MODELS:-nvidia/nemotron-3.5-super-vl:free,thinkingmachines/inkling-2-small:free}")
 fi
 
 if [ -f "$CODEX_AUTH" ]; then

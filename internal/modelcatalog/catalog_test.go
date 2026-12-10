@@ -315,8 +315,8 @@ func TestAutoradioPool(t *testing.T) {
 // from the vendor's public listing fetched 2026-12-09. Ways it could fail: an
 // id is absent or spelt differently from the vendor's; a window or output
 // figure is the guess instead of the listing; flint-latest (text only) may
-// receive an image; the dead flint-v1.0 entry is still catalogued (it was removed
-// 2026-12-10).
+// receive an image; the dead flint-v1.0 entry comes back (it was removed
+// 2026-12-10 and must stay out).
 func TestOwnerModelsCatalogued(t *testing.T) {
 	cases := []struct {
 		provider, id string
