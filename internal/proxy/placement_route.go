@@ -298,6 +298,17 @@ func (h *Handler) routeThrough(ctx context.Context, userID, desktopID, knownID s
 			dec, haveDec = rt.decide(*fact, site), true
 		} else {
 			dec, haveDec = rt.known(userID, desktopID, knownID)
+			if !haveDec && failFast && rt.view != nil && rt.view.fetch != nil && !rt.view.fresh() && (rt.signKey != nil || rt.localSite != "") {
+				// A fail-fast (no-wake) caller's local callback does not dial
+				// vmctl /resolve, so it will not return PlacedElsewhereError
+				// when home holds a stale hibernated row. On a multi-site host,
+				// if the placement view is cold or expired, refresh it once
+				// synchronously before falling back to local.
+				rctx, cancel := context.WithTimeout(ctx, placementViewReadTime)
+				_ = rt.view.refresh(rctx)
+				cancel()
+				dec, haveDec = rt.known(userID, desktopID, knownID)
+			}
 		}
 		fromFact := fact != nil
 		fact = nil
