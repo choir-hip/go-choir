@@ -14,7 +14,7 @@ import (
 // (docs/problems/cli-login-leaves-new-account-without-a-computer-2026-11-03.md).
 // The first owner-wide API-key read of /api/compute/status that finds the
 // primary desktop without a computer makes the same vmctl call bootstrap makes
-// (resolveComputerURL -> ResolveDesktopContext), so the terminal path is
+// (resolveComputerRoute -> ResolveDesktopContext), so the terminal path is
 // complete on its own.
 //
 // Failure modes this is built against:
@@ -88,7 +88,7 @@ func (h *Handler) startFirstComputerForOwnerKey(ctx context.Context, userID stri
 	}
 	go func() {
 		bg := vmctl.WithLifecycleCaller(context.WithoutCancel(ctx), "proxy.api-key-first-computer")
-		_, err := h.resolveComputerURL(bg, userID, vmctl.PrimaryDesktopID)
+		_, err := h.resolveComputerRoute(bg, userID, vmctl.PrimaryDesktopID)
 		if err != nil {
 			log.Printf("proxy: first computer for owner-wide api key user=%s: %v", userID, err)
 		}

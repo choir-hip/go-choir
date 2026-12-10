@@ -238,7 +238,7 @@ type Handler struct {
 	// are minted (corpusd's CHOIR_OWNER_ACT_MODE decides what follows).
 	ownerActSigner *owneract.Signer
 	// routeCacheTTL bounds the short-lived computer-route memo
-	// (resolveComputerURL + ensureComputerVersionRoute). vmctl remains the
+	// (resolveComputerRoute + ensureComputerVersionRoute). vmctl remains the
 	// route of record; the cache only avoids paying two resolve RPCs on every
 	// request. Entries self-expire and are invalidated on upstream transport
 	// failure so a moved VM never wedges behind a stale URL.
@@ -974,7 +974,12 @@ func (h *Handler) HandleProtectedAPI(w http.ResponseWriter, r *http.Request) {
 		if computerTarget == nil {
 			err = errAPIKeyRealizationUnavailable
 		} else {
-			autoputerURL, err = h.resolveActiveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+			// A computer on a site is read through the signed forward, which
+			// does not wake it either (owner ruling R13).
+			route, err = h.resolveActiveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+			if route != nil {
+				autoputerURL = route.URL
+			}
 		}
 	} else {
 		route, err = h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
@@ -1009,7 +1014,13 @@ func (h *Handler) HandleProtectedAPI(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Resolved-Autoputer-URL", autoputerURL)
 	}
 
-	r, endRoute, ref := h.beginRoute(r, route)
+	begin := h.beginRoute
+	if neverWake {
+		// The diagnostic read pins only a computer on a site, as it did before
+		// it took a route: a computer here is read exactly as ever.
+		begin = h.beginOwnerAct
+	}
+	r, endRoute, ref := begin(r, route)
 	if ref != nil {
 		writeRouteRefusal(w, ref)
 		h.lifecycle.record(stagePrefix+".total", "route_refused", time.Since(started))
@@ -1500,28 +1511,10 @@ func (h *Handler) vmctlOpContext(parent context.Context) (context.Context, conte
 	return context.WithTimeout(context.WithoutCancel(parent), timeout)
 }
 
-// resolveComputerURL resolves one immutable D-ROUTE slot before consulting
-// vmctl for its current disposable realization. Missing route authority is a
+// resolveComputerRoute resolves one immutable D-ROUTE slot before consulting
+// vmctl for its current disposable realization, with the placement: where the
+// request goes, and what it is pinned to. Missing route authority is a
 // product-visible refusal; there is no static autoputer fallback.
-func (h *Handler) resolveComputerURL(ctx context.Context, userID, desktopID string) (string, error) {
-	route, err := h.resolveComputerRoute(ctx, userID, desktopID)
-	if err != nil {
-		return "", err
-	}
-	return urlOnly(route)
-}
-
-// urlOnly is a route for a caller that cannot forward to another site yet: it
-// answers a typed refusal rather than ever sending to a wrong place.
-func urlOnly(route *computerRoute) (string, error) {
-	if route.Site != nil {
-		return "", &routeRefusal{Kind: routeKindOtherSite, Message: "This computer runs on another host, and this action is not available for it yet.", RetryAfterSeconds: 30}
-	}
-	return route.URL, nil
-}
-
-// resolveComputerRoute is resolveComputerURL with the placement: where the
-// request goes, and what it is pinned to.
 func (h *Handler) resolveComputerRoute(ctx context.Context, userID, desktopID string) (*computerRoute, error) {
 	if h.vmctlClient == nil {
 		if h.cfg != nil && h.cfg.AllowDirectAutoputerForTests {
@@ -1799,7 +1792,7 @@ func writeRecoveryRefusalResponse(w http.ResponseWriter, refusal *vmctl.Recovery
 	})
 }
 
-// isResolveTimeoutError reports whether an error from resolveComputerURL is a
+// isResolveTimeoutError reports whether an error from resolveComputerRoute is a
 // timeout (vmctl client deadline, context deadline, or URL-level timeout).
 // This matters for the public response code: timeouts are 504 Gateway Timeout,
 // other resolve failures are 502 Bad Gateway.

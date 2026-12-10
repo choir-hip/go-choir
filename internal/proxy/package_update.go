@@ -160,11 +160,9 @@ func (h *Handler) guestInstalledReader(autoputerURL, ownerID, computerID string)
 		}
 		req.Header.Set("X-Authenticated-User", ownerID)
 		req.Header.Set("X-Authenticated-Computer", computerID)
-		client := h.autoputerHTTP
-		if client == nil {
-			client = http.DefaultClient
-		}
-		resp, err := client.Do(req)
+		// A computer on a site (ctx carries its route) is read through the
+		// signed forward.
+		resp, err := h.clientForRoute(ctx, h.autoputerHTTP).Do(req)
 		if err != nil {
 			return nil, err
 		}

@@ -95,23 +95,21 @@ func (h *Handler) HandleComputerProducerReports(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	var autoputerURL string
-	if authResult.AuthMethod == "api_key" {
-		// Listing wakes the joined computer; settle and resume are owner
-		// acts and never do.
-		if r.Method == http.MethodGet {
-			autoputerURL, err = h.resolveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-		} else {
-			autoputerURL, err = h.resolveActiveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-		}
-	} else if target.State == "active" && strings.TrimSpace(target.ComputerURL) != "" {
-		autoputerURL = target.ComputerURL
-	}
-	if err != nil || strings.TrimSpace(autoputerURL) == "" {
+	// A key's listing wakes the joined computer; settle and resume are owner
+	// acts and never do, and a session never wakes. A computer on a site is
+	// asked through the signed forward (owner ruling R13).
+	route, err := h.ownerActRoute(r.Context(), authResult, target, r.Method == http.MethodGet)
+	if err != nil || strings.TrimSpace(route.URL) == "" {
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "computer authority unavailable", err)
 		return
 	}
-	targetURL, err := joinBasePath(autoputerURL, r.URL.Path)
+	actR, release, ref := h.beginOwnerAct(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
+	defer release()
+	targetURL, err := joinBasePath(route.URL, r.URL.Path)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build producer reports request"})
 		return
@@ -123,7 +121,7 @@ func (h *Handler) HandleComputerProducerReports(w http.ResponseWriter, r *http.R
 	}
 	u.RawQuery = r.URL.RawQuery
 	maxBody := int64(1 << 20)
-	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, u.String(), http.MaxBytesReader(w, r.Body, maxBody))
+	upstream, err := http.NewRequestWithContext(actR.Context(), r.Method, u.String(), http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid producer reports request"})
 		return
@@ -139,10 +137,7 @@ func (h *Handler) HandleComputerProducerReports(w http.ResponseWriter, r *http.R
 	if len(authResult.Scopes) > 0 {
 		upstream.Header.Set("X-Authenticated-Scopes", strings.Join(authResult.Scopes, ","))
 	}
-	client := h.autoputerHTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := h.clientForRoute(actR.Context(), h.autoputerHTTP)
 	if client.Timeout > 0 {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(client.Timeout + 30*time.Second))
 	}

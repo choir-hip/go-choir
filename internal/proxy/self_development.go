@@ -382,21 +382,21 @@ func (h *Handler) HandleSelfDevelopmentReplayCompleteness(w http.ResponseWriter,
 		}
 	}
 
-	var autoputerURL string
-	if authResult.AuthMethod == "api_key" {
-		autoputerURL, err = h.resolveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-	} else if target.State == "active" && strings.TrimSpace(target.ComputerURL) != "" {
-		autoputerURL = target.ComputerURL
-	} else {
-		err = fmt.Errorf("computer realization is not active")
-	}
+	route, err := h.ownerActRoute(r.Context(), authResult, target, true)
 	if err != nil {
 		logComputerAuthorityFailure(r, computerID, target, err)
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "computer authority unavailable", err)
 		return
 	}
+	// A computer on a site is asked through the signed forward (owner ruling R13).
+	actR, release, ref := h.beginOwnerAct(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
+	defer release()
 
-	targetURL, err := joinBasePath(autoputerURL, r.URL.Path)
+	targetURL, err := joinBasePath(route.URL, r.URL.Path)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build replay completeness request"})
 		return
@@ -407,7 +407,7 @@ func (h *Handler) HandleSelfDevelopmentReplayCompleteness(w http.ResponseWriter,
 		return
 	}
 	u.RawQuery = r.URL.RawQuery
-	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	upstream, err := http.NewRequestWithContext(actR.Context(), http.MethodGet, u.String(), nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid replay completeness request"})
 		return
@@ -424,6 +424,7 @@ func (h *Handler) HandleSelfDevelopmentReplayCompleteness(w http.ResponseWriter,
 	if client == nil {
 		client = &http.Client{Timeout: DefaultReplayCompletenessTimeout}
 	}
+	client = h.clientForRoute(actR.Context(), client)
 	h.extendReplayCompletenessWriteDeadline(w)
 	response, err := client.Do(upstream)
 	if err != nil {
@@ -533,25 +534,23 @@ func (h *Handler) HandleSelfDevelopmentGuest(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	var autoputerURL string
-	if authResult.AuthMethod == "api_key" {
-		// Reads wake the joined computer; approve, rollback, install and
-		// rebase-retry and abandon are owner acts and never do.
-		if action == "read" {
-			autoputerURL, err = h.resolveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-		} else {
-			autoputerURL, err = h.resolveActiveComputerURLForComputerTarget(r.Context(), authResult, target, target.DesktopID)
-		}
-	} else if target.State == "active" && strings.TrimSpace(target.ComputerURL) != "" {
-		autoputerURL = target.ComputerURL
-	} else {
-		err = fmt.Errorf("computer realization is not active")
-	}
+	// A key's reads wake the joined computer; approve, rollback, install and
+	// rebase-retry and abandon are owner acts and never do. A session never
+	// wakes. A computer on a site is asked through the signed forward (owner
+	// ruling R13), pinned to its placement, with the client's own timeout.
+	route, err := h.ownerActRoute(r.Context(), authResult, target, action == "read")
 	if err != nil {
 		logComputerAuthorityFailure(r, computerID, target, err)
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "computer authority unavailable", err)
 		return
 	}
+	actR, release, ref := h.beginOwnerAct(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		return
+	}
+	defer release()
+	autoputerURL := route.URL
 
 	targetURL, err := joinBasePath(autoputerURL, r.URL.Path)
 	if err != nil {
@@ -571,7 +570,7 @@ func (h *Handler) HandleSelfDevelopmentGuest(w http.ResponseWriter, r *http.Requ
 	var upstreamBody io.Reader = http.MaxBytesReader(w, r.Body, maxBody)
 	if updates {
 		_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 4<<10))
-		body, refusal := h.packageUpdatesBody(r.Context(), authResult.UserID, h.guestInstalledReader(autoputerURL, authResult.UserID, computerID))
+		body, refusal := h.packageUpdatesBody(actR.Context(), authResult.UserID, h.guestInstalledReader(autoputerURL, authResult.UserID, computerID))
 		if refusal != nil {
 			writeJSON(w, refusal.status, errorResponse{Error: refusal.detail, Reason: refusal.reason})
 			return
@@ -593,7 +592,7 @@ func (h *Handler) HandleSelfDevelopmentGuest(w http.ResponseWriter, r *http.Requ
 		}
 		upstreamBody = bytes.NewReader(body)
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, u.String(), upstreamBody)
+	upstream, err := http.NewRequestWithContext(actR.Context(), r.Method, u.String(), upstreamBody)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid self-development request"})
 		return
@@ -612,10 +611,7 @@ func (h *Handler) HandleSelfDevelopmentGuest(w http.ResponseWriter, r *http.Requ
 	if len(authResult.Scopes) > 0 {
 		upstream.Header.Set("X-Authenticated-Scopes", strings.Join(authResult.Scopes, ","))
 	}
-	client := h.autoputerHTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := h.clientForRoute(actR.Context(), h.autoputerHTTP)
 	response, err := client.Do(upstream)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "self-development authority unavailable"})
