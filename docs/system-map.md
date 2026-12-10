@@ -49,8 +49,13 @@ not released [6][CH].
   believed only from the ingress's tunnel address, bound to a computer only
   while its placement serves that site, and the ingress relays only the routes
   of `internal/siterelay/routes.go`. A computer on a site publishes through home: the proxy reads
-  its document through the signed forward to that computer (2026-12-07, built,
-  not deployed; the owner's own publish route for such a computer still refuses).
+  its document through the signed forward to that computer (2026-12-07). The
+  owner's own publish, opinion, proposal, package release and the paper's
+  expand ask read a computer on a site the same way, and the site's forward
+  passes the computer binding (`X-Authenticated-Computer`) only as the signed
+  computer (2026-12-10, built, not deployed). The owner's self-development,
+  lifecycle and producer-report acts still refuse a computer on a site
+  (`urlOnly`; node_differences in the durable-hosts definition).
 - Host services: auth (passkeys, sessions, API keys), proxy (the one public
   API gate), vmctl (:8083, computer lifecycle), gateway (:8084, the only
   path to model providers; guests hold no keys), corpusd (:8086, the

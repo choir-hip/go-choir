@@ -139,7 +139,7 @@ func (h *Handler) HandleTexturePublication(w http.ResponseWriter, r *http.Reques
 	}
 
 	resolveStarted := time.Now()
-	autoputerURL, err := h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	route, err := h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
 	if err != nil {
 		log.Printf("proxy: platform publish failed to resolve autoputer for user %s desktop %s: %v", authResult.UserID, desktopID, err)
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "failed to resolve user autoputer", err)
@@ -148,7 +148,37 @@ func (h *Handler) HandleTexturePublication(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.lifecycle.record("platform_publish.resolve", "ok", time.Since(resolveStarted))
-	h.publishTextureRevision(w, r, authResult.UserID, autoputerURL, req, platform.PublishModeOwner, started)
+	fetchR, release, ref := h.beginComputerReads(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("platform_publish.total", "route_"+ref.Kind, time.Since(started))
+		return
+	}
+	defer release()
+	h.publishTextureRevisionVia(w, r, fetchR, authResult.UserID, route.URL, req, platform.PublishModeOwner, started)
+}
+
+// beginComputerReads is where an owner's act reads the computer it names
+// (owner ruling R13: a computer's abilities do not depend on which server
+// carries it). For a computer on this host it is r itself, read at the
+// computer's URL as ever. For a computer on a site it is r pinned to the
+// placement the route was resolved on and carrying the site route, so every
+// read is the signed forward to that computer at that epoch, made as the
+// owner, under one deadline for all the reads together (relayedReadDeadline);
+// a placement that moves under the reads cuts them and nothing is published.
+// This is the same pin the computer's own story publish takes
+// (HandleGuestTexturePublication).
+func (h *Handler) beginComputerReads(r *http.Request, route *computerRoute) (*http.Request, func(), *routeRefusal) {
+	if route == nil || route.Site == nil {
+		return r, func() {}, nil
+	}
+	readCtx, cancelReads := context.WithTimeout(r.Context(), relayedReadDeadline)
+	fetchR, release, ref := h.beginRoute(r.WithContext(readCtx), route)
+	if ref != nil {
+		cancelReads()
+		return r, func() {}, ref
+	}
+	return fetchR, func() { release(); cancelReads() }, nil
 }
 
 // opinionPublishRequest is the body of POST /api/platform/texture/opinions:
@@ -209,13 +239,20 @@ func (h *Handler) HandleOpinionPublication(w http.ResponseWriter, r *http.Reques
 		h.lifecycle.record("platform_opinion.authz", "forbidden", time.Since(started))
 		return
 	}
-	autoputerURL, err := h.resolveComputerURLForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
+	route, err := h.resolveComputerRouteForComputerTarget(r.Context(), authResult, computerTarget, desktopID)
 	if err != nil {
 		log.Printf("proxy: platform opinion failed to resolve autoputer for user %s desktop %s: %v", authResult.UserID, desktopID, err)
 		writeAutoputerResolveFailure(w, http.StatusBadGateway, "failed to resolve user autoputer", err)
 		h.lifecycle.record("platform_opinion.total", "resolve_error", time.Since(started))
 		return
 	}
+	fetchR, release, ref := h.beginComputerReads(r, route)
+	if ref != nil {
+		writeRouteRefusal(w, ref)
+		h.lifecycle.record("platform_opinion.total", "route_"+ref.Kind, time.Since(started))
+		return
+	}
+	defer release()
 	req := publishTextureRequest{
 		DocID:        strings.TrimSpace(body.DocID),
 		RevisionID:   strings.TrimSpace(body.RevisionID),
@@ -223,7 +260,7 @@ func (h *Handler) HandleOpinionPublication(w http.ResponseWriter, r *http.Reques
 		AccessPolicy: opinionAccessPolicy,
 		AuthorLabel:  opinionAuthorLabel(authResult.UserID),
 	}
-	h.publishTextureRevision(w, r, authResult.UserID, autoputerURL, req, platform.PublishModeOpinion, started)
+	h.publishTextureRevisionVia(w, r, fetchR, authResult.UserID, route.URL, req, platform.PublishModeOpinion, started)
 }
 
 // publishTextureRevision is the publish path once the caller is bound to an

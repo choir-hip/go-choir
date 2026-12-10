@@ -88,12 +88,13 @@ func (h *Handler) HandleComputerVerifierRepin(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "owner act receipt unavailable: the proxy has no owner-act key"})
 		return
 	}
-	guestURL, ok := h.ownedComputerURL(w, r, authResult, computerID)
+	guestR, guestURL, release, ok := h.ownedComputerRoute(w, r, authResult, computerID)
 	if !ok {
 		return
 	}
+	defer release()
 	base := "/api/computers/" + url.PathEscape(computerID) + "/self-development/verifier-key"
-	status, raw, err := h.guestJSON(r.Context(), guestURL, http.MethodGet, base, authResult, computerID, nil)
+	status, raw, err := h.guestJSON(guestR.Context(), guestURL, http.MethodGet, base, authResult, computerID, nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "the computer's verifier key is unavailable"})
 		return
@@ -189,7 +190,7 @@ func (h *Handler) HandleComputerVerifierRepin(w http.ResponseWriter, r *http.Req
 	// the new pin anyway.
 	answer := map[string]any{"status": repinned.Status, "pin": repinned.Pin, "replaced_key_id": request.ReplacesKeyID}
 	record, _ := json.Marshal(map[string]any{"pin_receipt": repinned.PinReceipt})
-	recordStatus, recordRaw, recordErr := h.guestJSON(r.Context(), guestURL, http.MethodPost, base+"/repinned", authResult, computerID, record)
+	recordStatus, recordRaw, recordErr := h.guestJSON(guestR.Context(), guestURL, http.MethodPost, base+"/repinned", authResult, computerID, record)
 	switch {
 	case recordErr != nil:
 		answer["tape_record_error"] = recordErr.Error()

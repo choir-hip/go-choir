@@ -383,7 +383,7 @@ func (h *Handler) paperCall(ctx context.Context, base, method, path, userID stri
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Authenticated-User", userID)
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := h.autoputerClient(ctx, 30*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("call paper: %w", err)
@@ -396,8 +396,29 @@ func (h *Handler) paperCall(ctx context.Context, base, method, path, userID stri
 	return resp.StatusCode, data, nil
 }
 
-func (h *Handler) paperURL(ctx context.Context, ownerID string) (string, error) {
-	return h.resolveComputerURL(ctx, ownerID, vmctl.PrimaryDesktopID)
+// paperRoute resolves the story owner's computer (the paper) and returns the
+// context its calls are made on, the base URL and the release to defer. For a
+// paper on this host the context is ctx and the base its URL, as ever. For a
+// paper on a site (owner ruling R13) the context is pinned to the placement it
+// was resolved on and carries the site route, so paperCall sends the signed
+// forward to that computer at that epoch.
+func (h *Handler) paperRoute(ctx context.Context, ownerID string) (context.Context, string, func(), error) {
+	route, err := h.resolveComputerRoute(ctx, ownerID, vmctl.PrimaryDesktopID)
+	if err != nil {
+		return ctx, "", func() {}, err
+	}
+	if route.Site == nil {
+		return ctx, route.URL, func() {}, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return ctx, "", func() {}, err
+	}
+	pinned, release, ref := h.beginRoute(req, route)
+	if ref != nil {
+		return ctx, "", func() {}, ref
+	}
+	return pinned.Context(), route.URL, release, nil
 }
 
 // paperDocument reads the story's document from the paper and checks it is
@@ -562,13 +583,14 @@ func (h *Handler) HandlePlatformPublicationExpand(w http.ResponseWriter, r *http
 		outcome = "paper_unavailable"
 		writeJSON(w, http.StatusBadGateway, expandAnswer{Status: expandStatusUnavail, Error: "the paper is not reachable right now; ask again shortly"})
 	}
-	base, err := h.paperURL(r.Context(), src.OwnerID)
+	paperCtx, base, releasePaper, err := h.paperRoute(r.Context(), src.OwnerID)
 	if err != nil {
 		unavailable("resolve paper", err)
 		return
 	}
+	defer releasePaper()
 	for attempt := 0; ; attempt++ {
-		doc, err := h.paperDocument(r.Context(), base, src)
+		doc, err := h.paperDocument(paperCtx, base, src)
 		if err != nil {
 			unavailable("read document", err)
 			return
@@ -577,10 +599,10 @@ func (h *Handler) HandlePlatformPublicationExpand(w http.ResponseWriter, r *http
 		// the ledger, the paper does not. A first request a crash closed gets
 		// one second attempt.
 		paperID := clientRequestID
-		state, found, err := h.paperResearch(r.Context(), base, src.OwnerID, src.SourceDocID, paperID)
+		state, found, err := h.paperResearch(paperCtx, base, src.OwnerID, src.SourceDocID, paperID)
 		if err == nil && found && state.Interrupted {
 			paperID = expandSecondAttempt(clientRequestID)
-			state, found, err = h.paperResearch(r.Context(), base, src.OwnerID, src.SourceDocID, paperID)
+			state, found, err = h.paperResearch(paperCtx, base, src.OwnerID, src.SourceDocID, paperID)
 		}
 		if err != nil {
 			unavailable("check request", err)
@@ -594,7 +616,7 @@ func (h *Handler) HandlePlatformPublicationExpand(w http.ResponseWriter, r *http
 			return
 		}
 
-		status, body, err := h.paperCall(r.Context(), base, http.MethodPost, "/api/texture/documents/"+url.PathEscape(src.SourceDocID)+"/research", src.OwnerID, map[string]string{
+		status, body, err := h.paperCall(paperCtx, base, http.MethodPost, "/api/texture/documents/"+url.PathEscape(src.SourceDocID)+"/research", src.OwnerID, map[string]string{
 			"client_request_id":         paperID,
 			"expected_head_revision_id": doc.CurrentRevisionID,
 		})
@@ -756,11 +778,12 @@ func (h *Handler) expansionFateItem(ctx context.Context, led *expandLedger, req 
 		item.State = expansionFate(req, false, false, src.LatestRevision, led.now())
 		return item
 	}
-	base, err := h.paperURL(ctx, req.StoryOwnerID)
+	ctx, base, releasePaper, err := h.paperRoute(ctx, req.StoryOwnerID)
 	if err != nil {
 		item.State = expandStateUnknown
 		return item
 	}
+	defer releasePaper()
 	state, found, err := h.paperResearch(ctx, base, req.StoryOwnerID, req.DocID, req.PaperRequestID)
 	if err != nil {
 		item.State = expandStateUnknown
