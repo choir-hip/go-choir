@@ -38,6 +38,9 @@ account".
   member and then tries it again, so the paper was still knocking on the
   blocked account two days after the block.
 
+What the refusal did to the paper at the time is in
+[the paper changed models silently for 21 hours](the-paper-changed-models-silently-for-21-hours-2026-12-08.md).
+
 ## Belief
 
 The account was blocked for this use: a personal session driven by an
