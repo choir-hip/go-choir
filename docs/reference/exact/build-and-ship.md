@@ -65,7 +65,7 @@ exactly**, Xcode 27.1 or later, and Hermes bundles.
 
 ```sh
 git clone --depth 1 https://github.com/expo/exact exact-checkout
-cd exact-checkout && git fetch --depth 1 origin 8552d20f9b50a013fc19d5fc9298ff149d8b2dc5 && git checkout FETCH_HEAD   # our pin: mobile/exact.pin
+cd exact-checkout && git fetch --depth 1 origin 0aaf1c7924f8e912208c3bc02447da2c58ce5e30 && git checkout FETCH_HEAD   # our pin: mobile/exact.pin
 
 # Bun 1.4.2 beside any other Bun. 1.3.14 is refused:
 #   "error: Bun 1.3.14 is older than 1.4.2 or unavailable; set BUN=~/.bun-1.4.2/bin/bun"
@@ -193,9 +193,9 @@ checkout, `bun scripts/agent-android.mjs build shelf --apk`
 (`host/android/README.md:73-75`) built the APK in **6 min 33 s** on the first
 build for the target, after three things the first attempt lacked:
 
-1. **The Rust target `aarch64-linux-android` on the pinned 1.99.1 toolchain**
+1. **The Rust target `aarch64-linux-android` on the pinned toolchain** (1.99.1 then; 1.100.1 at pin `0aaf1c792`)
    (`rust-toolchain.toml:3`). The script checks and says so:
-   `rustup target add aarch64-linux-android --toolchain 1.99.1`
+   `rustup target add aarch64-linux-android --toolchain 1.100.1` (at pin `0aaf1c792`)
    (`scripts/agent-android.mjs:1436-1441`).
 2. **The pinned Android Hermes bundle**, installed with the hermes-lean-sys
    installer and `--target aarch64-linux-android` (`README.md:278-280`). Exact's
@@ -422,9 +422,10 @@ any machine.
 ## Versioning and upgrading
 
 - Exact has no releases or CLI package. The pin is the one line in `mobile/exact.pin` (a full 40-character sha; `setup-exact.sh`,
-  `check-exact-pin.sh`, `build-lab.sh` and `exact.sh` all read it). Pinned now: `8552d20f9b50a013fc19d5fc9298ff149d8b2dc5`
-  (2026-11-26, moved on 2026-11-27 from `f53347503` by reading only; the first build at it is the lead's, see [EXACT.md](../EXACT.md) and
-  [exact-pin-move-prep-2026-11-27.md](../../evidence/exact-pin-move-prep-2026-11-27.md)).
+  `check-exact-pin.sh`, `build-lab.sh` and `exact.sh` all read it). Pinned now: `0aaf1c7924f8e912208c3bc02447da2c58ce5e30`
+  (2026-12-09, moved on 2026-12-10 from `8552d20f9` by reading only, 2,494 commits; the first build at it is the lead's, see
+  [EXACT.md](../EXACT.md#pin-move-2026-12-10-8552d20f9-to-0aaf1c792) and `mobile/exact-patches/README.md`, whose last section is the one-time step
+  that takes the old patches off the build tree's checkout before `setup-exact.sh`).
 - `bun exact.mjs update` rewrites the app's `exact.mjs` and would replace our launcher: do not run it. Exact's own upgrade route
   (`docs/start-here.md#upgrading-an-inherited-app`) is `update`, `contract migrate app.contract` (rewrites retired spellings in place),
   `lock` (the Swift package lock, only when `swiftPackages` is declared) and `contract build app.contract --json --errors-only`. There is no
@@ -469,8 +470,9 @@ git checkout -q --detach origin/lane/exact-pin-upstream
 mobile/scripts/check-exact-pin.sh && echo pin-ok
 ```
 
-Expected from `setup-exact.sh` (**[unrun]**): `patched: 0001-markdown-editor-hides-all-syntax.patch`; `bun install` lines;
-possibly `hermes: installing the pinned bundles (online, once per pin)`; last line `exact f533475, bun 1.4.2`. Then
+Expected from `setup-exact.sh` at `0aaf1c792` (**[unrun]**): `patched: 0002-android-package-shared-libraries.patch` and
+`patched: 0003-media-player-for-background-playback.patch`; `bun install` lines; the 1.100.1 toolchain installed; likely
+`hermes: installing the pinned bundles (online, once per pin)`; last line `exact 0aaf1c7, bun 1.4.2`. Then
 `mobile/scripts/exact.sh contract build app.contract --json --errors-only` (about a minute), `exact.sh test web`, then a queue request
 (`printf 'origin/lane/exact-pin-upstream\nbuild\n' > $Q/exact-pin.req`, then `real`) for the iOS build and `proof-real.sh`. Rollback:
 put the old sha back in `mobile/exact.pin` (revert the commit), rerun `setup-exact.sh` (it takes the patches off, checks the old pin out and

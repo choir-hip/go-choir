@@ -1,11 +1,13 @@
 # EXACT: the reference for building Autoradio's app on Exact
 
-Pinned: `expo/exact` at commit `8552d20f9b50a013fc19d5fc9298ff149d8b2dc5`
-(upstream `main`, 2026-11-26 23:02 -0800; `mobile/exact.pin`), moved on 2026-11-27 from
-`f5334750386192245ee76add13a67ab51fb4e2fd` (2026-11-20/21, which was built and proved), 1,366 commits, read only: see
-[docs/evidence/exact-pin-move-prep-2026-11-27.md](../evidence/exact-pin-move-prep-2026-11-27.md). **The 2026-11-27 move is read, not built**: patches 0002 and 0003 were
-re-made and one contract line changed (`radio.contract` `swipeleft`); until the lead's build passes, treat the pin line as a proposal. The 2026-11-20 pin was
-`f5334750386192245ee76add13a67ab51fb4e2fd`, moved from `de212e671a69f4fea18bed67d5b73b259ddf3061` (2026-11-16), 762 commits (before that on 2026-11-17 from
+Pinned: `expo/exact` at commit `0aaf1c7924f8e912208c3bc02447da2c58ce5e30`
+(upstream `main`, 2026-12-09 21:37 -0800; `mobile/exact.pin`), moved on 2026-12-10 from
+`8552d20f9b50a013fc19d5fc9298ff149d8b2dc5` (2026-11-26, built on 2026-11-28), 2,494 commits, read only: see
+[Pin move, 2026-12-10](#pin-move-2026-12-10-8552d20f9-to-0aaf1c792). **The 2026-12-10 move is read, not built**: patch 0001 was dropped,
+0002 re-made, and the Swift and Kotlin deck adapters changed for two seam changes; until the lead's build passes, treat the pin line as a
+proposal. Earlier: 8552d20f9 from `f5334750386192245ee76add13a67ab51fb4e2fd` on 2026-11-27 (1,366 commits,
+[docs/evidence/exact-pin-move-prep-2026-11-27.md](../evidence/exact-pin-move-prep-2026-11-27.md)); f53347503 from
+`de212e671a69f4fea18bed67d5b73b259ddf3061` (2026-11-16), 762 commits (before that on 2026-11-17 from
 `76cd50f9e863129b3fc75db1673d6ad4bbf79258`, 2026-11-10, 3018 commits).
 Observed with Xcode 27.1, iOS 27 simulator, on an M1 Mac. The subpages and the
 examples below were written and their `file:line` read at the old pin, then
@@ -210,6 +212,63 @@ body is unchanged and is not an authorization. See
 [exact/passkeys.md](exact/passkeys.md) for the derivation and evidence marks.
 Staging and the physical biometric/device-credential action are [unrun]; A1 is
 not complete.
+
+## Pin move, 2026-12-10 (8552d20f9 to 0aaf1c792)
+
+Upstream `main` at `0aaf1c792` (2026-12-09 21:37 -0800), 2,494 commits and 7,135 files past `8552d20f9`. **Read, not built**: every mark
+is **[src]** (read with `git show`/`git diff` in a scratch clone outside the repo, removed afterwards) or **[unrun]**; `git apply --check` of
+the patches is **[run]**. The procedure is [build-and-ship.md](exact/build-and-ship.md#moving-the-pin); the lead's one-time step to take the
+old patches off is in `mobile/exact-patches/README.md`.
+
+**Adapted (two seam changes would not compile or would misbehave):**
+- **Android `PlaybackService.claim` [src].** Now `claim(context, player, artwork: BitmapLoader, lost: () -> Unit)` (`5962837cb`, artwork on
+  the media card; `3f1b2ba7a`, a paused player keeps its claim). A dropped claim (Android refused the foreground service, or the service was
+  destroyed) calls `lost` and **no longer pauses the player**. `DeckMediaEngine.kt` passes `PlaybackArtwork(app)` and a `lost` that pauses
+  the player directly, releases the session and tells the deck host `onPausedOutsideDeck` (what the old pause led to), guarded to the claim
+  it was made for. `android-package.test.ts` P6/P7 check the new call and the pinned signature.
+- **iOS capture claims activate later [src].** `fe5c5b916` moved activation off the main thread: on iOS and tvOS
+  `ExactAudioSession.defersActivation` is true, and a capture claim (our `default` listening and `voiceChat` talking claims) returns before
+  the session is active, then hears `active` or `refused` once; the engine may start only after `active`. Speech claims (our
+  `speech-playback`) are not deferred. `ExactSessionOwner.claim` (`mobile/exact-package/apple/AutoradioModule.swift`, native because it is
+  voice) now awaits that event, with a five-second deadline on Exact's promise, before it returns, so the coordinator's next step (starting the
+  engine) comes after activation; `refused` or the deadline releases the claim and throws as a refused claim did. Typechecked under Swift 6 against stubs
+  of the seam; not compiled in an Exact build. [audio.md](exact/audio.md#claim-activation-is-deferred-on-ios-pin-0aaf1c792).
+
+**Dropped: patch 0001.** `d356da1f8` hides Markdown syntax on Apple outside the blocks the selection touches; see
+[markdown-editor-and-textflow.md](exact/markdown-editor-and-textflow.md) for what remains different from the patch.
+
+**Checked and unchanged for us [src]:**
+- **Build.** Bun still exactly 1.4.2 (`packageManager`), our launcher's `ensureBun("1.4.2")` and `run({ dir, name, exact2, args })` still
+  fit (`scripts/app-cli.mjs:394`). **Rust moves to 1.100.1** with `llvm-tools` (`rust-toolchain.toml`); `setup-exact.sh` reads the channel
+  from that file and adds the Apple targets; an Android build needs `rustup target add aarch64-linux-android --toolchain 1.100.1`. Expect a
+  cold Rust build and new Hermes bundles on the first build.
+- **`app.json`.** Validates against the pin's `scripts/app.schema.json` with no error (Python `jsonschema`, 2020-12 draft).
+- **Contract language.** `contract migrate` gained one rewrite, the safe-area forms LLP 1123 retired (`1131a8318`: `-exact-safe-area`,
+  `env(-exact-<region>-inset-*)`, `-exact-scroll-edge-effect`, an author's `--exact-safe-area-inset-*`); our contracts use none. 44 new
+  diagnostic ids; the errors among them (`lower-duplicate-id` for a `dialog` id that can mount twice, `lower-class-limit`,
+  `lower-state-class`, `lower-logical-sides`, `lower-aria-role`, `lower-plan-too-large` for a table past `MAX_COUNT`) were checked by grep
+  where a grep can tell (one `dialog`, one `padding-inline`); the compiler in the lead's tree is the check. **[unrun], look at the first
+  screenshots:** every native host now lays out by content owners (`1131a8318`): `env(safe-area-inset-*)` is still the document's inset, but
+  "a native edge scroller already clears the band at its last row" (`docs/recipes/safe-areas.md`), so a bottom pad we add by hand may now
+  double it.
+- **Package seams.** Swift: `ExactPackageContext` and `ExactModule` keep every member we call (`audioSession`, `agent`, `cache`, `changed`,
+  `file`, `log`); `emit` gained a defaulted `registration`. Kotlin: `ExtensionContext`, `ExactExtension` (only `picture` was removed, which we
+  do not override), `AudioClaim`/`context.audioFocus` and `ViewLifecycle` unchanged. Media3 stays 1.11.1. Our `exact.json` keys are read as
+  before; the new `check_listed` applies only to a `substitute` naming `"input"` (ours names none).
+- **Turn budgets [src, `docs/reference.md`].** Unchanged numbers (100 ms; `turnBudgets` 100 to 1000 ms; wall backstop ten budgets). New:
+  a CPU clock that reads more than the wall counts as the wall (a translated simulator), **wall time while the page is backgrounded or
+  frozen does not count against the backstop** (the CPU budget still does), and a resource whose overrun answer left a write in the store
+  fails at once instead of being asked again. `turn-budgets.test.ts` still holds.
+- **Workers and let-go.** Worker-placed sources now run on Android too; we place none. `ec04dc5e4` counts or refuses randomness drawn by a
+  let-go answer; the rule in [answers-let-go.md](exact/answers-let-go.md) is unchanged.
+- **Startup [src, not measured on our app].** `6ff10f67a` (iOS cold start: speculative baked boot during scene creation, preloading
+  declared HTTP resources, lazy tab stacks, `-dead_strip_dylibs`, AudioSession moved to its own `ExactAudioHost` module linked by use),
+  `0550bb52e` (Android first frame about 10 ms sooner), `ffda036df` (launch preloads share one pool of eight workers), `75384c00b` (an Apple
+  data module answers nothing between evaluation and activation, which fixed a dead button after a doubled launch query), `3f74982d5` and
+  `0c3f813d1` (cheaper Hermes bridge decoding). **[unrun]:** that a distribution build links `ExactAudioHost` for us (it comes with package
+  views, `ExactSound` and `ExactVideo`; without it a claim composes nothing).
+- **Audio otherwise.** `21212e586` (a media-services reset before the first claim is heard), `235ebcc05` (iOS session state derived on the
+  session queue), `65cc7f9cb` (a muted video leaves other apps' audio playing), Android media card keeps Play after a pause.
 
 ## Pin move, 2026-11-17 (76cd50f9e to de212e671)
 

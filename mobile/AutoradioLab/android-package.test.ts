@@ -80,7 +80,10 @@ describe('the Android Exact package', () => {
     expect(source).toContain('PlaybackService.claim');
     expect(source).toContain('context.audioFocus.claim');
     expect(source).toContain('setLanguage');
-    expect(source).toContain('PlaybackService.claim(app, sessionPlayer)');
+    // Exact's claim takes the media card's artwork loader and a `lost` callback (upstream 5962837cb, 3f1b2ba7a): a dropped claim no
+    // longer pauses the player, so the deck pauses and holds its item itself.
+    expect(source).toContain('PlaybackService.claim(app, sessionPlayer, artwork) {');
+    expect(source).toContain('playbackLost()');
     expect(source).toContain('synthesizeToFile');
     expect(source).toContain('setWakeMode');
     expect(source).toContain('COMMAND_SEEK_TO_NEXT');
@@ -96,6 +99,7 @@ describe('the Android Exact package', () => {
     expect(service).toContain('class PlaybackService : MediaSessionService()');
     expect(service).toContain('FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK');
     expect(service).toContain('START_NOT_STICKY');
+    expect(service).toContain('fun claim(context: Context, player: Player, artwork: BitmapLoader, lost: () -> Unit): Playback?');
     const gradle = readFileSync(join(exact, 'host/android/app/build.gradle.kts'), 'utf8');
     expect(gradle).toContain('android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK');
     expect(gradle).toContain('dev.exact.video.PlaybackService');

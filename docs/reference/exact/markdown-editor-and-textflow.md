@@ -12,9 +12,12 @@ extends them.
 ## The answer in half a page
 
 What exists. Exact has one Markdown editor: `textarea markup="markdown"`.
-It is WYSIWYG only on the web (syntax hidden away from the caret). On iOS and
-macOS it is the platform text view (TextKit 2) with the syntax dimmed, not
-hidden, except each link's `](destination)`. On Android, Linux and Windows
+It is WYSIWYG on the web (syntax hidden away from the caret) and, since pin
+`0aaf1c792` (upstream `d356da1f8`, 2026-12-08), on iOS and macOS: the platform
+text view (TextKit 2) hides the styler's syntax outside the blocks the
+selection touches and shows it dimmed inside them; each link's
+`](destination)` is always hidden. (Earlier sections describe the older pins,
+where Apple only dimmed the syntax.) On Android, Linux and Windows
 there is no rich editor: the source is edited as plain text and `format` and
 `setRangeText` are refused [src, up `docs/contract-grammar.md:1804-1810`].
 Atoms (citation pills) work in the editor and the reader on web, iOS and macOS
@@ -35,9 +38,8 @@ a text editor feature: they lay out read-only `text`, not a `textarea`
 
 What we use. The reader's `text ... markup="markdown" atoms="citation"` and
 the editor `textarea id="texture-editor" markup="markdown"` (section 3), plus
-our own patch that hides all syntax on iOS (`mobile/exact-patches/0001`),
-which upstream has not made unnecessary and which still applies to upstream's
-files [src, checked with `git apply --check`, section 1.6]. Behind the editor
+upstream's syntax hiding on Apple. Our patch that hid all syntax on iOS
+(`mobile/exact-patches/0001`) was dropped at pin `0aaf1c792` (section 1.2.1). Behind the editor
 the phone still runs Swift for save, merge and the offline copy.
 
 What we should use. Lean on the editor's own state: the field is the draft.
@@ -87,7 +89,7 @@ hosts (section 1.4).
 |---|---|---|
 | Web | "Markdown shown as it reads, with the syntax hidden away from the caret". Syntax hidden only near the caret. | [src] up `docs/contract-grammar.md:1804-1806`; pin `:1681` equivalent |
 | macOS | Platform text view; syntax dimmed; link destinations hidden. | [src] same |
-| iOS | Same as macOS. With our patch 0001, all syntax is hidden. | [src] same; `mobile/exact-patches/README.md` |
+| iOS | Same as macOS. At pin `0aaf1c792`: syntax hidden outside the blocks the selection touches, dimmed inside them, none when unfocused (upstream `d356da1f8`); patch 0001 dropped. | [src] `docs/contract-grammar.md` at `0aaf1c792`, Markdown section; `mobile/exact-patches/README.md` |
 | Android | Plain source, painted field; no `format`, no `setRangeText`; atoms and `paragraphDirs` are "still out". | [src] up `docs/contract-grammar.md:1807-1809`; `rules/DEFERRED.md:267-269`, `:288-290` |
 | Linux, Windows | Plain source; `format` logs a refusal there. | [src] up `host/painted/src/presenter/commands.rs` (commit `e80133a2c`) |
 | Terminal | Refuses `setRangeText` for every field. | [src] up `docs/contract-grammar.md:2738-2740` |
@@ -113,6 +115,22 @@ waits for are built at the pin [src, pin `docs/contract-grammar.md:1745`], and
 `rules/DEFERRED.md` still says "Take: the Apple hosts' adoption of the crate's
 other hidden syntax ... waits behind atoms" [src, up `rules/DEFERRED.md:262-264`].
 So the wait has no new date. We cannot drop patch 0001 on a pin move.
+
+### 1.2.1 Pin 0aaf1c792: upstream hides syntax on Apple, patch 0001 dropped (2026-12-10)
+
+Upstream `d356da1f8` (2026-12-08, "Apple's Markdown editor hides syntax outside touched blocks and measures as drawn", fixes upstream #3480)
+answers the question above: on macOS and iOS the syntax the styler marks hidden (`exact_markup_style`'s `h`) takes no space, except in the
+blocks the selection touches, which show their marks dimmed; a field without focus shows none [src]. TextKit 2's paragraph delegate draws
+each hidden code unit as a zero-width filler (U+200B where the shown text may break, U+2060 elsewhere), and the measurer
+(`MarkupRuns.editor`) lays out the same fillers, so a content-sized field measures as drawn. The storage keeps the source; offsets, undo,
+copy and composition stay source offsets. Edits keep hidden marks they cross [src, `host/apple/Sources/ExactMarkdown/MarkupHidden.swift`].
+
+What differs from our dropped patch: in the block being edited the marks show, dimmed; a bullet is its `-`, not a glyph; a link's `[` is not
+hidden; Backspace has no rule that removes a block's hidden prefix (none is needed while the block being edited shows it). We dropped the
+patch rather than re-make it because a bullet glyph or hiding the edited block would undo the measured-as-drawn agreement and the prefix rule
+would have to be re-written into upstream's new edit path, none of which we could compile (`mobile/exact-patches/README.md`). If the owner
+still wants no syntax at all in the block being edited, that is an upstream request or a new patch against `d356da1f8`. **[unrun]**: not seen
+on a simulator at this pin.
 
 ### 1.3 "The kept editor", "painted hosts", "source editor", "stage 2"
 
@@ -240,6 +258,8 @@ What matters to long documents, by commit:
   value-write path is the same in meaning [src, section 1.6].
 
 ### 1.6 Our patch 0001 against upstream
+
+**Dropped at pin `0aaf1c792` on 2026-12-10 (section 1.2.1); what follows is the record of 2026-11-20.**
 
 `mobile/exact-patches/0001-markdown-editor-hides-all-syntax.patch` edits
 `MarkupEditor.swift` and `MarkupHidden.swift` and adds

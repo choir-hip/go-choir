@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import dev.exact.canvas.AudioClaim
 import dev.exact.canvas.ExtensionContext
+import dev.exact.video.PlaybackArtwork
 import dev.exact.video.PlaybackService
 import java.io.File
 import java.util.Locale
@@ -51,6 +52,8 @@ class DeckMediaEngine(
     private var tts: TextToSpeech? = null
     private var ttsReady: CompletableDeferred<Boolean>? = null
     private var playbackClaim: AutoCloseable? = null
+    // The media card's artwork loader (an item's artworkUri, http(s) or file), which PlaybackService.claim takes since upstream 5962837cb.
+    private val artwork by lazy { PlaybackArtwork(app) }
     private var focusClaim: AudioClaim? = null
     private var waitingForFocus = false
     private var expectedPause = true
@@ -122,7 +125,8 @@ class DeckMediaEngine(
                 }
                 Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> Unit // the process focus claim reports transient versus lasting
                 else -> {
-                    // PlaybackService stops its players when foreground promotion fails. Its claim is gone; hold the item and claim again on the deck's retry.
+                    // A pause nothing here asked for (the host dropping the player). The claim is treated as gone; hold the item and claim again on the deck's retry.
+                    // (PlaybackService's refused foreground promotion arrives as `lost`, playbackLost below.)
                     shouldPause = true; expectedPause = true
                     releaseSession()
                     host?.onPausedOutsideDeck(generation, itemID)
@@ -167,7 +171,11 @@ class DeckMediaEngine(
         releaseSession()
         // The session wraps the deck's forwarding player, so a notification or headset command
         // reaches the deck (our play/pause/next overrides) rather than ExoPlayer directly.
-        val playback = PlaybackService.claim(app, sessionPlayer) ?: return false
+        // `lost`: the service dropped every claim (Android refused the foreground service, or it was destroyed). Since upstream
+        // 3f1b2ba7a it no longer pauses the players itself; the deck holds its item and claims again on its retry.
+        var claimed: AutoCloseable? = null
+        val playback = PlaybackService.claim(app, sessionPlayer, artwork) { main.post { if (playbackClaim === claimed) playbackLost() } } ?: return false
+        claimed = playback
         playbackClaim = playback
         val focus = context.audioFocus.claim("playback", AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
@@ -199,6 +207,15 @@ class DeckMediaEngine(
                 if (isCurrent()) focusRegained()
             }
         }
+    }
+
+    /** PlaybackService let this deck's claim go: pause the player (not through the session player, which would report a listener's
+     *  pause to shared code), drop the session, and tell the host the item is held, as for any pause outside the deck. */
+    private fun playbackLost() {
+        val playing = isCurrent() && !shouldPause
+        shouldPause = true; expectedPause = true; expectedPauseAt = SystemClock.elapsedRealtime(); exo.pause()
+        releaseSession()
+        if (playing) host?.onPausedOutsideDeck(generation, itemID)
     }
 
     private fun releaseSession() {

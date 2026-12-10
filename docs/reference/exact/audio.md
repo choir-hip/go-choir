@@ -102,6 +102,18 @@ whether it is audible has not been measured.
   on `AVAudioEngineConfigurationChange` (comment at
   `packages/media-capture/apple/MediaCapture.swift:14-26`).
 
+## Claim activation is deferred on iOS (pin 0aaf1c792)
+
+Since upstream `fe5c5b916` (2026-12-01; in our pin from 2026-12-10) every category and activation change runs on one serial queue
+(`host/apple/Sources/ExactAudioHost/AudioSession.swift`, header comment) [src]. A **capture** claim made on iOS or tvOS returns at once,
+before the session is active, and hears `active` once it is active or `refused` when it would not activate, once; its engine may start only
+after `active`. `ExactAudioSession.defersActivation` says which (true on iOS and tvOS, false on macOS; `host/apple/modules/ExactExtensions.swift`,
+`AudioClaims`); a host that composes no session owner answers `active` on the next main-queue turn. Speech claims (`speech-*`) and every other
+change still wait on the queue from the main thread. Our listening (`default`) and talking (`voiceChat`) claims are captures, so
+`ExactSessionOwner.claim` waits for the word before it returns (deadline five seconds; `refused` or the deadline releases the claim and
+throws as a refused claim did); our `speech-playback` claim does not wait. The `MODE MISMATCH` note is now written after activation, when the
+mode it reads is the claimed one. **[unrun]**: no build or device has run this.
+
 ## Phone calls and CallKit
 
 A plain phone call produces an interruption: claims hear `interrupted`, and

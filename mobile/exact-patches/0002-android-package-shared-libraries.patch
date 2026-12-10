@@ -1,20 +1,22 @@
 diff --git a/host/android/app/build.gradle.kts b/host/android/app/build.gradle.kts
+index cd99a7cbc..b0e6115c7 100644
 --- a/host/android/app/build.gradle.kts
 +++ b/host/android/app/build.gradle.kts
-@@ -137,6 +137,9 @@
-     // The modules' implementations the app binds (LLP 1133.001 D5): their Kotlin, and the roster naming them that
+@@ -150,6 +150,9 @@ android {
      // `agent-android.mjs` writes (`-PextensionDirs`).
-     providers.gradleProperty("extensionDirs").orNull?.split(',')?.filter { it.isNotEmpty() }?.forEach { sourceSets["main"].kotlin.directories.add(it) }
-+    // A bound package's shared libraries (`jniLibs/<abi>/*.so`): packaged uncompressed where System.loadLibrary finds
-+    // them. agent-android.mjs passes only directories whose every ELF is at least 16 KiB page aligned.
+     val extensionDirs = providers.gradleProperty("extensionDirs").orNull?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+     extensionDirs.forEach { sourceSets["main"].kotlin.directories.add(it) }
++    // A bound package's shared libraries (`jniLibs/<abi>/*.so`): packaged where System.loadLibrary finds them.
++    // agent-android.mjs passes only directories whose every ELF is at least 16 KiB page aligned.
 +    providers.gradleProperty("extensionJniLibs").orNull?.split(',')?.filter { it.isNotEmpty() }?.forEach { sourceSets["main"].jniLibs.directories.add(it) }
      // The runtime permissions the app's grant lines derive (`-Ppermissions`, LLP 1133.002 D6), and the queries and
      // components its packages' manifest fragments declare (`-PmanifestFragment`, checked and written by
      // scripts/android-manifest.mjs, LLP 1133.030 D9, LLP 1133.026 D19 item 3; with the share target's filters on the
 diff --git a/scripts/agent-android.mjs b/scripts/agent-android.mjs
+index e645bc1b9..b52e67180 100644
 --- a/scripts/agent-android.mjs
 +++ b/scripts/agent-android.mjs
-@@ -18,7 +18,7 @@
+@@ -18,7 +18,7 @@ import { writeFormaNames } from './forma-names.mjs';
  import { spawn, spawnSync } from 'node:child_process';
  import { createHash, randomUUID } from 'node:crypto';
  import { inflateRawSync } from 'node:zlib';
@@ -23,15 +25,16 @@ diff --git a/scripts/agent-android.mjs b/scripts/agent-android.mjs
  import { createConnection } from 'node:net';
  import { homedir, tmpdir, userInfo } from 'node:os';
  import { basename, dirname, resolve } from 'node:path';
-@@ -1329,11 +1329,46 @@
-   const fragment = withAuthCallbacks(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), callbacks), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
+@@ -1341,11 +1341,48 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
+   const fragment = withAuthCallbacks(withAssetStatements(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, appRemoveProviders: app.manifest?.host?.android?.removeProviders, appCallbacks: app.manifest?.host?.android?.callbacks, applicationId: androidPackageId(app.manifest ?? { app }), privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), webCredentials), callbacks, app.manifest), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
    rmSync(fragmentFile, { force: true });
    if (fragment) { mkdirSync(dirname(fragmentFile), { recursive: true }); writeFileSync(fragmentFile, fragment); }
 +  const extensionJniLibs = extensionLibraries(bound);
    return [...(bound.length ? [`-PextensionDirs=${[...bound.flatMap((b) => b.dirs), generated].join(',')}`] : []), ...(permissions.length ? [`-Ppermissions=${permissions.join(',')}`] : []),
      ...(car ? [`-PcarSourceDirs=${carOwner.dirs.join(',')}`, `-PcarMapTemplates=${declared.includes('androidx.car.app.MAP_TEMPLATES') ? 1 : 0}`, `-PcarDeclaration=${carOwner.mavenSource}`] : []), ...(fragment ? [`-PmanifestFragment=${fragmentFile}`] : []), ...(Object.keys(services).length ? [`-PforegroundServices=${JSON.stringify(services)}`] : []),
--    ...(features.length ? [`-PandroidFeatures=${features.join(',')}`] : [])];
-+    ...(features.length ? [`-PandroidFeatures=${features.join(',')}`] : []), ...(extensionJniLibs.length ? [`-PextensionJniLibs=${extensionJniLibs.join(',')}`] : [])];
+-    ...(features.length ? [`-PandroidFeatures=${features.join(',')}`] : []), ...backupExcludeArgs(bound, app.manifest?.host?.android?.backupExclude, apkDirs(app).app), ...assetStatementsArgs(app.manifest, apkDirs(app).app), ...androidLocaleFilterArgs(app.manifest, reach)];
++    ...(features.length ? [`-PandroidFeatures=${features.join(',')}`] : []), ...backupExcludeArgs(bound, app.manifest?.host?.android?.backupExclude, apkDirs(app).app), ...assetStatementsArgs(app.manifest, apkDirs(app).app), ...androidLocaleFilterArgs(app.manifest, reach),
++    ...(extensionJniLibs.length ? [`-PextensionJniLibs=${extensionJniLibs.join(',')}`] : [])];
  }
  
 +/** Each bound package's own shared libraries (`jniLibs/<abi>/*.so`), shipped uncompressed in the APK where
@@ -67,6 +70,7 @@ diff --git a/scripts/agent-android.mjs b/scripts/agent-android.mjs
 +  }
 +  return directories;
 +}
++
 +
  /** The `am start` arguments that launch the app `id`, following the dev loop at `url` when there is one (LLP 1122 D4):
   * `-S` stops a running reader first, since it reads its launch extras once per process. */

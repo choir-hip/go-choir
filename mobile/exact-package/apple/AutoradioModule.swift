@@ -16,6 +16,14 @@ final class ExactSessionOwner: AudioSessionOwner, @unchecked Sendable {
     private let note: (String) -> Void
     private let lock = NSLock()
     private var handler: (@Sendable (String, String) -> Void)?
+    /// A capture claim's activation, awaited before `claim` returns (below): which claim (`generation`), what it heard
+    /// (true `active`, false `refused` or the deadline), and who waits. Guarded by `lock`.
+    private var generation = 0
+    private var activation: (generation: Int, outcome: Bool?, waiter: CheckedContinuation<Bool, Never>?)?
+    /// How long a capture claim waits for the session to activate. Exact says activation "can take hundreds of
+    /// milliseconds" (AudioSession.swift, the serial queue); this is a deadline on a promise Exact makes (`active` or
+    /// `refused`, once), so a lost event fails the claim instead of holding the coordinator's mutex for ever.
+    static let activationDeadline: UInt64 = 5_000_000_000
     init(context: ExactPackageContext, note: @escaping (String) -> Void) { self.context = context; self.note = note }
 
     static func spec(_ s: AudioState) -> (mode: String, options: [String], expected: AVAudioSession.Mode) {
@@ -32,29 +40,62 @@ final class ExactSessionOwner: AudioSessionOwner, @unchecked Sendable {
     // (`release()` below, reached from LabRuntime.stop and a sign-out) and never between entries: on iOS the page is frozen the moment no claim is held (Exact AudioSession.swift:148-157), and shared code
     // is what writes ahead and hands the deck its next entries. The deck (Deck.swift) never releases it between items; a change of state is release-then-claim in ONE main-actor step, with no await between.
     func claim(_ state: AudioState, preferBuiltInMic: Bool, reason: String) async throws {
-        let ok: Bool = await MainActor.run {
-            if claim != nil, held == state { return true }
+        let spec = Self.spec(state)
+        // A capture claim (`default`, `voiceChat`) returns before the session is active where Exact `defersActivation` (iOS, since
+        // upstream fe5c5b916): it hears `active` once the session is active, or `refused`, and only then may the engine start
+        // (ExactPackage.swift, `ExactAudioSession`). A speech claim (`speech-playback`) is not a capture and is not deferred.
+        let deferred = context.audioSession.defersActivation && !spec.mode.hasPrefix("speech-")
+        let claimed: Int? = await MainActor.run {
+            if claim != nil, held == state { return 0 }
             if claim != nil { print("AUTORADIO released reason=state change \(held?.rawValue ?? "?") -> \(state.rawValue)") }
             claim?.cancel(); claim = nil; held = nil          // release first: the first claim's mode wins
-            let spec = Self.spec(state)
+            lock.lock(); generation += 1; let gen = generation; activation = deferred ? (gen, nil, nil) : nil; lock.unlock()
             claim = context.audioSession.claim(mode: spec.mode, options: spec.options, background: true, events: { [weak self] e in
                 guard let self else { return }
+                if e == "active" || e == "refused" { self.settle(gen, active: e == "active") }
                 self.lock.lock(); let h = self.handler; self.lock.unlock()
                 h?(e, self.describe())
             })
-            guard claim != nil else { return false }
+            guard claim != nil else { return nil }
             held = state
-            let s = AVAudioSession.sharedInstance()
-            note("claimed \(state.rawValue) (\(reason)): \(describe())")
-            if s.mode != spec.expected && !context.agent { note("MODE MISMATCH: asked \(spec.mode), session has \(s.mode.rawValue)") }
-            return true
+            return gen
         }
-        if !ok {
+        guard let gen = claimed else {
             // Exact answers 0 without the system's reason: ask the session once, so the notice and the log carry the real code.
             var code = ""
             do { try AVAudioSession.sharedInstance().setActive(true) } catch { let ns = error as NSError; code = " (setActive: \(ns.domain) \(ns.code))" }
             throw LabError.unavailable("Exact refused the audio session claim for \(state.rawValue)\(code)")
         }
+        if gen == 0 { return }                                // already held in this state
+        if deferred {
+            let deadline = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: Self.activationDeadline)
+                self?.settle(gen, active: false)
+            }
+            let active = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                lock.lock()
+                if let a = activation, a.generation == gen, a.outcome == nil { activation = (gen, nil, c); lock.unlock() }
+                else { let outcome = activation?.generation == gen ? activation?.outcome ?? false : false; lock.unlock(); c.resume(returning: outcome) }
+            }
+            deadline.cancel()
+            if !active {
+                await MainActor.run { if held == state { claim?.cancel(); claim = nil; held = nil } }
+                throw LabError.unavailable("the audio session did not activate for \(state.rawValue) (Exact said refused, or nothing within the deadline)")
+            }
+        }
+        await MainActor.run {
+            let s = AVAudioSession.sharedInstance()
+            note("claimed \(state.rawValue) (\(reason)): \(describe())")
+            if s.mode != spec.expected && !context.agent { note("MODE MISMATCH: asked \(spec.mode), session has \(s.mode.rawValue)") }
+        }
+    }
+    /// The capture claim `gen` heard whether the session activated (or its deadline passed); the first word counts.
+    private func settle(_ gen: Int, active: Bool) {
+        lock.lock()
+        guard let a = activation, a.generation == gen, a.outcome == nil else { lock.unlock(); return }
+        activation = (gen, active, nil)
+        lock.unlock()
+        a.waiter?.resume(returning: active)
     }
     func holds(_ state: AudioState) -> Bool { lock.lock(); defer { lock.unlock() }; return claim != nil && held == state }
     /// Assert the session again without giving the claim up (the claim is Exact's; this only asks the system to be active).

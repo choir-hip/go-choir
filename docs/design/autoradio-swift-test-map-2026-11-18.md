@@ -64,8 +64,8 @@ bar; X12 the end (ChoirClient goes).
 | LocalAckTests | the on-phone model's streamed acknowledgement, the local speaker, the turn timeline | stays with the voice |
 | MailboxTabsTests | mailbox tab frames and counts | ports with X9 |
 | MailTests | mail: threading, readable text, the client | ports with X9 |
-| MarkupSyntaxHiding | (not a test) the pure rules of Exact patch 0001, linked into the test target | stays: it belongs to the Exact patch in `mobile/exact-patches`, outside this gate's roots |
-| MarkupSyntaxHidingTests | the patch's rules for hiding Markdown syntax away from the caret | stays with the patch |
+| MarkupSyntaxHiding | (not a test) the pure rules of Exact patch 0001, linked into the test target | deleted 2026-12-10 with patch 0001 (upstream hides the syntax); was: stays, it belongs to the Exact patch in `mobile/exact-patches`, outside this gate's roots |
+| MarkupSyntaxHidingTests | the patch's rules for hiding Markdown syntax away from the caret | deleted 2026-12-10 with patch 0001 |
 | MicAskTests | the microphone is asked for only with voice on | stays with the voice |
 | MicCheckTests | the first-run microphone check's pass rule and timeout | stays with the voice |
 | MicLevelTests | the bar's mic level: silence reads 0, one loud frame does not stick | ports with X11 (native hands over the raw level) |
