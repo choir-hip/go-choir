@@ -6,7 +6,11 @@ kind: experiment
 p: 0.55
 settle_by: 2026-12-10T12:00Z
 evidence_source: GitHub's list of CI runs for pushes to main and git log of origin/main; a count, read only
-status: open
+status: settled
+settled: 2026-12-10T04:00Z
+outcome: false
+evidence: GitHub's CI runs on main for the 14 days to 2026-12-10T01:10Z, read 2026-12-10: 420 pushes with a success or failure (782 commits), 33 failed on the first attempt, so no widening; running base rate Brier 0.0775 by class against 0.0753 unconditioned; by class green 13 of 273, yellow 8 of 36, orange 5 of 33, red 7 of 78; conditioning on the previous push's result gave 0.0469 (22 of 33 failures follow a failure)
+brier: 0.3025
 ---
 Take the pushes to main that have a completed CI run, over the last 14 days,
 widened backward to at most 60 days until at least 20 runs failed. A push is

@@ -6,7 +6,11 @@ kind: experiment
 p: 0.8
 settle_by: 2026-12-10T12:00Z
 evidence_source: the output line "A" of scripts/claims_methods_step0.py, run at the commit that enters this claim; a count over the claim files that anyone can rerun
-status: open
+status: settled
+settled: 2026-12-10T04:00Z
+outcome: true
+evidence: scripts/claims_methods_step0.py at 6bb6e36c4 printed line A TRUE: 107 scored claims (60 true, 47 false), stated 0.2212 against running base rate 0.2546, difference 0.0334, paired bootstrap 95% interval 0.0093 to 0.0574
+brier: 0.04
 ---
 Over the claims in this folder that are settled true or false at the commit
 that enters this claim (107 by the script's --counts), the mean Brier score
