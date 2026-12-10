@@ -664,6 +664,16 @@ func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string)
 	if own == nil {
 		return nil
 	}
+	return h.placedElsewhereFor(ctx, own)
+}
+
+// placedElsewhereFor is placedElsewhere for an ownership the caller holds
+// (the ring walk reads every ownership once and asks per row). Same answer, the
+// same bounded read and pause after a failing store.
+func (h *Handler) placedElsewhereFor(ctx context.Context, own *VMOwnership) *placedElsewhereResponse {
+	if h == nil || h.placements == nil || h.placementSiteID == "" || own == nil {
+		return nil
+	}
 	id := ownershipComputerID(own)
 	now := time.Now()
 	if now.UnixNano() < h.placementSkipUntil.Load() {

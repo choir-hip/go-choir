@@ -139,6 +139,17 @@ func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMembe
 		if own.Kind != "" && own.Kind != VMKindInteractive {
 			continue
 		}
+		// Home keeps a stale ownership row (state hibernated) for a computer
+		// placed on a site; session lookup reads it. Such a row is not a
+		// down local computer: the walk cannot refresh it, and a wake of it
+		// is refused by the placement gate every backoff gap (station A4). A
+		// computer this host may not start (another site, moving, recovering)
+		// is not observed. Only a row that is not active asks a wake, so only
+		// it is read; a placement that is missing or unreadable leaves the
+		// observation as it was, and the gate still refuses what it must.
+		if own.State != VMStateActive && h.placedElsewhereFor(ctx, own) != nil {
+			continue
+		}
 		id := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
 		o := ringMemberObs{
 			ComputerID: id, UserID: own.UserID, DesktopID: normalizeDesktopID(own.DesktopID), VMID: own.VMID,
