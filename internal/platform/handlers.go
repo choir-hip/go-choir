@@ -29,6 +29,9 @@ type Handler struct {
 	keyEscrow            *keyEscrowRuntime
 	guestLookup          guestOwnershipLookup
 	hostBuild            *hostbuild.Service
+	// siteBaseMismatch counts the site computers whose booted base home does
+	// not hold (host_build_admission.go; /health host_build).
+	siteBaseMismatch siteBaseMismatches
 	// packageBaseDir is the object store directory behind packageBase, the
 	// repository a package seat drafts in; publisherAddress is the lookup a
 	// publish by decision asks (package_decision.go).
@@ -80,6 +83,9 @@ type healthResponse struct {
 	// head and the key release read the placement row FOR SHARE in their own
 	// transaction, so a mover has nothing to push here.
 	PlacementFence *PlacementFenceHealth `json:"placement_fence,omitempty"`
+	// HostBuild is the host build service's health: present when it is
+	// configured.
+	HostBuild *HostBuildHealth `json:"host_build,omitempty"`
 	// Packages is the Library's base-parent store and its shallow flag
 	// (S2, docs/design/library-package-propagation-2026-10-26.md 3.2).
 	Packages *PackageBaseStatus `json:"packages,omitempty"`
@@ -175,6 +181,9 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		} else {
 			resp.SnapshotsOverdue, resp.SnapshotsUnrecoverable, resp.SnapshotsAhead = &report.Overdue, &report.Unrecoverable, &report.Ahead
 		}
+	}
+	if h != nil && h.hostBuild != nil {
+		resp.HostBuild = &HostBuildHealth{SiteBaseUnheld: h.siteBaseMismatch.count()}
 	}
 	if h != nil && h.packageBaseStatus != nil {
 		status := *h.packageBaseStatus

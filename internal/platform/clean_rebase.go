@@ -69,7 +69,7 @@ func (s *Service) ReadTapeObject(computerID string, ns tapestore.NS, digest stri
 	return body, err
 }
 
-func (a *OwnerActAuthority) cleanRebaseRefusal(ctx context.Context, tx *sql.Tx, event computerevent.Event, _ string) (string, func() error, error) {
+func (a *OwnerActAuthority) cleanRebaseRefusal(ctx context.Context, tx *sql.Tx, event computerevent.Event, eventDigest string) (string, func() error, error) {
 	// A platform computer does not self-develop (owner ruling 2026-11-06),
 	// and a clean rebase is a self-development apply: the same refusal as the
 	// poster's, from corpusd's own tier file (an unreadable file refuses).
@@ -146,7 +146,15 @@ func (a *OwnerActAuthority) cleanRebaseRefusal(ctx context.Context, tx *sql.Tx, 
 	if resultDigest != receipt.HostBuildResultDigest {
 		return "the host build result is not the one the receipt names", nil, nil
 	}
-	return "", nil, nil
+	// The admission marks the patch it rebuilt as admitted for this computer
+	// (station SD1), in the transaction that admits the effect_accepted: the
+	// receipt's patch digest was just checked against the done job, so a later
+	// rebuild of it onto a newer base is the mechanical lane. The insert is
+	// idempotent (a replay admits the same content).
+	patch, at := receipt.SourcePatchSHA256, a.now()
+	return "", func() error {
+		return markSourcePatchAdmitted(ctx, tx, event.ComputerID, patch, eventDigest, admittedPatchByCleanRebase, at)
+	}, nil
 }
 
 // cleanRebaseLink checks one clean rebase decision against its receipt, its

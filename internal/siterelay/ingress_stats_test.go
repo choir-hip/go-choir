@@ -291,13 +291,13 @@ func TestStatsAlwaysListsRefusedRoutes(t *testing.T) {
 		}
 	}
 	// Two quiet refusals, far below the five busiest pairs.
-	s.record("site-a", "192.0.2.8", "POST /internal/computers/selfdev-builds (closed)", false, 0, 0, *now)
+	s.record("site-a", "192.0.2.8", "POST /internal/computers/platform-updates/offer (closed)", false, 0, 0, *now)
 	s.record("site-a", "192.0.2.9", "(not relayed)", false, 0, 0, *now)
 	*now = now.Add(time.Minute)
 	s.flush(*now)
 	line := strings.TrimSpace(buf.String())
 	for _, want := range []string{
-		`guest "192.0.2.8" POST /internal/computers/selfdev-builds (closed) accepted 0 refused 1`,
+		`guest "192.0.2.8" POST /internal/computers/platform-updates/offer (closed) accepted 0 refused 1`,
 		`guest "192.0.2.9" (not relayed) accepted 0 refused 1`,
 		`guest "192.0.2.7" PUT /files/ accepted 17 refused 0`,
 	} {
@@ -310,15 +310,20 @@ func TestStatsAlwaysListsRefusedRoutes(t *testing.T) {
 	}
 }
 
-// The host build is closed on purpose (owner question 6), so its refusal is
-// named by a fixed label, never by the raw path: a job id in the path does not
-// reach the log.
-func TestStatsNamesTheClosedHostBuildRouteAndNoJobID(t *testing.T) {
-	if allowed := Allowed(8086, "POST", "/internal/computers/selfdev-builds"); allowed {
-		t.Fatal("the host build must stay closed; this change names the refusal, it does not relay the route")
+// The host build is relayed (station SD1 of docs/design/self-development-on-a-site-2026-12-09.md,
+// owner ruling R13), so a request for it is an accepted pair named by its
+// allowlist row, never by the raw path: a job id in the path does not reach the
+// log. Nothing is named closed any more, and an unrelayed route is still
+// "(not relayed)".
+func TestStatsNamesTheRelayedHostBuildRouteAndNoJobID(t *testing.T) {
+	if !Allowed(8086, "POST", "/internal/computers/selfdev-builds") {
+		t.Fatal("the host build submit must be relayed")
 	}
-	if allowed := Allowed(8086, "GET", "/internal/computers/selfdev-builds/abc"); allowed {
-		t.Fatal("the host build job read must stay closed")
+	if !Allowed(8086, "GET", "/internal/computers/selfdev-builds/abc") {
+		t.Fatal("the host build job read must be relayed")
+	}
+	if got := ClosedRoutePattern(8086, "POST", "/internal/computers/selfdev-builds"); got != "" {
+		t.Fatalf("the host build is no longer a named closed route: %q", got)
 	}
 	var buf bytes.Buffer
 	r := newRig(t, "active")
@@ -330,10 +335,13 @@ func TestStatsNamesTheClosedHostBuildRouteAndNoJobID(t *testing.T) {
 	}
 	srv := httptest.NewServer(ing)
 	defer srv.Close()
-	for _, c := range []struct{ method, path string }{
-		{"POST", "/internal/computers/selfdev-builds"},
-		{"GET", "/internal/computers/selfdev-builds/0123456789abcdef-secret-job?computer_id=c"},
-		{"GET", "/secret/closed/ab12"},
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"POST", "/internal/computers/selfdev-builds", http.StatusOK},
+		{"GET", "/internal/computers/selfdev-builds/0123456789abcdef-secret-job?computer_id=c", http.StatusOK},
+		{"GET", "/secret/closed/ab12", http.StatusForbidden},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, nil)
 		req.RequestURI = c.path
@@ -344,23 +352,23 @@ func TestStatsNamesTheClosedHostBuildRouteAndNoJobID(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("%s %s: status %d", c.method, c.path, resp.StatusCode)
+		if resp.StatusCode != c.want {
+			t.Fatalf("%s %s: status %d, want %d", c.method, c.path, resp.StatusCode, c.want)
 		}
 	}
 	*r.clock = r.clock.Add(time.Minute)
 	st.flush(*r.clock)
 	out := buf.String()
 	for _, want := range []string{
-		"POST /internal/computers/selfdev-builds (closed) accepted 0 refused 1",
-		"GET /internal/computers/selfdev-builds/ (closed) accepted 0 refused 1",
+		"POST /internal/computers/selfdev-builds accepted 1 refused 0",
+		"GET /internal/computers/selfdev-builds/ accepted 1 refused 0",
 		"(not relayed) accepted 0 refused 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q: %s", want, out)
 		}
 	}
-	if strings.Contains(out, "secret") || strings.Contains(out, "ab12") {
-		t.Errorf("a raw path reached the log: %s", out)
+	if strings.Contains(out, "secret") || strings.Contains(out, "ab12") || strings.Contains(out, "(closed)") {
+		t.Errorf("a raw path or a closed label reached the log: %s", out)
 	}
 }

@@ -123,6 +123,10 @@ var tapePurgeTables = []tapePurgeTable{
 	{name: "platform_update_offers", where: "computer_id=?"},
 	{name: "consensus_decisions", where: "computer_id=?"},
 	{name: "consensus_guest_core_keys", where: "computer_id=?"},
+	// Station SD1: the patches corpusd admitted for the computer, and its host
+	// build starts (a record of the start, no content).
+	{name: "admitted_source_patches", where: "computer_id=?"},
+	{name: "host_build_starts", where: "computer_id=?"},
 	{name: "computer_key_unwrap_approvals", where: "request_id IN (SELECT request_id FROM computer_key_unwrap_requests WHERE computer_id=?)", secret: true},
 	{name: "computer_key_unwrap_requests", where: "computer_id=?", secret: true},
 	{name: "computer_key_escrows", where: "computer_id=?", secret: true},

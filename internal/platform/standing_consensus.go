@@ -95,6 +95,7 @@ ALTER TABLE consensus_decisions ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NU
 ALTER TABLE consensus_decisions ADD COLUMN IF NOT EXISTS package_source_patch_sha256 CHAR(64) NULL;
 ALTER TABLE consensus_decisions ADD COLUMN IF NOT EXISTS package_media_digests TEXT NULL;
 ALTER TABLE consensus_decisions ADD COLUMN IF NOT EXISTS published_release_id CHAR(64) NULL;
+ALTER TABLE consensus_decisions ADD COLUMN IF NOT EXISTS source_patch_sha256 CHAR(64) NULL;
 CREATE TABLE IF NOT EXISTS consensus_guest_core_keys (
   computer_id VARCHAR(128) NOT NULL,
   key_id VARCHAR(255) NOT NULL,
@@ -476,16 +477,25 @@ func (a *ConsensusActuator) Decide(ctx context.Context, computerID string, reque
 	}
 	digest := computerevent.DigestBytes(raw)
 	kind, patchSHA, mediaDigests := ConsensusKindPlatform, any(nil), any(nil)
+	// source_patch_sha256 is a platform decision's patch: the one the host
+	// build job voted on was just verified against the request derived from
+	// the bundle (VerifyJob above), so the admission mark never needs a job
+	// the service may have pruned. A package decision writes none: a package
+	// install is outside the source stack and needs no host build (station
+	// SD1, admitted_source_patches).
+	var platformPatch any
 	if hostVote.pkg != nil {
 		kind, patchSHA, mediaDigests = ConsensusKindPackage, hostVote.pkg.sourcePatchSHA256, hostVote.pkg.mediaDigestsJSON()
+	} else if hostVote.job.SourcePatchSHA256 != "" {
+		platformPatch = hostVote.job.SourcePatchSHA256
 	}
 	// host_build_job_id holds a package decision's draft content digest and
 	// host_build_result_digest its seat verdict digest (2.2): the NOT NULL
 	// columns stay, no constraint changes.
-	_, err = a.store.db.ExecContext(ctx, `INSERT INTO consensus_decisions (decision_digest, computer_id, operation_id, subject_digest, bundle_digest, desired_event_head, effective_event_head, pending_transition_ref, desired_state_commitment, effective_state_commitment, policy_digest, standing_mode_receipt_digest, standing_generation, host_build_job_id, host_build_result_digest, not_after, decision_json, created_at, kind, package_source_patch_sha256, package_media_digests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = a.store.db.ExecContext(ctx, `INSERT INTO consensus_decisions (decision_digest, computer_id, operation_id, subject_digest, bundle_digest, desired_event_head, effective_event_head, pending_transition_ref, desired_state_commitment, effective_state_commitment, policy_digest, standing_mode_receipt_digest, standing_generation, host_build_job_id, host_build_result_digest, not_after, decision_json, created_at, kind, package_source_patch_sha256, package_media_digests, source_patch_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		digest, computerID, request.OperationID, subjectDigest, subject.BundleDigest, subject.DesiredEventHead, subject.EffectiveEventHead,
 		subject.PendingTransitionRef, subject.DesiredStateCommitment, subject.EffectiveStateCommitment, policyDigest,
-		arm.receiptDigest, arm.generation, hostVote.id(), hostVote.resultDigest, notAfter, string(raw), now, kind, patchSHA, mediaDigests)
+		arm.receiptDigest, arm.generation, hostVote.id(), hostVote.resultDigest, notAfter, string(raw), now, kind, patchSHA, mediaDigests, platformPatch)
 	if err != nil {
 		return ConsensusResponse{}, fmt.Errorf("consensus actuator: record decision: %w", err)
 	}
@@ -645,12 +655,12 @@ func consensusDecisionRefusal(ctx context.Context, tx *sql.Tx, keys computereven
 		return "qualified-consensus authority names no decision digest", nil, nil
 	}
 	var row struct {
-		computerID, operationID, bundle, desired, effective, pending, desiredCommitment, effectiveCommitment, standingDigest, admitted string
-		generation                                                                                                                     uint64
-		notAfter                                                                                                                       time.Time
+		computerID, operationID, bundle, desired, effective, pending, desiredCommitment, effectiveCommitment, standingDigest, admitted, sourcePatch string
+		generation                                                                                                                                  uint64
+		notAfter                                                                                                                                    time.Time
 	}
-	err := tx.QueryRowContext(ctx, `SELECT computer_id, operation_id, bundle_digest, desired_event_head, effective_event_head, pending_transition_ref, desired_state_commitment, effective_state_commitment, standing_mode_receipt_digest, COALESCE(admitted_event_digest, ''), standing_generation, not_after FROM consensus_decisions WHERE decision_digest=?`, digest).
-		Scan(&row.computerID, &row.operationID, &row.bundle, &row.desired, &row.effective, &row.pending, &row.desiredCommitment, &row.effectiveCommitment, &row.standingDigest, &row.admitted, &row.generation, &row.notAfter)
+	err := tx.QueryRowContext(ctx, `SELECT computer_id, operation_id, bundle_digest, desired_event_head, effective_event_head, pending_transition_ref, desired_state_commitment, effective_state_commitment, standing_mode_receipt_digest, COALESCE(admitted_event_digest, ''), standing_generation, not_after, COALESCE(source_patch_sha256, '') FROM consensus_decisions WHERE decision_digest=?`, digest).
+		Scan(&row.computerID, &row.operationID, &row.bundle, &row.desired, &row.effective, &row.pending, &row.desiredCommitment, &row.effectiveCommitment, &row.standingDigest, &row.admitted, &row.generation, &row.notAfter, &row.sourcePatch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "qualified-consensus names no decision corpusd's poster minted", nil, nil
 	}
@@ -706,8 +716,16 @@ func consensusDecisionRefusal(ctx context.Context, tx *sql.Tx, keys computereven
 		return "the mode receipt the decision was made under is no longer the computer's", nil, nil
 	}
 	return "", func() error {
-		_, err := tx.ExecContext(ctx, `UPDATE consensus_decisions SET admitted_event_digest=? WHERE decision_digest=? AND (admitted_event_digest IS NULL OR admitted_event_digest=?)`, eventDigest, digest, eventDigest)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE consensus_decisions SET admitted_event_digest=? WHERE decision_digest=? AND (admitted_event_digest IS NULL OR admitted_event_digest=?)`, eventDigest, digest, eventDigest); err != nil {
+			return err
+		}
+		// A platform decision's patch is now an admitted patch of this
+		// computer (station SD1). A decision made before the column, and a
+		// package decision, carry none and write none.
+		if row.sourcePatch == "" {
+			return nil
+		}
+		return markSourcePatchAdmitted(ctx, tx, row.computerID, row.sourcePatch, eventDigest, admittedPatchByConsensus, now)
 	}, nil
 }
 

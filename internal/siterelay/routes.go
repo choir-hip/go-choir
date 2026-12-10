@@ -23,7 +23,7 @@ import (
 //	corpusd  credentials/issue (the issuer's mint), lifecycle/control,
 //	         platform-updates/offer (operator mint), keys/unwrap-requests*
 //	         and keys/transparency-head, verifier-key/repin, checkpoints/verdict,
-//	         tape/bundle, host builds, packages, listings, every
+//	         tape/bundle, packages, listings, every
 //	         /internal/platform route that is not in the list below
 //	         (publications/*, texture/*, podcasts, takes, account purge,
 //	         artifact-gc, vectors/import), the operator routes;
@@ -110,6 +110,14 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/computers/self-development/mode", "GET POST"),
 		exact("/internal/computers/self-development/consensus", "POST"),
 		exact("/internal/computers/self-development/package-publish", "POST"),
+		// the self-development host build (station SD1 of
+		// docs/design/self-development-on-a-site-2026-12-09.md): the
+		// capability verifier reaches the fence and the relayed-site check
+		// (placement.ServesRelayed), and the route answers the fence's typed
+		// refusals. The build runs at home under section 5's two-lane bounds.
+		// SD4 takes this entry back out, when the route terminates on the site.
+		exact("/internal/computers/selfdev-builds", "POST"),
+		prefix("/internal/computers/selfdev-builds", "GET"),
 		// the platform read routes (a guest bound by (site, address))
 		exact("/internal/platform/captures", "POST"),
 		prefix("/internal/platform/captures", "GET POST"),
@@ -212,15 +220,11 @@ func RelayedRoutes() map[int][]string {
 // refusal log should name, because their refusal is the cause of work a site's
 // computer cannot finish. They are not an allowlist: nothing here is relayed,
 // and Allowed never reads this table. A name is a fixed label, never the raw
-// path, so a job id in the path does not reach the log.
-var namedClosedRoutes = map[int][]route{
-	// owner question 6 of docs/design/the-paper-on-a-site-2026-12-07.md: the
-	// host build stays closed from a site.
-	8086: {
-		exact("/internal/computers/selfdev-builds", "POST"),
-		prefix("/internal/computers/selfdev-builds", "GET"),
-	},
-}
+// path, so a job id in the path does not reach the log. The table is empty
+// today: the host build route was named here until station SD1 of
+// docs/design/self-development-on-a-site-2026-12-09.md relayed it (owner
+// ruling R13, 2026-12-09).
+var namedClosedRoutes = map[int][]route{}
 
 // ClosedRoutePattern is the fixed label of a closed route named in
 // namedClosedRoutes ("POST /path (closed)", a prefix row with its trailing

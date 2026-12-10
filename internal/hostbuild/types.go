@@ -60,6 +60,15 @@ const (
 	// host build route (a site relay's 403 service_restricted). Terminal like
 	// ReasonHostBuilderUnconfigured, and about the placement, not the change.
 	ReasonPlacementRefused = "placement_refused"
+	// The admission refusals of station SD1 (docs/design/self-development-on-a-site-2026-12-09.md,
+	// section 5). Each is a 429 that records no job and is transient, except
+	// ReasonPlatformComputer, a terminal 400: a platform computer does not
+	// self-develop (owner ruling 2026-11-06).
+	ReasonOwnerBuildBudget = "owner_build_budget"
+	ReasonOwnerBusy        = "owner_busy"
+	ReasonSiteBusy         = "site_busy"
+	ReasonSiteSlotsFull    = "site_slots_full"
+	ReasonPlatformComputer = "platform_computer"
 	// ReasonPackagePathRefused: the patch changes a package path. The stack
 	// carries platform operations only; a package change is a package
 	// operation that publishes and installs (forced modularity M2).
@@ -178,7 +187,62 @@ type Job struct {
 	Admission               string                            `json:"admission,omitempty"`
 	Result                  *Result                           `json:"result,omitempty"`
 	Receipt                 *selfdevprotocol.AuthorityReceipt `json:"receipt,omitempty"`
+
+	// Lane, SiteID and HomePlaced are the host's classification of the build
+	// (section 5 of the self-development-on-a-site design): corpusd sets them
+	// at admission from its own records, never from the request, and the
+	// guest reads how its build was classed. Lane is LaneMechanical or
+	// LaneCounted ("" when the service ran with no admission hook). The owner
+	// is not on the wire: ownerID is kept in memory, which is enough because a
+	// restart ends every queued or running job.
+	Lane       string `json:"lane,omitempty"`
+	SiteID     string `json:"site_id,omitempty"`
+	HomePlaced bool   `json:"home_placed"`
+	ownerID    string
 }
+
+// The two admission lanes. A mechanical build rebuilds an already-admitted
+// patch onto the base the computer now boots, so a platform update meets no
+// stranger bound; every other build is counted.
+const (
+	LaneMechanical = "mechanical"
+	LaneCounted    = "counted"
+)
+
+// Classification is what the admission hook decides about a new, valid,
+// buildable request. OwnerID is the route-ledger owner or "unknown"; SiteID is
+// the site the computer is placed on, "" when it is placed at home.
+type Classification struct {
+	Lane       string
+	OwnerID    string
+	SiteID     string
+	HomePlaced bool
+}
+
+// AdmitTx is the admission's open database transaction. Submit commits it
+// only after the job is persisted, and rolls it back on any refusal.
+type AdmitTx interface {
+	Commit() error
+	Rollback()
+}
+
+// Admit is the admission hook (implemented in internal/platform: this package
+// keeps no database). It classifies the request and, in one transaction,
+// checks the durable bounds and records the job's start without committing.
+// A *RefusalError refuses the request (a 429 when Retry, else a terminal
+// 400); any other error means admission could not be decided and is answered
+// as an unavailable host (503).
+type Admit func(ctx context.Context, req Request, jobID string) (Classification, AdmitTx, error)
+
+// UnavailableError is an admission that could not be decided or recorded (a
+// database that did not answer, a commit that failed). It records no job and
+// is retriable.
+type UnavailableError struct{ Err error }
+
+func (e *UnavailableError) Error() string {
+	return "host build admission unavailable: " + e.Err.Error()
+}
+func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // Terminal reports whether the job will never change again.
 func (j Job) Terminal() bool { return j.State == StateDone || j.State == StateFailed }
@@ -194,8 +258,8 @@ var recipeFiles = map[string]bool{
 var recipeDirs = []string{"nix", "vendor"}
 
 // RefusalError is a refusal with a reason code. Retry is true for a
-// transient refusal (queue_full, computer_busy) that records no job, so the
-// retry of the same request can still build (H20).
+// transient refusal (queue_full, computer_busy, the admission bounds) that
+// records no job, so the retry of the same request can still build (H20).
 type RefusalError struct {
 	Reason string
 	Detail string

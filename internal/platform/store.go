@@ -276,6 +276,9 @@ func (s *Store) Bootstrap(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, consensusSchemaDDL); err != nil {
 		return fmt.Errorf("platform store: bootstrap consensus schema: %w", err)
 	}
+	if _, err := s.db.ExecContext(ctx, hostBuildAdmissionDDL); err != nil {
+		return fmt.Errorf("platform store: bootstrap host build admission schema: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, fileCASSchemaDDL); err != nil {
 		return fmt.Errorf("platform store: bootstrap file CAS schema: %w", err)
 	}

@@ -169,7 +169,7 @@ func waitTerminal(t *testing.T, svc *Service, computer, jobID string) Job {
 func TestBuildDoneIsSignedStoredAndBound(t *testing.T) {
 	h := newHarness(t)
 	svc := h.service()
-	job, err := svc.Submit(h.request("computer-a", goPatch))
+	job, err := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestPatchDigestMismatchIsRefusedWithoutAJob(t *testing.T) { // H1
 	svc := h.service()
 	req := h.request("computer-a", goPatch)
 	req.PatchBase64 = base64.StdEncoding.EncodeToString([]byte(goPatch + "+tampered\n"))
-	if _, err := svc.Submit(req); err == nil || !strings.Contains(err.Error(), ReasonPatchDigestMismatch) {
+	if _, err := svc.Submit(context.Background(), req); err == nil || !strings.Contains(err.Error(), ReasonPatchDigestMismatch) {
 		t.Fatalf("err = %v", err)
 	}
 	id, _ := req.JobID()
@@ -260,7 +260,7 @@ func TestRecipeAndEpochPatchesAreRefused(t *testing.T) { // H2, H3
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			svc := h.service()
-			job, err := svc.Submit(h.request("computer-a", tc.patch))
+			job, err := svc.Submit(context.Background(), h.request("computer-a", tc.patch))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,13 +279,13 @@ func TestBaseMovedAndBaseCommitMismatchAreRefused(t *testing.T) { // H4
 	svc := h.service()
 	moved := h.request("computer-a", goPatch)
 	moved.BaseImageManifestDigest = strings.Repeat("e", 64)
-	job, err := svc.Submit(moved)
+	job, err := svc.Submit(context.Background(), moved)
 	if err != nil || job.State != StateFailed || job.Reason != ReasonBaseMoved {
 		t.Fatalf("moved: %+v %v", job, err)
 	}
 	lagging := h.request("computer-b", goPatch)
 	lagging.BaseCommit = strings.Repeat("1", 40)
-	job, err = svc.Submit(lagging)
+	job, err = svc.Submit(context.Background(), lagging)
 	if err != nil || job.State != StateFailed || job.Reason != ReasonBaseCommitMismatch {
 		t.Fatalf("lagging: %+v %v", job, err)
 	}
@@ -313,8 +313,8 @@ func TestOneBuildAtATimeAndPressureGatesStart(t *testing.T) { // H5, H6
 	}
 	h.cfg.QueueTimeout = 5 * time.Second
 	svc := h.service()
-	a, _ := svc.Submit(h.request("computer-a", goPatch))
-	b, _ := svc.Submit(h.request("computer-b", goPatch))
+	a, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
+	b, _ := svc.Submit(context.Background(), h.request("computer-b", goPatch))
 	time.Sleep(50 * time.Millisecond)
 	if job, _ := svc.Get("computer-b", b.JobID); job.State != StateQueued {
 		t.Fatalf("second job state = %s while the first builds", job.State)
@@ -330,7 +330,7 @@ func TestOneBuildAtATimeAndPressureGatesStart(t *testing.T) { // H5, H6
 	h2 := newHarness(t)
 	h2.pressure.Store(Pressure{MemAvailableBytes: 1 << 30, MemorySomeAvg60: 30})
 	svc2 := h2.service()
-	job, _ := svc2.Submit(h2.request("computer-a", goPatch))
+	job, _ := svc2.Submit(context.Background(), h2.request("computer-a", goPatch))
 	job = waitTerminal(t, svc2, "computer-a", job.JobID)
 	if job.State != StateFailed || job.Reason != ReasonNotAdmitted || h2.builds.Load() != 0 {
 		t.Fatalf("pressured job = %+v, builds %d", job, h2.builds.Load())
@@ -348,7 +348,7 @@ func TestBuildTimeoutAndFailureEndTheJob(t *testing.T) { // H7
 		return nil, ctx.Err()
 	}
 	svc := h.service()
-	job, _ := svc.Submit(h.request("computer-a", goPatch))
+	job, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	job = waitTerminal(t, svc, "computer-a", job.JobID)
 	if job.State != StateFailed || job.Reason != ReasonBuildTimeout {
 		t.Fatalf("timeout job = %+v", job)
@@ -359,7 +359,7 @@ func TestBuildTimeoutAndFailureEndTheJob(t *testing.T) { // H7
 		return nil, errors.New("builder: apply source patch: git apply: patch does not apply")
 	}
 	svc2 := h2.service()
-	job, _ = svc2.Submit(h2.request("computer-a", goPatch))
+	job, _ = svc2.Submit(context.Background(), h2.request("computer-a", goPatch))
 	job = waitTerminal(t, svc2, "computer-a", job.JobID)
 	if job.State != StateFailed || job.Reason != ReasonBuildFailed || !strings.Contains(job.Detail, "does not apply") {
 		t.Fatalf("failed job = %+v", job)
@@ -369,9 +369,9 @@ func TestBuildTimeoutAndFailureEndTheJob(t *testing.T) { // H7
 func TestRetryNamesTheSameJobAndNeverRebuilds(t *testing.T) { // H8
 	h := newHarness(t)
 	svc := h.service()
-	first, _ := svc.Submit(h.request("computer-a", goPatch))
+	first, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	waitTerminal(t, svc, "computer-a", first.JobID)
-	again, err := svc.Submit(h.request("computer-a", goPatch))
+	again, err := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	if err != nil || again.JobID != first.JobID || again.State != StateDone {
 		t.Fatalf("retry = %+v %v", again, err)
 	}
@@ -381,7 +381,7 @@ func TestRetryNamesTheSameJobAndNeverRebuilds(t *testing.T) { // H8
 	other := goPatch + "+// more\n"
 	otherReq := h.request("computer-a", other)
 	otherReq.OperationID = "selfdev-op-other"
-	otherJob, _ := svc.Submit(otherReq)
+	otherJob, _ := svc.Submit(context.Background(), otherReq)
 	if otherJob.JobID == first.JobID {
 		t.Fatal("a different patch reused a job")
 	}
@@ -400,8 +400,8 @@ func TestRestartFailsJobsInFlight(t *testing.T) { // H9
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.Start(ctx)
-	a, _ := svc.Submit(h.request("computer-a", goPatch))
-	b, _ := svc.Submit(h.request("computer-b", goPatch))
+	a, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
+	b, _ := svc.Submit(context.Background(), h.request("computer-b", goPatch))
 	time.Sleep(50 * time.Millisecond)
 	// Simulate a crash: the process is gone; a new service reads the records.
 	restarted, err := New(h.cfg)
@@ -426,7 +426,7 @@ func TestRestartFailsJobsInFlight(t *testing.T) { // H9
 func TestJobsAreComputerBound(t *testing.T) { // H13
 	h := newHarness(t)
 	svc := h.service()
-	job, _ := svc.Submit(h.request("computer-a", goPatch))
+	job, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	if _, ok := svc.Get("computer-b", job.JobID); ok {
 		t.Fatal("another computer read the job")
 	}
@@ -443,7 +443,7 @@ func TestQueueIsBounded(t *testing.T) { // H14
 	h.cfg.MaxQueue = 2
 	h.cfg.QueueTimeout = 5 * time.Second
 	svc := h.service()
-	a, _ := svc.Submit(h.request("computer-a", goPatch))
+	a, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	if a.State != StateQueued && a.State != StateRunning {
 		t.Fatalf("a = %+v", a)
 	}
@@ -451,7 +451,7 @@ func TestQueueIsBounded(t *testing.T) { // H14
 	// so the retry of the same request can still build.
 	second := h.request("computer-a", goPatch)
 	second.OperationID = "selfdev-op-second"
-	_, err := svc.Submit(second)
+	_, err := svc.Submit(context.Background(), second)
 	var refusal *RefusalError
 	if !errors.As(err, &refusal) || refusal.Reason != ReasonComputerBusy || !refusal.Retry {
 		t.Fatalf("busy = %v", err)
@@ -459,9 +459,9 @@ func TestQueueIsBounded(t *testing.T) { // H14
 	if id, _ := second.JobID(); func() bool { _, ok := svc.Get("computer-a", id); return ok }() {
 		t.Fatal("a computer_busy refusal recorded a job under the retry's id")
 	}
-	svc.Submit(h.request("computer-b", goPatch))
+	svc.Submit(context.Background(), h.request("computer-b", goPatch))
 	full := h.request("computer-c", goPatch)
-	_, err = svc.Submit(full)
+	_, err = svc.Submit(context.Background(), full)
 	if !errors.As(err, &refusal) || refusal.Reason != ReasonQueueFull || !refusal.Retry {
 		t.Fatalf("full = %v", err)
 	}
@@ -480,15 +480,15 @@ func TestTransientRefusalRetryBuilds(t *testing.T) {
 	}
 	h.cfg.QueueTimeout = 5 * time.Second
 	svc := h.service()
-	first, _ := svc.Submit(h.request("computer-a", goPatch))
+	first, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	second := h.request("computer-a", goPatch)
 	second.OperationID = "selfdev-op-second"
-	if _, err := svc.Submit(second); err == nil {
+	if _, err := svc.Submit(context.Background(), second); err == nil {
 		t.Fatal("second build for a busy computer was accepted")
 	}
 	close(release)
 	waitTerminal(t, svc, "computer-a", first.JobID)
-	job, err := svc.Submit(second)
+	job, err := svc.Submit(context.Background(), second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,7 +545,7 @@ func TestTreeRefusalInTheBuildEndsTheJobWithItsReason(t *testing.T) {
 		return nil, fmt.Errorf("builder: apply source patch: %w", err)
 	}
 	svc := h.service()
-	job, _ := svc.Submit(h.request("computer-a", goPatch))
+	job, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	job = waitTerminal(t, svc, "computer-a", job.JobID)
 	if job.State != StateFailed || job.Reason != ReasonRecipeChangeRefused {
 		t.Fatalf("job = %+v", job)
@@ -560,7 +560,7 @@ func TestBaseMovedWhileQueuedOrBuilding(t *testing.T) {
 	h.pressure.Store(Pressure{MemAvailableBytes: 1 << 30})
 	h.cfg.QueueTimeout = 5 * time.Second
 	svc := h.service()
-	job, err := svc.Submit(h.request("computer-a", goPatch))
+	job, err := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	if err != nil || job.Terminal() {
 		t.Fatalf("submit = %+v %v", job, err)
 	}
@@ -581,7 +581,7 @@ func TestBaseMovedWhileQueuedOrBuilding(t *testing.T) {
 		return fakeBuild(req)
 	}
 	svc2 := h2.service()
-	job, _ = svc2.Submit(h2.request("computer-a", goPatch))
+	job, _ = svc2.Submit(context.Background(), h2.request("computer-a", goPatch))
 	job = waitTerminal(t, svc2, "computer-a", job.JobID)
 	if job.State != StateFailed || job.Reason != ReasonBaseMoved || job.Result != nil {
 		t.Fatalf("deploy during the build = %+v", job)
@@ -597,16 +597,16 @@ func TestJobRecordsArePruned(t *testing.T) {
 	clock.Store(now)
 	h.cfg.Now = func() time.Time { return clock.Load().(time.Time) }
 	svc := h.service()
-	refused, _ := svc.Submit(h.request("computer-a", "--- a/flake.nix\n+++ b/flake.nix\n@@ -1 +1 @@\n-a\n+b\n"))
+	refused, _ := svc.Submit(context.Background(), h.request("computer-a", "--- a/flake.nix\n+++ b/flake.nix\n@@ -1 +1 @@\n-a\n+b\n"))
 	if refused.Reason != ReasonRecipeChangeRefused {
 		t.Fatalf("refused = %+v", refused)
 	}
 	doneReq := h.request("computer-b", goPatch)
-	done, _ := svc.Submit(doneReq)
+	done, _ := svc.Submit(context.Background(), doneReq)
 	waitTerminal(t, svc, "computer-b", done.JobID)
 
 	clock.Store(now.Add(25 * time.Hour))
-	svc.Submit(h.request("computer-c", goPatch))
+	svc.Submit(context.Background(), h.request("computer-c", goPatch))
 	if _, ok := svc.Get("computer-a", refused.JobID); ok {
 		t.Fatal("a refused record outlived its retention")
 	}
@@ -617,7 +617,7 @@ func TestJobRecordsArePruned(t *testing.T) {
 		t.Fatal("a done record was pruned within its retention")
 	}
 	clock.Store(now.Add(8 * 24 * time.Hour))
-	svc.Submit(h.request("computer-d", goPatch))
+	svc.Submit(context.Background(), h.request("computer-d", goPatch))
 	if _, ok := svc.Get("computer-b", done.JobID); ok {
 		t.Fatal("a done record outlived its retention")
 	}
@@ -630,7 +630,7 @@ func TestJobRecordsArePruned(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		req := h2.request("computer-a", "--- a/flake.nix\n+++ b/flake.nix\n@@ -1 +1 @@\n-a\n+b\n")
 		req.OperationID = fmt.Sprintf("selfdev-op-%d", i)
-		job, _ := svc2.Submit(req)
+		job, _ := svc2.Submit(context.Background(), req)
 		ids = append(ids, job.JobID)
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -645,7 +645,7 @@ func TestJobRecordsArePruned(t *testing.T) {
 func TestJobRecordIsTheWireShape(t *testing.T) {
 	h := newHarness(t)
 	svc := h.service()
-	job, _ := svc.Submit(h.request("computer-a", goPatch))
+	job, _ := svc.Submit(context.Background(), h.request("computer-a", goPatch))
 	job = waitTerminal(t, svc, "computer-a", job.JobID)
 	raw, err := json.Marshal(job)
 	if err != nil {
@@ -695,7 +695,7 @@ func TestBaseIsARetainedReleaseTheComputerBooted(t *testing.T) {
 
 	req := h.request("computer-a", goPatch)
 	req.BaseImageManifestDigest, req.BaseCommit = sha256Hex([]byte(oldManifest)), oldCommit
-	job, err := svc.Submit(req)
+	job, err := svc.Submit(context.Background(), req)
 	if err != nil || job.Terminal() {
 		t.Fatalf("a retained booted base must queue: %+v %v", job, err)
 	}
@@ -710,13 +710,13 @@ func TestBaseIsARetainedReleaseTheComputerBooted(t *testing.T) {
 	// The retained release's own commit is the one a patch must be based on.
 	lagging := h.request("computer-b", goPatch)
 	lagging.BaseImageManifestDigest = sha256Hex([]byte(oldManifest))
-	if job, err := svc.Submit(lagging); err != nil || job.Reason != ReasonBaseCommitMismatch {
+	if job, err := svc.Submit(context.Background(), lagging); err != nil || job.Reason != ReasonBaseCommitMismatch {
 		t.Fatalf("a patch on another commit than the retained base's: %+v %v", job, err)
 	}
 	// A base neither deployed nor retained still refuses, and says so.
 	gone := h.request("computer-c", goPatch)
 	gone.BaseImageManifestDigest = strings.Repeat("e", 64)
-	if job, err := svc.Submit(gone); err != nil || job.Reason != ReasonBaseMoved || !strings.Contains(job.Detail, "no retained guest release") {
+	if job, err := svc.Submit(context.Background(), gone); err != nil || job.Reason != ReasonBaseMoved || !strings.Contains(job.Detail, "no retained guest release") {
 		t.Fatalf("an unknown base: %+v %v", job, err)
 	}
 	// A releases directory the host cannot read is named, not reported as a
@@ -726,7 +726,7 @@ func TestBaseIsARetainedReleaseTheComputerBooted(t *testing.T) {
 	svc2 := h2.service()
 	unread := h2.request("computer-d", goPatch)
 	unread.BaseImageManifestDigest = strings.Repeat("e", 64)
-	if job, err := svc2.Submit(unread); err != nil || job.Reason != ReasonBaseMoved || !strings.Contains(job.Detail, "could not read") {
+	if job, err := svc2.Submit(context.Background(), unread); err != nil || job.Reason != ReasonBaseMoved || !strings.Contains(job.Detail, "could not read") {
 		t.Fatalf("an unreadable releases dir: %+v %v", job, err)
 	}
 }

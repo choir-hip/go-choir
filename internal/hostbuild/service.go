@@ -79,6 +79,18 @@ type Config struct {
 	Sign   Signer
 	Store  BlobSink
 	Now    func() time.Time
+
+	// Admit classifies and counts a new, valid, buildable request inside
+	// Submit, under one lock (section 5 of
+	// docs/design/self-development-on-a-site-2026-12-09.md). Nil admits
+	// every request unclassified, as the tests of this package do; corpusd
+	// always sets it.
+	Admit Admit
+	// OnTerminal is called once for each job that ends after admission: done,
+	// failed in the worker, or closed by a restart. It runs after the service
+	// lock is released, never under it, so it may read the service. It is not
+	// called for a request refused at submit, which is never counted.
+	OnTerminal func(Job)
 }
 
 const (
@@ -96,11 +108,17 @@ const (
 
 // Service is the host build service. One worker runs one build at a time.
 type Service struct {
-	cfg  Config
-	mu   sync.Mutex
-	jobs map[string]*Job
-	wake chan struct{}
-	done chan struct{}
+	cfg Config
+	// admitMu serialises Submit from the idempotency check to the insert, so
+	// the admission hook's counts and the in-memory bounds cannot be raced:
+	// every increase of a count happens inside it, and the worker can only
+	// lower one. Only Submit takes it; the worker and Get never do, so a slow
+	// admission never stalls a build or a status read.
+	admitMu sync.Mutex
+	mu      sync.Mutex
+	jobs    map[string]*Job
+	wake    chan struct{}
+	done    chan struct{}
 }
 
 // New loads the durable job records and closes every job a previous process
@@ -157,6 +175,7 @@ func New(cfg Config) (*Service, error) {
 		}
 	}
 	s := &Service{cfg: cfg, jobs: map[string]*Job{}, wake: make(chan struct{}, 1)}
+	var closed []Job
 	entries, err := os.ReadDir(filepath.Join(cfg.StateDir, "jobs"))
 	if err != nil {
 		return nil, err
@@ -181,11 +200,23 @@ func New(cfg Config) (*Service, error) {
 			if err := s.persist(&job); err != nil {
 				return nil, err
 			}
+			closed = append(closed, job)
 		}
 		s.jobs[job.JobID] = &job
 	}
 	s.prune(s.cfg.Now())
+	// No admission row stays active past a restart.
+	for _, job := range closed {
+		s.notifyTerminal(job)
+	}
 	return s, nil
+}
+
+// notifyTerminal calls Config.OnTerminal. The caller does not hold s.mu.
+func (s *Service) notifyTerminal(job Job) {
+	if s.cfg.OnTerminal != nil {
+		s.cfg.OnTerminal(job)
+	}
 }
 
 // recordCount is the number of job records held (tests).
@@ -279,9 +310,21 @@ func (s *Service) Get(computerID, jobID string) (Job, bool) {
 }
 
 // Submit records a job for the request, or returns the job the same request
-// already names. An error means the request itself is invalid (no job is
-// recorded); every refusal of a valid request is a failed job with a reason.
-func (s *Service) Submit(req Request) (Job, error) {
+// already names. An error means the request itself is invalid or was refused
+// admission (no job is recorded); every refusal of a valid request the host
+// can show at once (a base it does not hold, a refused path) is a failed job
+// with a reason.
+//
+// The order is the one section 5 of
+// docs/design/self-development-on-a-site-2026-12-09.md fixes: validate; take
+// admitMu; the idempotency check (an existing job id returns that job and
+// reaches no hook, so a retry is never counted); decode, hash and refuse (a
+// terminal job calls no hook, it never builds); Admit, which classifies the
+// request and records its start in an open transaction; the in-memory bounds
+// over the non-terminal jobs; the job's patch and record; Commit; insert.
+// Any refusal after Admit rolls the transaction back, so nothing is counted
+// and nothing is recorded.
+func (s *Service) Submit(ctx context.Context, req Request) (Job, error) {
 	if err := req.Validate(); err != nil {
 		return Job{}, err
 	}
@@ -289,6 +332,8 @@ func (s *Service) Submit(req Request) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
+	s.admitMu.Lock()
+	defer s.admitMu.Unlock()
 	s.mu.Lock()
 	if existing, ok := s.jobs[jobID]; ok {
 		job := *existing
@@ -307,56 +352,129 @@ func (s *Service) Submit(req Request) (Job, error) {
 		return Job{}, fmt.Errorf("host build: %s: patch bytes do not hash to source_patch_sha256", ReasonPatchDigestMismatch)
 	}
 	now := s.cfg.Now()
+	// The queue deadline is not set here: it starts when the job reaches the
+	// head of the queue (admit), so the 20 minutes is the time a job at the
+	// head may wait for memory, not the time it waited behind other builds.
 	job := &Job{
 		JobID: jobID, ComputerID: req.ComputerID, OperationID: req.OperationID, BundleDigest: req.BundleDigest,
 		BaseCommit: req.BaseCommit, SourcePatchSHA256: req.SourcePatchSHA256,
 		BaseImageManifestDigest: req.BaseImageManifestDigest,
-		State:                   StateQueued, CreatedAt: now, QueueDeadline: now.Add(s.cfg.QueueTimeout),
+		State:                   StateQueued, CreatedAt: now,
+		// Unclassified (no admission hook): home-placed, so no site bound and
+		// no priority order applies.
+		HomePlaced: true,
 	}
 	if reason, detail := s.refuse(req, patch); reason != "" {
 		s.finish(job, StateFailed, reason, detail)
 	}
 
+	var admitTx AdmitTx
+	if !job.Terminal() && s.cfg.Admit != nil {
+		class, tx, err := s.cfg.Admit(ctx, req, jobID)
+		if err != nil {
+			var refusal *RefusalError
+			if errors.As(err, &refusal) {
+				return Job{}, err
+			}
+			return Job{}, &UnavailableError{Err: err}
+		}
+		admitTx = tx
+		job.Lane, job.SiteID, job.HomePlaced, job.ownerID = class.Lane, class.SiteID, class.HomePlaced, class.OwnerID
+	}
+	rollback := func() {
+		if admitTx != nil {
+			admitTx.Rollback()
+		}
+	}
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if existing, ok := s.jobs[jobID]; ok {
+		s.mu.Unlock()
+		rollback()
 		return *existing, nil
 	}
 	s.prune(now)
 	// H20: a full queue or a busy computer is transient. Nothing is recorded
 	// under the deterministic job id, so the retry of this request builds.
 	if !job.Terminal() {
-		active := 0
-		for _, other := range s.jobs {
-			if other.Terminal() {
-				continue
-			}
-			active++
-			if other.ComputerID == req.ComputerID {
-				return Job{}, &RefusalError{Reason: ReasonComputerBusy, Retry: true, Detail: "this computer already has host build " + other.JobID + " " + other.State + "; one build per computer at a time"}
-			}
-		}
-		if active >= s.cfg.MaxQueue {
-			return Job{}, &RefusalError{Reason: ReasonQueueFull, Retry: true, Detail: fmt.Sprintf("%d host builds are already queued or running", active)}
+		if refusal := s.boundsRefusal(job); refusal != nil {
+			s.mu.Unlock()
+			rollback()
+			return Job{}, refusal
 		}
 	}
+	s.mu.Unlock()
+
 	if !job.Terminal() {
 		if err := writeFileAtomic(s.patchPath(jobID), patch, 0o600); err != nil {
+			rollback()
 			return Job{}, fmt.Errorf("host build: store patch: %w", err)
 		}
 	}
 	if err := s.persist(job); err != nil {
+		rollback()
+		_ = os.Remove(s.patchPath(jobID))
 		return Job{}, err
 	}
+	// The row is counted only now that the job is stored. A crash between the
+	// persist and the commit leaves a job with no row; at boot every
+	// non-terminal job is closed interrupted_by_host_restart, so it never
+	// builds uncounted.
+	if admitTx != nil {
+		if err := admitTx.Commit(); err != nil {
+			_ = os.Remove(filepath.Join(s.cfg.StateDir, "jobs", jobID+".json"))
+			_ = os.Remove(s.patchPath(jobID))
+			return Job{}, &UnavailableError{Err: fmt.Errorf("record the admission: %w", err)}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.jobs[jobID] = job
 	s.prune(now)
+	out := *job
 	if !job.Terminal() {
 		select {
 		case s.wake <- struct{}{}:
 		default:
 		}
 	}
-	return *job, nil
+	return out, nil
+}
+
+// boundsRefusal checks the in-memory bounds over the non-terminal jobs for a
+// buildable job that carries its classification. The caller holds s.mu. Every
+// refusal is transient and records no job.
+func (s *Service) boundsRefusal(job *Job) *RefusalError {
+	active, siteJobs := 0, 0
+	for _, other := range s.jobs {
+		if other.Terminal() {
+			continue
+		}
+		active++
+		if other.ComputerID == job.ComputerID {
+			return &RefusalError{Reason: ReasonComputerBusy, Retry: true, Detail: "this computer already has host build " + other.JobID + " " + other.State + "; one build per computer at a time"}
+		}
+		if other.Lane == LaneCounted && job.Lane == LaneCounted {
+			if other.ownerID == job.ownerID {
+				return &RefusalError{Reason: ReasonOwnerBusy, Retry: true, Detail: "this owner already has a counted host build " + other.JobID + " " + other.State + "; one at a time"}
+			}
+			if job.SiteID != "" && other.SiteID == job.SiteID {
+				return &RefusalError{Reason: ReasonSiteBusy, Retry: true, Detail: "this site already has a counted host build " + other.JobID + " " + other.State + "; one at a time"}
+			}
+		}
+		if !other.HomePlaced {
+			siteJobs++
+		}
+	}
+	if active >= s.cfg.MaxQueue {
+		return &RefusalError{Reason: ReasonQueueFull, Retry: true, Detail: fmt.Sprintf("%d host builds are already queued or running", active)}
+	}
+	// A reserved slot: site-placed jobs of either lane hold at most
+	// MaxQueue-1, so a home-placed computer always finds one.
+	if !job.HomePlaced && siteJobs >= s.cfg.MaxQueue-1 {
+		return &RefusalError{Reason: ReasonSiteSlotsFull, Retry: true, Detail: fmt.Sprintf("%d host builds from sites are already queued or running; one slot is kept for home", siteJobs)}
+	}
+	return nil
 }
 
 // refuse returns a reason when a valid request must not be built (H2-H4).
@@ -499,7 +617,12 @@ func (s *Service) nextQueued() (string, bool) {
 	if len(queued) == 0 {
 		return "", false
 	}
+	// Home-placed jobs first, so a site never starves home; then the oldest.
+	// A running build is not stopped.
 	sort.Slice(queued, func(i, j int) bool {
+		if queued[i].HomePlaced != queued[j].HomePlaced {
+			return queued[i].HomePlaced
+		}
 		if queued[i].CreatedAt.Equal(queued[j].CreatedAt) {
 			return queued[i].JobID < queued[j].JobID
 		}
@@ -525,6 +648,11 @@ func (s *Service) admit(ctx context.Context, jobID string) bool {
 		s.mu.Lock()
 		job := s.jobs[jobID]
 		now := s.cfg.Now()
+		// The job is at the head of the queue: its deadline starts with its
+		// first pass (it was not set at submit).
+		if job.QueueDeadline.IsZero() {
+			job.QueueDeadline = now.Add(s.cfg.QueueTimeout)
+		}
 		if why == "" {
 			job.State = StateRunning
 			job.StartedAt = &now
@@ -540,7 +668,9 @@ func (s *Service) admit(ctx context.Context, jobID string) bool {
 			s.finish(job, StateFailed, ReasonNotAdmitted, "not admitted before the queue deadline: "+why)
 			_ = s.persist(job)
 			_ = os.Remove(s.patchPath(jobID))
+			ended := *job
 			s.mu.Unlock()
+			s.notifyTerminal(ended)
 			return false
 		}
 		job.Admission = "waiting: " + why
@@ -564,7 +694,6 @@ func (s *Service) run(ctx context.Context, jobID string) {
 	_ = os.RemoveAll(workDir)
 	_ = os.Remove(s.patchPath(jobID))
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	live := s.jobs[jobID]
 	if reason != "" {
 		s.finish(live, StateFailed, reason, detail)
@@ -585,6 +714,9 @@ func (s *Service) run(ctx context.Context, jobID string) {
 	if err := s.persist(live); err != nil {
 		log.Printf("host build: persist %s: %v", jobID, err)
 	}
+	ended := *live
+	s.mu.Unlock()
+	s.notifyTerminal(ended)
 }
 
 func (s *Service) build(ctx context.Context, job Job, workDir string) (*Result, string, string) {

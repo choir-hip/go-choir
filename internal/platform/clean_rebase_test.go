@@ -293,8 +293,31 @@ func (f *cleanRebaseFixture) judge(t *testing.T, a *OwnerActAuthority, event com
 	}
 	defer tx.Rollback()
 	reason, mark, err := a.effectAcceptedRefusal(context.Background(), tx, event, hexOf('e'))
-	if mark != nil {
-		t.Fatal("the clean rebase branch returned a mark")
+	if reason != "" || err != nil {
+		if mark != nil {
+			t.Fatal("a refused clean rebase returned a mark")
+		}
+		return reason, err
+	}
+	// Station SD1: an admitted clean rebase marks the patch it rebuilt as
+	// admitted for this computer, in the admitting transaction, so the next
+	// platform update's build is the mechanical lane.
+	if mark == nil {
+		t.Fatal("an admitted clean rebase returned no mark")
+	}
+	if err := mark(); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	var digest, kind string
+	if err := tx.QueryRow(`SELECT admitted_event_digest, authority_kind FROM admitted_source_patches WHERE computer_id=? AND source_patch_sha256=?`, event.ComputerID, hexOf('a')).Scan(&digest, &kind); err != nil {
+		t.Fatalf("the mark wrote no admitted_source_patches row: %v", err)
+	}
+	if digest != hexOf('e') || kind != "clean_rebase" {
+		t.Fatalf("admitted_source_patches row = %s %s", digest, kind)
+	}
+	// A replay admits the same content: the insert is idempotent.
+	if err := mark(); err != nil {
+		t.Fatalf("mark replay: %v", err)
 	}
 	return reason, err
 }

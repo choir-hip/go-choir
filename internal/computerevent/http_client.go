@@ -29,6 +29,18 @@ var ErrStalePlacementEpoch = errors.New("stale placement epoch")
 
 const StalePlacementEpochCode = "stale_placement_epoch"
 
+// ErrPlacementSiteMismatch is corpusd's refusal of a relayed call from a site
+// that is not the one the computer's placement serves (station R1's site
+// check; 403, code placement_site_mismatch): the computer is moving or has
+// moved, so this site's copy is not the one home answers. It is a verdict
+// about where the computer is, not about the guest, and it clears when the
+// move settles. PlacementSiteMismatchCode is its code in the response body
+// (internal/placement.RefusalCodeSite; copied, not imported, as the others
+// are: the guest does not link the database driver).
+var ErrPlacementSiteMismatch = errors.New("placement site mismatch")
+
+const PlacementSiteMismatchCode = "placement_site_mismatch"
+
 // ErrServiceRestricted is the site relay's typed refusal of a route it does
 // not carry (403, code "service_restricted", internal/siterelay.RefusalFor):
 // this placement cannot reach the route at all, whoever asks. A plain 403 is a
@@ -475,6 +487,9 @@ func (c *HTTPClient) doWithResponseLimit(ctx context.Context, method, path strin
 		}
 		if result.StatusCode == http.StatusForbidden && failure.Code == StalePlacementEpochCode {
 			return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s: %w", result.StatusCode, failure.Error, ErrStalePlacementEpoch)
+		}
+		if result.StatusCode == http.StatusForbidden && failure.Code == PlacementSiteMismatchCode {
+			return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s: %w", result.StatusCode, failure.Error, ErrPlacementSiteMismatch)
 		}
 		if result.StatusCode == http.StatusForbidden && failure.Code == ServiceRestrictedCode {
 			return result.StatusCode, fmt.Errorf("computer event client: corpusd returned %d: %s: %w", result.StatusCode, failure.Error, ErrServiceRestricted)

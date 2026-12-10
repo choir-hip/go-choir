@@ -51,7 +51,6 @@ var limits = []Need{
 	{8086, http.MethodPut, "/internal/computers/files/snapshot-root", "no snapshot completes, so the replay a rebuild needs grows"},
 	{8086, http.MethodPut, "/internal/computers/keys/escrow", "a computer that never escrowed its disk key cannot do it from a site"},
 	{8086, http.MethodHead, "/internal/computers/files/chunks/0000", "the chunk-held probe fails and chunks are sent again"},
-	{8086, http.MethodPost, "/internal/computers/selfdev-builds", "a self-development host build is refused"},
 	{8083, http.MethodPost, "/internal/vmctl/computers/effective-release", "home's record of the release it runs goes stale"},
 	{8083, http.MethodPost, "/internal/vmctl/computer-version-routes/apply-self-development", "route projection for self-development fails"},
 	{8083, http.MethodPost, "/internal/vmctl/computer-version-routes/apply-platform-follow", "route projection for platform follow fails"},

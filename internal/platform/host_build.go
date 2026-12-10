@@ -1,12 +1,14 @@
 package platform
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostbuild"
 	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
 )
@@ -25,14 +28,34 @@ func (h *Handler) ConfigureHostBuild(cfg hostbuild.Config) (*hostbuild.Service, 
 	if h == nil || h.service == nil || h.checkpointAuthority == nil || h.checkpointAuthority.cas == nil {
 		return nil, fmt.Errorf("host build: computer event authority must be configured first")
 	}
+	if h.service.store == nil || h.service.store.db == nil {
+		return nil, fmt.Errorf("host build: the control database is required for admission")
+	}
 	cas := h.checkpointAuthority.cas
+	// Admission (station SD1, section 5 of
+	// docs/design/self-development-on-a-site-2026-12-09.md): the service calls
+	// this inside Submit, and reports each ended job. The deployed base is
+	// read from the service itself, once it exists.
+	var svc *hostbuild.Service
+	admission := newHostBuildAdmission(h.service.store.db, func() (string, string, error) {
+		if svc == nil {
+			return "", "", fmt.Errorf("host build service not yet constructed")
+		}
+		return svc.DeployedBase()
+	})
+	cfg.Admit = admission.admit
+	cfg.OnTerminal = admission.onTerminal
 	cfg.Sign = func(computerID, jobID, resultDigest string, at time.Time) (selfdevprotocol.AuthorityReceipt, error) {
 		return selfdevprotocol.NewAuthorityReceipt(selfdevprotocol.ReceiptKindHostBuild, computerID, jobID, resultDigest, cas.issuer, cas.signingKey, at)
 	}
 	cfg.Store = h.storePlatformUpdateBlobFile
-	svc, err := hostbuild.New(cfg)
+	built, err := hostbuild.New(cfg)
 	if err != nil {
 		return nil, err
+	}
+	svc = built
+	if err := admission.closeActive(context.Background()); err != nil {
+		log.Printf("host build admission: close rows left active by a restart: %v", err)
 	}
 	h.hostBuild = svc
 	return svc, nil
@@ -79,6 +102,39 @@ func (h *Handler) storePlatformUpdateBlobFile(digest, source string) error {
 	return os.Rename(tmp, target)
 }
 
+// authorizeHostBuild verifies the computer capability for the build route and
+// answers the failure itself (station SD1 of
+// docs/design/self-development-on-a-site-2026-12-09.md). It is
+// authorizeFileCAS without discarding the verdict: the capability verifier
+// runs the epoch fence and the relayed-site check, and its typed errors are
+// the answer. A placement that could not be read is a retriable 503 with
+// Retry-After: 1 and never a 403 (a database blip is not a verdict, and a
+// terminal 403 would spend the guest's pair); a stale epoch, a site mismatch,
+// a missing placement and a start not allowed are the typed 403s. Any other
+// failure is the bare 403 "computer capability required". It calls Authorize
+// and not authorizeComputerEventEpoch, which first requires the event CAS and
+// artifact store that this route does not need.
+func (h *Handler) authorizeHostBuild(w http.ResponseWriter, r *http.Request, computerID, scope string) bool {
+	if h == nil || strings.TrimSpace(computerID) == "" {
+		writeJSON(w, http.StatusForbidden, apiError{Error: "computer capability required"})
+		return false
+	}
+	if trustedInternalCaller(r) {
+		return true
+	}
+	if h.eventAuth != nil {
+		err := h.eventAuth.Authorize(r, computerID, scope)
+		if err == nil {
+			return true
+		}
+		if writeFenceRefusal(w, err) {
+			return false
+		}
+	}
+	writeJSON(w, http.StatusForbidden, apiError{Error: "computer capability required"})
+	return false
+}
+
 // HandleHostBuilds serves
 //
 //	POST /internal/computers/selfdev-builds        submit (event:append)
@@ -98,31 +154,42 @@ func (h *Handler) HandleHostBuilds(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid host build request"})
 			return
 		}
-		if !h.authorizeFileCAS(r, request.ComputerID, "event:append") {
-			writeJSON(w, http.StatusForbidden, apiError{Error: "computer capability required"})
+		if !h.authorizeHostBuild(w, r, request.ComputerID, "event:append") {
 			return
 		}
 		if h.hostBuild == nil {
 			writeJSON(w, http.StatusServiceUnavailable, apiError{Error: hostbuild.ReasonHostBuilderUnconfigured + ": this host has no build service configured"})
 			return
 		}
-		job, err := h.hostBuild.Submit(request)
+		job, err := h.hostBuild.Submit(guestident.RequestContext(r), request)
 		var refusal *hostbuild.RefusalError
+		var unavailable *hostbuild.UnavailableError
 		switch {
-		case errors.As(err, &refusal):
-			// queue_full / computer_busy (retry) record no job; the reason
-			// code leads the error.
+		case errors.As(err, &refusal) && refusal.Retry:
+			// queue_full / computer_busy / the admission bounds record no job;
+			// the reason code leads the error.
 			writeJSON(w, http.StatusTooManyRequests, apiError{Error: refusal.Error()})
+			return
+		case errors.As(err, &refusal):
+			// A correctness refusal that no retry clears (a platform
+			// computer): a terminal 400 with its reason code leading.
+			writeJSON(w, http.StatusBadRequest, apiError{Error: refusal.Error()})
+			return
+		case errors.As(err, &unavailable):
+			// Admission could not be decided or recorded (a database blip):
+			// retriable, and never a 403 or a 400.
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, http.StatusServiceUnavailable, apiError{Error: unavailable.Error()})
 			return
 		case err != nil:
 			writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
 			return
 		}
+		h.siteBaseMismatch.observe(guestident.RequestContext(r), job)
 		writeJSON(w, http.StatusOK, job)
 	case r.Method == http.MethodGet && computerevent.IsSHA256(rest):
 		computerID := strings.TrimSpace(r.URL.Query().Get("computer_id"))
-		if !h.authorizeFileCAS(r, computerID, "event:read") {
-			writeJSON(w, http.StatusForbidden, apiError{Error: "computer capability required"})
+		if !h.authorizeHostBuild(w, r, computerID, "event:read") {
 			return
 		}
 		if h.hostBuild == nil {

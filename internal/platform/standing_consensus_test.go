@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -602,5 +603,51 @@ func TestConsensusRouteIsTheGuestsAndAnswersTyped(t *testing.T) {
 	w = post(f.request(t, "op-3"), f.computerID, f.guestToken)
 	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &response) != nil || !response.Pending || response.Dissent {
 		t.Fatalf("pending over the route: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Station SD1: a platform decision stores the patch digest of the host build
+// it voted on (source_patch_sha256), and the decision's admission mark copies
+// it into admitted_source_patches in the admitting transaction, so a later
+// rebuild of that patch onto a new base is the mechanical lane. A refused
+// admission writes nothing.
+func TestConsensusDecisionMarksItsPatchAdmitted(t *testing.T) {
+	f := newConsensusFixture(t, OwnerActEnforce)
+	f.recordBuild(t, f.hostRequest("op-1"), hostbuild.StateDone, f.modeKey)
+	response, err := f.decide(t, f.request(t, "op-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored sql.NullString
+	if err := f.store.db.QueryRow(`SELECT source_patch_sha256 FROM consensus_decisions WHERE decision_digest=?`, response.DecisionDigest).Scan(&stored); err != nil || stored.String != f.patchSHA {
+		t.Fatalf("the decision stored source_patch_sha256 %q %v, want %s", stored.String, err, f.patchSHA)
+	}
+	admitted := func() (string, string, bool) {
+		var digest, kind string
+		err := f.store.db.QueryRow(`SELECT admitted_event_digest, authority_kind FROM admitted_source_patches WHERE computer_id=? AND source_patch_sha256=?`, f.computerID, f.patchSHA).Scan(&digest, &kind)
+		return digest, kind, err == nil
+	}
+	if _, _, found := admitted(); found {
+		t.Fatal("a decision marked its patch admitted before any event was admitted")
+	}
+	// An event that does not carry the decision is refused and marks nothing.
+	bad := f.acceptedFor(t, "op-1", response.DecisionDigest, []string{f.modeRef(t)})
+	if err := f.append(t, bad); err == nil {
+		t.Fatal("an event that does not carry its decision was admitted")
+	}
+	if _, _, found := admitted(); found {
+		t.Fatal("a refused admission marked the patch admitted")
+	}
+	event := f.acceptedFor(t, "op-1", response.DecisionDigest, []string{f.modeRef(t), "artifact:sha256:" + response.DecisionDigest})
+	if err := f.append(t, event); err != nil {
+		t.Fatal(err)
+	}
+	digest, kind, found := admitted()
+	if !found || kind != "consensus" {
+		t.Fatalf("admitted_source_patches row = %q %q found=%v", digest, kind, found)
+	}
+	var viaDecision string
+	if err := f.store.db.QueryRow(`SELECT admitted_event_digest FROM consensus_decisions WHERE decision_digest=?`, response.DecisionDigest).Scan(&viaDecision); err != nil || viaDecision != digest {
+		t.Fatalf("the row names event %s, the decision admitted %s (%v)", digest, viaDecision, err)
 	}
 }

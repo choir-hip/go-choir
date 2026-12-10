@@ -98,8 +98,8 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "POST", "/internal/computers/self-development/consensus"),
 	relayedCall(8086, "POST", "/internal/computers/self-development/package-publish"),
 	relayedCall(8086, "GET", "/internal/computers/platform-updates/blob/<digest>"),
-	closedCall(8086, "POST", "/internal/computers/selfdev-builds", whySelfDev),
-	closedCall(8086, "GET", "/internal/computers/selfdev-builds/<job>", whySelfDev),
+	relayedCall(8086, "POST", "/internal/computers/selfdev-builds"),
+	relayedCall(8086, "GET", "/internal/computers/selfdev-builds/<job>"),
 	closedCall(8086, "POST", "/internal/computers/platform-updates/offer", whyHostDiag),
 	// corpusd: the platform routes a guest is bound to by (site, address)
 	relayedCall(8086, "POST", "/internal/platform/captures"),

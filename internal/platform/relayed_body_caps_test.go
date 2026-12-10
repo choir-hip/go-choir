@@ -31,6 +31,7 @@ var bodyCaps = map[string]struct {
 	"/internal/computers/files/snapshot-root": {maxSnapshotRootBody, "a snapshot's chunk list (maxSnapshotRootChunks digests); the bound the handler already had"},
 	"/internal/computers/files/held-chunks":   {maxHeldChunkBody, "a list of at most maxHeldChunkDigests digests (67 bytes each, about 275 KB); equal to the default cap, listed so the pairing is explicit"},
 	"/internal/computers/files/chunks/":       {maxFileCASChunkBytes, "one sealed chunk; the bound the handler already had"},
+	"/internal/computers/selfdev-builds":      {4 << 20, "a host build request: a patch of up to hostbuild.MaxPatchBytes (2 MiB) in base64 (the handler's own MaxBytesReader)"},
 	"/internal/platform/captures":             {64 << 20, "a capture write with its bodies (the object-graph handler's own bound, answered 413)"},
 	"/internal/platform/search-leads":         {4 << 20, "a lead write: up to 500 results (the handler's own bound)"},
 	"/internal/platform/support-verdicts":     {4 << 20, "a verdict batch (the handler's own bound)"},
