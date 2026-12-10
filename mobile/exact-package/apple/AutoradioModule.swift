@@ -46,18 +46,33 @@ final class ExactSessionOwner: AudioSessionOwner, @unchecked Sendable {
         // (ExactPackage.swift, `ExactAudioSession`). A speech claim (`speech-playback`) is not a capture and is not deferred.
         let deferred = context.audioSession.defersActivation && !spec.mode.hasPrefix("speech-")
         let claimed: Int? = await MainActor.run {
-            if claim != nil, held == state { return 0 }
-            if claim != nil { print("AUTORADIO released reason=state change \(held?.rawValue ?? "?") -> \(state.rawValue)") }
-            claim?.cancel(); claim = nil; held = nil          // release first: the first claim's mode wins
-            lock.lock(); generation += 1; let gen = generation; activation = deferred ? (gen, nil, nil) : nil; lock.unlock()
-            claim = context.audioSession.claim(mode: spec.mode, options: spec.options, background: true, events: { [weak self] e in
+            lock.lock()
+            if claim != nil, held == state { lock.unlock(); return 0 }
+            let prev = claim; let prevState = held
+            claim = nil; held = nil
+            generation += 1; let gen = generation; activation = deferred ? (gen, nil, nil) : nil
+            lock.unlock()
+            if prev != nil { print("AUTORADIO released reason=state change \(prevState?.rawValue ?? "?") -> \(state.rawValue)") }
+            prev?.cancel()                                    // release first: the first claim's mode wins
+            let sub = context.audioSession.claim(mode: spec.mode, options: spec.options, background: true, events: { [weak self] e in
                 guard let self else { return }
                 if e == "active" || e == "refused" { self.settle(gen, active: e == "active") }
                 self.lock.lock(); let h = self.handler; self.lock.unlock()
                 h?(e, self.describe())
             })
-            guard claim != nil else { return nil }
-            held = state
+            guard let sub else {
+                settle(gen, active: false)
+                return nil
+            }
+            lock.lock()
+            // release() may have run while context.audioSession.claim was in progress: do not install a stale claim.
+            guard generation == gen else {
+                lock.unlock()
+                sub.cancel()
+                return nil
+            }
+            claim = sub; held = state
+            lock.unlock()
             return gen
         }
         guard let gen = claimed else {
@@ -79,14 +94,28 @@ final class ExactSessionOwner: AudioSessionOwner, @unchecked Sendable {
             }
             deadline.cancel()
             if !active {
-                await MainActor.run { if held == state { claim?.cancel(); claim = nil; held = nil } }
+                await MainActor.run {
+                    lock.lock()
+                    let drop = (generation == gen && held == state) ? claim : nil
+                    if drop != nil { claim = nil; held = nil }
+                    lock.unlock()
+                    drop?.cancel()
+                }
                 throw LabError.unavailable("the audio session did not activate for \(state.rawValue) (Exact said refused, or nothing within the deadline)")
             }
         }
-        await MainActor.run {
+        let stillHeld: Bool = await MainActor.run {
+            lock.lock()
+            let ok = generation == gen && claim != nil && held == state
+            lock.unlock()
+            guard ok else { return false }
             let s = AVAudioSession.sharedInstance()
             note("claimed \(state.rawValue) (\(reason)): \(describe())")
             if s.mode != spec.expected && !context.agent { note("MODE MISMATCH: asked \(spec.mode), session has \(s.mode.rawValue)") }
+            return true
+        }
+        if !stillHeld {
+            throw LabError.unavailable("the audio session claim for \(state.rawValue) was released before activation completed")
         }
     }
     /// The capture claim `gen` heard whether the session activated (or its deadline passed); the first word counts.
@@ -101,7 +130,20 @@ final class ExactSessionOwner: AudioSessionOwner, @unchecked Sendable {
     /// Assert the session again without giving the claim up (the claim is Exact's; this only asks the system to be active).
     func reassert() async throws { try await MainActor.run { try AVAudioSession.sharedInstance().setActive(true) } }
     func release() {
-        let drop = { [self] in claim?.cancel(); claim = nil; held = nil; note("released") }
+        // Bump generation and wake any pending deferred claim immediately so release() never stalls SessionCoordinator.mutex for 5s or lets a late "active" succeed with no claim.
+        lock.lock()
+        generation += 1
+        let pending = activation
+        activation = nil
+        lock.unlock()
+        if let pending, pending.outcome == nil { pending.waiter?.resume(returning: false) }
+        let drop = { [self] in
+            lock.lock()
+            let sub = claim; claim = nil; held = nil
+            lock.unlock()
+            sub?.cancel()
+            note("released")
+        }
         if Thread.isMainThread { drop() } else { DispatchQueue.main.async(execute: drop) }       // in order with the claim that follows
     }
     func describe() -> String {

@@ -174,7 +174,7 @@ class DeckMediaEngine(
         // `lost`: the service dropped every claim (Android refused the foreground service, or it was destroyed). Since upstream
         // 3f1b2ba7a it no longer pauses the players itself; the deck holds its item and claims again on its retry.
         var claimed: AutoCloseable? = null
-        val playback = PlaybackService.claim(app, sessionPlayer, artwork) { main.post { if (playbackClaim === claimed) playbackLost() } } ?: return false
+        val playback = PlaybackService.claim(app, sessionPlayer, artwork) { main.post { if (claimed != null && playbackClaim === claimed) playbackLost() } } ?: return false
         claimed = playback
         playbackClaim = playback
         val focus = context.audioFocus.claim("playback", AudioAttributes.Builder()
