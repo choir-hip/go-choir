@@ -56,6 +56,11 @@ class FakeDeck implements DeckPort {
     this.held = this.held.filter((h) => h.id !== item.id);
     if (at !== undefined && at >= 0 && at < this.held.length) this.held.splice(at);
     if (this.held.length < DECK_HELD_MAX) this.held.push(item);
+    // Mirror Deck.swift:484 / DeckController.kt:70-74: enqueueing while nothing is current and deck is not stopped starts playing immediately.
+    if (!this.current && this.why !== 'stopped') {
+      const next = this.held.shift();
+      if (next) { this.current = next; this.item = next.id; this.why = 'playing'; this.played.push(next); this.line('started', next.id); }
+    }
     return this.state();
   }
   async act(op: DeckOp, value?: number): Promise<DeckState> {
@@ -147,6 +152,24 @@ describe('the listener\'s place, through the runtime', () => {
     expect(b.store.entry('a')?.state).toBe('heard');
     expect(b.store.onAir()?.id).toBe('b'); expect(deck2.played.map((i) => i.id)).toEqual(['b']);
     expect(deck2.played[0].paragraphs.startsWith('One of b.')).toBe(true);
+  });
+
+  test('P4b lock-screen skip journalled while frozen settles the skipped entry and takes up the next entry instead of replaying', async () => {
+    const deck = new FakeDeck(); const a = await first(deck);
+    a.director.applyFromDesk(placeOp(story('s1')), 'extend'); a.director.applyFromDesk(placeOp(story('s2')), 'extend');
+    a.director.advanceIfIdle(); await idle(); await a.pump(); await idle();
+    expect(deck.current?.id).toBe('s1');
+    // Simulate lock-screen Next while shared code is frozen: remote next + ended(skipped) for s1 + started for s2, then kill.
+    deck.line('remote', 's1', { command: 'next' });
+    deck.line('ended', 's1', { end: 'skipped', block: 0, seconds: 4, rendered: true });
+    const next = deck.held.shift()!;
+    deck.current = next; deck.item = next.id; deck.why = 'playing'; deck.line('started', next.id);
+    const deck2 = deck.killed(); const b = make(deck2);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(b.store.entry('s1')?.state).toBe('skipped');
+    expect(b.store.entry('s1')?.ended?.outcome).toBe('skipped');
+    expect(b.store.onAir()?.id).toBe('s2');
+    expect(deck2.played.map((i) => i.id)).toEqual(['s2']);
   });
 
   test('P5 a pause the listener made is kept across the relaunch; Play takes the entry up and the radio goes on after it', async () => {

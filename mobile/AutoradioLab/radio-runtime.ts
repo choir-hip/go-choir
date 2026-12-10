@@ -126,14 +126,14 @@ export class RadioRuntime {
   // ---- the listener's verbs (the queue) ----
 
   /** Play this now. What was on air is cut at where it was; what was ahead stays ahead. */
-  play(e: Entry, words?: Words): void { this.director.playNow(e, words, this.report()); }
+  play(e: Entry, words?: Words): void { this.parked = undefined; this.director.playNow(e, words, this.report()); }
   playNext(e: Entry, words?: Words): void { this.director.playNext(e, words); }
   queue(e: Entry, words?: Words): void { this.director.queue(e, words); }
   remove(index: number): void { this.director.remove(index); }
-  playUpcoming(index: number): void { this.director.playUpcoming(index); }
+  playUpcoming(index: number): void { this.parked = undefined; this.director.playUpcoming(index); }
   clear(): void { this.director.clearUpcoming(); }
   /** Skip, next, a swipe on the card, the lock screen's next: one op. */
-  skip(): void { this.director.next(this.report()); }
+  skip(): void { this.parked = undefined; this.director.next(this.report()); }
   /** Play or pause what is on air; with nothing on air, start what is next (or say the host should open the radio). */
   async toggle(): Promise<'paused' | 'resumed' | 'started' | 'nothing'> {
     const st = await this.deck.state(); this.deckState = st;
@@ -388,8 +388,12 @@ export class RadioRuntime {
     item = this.takeUp(e.id, item);
     this.known.set(e.id, item);
     this.startedAt.set(e.id, this.pumpCount);
-    await this.deck.play(item);
-    if (this.pauseEpoch !== pe && this.listenerPaused) await this.deck.act('pause');        // the listener pressed Pause while the words were on their way: the entry is on air, and paused (Play starts it)
+    const played = await this.deck.play(item);
+    if (played) this.deckState = played;
+    if (this.pauseEpoch !== pe && this.listenerPaused) {
+      const paused = await this.deck.act('pause');
+      if (paused) this.deckState = paused;
+    }
     await this.keepHeld();
   }
 
@@ -536,10 +540,12 @@ export class RadioRuntime {
   needsWork(): boolean {
     if (this.pendingStarts.length > 0) return true;
     const air = this.store.onAir();
+    const parked = Boolean(air && this.parked === air.id);
     const why = this.deckState?.why;
-    if (air && this.parked !== air.id && this.deckState && this.deckState.item !== air.id && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
+    if (air && !parked && this.deckState && this.deckState.item !== air.id && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
-    const wanted = this.director.wants || this.store.onAir() ? this.holdable() : [];
+    // While a relaunched entry is parked paused, the native deck has current == nil and why == empty: enqueueing ahead entries would immediately trigger Deck.playOn() out loud.
+    const wanted = !parked && (this.director.wants || air) ? this.holdable() : [];
     const held = this.deckState?.held ?? [];
     return wanted.length !== held.length || wanted.some((w, i) => w.id !== held[i]);
   }
@@ -548,7 +554,11 @@ export class RadioRuntime {
   // therefore hold the next entries itself (up to Deck.heldMax, only those whose sound needs no fetch) and play on alone; this keeps that list full while shared code runs. Unrun on a locked phone.
   private async keepHeld(): Promise<void> {
     const epoch = this.epoch;
-    const wanted = this.director.wants || this.store.onAir() ? this.holdable() : [];
+    const air = this.store.onAir();
+    const parked = Boolean(air && this.parked === air.id);
+    // Never enqueue ahead items before the on-air entry is on the deck (or while parked paused): Deck.enqueue immediately calls playOn() when current == nil and why != stopped.
+    if (parked || (air && this.deckState?.item !== air.id)) return;
+    const wanted = this.director.wants || air ? this.holdable() : [];
     if (epoch !== this.epoch) return;
     for (const w of wanted) this.known.set(w.id, w);
     for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
@@ -605,6 +615,7 @@ export class RadioRuntime {
         if (!air || air.id !== l.item) continue;
         const report: AirReport = { block: l.block, seconds: l.seconds, at: l.at };
         if (l.end === 'finished' && l.rendered) store.airedEnded(l.item, 'heard', 'finished', report);
+        else if (l.end === 'skipped') store.airedEnded(l.item, 'skipped', 'skipped', report);
         else if (l.end === 'failed' && l.reason !== 'interrupted by a restart') store.airedEnded(l.item, 'skipped', 'failed', NO_REPORT, l.reason);
       }
     }
