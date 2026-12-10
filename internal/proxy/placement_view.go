@@ -268,9 +268,19 @@ func violation(w routeWant, rows map[string]placement.Placement) *routeRefusal {
 	return &routeRefusal{Kind: routeKindStale, Message: "This computer moved to another host. Please retry.", RetryAfterSeconds: 1}
 }
 
-// fresh reports whether the view may be trusted now. v.mu must be held.
+// freshLocked reports whether the view may be trusted now. v.mu must be held.
 func (v *placementView) freshLocked() bool {
 	return !v.fetchedAt.IsZero() && v.now().Sub(v.fetchedAt) <= v.maxAge
+}
+
+// fresh reports whether the view holds a non-expired snapshot.
+func (v *placementView) fresh() bool {
+	if v == nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.freshLocked()
 }
 
 // lookup returns the placement row of a computer and the state of the site it

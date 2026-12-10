@@ -186,6 +186,23 @@ func TestTheOwnedComputerRouteReachesAComputerOnASite(t *testing.T) {
 		t.Fatalf("the computer saw X-Authenticated-Computer %q", h.Get("X-Authenticated-Computer"))
 	}
 
+	// Cold/expired placement view with a stale hibernated home row: ownedComputerRoute
+	// (fail-fast / no-wake) must refresh the placement view synchronously instead of
+	// falling back to the hibernated local row and answering 502.
+	e.h.placementRouter().view.mu.Lock()
+	e.h.placementRouter().view.fetchedAt = time.Time{}
+	e.h.placementRouter().view.mu.Unlock()
+	wCold := httptest.NewRecorder()
+	fetchRCold, baseCold, releaseCold, okCold := e.h.ownedComputerRoute(wCold, r, auth, pubComputer)
+	if !okCold {
+		t.Fatalf("the owned computer on a site with a cold placement view was refused: %d %s", wCold.Code, wCold.Body)
+	}
+	defer releaseCold()
+	statusCold, rawCold, errCold := e.h.guestJSON(fetchRCold.Context(), baseCold, http.MethodGet, "/api/texture/documents/doc-story", auth, pubComputer, nil)
+	if errCold != nil || statusCold != http.StatusOK || !strings.Contains(string(rawCold), "doc-story") {
+		t.Fatalf("cold-view read of the computer on a site = %d %v %s", statusCold, errCold, rawCold)
+	}
+
 	// Another owner's computer is refused before anything is read.
 	e.front.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/vmctl/lookup" {
