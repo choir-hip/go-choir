@@ -398,8 +398,9 @@ about 12:20Z: "Btw the Devin pacer was learned based on Devin's swe-2-flash
 limits. My rule is we don't have arbitrary limits; but we can learn limits").
 The rule against limits on our own model calls forbids a bucket, cap, spacing
 or quota that we chose. It does not forbid pacing whose numbers come from a
-provider's observed refusals: the gateway's Devin pacer is of that kind and is
-not a violation. The ruling came up when a review found the model supply
+provider's observed refusals: the gateway's Devin pacer was of that kind and was
+not a violation. (It was removed on 2026-12-10, after Devin was removed as a
+provider; owner: "Remove pacing code". The rule stands without it.) The ruling came up when a review found the model supply
 watcher counting the pacer's own answer as the model's refusal; the watcher
 now counts a pacing answer as neither a refusal nor a success
 (docs/changes/2026-12-09-model-supply-alerts.md). Open on that day: whether

@@ -200,9 +200,12 @@ A commit subject ends with its class and rollback, for example
   is seen.
   **A limit we learned is not a limit we invented** (owner, 2026-12-09:
   "we don't have arbitrary limits; but we can learn limits"). Pacing that
-  comes from a provider's observed refusals (the Devin pacer) stays; a
-  number with no provider observation behind it is the defect. A learned
-  limit names the observation it came from.
+  comes from a provider's observed refusals is allowed; a number with no
+  provider observation behind it is the defect. A learned limit names the
+  observation it came from. The one pacer of that kind, Devin's, was
+  removed with Devin (owner, 2026-12-10: "Remove pacing code"); the pacer
+  for every model is
+  [the learned pacer](docs/definitions/choir-learned-pacer-2026-12-09.md).
 - **Expedite everything until the owner says Autoradio is solid.** Every
   landing commit that is not docs-only carries `Ring-Expedite: <the defect it
   unblocks>`. The deploy also expedites, without a trailer, any release that

@@ -204,6 +204,18 @@ OpenCode's 429 carries any allow-listed header at all.
 
 ## Slice 2: requirements the design must meet
 
+**2026-12-10: there is no pacer in the tree.** Devin was removed as a model
+provider that day, and the owner then ordered its pacing code removed
+("Remove pacing code"). `internal/gateway/devin_pacing.go`, its branch in the
+circuit breaker and the shed refusal are deleted. Slice 2 is therefore not a
+generalisation of running code: it is designed from the header evidence, as
+the finish above already says ("designed afresh"). The deleted learner, which
+took a ceiling from its own trips, is in git at ce9b2b026. The owner's later
+statement on what the pacer is for (2026-12-10): "the rule is not that we
+can't have a limit, it's that we can't have an arbitrary limit ... learn
+whatever the limits are and utilize them smoothly across whatever time period
+that they exist for."
+
 Slice 2 is designed afresh, with two seats, after slice 1's day is read. Its
 design must satisfy every blocking finding of both review rounds, each a
 requirement here (receipts: `pacer-r1-seat1`, `-seat2`, `pacer-r2-seat1`,
@@ -212,7 +224,9 @@ requirement here (receipts: `pacer-r1-seat1`, `-seat2`, `pacer-r2-seat1`,
 - **Rule.** No count, share, window fit or margin of ours (r1 seat 1 B1-B3, B5).
 - **R18.** Honour "the Devin pacer becomes the pacer for every model" in
   wording and substance, or get the owner's reading: deleting `hourPacer`
-  needs the owner's say (r2 seat 2).
+  needs the owner's say (r2 seat 2). The say was given on 2026-12-10
+  ("Remove pacing code"), after Devin itself was removed; the pacer for
+  every model is still wanted, and is now built without that code under it.
 - **Stated reset beyond the cap.** The breaker bounds any reset to
   `quotaCooldownMax` (1 h, `circuit_breaker.go:480-483`, `:138-139`), so a
   day-long wall is probed hourly; a stated window reset is honoured to
@@ -252,11 +266,12 @@ requirement here (receipts: `pacer-r1-seat1`, `-seat2`, `pacer-r2-seat1`,
   and a stale-after-top-up rule; a write failure that alerts.
 - **NoShed.** `circuit_breaker.go:385` callers need a probe cadence derived
   from the breaker's ladder, or removed; not `quotaProbeWait` (`:121`, a
-  RetryAt answer).
+  RetryAt answer). (Removed on 2026-12-10 with the Devin pacer: the shed
+  refusal and its `no_shed` and `shed` wire fields no longer exist.)
 - **Supply watch.** What `Held` answers count, what mails remain (the first
   refusal still writes `SUPPLY-BREAKER-TRIP`), and whether a Devin 403 is request-shaped (not held, as
-  `upstream_hold.go:85-89` argues for a bare 403) or a cross-computer hold. Note `Shed` does not make
-  the chain cycle (`toolloop.go:1222-1225`; it only skips the ledger mark).
+  `upstream_hold.go:85-89` argues for a bare 403) or a cross-computer hold. (A note here about `Shed`
+  described a field removed on 2026-12-10.)
 - **Honest numbers.** The estimates 5 min/1 h, 15 min/6 h and 8 d are backoff
   after a refusal, named as such, not "no number".
 - **Proof.** Baseline per 1,000 requests and per restart from the saved pull;
