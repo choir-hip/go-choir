@@ -6,7 +6,11 @@ kind: experiment
 p: 0.7
 settle_by: 2026-12-10T12:00Z
 evidence_source: GitHub's list of CI push runs for lane/* branches and each run's attempt 1, read by scripts/choir_desk_step2_lanes.py at the commit that enters this claim; a count anyone can rerun
-status: open
+status: settled
+settled: 2026-12-10T06:22Z
+outcome: true
+evidence: scripts/choir_desk_step2_lanes.py --until 2026-12-10T01:10:23Z (committed at 51a4fd711, run 2026-12-10) printed line R TRUE: 74 of 133 lane first scored runs failed on the first attempt (55.6%); 509 lane runs on 178 lanes, 361 scored; all lane runs 203 of 361 (56.2%), code-changing 179 of 283 (63.3%); main in Step 1 was 33 of 420 (7.9%)
+brier: 0.0900
 ---
 Take the CI workflow's push runs on branches named lane/* (never lane/land-*,
 and never land-verify/*) in the 14 days to 2026-12-10T01:10:23Z, with the 14

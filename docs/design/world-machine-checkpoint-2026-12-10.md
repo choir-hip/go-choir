@@ -115,6 +115,69 @@ failed. A commit and its paths bear on about 12 of the 47.
 - So there were 11 new breaks in 14 days, 7 on pushes that change code.
 - 14 commits (1.7%) were cited by a later fix or revert within 72 hours.
 
+### 2.4 Lane CI (step 2)
+
+`scripts/choir_desk_step2_lanes.py --until 2026-12-10T01:10:23Z`, 14 days,
+claims `20261210T0549Z-lane-*` entered at 51a4fd711 before the run. Lane CI
+began on 2026-12-01, so there is no lead-in: every lane is new. `lane/*` push
+runs only; 27 `land-verify/*` runs (8 failed) are left out.
+
+- 509 lane runs on 178 lanes; 361 finished success or failure on the first
+  attempt and 148 were cancelled. 133 lanes have a scored first run; 176 lanes
+  have a scored run, and the first scored run of those failed 96 times (54.5%).
+- 74 of 133 first runs failed (55.6%); 203 of 361 runs (56.2%); 179 of 283
+  code-changing runs (63.3%) and 24 of 78 that change no code. Main was 7.9%.
+  By mutation class: green 15 of 49, yellow 30 of 52, orange 18 of 34, red 140
+  of 225. Claims: first runs at least 20% failed (p 0.7), true; at least half
+  of failed runs have a local gate or test failure (p 0.75), true at 193 of
+  203 (95.1%); same-lane previous run beats the base rate (p 0.75), true.
+- Brier, all 361 runs: unconditioned 0.2497; class 0.2443; package 0.2412;
+  path class 0.2410; class and package 0.2491; previous run on the same lane
+  0.2439. On the 133 first runs: 0.2548, class 0.2289, package 0.2229, path
+  class 0.2203. Unlike main, every conditioning helps a little; at a 56% rate
+  the ceiling is low. After a failure on the same lane 90 of 136 fail; after a
+  success 17 of 49. A running rate by job over (push, job) pairs scores
+  0.0525 against 0.0659, and 0.0491 given that job's previous result.
+- Failed root jobs: G (a job whose check is a `run` line of scripts/gates) 277,
+  T (local go or bun test, build) 70, I (infrastructure) 96, C 12, unknown 2.
+  193 of 203 failed runs have a G or T failure; 178 have only those; 6 failed
+  only on infrastructure and 4 only on CI-only jobs. Landing Gates failed in
+  108 of 245 runs, Vocabulary Gates 97 of 315, Nix Evaluation Gates 63 of 202,
+  the non-runtime Go test shards 68 job failures, Plan CI Lanes 12 of 361.
+- The infrastructure failures are 11 runs, all from 12-09 15:19 to 12-10
+  00:17, at the PostgreSQL install step. The job labels read `ubuntu-24.04`
+  (90) and `ubuntu-latest` (6), not the `ubuntu-26.04` the problem record
+  names; not resolved.
+- Handles the gate logs name (read after the claims settled, no claim depends
+  on them): `check-guest-security-epoch` is in 89 of 203 failed runs (43.8%;
+  35 of 74 first runs) and is the only gate in 64. The one log read shows it
+  refusing a commit that lacks `Security-Effect` trailers before review, so it
+  fails on a fact of review state and path, which a lane that ran
+  `scripts/gates` would have seen. Then the CI classifier tests (11 runs, and
+  12 Plan CI Lanes failures at the same test), `check-doc-standing` 9, the
+  broker fuzz 7, the test hang guard 6, and nix eval tests (23 gate lines). Go test
+  failures name 55 tests in 24 packages (`internal/proxy` 19 job failures,
+  `internal/vmctl` 15); 27 distinct gate or job handles in all, 24 on first
+  runs.
+
+What the lane misses force. Of the proposed handles in 3.3, the stream names
+`gate:` (a script of scripts/gates, one line of one job), `job:` and its step,
+`path-class:` (the guest-security paths, and a manifest the gate watches),
+`test:` and package for the Go shards, and `runner:` only for a run of
+infrastructure steps that lasted nine hours. It does not need `host:`.
+The stream is rich enough: 74 first-run failures and 129 later ones, against
+7 new code breaks on main. But 64 failed runs are one gate that is a function
+of path and review state, so a desk forecasting them would be right by a
+lookup; the open question is the other 139, where the signal is the package
+(0.2229 against 0.2548 on first runs).
+
+Approximations: a lane's push is read from git, and 88 of 361 scored runs
+(head already on main at the run's time) use the head commit alone, and 100
+after a rebase span the lane since main; the category table and the infra test
+(a step name) are hand-written in the script; "could have run" is not "did
+run"; the log read of Go tests (json events) and the gate handles were added
+after the first run. The 148 cancelled runs are not scored.
+
 ## 3. The learning space between
 
 ### 3.1 One primitive
@@ -185,7 +248,8 @@ as the path class a gate watches.
 
 The candidate stream for the next test is a lane's first CI run and its
 local gates, where most landing misses happened. Main gives seven events in
-two weeks, which cannot separate a desk from a base rate.
+two weeks, which cannot separate a desk from a base rate; the lane stream
+measured in 2.4 gives 74 first-run failures.
 
 ## 4. Point B: the target, and the seams left open
 
@@ -227,10 +291,12 @@ two weeks, which cannot separate a desk from a base rate.
 - Persistence beating everything may be an artefact of how CI plans its
   jobs: a docs push reruns what the last code push broke. If so, the unit of
   outcome is a break of main, not a run, and there are 11.
-- Lane runs are unmeasured. Before the next test is designed: how many lane
-  first runs there are in the window, how often they fail, which jobs fail,
-  and whether the failing job is named in the gates table the lane could
-  have run.
+- Lane runs are now measured (2.4), for the nine days lane CI has existed.
+  What is left: whether a lane's author ran `scripts/gates` first is not
+  read, so "a local gate could have caught it" is an upper bound; 44% of
+  failures are one trailer gate, which says as much about review state as
+  about the change; the infrastructure label and the runner the problem
+  record names disagree.
 - A model check of an earlier draft found two faults that this frame still
   carries. If an event's entities are the union of its sources' entities,
   an old source can supply the entity and a new one the date, and a

@@ -6,7 +6,11 @@ kind: experiment
 p: 0.75
 settle_by: 2026-12-10T12:00Z
 evidence_source: the jobs of each failed lane run's attempt 1, read from GitHub by scripts/choir_desk_step2_lanes.py at the commit that enters this claim; a count anyone can rerun
-status: open
+status: settled
+settled: 2026-12-10T06:22Z
+outcome: true
+evidence: scripts/choir_desk_step2_lanes.py --until 2026-12-10T01:10:23Z (committed at 51a4fd711, run 2026-12-10) printed line G TRUE: 193 of 203 failed lane runs (95.1%) have a G or T root failure that is not infrastructure; 6 runs failed only on infrastructure and 11 had an infrastructure root failure; the Landing Gates job failed in 108 of 245 runs, Vocabulary Gates in 97 of 315
+brier: 0.0625
 ---
 Over every lane/* CI push run (the set of the claim
 20261210T0549Z-lane-first-runs-fail-at-least-a-fifth) that failed on its first attempt

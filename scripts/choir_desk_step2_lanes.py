@@ -47,8 +47,10 @@ Definitions (each is one way to read the question, stated so it can be argued):
 No model is called and nothing is written to GitHub or the repository. GitHub
 is read through the gh CLI; answers are cached under --data so a rerun is
 offline. Failed jobs' logs are read for gate names (`FAIL: <gate>` lines of
-scripts/gates), failing tests (`--- FAIL: <test>`), failing packages and build
-packages; only that extract is cached.
+scripts/gates), failing tests and packages (`go test -json` "fail" events, and
+`--- FAIL:` and `FAIL <package>` lines) and build packages; only that extract is
+cached. (The json reading was added after the first run, which read none of the
+Go tests; no claim line depends on it.)
 
 Approximations, stated:
   - Step 1's: every path under scripts/ is docs-like; a push's package is the
@@ -215,9 +217,14 @@ def log_handles(a, job):
             m = re.match(r"\s*--- FAIL: (\S+)", line)
             if m:
                 out["test"].append(m.group(1))
-            m = re.match(r"FAIL\s+(\S+)\s", line)
-            if m and not m.group(1).startswith(("TestMain",)):
+            m = re.match(r"FAIL\s+(github\.com/yusefmosiah/go-choir\S*)\s", line)
+            if m:
                 out["pkg"].append(m.group(1))
+            m = re.search(r'"Action":"fail","Package":"([^"]+)"(?:,"Test":"([^"]+)")?', line)  # go test -json
+            if m:
+                out["pkg"].append(m.group(1))
+                if m.group(2):
+                    out["test"].append(m.group(2))
             m = re.match(r"# (github\.com/yusefmosiah/go-choir\S*|command-line-arguments)$", line)
             if m:
                 out["build"].append(m.group(1))
@@ -537,6 +544,43 @@ def main():
     print("path-class of failed runs: " + "  ".join(f"{k} {v}/{pca[k]}" for k, v in pcs.most_common(10)))
     distinct_roots = {(f["name"], f["step"]) for r in F for f in r["roots"]}
     print(f"distinct (job, step) roots among failed runs: {len(distinct_roots)}; failed lane first runs: {len(F1)}; lanes with a failed first-attempt run: {len({r['branch'] for r in F})}")
+
+    # added after the first run, descriptive only (no claim line reads it): which gate each failed run names
+    def gate_handle(text):
+        t = text.lower()
+        if "guest security epoch" in t or "check-guest-security-epoch" in t:
+            return "check-guest-security-epoch"
+        return re.sub(r"^(python3 -I |bash )", "", text.strip())[:70]
+    hs_run, hs_first = {}, {}
+    for r in F:
+        hs = set()
+        for f in r["roots"]:
+            if f["cat"] in ("G", "T"):
+                for g in log_handles(a, f["job"])["gate"]:
+                    hs.add(gate_handle(g))
+                if f["name"] in ("Vocabulary Gates", "Heresy Detector", "Desk Protocol Lock"):
+                    hs.add(gate_handle(f["step"]))
+                if f["cat"] == "T":
+                    hs.add("job:" + f["name"])
+        hs_run[r["id"]] = hs
+    ge = "check-guest-security-epoch"
+    with_ge = [r for r in F if ge in hs_run[r["id"]]]
+    only_ge = [r for r in F if hs_run[r["id"]] == {ge}]
+    with_inf = [r for r in F if any(f["cat"] == "I" for f in r["roots"])]
+    print(f"\n== after the first run (descriptive, in no claim): gate and infrastructure shares of the {len(F)} failed lane runs ({len(F1)} first runs)")
+    print(f"runs naming {ge}: {len(with_ge)} ({len(with_ge) / max(1, len(F)):.1%}), first runs {sum(1 for r in with_ge if r['is_first'])}; "
+          f"runs whose only handle is it: {len(only_ge)}")
+    print(f"runs with at least one infrastructure root failure: {len(with_inf)} ({len(with_inf) / max(1, len(F)):.1%}), first runs {sum(1 for r in with_inf if r['is_first'])}; "
+          f"of them with a local (G or T, not I) failure too: {sum(1 for r in with_inf if {f['cat'] for f in r['roots']} & {'G', 'T'})}")
+    nog = [r for r in F if not (hs_run[r["id"]] - {ge})]
+    print(f"runs that name no gate or test handle other than {ge}: {len(nog)}")
+    allh = collections.Counter(h for r in F for h in hs_run[r["id"]])
+    print("handles by failed runs naming them: " + "  ".join(f"{k} {v}" for k, v in allh.most_common(12)))
+    print(f"distinct gate or job handles: {len(allh)}; among first runs: {len({h for r in F1 for h in hs_run[r['id']]})}")
+    sens = sum(1 for r in F if {f["cat"] for f in r["roots"]} & {"G", "T", "?"})
+    print(f"G claim if the three families the table does not know counted as local: {sens}/{len(F)} = {sens / max(1, len(F)):.3f}")
+    cancelled = collections.Counter(r["final"] if r["concl"] not in ("success", "failure") else "x" for r in win)
+    print("lane runs not scored, by conclusion: " + "  ".join(f"{k} {v}" for k, v in cancelled.items() if k != "x"))
 
     # mechanical verdicts of the precommitted claims
     fr, fn = rates["R"]
