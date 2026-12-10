@@ -148,10 +148,19 @@ func (s *SiteController) forward(w http.ResponseWriter, r *http.Request) {
 				out.URL.RawPath = ""
 			}
 			user, email, scopes := in.Header.Get("X-Authenticated-User"), in.Header.Get("X-Authenticated-Email"), in.Header.Get("X-Authenticated-Scopes")
+			bound := in.Header.Get("X-Authenticated-Computer") == fwd.ComputerID
 			for _, k := range siteforward.StripFromGuest {
 				out.Header.Del(k)
 			}
 			out.Header.Set("X-Authenticated-User", user)
+			// Home's owner acts on a computer reach its /api/computers/<id>/
+			// routes, which answer only a request bound to that computer
+			// (owner ruling R13: the same acts as on home). The binding passes
+			// only as the computer this forward is signed for and is sent to,
+			// so it can name nothing the signature does not.
+			if bound {
+				out.Header.Set("X-Authenticated-Computer", fwd.ComputerID)
+			}
 			if email != "" {
 				out.Header.Set("X-Authenticated-Email", email)
 			}
