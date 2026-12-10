@@ -90,9 +90,9 @@ Deleting your account does not delete what these companies already hold, and we 
 
 We use outside services to run the product. They process data on our behalf. The list changes as we change providers. We update this list before a new provider receives data.
 
-These are the categories, and the providers in our code on 2026-11-24.
+These are the categories, and the providers in our code on 2026-11-24. The AI model providers are as of 2026-12-10.
 
-- AI models that write answers and stretches of radio. They get your spoken request text and the context above, your edition topics, time zone, local time and a list of stories you recently heard. For work on your computer, such as documents, your edition and research, they get the instructions and content of that work. Providers today: River (DeepSeek models); Amazon Web Services Bedrock (Anthropic Claude models); OpenRouter; OpenAI (ChatGPT models); Devin; OpenCode; Synthetic.
+- AI models that write answers and stretches of radio. They get your spoken request text and the context above, your edition topics, time zone, local time and a list of stories you recently heard. For work on your computer, such as documents, your edition and research, they get the instructions and content of that work. Providers today: River (DeepSeek models); Amazon Web Services Bedrock (Anthropic Claude models); OpenRouter; OpenAI (ChatGPT models); OpenCode; Synthetic.
 - AI model for quick decisions. It gets the text of your request and a line saying what is playing. Provider today: OpenRouter.
 - Web search. It gets search queries written by agents on your computer, which can include your topics. Providers today: Keenable, Brave, Serper, Parallel, Tavily, SerpAPI, ChatGPT search, and SearXNG, our own search server, which passes the query on to public search engines such as Google, Bing and DuckDuckGo.
 - Email delivery. It gets your email address and the body of messages we send for recovery, web sign-in and the Mail feature. Provider today: Resend.
