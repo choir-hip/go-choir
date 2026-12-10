@@ -41,3 +41,25 @@ func TestProviderQuotaAnswerIsTypedAndNotWaitedInCall(t *testing.T) {
 		t.Fatalf("quota = %+v", q)
 	}
 }
+
+// Wire compatibility across a deploy (2026-12-10, the pacer's removal): a
+// gateway built before it answers a pacing refusal as a provider quota with
+// "shed":true. The guest no longer reads the field; the answer is an ordinary
+// typed quota refusal, with its provider, model and reset time.
+func TestAnOldGatewaysShedQuotaAnswerReadsAsAnOrdinaryQuota(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"paced","kind":"provider_quota","provider":"devin","model":"swe-2-flash","reason":"provider quota exhausted (devin)","retry_at":"2026-12-10T01:02:03Z","retry_at_estimated":true,"shed":true}`))
+	}))
+	defer server.Close()
+	_, err := New(server.URL, "token").CallWithTools(context.Background(), provideriface.ToolLoopRequest{Model: "swe-2-flash"})
+	q, ok := provideriface.AsProviderQuota(err)
+	if !ok {
+		t.Fatalf("err = %v, want the typed provider quota", err)
+	}
+	want := time.Date(2026, 12, 10, 1, 2, 3, 0, time.UTC)
+	if q.Provider != "devin" || q.Model != "swe-2-flash" || !q.RetryAt.Equal(want) || !q.RetryAtEstimated {
+		t.Fatalf("quota = %+v", q)
+	}
+}

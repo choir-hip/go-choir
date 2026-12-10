@@ -20,7 +20,7 @@ import (
 // reaches the gateway; a text-only turn changes behaviour.
 
 var (
-	textOnlyA = provideriface.LLMSelection{Provider: "opencode-go", Model: "beam-free"}
+	textOnlyA = provideriface.LLMSelection{Provider: "opencode-go", Model: "glm-5.3-flash"}
 	textOnlyB = provideriface.LLMSelection{Provider: "opencode-go", Model: "iceman-contributor-free"}
 	visionOK  = provideriface.LLMSelection{Provider: "chatgpt", Model: "gpt-6-luna"}
 )
@@ -55,7 +55,7 @@ func TestImageTurnOnTextOnlyMemberMovesToFirstCapableBeforeCalling(t *testing.T)
 	if len(p.requests) != 1 || p.requests[0].Model != "gpt-6-luna" {
 		t.Fatalf("requests = %d, want one call to gpt-6-luna and no doomed call", len(p.requests))
 	}
-	if len(events) != 1 || events[0]["from_model"] != "beam-free" || events[0]["to_model"] != "gpt-6-luna" || events[0]["reason"] != "image_capability" {
+	if len(events) != 1 || events[0]["from_model"] != "glm-5.3-flash" || events[0]["to_model"] != "gpt-6-luna" || events[0]["reason"] != "image_capability" {
 		t.Fatalf("failover events = %v", events)
 	}
 	if r, _ := events[0]["provider_error"].(string); !strings.Contains(r, "image") {
@@ -71,7 +71,7 @@ func TestImageTurnFailoverSkipsTextOnlyMembers(t *testing.T) {
 		t.Fatalf("text %q err %v", text, err)
 	}
 	for _, r := range p.requests {
-		if r.Model == "beam-free" || r.Model == "iceman-contributor-free" {
+		if r.Model == "glm-5.3-flash" || r.Model == "iceman-contributor-free" {
 			t.Fatalf("image sent to text-only %s", r.Model)
 		}
 	}
@@ -84,7 +84,7 @@ func TestImageTurnWithNoCapableMemberFailsNamed(t *testing.T) {
 	p := &modelFailingProvider{}
 	_, err, _ := runImageLoop(p, imageMessages, textOnlyA, textOnlyB)
 	if err == nil || !strings.Contains(err.Error(), "no model in this run's order can take image input: tried") ||
-		!strings.Contains(err.Error(), "beam-free") || !strings.Contains(err.Error(), "iceman-contributor-free") {
+		!strings.Contains(err.Error(), "glm-5.3-flash") || !strings.Contains(err.Error(), "iceman-contributor-free") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(p.requests) != 0 {
@@ -99,7 +99,7 @@ func TestImageTurnFailoverWithOnlyTextOnlyLeftFailsNamed(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	for _, r := range p.requests {
-		if r.Model == "beam-free" {
+		if r.Model == "glm-5.3-flash" {
 			t.Fatal("image sent to text-only member")
 		}
 	}
@@ -120,10 +120,10 @@ func TestImageTurnOnPinnedTextOnlyModelFailsWithoutReroute(t *testing.T) {
 func TestTextOnlyTurnIsUnchanged(t *testing.T) {
 	p := &modelFailingProvider{}
 	text, err, events := runImageLoop(p, textMessages, textOnlyA, visionOK)
-	if err != nil || text != "done by beam-free" || len(events) != 0 || len(p.requests) != 1 {
+	if err != nil || text != "done by glm-5.3-flash" || len(events) != 0 || len(p.requests) != 1 {
 		t.Fatalf("text %q err %v events %v requests %d", text, err, events, len(p.requests))
 	}
-	p = &modelFailingProvider{fail: map[string]error{"beam-free": fmt.Errorf("status 503")}}
+	p = &modelFailingProvider{fail: map[string]error{"glm-5.3-flash": fmt.Errorf("status 503")}}
 	text, err, events = runImageLoop(p, textMessages, textOnlyA, textOnlyB)
 	if err != nil || text != "done by iceman-contributor-free" || len(events) != 1 {
 		t.Fatalf("text failover: %q %v %v", text, err, events)

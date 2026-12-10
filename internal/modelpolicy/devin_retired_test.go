@@ -17,7 +17,7 @@ import (
 //     (assignment "explicit", no fallbacks) because the provider is no longer
 //     known, instead of "retired_remapped" onto the default pool;
 //   - the remap lands on something other than the default pool (iceman first,
-//     the other seven members as fallbacks, devin in none of them);
+//     the other five members as fallbacks, devin in none of them);
 //   - a policy file whose pool names devin/swe-2-flash keeps that member, or
 //     fails to say so on read (a diagnostic), or the file is refused on read
 //     and the whole policy is lost;
@@ -30,9 +30,9 @@ func TestDevinSelectionIsRetiredAndRemappedToTheDefaultPool(t *testing.T) {
 	if chosen.Provider != "opencode-go" || chosen.Model != "iceman-contributor-free" {
 		t.Fatalf("chosen = %+v, want the default pool's lead, iceman", chosen)
 	}
-	want := []string{"opencode-go/beam-free", "openrouter/recursive/flint-v1.0:free", "openrouter/nvidia/nemotron-3.5-super-vl:free", "chatgpt/gpt-6-luna"}
+	want := []string{"openrouter/nvidia/nemotron-3.5-super-vl:free", "chatgpt/gpt-6-luna"}
 	got := chain(chosen, fallbacks)
-	if len(got) != 8 || strings.Join(got[1:5], ",") != strings.Join(want, ",") {
+	if len(got) != 6 || strings.Join(got[1:3], ",") != strings.Join(want, ",") {
 		t.Fatalf("chain = %v", got)
 	}
 	for _, id := range got {
@@ -57,5 +57,39 @@ func TestPolicyPoolNamingDevinDropsTheMemberOnReadAndRefusesOnWrite(t *testing.T
 	}
 	if err := ValidateText(text); err == nil {
 		t.Fatal("ValidateText accepted a pool naming devin/swe-2-flash")
+	}
+}
+
+// opencode-go/beam-free (410 ModelDeprecated) and
+// openrouter/recursive/flint-v1.0:free (404) were removed from the catalogue
+// on 2026-12-10 (owner: "Remove ... retired models"). A stored selection or
+// pool that still names one reads as a retired model, as Devin's does.
+func TestRemovedDeadModelsAreRetiredLikeDevin(t *testing.T) {
+	for _, dead := range [][2]string{{"opencode-go", "beam-free"}, {"openrouter", "recursive/flint-v1.0:free"}} {
+		name := dead[0] + "/" + dead[1]
+		chosen, fallbacks, assignment := Assign(provideriface.LLMSelection{Provider: dead[0], Model: dead[1]}, "traj")
+		if assignment != "retired_remapped" || chosen.Model != "iceman-contributor-free" {
+			t.Fatalf("%s: assignment %q chosen %+v, want retired_remapped to the default pool's lead", name, assignment, chosen)
+		}
+		for _, id := range chain(chosen, fallbacks) {
+			if id == name {
+				t.Fatalf("%s in the remapped chain", name)
+			}
+		}
+		text := "[pools.mine]\nmembers = [\"" + name + "\", \"" + memIceman + "\"]\n\n" + rolesAndDefaults()
+		policy, err := parsePolicy(text, "test")
+		if err != nil {
+			t.Fatalf("%s: a file naming it must still load: %v", name, err)
+		}
+		pool, ok := policy.pool("mine")
+		if !ok || strings.Join(memberNames(pool.Members), ",") != memIceman {
+			t.Fatalf("%s: pool = %+v, want only iceman", name, pool)
+		}
+		if len(policy.Diagnostics) == 0 || !strings.Contains(strings.Join(policy.Diagnostics, "\n"), dead[1]) {
+			t.Fatalf("%s: no diagnostic naming it: %q", name, policy.Diagnostics)
+		}
+		if err := ValidateText(text); err == nil {
+			t.Fatalf("%s: ValidateText accepted a pool naming it", name)
+		}
 	}
 }

@@ -80,13 +80,13 @@ func TestEnrichMetadataDropsStaleFallbacksOfAStoredDevinSelection(t *testing.T) 
 	m := NewManager(ManagerConfig{})
 	got := m.EnrichMetadata(context.Background(), "owner", agentprofile.Management, map[string]any{
 		"trajectory_id": "t", MetadataProvider: "devin", MetadataModel: "swe-2-flash",
-		MetadataFallbacks: "devin/swe-2,opencode-go/beam-free"})
+		MetadataFallbacks: "devin/swe-2,opencode-go/deepseek-v4.1-flash"})
 	checkRemapped(t, got)
 }
 
 func TestEnrichMetadataLeavesAStoredLiveModelAlone(t *testing.T) {
 	m := NewManager(ManagerConfig{})
-	in := map[string]any{MetadataProvider: "chatgpt", MetadataModel: "gpt-6-luna", MetadataFallbacks: "opencode-go/beam-free", MetadataReasoningEffort: "low"}
+	in := map[string]any{MetadataProvider: "chatgpt", MetadataModel: "gpt-6-luna", MetadataFallbacks: "opencode-go/deepseek-v4.1-flash", MetadataReasoningEffort: "low"}
 	want := map[string]any{}
 	for k, v := range in {
 		want[k] = v

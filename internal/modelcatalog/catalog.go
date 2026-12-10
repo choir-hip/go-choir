@@ -71,8 +71,6 @@ func TextOnlyModels() map[string]string {
 		"longcat-2.5-preview-free":        unverified,
 		"step-5-preview-free":             unverified,
 		"iceman-contributor-free":         unverified,
-		"beam-free":                       unverified,
-		"recursive/flint-v1.0:free":       "text-only: the OpenRouter listing gives text input only (2026-11-05)",
 		"~recursive/flint-latest:free":    "text-only: the OpenRouter listing gives text input only (2026-12-09)",
 	}
 }
@@ -234,22 +232,6 @@ func SupportedModels() []ModelInfo {
 			MaxOutputTokens:     65536,
 			ContextWindowTokens: 262144,
 		},
-		// DEAD since 2026-12-09: opencode-go answers beam-free 410
-		// "ModelDeprecated ... Use beam-contributor instead" on every call
-		// (6 of 6 requests 04:35Z, mission note M11). Kept catalogued only
-		// because a compiled pool still names it; beam-contributor is not
-		// catalogued (the owner did not ask for it).
-		// Beam (free) on opencode-go, probed the same day with a two-turn
-		// tool loop: about 1 s a turn, cost 0; the listing gives a 1M window.
-		// Of OpenCode's free models only beam and iceman answer outside the
-		// OpenCode app: the Zen free tier refuses with FreeUsageLimitError.
-		{
-			ID:                  "beam-free",
-			DisplayName:         "Beam (free)",
-			Provider:            "opencode-go",
-			MaxOutputTokens:     65536,
-			ContextWindowTokens: 1048576,
-		},
 
 		// SubQ Savant 1.4 Free on opencode-go (owner ruling 2026-12-09: "Keep
 		// using it in lead lane, and add subq as well; accept account risk;"),
@@ -316,7 +298,7 @@ func SupportedModels() []ModelInfo {
 		},
 
 		// Devin's SWE-2 models were listed here from 2026-11-09 to 2026-12-10
-		// and are removed (owner 2026-12-10; RetiredProviders below).
+		// and are removed (owner 2026-12-10; retiredProviders below).
 		// OpenRouter's thinkingmachines/inkling-2-small:free: the owner's
 		// intended default model (owner 2026-11-09). Listing that day:
 		// 1048576-token window, 131072 max completion tokens, text and image
@@ -330,27 +312,12 @@ func SupportedModels() []ModelInfo {
 			MaxOutputTokens:     131072,
 			ContextWindowTokens: 1048576,
 		},
-		// OpenRouter free variants (owner 2026-11-05: "add these 2 models
-		// with openrouter as well"). Each passed a two-turn tool loop at
-		// usage.cost 0 and every reasoning effort from minimal to max that
-		// day. Flint: a 262144-token window, text only. Nemotron 3.5 Super
-		// VL: a 1000000-token window, text, image and video input.
-		// DEAD since 2026-12-09: OpenRouter answers recursive/flint-v1.0:free
-		// 404 "no longer available on OpenRouter" (495 of 495 calls in the
-		// journal's last 7 days, mission note M9) and the public models list
-		// no longer carries the id. Kept catalogued only because the
-		// compiled default pool still names it and a stored policy that
-		// names a removed id is dropped from its pool (pools.go) or
-		// remapped (model_policy.go, "retired_remapped"). Delete it with
-		// the pool members that name it; ~recursive/flint-latest:free
-		// below is its successor.
-		{
-			ID:                  "recursive/flint-v1.0:free",
-			DisplayName:         "Flint 1.0 (OpenRouter free)",
-			Provider:            "openrouter",
-			MaxOutputTokens:     65536,
-			ContextWindowTokens: 262144,
-		},
+		// OpenRouter free variant (owner 2026-11-05: "add these 2 models with
+		// openrouter as well"). Nemotron 3.5 Super VL passed a two-turn tool
+		// loop at usage.cost 0 and every reasoning effort from minimal to max
+		// that day: a 1000000-token window, text, image and video input. Its
+		// partner, recursive/flint-v1.0:free, was removed on 2026-12-10: OpenRouter
+		// answers it 404 "no longer available" since 2026-12-09.
 		{
 			ID:                  "nvidia/nemotron-3.5-super-vl:free",
 			DisplayName:         "Nemotron 3.5 Super VL (OpenRouter free)",
@@ -546,6 +513,10 @@ func (m PoolMember) SlotWeight() int {
 // session, an unofficial client of a private API, and the vendor blocked the
 // account on 2026-12-08. Owner 2026-12-10: removed from every pool and from
 // the catalogue; iceman leads and the others follow in their order.
+// Owner 2026-12-10: "Remove ... retired models". beam-free (opencode-go answers
+// 410 ModelDeprecated) and recursive/flint-v1.0:free (OpenRouter answers 404)
+// are dead since 2026-12-09 and are removed from the pool and the catalogue;
+// beam, flint and crouton-alpha above are history.
 func Pools() map[string][]PoolMember {
 	return map[string][]PoolMember{
 		DefaultPool: {
@@ -557,8 +528,6 @@ func Pools() map[string][]PoolMember {
 			// The members that followed it keep their order and iceman leads
 			// again, as it did before 2026-11-09.
 			{Provider: "opencode-go", Model: "iceman-contributor-free", Weight: 1},
-			{Provider: "opencode-go", Model: "beam-free", FallbackOnly: true},
-			{Provider: "openrouter", Model: "recursive/flint-v1.0:free", FallbackOnly: true},
 			{Provider: "openrouter", Model: "nvidia/nemotron-3.5-super-vl:free", FallbackOnly: true},
 			{Provider: "chatgpt", Model: "gpt-6-luna", FallbackOnly: true},
 			// Owner 2026-11-10: "I don't want DeepSeek before haiku but spread
@@ -646,21 +615,13 @@ func Lookup(provider, modelID string) (ModelInfo, bool) {
 	return ModelInfo{}, false
 }
 
-// RetiredProviders names providers whose every model has left the catalogue,
-// with the reason. A retired provider still counts as catalogued, so a stored
-// selection that names one of its models is a retired model, which the policy
-// remaps to the default pool, and never an unvalidated pin sent to the
-// gateway under the old provider's name.
-func RetiredProviders() map[string]string {
-	out := make(map[string]string, len(retiredProviders))
-	for k, v := range retiredProviders {
-		out[k] = v
-	}
-	return out
-}
-
-// retiredProviders is read on every explicit-provider request and every
-// Assign, so it is one package value and not a map built per call.
+// retiredProviders names providers whose every model has left the catalogue,
+// with the reason. A retired provider still counts as catalogued
+// (ProviderCatalogued), so a stored selection that names one of its models is
+// a retired model, which the policy remaps to the default pool, and never an
+// unvalidated pin sent to the gateway under the old provider's name.
+// It is read on every explicit-provider request and every Assign, so it is
+// one package value and not a map built per call.
 var retiredProviders = map[string]string{
 	"devin": "removed 2026-12-10 (owner); the vendor blocked the account on 2026-12-08",
 }

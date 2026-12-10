@@ -184,11 +184,6 @@ func supplyRefusal(ctx context.Context, err error) bool {
 	// model's refusal and not its success either. Every such answer that can reach
 	// the watch (the watch sits inside the breaker, at CircuitBreakingProvider.Call
 	// and Stream):
-	//   - the Devin pacing shed (QuotaExhaustedError{Shed:true}): the gateway
-	//     sends a thread to the next pool member for the rest of the hour while
-	//     the quota is not spent. Not a refusal (it would mail "model down" for the
-	//     gateway's own pacing) and not a success (nothing was served): it is
-	//     skipped, and it neither extends, starts, ends nor clears a sequence.
 	//   - the paid budget's refusal: paidSpendProvider wraps the breakers
 	//     (SetPaidSpend), so it never reaches the watch; a test holds that. It
 	//     cannot be told from a quota breaker answer by its fields, so the order
@@ -199,9 +194,6 @@ func supplyRefusal(ctx context.Context, err error) bool {
 	//     "refusing" when probed once per hold.
 	//   - waits and refusals before the call (a concurrency gate, an image
 	//     decode wait, an image the gateway refused): excluded below.
-	if q, ok := provider.AsQuotaExhausted(err); ok && q.Shed {
-		return false
-	}
 	if provider.IsQuotaExhausted(err) {
 		return true
 	}

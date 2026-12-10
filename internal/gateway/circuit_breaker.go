@@ -85,8 +85,6 @@ type CircuitBreakingProvider struct {
 	// quotaCooldownMax bounds how long a known reset time keeps the
 	// breaker open: an owner top-up is seen within it.
 	quotaCooldownMax time.Duration
-	// pacer paces Devin's account-wide hourly quota; nil for other providers.
-	pacer *hourPacer
 	// probeDeadline bounds a half-open probe after a quota hold.
 	probeDeadline time.Duration
 	// supply watches a pool's lead model for a long run of refusals. It only
@@ -175,10 +173,6 @@ func NewCircuitBreakingProvider(p provider.Provider, cfg health.BreakerConfig) *
 		probeDeadline:     quotaProbeDeadline,
 		supply:            defaultSupplyWatch,
 	}
-	if p.Name() == "devin" {
-		// In memory only: a restart relearns the ceiling.
-		cbp.pacer = newHourPacer(cbp.now, nil)
-	}
 	return cbp
 }
 
@@ -259,12 +253,11 @@ func (c *CircuitBreakingProvider) IsReal() bool { return c.inner.IsReal() }
 // Call executes the LLM request through the provider and model breakers.
 func (c *CircuitBreakingProvider) Call(ctx context.Context, req provider.LLMRequest) (*provider.LLMResponse, error) {
 	var resp *provider.LLMResponse
-	err := c.execute(ctx, req.Model, paceThread(req), func(ctx context.Context) error {
+	err := c.execute(ctx, req.Model, func(ctx context.Context) error {
 		var callErr error
 		resp, callErr = c.inner.Call(ctx, req)
 		return callErr
 	})
-	c.recordUsage(req, resp, err)
 	c.supply.observe(c.inner.Name(), req.Model, ctx, err)
 	return resp, err
 }
@@ -275,12 +268,11 @@ func (c *CircuitBreakingProvider) Call(ctx context.Context, req provider.LLMRequ
 // callers but the breakers only transition on the terminal Stream result.
 func (c *CircuitBreakingProvider) Stream(ctx context.Context, req provider.LLMRequest, onChunk func(provider.StreamChunk)) (*provider.LLMResponse, error) {
 	var resp *provider.LLMResponse
-	err := c.execute(ctx, req.Model, paceThread(req), func(ctx context.Context) error {
+	err := c.execute(ctx, req.Model, func(ctx context.Context) error {
 		var streamErr error
 		resp, streamErr = c.inner.Stream(ctx, req, onChunk)
 		return streamErr
 	})
-	c.recordUsage(req, resp, err)
 	c.supply.observe(c.inner.Name(), req.Model, ctx, err)
 	return resp, err
 }
@@ -289,23 +281,14 @@ func (c *CircuitBreakingProvider) Stream(ctx context.Context, req provider.LLMRe
 // breaker. An open model breaker hands the provider breaker's probe slot
 // back untouched: ExecuteClassified records its ErrCircuitOpen as neither a
 // failure nor a success.
-func (c *CircuitBreakingProvider) execute(ctx context.Context, model, thread string, fn func(context.Context) error) error {
+func (c *CircuitBreakingProvider) execute(ctx context.Context, model string, fn func(context.Context) error) error {
 	modelBreaker := c.ModelBreaker(model)
-	// Pacing applies only while the breaker is closed: an open or half-open
-	// breaker already speaks for the quota (with the provider's own reset
-	// time), and a probe must not be shed.
-	if c.pacer != nil && thread != "" && modelBreaker.State() == health.StateClosed && !c.pacer.admit(thread) {
-		return &provider.QuotaExhaustedError{Provider: c.inner.Name(), Model: modelLabel(model), Shed: true,
-			RetryAt: c.now().Add(devinShedRetry).UTC(), RetryAtEstimated: true}
-	}
 	modelOpen := false
-	var dispatched time.Time
 	err := c.breaker.ExecuteClassified(func() error {
 		ran := false
 		var callErr error
 		innerErr := modelBreaker.ExecuteClassified(func() error {
 			ran = true
-			dispatched = c.now()
 			// Decided here, where the breaker has already admitted the call:
 			// a call admitted while half-open IS the probe, however the
 			// state read a moment before looked. Every probe of a quota
@@ -322,9 +305,6 @@ func (c *CircuitBreakingProvider) execute(ctx context.Context, model, thread str
 			modelOpen = true
 		}
 		if ran {
-			if c.pacer != nil && provider.IsQuotaExhausted(callErr) {
-				c.pacer.trip(dispatched)
-			}
 			c.observeModelOutcome(ctx, model, modelBreaker, callErr)
 			c.logOrdinaryNarrowing(ctx, model, modelBreaker, callErr)
 		}
@@ -377,31 +357,6 @@ func (c *CircuitBreakingProvider) heldForQuota(model string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.recovering[strings.TrimSpace(model)]
-}
-
-// paceThread is the key a call is paced by: the desk's cache key, else the
-// run's conversation id. Empty (never shed) when the caller sent neither.
-func paceThread(req provider.LLMRequest) string {
-	if req.NoShed {
-		// The caller has no next pool member to take a shed thread: it
-		// would fail with "every model is out of quota" while Devin has
-		// headroom. The call is counted, not shed.
-		return ""
-	}
-	if req.CacheKey != "" {
-		return req.CacheKey
-	}
-	return req.ConversationID
-}
-
-// recordUsage adds an answered call's input tokens to the Devin hour count.
-// Cached tokens are not added or subtracted: for Devin they are not a subset
-// of the input in 18.6% of calls, and the log's input figure is the one that
-// fits the measured trip (docs/evidence/devin-quota-capacity-2026-11-10.md).
-func (c *CircuitBreakingProvider) recordUsage(req provider.LLMRequest, resp *provider.LLMResponse, err error) {
-	if c.pacer != nil && err == nil && resp != nil {
-		c.pacer.record(resp.Usage.InputTokens, paceThread(req) != "")
-	}
 }
 
 // quotaRefusal is the answer to a call the model's open breaker refused

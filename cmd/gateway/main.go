@@ -215,12 +215,11 @@ func loadProviderConfig() provider.ProviderConfig {
 			"longcat-2.5-preview-free",
 			"step-5-preview-free",
 			"iceman-contributor-free",
-			"beam-free",
 		},
 		OpenCodeZenModels: []string{"muse-spark-1.3-contributor-free"},
 		SyntheticModels:   []string{"hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"},
 		RiverModels:       []string{"deepseek-ai/DeepSeek-V4.1-Flash-1017"},
-		OpenRouterModels:  []string{"recursive/flint-v1.0:free", "nvidia/nemotron-3.5-super-vl:free", "thinkingmachines/inkling-2-small:free"},
+		OpenRouterModels:  []string{"nvidia/nemotron-3.5-super-vl:free", "thinkingmachines/inkling-2-small:free"},
 	}
 
 	// Allow overrides for non-default setups.

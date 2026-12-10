@@ -140,7 +140,7 @@ func TestManagerEnrichesMetadataAndPreservesExplicitSelection(t *testing.T) {
 	manager := NewManager(ManagerConfig{})
 	metadata := manager.EnrichMetadata(context.Background(), "owner", agentprofile.Management, map[string]any{"trajectory_id": "traj-1"})
 	member := metadata[MetadataProvider].(string) + "/" + metadata[MetadataModel].(string)
-	// The default pool is iceman, beam, flint, nemotron, gpt-6-luna and then
+	// The default pool is iceman, nemotron, gpt-6-luna and then
 	// the paid tail, all fallback-only behind the lead (Devin left the pool,
 	// owner 2026-12-10); a thread's fallbacks are the other members in pool order after the
 	// assigned one, wrapping.
@@ -240,10 +240,10 @@ func TestAssignSyntheticLunaSplitsOneToOneAndNeverFailsOver(t *testing.T) {
 	// The default pool leads with iceman-contributor-free (Devin left it,
 	// owner 2026-12-10), which takes every thread; the other members are
 	// fallback-only, in pool order, so no thread starts on a member that is
-	// not the first and each has the other seven as fallbacks, beam first.
+	// not the first and each has the other five as fallbacks, nemotron first.
 	for i := range 600 {
 		chosen, fallbacks, _ := Assign(provideriface.LLMSelection{Model: "pool:default"}, fmt.Sprintf("thread-%d", i))
-		if chosen.Model != "iceman-contributor-free" || chosen.Provider != "opencode-go" || len(fallbacks) != 7 || fallbacks[0].Model != "beam-free" || fallbacks[1].Model != "recursive/flint-v1.0:free" || fallbacks[3].Provider != "chatgpt" {
+		if chosen.Model != "iceman-contributor-free" || chosen.Provider != "opencode-go" || len(fallbacks) != 5 || fallbacks[0].Model != "nvidia/nemotron-3.5-super-vl:free" || fallbacks[1].Provider != "chatgpt" {
 			t.Fatalf("default pool thread-%d: %+v with fallbacks %+v", i, chosen, fallbacks)
 		}
 	}
@@ -431,7 +431,7 @@ func TestAssignLunaSyntheticGivesLunaEveryThreadAndSyntheticAsFallback(t *testin
 	if _, fb, _ := Assign(provideriface.LLMSelection{Provider: "synthetic", Model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"}, "t"); len(fb) != 0 {
 		t.Fatalf("explicit synthetic pin has fallbacks %+v", fb)
 	}
-	if chosen, fb, _ := Assign(provideriface.LLMSelection{Model: "pool:default"}, "t"); len(fb) != 7 || fb[0].Model == chosen.Model {
+	if chosen, fb, _ := Assign(provideriface.LLMSelection{Model: "pool:default"}, "t"); len(fb) != 5 || fb[0].Model == chosen.Model {
 		t.Fatalf("default pool changed: %+v %+v", chosen, fb)
 	}
 	seen := map[string]int{}

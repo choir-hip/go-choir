@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	leadBeam   = "opencode-go/beam-free"
+	leadNemo   = "openrouter/nvidia/nemotron-3.5-super-vl:free"
 	leadIceman = "opencode-go/iceman-contributor-free"
 	leadHaiku  = "bedrock/us.anthropic.claude-haiku-5-5"
 	leadSynth  = "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"
@@ -168,7 +168,7 @@ func TestPolicyLeadMeteredNeedsAllowPaid(t *testing.T) {
 		t.Fatalf("--allow-paid: %s", errOut)
 	}
 	// A free lead needs no flag.
-	if code, _, errOut := runPolicy("lead", leadBeam); code != 0 {
+	if code, _, errOut := runPolicy("lead", leadNemo); code != 0 {
 		t.Fatalf("free lead: %s", errOut)
 	}
 }
@@ -290,7 +290,7 @@ func TestPolicyLeadRefusesBadNames(t *testing.T) {
 func TestRenderedPoolParsesToSameMembers(t *testing.T) {
 	root, _ := policyServer(t)
 	seedServerPolicy(t, root, cliPolicy)
-	text := policyWithPools(cliPolicy, []policyPool{{Name: "mine", Failover: false, Members: []policyPoolMember{{Model: leadIceman, Weight: 2}, {Model: leadBeam, FallbackOnly: true}}}})
+	text := policyWithPools(cliPolicy, []policyPool{{Name: "mine", Failover: false, Members: []policyPoolMember{{Model: leadIceman, Weight: 2}, {Model: leadNemo, FallbackOnly: true}}}})
 	if code, _, errOut := runPolicy("set", "--local", writeLocal(t, text)); code != 0 {
 		t.Fatalf("set: %s\n%s", errOut, text)
 	}

@@ -33,13 +33,12 @@ func TestDefaultPoolMembers(t *testing.T) {
 	// Owner 2026-12-10: Devin is removed from the paper's catalogue ("yes,
 	// please do remove the devin lane from the paper catalogue"). The
 	// members that followed it keep their order, and iceman leads again as
-	// it did before 2026-11-09; beam, flint, nemotron, luna and the paid
-	// tail follow as fallback-only members. Inkling is in no pool while
+	// it did before 2026-11-09; nemotron, luna and the paid tail follow as
+	// fallback-only members. Owner 2026-12-10: beam-free (410) and flint-v1.0:free
+	// (404), dead since 2026-12-09, are removed. Inkling is in no pool while
 	// OpenRouter gates it.
 	want := []PoolMember{
 		{Provider: "opencode-go", Model: "iceman-contributor-free", Weight: 1},
-		{Provider: "opencode-go", Model: "beam-free", FallbackOnly: true},
-		{Provider: "openrouter", Model: "recursive/flint-v1.0:free", FallbackOnly: true},
 		{Provider: "openrouter", Model: "nvidia/nemotron-3.5-super-vl:free", FallbackOnly: true},
 		{Provider: "chatgpt", Model: "gpt-6-luna", FallbackOnly: true},
 		// Owner 2026-11-10: the paid tail is spread by thread, Haiku about 80%,
@@ -64,9 +63,9 @@ func TestDefaultPoolMembers(t *testing.T) {
 	}
 	for name, members := range Pools() {
 		for _, m := range members {
-			// The OpenCode members are the free iceman and beam in the
+			// The only OpenCode member is the free iceman in the
 			// default pool (owner 2026-11-05); OpenCode's paid models stay out.
-			if (m.Provider == "opencode-go" || m.Provider == "opencode-zen") && (name != DefaultPool || (m.Model != "iceman-contributor-free" && m.Model != "beam-free")) {
+			if (m.Provider == "opencode-go" || m.Provider == "opencode-zen") && (name != DefaultPool || (m.Model != "iceman-contributor-free")) {
 				t.Fatalf("pool %s carries OpenCode member %v", name, m)
 			}
 		}
@@ -149,7 +148,7 @@ func TestLunaSyntheticPool(t *testing.T) {
 		t.Fatal("only synthetic-luna is a no-failover pool")
 	}
 	// The other pools are unchanged.
-	if d := Pools()[DefaultPool]; len(d) != 8 || d[4] != (PoolMember{Provider: "chatgpt", Model: "gpt-6-luna", FallbackOnly: true}) {
+	if d := Pools()[DefaultPool]; len(d) != 6 || d[2] != (PoolMember{Provider: "chatgpt", Model: "gpt-6-luna", FallbackOnly: true}) {
 		t.Fatalf("default pool = %v", d)
 	}
 	if s := Pools()[SyntheticLunaPool]; len(s) != 2 || s[0].SlotWeight() != 1 || s[1].SlotWeight() != 1 || s[0].Provider != "synthetic" {
@@ -181,7 +180,7 @@ func TestOpenRouterInklingCataloguedAndCroutonGone(t *testing.T) {
 			if strings.Contains(m.Model, "crouton") || strings.Contains(m.Model, "inkling") {
 				t.Fatalf("pool %s carries %v", name, m)
 			}
-			free := m.Model == "recursive/flint-v1.0:free" || m.Model == "nvidia/nemotron-3.5-super-vl:free"
+			free := m.Model == "nvidia/nemotron-3.5-super-vl:free"
 			if m.Provider == "openrouter" && !(free && name == DefaultPool) {
 				t.Fatalf("pool %s carries openrouter member %v", name, m)
 			}
@@ -316,8 +315,8 @@ func TestAutoradioPool(t *testing.T) {
 // from the vendor's public listing fetched 2026-12-09. Ways it could fail: an
 // id is absent or spelt differently from the vendor's; a window or output
 // figure is the guess instead of the listing; flint-latest (text only) may
-// receive an image; the dead flint-v1.0 entry is dropped while compiled pools
-// still name it.
+// receive an image; the dead flint-v1.0 entry is still catalogued (it was removed
+// 2026-12-10).
 func TestOwnerModelsCatalogued(t *testing.T) {
 	cases := []struct {
 		provider, id string
@@ -340,16 +339,16 @@ func TestOwnerModelsCatalogued(t *testing.T) {
 			t.Fatalf("%s image support = %v, want %v", c.id, SupportsImage(c.id), c.image)
 		}
 	}
-	// flint-v1.0:free answers 404 on OpenRouter (2026-12-09) but compiled
-	// pools still name it: it stays catalogued until the pools move.
-	if _, ok := Lookup("openrouter", "recursive/flint-v1.0:free"); !ok {
-		t.Fatal("flint-v1.0 dropped while a compiled pool names it")
+	// flint-v1.0:free answered 404 on OpenRouter from 2026-12-09 and was
+	// removed on 2026-12-10 (owner): neither catalogued nor in any pool.
+	if _, ok := Lookup("openrouter", "recursive/flint-v1.0:free"); ok {
+		t.Fatal("flint-v1.0 is catalogued again")
 	}
 }
 
 // Owner ruling 2026-12-09 ("add subq as well; accept account risk"): SubQ
 // Savant 1.4 Free on the OpenCode Go route, from the vendor's public Go models
-// list (GET, no key) that day. beam-free answers 410 and stays catalogued.
+// list (GET, no key) that day. beam-free answered 410 and was removed on 2026-12-10.
 func TestSubQSavantCataloguedOnOpenCodeGo(t *testing.T) {
 	info, ok := Lookup("opencode-go", "subq-savant-1.4-free")
 	if !ok {
@@ -358,8 +357,8 @@ func TestSubQSavantCataloguedOnOpenCodeGo(t *testing.T) {
 	if info.ContextWindowTokens != 4194304 || info.MaxOutputTokens != 4194304 || !SupportsImage(info.ID) {
 		t.Fatalf("subq = %+v", info)
 	}
-	if _, ok := Lookup("opencode-go", "beam-free"); !ok {
-		t.Fatal("beam-free dropped while a compiled pool names it")
+	if _, ok := Lookup("opencode-go", "beam-free"); ok {
+		t.Fatal("beam-free is catalogued again")
 	}
 	if _, ok := Lookup("opencode-go", "iceman-contributor-free"); !ok {
 		t.Fatal("iceman dropped")

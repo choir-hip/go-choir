@@ -717,3 +717,22 @@ func TestBodyCapsHealthReportsImageMedia(t *testing.T) {
 		}
 	}
 }
+
+// Wire compatibility across a deploy (2026-12-10, the pacer's removal): a guest
+// built before it still sends "no_shed" on the model route. The route decodes
+// without DisallowUnknownFields, so the old field is ignored, not refused with
+// "invalid request body".
+func TestModelRouteAcceptsAnOldGuestsNoShedField(t *testing.T) {
+	h := &Handler{bodyCaps: newBodyCaps(BodyCapsEnforce, defaultBodyLimits())}
+	body := `{"provider":"synthetic","model":"m","no_shed":true,"messages":[]}`
+	req := httptest.NewRequest(http.MethodPost, "/provider/v1/inference", strings.NewReader(body))
+	var got ProviderRequest
+	release, err := h.decodeBodyHeld(httptest.NewRecorder(), req, bodyRouteModel, "computer-old-guest", &got, false)
+	defer release()
+	if err != nil {
+		t.Fatalf("an old guest's no_shed was refused: %v", err)
+	}
+	if got.Provider != "synthetic" || got.Model != "m" {
+		t.Fatalf("decoded %+v", got)
+	}
+}

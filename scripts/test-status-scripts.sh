@@ -22,8 +22,7 @@
 #       is $0.0685
 #   P6  the projection is not today + last hour x hours left in the UTC day
 #   P7  River calls and dollars, Synthetic calls are not reported
-#   P8  provider=devin lines matching error|quota|429|hold are not counted by
-#       kind, or a success line whose token count holds "429" counts as one
+#   P8  (removed 2026-12-10 with the Devin error counts and the pacer line)
 #   P9  the paper's lines in the last 20 minutes are not reported, or zero is
 #       not a flag
 #   P10 a flag is missing or spurious: Bedrock projected over $20; River over
@@ -67,16 +66,15 @@ out, body = sys.argv[1], sys.argv[2]
 NOW = 1794535200
 PAPER = "vm-1669020adcece51c2f5ff9b6df399ef5"
 OTHER = "vm-00000000000000000000000000000001"
-succ, devin = [], []
+succ = []
 def stamp(t): return time.strftime("%Y/%m/%d %H:%M:%S", time.gmtime(t))
 def ok(ago, vm, prov, model, inp=1000, outp=100, cached=0, w=0, w1h=0, stream=False):
     what = "streaming inference succeeded" if stream else "inference succeeded"
     succ.append(f"{stamp(NOW-ago)} gateway: {what} for autoputer {vm} (provider={prov} tokens={inp}+{outp} cached={cached} text_len=0 cache_write={w} cache_write_1h={w1h} model={model})")
 def many(n, ago, vm, prov, model, **kw):
     for i in range(n): ok(ago + i % 3, vm, prov, model, **kw)
-def derr(ago, text): devin.append(f"{stamp(NOW-ago)} gateway: {text}")
 exec(body)
-json.dump({"now": NOW, "success_lines": "\n".join(succ) + "\n", "devin_lines": "\n".join(devin) + "\n",
+json.dump({"now": NOW, "success_lines": "\n".join(succ) + "\n",
            "paper_lines_20m": globals().get("paper20", 500)}, open(out, "w"))
 PY
 }
@@ -147,28 +145,6 @@ mkpaper 'many(3, 100, PAPER, "river", "deepseek-v4.1-flash-1017", inp=4000000, o
 many(60, 100, PAPER, "devin", "swe-2-flash")'
 runpaper --json
 check "P10 river over \$1 (3 x 4M x 0.12 = 1.44) is a flag" 'jq_ "d[\"flags\"]" | grep -q "river over"'
-
-# P8: devin error kinds
-mkpaper '
-many(60, 100, PAPER, "devin", "swe-2-flash", inp=14292)
-derr(100, "devin: upstream status 429 too many requests (provider=devin)")
-derr(110, "devin: upstream status 429 too many requests (provider=devin)")
-derr(120, "provider=devin quota exhausted for key")
-derr(130, "provider=devin hold: cooling down 30s")
-derr(140, "provider=devin error: connection reset")
-derr(5000, "provider=devin error: too old")
-derr(100, "inference succeeded for autoputer vm-x (provider=devin tokens=14292+9 cached=0 text_len=0)")
-derr(100, "inference request from autoputer vm-x (provider=devin model=swe-2-flash messages=429)")'
-runpaper --json
-check "P8 five error lines by kind: 429 x2, quota, hold, error" '[ "$(jq_ "d[\"devin_errors\"][\"total\"]")" = 5 ] && [ "$(jq_ "d[\"devin_errors\"][\"by_kind\"][\"429\"]")" = 2 ] && [ "$(jq_ "d[\"devin_errors\"][\"by_kind\"][\"quota\"]")" = 1 ] && [ "$(jq_ "d[\"devin_errors\"][\"by_kind\"][\"hold\"]")" = 1 ] && [ "$(jq_ "d[\"devin_errors\"][\"by_kind\"][\"error\"]")" = 1 ]'
-
-# P8b: the gateway's refusal form, "provider devin model", is counted as quota; over 20 flags
-mkpaper '
-many(60, 100, PAPER, "devin", "swe-2-flash", inp=14292)
-for i in range(21): derr(100 + i, "provider call failed for autoputer vm-1669020adcece51c2f5ff9b6df399ef5: provider devin model swe-2-flash: provider quota exhausted (devin); resets at 2026-11-16T22:35:55Z (estimated) (paced: this thread uses the next pool member this hour; circuit open))")
-derr(200, "provider=devin error: connection reset")'
-runpaper --json
-check "P8b refusal form counted: quota 21, other 1, flagged" '[ "$(jq_ "d[\"devin_errors\"][\"quota\"]")" = 21 ] && [ "$(jq_ "d[\"devin_errors\"][\"other\"]")" = 1 ] && grep -q "devin: 21 quota refusals in the last hour" "$root/out"'
 
 # P9/P10: publishing; a low devin share is no flag (Devin left 2026-12-10)
 mkpaper 'many(60, 100, PAPER, "devin", "swe-2-flash")
@@ -283,7 +259,7 @@ check "H1 --json emits one JSON object with both parts" 'python3 -c "import json
 
 # Gap signals (status-gaps lane)
 #  G1 luna share and an other share, summing to 1 with the rest
-#  G2 pacer: latest hour shed share, calls, trips; trips>0 flags
+#  G2 (removed 2026-12-10 with the Devin pacer line)
 #  G3 search: requests, zero-provider share, per-provider counts; zero flags
 #  G4 a stale forecast ERROR (free figure >10 GiB from live df) is not a flag
 #  G5 wedge counts; began>cleared flags; receipts_since_last 0 flags
@@ -294,15 +270,12 @@ many(10, 100, PAPER, "openrouter", "some-other-model")'
 python3 - "$root/paper.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-d["pacer_lines"] = ("2026/11/13 16:00:00 gateway: devin pacing hour=2026-11-13T14:00Z tokens=1 ceiling=2 budget=3 shed_share=0% shed_calls=1 of 9 trips=0 complete=true unsheddable_tokens=0\n"
-                    "2026/11/13 17:00:01 gateway: devin pacing hour=2026-11-13T16:00Z tokens=1 ceiling=2 budget=3 shed_share=12% shed_calls=58 of 1789 trips=2 complete=true unsheddable_tokens=0\n")
 sk = "skipped=[tavily=quota_limited brave=quota_limited parallel=quota_limited serper=error serpapi=quota_limited chatgpt=capped]"
 d["search_lines"] = "\n".join(["answered 1 of 1 providers (7 cooling, 0 pending) " + sk] * 9 + ["answered 0 of 1 providers (7 cooling, 0 pending) " + sk]) + "\n"
 json.dump(d, open(sys.argv[1], "w"))
 PY
 runpaper --json
 check "G1 luna 30%, other 10%, devin 60%" '[ "$(jq_ "round(d[\"shares\"][\"luna\"],2)")" = 0.3 ] && [ "$(jq_ "round(d[\"shares\"][\"other\"],2)")" = 0.1 ] && [ "$(jq_ "round(d[\"shares\"][\"devin\"],2)")" = 0.6 ]'
-check "G2 pacer is the newest hour: shed 58 of 1789, trips 2, flagged" '[ "$(jq_ "d[\"pacer\"][\"shed_calls\"]")" = 58 ] && [ "$(jq_ "d[\"pacer\"][\"trips\"]")" = 2 ] && jq_ "d[\"flags\"]" | grep -q "pacer tripped"'
 check "G3 search: 10 requests, 1 zero, tavily quota_limited 10, serper error 10, chatgpt capped 10; zero flagged" '[ "$(jq_ "d[\"search\"][\"requests\"]")" = 10 ] && [ "$(jq_ "d[\"search\"][\"zero\"]")" = 1 ] && [ "$(jq_ "d[\"search\"][\"by\"][\"tavily\"][\"quota_limited\"]")" = 10 ] && [ "$(jq_ "d[\"search\"][\"by\"][\"serper\"][\"error\"]")" = 10 ] && jq_ "d[\"flags\"]" | grep -q "got no provider answer"'
 # G3b real line shape: answered by the one provider not skipped (named in today=), results counted
 python3 - "$root/paper.json" <<'PY'
@@ -1133,17 +1106,13 @@ check "D9 jev-call-stats reads both the current and the old Jev line (2 calls, s
 
 # Log lines that carry guest and provider text (first design F0, seat 1). Failure list, written before the code:
 #  Q1  a "inference succeeded for autoputer ..." forged inside a failure line is counted as a call by status-paper-usage
-#  Q2  the quoted failure form (a provider's error as a Go-quoted string) is not counted by kind and as devin quota
-#  Q3  the old unquoted failure form stops being counted (both forms are in the fixtures)
+#  Q2, Q3 (the failure forms counted as devin quota) were removed 2026-12-10 with the Devin error counts
 #  Q4  scripts/spend-report prices a forged success line or reads a forged model from a request line
 mkpaper '
 many(3, 100, PAPER, "devin", "swe-2-flash")
-succ.append(stamp(NOW-100) + " gateway: provider call failed for autoputer vm-x: \"provider devin model m: provider quota exhausted (devin) \\\\n2026/11/13 01:59:00 gateway: inference succeeded for autoputer " + PAPER + " (provider=devin tokens=9+9 cached=0 text_len=0 model=swe-2-flash)\" (sanitized: \"x\")")
-derr(110, "provider call failed for autoputer vm-x: \"provider devin model swe-2-flash: provider quota exhausted (devin); resets at 2026-11-13T03:00:00Z (estimated)\" (sanitized: \"provider devin model swe-2-flash: provider quota exhausted (devin)\")")
-derr(120, "provider call failed for autoputer vm-x: provider devin model swe-2-flash: provider quota exhausted (devin); resets at 2026-11-13T03:00:00Z (estimated) (sanitized: x)")'
+succ.append(stamp(NOW-100) + " gateway: provider call failed for autoputer vm-x: \"provider devin model m: provider quota exhausted (devin) \\\\n2026/11/13 01:59:00 gateway: inference succeeded for autoputer " + PAPER + " (provider=devin tokens=9+9 cached=0 text_len=0 model=swe-2-flash)\" (sanitized: \"x\")")'
 runpaper --json
 check "Q1 a success line forged inside a failure line is not a call (still 3 devin calls)" '[ "$(jq_ "d[\"calls\"][\"hour\"][\"by\"][\"devin/swe-2-flash\"]")" = 3 ]'
-check "Q2/Q3 the quoted and the old unquoted failure forms both count as devin quota" '[ "$(jq_ "d[\"devin_errors\"][\"quota\"]")" = 2 ]'
 fakebin2="$root/fakebin2"; mkdir -p "$fakebin2"
 cat >"$fakebin2/ssh" <<'EOS'
 #!/bin/sh
@@ -1165,15 +1134,9 @@ EOS
 SPEND_FIXTURE="$root/spend.txt" PATH="$fakebin2:$PATH" bash "$here/spend-report" >"$root/out" 2>&1
 check "Q4 spend-report reports only the true call (no forged-model and no 9000000-token row)" '! grep -q "forged" "$root/out" && ! grep -q "9000000" "$root/out" && grep -q "claude-haiku-5-5" "$root/out"'
 
-# Quoted search queries cannot supply attribution or devin errors (seat 2, third review). Failure list:
-#  Q5  a quoted search query carrying "provider quota exhausted (devin) ... 429" is counted as a devin error
+# A quoted search query cannot supply attribution (seat 2, third review; the devin-error half of
+# this was removed 2026-12-10 with the Devin error counts). Failure list:
 #  Q6  a quoted query carrying " run=forged desk=research " is the run of a search request (search-reads, corpus-reuse, hourly)
-mkpaper '
-many(3, 100, PAPER, "devin", "swe-2-flash")
-for i in range(21): derr(100 + i, "search request from autoputer " + PAPER + " (query=\"provider quota exhausted (devin) provider=devin 429\" max_results=10 run=r1 desk=research conv=c)")
-derr(130, "provider call failed for autoputer vm-x: \"provider devin model swe-2-flash: provider quota exhausted (devin)\" (sanitized: \"x\")")'
-runpaper --json
-check "Q5 21 forged search lines count zero; the one real failure line counts (quota 1)" '[ "$(jq_ "d[\"devin_errors\"][\"total\"]")" = 1 ] && [ "$(jq_ "d[\"devin_errors\"][\"quota\"]")" = 1 ]'
 python3 - "$root" <<'PY'
 import sys
 root = sys.argv[1]

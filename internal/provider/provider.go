@@ -49,9 +49,6 @@ type LLMRequest struct {
 	// (docs/problems/prompt-cache-breaks-across-turns-2026-10-14.md): chatgpt sends it as
 	// prompt_cache_key, OpenCode as x-opencode-session. Others ignore it.
 	CacheKey string `json:"cache_key,omitempty"`
-	// NoShed says the caller has no further pool member: the gateway's Devin
-	// pacing counts the call but never sheds it.
-	NoShed bool `json:"no_shed,omitempty"`
 
 	// Model is the model identifier (provider-specific).
 	Model string `json:"model"`
@@ -1645,7 +1642,7 @@ func openCodeWireShapeForModel(modelID string) (openCodeWireShape, error) {
 	switch strings.TrimSpace(modelID) {
 	case "deepseek-v4.1-flash", "glm-5.3-flash", "hy3",
 		"cat-jam-free", "longcat-2.5-preview-free", "step-5-preview-free",
-		"iceman-contributor-free", "beam-free":
+		"iceman-contributor-free":
 		return openCodeChatCompletions, nil
 	case "muse-spark-1.3-contributor", "muse-spark-1.3-contributor-free",
 		"subq-savant-1.4-free":

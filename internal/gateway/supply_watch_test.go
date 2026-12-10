@@ -266,8 +266,8 @@ func TestSupplyCatalogNamesPoolsAsInformation(t *testing.T) {
 	if !has("opencode-go/iceman-contributor-free", "default:lead") {
 		t.Errorf("iceman: %v", cat["opencode-go/iceman-contributor-free"])
 	}
-	if !has("opencode-go/beam-free", "default:fallback") {
-		t.Errorf("beam: %v", cat["opencode-go/beam-free"])
+	if !has("openrouter/nvidia/nemotron-3.5-super-vl:free", "default:fallback") {
+		t.Errorf("nemotron: %v", cat["openrouter/nvidia/nemotron-3.5-super-vl:free"])
 	}
 	// Devin left the catalogue on 2026-12-10 (owner): the watch names no
 	// Devin model, so a stray call under that name is an uncatalogued name.
@@ -820,21 +820,21 @@ func TestSupplyWatchFirstSuccessAfterStartWritesOneUp(t *testing.T) {
 		t.Fatalf("a second success wrote a line: %v", lines)
 	}
 	// a success for a model never refused: also one, once (bounded by the catalogue)
-	w.observe("opencode-go", "beam-free", context.Background(), nil)
-	w.observe("opencode-go", "beam-free", context.Background(), nil)
+	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), nil)
+	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), nil)
 	if len(lines) != 2 {
 		t.Fatalf("the first success of another model: %v", lines)
 	}
 	// a reported sequence's own UP keeps its real start and is not doubled
 	for i := 0; i < 20; i++ {
 		c.t = c.t.Add(time.Minute)
-		w.observe("openrouter", "recursive/flint-v1.0:free", context.Background(), quota403)
+		w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), quota403)
 	}
-	w.observe("openrouter", "recursive/flint-v1.0:free", context.Background(), nil)
-	w.observe("openrouter", "recursive/flint-v1.0:free", context.Background(), nil)
+	w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), nil)
+	w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), nil)
 	ups := 0
 	for _, l := range lines {
-		if strings.Contains(l, "model=recursive/flint-v1.0:free") && strings.Contains(l, "SUPPLY-MODEL-UP") {
+		if strings.Contains(l, "model=nvidia/nemotron-3.5-super-vl:free") && strings.Contains(l, "SUPPLY-MODEL-UP") {
 			ups++
 			if strings.Contains(l, "down_since=-") {
 				t.Fatalf("a reported sequence's UP lost its start: %s", l)
@@ -895,11 +895,8 @@ func TestSpendLineListsEveryCappedProviderEvenAtZero(t *testing.T) {
 
 // Round six (review of the whole tree, finding 1 and 4, 2).
 //
-//  H1 the gateway's own Devin pacing answer (QuotaExhaustedError{Shed:true}, built
-//     before any vendor call) is counted as the model refusing: a shed answer for 16
-//     minutes writes SUPPLY-MODEL-DOWN, and the sweep mails "model down" for pacing.
-//  H2 a shed answer counts as a success (it must end nothing and open nothing), or
-//     extends or clears a REAL refusal sequence.
+//  H1, H2 (the Devin pacing shed answer counted as a refusal or a success) were
+//     removed with the pacer, 2026-12-10; there is no such answer now.
 //  H3 the paid budget's refusal (an answer the gateway makes without asking the vendor)
 //     reaches the watch: it sits OUTSIDE the breaker (paidSpendProvider wraps the
 //     breakers), so a capped provider's own refusal never counts; held by a test.
@@ -907,66 +904,6 @@ func TestSpendLineListsEveryCappedProviderEvenAtZero(t *testing.T) {
 //     open answer; only the breaker's typed error does.
 //  H5 a model's lines reach the journal in another order than the decisions: a success
 //     that decides after a refusal's DOWN line logs its UP line first.
-
-func TestSupplyWatchPacingShedIsNeitherARefusalNorASuccess(t *testing.T) {
-	clock := &fakeClock{now: pacerT0.Add(5 * time.Minute)}
-	var lines []string
-	// Devin is no longer in the real catalogue (owner 2026-12-10), so a fake
-	// one names the model this test drives; with the real catalogue the watch
-	// half would assert nothing about a catalogued model.
-	w := newSupplyWatch(map[string][]string{"devin/swe-2-flash": {"default:lead"}}, clock.Now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
-	stub := &devinStub{input: 100_000}
-	cbp := NewCircuitBreakingProvider(stub, health.BreakerConfig{FailureThreshold: 5, OpenTimeout: 30 * time.Second, Now: clock.Now})
-	cbp.supply = w
-	// Past the reserve line: every sheddable call is answered by the gateway.
-	cbp.pacer.record(int(devinCeilingStart), true)
-	shed := 0
-	for i := 0; i < 18; i++ {
-		_, err := cbp.Call(context.Background(), provider.LLMRequest{Model: "swe-2-flash", CacheKey: fmt.Sprintf("thread-%03d", i)})
-		if q, ok := provider.AsQuotaExhausted(err); ok && q.Shed {
-			shed++
-		}
-		clock.Advance(time.Minute)
-	}
-	if shed != 18 {
-		t.Fatalf("shed %d of 18 calls; the test needs the pacer to answer them all", shed)
-	}
-	if stub.calls != 0 {
-		t.Fatalf("the vendor was called %d times; a shed answer is the gateway's own", stub.calls)
-	}
-	for _, l := range lines {
-		if strings.Contains(l, "SUPPLY-") {
-			t.Errorf("the gateway's own pacing wrote a supply line: %s", l)
-		}
-	}
-	if st := w.state["devin/swe-2-flash"]; st != nil {
-		t.Errorf("a shed answer opened a sequence: %+v", st)
-	}
-	if w.upDone["devin/swe-2-flash"] {
-		t.Errorf("a shed answer was counted as the model's first success")
-	}
-}
-
-func TestSupplyWatchShedDoesNotTouchARealSequence(t *testing.T) {
-	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
-	w, lines := newTestWatch(c)
-	shed := &provider.QuotaExhaustedError{Provider: "devin", Model: "swe-2-flash", Shed: true, RetryAt: c.t.Add(time.Minute), RetryAtEstimated: true}
-	w.observe("devin", "swe-2-flash", context.Background(), quota403) // a real refusal at 01:00
-	c.t = c.t.Add(16 * time.Minute)
-	w.observe("devin", "swe-2-flash", context.Background(), shed) // 01:16, pacing: not a refusal, so no line
-	if len(*lines) != 0 {
-		t.Fatalf("a shed answer 16 minutes into a sequence wrote a line: %v", *lines)
-	}
-	w.observe("devin", "swe-2-flash", context.Background(), quota403) // the next real refusal: the sequence is intact
-	if len(*lines) != 1 || !strings.Contains((*lines)[0], "SUPPLY-MODEL-DOWN") || !strings.Contains((*lines)[0], "refusals=2") {
-		t.Fatalf("a shed answer in the middle changed the sequence: %v", *lines)
-	}
-	c.t = c.t.Add(time.Minute)
-	w.observe("devin", "swe-2-flash", context.Background(), shed)
-	if len(*lines) != 1 {
-		t.Fatalf("a shed answer after a DOWN line was counted as a success or a refusal: %v", *lines)
-	}
-}
 
 func TestSupplyWatchPaidBudgetRefusalNeverReachesTheWatch(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
