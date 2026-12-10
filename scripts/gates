@@ -451,6 +451,12 @@ run python3 -I scripts/test-home-role-eval.py
 gate_tag nix
 gate_tag serial
 run python3 -I scripts/test-site-tools-eval.py
+# the hardware profile (nix/choir-site-profile.nix): Node B's knobs equal its old literals and come
+# from its hardware lines; a site with no hardware is unchanged; stand-in Node C (4c/8t, 32 GiB,
+# 2x4 TB HDD) and Node D (32 cores, 512 GiB, NVMe) evaluate from their hardware lines alone; needs nix
+gate_tag nix
+gate_tag serial
+run python3 -I scripts/test-site-profile-eval.py
 # nothing the guest content digest leaves out (service VM definitions, the host-only site
 # modules, node-b's own files) is read by a guest closure: the guest drvPaths hold with every
 # excluded file poisoned, and the test fails when a guest-imported path is excluded; needs nix

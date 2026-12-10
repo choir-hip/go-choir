@@ -41,6 +41,16 @@ let
   # setup: optional ("-") then. With an image the entry stays as it always
   # was (Node B's unit is byte-identical).
   guestLinkOptional = lib.optionalString (guestImage == null) "-";
+
+  # vmctl's lines from the hardware profile (empty when none is stated, and on
+  # an NVMe or SSD home: Node B's unit is byte-identical).
+  profile = config.choirHostProfile.derived;
+  profileEnv = lib.optionals (profile != null) (
+    lib.optional (profile.guestWriteMiBps != null) "VMCTL_JAILER_IO_WRITE_MIBPS=${toString profile.guestWriteMiBps}"
+    ++ lib.optionals (!cfg.isHome) [
+      "VMCTL_PRESSURE_MIN_MEMORY_AVAILABLE_MIB=${toString profile.pressure.minMemoryAvailableMiB}"
+      "VMCTL_PRESSURE_MIN_STATE_DIR_AVAILABLE_MIB=${toString profile.pressure.minStateDirAvailableMiB}"
+    ]);
   siteSecretsUnit = lib.optionals (!cfg.isHome) [ "go-choir-site-secrets.service" "go-choir-site-key.service" ];
   siteCredential = lib.optional (!cfg.isHome) "choir-internal-token:/var/lib/go-choir/secrets/internal-service-token";
   siteHidden = lib.optionals (!cfg.isHome) [ "/var/lib/go-choir/secrets" "/var/lib/go-choir/site" ];
@@ -199,7 +209,9 @@ in
 {
   # The S3 repository check: the same restic, wrapper and unit on every host that
   # imports this file, which both servers do (station B1); and PostgreSQL's standby and WAL archive (station P1).
-  imports = [ ./choir-site-tools.nix ./choir-site-s3-backup.nix ./choir-site-pg-replication.nix ];
+  # and the hardware profile: what the server is made of, and the build, admission and disk knobs
+  # computed from it (nix/choir-site-profile.nix).
+  imports = [ ./choir-site-tools.nix ./choir-site-s3-backup.nix ./choir-site-pg-replication.nix ./choir-site-profile.nix ];
 
   options.choirSite = {
     isHome = lib.mkOption {
@@ -682,6 +694,11 @@ in
       # its ceiling from a default path at every request and needs no variable.
       ++ lib.optional cfg.isHome "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
       ++ lib.optional (cfg.siteId != null) "VMCTL_SITE_ID=${cfg.siteId}"
+      # What follows from the hardware (nix/choir-site-profile.nix): the write
+      # bound on a spinning disk, and on a site the admission floors (home
+      # renders its own from choirHome.pressure, which node-b.nix takes from the
+      # same derivation). Before the tail, so a host's own line still wins.
+      ++ profileEnv
       ++ cfg.vmctl.environmentTail;
     };
   };

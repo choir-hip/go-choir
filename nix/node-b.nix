@@ -338,7 +338,8 @@ in
   # flow, so a guest with many flows took the most. cake shares it per host
   # first, and with nat it sees each guest's own address behind the
   # masquerade: out by source (dual-srchost), in through ifb4eno1 by
-  # destination (dual-dsthost, ingress). 900 Mbit keeps the queue in cake,
+  # destination (dual-dsthost, ingress). 900 Mbit (nine tenths of the uplink,
+  # choirHostProfile's derived uplink.shapeMbps) keeps the queue in cake,
   # not the NIC. No guest is capped: a guest alone gets all of it. Trial
   # 2026-11-01 21:50Z (each side under a timed revert): the site answered
   # 0.19 s, ssh held. Rollback: stop the unit (ExecStop removes both).
@@ -360,10 +361,10 @@ in
       set -eu
       modprobe sch_cake
       modprobe ifb numifbs=0
-      tc qdisc replace dev eno1 root cake bandwidth 900mbit besteffort dual-srchost nat
+      tc qdisc replace dev eno1 root cake bandwidth ${toString config.choirHostProfile.derived.uplink.shapeMbps}mbit besteffort dual-srchost nat
       ip link show ifb4eno1 >/dev/null 2>&1 || ip link add ifb4eno1 type ifb
       ip link set ifb4eno1 up
-      tc qdisc replace dev ifb4eno1 root cake bandwidth 900mbit besteffort dual-dsthost nat ingress
+      tc qdisc replace dev ifb4eno1 root cake bandwidth ${toString config.choirHostProfile.derived.uplink.shapeMbps}mbit besteffort dual-dsthost nat ingress
       tc qdisc del dev eno1 ingress 2>/dev/null || true
       tc qdisc add dev eno1 handle ffff: ingress
       tc filter add dev eno1 parent ffff: matchall action mirred egress redirect dev ifb4eno1
@@ -752,10 +753,8 @@ in
       interactiveCpuCount = 4;
       interactiveMemMib = 8192;
     };
-    pressure = {
-      minMemoryAvailableMiB = 4096;
-      minStateDirAvailableMiB = 32768;
-    };
+    # From the hardware (choirHostProfile below): 4096 and 32768 on this host.
+    pressure = config.choirHostProfile.derived.pressure;
     gatewayMemoryGiB = 8;
   };
 
@@ -892,10 +891,9 @@ in
     # floor back to 90 GiB on its own at the next deploy.
     min-free = 25769803776;
     max-free = 42949672960;
-    # CI builds run on the production host beside guests: two derivations at
-    # a time, six cores each, inside the bounded nix-daemon slice below.
-    max-jobs = 2;
-    cores = 6;
+    # CI builds run on the production host beside guests: max-jobs and cores
+    # come from the hardware (choirHostProfile below; two derivations at a
+    # time, six cores each, on this host), inside the bounded nix-daemon slice.
     # Remote builders fetch their inputs from cache.nixos.org themselves
     # instead of receiving them over SSH from this host.
     builders-use-substitutes = true;
@@ -938,12 +936,19 @@ in
 
   # Host memory budget (docs/problems/node-b-memory-overcommitted-swap-
   # 2026-10-09.md, owner direction: swapping is service degradation). Builds
-  # are throttled at 6G, killed at 7G, never swap, and die first under OOM.
-  systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "6G";
-    MemoryMax = "7G";
-    MemorySwapMax = "0";
-    OOMScoreAdjust = lib.mkForce 1000;
+  # are throttled at 6G, killed at 7G, never swap, and die first under OOM:
+  # nix-daemon's bounds come from the hardware (nix/choir-site-profile.nix).
+  #
+  # This server's hardware (OVH SYS-1: Xeon E-2236, 6 cores / 12 threads,
+  # 32 GB, two NVMe in an md mirror under btrfs, 476 GiB; nix/hardware.nix and
+  # nix/disks.nix). Every host knob that depends on hardware is derived from
+  # these lines, never written for this host by name.
+  choirHostProfile.hardware = {
+    system = "x86_64-linux";
+    cpu = { cores = 6; threads = 12; };
+    memoryMiB = 32768;
+    storage = { tier = "nvme"; usableGiB = 476; };
+    bandwidthMbps = 1000;
   };
   boot.kernel.sysctl."vm.swappiness" = 1;
 
