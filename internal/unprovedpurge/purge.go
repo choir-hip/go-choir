@@ -136,7 +136,7 @@ var (
 			"co_super_slots", "media_progress", "media_recents", "user_preferences", "desktop_workspaces", "desktop_sessions", "desktop_app_instances",
 			"desktop_window_placements", "texture_revisions", "texture_source_entities", "texture_source_refs", "texture_document_aliases",
 			"texture_agent_mutations", "agent_evidence", "og_objects", "platform_texture_documents", "platform_texture_revisions",
-			"proj_capture_resolution", "proj_capture_index", "proj_capture_terms", "vec_captures", "search_leads"} {
+			"proj_capture_resolution", "proj_capture_index", "proj_capture_terms", "vec_captures", "search_leads", "host_build_starts"} {
 			out = append(out, Key{Table: c, Column: "owner_id", By: "id", Proof: true})
 		}
 		out = append(out,
