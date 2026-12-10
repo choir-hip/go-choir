@@ -1,0 +1,15 @@
+diff --git a/host/painted/src/canvas/reader.rs b/host/painted/src/canvas/reader.rs
+index be39b1283..6df332a56 100644
+--- a/host/painted/src/canvas/reader.rs
++++ b/host/painted/src/canvas/reader.rs
+@@ -65,7 +65,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
+         // apply pointer and device together in one preferences update.
+         let (configured, fine_pointer) = device::configured();
+         match configured {
+-            Some(d) => self.configure(&d, fine_pointer),
++            Some(d) => {
++                self.configure(&d, fine_pointer);
++            }
+             None => {
+                 self.set_fine_pointer(fine_pointer);
+             }

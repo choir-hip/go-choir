@@ -7,9 +7,17 @@ one that does not apply stops the script, so a pin move cannot silently lose it)
 0002 and 0003 keep their names.
 
 **2026-12-10, pin `8552d20f9` to `0aaf1c792` (2,494 upstream commits):** 0001 dropped (upstream hides Markdown syntax on Apple now, below);
-0002 re-made (its anchors in `scripts/agent-android.mjs` and `host/android/app/build.gradle.kts` moved); 0003 unchanged. Checked on a clean
-checkout of `0aaf1c792`: `git apply --check` then `git apply` of 0002 and then 0003, in order, pass, and `git apply --check -R` of each
-afterwards passes (what `check-exact-pin.sh` runs). Not compiled or run: the first build at this pin is the lead's.
+0002 re-made (its anchors in `scripts/agent-android.mjs` and `host/android/app/build.gradle.kts` moved); 0003 unchanged; 0004 added after the
+first Android build hit a type mismatch in upstream `host/painted/src/canvas/reader.rs:68`. Checked on `qa-mac` at `0aaf1c792`: `0002`, `0003`
+and `0004` apply cleanly, `contract build app.contract --errors-only` passes, iOS `lab-one` builds and runs on `autoradio-slim`, and Android
+`lab-one` builds the release APK cleanly.
+
+## 0004 (added 2026-12-10): match arm unit type in Android `host/painted/src/canvas/reader.rs`
+
+Upstream `0aaf1c792` calls `self.configure(&d, fine_pointer)` (returns `bool`) in one arm of `match configured` in `CanvasHost::adopt`
+(`host/painted/src/canvas/reader.rs:68`) and `{ self.set_fine_pointer(fine_pointer); }` (returns `()`) in the `None` arm, failing
+`aarch64-linux-android` compilation of `exact-painted` with `E0308`. Wrapping the `Some(d)` call in `{ ...; }` discards the unused `bool`
+just like the `None` arm. Drop this patch on the next pin bump once upstream fixes `reader.rs`.
 
 ## 0001 (dropped 2026-12-10): the Markdown editor hid all syntax on iOS
 
