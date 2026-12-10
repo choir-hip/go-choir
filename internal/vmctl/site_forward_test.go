@@ -215,6 +215,38 @@ func TestAForwardReachesTheGuestWithTheSignedIdentity(t *testing.T) {
 	}
 }
 
+// Owner ruling R13: home's owner acts on a computer (package publish, verifier
+// repin, self-development reads) reach the guest's /api/computers/<id>/ routes,
+// which answer only a request bound to that computer by X-Authenticated-Computer
+// (agentcore handleSelfDevelopmentRoute). The binding passes the forward only as
+// the computer the forward is signed for; any other value, or none, reaches the
+// guest as none.
+func TestTheComputerBindingPassesOnlyAsTheSignedComputer(t *testing.T) {
+	for _, tc := range []struct{ sent, want string }{
+		{"c1", "c1"},
+		{"c-evil", ""},
+		{"", ""},
+		{"c1x", ""},
+	} {
+		f := newForwardFixture(t)
+		f.start(3)
+		resp, _ := f.forward(f.fwdPriv, "node-a", "c1", 3, "GET", "/api/computers/c1/packages/x", "", "", time.Now(), func(r *http.Request) {
+			if tc.sent != "" {
+				r.Header.Set("X-Authenticated-Computer", tc.sent)
+			}
+		})
+		if resp.StatusCode != http.StatusTeapot {
+			t.Fatalf("sent %q: answer %d", tc.sent, resp.StatusCode)
+		}
+		f.seenMu.Lock()
+		got := f.seen[0].Get("X-Authenticated-Computer")
+		f.seenMu.Unlock()
+		if got != tc.want {
+			t.Errorf("sent %q: the guest saw X-Authenticated-Computer %q, want %q", tc.sent, got, tc.want)
+		}
+	}
+}
+
 func TestAForwardedStreamIsNotCutByTheServersWriteTimeout(t *testing.T) {
 	f := newForwardFixture(t)
 	f.start(3)
