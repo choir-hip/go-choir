@@ -6,7 +6,11 @@ kind: landing
 p: 0.75
 settle_by: 2026-12-12T00:00Z
 evidence_source: the GitHub Actions run for the lane's head once pushed as lane/<name>, every job .github/ci-required-jobs names for the change; read only
-status: open
+status: settled
+settled: 2026-12-10T22:01Z
+outcome: true
+evidence: GitHub Actions run 48497029164 on lane/heterogeneous-host-profiles (573f306f8) finished success on first attempt with Nix Evaluation Gates, Landing Gates, Vocabulary Gates, Boot Prune Unit Ordering, Docs Truth Check, and Heresy Detector all green; landed on origin/main at 573f306f8.
+brier: 0.0625
 ---
 The lane carries nix/choir-site-profile.nix, Node B's hardware statement in
 nix/node-b.nix and scripts/test-site-profile-eval.py (commits 5611e87e6 and
