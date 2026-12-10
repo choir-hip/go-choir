@@ -263,11 +263,18 @@ func TestSupplyCatalogNamesPoolsAsInformation(t *testing.T) {
 		}
 		return false
 	}
-	if !has("devin/swe-2-flash", "default:lead") {
-		t.Errorf("devin/swe-2-flash: %v", cat["devin/swe-2-flash"])
-	}
-	if !has("opencode-go/iceman-contributor-free", "default:fallback") {
+	if !has("opencode-go/iceman-contributor-free", "default:lead") {
 		t.Errorf("iceman: %v", cat["opencode-go/iceman-contributor-free"])
+	}
+	if !has("opencode-go/beam-free", "default:fallback") {
+		t.Errorf("beam: %v", cat["opencode-go/beam-free"])
+	}
+	// Devin left the catalogue on 2026-12-10 (owner): the watch names no
+	// Devin model, so a stray call under that name is an uncatalogued name.
+	for k := range cat {
+		if strings.HasPrefix(k, "devin/") {
+			t.Errorf("a retired provider is watched: %s", k)
+		}
 	}
 	if _, ok := cat["devin/not-a-model"]; ok {
 		t.Errorf("an invented name is catalogued")
@@ -361,18 +368,18 @@ func TestSupplyWatchCountsAHardFailureBreakersOwnAnswer(t *testing.T) {
 func TestSupplyWatchWritesATripLineFromTheQuotaHardAndOrdinaryArms(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
 	cases := map[string]error{
-		"quota": quota403,
-		"soft":  errors.New("devin: status 503 unavailable"),
+		"quota": &provider.QuotaExhaustedError{Provider: "opencode-go", Model: "iceman-contributor-free", Status: "403 permission_denied"},
+		"soft":  errors.New("opencode-go: status 503 unavailable"),
 	}
 	for name, e := range cases {
 		var lines []string
 		w := newSupplyWatch(supplyCatalogFromCatalog(), c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
-		cbp := NewCircuitBreakingProvider(&scriptedProvider{name: "devin", err: e}, health.BreakerConfig{Now: c.now, FailureThreshold: 1, OpenTimeout: time.Minute})
+		cbp := NewCircuitBreakingProvider(&scriptedProvider{name: "opencode-go", err: e}, health.BreakerConfig{Now: c.now, FailureThreshold: 1, OpenTimeout: time.Minute})
 		cbp.supply = w
-		_, _ = cbp.Call(context.Background(), provider.LLMRequest{Model: "swe-2-flash"})
+		_, _ = cbp.Call(context.Background(), provider.LLMRequest{Model: "iceman-contributor-free"})
 		found := false
 		for _, l := range lines {
-			if l == "gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=1" {
+			if l == "gateway: SUPPLY-BREAKER-TRIP provider=opencode-go model=iceman-contributor-free trip=1" {
 				found = true
 			}
 		}
@@ -436,7 +443,11 @@ func supplyGoldenLines(t *testing.T) []string {
 	t.Helper()
 	c := &watchClock{t: time.Date(2026, 12, 8, 5, 26, 45, 0, time.UTC)}
 	var out []string
-	w := newSupplyWatch(supplyCatalogFromCatalog(), c.now, func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) })
+	// The golden file records the lines' FORMAT. It keeps the 2026-12-08
+	// incident's names, which the shell suite reads, so the catalogue handed
+	// to the watch is written out here: Devin is no longer in the real one
+	// (owner 2026-12-10), and the format does not depend on which models are.
+	w := newSupplyWatch(map[string][]string{"devin/swe-2-flash": {"default:lead"}}, c.now, func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) })
 	w.observe("devin", "swe-2-flash", context.Background(), nil) // the first success after the start: an UP with down_since=-
 	for i := 0; i < 16; i++ {
 		c.t = c.t.Add(time.Minute)
@@ -797,14 +808,14 @@ func TestSupplyWatchFirstSuccessAfterStartWritesOneUp(t *testing.T) {
 	var lines []string
 	w := newSupplyWatch(supplyCatalogFromCatalog(), c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
 	// restart, one refusal, a success before a second refusal: nothing was reported
-	w.observe("devin", "swe-2-flash", context.Background(), quota403)
+	w.observe("opencode-go", "iceman-contributor-free", context.Background(), quota403)
 	c.t = c.t.Add(time.Minute)
-	w.observe("devin", "swe-2-flash", context.Background(), nil)
-	want := "gateway: SUPPLY-MODEL-UP provider=devin model=swe-2-flash down_since=- refusals=0"
+	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
+	want := "gateway: SUPPLY-MODEL-UP provider=opencode-go model=iceman-contributor-free down_since=- refusals=0"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("want exactly %q, got %v", want, lines)
 	}
-	w.observe("devin", "swe-2-flash", context.Background(), nil)
+	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
 	if len(lines) != 1 {
 		t.Fatalf("a second success wrote a line: %v", lines)
 	}
@@ -817,13 +828,13 @@ func TestSupplyWatchFirstSuccessAfterStartWritesOneUp(t *testing.T) {
 	// a reported sequence's own UP keeps its real start and is not doubled
 	for i := 0; i < 20; i++ {
 		c.t = c.t.Add(time.Minute)
-		w.observe("opencode-go", "iceman-contributor-free", context.Background(), quota403)
+		w.observe("openrouter", "recursive/flint-v1.0:free", context.Background(), quota403)
 	}
-	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
-	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
+	w.observe("openrouter", "recursive/flint-v1.0:free", context.Background(), nil)
+	w.observe("openrouter", "recursive/flint-v1.0:free", context.Background(), nil)
 	ups := 0
 	for _, l := range lines {
-		if strings.Contains(l, "model=iceman-contributor-free") && strings.Contains(l, "SUPPLY-MODEL-UP") {
+		if strings.Contains(l, "model=recursive/flint-v1.0:free") && strings.Contains(l, "SUPPLY-MODEL-UP") {
 			ups++
 			if strings.Contains(l, "down_since=-") {
 				t.Fatalf("a reported sequence's UP lost its start: %s", l)

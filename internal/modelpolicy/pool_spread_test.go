@@ -47,20 +47,20 @@ func TestDefaultPoolTailSpreadsHaikuSyntheticRiver(t *testing.T) {
 	for i := 0; i < n; i++ {
 		first, rest, _ := Assign(spec, fmt.Sprintf("trajectory-%d", i))
 		c := chain(first, rest)
-		if len(c) != 9 {
+		if len(c) != 8 {
 			t.Fatalf("chain = %v", c)
 		}
-		// Devin leads; the four free members and luna keep their place; the
+		// Iceman leads; the other free members and luna keep their place; the
 		// last three are the tail in some rotation, each reachable.
-		want := []string{memDevin, memIceman, "opencode-go/beam-free", "openrouter/recursive/flint-v1.0:free", "openrouter/nvidia/nemotron-3.5-super-vl:free", memLuna}
-		if strings.Join(c[:6], ",") != strings.Join(want, ",") {
+		want := []string{memIceman, memBeam, "openrouter/recursive/flint-v1.0:free", "openrouter/nvidia/nemotron-3.5-super-vl:free", memLuna}
+		if strings.Join(c[:5], ",") != strings.Join(want, ",") {
 			t.Fatalf("head of chain moved: %v", c)
 		}
-		tail := map[string]bool{c[6]: true, c[7]: true, c[8]: true}
+		tail := map[string]bool{c[5]: true, c[6]: true, c[7]: true}
 		if !tail[memHaiku] || !tail[memSynthetic] || !tail[memRiver] {
 			t.Fatalf("tail lost a member: %v", c)
 		}
-		firstOfTail[c[6]]++
+		firstOfTail[c[5]]++
 	}
 	for member, want := range map[string]int{memHaiku: n * 8 / 10, memSynthetic: n / 10, memRiver: n / 10} {
 		if got := firstOfTail[member]; got < want*8/10 || got > want*12/10 {
@@ -99,7 +99,7 @@ func TestSpreadOnlyAppliesToPoolsThatOptIn(t *testing.T) {
 			t.Fatalf("selfdev order changed: %v", c)
 		}
 	}
-	policy := parseOK(t, "[pools.mine]\nmembers = [{ model = \""+memDevin+"\" }, { model = \""+memHaiku+"\", fallback_only = true }, { model = \""+memSynthetic+"\", fallback_only = true }, { model = \""+memRiver+"\", fallback_only = true }]\n\n"+rolesAndDefaults())
+	policy := parseOK(t, "[pools.mine]\nmembers = [{ model = \""+memBeam+"\" }, { model = \""+memHaiku+"\", fallback_only = true }, { model = \""+memSynthetic+"\", fallback_only = true }, { model = \""+memRiver+"\", fallback_only = true }]\n\n"+rolesAndDefaults())
 	for i := 0; i < 100; i++ {
 		first, rest, _ := policy.Assign(provideriface.LLMSelection{Model: "pool:mine"}, fmt.Sprintf("t-%d", i))
 		if c := chain(first, rest); c[1] != memHaiku || c[2] != memSynthetic || c[3] != memRiver {
@@ -109,7 +109,7 @@ func TestSpreadOnlyAppliesToPoolsThatOptIn(t *testing.T) {
 }
 
 func TestSpreadMemberKeysParseValidateAndShow(t *testing.T) {
-	text := "[pools.mine]\nmembers = [{ model = \"" + memDevin + "\" }, { model = \"" + memHaiku + "\", fallback_only = true, spread = \"tail\", spread_weight = 8 }, { model = \"" + memSynthetic + "\", fallback_only = true, spread = \"tail\" }, { model = \"" + memRiver + "\", fallback_only = true, spread = \"tail\" }]\n\n" + rolesAndDefaults()
+	text := "[pools.mine]\nmembers = [{ model = \"" + memBeam + "\" }, { model = \"" + memHaiku + "\", fallback_only = true, spread = \"tail\", spread_weight = 8 }, { model = \"" + memSynthetic + "\", fallback_only = true, spread = \"tail\" }, { model = \"" + memRiver + "\", fallback_only = true, spread = \"tail\" }]\n\n" + rolesAndDefaults()
 	policy := parseOK(t, text)
 	pool, _ := policy.pool("mine")
 	if m := pool.Members; m[1].Spread != "tail" || m[1].SpreadWeight != 8 || m[2].Spread != "tail" || m[2].SpreadWeight != 0 || m[0].Spread != "" {
@@ -124,7 +124,7 @@ func TestSpreadMemberKeysParseValidateAndShow(t *testing.T) {
 		t.Fatalf("file pool spread: %v", starts)
 	}
 	for _, bad := range []string{`spread = tail`, `spread = ""`, `spread = "a b"`, `spread_weight = 3`, `spread = "x", spread_weight = 0`, `spread = "x", spread_weight = 1001`, `spread = "x", spread = "y"`} {
-		if _, err := parsePolicy("[pools.mine]\nmembers = [{ model = \""+memDevin+"\", "+bad+" }]\n\n"+rolesAndDefaults(), "test"); err == nil {
+		if _, err := parsePolicy("[pools.mine]\nmembers = [{ model = \""+memBeam+"\", "+bad+" }]\n\n"+rolesAndDefaults(), "test"); err == nil {
 			t.Fatalf("accepted bad spread %q", bad)
 		}
 	}

@@ -26,7 +26,6 @@ func TestModelCostTable(t *testing.T) {
 		}
 	}
 	free := []string{
-		leadDevin, "devin/swe-2",
 		"openrouter/recursive/flint-v1.0:free", "openrouter/nvidia/nemotron-3.5-super-vl:free",
 		leadIceman, "opencode-go/beam-free", "opencode-go/muse-spark-1.3-contributor-free",
 	}

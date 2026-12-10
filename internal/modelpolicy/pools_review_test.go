@@ -41,7 +41,7 @@ func TestEnsureDefaultPolicyFileKeepsSpacedPoolHeader(t *testing.T) {
 // Finding 4: tabs are whitespace around = and values; a duplicate key is
 // refused, not last-wins.
 func TestPoolTabsAroundTokens(t *testing.T) {
-	text := "[pools.mine]\nmembers = [{\tmodel\t=\t\"" + memDevin + "\",\tweight\t=\t3\t}, {model=\"" + memIceman + "\",fallback_only\t=\ttrue\t}]\n\n" + rolesAndDefaults()
+	text := "[pools.mine]\nmembers = [{\tmodel\t=\t\"" + memBeam + "\",\tweight\t=\t3\t}, {model=\"" + memIceman + "\",fallback_only\t=\ttrue\t}]\n\n" + rolesAndDefaults()
 	pool, ok := parseOK(t, text).pool("mine")
 	if !ok || len(pool.Members) != 2 || pool.Members[0].SlotWeight() != 3 || pool.Members[1].SlotWeight() != 0 {
 		t.Fatalf("pool = %+v", pool)
@@ -50,10 +50,10 @@ func TestPoolTabsAroundTokens(t *testing.T) {
 
 func TestPoolDuplicateKeysRefused(t *testing.T) {
 	for name, section := range map[string]string{
-		"failover twice": "[pools.p]\nmembers = [\"" + memDevin + "\"]\nfailover = true\nfailover = false",
-		"model twice":    "[pools.p]\nmembers = [{ model = \"" + memDevin + "\", model = \"" + memLuna + "\" }]",
-		"weight twice":   "[pools.p]\nmembers = [{ model = \"" + memDevin + "\", weight = 1, weight = 2 }]",
-		"fallback twice": "[pools.p]\nmembers = [{ model = \"" + memDevin + "\", fallback_only = true, fallback_only = false }]",
+		"failover twice": "[pools.p]\nmembers = [\"" + memBeam + "\"]\nfailover = true\nfailover = false",
+		"model twice":    "[pools.p]\nmembers = [{ model = \"" + memBeam + "\", model = \"" + memLuna + "\" }]",
+		"weight twice":   "[pools.p]\nmembers = [{ model = \"" + memBeam + "\", weight = 1, weight = 2 }]",
+		"fallback twice": "[pools.p]\nmembers = [{ model = \"" + memBeam + "\", fallback_only = true, fallback_only = false }]",
 	} {
 		if _, err := parsePolicy(section+"\n\n"+rolesAndDefaults(), "test"); err == nil || !strings.Contains(err.Error(), "twice") {
 			t.Errorf("%s: %v", name, err)

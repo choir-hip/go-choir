@@ -10,7 +10,7 @@ import (
 // different one.
 func TestRenderPoolSectionKeepsSpreadFields(t *testing.T) {
 	out := renderPoolSection(policyPool{Name: "p", Failover: true, Members: []policyPoolMember{
-		{Model: "devin/swe-2-flash", Weight: 1, Spread: "g"},
+		{Model: "opencode-go/iceman-contributor-free", Weight: 1, Spread: "g"},
 		{Model: "bedrock/x", FallbackOnly: true, Spread: "g", SpreadWeight: 8},
 	}})
 	for _, want := range []string{`weight = 1, spread = "g" }`, `fallback_only = true, spread = "g", spread_weight = 8 }`} {

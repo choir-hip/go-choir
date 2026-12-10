@@ -263,78 +263,6 @@ func TestRateLimitSiteBedrock(t *testing.T) {
 	rlWant(t, cap, "bedrock", id, 503)
 }
 
-func TestRateLimitSiteDevinHTTPRefusal(t *testing.T) {
-	cap, _ := rlSetup(t)
-	_, p := newDevinFixture(t, func(w http.ResponseWriter, _ int) {
-		rlSiteHeaders(w)
-		w.WriteHeader(429)
-		_, _ = w.Write([]byte(`{"code":"resource_exhausted","message":"slow"}`))
-	})
-	_, _ = p.Stream(context.Background(), devinTestReq(), nil)
-	// the request model is swe-2-flash; its uid swe-2-flash-medium maps back.
-	rlWant(t, cap, "devin", "swe-2-flash", 429)
-}
-
-func TestRateLimitSiteDevinCleanEndFrameWithMetadata(t *testing.T) {
-	cap, _ := rlSetup(t)
-	_, p := newDevinFixture(t, func(w http.ResponseWriter, _ int) {
-		frames := okFrames("pong")
-		frames[len(frames)-1] = devinConnectFrame([]byte(`{"metadata":{"X-RateLimit-Reset":["30"],"x-ratelimit-limit":["100"]}}`), devinConnectFlagTrailer)
-		writeFrames(w, frames...)
-	})
-	if _, err := p.Stream(context.Background(), devinTestReq(), nil); err != nil {
-		t.Fatal(err)
-	}
-	rlHas(t, cap.all(), "provider=devin", "model=swe-2-flash", "status=200", "frame=end", "x_ratelimit_reset=30", "x_ratelimit_limit=100")
-}
-
-// The hook runs BEFORE devinTrailerError, which returns the refusal at once.
-func TestRateLimitSiteDevinRefusalFrameIsLoggedAndStillClassified(t *testing.T) {
-	cap, _ := rlSetup(t)
-	_, p := newDevinFixture(t, func(w http.ResponseWriter, _ int) {
-		writeFrames(w, devinConnectFrame([]byte(`{"error":{"code":"resource_exhausted","message":"You have run out of credits"},"metadata":{"retry-after":["90"],"Authorization":["Bearer secret-x"]}}`), devinConnectFlagTrailer))
-	})
-	_, err := p.Stream(context.Background(), devinTestReq(), nil)
-	if !IsQuotaExhausted(err) {
-		t.Fatalf("refusal is not quota: %v", err)
-	}
-	l := rlHas(t, cap.all(), "provider=devin", "status=200", "frame=end", "retry_after=90")
-	if strings.Contains(strings.ToLower(l), "secret") || strings.Contains(strings.ToLower(l), "authorization") {
-		t.Fatalf("leak in %q", l)
-	}
-}
-
-// The caller reads the same bytes with the hook in place: the frame is parsed
-// from the payload the stream already holds and nothing else is consumed.
-func TestRateLimitDevinStreamIsIdenticalWithAndWithoutTheHook(t *testing.T) {
-	run := func() (string, int) {
-		_, p := newDevinFixture(t, func(w http.ResponseWriter, _ int) {
-			frames := okFrames("hello there")
-			frames[len(frames)-1] = devinConnectFrame([]byte(`{"metadata":{"x-ratelimit-reset":["30"]}}`), devinConnectFlagTrailer)
-			writeFrames(w, frames...)
-		})
-		var texts []string
-		resp, err := p.Stream(context.Background(), devinTestReq(), func(c StreamChunk) { texts = append(texts, c.Type+":"+c.Delta) })
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.Text + "|" + strings.Join(texts, ","), resp.Usage.InputTokens
-	}
-	rlSetup(t)
-	with, wi := run()
-	rateLimitLogf = func(string, ...any) {}
-	without, wo := run()
-	if with != without || wi != wo {
-		t.Fatalf("with %q/%d without %q/%d", with, wi, without, wo)
-	}
-	// and the hook alone, fed a payload, returns nothing and leaves it alone.
-	md := map[string][]string{"x-ratelimit-reset": {"30"}}
-	logRateLimitFrame("devin", "swe-2-flash", 200, md)
-	if len(md) != 1 || md["x-ratelimit-reset"][0] != "30" {
-		t.Fatalf("hook changed its input: %v", md)
-	}
-}
-
 // --- values ---
 
 func TestRateLimitValues(t *testing.T) {
@@ -402,19 +330,6 @@ func TestRateLimitFirstValueOfAMultiValuedHeaderOnly(t *testing.T) {
 	l := rlOne(t, h)
 	if !strings.Contains(l, "retry_after=5") || strings.Contains(l, "99") {
 		t.Fatalf("line %q", l)
-	}
-}
-
-func TestRateLimitTrailerDuplicateSpellingsLogOneDeterministicValue(t *testing.T) {
-	for i := 0; i < 20; i++ {
-		cap, _ := rlSetup(t)
-		logRateLimitFrame("devin", "swe-2-flash", 200, map[string][]string{
-			"retry-after": {"20"}, "Retry-After": {"10"}, "authorization": {"x"}, "x-account-id": {"a"},
-		})
-		l := cap.all()
-		if len(l) != 1 || !strings.Contains(l[0], "retry_after=10") || strings.Contains(l[0], "retry_after=20") || strings.Contains(l[0], "account") {
-			t.Fatalf("lines %q", l)
-		}
 	}
 }
 
@@ -552,16 +467,6 @@ func TestRateLimitTwoModelsWithTheSameTupleWriteSeparately(t *testing.T) {
 	}
 }
 
-func TestRateLimitEndFrameRefusalThenPlain200WritesThe200(t *testing.T) {
-	cap, _ := rlSetup(t)
-	logRateLimitFrame("devin", "swe-2-flash-medium", 200, map[string][]string{"retry-after": {"30"}})
-	logRateLimitHeaders("devin", "swe-2-flash-medium", 200, nil)
-	l := cap.all()
-	if len(l) != 2 || !strings.Contains(l[0], "frame=end") || strings.Contains(l[1], "frame=end") {
-		t.Fatalf("lines %q", l)
-	}
-}
-
 // --- the model is a catalogued id, keyed by provider ---
 
 func TestRateLimitUncataloguedAndPaddedModelsWriteNothingAndAddNoKey(t *testing.T) {
@@ -582,29 +487,6 @@ func TestRateLimitUncataloguedAndPaddedModelsWriteNothingAndAddNoKey(t *testing.
 	}
 	if rateLimitState.size() != base || len(cap.all()) != 1 {
 		t.Fatalf("map grew to %d (want %d) lines %d", rateLimitState.size(), base, len(cap.all()))
-	}
-}
-
-func TestRateLimitDevinEffortUIDMapsToTheLongestCataloguePrefix(t *testing.T) {
-	for _, tc := range []struct{ uid, want string }{
-		{"swe-2-flash-medium", "swe-2-flash"},
-		{"swe-2-flash", "swe-2-flash"},
-		{"swe-2-high", "swe-2"},
-		{"swe-2", "swe-2"},
-		{"swe-2x", ""},
-	} {
-		cap, _ := rlSetup(t)
-		logRateLimitHeaders("devin", tc.uid, 429, nil)
-		l := cap.all()
-		if tc.want == "" {
-			if len(l) != 0 {
-				t.Errorf("%s logged %q", tc.uid, l)
-			}
-			continue
-		}
-		if len(l) != 1 || !strings.Contains(l[0], " model="+tc.want+" ") {
-			t.Errorf("%s: lines %q want model %s", tc.uid, l, tc.want)
-		}
 	}
 }
 
@@ -678,7 +560,6 @@ func TestRateLimitConcurrentCallsUnderRace(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
 				logRateLimitHeaders("openrouter", rlModel, 200+(i%3)*100+g%2, rlHeader("X-RateLimit-Reset", fmt.Sprint(i)))
-				logRateLimitFrame("devin", "swe-2-flash-medium", 200, map[string][]string{"retry-after": {"5"}})
 			}
 		}(g)
 	}

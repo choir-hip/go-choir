@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +38,6 @@ const (
 	rateLimitMaxValue  = 64          // longest value looked at at all
 	rateLimitMaxNumber = 16          // longest plain number logged
 	rateLimitMaxModel  = 128         // longest model name looked up
-	rateLimitMaxFrame  = 64 << 10    // a larger end-stream frame is not read
 	rateLimitMaxQuotas = 8 << 10     // a larger x-synthetic-quotas is not read
 )
 
@@ -140,7 +138,6 @@ type rateLimitCatalogKey struct{ provider, id string }
 var (
 	rateLimitCatalogOnce sync.Once
 	rateLimitCatalog     map[rateLimitCatalogKey]struct{}
-	rateLimitDevinIDs    []string // longest first
 )
 
 func rateLimitModel(provider, model string) (string, bool) {
@@ -151,22 +148,10 @@ func rateLimitModel(provider, model string) (string, bool) {
 		rateLimitCatalog = map[rateLimitCatalogKey]struct{}{}
 		for _, m := range modelcatalog.SupportedModels() {
 			rateLimitCatalog[rateLimitCatalogKey{m.Provider, m.ID}] = struct{}{}
-			if m.Provider == "devin" {
-				rateLimitDevinIDs = append(rateLimitDevinIDs, m.ID)
-			}
 		}
-		sort.Slice(rateLimitDevinIDs, func(i, j int) bool { return len(rateLimitDevinIDs[i]) > len(rateLimitDevinIDs[j]) })
 	})
 	if _, ok := rateLimitCatalog[rateLimitCatalogKey{provider, model}]; ok {
 		return model, true
-	}
-	if provider == "devin" {
-		// the uid carries an effort suffix the catalogue lacks.
-		for _, id := range rateLimitDevinIDs {
-			if strings.HasPrefix(model, id+"-") {
-				return id, true
-			}
-		}
 	}
 	return "", false
 }
@@ -264,50 +249,6 @@ func logRateLimitHeaders(provider, model string, status int, h http.Header) {
 		rateLimitSyntheticFields(&parts, h)
 	}
 	rateLimitEmit(provider, id, status, false, &parts)
-}
-
-// logRateLimitFrame logs the rate-limit metadata of a Devin Connect end-stream
-// frame, which rides a 200. Its map keys are raw, not canonicalised; two
-// spellings of one name resolve to the lexicographically first key.
-func logRateLimitFrame(provider, model string, status int, md map[string][]string) {
-	defer func() { _ = recover() }()
-	id, ok := rateLimitModel(provider, model)
-	if !ok {
-		return
-	}
-	var parts rateLimitParts
-	for _, def := range rateLimitAllowList {
-		best := ""
-		var vals []string
-		for k, v := range md {
-			if len(k) == len(def.wire) && strings.EqualFold(k, def.wire) && len(v) > 0 && (vals == nil || k < best) {
-				best, vals = k, v
-			}
-		}
-		if vals == nil {
-			continue
-		}
-		if v, ok := rateLimitValue(vals[0]); ok {
-			parts.add(def, v)
-		}
-	}
-	rateLimitEmit(provider, id, status, true, &parts)
-}
-
-// logRateLimitDevinTrailer reads the metadata of an end-stream payload the
-// stream already holds. A payload over the cap is not read.
-func logRateLimitDevinTrailer(modelUID string, payload []byte) {
-	defer func() { _ = recover() }()
-	if len(payload) == 0 || len(payload) > rateLimitMaxFrame {
-		return
-	}
-	var t struct {
-		Metadata map[string][]string `json:"metadata"`
-	}
-	if json.Unmarshal(payload, &t) != nil {
-		return
-	}
-	logRateLimitFrame("devin", modelUID, http.StatusOK, t.Metadata)
 }
 
 func rateLimitSyntheticFields(parts *rateLimitParts, h http.Header) {

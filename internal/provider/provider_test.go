@@ -18,8 +18,8 @@ import (
 )
 
 func TestMaxOutputTokensForModelUsesSupportedModelCatalog(t *testing.T) {
-	if got := maxOutputTokensForModel("swe-2-flash"); got != 131072 {
-		t.Fatalf("swe-2-flash max tokens = %d, want 131072", got)
+	if got := maxOutputTokensForModel("thinkingmachines/inkling-2-small:free"); got != 131072 {
+		t.Fatalf("inkling-2-small max tokens = %d, want 131072", got)
 	}
 	if got := maxOutputTokensForModel("gpt-5.5"); got != 65536 {
 		t.Fatalf("gpt-5.5 max tokens = %d, want 65536", got)
@@ -1071,8 +1071,8 @@ func TestRequiredOutputBudgetIsTheModelsMaximum(t *testing.T) {
 	if got := p.buildRequestBody(LLMRequest{Model: "us.anthropic.claude-haiku-4-5-20251001-v1:0"}).MaxTokens; got != 64000 {
 		t.Errorf("no budget on Haiku 4.5: max_tokens = %d, want 64000", got)
 	}
-	if got := defaultMaxTokens(0, "swe-2-flash"); got != 131072 {
-		t.Errorf("no budget on swe-2-flash: %d, want 131072", got)
+	if got := defaultMaxTokens(0, "thinkingmachines/inkling-2-small:free"); got != 131072 {
+		t.Errorf("no budget on inkling-2-small: %d, want 131072", got)
 	}
 	// A model the catalog does not list: its maximum is unknown, so the call's
 	// budget stands, or the old 4,096.

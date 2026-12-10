@@ -287,7 +287,8 @@ texture 1,187, research 1,220 [3]. 637 Jev calls in 3 h; 0 upstream 429s in
 one research wake waited 15m39s [3]. Management task wake carries 26 to 40
 queued `cell_terminal_deadline` wakes [3]. Models: `devin/swe-2-flash`
 carried 1130 of 1173 research calls and 1072 of 1177 texture calls; its
-catalog entry says free until 2026-12-04 and uses one person's session [3].
+catalog entry said free until 2026-12-04 and used one person's session [3].
+It was removed on 2026-12-10.
 
 Not true, though a reader would assume it:
 - "Every desk is a package desk registered the same way" is not built: five
@@ -350,9 +351,12 @@ a second paper computer would split events and duplicate stories; identity
 (G1) and (1) come before it. (3) comes last. The two free models the owner
 named: the vendor's docs say free-tier chat models "require OpenCode", and
 no live call was made, so the owner's "test first" was not run; nothing is
-wired. The devin lane (swe-2-flash) has been refused by its vendor since
-2026-12-08 05:26Z (journal read, unverified why) and the paper's calls are
-on paid members.
+wired. Devin is not a model provider since 2026-12-10: the paper ran on one
+person's session, the vendor blocked the account on 2026-12-08
+([record](problems/the-paper-ran-on-one-persons-devin-session-and-the-vendor-blocked-it-2026-12-08.md)),
+and the pool member, the catalogue entries and the client are removed. The
+free member iceman leads the default pool; the paper's calls are on paid
+members.
 
 Not true, though a reader would assume it:
 - No durable record joins a capture's id to management's choice for it on main: the choice is a console line (about two hours kept). Lane `decision-record` (not deployed) writes one `choir.decision_record` row per capture and stage, read at `GET /api/decisions`.

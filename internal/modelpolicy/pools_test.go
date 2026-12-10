@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	memDevin  = "devin/swe-2-flash"
+	memBeam   = "opencode-go/beam-free"
 	memIceman = "opencode-go/iceman-contributor-free"
 	memHaiku  = "bedrock/us.anthropic.claude-haiku-5-5"
 	memLuna   = "chatgpt/gpt-6-luna"
@@ -106,7 +106,7 @@ func TestShorthandShadowingSingleLeadPoolAccepted(t *testing.T) {
 
 // Row 4.
 func TestPoolInlineTables(t *testing.T) {
-	text := "[pools.mine]\nmembers = [{ model = \"" + memDevin + "\", weight = 3 }, { model = \"" + memIceman + "\" }, { model = \"" + memLuna + "\", fallback_only = true }]\nfailover = false\n\n" + rolesAndDefaults()
+	text := "[pools.mine]\nmembers = [{ model = \"" + memBeam + "\", weight = 3 }, { model = \"" + memIceman + "\" }, { model = \"" + memLuna + "\", fallback_only = true }]\nfailover = false\n\n" + rolesAndDefaults()
 	pool, _ := parseOK(t, text).pool("mine")
 	if pool.Failover {
 		t.Fatal("failover = false was read as true")
@@ -115,7 +115,7 @@ func TestPoolInlineTables(t *testing.T) {
 		t.Fatalf("weights = %v", w)
 	}
 	// failover omitted: true.
-	pool, _ = parseOK(t, "[pools.mine]\nmembers = [{ model = \""+memDevin+"\" }]\n\n"+rolesAndDefaults()).pool("mine")
+	pool, _ = parseOK(t, "[pools.mine]\nmembers = [{ model = \""+memBeam+"\" }]\n\n"+rolesAndDefaults()).pool("mine")
 	if !pool.Failover {
 		t.Fatal("omitted failover is not true")
 	}
@@ -124,25 +124,25 @@ func TestPoolInlineTables(t *testing.T) {
 // Row 4 (refusals).
 func TestPoolParseRefusals(t *testing.T) {
 	cases := map[string]string{
-		"weight zero":              `[pools.p]` + "\n" + `members = [{ model = "` + memDevin + `", weight = 0 }]`,
-		"weight negative":          `[pools.p]` + "\n" + `members = [{ model = "` + memDevin + `", weight = -1 }]`,
-		"weight and fallback":      `[pools.p]` + "\n" + `members = [{ model = "` + memDevin + `", weight = 2, fallback_only = true }]`,
-		"unknown member key":       `[pools.p]` + "\n" + `members = [{ model = "` + memDevin + `", color = "red" }]`,
-		"mixed forms":              `[pools.p]` + "\n" + `members = ["` + memDevin + `", { model = "` + memLuna + `" }]`,
+		"weight zero":              `[pools.p]` + "\n" + `members = [{ model = "` + memBeam + `", weight = 0 }]`,
+		"weight negative":          `[pools.p]` + "\n" + `members = [{ model = "` + memBeam + `", weight = -1 }]`,
+		"weight and fallback":      `[pools.p]` + "\n" + `members = [{ model = "` + memBeam + `", weight = 2, fallback_only = true }]`,
+		"unknown member key":       `[pools.p]` + "\n" + `members = [{ model = "` + memBeam + `", color = "red" }]`,
+		"mixed forms":              `[pools.p]` + "\n" + `members = ["` + memBeam + `", { model = "` + memLuna + `" }]`,
 		"table without model":      `[pools.p]` + "\n" + `members = [{ weight = 1 }]`,
 		"unqualified model":        `[pools.p]` + "\n" + `members = ["swe-2-flash"]`,
 		"empty members":            `[pools.p]` + "\n" + `members = []`,
 		"no members":               `[pools.p]` + "\n" + `failover = true`,
-		"duplicate section":        `[pools.p]` + "\n" + `members = ["` + memDevin + `"]` + "\n" + `[pools.p]` + "\n" + `members = ["` + memLuna + `"]`,
-		"unknown pool key":         `[pools.p]` + "\n" + `members = ["` + memDevin + `"]` + "\n" + `color = "red"`,
-		"bad failover":             `[pools.p]` + "\n" + `members = ["` + memDevin + `"]` + "\n" + `failover = maybe`,
-		"unclosed list":            `[pools.p]` + "\n" + `members = [` + "\n" + `"` + memDevin + `",`,
-		"bad pool name":            `[pools.p"q]` + "\n" + `members = ["` + memDevin + `"]`,
-		"members given twice":      `[pools.p]` + "\n" + `members = ["` + memDevin + `"]` + "\n" + `members = ["` + memLuna + `"]`,
-		"members not a list":       `[pools.p]` + "\n" + `members = "` + memDevin + `"`,
-		"junk after list":          `[pools.p]` + "\n" + `members = ["` + memDevin + `"] extra`,
+		"duplicate section":        `[pools.p]` + "\n" + `members = ["` + memBeam + `"]` + "\n" + `[pools.p]` + "\n" + `members = ["` + memLuna + `"]`,
+		"unknown pool key":         `[pools.p]` + "\n" + `members = ["` + memBeam + `"]` + "\n" + `color = "red"`,
+		"bad failover":             `[pools.p]` + "\n" + `members = ["` + memBeam + `"]` + "\n" + `failover = maybe`,
+		"unclosed list":            `[pools.p]` + "\n" + `members = [` + "\n" + `"` + memBeam + `",`,
+		"bad pool name":            `[pools.p"q]` + "\n" + `members = ["` + memBeam + `"]`,
+		"members given twice":      `[pools.p]` + "\n" + `members = ["` + memBeam + `"]` + "\n" + `members = ["` + memLuna + `"]`,
+		"members not a list":       `[pools.p]` + "\n" + `members = "` + memBeam + `"`,
+		"junk after list":          `[pools.p]` + "\n" + `members = ["` + memBeam + `"] extra`,
 		"model not a string":       `[pools.p]` + "\n" + `members = [{ model = 3 }]`,
-		"fallback_only not a bool": `[pools.p]` + "\n" + `members = [{ model = "` + memDevin + `", fallback_only = 1 }]`,
+		"fallback_only not a bool": `[pools.p]` + "\n" + `members = [{ model = "` + memBeam + `", fallback_only = 1 }]`,
 	}
 	for name, section := range cases {
 		if _, err := parsePolicy(section+"\n\n"+rolesAndDefaults(), "test"); err == nil {
@@ -157,7 +157,7 @@ func TestPoolMultilineArrayAndComments(t *testing.T) {
 [pools.default]   # the lead
 members = [
   # first is the lead
-  { model = "` + memDevin + `", weight = 1 },   # trailing comment
+  { model = "` + memBeam + `", weight = 1 },   # trailing comment
   { model = "` + memIceman + `", fallback_only = true },
   "x/y",
 ]
@@ -170,7 +170,7 @@ failover = true
 	text = strings.Replace(text, "  \"x/y\",\n", "", 1)
 	policy := parseOK(t, text+"\n"+rolesAndDefaults())
 	pool, _ := policy.pool("default")
-	if got := strings.Join(memberNames(pool.Members), ","); got != memDevin+","+memIceman || pool.Source != PoolSourceFile {
+	if got := strings.Join(memberNames(pool.Members), ","); got != memBeam+","+memIceman || pool.Source != PoolSourceFile {
 		t.Fatalf("pool = %+v", pool)
 	}
 	// Brackets, braces, a hash and an escaped quote inside a string do not end the list.
@@ -184,7 +184,7 @@ failover = true
 
 // Row 6 and 11: write-time validation.
 func TestValidateTextAcceptsPoolSections(t *testing.T) {
-	text := "# owner-edited\n[pools.default]\nmembers = [\n  { model = \"" + memDevin + "\", weight = 1 },\n  { model = \"" + memIceman + "\", fallback_only = true },\n]\nfailover = true\n\n" + rolesAndDefaults()
+	text := "# owner-edited\n[pools.default]\nmembers = [\n  { model = \"" + memBeam + "\", weight = 1 },\n  { model = \"" + memIceman + "\", fallback_only = true },\n]\nfailover = true\n\n" + rolesAndDefaults()
 	if err := ValidateText(text); err != nil {
 		t.Fatalf("ValidateText refused a good pool file: %v", err)
 	}

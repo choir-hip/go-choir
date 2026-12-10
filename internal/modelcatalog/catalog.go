@@ -74,7 +74,6 @@ func TextOnlyModels() map[string]string {
 		"beam-free":                       unverified,
 		"recursive/flint-v1.0:free":       "text-only: the OpenRouter listing gives text input only (2026-11-05)",
 		"~recursive/flint-latest:free":    "text-only: the OpenRouter listing gives text input only (2026-12-09)",
-		"swe-2-flash":                     "text-only: the Devin model catalog lists text input only for swe-2-flash (2026-11-09)",
 	}
 }
 
@@ -316,31 +315,8 @@ func SupportedModels() []ModelInfo {
 			ContextWindowTokens: 524288,
 		},
 
-		// Devin SWE-2 (Cognition) through the Codeium Connect-RPC backend
-		// (internal/provider/devin.go). Both models are free to us until
-		// their promotional ends: swe-2-flash through 2026-12-04, swe-2
-		// through 2026-11-30 (internal/llmcost/pricing.go prices them at
-		// zero with the same dates; revisit both on those days).
-		// swe-2-flash is text only (TextOnlyModels) and does not support
-		// parallel tool calls: the provider asks for one call per turn.
-		// Reasoning effort selects the model UID suffix: low and medium map
-		// to swe-2-flash-medium, high to -high, max/xhigh to -max, so a role
-		// whose policy says reasoning = "low" still gets -medium on purpose;
-		// there is no -low UID. A bare "swe-2" is refused on some plans.
-		{
-			ID:                  "swe-2-flash",
-			DisplayName:         "SWE-2 Flash (Devin)",
-			Provider:            "devin",
-			MaxOutputTokens:     131072,
-			ContextWindowTokens: 262144,
-		},
-		{
-			ID:                  "swe-2",
-			DisplayName:         "SWE-2 (Devin)",
-			Provider:            "devin",
-			MaxOutputTokens:     128000,
-			ContextWindowTokens: 262000,
-		},
+		// Devin's SWE-2 models were listed here from 2026-11-09 to 2026-12-10
+		// and are removed (owner 2026-12-10; RetiredProviders below).
 		// OpenRouter's thinkingmachines/inkling-2-small:free: the owner's
 		// intended default model (owner 2026-11-09). Listing that day:
 		// 1048576-token window, 131072 max completion tokens, text and image
@@ -565,24 +541,22 @@ func (m PoolMember) SlotWeight() int {
 // it becomes the lead of the default and selfdev pools by a one-line change
 // (docs/problems/crouton-retired-inkling-gated-2026-11-09.md).
 //
-// Owner 2026-11-09 (later): Devin's swe-2-flash leads the default pool, ahead
-// of iceman, because the free pool capacity is exhausted and the
-// paper runs on the paid tail. Every previous member stays, in order, as
-// fallback-only: a Devin refusal (quota, revoked session) holds the member
-// and the loop moves to iceman and on. Devin authenticates with one person's
-// Devin CLI session, an unofficial client of a private API; the pool must
-// degrade to the other members the moment it refuses.
+// Owner 2026-11-09 (later): Devin's swe-2-flash led the default pool, ahead
+// of iceman, until 2026-12-10. It authenticated with one person's Devin CLI
+// session, an unofficial client of a private API, and the vendor blocked the
+// account on 2026-12-08. Owner 2026-12-10: removed from every pool and from
+// the catalogue; iceman leads and the others follow in their order.
 func Pools() map[string][]PoolMember {
 	return map[string][]PoolMember{
 		DefaultPool: {
-			// Owner 2026-11-09: swe-2-flash leads (Devin, free until
-			// 2026-12-04); every previous member follows in order. A role at
-			// reasoning "low" still runs swe-2-flash-medium: the provider
-			// maps low to the -medium UID (devin.go devinModelUID), by
-			// design. Image turns skip it (text only) and land on the first
-			// vision-capable member.
-			{Provider: "devin", Model: "swe-2-flash", Weight: 1},
-			{Provider: "opencode-go", Model: "iceman-contributor-free", FallbackOnly: true},
+			// Owner 2026-12-10: "yes, please do remove the devin lane from the
+			// paper catalogue". Devin led this pool from 2026-11-09 through one
+			// person's session, at the paper's volume, and the vendor blocked
+			// the account on 2026-12-08
+			// (docs/problems/the-paper-ran-on-one-persons-devin-session-and-the-vendor-blocked-it-2026-12-08.md).
+			// The members that followed it keep their order and iceman leads
+			// again, as it did before 2026-11-09.
+			{Provider: "opencode-go", Model: "iceman-contributor-free", Weight: 1},
 			{Provider: "opencode-go", Model: "beam-free", FallbackOnly: true},
 			{Provider: "openrouter", Model: "recursive/flint-v1.0:free", FallbackOnly: true},
 			{Provider: "openrouter", Model: "nvidia/nemotron-3.5-super-vl:free", FallbackOnly: true},
@@ -672,10 +646,25 @@ func Lookup(provider, modelID string) (ModelInfo, bool) {
 	return ModelInfo{}, false
 }
 
+// RetiredProviders names providers whose every model has left the catalogue,
+// with the reason. A retired provider still counts as catalogued, so a stored
+// selection that names one of its models is a retired model, which the policy
+// remaps to the default pool, and never an unvalidated pin sent to the
+// gateway under the old provider's name.
+func RetiredProviders() map[string]string {
+	return map[string]string{
+		"devin": "removed 2026-12-10 (owner); the vendor blocked the account on 2026-12-08",
+	}
+}
+
 // ProviderCatalogued reports whether the catalog lists any model for
-// provider. Providers it does not list are not validated by model.
+// provider, or lists the provider as retired. Providers it does not list are
+// not validated by model.
 func ProviderCatalogued(provider string) bool {
 	provider = strings.TrimSpace(provider)
+	if _, retired := RetiredProviders()[provider]; retired {
+		return true
+	}
 	for _, model := range SupportedModels() {
 		if model.Provider == provider {
 			return true

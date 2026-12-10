@@ -30,13 +30,14 @@ import (
 // out moves to the other.
 func TestDefaultPoolMembers(t *testing.T) {
 	pool := Pools()[DefaultPool]
-	// Owner 2026-11-09: swe-2-flash (Devin) leads and takes every thread;
-	// iceman, beam, flint, nemotron, luna and Haiku follow as fallback-only
-	// members in their earlier order; no Synthetic member; inkling is in no
-	// pool while OpenRouter gates it.
+	// Owner 2026-12-10: Devin is removed from the paper's catalogue ("yes,
+	// please do remove the devin lane from the paper catalogue"). The
+	// members that followed it keep their order, and iceman leads again as
+	// it did before 2026-11-09; beam, flint, nemotron, luna and the paid
+	// tail follow as fallback-only members. Inkling is in no pool while
+	// OpenRouter gates it.
 	want := []PoolMember{
-		{Provider: "devin", Model: "swe-2-flash", Weight: 1},
-		{Provider: "opencode-go", Model: "iceman-contributor-free", FallbackOnly: true},
+		{Provider: "opencode-go", Model: "iceman-contributor-free", Weight: 1},
 		{Provider: "opencode-go", Model: "beam-free", FallbackOnly: true},
 		{Provider: "openrouter", Model: "recursive/flint-v1.0:free", FallbackOnly: true},
 		{Provider: "openrouter", Model: "nvidia/nemotron-3.5-super-vl:free", FallbackOnly: true},
@@ -148,7 +149,7 @@ func TestLunaSyntheticPool(t *testing.T) {
 		t.Fatal("only synthetic-luna is a no-failover pool")
 	}
 	// The other pools are unchanged.
-	if d := Pools()[DefaultPool]; len(d) != 9 || d[5] != (PoolMember{Provider: "chatgpt", Model: "gpt-6-luna", FallbackOnly: true}) {
+	if d := Pools()[DefaultPool]; len(d) != 8 || d[4] != (PoolMember{Provider: "chatgpt", Model: "gpt-6-luna", FallbackOnly: true}) {
 		t.Fatalf("default pool = %v", d)
 	}
 	if s := Pools()[SyntheticLunaPool]; len(s) != 2 || s[0].SlotWeight() != 1 || s[1].SlotWeight() != 1 || s[0].Provider != "synthetic" {
@@ -229,13 +230,32 @@ func TestHaiku55Catalogued(t *testing.T) {
 	}
 }
 
-// swe-2-flash (Devin) leads the default pool but reads text only: an image
-// turn skips it (toolloop needsImage, desk_shots, verifier multimodal) and
-// lands on the first vision-capable member behind it, as the text-only free
-// models are skipped today.
-func TestDevinFlashIsTextOnlyAndImageTurnsSkipIt(t *testing.T) {
-	if SupportsImage("swe-2-flash") || ImageRefusal("swe-2-flash") == "" {
-		t.Fatal("swe-2-flash must be opted out of image input")
+// Devin is gone from the catalogue (owner 2026-12-10). Ways this could fail:
+// a pool still names a Devin member, so a thread is assigned to it; a Devin
+// model is still listed, so an owner's policy can name it; the text-only
+// table keeps a row for a model that is not catalogued; or the first
+// vision-capable member of the default pool moves, which would change where
+// image turns land.
+func TestDevinIsInNoPoolAndNotCatalogued(t *testing.T) {
+	for name, pool := range Pools() {
+		for _, m := range pool {
+			if m.Provider == "devin" || strings.HasPrefix(m.Model, "swe-2") {
+				t.Fatalf("pool %q still names %s/%s", name, m.Provider, m.Model)
+			}
+		}
+	}
+	for _, m := range SupportedModels() {
+		if m.Provider == "devin" || strings.HasPrefix(m.ID, "swe-2") {
+			t.Fatalf("the catalogue still lists %s/%s", m.Provider, m.ID)
+		}
+	}
+	for _, id := range []string{"swe-2-flash", "swe-2"} {
+		if _, ok := Lookup("devin", id); ok {
+			t.Fatalf("Lookup(devin, %s) still answers", id)
+		}
+		if _, ok := TextOnlyModels()[id]; ok {
+			t.Fatalf("the text-only table keeps a row for %s", id)
+		}
 	}
 	first := ""
 	for _, m := range Pools()[DefaultPool] {
@@ -247,14 +267,23 @@ func TestDevinFlashIsTextOnlyAndImageTurnsSkipIt(t *testing.T) {
 	if first != "openrouter/nvidia/nemotron-3.5-super-vl:free" {
 		t.Fatalf("first vision-capable default member = %q", first)
 	}
-	for _, id := range []string{"swe-2-flash", "swe-2"} {
-		info, ok := Lookup("devin", id)
-		if !ok || info.ContextWindowTokens < 262000 || info.MaxOutputTokens < 128000 {
-			t.Fatalf("%s = %+v ok=%v", id, info, ok)
-		}
+}
+
+// A provider the catalogue has retired whole still counts as catalogued, so
+// a stored selection that names one of its models is a retired model (the
+// policy remaps it to the default pool) and not an unvalidated pin that
+// reaches the gateway under the old provider's name. Ways this could fail:
+// devin drops out of ProviderCatalogued with its last model; or a provider
+// that was never catalogued starts to count.
+func TestARetiredProviderStillCountsAsCatalogued(t *testing.T) {
+	if !ProviderCatalogued("devin") {
+		t.Fatal("devin must still count as catalogued so its models read as retired")
 	}
-	if _, ok := Lookup("devin", "swe-2-fast"); ok {
-		t.Fatal("swe-2-fast must not be catalogued")
+	if ProviderCatalogued("no-such-provider") {
+		t.Fatal("an unknown provider must not count as catalogued")
+	}
+	if !ProviderCatalogued("bedrock") {
+		t.Fatal("bedrock must count as catalogued")
 	}
 }
 

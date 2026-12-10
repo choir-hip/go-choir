@@ -68,6 +68,10 @@ func TestPolicyRefusesAMisspeltOwnerModel(t *testing.T) {
 // text and every compiled pool equal the recorded pre-change values (hashes
 // taken from origin/main before the entries, 2026-12-09). A pool or policy
 // change by anyone fails this test and must update the recorded hashes.
+// The pools hash was updated 2026-12-10 for the removal of Devin (owner): the
+// old pools text with the devin member put back at the head of the default
+// pool (and iceman fallback-only again) hashes to the old recorded value
+// a0f759d5..., so the removal is the only difference.
 func TestCompiledPoliciesAndPoolsAreUnchangedByTheCatalogueEntries(t *testing.T) {
 	got := fmt.Sprintf("%x", sha256.Sum256([]byte(defaultPolicyText(provideriface.Config{}))))
 	if want := "10c6791d1cc2a8abf48956193cb6061e594b63e9422b92623f4f66934b76c59c"; got != want {
@@ -82,7 +86,7 @@ func TestCompiledPoliciesAndPoolsAreUnchangedByTheCatalogueEntries(t *testing.T)
 	for _, n := range names {
 		s += fmt.Sprintf("%s=%v\n", n, modelcatalog.Pools()[n])
 	}
-	if got, want := fmt.Sprintf("%x", sha256.Sum256([]byte(s))), "a0f759d579abe40022db370a658eb698c7a3294eecd6f818a6f014bba255f8a6"; got != want {
+	if got, want := fmt.Sprintf("%x", sha256.Sum256([]byte(s))), "8a71c7c15a2f356eade20183f67b71bee354dcb125f21c8d5c14d350ef492c24"; got != want {
 		t.Fatalf("compiled pools hash %s, want %s", got, want)
 	}
 }

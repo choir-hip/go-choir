@@ -238,13 +238,13 @@ func TestAssignSyntheticLunaSplitsOneToOneAndNeverFailsOver(t *testing.T) {
 	if syn < 1800 || syn > 2200 || syn+luna != 4000 {
 		t.Fatalf("split = %v, want about 2000 each of 4000", seen)
 	}
-	// The default pool (owner 2026-11-09) leads with Devin's swe-2-flash,
-	// which takes every thread; the other six members are fallback-only, in
-	// pool order, so no thread starts on a member that is not the first and
-	// each has the other six as fallbacks, iceman first.
+	// The default pool leads with iceman-contributor-free (Devin left it,
+	// owner 2026-12-10), which takes every thread; the other members are
+	// fallback-only, in pool order, so no thread starts on a member that is
+	// not the first and each has the other seven as fallbacks, beam first.
 	for i := range 600 {
 		chosen, fallbacks, _ := Assign(provideriface.LLMSelection{Model: "pool:default"}, fmt.Sprintf("thread-%d", i))
-		if chosen.Model != "swe-2-flash" || chosen.Provider != "devin" || len(fallbacks) != 8 || fallbacks[0].Model != "iceman-contributor-free" || fallbacks[1].Model != "beam-free" || fallbacks[4].Provider != "chatgpt" {
+		if chosen.Model != "iceman-contributor-free" || chosen.Provider != "opencode-go" || len(fallbacks) != 7 || fallbacks[0].Model != "beam-free" || fallbacks[1].Model != "recursive/flint-v1.0:free" || fallbacks[3].Provider != "chatgpt" {
 			t.Fatalf("default pool thread-%d: %+v with fallbacks %+v", i, chosen, fallbacks)
 		}
 	}
@@ -432,7 +432,7 @@ func TestAssignLunaSyntheticGivesLunaEveryThreadAndSyntheticAsFallback(t *testin
 	if _, fb, _ := Assign(provideriface.LLMSelection{Provider: "synthetic", Model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"}, "t"); len(fb) != 0 {
 		t.Fatalf("explicit synthetic pin has fallbacks %+v", fb)
 	}
-	if chosen, fb, _ := Assign(provideriface.LLMSelection{Model: "pool:default"}, "t"); len(fb) != 8 || fb[0].Model == chosen.Model {
+	if chosen, fb, _ := Assign(provideriface.LLMSelection{Model: "pool:default"}, "t"); len(fb) != 7 || fb[0].Model == chosen.Model {
 		t.Fatalf("default pool changed: %+v %+v", chosen, fb)
 	}
 	seen := map[string]int{}
@@ -485,13 +485,12 @@ func TestPolicyAcceptsLunaSyntheticPool(t *testing.T) {
 }
 
 // A role at reasoning "low" (the platform policy, owner 2026-11-09, to cut
-// paid spend) keeps "low" in the selection; the Devin provider maps low to
-// swe-2-flash-medium (TestDevinModelUIDMapsEffort), so swe-2-flash runs at
-// medium, by design. An explicit high stays high.
+// paid spend) keeps "low" in the selection (the lead was Devin's swe-2-flash
+// until 2026-12-10, now iceman-contributor-free). An explicit high stays high.
 func TestDefaultPoolLeadKeepsTheRolesEffort(t *testing.T) {
 	for _, effort := range []string{"low", "high"} {
 		chosen, _, _ := Assign(provideriface.LLMSelection{Model: "pool:default", ReasoningEffort: effort}, "t")
-		if chosen.Provider != "devin" || chosen.Model != "swe-2-flash" || chosen.ReasoningEffort != effort {
+		if chosen.Provider != "opencode-go" || chosen.Model != "iceman-contributor-free" || chosen.ReasoningEffort != effort {
 			t.Fatalf("effort %s: %+v", effort, chosen)
 		}
 	}

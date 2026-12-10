@@ -13,7 +13,7 @@ import (
 )
 
 func TestSpreadRequiresFallbackOnly(t *testing.T) {
-	text := "[pools.mine]\nmembers = [{ model = \"" + memDevin + "\", spread = \"g\" }, { model = \"" + memHaiku + "\", fallback_only = true, spread = \"g\" }]\n\n" + rolesAndDefaults()
+	text := "[pools.mine]\nmembers = [{ model = \"" + memBeam + "\", spread = \"g\" }, { model = \"" + memHaiku + "\", fallback_only = true, spread = \"g\" }]\n\n" + rolesAndDefaults()
 	_, err := parsePolicy(text, "test")
 	if err == nil || !strings.Contains(err.Error(), "fallback_only") {
 		t.Fatalf("weighted member with spread accepted or unclear: %v", err)
@@ -21,7 +21,7 @@ func TestSpreadRequiresFallbackOnly(t *testing.T) {
 }
 
 func TestSpreadGroupMustBeAdjacent(t *testing.T) {
-	text := "[pools.mine]\nmembers = [{ model = \"" + memDevin + "\" }, { model = \"" + memHaiku + "\", fallback_only = true, spread = \"g\" }, { model = \"" + memLuna + "\", fallback_only = true }, { model = \"" + memRiver + "\", fallback_only = true, spread = \"g\" }]\n\n" + rolesAndDefaults()
+	text := "[pools.mine]\nmembers = [{ model = \"" + memBeam + "\" }, { model = \"" + memHaiku + "\", fallback_only = true, spread = \"g\" }, { model = \"" + memLuna + "\", fallback_only = true }, { model = \"" + memRiver + "\", fallback_only = true, spread = \"g\" }]\n\n" + rolesAndDefaults()
 	_, err := parsePolicy(text, "test")
 	if err == nil || !strings.Contains(err.Error(), "adjacent") || !strings.Contains(err.Error(), `"g"`) {
 		t.Fatalf("split spread group accepted or unclear: %v", err)
@@ -32,7 +32,7 @@ func TestSpreadGroupMustBeAdjacent(t *testing.T) {
 // carried a spread group) still loads: its roles survive, the pool runs in
 // strict order, a diagnostic says so, and every write path refuses it.
 func TestPlainListOverSpreadPoolReadsTolerantlyAndWritesRefuse(t *testing.T) {
-	text := "[pools.default]\nmembers = [\"" + memDevin + "\", \"" + memHaiku + "\"]\n\n[defaults]\nmodel = \"pool:default\"\nreasoning = \"high\"\n\n[roles.texture]\nprovider = \"chatgpt\"\nmodel = \"gpt-6-luna\"\n"
+	text := "[pools.default]\nmembers = [\"" + memBeam + "\", \"" + memHaiku + "\"]\n\n[defaults]\nmodel = \"pool:default\"\nreasoning = \"high\"\n\n[roles.texture]\nprovider = \"chatgpt\"\nmodel = \"gpt-6-luna\"\n"
 	policy, err := parsePolicy(text, "test")
 	if err != nil {
 		t.Fatalf("existing file rejected on read: %v", err)
