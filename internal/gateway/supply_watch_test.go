@@ -911,7 +911,10 @@ func TestSpendLineListsEveryCappedProviderEvenAtZero(t *testing.T) {
 func TestSupplyWatchPacingShedIsNeitherARefusalNorASuccess(t *testing.T) {
 	clock := &fakeClock{now: pacerT0.Add(5 * time.Minute)}
 	var lines []string
-	w := newSupplyWatch(supplyCatalogFromCatalog(), clock.Now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+	// Devin is no longer in the real catalogue (owner 2026-12-10), so a fake
+	// one names the model this test drives; with the real catalogue the watch
+	// half would assert nothing about a catalogued model.
+	w := newSupplyWatch(map[string][]string{"devin/swe-2-flash": {"default:lead"}}, clock.Now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
 	stub := &devinStub{input: 100_000}
 	cbp := NewCircuitBreakingProvider(stub, health.BreakerConfig{FailureThreshold: 5, OpenTimeout: 30 * time.Second, Now: clock.Now})
 	cbp.supply = w

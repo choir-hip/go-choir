@@ -495,8 +495,11 @@ def build_line(paper, storage, problems):
     if paper:
         s = paper["shares"]
         luna = " %s luna," % share(s["luna"]) if s.get("luna") else ""
-        parts.append("Paper: %s swe-2-flash,%s %s free, %s Haiku. Bedrock $%.2f/20."
-                     % (share(s["devin"]), luna, share(s["free"]), share(s["haiku"]), paper["bedrock"]["today_usd"]))
+        # Devin left the paper on 2026-12-10 (owner): its share is no longer
+        # on the line, and no flag asks for it. Past Devin calls still count
+        # in the JSON shares.
+        parts.append("Paper:%s %s free, %s Haiku. Bedrock $%.2f/20."
+                     % (luna, share(s["free"]), share(s["haiku"]), paper["bedrock"]["today_usd"]))
         pc = paper.get("pacer")
         if pc:
             parts.append("Shed %.0f%%." % (100 * pc["shed_share"]))

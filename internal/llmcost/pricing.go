@@ -155,14 +155,11 @@ var pricingTable = []ModelPricing{
 	// SubQ Savant 1.4 Free: listed at price 0, cache read 0 (vendor's public
 	// Go models list, 2026-12-09); free for a limited time, no end date.
 	{Provider: "opencode-go", Model: "subq-savant-1.4-free", InputPerMillion: 0, OutputPerMillion: 0},
-	// Devin SWE models (Cognition), free to us for a promotional window:
-	// swe-2-flash until 2026-12-04, swe-2 until 2026-11-30 (owner
-	// 2026-11-09). EXPIRY, no automatic mechanism (and no date-triggered
-	// test): on 2026-11-30 replace the swe-2 zeros, and on 2026-12-04 the
-	// swe-2-flash zeros, with the Devin plan's per-million rates, and add
-	// devin to the gateway paid budget (internal/gateway/paid_budget.go),
-	// or its spend goes unseen. Effort variants (swe-2-flash-medium, ...)
-	// match by prefix.
+	// Devin SWE models: the two rows below are kept only so past calls still
+	// price at zero. Devin was removed as a provider on 2026-12-10 (owner;
+	// the vendor blocked the account on 2026-12-08); nothing calls it now, so
+	// these rows are not to be replaced with paid rates. Effort variants
+	// (swe-2-flash-medium, ...) match by prefix.
 	{Provider: "devin", Model: "swe-2-flash", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "devin", Model: "swe-2", InputPerMillion: 0, OutputPerMillion: 0},
 	// Inkling 2 Small, OpenRouter's free model (owner 2026-11-09; listing

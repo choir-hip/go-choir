@@ -205,8 +205,20 @@ func (m *Manager) EnrichMetadata(ctx context.Context, ownerID, role string, meta
 	if metadata == nil {
 		metadata = make(map[string]any)
 	}
-	if metadataString(metadata, MetadataProvider) != "" && metadataString(metadata, MetadataModel) != "" {
-		return metadata
+	stored := provideriface.LLMSelection{
+		Provider: metadataString(metadata, MetadataProvider),
+		Model:    metadataString(metadata, MetadataModel),
+	}
+	retired := false
+	if stored.Provider != "" && stored.Model != "" {
+		if !isRetiredSelection(stored.Provider, stored.Model) {
+			return metadata
+		}
+		// A persisted selection naming a model the catalog no longer lists
+		// (Devin, 2026-12-10) would reach the gateway as an unsupported
+		// provider. Resolve it as Assign resolves any retired model: onto the
+		// default pool, with that pool's fallbacks in place of any stored ones.
+		retired = true
 	}
 	if strings.TrimSpace(role) == "" {
 		role = deskmanifest.FrontDoorName()
@@ -215,7 +227,25 @@ func (m *Manager) EnrichMetadata(ctx context.Context, ownerID, role string, meta
 	if err != nil {
 		metadata[MetadataPolicyError] = err.Error()
 	}
+	if retired {
+		stored.ReasoningEffort = metadataString(metadata, MetadataReasoningEffort)
+		stored.Source = metadataString(metadata, MetadataPolicySource)
+		stored.MaxTokens = metadataInt(metadata, MetadataMaxTokens)
+		delete(metadata, MetadataFallbacks)
+		return m.stampSelection(policy, stored, metadata)
+	}
 	return m.stampResolved(policy, role, metadata)
+}
+
+// isRetiredSelection says a concrete model belongs to a catalogued provider
+// but is no longer listed: Assign remaps it to the default pool.
+func isRetiredSelection(provider, model string) bool {
+	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
+	if model == "" || strings.HasPrefix(model, modelcatalog.PoolSpecPrefix) || !modelcatalog.ProviderCatalogued(provider) {
+		return false
+	}
+	_, ok := modelcatalog.Lookup(provider, model)
+	return !ok
 }
 
 // ContinuationChain is the computer-wide chain a run switches along when
@@ -315,7 +345,11 @@ func (m *Manager) PoolChain(ctx context.Context, ownerID, role string) []provide
 // stampResolved resolves role from policy and writes the selection into
 // metadata (EnrichMetadata's tail).
 func (m *Manager) stampResolved(policy Policy, role string, metadata map[string]any) map[string]any {
-	selection := policy.Resolve(role)
+	return m.stampSelection(policy, policy.Resolve(role), metadata)
+}
+
+// stampSelection writes an already resolved selection into metadata.
+func (m *Manager) stampSelection(policy Policy, selection provideriface.LLMSelection, metadata map[string]any) map[string]any {
 	for _, diagnostic := range policy.Diagnostics {
 		metadata[MetadataPolicyError] = joinPolicyErrors(metadata, diagnostic)
 		m.logDiagnostic(diagnostic)
@@ -579,7 +613,11 @@ func (p Policy) resolveAutoradio() provideriface.LLMSelection {
 		return sel
 	}
 	sel.Source = "model_policy"
-	if own.Model != "" {
+	// A stored override naming a retired model (Devin, 2026-12-10) is ignored:
+	// the compiled pool stays, or the listener hears a one-member chain the
+	// gateway refuses. Policy is a value here and has no way to add a
+	// diagnostic, so none is written.
+	if own.Model != "" && !isRetiredSelection(own.Provider, own.Model) {
 		sel.Provider, sel.Model = own.Provider, own.Model
 	}
 	if own.ReasoningEffort != "" {
@@ -1246,4 +1284,17 @@ func metadataString(metadata map[string]any, key string) string {
 		return strings.TrimSpace(stringer.String())
 	}
 	return ""
+}
+
+// metadataInt reads a stored whole number (a JSON number decodes as float64).
+func metadataInt(metadata map[string]any, key string) int {
+	switch v := metadata[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return 0
 }

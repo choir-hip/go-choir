@@ -27,7 +27,7 @@
 #   P9  the paper's lines in the last 20 minutes are not reported, or zero is
 #       not a flag
 #   P10 a flag is missing or spurious: Bedrock projected over $20; River over
-#       $1; devin share under half; paper not publishing; any Synthetic or
+#       $1; paper not publishing; any Synthetic or
 #       River call from the paper; exit code is not non-zero with a flag
 #   P11 empty input divides by zero or crashes
 #  storage
@@ -170,7 +170,7 @@ derr(200, "provider=devin error: connection reset")'
 runpaper --json
 check "P8b refusal form counted: quota 21, other 1, flagged" '[ "$(jq_ "d[\"devin_errors\"][\"quota\"]")" = 21 ] && [ "$(jq_ "d[\"devin_errors\"][\"other\"]")" = 1 ] && grep -q "devin: 21 quota refusals in the last hour" "$root/out"'
 
-# P9/P10: publishing, devin share
+# P9/P10: publishing; a low devin share is no flag (Devin left 2026-12-10)
 mkpaper 'many(60, 100, PAPER, "devin", "swe-2-flash")
 paper20 = 0'
 runpaper --json
@@ -178,7 +178,7 @@ check "P9 zero paper lines in 20 min: flag, count reported" '[ "$(jq_ "d[\"paper
 mkpaper 'many(20, 100, PAPER, "devin", "swe-2-flash")
 many(40, 100, PAPER, "opencode-go", "flint-free")'
 runpaper --json
-check "P10 devin share under half is a flag" 'jq_ "d[\"flags\"]" | grep -q "devin share"'
+check "P10 a low devin share is no flag (Devin left the paper 2026-12-10)" '! jq_ "d[\"flags\"]" | grep -q "devin share"'
 mkpaper 'many(90, 100, PAPER, "devin", "swe-2-flash")
 many(10, 100, PAPER, "opencode-go", "iceman-contributor-free")'
 runpaper --json
@@ -254,8 +254,8 @@ runstore --json
 check "S3 no ledger rows: drain is null, no crash, no drain flag" '[ "$(jq_ "d[\"drain_gib_per_h\"][\"6h\"]")" = None ] && ! jq_ "d[\"flags\"]" | grep -q drain'
 
 # ---- hourly -----------------------------------------------------------------
-mkpaper 'many(82, 600, PAPER, "devin", "swe-2-flash")
-many(15, 700, PAPER, "opencode-go", "iceman-contributor-free")
+mkpaper 'many(82, 600, PAPER, "opencode-go", "iceman-contributor-free")
+many(15, 700, PAPER, "opencode-go", "beam-free")
 many(3, 800, PAPER, "bedrock", "us.anthropic.claude-haiku-5-5", inp=1000, outp=100)'
 mkstore 77926 '78 + 0.5 * h' 3
 runhourly() { env -u BASH_ENV python3 "$hourly" --paper-fixture "$root/paper.json" --storage-fixture "$root/store.json" "$@" >"$root/out" 2>&1; echo $? >"$root/rc"; }
@@ -264,7 +264,7 @@ check "H1 exit 0 when clean" '[ "$(cat "$root/rc")" = 0 ]'
 check "H1 both reports precede the last line" 'grep -q "paper usage" "$root/out" && grep -q "storage" "$root/out"'
 last="$(tail -n 1 "$root/out")"
 check "H1 last line under 200 chars" '[ ${#last} -lt 200 ]'
-check "H1 last line is the example shape: 82% swe-2-flash, 15% free, 3% Haiku ... OK" 'echo "$last" | grep -q "^Paper: 82% swe-2-flash, 15% free, 3% Haiku\. Bedrock \$0\.0[0-9]*/20\. Disk 76 GiB, -0\.5/h\. Publishing\. OK$"'
+check "H1 last line is the example shape: 97% free, 3% Haiku ... OK" 'echo "$last" | grep -q "^Paper: 97% free, 3% Haiku\. Bedrock \$0\.0[0-9]*/20\. Disk 76 GiB, -0\.5/h\. Publishing\. OK$"'
 mkpaper 'many(20, 600, PAPER, "devin", "swe-2-flash")
 many(40, 700, PAPER, "opencode-go", "iceman-contributor-free")
 paper20 = 0'

@@ -140,10 +140,9 @@ func TestManagerEnrichesMetadataAndPreservesExplicitSelection(t *testing.T) {
 	manager := NewManager(ManagerConfig{})
 	metadata := manager.EnrichMetadata(context.Background(), "owner", agentprofile.Management, map[string]any{"trajectory_id": "traj-1"})
 	member := metadata[MetadataProvider].(string) + "/" + metadata[MetadataModel].(string)
-	// The default pool is swe-2-flash, then iceman, beam, flint, nemotron,
-	// gpt-6-luna and Haiku, all fallback-only behind the lead (owner
-	// 2026-11-09); a
-	// thread's fallbacks are the other members in pool order after the
+	// The default pool is iceman, beam, flint, nemotron, gpt-6-luna and then
+	// the paid tail, all fallback-only behind the lead (Devin left the pool,
+	// owner 2026-12-10); a thread's fallbacks are the other members in pool order after the
 	// assigned one, wrapping.
 	pool := modelcatalog.Pools()[modelcatalog.DefaultPool]
 	var rest []string
