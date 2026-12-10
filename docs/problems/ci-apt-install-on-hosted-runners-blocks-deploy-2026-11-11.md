@@ -63,6 +63,7 @@ The step that installs PostgreSQL on the runner (`.github/actions/install-postgr
 - 48334918886 (tstt-worker, 12-09 15:19Z);
 - 48337320970 (k7-alert-flood, 12-09 15:31Z);
 - 48379821076 (k7-alert-cut, 12-09, beside a vmctl test flake).
+- 48618826759 (pacing-out, 12-10 18:39Z, race shard 7, beside a yaegikernel test whose clock check is wrong). The fix below is built and pushed as `lane/ci-pin-2404` and has not landed; main still asks for `ubuntu-latest` in 28 places.
 
 That is 7 of the 80 most recent failed runs, found by grepping each run's failed log for exit code 100 and apt errors. Two landings on 12-09 were delayed by it.
 
