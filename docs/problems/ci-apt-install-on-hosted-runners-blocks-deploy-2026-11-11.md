@@ -74,3 +74,9 @@ Fix, not yet made (yellow, CI only), two options:
 2. have `install-postgres` add the PGDG apt source before installing pgvector.
 
 Option 1 is the smaller change and keeps PostgreSQL at the version tested today. Option 2 keeps up with the image. Either way the version the tests run on should be stated, since home runs PostgreSQL 17.
+
+## 2026-12-10: the pin to ubuntu-24.04 is wrong now, and was dropped
+
+Option 1 was built (lane `ci-pin-2404`) and its own lane run, 48438308166 (00:17Z), failed 19 jobs. Each failure was in `install-postgres` on `Image: ubuntu-24.04` (image version 20261111.635). That image now carries no PostgreSQL server, so the action installed Ubuntu's PostgreSQL 16 with Ubuntu's pgvector 0.6.0. The action then refused with "pgvector 0.8.0 or later is not installed for PostgreSQL 16 (found: 0.6.0)". In the same hour, ubuntu-26.04 runs passed the step: lane runs 48432989501 (23:45Z) and 48435693408 (00:00Z) installed `postgresql-18-pgvector` 0.8.1-2ubuntu0.1 from the 26.04 archive. The package whose absence caused the exit 100 is in that archive now.
+
+So the pin was dropped, and no CI file changed. Neither image is a stable choice, because each depends on what the runner image ships that week. Option 2 (`install-postgres` installs a named major version from PGDG, with its pgvector) remains the durable fix. The version it names should match home's major version (17 today; Node A's standby is also 17). Not built. Belief: the 26.04 failures stop as long as the 26.04 archive keeps `postgresql-18-pgvector`. Remaining error: the tests run on PostgreSQL 18 and production runs 17.
