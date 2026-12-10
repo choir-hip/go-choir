@@ -298,7 +298,7 @@
     gap: 0.62rem;
     padding: 0.74rem 0.86rem;
     border-bottom: 1px solid var(--choir-border-strong);
-    background: var(--choir-surface-raised);
+    background: var(--choir-surface-card);
     color: var(--choir-text-primary);
   }
 
@@ -387,7 +387,7 @@
   .source-model-switches {
     margin: 0;
     padding-left: 1rem;
-    color: var(--choir-text-secondary);
+    color: var(--choir-text-muted);
     font-size: 0.7rem;
     line-height: 1.3;
   }
@@ -396,7 +396,7 @@
   .source-model-error {
     margin: 0;
     min-width: 0;
-    color: var(--choir-text-secondary);
+    color: var(--choir-text-muted);
     font-size: 0.74rem;
     line-height: 1.3;
     overflow-wrap: anywhere;
@@ -441,7 +441,7 @@
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
-    color: var(--choir-text-secondary);
+    color: var(--choir-text-muted);
     font-size: 0.74rem;
     line-height: 1.34;
   }
@@ -459,7 +459,7 @@
 
   .decision-refs span {
     max-width: 100%;
-    border: 1px solid var(--choir-border-subtle);
+    border: 1px solid var(--choir-border);
     border-radius: 999px;
     padding: 0.16rem 0.42rem;
     overflow-wrap: anywhere;
@@ -522,7 +522,7 @@
   .source-table-signatures span {
     min-width: 0;
     overflow-wrap: anywhere;
-    color: var(--choir-text-secondary);
+    color: var(--choir-text-muted);
     font-size: 0.68rem;
     line-height: 1.32;
   }
@@ -606,7 +606,7 @@
   }
 
   .source-entity-chip span {
-    color: var(--choir-text-secondary);
+    color: var(--choir-text-muted);
     font-size: 0.66rem;
     font-weight: 720;
     text-transform: uppercase;

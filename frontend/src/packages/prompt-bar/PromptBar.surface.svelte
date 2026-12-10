@@ -1370,7 +1370,27 @@
     color: var(--choir-fg);
   }
 
+  /* 88px left "Texture" 18px short beside the aim icon and the revision
+     label, so the pill read "Te…" and named nothing. The room comes from the
+     pill's own spacing (padding, icon, gaps, a point off the type), not from
+     the text field: the field keeps its 110px minimum (prompt-bar-dock D1). */
   .prompt-surface.phone .prompt-target {
-    max-width: 88px;
+    max-width: 90px;
+  }
+
+  .prompt-surface.phone .prompt-target-pill {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+
+  .prompt-surface.phone .prompt-aim-icon {
+    width: 12px;
+    height: 12px;
+    margin-right: 3px;
+  }
+
+  .prompt-surface.phone .prompt-aim-revision {
+    margin-left: 3px;
+    font-size: 11px;
   }
 </style>

@@ -188,7 +188,7 @@
   }
 
   .download-menu[open] > summary {
-    background: var(--choir-accent-soft);
+    background: var(--choir-state-selected);
     border-color: var(--choir-accent);
   }
 
@@ -235,8 +235,8 @@
     align-items: stretch;
     border: 1px solid var(--choir-border-strong);
     border-radius: 0.65rem;
-    background: var(--choir-surface-elevated);
-    box-shadow: var(--choir-shadow-lg);
+    background: var(--choir-surface-pane);
+    box-shadow: var(--choir-shadow-floating);
     overflow: hidden;
   }
 

@@ -154,7 +154,7 @@
     order: 10;
     flex: 1 0 100%;
     min-width: 0;
-    color: var(--choir-text-secondary, var(--choir-text-muted));
+    color: var(--choir-text-muted);
     font-size: 0.74rem;
     line-height: 1.3;
     overflow-wrap: anywhere;

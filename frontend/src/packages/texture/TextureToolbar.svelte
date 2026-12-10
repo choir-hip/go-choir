@@ -618,7 +618,7 @@
   }
 
   .tb-status {
-    color: var(--choir-text-secondary, var(--choir-text-muted));
+    color: var(--choir-text-muted);
     font-size: 0.74rem;
     line-height: 1.3;
     overflow-wrap: anywhere;
@@ -703,7 +703,7 @@
     padding: 0 0.72rem;
     border-radius: 999px;
     border: 1px solid var(--choir-border-strong);
-    background: var(--choir-surface-raised);
+    background: var(--choir-surface-card);
     color: var(--choir-text-primary);
     font-size: 0.74rem;
     font-weight: 680;
@@ -749,7 +749,7 @@
   }
 
   .more-btn[aria-expanded='true'] {
-    background: var(--choir-accent-soft);
+    background: var(--choir-state-selected);
     border-color: var(--choir-accent);
   }
 
@@ -821,7 +821,7 @@
   }
 
   .download-menu[open] > summary {
-    background: var(--choir-accent-soft);
+    background: var(--choir-state-selected);
     border-color: var(--choir-accent);
   }
 
@@ -868,13 +868,15 @@
     align-items: stretch;
     border: 1px solid var(--choir-border-strong);
     border-radius: 0.65rem;
-    background: var(--choir-surface-elevated);
-    box-shadow: var(--choir-shadow-lg);
+    background: var(--choir-surface-pane);
+    box-shadow: var(--choir-shadow-floating);
     overflow: hidden;
   }
 
+  /* Not positioned: the popover anchors to the toolbar (.doc-toolbar is the
+     containing block and the size container), so it can never hang off the
+     window's left edge when Publish sits near the start of the row. */
   .publish-menu-wrap {
-    position: relative;
     display: inline-flex;
     align-items: center;
     flex: 0 0 auto;
@@ -883,16 +885,17 @@
   .publish-menu {
     position: absolute;
     top: calc(100% + 0.48rem);
-    right: 0;
+    right: 0.4rem;
     z-index: 8;
-    width: min(18rem, calc(100vw - 2rem));
+    box-sizing: border-box;
+    width: min(18rem, calc(100cqw - 0.8rem));
     display: grid;
     gap: 0.68rem;
     padding: 0.78rem;
     border: 1px solid var(--choir-border-strong);
     border-radius: 0.5rem;
-    background: #081225;
-    box-shadow: var(--choir-shadow-lg);
+    background: var(--choir-surface-pane);
+    box-shadow: var(--choir-shadow-floating);
     color: var(--choir-text-primary);
   }
 
@@ -905,7 +908,7 @@
 
   .publish-menu-heading p:not(.eyebrow) {
     margin: 0.34rem 0 0;
-    color: var(--choir-text-secondary);
+    color: var(--choir-text-muted);
     font-size: 0.76rem;
     line-height: 1.35;
   }
@@ -921,6 +924,7 @@
 
   .publish-menu-actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 0.48rem;
     min-width: 0;
@@ -997,11 +1001,6 @@
 
     .publish-action {
       min-width: auto;
-    }
-
-    .publish-menu {
-      right: -0.2rem;
-      width: min(18rem, calc(100vw - 1.4rem));
     }
   }
 
@@ -1110,10 +1109,6 @@
     position: static;
     width: auto;
     margin-top: 0.4rem;
-  }
-
-  .tb-menu :global(.publish-menu-actions) {
-    flex-wrap: wrap;
   }
 
   /* A finger needs 44 px: on a touch screen every toolbar control grows to

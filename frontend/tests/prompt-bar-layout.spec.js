@@ -19,6 +19,9 @@
  *      window; Enter or Shift+Enter does not insert a newline.
  *   L4 The Sources button is disabled while Texture is revising, or the panel
  *      it opens lacks the Models and Search blocks.
+ *   L5 The chip's desk name is squeezed to an ellipsis ("Te…") by the aim icon
+ *      and the revision label beside it, so it names nothing (iPhone 390x844:
+ *      the phone chip was capped at 88px).
  *
  *   cd frontend && npm run build && npx vite preview --port 4173 --strictPort &
  *   npx playwright test tests/prompt-bar-layout.spec.js
@@ -204,6 +207,18 @@ for (const vp of VIEWPORTS) {
       await input.press('ControlOrMeta+Enter');
       await expect.poll(() => submits.length).toBe(2);
       expect(submits[1].text).toBe('second line of thought');
+    });
+
+    test('L5: the chip names its desk in full, beside the aim icon and the revision label', async ({ page }) => {
+      await mockComputer(page, { windows: [textureWindow()], activeWindowId: 'win-ai' });
+      const input = await openDesktop(page);
+      const chip = page.locator('[data-command-field] [data-prompt-target]');
+      await expect(chip.locator('[data-prompt-aim-revision]')).toBeVisible({ timeout: 10_000 });
+      const label = chip.locator('.prompt-target-label');
+      const cut = await label.evaluate((el) => ({ text: el.textContent, clipped: el.scrollWidth - el.clientWidth }));
+      expect(cut.clipped, `"${cut.text}" is cut off`).toBeLessThanOrEqual(1);
+      // And the room it took is not taken from the text: the input keeps a usable width.
+      expect((await input.boundingBox()).width).toBeGreaterThan(vp.name === 'mobile' ? 80 : 200);
     });
 
     test('L1: a long chip label does not push into the text or the button', async ({ page }) => {
