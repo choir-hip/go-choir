@@ -652,9 +652,17 @@ func Lookup(provider, modelID string) (ModelInfo, bool) {
 // remaps to the default pool, and never an unvalidated pin sent to the
 // gateway under the old provider's name.
 func RetiredProviders() map[string]string {
-	return map[string]string{
-		"devin": "removed 2026-12-10 (owner); the vendor blocked the account on 2026-12-08",
+	out := make(map[string]string, len(retiredProviders))
+	for k, v := range retiredProviders {
+		out[k] = v
 	}
+	return out
+}
+
+// retiredProviders is read on every explicit-provider request and every
+// Assign, so it is one package value and not a map built per call.
+var retiredProviders = map[string]string{
+	"devin": "removed 2026-12-10 (owner); the vendor blocked the account on 2026-12-08",
 }
 
 // ProviderCatalogued reports whether the catalog lists any model for
@@ -662,7 +670,7 @@ func RetiredProviders() map[string]string {
 // not validated by model.
 func ProviderCatalogued(provider string) bool {
 	provider = strings.TrimSpace(provider)
-	if _, retired := RetiredProviders()[provider]; retired {
+	if _, retired := retiredProviders[provider]; retired {
 		return true
 	}
 	for _, model := range SupportedModels() {

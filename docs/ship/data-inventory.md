@@ -97,7 +97,7 @@ Keenable, SearXNG, Brave, Serper, Parallel, Tavily, SerpAPI and ChatGPT search; 
 ## 4. Where the existing web policy disagrees with the code
 
 1. Cookies: the policy names two; the code sets four (section 3).
-2. Providers: the policy names Bedrock, Z.AI, DeepSeek, Xiaomi, Fireworks and OpenAI. The live pools name River, Synthetic, Devin, OpenCode, OpenRouter, ChatGPT and Bedrock. Search providers are not named at all.
+2. Providers: the policy names Bedrock, Z.AI, DeepSeek, Xiaomi, Fireworks and OpenAI. The live pools name River, Synthetic, OpenCode, OpenRouter, ChatGPT and Bedrock (Devin was among them until 2026-12-10). Search providers are not named at all.
 3. "No embedding service": an embedder runs on the host.
 4. Children: the policy says under 16. The shipping brief and the App Store rating answer say 13 and 16+. They must be one rule. **Settled 2026-11-23:** the minimum age is 16 everywhere.
 5. Contact: the policy names a mailbox on choir.news. Use that one address everywhere, or replace it (CONTACT_EMAIL in these drafts).

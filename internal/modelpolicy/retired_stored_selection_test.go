@@ -147,3 +147,19 @@ func TestAutoradioLiveOverrideStillWinsAndSectionLinesStillApplyWhenModelIgnored
 		}
 	}
 }
+
+// The programme role has its own resolver; review 2 found it still copied a
+// retired override. Ways this could fail: the chain is the one retired model;
+// or the section's reasoning and max_tokens lines are lost with the model.
+func TestAutoradioProgrammeStoredDevinOverrideIsIgnoredAndItsLinesStillApply(t *testing.T) {
+	m := autoradioManager(t, "# owner-edited\n[defaults]\nmodel = \"pool:default\"\nreasoning = \"low\"\n\n[roles.autoradio_programme]\nprovider = \"devin\"\nmodel = \"swe-2-flash\"\nreasoning = \"medium\"\nmax_tokens = 300\n")
+	sels := m.PoolChain(context.Background(), "owner", AutoradioProgrammeRole)
+	if len(sels) != 2 || sels[0].Provider+"/"+sels[0].Model != memRiver || sels[1].Provider != "bedrock" {
+		t.Fatalf("programme chain = %+v", sels)
+	}
+	for _, s := range sels {
+		if s.ReasoningEffort != "medium" || s.MaxTokens != 300 {
+			t.Fatalf("section lines lost: %+v", s)
+		}
+	}
+}

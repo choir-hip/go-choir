@@ -139,7 +139,7 @@ func TestPoolLastMemberSwitchesToTheContinuationChain(t *testing.T) {
 		t.Fatalf("switches = %v, want pool member then chain", r.switches)
 	}
 	if p.count("synthetic") != 1 || p.count("chatgpt") != 1 || p.count("openrouter") != 1 || p.count("opencode-go") != 0 {
-		t.Fatalf("calls synth %d luna %d router %d devin %d; each model once, in order", p.count("synthetic"), p.count("chatgpt"), p.count("openrouter"), p.count("opencode-go"))
+		t.Fatalf("calls synth %d luna %d router %d opencode-go %d; each model once, in order", p.count("synthetic"), p.count("chatgpt"), p.count("openrouter"), p.count("opencode-go"))
 	}
 }
 

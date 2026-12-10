@@ -337,6 +337,15 @@ func (m *Manager) PoolChain(ctx context.Context, ownerID, role string) []provide
 	policy, _ := m.Load(ctx, ownerID)
 	selection := policy.Resolve(role)
 	if !strings.HasPrefix(selection.Model, modelcatalog.PoolSpecPrefix) {
+		if isRetiredSelection(selection.Provider, selection.Model) {
+			// A concrete selection naming a model the catalog no longer lists
+			// is never handed back as a one-member chain the gateway refuses:
+			// it runs where Assign sends any retired model, the default pool.
+			// The two autoradio resolvers ignore such an override before this
+			// point; this is the same rule for every other role.
+			lead, fallbacks, _ := policy.Assign(selection, "")
+			return append([]provideriface.LLMSelection{lead}, fallbacks...)
+		}
 		return []provideriface.LLMSelection{selection}
 	}
 	return poolSelections(policy.poolMembersOf(strings.TrimPrefix(selection.Model, modelcatalog.PoolSpecPrefix)), selection)
@@ -644,7 +653,8 @@ func (p Policy) resolveAutoradioProgramme() provideriface.LLMSelection {
 		return sel
 	}
 	sel.Source = "model_policy"
-	if own.Model != "" {
+	// As in resolveAutoradio: an override naming a retired model is ignored.
+	if own.Model != "" && !isRetiredSelection(own.Provider, own.Model) {
 		sel.Provider, sel.Model = own.Provider, own.Model
 	}
 	if own.ReasoningEffort != "" {

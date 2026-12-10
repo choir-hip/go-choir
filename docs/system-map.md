@@ -355,8 +355,9 @@ wired. Devin is not a model provider since 2026-12-10: the paper ran on one
 person's session, the vendor blocked the account on 2026-12-08
 ([record](problems/the-paper-ran-on-one-persons-devin-session-and-the-vendor-blocked-it-2026-12-08.md)),
 and the pool member, the catalogue entries and the client are removed. The
-free member iceman leads the default pool. Before the removal the paper's
-calls were on the paid members; this has not been measured again since.
+free member iceman leads the default pool. Devin carried most of the paper's
+calls until the block; from the block to the removal they were on the paid
+members, and where they land now has not been measured.
 
 Not true, though a reader would assume it:
 - No durable record joins a capture's id to management's choice for it on main: the choice is a console line (about two hours kept). Lane `decision-record` (not deployed) writes one `choir.decision_record` row per capture and stage, read at `GET /api/decisions`.
