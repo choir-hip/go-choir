@@ -1,5 +1,12 @@
 # Calibration experiment E1: the model or the harness (protocol, rewritten 2026-11-19, round 3)
 
+**The driver is removed (2026-12-10).** `scripts/e1`, `scripts/selftest-e1`
+and `scripts/testdata/e1/` were deleted on the owner's word ("get rid of ...
+the experiment script") with the removal of Devin as a model provider: two of
+the pilot's arms were pinned to `devin/swe-2-flash`, which no longer exists.
+This file is kept as the record of the design; every command below names a
+script that is gone. The last version of the driver is in git at b7c278da0.
+
 Status: design (green). Station L2 of
 [the night's goal file](../archive/definitions/choir-night-exact-vectors-learning-2026-11-19.md).
 Round 2 answered seat 1's review (four blocking findings) and the lead's
