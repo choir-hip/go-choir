@@ -1,6 +1,6 @@
 # Self-development on a site, and platform updates taken with no agent
 
-Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main 062de8d33 on 2026-12-09 and the lead's host readings of the same day; review r1 (seat 1 and seat 2) rejected the first draft, and this third revision answers both, not yet re-reviewed | note: section 4 holds the choice and section 9 the stations, with the defaults the work proceeds on; section 11 is an unreviewed addendum of 2026-12-10 for servers that differ in hardware
+Standing: undecided | kind: wanted | settled-by: nothing yet; one agent's reading of the code at origin/main 062de8d33 on 2026-12-09 and the lead's host readings of the same day; review r1 (seat 1 and seat 2) rejected the first draft and the third revision answered both; seat 1 (agy Gemini 4 Hydrogen, high) reviewed revision 3 with section 11 and raised four blocking findings, and this fourth revision (2026-12-10, re-read against origin/main 4e2890b45) answers them, not yet re-reviewed | note: section 4 holds the choice and section 9 the stations, with the defaults the work proceeds on; section 11 is the addendum of 2026-12-10 for servers that differ in hardware, now aligned with sections 5, 6 and 9; the last section says how each of seat 1's findings was closed
 
 Class of this file: green (a design). Nothing in it is built. Owner rulings
 it serves, 2026-12-09:
@@ -101,7 +101,7 @@ operation to the notice (clean_rebase.go:250-256).
 
 - **Transient refusals spend it too.** A 429 (`queue_full`,
   `computer_busy`, and the owner budget of section 5) becomes
-  `errHostBuildPending` (self_development_host_build.go:158-161).
+  `errHostBuildPending` (self_development_host_build.go:167-170).
   `cleanRebaseHostBuild` polls it until the 90-minute budget ends
   (clean_rebase.go:465-480), and then the pair is failed.
 - **So R14 does not hold today** against queue pressure, a host restart, a
@@ -120,11 +120,20 @@ operation to the notice (clean_rebase.go:250-256).
   - a 429 of any reason;
   - `not_admitted` (memory);
   - `interrupted_by_host_restart`;
-  - a 403 or 409 from the placement fence while the computer moves. Today
+  - a refusal from the placement fence while the computer moves. Today
     every 400 and 403 becomes the terminal `request_refused`
-    (self_development_host_build.go:162-163); SD2b splits it by the reason
-    code (`placement_site_mismatch`, a stale epoch, `service_restricted`
-    are transient; a malformed request stays terminal);
+    (self_development_host_build.go:171-172), and the route cannot even
+    tell the fence's verdicts apart: `HandleHostBuilds` answers every
+    capability failure with a bare 403 (section 5, "The fence's refusals
+    on this route", which SD1 fixes). After SD1 the route answers the
+    fence's typed codes, and SD2b splits the 403 by them:
+    `stale_placement_epoch` (already `computerevent.ErrStalePlacementEpoch`,
+    internal/computerevent/http_client.go:476-478), `placement_site_mismatch`
+    (a new `ErrPlacementSiteMismatch`, unwrapped beside it) and
+    `service_restricted` (http_client.go:479-481) are transient; a 400 and
+    an untyped 403 stay terminal. A `placement_unavailable` 503 with
+    `Retry-After` already falls to the transient default branch
+    (self_development_host_build.go:173-175);
   - `host_builder_unconfigured` and the relay's `service_restricted` (until
     SD1);
   - `base_moved` when home's deployed base is newer than the booted one;
@@ -318,7 +327,7 @@ and its site-follows-commit. Ids are shortened.
   `Verify` requires it again, control.go:376).
 - **Three readers.**
   - The guest verifies with the platform-control public key: `VerifyJob` at
-    internal/agentcore/self_development_host_build.go:178 and 282.
+    internal/agentcore/self_development_host_build.go:187 and 291.
   - Corpusd's consensus poster verifies with the **same** platform-control
     key, the private key it holds itself (standing_consensus.go:580;
     event_runtime.go:62 says the poster signs "with the same platform-control
@@ -446,7 +455,7 @@ For option (a):
 | The guest's route to it | the relay forwards everything to home, and host builds are closed | the relay answers `selfdev-builds` and `platform-updates/blob/<digest>` **locally on the site** (blob: local first, then home). The guest code is unchanged | 0.5 |
 | Admission at home of a site-signed job | none | section 2: the key by enrolled id, the `site-build` domain at control.go:363 and :376, the placement, `DeployedBaseFor` and vmctl's record of the site's release | 1.5 |
 | The guest's key set | platform-control only | section 2 | 0.5 |
-| CPU, IO and memory bounds on builds | `max-jobs 12`, `cores 0`; nix-daemon is not Choir's to configure | section 5 | 0.25 |
+| CPU, IO and memory bounds on builds | `max-jobs 12`, `cores 0`; nix-daemon is not Choir's to configure | the memory bounds and job count come from the hardware profile once Node A's configuration states it (section 11); the weights are SD1w; the builder's hardcoded `max-jobs 2` (internal/builder/builder.go:111-115) is removed so the profile's count holds (section 5) | 0.25 |
 | Mirrors 8088/8089 | none | **not needed by the mechanical path**. Needed only when engineering runs a capsule (COLD-MOVE.md, named residual), and a separate egress question | 0.5-1, later |
 | The shared-host rules | `docs/node-a-shared-host.md` (owner decision 2026-10-09, its line 5): Node A is shared with another project, and Choir's use of it was "only the builder" (its line 22) for Node B's own builds. That doc does **not** carry the words "must never build guest-authored code": they are only in the code comment at internal/builder/builder.go:100-108, which governs Node B's remote builds to `node-a-builder`, and that rule stays. SD4 updates both, the doc to state Node A's site role and R13, the comment to say it is about Node B's remote builds | **A judgment for the owner to confirm:** R13 permits building Node A's own computers' patches on Node A. SD4 builds guest-authored code in a nix-daemon whose store is **shared with the other project**. Sandboxed, but a shared daemon and store. Default until the owner confirms: SD4 is not started | 0 |
 
@@ -488,48 +497,148 @@ first, then (a). Reasons:
 They bound what a stranger can cause. They are not limits on our own model
 calls.
 
-### CPU and IO weight below the database
+### CPU and IO weight below the database: station SD1w, not SD1 (seat 1, blocking 4)
 
+Revision 3 put the weights in SD1 at nix/node-b.nix:942-947. That is stale
+twice over: the nix-daemon block is no longer in node-b.nix, and section 11
+had already deferred the weights. Revision 4 makes one statement of it.
+
+- **Where the block is now.** nix-daemon's memory bounds come from the
+  hardware: `systemd.services.nix-daemon.serviceConfig` in
+  nix/choir-site-profile.nix:149-156 (`MemoryHigh`, `MemoryMax`,
+  `MemorySwapMax 0`, `OOMScoreAdjust 1000`), imported by nix/choir-site.nix,
+  so Node B and every site that states its hardware share one definition.
+  node-b.nix:936-952 now states only Node B's hardware. The Nix half of SD4's
+  "move the block into choir-site.nix" has therefore landed.
 - **The weight goes on nix-daemon.** Builds run in its cgroup, not
   corpusd's, because the daemon forks the builders.
-- **Home.** Add `CPUWeight = 20` and `IOWeight = 20` to the existing block
-  `systemd.services.nix-daemon.serviceConfig` (nix/node-b.nix:942-947, which
-  holds `MemoryHigh 6G`, `MemoryMax 7G`, `MemorySwapMax 0` and
-  `OOMScoreAdjust 1000`). PostgreSQL keeps the default weight of 100.
-- **Not in nix/choir-host.nix** (corrected after review r1, seat 2). Node A
-  does not import that file: its private configuration imports only
-  nix/choir-site.nix, nix/choir-site-pins.nix and nix/choir-site-seam.nix
-  (nix/choir-host.nix:5-8). The file both hosts import is
-  nix/choir-site.nix (its line 7 says both import it). So SD1 sets the weights in node-b.nix, and
-  SD4 moves the whole block, memory bounds and weights, into
-  nix/choir-site.nix so the two hosts share one definition.
+- **SD1 adds no weight and changes no timeout.** The weights are station
+  **SD1w**, which lands after section 6's measurement: two derived lines in
+  the profile's block, `CPUWeight = 20`; `IOWeight = 20` on flash and 10 on a
+  spinning disk (where BFQ makes it bind, section 11). PostgreSQL keeps the
+  default weight of 100. SD1 keeps the 40-minute build timeout
+  (internal/hostbuild/service.go:86) and the 90-minute attempt budget
+  (internal/agentcore/clean_rebase.go:63) as they are.
+- **Why the order** (seat 2, blocking 3 of review r1). A weight can stretch a
+  build under contention, and the build timeout is terminal. So the timeout
+  is set from the measurement in the same change that adds the weight, never
+  before the measurement and never after the weight. See "The build
+  timeout" below.
 - **Corpusd's own children are not moved.** They are git and
   `nix-store --export`: light CPU, a few hundred MB of IO. A scope through
   `systemd-run --scope` would need corpusd to reach systemd over D-Bus from
   under `commonServiceHardening`, and that is not shown to work. So it is
   dropped.
-- **What the weight may stretch.** Deploy builds go through the same
-  daemon, so under contention they get slower:
+- **What the weight may stretch** (SD1w reports it). Deploy builds go
+  through the same daemon, so under contention they get slower:
   - `prebuild-staging` has 45 minutes (ci.yml:1663);
   - `deploy-staging` has 60 minutes (ci.yml:1727);
-  - on Node A (SD4), the follow build's 14-minute bound inside CI's
-    22-minute step (ci.yml:1806-1808). The 14 minutes is stated at
-    nix/choir-host.nix:191, a file Node A does not import; on Node A the
-    follow is wired by its private configuration, so SD4 reads the bound
-    there before it adds a weight.
+  - on Node A, the follow build's 14-minute bound inside CI's 22-minute step
+    (ci.yml:1806-1808). The 14 minutes is stated at nix/choir-host.nix:191, a
+    file Node A does not import; on Node A the follow is wired by its private
+    configuration, so SD1w reads the bound there before the weight reaches
+    Node A.
 
   A weight yields only under contention, so an idle host builds at full
-  speed. The first deploy after SD1 reports its prebuild time against the
-  last ten.
-- **Node A (SD4).** The same lines go in nix/choir-site.nix. Shared-host
-  rule 4 makes this the other project's to accept.
+  speed. The first deploy after SD1w reports its prebuild time against the
+  last ten. On Node A the weight is the other project's to accept
+  (shared-host rule 4); the profile's `lib.mkDefault` lets its private
+  configuration say its own.
+- **The builder overrides the host's job count** (seat 1, blocking 4).
+  Every nix call the host builder makes carries `hostNixOptions`, which
+  hardcodes `--option max-jobs 2` (internal/builder/builder.go:109-115; the
+  comment at :105-106 says "2 is Node B's configured value"). Node B's
+  derived value is also 2 (`buildJobs`, nix/choir-site-profile.nix:43: six
+  cores over three). On any other host the literal silently overrides
+  `choirHostProfile.derived.build.maxJobs`: on Node C (a spinning disk) it
+  runs two jobs where the profile says one, and on a large flash host it
+  runs fewer than the profile allows. It matters wherever the builder runs
+  outside Node B, which is SD4 / SD4'. So SD4 (and SD4') removes the
+  `max-jobs` override: the empty `builders` list and `sandbox true` stay (the
+  two safety restatements the comment gives), and the job count comes from
+  the daemon's `nix.settings.max-jobs`, which the profile sets. If a guard is
+  wanted against a configured `max-jobs 0` (the comment's reason for a
+  non-zero value), the builder reads the host's derived value from its
+  config, never a literal. Under SD1 (b) the builder runs only on Node B,
+  where the literal equals the derived value, so SD1 does not touch it.
+
+### The fence's refusals on this route (seat 1, blocking 1)
+
+- **Today the route hides the fence's verdicts.** `HandleHostBuilds` checks
+  the capability through `authorizeFileCAS`
+  (internal/platform/host_build.go:101 for submit, :124 for read).
+  `authorizeFileCAS` (internal/platform/file_cas_http.go:300-302) returns a
+  bool: `h.eventAuth.Authorize(...) == nil`. The error is discarded, and the
+  route answers a bare `403 "computer capability required"`.
+- **What is discarded.** `SignedCapabilityVerifier.Authorize`
+  (internal/platform/event_capability.go:58-61) runs the epoch fence and the
+  relayed-site check (`fencePlacement`, event_capability.go:162-164;
+  `checkRelayedSite`, placement_fence.go:133-137). Its errors are typed:
+  `*placement.StaleEpochError`, `*placement.SiteMismatchError`,
+  `*placement.MissingError`, and `placement.ErrUnavailable` for a placement
+  that could not be read (internal/placement/admission.go:34-36).
+  `placement.RefusalStatus` makes the last a 503, "never a 403: a database
+  blip is not a verdict" (admission.go:199-207).
+- **So a database blip is a terminal refusal today.** The bare 403 reaches
+  the guest's `case status == http.StatusBadRequest || status ==
+  http.StatusForbidden` (internal/agentcore/self_development_host_build.go:171-172)
+  as `request_refused`, a terminal build failure, and SD2b cannot split
+  what the route never sends.
+- **SD1's change.** `HandleHostBuilds` stops calling `authorizeFileCAS` and
+  verifies directly, the way `authorizeComputerEventEpoch` does
+  (internal/platform/event_handlers.go:412-419):
+  - a trusted internal caller passes, as in `authorizeFileCAS` today;
+  - otherwise `err := h.eventAuth.Authorize(r, computerID, scope)`;
+  - on an error, `if writeFenceRefusal(w, err) { return }`
+    (placement_fence.go:168-183): `ErrUnavailable` answers **503 with
+    `Retry-After: 1`**, and a verdict answers 403 with its typed body and
+    `X-Choir-Refusal`: `stale_placement_epoch`, `placement_site_mismatch`,
+    `placement_missing`, `placement_start_not_allowed`
+    (admission.go:26-31);
+  - any other error stays the bare 403 `computer capability required`.
+
+  It calls `Authorize`, not `AuthorizeEpoch`, and does not go through
+  `authorizeComputerEventEpoch`: that function first requires the event
+  CAS and artifact store (event_handlers.go:389-392) and an
+  `EpochCapabilityAuthorizer`, neither of which the build route needs.
+  `Authorize` and `AuthorizeEpoch` run the same `authorize` and return the
+  same typed errors (event_capability.go:58-73).
+- **The guest's reading** (`computerevent.HTTPClient.doWithResponseLimit`,
+  internal/computerevent/http_client.go:467-482). It already decodes
+  `{error, code}` and unwraps `stale_placement_epoch` to
+  `ErrStalePlacementEpoch` (:476-478) and `service_restricted` to
+  `ErrServiceRestricted` (:479-481). SD1 adds a third: a 403 with code
+  `placement_site_mismatch` wraps a new
+  `computerevent.ErrPlacementSiteMismatch` (the constant beside
+  `StalePlacementEpochCode` at :30; the code is copied, not imported, as the
+  others are, because the guest does not link the placement package). The
+  host build client reaches this through `DoJSON`
+  (internal/hostbuild/client.go:36 and 49). SD2b's switch then reads
+  `errors.Is(err, ErrStalePlacementEpoch)` and
+  `errors.Is(err, ErrPlacementSiteMismatch)` as transient, before the
+  terminal 400/403 case. A 503 with `placement_unavailable` needs no client
+  change: it is not 403 and not `host_builder_unconfigured`, so it reaches
+  the transient default branch (self_development_host_build.go:173-175)
+  already.
+- **The test doubles.** `hostBuildAuth` (internal/platform/host_build_test.go:26-34)
+  returns `fmt.Errorf("refused")`, which `placement.RefusalWire` maps to no
+  code, so under SD1 it still yields the bare 403 and the existing
+  `TestHostBuildRoutes` and `package_decision_test.go:446` keep passing
+  unchanged. SD1 adds a double whose `Authorize` returns a configured
+  error, and a table test on both the POST and the GET:
+  `placement.Unavailable(err)` gives 503 with `Retry-After: 1` and code
+  `placement_unavailable` and never 403; a `*placement.SiteMismatchError`
+  gives 403 with code `placement_site_mismatch`; a `*placement.StaleEpochError`
+  gives 403 with `stale_placement_epoch`. A client test drives
+  `doWithResponseLimit` against a server that answers the site mismatch and
+  asserts `errors.Is(err, ErrPlacementSiteMismatch)`.
 
 ### Who the owner is, and why it cannot be forged (review r1, blocking 2a)
 
 - **What the request carries.** `HandleHostBuilds` has a computer id, and a
-  capability verified for it (file_cas_http.go:300-301). For a relayed call
+  capability verified for it (the subsection above). For a relayed call
   that capability is fenced to the placement and the site
-  (event_capability.go:162; placement_fence.go:129-141). The capability
+  (event_capability.go:162; placement_fence.go:127-137). The capability
   carries no owner (`ComputerCapability`, event_capability.go:23-30).
 - **Where the owner comes from: home's route ledger.**
   - `computer_version_route_slots.route_slot_id` is
@@ -537,11 +646,20 @@ calls.
     internal/routeledger/sql_ledger.go:28). Its only writer is
     `routeledger.SQLLedger` (the insert and update at sql_ledger.go:225 and
     241), which only home's vmctl constructs (cmd/vmctl/main.go:309).
+  - `routeledger.RouteSlotID` refuses an owner or desktop that contains `:`
+    (internal/routeledger/ledger.go:100-101), so a well-formed slot splits
+    into exactly three parts.
   - The computer id is `computer-` plus `sha256(owner \0 desktop)[:32]`
     (internal/vmctl/ownership.go:4764). corpusd already derives it this way
-    (`computerIDForRouteSlot`, internal/platform/tape_sweep.go:1758-1768).
+    (`computerIDForRouteSlot`, internal/platform/tape_sweep.go:1763-1769).
   - SD1 adds `hostBuildOwner(computerID)`: scan the route slots and return
-    the owner whose derived id equals the computer id.
+    the owner whose derived id equals the computer id. It reuses
+    `computerIDForRouteSlot` but **not** `tapeRoutedComputers`'
+    error rule: that guard fails the whole scan on one unparseable slot
+    (tape_sweep.go:1773-1783), which here would refuse every build on the
+    host. `hostBuildOwner` skips and logs an unparseable slot. Skipping can
+    only put that slot's computer in `unknown`, the strictest bucket, so
+    it fails toward the bound.
 - **It cannot be forged.** Neither a guest nor a site writes the route
   ledger.
 - **Why not `site_guests.user_id`** (review r1, seat 2 asked which).
@@ -549,8 +667,9 @@ calls.
   (internal/placement/relayed.go:71-75). But it exists only for a computer
   on a site, and the bound must hold at home too. One source for every
   placement is simpler, so SD1 uses the route ledger alone and does not read
-  `site_guests`. a placement has no owner (the `Placement` row, store.go:164-180), and
-  `HandleHostBuilds` binds no tap caller, so neither is a source.
+  `site_guests`. A placement has no owner (the `Placement` row,
+  store.go:164-180), and `HandleHostBuilds` binds no tap caller, so neither
+  is a source.
 - **No owner found means the strictest bucket.** That covers a computer whose
   id is a kept legacy id (ownership.go:4760-4762) or that has no slot. All
   such computers share one bucket, `unknown`, with one build at a time.
@@ -570,49 +689,168 @@ time. So the bound below applies to one lane only.
 - **The mechanical lane.** A submit is mechanical when corpusd can show,
   from its own records and not the guest's word, that it rebuilds an
   already-admitted patch onto the base the computer now boots:
-  - its `source_patch_sha256` equals the patch of a change corpusd has
-    admitted for this computer under owner, consensus or clean rebase
-    authority. SD1 adds a corpusd table
+  - its `source_patch_sha256` has a row in a new corpusd table
     `admitted_source_patches (computer_id, source_patch_sha256,
-    admitted_event_digest, PRIMARY KEY (computer_id, source_patch_sha256))`,
-    written only by corpusd, in the transaction that admits the
-    `effect_accepted`. For a consensus decision the patch comes from the
-    decision's host build, which the poster verified
-    (standing_consensus.go:565-590) and whose job id the `consensus_decisions`
-    row holds (the insert at :485); the poster also writes the job's
-    `source_patch_sha256` on that row, so the admission need not read a job
-    the service may have pruned. For a clean rebase it is
-    `receipt.SourcePatchSHA256`, already checked against the job
-    (internal/platform/clean_rebase.go:137). For an owner act, the bundle's
-    patch digest.
-    A computer whose applied change predates the table finds no row and
-    takes the counted lane once; that is a transient refusal at worst;
+    admitted_event_digest, authority_kind, admitted_at, PRIMARY KEY
+    (computer_id, source_patch_sha256))`, written only by corpusd, by the
+    `mark` closure of the admitting authority, inside the transaction that
+    admits the `effect_accepted` (owner_acts.go:318 takes the refusal and
+    the mark; :342-348 runs the mark in that transaction, and every
+    authority but the platform update enforces, so a failed mark refuses
+    the admission, :327 and :343-345). The insert is
+    `ON CONFLICT DO NOTHING`: a replay admits the same content. Its two
+    writers (seat 1, blocking 3):
+    - **Consensus.** Today `consensus_decisions` holds the patch digest only
+      for a package decision (`package_source_patch_sha256`,
+      internal/platform/standing_consensus.go:95); a platform decision's
+      insert (:485) passes NULL for it. SD1 adds a column
+      `ALTER TABLE consensus_decisions ADD COLUMN IF NOT EXISTS
+      source_patch_sha256 CHAR(64) NULL` beside :95, and the poster writes
+      `hostVote.job.SourcePatchSHA256` there for a platform decision. That
+      job was just verified against the build request derived from the
+      bundle (`hostbuild.VerifyJob`, standing_consensus.go:580), so the
+      admission never needs a job the service may have pruned. The mark
+      `consensusDecisionRefusal` already returns (standing_consensus.go:708-711,
+      which sets `admitted_event_digest`) also inserts the row from the
+      decision's `source_patch_sha256`. A package decision writes none: a
+      package install is outside the source stack and needs no host build.
+      A decision row made before the column has NULL and writes none (R7).
+    - **Clean rebase.** `cleanRebaseRefusal` returns `"", nil, nil` on
+      admission today (internal/platform/clean_rebase.go:149) and ignores
+      the event digest (its last parameter is `_ string`, :72). SD1 names
+      that parameter `eventDigest` and returns a mark that inserts
+      `(event.ComputerID, receipt.SourcePatchSHA256, eventDigest)`. The
+      receipt's patch digest is already checked against the done job
+      (:137). The fixture's `judge` asserts the opposite today
+      (internal/platform/clean_rebase_test.go:296-298, "the clean rebase
+      branch returned a mark"); SD1 changes it to assert a mark on every
+      admission and none on a refusal, to run the mark in the fixture's
+      transaction, and to read the row back.
+    - **No owner-act writer.** An `external-owner:` acceptance is refused
+      outright (internal/platform/owner_acts.go:360-363, "owner approval is
+      retired"), so no new owner act is ever admitted and none writes a
+      row. A historic owner-act acceptance still roots a clean-rebase chain
+      (clean_rebase.go:214); its patch enters the table with the first
+      clean rebase admitted after SD1, which is R7's one counted build.
   - its `base_commit` and `base_image_manifest_digest` are home's deployed
     base (under (a), `DeployedBaseFor` of section 2).
 - **What a stranger can cause in it.** Builds of patches already admitted,
   each onto the one base the platform deployed. The number of distinct
   (base, patch) pairs is (admitted patches) times (our deploys); a stranger
-  raises neither without passing the counted lane or the owner. A repeat of
-  the same pair, such as an SD2b generation, is the reproducible commit and
-  a nix store hit (section 1).
-- **Its bounds.** One build per computer at a time (service.go:335-337, as
+  raises neither without passing the counted lane and a consensus decision.
+  A repeat of the same pair, such as an SD2b generation, is the reproducible
+  commit and a nix store hit (section 1).
+- **Its bounds.** One build per computer at a time (service.go:333-337, as
   today), the reserved slot and home's priority below. Not the owner bound,
   not the per-site bound.
 - **The counted lane** is everything else: a new patch (the consensus path),
   or a base that is not the deployed one.
 
-### The bound on the counted lane, and a durable count
+### The bound on the counted lane, and admission in one step (seat 1, blocking 2)
 
-- **Where:** `HandleHostBuilds` (internal/platform/host_build.go:90), before
-  `Submit`, in one transaction.
 - **What:**
   - one queued or running counted build per owner;
-  - at most 24 counted builds started per owner in a rolling 24 hours.
-- **The count is durable.** A new corpusd table `host_build_starts (job_id
-  PRIMARY KEY, owner_id, computer_id, site_id, started_at)` gets one row per
-  recorded job. Its rows are deleted only when older than 48 hours, never by
-  the job prune (service.go:201), so the 24-hour window is exact.
-- A refusal is a 429 `owner_build_budget`, which is transient under SD2b.
+  - at most 24 counted builds started per owner in a rolling 24 hours;
+  - at most one queued or running counted build for all computers placed
+    on any one site;
+  - site-placed jobs of either lane hold at most `MaxQueue - 1` slots.
+- **Why revision 3's order was wrong.** It checked a database count in
+  `HandleHostBuilds` (internal/platform/host_build.go:90-121) **before**
+  `hostbuild.Service.Submit`, while the service keeps its queued and running
+  jobs in memory under `s.mu` (internal/hostbuild/service.go:284-360).
+  Three faults followed:
+  - **a race:** two concurrent requests for one owner or one site both read
+    the count before either is recorded, and both pass;
+  - **quota burned on a refusal:** `Submit` can still refuse after the
+    count was taken: `computer_busy` (:335-337), `queue_full` (:339-341),
+    and an invalid request such as a patch that does not decode or hash
+    (:300-307) record no job, and a `base_moved` or refused path records a
+    failed job that never builds (`refuse`, :316-318);
+  - **idempotent retries counted twice:** a `POST` retry of a job already
+    queued returns the existing job (:292-298), but the handler would have
+    counted it again first.
+- **The admission seam.** The bound moves inside `Submit`, at the one point
+  where the job is known to be new, valid and buildable. `hostbuild.Config`
+  gains an `Admit` hook, implemented in internal/platform (the hostbuild
+  package keeps no database):
+
+  ```
+  type Classification struct {
+      Lane       string // "mechanical" | "counted"
+      OwnerID    string // the route-ledger owner, or "unknown"
+      SiteID     string // the placement's site; "" when placed at home
+      HomePlaced bool
+  }
+  type Admit func(ctx context.Context, req Request, jobID string) (Classification, AdmitTx, error)
+  type AdmitTx interface { Commit() error; Rollback() }
+  ```
+
+  `Submit` takes a context and runs, in this order:
+  1. `Validate` and `JobID`, as today (:285-291);
+  2. **a new `s.admitMu`**, held to the end of `Submit`. Only `Submit`
+     takes it; the worker and `Get` never do, so a slow admission never
+     stalls a build or a status read;
+  3. the idempotency check under `s.mu` (:292-298): an existing job id
+     returns that job and calls no hook, so a retry is never counted;
+  4. decode and hash the patch, and `refuse` (:299-318). A terminal job
+     (`base_moved`, a refused path, a patch too large) is recorded as today
+     and calls no hook: it never builds, so it is never counted;
+  5. for a buildable job, `Admit`. It opens one transaction and in it:
+     classifies the lane (section 5, two lanes), finds the owner
+     (`hostBuildOwner`) and the placement (site, home), refuses a platform
+     computer (section 4), reads the owner's counted starts in the last 24
+     hours from `host_build_starts`, and inserts this job's row. It does
+     not commit. A refusal here (`owner_build_budget`, `platform_computer`)
+     rolls back and returns a 429 `RefusalError` (the platform refusal is a
+     terminal 400);
+  6. under `s.mu`, the in-memory bounds over the non-terminal jobs, which
+     now carry their classification: `computer_busy`, `queue_full`, and new
+     `owner_busy` (another counted job of this owner), `site_busy` (another
+     counted job on this site) and `site_slots_full` (`MaxQueue - 1`
+     site-placed jobs). Any refusal rolls back: nothing is counted and
+     nothing recorded;
+  7. write the patch and `persist` the job (:343-350), then `Commit`. A
+     failed persist rolls back; a failed commit removes the job file and the
+     patch and answers 503 (retriable);
+  8. insert into `s.jobs` and wake the worker (:351-358).
+
+  Every increase of a count happens inside `s.admitMu`, and the worker can
+  only lower one, so the checks in steps 5 and 6 cannot be raced. corpusd is
+  the only process that runs the service, so the in-process lock is the
+  lock. A crash after step 7's persist and before the commit leaves a job
+  with no row; at boot every non-terminal job is closed
+  `interrupted_by_host_restart` (service.go:177-184), so it never builds
+  uncounted.
+- **The durable count.** `host_build_starts (job_id PRIMARY KEY, owner_id,
+  computer_id, site_id, lane, started_at, state, ended_at, reason)`:
+  - `lane` is `mechanical` or `counted`. Mechanical rows are recorded too,
+    so section 7(v) reads the lane of every build from corpusd and not from
+    the guest;
+  - `state` is `active` from the commit until the job is terminal, then
+    `done` or `failed`, with `ended_at` and the reason. The service gains an
+    `OnTerminal(job)` callback, called by the worker after it releases
+    `s.mu` (never under it), that updates the row; the boot pass that closes
+    non-terminal jobs (service.go:177-184) calls it too, so no row stays
+    `active` past a restart;
+  - **what is authoritative for "active":** the in-memory jobs, under
+    `s.mu` (step 6), because no non-terminal job survives a restart. The
+    row's `state` is the record of it, for the proof and for an operator.
+    The 24-hour bound reads only the rows;
+  - **what counts toward 24 hours:** counted rows whose job built or tried
+    to: every row except those that ended `not_admitted` or
+    `interrupted_by_host_restart` before `started_at` of a build. A refusal
+    never makes a row (steps 4-6);
+  - rows are deleted only when older than 48 hours, never by the job prune
+    (service.go:201), so the window is exact.
+- **The job carries its inputs.** `hostbuild.Job` (types.go:163-181) gains
+  `Lane`, `SiteID` and `HomePlaced`, set from the classification, persisted
+  and on the wire (the guest learns how its build was classed; section 7
+  reads it). The owner is not put on the wire; the job keeps it in an
+  unexported field, which is enough because a restart ends every
+  non-terminal job. `Request` does not change: the guest cannot claim a
+  lane or a site.
+- A refusal is a 429 with the reason leading the error, which is transient
+  under SD2b.
 - **R14 does not draw on it.** R14's builds are in the mechanical lane.
   24 counted builds a day is the room for new changes, which each come from
   an engineering run. Section 7 checks that the proof computer's builds were
@@ -623,36 +861,48 @@ time. So the bound below applies to one lane only.
 `MaxQueue` is 4 for the whole host (service.go:85, 339), and one worker runs
 one build at a time.
 
-- **Per site (counted lane).** At most **one** queued or running counted
-  build for all computers placed on any one site. The placement is read
-  from the same database as the fence. Mechanical builds are not held to it:
+- **Per site (counted lane).** At most one queued or running counted build
+  for all computers placed on any one site, checked at step 6 above from
+  the jobs' `SiteID`. The placement is read in the admission transaction, from
+  the same database as the fence. Mechanical builds are not held to it:
   their number is set by our deploys, not by the site.
-- **A reserved slot.** Site-placed jobs may hold at most `MaxQueue - 1`
-  slots, so a home-placed computer always finds one.
-- **Priority.** `nextQueued` (service.go:490) takes home-placed jobs
-  before site-placed ones, then the oldest. A running build is not stopped.
+- **A reserved slot.** Site-placed jobs (`HomePlaced == false`) may hold at
+  most `MaxQueue - 1` slots, so a home-placed computer always finds one.
+- **Priority.** `nextQueued` (service.go:490-509) sorts by `HomePlaced`
+  first, then `CreatedAt`, then `JobID`. A running build is not stopped.
+- **The queue deadline is measured from the head of the queue** (seat 1,
+  blocking 2). Today `QueueDeadline` is set at submit, `CreatedAt +
+  QueueTimeout` (service.go:314), and `admit` fails the job `not_admitted`
+  as soon as memory refuses after that time (service.go:539-544). A job that
+  waits 40 minutes behind another build with memory free is past its
+  20-minute deadline when it reaches the head, so one sample of momentary
+  memory pressure fails it at once. Revision 3 said waiting does not fail
+  it; in that case it does. SD1 changes `admit` to set
+  `QueueDeadline = now + QueueTimeout` when it first takes the job (the
+  first pass of its loop), so the 20 minutes is the time a job at the head
+  may wait for memory, which is what the deadline was for. Waiting in the
+  queue is bounded by the queue's depth instead (at most `MaxQueue - 1`
+  builds ahead, each under the build timeout). `not_admitted` remains
+  transient under SD2b.
 - **The worst wait is acceptable.**
-  - A home rebase waits behind at most one site build: 40 minutes.
-  - Waiting does not fail it. `admit` admits whenever memory allows, and
-    the 20-minute queue deadline is checked only after memory refuses
-    (service.go:513-545, the deadline at :539). Review r1, seat 2, said a
-    queue behind serialised builds would exhaust it; it does not, because
-    the deadline is not a wait limit while memory is free.
+  - A home rebase waits behind at most the one running build, because
+    home-placed jobs take priority over every queued site job: 40 minutes.
   - The 90-minute attempt budget covers 40 + 40. Past it, SD2b treats the
     expiry as transient.
-- **The build timeout is set from the measurement** (seat 2, blocking 3).
-  The 40-minute build timeout (service.go:86) is terminal, and the weights
-  above may stretch a build under contention. So section 6's measurement is
-  run **before** SD1 lands. If the measured wall time on an idle host is
-  more than 13 minutes (a third of 40), SD1 raises `BuildTimeout` to three
-  times the measurement and the attempt budget (clean_rebase.go:63) to the
-  timeout plus 50 minutes, in the same change. Both are deadlines, which
-  CLAUDE.md keeps.
+- **The build timeout is set from the measurement, in SD1w** (seat 2,
+  blocking 3 of review r1; seat 1, blocking 4). The 40-minute build timeout
+  (service.go:86) is terminal, and a weight may stretch a build under
+  contention. Section 6's measurement runs before SD1w. If the measured wall
+  time on an idle host is more than 13 minutes (a third of 40), SD1w raises
+  `BuildTimeout` to three times the measurement and the attempt budget
+  (clean_rebase.go:63) to the timeout plus 50 minutes, in the same change
+  as the weights. Both are deadlines, which CLAUDE.md keeps. SD1 changes
+  neither: with no weight, SD1 does not stretch a build.
 - **Platform tier.** It does not self-develop (owner ruling 2026-11-06,
   internal/platform/clean_rebase.go:76), so it needs no build slot. Today
-  it could still submit (section 4); SD1's refusal at submit closes that.
+  it could still submit (section 4); SD1's refusal in `Admit` closes that.
 
-## 6. Measuring one build (run before SD3; the result goes in the claims)
+## 6. Measuring one build (run before SD1w and SD3; the result goes in the claims)
 
 This is the build `builder.Build` makes: one clone, the patch applied,
 `add -A`, and a commit with the builder's pinned identity, message and dates
@@ -728,8 +978,10 @@ rm -rf "$W"   # drops the GC root; the outputs go at the host's next scheduled s
     has a rebase notice or a pair claim as its trigger;
   - **(v)** the host build jobs for the pair are counted. Any transient
     generations are listed with their causes. Every job was classed
-    mechanical (section 5), and no owner-budget or per-site refusal
-    appears.
+    mechanical: its `host_build_starts` row reads `lane = mechanical`
+    (section 5), and the job's `Lane` says the same. No `owner_build_budget`,
+    `owner_busy`, `site_busy` or `site_slots_full` refusal appears in
+    corpusd's log for the computer.
 - **Repeat** over two consecutive deploys.
 - **Fail:** any notice, or any engineering assignment that claims the pair.
 
@@ -756,11 +1008,12 @@ rm -rf "$W"   # drops the GC root; the outputs go at the host's next scheduled s
 
 | # | Station | Class | Seats |
 | --- | --- | --- | --- |
-| SD1 | (b): relay entries `POST /internal/computers/selfdev-builds` and `GET .../selfdev-builds/<job>` in routes.go, and its closed-list comment (routes.go:19-29) updated. The two pins that hold the route closed change with it: the `limits` row "a self-development host build is refused" (internal/siterelay/needs.go:54) is removed, and the parity test's two `closedCall` rows (internal/siterelay/routes_parity_test.go:101-102) become `relayedCall`. No explicit fence is added: `authorizeFileCAS` already reaches `fencePlacement` and `ServesRelayed` (event_capability.go:162; placement_fence.go:127-141), so SD1 adds the test that a mismatched site and a moving placement get 403. Also: the platform-computer refusal at submit (section 4); section 5's two lanes, `admitted_source_patches`, the owner lookup, the durable count, the per-site bound, the reserved slot and priority; the build timeout from section 6; the home weights; the manifest-mismatch counter. Security-Effect trailers (siterelay is a guest-security surface) | red | two: seat 1 (agy Gemini 4 Hydrogen, or Sonnet on a rate limit), seat 2 DeepSeek v4.1 flash reading the tree |
+| SD1 | (b): relay entries `POST /internal/computers/selfdev-builds` and `GET .../selfdev-builds/<job>` in routes.go, and its closed-list comment (routes.go:19-29) updated. The two pins that hold the route closed change with it: the `limits` row "a self-development host build is refused" (internal/siterelay/needs.go:54) is removed, and the parity test's two `closedCall` rows (internal/siterelay/routes_parity_test.go:101-102) become `relayedCall`. No new fence is added: the capability verifier already reaches `fencePlacement` and `ServesRelayed` (event_capability.go:162-164; placement_fence.go:127-137). What SD1 changes is that `HandleHostBuilds` stops discarding the verdict: direct verification and `writeFenceRefusal` in place of `authorizeFileCAS` (host_build.go:101, :124), so an unreadable placement is a 503 with `Retry-After: 1` and a mismatched site or stale epoch a typed 403, plus `computerevent.ErrPlacementSiteMismatch` in the guest's client and the tests (section 5, "The fence's refusals on this route"). Also: the platform-computer refusal in `Admit` (section 4); section 5's two lanes, `admitted_source_patches` with its two writers (the consensus poster's new `source_patch_sha256` column and the clean rebase's mark), the owner lookup, the admission seam inside `Service.Submit` with `host_build_starts`, the per-owner, per-site and reserved-slot bounds, home-first priority, and the queue deadline taken at the head of the queue; the manifest-mismatch counter. **No weight and no timeout change** (SD1w). Security-Effect trailers (siterelay is a guest-security surface) | red | two: seat 1 (agy Gemini 4 Hydrogen, or Sonnet on a rate limit), seat 2 DeepSeek v4.1 flash reading the tree |
+| SD1w | nix-daemon `CPUWeight` 20 and `IOWeight` 20 on flash, 10 on a spinning disk, as two derived lines in nix/choir-site-profile.nix:149-156, and, in the same change, `BuildTimeout` and the attempt budget from section 6's measurement (section 5). After section 6; reports the next deploy's prebuild time against the last ten | red (nix host config; run acceptance timing) | two, as SD1 |
 | SD2 | the clean-rebase chain root (spec below) | red (run acceptance) | two, as SD1 |
 | SD2b | transient causes do not spend the pair (section 1) | red (run acceptance; internal/agentcore) | two |
 | SD3 | the host-build installable: only autoputer and desk-worker, after section 6's measurement | orange | one, seat 2 |
-| SD4 | (a): site build service, relay terminating locally, `site-build` receipts carrying the site's public key, checked against `sites.host_key_id` (section 2), `Verify` at control.go:363 and :376 taking a resolver, `DeployedBaseFor` with vmctl's record of the site's release, the digest re-check on every move off the signing site, the nix-daemon block moved to nix/choir-site.nix, and the updates to node-a-shared-host.md and the builder.go:100-108 comment. Waits on the owner's confirmation (section 3) | red | two, then re-review on a blocking finding |
+| SD4 | (a): site build service, relay terminating locally, `site-build` receipts carrying the site's public key, checked against `sites.host_key_id` (section 2), `Verify` at control.go:363 and :376 taking a resolver, `DeployedBaseFor` with vmctl's record of the site's release, the digest re-check on every move off the signing site, the removal of the builder's hardcoded `--option max-jobs 2` (internal/builder/builder.go:111-115) so a site builds with its profile's `maxJobs` (section 5), and the updates to node-a-shared-host.md and the builder.go:100-108 comment. The nix-daemon block is already shared (nix/choir-site-profile.nix, section 11). Limited to sites whose profile qualifies (SD4', section 11). Waits on the owner's confirmation (section 3) | red | two, then re-review on a blocking finding |
 | SD5 | mirrors on Node A for capsules | orange, egress | one |
 
 **The SD2 spec.**
@@ -806,8 +1059,12 @@ rm -rf "$W"   # drops the GC root; the outputs go at the host's next scheduled s
 **Proof, rollback and expedites.**
 
 - **Proof:** SD1, SD2 and SD2b together are proved by section 7 on staging.
-- **Rollback:** SD1 to SD3 are reverts. The SD2 table is left in place,
-  unused, on a revert. SD4 is a revert, plus Node A's unit removal.
+  SD1w is proved by section 6's measurement before it and the first
+  deploy's prebuild time after it.
+- **Rollback:** SD1 to SD3 and SD1w are reverts. The SD1 tables
+  (`admitted_source_patches`, `host_build_starts`) and column
+  (`consensus_decisions.source_patch_sha256`) and the SD2 table are left in
+  place, unused, on a revert. SD4 is a revert, plus Node A's unit removal.
 - **Expedites:** every station carries `Ring-Expedite: the drill
   computer cannot take a platform base on a site`.
 
@@ -816,23 +1073,28 @@ rm -rf "$W"   # drops the GC root; the outputs go at the host's next scheduled s
 1. **Is the bearer capability enough for a relayed caller?** It is already
    fenced. `authorizeFileCAS` reaches the capability verifier, whose
    `fencePlacement` runs `checkRelayedSite`, then `placement.ServesRelayed`,
-   for a relayed call (event_capability.go:162; placement_fence.go:127-141).
-   So the first draft's "No" was wrong (review r1, both seats). SD1 adds the
-   route entry, removes the two pins that hold it closed, and adds a test
-   that proves the fence on this route.
+   for a relayed call (event_capability.go:162-164; placement_fence.go:127-137).
+   So the first draft's "No" was wrong (review r1, both seats). But the route
+   throws the verdict away (file_cas_http.go:300-302), so an unreadable
+   placement is a terminal 403 today (seat 1, blocking 1). SD1 adds the
+   route entry, removes the two pins that hold it closed, answers the fence's
+   typed refusals on this route, and adds the tests that prove them.
 2. **Should submit require consensus first?** No. The build **is** the
    capsule-verifier ballot of the decision (standing_consensus.go:534-600),
    so requiring a decision first would be circular. The clean rebase is
    build-first by design. The stranger bounds are section 5's, not an
    upstream gate.
-3. **Weights and a per-owner bound?** Yes, both. Section 5 sets them: the
-   owner from the route ledger, a durable count, a per-site bound and a
-   reserved slot, all on the counted lane. R14's mechanical rebuilds take
-   their own lane, which no stranger bound touches.
+3. **Weights and a per-owner bound?** Yes, both, in two stations. SD1
+   sets the bounds: the owner from the route ledger, a durable count, a
+   per-site bound and a reserved slot, all on the counted lane and all
+   checked in one admission step inside `Service.Submit`. R14's mechanical
+   rebuilds take their own lane, which no stranger bound touches. SD1w sets
+   the weights after section 6's measurement, with the timeout.
 4. **Is patch-run code acceptable on the database host?** It is acceptable
    as a step:
-   - it runs in the nix sandbox (no network, nixbld user), at a lower
-     weight, under MemoryMax 7G;
+   - it runs in the nix sandbox (no network, nixbld user), under
+     nix-daemon's MemoryMax (7G on Node B, derived from the hardware), and
+     at a lower weight from SD1w;
    - it is the same class home already builds for its own computers;
    - it moves off home for site computers in SD4, once the owner confirms
      the shared-host judgment;
@@ -843,19 +1105,24 @@ rm -rf "$W"   # drops the GC root; the outputs go at the host's next scheduled s
    Node A rather than relaying them, which avoids a home egress path driven
    by a site.
 
-## 11. Servers that differ (addendum, 2026-12-10, not reviewed)
+## 11. Servers that differ (addendum, 2026-12-10)
 
-Added after both reviews, by another author, and outside them: nothing above
-changed. [Servers of any size, and a Mac as a host](heterogeneous-hosts-and-edge-2026-12-10.md)
+Added after review r1, by another author. Seat 1 reviewed it with revision 3
+and found it contradicted section 5 (blocking 4); revision 4 aligns sections
+5, 6 and 9 with it, and this section with them. [Servers of any size, and a Mac as a host](heterogeneous-hosts-and-edge-2026-12-10.md)
 (section 4) carries the detail. Here is what it changes for this design:
 
 - **Section 5's nix-daemon block is now shared.** Its memory bounds come from
   `nix/choir-site-profile.nix`, imported by `nix/choir-site.nix`. They are
   computed from each server's stated hardware, and Node B's evaluated system
   is unchanged. That is the Nix half of SD4's move. **The CPU and IO weights
-  did not land.** They wait for section 6's measurement, as seat 2's blocking
-  finding 3 requires, and then they are two derived lines: CPU 20; IO 20 on
-  flash and 10 on a spinning disk.
+  did not land.** They are station SD1w (section 9), after section 6's
+  measurement, as seat 2's blocking finding 3 of review r1 requires, and
+  with the timeout change: two derived lines, CPU 20; IO 20 on flash and 10
+  on a spinning disk. SD1 keeps 40 and 90 minutes.
+- **The builder's own `max-jobs 2` ignores the profile**
+  (internal/builder/builder.go:111-115 against nix/choir-site-profile.nix:43).
+  Equal on Node B; wrong elsewhere. SD4 and SD4' remove it (section 5).
 - **A spinning disk gets BFQ.** Without it, no io.weight binds on a SATA
   disk.
 - **Node C (4 cores / 8 threads, 32 GB, two SATA HDDs) favours (b).** Its
@@ -882,9 +1149,13 @@ changed. [Servers of any size, and a Mac as a host](heterogeneous-hosts-and-edge
   after SD1 takes the counted lane once (section 5). For the drill computer
   that is one counted build, well inside the bound. SD1 may instead fill the
   table once from `consensus_decisions` and the tape; not designed here.
-- **R8**: whether an owner-act acceptance's bundle names its source patch
-  digest in a form corpusd can read at admission is not read here. If not,
-  owner-act changes take the counted lane for their first update, as R7.
+- **R8** (retired in revision 4): owner-act acceptances are refused
+  outright (owner_acts.go:360-363), so there is no owner-act writer to
+  design. A historic owner-act root is covered by R7.
+- **R9**: `host_build_starts.state` is a record, not the authority for
+  "active" (the in-memory jobs are, section 5). If `OnTerminal`'s update
+  fails, a row can read `active` after its job ended; it is logged, and the
+  boot pass closes it. Nothing reads it to admit.
 
 ## Review r1, seat 2 (on c952a0855): how each finding was closed
 
@@ -893,9 +1164,13 @@ changed. [Servers of any size, and a Mac as a host](heterogeneous-hosts-and-edge
 - **B2** (home's deployed base): section 2, `DeployedBaseFor`; needed for
   (a) only.
 - **B3** (the owner bound against R14): section 5, the mechanical lane, and
-  the build timeout from the measurement. **Disputed in part:** the
-  20-minute queue deadline is not exhausted by waiting while memory is free
-  (internal/hostbuild/service.go:539).
+  the build timeout from the measurement (now station SD1w). Revision 3
+  disputed part of it: the 20-minute queue deadline is not exhausted by
+  waiting while memory is free (internal/hostbuild/service.go:539). Seat 1
+  showed the dispute holds only while memory stays free: a job that waited
+  past its deadline fails on the first sample of pressure. Revision 4
+  withdraws the dispute and moves the deadline to the head of the queue
+  (section 5).
 - **Non-blocking:** the 32-chain wording (section 1); the citations
   (clean_rebase.go:250-255, :125, :139); `choir-host.nix` not reaching
   Node A (section 5); the measurement's synthetic commit (already closed in
@@ -907,3 +1182,57 @@ changed. [Servers of any size, and a Mac as a host](heterogeneous-hosts-and-edge
   (section 2); needs.go:54 and the parity test (SD1); the owner lookup
   (section 5, route ledger, with why not `site_guests`); where the
   2026-10-09 words live (section 3: builder.go:100-108, not the doc).
+
+## Seat 1 (agy Gemini 4 Hydrogen, high) on revision 3 with section 11: how each blocking finding was closed
+
+Revision 4, 2026-12-10. Every file and line below was read at origin/main
+4e2890b45.
+
+- **1. `HandleHostBuilds` discards the fence's verdict.** True:
+  `authorizeFileCAS` (internal/platform/file_cas_http.go:300-302) reduces
+  `Authorize`'s error to a bool, and the route answers a bare 403 at
+  host_build.go:101-103 and :124-126, so `placement.ErrUnavailable` is a
+  terminal `request_refused` in the guest. Closed in section 5, "The fence's
+  refusals on this route": direct `Authorize` plus `writeFenceRefusal`
+  (placement_fence.go:168-183), as `authorizeComputerEventEpoch` does at
+  event_handlers.go:412-419; `ErrPlacementSiteMismatch` unwrapped in
+  `doWithResponseLimit` beside the two at http_client.go:476-481; SD2b reads
+  it as transient (section 1); `hostBuildAuth` (host_build_test.go:26-34)
+  keeps the bare 403 and a new double tests the typed answers.
+- **2. The counted-lane check raced `Submit` and lacked its inputs.** True:
+  the check sat before `Submit` (host_build.go:109) while the queue lives in
+  memory (hostbuild/service.go:284-360), so concurrent requests raced, a
+  refused or terminal submit still spent quota, and an idempotent retry was
+  counted twice. Closed in section 5, "The bound on the counted lane, and
+  admission in one step": an `Admit` hook inside `Submit` after the
+  idempotency check, validation and `refuse`, serialised by `s.admitMu`,
+  with the in-memory bounds checked after classification and the database
+  row committed only after the job persists. `host_build_starts` gains
+  `lane`, `state`, `ended_at` and `reason`; `hostbuild.Job`
+  (types.go:163-181) gains `Lane`, `SiteID` and `HomePlaced`, which the
+  `MaxQueue - 1` site cap and `nextQueued`'s home-first order
+  (service.go:490-509) read. The queue deadline (set at :314, enforced at
+  :539) now starts at the head of the queue. The owner lookup skips an
+  unparseable slot instead of failing every build the way
+  `tapeRoutedComputers` does (tape_sweep.go:1773-1783); `RouteSlotID`
+  already forbids `:` in an owner (routeledger/ledger.go:100-101).
+- **3. `admitted_source_patches` had no real writers.** True: the clean
+  rebase returns no mark (clean_rebase.go:149) and its test requires none
+  (clean_rebase_test.go:296-298); a platform consensus decision stores no
+  patch digest (only `package_source_patch_sha256`,
+  standing_consensus.go:95, written by the insert at :485). Closed in
+  section 5, "Two lanes": `cleanRebaseRefusal` returns a mark and the test
+  asserts it; `consensus_decisions` gains `source_patch_sha256`, written by
+  the poster from the verified job and copied into the table by the
+  decision's existing mark (:708-711). The owner-act writer and R8 are
+  removed: `external-owner:` is refused at owner_acts.go:360-363.
+- **4. SD1 and section 11 disagreed on the weights, and the builder
+  overrides `max-jobs`.** True: SD1 still named nix/node-b.nix:942-947,
+  which no longer holds the nix-daemon block (it is
+  nix/choir-site-profile.nix:149-156), while section 11 deferred the
+  weights. Closed: the weights and any timeout change are station SD1w
+  after section 6's measurement; SD1 keeps 40 and 90 minutes (sections 5, 6,
+  9 and 11 now say the same). `hostNixOptions`' `max-jobs 2`
+  (internal/builder/builder.go:111-115) overrides the profile's
+  `buildJobs` (nix/choir-site-profile.nix:43) on every host but Node B;
+  its removal is in SD4 and SD4' (sections 3, 5 and 9).
