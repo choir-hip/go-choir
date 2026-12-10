@@ -9,7 +9,8 @@
 #   build      nix's max-jobs and cores, and nix-daemon's memory bounds
 #   admission  the free memory and free state-disk floors vmctl keeps before a
 #              start (VMCTL_PRESSURE_MIN_*), and the service VM budget of a site
-#   disk       the per-guest write bound on a spinning disk
+#   disk       the per-guest write bound and the block scheduler on a
+#              spinning disk
 #   uplink     the rate cake shapes the guests' shared uplink at
 #
 # What is NOT here, on purpose: the shape of a computer (VM_CPU_COUNT,
@@ -76,6 +77,15 @@ let
       # the mirror (fio) and replaces it with the measurement (design, section
       # "Node C"). Null leaves the code default.
       guestWriteMiBps = if hdd then 40 else null;
+      # Which block scheduler the state disk's members run. Every io.weight in
+      # this repository (the VM slice's 100, each guest leaf's, the idle
+      # units' 10) binds only through a weight-aware controller. Node B has
+      # iocost on its NVMe members (node-b.nix, go-choir-iocost). A spinning
+      # disk gets BFQ, which honours io.weight per cgroup and keeps one
+      # reader's latency bounded behind another's writes; mq-deadline, the
+      # kernel's default for a SATA disk, ignores weights. Null leaves the
+      # kernel's choice.
+      rotationalScheduler = if hdd then "bfq" else null;
     };
 in
 {
@@ -147,6 +157,15 @@ in
 
       # Each key named: mkIf pushes its content down by key, and a mapAttrs over
       # derived would force it on a host that states no hardware.
+      # The scheduler on every rotational disk (members of an md mirror
+      # included: md passes each bio's cgroup to its members).
+      boot.kernelModules = lib.optional (config.choirHostProfile.derived.rotationalScheduler != null) config.choirHostProfile.derived.rotationalScheduler;
+      # mkIf, not optionalString: an empty definition still adds a line to the
+      # merged rules and changes Node B's udev unit.
+      services.udev.extraRules = lib.mkIf (config.choirHostProfile.derived.rotationalScheduler != null) ''
+        ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="${config.choirHostProfile.derived.rotationalScheduler}"
+      '';
+
       choirSite.serviceBudget = {
         memMiB = lib.mkDefault config.choirHostProfile.derived.serviceBudget.memMiB;
         diskGiB = lib.mkDefault config.choirHostProfile.derived.serviceBudget.diskGiB;

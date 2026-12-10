@@ -26,6 +26,8 @@
 #   P6 a profile whose system is not the host's evaluates without an assertion
 #   P7 the site's ceiling file does not carry the budget derived from the
 #      hardware (Node C)
+#   P8 a spinning disk keeps the kernel's mq-deadline, which ignores every
+#      io.weight (no BFQ rule on Node C), or an NVMe host gains the rule
 # Exit 0 only when every check ran and passed; a missing nix is a failure.
 import json, os, re, shutil, subprocess, sys
 
@@ -71,6 +73,8 @@ let
     memMax = c.systemd.services.nix-daemon.serviceConfig.MemoryMax or null;
     vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
     ceiling = c.environment.etc."choir/service-ceiling.json".text or null;
+    udev = c.services.udev.extraRules;
+    kmods = c.boot.kernelModules;
     failed = map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   };
 '''
@@ -109,10 +113,15 @@ check("P4 Node C: the site's admission floors from its hardware",
 check("P4 Node C: the host's own tail still comes last", nc["vmctlEnv"][-1] == "VMCTL_PORT=8093", nc["vmctlEnv"][-3:])
 check("P7 Node C's ceiling file carries the derived budget", json.loads(nc["ceiling"])["budget"] == {"mem_mib": 4096, "disk_gib": 232, "min_free_disk_gib": 20, "min_free_mem_mib": 4096}, nc["ceiling"])
 
+bfq = 'ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"'
+check("P8 Node C: BFQ on its rotational disks, the module loaded", bfq in nc["udev"] and "bfq" in nc["kmods"], (nc["udev"], nc["kmods"]))
+check("P8 Node B: no scheduler rule (iocost stays)", bfq not in nb["udev"] and "bfq" not in nb["kmods"])
+
 ndd = ev(PRE + "in view (site nodeD \"x86_64-linux\").config")
 check("P5 Node D evaluates with no failed assertion", ndd["failed"] == [], ndd["failed"])
 check("P5 Node D: ten builds, 32 cores each", (ndd["maxJobs"], ndd["cores"]) == (10, 32), (ndd["maxJobs"], ndd["cores"]))
 check("P5 Node D: build bound 111G / 112G on 512 GiB", (ndd["memHigh"], ndd["memMax"]) == ("111G", "112G"), (ndd["memHigh"], ndd["memMax"]))
+check("P8 Node D: no scheduler rule", bfq not in ndd["udev"] and "bfq" not in ndd["kmods"])
 check("P5 Node D: no spinning-disk write bound", not any(e.startswith("VMCTL_JAILER_IO_WRITE_MIBPS=") for e in ndd["vmctlEnv"]), ndd["vmctlEnv"])
 check("P5 Node D: floors and budget scale with it",
       "VMCTL_PRESSURE_MIN_MEMORY_AVAILABLE_MIB=65536" in ndd["vmctlEnv"] and json.loads(ndd["ceiling"])["budget"]["mem_mib"] == 65536, ndd["vmctlEnv"])
