@@ -163,7 +163,7 @@ describe('G7 never restored or restamped across a wipe', () => {
     fs: {
       readFile: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return b; },
       atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
-      rm: async (p: string) => { if (rmFails.n > 0) { rmFails.n -= 1; throw new Error('EIO'); } files.delete(p); },
+      rm: async (p: string) => { if (p === SHEET_FILE && rmFails.n > 0) { rmFails.n -= 1; throw new Error('EIO'); } files.delete(p); },      // the sheet's removals fail (the listener's place file beside it is removed too, and is not what this counts)
       stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return {}; },
     },
   });

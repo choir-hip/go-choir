@@ -7,7 +7,8 @@
 // story to fetch, a page, a book, a take, a file), acknowledges the lines it read, and keeps the deck's held list equal to the sheet's next entries.
 //
 // What stays native, and why: the sound and the facts only the audio code knows (`NativeFacts`: a turn is open, what is left of the spoken entry, the audio being played and where).
-// Nothing here is stored but the sheet's own file (the store's `Storage`), which is the store's, under app:/data.
+// Nothing here is stored but the sheet's own file (the store's `Storage`), which is the store's, under app:/data, and the listener's place beside it (`place`, listen-place.ts): what was on air,
+// where in it, and whether the listener had paused it, so a relaunch takes the radio up where the listener left it.
 import { lap } from './lap.ts';
 import { Director, previousRestartsCurrent, plan as planEntry, type Command, type Words } from './radio-director.ts';
 import { RunSheetStore, NO_REPORT, type AirReport, type Poster, type Storage } from './runsheet-store.ts';
@@ -19,6 +20,8 @@ import { syncHeld } from './deck-ops.ts';
 import { parseEpisodeKey } from './podcast-model.ts';
 import { refusedHere } from './refused.ts';
 import type { Entry } from './runsheet-model.ts';
+import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, type ListenPlace } from './listen-place.ts';
+import { digestOf } from './radio-follow.ts';
 
 /** How many next entries the deck is kept holding: a dozen is minutes of speech, and building (and handing over) a hundred in one turn went over Exact's 100 ms of CPU (`radioHold` took 145-169 ms in the proof). */
 const HOLD_AHEAD = Math.min(12, DECK_HELD_MAX);
@@ -71,6 +74,8 @@ export type RuntimeDeps = {
    *  A pump must not fetch: an answer that waits on the network is let go, and its deck call with it. */
   hasWords?: (route: string) => boolean;
   prefetchWords?: (route: string) => Promise<void>;
+  /** Where the listener's place is kept (listen-place.ts): read once at the restore, written by `savePlace` (a mutation). None: the relaunch starts entries from their beginning and never as paused. */
+  place?: Storage;
 };
 
 const SPEAKS = new Set<Entry['kind']>(['opening', 'transition', 'story', 'answer', 'result']);
@@ -104,6 +109,7 @@ export class RadioRuntime {
   constructor(d: RuntimeDeps) {
     this.deck = d.deck; this.resolvers = d.resolvers ?? {}; this.native = d.native; this.onChange = d.onChange;
     this.hasWords = d.hasWords ?? this.hasWords; this.prefetchWords = d.prefetchWords ?? this.prefetchWords;
+    this.placeStore = d.place;
     this.store = new RunSheetStore({ storage: d.storage, poster: d.poster, now: d.now, generation: d.generation });
     this.director = new Director(this.store, {
       turnOpen: () => this.facts.turnOpen,
@@ -131,7 +137,15 @@ export class RadioRuntime {
   /** Play or pause what is on air; with nothing on air, start what is next (or say the host should open the radio). */
   async toggle(): Promise<'paused' | 'resumed' | 'started' | 'nothing'> {
     const st = await this.deck.state(); this.deckState = st;
-    if (this.store.onAir()) {
+    const air = this.store.onAir();
+    if (air && this.parked === air.id) {
+      // The listener had paused it before the relaunch: Play takes it up at its place (the deck has never been handed it in this launch, so a `resume` would play the deck's next held item instead).
+      this.parked = undefined; this.pauseEpoch += 1; this.listenerPaused = false; this.director.wants = true;
+      if (st.item !== air.id && !this.pendingStarts.some((e) => e.id === air.id)) this.pendingStarts.push(air);
+      await this.pump();
+      return 'resumed';
+    }
+    if (air) {
       if (st.why === 'playing') { this.pauseEpoch += 1; this.listenerPaused = true; await this.deck.act('pause'); return 'paused'; }
       this.pauseEpoch += 1; this.listenerPaused = false;
       await this.deck.act('resume'); return 'resumed';
@@ -196,7 +210,7 @@ export class RadioRuntime {
     const elapsed = duration > 0 ? Math.min(raw, duration) : raw;       // the audio's place can run a moment past its length before the deck ends it: never shown past the end
     return {
       onAir: air !== undefined, current: air ? displayTitle(air) : '', currentKind: air ? kindWord(air) : '', audio: spec !== undefined,
-      playing: air !== undefined && why === 'playing', paused: air !== undefined && (why === 'paused_listener' || why === 'paused_system'), waiting: why === 'held_session',
+      playing: air !== undefined && why === 'playing', paused: air !== undefined && (why === 'paused_listener' || why === 'paused_system' || this.parked === air.id), waiting: why === 'held_session',
       clip: (spec?.is_clip ?? false) && !(air && this.kept.has(air.id)), keepTitle: air && spec ? (spec.show === '' ? spec.title : `${spec.title} (${spec.show})`) : '', canOpenEpisode: spec?.episode_id !== undefined && parseEpisodeKey(spec.episode_id) !== null,
       elapsed, spokenElapsed: air && !spec && this.spoken.id === air.id ? Math.floor(this.spoken.ms / 1000) : 0, duration, elapsedLabel: air && spec ? clockLabel(elapsed) : '',
       remainingLabel: air && spec && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '', fraction: spec && duration > 0 ? Math.min(1, Math.max(0, elapsed / duration)) : 0,
@@ -307,6 +321,7 @@ export class RadioRuntime {
     // A stop is for what was on air when it was issued. A start that came after it (the skip's replacement, which the deck's `play` puts in the place of what sounds) makes it stale: run late, behind a pump that was
     // fetching words, it would stop the very entry that had just been started (review B1-1). It runs only while the director is still at the generation it was issued in.
     if (c.kind === 'stop') { const gen = c.gen; this.chain = this.chain.then(async () => { if (this.director.generation === gen) await this.deck.act('stop'); }).then(() => undefined, () => undefined); return; }       // in the pump's chain: the answer that pumps waits for it (a native call outside an answer is never run)
+    if (this.parked === c.entry.id) return;                    // the listener had paused it before the relaunch: it waits on air, at its place, for Play (`toggle`)
     this.pendingStarts.push(c.entry);
     // Outside a pump (a verb from the screen) nothing reads the journal: pump now, which starts it.
     if (!this.inPump) void this.pump();
@@ -314,6 +329,16 @@ export class RadioRuntime {
   private inPump = false;
   /** The listener's own Pause and Play (`toggle`): counted, so a start whose words were being fetched when it was pressed can tell it was paused meanwhile and does not play over it. */
   private pauseEpoch = 0; private listenerPaused = false;
+  /** The entry the listener had paused before the relaunch: on air, at its place, not handed to the deck until Play. */
+  parked?: string;
+  /** The entry the restore found on air and took up (playing or parked): the launch's start is that (radio-bridge.ts `holdInner`). */
+  tookUp?: string;
+  /** Where the relaunch takes an entry up (its id): used once, by its first start. */
+  private resumeAt = new Map<string, ListenPlace>();
+  /** An entry taken up mid-way: the paragraph it was taken up at, the whole text's digest, and the text handed (so the place counts paragraphs of the whole text). */
+  private resumeBase = new Map<string, { para: number; digest: string; text: string }>();
+  private placeStore?: Storage;
+  private savedPlace?: ListenPlace; private savedPlaceAt = 0;
   /** What was last handed the deck for each held id (deck-ops.ts `heldPlan`): a held entry the desk has rewritten since is handed over again. */
   private heldSent = new Map<string, string>();
   /** Clips the listener kept listening to: the episode went on past the clip's end. */
@@ -360,11 +385,25 @@ export class RadioRuntime {
     // cut, skipped or signed out while the words were being fetched: never played late
     if (epoch !== this.epoch || this.director.generation !== gen || this.director.playingId !== e.id) return;
     if (!item) { console.log(`radio: ${e.id} did not start: ${why}`); this.director.failedToStart(e.id, why); return; }
+    item = this.takeUp(e.id, item);
     this.known.set(e.id, item);
     this.startedAt.set(e.id, this.pumpCount);
     await this.deck.play(item);
     if (this.pauseEpoch !== pe && this.listenerPaused) await this.deck.act('pause');        // the listener pressed Pause while the words were on their way: the entry is on air, and paused (Play starts it)
     await this.keepHeld();
+  }
+
+  /** The item as the relaunch takes it up: audio from the seconds reached, speech from the paragraph the voice was in (when the words are still the same words). Once: a later start of the same entry (Back) is from its beginning. */
+  private takeUp(id: string, it: DeckItem): DeckItem {
+    const at = this.resumeAt.get(id);
+    if (!at) return it;
+    this.resumeAt.delete(id);
+    if (it.kind === 'audio') return at.seconds > 0 ? { ...it, seconds: at.seconds } : it;
+    const rest = resumeText(it.paragraphs, at.para, at.digest);
+    if (rest === undefined) return it;
+    this.resumeBase.set(id, { para: at.para, digest: at.digest, text: rest });
+    console.log(`radio: ${id} taken up at paragraph ${at.para + 1}`);
+    return { ...it, paragraphs: rest };
   }
 
   // ---- what the deck holds ----
@@ -434,7 +473,7 @@ export class RadioRuntime {
   /** On air but not in the deck (a send let go, or words that were not held): start it from the held words. */
   async replayOnAir(): Promise<void> {
     const air = this.store.onAir();
-    if (!air || this.director.playingId !== air.id) return;
+    if (!air || this.director.playingId !== air.id || this.parked === air.id) return;
     if (this.facts.turnOpen) return;                       // the listener is speaking: an entry that ended waits for the turn, and so does its replay
     if (this.inPump || this.starting.has(air.id) || this.pendingStarts.some((e) => e.id === air.id)) return;   // a pump is already starting it (a screen verb's own pump)
     const epoch = this.epoch;
@@ -498,7 +537,7 @@ export class RadioRuntime {
     if (this.pendingStarts.length > 0) return true;
     const air = this.store.onAir();
     const why = this.deckState?.why;
-    if (air && this.deckState && this.deckState.item !== air.id && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
+    if (air && this.parked !== air.id && this.deckState && this.deckState.item !== air.id && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
     const wanted = this.director.wants || this.store.onAir() ? this.holdable() : [];
     const held = this.deckState?.held ?? [];
@@ -540,19 +579,25 @@ export class RadioRuntime {
     let st: DeckState | undefined;
     try { st = await this.deck.state(); } catch (e) { if (refusedHere(e)) throw e; /* no deck: the entry on air is closed as interrupted */ }
     const text = await this.store.readSaved();
+    let place: ListenPlace | undefined;
+    if (text && this.placeStore) { try { place = decodePlace(await this.placeStore.read()); } catch (e) { if (refusedHere(e)) throw e; /* no place: the entry on air starts from its beginning */ } }
     if (this.isRestored || epoch !== this.epoch) return;
     this.isRestored = true;
     if (text !== '') await RadioRuntime.turnEnd();
-    this.store.restoreFrom(text, (store) => { if (st) this.recover(store, st); });
+    this.savedPlace = place; this.savedPlaceAt = clock.ms;
+    this.store.restoreFrom(text, (store) => this.recover(store, st, place));
     if (st && this.lastSeq > st.acked) { try { await this.deck.ack(this.lastSeq); } catch { /* acknowledged at the next pump */ } }
     await RadioRuntime.turnEnd();
   }
 
   /** At launch: the deck's journal outlived the process, and it says what happened while shared code was not running. An entry the deck began and finished is aired and ended on the sheet
-   *  with the deck's own verdict and time before anything closes the on-air entry as interrupted; so a finished entry does not play again, and a verdict heard is kept. */
-  private recover(store: RunSheetStore, st: DeckState): void {
-    const lines = st.journal.filter((l) => l.seq > this.lastSeq).sort((a, b) => a.seq - b.seq);
+   *  with the deck's own verdict and time first; so a finished entry does not play again, and a verdict heard is kept. Then the entry left on air is taken up where the listener was
+   *  (`place`, when it names that entry), paused if the listener had paused it (the place, or a lock-screen pause or play the deck journalled since), and otherwise the radio is on. */
+  private recover(store: RunSheetStore, st: DeckState | undefined, place: ListenPlace | undefined): void {
+    const lines = (st?.journal ?? []).filter((l) => l.seq > this.lastSeq).sort((a, b) => a.seq - b.seq);
+    const pausedBy = new Map<string, boolean>();
     for (const l of lines) {
+      if (l.type === 'remote' && (l.command === 'pause' || l.command === 'play')) pausedBy.set(l.item, l.command === 'pause');
       if (l.type === 'started') {
         if (!store.onAir() && store.ahead(1)[0]?.id === l.item) store.airedOnAir(l.item);
       } else if (l.type === 'ended') {
@@ -564,6 +609,51 @@ export class RadioRuntime {
       }
     }
     if (lines.length > 0) this.lastSeq = lines[lines.length - 1].seq;
+    const air = store.onAir();
+    if (!air) return;
+    const at = place && place.id === air.id ? place : undefined;
+    const paused = pausedBy.get(air.id) ?? at?.paused ?? false;
+    if (at && (at.seconds > 0 || at.para > 0)) this.resumeAt.set(air.id, at);
+    this.tookUp = air.id;
+    if (paused) this.parked = air.id; else this.director.wants = true;          // the radio was playing: what follows the entry plays after it, with no press
+    console.log(`radio: restore: ${air.id} was on air: ${paused ? 'paused by the listener, it waits for Play' : 'taken up'}${at ? ' at its place' : ' from its beginning'}`);
+  }
+
+  // ---- the listener's place ----
+
+  /** The entry on air and the listener's place in it, as the deck last said (the place last known when the deck is between items). */
+  listenPlace(): ListenPlace {
+    const air = this.store.onAir(), st = this.deckState;
+    if (!air) return { id: '', seconds: 0, para: 0, digest: '', paused: false };
+    const paused = this.parked === air.id || (st?.item === air.id && st.why === 'paused_listener');
+    const it = this.known.get(air.id);
+    if (!st || st.item !== air.id || !it) {
+      const last = this.savedPlace && this.savedPlace.id === air.id ? this.savedPlace : undefined;
+      const pending = this.resumeAt.get(air.id);
+      return { ...(pending ?? last ?? { id: air.id, seconds: 0, para: 0, digest: '' }), id: air.id, paused };
+    }
+    if (it.kind === 'audio') return { id: air.id, seconds: Math.max(0, st.seconds || 0), para: 0, digest: '', paused };
+    const base = this.resumeBase.get(air.id), text = base?.text === it.paragraphs ? base : undefined;
+    const local = st.place?.entry === air.id ? paragraphAt(it.paragraphs, st.place.start) : 0;
+    return { id: air.id, seconds: 0, para: (text?.para ?? 0) + local, digest: text?.digest ?? this.digestFor(air.id, it.paragraphs), paused };
+  }
+  private digestSeen = { id: '', length: -1, digest: '' };
+  private digestFor(id: string, text: string): string {
+    const d = this.digestSeen;
+    if (d.id === id && d.length === text.length) return d.digest;
+    this.digestSeen = { id, length: text.length, digest: digestOf(text) };
+    return this.digestSeen.digest;
+  }
+  /** A write of the place is due (the pulse asks; a hold writes it). */
+  placeDue(): boolean { return this.placeStore !== undefined && this.isRestored && placeDue(this.savedPlace, this.listenPlace(), clock.ms, this.savedPlaceAt); }
+  /** Write the place when it is due. In a mutation (a write is storage work). A failed write is tried again when next due. */
+  async savePlace(): Promise<void> {
+    const store = this.placeStore;
+    if (!store || !this.placeDue()) return;
+    const epoch = this.epoch, p = this.listenPlace();
+    try { await store.write(encodePlace(p)); } catch { return; }
+    if (epoch !== this.epoch) { try { await store.remove(); } catch { /* the wipe removes it */ } return; }     // signed out while it was written: the old account's place is not left behind
+    this.savedPlace = p; this.savedPlaceAt = clock.ms;
   }
 
   /** Sign-out: what was on air stops, the deck forgets, the sheet and its file go. A line for the old account that arrives later does nothing. */
@@ -571,9 +661,11 @@ export class RadioRuntime {
     this.epoch += 1;
     this.director.stopAll(this.report());
     this.pendingStarts = []; this.known.clear(); this.kept.clear();
+    this.parked = undefined; this.tookUp = undefined; this.resumeAt.clear(); this.resumeBase.clear(); this.savedPlace = undefined; this.savedPlaceAt = 0;
     try { await this.deck.act('stop'); } catch { /* the deck is gone */ }
     if (this.store.poster) await this.store.settlePending(3000);          // the `left` report reaches the computer while the old key is still held; what is not answered by then is dropped, never sent under a later account
     await this.store.wipe();
+    if (this.placeStore) { try { await this.placeStore.remove(); } catch { /* the bridge's wipe removes the file too */ } }
     this.facts = NO_FACTS; this.deckState = undefined; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
     this.onChange?.();
   }

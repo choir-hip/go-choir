@@ -78,7 +78,9 @@ number stored beside the lines so it never repeats across a relaunch. `type` is 
 reached, the last block, and `rendered`. `rendered` is true only when sound reached the output; `finished` with `rendered` false is
 written `failed`. A launch that finds an item open (the app was killed) closes it first, as `failed` "interrupted by a restart",
 before the run sheet is restored. Shared code decides the verdict from the line: `radio-runtime.ts` `read` takes a `finished` line with `rendered` as heard and
-posts it with the line's own `at`; at launch `recover` reads the lines the process outlived before anything closes the entry on air as interrupted. A journal file that
+posts it with the line's own `at`; at launch `recover` reads the lines the process outlived first, and then takes the entry left on air up (since 2026-12-10: shared code no longer closes it as interrupted;
+the deck's own "interrupted by a restart" line is its record of the kill and settles nothing): audio at the seconds and speech at the paragraph of the listener's place (`listen-place.ts`, `app:/data/listening.json`), or
+left waiting for Play when the listener had paused it (the place, or a `remote pause` line the deck journalled after the place was written). A journal file that
 cannot be read (a launch before the first unlock) is never overwritten: lines made meanwhile are held and numbered after it once it reads;
 `seq` and `acked` live in a small file of their own so numbers never repeat. A failed save is counted and logged, and the whole journal is
 written again at the next event. The journal keeps the newest 2000 lines; past that the oldest go in a tenth at a time and a `system` line

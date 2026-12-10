@@ -18,9 +18,9 @@ export const programmeFailKind = (e: unknown): 'signedOut' | 'transport' | 'othe
   return isSignedOut(e) && !isUnreadable(e) ? 'signedOut' : s === undefined ? 'transport' : 'other';
 };
 import { audioSpec, audio as audioEntry, book as bookEntry, filesAudio, mintId, paperStory, readAloud, webPage, estimateSeconds, heldStory, forgetLongURLs } from './runsheet-entries.ts';
-import { offlineStories } from './content-run.ts';
+import { offlineStories, contentAt } from './content-run.ts';
 import { getText } from './api.ts';
-import { storyWords } from './story-text.ts';
+import { storyWords, storyParagraphs } from './story-text.ts';
 import { fileOpen } from './files.ts';
 import { lapYield, lap } from './lap.ts';
 import { firstRunOver } from './onboarding.ts';
@@ -30,7 +30,7 @@ import { voiceFacts, respondsOf, airAddressOf } from './voice-facts.ts';
 import { nowOf, runOf } from './radio-follow.ts';
 import { htmlToText } from './mail-model.ts';
 import { parseList, weight, FRONT_LIMIT, type Story } from './paper-model.ts';
-import { listing } from './paper.ts';
+import { listing, heldFront } from './paper.ts';
 import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
 import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
@@ -43,6 +43,8 @@ type Store = { fs: { readFile(p: string): Promise<Uint8Array>; atomicWriteFile(p
 export const SHEET_FILE = 'app:/data/runsheet.json';
 /** Where a sheet file that cannot be read is moved (kept, never deleted), so the radio can start with an empty sheet. */
 export const SHEET_BAD_FILE = 'app:/data/runsheet.bad.json';
+/** The listener's place beside the sheet (listen-place.ts): what was on air, where, and whether the listener had paused it. The account's, wiped with the sheet. */
+export const PLACE_FILE = 'app:/data/listening.json';
 /** Failed reads of the sheet (not Exact's refusals: those are an answer let go, and pass) before the radio gives the file up and starts empty: one a second while the hold is due. */
 export const RESTORE_TRIES = 5;
 
@@ -52,7 +54,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 /** A mutation in flight (or called for): `due` is a pulse that said the work is due and the mutation not started yet, `running` the mutation's body. Each goes stale (WORK_STALE_MS) so a continuation that never ends cannot stop the radio. */
 type Flag = { phase: 'due' | 'running'; at: number };
-type Radio = { writeFlag?: Flag; holdFlag?: Flag; restoreFails: number; restoreTold: boolean; pulses: number; beatSecond: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(): Promise<unknown>; native?: NativeReader };
+type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; restoreFails: number; restoreTold: boolean; pulses: number; beatSecond: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(): Promise<unknown>; native?: NativeReader };
 let radio: Radio | undefined;
 
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
@@ -68,6 +70,7 @@ export async function wipeRadio(storage: Store | undefined): Promise<void> {
     // The old account's sheet file goes whatever the wipe did (a throw above must not leave it for the next radio to restore); a removal that fails is remembered and tried again before any radio restores.
     if (storage) { try { await storage.fs.rm(SHEET_FILE); sheetFileStuck = false; } catch (e) { if (!/ENOENT|no such file|not found/i.test(String((e as Error)?.message ?? e))) sheetFileStuck = true; } }
     if (storage) { try { await storage.fs.rm(SHEET_BAD_FILE); } catch { /* absent; a set-aside sheet is the old account's too */ } }
+    if (storage) { try { await storage.fs.rm(PLACE_FILE); } catch { /* absent; the place names the old account's entry, and without its sheet it is never used */ } }
   }
 }
 /** The sheet file could not be removed by the last wipe: the next radio removes it again and starts EMPTY (a sheet that outlived a sign-out is not the next account's). */
@@ -81,6 +84,15 @@ function runStorage(s: Store | undefined): RunStorage | undefined {
     read: async () => { try { return new TextDecoder().decode(await s.fs.readFile(SHEET_FILE)); } catch (e) { if (absent(e)) return undefined; throw e; } },
     write: async (t) => { await s.fs.atomicWriteFile(SHEET_FILE, new TextEncoder().encode(t)); },
     remove: async () => { try { await s.fs.rm(SHEET_FILE); } catch { /* absent */ } },
+  };
+}
+/** The listener's place, as the runtime's `place` storage: an absent file is no place; any other failed read throws (the restore tries again, as for the sheet). */
+function placeStorage(s: Store | undefined): RunStorage | undefined {
+  if (!s) return undefined;
+  return {
+    read: async () => { try { return new TextDecoder().decode(await s.fs.readFile(PLACE_FILE)); } catch (e) { if (absent(e)) return undefined; throw e; } },
+    write: async (t) => { await s.fs.atomicWriteFile(PLACE_FILE, new TextEncoder().encode(t)); },
+    remove: async () => { try { await s.fs.rm(PLACE_FILE); } catch { /* absent */ } },
   };
 }
 
@@ -116,20 +128,33 @@ const cacheWords = (route: string, words: { title: string; paragraphs: string[] 
 /** A story's words from its resolve bundle without parsing the bundle: one JSON.parse of a 1.4 MB
  *  bundle is over Exact's turn budget on the phone and the radio is refused (`story-text.ts`).
  *  The reader page still parses it for its blocks and citations. */
-async function storyText(route: string): Promise<{ title: string; paragraphs: string[] } | undefined> {
+async function storyText(route: string, storage?: Store): Promise<{ title: string; paragraphs: string[] } | undefined> {
   // The server's route (`/pub/texture/…`), not the app's address (`pub:…`): the plan hands the
   // route, and a caller that hands the address loses its scheme here.
   const path = route.startsWith('pub:') ? route.slice(4) : route;
   const held = wordCache.get(path);
   if (held) return held;
+  // The story the phone already holds whole (the content store's sync, content.ts): spoken from the phone, with no request. A relaunch whose queue is paper stories starts at once, and offline.
+  const kept = await heldWords(path, storage);
+  if (kept) { cacheWords(path, kept); return kept; }
   const words = storyWords(await getText('/api/platform/publications/resolve', { route: path }));
   if (words) cacheWords(path, words);
   return words;
 }
 
+/** A story's words from the content store (`pub:<route>`), or undefined when the phone does not hold it (or the store cannot be read: the network is asked then). */
+async function heldWords(path: string, storage: Store | undefined): Promise<{ title: string; paragraphs: string[] } | undefined> {
+  if (!storage) return undefined;
+  let it: Awaited<ReturnType<typeof contentAt>>;
+  try { it = await contentAt(storage as never, 'pub:' + path); } catch (e) { if (refusedHere(e)) throw e; return undefined; }
+  if (!it || it.kind !== 'story' || it.text.trim() === '') return undefined;
+  const paragraphs = storyParagraphs(it.text.split('\n').join('\n\n'));          // the store keeps one readable line per paragraph (content.ts `storyText`)
+  return paragraphs.length > 0 ? { title: it.title, paragraphs } : undefined;
+}
+
 function resolvers(storage: Store | undefined): Partial<Resolvers> {
   return {
-    story: (route) => storyText(route),
+    story: (route) => storyText(route, storage),
     webPage: async (url, title) => {
       const res = await fetch(url, { method: 'GET', headers: { accept: 'text/html' } } as RequestInit);
       if (!res.ok) return undefined;
@@ -151,9 +176,9 @@ function resolvers(storage: Store | undefined): Partial<Resolvers> {
 }
 
 async function makeRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
-  const state: Radio = { restoreFails: 0, restoreTold: false, pulses: 0, beatSecond: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native };
+  const state: Radio = { frontFresh: false, frontTriedAt: -1, restoreFails: 0, restoreTold: false, pulses: 0, beatSecond: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native };
   const rt = new RadioRuntime({
-    deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(storage), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route); },
+    deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(storage), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route, storage); }, place: placeStorage(storage),
     native: { facts: () => readFacts(state) },
     fill: (removed) => frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed),
     onChange: () => { state.tick += 1; },
@@ -162,18 +187,14 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
   if (!storage) rt.markRestored();                                // no storage (a host without app storage, a test): there is no file to read
   const front = async (): Promise<unknown> => {
     let body: unknown, stories: Story[];
-    try { body = (await getJSON('/api/platform/publications/front', { limit: FRONT_LIMIT })).body; await yieldTurn('front list received'); stories = parseList(body); }
+    try { body = (await getJSON('/api/platform/publications/front', { limit: FRONT_LIMIT })).body; await yieldTurn('front list received'); stories = parseList(body); state.frontFresh = true; }
     catch (e) {
       // Offline: the radio opens from the paper's last good front list (paper.ts keeps it for an offline start) and the desk is not asked; the error stands for the caller.
       stories = (await listing('', storage as never)).stories;
       if (stories.length === 0) throw e;
       body = undefined;
     }
-    const now = clock.ms;
-    // `stories`: what plays when nothing is ahead (the director's fill), the paper's weight first, the list's order between equals
-    const byWeight = stories.map((s, i) => ({ s, i, w: weight(s, now) })).sort((a, b) => (a.w !== b.w ? b.w - a.w : a.i - b.i)).map((x) => ({ route: x.s.route, title: x.s.title }));
-    state.front = { at: now / 1000, published: {}, versions: {}, lines: stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek })), stories: byWeight };
-    for (const s of stories) { if (s.updated !== null) state.front.published[s.route] = s.updated / 1000; state.front.versions[s.route] = s.versions; }
+    useStories(state, stories);
     if (body === undefined) throw new Error('offline: the last front page');
     return body;
   };
@@ -209,6 +230,26 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
   // The writer is asked from the pulse (radioPulse awaits it): a fetch started from a hook inside some other answer, and carried on after that answer ended, is never run (Exact: "fetch() called outside an answer").
   return state;
 }
+
+/** The radio's copy of a front list: the opening's headlines, the fill (what plays when nothing is ahead: the paper's weight first, the list's order between equals), and the voice's candidates. */
+function useStories(state: Radio, stories: Story[]): void {
+  const now = clock.ms;
+  const byWeight = stories.map((s, i) => ({ s, i, w: weight(s, now) })).sort((a, b) => (a.w !== b.w ? b.w - a.w : a.i - b.i)).map((x) => ({ route: x.s.route, title: x.s.title }));
+  state.front = { at: now / 1000, published: {}, versions: {}, lines: stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek })), stories: byWeight };
+  for (const s of stories) { if (s.updated !== null) state.front.published[s.route] = s.updated / 1000; state.front.versions[s.route] = s.versions; }
+}
+
+/** The front list the phone already holds (the paper's last good one, paper.ts), with no request: what the radio starts from. A fresh one comes in the background (`radioWrite`). */
+async function useHeldFront(r: Radio): Promise<void> {
+  if (r.front.lines.length > 0) return;
+  let stories: Story[] = [];
+  try { stories = await heldFront(r.storage as never); } catch { /* none held */ }
+  if (stories.length > 0 && r.front.lines.length === 0) useStories(r, stories);
+}
+
+/** A fresh front list is wanted (the radio started from the held one, or from none) and not asked lately: `radioWrite` asks it, off the path to the first sound. Device time; once a minute at most. */
+export const FRONT_RETRY_MS = 60_000;
+const frontDue = (r: Radio): boolean => r.started && !r.frontFresh && (r.frontTriedAt < 0 || (clock.ms > 0 && clock.ms - r.frontTriedAt >= FRONT_RETRY_MS));
 
 /** Ends the turn (Exact gives one about 100 ms of CPU; Bun has no scheduler). */
 const yieldTurn = (label: string): Promise<void> => lapYield(`bridge: ${label}`);
@@ -341,9 +382,9 @@ export async function radioPulse(storage: Store | undefined, native: NativeReade
   if (live && (second !== r.beatSecond || clock.ms <= 0)) { r.beat += 1; r.beatSecond = second; }
   r.pulses += 1;
   const awaitingWords = r.rt.wantsWords();
-  const writeDue = restored && !flagBusy(r, r.writeFlag) && (r.writer.wouldAsk() || posting || awaitingWords);
+  const writeDue = restored && !flagBusy(r, r.writeFlag) && (r.writer.wouldAsk() || posting || awaitingWords || frontDue(r));
   if (writeDue) r.writeFlag = { phase: 'due', at: flagNow(r) };            // marked by the pulse that calls for it: a pulse computed before the mutation's body starts cannot call for a second send (the gate closing cancels the first's pending `after`)
-  const holdDue = !flagBusy(r, r.holdFlag, HOLD_DUE_STALE_MS, HOLD_RUNNING_STALE_MS) && (!restored || r.rt.needsWork() || r.inbox.length > 0 || startDue(r));
+  const holdDue = !flagBusy(r, r.holdFlag, HOLD_DUE_STALE_MS, HOLD_RUNNING_STALE_MS) && (!restored || r.rt.needsWork() || r.inbox.length > 0 || startDue(r) || r.rt.placeDue());
   if (holdDue) r.holdFlag = { phase: 'due', at: flagNow(r) };              // marked like the write: a second hold sent before the first's body starts would replace it (the first let go mid-restore)
   const out = { tick: r.tick, write: writeDue, live, beat: r.beat, hold: holdDue, slow: false };
   out.slow = !out.live && !out.write && !out.hold && !r.writer.inFlight;          // nothing sounds in front, nothing is due: the clock asks again in five seconds, not one (what native has to say wakes it at once: the deck's seq and the radio note are keys of the pulse)
@@ -352,7 +393,8 @@ export async function radioPulse(storage: Store | undefined, native: NativeReade
   return out;
 }
 
-/** The radio starts by itself when Autoradio opens (onboarding complete, no other audio on the phone), once a launch: it waits a moment for the front page it speaks from. */
+/** The radio starts by itself when Autoradio opens (onboarding complete, no other audio on the phone), once a launch, from what the phone holds: it waits for no request. An entry the restore took up
+ *  (on air at the kill) is that start already (`holdInner`). */
 const startDue = (r: Radio): boolean => !r.started && r.ready && r.rt.restored && !r.rt.store.onAir();
 
 /** The work the pulse says is due: the voice's messages, the radio's start, the pump (starts, the journal, the held list). A mutation: it is not let go when the next pulse is asked. */
@@ -383,6 +425,10 @@ async function holdInner(storage: Store | undefined, native: NativeReader | unde
   if (!(await restoreOf(r, storage))) return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false };       // not read yet: the pulse says hold again
   lap('hold: restored');
   if (gone()) return EMPTY_PULSE;
+  if (!r.started && r.rt.tookUp !== undefined && r.rt.store.onAir()?.id === r.rt.tookUp) {
+    // The restore took up the entry that was on air at the kill (playing, or waiting for Play): the radio is on as it was, with no opening, and the desk is asked from now on.
+    r.started = true; r.writer.openAhead(false);
+  }
 
   await r.rt.pump();
   lap('hold: pumped');
@@ -412,16 +458,16 @@ async function holdInner(storage: Store | undefined, native: NativeReader | unde
   if (gone()) return EMPTY_PULSE;
   if (startDue(r)) {
     if (r.readySince === 0) r.readySince = clock.ms;
-    // The front page it speaks from is fetched first and the radio opens in this same answer once it is held, or once 2 s have passed since the first run was over (the opening then says it has no front page yet).
-    // (It used to fetch in one answer and open in the next: with nothing else moving the tick, no next answer was asked, and a plain launch never started.)
-    if (r.front.lines.length === 0) { try { await r.fetchFront(); } catch { /* none yet */ } }
-    lap('hold: front page fetched');
+    // The radio starts from what the phone holds, with no request on the way to the first sound: the entry left on air (the restore took it up), else the saved queue in its order, else the
+    // opening from the front list the phone kept (or none: "I don't have the front page yet"). A fresh front list and the desk come afterwards, in `radioWrite`.
+    await useHeldFront(r);
+    lap('hold: held front list read');
     if (gone()) return EMPTY_PULSE;
 
     await turnEnd();
     if (gone()) return EMPTY_PULSE;
-    if (r.front.lines.length > 0 || clock.ms - r.readySince > 2000) await openRadioOf(r);
-    lap('hold: radio opened');
+    await startRadioOf(r);
+    lap('hold: radio started');
     if (gone()) return EMPTY_PULSE;
 
     await turnEnd();
@@ -432,6 +478,8 @@ async function holdInner(storage: Store | undefined, native: NativeReader | unde
   if (gone()) return EMPTY_PULSE;
   await r.rt.peek();
   lap('hold: peeked');
+  if (gone()) return EMPTY_PULSE;
+  await r.rt.savePlace();                                          // the listener's place, when it moved (listen-place.ts): what a relaunch takes up
 
   console.log(`radio: hold: ${r.rt.store.ahead().length} ahead on the sheet, the deck holds ${r.rt.deckLine().held}, playing ${r.rt.deckLine().item || 'nothing'}`);
   return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false };
@@ -449,6 +497,11 @@ async function writeInner(storage: Store | undefined, native: NativeReader | und
   const r = await workRadio(storage, native);
   lap('radioWrite: radio ready');
   await r.rt.prefetchOnAir();                                      // the words the deck's next start needs, fetched here (not in a pump)
+  if (frontDue(r)) {                                               // a fresh front list, off the path to the first sound: the radio started from the one the phone held
+    r.frontTriedAt = clock.ms > 0 ? clock.ms : 0;
+    try { await r.fetchFront(); } catch { /* offline: the held list stands; asked again in a minute */ }
+    if (radio !== r) return EMPTY_PULSE;
+  }
   r.rt.store.flush();
   const asked = r.writer.checkAhead(), mine = r.writer.lastId;     // the ask THIS answer started: it waits for that one and abandons only that one
   const waits: Promise<unknown>[] = [];
@@ -528,10 +581,33 @@ async function radioPlayPauseOf(r: Radio): Promise<void> {
   if (how === 'nothing') await openRadioOf(r);
 }
 
-/** The radio opens: the phone's opening plays at once, from the front titles it holds, and the desk is asked for more. */
+/** The launch's start (`radioHold`): a programme the last launch left (on air or ahead) goes on, in its order, with no opening put in front of it; with none, the radio opens. */
+async function startRadioOf(r: Radio): Promise<void> {
+  const air = r.rt.store.onAir();
+  if (!air && r.rt.store.ahead().length === 0) { await openRadioOf(r); return; }
+  r.started = true;
+  r.writer.openAhead(false);                                 // the desk is asked from now on (the pulse starts the ask)
+  if (!air) r.rt.director.advanceIfIdle();                   // the saved queue's first entry goes on air (a transition whose neighbours are gone is dropped on the way)
+  await r.rt.pump();
+}
+
+/** With nothing at all held (a first launch, no front list kept), the opening waits this long at most for the front list it names headlines from: there is nothing else to play meanwhile. A real bound
+ *  (the old wait was the request's own 15 s), and never taken when the phone holds a list or a programme. */
+export const FRONT_WAIT_MS = 2000;
+async function frontWithin(r: Radio, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined, late: Promise<void>;
+  try { late = new Promise<void>((res) => { timer = setTimeout(res, ms); }); } catch { return; }      // no timer here (an answer that has replied): no wait, the opening goes without
+  r.frontTriedAt = clock.ms > 0 ? clock.ms : 0;
+  await Promise.race([r.fetchFront().then(() => undefined, () => undefined), late]);
+  if (timer !== undefined) clearTimeout(timer);
+}
+
+/** The radio opens: the phone's opening plays at once from the front titles it holds; with none held, after the front list or FRONT_WAIT_MS, whichever is first. The desk is asked for more. */
 async function openRadioOf(r: Radio): Promise<void> {
-  if (r.front.lines.length === 0) { try { await r.fetchFront(); } catch { /* the opening says it has no front page yet */ } }
-  if (radio !== r) return;                                   // a sign-out ran while the front page was fetched
+  await useHeldFront(r);
+  if (radio !== r) return;                                   // a sign-out ran while the held list was read
+  if (r.front.lines.length === 0) await frontWithin(r, FRONT_WAIT_MS);
+  if (radio !== r) return;
   const lines = r.front.lines;
   r.rt.director.open(phoneOpening(lines, clockNow(), -clockNow().getTimezoneOffset(), mintId('p-')));
   r.writer.openAhead(false);

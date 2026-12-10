@@ -1,7 +1,7 @@
 // The phone's run sheet store under bun test. Ported from RunSheetStoreTests.swift; the cases that need the player, the writer or the
 // engine stay with those until they move. Numbers are the Swift list's.
 //  9 a transition whose neighbours changed is shown stale · 11 pending ops survive a relaunch, stay while the route says "not yet", go when it answers
-// 13 the ahead list is bounded at 100; a listener's own placement is never refused · 14 an entry left on air by a dead app is closed as failed, not resumed
+// 13 the ahead list is bounded at 100; a listener's own placement is never refused · 14 an entry left on air by a dead app stays on air, unjudged, for the runtime to take up (nothing is posted for it)
 // 15 "queue this" goes after the listener's last placement; "play this" cuts and keeps what is ahead · 16 previous returns the entry before
 // 18 Up next is every entry ahead, in order · 20 a duplicate op_id changes nothing; a batch is at most 64 ops
 // 24 honest air reports (skip, cut, left, finished, failed carry the true block, position and placer) · 25 an entry built too big is cut and applies
@@ -48,7 +48,7 @@ describe('stale transitions', () => {
 });
 
 describe('pending ops and posting', () => {
-  test('11: pending ops survive a relaunch and go when the route answers; an entry left on air is closed failed, not resumed', async () => {
+  test('11: pending ops survive a relaunch and go when the route answers; an entry left on air stays on air', async () => {
     const mem = memory();
     const s = new RunSheetStore({ storage: mem });
     const p = new FakePoster(); s.poster = p;
@@ -60,8 +60,9 @@ describe('pending ops and posting', () => {
     const p2 = new FakePoster(); s2.poster = p2;
     await s2.restore(); await s2.flushTask;
     expect(s2.pending[0].op_id).toBe(opId);                // the same op, in order
-    expect(s2.onAir()).toBeUndefined();
-    expect(s2.entry(a.id)?.ended?.outcome).toBe('failed');
+    expect(s2.pending.length).toBe(1);                     // nothing is added for the entry on air: it was neither heard nor skipped
+    expect(s2.onAir()?.id).toBe(a.id);
+    expect(s2.entry(a.id)?.ended).toBeUndefined();
     p2.answer = { kind: 'answered', results: [] }; s2.flush(true); await s2.flushTask;       // forced: after the refusal the store backs off by the device's time, which another test file in the same process may have set
     expect(s2.pending.length).toBe(0);
     expect(p2.posts.at(-1)?.[0]).toBe(s2.sheet.applied_ops[0]);   // the first op sent is the first applied
@@ -72,15 +73,17 @@ describe('pending ops and posting', () => {
     s.place(paperStory('a', 'A'), 'end'); await s.flushTask;
     expect(s.pending.length).toBe(1);
   });
-  test('14: a crash restart never resumes work, and what was ahead stays ahead', async () => {
+  test('14: a relaunch keeps the entry on air unjudged (the listener\'s place, not work resumed), and what was ahead stays ahead', async () => {
     const mem = memory();
     const s = new RunSheetStore({ storage: mem });
     const o = opened(s, ['d-1']);
     await s.save();
+    const pendingBefore = s.pending.length;
     const s2 = new RunSheetStore({ storage: mem });
     await s2.restore();
-    expect(s2.onAir()).toBeUndefined();
-    expect(s2.entry(o)?.state).toBe('skipped'); expect(s2.entry(o)?.ended?.outcome).toBe('failed');
+    expect(s2.onAir()?.id).toBe(o);
+    expect(s2.entry(o)?.state).toBe('on_air'); expect(s2.entry(o)?.ended).toBeUndefined();
+    expect(s2.pending.length).toBe(pendingBefore);         // no `failed` report: the server's sheet has it on air too, and its verdict comes when it really ends
     expect(s2.entry('d-1')?.state).toBe('ahead');
   });
   test('20: a duplicate op_id changes nothing and a batch is at most 64', async () => {

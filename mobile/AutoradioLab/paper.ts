@@ -8,6 +8,9 @@
 //    or with no saved list status "error" and no stories. A category that cannot be asked falls back to the front list filtered.
 //  - an empty front: status "empty" with the view's own line.
 //  - a story with no title or route is dropped; an unknown view id is a category of that name.
+//  - the paper is not on top (`focus` "away": the radio's page at launch, another app's page): the list the phone holds answers, with no request. The root resource is
+//    asked at every launch whatever page is on top; a request for a page nobody sees took the network and a turn from the radio's start. When the paper comes on top
+//    the focus changes, the resource is asked again, and the server is asked then, the held list showing meanwhile.
 // Time: the server's `Date` header is "now" (ranking, "Updated 2 h ago"); with none, the newest story's time.
 
 import type { Storage } from './app.contract.d.ts';
@@ -47,6 +50,18 @@ async function readCache(storage: Storage | undefined): Promise<unknown | null> 
 
 async function writeCache(storage: Storage | undefined, raw: string, gen: number): Promise<void> {
   await writeCurrent(gen, storage, CACHE_FILE, new TextEncoder().encode(raw));       // a full disk or no storage loses only the offline copy; a sign-out in flight writes nothing
+}
+
+/** The front list the phone holds (the last good one), with no request: [] when there is none or it cannot be read. The radio starts from it (radio-bridge.ts). */
+export async function heldFront(storage: Storage | undefined): Promise<Story[]> {
+  const body = await readCache(storage);
+  if (body === null) return [];
+  try { return parseList(body); } catch { return []; }
+}
+async function heldListing(storage: Storage | undefined): Promise<Listing> {
+  const body = await readCache(storage);
+  if (body !== null) { try { return { stories: parseList(body), status: 'ready', message: '', sections: parseLiveSections(body), serverTime: null }; } catch { /* a corrupt file is no list */ } }
+  return { stories: [], status: 'ready', message: '', sections: [], serverTime: null };
 }
 
 /** The front list (`section` empty) or one category's list. Only the front list is written to the phone. */
@@ -129,6 +144,11 @@ export async function paperFront(a: PaperArgs, storage?: Storage): Promise<Paper
   const width = a.width >= 200 ? a.width : 393;
   if (a.tick !== lastTick) { kept.clear(); lastTick = a.tick; }
   const picks = view === MINE ? pickList(a.picks) : [];
+  if (a.focus === 'away' && !kept.has('')) {
+    // Not on top, and nothing asked this pull: the held list, no request (and not kept: the paper coming on top asks the server).
+    const h = await heldListing(storage);
+    return composeFront(h.stories, { view, picks, category: null, live: h.sections, width, now: h.serverTime, status: h.status, message: h.message });
+  }
   const r = await listing('', storage);
   let category: Story[] | null = null;
   if (isCategory(view)) {

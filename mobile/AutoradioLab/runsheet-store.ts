@@ -10,8 +10,9 @@
 // Ways this can fail (each has a test in runsheet-store.test.ts):
 //  1. A dropped op is posted or remembered as pending: only applied ops are.
 //  2. The ahead list grows past 100: the phone bounds it. A listener's own placement takes the last entry's place; the desk's is refused.
-//  3. A relaunch finds an entry still "on air" (the app died mid-entry): it is closed as `failed` (an app failure, never `left` and never a
-//     choice), and nothing resumes by itself.
+//  3. A relaunch finds an entry still "on air" (the app died mid-entry): it stays on air, unjudged (never `left`, never a choice, never heard),
+//     and the runtime takes it up where the listener was (radio-runtime.ts `recover`, listen-place.ts). That is the listener's place, not
+//     computer work resumed: the entry is the same one, so its forecast is scored once, when it really ends.
 //  4. The same op is applied twice (a retry): the reducer's op_id memory drops the second.
 //  5. A post answers 404 or fails: the ops stay pending, in order, and are sent again; none is lost or sent twice after an answer.
 //  6. A batch is over 64 ops or 256 KB: it is sent in several posts.
@@ -413,13 +414,13 @@ export class RunSheetStore {
     return this.saving;
   }
 
-  /** The sheet and the pending ops from the last launch. Nothing plays. An entry that was on air when the app died is closed as `failed`, by
-   *  the phone, with the reason "interrupted by a restart": a crash is not the listener leaving (`left` is sign-out) and not a choice, so it
-   *  settles nothing (the server records no verdict for `failed`). A crash restart never resumes work. */
+  /** The sheet and the pending ops from the last launch. Nothing plays here. An entry that was on air when the app died stays on air: it was
+   *  neither heard nor skipped, and the runtime (its `recover`) takes it up at the listener's place or, if the listener had paused it, leaves it
+   *  waiting for Play. Nothing is posted for it until it really ends. */
   async restore(recover?: (store: RunSheetStore) => void): Promise<void> { this.restoreFrom(await this.readSaved(), recover); }
   /** The saved text, or undefined when there is none. A read that fails throws: a refused read is not an empty sheet, and the caller restores again later. */
   readSaved(): Promise<string | undefined> { return this.storage ? this.storage.read() : Promise.resolve(undefined); }
-  /** The restore on text already read. Synchronous, so a caller decides after its reads whether to take it (radio-runtime.ts `restore`). It starts no post of its own; an op it applies (the entry left on air closed as interrupted, a verdict the
+  /** The restore on text already read. Synchronous, so a caller decides after its reads whether to take it (radio-runtime.ts `restore`). It starts no post of its own; an op it applies (a verdict the
    *  deck journalled, applied by `recover`) starts one through `run`, as every applied op does, in the hold that restores. */
   restoreFrom(text: string | undefined, recover?: (store: RunSheetStore) => void): void {
     if (!text) return;
@@ -431,9 +432,8 @@ export class RunSheetStore {
     if (lost > 0) console.log(`runsheet: restore: ${lost} pending op${lost === 1 ? '' : 's'} could not be read and ${lost === 1 ? 'was' : 'were'} dropped; ${pending.length} kept`);
     this.sheet = sheet; this.pending = pending; this.sheetEpoch = saved.epoch ?? 0;
     this.bound();                                                                       // a file written before the bound, or by a longer offline stretch, is trimmed by the same rule
-    recover?.(this);                      // what the deck journalled while shared code was not running (the runtime reads it): a verdict heard stays
-    const e = onAirEntry(this.sheet);
-    if (e) this.airedEnded(e.id, 'skipped', 'failed', NO_REPORT, 'interrupted by a restart'); else void this.save();
+    recover?.(this);                      // what the deck journalled while shared code was not running (the runtime reads it): a verdict heard stays, and the entry left on air is taken up
+    void this.save();
     this.onChange?.();
   }
 }

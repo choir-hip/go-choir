@@ -9,6 +9,7 @@
 //  F9 ordering: higher weight first, ties by newer then route; input order does not matter; opinion never leads.
 //  F10 My edition: no picks, picks matching nothing, category pick, subtopic whole words, plural/synonym, more picks first (V1 to V3, V5, V8, V9).
 //  F11 a pair that does not fit degrades to a stack narrow and sits side by side wide.  F12 the saved list is written only for the front list.
+//  F13 the paper not on top (`focus` away: the radio's page at launch) asks nothing: the held list answers at once (an empty page with none), and the paper coming on top asks the server.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { paperFront, forget, composeFront, CACHE_FILE, type PaperArgs, type PaperFront } from './paper.ts';
 import { parseDate, parseList, parseStory, buildMine, sections, parseLiveSections, HOUSE } from './paper-model.ts';
@@ -327,5 +328,21 @@ describe('the paper masthead date is the reader\'s local date', () => {
     // a child process with its own zone: the zone of this process is shared with every other test file
     const r = Bun.spawnSync(['bun', '-e', "import('./paper-model.ts').then((m) => console.log(m.dateLine(Date.UTC(2026, 10, 20, 2, 38))))"], { cwd: import.meta.dir, env: { ...process.env, TZ: 'America/New_York' } });
     expect(r.stdout.toString().trim()).toBe('Thu 19 Nov');
+  });
+});
+
+describe('F13 the paper not on top asks nothing', () => {
+  test('away: the held list, no request; on top: the server', async () => {
+    const away = await paperFront(args({ focus: 'away' }), storage);
+    expect(calls.length).toBe(0);
+    expect(away.count).toBe(0);                                             // nothing held yet, and nothing asked
+    await paperFront(args(), storage);                                      // the paper on top: asked, and the list kept on the phone
+    expect(calls.length).toBe(1);
+    forget();
+    const held = await paperFront(args({ focus: 'away' }), storage);
+    expect(calls.length).toBe(1);                                           // a new launch, the paper not on top: still no request
+    expect(held.count).toBe(60); expect(held.status).toBe('ready');
+    await paperFront(args({ focus: 'paper' }), storage);
+    expect(calls.length).toBe(2);                                           // on top: the server is asked (the held list shows meanwhile)
   });
 });

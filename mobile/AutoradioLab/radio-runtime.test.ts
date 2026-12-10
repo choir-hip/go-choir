@@ -12,7 +12,7 @@
 //  T9  remote audio (a clip, an episode): its end is the entry's end; the lock screen's next is one skip, previous restarts an entry that has gone on and seeks audio to its start.
 //  T10 the listener's turn is open: the end waits for it and the next starts when it ends; a listener pause stops nothing from starting by itself.
 //  T11 the screens' view (what is on air, the scrubber labels, the desk's notice) comes from the store, the deck's state and the player's own facts: nothing is invented.
-//  T12 a restart restores the sheet from the runtime's own file; what was on air is closed `failed` (a crash is not a choice) and nothing plays by itself.
+//  T12 a restart restores the sheet from the runtime's own file; what was on air stays on air, unjudged, and is handed to the deck again (the listener's place: radio-resume.test.ts).
 //  T13 a sign-out wipe forgets the sheet, the held items and what was on air: the deck is stopped and a late journal line for the old account does nothing.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { RadioRuntime, type Resolvers, type NativeFacts } from './radio-runtime.ts';
@@ -389,23 +389,26 @@ describe('a launch after the deck played while shared code was gone', () => {
     const again = make(); await again.restore(); await idle();
     expect(again.store.entry('a')?.ended).toMatchObject({ outcome: 'finished', last_block: 1 });
     expect(again.store.entry('b')?.state).toBe('heard'); expect(again.store.entry('b')?.ended?.at).toBe('2023-11-14T03:05:00Z');
-    expect(again.store.entry('c')?.ended?.outcome).toBe('failed');       // c was sounding when the process died: interrupted, no verdict
-    expect(deck.played).toEqual([]); expect(deck.acks.at(-1)).toBe(5);
+    expect(again.store.onAir()?.id).toBe('c'); expect(again.store.entry('c')?.ended).toBeUndefined();      // c was sounding when the process died: no verdict, and it is taken up
+    expect(deck.played.map((i) => i.id)).toEqual(['c']); expect(deck.acks[0]).toBe(5);              // a and b are not played again; the launch's lines are acknowledged first
   });
-  test('T12c with no journal an entry on air at the kill is closed failed, as before', async () => {
+  test('T12c with no journal an entry on air at the kill stays on air and plays again', async () => {
     rt.play(story('a', { placed_by: 'listener' })); await idle();
-    deck = new FakeDeck(); const again = make(); await again.restore();
-    expect(again.store.entry('a')?.ended?.outcome).toBe('failed');
+    deck = new FakeDeck(); const again = make(); await again.restore(); await idle();
+    expect(again.store.onAir()?.id).toBe('a'); expect(again.store.entry('a')?.ended).toBeUndefined();
+    expect(deck.played.map((i) => i.id)).toEqual(['a']);
   });
 });
 
 describe('restart and sign-out', () => {
-  test('T12 a restart restores the sheet; what was on air is closed failed and nothing plays', async () => {
+  test('T12 a restart restores the sheet; what was on air stays on air and is handed to the deck again, what was ahead follows it', async () => {
     rt.play(story('a', { placed_by: 'listener' })); rt.director.applyFromDesk(placeOp(story('b')), 'extend'); await idle();
     expect(files.has('sheet')).toBe(true);
     deck = new FakeDeck(); const again = make(); await again.restore(); await idle();
-    expect(again.store.entry('a')?.ended?.outcome).toBe('failed'); expect(again.store.ahead().map((e) => e.id)).toEqual(['b']); expect(again.store.onAir()).toBeUndefined();
-    expect(deck.played).toEqual([]);
+    expect(again.store.onAir()?.id).toBe('a'); expect(again.store.entry('a')?.ended).toBeUndefined(); expect(again.store.ahead().map((e) => e.id)).toEqual(['b']);
+    expect(deck.played.map((i) => i.id)).toEqual(['a']);
+    deck.end(); await again.pump(); await idle();
+    expect(again.store.entry('a')?.state).toBe('heard'); expect(again.store.onAir()?.id).toBe('b');       // the radio was on: what follows plays after it
   });
   test('T13 sign-out stops the deck, forgets the sheet and ignores a late line', async () => {
     rt.play(story('a', { placed_by: 'listener' })); rt.director.applyFromDesk(placeOp(story('b')), 'extend'); await idle(); await rt.pump(); await idle();

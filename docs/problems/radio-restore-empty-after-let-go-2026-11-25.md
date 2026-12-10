@@ -163,6 +163,19 @@ resuming crashed computer work. For a clean install with no cache and no
 network, a bundled, dated sample or station intro is the only local audio;
 it must be presented as such.
 
+**First slice built, 2026-12-10 (not run on a phone).** `runsheet-store.ts` keeps the entry on air through a
+restore; `radio-runtime.ts` `recover` settles the journal first, then takes it up at the place in
+`app:/data/listening.json` (`listen-place.ts`: entry id, audio seconds or the speech paragraph with the text's
+digest, and the pause), or parks it for Play when the listener had paused it. `radio-bridge.ts` plays a saved
+queue with no opening in front of it, opens from the held front list (`paper.ts` `heldFront`) and waits at most
+2 s for the network only when nothing at all is held, speaks a paper story from the content store before
+`/resolve`, and asks the fresh front list in `radioWrite`. Not done from the proposal: the place writes at most
+every 15 s while the app runs, so a kill can lose up to that much speech (more if shared code was frozen);
+the deck itself still starts speech from the first paragraph it is handed (shared code slices the text), so its
+block numbers in air reports count from the slice; a clean install with no network says "I don't have the front
+page yet" after 2 s. Tests: `radio-resume.test.ts` (P1 to P7, B1 to B7). Change entry:
+[2026-12-10](../changes/2026-12-10-the-radio-takes-the-listener-up-where-they-were.md).
+
 **Proposed second slice: early Desk request and clean handoff.** With valid
 auth and Desk consent, start the initial replenish at launch or when the
 computer comes ready, in a durable Exact mutation independent of playback and
