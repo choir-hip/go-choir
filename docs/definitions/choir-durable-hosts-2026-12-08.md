@@ -549,7 +549,7 @@ node_differences:
   - what: 'no host alert sweep on Node A: the alert units (scripts/node-b-host-alerts) run on home only'
     station: N1
   - what: 'service VM ceilings and site budgets are declared per site in nix/choir-site.nix, and the builder''s larger budget is declared for Node A only'
-    station: 'S1 and BV (the site budgets)'
+    station: 'S1 and BV (the site budgets). In lane t3/heterogeneous-host-profiles (5611e87e6, not landed): a site''s budget is derived from the hardware it states (nix/choir-site-profile.nix; docs/design/heterogeneous-hosts-and-edge-2026-12-10.md), so the row closes for a site once its configuration states its hardware'
   - what: 'home''s registry keeps a stale row (state hibernated) for a computer placed on Node A, and home''s ring walk tries to wake it locally every 20 minutes ("not placed on this host")'
     station: 'A4 (bind and refresh on a site)'
   - what: 'a relayed guest reaches only the routes in internal/siterelay/routes.go; several proxy and platform routes a computer at home reaches are closed to a computer on a site (the routes.go header lists them)'
