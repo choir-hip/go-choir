@@ -664,7 +664,7 @@ Rollback: revert.
 
 ## 14. Pilot, tonight
 
-**The driver exists.** `scripts/e1` (Python standard library, developer side,
+**The driver existed until 2026-12-10 (see the note at the top).** `scripts/e1` (Python standard library, developer side,
 yellow) and its self-test `scripts/selftest-e1` with the invented bundles in
 `scripts/testdata/e1/` were written by the change that rewrote this section,
 and the self-test runs in `scripts/gates`. Every route below is one read in the
