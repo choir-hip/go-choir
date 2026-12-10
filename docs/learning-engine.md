@@ -6,6 +6,9 @@ The theory of how a Choir computer learns, and the one current home for it.
 Written 2026-11-14 from the owner's statements of 2026-11-13 and 2026-11-14
 (section 12) and a read of the code and docs at `origin/main` 5af04baad.
 
+Where this theory is being extended, with measurements, and not yet ratified:
+[design/world-machine-checkpoint-2026-12-10.md](design/world-machine-checkpoint-2026-12-10.md).
+
 Sections 8 and 9 were rewritten on 2026-12-09 from a read of the code at
 `4a08761de`, each line re-read in code or marked as not re-read, and
 sections 14 to 17 were added from
