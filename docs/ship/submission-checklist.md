@@ -11,6 +11,18 @@ are in iCloud Drive → Choir Reports → `Autoradio Screenshots 2026-11-25-styl
 Apple refused edits while the version was in review. Keep the original sets
 until the next editable opportunity. Verify the status again before acting.
 
+## New materials — 2026-12-10
+
+App Store Connect readback (GET only): version 1.0 is `READY_FOR_SALE`, build
+`473021`. A new set was made from today's code on a signed-in simulator: seven
+screenshot panels at five sizes, a 29.5-second app preview (886 x 1920) and a
+42-second usage film. They are in iCloud Drive → Choir Reports →
+`Autoradio Store Materials 2026-12-10`, with a README that says what each
+shows and how it was made. Nothing was uploaded: new screenshots and previews
+go in with a new version, which is the owner's to submit. The work found one
+defect in the app:
+[the radio shows citation marks and seems to speak them](../problems/the-radio-shows-citation-marks-and-seems-to-speak-them-2026-12-10.md).
+
 The planning and draft metadata below are a historical record, not the
 current submission state.
 
