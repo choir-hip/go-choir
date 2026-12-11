@@ -142,7 +142,7 @@ stations:
     status: pending
   - id: R2a
     name: the deciding experiment
-    scope: 'appendix R. Done once in scratch on 2026-12-09: two stock homeservers federating, a post-quantum prekey and a room key carried between them under a libsignal session. Next, hours each: the hybrid handshake inside Matrix''s crypto library in its web build, with a real room key; then the client library inside the signed app, content-free push, report and block. It settles D24 and reshapes R3 to R8.'
+    scope: 'appendix R. Done once in scratch on 2026-12-09: two stock homeservers federating, a post-quantum prekey and a room key carried between them under a libsignal session. Done too (appendix S): a hybrid handshake (ML-KEM-768 with X25519) on Matrix''s published crypto library with no change to it, in its web build, carrying a real room key, with a stock client shut out. Then, by the owner''s ruling "Cheap groundwork only": a specification, fail-closed checks, bound identifiers, an analysis, the standard''s vectors and a Go cross-test (appendices T and U); no app work. Next, hours each, when the owner asks: the same inside the SDK''s crypto layer; then the client library inside the signed app, content-free push, report and block. It settles D24 and reshapes R3 to R8.'
     class: yellow
     review: none
     depends_on: [R1]
@@ -357,10 +357,22 @@ decisions_for_the_owner:
     why: 'the owner: "should we just use a messaging system already built like matrix?" and "or atproto?"; with agents out of the room the chat layer is plain federated messaging, which existing systems already are; the one thing they lack is post-quantum encryption'
     options: 'stock Matrix homeservers with room keys carried by a PQXDH-shaped hybrid handshake written into Matrix''s crypto library; the same with libsignal sessions carrying the room keys (no web client; AGPL-only); stock Matrix now, classical, with post-quantum to follow; Matrix as transport with our own MLS inside; our own hub on MLS libraries, studying Air; libsignal on our own federated hub; the AT Protocol for identity beside any'
     default: 'stock Matrix homeservers with the hybrid handshake in Matrix''s crypto library, under the post-quantum program''s ruling: an interim, ML-KEM-768, no classical fallback (so our encrypted rooms are readable only by our clients), server key backup off, an audit before any post-quantum claim, MLS as the exit, reopened 2027-06-30. If the handshake cannot be contained in that library, build our own hub (stations R3 to R8 as written). No AT Protocol in the first version; D17 and D18 then apply only to the build path'
-owner_rulings: []
+owner_rulings:
+  - 'on': '2026-12-10'
+    decision: 'D15: the Mike repository may be changed'
+    said: 'yes on 1 and 3. for 2: name, defer rename'
+    read_as: 'the interface asked three things: (1) leave to change the Mike repository, (2) the name, (3) whether Matrix plus our own handshake is still the direction. "yes on 1" is leave to change the Mike repository for this work, under that repository''s own rules. Station R2 no longer waits on it. The owner had said just before: "basically, i dont want to do work on choir proper right now... but on mike".'
+  - 'on': '2026-12-10'
+    decision: 'D24: stock Matrix homeservers with our own hybrid handshake is the direction'
+    said: 'yes on 1 and 3. for 2: name, defer rename'
+    read_as: '"yes on 3" confirms D24''s default as the direction. It is not read as lifting the post-quantum program''s conditions (an interim, no classical fallback, an audit before any post-quantum claim, MLS as the exit), nor as a ruling on D1, D2, D12 or D17, which keep their defaults.'
+  - 'on': '2026-12-10'
+    decision: 'D5: the rename is deferred'
+    said: 'yes on 1 and 3. for 2: name, defer rename'
+    read_as: 'no rename now ("ok, no rename now", the same exchange). D5''s default stands: no store record, bundle identifier, application id, associated domain or push topic is made until the owner sets the name, and protocol labels stay name-neutral.'
 now:
   status: working
-  slice: R0 (the research report, the sketch and this draft, in the lane, waiting on the landing queue)
+  slice: R0 landed on main on 2026-12-10 (the report, the sketch, the handshake specification and this draft); the work moves to the Mike repository, which holds a handoff page
   source_ref: origin/main 9534fa118
   deploy_identity: unknown
   candidate:
@@ -389,9 +401,9 @@ now:
   belief:
     believed_state: the shape is sound on paper and most of its parts are unbuilt on both sides; human-only rooms keep the messaging protocol plain and the room readable and leave no way round the record rule through a room; the model is untried by anyone found, and shared computers are its least grounded part
     main_uncertainty: whether one engine carries a post-quantum group on every runtime, and whether people will attend to an agent's embeds when they would not attend to its text, which is a guess about why two larger makers withdrew chat with an agent in it
-    next_observation: the owner's ruling on D24, knowing that its default makes our encrypted rooms an island; the next experiment of appendix R; then the owner's rulings on D1, D2, D12, D17 and D5, then the IESG's action on the suites draft
+    next_observation: the owner's ruling on D24, knowing that its default makes our encrypted rooms an island; the post-quantum program's second review of the handshake specification (docs/design/hybrid-olm-handshake-spec-2026-12-09.md); then the owner's rulings on D1, D2, D12, D17 and D5, then the IESG's action on the suites draft
   blocker_or_risk: every station after R0 needs an owner act (a ruling, a name, a lawyer, leave to change the Mike repository); the identity work is red and comes before any room
-  next_action: the interface and the owner decide where this mission sits and rule on D24 first, then D1, D2, D12, D17 and D5
+  next_action: 'in the Mike repository, under its rules: station R2 (the sender''s connectors out of shared turns), then R2a, the deciding experiment in the SDK''s crypto layer; D1, D2, D12 and D17 keep their defaults until the owner rules; this file is still a draft and has not been reviewed'
 ---
 
 # Rooms in the chat-agent app, as a protocol Choir computers also speak (draft)

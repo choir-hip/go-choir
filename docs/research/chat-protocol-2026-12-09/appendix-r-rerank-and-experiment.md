@@ -116,6 +116,9 @@ use was not confirmed.
 
 ## The options, re-ranked
 
+SimpleX was added later and the order of the first three did not
+change: [appendix V](appendix-v-simplex.md).
+
 | Rank | Option | For | Against |
 | --- | --- | --- | --- |
 | 1 | Matrix homeservers; room keys carried by a PQXDH-shaped hybrid handshake written into Matrix's crypto library; libsignal as the test oracle | federation, servers, moderation and the client library exist; one Apache-licensed Rust library covers the web, iPhone and Android; the pattern every shipping system used; the transport half is now seen working | our own change to a crypto library until upstream lands theirs, needing an audit; encrypted rooms readable only by our clients; signatures classical; interim by ruling |
@@ -206,12 +209,17 @@ ML-KEM-768 prekey type and a PQXDH session set-up; pass a real Megolm
 room key over it between two instances of the library's web build;
 compare transcripts with libsignal for the same inputs. It decides
 whether option 1 is a contained change or spreads through the library.
+It was run: [appendix S](appendix-s-hybrid-handshake-experiment.md).
+The library needed no change; libsignal could not serve as the oracle.
 
 ## Time, in agent-hours
 
 Guesses, now in the right unit. The experiment above is the only
 measured point: about one agent-hour. An audit, a lawyer and App Review
-are calendar time and are not in these figures.
+are calendar time and are not in these figures. The first two rows are
+replaced by [appendix S](appendix-s-hybrid-handshake-experiment.md):
+that experiment took about one agent-hour and the shippable handshake
+is now put at 15 to 30.
 
 | Work | Agent-hours |
 | --- | --- |

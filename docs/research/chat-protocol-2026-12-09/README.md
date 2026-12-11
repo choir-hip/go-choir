@@ -45,9 +45,23 @@ recommendation for the room layer:
    readable only by our clients; an audit before the words
    "post-quantum" are used; MLS as the named exit. The transport half
    was run: two stock homeservers, a post-quantum prekey and a room key
-   carried across their federation, in about one agent-hour. The AT
+   carried across their federation, in about one agent-hour. The
+   handshake half was run too: ML-KEM-768 with X25519 on the published
+   crypto library with no change to it, in a browser, carrying a real
+   room key between the two homes, and an unmodified Matrix client in
+   the room could not read the message. What remains is in the SDK's
+   crypto layer above the library. The owner then ruled "Cheap
+   groundwork only": the handshake now has a written specification,
+   checks that fail closed, every identifier bound, an analysis that
+   says what is argued and what is assumed, the standard's vectors run
+   in the browser build, and a second implementation in Go that agrees
+   byte for byte; no app work. [T] [U] SimpleX was then compared at
+   the owner's request: it has shipped a hybrid post-quantum ratchet
+   for direct chats, but its groups are not post-quantum, its relays do
+   not talk to each other, it has no web client, one device per
+   profile and no names; the recommendation stands. [V] The AT
    Protocol is not a messaging system. Items 2 and 10 and section 4
-   stand as the fallback. [I] [R]
+   stand as the fallback. [I] [R] [S]
 
 1. **Recommended shape: human-only rooms, private agents, embeds, shared
    computers.** A room holds people only, is plain messaging, and is an
@@ -594,7 +608,7 @@ this design.
 | R0 | this report, the sketch, the decisions | green |
 | R1 | the owner's rulings; the name; a lawyer on export, on retention, and on a member showing others' messages to a model provider | none |
 | R2 | take the sender's connectors out of today's shared turns | in the chat app |
-| R2a | the deciding experiments of appendix R. Done once in scratch: two stock homeservers federating, a post-quantum prekey and a room key carried between them. Next: the hybrid handshake inside Matrix's own crypto library, in its web build | yellow; hours |
+| R2a | the deciding experiments of appendix R. Done once in scratch: two stock homeservers federating, a post-quantum prekey and a room key carried between them. Done too ([appendix S](appendix-s-hybrid-handshake-experiment.md)): the hybrid handshake on Matrix's own crypto library, in its web build, with a real room key, and a stock client shut out. Next: the same in the SDK's crypto layer, then the client inside the signed app | yellow; hours |
 | R3 | the engine spike: one post-quantum MLS group across web, iPhone, Android and Go, on paper first, then measured | proposal, then yellow |
 | R4 | the protocol written down with test vectors: envelope, families, the refusals, the home-to-home calls, a conformance suite | green, then yellow |
 | R5 | identity: keys made on the device, identity documents, devices, a key per home, the home document | red |
@@ -662,6 +676,11 @@ submission no longer waits on the hardest agent questions.
 - [P: libsignal as the cryptographic core](appendix-p-libsignal.md)
 - [Q: who ships post-quantum messaging, and how](appendix-q-who-ships-pq.md)
 - [R: libsignal, a homeserver on Workers, the re-ranked options, and an experiment that ran](appendix-r-rerank-and-experiment.md)
+- [S: the hybrid handshake on Matrix's crypto library, in its web build: an experiment that ran](appendix-s-hybrid-handshake-experiment.md)
+- [T: the hybrid handshake against PQXDH and Olm: what is argued, what is assumed](appendix-t-handshake-analysis.md)
+- [U: the handshake's groundwork: what was built to the specification, the vectors, the cross-test, and the ML-KEM options](appendix-u-handshake-groundwork-run.md)
+- [The handshake's specification](../../design/hybrid-olm-handshake-spec-2026-12-09.md)
+- [V: SimpleX compared: the room layer, its post-quantum ratchet, and what to take from it](appendix-v-simplex.md)
 - F, the decisions for the owner, is the `decisions_for_the_owner` list of
   [the draft goal file](../../definitions/choir-chat-protocol-2026-12-09.md).
 

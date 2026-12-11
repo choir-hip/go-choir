@@ -157,6 +157,48 @@ and right after:
 - The linked post is to be read as a possible path: a Matrix homeserver
   without a server to run.
 
+## The ruling on the hybrid handshake
+
+After the second experiment and the post-quantum program's review of
+it, the owner picked, from options put by the interface: "Cheap
+groundwork only". As relayed: write the handshake's specification, add
+the fail-closed checks and the identifier binding, run the standard
+test vectors and a cross-test; no app work.
+
+The lead's reading: the post-quantum program's items 1 to 5 and
+nothing in the chat app or the SDK's crypto layer. Done in
+[the specification](hybrid-olm-handshake-spec-2026-12-09.md) and
+appendices T and U of the report; the code stays in scratch.
+
+## SimpleX
+
+Later the same day: "also, more chat research: instead of matrix, how
+does simplex compare: https://github.com/simplex-chat/simplex-chat".
+
+The lead's reading: SimpleX is to be put against the same eight
+criteria as Matrix, as a room layer and as a source of parts, with its
+post-quantum state checked from its own sources. Done in appendix V of
+the report; the recommendation did not change.
+
+## Three answers (2026-12-10)
+
+The interface asked three things before any work in the Mike repository:
+(1) leave to change that repository, (2) the name, (3) whether Matrix with
+our own handshake is still the direction. The owner had just said:
+
+> basically, i dont want to do work on choir proper right now... but on mike
+
+and, of the name: "ok, no rename now." Then the answer:
+
+> yes on 1 and 3. for 2: name, defer rename
+
+## The lead's reading (an interpretation)
+
+- The Mike repository may be changed for this work, under its own rules.
+- Stock Matrix homeservers with our own hybrid handshake is the direction.
+  The post-quantum program's conditions on it are not lifted by this.
+- The rename waits. Nothing that fixes a name is made meanwhile.
+
 What the research found, the recommended shape and the questions it could
 not settle are in the report and the design sketch; this file holds only the
 words and their reading.
