@@ -74,7 +74,7 @@ excluded='(_test\.go$|(^|/)testdata/|^frontend/(tests|playwright-report|test-res
 # nix/choir-state-ship.nix was removed on 2026-12-08 and stays in this list on purpose: the classifier runs this
 # script on the deployed base too, and the base still holds the file; without it the base's digest would differ
 # from the head's and one deploy would refresh every guest for nothing. Drop it one deploy after the removal.
-excluded_services='^nix/(services/.+|service-guest\.nix|service-images\.nix|choir-site[^/]*\.nix|choir-state-ship\.nix|site-tunnel-rules\.sh|podcast-worker\.nix|podcast-worker-packages\.nix|podcast-worker-build\.nix)$'
+excluded_services='^nix/(services/.+|service-guest\.nix|service-images\.nix|choir-site[^/]*\.nix|choir-state-ship\.nix|site-tunnel-rules\.sh|tunnel-handshake-check\.sh|podcast-worker\.nix|podcast-worker-packages\.nix|podcast-worker-build\.nix)$'
 
 # shellcheck disable=SC2086
 lines=$(git ls-tree -r "$rev" -- $dirs $fixed | EXCLUDED="$excluded|$excluded_services" awk -F'\t' '$2 ~ ENVIRON["EXCLUDED"] { next } { print }' | LC_ALL=C sort -t$'\t' -k2)

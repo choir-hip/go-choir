@@ -53,6 +53,7 @@ skills
 !nix/choir-site*
 !nix/choir-state-ship.nix
 !nix/site-tunnel-rules.sh
+!nix/tunnel-handshake-check.sh
 !nix/podcast-worker.nix
 !nix/podcast-worker-packages.nix
 !nix/podcast-worker-build.nix
