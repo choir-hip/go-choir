@@ -42,6 +42,33 @@ const CorroborationMinOutlets = 2
 // required before SourceTrust / CorpusReputation marks NTooSmall == false.
 const MinTrustSamples = 3
 
+// Typed citation kinds on Citation.Kind (cites(event, event)).
+// Only corroborating kinds (CiteDefault, CiteTranscludes) are traversed by
+// UnderlyingOutlets under Law L9; structural/meta links (supersedes, score_of,
+// lesson_evidence, retracts_lesson, collision_*) never propagate external
+// publisher corroboration.
+const (
+	CiteDefault         = "cites"
+	CiteTranscludes     = "transcludes"
+	CitePrediction      = "prediction"
+	CiteSupersedes      = "supersedes"
+	CiteLessonEvidence  = "lesson_evidence"
+	CiteRetractsLesson  = "retracts_lesson"
+	CiteScoreOf         = "score_of"
+	CiteCollisionPrefix = "collision_"
+)
+
+// isCorroboratingCitation reports whether kind propagates underlying external
+// outlet corroboration under Law L9.
+func isCorroboratingCitation(kind string) bool {
+	switch strings.TrimSpace(kind) {
+	case "", CiteDefault, CiteTranscludes:
+		return true
+	default:
+		return false
+	}
+}
+
 // Stroke names the four explicit strokes of the learning engine protocol
 // (R30-R32, R39-R41).
 type Stroke string
@@ -337,7 +364,14 @@ func (e Event) EffectiveGrace() time.Duration {
 }
 
 func citationKey(fromID, toID string) string {
-	return fromID + "->" + toID
+	return fmt.Sprintf("%d:%s->%s", len(fromID), fromID, toID)
+}
+
+// supersessionSlotKey returns the single-slot logical key for the unique
+// CiteSupersedes citation pointing to targetForecastID so PutBatchConditional
+// enforces single-superseder exclusivity atomically across Store handles.
+func supersessionSlotKey(targetForecastID string) string {
+	return "supersedes:" + targetForecastID
 }
 
 func computePayloadDigest(p *EventPayload) (string, error) {

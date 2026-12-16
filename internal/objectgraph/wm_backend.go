@@ -1,0 +1,153 @@
+package objectgraph
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// ScopedBackend exposes typed, reader-declared, conditional-batch persistence
+// over an objectgraph.Store for kernel commons substrates (such as
+// internal/worldmachine) without exposing raw graph read primitives outside
+// the graph's owner packages (MA3.3 / check-store-handles).
+type ScopedBackend struct {
+	store Store
+}
+
+// NewScopedBackend wraps store in a ScopedBackend.
+func NewScopedBackend(store Store) *ScopedBackend {
+	return &ScopedBackend{store: store}
+}
+
+func ensureReader(ctx context.Context) context.Context {
+	if _, ok := ReaderFrom(ctx); ok {
+		return ctx
+	}
+	return WithReader(ctx, WriterKernel)
+}
+
+// LoadObject reads a single object by canonical ID with a declared reader.
+func (b *ScopedBackend) LoadObject(ctx context.Context, canonicalID string) (Object, error) {
+	if b == nil || b.store == nil {
+		return Object{}, fmt.Errorf("objectgraph: nil scoped backend")
+	}
+	return b.store.GetObject(ensureReader(ctx), canonicalID)
+}
+
+// LoadScope reads all live objects matching (ownerID, computerID) and kinds.
+// When the underlying store implements SnapshotStore (e.g. SQLStore), all
+// kinds are read from one serializable read transaction via ReadObjectSnapshot.
+func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]Object, error) {
+	if b == nil || b.store == nil {
+		return nil, fmt.Errorf("objectgraph: nil scoped backend")
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return nil, fmt.Errorf("objectgraph: LoadScope requires non-empty owner_id and computer_id")
+	}
+	ctx = ensureReader(ctx)
+
+	kindSet := make(map[ObjectKind]bool, len(kinds))
+	for _, k := range kinds {
+		kindSet[k] = true
+	}
+
+	if ss, ok := b.store.(SnapshotStore); ok {
+		all, err := ss.ReadObjectSnapshot(ctx, ownerID, computerID)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Object, 0, len(all))
+		for _, obj := range all {
+			if obj.Tombstone {
+				continue
+			}
+			if len(kindSet) == 0 || kindSet[obj.ObjectKind] {
+				out = append(out, obj)
+			}
+		}
+		return out, nil
+	}
+
+	live := false
+	var out []Object
+	for _, kind := range kinds {
+		rows, err := b.store.ListObjects(ctx, ListFilter{
+			Kind:       kind,
+			OwnerID:    ownerID,
+			ComputerID: computerID,
+			Limit:      1 << 30,
+			Tombstone:  &live,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
+}
+
+// CommitConditional applies conditions and batch atomically. On a
+// ConditionalBatchStore (such as SQLStore), every condition check and mutation
+// runs inside one database transaction. On a non-batch store (such as
+// MemoryStore), CheckWriteAs and every condition are verified before puts.
+func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []ObjectCondition, batch Batch) error {
+	if b == nil || b.store == nil {
+		return fmt.Errorf("objectgraph: nil scoped backend")
+	}
+	if len(conditions) > 1 {
+		sorted := make([]ObjectCondition, len(conditions))
+		copy(sorted, conditions)
+		sort.Slice(sorted, func(i, j int) bool {
+			return sorted[i].CanonicalID < sorted[j].CanonicalID
+		})
+		conditions = sorted
+	}
+	if cbs, ok := b.store.(ConditionalBatchStore); ok {
+		return cbs.PutBatchConditional(ctx, conditions, batch)
+	}
+	if err := CheckWriteAs(ctx, batch.Objects, batch.Edges); err != nil {
+		return err
+	}
+	readCtx := ensureReader(ctx)
+	for _, cond := range conditions {
+		existing, err := b.store.GetObject(readCtx, cond.CanonicalID)
+		if !cond.Exists {
+			if err == nil && !existing.Tombstone {
+				return fmt.Errorf("%w: object %s already exists", ErrConflict, cond.CanonicalID)
+			}
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("%w: object %s missing", ErrConflict, cond.CanonicalID)
+			}
+			return err
+		}
+		if existing.Tombstone {
+			return fmt.Errorf("%w: object %s tombstoned", ErrConflict, cond.CanonicalID)
+		}
+		if cond.ExpectedContentHash != "" && existing.ContentHash != cond.ExpectedContentHash {
+			return fmt.Errorf("%w: object %s content hash mismatch", ErrConflict, cond.CanonicalID)
+		}
+		if cond.ExpectedVersionID != "" && existing.VersionID != cond.ExpectedVersionID {
+			return fmt.Errorf("%w: object %s version mismatch", ErrConflict, cond.CanonicalID)
+		}
+	}
+	for _, obj := range batch.Objects {
+		if err := b.store.PutObject(ctx, obj); err != nil {
+			return err
+		}
+	}
+	for _, edge := range batch.Edges {
+		if err := b.store.PutEdge(ctx, edge); err != nil {
+			return err
+		}
+	}
+	return nil
+}

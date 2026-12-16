@@ -578,6 +578,12 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 	}
 	citesByFrom := make(map[string][]string)
 	for _, c := range snap.Citations {
+		// Law L9: only content/transclusion citations propagate external outlet
+		// corroboration. Structural citations (supersedes, score_of,
+		// lesson_evidence, retracts_lesson, collision_*) never pull in outlets.
+		if !isCorroboratingCitation(c.Kind) {
+			continue
+		}
 		citesByFrom[c.FromEventID] = append(citesByFrom[c.FromEventID], c.ToEventID)
 	}
 

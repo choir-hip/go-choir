@@ -40,8 +40,8 @@ func SelfVsExternalDifference(snap *Snapshot, forecastID string) (ScoreDifferenc
 	}
 
 	dirSum := make(map[ScoreDirection]float64)
-	dirCnt := make(map[ScoreDirection]int)
-	var selfSum, extSum float64
+	dirWeight := make(map[ScoreDirection]float64)
+	var selfSum, selfW, extSum, extW float64
 	for _, ev := range snap.Events {
 		if ev.Payload == nil || ev.Payload.Score == nil {
 			continue
@@ -50,24 +50,42 @@ func SelfVsExternalDifference(snap *Snapshot, forecastID string) (ScoreDifferenc
 		if sc.ForecastEventID != forecastID {
 			continue
 		}
-		dirSum[sc.Direction] += sc.Value
-		dirCnt[sc.Direction]++
+		w := sc.Weight
+		if w <= 0 {
+			w = 1.0
+		}
 		if sc.Direction == ScoreSelf {
-			selfSum += sc.Value
+			if sc.ScorerEntityID != fc.Envelope.AuthorEntityID {
+				continue
+			}
+			dirSum[sc.Direction] += sc.Value * w
+			dirWeight[sc.Direction] += w
+			selfSum += sc.Value * w
+			selfW += w
 			out.SelfCount++
 		} else if sc.Direction.IsExternal() {
-			extSum += sc.Value
+			// Defensive Law L8 / R37 guard: the forecast author never counts as
+			// an external scorer of its own forecast.
+			if sc.ScorerEntityID == fc.Envelope.AuthorEntityID {
+				continue
+			}
+			dirSum[sc.Direction] += sc.Value * w
+			dirWeight[sc.Direction] += w
+			extSum += sc.Value * w
+			extW += w
 			out.ExternalCount++
 		}
 	}
 	for dir, sum := range dirSum {
-		out.ByDirection[dir] = sum / float64(dirCnt[dir])
+		if dirWeight[dir] > 0 {
+			out.ByDirection[dir] = sum / dirWeight[dir]
+		}
 	}
-	if out.SelfCount > 0 {
-		out.SelfMean = selfSum / float64(out.SelfCount)
+	if selfW > 0 {
+		out.SelfMean = selfSum / selfW
 	}
-	if out.ExternalCount > 0 {
-		out.ExternalMean = extSum / float64(out.ExternalCount)
+	if extW > 0 {
+		out.ExternalMean = extSum / extW
 	}
 	if out.SelfCount > 0 && out.ExternalCount > 0 {
 		out.SignedDifference = out.SelfMean - out.ExternalMean
@@ -192,7 +210,11 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 	}
 
 	isCorpus := trusterEntityID == CorpusEntityID
-	var obs []float64
+	type weightedObs struct {
+		val float64
+		w   float64
+	}
+	var obs []weightedObs
 
 	// 1. Verifiable external score events (ScoreSelf strictly excluded!).
 	evIDs := make([]string, 0, len(snap.Events))
@@ -219,7 +241,11 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		if sc.ScorerEntityID == targetEntityID {
 			continue
 		}
-		obs = append(obs, sc.Value)
+		w := sc.Weight
+		if w <= 0 {
+			w = 1.0
+		}
+		obs = append(obs, weightedObs{val: sc.Value, w: w})
 	}
 
 	// 2. Mechanical settled forecast outcomes authored by targetEntityID.
@@ -239,7 +265,7 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 			}
 			d := ev.Payload.Claim.Probability - y
 			acc := 1.0 - d*d
-			obs = append(obs, acc)
+			obs = append(obs, weightedObs{val: acc, w: 1.0})
 		}
 	}
 
@@ -251,22 +277,22 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 	// mapped to a strictly positive multiplicative trust factor exp(2*(mu - 0.5))
 	// with a log-space standard-error interval so Low < Score < High and Low > 0.
 	const priorWeight = 2.0
-	var sum float64
-	for _, x := range obs {
-		sum += x
+	var sum, totalW float64
+	for _, o := range obs {
+		sum += o.val * o.w
+		totalW += o.w
 	}
-	n := float64(len(obs))
-	rawMean := sum / n
-	shrunkMean := (sum + priorWeight*0.5) / (n + priorWeight)
+	rawMean := sum / totalW
+	shrunkMean := (sum + priorWeight*0.5) / (totalW + priorWeight)
 
 	var sqDiff float64
-	for _, x := range obs {
-		d := x - rawMean
-		sqDiff += d * d
+	for _, o := range obs {
+		d := o.val - rawMean
+		sqDiff += o.w * d * d
 	}
 	// Minimum variance floor keeps interval non-degenerate even on identical samples.
-	variance := (sqDiff + 0.04) / (n + priorWeight)
-	se := math.Sqrt(variance / (n + priorWeight))
+	variance := (sqDiff + 0.04) / (totalW + priorWeight)
+	se := math.Sqrt(variance / (totalW + priorWeight))
 	margin := 1.96 * se
 
 	est.Samples = len(obs)
@@ -341,9 +367,14 @@ func CarryExerciseScore(snap *Snapshot, headForecastID string, spanStart time.Ti
 		}
 		cur = prev
 	}
-	// Reverse to chronological oldest -> newest.
+	// Reverse to chronological oldest -> newest and validate monotone timestamps.
 	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
 		chain[i], chain[j] = chain[j], chain[i]
+	}
+	for i := 1; i < len(chain); i++ {
+		if chain[i].Envelope.CreatedAt.Before(chain[i-1].Envelope.CreatedAt) {
+			return CarryExerciseResult{}, fmt.Errorf("%w: non-monotone supersession chain timestamps (%s before %s)", ErrInvalidInput, chain[i].Envelope.ID, chain[i-1].Envelope.ID)
+		}
 	}
 
 	horizon := head.EffectiveHorizon()

@@ -669,18 +669,33 @@ func TestF6SelfVsExternalDifferenceAndSelfScoresNeverMoveTrust(t *testing.T) {
 		t.Fatal("wrong actor wrote ScoreSelf, want error")
 	}
 
-	// External score by forecast's own author MUST fail.
+	// External score by forecast's own author MUST fail — including ScoreTextureVsCapture (no carve-out!).
+	for _, dir := range []worldmachine.ScoreDirection{worldmachine.ScoreCrossDesk, worldmachine.ScoreTextureVsCapture} {
+		if err := s.RecordScore(ctx, worldmachine.Event{
+			Envelope: worldmachine.EventEnvelope{
+				ID: "sc:bad-ext-" + string(dir), AuthorEntityID: "desk:story:alpha", Stroke: worldmachine.StrokeTrust,
+				Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0.Add(5 * time.Minute),
+			},
+			Payload: &worldmachine.EventPayload{Score: &worldmachine.ScoreSpec{
+				ForecastEventID: "fc:story1", Direction: dir,
+				ScorerEntityID: "desk:story:alpha", SubjectEntityID: "desk:story:alpha", Value: 0.9,
+			}},
+		}); err == nil {
+			t.Fatalf("author wrote external %s on own forecast, want error", dir)
+		}
+	}
+	// External score where scorer == subject (even on someone else's forecast) MUST fail.
 	if err := s.RecordScore(ctx, worldmachine.Event{
 		Envelope: worldmachine.EventEnvelope{
-			ID: "sc:bad-ext", AuthorEntityID: "desk:story:alpha", Stroke: worldmachine.StrokeTrust,
+			ID: "sc:bad-self-subj", AuthorEntityID: "desk:beat:tech", Stroke: worldmachine.StrokeTrust,
 			Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0.Add(5 * time.Minute),
 		},
 		Payload: &worldmachine.EventPayload{Score: &worldmachine.ScoreSpec{
-			ForecastEventID: "fc:story1", Direction: worldmachine.ScoreCrossDesk,
-			ScorerEntityID: "desk:story:alpha", SubjectEntityID: "desk:story:alpha", Value: 0.9,
+			ForecastEventID: "fc:story1", Direction: worldmachine.ScoreSupervisory,
+			ScorerEntityID: "desk:beat:tech", SubjectEntityID: "desk:beat:tech", Value: 0.95,
 		}},
 	}); err == nil {
-		t.Fatal("author wrote external ScoreCrossDesk on own forecast, want error")
+		t.Fatal("external score targeting scorer itself succeeded, want error")
 	}
 
 	// Author writes optimistic self-score (0.95).
@@ -832,6 +847,17 @@ func TestF7WorldModelLessonsAndSourceTrustSeparation(t *testing.T) {
 		t.Fatalf("WorldModelLessons(desk:story:bill) = %v, want [les:new-local les:parent] (retracted excluded, ancestor inherited)", ids)
 	}
 
+	// Seed a capture-desk forecast scored externally by desk:beat:policy (ScoreTextureVsCapture).
+	if err := s.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:cap", AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0, Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:bill"},
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.6, Horizon: horizon, GraceBuffer: time.Minute}},
+	}); err != nil {
+		t.Fatalf("Call fc:cap: %v", err)
+	}
 	// Relational trust > 0, NTooSmall below MinTrustSamples, and CorpusReputation == SourceTrust("corpus:choir", e).
 	for i := 0; i < 4; i++ {
 		if err := s.RecordScore(ctx, worldmachine.Event{
@@ -840,7 +866,7 @@ func TestF7WorldModelLessonsAndSourceTrustSeparation(t *testing.T) {
 				Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0.Add(time.Duration(10+i) * time.Minute),
 			},
 			Payload: &worldmachine.EventPayload{Score: &worldmachine.ScoreSpec{
-				ForecastEventID: "fc:base", Direction: worldmachine.ScoreTextureVsCapture,
+				ForecastEventID: "fc:cap", Direction: worldmachine.ScoreTextureVsCapture,
 				ScorerEntityID: "desk:beat:policy", SubjectEntityID: "desk:capture", Value: 0.85,
 			}},
 		}); err != nil {
@@ -899,8 +925,31 @@ func TestF8LawL9UnderlyingOutletsRecursiveAndCycleSafe(t *testing.T) {
 		t.Fatalf("L9 violated: story2 citing story1 (both reuters + internal choir source) got %+v, want only [reuters] and uncorroborated", res2)
 	}
 
-	// Now story2 also cites story3 (backed by ap) -> 2 distinct external outlets [ap, reuters].
-	if err := s.Cite(ctx, worldmachine.Citation{FromEventID: "ev:story2", ToEventID: "ev:story3", Kind: "transcludes", CreatedAt: t0, AuthorEntityID: "desk:story"}); err != nil {
+	// Non-corroborating structural citations (collision_contradicts / lesson_evidence) pointing to story3 (ap)
+	// MUST NOT propagate ap's outlet to story2!
+	if err := s.RecordCollision(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "col:contradict", AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeOutcome,
+			Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0.Add(4 * time.Minute),
+		},
+		Payload: &worldmachine.EventPayload{Collision: &worldmachine.CollisionSpec{
+			CaptureSourceID: "src:r2", TargetEventID: "ev:story3",
+			Relation: worldmachine.CollisionContradicts, Uncertainty: 0.2,
+		}},
+	}); err != nil {
+		t.Fatalf("RecordCollision: %v", err)
+	}
+	if err := s.Cite(ctx, worldmachine.Citation{FromEventID: "ev:story2", ToEventID: "col:contradict", Kind: worldmachine.CiteTranscludes, CreatedAt: t0, AuthorEntityID: "desk:story"}); err != nil {
+		t.Fatalf("Cite story2->col: %v", err)
+	}
+	snap, _ = s.Snapshot(ctx)
+	res2 = worldmachine.UnderlyingOutlets(snap, "ev:story2")
+	if !reflect.DeepEqual(res2.Outlets, []string{"reuters"}) || res2.Corroborated(worldmachine.CorroborationMinOutlets) {
+		t.Fatalf("L9 violated: structural collision_contradicts link leaked ap into story2: %+v", res2)
+	}
+
+	// Now story2 explicitly transcludes story3 (backed by ap) -> 2 distinct external outlets [ap, reuters].
+	if err := s.Cite(ctx, worldmachine.Citation{FromEventID: "ev:story2", ToEventID: "ev:story3", Kind: worldmachine.CiteTranscludes, CreatedAt: t0, AuthorEntityID: "desk:story"}); err != nil {
 		t.Fatalf("Cite 2->3: %v", err)
 	}
 	snap, _ = s.Snapshot(ctx)
@@ -1244,5 +1293,132 @@ func TestF12SQLStoreSplitMergeRevivalConcurrentSettleAndCalibration(t *testing.T
 	ve := worldmachine.VirtualVectorEdges(snap, []float64{1, 0}, 0.9, 5)
 	if len(ve) != 2 {
 		t.Fatalf("expected 2 virtual vector edges >= 0.9 (fc:hit and src:1), got %+v", ve)
+	}
+}
+
+func TestF13CrossStoreAtomicityOnSQLStore(t *testing.T) {
+	ctx := context.Background()
+	wmA, og := newSQLWM(t)
+	// Second independent *worldmachine.Store handle sharing the exact same SQLStore (no shared s.mu).
+	wmB := worldmachine.NewStore(og, worldmachine.Scope{OwnerID: "owner-sql", ComputerID: "comp-sql"})
+	t0 := baseTime()
+	horizon := t0.Add(time.Hour)
+	grace := time.Minute
+
+	// 1. Cross-Store R92 supersession race: exactly one superseder must win, zero forks.
+	if err := wmA.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:root", AuthorEntityID: "desk:ci", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0, Horizon: horizon, GraceBuffer: grace, JoinedEntities: []string{"gate:a"},
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.5, Horizon: horizon, GraceBuffer: grace}},
+	}); err != nil {
+		t.Fatalf("Call fc:root: %v", err)
+	}
+
+	supErrs := make(chan error, 2)
+	for i, handle := range []*worldmachine.Store{wmA, wmB} {
+		go func(idx int, st *worldmachine.Store) {
+			supErrs <- st.Call(ctx, worldmachine.Event{
+				Envelope: worldmachine.EventEnvelope{
+					ID: "fc:sup-" + string(rune('a'+idx)), AuthorEntityID: "desk:ci", Stroke: worldmachine.StrokeForecast,
+					Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+					CreatedAt: t0.Add(5 * time.Minute), Horizon: horizon, GraceBuffer: grace,
+					JoinedEntities: []string{"gate:a"}, SupersedesEventID: "fc:root",
+				},
+				Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.7, Horizon: horizon, GraceBuffer: grace}},
+			})
+		}(i, handle)
+	}
+	supOK := 0
+	for i := 0; i < 2; i++ {
+		if err := <-supErrs; err == nil {
+			supOK++
+		}
+	}
+	if supOK != 1 {
+		t.Fatalf("cross-Store R92 supersession race: %d succeeded, want exactly 1", supOK)
+	}
+
+	// 2. Cross-Store disjoint Split race on a 2-source event: at most 1 must commit so ev:pair is never emptied.
+	_ = wmA.OpenOutcomeEvent(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "ev:pair", AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeOutcome,
+			Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingSources, CreatedAt: t0,
+		},
+	})
+	_ = wmA.Arrive(ctx, worldmachine.Source{ID: "src:p1", ArrivedAt: t0.Add(time.Minute), BodyRef: "cap://p1", OriginPublisher: "reuters", Mentions: []string{"ent:p"}})
+	_ = wmA.Arrive(ctx, worldmachine.Source{ID: "src:p2", ArrivedAt: t0.Add(2 * time.Minute), BodyRef: "cap://p2", OriginPublisher: "ap", Mentions: []string{"ent:p"}})
+	_ = wmA.Attach(ctx, "src:p1", "ev:pair", "desk:capture", t0.Add(3*time.Minute))
+	_ = wmA.Attach(ctx, "src:p2", "ev:pair", "desk:capture", t0.Add(3*time.Minute))
+
+	splitErrs := make(chan error, 2)
+	go func() {
+		splitErrs <- wmA.Split(ctx, "ev:pair", worldmachine.Event{
+			Envelope: worldmachine.EventEnvelope{ID: "ev:split-a", AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeOutcome, Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingSources, CreatedAt: t0.Add(4 * time.Minute)},
+		}, []string{"src:p1"}, "desk:capture", t0.Add(4*time.Minute))
+	}()
+	go func() {
+		splitErrs <- wmB.Split(ctx, "ev:pair", worldmachine.Event{
+			Envelope: worldmachine.EventEnvelope{ID: "ev:split-b", AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeOutcome, Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingSources, CreatedAt: t0.Add(4 * time.Minute)},
+		}, []string{"src:p2"}, "desk:capture", t0.Add(4*time.Minute))
+	}()
+	splitOK := 0
+	for i := 0; i < 2; i++ {
+		if err := <-splitErrs; err == nil {
+			splitOK++
+		}
+	}
+	if splitOK != 1 {
+		t.Fatalf("cross-Store disjoint Split race: %d succeeded, want exactly 1", splitOK)
+	}
+	snap, err := wmA.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(worldmachine.OutcomeEventView(snap, "ev:pair").SourceIDs) != 1 {
+		t.Fatalf("ev:pair emptied by disjoint Split race: %+v", worldmachine.OutcomeEventView(snap, "ev:pair"))
+	}
+
+	// 3. Cross-Store Call(Supersedes) vs SettleAtHorizon race: never both active-settled and superseded.
+	_ = wmA.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:race", AuthorEntityID: "desk:ci", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0, Horizon: horizon, GraceBuffer: grace, JoinedEntities: []string{"gate:b"},
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.4, Horizon: horizon, GraceBuffer: grace}},
+	})
+	raceDone := make(chan error, 2)
+	var settledResult worldmachine.HorizonSettlement
+	go func() {
+		raceDone <- wmA.Call(ctx, worldmachine.Event{
+			Envelope: worldmachine.EventEnvelope{
+				ID: "fc:race-sup", AuthorEntityID: "desk:ci", Stroke: worldmachine.StrokeForecast,
+				Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+				CreatedAt: t0.Add(10 * time.Minute), Horizon: horizon, GraceBuffer: grace,
+				JoinedEntities: []string{"gate:b"}, SupersedesEventID: "fc:race",
+			},
+			Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.8, Horizon: horizon, GraceBuffer: grace}},
+		})
+	}()
+	go func() {
+		st, err := wmB.SettleAtHorizon(ctx, "fc:race", horizon.Add(grace+time.Second))
+		settledResult = st
+		raceDone <- err
+	}()
+	err1 := <-raceDone
+	err2 := <-raceDone
+	_ = err1
+	_ = err2
+	snap, err = wmA.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot after race: %v", err)
+	}
+	_, supExists := snap.Events["fc:race-sup"]
+	st, settled := snap.Settlements["fc:race"]
+	if supExists && settled && !st.Superseded {
+		t.Fatalf("race produced both live superseder and active (non-superseded) settlement: %+v (returned %+v)", st, settledResult)
 	}
 }
