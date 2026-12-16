@@ -212,8 +212,15 @@ func main() {
 	// Deployed vmctl always has Firecracker; keep the manager in scope for
 	// recover_current's filesystem-safe quarantine/staging operations.
 	var mgr *vmmanager.Manager
+	var jailChrootBase, jailExecName string
 	if vmmanager.IsFirecrackerAvailable() {
 		mgrCfg := vmmanager.LoadConfigFromEnv()
+		jailChrootBase = mgrCfg.Jailer.ChrootBase
+		fcBin := mgrCfg.FirecrackerBinPath
+		if resolved, err := filepath.EvalSymlinks(fcBin); err == nil {
+			fcBin = resolved
+		}
+		jailExecName = filepath.Base(fcBin)
 		if err := mgrCfg.Validate(); err != nil {
 			log.Fatalf("vmctl: Firecracker config validation failed: %v", err)
 		}
@@ -362,6 +369,20 @@ func main() {
 		hc := installHostGuard(registry)
 		if hc != nil {
 			hc.SetLabel(siteID) // the database's home: InitPlacements refused any other
+			hc.SetJailConfig(jailChrootBase, jailExecName)
+			hc.SetOwnershipInactiveChecker(func(vmID string) string {
+				own := registry.GetOwnershipByVMID(vmID)
+				if own == nil {
+					return "ownership_missing"
+				}
+				if own.BootClaim != nil {
+					return "ownership_boot_claim"
+				}
+				if own.State == vmctl.VMStateActive || own.State == vmctl.VMStateBooting || own.State == vmctl.VMStateDegraded {
+					return "ownership_active"
+				}
+				return ""
+			})
 			hc.SetServiceCeiling(serviceCeilingLoader(os.Getenv))
 			for _, line := range hc.ReconcileServices() {
 				log.Printf("vmctl: home service reconcile: %s", line)

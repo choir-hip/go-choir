@@ -129,6 +129,8 @@ type SiteConfig struct {
 	// ServiceCeiling is the site's own ceiling file, read at every service
 	// request; nil (a missing or unreadable file) declares nothing.
 	ServiceCeiling func() *sc.ServiceCeilingFile
+	JailChrootBase string
+	JailExecName   string
 }
 
 // SiteController is the signed-HTTP adapter of the one host-side implementation
@@ -183,8 +185,10 @@ func NewSiteController(cfg SiteConfig) (*SiteController, error) {
 			}
 			return s.cfg.ServiceCeiling()
 		},
-		FreeDisk:   func(p string) (uint64, error) { return s.cfg.FreeDisk(p) },
-		FreeMemMiB: func() (int, error) { return s.cfg.FreeMemMiB() },
+		FreeDisk:       func(p string) (uint64, error) { return s.cfg.FreeDisk(p) },
+		FreeMemMiB:     func() (int, error) { return s.cfg.FreeMemMiB() },
+		JailChrootBase: cfg.JailChrootBase,
+		JailExecName:   cfg.JailExecName,
 	})
 	if err != nil {
 		return nil, err
@@ -217,6 +221,7 @@ func (s *SiteController) RegisterSiteRoutes(mux interface {
 	mux.HandleFunc("/internal/site/stop-for-restart", s.handle("stop_for_restart", http.MethodPost, s.stopForRestart))
 	mux.HandleFunc("/internal/site/supersede", s.handle("supersede", http.MethodPost, s.supersede))
 	mux.HandleFunc("/internal/site/restore", s.handle("restore", http.MethodPost, s.restore))
+	mux.HandleFunc("/internal/site/reap-superseded", s.handle("reap_superseded", http.MethodPost, s.reapSuperseded))
 	// The service family (build plan S2b): the contract's state machine over
 	// the manager's service launch path (service_routes.go).
 	mux.HandleFunc("/internal/site/service/status", s.handle("service_status", http.MethodGet, s.serviceStatus))

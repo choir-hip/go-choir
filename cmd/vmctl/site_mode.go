@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -122,6 +123,14 @@ func runSiteMode(siteID string) {
 		ReleaseContent: mgr.ReleaseContentKey,
 		StateFile:      vmrecords.SiteInstructions(mgrCfg.StateDir),
 		ServiceCeiling: serviceCeilingLoader(os.Getenv),
+		JailChrootBase: mgrCfg.Jailer.ChrootBase,
+		JailExecName: func() string {
+			fcBin := mgrCfg.FirecrackerBinPath
+			if resolved, err := filepath.EvalSymlinks(fcBin); err == nil {
+				fcBin = resolved
+			}
+			return filepath.Base(fcBin)
+		}(),
 	})
 	if err != nil {
 		log.Fatalf("vmctl (site): %v", err)

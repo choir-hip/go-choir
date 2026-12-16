@@ -207,14 +207,16 @@ func heldByOf(own *VMOwnership) string {
 }
 
 type reclaimResponse struct {
-	Status            string               `json:"status"`
-	VMsReclaimed      int                  `json:"vms_reclaimed"`
-	RetentionPruned   int                  `json:"retention_pruned"`
-	VMsStopped        int                  `json:"vms_stopped"`
-	QuarantinesPruned int                  `json:"quarantines_pruned"`
-	ReclaimBefore     PressureReclaimPlan  `json:"reclaim_before"`
-	ReclaimAfter      PressureReclaimPlan  `json:"reclaim_after"`
-	Retention         RetentionPruneResult `json:"retention"`
+	Status                   string               `json:"status"`
+	VMsReclaimed             int                  `json:"vms_reclaimed"`
+	RetentionPruned          int                  `json:"retention_pruned"`
+	VMsStopped               int                  `json:"vms_stopped"`
+	QuarantinesPruned        int                  `json:"quarantines_pruned"`
+	SupersededReaped         int                  `json:"superseded_reaped,omitempty"`
+	SupersededBytesReclaimed uint64               `json:"superseded_bytes_reclaimed,omitempty"`
+	ReclaimBefore            PressureReclaimPlan  `json:"reclaim_before"`
+	ReclaimAfter             PressureReclaimPlan  `json:"reclaim_after"`
+	Retention                RetentionPruneResult `json:"retention"`
 }
 
 // Handler provides HTTP handlers for the vmctl service.
@@ -282,6 +284,23 @@ type Handler struct {
 	// stands the walk and the sweep down while the link has moved
 	// (release_hold.go).
 	replacement releaseHold
+
+	supersededMu sync.Mutex
+	superseded   *SupersededReaper
+}
+
+// SetSupersededReaper installs the automated fail-closed superseded-image
+// reaper on h.
+func (h *Handler) SetSupersededReaper(r *SupersededReaper) {
+	h.supersededMu.Lock()
+	h.superseded = r
+	h.supersededMu.Unlock()
+}
+
+func (h *Handler) supersededReaper() *SupersededReaper {
+	h.supersededMu.Lock()
+	defer h.supersededMu.Unlock()
+	return h.superseded
 }
 
 // NewHandler creates a vmctl Handler with the given ownership registry.
@@ -1040,15 +1059,24 @@ func (h *Handler) runReclaimSweep(ctx context.Context) reclaimResponse {
 			}
 		}
 	}
+	supersededReaped := 0
+	var supersededBytes uint64
+	if reaper := h.supersededReaper(); reaper != nil {
+		srep := reaper.ReapAll(ctx, false)
+		supersededReaped = srep.ReapedFiles
+		supersededBytes = srep.BytesReclaimed
+	}
 	return reclaimResponse{
-		Status:            "ok",
-		VMsReclaimed:      reclaimed,
-		RetentionPruned:   retention.Deleted,
-		VMsStopped:        stopped,
-		QuarantinesPruned: quarantinesPruned,
-		ReclaimBefore:     before,
-		ReclaimAfter:      h.registry.PressureReclaimPlan(),
-		Retention:         retention,
+		Status:                   "ok",
+		VMsReclaimed:             reclaimed,
+		RetentionPruned:          retention.Deleted,
+		VMsStopped:               stopped,
+		QuarantinesPruned:        quarantinesPruned,
+		SupersededReaped:         supersededReaped,
+		SupersededBytesReclaimed: supersededBytes,
+		ReclaimBefore:            before,
+		ReclaimAfter:             h.registry.PressureReclaimPlan(),
+		Retention:                retention,
 	}
 }
 
