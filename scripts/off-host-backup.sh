@@ -48,11 +48,16 @@ SECRETS_DIR="${OFFHOST_SECRETS_DIR:-$ROOT/secrets/offhost-backup}"
 # Price: staging holds the raw dumps, about 12-17 GB for control (18.7 GB
 # database) and graph (2.5 GB) at 2026-10-31, an estimate; MIN_FREE_GIB covers it.
 PG_DATABASES="${OFFHOST_PG_DATABASES:-control graph}"; PG_DATABASES="${PG_DATABASES//,/ }"
+PG_CONTROL_DB="${OFFHOST_PG_CONTROL_DB:-control}"
 PG_HOST="${OFFHOST_PG_HOST:-127.0.0.1}"
 PG_PORT="${OFFHOST_PG_PORT:-5432}"
 PG_USER="${OFFHOST_PG_USER:-choir}"
 PG_COMPRESS="${OFFHOST_PG_COMPRESS:-0}"
 PG_PW_FILE="${OFFHOST_PG_PASSWORD_FILE:-$ROOT/secrets/pg-app-password}"
+PGBACKREST_CONF="${OFFHOST_PGBACKREST_CONF:-/run/choir-pgbackrest/pgbackrest.conf}"
+PGBACKREST_STANZA="${OFFHOST_PGBACKREST_STANZA:-choir}"
+PGBACKREST_MAX_AGE_HOURS="${OFFHOST_PGBACKREST_MAX_AGE_HOURS:-36}"
+SITE_ID="${OFFHOST_SITE_ID:-}"
 # Where each state tree is. The unit passes these from nix/choir-home-paths.nix (the one
 # place their values are written: docs/reference/HOME-STATE-LAYOUT.md); a root shell
 # without them gets the places they have always been.
@@ -64,11 +69,20 @@ GATEWAY_FILES_DIR="${OFFHOST_GATEWAY_FILES_DIR:-$ROOT}"   # gateway-identities.j
 VM_STATE="$ROOT/vm-state"                        # the computers' images (not state)
 RECORDS="${OFFHOST_RECORDS_DIR:-${VMCTL_RECORDS_DIR:-$VM_STATE}}"   # ownerships.json: the controller's records
 # Computers whose guest data.img is cloned into the run, comma or space
-# separated (the unit passes commas: systemd splits Environment= on spaces).
-# Empty: every image. A computer rebuilds from its tape by design, so
-# images are a recovery-time hedge for the computers that matter, not the
-# tracers' test computers (problem record section 13 item 10).
+# separated, or "auto" (dynamic per-host placement discovery for OFFHOST_SITE_ID).
+# Empty with OFFHOST_SITE_ID set also runs dynamic discovery; empty without
+# OFFHOST_SITE_ID selects every regular local computer image (legacy mode).
 IMAGE_COMPUTERS="${OFFHOST_IMAGE_COMPUTERS:-}"; IMAGE_COMPUTERS="${IMAGE_COMPUTERS//,/ }"
+if [ "$IMAGE_COMPUTERS" = auto ] || { [ -z "$IMAGE_COMPUTERS" ] && [ -n "$SITE_ID" ]; }; then
+  IMAGE_MODE=auto
+  EFFECTIVE_SITE_ID="${SITE_ID:-node-b}"
+elif [ -z "$IMAGE_COMPUTERS" ]; then
+  IMAGE_MODE=all-local
+  EFFECTIVE_SITE_ID=""
+else
+  IMAGE_MODE=explicit
+  EFFECTIVE_SITE_ID=""
+fi
 
 NODE_A_HOST="${OFFHOST_HOST:-}"
 NODE_A_SSH_PORT="${OFFHOST_SSH_PORT:-22}"
@@ -290,9 +304,84 @@ IMAGE_ERR=""
 # (owner, 2026-10-31: keep snapshots out of the nightly backup). A named
 # computer whose image is missing keeps its chunks in the run.
 IMAGED_EXCLUDES=()
+add_imaged_exclude() { # $1 computer_id
+  local p="$ART/sha256/file-cas-chunks/$1" ex
+  for ex in "${IMAGED_EXCLUDES[@]:-}"; do
+    [ "$ex" = "$p" ] && return 0
+  done
+  IMAGED_EXCLUDES+=("$p")
+}
+pg_query_placements() { # $1 site_id -> prints "computer_id<TAB>state" (one per line); returns 0 iff query succeeded
+  local site="$1" pwfile pgpass="" pw rc out errfile err_msg
+  case "$site" in ""|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+  command -v psql >/dev/null 2>&1 || return 1
+  local rundir="${TMPDIR:-/tmp}"
+  if [ -w "$STATE/run" ] || install -d -m 0700 "$STATE/run" 2>/dev/null; then
+    rundir="$STATE/run"
+  fi
+  errfile="$(mktemp "$rundir/psql-placements.XXXXXX" 2>/dev/null)" || errfile=""
+  pwfile="$(cred pg-app-password)"
+  if [ -r "$pwfile" ]; then
+    pgpass="$(mktemp "$rundir/pgpass.XXXXXX" 2>/dev/null)" || pgpass=""
+    if [ -n "$pgpass" ]; then
+      chmod 0600 "$pgpass"
+      pw="$(cat "$pwfile")"
+      pw="${pw//\\/\\\\}"; pw="${pw//:/\\:}"
+      printf '%s:%s:*:%s:%s\n' "$PG_HOST" "$PG_PORT" "$PG_USER" "$pw" > "$pgpass"
+      pw=""
+    fi
+  fi
+  local sql="SELECT computer_id, state FROM placements WHERE site_id = '$site' AND state IN ('placed', 'moving') AND computer_id LIKE 'computer-%' ORDER BY computer_id"
+  if [ -n "$pgpass" ]; then
+    out="$(PGPASSFILE="$pgpass" PGCONNECT_TIMEOUT=5 PGOPTIONS="-c statement_timeout=15000" psql -w -X -At -F $'\t' -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_CONTROL_DB" -c "$sql" 2>"${errfile:-/dev/null}")"
+    rc=$?
+    rm -f "$pgpass"
+  else
+    out="$(PGCONNECT_TIMEOUT=5 PGOPTIONS="-c statement_timeout=15000" psql -w -X -At -F $'\t' -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_CONTROL_DB" -c "$sql" 2>"${errfile:-/dev/null}")"
+    rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    err_msg=""
+    [ -n "$errfile" ] && [ -r "$errfile" ] && err_msg="$(head -c 200 "$errfile" | tr '\n' ' ')"
+    [ -n "$errfile" ] && rm -f "$errfile"
+    log "placements query failed (exit $rc${err_msg:+: $err_msg}); falling back to local data.img scan"
+    return 1
+  fi
+  [ -n "$errfile" ] && rm -f "$errfile"
+  printf '%s\n' "$out" | grep -E '^computer-[^[:space:]/]+([[:space:]]+(placed|moving))?$' || true
+  return 0
+}
+select_computers_from_ownerships() { # $1 space/newline-separated computer_ids
+  local targets="$1" vms c found cid vm rc
+  [ -n "$targets" ] || return 0
+  if ! vms="$(jq -r '.ownerships[] | [.computer_id, .vm_id] | @tsv' "$RECORDS/ownerships.json" 2>/dev/null)"; then
+    IMAGE_ERR="$RECORDS/ownerships.json is unreadable; no guest image selected"
+    for c in $targets; do IMAGE_MISSING+=("$c"); done
+    return 1
+  fi
+  for c in $targets; do
+    found=0
+    while IFS=$'\t' read -r cid vm; do
+      [ "$cid" = "$c" ] || continue
+      case "$vm" in ""|*/*|.*) continue ;; esac
+      is_service_vm "$vm"; rc=$?
+      [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
+      [ "$rc" != 0 ] || continue
+      if [ -f "$VM_STATE/$vm/data.img" ] && [ -r "$VM_STATE/$vm/data.img" ]; then
+        IMAGES+=("$VM_STATE/$vm/data.img"); found=1
+      fi
+    done <<<"$vms"
+    if [ "$found" = 1 ]; then
+      add_imaged_exclude "$c"
+    else
+      IMAGE_MISSING+=("$c")
+    fi
+  done
+  [ "${#IMAGE_MISSING[@]}" = 0 ]
+}
 select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMAGED_EXCLUDES
   IMAGES=(); IMAGE_MISSING=(); IMAGE_ERR=""; IMAGED_EXCLUDES=()
-  local src c vm found vms sf svc bad rc
+  local src c vm found vms sf svc bad rc placed
   # A service VM's disk is a cache and is never backed up (service VM plan
   # F16). The rule is ASYMMETRIC: backing up a cache only wastes space, skipping
   # a computer loses data. So an image is skipped only for a COHERENT service
@@ -308,7 +397,9 @@ select_images() { # fills IMAGES (data.img paths), IMAGE_MISSING, IMAGE_ERR, IMA
   SERVICE_VMS=""; OWNED_VMS=""; local TAB; TAB="$(printf '\t')"
   select_fail() { # message
     IMAGES=(); IMAGE_ERR="$1; no guest image selected"
-    for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
+    if [ "$IMAGE_MODE" = explicit ]; then
+      for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
+    fi
     return 1
   }
   for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json" "$RECORDS/ownerships.json"; do
@@ -341,7 +432,7 @@ $(printf '%s\n' "$svc" | sed -n "s/^S${TAB}//p")"
   done
   if [ -e "$RECORDS/ownerships.json" ]; then
     if ! OWNED_VMS="$(jq -r '.ownerships[]? | .vm_id // empty' "$RECORDS/ownerships.json" 2>/dev/null)"; then
-      if [ -z "$IMAGE_COMPUTERS" ]; then select_fail "$RECORDS/ownerships.json is unreadable"; return 1; fi
+      if [ "$IMAGE_MODE" != explicit ]; then select_fail "$RECORDS/ownerships.json is unreadable"; return 1; fi
       # a named run reports it below, as before
       OWNED_VMS=""
     fi
@@ -353,7 +444,12 @@ $(printf '%s\n' "$svc" | sed -n "s/^S${TAB}//p")"
     if [ "$hit" = 0 ] && printf '%s\n' "$OWNED_VMS" | grep -Fxq -- "$1"; then return 2; fi
     return "$hit"
   }
-  if [ -z "$IMAGE_COMPUTERS" ]; then
+  while IFS= read -r vm; do
+    [ -n "$vm" ] || continue
+    is_service_vm "$vm"; rc=$?
+    [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
+  done <<<"$OWNED_VMS"
+  if [ "$IMAGE_MODE" = all-local ]; then
     for src in "$VM_STATE"/*/data.img; do
       vm="$(basename "$(dirname "$src")")"
       is_service_vm "$vm"; rc=$?
@@ -363,28 +459,69 @@ $(printf '%s\n' "$svc" | sed -n "s/^S${TAB}//p")"
     done
     return 0
   fi
-  if ! vms="$(jq -r '.ownerships[] | [.computer_id, .vm_id] | @tsv' "$RECORDS/ownerships.json" 2>/dev/null)"; then
-    IMAGE_ERR="$RECORDS/ownerships.json is unreadable; no guest image selected"
-    for c in $IMAGE_COMPUTERS; do IMAGE_MISSING+=("$c"); done
-    return 1
-  fi
-  for c in $IMAGE_COMPUTERS; do
-    found=0
-    while IFS=$'\t' read -r cid vm; do
-      [ "$cid" = "$c" ] || continue
-      case "$vm" in ""|*/*|.*) continue ;; esac
+  if [ "$IMAGE_MODE" = auto ]; then
+    if placed="$(pg_query_placements "$EFFECTIVE_SITE_ID")"; then
+      local placed_ids="" moving_ids=() row_cid row_st local_regular=0
+      while IFS=$'\t' read -r row_cid row_st; do
+        [ -n "$row_cid" ] || continue
+        if [ "$row_st" = "moving" ]; then
+          moving_ids+=("$row_cid")
+        else
+          placed_ids="${placed_ids:+$placed_ids
+}$row_cid"
+        fi
+      done <<<"$placed"
+      if [ -z "$placed_ids" ] && [ "${#moving_ids[@]}" -eq 0 ]; then
+        for src in "$VM_STATE"/*/data.img; do
+          [ -f "$src" ] || continue
+          vm="$(basename "$(dirname "$src")")"
+          is_service_vm "$vm"; rc=$?
+          [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
+          [ "$rc" != 0 ] || continue
+          local_regular=$((local_regular + 1))
+        done
+        if [ "$local_regular" -gt 0 ]; then
+          select_fail "placements returned 0 computers for site '$EFFECTIVE_SITE_ID' but $local_regular local data.img file(s) exist"
+          return 1
+        fi
+        log "placements returned 0 computers for site '$EFFECTIVE_SITE_ID' and 0 local regular data.img files exist"
+        return 0
+      fi
+      rc=0
+      if [ -n "$placed_ids" ]; then
+        select_computers_from_ownerships "$placed_ids" || rc=1
+      fi
+      if [ "${#moving_ids[@]}" -gt 0 ]; then
+        for c in "${moving_ids[@]}"; do IMAGE_MISSING+=("$c"); done
+        IMAGE_ERR="${IMAGE_ERR:+$IMAGE_ERR; }computer(s) in moving state on site '$EFFECTIVE_SITE_ID': ${moving_ids[*]}"
+        rc=1
+      fi
+      return "$rc"
+    fi
+    vms=""
+    if [ -e "$RECORDS/ownerships.json" ]; then
+      if ! vms="$(jq -r '.ownerships[]? | [.computer_id, .vm_id] | @tsv' "$RECORDS/ownerships.json" 2>/dev/null)"; then
+        select_fail "$RECORDS/ownerships.json is unreadable"; return 1
+      fi
+    fi
+    local cid own_vm
+    for src in "$VM_STATE"/*/data.img; do
+      vm="$(basename "$(dirname "$src")")"
       is_service_vm "$vm"; rc=$?
       [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
       [ "$rc" != 0 ] || continue
-      [ -f "$VM_STATE/$vm/data.img" ] && { IMAGES+=("$VM_STATE/$vm/data.img"); found=1; }
-    done <<<"$vms"
-    if [ "$found" = 1 ]; then
-      IMAGED_EXCLUDES+=("$ART/sha256/file-cas-chunks/$c")
-    else
-      IMAGE_MISSING+=("$c")
-    fi
-  done
-  [ "${#IMAGE_MISSING[@]}" = 0 ]
+      if [ -f "$src" ]; then
+        IMAGES+=("$src")
+        if [ -n "$vms" ]; then
+          while IFS=$'\t' read -r cid own_vm; do
+            [ "$own_vm" = "$vm" ] && [ -n "$cid" ] && add_imaged_exclude "$cid"
+          done <<<"$vms"
+        fi
+      fi
+    done
+    return 0
+  fi
+  select_computers_from_ownerships "$IMAGE_COMPUTERS"
 }
 
 # ---- the shards of the flat tape directories ---------------------------
@@ -489,10 +626,129 @@ R() { if [ "$UPLOAD_LIMIT_KIB" != 0 ]; then restic --limit-upload "$UPLOAD_LIMIT
 PG_ENTRIES=()
 PG_BYTES=()
 PG_FAILED=()
+PG_MODE="pg_dump"
+PG_PGBACKREST_STOP=""
+PG_PGBACKREST_STOP_UTC=""
+PG_PGBACKREST_REASON=""
+
+epoch_to_utc() { # $1 unix epoch
+  jq -nr --argjson t "$1" '$t | strftime("%Y-%m-%dT%H:%M:%SZ")' 2>/dev/null || printf '%s' "$1"
+}
+
+check_pgbackrest_s3_fresh() { # sets PG_PGBACKREST_*; returns 0 iff pgBackRest S3 is active (status.code == 0) and fresh (< max age hours)
+  PG_PGBACKREST_STOP=""
+  PG_PGBACKREST_STOP_UTC=""
+  PG_PGBACKREST_REASON=""
+  case "$PGBACKREST_MAX_AGE_HOURS" in
+    ""|*[!0-9]*) PG_PGBACKREST_REASON="invalid OFFHOST_PGBACKREST_MAX_AGE_HOURS '$PGBACKREST_MAX_AGE_HOURS'"; return 1 ;;
+  esac
+  command -v jq >/dev/null 2>&1 || { PG_PGBACKREST_REASON="jq not on PATH"; return 1; }
+
+  local info_json="" rc=1 pgb_timeout="${OFFHOST_PGBACKREST_TIMEOUT:-30}"
+  local pgb_lock_dir=""
+  if [ -w "$STATE/run" ] || install -d -m 0700 "$STATE/run" 2>/dev/null; then
+    pgb_lock_dir="$STATE/run/pgbackrest-lock"
+  else
+    pgb_lock_dir="${TMPDIR:-/tmp}/offhost-pgbackrest-lock.$$"
+  fi
+  install -d -m 0700 "$pgb_lock_dir" 2>/dev/null || true
+  run_pgb_timeout() {
+    if command -v timeout >/dev/null 2>&1; then
+      timeout -k 5 "$pgb_timeout" "$@"
+    else
+      "$@"
+    fi
+  }
+  if [ -n "${CHOIR_PGBACKREST_BIN:-}" ]; then
+    [ -x "$CHOIR_PGBACKREST_BIN" ] || command -v "$CHOIR_PGBACKREST_BIN" >/dev/null 2>&1 || {
+      PG_PGBACKREST_REASON="CHOIR_PGBACKREST_BIN not executable ($CHOIR_PGBACKREST_BIN)"
+      return 1
+    }
+    info_json="$(run_pgb_timeout "$CHOIR_PGBACKREST_BIN" info --output=json 2>/dev/null)"; rc=$?
+  elif [ ! -r "$PGBACKREST_CONF" ]; then
+    PG_PGBACKREST_REASON="pgBackRest config not readable ($PGBACKREST_CONF)"
+    return 1
+  elif command -v pgbackrest >/dev/null 2>&1; then
+    # Use a private lock-path under StateDirectory (or PrivateTmp) so running
+    # under ProtectSystem=strict as root never hits EROFS on /run/choir-pgbackrest-lock
+    # and never writes root-owned lock files into postgres's lock directory.
+    info_json="$(run_pgb_timeout pgbackrest --config="$PGBACKREST_CONF" --stanza="$PGBACKREST_STANZA" --lock-path="$pgb_lock_dir" info --output=json 2>/dev/null)"; rc=$?
+  elif command -v choir-pgbackrest >/dev/null 2>&1; then
+    info_json="$(run_pgb_timeout choir-pgbackrest --lock-path="$pgb_lock_dir" info --output=json 2>/dev/null)"; rc=$?
+  elif [ -x /run/current-system/sw/bin/choir-pgbackrest ]; then
+    info_json="$(run_pgb_timeout /run/current-system/sw/bin/choir-pgbackrest --lock-path="$pgb_lock_dir" info --output=json 2>/dev/null)"; rc=$?
+  else
+    PG_PGBACKREST_REASON="pgbackrest binary not found"
+    return 1
+  fi
+  [ "${pgb_lock_dir#"$STATE/run/"}" != "$pgb_lock_dir" ] || rm -rf "$pgb_lock_dir" 2>/dev/null || true
+
+  if [ "$rc" -ne 0 ] || [ -z "$info_json" ]; then
+    PG_PGBACKREST_REASON="pgbackrest info failed (exit $rc)"
+    return 1
+  fi
+
+  local parsed
+  if ! parsed="$(printf '%s' "$info_json" | jq -r --arg stanza "$PGBACKREST_STANZA" '
+    if type != "array" then error("not array") else . end
+    | ([.[] | select(.name == $stanza)] | first) as $s
+    | if $s == null then "missing_stanza\t"
+      elif ($s.status | type) != "object" or ($s.status.code | type) != "number" then "bad_status\t"
+      elif $s.status.code != 0 then ("status_" + ($s.status.code | tostring) + "\t")
+      else ([$s.backup[]? | select((.error // false) | not) | .timestamp.stop | select(type == "number" and . == floor)] | max // null) as $stop
+        | if $stop == null then "no_backup\t"
+          else "ok\t" + ($stop | tostring)
+          end
+      end
+  ' 2>/dev/null)"; then
+    PG_PGBACKREST_REASON="pgbackrest info output is not valid JSON"
+    return 1
+  fi
+
+  local state="${parsed%%$'\t'*}"
+  local stop_epoch="${parsed#*$'\t'}"
+  case "$state" in
+    ok) ;;
+    missing_stanza) PG_PGBACKREST_REASON="stanza '$PGBACKREST_STANZA' not found"; return 1 ;;
+    bad_status)     PG_PGBACKREST_REASON="stanza '$PGBACKREST_STANZA' status code missing"; return 1 ;;
+    status_*)       PG_PGBACKREST_REASON="stanza '$PGBACKREST_STANZA' unhealthy (status code ${state#status_})"; return 1 ;;
+    no_backup)      PG_PGBACKREST_REASON="stanza '$PGBACKREST_STANZA' has no completed backup"; return 1 ;;
+    *)              PG_PGBACKREST_REASON="unexpected pgbackrest state '$state'"; return 1 ;;
+  esac
+
+  case "$stop_epoch" in
+    ""|*[!0-9]*) PG_PGBACKREST_REASON="invalid backup stop timestamp '$stop_epoch'"; return 1 ;;
+  esac
+  [ "$stop_epoch" -gt 0 ] || { PG_PGBACKREST_REASON="non-positive backup stop timestamp '$stop_epoch'"; return 1; }
+
+  local cur max_age_secs age
+  cur="$(now)"
+  max_age_secs=$(( PGBACKREST_MAX_AGE_HOURS * 3600 ))
+  if [ "$stop_epoch" -gt $(( cur + 300 )) ]; then
+    PG_PGBACKREST_REASON="backup stop timestamp $stop_epoch is in the future (now $cur)"
+    return 1
+  fi
+  age=$(( cur - stop_epoch ))
+  PG_PGBACKREST_STOP="$stop_epoch"
+  PG_PGBACKREST_STOP_UTC="$(epoch_to_utc "$stop_epoch")"
+  if [ "$age" -ge "$max_age_secs" ]; then
+    PG_PGBACKREST_REASON="latest backup $PG_PGBACKREST_STOP_UTC is $(( age / 3600 ))h old (max ${PGBACKREST_MAX_AGE_HOURS}h)"
+    return 1
+  fi
+  return 0
+}
+
 pg_stage() {
   local pwfile pgpass pw db f n rc ok=0
-  PG_ENTRIES=(); PG_BYTES=(); PG_FAILED=()
+  PG_ENTRIES=(); PG_BYTES=(); PG_FAILED=(); PG_MODE="pg_dump"
   rm -rf "$PG_DIR"
+  if check_pgbackrest_s3_fresh; then
+    PG_MODE="pgbackrest-s3"
+    local age_h=$(( ($(now) - PG_PGBACKREST_STOP) / 3600 ))
+    log "pgbackrest S3 continuous backup active and fresh (stanza $PGBACKREST_STANZA status=0, latest stop $PG_PGBACKREST_STOP_UTC, age ${age_h}h < ${PGBACKREST_MAX_AGE_HOURS}h); skipping pg_dump"
+    return 0
+  fi
+  log "pgbackrest S3 check did not qualify ($PG_PGBACKREST_REASON); running pg_dump"
   install -d -m 0700 "$PG_DIR" "$STATE/run"
   pwfile="$(cred pg-app-password)"
   if [ ! -r "$pwfile" ]; then
@@ -598,10 +854,13 @@ stage() {
     fi
   done
   {
-    jq -nc --arg run "$RUN_ID" --arg ent "${PG_ENTRIES[*]:-}" --arg bytes "${PG_BYTES[*]:-}" \
+    jq -nc --arg run "$RUN_ID" --arg pg_mode "$PG_MODE" \
+      --argjson pgbackrest_latest_stop "${PG_PGBACKREST_STOP:-null}" \
+      --arg pgbackrest_latest_stop_utc "${PG_PGBACKREST_STOP_UTC:-}" \
+      --arg ent "${PG_ENTRIES[*]:-}" --arg bytes "${PG_BYTES[*]:-}" \
       --arg failed "${PG_FAILED[*]:-}" --arg restic "$(restic version 2>/dev/null | head -1)" \
       --arg pg "$(pg_dump --version 2>/dev/null | head -1)" \
-      '{run_id:$run, pg_entries:$ent, pg_bytes:$bytes, pg_failed:$failed, restic:$restic, pg_dump:$pg}'
+      '{run_id:$run, pg_mode:$pg_mode, pgbackrest_latest_stop:$pgbackrest_latest_stop, pgbackrest_latest_stop_utc:$pgbackrest_latest_stop_utc, pg_entries:$ent, pg_bytes:$bytes, pg_failed:$failed, restic:$restic, pg_dump:$pg}'
   } > "$STAGING/manifest.json"
   return "$ok"
 }
@@ -620,7 +879,7 @@ disk_guard() {
 
 # ---- subcommands -------------------------------------------------------
 cmd_plan() {
-  [ -z "$IMAGE_COMPUTERS" ] || need jq || return
+  [ "$IMAGE_MODE" = all-local ] || need jq || return
   local rc=0 db
   resolve_paths
   echo "would back up:"; printf '  %s\n' "${PATHS[@]}"
@@ -635,9 +894,15 @@ cmd_plan() {
       echo "  shard-$d-$i: $ART/sha256/$d"; shard_excludes "$ART/sha256/$d" "$n" "$i" | sed 's/^/    exclude /'
     done
   done
-  echo "postgresql dumps (made before restic, removed after; ${PG_USER}@${PG_HOST}:${PG_PORT}):"
-  for db in $PG_DATABASES; do printf '  %s -> %s/%s.dump\n' "$db" "$PG_DIR" "$db"; done
-  echo "guest images: ${IMAGE_COMPUTERS:-every computer}"; printf '  %s\n' "${IMAGES[@]:-}"
+  if check_pgbackrest_s3_fresh; then
+    echo "postgresql (pgbackrest-s3): active and fresh (stanza $PGBACKREST_STANZA status=0, latest stop $PG_PGBACKREST_STOP_UTC); skipping pg_dump"
+  else
+    echo "postgresql dumps (pg_dump fallback: $PG_PGBACKREST_REASON; made before restic, removed after; ${PG_USER}@${PG_HOST}:${PG_PORT}):"
+    for db in $PG_DATABASES; do printf '  %s -> %s/%s.dump\n' "$db" "$PG_DIR" "$db"; done
+  fi
+  local img_label="${IMAGE_COMPUTERS:-every computer}"
+  [ "$IMAGE_MODE" = auto ] && img_label="auto (site $EFFECTIVE_SITE_ID)"
+  echo "guest images: $img_label"; printf '  %s\n' "${IMAGES[@]:-}"
   echo "missing images:"; printf '  %s\n' "${IMAGE_MISSING[@]:-}"
   [ -z "$IMAGE_ERR" ] || echo "$IMAGE_ERR"
   [ "$REQUIRED_MISSING" = 0 ] || { echo "a required path is absent"; return 3; }
@@ -664,6 +929,11 @@ cmd_backup() {
   stage || result=partial
   local cause=""
   [ "${#PG_FAILED[@]}" = 0 ] || cause="PostgreSQL dump failed or unusable: ${PG_FAILED[*]}"
+  if [ -n "$IMAGE_ERR" ]; then
+    cause="${cause:+$cause; }$IMAGE_ERR"
+  elif [ "${#IMAGE_MISSING[@]}" -gt 0 ]; then
+    cause="${cause:+$cause; }guest image missing for: ${IMAGE_MISSING[*]}"
+  fi
   resolve_paths
   [ "$REQUIRED_MISSING" = 0 ] || { err "a required path is absent: ${SKIPPED[*]}"; result=partial; }
   local args=()
@@ -721,7 +991,7 @@ cmd_backup() {
   local raw; raw="$(repo_pack_bytes daily)"
   local skipped_json; skipped_json="$(printf '%s\n' "${SKIPPED[@]:-}" | jq -R . | jq -sc 'map(select(length>0))')"
   status_merge <<EOF
-{"last_attempt_result":"$result","last_attempt_cause":$(jq -nc --arg v "$cause" '$v'),"last_pg_entries":$(jq -nc --arg v "${PG_ENTRIES[*]:-}" '$v'),"last_snapshot_id":"${sid:-}","last_shard_snapshots":$shards_json,"last_bytes_added":${added:-0},"repo_raw_bytes":${raw:-0},"skipped":$skipped_json,"duration_seconds":$(( $(now) - started ))}
+{"last_attempt_result":"$result","last_attempt_cause":$(jq -nc --arg v "$cause" '$v'),"last_pg_mode":$(jq -nc --arg v "$PG_MODE" '$v'),"last_pg_entries":$(jq -nc --arg v "${PG_ENTRIES[*]:-}" '$v'),"last_snapshot_id":"${sid:-}","last_shard_snapshots":$shards_json,"last_bytes_added":${added:-0},"repo_raw_bytes":${raw:-0},"skipped":$skipped_json,"duration_seconds":$(( $(now) - started ))}
 EOF
   if [ "$result" = ok ]; then
     local first; first="$(jq -r '.first_success_epoch // empty' "$STATUS" 2>/dev/null)"

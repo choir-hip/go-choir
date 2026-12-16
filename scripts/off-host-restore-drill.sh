@@ -148,6 +148,12 @@ pg)
   M=/var/lib/go-choir/offhost-backup/staging/manifest.json
   rm -rf "$D/r"; restic --no-lock restore "$SNAP" --target "$D/r" --include "$M" >"$D/restore.log" 2>&1 \
     || { echo "manifest restore failed: $(tail -c 400 "$D/restore.log")"; exit 1; }
+  pg_mode="$(jq -r '.pg_mode // "pg_dump"' "$D/r$M")"
+  if [ "$pg_mode" = "pgbackrest-s3" ]; then
+    pg_stop="$(jq -r '.pgbackrest_latest_stop_utc // .pgbackrest_latest_stop // "unknown"' "$D/r$M")"
+    echo "snapshot $SNAP used pg_mode=pgbackrest-s3 (no restic pg_dump staged; latest pgBackRest stop: $pg_stop); run choir-pg-restore-drill to verify S3 PostgreSQL restore"
+    exit 1
+  fi
   ents="$(jq -r '.pg_entries // ""' "$D/r$M")"; echo "manifest pg entries: ${ents:-none}"
   [ -n "$ents" ] || { echo "the manifest records no PostgreSQL dump"; exit 1; }
   rm -rf "$D/r2"; restore /var/lib/go-choir/offhost-backup/staging/pg
@@ -228,6 +234,13 @@ pgload)
   [ ! -e "$D/pgdata" ] || { echo "$D/pgdata exists (another load, or one that was killed): not starting"; exit 1; }
   rm -rf "$D/r"; restic --no-lock restore "$SNAP" --target "$D/r" --include "$M" >"$D/restore.log" 2>&1 \
     || { echo "manifest restore failed: $(tail -c 400 "$D/restore.log")"; exit 1; }
+  pg_mode="$(jq -r '.pg_mode // "pg_dump"' "$D/r$M")"
+  if [ "$pg_mode" = "pgbackrest-s3" ]; then
+    pg_stop="$(jq -r '.pgbackrest_latest_stop_utc // .pgbackrest_latest_stop // "unknown"' "$D/r$M")"
+    rm -rf "$D/r"
+    echo "snapshot $SNAP used pg_mode=pgbackrest-s3 (no restic pg_dump staged; latest pgBackRest stop: $pg_stop); run choir-pg-restore-drill to verify S3 PostgreSQL restore"
+    exit 1
+  fi
   ents="$(jq -r '.pg_entries // ""' "$D/r$M")"; rm -rf "$D/r"
   [ -n "$ents" ] || { echo "the manifest records no PostgreSQL dump"; exit 1; }
   # The server runs as postgres and reaches its folders through $D (0700 root): open $D for traversal only.
