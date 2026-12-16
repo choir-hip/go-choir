@@ -232,10 +232,16 @@ type TrustEstimate struct {
 // Observations included:
 //  1. External score events (Direction.IsExternal()) targeting targetEntityID
 //     cast by trusterEntityID (or by any non-self external scorer when
-//     trusterEntityID == CorpusEntityID).
-//  2. Settled unsealed forecasts authored by targetEntityID (mechanical accuracy
-//     1 - (p - y)^2), included when trusterEntityID == CorpusEntityID or when
-//     trusterEntityID != targetEntityID.
+//     trusterEntityID == CorpusEntityID; owner-private events are excluded for
+//     CorpusEntityID).
+//  2. Settled unsealed head-of-chain forecasts authored by targetEntityID
+//     (mechanical accuracy 1 - (p - y)^2), included when
+//     trusterEntityID == CorpusEntityID or when trusterEntityID != targetEntityID.
+//     Superseded intermediate forecasts in an R92 supersession chain are
+//     deduplicated to the head-of-chain forecast so revising a belief via
+//     supersession cannot double-count observations or inflate Samples; sealed,
+//     capture-compression, and (for CorpusEntityID) owner-private forecasts are
+//     excluded.
 func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEstimate {
 	trusterEntityID = strings.TrimSpace(trusterEntityID)
 	targetEntityID = strings.TrimSpace(targetEntityID)
@@ -262,6 +268,9 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 	// 1. Verifiable external score events (ScoreSelf strictly excluded;
 	// deduped per (scorer, forecast, direction) via latestValidatedScores).
 	for _, ev := range latestValidatedScores(snap) {
+		if isCorpus && IsOwnerPrivateEvent(ev) {
+			continue
+		}
 		sc := ev.Payload.Score
 		if !sc.Direction.IsExternal() {
 			continue
@@ -294,25 +303,39 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 	}
 	sort.Strings(evIDs)
 
-	// 2. Mechanical settled forecast outcomes authored by targetEntityID.
+	// Deduplicate R92 superseded intermediate forecasts to head-of-chain only
+	// so revising a belief via supersession cannot inflate trust sample counts.
+	superseded := buildSupersededMap(snap)
+
+	// 2. Mechanical settled head-of-chain forecast outcomes authored by targetEntityID.
 	if trusterEntityID != targetEntityID {
 		for _, id := range evIDs {
 			ev := snap.Events[id]
 			if ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != targetEntityID {
 				continue
 			}
-			if IsCaptureCompressionEvent(ev) {
+			if ev.Envelope.Sealed || IsCaptureCompressionEvent(ev) {
+				continue
+			}
+			if isCorpus && IsOwnerPrivateEvent(ev) {
+				continue
+			}
+			if superseded[id] {
 				continue
 			}
 			st, settled := snap.Settlements[id]
-			if !settled || ev.Payload == nil || ev.Payload.Claim == nil {
+			if !settled || st.Superseded || ev.Payload == nil || ev.Payload.Claim == nil {
+				continue
+			}
+			p := ev.Payload.Claim.Probability
+			if !validProb(p) {
 				continue
 			}
 			y := 0.0
 			if st.Verdict == VerdictMet {
 				y = 1.0
 			}
-			d := ev.Payload.Claim.Probability - y
+			d := p - y
 			acc := 1.0 - d*d
 			obs = append(obs, weightedObs{val: acc, w: 1.0})
 		}
@@ -377,6 +400,13 @@ type CarryExerciseResult struct {
 // (R93, R97). Time before the first call in the chain holds the neutral prior
 // 0.5 so entering late never beats holding the right call from the start, and
 // holding to resolution beats abandoning late.
+//
+// Exact ordering invariants across carryWeight in [0, 1] (symmetric for y=1 and y=0):
+//   - For all carryWeight in (0, 1]: held-to-the-end > held-then-abandoned > wrong-all-along
+//     AND held-to-the-end > late-entry strictly.
+//   - At the pure-exercise boundary carryWeight == 0.0: Combined == ExerciseScore, so
+//     held-to-the-end == late-entry > held-then-abandoned == wrong-all-along.
+//   - Combined is continuous and linear in carryWeight over [0, 1] and always finite in [0, 1].
 func CarryExerciseScore(snap *Snapshot, headForecastID string, spanStart time.Time, carryWeight float64) (CarryExerciseResult, error) {
 	if snap == nil {
 		return CarryExerciseResult{}, fmt.Errorf("%w: nil snapshot", ErrInvalidInput)
@@ -402,8 +432,11 @@ func CarryExerciseScore(snap *Snapshot, headForecastID string, spanStart time.Ti
 			return CarryExerciseResult{}, fmt.Errorf("%w: supersession cycle at %s", ErrInvalidInput, cur.Envelope.ID)
 		}
 		visited[cur.Envelope.ID] = true
-		if cur.Payload == nil || cur.Payload.Claim == nil {
+		if cur.Envelope.Sealed || cur.Payload == nil || cur.Payload.Claim == nil {
 			return CarryExerciseResult{}, fmt.Errorf("%w: sealed or claimless forecast %s cannot be scored", ErrInvalidInput, cur.Envelope.ID)
+		}
+		if !validProb(cur.Payload.Claim.Probability) {
+			return CarryExerciseResult{}, fmt.Errorf("%w: invalid claim probability on forecast %s", ErrInvalidInput, cur.Envelope.ID)
 		}
 		chain = append(chain, cur)
 		prevID := cur.Envelope.SupersedesEventID

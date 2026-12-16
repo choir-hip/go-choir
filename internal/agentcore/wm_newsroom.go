@@ -96,16 +96,29 @@ func (rt *Runtime) BootstrapNewsroomTree(ctx context.Context, ownerID, computerI
 	return worldmachine.BootstrapNewsroomTree(wmCtx, wm, beats, time.Now().UTC())
 }
 
-// bootstrapNewsroomTreesAtBoot runs once at Runtime.Start to idempotently
-// ensure front + offbeats entities exist for every known owner on this
-// computer. It never resumes or starts in-flight work (Law L6).
-func (rt *Runtime) bootstrapNewsroomTreesAtBoot(ctx context.Context) {
+// EnsureCorpusEntity idempotently registers the canonical corpus:choir entity
+// (worldmachine.EntityCorpus, R95-R96) inside (ownerID, computerID). Pure
+// entity registration only — never resumes or starts work (Law L6 crash-safe).
+func (rt *Runtime) EnsureCorpusEntity(ctx context.Context, ownerID, computerID string) (worldmachine.Entity, error) {
 	if rt == nil || rt.store == nil {
-		return
+		return worldmachine.Entity{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
 	}
-	computerID := strings.TrimSpace(rt.TextureComputerID())
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
 	if computerID == "" {
-		return
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.Entity{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.EnsureCorpusEntity(wmCtx, wm, time.Now().UTC())
+}
+
+func (rt *Runtime) knownWMOwnersForBoot(ctx context.Context) []string {
+	if rt == nil || rt.store == nil {
+		return nil
 	}
 	ownerSet := make(map[string]struct{})
 	addOwner := func(id string) {
@@ -126,16 +139,49 @@ func (rt *Runtime) bootstrapNewsroomTreesAtBoot(ctx context.Context) {
 		}
 	}
 	if len(ownerSet) == 0 {
-		return
+		return nil
 	}
 	owners := make([]string, 0, len(ownerSet))
 	for id := range ownerSet {
 		owners = append(owners, id)
 	}
 	sort.Strings(owners)
-	for _, ownerID := range owners {
+	return owners
+}
+
+// bootstrapNewsroomTreesAtBoot runs once at Runtime.Start to idempotently
+// ensure front + offbeats entities exist for every known owner on this
+// computer. It never resumes or starts in-flight work (Law L6).
+func (rt *Runtime) bootstrapNewsroomTreesAtBoot(ctx context.Context) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if computerID == "" {
+		return
+	}
+	for _, ownerID := range rt.knownWMOwnersForBoot(ctx) {
 		if _, err := rt.BootstrapNewsroomTree(ctx, ownerID, computerID, nil); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("worldmachine: boot newsroom bootstrap owner=%s computer=%s: %v", ownerID, computerID, err)
+		}
+	}
+}
+
+// bootstrapCorpusEntitiesAtBoot runs once at Runtime.Start alongside newsroom
+// bootstrap to idempotently ensure the canonical corpus:choir entity exists for
+// every known owner on this computer. Entity registration only — never resumes
+// or starts in-flight work (Law L6 crash-safe).
+func (rt *Runtime) bootstrapCorpusEntitiesAtBoot(ctx context.Context) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if computerID == "" {
+		return
+	}
+	for _, ownerID := range rt.knownWMOwnersForBoot(ctx) {
+		if _, err := rt.EnsureCorpusEntity(ctx, ownerID, computerID); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("worldmachine: boot corpus entity bootstrap owner=%s computer=%s: %v", ownerID, computerID, err)
 		}
 	}
 }

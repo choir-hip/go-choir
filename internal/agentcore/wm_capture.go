@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
@@ -229,13 +232,18 @@ func (rt *Runtime) FlushWMCaptureQueue(ctx context.Context) error {
 }
 
 // wmCaptureReadState tracks per-run compressed-summary vs raw-text capture
-// reads so the host can observe whether a run inspected both compressed views
-// and raw capture text and audit raw-read coverage.
+// reads and dialed spot-check adherence so the host can observe whether a run
+// inspected both compressed views and required raw capture text and audit
+// raw-read coverage (WM4/WM7, R59).
 type wmCaptureReadState struct {
-	mu             sync.Mutex
-	compressedSeen map[string]bool
-	rawRead        map[string]bool
-	scored         map[string]bool
+	mu              sync.Mutex
+	compressedSeen  map[string]bool
+	rawRead         map[string]bool
+	scored          map[string]bool
+	requiredSpotIDs map[string]bool
+	rawReadShare    float64
+	minRawReads     int
+	candidateCount  int
 }
 
 func (rt *Runtime) wmCaptureStateForRun(runID string) *wmCaptureReadState {
@@ -244,9 +252,10 @@ func (rt *Runtime) wmCaptureStateForRun(runID string) *wmCaptureReadState {
 		return nil
 	}
 	v, _ := rt.wmCaptureReads.LoadOrStore(runID, &wmCaptureReadState{
-		compressedSeen: map[string]bool{},
-		rawRead:        map[string]bool{},
-		scored:         map[string]bool{},
+		compressedSeen:  map[string]bool{},
+		rawRead:         map[string]bool{},
+		scored:          map[string]bool{},
+		requiredSpotIDs: map[string]bool{},
 	})
 	return v.(*wmCaptureReadState)
 }
@@ -255,6 +264,207 @@ func (rt *Runtime) dropWMCaptureReadState(runID string) {
 	if rt != nil {
 		rt.wmCaptureReads.Delete(strings.TrimSpace(runID))
 	}
+}
+
+// CaptureSpotCheckCoverage reports per-run adherence to the dialed
+// capture-trust raw-read spot-check budget (WM7, R29/R46/R59).
+type CaptureSpotCheckCoverage struct {
+	RawReadShare      float64  `json:"raw_read_share"`
+	MinRawReads       int      `json:"min_raw_reads"`
+	CandidateCount    int      `json:"candidate_count"`
+	RequiredSpotIDs   []string `json:"required_spot_ids,omitempty"`
+	CompletedSpotIDs  []string `json:"completed_spot_ids,omitempty"`
+	MissingSpotIDs    []string `json:"missing_spot_ids,omitempty"`
+	CompressedSeen    int      `json:"compressed_seen"`
+	RawReadCount      int      `json:"raw_read_count"`
+	ScoredCount       int      `json:"scored_count"`
+	SpotCheckCoverage float64  `json:"spot_check_coverage"` // in [0,1]; 1.0 when no spot checks required
+	Adherent          bool     `json:"adherent"`            // all required spot checks read raw AND raw_read >= min_raw_reads
+}
+
+func (rt *Runtime) recordTextureCaptureBudget(runID string, budget *texturewrite.FrameCaptureTrustBudget) {
+	if budget == nil {
+		return
+	}
+	state := rt.wmCaptureStateForRun(runID)
+	if state == nil {
+		return
+	}
+	// N3: register ONLY the spot-check IDs actually rendered into the Texture
+	// frame (after MaxFrameSpotChecks and MaxFrameCaptureTrustBytes bounding)
+	// so CaptureSpotCheckCoverage.Adherent never demands unseen/truncated IDs.
+	renderedIDs, _ := texturewrite.BoundFrameCaptureTrustBudget(budget)
+	effectiveMinRaw := len(renderedIDs)
+	if budget.MinRawReads < effectiveMinRaw {
+		effectiveMinRaw = budget.MinRawReads
+	}
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.rawReadShare = budget.RawReadShare
+	if budget.CandidateCount > state.candidateCount {
+		state.candidateCount = budget.CandidateCount
+	}
+	if effectiveMinRaw > state.minRawReads {
+		state.minRawReads = effectiveMinRaw
+	}
+	for _, id := range renderedIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			state.requiredSpotIDs[id] = true
+		}
+	}
+}
+
+// CaptureSpotCheckCoverage returns the run's current raw-read spot-check
+// coverage and adherence against the dialed capture-trust budget.
+func (rt *Runtime) CaptureSpotCheckCoverage(runID string) CaptureSpotCheckCoverage {
+	cov := CaptureSpotCheckCoverage{
+		SpotCheckCoverage: 1.0,
+		Adherent:          true,
+	}
+	runID = strings.TrimSpace(runID)
+	if rt == nil || runID == "" {
+		return cov
+	}
+	v, ok := rt.wmCaptureReads.Load(runID)
+	if !ok {
+		return cov
+	}
+	st := v.(*wmCaptureReadState)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	cov.RawReadShare = st.rawReadShare
+	cov.MinRawReads = st.minRawReads
+	cov.CandidateCount = st.candidateCount
+	cov.CompressedSeen = len(st.compressedSeen)
+	cov.RawReadCount = len(st.rawRead)
+	cov.ScoredCount = len(st.scored)
+
+	if len(st.requiredSpotIDs) == 0 {
+		cov.Adherent = cov.RawReadCount >= cov.MinRawReads
+		return cov
+	}
+	reqIDs := make([]string, 0, len(st.requiredSpotIDs))
+	for id := range st.requiredSpotIDs {
+		reqIDs = append(reqIDs, id)
+	}
+	sort.Strings(reqIDs)
+	cov.RequiredSpotIDs = reqIDs
+	for _, id := range reqIDs {
+		if st.rawRead[id] {
+			cov.CompletedSpotIDs = append(cov.CompletedSpotIDs, id)
+		} else {
+			cov.MissingSpotIDs = append(cov.MissingSpotIDs, id)
+		}
+	}
+	cov.SpotCheckCoverage = float64(len(cov.CompletedSpotIDs)) / float64(len(reqIDs))
+	cov.Adherent = len(cov.MissingSpotIDs) == 0 && cov.RawReadCount >= cov.MinRawReads
+	return cov
+}
+
+// textureCaptureTrustBudget computes the story's calibrated raw-read budget and
+// required spot-check captures from a single WM Snapshot read (N9), enforcing
+// CaptureRawReadFloor > 0, excluding owner-private captures from public stories,
+// failing closed to a safe default-floor budget with an empty spot-check list
+// on snapshot error (N4), and registering only the rendered spot-check IDs on
+// the run's capture-read state for adherence tracking (N3, WM7, R59).
+func (rt *Runtime) textureCaptureTrustBudget(ctx context.Context, rec *types.RunRecord, docID, revID string, throughSeq int64, handles map[string]texturewrite.Source) *texturewrite.FrameCaptureTrustBudget {
+	if rt == nil || rt.store == nil || rec == nil {
+		return nil
+	}
+	ownerID := strings.TrimSpace(rec.OwnerID)
+	computerID := strings.TrimSpace(rec.ComputerID)
+	if computerID == "" {
+		computerID = strings.TrimSpace(rt.TextureComputerID())
+	}
+	if ownerID == "" || computerID == "" {
+		return nil
+	}
+
+	// N9 + N4: load the world-machine Snapshot ONCE and fail closed on error
+	// so the private-capture filter is never bypassed and the >0 raw-read floor
+	// never silently vanishes from the Texture frame.
+	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(ctx))
+	if err != nil || snap == nil {
+		fallback := &texturewrite.FrameCaptureTrustBudget{
+			RawReadShare:        worldmachine.ClampRawReadShare(worldmachine.DefaultCaptureRawReadShare),
+			RawReadFloor:        worldmachine.CaptureRawReadFloor,
+			CaptureTrustScore:   1.0,
+			CompressionAccuracy: 0.5,
+			NTooSmall:           true,
+		}
+		rt.recordTextureCaptureBudget(rec.RunID, fallback)
+		return fallback
+	}
+
+	summary := worldmachine.CaptureCompressionTrust(snap, worldmachine.CorpusEntityID)
+
+	storyOwnerPrivate := rt.runLabelsOf(ctx, ownerID, computerID, rec.RunID).OwnerPrivate()
+	if !storyOwnerPrivate && strings.TrimSpace(revID) != "" {
+		if revEv, ok := snap.Events[wmTextureRevEventID(revID)]; ok && worldmachine.IsOwnerPrivateEvent(revEv) {
+			storyOwnerPrivate = true
+		}
+	}
+
+	// Collect unique eligible candidate capture IDs and map each to its first sorted frame handle.
+	handleKeys := make([]string, 0, len(handles))
+	for h := range handles {
+		handleKeys = append(handleKeys, h)
+	}
+	sort.Strings(handleKeys)
+	capToHandle := make(map[string]string, len(handleKeys))
+	candidateIDs := make([]string, 0, len(handleKeys))
+	for _, h := range handleKeys {
+		src := handles[h]
+		capID := strings.TrimSpace(src.CaptureID)
+		if capID == "" {
+			continue
+		}
+		if _, dup := capToHandle[capID]; dup {
+			continue
+		}
+		// Exclude owner-private captures from public stories.
+		if !storyOwnerPrivate {
+			if wmSrc, ok := snap.Sources[worldmachine.CaptureSourceID(capID)]; ok && worldmachine.IsOwnerPrivateSource(wmSrc) {
+				continue
+			}
+			if wmEv, ok := snap.Events[worldmachine.CaptureReadEventID(capID)]; ok && worldmachine.IsOwnerPrivateEvent(wmEv) {
+				continue
+			}
+		}
+		capToHandle[capID] = h
+		candidateIDs = append(candidateIDs, capID)
+	}
+	sort.Strings(candidateIDs)
+
+	seed := strings.TrimSpace(docID) + "|" + strings.TrimSpace(revID) + "|" + strconv.FormatInt(throughSeq, 10)
+	share := summary.RecommendedRawShare
+	if valErr := worldmachine.ValidateRawReadShare(share); valErr != nil {
+		share = worldmachine.DefaultCaptureRawReadShare
+	}
+	share = worldmachine.ClampRawReadShare(share)
+	spotChecks := worldmachine.SelectRawReadSpotChecks(candidateIDs, share, seed)
+
+	spotHandles := make([]string, 0, len(spotChecks))
+	for _, id := range spotChecks {
+		spotHandles = append(spotHandles, capToHandle[id])
+	}
+
+	budget := &texturewrite.FrameCaptureTrustBudget{
+		RawReadShare:        share,
+		RawReadFloor:        worldmachine.CaptureRawReadFloor,
+		CaptureTrustScore:   summary.Trust.Score,
+		CompressionAccuracy: summary.Trust.MeanAccuracy,
+		AuditCount:          summary.AuditCount,
+		NTooSmall:           summary.Trust.NTooSmall,
+		CandidateCount:      len(candidateIDs),
+		MinRawReads:         len(spotChecks),
+		SpotCheckCaptureIDs: spotChecks,
+		SpotCheckHandles:    spotHandles,
+	}
+	rt.recordTextureCaptureBudget(rec.RunID, budget)
+	return budget
 }
 
 // CaptureReadAuditCounts returns the per-run counts of captures seen in
@@ -682,10 +892,12 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 
 	for _, item := range items {
 		sawCompressed := false
+		isSpotCheck := false
 		if state != nil {
 			state.mu.Lock()
 			state.rawRead[item.captureID] = true
 			sawCompressed = state.compressedSeen[item.captureID]
+			isSpotCheck = state.requiredSpotIDs[item.captureID]
 			state.mu.Unlock()
 		}
 		if !item.eligible || len(scoreInputs) >= wmCaptureMaxScorePerCall {
@@ -699,7 +911,7 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 			ScorerDeskID: scorerID,
 			CaptureID:    item.captureID,
 			RawText:      item.rawText,
-			Notes:        fmt.Sprintf("via=%s saw_compressed=%t", action, sawCompressed),
+			Notes:        fmt.Sprintf("via=%s saw_compressed=%t spot_check=%t", action, sawCompressed, isSpotCheck),
 			AuditKey:     auditKey,
 			ScoredAt:     now,
 			OwnerPrivate: item.ownerPrivate,

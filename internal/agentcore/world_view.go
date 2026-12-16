@@ -77,6 +77,41 @@ type worldViewCollisionSummary struct {
 	MeanUncertainty float64        `json:"mean_uncertainty,omitempty"`
 }
 
+type worldViewCaptureDialingSummary struct {
+	RecommendedRawShare float64 `json:"recommended_raw_share"`
+	RawReadFloor        float64 `json:"raw_read_floor"`
+	TrustScore          float64 `json:"trust_score"`
+	CompressionAccuracy float64 `json:"compression_accuracy"`
+	SampleCount         int     `json:"sample_count"`
+	AuditCount          int     `json:"audit_count"`
+	NTooSmall           bool    `json:"n_too_small"`
+	RawReadAuditRatio   float64 `json:"raw_read_audit_ratio,omitempty"`
+}
+
+type worldViewCorpusAggregateSummary struct {
+	CorpusEntityID      string  `json:"corpus_entity_id"`
+	TotalGroups         int     `json:"total_groups"`
+	ActiveGroups        int     `json:"active_groups"`
+	SettledGroups       int     `json:"settled_groups"`
+	ActiveChains        int     `json:"active_chains"`
+	TotalStake          float64 `json:"total_stake"`
+	BaseRate            float64 `json:"base_rate,omitempty"`
+	CorpusBrier         float64 `json:"corpus_brier,omitempty"`
+	UnweightedBrier     float64 `json:"unweighted_brier,omitempty"`
+	BaseRateBrier       float64 `json:"base_rate_brier,omitempty"`
+	SkillOverBase       float64 `json:"skill_over_base,omitempty"`
+	SkillOverUnweighted float64 `json:"skill_over_unweighted,omitempty"`
+}
+
+type worldViewCarryExerciseSummary struct {
+	CarryWeight float64 `json:"carry_weight"`
+	Learned     bool    `json:"learned"`
+	SampleCount int     `json:"sample_count"`
+	GroupCount  int     `json:"group_count"`
+	HeldOutLoss float64 `json:"held_out_loss,omitempty"`
+	DefaultLoss float64 `json:"default_loss,omitempty"`
+}
+
 type worldViewResponse struct {
 	ComputerID       string                                `json:"computer_id"`
 	GeneratedAt      time.Time                             `json:"generated_at"`
@@ -89,6 +124,9 @@ type worldViewResponse struct {
 	Collisions       worldViewCollisionSummary             `json:"collisions"`
 	SelfCitation     *worldmachine.SelfCitationStats       `json:"self_citation,omitempty"`
 	TopProminence    []worldmachine.StoryProminenceSummary `json:"top_prominence,omitempty"`
+	CaptureDialing   *worldViewCaptureDialingSummary       `json:"capture_dialing,omitempty"`
+	CorpusAggregate  *worldViewCorpusAggregateSummary      `json:"corpus_aggregate,omitempty"`
+	CarryExercise    *worldViewCarryExerciseSummary        `json:"carry_exercise,omitempty"`
 	Labels           []string                              `json:"labels,omitempty"`
 	Truncated        bool                                  `json:"truncated,omitempty"`
 }
@@ -416,6 +454,45 @@ func buildWorldViewSummary(snap *worldmachine.Snapshot, computerID string, req y
 	resp.SelfCitation = &selfCit
 	if topProm := worldmachine.TopStoryProminence(snap, now, maxEntities); len(topProm) > 0 {
 		resp.TopProminence = topProm
+	}
+	// WM7 calibration summaries: capture-trust raw-read dialing (R59),
+	// corpus trust-weighted aggregate forecasts & implicit staking (R94-R96),
+	// and learned carry-vs-exercise weight (R93/R97). Fixed-size scalar structs
+	// keep response size strictly bounded under worldViewMaxResponseBytes.
+	capTrust := worldmachine.CaptureCompressionTrust(snap, worldmachine.CorpusEntityID)
+	resp.CaptureDialing = &worldViewCaptureDialingSummary{
+		RecommendedRawShare: capTrust.RecommendedRawShare,
+		RawReadFloor:        capTrust.RawReadFloor,
+		TrustScore:          capTrust.Trust.Score,
+		CompressionAccuracy: capTrust.Trust.MeanAccuracy,
+		SampleCount:         capTrust.Trust.Samples,
+		AuditCount:          capTrust.AuditCount,
+		NTooSmall:           capTrust.Trust.NTooSmall,
+		RawReadAuditRatio:   capTrust.RawReadAuditRatio,
+	}
+	corpusAgg := worldmachine.CorpusAggregateSeries(snap, now)
+	resp.CorpusAggregate = &worldViewCorpusAggregateSummary{
+		CorpusEntityID:      corpusAgg.CorpusEntityID,
+		TotalGroups:         corpusAgg.TotalGroups,
+		ActiveGroups:        corpusAgg.ActiveGroups,
+		SettledGroups:       corpusAgg.SettledGroups,
+		ActiveChains:        corpusAgg.ActiveChains,
+		TotalStake:          corpusAgg.TotalStake,
+		BaseRate:            corpusAgg.BaseRate,
+		CorpusBrier:         corpusAgg.CorpusBrier,
+		UnweightedBrier:     corpusAgg.UnweightedBrier,
+		BaseRateBrier:       corpusAgg.BaseRateBrier,
+		SkillOverBase:       corpusAgg.SkillOverBase,
+		SkillOverUnweighted: corpusAgg.SkillOverUnweighted,
+	}
+	carryLearn := worldmachine.LearnCarryWeight(snap, now)
+	resp.CarryExercise = &worldViewCarryExerciseSummary{
+		CarryWeight: carryLearn.CarryWeight,
+		Learned:     carryLearn.Learned,
+		SampleCount: carryLearn.SampleCount,
+		GroupCount:  carryLearn.GroupCount,
+		HeldOutLoss: carryLearn.HeldOutLoss,
+		DefaultLoss: carryLearn.DefaultLoss,
 	}
 	resp.Labels = labelSet.Strings()
 	return resp

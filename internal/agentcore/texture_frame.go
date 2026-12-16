@@ -158,9 +158,10 @@ func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord
 			frame.Changed = texturewrite.ChangedBlocks(base, prior)
 		}
 	}
+	handles := texturewrite.Handles(frame.Records)
 	if captures := rt.TextureCaptures(); captures != nil {
 		frame.Captured = map[string]bool{}
-		for handle, src := range texturewrite.Handles(frame.Records) {
+		for handle, src := range handles {
 			if _, cerr := captures.CaptureBlocks(ctx, rec.OwnerID, src.Key()); cerr == nil {
 				frame.Captured[handle] = true
 			}
@@ -170,6 +171,7 @@ func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord
 	frame.WorldModelLessons = lessons
 	frame.RelatedStories = related
 	frame.Predictions = predictions
+	frame.CaptureTrustBudget = rt.textureCaptureTrustBudget(ctx, rec, doc.DocID, rev.RevisionID, frame.ThroughSeq, handles)
 	if len(wmLabels) > 0 && rec != nil {
 		rt.taintRun(rec.RunID, wmLabels)
 	}

@@ -269,12 +269,13 @@ func ValidateRawReadShare(share float64) error {
 }
 
 // ClampRawReadShare clamps a requested share into [CaptureRawReadFloor, 1.0],
-// guaranteeing raw reads NEVER drop to 0%.
+// guaranteeing raw reads NEVER drop to 0%. +Inf clamps up to 1.0; NaN, -Inf,
+// and values below CaptureRawReadFloor clamp to CaptureRawReadFloor.
 func ClampRawReadShare(requested float64) float64 {
-	if math.IsNaN(requested) || math.IsInf(requested, 0) || requested < CaptureRawReadFloor {
+	if math.IsNaN(requested) || math.IsInf(requested, -1) || requested < CaptureRawReadFloor {
 		return CaptureRawReadFloor
 	}
-	if requested > 1.0 {
+	if math.IsInf(requested, 1) || requested > 1.0 {
 		return 1.0
 	}
 	return requested
@@ -2327,6 +2328,11 @@ func CaptureCompressionTrust(snap *Snapshot, trusterEntityID string) CaptureComp
 		if ev.Envelope.AuthorEntityID != CaptureDeskEntityID {
 			continue
 		}
+		// N5: never leak owner-private capture counts or collisions into
+		// corpus-level public summaries (frames / WorldView).
+		if isCorpus && IsOwnerPrivateEvent(ev) {
+			continue
+		}
 		if ev.Payload != nil && ev.Payload.Collision != nil {
 			out.CollisionCounts[ev.Payload.Collision.Relation]++
 			continue
@@ -2349,6 +2355,9 @@ func CaptureCompressionTrust(snap *Snapshot, trusterEntityID string) CaptureComp
 	auditedForecasts := make(map[string]bool)
 	var extSum float64
 	for _, ev := range latestValidatedScores(snap) {
+		if isCorpus && IsOwnerPrivateEvent(ev) {
+			continue
+		}
 		sc := ev.Payload.Score
 		if _, isComp := compressionEvents[sc.ForecastEventID]; !isComp {
 			continue
@@ -2414,11 +2423,11 @@ func CaptureCompressionTrust(snap *Snapshot, trusterEntityID string) CaptureComp
 }
 
 // RecommendedRawReadShare computes the recommended Texture raw-read share from
-// CaptureCompressionTrustSummary. It ALWAYS returns a value in
+// CaptureCompressionTrustSummary. It ALWAYS returns a finite value in
 // [CaptureRawReadFloor, 1.0] (strictly > 0, never hitting zero).
 func RecommendedRawReadShare(summary CaptureCompressionTrustSummary) float64 {
-	if summary.AuditCount == 0 || summary.Trust.NTooSmall {
-		if summary.AuditCount > 0 && summary.MeanExternalScore < 0.50 {
+	if summary.AuditCount <= 0 || summary.Trust.NTooSmall {
+		if summary.AuditCount > 0 && !math.IsNaN(summary.MeanExternalScore) && summary.MeanExternalScore < 0.50 {
 			return 0.50
 		}
 		return ClampRawReadShare(DefaultCaptureRawReadShare)
@@ -2426,7 +2435,15 @@ func RecommendedRawReadShare(summary CaptureCompressionTrustSummary) float64 {
 	// Higher external accuracy + small self-vs-external optimism gap dials raw
 	// reads down smoothly toward CaptureRawReadFloor, NEVER below it.
 	acc := clampCaptureUnit(summary.Trust.MeanAccuracy, 0.0, 1.0)
-	overconfidence := math.Max(0.0, summary.MeanSelfExtDiff)
+	var overconfidence float64
+	switch {
+	case math.IsNaN(summary.MeanSelfExtDiff) || math.IsInf(summary.MeanSelfExtDiff, -1):
+		overconfidence = 0.0
+	case math.IsInf(summary.MeanSelfExtDiff, 1):
+		return 1.0
+	default:
+		overconfidence = math.Max(0.0, summary.MeanSelfExtDiff)
+	}
 	target := 1.0 - 0.85*acc + 0.50*overconfidence
 	return ClampRawReadShare(target)
 }

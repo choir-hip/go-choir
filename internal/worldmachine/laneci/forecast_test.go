@@ -239,3 +239,119 @@ func TestPredictRunFailureProbDeskLaneCILinkageAndLapsedLessonSkip(t *testing.T)
 		t.Fatalf("lapsed lesson was not skipped: pAfterLapse=%.6f, want baseline %.6f", pAfterLapse, pUnseen)
 	}
 }
+
+func TestLaneCICorpusAggregateSeriesAndLearnCarryWeight(t *testing.T) {
+	ctx := context.Background()
+	st := worldmachine.NewStore(objectgraph.NewMemoryStore(), worldmachine.Scope{
+		OwnerID:    "owner-wm7-ci",
+		ComputerID: "comp-wm7-ci",
+	})
+	baseT := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+
+	if _, err := worldmachine.EnsureCorpusEntity(ctx, st, baseT); err != nil {
+		t.Fatalf("EnsureCorpusEntity: %v", err)
+	}
+
+	// Build 8 real horizon-settled lane-CI superseding chains where initial
+	// forecast starts at neutral 0.50 and revises informatively before
+	// completion (0.85 for failures, 0.15 for passes).
+	for i := 0; i < 8; i++ {
+		runID := int64(2000 + i)
+		branch := "lane/wm7-run-" + string(rune('a'+i))
+		created := baseT.Add(time.Duration(i*3) * time.Hour)
+		revised := created.Add(30 * time.Minute)
+		completed := created.Add(45 * time.Minute)
+		horizon := created.Add(60 * time.Minute)
+		grace := time.Minute
+
+		isFail := i%2 == 0
+		concl := "success"
+		pRev := 0.15
+		var jobs []Job
+		if isFail {
+			concl = "failure"
+			pRev = 0.85
+			jobs = []Job{{
+				ID:         runID * 10,
+				Name:       "Landing Gates",
+				Conclusion: "failure",
+				Steps:      []Step{{Name: "Run gates", Conclusion: "failure"}},
+				LogTail:    "FAIL: check-store-handles\n",
+			}}
+		}
+
+		run := WorkflowRun{
+			ID:         runID,
+			HeadBranch: branch,
+			HeadSHA:    "cafebabe",
+			Status:     "queued",
+			CreatedAt:  created.Format(time.RFC3339),
+		}
+		if _, err := RecordQueuedRun(ctx, st, run, nil, created); err != nil {
+			t.Fatalf("RecordQueuedRun(%d): %v", runID, err)
+		}
+		if err := EnsureEntities(ctx, st, []string{DeskChoirSoftwareID, CIFailID(runID)}, created); err != nil {
+			t.Fatal(err)
+		}
+		id1 := ForecastEventID(runID)
+		fc1 := NewRunFailureForecast(id1, DeskChoirSoftwareID, runID, branch, 0.50, created, horizon, grace, "initial")
+		if err := st.Call(ctx, fc1); err != nil {
+			t.Fatalf("Call initial(%d): %v", runID, err)
+		}
+		id2 := id1 + ":rev1"
+		fc2 := NewRunFailureForecast(id2, DeskChoirSoftwareID, runID, branch, pRev, revised, horizon, grace, "revised")
+		fc2.Envelope.SupersedesEventID = id1
+		if err := st.Call(ctx, fc2); err != nil {
+			t.Fatalf("Call revised(%d): %v", runID, err)
+		}
+
+		run.Status = "completed"
+		run.Conclusion = concl
+		run.UpdatedAt = completed.Format(time.RFC3339)
+		if _, err := RecordCompletedRun(ctx, st, run, jobs, DeskChoirSoftwareID, completed); err != nil {
+			t.Fatalf("RecordCompletedRun(%d): %v", runID, err)
+		}
+		// Settle each run chronologically after its horizon + grace (matching live wm_ci_due sweeps).
+		if _, err := SettleCompletedRuns(ctx, st, DeskChoirSoftwareID, horizon.Add(grace+time.Second)); err != nil {
+			t.Fatalf("SettleCompletedRuns(%d): %v", runID, err)
+		}
+	}
+
+	settleTime := baseT.Add(48 * time.Hour)
+
+	snap, err := st.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// CorpusAggregateSeries evaluates all 8 settled lane-CI forecast chains cleanly.
+	series := worldmachine.CorpusAggregateSeries(snap, settleTime)
+	if series.SettledGroups != 8 || series.TotalGroups != 8 {
+		t.Fatalf("CorpusAggregateSeries counts = settled:%d total:%d, want 8/8", series.SettledGroups, series.TotalGroups)
+	}
+	if series.SkillOverBase <= 0 {
+		t.Fatalf("expected positive lane-CI CorpusBrier skill over base rate, got %.6f (corpus=%.6f base=%.6f)",
+			series.SkillOverBase, series.CorpusBrier, series.BaseRateBrier)
+	}
+	if series.TotalStake <= 0 {
+		t.Fatalf("expected positive TotalStake across lane-CI chains, got %.6f", series.TotalStake)
+	}
+	// Verify later lane-CI runs carry higher implicit stake at issue time after earlier runs settle accurately.
+	if len(series.Groups) == 8 && len(series.Groups[0].Contributors) == 1 && len(series.Groups[7].Contributors) == 1 {
+		firstStake := series.Groups[0].Contributors[0].StakeAtIssue
+		lastStake := series.Groups[7].Contributors[0].StakeAtIssue
+		if !(lastStake > firstStake) {
+			t.Fatalf("expected later run StakeAtIssue (%.4f) > first run StakeAtIssue (%.4f) after accurate track record",
+				lastStake, firstStake)
+		}
+	}
+
+	// LearnCarryWeight fits cleanly over real horizon-settled lane-CI superseding chains.
+	carry := worldmachine.LearnCarryWeight(snap, settleTime)
+	if !carry.Learned || carry.SampleCount != 8 || carry.GroupCount != 8 {
+		t.Fatalf("unexpected LearnCarryWeight over lane-CI chains: %+v", carry)
+	}
+	if carry.CarryWeight >= 0.5 || carry.HeldOutLoss > carry.DefaultLoss {
+		t.Fatalf("expected informative lane-CI revisions to learn exercise-leaning weight < 0.5, got %+v", carry)
+	}
+}
