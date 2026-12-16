@@ -108,7 +108,7 @@ func RefuseHomeWithServices(stateDir string, prover HostProver, siteStatePaths .
 			// ReconcileServices will re-adopt. A site's state file
 			// (.site-instructions.json) is NOT read by home's HostController, so
 			// services recorded there must still be stopped and proven down.
-			if filepath.Base(siteStatePath) == "host-ops-state.json" {
+			if filepath.Base(siteStatePath) == filepath.Base(vmrecords.HostOpsState(stateDir)) {
 				active, stopped, err := vmctl.HomeServiceTraces(raw)
 				if err != nil {
 					return fmt.Errorf("a home vmctl does not start while its host state file holds a service in an inconsistent state: %w", err)
