@@ -1,0 +1,579 @@
+#!/usr/bin/env bash
+# Encrypted S3 restic backup client for both Node B and Node A (station B2 of
+# docs/definitions/choir-durable-hosts-2026-12-08.md and K11 D2b).
+#
+# Identical on both servers (nix/choir-site-s3-backup.nix). Never reads raw S3
+# secrets or invokes restic directly: every repository operation goes through
+# `choir-s3-restic`, which holds all credential parsing, secret redaction, and
+# append-only verb/option invariants in one place.
+#
+# Usage:
+#   choir-s3-backup plan        print what would be backed up; no network
+#   choir-s3-backup backup      daily run: stage SQLite/ledger/VM clones + restic backup
+#   choir-s3-backup verify      weekly run: choir-s3-restic check --read-data-subset=1%
+#   choir-s3-backup freshness   fail (exit 1) if status.json is missing, stale, or not ok
+#
+# Exit status: 0 ok; 1 failed or stale; 2 usage; 3 partial; 4 disk guard; 5 missing tool.
+set -u
+set -o pipefail
+
+ROOT="${CHOIR_S3_DATA_ROOT:-/var/lib/go-choir}"
+STATE="${CHOIR_S3_STATE_DIR:-$ROOT/s3-backup}"
+ART="${CHOIR_S3_ARTIFACTS_DIR:-$ROOT/platform-artifacts}"
+KEY_DIR="${CHOIR_S3_KEY_DIR:-$ART}"
+AUTH_DIR="${CHOIR_S3_AUTH_DIR:-$ROOT/auth}"
+MAIL_DIR="${CHOIR_S3_MAIL_DIR:-$ROOT/mail}"
+GATEWAY_FILES_DIR="${CHOIR_S3_GATEWAY_FILES_DIR:-$ROOT}"
+VM_STATE="$ROOT/vm-state"
+RECORDS="${CHOIR_S3_RECORDS_DIR:-${VMCTL_RECORDS_DIR:-$VM_STATE}}"
+RESTIC_WRAPPER="${CHOIR_S3_RESTIC_WRAPPER:-choir-s3-restic}"
+
+MIN_FREE_GIB="${CHOIR_S3_MIN_FREE_GIB:-20}"
+MAX_AGE_HOURS="${CHOIR_S3_MAX_AGE_HOURS:-36}"
+KEK_UNITS="${CHOIR_S3_KEK_UNITS:-go-choir-corpusd.service go-choir-checkpointd.service}"
+
+host_short() {
+  if [ -n "${CHOIR_S3_HOST_TAG:-}" ]; then
+    printf '%s' "$CHOIR_S3_HOST_TAG"
+  elif command -v hostname >/dev/null 2>&1; then
+    hostname -s 2>/dev/null || uname -n | cut -d. -f1
+  else
+    uname -n | cut -d. -f1
+  fi
+}
+HOST_TAG="$(host_short)"
+
+STATUS="$STATE/status.json"
+STAGING="$STATE/staging"
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+
+now() { date -u +%s; }
+log() { printf '%s choir-s3-backup: %s\n' "$(date -u +%FT%TZ)" "$*"; }
+err() { printf '%s choir-s3-backup: ERROR: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+
+# Pass systemd LoadCredential directory to choir-s3-restic when present.
+if [ -z "${CHOIR_S3_SECRETS_DIR:-}" ] && [ -n "${CREDENTIALS_DIRECTORY:-}" ]; then
+  export CHOIR_S3_SECRETS_DIR="$CREDENTIALS_DIRECTORY"
+fi
+export CHOIR_S3_CACHE_DIR="$STATE/restic-cache"
+
+R() { "$RESTIC_WRAPPER" "$@"; }
+
+need() {
+  local t missing=()
+  for t in "$@"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+  [ "${#missing[@]}" = 0 ] && return 0
+  err "not on PATH: ${missing[*]}; nothing was done"
+  return 5
+}
+
+# ---- status file ------------------------------------------------------
+status_merge() {
+  install -d -m 0700 "$STATE"
+  local new
+  new="$(cat)"
+  if command -v flock >/dev/null 2>&1; then
+    ( flock 9 || { err "could not take status.json lock; status not written"; exit 1; }
+      find "$STATE" -maxdepth 1 -name "$(basename "$STATUS").??????" -mmin +60 -delete 2>/dev/null || true
+      status_write "$new" ) 9>>"$STATUS.lock"
+  else
+    status_write "$new"
+  fi
+}
+
+status_write() {
+  local cur="{}" tmp
+  [ -s "$STATUS" ] && cur="$(cat "$STATUS")"
+  tmp="$(mktemp "$STATUS.XXXXXX")" || return 1
+  if printf '%s' "$cur" | jq -c --argjson new "$1" '. * $new' > "$tmp" && mv "$tmp" "$STATUS"; then
+    return 0
+  fi
+  rm -f "$tmp"; return 1
+}
+
+ATTEMPT_KIND="" # attempt | verify
+SIGNALLED=""
+attempt_start() { # $1 attempt|verify, $2 optional extra json fields
+  ATTEMPT_KIND="$1"
+  trap 'SIGNALLED=TERM; exit 143' TERM
+  trap 'SIGNALLED=INT; exit 130' INT
+  trap 'SIGNALLED=HUP; exit 129' HUP
+  if [ "$1" = attempt ]; then
+    status_merge <<EOF
+{"last_result":"running","last_attempt_run":"$RUN_ID","last_attempt_pid":$$,"last_cause":""${2:+,$2}}
+EOF
+  else
+    status_merge <<EOF
+{"last_verify_result":"running","last_verify_run":"$RUN_ID","last_verify_pid":$$,"last_verify_cause":""${2:+,$2}}
+EOF
+  fi
+}
+
+attempt_end() { # $1 result, $2 cause
+  [ -n "$ATTEMPT_KIND" ] || return 0
+  local cause; cause="$(printf '%s' "${2:-}" | jq -R .)"
+  if [ "$ATTEMPT_KIND" = attempt ]; then
+    status_merge <<EOF
+{"last_result":"$1","last_cause":$cause}
+EOF
+  else
+    status_merge <<EOF
+{"last_verify_result":"$1","last_verify_cause":$cause}
+EOF
+  fi
+}
+
+attempt_interrupted() {
+  [ -n "$ATTEMPT_KIND" ] && [ -s "$STATUS" ] || return 0
+  local res_key run_key cur run
+  if [ "$ATTEMPT_KIND" = attempt ]; then
+    res_key="last_result"; run_key="last_attempt_run"
+  else
+    res_key="last_verify_result"; run_key="last_verify_run"
+  fi
+  cur="$(jq -r --arg k "$res_key" '.[$k] // ""' "$STATUS" 2>/dev/null)"
+  run="$(jq -r --arg k "$run_key" '.[$k] // ""' "$STATUS" 2>/dev/null)"
+  [ "$cur" = running ] && [ "$run" = "$RUN_ID" ] || return 0
+  attempt_end failed "interrupted${SIGNALLED:+ by SIG$SIGNALLED} before a result was written"
+}
+
+exit_cause() {
+  if [ "$1" -gt 128 ]; then
+    printf '%s killed by signal %s%s' "$2" "$(( $1 - 128 ))" "$([ "$1" = 137 ] && echo ' (KILL: a cgroup OOM kill sends this)')"
+  else
+    printf '%s exit %s' "$2" "$1"
+  fi
+}
+
+# ---- paths and exclusions ---------------------------------------------
+PATHS=()
+SKIPPED=()
+REQUIRED_MISSING=0
+EXCLUDES=()
+
+add_path() { # $1 path, $2 required|optional
+  if [ -e "$1" ]; then
+    PATHS+=("$1")
+  else
+    SKIPPED+=("$1")
+    [ "${2:-optional}" = required ] && REQUIRED_MISSING=1
+  fi
+}
+
+kek_sources() {
+  command -v systemctl >/dev/null 2>&1 || return 0
+  local unit line tok
+  for unit in $KEK_UNITS; do
+    systemctl show -p LoadCredential -p LoadCredentialEncrypted -p Environment "$unit" 2>/dev/null |
+    while IFS= read -r line; do
+      case "$line" in
+        LoadCredential=key-escrow-kek*:/*|LoadCredentialEncrypted=key-escrow-kek*:/*)
+          printf '%s\n' "${line#*:}" ;;
+        Environment=*)
+          for tok in ${line#Environment=}; do
+            case "$tok" in CHOIR_KEY_ESCROW_KEK_PATH=/*) printf '%s\n' "${tok#*=}" ;; esac
+          done ;;
+      esac
+    done
+  done
+}
+
+resolve_paths() {
+  PATHS=(); SKIPPED=(); REQUIRED_MISSING=0
+  EXCLUDES=(
+    "$ROOT/secrets/s3-backup"
+    "$ROOT/secrets/offhost-backup"
+    "key-escrow-kek*"
+    "gateway-provider.env"
+    "codex-auth.json"
+    "$MAIL_DIR/mail.db*"
+    "$AUTH_DIR/auth.db*"
+    "$ART/checkpoint-scratch"
+    "$ART/capture-fts"
+    "$ART/sha256/projection-base"
+  )
+  local kek
+  while IFS= read -r kek; do
+    [ -n "$kek" ] && EXCLUDES+=("$kek")
+  done < <(kek_sources)
+
+  add_path "$ART" optional
+  add_path "$ROOT/secrets" required
+  add_path "$ROOT/auth-signing" optional
+  add_path "$ROOT/maild.env" optional
+  add_path "$ROOT/searxng.env" optional
+  add_path "$GATEWAY_FILES_DIR/gateway-identities.json" optional
+  add_path "$ROOT/unit-env" optional
+  add_path "$MAIL_DIR" optional
+  add_path "$ROOT/files" optional
+  add_path "$RECORDS/ownerships.json" optional
+  add_path "$RECORDS/.site-instructions.json" optional
+  if [ "$KEY_DIR" != "$ART" ]; then
+    add_path "$KEY_DIR/signing-key" optional
+    add_path "$KEY_DIR/key-escrow-key" optional
+    add_path "$KEY_DIR/key-escrow-key.sealed" optional
+  fi
+  add_path "$STAGING" optional
+}
+
+# ---- guest images (S5b1 service-VM exclusion) -------------------------
+IMAGES=()
+IMAGE_CIDS=()
+IMAGE_ERR=""
+IMAGED_EXCLUDES=()
+
+vm_cid_lookup() { # $1 vm_id -> prints computer_id if known
+  local vm="$1" cid="" sf
+  if [ -f "$RECORDS/ownerships.json" ]; then
+    cid="$(jq -r --arg v "$vm" '.ownerships[]? | select(.vm_id == $v) | .computer_id // empty' "$RECORDS/ownerships.json" 2>/dev/null | head -1)"
+  fi
+  if [ -z "$cid" ]; then
+    for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json"; do
+      [ -f "$sf" ] || continue
+      cid="$(jq -r --arg v "$vm" '.vms[$v].computer_id // empty' "$sf" 2>/dev/null | head -1)"
+      [ -n "$cid" ] && break
+    done
+  fi
+  printf '%s' "$cid"
+}
+
+select_images() { # fills IMAGES, IMAGE_CIDS, IMAGE_ERR
+  IMAGES=(); IMAGE_CIDS=(); IMAGE_ERR=""
+  local src vm sf svc bad rc cid
+  SERVICE_VMS=""; OWNED_VMS=""; local TAB; TAB="$(printf '\t')"
+  select_fail() {
+    IMAGES=(); IMAGE_CIDS=(); IMAGE_ERR="$1; no guest image selected"
+    return 1
+  }
+  for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json" "$RECORDS/ownerships.json"; do
+    [ -e "$sf" ] || continue
+    command -v jq >/dev/null 2>&1 || { select_fail "jq is not on PATH, so $sf cannot be read"; return 1; }
+  done
+  for sf in "$RECORDS/host-ops-state.json" "$RECORDS/.site-instructions.json"; do
+    [ -e "$sf" ] || continue
+    if ! svc="$(jq -rs 'def lc: ascii_downcase;
+      if length != 1 or (.[0] | type) != "object" then error("not one JSON object")
+      elif (.[0].vms != null and (.[0].vms | type) != "object") then error("vms is not an object")
+      elif ((.[0].vms // {}) | to_entries | any(.value != null and (.value | type) != "object")) then error("a record is not an object")
+      else (.[0].vms // {}) | to_entries[]
+        | . as $e | ($e.key) as $k | ($e.value) as $v
+        | if $v == null then (if ($k | lc | startswith("service-")) then "S\t" + $k else empty end)
+          elif ($v.kind == "service" and $v.vm_id == $k and ($k | startswith("service-")) and ($k | length) > 8
+                and $v.computer_id == ("service:" + ($k | ltrimstr("service-")))) then "S\t" + $k
+          elif (($k | lc | startswith("service-")) or (($v.kind // "") | lc) == "service"
+                or (($v.vm_id // "") | lc | startswith("service-")) or (($v.computer_id // "") | lc | startswith("service:"))) then "B\t" + $k
+          else empty end
+      end' "$sf" 2>/dev/null)"; then
+      select_fail "$sf is unreadable or not a host state"; return 1
+    fi
+    bad="$(printf '%s\n' "$svc" | sed -n "s/^B${TAB}//p" | head -1)"
+    if [ -n "$bad" ]; then
+      select_fail "$sf holds a service record that is not coherent (key '$bad'): it would hide a disk"; return 1
+    fi
+    SERVICE_VMS="$SERVICE_VMS
+$(printf '%s\n' "$svc" | sed -n "s/^S${TAB}//p")"
+  done
+  if [ -e "$RECORDS/ownerships.json" ]; then
+    if ! OWNED_VMS="$(jq -r '.ownerships[]? | .vm_id // empty' "$RECORDS/ownerships.json" 2>/dev/null)"; then
+      select_fail "$RECORDS/ownerships.json is unreadable"; return 1
+    fi
+  fi
+  is_service_vm() {
+    local hit=1
+    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in service-*) hit=0 ;; esac
+    [ "$hit" = 0 ] || { printf '%s\n' "$SERVICE_VMS" | grep -Fxq -- "$1" && hit=0; }
+    if [ "$hit" = 0 ] && printf '%s\n' "$OWNED_VMS" | grep -Fxq -- "$1"; then return 2; fi
+    return "$hit"
+  }
+  [ -d "$VM_STATE" ] || return 0
+  local unreadable=()
+  for src in "$VM_STATE"/*/data.img; do
+    [ -e "$src" ] || continue
+    vm="$(basename "$(dirname "$src")")"
+    is_service_vm "$vm"; rc=$?
+    [ "$rc" != 2 ] || { select_fail "VM id '$vm' is both a service's disk and a computer in ownerships.json"; return 1; }
+    [ "$rc" != 0 ] || continue
+    # A moved VM's 0500 placeholder is a directory (`-d`), not `-f`, so it is naturally skipped.
+    [ -f "$src" ] || continue
+    if [ ! -r "$src" ]; then
+      unreadable+=("$vm")
+      continue
+    fi
+    IMAGES+=("$src")
+    cid="$(vm_cid_lookup "$vm")"
+    IMAGE_CIDS+=("$cid")
+  done
+  if [ "${#unreadable[@]}" -gt 0 ]; then
+    IMAGE_ERR="unreadable guest data.img for: ${unreadable[*]}"
+    return 1
+  fi
+  return 0
+}
+
+# ---- staging -----------------------------------------------------------
+IMAGED_VMS=()
+STAGE_ERR=""
+
+stage() {
+  local ok=0 src id cid i
+  IMAGED_VMS=(); IMAGED_EXCLUDES=(); STAGE_ERR=""
+  install -d -m 0700 "$STAGING/sqlite" "$STAGING/vm-images" "$STATE/run"
+
+  local auth_staged=0
+  for src in "$AUTH_DIR/auth.db" "$MAIL_DIR/mail.db"; do
+    [ -f "$src" ] || continue
+    if sqlite3 "$src" ".backup '$STAGING/sqlite/$(basename "$src")'"; then
+      log "sqlite backup $(basename "$src") ok"
+      [ "$(basename "$src")" = auth.db ] && auth_staged=1
+    else
+      err "sqlite backup of $(basename "$src") failed"; ok=1; STAGE_ERR="sqlite backup failed"
+    fi
+  done
+
+  local ledger="$AUTH_DIR/account-deletion-ledger.jsonl" none="$STAGING/sqlite/account-deletion-ledger.none" n
+  rm -f "$none"
+  if [ -e "$ledger" ]; then
+    if cp "$ledger" "$STAGING/sqlite/account-deletion-ledger.jsonl" 2>/dev/null; then
+      log "deletion ledger copied: $(grep -c '' "$STAGING/sqlite/account-deletion-ledger.jsonl") lines"
+    else
+      err "the deletion ledger could not be copied; a restore could bring deleted accounts back unnoticed"
+      ok=1; STAGE_ERR="${STAGE_ERR:+$STAGE_ERR; }deletion ledger unreadable"
+    fi
+  elif [ -e "$STAGING/sqlite/account-deletion-ledger.jsonl" ]; then
+    err "the deletion ledger is gone from the host, and an earlier run copied one; that copy still travels, and a restore could bring back accounts deleted since it"
+    ok=1; STAGE_ERR="${STAGE_ERR:+$STAGE_ERR; }deletion ledger disappeared"
+  elif [ "$auth_staged" = 1 ] && n="$(sqlite3 "file:$STAGING/sqlite/auth.db?immutable=1" "select count(*) from account_deletions" 2>/dev/null)" && [ "$n" = 0 ]; then
+    printf 'no account deletion had begun at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$none"
+    log "no deletion ledger yet (no account deletion has begun); recorded"
+  elif [ -n "${n:-}" ] && [ "$n" -gt 0 ] 2>/dev/null; then
+    err "there is no deletion ledger, and auth.db records $n account deletion(s); a restore could bring deleted accounts back unnoticed"
+    ok=1; STAGE_ERR="${STAGE_ERR:+$STAGE_ERR; }deletion ledger missing with $n deletions"
+  elif [ "$auth_staged" = 1 ]; then
+    log "no deletion ledger yet, and auth.db could not be asked whether a deletion has begun; nothing recorded"
+  fi
+
+  rm -rf "$STAGING/vm-images"; install -d -m 0700 "$STAGING/vm-images"
+  local sel_ok=0
+  if ! select_images; then
+    sel_ok=1
+    [ -n "$IMAGE_ERR" ] && err "$IMAGE_ERR"
+    ok=1; STAGE_ERR="${STAGE_ERR:+$STAGE_ERR; }${IMAGE_ERR:-image selection failed}"
+  fi
+  for (( i = 0; i < ${#IMAGES[@]}; i++ )); do
+    src="${IMAGES[$i]}"
+    cid="${IMAGE_CIDS[$i]:-}"
+    id="$(basename "$(dirname "$src")")"
+    install -d -m 0700 "$STAGING/vm-images/$id"
+    if cp --reflink=always "$src" "$STAGING/vm-images/$id/data.img" 2>/dev/null; then
+      IMAGED_VMS+=("$id")
+      if [ -n "$cid" ]; then
+        IMAGED_EXCLUDES+=("$ART/sha256/file-cas-chunks/$cid")
+      fi
+    else
+      err "reflink clone of $id/data.img failed; it is not in this run"
+      rm -rf "$STAGING/vm-images/$id"
+      ok=1; STAGE_ERR="${STAGE_ERR:+$STAGE_ERR; }reflink clone failed for $id"
+    fi
+  done
+
+  local vms_json
+  vms_json="$(printf '%s\n' "${IMAGED_VMS[@]:-}" | jq -R . | jq -sc 'map(select(length>0))')"
+  jq -nc \
+    --arg run "$RUN_ID" \
+    --arg host "$HOST_TAG" \
+    --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson vms "$vms_json" \
+    '{run_id:$run, host:$host, timestamp_utc:$ts, imaged_vms:$vms}' > "$STAGING/manifest.json"
+  return "$ok"
+}
+
+cleanup_clones() {
+  rm -rf "$STAGING/vm-images" 2>/dev/null || true
+}
+
+disk_guard() {
+  local free_kib
+  free_kib="$(df -Pk "$ROOT" | awk 'NR==2{print $4}')"
+  case "$free_kib" in ""|*[!0-9]*) err "disk guard: cannot read free space on $ROOT"; return 1 ;; esac
+  if [ "$((free_kib / 1048576))" -lt "$MIN_FREE_GIB" ]; then
+    err "disk guard: $((free_kib / 1048576)) GiB free on $ROOT, need $MIN_FREE_GIB; staging needs room"
+    return 1
+  fi
+}
+
+# ---- subcommands -------------------------------------------------------
+cmd_plan() {
+  local rc=0 i cid
+  resolve_paths
+  if ! select_images; then
+    rc=3
+  fi
+  for (( i = 0; i < ${#IMAGES[@]}; i++ )); do
+    cid="${IMAGE_CIDS[$i]:-}"
+    [ -n "$cid" ] && IMAGED_EXCLUDES+=("$ART/sha256/file-cas-chunks/$cid")
+  done
+  echo "host: $HOST_TAG"
+  echo "would back up:"
+  printf '  %s\n' "${PATHS[@]}"
+  echo "excluded:"
+  printf '  %s\n' "${EXCLUDES[@]}" "${IMAGED_EXCLUDES[@]:-}"
+  echo "absent:"
+  printf '  %s\n' "${SKIPPED[@]:-}"
+  echo "guest images:"
+  printf '  %s\n' "${IMAGES[@]:-}"
+  [ -z "$IMAGE_ERR" ] || echo "image error: $IMAGE_ERR"
+  [ "$REQUIRED_MISSING" = 0 ] || { echo "a required path is absent"; return 3; }
+  return "$rc"
+}
+
+cmd_backup() {
+  local result=ok rc ex sid added started cause=""
+  need "$RESTIC_WRAPPER" jq sqlite3 || return
+  started="$(now)"
+  trap 'cleanup_clones; attempt_interrupted' EXIT
+  install -d -m 0700 "$STATE/restic-cache" "$STATE/run"
+  attempt_start attempt "\"last_attempt_epoch\":$started,\"host\":$(printf '%s' "$HOST_TAG" | jq -R .)"
+
+  if ! disk_guard; then
+    attempt_end disk-guard "under ${MIN_FREE_GIB} GiB free on $ROOT"
+    return 4
+  fi
+
+  # Remove only stale locks whose process is gone (unlock --remove-all is refused by choir-s3-restic).
+  R unlock >/dev/null 2>&1 || true
+  if ! R --probe >/dev/null 2>"$STATE/run/probe.err"; then
+    err "S3 repository is not initialised or unreachable: $(tail -c 300 "$STATE/run/probe.err" | tr -d '\n')"
+    attempt_end no-repo "S3 repository unreachable"
+    return 1
+  fi
+
+  if ! stage; then
+    result=partial
+    cause="$STAGE_ERR"
+  fi
+
+  resolve_paths
+  if [ "$REQUIRED_MISSING" != 0 ]; then
+    err "a required path is absent: ${SKIPPED[*]}"
+    result=partial
+    cause="${cause:+$cause; }required path absent"
+  fi
+
+  local args=()
+  for ex in "${EXCLUDES[@]}" "${IMAGED_EXCLUDES[@]:-}"; do
+    [ -n "$ex" ] && args+=(--exclude "$ex")
+  done
+
+  R backup --host "$HOST_TAG" --tag s3-backup --tag "run-$RUN_ID" --json --no-scan "${args[@]}" "${PATHS[@]}" \
+    > "$STATE/run/backup.json" 2> "$STATE/run/backup.err"
+  rc=$?
+  if [ "$rc" -eq 3 ]; then
+    result=partial
+    err "restic: some files were unreadable"
+    cause="${cause:+$cause; }restic partial (exit 3)"
+  elif [ "$rc" -ne 0 ]; then
+    local msg
+    msg="$(exit_cause "$rc" restic)"
+    err "restic backup failed ($msg): $(tail -c 300 "$STATE/run/backup.err" | tr -d '\n')"
+    attempt_end failed "$msg"
+    return 1
+  fi
+
+  sid="$(jq -r 'select(.message_type=="summary") | .snapshot_id // empty' "$STATE/run/backup.json" | tail -1)"
+  added="$(jq -r 'select(.message_type=="summary") | .data_added // 0' "$STATE/run/backup.json" | tail -1)"
+  case "$added" in ""|*[!0-9]*) added=0 ;; esac
+  log "host=$HOST_TAG snapshot=${sid:-unknown} data_added=$added imaged_vms=${#IMAGED_VMS[@]}"
+
+  local vms_json skipped_json
+  vms_json="$(printf '%s\n' "${IMAGED_VMS[@]:-}" | jq -R . | jq -sc 'map(select(length>0))')"
+  skipped_json="$(printf '%s\n' "${SKIPPED[@]:-}" | jq -R . | jq -sc 'map(select(length>0))')"
+  status_merge <<EOF
+{"last_result":"$result","last_cause":$(jq -nc --arg v "$cause" '$v'),"last_snapshot_id":$(jq -nc --arg v "${sid:-}" '$v'),"host":$(jq -nc --arg v "$HOST_TAG" '$v'),"imaged_vms":$vms_json,"data_added":$added,"skipped":$skipped_json,"duration_seconds":$(( $(now) - started ))}
+EOF
+
+  if [ "$result" = ok ]; then
+    status_merge <<EOF
+{"last_ok_epoch":$(now)}
+EOF
+    return 0
+  fi
+  return 3
+}
+
+cmd_verify() {
+  local rc
+  need "$RESTIC_WRAPPER" jq || return
+  trap 'attempt_interrupted' EXIT
+  install -d -m 0700 "$STATE/restic-cache" "$STATE/run"
+  attempt_start verify
+  if ! R check --read-data-subset=1% >"$STATE/run/verify.out" 2>"$STATE/run/verify.err"; then
+    rc=$?
+    local msg
+    msg="$(exit_cause "$rc" restic)"
+    err "verify failed ($msg): $(tail -c 300 "$STATE/run/verify.err" | tr -d '\n')"
+    attempt_end failed "$msg"
+    return 1
+  fi
+  log "verify check --read-data-subset=1% ok"
+  status_merge <<EOF
+{"last_verify_result":"ok","last_verify_cause":"","last_verify_epoch":$(now)}
+EOF
+}
+
+cmd_freshness() {
+  local bad=0 t last res pid cause vres vcause
+  need jq || return
+  [ -s "$STATUS" ] || { err "no status.json: the S3 backup has never run"; return 1; }
+  if ! jq empty "$STATUS" 2>/dev/null; then
+    err "status.json is not valid JSON"
+    return 1
+  fi
+  t="$(now)"
+  last="$(jq -r '.last_ok_epoch // 0' "$STATUS")"
+  res="$(jq -r '.last_result // "none"' "$STATUS")"
+  cause="$(jq -r '.last_cause // ""' "$STATUS")"
+  vres="$(jq -r '.last_verify_result // "none"' "$STATUS")"
+  vcause="$(jq -r '.last_verify_cause // ""' "$STATUS")"
+
+  case "$last" in ""|*[!0-9]*) last=0 ;; esac
+  if [ "$last" -eq 0 ]; then
+    err "STALE: last_ok_epoch is missing (last_result=$res)"
+    bad=1
+  elif [ $(( t - last )) -gt $(( MAX_AGE_HOURS * 3600 )) ]; then
+    err "STALE: last successful backup $(( (t - last) / 3600 ))h ago (max ${MAX_AGE_HOURS}h; last_result=$res)"
+    bad=1
+  fi
+
+  case "$res" in
+    ok) ;;
+    running)
+      pid="$(jq -r '.last_attempt_pid // 0' "$STATUS")"
+      if [ "$pid" -gt 0 ] 2>/dev/null && { tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || ps -p "$pid" -o args= 2>/dev/null; } | grep -q 'choir-s3-backup'; then
+        log "backup run in progress (pid $pid)"
+      else
+        err "last backup was interrupted: marked running, and pid $pid is gone"
+        bad=1
+      fi
+      ;;
+    *)
+      err "last backup result was '$res'${cause:+ ($cause)}"
+      bad=1
+      ;;
+  esac
+
+  if [ "$vres" = failed ]; then
+    err "last verify failed${vcause:+ ($vcause)}"
+    bad=1
+  fi
+
+  [ "$bad" = 0 ] && log "fresh: host=$HOST_TAG last_ok=$(( (t - last) / 60 ))m ago result=$res"
+  return "$bad"
+}
+
+case "${1:-}" in
+  plan) shift; cmd_plan "$@" ;;
+  backup) shift; cmd_backup "$@" ;;
+  verify) shift; cmd_verify "$@" ;;
+  freshness) shift; cmd_freshness "$@" ;;
+  *) echo "usage: choir-s3-backup <plan|backup|verify|freshness>" >&2; exit 2 ;;
+esac

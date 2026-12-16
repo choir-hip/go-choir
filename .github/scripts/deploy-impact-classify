@@ -177,9 +177,9 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> host OS only (the CI deploy gate, builtins.readFile input of nix/node-b.nix)"
       continue
       ;;
-    scripts/choir-s3-restic)
+    scripts/choir-s3-restic|scripts/choir-s3-backup|scripts/choir-s3-restore-drill)
       mark_host_os_only
-      add_explanation "$path -> host OS only (the S3 repository wrapper and probe, a builtins.readFile input of nix/choir-site-s3-backup.nix)"
+      add_explanation "$path -> host OS only (the S3 backup wrapper, client, and restore drill, builtins.readFile inputs of nix/choir-site-s3-backup.nix)"
       continue
       ;;
     scripts/choir-archive-push|scripts/choir-pg-latency-probe|scripts/choir-pgbackrest-conf|scripts/choir-pg-replication-check|scripts/choir-pg-standby-seed|scripts/choir-pg-restore-drill|scripts/choir-pgbackrest-backup)
@@ -214,7 +214,7 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
-    scripts/check-*.sh|scripts/choir-seam-psk|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-choir-follow-home.sh|scripts/test-choir-s3-restic.sh|scripts/test-choir-pg-replication.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
+    scripts/check-*.sh|scripts/choir-seam-psk|scripts/render-service-fixtures|scripts/fixtures/service-nix/*|scripts/updater-prune-unit-nix-test.sh|scripts/chaos/*|scripts/receipts-index-swap|scripts/receipts-index-swap-test|scripts/off-host-backup-*-test.sh|scripts/off-host-restore-drill.sh|scripts/test-node-b-*.sh|scripts/test-choir-follow-home.sh|scripts/test-choir-s3-restic.sh|scripts/test-choir-s3-backup.sh|scripts/test-choir-pg-replication.sh|scripts/test-service-health-handler.sh|scripts/test-guest-digest-closure-eval.sh|scripts/m3_*|scripts/mail-*|scripts/*.mjs|scripts/*.py|scripts/ograph-bench/*|scripts/density/*)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;

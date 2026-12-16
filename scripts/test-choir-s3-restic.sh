@@ -26,15 +26,18 @@
 #      arguments through unchanged
 #   S6 no value of any of the four files appears in the output of any case, on
 #      stdout or stderr
-#   S7 the wrapper starts restic with any verb outside the allowlist (snapshots, check,
-#      ls, stats, cat, find, diff; and --probe), including forget, prune, rewrite, key,
-#      unlock, tag, repair, migrate, copy, init, backup, restore, debug, self-update; or
-#      with a verb that is not the FIRST argument; or with any option that redirects
-#      the repository or the password or the options (-r, --repo, --repository-file,
-#      --password-file, --password-command, --key-hint, -o, --option, --from-*, and a
-#      short cluster holding r or o), in any position, in any spelling (`--repo=x`)
-#   S10 any RESTIC_* or AWS_* variable of the caller (not only the ones the wrapper
-#      knows by name) reaches restic
+#   S7 the wrapper allows only --probe, snapshots, check, ls, stats, find, diff,
+#      backup, restore, unlock (no --remove-all), and `cat config`; it refuses
+#      forget, prune, rewrite, key, tag, repair, migrate, copy, init, debug,
+#      self-update, cat masterkey/key, unlock --remove-all, a verb not first,
+#      or any option that redirects repo/password/options/TLS (-r, --repo,
+#      --repository-file, --password-file, --password-command, --key-hint, -o,
+#      --option, --from-*, --cacert, --tls-client-cert, --insecure-tls, --,
+#      --repair*, short cluster holding r or o)
+#   S10 any RESTIC_* or AWS_* variable of the caller is cleared; only the
+#       wrapper-controlled vars (plus RESTIC_CACHE_DIR strictly via validated
+#       CHOIR_S3_CACHE_DIR, and safe GOGC/GOMEMLIMIT) reach restic; invalid
+#       CHOIR_S3_CACHE_DIR (relative, '..', '.') is refused
 #   S11 a credential value with a trailing space is accepted
 #   S12 a message ends with the exit code (die echoed all its arguments)
 #   S13 a credentials value with an unterminated quote is accepted or reshaped
@@ -196,11 +199,11 @@ check "S4 and within the timeout plus a small grace, not the 60 s of the fake" '
 check "S6 the timeout message holds no value" 'no_values'
 
 # S7 an allowlist of verbs, no repository or password options
-for ok in "snapshots --json" "check" "ls latest" "stats --mode raw-data" "cat config" "find foo" "diff a b" "snapshots -c -H host"; do
+for ok in "snapshots --json" "check" "ls latest" "stats --mode raw-data" "cat config" "find foo" "diff a b" "snapshots -c -H host" "backup --host node-b --json /var/lib/go-choir/secrets" "restore latest --target /var/tmp/r --include /foo" "unlock"; do
   FAKE_MODE=ok run "$root/s.ok" $ok
   check "S7 allowed: $ok" '[ $rc = 0 ] && grep -qxF "args:$ok" "$root/rec"'
 done
-for verb in forget prune rewrite key unlock tag repair migrate copy init backup restore debug self-update mount dump list generate recover rebuild-index cache version help; do
+for verb in forget prune rewrite key tag repair migrate copy init debug self-update mount dump list generate recover rebuild-index cache version help; do
   FAKE_MODE=ok run "$root/s.ok" $verb --x
   check "S7 verb $verb is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ] && grep -qF "$verb" "$root/out"'
 done
@@ -212,9 +215,9 @@ FAKE_MODE=ok run "$root/s.ok" --repo-x forget
 check "S7 a first argument that is not an allowed verb is refused, whatever follows" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
 FAKE_MODE=ok run "$root/s.ok" -o s3.foo=bar snapshots
 check "S7 a global option before the verb is refused (the verb must come first)" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
-for opt in "-r other" "-rother" "--repo other" "--repo=other" "--repository-file f" "--repository-file=f" "--password-file f" "--password-file=f" "--password-command c" "--password-command=c" "--key-hint k" "-o x=y" "-ox=y" "--option x=y" "--option=x=y" "--from-repo r" "--from-repository-file f" "--from-password-file f" "-cr" "-co"; do
-  FAKE_MODE=ok run "$root/s.ok" snapshots $opt
-  check "S7 option '$opt' is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
+for opt in "-r other" "-rother" "--repo other" "--repo=other" "--repository-file f" "--repository-file=f" "--password-file f" "--password-file=f" "--password-command c" "--password-command=c" "--key-hint k" "-o x=y" "-ox=y" "--option x=y" "--option=x=y" "--from-repo r" "--from-repository-file f" "--from-password-file f" "--cacert /x" "--cacert=/x" "--tls-client-cert /x" "--insecure-tls" "--" "-cr" "-co"; do
+  FAKE_MODE=ok run "$root/s.ok" backup $opt
+  check "S7 option '$opt' on backup is refused and restic is not started" '[ $rc != 0 ] && [ ! -e "$root/rec" ]'
   check "S6 option '$opt': the refusal echoes no value" 'no_values && ! grep -qF "other" "$root/out"'
 done
 
@@ -222,16 +225,30 @@ done
 RESTIC_PASSWORD=ambientpw AWS_PROFILE=ambientprofile FAKE_MODE=ok run "$root/s.ok" --probe
 check "S8 an ambient RESTIC_PASSWORD or AWS_PROFILE does not reach restic" '[ $rc = 0 ] && grep -qxF "pwenv:" "$root/rec" && grep -qxF "profile:" "$root/rec"'
 
-# S10 any RESTIC_* or AWS_* of the caller is cleared, whatever its name
+# S10 any RESTIC_* or AWS_* of the caller is cleared, whatever its name; CHOIR_S3_CACHE_DIR is validated
 cat >"$root/bin/restic-env" <<'ENVFAKE'
 #!/usr/bin/env bash
-env | grep -E '^(RESTIC_|AWS_)' | sed 's/=.*//' | sort >"$FAKE_RECORD"
+env | grep -E '^(RESTIC_|AWS_)' | sort >"$FAKE_RECORD"
+printf 'GOGC=%s\nGOMEMLIMIT=%s\n' "${GOGC:-}" "${GOMEMLIMIT:-}" >"${FAKE_RECORD}.go"
 ENVFAKE
 chmod +x "$root/bin/restic-env"
-rm -f "$root/rec"
-RESTIC_FROM_PASSWORD_COMMAND=x RESTIC_CACHE_DIR=/tmp/x RESTIC_PACK_SIZE=1 AWS_CA_BUNDLE=/x AWS_ENDPOINT_URL=http://x RESTIC_FROM_KEY_HINT=k \
+rm -f "$root/rec" "$root/rec.go"
+RESTIC_FROM_PASSWORD_COMMAND=x RESTIC_CACHE_DIR=/tmp/x RESTIC_PACK_SIZE=1 RESTIC_COMPRESSION=off RESTIC_READ_CONCURRENCY=99 AWS_CA_BUNDLE=/x AWS_ENDPOINT_URL=http://x RESTIC_FROM_KEY_HINT=k \
   FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.ok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-env" "$script" snapshots >"$root/out" 2>&1
-check "S10 only the variables the wrapper sets reach restic" '[ "$(tr "\n" " " <"$root/rec")" = "AWS_ACCESS_KEY_ID AWS_DEFAULT_REGION AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD_FILE RESTIC_REPOSITORY " ]'
+check "S10 only wrapper-controlled RESTIC_/AWS_ variables reach restic (no caller override)" \
+  '[ "$(cut -d= -f1 "$root/rec" | tr "\n" " ")" = "AWS_ACCESS_KEY_ID AWS_DEFAULT_REGION AWS_SECRET_ACCESS_KEY RESTIC_COMPRESSION RESTIC_PACK_SIZE RESTIC_PASSWORD_FILE RESTIC_READ_CONCURRENCY RESTIC_REPOSITORY " ] && grep -qxF "RESTIC_PACK_SIZE=64" "$root/rec" && grep -qxF "RESTIC_COMPRESSION=auto" "$root/rec" && grep -qxF "RESTIC_READ_CONCURRENCY=2" "$root/rec" && grep -qxF "GOGC=50" "$root/rec.go" && grep -qxF "GOMEMLIMIT=7GiB" "$root/rec.go"'
+
+rm -f "$root/rec" "$root/rec.go"
+CHOIR_S3_CACHE_DIR="/var/tmp/s3-cache" GOGC=40 GOMEMLIMIT=6GiB \
+  FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.ok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-env" "$script" backup /tmp/a >"$root/out" 2>&1
+check "S10 valid CHOIR_S3_CACHE_DIR sets RESTIC_CACHE_DIR without overriding repo/secrets" \
+  '[ $? = 0 ] && grep -qxF "RESTIC_CACHE_DIR=/var/tmp/s3-cache" "$root/rec" && grep -qxF "RESTIC_REPOSITORY=$REPO" "$root/rec" && grep -qxF "GOGC=40" "$root/rec.go" && grep -qxF "GOMEMLIMIT=6GiB" "$root/rec.go"'
+
+for bad_cache in "relative/cache" "/tmp/../escape" "/tmp/./dot" "/"; do
+  rm -f "$root/rec"
+  CHOIR_S3_CACHE_DIR="$bad_cache" FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.ok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-env" "$script" snapshots >"$root/out" 2>&1
+  check "S10 bad CHOIR_S3_CACHE_DIR '$bad_cache' is refused and restic is not started" '[ $? != 0 ] && [ ! -e "$root/rec" ]'
+done
 
 # S11 a trailing space in a value
 new_dir tsp; printf 'AWS_ACCESS_KEY_ID=%s \nAWS_SECRET_ACCESS_KEY=%s\n' "$KEYID" "$SECRET" >"$root/s.tsp/s3-credentials"
@@ -302,6 +319,14 @@ TOKFAKE
 chmod +x "$root/bin/restic-tok"
 FAKE_RECORD="$root/rec" CHOIR_S3_SECRETS_DIR="$root/s.tok" CHOIR_S3_RESTIC_BIN="$root/bin/restic-tok" "$script" --probe >"$root/out" 2>&1; rc=$?
 check "S15 the probe fails and prints neither the token nor the key id" '[ $rc != 0 ] && ! grep -qF "$TOKEN" "$root/out" && ! grep -qF "$KEYID" "$root/out" && grep -qF "denied for token" "$root/out"'
+
+# S20 short -p / -cp password redirect, --delete, --stdin-from-command refused, and passthrough stderr redacted
+for badarg in "-p" "-p/tmp/pw" "-cp" "--delete" "--stdin-from-command"; do
+  FAKE_MODE=ok run "$root/s.ok" backup "$badarg" /tmp/x
+  check "S20 refused option ($badarg): rejected and restic not started" '[ $rc = 3 ] && [ ! -e "$root/rec" ]'
+done
+FAKE_MODE=fail run "$root/s.ok" backup /tmp/x
+check "S20 passthrough failure redacts repo, key id, secret, and password from stderr" '[ $rc = 10 ] && no_values && grep -qF "<redacted>" "$root/out"'
 
 # no arguments
 FAKE_MODE=ok run "$root/s.ok"

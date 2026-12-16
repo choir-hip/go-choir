@@ -47,7 +47,9 @@ unit go-choir-pgbackrest-stanza
 unit go-choir-pkgmirror
 unit go-choir-postgresql-roles
 unit go-choir-proxy
+unit go-choir-s3-backup
 unit go-choir-s3-backup-check
+unit go-choir-s3-backup-verify
 unit go-choir-service-release-retention
 unit go-choir-site-computer-unsure
 unit go-choir-snapshot-currency

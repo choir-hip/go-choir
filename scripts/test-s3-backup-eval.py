@@ -1,36 +1,38 @@
 #!/usr/bin/env python3
-# Station B1 of docs/definitions/choir-durable-hosts-2026-12-08.md: restic on both
+# Stations B1/B2/B3 of docs/definitions/choir-durable-hosts-2026-12-08.md and K11 D2b:
+# restic, encrypted S3 backup, weekly verification, and timed restore drill on both
 # servers, alike. Evaluates Node B (go-choir-b, the real configuration) and a stand-in
 # for Node A (Node A's own configuration is private; the stand-in imports
 # exactly what Node A's private configuration imports from go-choir: nix/choir-site.nix and
 # nix/choir-site-seam.nix (and the pins, which this test does not need), NOT
-# nix/choir-host.nix; its site facts are set as scripts/test-home-role-eval.py sets them), each as a home and as a site, and asserts
-# that the S3 backup module (nix/choir-site-s3-backup.nix) gives all four the same unit,
-# timer, wrapper and restic package. Evaluation only; nothing is built or run.
+# nix/choir-host.nix; its site facts are set as scripts/test-home-role-eval.py sets them),
+# each as a home and as a site, and asserts that the S3 backup module
+# (nix/choir-site-s3-backup.nix) gives all four the same units, timers, wrappers,
+# tools and restic package. Evaluation only; nothing is built or run.
 #
 #   python3 -I scripts/test-s3-backup-eval.py
 #
 # Exit 0 only when every check ran and passed; a missing nix is a failure.
 #
 # FAILURE LIST (written before the module; each fails on a tree without it):
-#   E1 Node B has go-choir-s3-backup-check (oneshot) and its timer, the wrapper
-#      choir-s3-restic and restic on the system path
+#   E1 Node B has go-choir-s3-backup-check, go-choir-s3-backup, and
+#      go-choir-s3-backup-verify (oneshots) and their timers, plus
+#      choir-s3-restic, choir-s3-backup, choir-s3-restore-drill, and restic on PATH
 #   E2 the stand-in Node A has the same, as a home and as a site
-#   E3 the unit's and the timer's settings, the wrapper's and restic's store paths
+#   E3 the units' and timers' settings, the tools' and restic's store paths
 #      are equal across all four (a difference needs a reason written here: none)
-#   E4 the unit is a oneshot with a timeout, reads exactly repository, s3-credentials
-#      and restic-password from /var/lib/go-choir/secrets/s3-backup by LoadCredential
-#      (no secret in the store), runs the wrapper with --probe and nothing that
-#      deletes, and carries the off-host backup unit's hardening
-#   E5 the timer is wanted by timers.target, is not Persistent (a missed check is not
-#      replayed) and fires on boot and every few hours
+#   E4 each unit is a oneshot with a start timeout and a deploy that does not kill a run,
+#      reads exactly repository, s3-credentials and restic-password from
+#      /var/lib/go-choir/secrets/s3-backup by LoadCredential (no secret in the store),
+#      and carries the off-host backup unit's hardening; backup/verify set
+#      StateDirectory, ReadWritePaths, Nice=19, IOSchedulingClass=idle, CPUWeight=10,
+#      IOWeight=10, MemoryHigh=8G, MemoryMax=10G, MemorySwapMax=0, TimeoutStartSec=8h
+#   E5 every timer is wanted by timers.target and is not Persistent
 #   E6 no value of the repository, the credentials or the password can be in the
-#      store: nothing under the unit or the wrapper's text names an access key id
-#      shape (AKIA...) or a bucket in a repository string
-#   E7 the check unit, being a failing oneshot, is seen by the host alert sweep
-#      where there is one: that sweep (go-choir-host-alerts) lists failed units
-#      host-wide, so it is NOT asserted per unit; what is asserted is where the sweep
-#      runs today, as a NOTE (a home has it, a site does not)
+#      store: nothing under the units or scripts names an access key id shape
+#      (AKIA...) or a bucket in a repository string
+#   E7 the units, being failing oneshots, are seen by the host alert sweep
+#      where there is one (a home has it, a site does not)
 import json, os, re, shutil, subprocess, sys
 
 repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
@@ -67,18 +69,30 @@ let
   b = flake.nixosConfigurations.go-choir-b;
   args = b._module.specialArgs;
 '''
-# What the test reads from a system `c`. Everything is JSON-safe: derivations are
-# their store paths, lists of attribute values are strings.
-VIEW = r'''{
-  svc = let s = c.systemd.services.go-choir-s3-backup-check; in {
-    inherit (s) description restartIfChanged stopIfChanged after wants wantedBy;
-    serviceConfig = builtins.toJSON s.serviceConfig;
-    sc = builtins.mapAttrs (_: v: if builtins.isList v then map toString v else toString v) s.serviceConfig;
-    environment = s.environment;
-  };
-  timer = let t = c.systemd.timers.go-choir-s3-backup-check; in { inherit (t) description wantedBy timerConfig; };
-  wrapper = let w = lib.findFirst (p: (p.pname or p.name or "") == "choir-s3-restic" || lib.hasSuffix "choir-s3-restic" (p.name or "")) null c.environment.systemPackages; in
+VIEW = r'''let
+  svcView = name: if c.systemd.services ? ${name} then
+    let s = c.systemd.services.${name}; in {
+      inherit (s) description restartIfChanged stopIfChanged after wants wantedBy;
+      serviceConfig = builtins.toJSON s.serviceConfig;
+      sc = builtins.mapAttrs (_: v: if builtins.isList v then map toString v else toString v) s.serviceConfig;
+      environment = s.environment;
+    } else null;
+  timerView = name: if c.systemd.timers ? ${name} then
+    let t = c.systemd.timers.${name}; in { inherit (t) description wantedBy timerConfig; }
+    else null;
+  findPkg = pkgName:
+    let w = lib.findFirst (p: (p.pname or p.name or "") == pkgName || lib.hasSuffix pkgName (p.name or "")) null c.environment.systemPackages; in
     if w == null then null else toString w;
+in {
+  svc = svcView "go-choir-s3-backup-check";
+  timer = timerView "go-choir-s3-backup-check";
+  backupSvc = svcView "go-choir-s3-backup";
+  backupTimer = timerView "go-choir-s3-backup";
+  verifySvc = svcView "go-choir-s3-backup-verify";
+  verifyTimer = timerView "go-choir-s3-backup-verify";
+  wrapper = findPkg "choir-s3-restic";
+  backupTool = findPkg "choir-s3-backup";
+  drillTool = findPkg "choir-s3-restore-drill";
   resticPkgs = map toString (lib.filter (p: (p.pname or "") == "restic") c.environment.systemPackages);
   offhost = if c.systemd.services ? go-choir-offhost-backup-freshness
     then builtins.mapAttrs (_: v: if builtins.isList v then map toString v else toString v) c.systemd.services.go-choir-offhost-backup-freshness.serviceConfig
@@ -111,39 +125,84 @@ systems = {
 }
 ref_name, ref = next(iter(systems.items()))
 for name, s in systems.items():
-    check(f"E1/E2 {name}: go-choir-s3-backup-check and its timer exist", s["svc"] is not None and s["timer"] is not None)
-    check(f"E1/E2 {name}: the wrapper choir-s3-restic and restic are on the system path", bool(s["wrapper"]) and len(s["resticPkgs"]) >= 1, (s["wrapper"], s["resticPkgs"]))
-    check(f"E3 {name}: the unit, the timer, the wrapper and restic equal {ref_name}'s",
-          (s["svc"], s["timer"], s["wrapper"], sorted(set(s["resticPkgs"]))) == (ref["svc"], ref["timer"], ref["wrapper"], sorted(set(ref["resticPkgs"]))),
-          [k for k in ("svc", "timer", "wrapper", "resticPkgs") if s[k] != ref[k]])
+    check(f"E1/E2 {name}: check, backup, and verify services and timers exist",
+          all(s[k] is not None for k in ("svc", "timer", "backupSvc", "backupTimer", "verifySvc", "verifyTimer")))
+    check(f"E1/E2 {name}: choir-s3-restic, choir-s3-backup, choir-s3-restore-drill, and restic are on the system path",
+          all(bool(s[k]) for k in ("wrapper", "backupTool", "drillTool")) and len(s["resticPkgs"]) >= 1,
+          (s["wrapper"], s["backupTool"], s["drillTool"], s["resticPkgs"]))
+    check(f"E3 {name}: units, timers, wrappers, tools and restic equal {ref_name}'s",
+          (s["svc"], s["timer"], s["backupSvc"], s["backupTimer"], s["verifySvc"], s["verifyTimer"],
+           s["wrapper"], s["backupTool"], s["drillTool"], sorted(set(s["resticPkgs"])))
+          == (ref["svc"], ref["timer"], ref["backupSvc"], ref["backupTimer"], ref["verifySvc"], ref["verifyTimer"],
+              ref["wrapper"], ref["backupTool"], ref["drillTool"], sorted(set(ref["resticPkgs"]))),
+          [k for k in ("svc", "timer", "backupSvc", "backupTimer", "verifySvc", "verifyTimer", "wrapper", "backupTool", "drillTool", "resticPkgs") if s[k] != ref[k]])
+
+D = "/var/lib/go-choir/secrets/s3-backup"
+HARDENING = {
+    "NoNewPrivileges": "1", "ProtectSystem": "strict", "PrivateTmp": "1", "ProtectHome": "tmpfs",
+    "ProtectKernelModules": "1", "ProtectKernelTunables": "1", "ProtectControlGroups": "1",
+    "PrivateDevices": "1", "ProtectKernelLogs": "1", "CapabilityBoundingSet": "",
+    "LockPersonality": "1", "RestrictNamespaces": "1",
+}
+off = ref["offhost"]
+
+for label, key in (("check", "svc"), ("backup", "backupSvc"), ("verify", "verifySvc")):
+    u = ref[key]; sc = u["sc"]
+    check(f"E4 {label}: oneshot with timeout and deploy does not kill a run",
+          sc["Type"] == "oneshot" and sc.get("TimeoutStartSec") not in (None, "", "0", "infinity")
+          and u["restartIfChanged"] is False and u["stopIfChanged"] is False, sc)
+    check(f"E4 {label}: LoadCredential reads repository, s3-credentials, restic-password only",
+          sorted(sc["LoadCredential"]) == sorted([f"repository:{D}/repository", f"s3-credentials:{D}/s3-credentials", f"restic-password:{D}/restic-password"]),
+          sc["LoadCredential"])
+    check(f"E4 {label}: hardening matches offhost-backup plus extra protections",
+          all(sc.get(k) == v for k, v in HARDENING.items() if k != "CapabilityBoundingSet")
+          and (sorted(sc.get("CapabilityBoundingSet") or []) == ["CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH"] if label == "backup"
+               else sc.get("CapabilityBoundingSet") == "")
+          and off is not None
+          and all(sc.get(k) == off[k] for k in ("PrivateTmp", "NoNewPrivileges", "ProtectHome", "ProtectSystem", "ProtectKernelModules", "ProtectKernelTunables", "ProtectControlGroups", "Nice", "IOSchedulingClass", "CPUWeight")),
+          sc)
+    check(f"E4 {label}: waits for network-online.target",
+          "network-online.target" in u["after"] and "network-online.target" in u["wants"], (u["after"], u["wants"]))
 
 u = ref["svc"]; sc = u["sc"]
-D = "/var/lib/go-choir/secrets/s3-backup"
-check("E4 a oneshot, with a start timeout and a deploy that does not kill a run", sc["Type"] == "oneshot" and sc.get("TimeoutStartSec") not in (None, "", "0", "infinity") and u["restartIfChanged"] is False and u["stopIfChanged"] is False, sc)
-check("E4 the three files are loaded as credentials from the secrets directory, and no other",
-      sorted(sc["LoadCredential"]) == sorted([f"repository:{D}/repository", f"s3-credentials:{D}/s3-credentials", f"restic-password:{D}/restic-password"]), sc["LoadCredential"])
 exec_ = sc["ExecStart"]
 modsrc = "\n".join(l for l in open("nix/choir-site-s3-backup.nix").read().splitlines() if not l.lstrip().startswith("#"))
-check("E4 it runs a store script that execs the wrapper with --probe and nothing else, and the module (comments aside) names no deleting command",
+check("E4 check runs store script exec'ing choir-s3-restic --probe and module names no deleting verb",
       isinstance(exec_, str) and exec_.startswith("/nix/store/") and exec_.endswith("-go-choir-s3-backup-check")
       and "exec ${wrapper}/bin/choir-s3-restic --probe\n" in modsrc and not re.search(r"forget|prune|rewrite", modsrc), exec_)
-check("E4 hardening of the off-host backup unit: no new privileges, strict system, private tmp, hidden home, kernel and cgroup protection",
-      all(sc.get(k) == v for k, v in {"NoNewPrivileges": "1", "ProtectSystem": "strict", "PrivateTmp": "1", "ProtectHome": "tmpfs",
-                                    "ProtectKernelModules": "1", "ProtectKernelTunables": "1", "ProtectControlGroups": "1",
-                                    "PrivateDevices": "1", "ProtectKernelLogs": "1", "CapabilityBoundingSet": "", "LockPersonality": "1", "RestrictNamespaces": "1"}.items()), sc)
-off = ref["offhost"]
-check("E4 the hardening claim, proved: every protection the off-host backup unit sets that this unit also names is the same value here, and the extras are ones that unit does not set",
-      off is not None and all(sc.get(k) == off[k] for k in ("PrivateTmp", "NoNewPrivileges", "ProtectHome", "ProtectSystem", "ProtectKernelModules", "ProtectKernelTunables", "ProtectControlGroups", "Nice", "IOSchedulingClass", "CPUWeight"))
-      and not any(k in off for k in ("PrivateDevices", "ProtectKernelLogs", "CapabilityBoundingSet", "RestrictAddressFamilies", "LockPersonality", "RestrictNamespaces", "SystemCallFilter")), (off or {}).keys())
-check("E4 it waits for the network", "network-online.target" in u["after"] and "network-online.target" in u["wants"], (u["after"], u["wants"]))
-check("E4 it has a memory ceiling and idle priority", sc.get("MemoryMax") and sc.get("Nice") == "19", sc)
-t = ref["timer"]; tc = t["timerConfig"]
-check("E5 wanted by timers.target, not persistent, on boot and every few hours", t["wantedBy"] == ["timers.target"] and tc.get("Persistent") is False and "OnBootSec" in tc and "OnUnitActiveSec" in tc, t)
-blob = json.dumps([u, t])
-check("E6 nothing in the unit or timer looks like a key id or a repository string", not re.search(r"AKIA|ASIA|s3:[^\"]+/|s3\.amazonaws|\.amazonaws\.com", blob), blob[:300])
-# the wrapper's text, from the repository (it is read into the store by builtins.readFile)
-text = open("scripts/choir-s3-restic").read()
-check("E6 the wrapper script holds no key id or repository string", not re.search(r"AKIA[0-9A-Z]{8}|s3\.amazonaws|s3:[a-z0-9.-]+/[a-z0-9-]+", text.split("set -u", 1)[1]))
+check("E4 check has MemoryMax and Nice=19", sc.get("MemoryMax") and sc.get("Nice") == "19", sc)
+
+for label, key, expected_cmd in (("backup", "backupSvc", "/bin/choir-s3-backup backup"),
+                                 ("verify", "verifySvc", "/bin/choir-s3-backup verify")):
+    bs = ref[key]["sc"]
+    check(f"E4 {label}: StateDirectory, ReadWritePaths, IO/CPU/memory/timeout bounds",
+          bs.get("StateDirectory") == "go-choir/s3-backup"
+          and "-/var/lib/go-choir/s3-backup" in (bs.get("ReadWritePaths") or [])
+          and bs.get("Nice") == "19" and bs.get("IOSchedulingClass") == "idle"
+          and bs.get("CPUWeight") == "10" and bs.get("IOWeight") == "10"
+          and bs.get("MemoryHigh") == "8G" and bs.get("MemoryMax") == "10G"
+          and bs.get("MemorySwapMax") == "0" and bs.get("TimeoutStartSec") == "8h"
+          and expected_cmd in bs.get("ExecStart", ""), bs)
+
+for label, tkey in (("check", "timer"), ("backup", "backupTimer"), ("verify", "verifyTimer")):
+    t = ref[tkey]; tc = t["timerConfig"]
+    check(f"E5 {label} timer: wanted by timers.target and Persistent=false",
+          t["wantedBy"] == ["timers.target"] and tc.get("Persistent") is False, t)
+check("E5 check timer has OnBootSec and OnUnitActiveSec",
+      "OnBootSec" in ref["timer"]["timerConfig"] and "OnUnitActiveSec" in ref["timer"]["timerConfig"], ref["timer"])
+check("E5 backup timer is daily and verify timer is weekly",
+      "OnCalendar" in ref["backupTimer"]["timerConfig"] and "Sun" in ref["verifyTimer"]["timerConfig"].get("OnCalendar", ""),
+      (ref["backupTimer"], ref["verifyTimer"]))
+
+blob = json.dumps([ref["svc"], ref["timer"], ref["backupSvc"], ref["backupTimer"], ref["verifySvc"], ref["verifyTimer"]])
+check("E6 nothing in the units or timers looks like a key id or a repository string",
+      not re.search(r"AKIA|ASIA|s3:[^\"]+/|s3\.amazonaws|\.amazonaws\.com", blob), blob[:300])
+for spath in ("scripts/choir-s3-restic", "scripts/choir-s3-backup", "scripts/choir-s3-restore-drill"):
+    text = open(spath).read()
+    body = text.split("set -u", 1)[1] if "set -u" in text else text
+    check(f"E6 {spath} holds no key id or repository string",
+          not re.search(r"AKIA[0-9A-Z]{8}|s3\.amazonaws|s3:[a-z0-9.-]+/[a-z0-9-]+", body))
+
 for name, s in systems.items():
     print(f"NOTE {name}: the host alert sweep (go-choir-host-alerts) is {'present' if s['hasAlertSweep'] else 'ABSENT: a failed go-choir-s3-backup-check here is seen by nobody (named residual, station A2 owns a site alert)'}")
 check("E7 the sweep runs on Node B as home", systems["Node B (home, node-b)"]["hasAlertSweep"])

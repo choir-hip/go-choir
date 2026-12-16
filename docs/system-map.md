@@ -584,9 +584,12 @@ One line each; source in brackets.
 - Restore is transient: no forward event, appends refuse until repair [2].
 - One store costs about three on the host; Node B fell to 44 GiB free on
   11-22 and refused deploys and wakes [2][1]. No off-host copy of tape or
-  snapshots is confirmed (section 10) [2]. Since B1 (built, not
-  deployed) both servers carry a check that they can open a private S3
-  repository; nothing is backed up there and no restore from it has run.
+  snapshots is confirmed (section 10) [2]. Since B1/B2/B3 (K11 D2b, built, not yet
+  deployed/proved on staging) both servers carry `choir-s3-backup` (daily
+  encrypted S3 restic backup of local VM `data.img` clones excluding service VMs,
+  SQLite `.backup` copies + deletion ledger, and host state trees without
+  `pg_dump`), weekly `choir-s3-backup verify`, and `choir-s3-restore-drill`; no
+  live S3 restore drill has run on staging yet.
 - Most deploys expedite (77% of walks), so soak floors rarely apply [1][8].
 - The dispatcher's 12 slots saturate (12/12, 33 agents due; waits to
   15m39s) [3][CH]. One host runs everything, no failover [1].

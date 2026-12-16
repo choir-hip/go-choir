@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Rerunnable timed S3 restore drill (station B3 of
+# docs/definitions/choir-durable-hosts-2026-12-08.md and K11 D2b).
+#
+# Restores one computer's data.img from S3 via `choir-s3-restic` (never direct
+# restic with raw secrets), measures elapsed restore seconds, verifies
+# non-empty file + SHA-256 + read-only filesystem check (e2fsck -fn / debugfs /
+# stat), runs `choir-s3-restic check`, and prints a JSON receipt with zero secrets.
+#
+# Usage:
+#   choir-s3-restore-drill [--host <hostname>] (--vm-id <vm_id> | --computer-id <computer_id>)
+#     [--snapshot <id|latest>] [--work-dir <dir>] [--keep]
+set -u
+set -o pipefail
+
+RESTIC_WRAPPER="${CHOIR_S3_RESTIC_WRAPPER:-choir-s3-restic}"
+WORKROOT="${CHOIR_S3_DRILL_WORKROOT:-/var/tmp}"
+
+host=""
+vm_id=""
+computer_id=""
+snapshot="latest"
+work_arg=""
+keep=0
+
+die() { echo "choir-s3-restore-drill: $1" >&2; exit "${2:-1}"; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage: choir-s3-restore-drill [--host <hostname>] (--vm-id <vm_id> | --computer-id <computer_id>) [--snapshot <id|latest>] [--work-dir <dir>] [--keep]
+EOF
+  exit 2
+}
+
+safe_token() { # $1 label, $2 value
+  case "$2" in
+    ""|*/*|*..*|*[[:space:]]*|*$'\n'*|*$'\r'*|*\**|*\?*|*\[*|*\]*)
+      die "invalid $1: '$2'" 2 ;;
+  esac
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host) [ $# -ge 2 ] || usage; host="$2"; shift 2 ;;
+    --host=*) host="${1#*=}"; shift ;;
+    --vm-id) [ $# -ge 2 ] || usage; vm_id="$2"; shift 2 ;;
+    --vm-id=*) vm_id="${1#*=}"; shift ;;
+    --computer-id) [ $# -ge 2 ] || usage; computer_id="$2"; shift 2 ;;
+    --computer-id=*) computer_id="${1#*=}"; shift ;;
+    --snapshot) [ $# -ge 2 ] || usage; snapshot="$2"; shift 2 ;;
+    --snapshot=*) snapshot="${1#*=}"; shift ;;
+    --work-dir) [ $# -ge 2 ] || usage; work_arg="$2"; shift 2 ;;
+    --work-dir=*) work_arg="${1#*=}"; shift ;;
+    --keep) keep=1; shift ;;
+    -h|--help) usage ;;
+    *) die "unknown argument: $1" 2 ;;
+  esac
+done
+
+[ -n "$vm_id" ] || [ -n "$computer_id" ] || die "must specify --vm-id or --computer-id" 2
+[ -z "$host" ] || safe_token "--host" "$host"
+[ -z "$vm_id" ] || safe_token "--vm-id" "$vm_id"
+[ -z "$computer_id" ] || safe_token "--computer-id" "$computer_id"
+safe_token "--snapshot" "$snapshot"
+
+if [ -z "${CHOIR_S3_SECRETS_DIR:-}" ] && [ -n "${CREDENTIALS_DIRECTORY:-}" ]; then
+  export CHOIR_S3_SECRETS_DIR="$CREDENTIALS_DIRECTORY"
+fi
+
+for t in "$RESTIC_WRAPPER" jq; do
+  command -v "$t" >/dev/null 2>&1 || die "required tool not on PATH: $t" 5
+done
+
+work=""
+created_work=0
+if [ -n "$work_arg" ]; then
+  case "$work_arg" in
+    *$'\n'*|*$'\r'*) die "--work-dir must not contain newlines" 2 ;;
+    /*) ;;
+    *) die "--work-dir must be an absolute path" 2 ;;
+  esac
+  [ -n "$(printf '%s' "$work_arg" | tr -d '/')" ] || die "--work-dir must not be /" 2
+  case "$work_arg/" in
+    */../*|*/./*) die "--work-dir must not contain '.' or '..' components" 2 ;;
+    /var/lib/go-choir/*) die "--work-dir must not be inside /var/lib/go-choir" 2 ;;
+  esac
+  if [ ! -d "$work_arg" ]; then
+    mkdir -p "$work_arg" || die "cannot create --work-dir $work_arg"
+    created_work=1
+  fi
+  chmod 0700 "$work_arg" 2>/dev/null || true
+  work="$work_arg"
+else
+  mkdir -p "$WORKROOT" 2>/dev/null || true
+  work="$(mktemp -d "$WORKROOT/choir-s3-restore-drill.XXXXXX")" || die "cannot create work directory under $WORKROOT"
+  created_work=1
+fi
+
+cleanup() {
+  [ "$keep" = 1 ] && return 0
+  if [ "$created_work" = 1 ]; then
+    rm -rf "$work" 2>/dev/null || true
+  else
+    rm -rf "$work/meta" "$work/restore" "$work/restic-cache" \
+      "$work/snapshots.json" "$work/snapshots.err" "$work/meta.err" \
+      "$work/ls.json" "$work/ls.err" "$work/restore.out" "$work/restore.err" \
+      "$work/fsck.out" "$work/check.out" "$work/check.err" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+mkdir -p "$work/meta" "$work/restore" "$work/restic-cache" || die "cannot initialize work directories"
+export CHOIR_S3_CACHE_DIR="$work/restic-cache"
+
+# 1. Resolve snapshot ID and host.
+snap_args=(snapshots)
+[ -z "$host" ] || snap_args+=(--host "$host")
+snap_args+=(--json)
+if ! "$RESTIC_WRAPPER" "${snap_args[@]}" >"$work/snapshots.json" 2>"$work/snapshots.err"; then
+  die "failed to list snapshots: $(tail -c 300 "$work/snapshots.err" | tr -d '\n')"
+fi
+
+if [ "$snapshot" = "latest" ]; then
+  snap_id="$(jq -r 'sort_by(.time) | last | .id // empty' "$work/snapshots.json" 2>/dev/null)"
+  snap_host="$(jq -r 'sort_by(.time) | last | .hostname // empty' "$work/snapshots.json" 2>/dev/null)"
+else
+  snap_id="$(jq -r --arg s "$snapshot" '[.[] | select(.id == $s or .short_id == $s)] | first | .id // empty' "$work/snapshots.json" 2>/dev/null)"
+  snap_host="$(jq -r --arg s "$snapshot" '[.[] | select(.id == $s or .short_id == $s)] | first | .hostname // empty' "$work/snapshots.json" 2>/dev/null)"
+  if [ -z "$snap_id" ]; then
+    snap_id="$snapshot"
+  fi
+fi
+[ -n "$snap_id" ] || die "no matching snapshot found (host=${host:-any}, snapshot=$snapshot)"
+[ -n "$host" ] || host="$snap_host"
+
+# 2. If --computer-id was given (or to resolve computer_id for receipt), inspect restored metadata.
+if [ -z "$vm_id" ] || [ -z "$computer_id" ]; then
+  "$RESTIC_WRAPPER" restore "$snap_id" --target "$work/meta" \
+    --include "*/vm-state/ownerships.json" \
+    --include "*/vm-state/.site-instructions.json" \
+    --include "*/vm-state/host-ops-state.json" \
+    --include "*/s3-backup/staging/manifest.json" \
+    >"/dev/null" 2>"$work/meta.err" || true
+
+  own_file="$(find "$work/meta" -name ownerships.json -type f 2>/dev/null | head -1 || true)"
+  if [ -z "$vm_id" ] && [ -n "$own_file" ]; then
+    vm_id="$(jq -r --arg c "$computer_id" '.ownerships[]? | select(.computer_id == $c) | .vm_id // empty' "$own_file" 2>/dev/null | head -1)"
+  fi
+  if [ -z "$vm_id" ]; then
+    while IFS= read -r sf; do
+      [ -f "$sf" ] || continue
+      vm_id="$(jq -r --arg c "$computer_id" '.vms // {} | to_entries[] | select(.value.computer_id == $c) | .key // empty' "$sf" 2>/dev/null | head -1)"
+      [ -n "$vm_id" ] && break
+    done < <(find "$work/meta" \( -name host-ops-state.json -o -name .site-instructions.json \) -type f 2>/dev/null)
+  fi
+  if [ -z "$vm_id" ]; then
+    # Fallback: check snapshot paths directly if a directory embeds the computer id.
+    if "$RESTIC_WRAPPER" ls --json "$snap_id" >"$work/ls.json" 2>"$work/ls.err"; then
+      vm_id="$(jq -rs --arg c "$computer_id" '
+        [.[] | select(.path? and (.path | test("/vm-images/[^/]+/data\\.img$"))) | .path]
+        | map(capture("/vm-images/(?<vm>[^/]+)/data\\.img$").vm)
+        | map(select(. == $c or . == ("vm-" + ($c | ltrimstr("computer-")))))
+        | first // empty' "$work/ls.json" 2>/dev/null)"
+    fi
+  fi
+  [ -n "$vm_id" ] || die "cannot resolve --computer-id '$computer_id' to a vm_id in snapshot $snap_id"
+
+  if [ -z "$computer_id" ] && [ -n "$own_file" ]; then
+    computer_id="$(jq -r --arg v "$vm_id" '.ownerships[]? | select(.vm_id == $v) | .computer_id // empty' "$own_file" 2>/dev/null | head -1)"
+  fi
+  if [ -z "$computer_id" ]; then
+    while IFS= read -r sf; do
+      [ -f "$sf" ] || continue
+      computer_id="$(jq -r --arg v "$vm_id" '.vms[$v].computer_id // empty' "$sf" 2>/dev/null | head -1)"
+      [ -n "$computer_id" ] && break
+    done < <(find "$work/meta" \( -name host-ops-state.json -o -name .site-instructions.json \) -type f 2>/dev/null)
+  fi
+fi
+
+# 3. Determine the exact include path for this vm_id's data.img in the snapshot.
+include_path=""
+if [ ! -s "$work/ls.json" ]; then
+  "$RESTIC_WRAPPER" ls --json "$snap_id" >"$work/ls.json" 2>"$work/ls.err" || true
+fi
+if [ -s "$work/ls.json" ]; then
+  include_path="$(jq -rs --arg suf "/vm-images/$vm_id/data.img" '[.[] | select(.path? and (.path | endswith($suf)))] | first | .path // empty' "$work/ls.json" 2>/dev/null)"
+fi
+[ -n "$include_path" ] || include_path="*/vm-images/$vm_id/data.img"
+
+# 4. Timed restore of data.img via choir-s3-restic.
+t0="$(date -u +%s)"
+if ! "$RESTIC_WRAPPER" restore "$snap_id" --target "$work/restore" --include "$include_path" >"$work/restore.out" 2>"$work/restore.err"; then
+  die "restore of $vm_id ($include_path) from snapshot $snap_id failed: $(tail -c 300 "$work/restore.err" | tr -d '\n')"
+fi
+t1="$(date -u +%s)"
+restore_seconds=$(( t1 - t0 ))
+
+restored_img="$(find "$work/restore" -name data.img -type f 2>/dev/null | head -1 || true)"
+[ -n "$restored_img" ] || die "restored data.img not found under $work/restore for $include_path"
+[ -s "$restored_img" ] || die "restored data.img is empty: $restored_img"
+
+bytes="$(stat -c %s "$restored_img" 2>/dev/null || wc -c < "$restored_img" | tr -d ' ')"
+sha256=""
+if command -v sha256sum >/dev/null 2>&1; then
+  read -r sha256 _ < <(sha256sum "$restored_img") || true
+elif command -v shasum >/dev/null 2>&1; then
+  read -r sha256 _ < <(shasum -a 256 "$restored_img") || true
+else
+  die "neither sha256sum nor shasum is on PATH" 5
+fi
+case "$sha256" in
+  *[!0-9a-fA-F]*|"") die "failed to compute sha256 for restored $vm_id" ;;
+esac
+[ "${#sha256}" = 64 ] || die "unexpected sha256 length (${#sha256}) for restored $vm_id"
+
+# 5. Filesystem integrity verification on the isolated restored copy.
+# Live VM reflink clones are crash-consistent and may hold an active ext4
+# journal (needs_recovery). Replay the journal on the isolated restored copy
+# first so e2fsck -fn checks post-recovery filesystem consistency rather than
+# failing spuriously on a dirty journal.
+fs_check=""
+if command -v e2fsck >/dev/null 2>&1; then
+  e2fsck -E journal_only -y "$restored_img" >"$work/fsck-journal.out" 2>&1 || true
+  e2fsck -fn "$restored_img" >"$work/fsck.out" 2>&1
+  fsck_rc=$?
+  if [ "$fsck_rc" -ne 0 ]; then
+    die "e2fsck -fn failed (exit $fsck_rc) after journal replay on restored $vm_id: $(tail -n 5 "$work/fsck.out" | tr '\n' ' ')"
+  fi
+  fs_check="e2fsck journal_only + -fn ok"
+elif command -v debugfs >/dev/null 2>&1; then
+  if ! debugfs -R "stat /" "$restored_img" >"$work/fsck.out" 2>&1; then
+    die "debugfs read-only check failed on restored $vm_id"
+  fi
+  fs_check="debugfs ok"
+else
+  stat "$restored_img" >/dev/null 2>&1 || die "stat failed on restored $vm_id"
+  fs_check="stat ok (e2fsck unavailable)"
+fi
+
+# 6. Verify repository consistency via choir-s3-restic check.
+if ! "$RESTIC_WRAPPER" check >"$work/check.out" 2>"$work/check.err"; then
+  die "choir-s3-restic check failed: $(tail -c 300 "$work/check.err" | tr -d '\n')"
+fi
+
+# 7. Print clean JSON summary receipt with zero secrets.
+jq -n \
+  --arg drill "choir-s3-restore-drill" \
+  --arg status "ok" \
+  --arg snapshot_id "$snap_id" \
+  --arg host "${host:-}" \
+  --arg vm_id "$vm_id" \
+  --arg computer_id "${computer_id:-}" \
+  --arg restored_path "$restored_img" \
+  --argjson bytes "$bytes" \
+  --arg sha256 "$sha256" \
+  --argjson restore_seconds "$restore_seconds" \
+  --arg fs_check "$fs_check" \
+  --arg repo_check "ok" \
+  --arg timestamp_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{
+    drill: $drill,
+    status: $status,
+    snapshot_id: $snapshot_id,
+    host: $host,
+    vm_id: $vm_id,
+    computer_id: $computer_id,
+    restored_path: $restored_path,
+    bytes: $bytes,
+    sha256: $sha256,
+    restore_seconds: $restore_seconds,
+    fs_check: $fs_check,
+    repo_check: $repo_check,
+    timestamp_utc: $timestamp_utc
+  }'

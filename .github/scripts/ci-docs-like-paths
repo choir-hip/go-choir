@@ -98,8 +98,8 @@ ci_deploy_script_path() {
     scripts/updater-prune-unit-nix-test.sh) return 0 ;;
     # Read into the host system (nix/choir-host.nix); run by scripts/test-choir-follow-home.sh, which scripts/gates runs.
     scripts/choir-follow-home|scripts/choir-follow-command|scripts/choir-follow-journal) return 0 ;;
-    # Read into the host system (nix/choir-site-s3-backup.nix); run by scripts/test-choir-s3-restic.sh, which scripts/gates runs.
-    scripts/choir-s3-restic) return 0 ;;
+    # Read into the host system (nix/choir-site-s3-backup.nix); run by scripts/test-choir-s3-restic.sh and scripts/test-choir-s3-backup.sh, which scripts/gates runs.
+    scripts/choir-s3-restic|scripts/choir-s3-backup|scripts/choir-s3-restore-drill) return 0 ;;
     # Tested by internal/siterelay/psk_test.go (host-side operator tool for WireGuard seam PSK).
     scripts/choir-seam-psk) return 0 ;;
     # Read into the host system (nix/choir-site-pg-replication.nix); run by scripts/test-choir-pg-replication.sh, which scripts/gates runs.

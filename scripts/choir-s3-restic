@@ -5,14 +5,18 @@
 #   choir-s3-restic --probe      prove from THIS server that the S3 repository
 #                                opens (`restic cat config`, bounded by a timeout);
 #                                this is what the go-choir-s3-backup-check unit runs
-#   choir-s3-restic <restic args>   run an allowed read verb of restic against the repository
-#                                   (its arguments as given, after the allowlist below)
+#   choir-s3-restic <restic args>   run an allowed verb of restic against the repository
+#                                   (snapshots, check, ls, stats, find, diff, backup,
+#                                   restore, unlock, or `cat config`)
 #
 # It loads the repository, the credentials and the password from the secrets
-# directory and never prints any of them. Only read verbs run (an allowlist, below: snapshots, check, ls, stats, find, diff and `cat config` only;
-# station B1 of docs/definitions/choir-durable-hosts-2026-12-08.md): no snapshot,
-# pack, index or key in S3 is changed or deleted through this wrapper. Restic's own
-# short-lived lock files are the exception it makes itself.
+# directory and never prints any of them. Only append-only / read / restore /
+# stale-lock verbs run (an allowlist, below: snapshots, check, ls, stats, find,
+# diff, backup, restore, unlock (without --remove-all), and `cat config` only;
+# stations B1/B2/B3 of docs/definitions/choir-durable-hosts-2026-12-08.md and
+# K11 D2b): no snapshot, pack, index or key in S3 is deleted or rewritten
+# through this wrapper. Restic's own short-lived lock files are made and removed
+# by restic itself.
 #
 # THE FORMAT ASSUMPTION, in one place. The directory is
 # $CHOIR_S3_SECRETS_DIR (the unit sets it to its credentials directory; by hand
@@ -57,25 +61,49 @@ for v in "${!RESTIC_@}" "${!AWS_@}"; do unset "$v"; done
 # no need of a proxy to reach S3, so none is passed on.
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR
 
+cache_dir="${CHOIR_S3_CACHE_DIR:-}"
+if [ -n "$cache_dir" ]; then
+  case "$cache_dir" in
+    *$'\n'*|*$'\r'*) die "CHOIR_S3_CACHE_DIR must not contain newlines" 3 ;;
+    /*) ;;
+    *) die "CHOIR_S3_CACHE_DIR must be an absolute path" 3 ;;
+  esac
+  [ -n "$(printf '%s' "$cache_dir" | tr -d '/')" ] || die "CHOIR_S3_CACHE_DIR must not be /" 3
+  case "$cache_dir/" in
+    */../*|*/./*) die "CHOIR_S3_CACHE_DIR must not contain '.' or '..' components" 3 ;;
+  esac
+fi
+
+gogc_val="${GOGC:-50}"
+if [[ ! "$gogc_val" =~ ^([0-9]+|off)$ ]]; then
+  die "GOGC must be an integer or 'off'" 3
+fi
+gomem_val="${GOMEMLIMIT:-}"
+if [ -n "$gomem_val" ] && [[ ! "$gomem_val" =~ ^[0-9]+(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB)?$ ]]; then
+  die "GOMEMLIMIT must be a valid Go memory limit" 3
+fi
+
 # An allowlist, checked before anything is read. The verb must be the first
-# argument. Only read verbs run: this station and the next need nothing else
-# (backup and restore come with station B2, which widens the list). Nothing that
-# changes or deletes a snapshot, pack, index or key is allowed, and no option
-# that points restic at another repository, password, or option set.
+# argument. Only read, backup, restore, and stale-lock verbs run: nothing that
+# forgets, prunes, rewrites, or mutates repository keys is allowed, and no option
+# that points restic at another repository, password, TLS config, or option set.
 if [ "$1" != "--probe" ]; then
   case "$1" in
-    snapshots|check|ls|stats|find|diff) ;;
+    snapshots|check|ls|stats|find|diff|backup|restore|unlock) ;;
     cat) # only `cat config`: `cat masterkey` and `cat key <id>` print key material
       [ $# = 2 ] && [ "$2" = config ] || die "'cat' is allowed only as 'cat config' (other targets print key material)" 3 ;;
-    *) die "'$1' is not an allowed restic verb here (allowed first argument: --probe, snapshots, check, ls, stats, find, diff, and 'cat config')" 3 ;;
+    *) die "'$1' is not an allowed restic verb here (allowed first argument: --probe, snapshots, check, ls, stats, find, diff, backup, restore, unlock, and 'cat config')" 3 ;;
   esac
   for a in "$@"; do
     case "$a" in
       --) die "'--' is refused" 3 ;;
       --repair|--repair=*|--repair-*) die "a --repair option is refused (it rewrites the repository)" 3 ;;
-      -r|-r*|--repo|--repo=*|--repository-file|--repository-file=*|--password-file|--password-file=*|--password-command|--password-command=*|--key-hint|--key-hint=*|--option|--option=*|--from-*|--cacert|--cacert=*|--tls-client-cert|--tls-client-cert=*|--insecure-tls)
+      --remove-all|--remove-all=*) die "--remove-all is refused (it can remove another host's active lock)" 3 ;;
+      --delete|--delete=*) die "--delete is refused (destructive to local target directories)" 3 ;;
+      --stdin-from-command|--stdin-from-command=*) die "--stdin-from-command is refused" 3 ;;
+      -r|-r*|-p|-p*|--repo|--repo=*|--repository-file|--repository-file=*|--password-file|--password-file=*|--password-command|--password-command=*|--key-hint|--key-hint=*|--option|--option=*|--from-*|--cacert|--cacert=*|--tls-client-cert|--tls-client-cert=*|--insecure-tls)
         die "an option that redirects the repository, the password or restic's options is refused" 3 ;;
-      -[!-]*[ro]*) die "a short option cluster holding r or o is refused (it may redirect the repository)" 3 ;;
+      -[!-]*[rop]*) die "a short option cluster holding r, o, or p is refused (it may redirect the repository or password)" 3 ;;
       -o*) die "an option that redirects the repository, the password or restic's options is refused" 3 ;;
     esac
   done
@@ -152,11 +180,6 @@ export AWS_ACCESS_KEY_ID="$key_id" AWS_SECRET_ACCESS_KEY="$secret"
 [ -z "$token" ] || export AWS_SESSION_TOKEN="$token"
 [ -z "$region" ] || export AWS_DEFAULT_REGION="$region"
 
-if [ "$1" != "--probe" ]; then
-  exec "$restic_bin" "$@"
-fi
-[ $# = 1 ] || die "usage: choir-s3-restic --probe" 2
-
 redact() { # stdin to stdout, every held value replaced
   local l v
   while IFS= read -r l || [ -n "$l" ]; do
@@ -166,6 +189,21 @@ redact() { # stdin to stdout, every held value replaced
     printf '%s\n' "${l:0:400}"
   done
 }
+
+if [ "$1" != "--probe" ]; then
+  export RESTIC_COMPRESSION=auto RESTIC_PACK_SIZE=64 RESTIC_READ_CONCURRENCY=2
+  export GOGC="$gogc_val"
+  [ -z "$gomem_val" ] && gomem_val="7GiB"
+  export GOMEMLIMIT="$gomem_val"
+  [ -z "$cache_dir" ] || export RESTIC_CACHE_DIR="$cache_dir"
+  err="$(mktemp)" || die "cannot make a temporary file"
+  trap 'rm -f "$err"' EXIT
+  "$restic_bin" "$@" 2>"$err"
+  rc=$?
+  [ -s "$err" ] && redact <"$err" >&2
+  exit "$rc"
+fi
+[ $# = 1 ] || die "usage: choir-s3-restic --probe" 2
 
 err="$(mktemp)" || die "cannot make a temporary file"
 trap 'rm -f "$err"' EXIT
