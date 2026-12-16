@@ -79,6 +79,12 @@ var builtin = []Manifest{
 		"choir.lifecycle_cancel_intent", "choir.lifecycle_command", "choir.lifecycle_event", "choir.lifecycle_sequence",
 		// The ledger and the wake outbox.
 		"choir.commitment_record", "choir.actor_wake_outbox", "choir.scheduler_sequence", "choir.migration_marker",
+		// The unified four-stroke world-machine hypergraph (K9 WM1,
+		// docs/design/world-machine-spec-2026-12-10.md): append-once entities,
+		// sources, events (forecasts/outcomes/lessons/scores/collisions),
+		// source-to-event backings, event citations, and grace-buffered
+		// horizon settlements shared across every desk.
+		"choir.wm_entity", "choir.wm_source", "choir.wm_event", "choir.wm_backing", "choir.wm_citation", "choir.wm_settlement",
 		// A computer's polls of its corpusd feeds (oped_intake, notice_intake):
 		// host infrastructure state with no model call, so the kernel is its
 		// custodian, not a desk (a desk claim would be a desk protocol change).

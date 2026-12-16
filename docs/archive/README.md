@@ -13,10 +13,8 @@ doctrine, plan, or executable mission authority. For current work see:
 - Architecture & system map: [`../current-architecture.md`](../current-architecture.md), [`../system-map.md`](../system-map.md)
 - Apex doctrine: [`../choir-doctrine.md`](../choir-doctrine.md)
 
-> **Pre-2026-12-16 archive:** 623 of the 624 legacy files previously stored under
-> `docs/archive/` were pruned on 2026-12-16 by K10 to remove stale clutter
-> (`docs/archive/precommitment/Precommitment Records — Engineering Memo.md` stays
-> temporarily until the next code deploy so this docs-only push keeps
-> `deploy_needed=false` under default `git diff` path quoting). Every removed
-> file remains preserved in git history prior to the K10 cleanup commit
+> **Pre-2026-12-16 archive:** All 624 legacy files previously stored under
+> `docs/archive/` were pruned on 2026-12-16 by K10 (623 in docs-only commit
+> `5e8e68439`, plus the final non-ASCII em-dash file alongside K9 `WM1`). Every
+> removed file remains preserved in git history prior to the K10 cleanup commits
 > (`git log -- docs/archive/`).

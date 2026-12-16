@@ -176,6 +176,15 @@ func DefaultRegistry() *Registry {
 		{Kind: "choir.capture_disposition", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.CaptureDisposition"},
 		{Kind: "choir.citation_check", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.CitationCheck"},
 		{Kind: "choir.commitment_record", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.CommitmentRecord"},
+		// Unified four-stroke world-machine hypergraph (K9 WM1,
+		// docs/design/world-machine-spec-2026-12-10.md): shared commons
+		// written through internal/worldmachine.
+		{Kind: "choir.wm_entity", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "worldmachine.Entity"},
+		{Kind: "choir.wm_source", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "worldmachine.Source"},
+		{Kind: "choir.wm_event", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "worldmachine.Event"},
+		{Kind: "choir.wm_backing", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "worldmachine.Backing"},
+		{Kind: "choir.wm_citation", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "worldmachine.Citation"},
+		{Kind: "choir.wm_settlement", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "worldmachine.HorizonSettlement"},
 		{Kind: "choir.conversation_head", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.ConversationHead"},
 		{Kind: "choir.inbox_command", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.InboxCommitReceipt"},
 		{Kind: "choir.inbox_cursor", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "types.InboxCursor"},
@@ -411,6 +420,11 @@ func DefaultRegistry() *Registry {
 		{Kind: "co_super_report_assignment", Owner: OwnerVMStore},
 		{Kind: "co_super_report_candidate", Owner: OwnerVMStore},
 		{Kind: "commitment_record_packet", Owner: OwnerVMStore},
+		// Unified four-stroke world-machine hypergraph edges (K9 WM1).
+		{Kind: "wm_mentions", Owner: OwnerVMStore},
+		{Kind: "wm_joins", Owner: OwnerVMStore},
+		{Kind: "wm_backs", Owner: OwnerVMStore},
+		{Kind: "wm_cites", Owner: OwnerVMStore},
 
 		// --- Edge-only tables (no object) ---
 		{Kind: "document_alias"},

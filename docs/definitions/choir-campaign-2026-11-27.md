@@ -18,10 +18,10 @@ metamission:
     note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously.'
   - id: K10
     path: docs/definitions/choir-docs-archive-cleanup-2026-12-16.md
-    readiness: executable
-    status: working
+    readiness: reviewed
+    status: complete
     depends_on: []
-    note: 'CONCURRENT MISSION (owner, 2026-12-16): docs archive cleanup and streamlining executed by a Gemini 4 Hydrogen subagent — delete the 624-file legacy git-history-archive/, move current superseded/retired top-level docs (such as roadmap-2026-10-31.md, ACTIVE.md, NOW.md) and superseded drafts into a clean git-history-archive/, and repair every citer and gate. Succeeds K1.'
+    note: 'COMPLETE (2026-12-16, origin/main 5e8e68439 + final non-ASCII file cleared with K9 WM1): Gemini 4 Hydrogen pruned all 624 legacy docs/archive/ files, moved 16 superseded top-level/design/definition docs (including roadmap-2026-10-31.md, ACTIVE.md, NOW.md) into a clean docs/archive/, and repaired every citer with zero dangling references. Claim 20261216T0817Z settled true.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:

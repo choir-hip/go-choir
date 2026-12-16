@@ -1,0 +1,711 @@
+package worldmachine
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+)
+
+// OutcomeView is the pure computed summary of a source-backed outcome event
+// (spec section 4.4: span, entities, and mean vector computed from attached
+// sources).
+type OutcomeView struct {
+	EventID   string    `json:"event_id"`
+	SourceIDs []string  `json:"source_ids,omitempty"`
+	Entities  []string  `json:"entities,omitempty"`
+	Span      TimeSpan  `json:"span,omitempty"`
+	Vector    []float64 `json:"vector,omitempty"`
+}
+
+// OutcomeEventView computes the span, mentioned entities, and mean vector of an
+// outcome event purely from snap.Backings and snap.Sources (Law L1).
+func OutcomeEventView(snap *Snapshot, eventID string) OutcomeView {
+	out := OutcomeView{EventID: eventID}
+	if snap == nil {
+		return out
+	}
+	var srcIDs []string
+	for srcID, b := range snap.Backings {
+		if b.EventID == eventID {
+			srcIDs = append(srcIDs, srcID)
+		}
+	}
+	sort.Strings(srcIDs)
+	out.SourceIDs = srcIDs
+
+	entSet := make(map[string]struct{})
+	var vecSum []float64
+	vecCount := 0
+	for _, srcID := range srcIDs {
+		src, ok := snap.Sources[srcID]
+		if !ok {
+			continue
+		}
+		if out.Span.Start.IsZero() || src.ArrivedAt.Before(out.Span.Start) {
+			out.Span.Start = src.ArrivedAt.UTC()
+		}
+		if out.Span.End.IsZero() || src.ArrivedAt.After(out.Span.End) {
+			out.Span.End = src.ArrivedAt.UTC()
+		}
+		for _, ent := range src.Mentions {
+			entSet[ent] = struct{}{}
+		}
+		if len(src.Vector) > 0 {
+			if vecCount == 0 {
+				vecSum = make([]float64, len(src.Vector))
+			}
+			if len(src.Vector) == len(vecSum) {
+				for i, x := range src.Vector {
+					vecSum[i] += x
+				}
+				vecCount++
+			}
+		}
+	}
+	if len(entSet) > 0 {
+		out.Entities = make([]string, 0, len(entSet))
+		for e := range entSet {
+			out.Entities = append(out.Entities, e)
+		}
+		sort.Strings(out.Entities)
+	}
+	if vecCount > 0 {
+		for i := range vecSum {
+			vecSum[i] /= float64(vecCount)
+		}
+		out.Vector = vecSum
+	}
+	return out
+}
+
+// ForecastCheck is the pure evaluation of a forecast or lesson's claim under
+// strict per-source Law L4 and Law L3 grace-buffered settlement.
+type ForecastCheck struct {
+	ForecastID      string             `json:"forecast_id"`
+	Settled         bool               `json:"settled"`
+	Settlement      *HorizonSettlement `json:"settlement,omitempty"`
+	LiveMet         bool               `json:"live_met"`
+	EffectiveMet    bool               `json:"effective_met"`
+	WitnessSourceID string             `json:"witness_source_id,omitempty"`
+	WitnessEventID  string             `json:"witness_event_id,omitempty"`
+	Superseded      bool               `json:"superseded"`
+	SupersededBy    string             `json:"superseded_by,omitempty"`
+}
+
+func supersederOf(snap *Snapshot, forecastID string) string {
+	var candidates []string
+	for _, ev := range snap.Events {
+		if ev.Envelope.SupersedesEventID == forecastID {
+			candidates = append(candidates, ev.Envelope.ID)
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	sort.Strings(candidates)
+	return candidates[0]
+}
+
+func sourceMatchesForecast(fc Event, src Source) bool {
+	// Strict per-source Law L4: the source itself must arrive strictly AFTER
+	// the forecast's call time, within the forecast span and horizon, and
+	// itself mention at least one joined entity.
+	if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
+		return false
+	}
+	if !fc.Envelope.Span.Start.IsZero() && src.ArrivedAt.Before(fc.Envelope.Span.Start) {
+		return false
+	}
+	horizon := fc.EffectiveHorizon()
+	if !horizon.IsZero() && src.ArrivedAt.After(horizon) {
+		return false
+	}
+	if !fc.Envelope.Span.End.IsZero() && src.ArrivedAt.After(fc.Envelope.Span.End) {
+		return false
+	}
+	if len(fc.Envelope.JoinedEntities) == 0 || len(src.Mentions) == 0 {
+		return false
+	}
+	return hasIntersection(fc.Envelope.JoinedEntities, src.Mentions)
+}
+
+func hasIntersection(a, b []string) bool {
+	set := make(map[string]struct{}, len(a))
+	for _, x := range a {
+		set[x] = struct{}{}
+	}
+	for _, y := range b {
+		if _, ok := set[y]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func intersection(a, b []string) []string {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(a))
+	for _, x := range a {
+		set[x] = struct{}{}
+	}
+	var out []string
+	seen := make(map[string]struct{})
+	for _, y := range b {
+		if _, ok := set[y]; ok {
+			if _, dup := seen[y]; !dup {
+				seen[y] = struct{}{}
+				out = append(out, y)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// CheckForecast evaluates forecastID purely from snap (Law L1, L3, L4, L5).
+// LiveMet reflects the strict per-source L4 witness across all currently
+// attached sources (matching SWitness in FourStroke.tla). EffectiveMet locks to
+// the stamped HorizonSettlement once settled so verdicts never flip (Law L3),
+// while keeping LiveMet inspectable over the preserved raw append-only sources.
+func CheckForecast(snap *Snapshot, forecastID string) (ForecastCheck, error) {
+	if snap == nil {
+		return ForecastCheck{}, fmt.Errorf("%w: nil snapshot", ErrInvalidInput)
+	}
+	fc, ok := snap.Events[forecastID]
+	if !ok {
+		return ForecastCheck{}, fmt.Errorf("%w: forecast %s", ErrNotFound, forecastID)
+	}
+	chk := ForecastCheck{ForecastID: forecastID}
+	if supBy := supersederOf(snap, forecastID); supBy != "" {
+		chk.Superseded = true
+		chk.SupersededBy = supBy
+	}
+
+	// Deterministic earliest-arriving, then lexicographically smallest witness.
+	var witnessSource Source
+	var witnessEventID string
+	found := false
+	for srcID, b := range snap.Backings {
+		src, ok := snap.Sources[srcID]
+		if !ok {
+			continue
+		}
+		if !sourceMatchesForecast(fc, src) {
+			continue
+		}
+		if !found || src.ArrivedAt.Before(witnessSource.ArrivedAt) || (src.ArrivedAt.Equal(witnessSource.ArrivedAt) && src.ID < witnessSource.ID) {
+			found = true
+			witnessSource = src
+			witnessEventID = b.EventID
+		}
+	}
+	if found {
+		chk.LiveMet = true
+		chk.WitnessSourceID = witnessSource.ID
+		chk.WitnessEventID = witnessEventID
+	}
+
+	if st, settled := snap.Settlements[forecastID]; settled {
+		stCopy := st
+		chk.Settled = true
+		chk.Settlement = &stCopy
+		chk.EffectiveMet = st.Verdict == VerdictMet
+	} else {
+		chk.EffectiveMet = chk.LiveMet
+	}
+	return chk, nil
+}
+
+// DeliveryMatch describes one eligible forecast subscription matched by a source.
+type DeliveryMatch struct {
+	SourceID        string   `json:"source_id"`
+	ForecastEventID string   `json:"forecast_event_id"`
+	ReceiverDeskID  string   `json:"receiver_desk_id"`
+	SenderEntityID  string   `json:"sender_entity_id,omitempty"`
+	MatchedEntities []string `json:"matched_entities"`
+}
+
+// MatchSource returns every live, unsuperseded, unsettled forecast subscribed
+// to sourceID under strict per-source Law L4 and Law L8 (no self-delivery when
+// senderEntityID == forecast.AuthorEntityID). Works on sealed forecasts because
+// routing uses Envelope fields only.
+func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatch {
+	if snap == nil {
+		return nil
+	}
+	src, ok := snap.Sources[sourceID]
+	if !ok {
+		return nil
+	}
+	senderEntityID = strings.TrimSpace(senderEntityID)
+
+	var out []DeliveryMatch
+	for _, ev := range snap.Events {
+		if ev.Envelope.Stroke != StrokeForecast {
+			continue
+		}
+		if _, settled := snap.Settlements[ev.Envelope.ID]; settled {
+			continue
+		}
+		if supersederOf(snap, ev.Envelope.ID) != "" {
+			continue
+		}
+		if senderEntityID != "" && senderEntityID == ev.Envelope.AuthorEntityID {
+			// Law L8: no delivery has sender == receiver.
+			continue
+		}
+		if !sourceMatchesForecast(ev, src) {
+			continue
+		}
+		out = append(out, DeliveryMatch{
+			SourceID:        src.ID,
+			ForecastEventID: ev.Envelope.ID,
+			ReceiverDeskID:  ev.Envelope.AuthorEntityID,
+			SenderEntityID:  senderEntityID,
+			MatchedEntities: intersection(ev.Envelope.JoinedEntities, src.Mentions),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ForecastEventID < out[j].ForecastEventID
+	})
+	return out
+}
+
+// effectiveEntitiesAndSpan returns an event's entities, span, and vector
+// combining Envelope fields with OutcomeEventView for source-backed events.
+func effectiveEventGeometry(snap *Snapshot, ev Event) (entities []string, span TimeSpan, vec []float64) {
+	entSet := make(map[string]struct{}, len(ev.Envelope.JoinedEntities))
+	for _, e := range ev.Envelope.JoinedEntities {
+		entSet[e] = struct{}{}
+	}
+	span = ev.Envelope.Span
+	vec = ev.Envelope.Vector
+	if ev.Envelope.BackingKind == BackingSources {
+		ov := OutcomeEventView(snap, ev.Envelope.ID)
+		for _, e := range ov.Entities {
+			entSet[e] = struct{}{}
+		}
+		if !ov.Span.Start.IsZero() {
+			span = ov.Span
+		}
+		if len(vec) == 0 && len(ov.Vector) > 0 {
+			vec = ov.Vector
+		}
+	}
+	if span.Start.IsZero() {
+		span.Start = ev.Envelope.CreatedAt
+	}
+	if span.End.IsZero() {
+		if h := ev.EffectiveHorizon(); !h.IsZero() {
+			span.End = h
+		} else {
+			span.End = span.Start
+		}
+	}
+	if len(entSet) > 0 {
+		entities = make([]string, 0, len(entSet))
+		for e := range entSet {
+			entities = append(entities, e)
+		}
+		sort.Strings(entities)
+	}
+	return entities, span, vec
+}
+
+func spansOverlap(a, b TimeSpan) bool {
+	if a.Start.IsZero() || b.Start.IsZero() {
+		return true
+	}
+	aEnd := a.End
+	if aEnd.IsZero() {
+		aEnd = a.Start
+	}
+	bEnd := b.End
+	if bEnd.IsZero() {
+		bEnd = b.Start
+	}
+	return !aEnd.Before(b.Start) && !bEnd.Before(a.Start)
+}
+
+func spanContains(outer, inner TimeSpan) bool {
+	if outer.Start.IsZero() || inner.Start.IsZero() {
+		return false
+	}
+	outerEnd := outer.End
+	if outerEnd.IsZero() {
+		outerEnd = outer.Start
+	}
+	innerEnd := inner.End
+	if innerEnd.IsZero() {
+		innerEnd = inner.Start
+	}
+	return !inner.Start.Before(outer.Start) && !innerEnd.After(outerEnd)
+}
+
+// CoOccurrence describes two events sharing entities and overlapping spans (R68).
+type CoOccurrence struct {
+	EventID        string   `json:"event_id"`
+	SharedEntities []string `json:"shared_entities"`
+	ContainsOther  bool     `json:"contains_other"`
+	ContainedBy    bool     `json:"contained_by"`
+}
+
+// CoOccurrences computes all events sharing at least one entity and overlapping
+// time span with eventID (R68; pure function, no stored meta-edges).
+func CoOccurrences(snap *Snapshot, eventID string) []CoOccurrence {
+	if snap == nil {
+		return nil
+	}
+	base, ok := snap.Events[eventID]
+	if !ok {
+		return nil
+	}
+	baseEnts, baseSpan, _ := effectiveEventGeometry(snap, base)
+	if len(baseEnts) == 0 {
+		return nil
+	}
+	var out []CoOccurrence
+	for id, ev := range snap.Events {
+		if id == eventID {
+			continue
+		}
+		ents, span, _ := effectiveEventGeometry(snap, ev)
+		shared := intersection(baseEnts, ents)
+		if len(shared) == 0 || !spansOverlap(baseSpan, span) {
+			continue
+		}
+		out = append(out, CoOccurrence{
+			EventID:        id,
+			SharedEntities: shared,
+			ContainsOther:  spanContains(baseSpan, span),
+			ContainedBy:    spanContains(span, baseSpan),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i].SharedEntities) != len(out[j].SharedEntities) {
+			return len(out[i].SharedEntities) > len(out[j].SharedEntities)
+		}
+		return out[i].EventID < out[j].EventID
+	})
+	return out
+}
+
+// CosineSimilarity computes cosine similarity in [-1, 1] between two equal-length
+// non-zero vectors. Returns 0 when lengths differ or either vector has zero norm.
+func CosineSimilarity(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, normA, normB float64
+	for i := range a {
+		dot += a[i] * b[i]
+		normA += a[i] * a[i]
+		normB += b[i] * b[i]
+	}
+	if normA == 0 || normB == 0 {
+		return 0
+	}
+	sim := dot / (math.Sqrt(normA) * math.Sqrt(normB))
+	if math.IsNaN(sim) || math.IsInf(sim, 0) {
+		return 0
+	}
+	return sim
+}
+
+// VirtualEdge is a computed vector-similarity edge (R69).
+type VirtualEdge struct {
+	TargetKind string  `json:"target_kind"` // "event" or "source"
+	TargetID   string  `json:"target_id"`
+	Similarity float64 `json:"similarity"`
+}
+
+// VirtualVectorEdges returns events and sources whose embedding vectors have
+// cosine similarity >= minSimilarity with queryVector (R69).
+func VirtualVectorEdges(snap *Snapshot, queryVector []float64, minSimilarity float64, limit int) []VirtualEdge {
+	if snap == nil || len(queryVector) == 0 {
+		return nil
+	}
+	var out []VirtualEdge
+	for id, ev := range snap.Events {
+		_, _, vec := effectiveEventGeometry(snap, ev)
+		if len(vec) != len(queryVector) {
+			continue
+		}
+		if sim := CosineSimilarity(queryVector, vec); sim >= minSimilarity {
+			out = append(out, VirtualEdge{TargetKind: "event", TargetID: id, Similarity: sim})
+		}
+	}
+	for id, src := range snap.Sources {
+		if len(src.Vector) != len(queryVector) {
+			continue
+		}
+		if sim := CosineSimilarity(queryVector, src.Vector); sim >= minSimilarity {
+			out = append(out, VirtualEdge{TargetKind: "source", TargetID: id, Similarity: sim})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Similarity != out[j].Similarity {
+			return out[i].Similarity > out[j].Similarity
+		}
+		if out[i].TargetKind != out[j].TargetKind {
+			return out[i].TargetKind < out[j].TargetKind
+		}
+		return out[i].TargetID < out[j].TargetID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// NeighborhoodQuery specifies the local region for unified neighborhood retrieval
+// (R51 capture local-region compression + R65 Texture overlap/prediction lookup).
+type NeighborhoodQuery struct {
+	Entities       []string
+	TopicTags      []string
+	Vector         []float64
+	MinSimilarity  float64
+	Window         *TimeSpan
+	ExcludeEventID string
+	Limit          int
+}
+
+// NeighborhoodItem is one ranked event in a Neighborhood result.
+type NeighborhoodItem struct {
+	Event            Event          `json:"event"`
+	SharedEntities   []string       `json:"shared_entities,omitempty"`
+	SharedTopics     []string       `json:"shared_topics,omitempty"`
+	VectorSimilarity float64        `json:"vector_similarity,omitempty"`
+	RankScore        float64        `json:"rank_score"`
+	Check            *ForecastCheck `json:"check,omitempty"`
+}
+
+// Neighborhood returns ranked events sharing entities, topic tags, or virtual
+// vector similarity with query (R51, R65, R69).
+func Neighborhood(snap *Snapshot, query NeighborhoodQuery) []NeighborhoodItem {
+	if snap == nil {
+		return nil
+	}
+	qEnts := normalizeIDs(query.Entities)
+	qTags := normalizeIDs(query.TopicTags)
+	var out []NeighborhoodItem
+
+	for id, ev := range snap.Events {
+		if id == query.ExcludeEventID {
+			continue
+		}
+		ents, span, vec := effectiveEventGeometry(snap, ev)
+		if query.Window != nil && !spansOverlap(*query.Window, span) {
+			continue
+		}
+		sharedEnts := intersection(qEnts, ents)
+		sharedTags := intersection(qTags, ev.Envelope.TopicTags)
+		var sim float64
+		if len(query.Vector) > 0 && len(vec) == len(query.Vector) {
+			sim = CosineSimilarity(query.Vector, vec)
+		}
+		matchedByVec := len(query.Vector) > 0 && sim >= query.MinSimilarity && sim > 0
+		if len(sharedEnts) == 0 && len(sharedTags) == 0 && !matchedByVec {
+			continue
+		}
+		rank := float64(len(sharedEnts))*2.0 + float64(len(sharedTags))*0.5
+		if sim > 0 {
+			rank += sim
+		}
+		item := NeighborhoodItem{
+			Event:            ev,
+			SharedEntities:   sharedEnts,
+			SharedTopics:     sharedTags,
+			VectorSimilarity: sim,
+			RankScore:        rank,
+		}
+		if ev.Envelope.Stroke == StrokeForecast || ev.Envelope.Stroke == StrokeLesson {
+			if chk, err := CheckForecast(snap, id); err == nil {
+				item.Check = &chk
+			}
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RankScore != out[j].RankScore {
+			return out[i].RankScore > out[j].RankScore
+		}
+		return out[i].Event.Envelope.ID < out[j].Event.Envelope.ID
+	})
+	if query.Limit > 0 && len(out) > query.Limit {
+		out = out[:query.Limit]
+	}
+	return out
+}
+
+// OutletCorroboration is the Law L9 underlying external-outlet audit for an event.
+type OutletCorroboration struct {
+	EventID       string   `json:"event_id"`
+	Outlets       []string `json:"outlets,omitempty"`
+	VisitedEvents []string `json:"visited_events,omitempty"`
+}
+
+// Corroborated reports whether the event rests on at least minOutlets distinct
+// independent original external publishers (Law L9: default CorroborationMinOutlets = 2).
+func (o OutletCorroboration) Corroborated(minOutlets int) bool {
+	if minOutlets <= 0 {
+		minOutlets = CorroborationMinOutlets
+	}
+	return len(o.Outlets) >= minOutlets
+}
+
+// UnderlyingOutlets walks backs and cites recursively (with cycle protection)
+// from eventID to collect every distinct independent external OriginPublisher.
+// Sources with non-empty SourceDeskID are internal Choir artifacts and do NOT
+// self-count as external outlets; cited Choir stories count strictly as their
+// underlying external outlets (Law L9, ratified 2026-12-16).
+func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
+	res := OutletCorroboration{EventID: eventID}
+	if snap == nil || eventID == "" {
+		return res
+	}
+	if _, ok := snap.Events[eventID]; !ok {
+		return res
+	}
+
+	// Pre-index backings and outgoing citations for O(V+E) traversal.
+	backingsByEvent := make(map[string][]string)
+	for srcID, b := range snap.Backings {
+		backingsByEvent[b.EventID] = append(backingsByEvent[b.EventID], srcID)
+	}
+	citesByFrom := make(map[string][]string)
+	for _, c := range snap.Citations {
+		citesByFrom[c.FromEventID] = append(citesByFrom[c.FromEventID], c.ToEventID)
+	}
+
+	visited := make(map[string]bool)
+	outlets := make(map[string]struct{})
+	queue := []string{eventID}
+
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+
+		for _, srcID := range backingsByEvent[cur] {
+			src, ok := snap.Sources[srcID]
+			if !ok {
+				continue
+			}
+			// Internal Choir desk source never counts as an independent external outlet.
+			if strings.TrimSpace(src.SourceDeskID) != "" {
+				continue
+			}
+			pub := strings.ToLower(strings.TrimSpace(src.OriginPublisher))
+			if pub != "" {
+				outlets[pub] = struct{}{}
+			}
+		}
+
+		nexts := citesByFrom[cur]
+		sort.Strings(nexts)
+		for _, nxt := range nexts {
+			if !visited[nxt] {
+				if _, exists := snap.Events[nxt]; exists {
+					queue = append(queue, nxt)
+				}
+			}
+		}
+	}
+
+	res.VisitedEvents = make([]string, 0, len(visited))
+	for id := range visited {
+		res.VisitedEvents = append(res.VisitedEvents, id)
+	}
+	sort.Strings(res.VisitedEvents)
+
+	if len(outlets) > 0 {
+		res.Outlets = make([]string, 0, len(outlets))
+		for pub := range outlets {
+			res.Outlets = append(res.Outlets, pub)
+		}
+		sort.Strings(res.Outlets)
+	}
+	return res
+}
+
+// ActiveLesson is one active, unretracted world-modeling lesson applicable to a
+// desk (either authored for the desk or handed down from an ancestor desk, R28),
+// annotated with its own forecast evaluation (R55).
+type ActiveLesson struct {
+	Event     Event         `json:"event"`
+	Inherited bool          `json:"inherited"`
+	FromDesk  string        `json:"from_desk"`
+	Check     ForecastCheck `json:"check"`
+}
+
+// WorldModelLessons returns every active, unretracted world-modeling lesson for
+// deskEntityID plus lessons handed down from ancestor desks via
+// Entity.ParentEntityID (cycle-guarded, R28). Lessons are about world modeling,
+// separate from SourceTrust (ratified 2026-12-16).
+func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
+	if snap == nil || strings.TrimSpace(deskEntityID) == "" {
+		return nil
+	}
+	deskEntityID = strings.TrimSpace(deskEntityID)
+
+	// Walk desk lineage (self -> parent -> grandparent ...), cycle-guarded.
+	lineage := map[string]bool{deskEntityID: true}
+	cur := deskEntityID
+	for {
+		ent, ok := snap.Entities[cur]
+		if !ok || strings.TrimSpace(ent.ParentEntityID) == "" {
+			break
+		}
+		parent := strings.TrimSpace(ent.ParentEntityID)
+		if lineage[parent] {
+			break
+		}
+		lineage[parent] = true
+		cur = parent
+	}
+
+	// Collect all retracted lesson IDs.
+	retracted := make(map[string]bool)
+	for _, ev := range snap.Events {
+		if ev.Envelope.Stroke == StrokeLesson && ev.Payload != nil && ev.Payload.Lesson != nil {
+			if r := strings.TrimSpace(ev.Payload.Lesson.RetractsLessonID); r != "" {
+				retracted[r] = true
+			}
+		}
+	}
+
+	var out []ActiveLesson
+	for _, ev := range snap.Events {
+		if ev.Envelope.Stroke != StrokeLesson || ev.Payload == nil || ev.Payload.Lesson == nil {
+			continue
+		}
+		if retracted[ev.Envelope.ID] {
+			continue
+		}
+		scopeDesk := strings.TrimSpace(ev.Payload.Lesson.ScopeDeskID)
+		if scopeDesk == "" {
+			scopeDesk = ev.Envelope.AuthorEntityID
+		}
+		if !lineage[scopeDesk] {
+			continue
+		}
+		chk, _ := CheckForecast(snap, ev.Envelope.ID)
+		out = append(out, ActiveLesson{
+			Event:     ev,
+			Inherited: scopeDesk != deskEntityID,
+			FromDesk:  scopeDesk,
+			Check:     chk,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Event.Envelope.ID < out[j].Event.Envelope.ID
+	})
+	return out
+}

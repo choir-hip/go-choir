@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 review:
   reviewer: owner (2026-12-16 direct instruction to make docs archive cleanup a concurrent campaign mission run by a Hydrogen subagent)
   frozen_ref: b15709c382b0d8571fbf4385d5dadaa61c0cb8a3
@@ -88,9 +88,9 @@ owner_rulings:
     decision: campaign streamlining bridged via changelog
     said: '"ok, restarted computer. lets get both missions in the campaign ... maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
 now:
-  status: working
-  slice: 'DC0, DC1 (623/624 legacy files pruned; 1 non-ASCII em-dash file deferred to ride K9 WM1 code push so this push stays deploy_needed=false), and DC2 (16 superseded docs archived) landed on origin/main'
-  source_ref: origin/main 3d6ddaf0f
+  status: complete
+  slice: 'Complete: all 624 legacy docs/archive/ files pruned (623 in 5e8e68439 + final non-ASCII em-dash file alongside K9 WM1) and 16 superseded docs archived with zero dangling references'
+  source_ref: origin/main 5e8e68439
   deploy_identity: not_applicable (docs-only; deploy_needed=false)
   candidate:
     id: none
@@ -107,10 +107,11 @@ now:
     edge: missing_oracle
     delta_o: Check `AGENTS.md`, `CLAUDE.md`, `scripts/`, `.github/`, and Go tests for hardcoded doc paths before deleting or moving any file.
     scope_if_supported: Repository documentation hygiene and gate cleanliness; does not affect runtime behavior.
-    status: active
+    status: settled
     evidence_refs:
       - docs/changes/2026-12-16-docs-archive-pruned-and-superseded-docs-archived.md
       - docs/archive/README.md
+      - docs/calibration/claims/20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.md
   decision:
     what: Land 623/624 legacy deletions + 16 archived superseded docs now as docs_only=true / deploy_needed=false; delete the final non-ASCII em-dash file alongside K9 WM1 so no docs push triggers a host/VM deploy.
     kind: operational
