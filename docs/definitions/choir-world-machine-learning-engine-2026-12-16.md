@@ -91,24 +91,24 @@ stations:
     class: red
     review: two seats
     depends_on: [WM0]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 123227c4c (CI 49761113670, deploy 49764371407)
+    status: proved
   - id: WM2
     name: REPL four-stroke bundling and explicit code concept
     scope: Bundle the four strokes into ordinary REPL actions (read/retrieve/search, delegation, report/reply, Texture write, child spawn with parent lessons, wake-end lesson, reliance trust), elevate four-stroke learning as an explicit code concept alongside protocol compatibility, and remove generic direct graph writes.
     class: red
     review: two seats
     depends_on: [WM1]
-    carrier: none yet
-    status: pending
+    carrier: gemini-4-neon WM2 orchestrator worktree
+    status: working
   - id: WM3
     name: Choir software (lane-CI) beat and Methods desk live loop
     scope: 'Wire the Choir software beat (keyed on operational handles: gates, manifests, jobs, tests, hosts) and the read-bounded Methods desk onto WM1/WM2, measuring live Brier skill and feedback-view effectiveness on lane/* CI runs to course-correct before Phase 2.'
     class: orange
     review: one seat
     depends_on: [WM1, WM2]
-    carrier: none yet
-    status: pending
+    carrier: gemini-4-neon WM3a orchestrator worktree (gateway + laneci + replay proof)
+    status: working
   - id: WM4
     name: Capture desk local-region compression and Texture scoring
     scope: Wire capture desk to load local-region committed nowcasts/forecasts/claims/entities, self-score its reads, and write structured neighborhood collisions (confirms/adds/repeats/contradicts); wire Texture desks to score capture compression against raw text while keeping raw reads > 0.
@@ -173,9 +173,9 @@ owner_rulings:
     said: 'idea supervision ui is texture... no need to worry about that as a separate thing. and i want to go aggressive with a hybrid of option a and option b. we should build everything, but do so in a way that lets us gain feedback and course correct as we build. ... so we should stick to the learning engine for now. its the real core, the part that needs to be derisked. ... this should be a throughline mission, and the active mission in the campaign.'
 now:
   status: working
-  slice: WM1 (Phase 1 unified hypergraph and four-stroke storage primitive)
-  source_ref: origin/main e5c142356
-  deploy_identity: staging on 6b4f4b2a986bea6629e269a8963d1c0f91eba0f4
+  slice: WM2 (REPL four-stroke bundling & store seams) + WM3a (GitHub Actions gateway, laneci handles, replay proof) in parallel
+  source_ref: origin/main f2f8a36e4
+  deploy_identity: staging on 123227c4c01cd59f748c79ee2102211857d9bb04 (verified HTTP 200 via https://choir.news/health at 2026-12-16T09:39:34Z)
   candidate:
     id: none
     state: none
@@ -201,11 +201,11 @@ now:
     evidence_ref: docs/design/world-machine-spec-2026-12-10.md
     owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
   belief:
-    believed_state: 'WM0 is proved: TLC2 exhaustively verified strict per-source L4, grace-buffered L3 settlement, R92 supersession (sup_ok: 12.79M states / 2.64M distinct, 0 errors), L7 chain bound (boot_chain_ok: 6.16M states, 0 errors), and full crash/planned-boot bootstrap (boot_full_ok: 96.73M states / 19.79M distinct, 0 errors), catching all 5 seeded defects and reaching all 4 non-vacuity probes. The 4 local Dec 9 SPINE.v3 lanes are documented superseded. Ready for WM1.'
-    main_uncertainty: 'How cleanly WM1''s append-once hypergraph tables integrate with existing internal/objectgraph, internal/store, and internal/platform Postgres/SQLite boundaries without breaking existing readers or replay determinism.'
-    next_observation: 'Code audit of internal/objectgraph, internal/types/commitment.go, internal/store/world_event.go, and internal/platform graph tables to design WM1''s exact failure list, tests, and schema.'
-  blocker_or_risk: 'none; WM0 formal proof is green and unblocks WM1.'
-  next_action: 'Audit existing objectgraph/commitment/store/platform packages, write WM1 failure list and tests first, and implement the unified hypergraph and four-stroke storage primitive in its own lane.'
+    believed_state: 'WM0 (3d6ddaf0f) and WM1 (123227c4c, CI 49761113670, staging deploy 49764371407, verified live on https://choir.news/health at 2026-12-16T09:39:34Z, Seat 1 Hydrogen + Seat 2 Sonnet 5.5 both CLEAR) are proved and deployed. Two gemini-4-neon orchestrators are now running in parallel on WM2 (store.WorldMachine + FilteredSnapshotStore + agentcore/wm_bundle.go + retiring Put/Retract/SaveEvidence + deskprotocol 21.0.0) and WM3a (gateway github_actions + worldmachine/laneci + scripts/prove-wm3-lane-ci).'
+    main_uncertainty: 'Dual-write recovery boundary between ledger commits and WM event derivation in WM2, plus deskprotocol 21.0.0 major bump impact on existing desk tests.'
+    next_observation: 'Completion of WM2 and WM3a orchestrator branches, followed by two-seat red review on WM2, security review on WM3a gateway, lane CI, and staging deploy.'
+  blocker_or_risk: 'none; WM1 is deployed on staging and unblocks WM2 and WM3.'
+  next_action: 'Review, CI, and land WM2 and WM3a, then wire WM3b (lane-ci + methods app desks and GET /api/worldmachine/replay) so live 7-day lane-CI Brier measurement starts immediately.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -220,12 +220,21 @@ receipts:
     disposition: all eight open design questions ratified and reconciled in-repo
   - id: WM0
     boundary: define
-    identity: lane k9-wm0-tla-proof (FourStroke.tla + verification evidence)
+    identity: origin/main 3d6ddaf0f (FourStroke.tla + verification evidence)
     proof_refs:
       - docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla
       - docs/evidence/four-stroke-tla-verification-2026-12-10.md
-    rollback_ref: revert WM0 commit
+    rollback_ref: revert 3d6ddaf0f
     disposition: proved — sup_ok (12.79M states), boot_chain_ok (6.16M states), boot_full_ok (96.73M states) PASS; 5/5 seeded defects caught; 4/4 reachability probes hit; 4 Dec 9 SPINE.v3 lanes audited and marked superseded
+  - id: WM1
+    boundary: deploy
+    identity: origin/main 123227c4c01cd59f748c79ee2102211857d9bb04
+    proof_refs:
+      - internal/worldmachine/worldmachine_test.go
+      - internal/objectgraph/wm_backend.go
+      - docs/changes/2026-12-16-k9-wm1-unified-hypergraph-four-stroke-primitive.md
+    rollback_ref: revert 123227c4c
+    disposition: proved — lane CI 49761113670 (30/30 green), Seat 1 Hydrogen + Seat 2 Sonnet 5.5 both CLEAR, main deploy 49764371407 green (Node B + Node A), live https://choir.news/health confirmed 123227c4c at 2026-12-16T09:39:34Z
 ---
 
 # The world machine: unified four-stroke learning engine (K9)
