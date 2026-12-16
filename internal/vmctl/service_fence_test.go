@@ -85,6 +85,8 @@ func routeRequest(r sc.SiteRoute, vmID string) (path, body string) {
 		body = fmt.Sprintf(`{"vm_id":%s,"move_epoch":9}`, jid)
 	case "stop_for_restart":
 		body = fmt.Sprintf(`{"vm_id":%s,"boot_epoch":1}`, jid)
+	case "reap_superseded":
+		body = fmt.Sprintf(`{"vm_id":%s,"placement_site":"node-b","placement_epoch":2,"target_verified":true}`, jid)
 	}
 	return
 }
@@ -113,8 +115,8 @@ func TestFenceRouteTableIsTheRegisteredSet(t *testing.T) {
 			t.Errorf("route table row %s is not registered", p)
 		}
 	}
-	if len(sc.SiteRoutes) != 20 {
-		t.Fatalf("the table has %d rows, the contract has 20", len(sc.SiteRoutes))
+	if len(sc.SiteRoutes) != 21 {
+		t.Fatalf("the table has %d rows, the contract has 21", len(sc.SiteRoutes))
 	}
 	// Each row: its own operation and a principal of its kind passes the
 	// fence (it is not wrong_kind for the fence's reasons) and reaches the route.

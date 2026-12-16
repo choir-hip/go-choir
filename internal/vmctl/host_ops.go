@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 )
@@ -116,6 +117,21 @@ type HostConfig struct {
 	ServiceCeiling func() *sc.ServiceCeilingFile
 	FreeDisk       func(path string) (uint64, error)
 	FreeMemMiB     func() (int, error)
+	// JailChrootBase and JailExecName identify Firecracker's jail directory
+	// (<JailChrootBase>/<JailExecName>/<vmID>) so the superseded-image reaper
+	// can clean orphaned hardlinks alongside superseded images. When empty,
+	// JailChrootBase defaults to <StateDir>/.jail and JailExecName to "firecracker".
+	JailChrootBase string
+	JailExecName   string
+	// OwnershipInactive returns "" when local home ownership state confirms the
+	// VM is inactive (no active/booting/degraded state and no open BootClaim),
+	// or a non-empty refusal reason otherwise. nil is a no-op (for site hosts).
+	OwnershipInactive func(vmID string) string
+	// HasMountUnder reports whether path or any descendant is an active mount
+	// point. nil defaults to reading /proc/mounts on Linux.
+	HasMountUnder func(path string) (bool, error)
+	// Now overrides time.Now for age-floor checks in tests; nil uses time.Now.
+	Now func() time.Time
 }
 
 type vmGate struct {
@@ -263,6 +279,16 @@ func (g *vmGate) unlockExcl() {
 	g.excl = false
 	g.cond.Broadcast()
 	g.mu.Unlock()
+}
+
+func (g *vmGate) tryLockExcl() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.excl || g.starts > 0 {
+		return false
+	}
+	g.excl = true
+	return true
 }
 
 // BeginOrdinaryStart is what the registry's spawnClaimed enters before it boots,

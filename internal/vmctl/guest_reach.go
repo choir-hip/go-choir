@@ -156,6 +156,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/vmctl/capture-data-image", attributedLifecycle(h.HandleCaptureDataImage))
 	s.HandleFunc("/internal/vmctl/idle-check", h.HandleIdleCheck)
 	s.HandleFunc("/internal/vmctl/reclaim", attributedLifecycle(h.HandleReclaim))
+	s.HandleFunc("/internal/vmctl/reap-superseded", attributedLifecycle(h.HandleReapSuperseded))
 	s.HandleFunc("/internal/vmctl/touch", h.HandleTouch)
 	s.HandleFunc("/internal/vmctl/hold", h.HandleHold)
 	s.HandleFunc("/internal/vmctl/unhold", h.HandleUnhold)

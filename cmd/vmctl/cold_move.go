@@ -71,6 +71,21 @@ func setUpColdMove(h *vmctl.Handler, registry *vmctl.OwnershipRegistry, store *p
 	watcher := &vmctl.SiteWatcher{Mover: mover, Held: vmctl.RegistryHeld(registry)}
 	h.SetSiteWatcher(watcher) // /health counts the computers it cannot settle; an alert unit reads it
 	go watcher.Run(context.Background())
+
+	// Periodic fail-closed superseded cold-move image & jail hardlink reaper
+	// across home (node-b) and active enrolled sites (node-a, ...).
+	reaper := &vmctl.SupersededReaper{
+		HostController: hc,
+		HomeID:         siteID,
+		Placements:     store,
+		Ownerships:     registry,
+		Receipts:       mover.Receipts,
+		Mover:          mover,
+		Endpoints:      mover.Endpoints,
+		MinAge:         vmctl.SupersededReapMinAgeFromEnv(os.Getenv),
+	}
+	h.SetSupersededReaper(reaper)
+	go reaper.Run(context.Background())
 }
 
 // instructionKeyPath is where home's instruction key is: the environment's

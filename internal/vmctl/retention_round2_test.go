@@ -38,12 +38,18 @@ func TestRetentionSourcesUseNoLinuxOnlyStatFields(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(body), "//go:build linux") {
+		src := string(body)
+		if strings.Contains(src, "//go:build linux") {
 			continue
 		}
-		for _, field := range []string{".Ctim.", ".Ctimespec", ".Atim.", ".Mtim."} {
-			if strings.Contains(string(body), field) {
+		for _, field := range []string{".Ctim.", ".Atim.", ".Mtim."} {
+			if strings.Contains(src, field) {
 				t.Errorf("%s reads syscall.Stat_t%s outside a linux-only file; it does not build on darwin", file, field)
+			}
+		}
+		if !strings.HasSuffix(file, "_darwin.go") && !strings.Contains(src, "//go:build darwin") {
+			if strings.Contains(src, ".Ctimespec") {
+				t.Errorf("%s reads syscall.Stat_t.Ctimespec outside a darwin/bsd-only file; it does not build on linux", file)
 			}
 		}
 	}
