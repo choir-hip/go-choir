@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,8 +28,9 @@ import (
 // docs/archive/definitions/choir-autopaper-w1-content-in-the-graph-2026-10-11.md):
 // the paper's computer writes them here, into Store B, and any bound
 // computer reads a world capture by id or by hash; a capture labelled
-// owner-private is read by the by-id read only by the host and by guests of
-// its owner. The body-by-hash read is not restricted.
+// owner-private is read (both by-id and by-hash via /captures/bodies/<sha>)
+// only by the host and by guests of its owner. Unreferenced body hashes fail
+// closed (404) for bound guests.
 // Bodies live on host disk by sha256, never in Dolt rows (the 104 G lesson).
 const (
 	maxCaptureItemsPerRequest = 100
@@ -264,13 +266,19 @@ func (h *ObjectGraphHandler) HandleCaptures(w http.ResponseWriter, r *http.Reque
 }
 
 // HandleCaptureBody handles GET /internal/platform/captures/bodies/<sha256>
-// for any bound guest or internal caller: captures are shared content.
+// for any bound guest or internal caller. A host-internal caller (with no
+// X-Choir-Bound-Owner) may read any stored body. A bound guest may read a body
+// ONLY when at least one live choir.web_capture referencing that hash is either
+// non-owner-private (world capture) or owned by the caller's own owner (K9 WM8
+// cross-owner private capture body isolation, fail closed: unauthorized and
+// missing hashes both return 404).
 func (h *ObjectGraphHandler) HandleCaptureBody(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
 		return
 	}
-	if err := h.requireInternalOrBoundGuest(r, "", "", true); err != nil {
+	caller, err := h.admitCaptureRead(r)
+	if err != nil {
 		writeJSON(w, http.StatusForbidden, apiError{Error: err.Error()})
 		return
 	}
@@ -278,8 +286,27 @@ func (h *ObjectGraphHandler) HandleCaptureBody(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "capture store unavailable"})
 		return
 	}
-	hash := strings.Trim(strings.TrimPrefix(r.URL.Path, "/internal/platform/captures/bodies/"), "/")
-	body, err := h.captureBodies.Body(strings.TrimPrefix(hash, "sha256:"))
+	hash := strings.ToLower(strings.TrimPrefix(strings.Trim(strings.TrimPrefix(r.URL.Path, "/internal/platform/captures/bodies/"), "/"), "sha256:"))
+	if len(hash) != 64 {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !caller.host {
+		allowed, err := h.captureBodyReadableBy(r.Context(), "sha256:"+hash, caller)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
+			return
+		}
+		if !allowed {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	body, err := h.captureBodies.Body(hash)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.NotFound(w, r)
@@ -290,6 +317,68 @@ func (h *ObjectGraphHandler) HandleCaptureBody(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.Copy(w, strings.NewReader(string(body)))
+}
+
+func captureMetadataIsOwnerPrivate(meta []byte) bool {
+	return types.LabelsFromMetadata(meta).OwnerPrivate() ||
+		strings.Contains(string(meta), types.LabelOwnerPrivatePrefix)
+}
+
+// captureBodyReadableBy reports whether a non-host caller is authorized to read
+// capture body blobRef ("sha256:<64-hex>"). Fails closed: returns true only if
+// at least one live choir.web_capture object referencing blobRef is either not
+// owner-private or owned by caller.owner.
+func (h *ObjectGraphHandler) captureBodyReadableBy(ctx context.Context, blobRef string, caller captureReadCaller) (bool, error) {
+	if caller.host {
+		return true, nil
+	}
+	if h == nil || h.service == nil {
+		return false, nil
+	}
+	if og, ok := h.store.(*ObjectGraphStore); ok && og != nil && og.store != nil && og.store.db != nil {
+		return og.captureBodyReadableBy(ctx, blobRef, caller)
+	}
+	checkObj := func(obj objectgraph.Object) bool {
+		if obj.Tombstone {
+			return false
+		}
+		meta, err := objectgraph.WebCaptureMetadataFromObject(obj)
+		if err != nil {
+			return false
+		}
+		if meta.ContentBlobID != blobRef && meta.ExtractedTextBlobID != blobRef && meta.BlocksBlobID != blobRef {
+			return false
+		}
+		return !captureMetadataIsOwnerPrivate(obj.Metadata) || caller.mayReadPrivateOf(obj.OwnerID)
+	}
+	if scanner, ok := h.store.(interface {
+		ForEachLiveObject(kind objectgraph.ObjectKind, fn func(objectgraph.Object) bool)
+	}); ok {
+		allowed := false
+		scanner.ForEachLiveObject(objectgraph.WebCaptureObjectKind, func(obj objectgraph.Object) bool {
+			if checkObj(obj) {
+				allowed = true
+				return false
+			}
+			return true
+		})
+		return allowed, nil
+	}
+	liveOnly := false
+	objs, err := h.service.ListObjects(ctx, objectgraph.ListFilter{
+		Kind:      objectgraph.WebCaptureObjectKind,
+		Tombstone: &liveOnly,
+		Limit:     1 << 20,
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, obj := range objs {
+		if checkObj(obj) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // HandleCaptureRead handles GET /internal/platform/captures/<capture id>
@@ -333,8 +422,7 @@ func (h *ObjectGraphHandler) HandleCaptureRead(w http.ResponseWriter, r *http.Re
 	// is the union of the parsed labels and the substring the corpus list and
 	// text routes use (vecCaptureEligibleSQL), so a label the parser drops
 	// still keeps the capture from another owner.
-	private := types.LabelsFromMetadata(obj.Metadata).OwnerPrivate() ||
-		strings.Contains(string(obj.Metadata), types.LabelOwnerPrivatePrefix)
+	private := captureMetadataIsOwnerPrivate(obj.Metadata)
 	if private && !caller.mayReadPrivateOf(obj.OwnerID) {
 		writeJSON(w, http.StatusNotFound, apiError{Error: "capture not found"})
 		return

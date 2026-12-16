@@ -676,6 +676,47 @@ func (o *ObjectGraphStore) metadataPredicate(ctx context.Context, kind, jsonPath
 	return `canonical_id IN (` + placeholders + `) AND object_kind = ? AND ` + jsonEq, args, "lookup_key", false, nil
 }
 
+// captureBodyReadableBy checks whether any live choir.web_capture row in
+// og_objects referencing blobRef (content, extracted text, or blocks) is either
+// non-owner-private or owned by caller.owner. Fail closed on zero matches.
+// Uses the immutable partial expression indexes on og_objects and guards the
+// jsonb cast with pg_input_is_valid so malformed metadata rows never cause
+// PostgreSQL 22P02 / HTTP 500 errors.
+func (o *ObjectGraphStore) captureBodyReadableBy(ctx context.Context, blobRef string, caller captureReadCaller) (bool, error) {
+	if o == nil || o.store == nil || o.store.db == nil {
+		return false, fmt.Errorf("platform objectgraph: nil store")
+	}
+	rows, err := o.store.corpus().QueryContext(ctx,
+		`SELECT owner_id, metadata FROM og_objects
+		 WHERE object_kind = 'choir.web_capture' AND tombstone = FALSE
+		   AND (
+		     substring(metadata FROM '"content_blob_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})"') = ? OR
+		     substring(metadata FROM '"extracted_text_blob_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})"') = ? OR
+		     substring(metadata FROM '"blocks_blob_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})"') = ?
+		   )
+		   AND CASE WHEN pg_input_is_valid(metadata, 'jsonb') THEN (
+		     ((metadata::jsonb) #>> '{content_blob_id}') = ? OR
+		     ((metadata::jsonb) #>> '{extracted_text_blob_id}') = ? OR
+		     ((metadata::jsonb) #>> '{blocks_blob_id}') = ?
+		   ) ELSE FALSE END`,
+		blobRef, blobRef, blobRef, blobRef, blobRef, blobRef)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ownerID string
+		var meta []byte
+		if err := rows.Scan(&ownerID, &meta); err != nil {
+			return false, err
+		}
+		if !captureMetadataIsOwnerPrivate(meta) || caller.mayReadPrivateOf(ownerID) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // GetObjectByMetadata finds a single object by kind + a metadata JSON path
 // equality check. Reads the path with the jsonb #>> operator over the byte-exact text.
 // Example: GetObjectByMetadata(ctx, "choir.public_route", "$.route_path", "/pub/texture/foo")

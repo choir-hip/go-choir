@@ -237,6 +237,15 @@ type Handler struct {
 	// that the proxy authenticated the owner for one act. nil: no receipts
 	// are minted (corpusd's CHOIR_OWNER_ACT_MODE decides what follows).
 	ownerActSigner *owneract.Signer
+	// ownerActPublishVerifier optionally pins the verifier used to check
+	// explicit owneract.ActTexturePublish receipts on HandleGuestTexturePublication
+	// (defaults to h.ownerActSigner.PublicKey() when ownerActSigner is set).
+	ownerActPublishVerifier *owneract.Verifier
+	ownerActNow             func() time.Time
+	guestPublishNoncesMu    sync.Mutex
+	guestPublishNonces      map[string]time.Time
+	guestAnonSubmitDaysMu   sync.Mutex
+	guestAnonSubmitDays     map[string]time.Time
 	// routeCacheTTL bounds the short-lived computer-route memo
 	// (resolveComputerRoute + ensureComputerVersionRoute). vmctl remains the
 	// route of record; the cache only avoids paying two resolve RPCs on every
@@ -1129,6 +1138,12 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case path == "/api/platform/texture/publications":
 		h.HandleTexturePublication(w, r)
+		return
+	case path == "/api/platform/owner-acts/texture-publish":
+		h.HandleMintTexturePublishOwnerAct(w, r)
+		return
+	case path == "/api/platform/owner-acts/anon-aggregate-submit":
+		h.HandleMintAnonAggregateSubmitOwnerAct(w, r)
 		return
 	case path == "/api/platform/texture/opinions":
 		h.HandleOpinionPublication(w, r)

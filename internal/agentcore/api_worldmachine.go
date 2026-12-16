@@ -612,3 +612,93 @@ func (h *APIHandler) HandleWorldMachineTree(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
 }
+
+type wmAnonConsentPostRequest struct {
+	MinK   int    `json:"min_k,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// HandleWorldMachineAnonAggregateConsent serves
+// GET/POST/DELETE /api/worldmachine/anon-aggregate-consent (K9 Station WM8).
+// Owner-authenticated via authenticateUser, bound to rt.TextureComputerID(),
+// Cache-Control: no-store, and blocked from desk product_api by the
+// /api/worldmachine/ prefix rule.
+//   - GET returns the current tape-folded consent state (default opted_in: false).
+//   - POST records an explicit opt-in owner act on the tape (min_k >= 5).
+//   - DELETE records an explicit opt-out owner act on the tape.
+func (h *APIHandler) HandleWorldMachineAnonAggregateConsent(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ownerID, err := authenticateUser(r)
+	if err != nil {
+		writeAPIJSON(w, http.StatusUnauthorized, apiError{Error: "authentication required"})
+		return
+	}
+	rt := h.rt
+	if rt == nil || rt.store == nil {
+		writeAPIJSON(w, http.StatusServiceUnavailable, apiError{Error: "store unavailable"})
+		return
+	}
+	computerID := rt.TextureComputerID()
+
+	switch r.Method {
+	case http.MethodGet:
+		state, err := rt.AnonAggregateConsent(r.Context(), ownerID, computerID)
+		if err != nil {
+			log.Printf("runtime api: worldmachine anon-aggregate-consent get: %v", err)
+			writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read anonymous aggregate consent"})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, state)
+
+	case http.MethodPost:
+		var req wmAnonConsentPostRequest
+		if r.Body != nil {
+			body, readErr := io.ReadAll(io.LimitReader(r.Body, wmAnonConsentMaxBodyBytes+1))
+			if readErr != nil {
+				writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "failed to read request body"})
+				return
+			}
+			if len(body) > wmAnonConsentMaxBodyBytes {
+				writeAPIJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "request body too large"})
+				return
+			}
+			if len(strings.TrimSpace(string(body))) > 0 {
+				if err := decodeStrict(body, &req); err != nil {
+					writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid JSON body"})
+					return
+				}
+			}
+		}
+		if req.MinK != 0 && req.MinK < worldmachine.MinAnonAggregateK {
+			writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "min_k must be at least 5"})
+			return
+		}
+		state, err := rt.SetAnonAggregateConsent(r.Context(), ownerID, computerID, true, req.MinK, req.Reason)
+		if err != nil {
+			if errors.Is(err, worldmachine.ErrInvalidInput) {
+				writeAPIJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+				return
+			}
+			log.Printf("runtime api: worldmachine anon-aggregate-consent opt-in: %v", err)
+			writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record opt-in consent"})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, state)
+
+	case http.MethodDelete:
+		reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+		if reason == "" {
+			reason = "opted out by owner"
+		}
+		state, err := rt.SetAnonAggregateConsent(r.Context(), ownerID, computerID, false, worldmachine.DefaultAnonAggregateMinK, reason)
+		if err != nil {
+			log.Printf("runtime api: worldmachine anon-aggregate-consent opt-out: %v", err)
+			writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record opt-out consent"})
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, state)
+
+	default:
+		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+	}
+}

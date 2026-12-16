@@ -228,6 +228,9 @@ func DefaultRegistry() *Registry {
 		// change of the front list's ranked order and inputs, written by corpusd,
 		// where the render has no computer.
 		{Kind: "choir.page_render_record", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "types.DecisionRecord"},
+		// K9 Station WM8: k-anonymous, zero-PII daily calibration aggregate
+		// bucket totals folded by corpusd (owner_id="corpusd", computer_id="").
+		{Kind: "choir.wm_anon_aggregate", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.AnonAggregateBucketTotals"},
 		{Kind: "choir.public_route", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd},
 		{Kind: "choir.artifact_manifest", Store: StoreTypeDolt, IdentityMode: IdentityContentHash, Owner: OwnerCorpusd},
 		{Kind: "choir.artifact_blob", Store: StoreTypeDolt, IdentityMode: IdentityContentHash, Owner: OwnerCorpusd},

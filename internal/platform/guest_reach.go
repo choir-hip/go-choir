@@ -80,6 +80,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(types.StoryRelationsPath, h.HandleStoryRelations)
 	s.HandleFunc(types.StoryEntitiesPath, h.HandleStoryEntities)
 	s.HandleFunc(types.StoryEntityCandidatesPath, h.HandleStoryEntityCandidates)
+	s.HandleFunc(types.WorldMachineAnonAggregatesPath, h.HandleWorldMachineAnonAggregates)
 	s.HandleFunc(entityGrowthInternalPath, h.HandleInternalEntityGrowth)
 	s.HandleFunc(EntityPageInternalPrefix, h.HandleInternalEntityPage)
 	s.HandleFunc("/internal/platform/publications/resolve", h.HandleInternalResolvePublication)

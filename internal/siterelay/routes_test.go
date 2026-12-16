@@ -54,6 +54,7 @@ func TestEveryListedRouteIsRelayedWithItsMethods(t *testing.T) {
 		{8086, "POST", "/internal/platform/search-leads"},
 		{8086, "POST", "/internal/platform/search-leads/by-capture"},
 		{8086, "POST", "/internal/platform/search-leads/tried"},
+		{8082, "POST", "/internal/platform/worldmachine/anon-aggregates"},
 		{8084, "POST", "/provider/v1/inference"},
 		{8084, "POST", "/provider/v1/judgments"},
 		{8084, "POST", "/provider/v1/search"},
@@ -125,6 +126,9 @@ func TestEveryKindTheTableLeavesOutIsRefusedAtTheDoor(t *testing.T) {
 		{"proxy owner publish route", 8082, "POST", "/api/platform/texture/publications"},
 		{"proxy verdicts", 8082, "POST", "/internal/platform/support-verdicts"},
 		{"search leads with GET", 8086, "GET", "/internal/platform/search-leads"},
+		{"anon-aggregates with GET at proxy", 8082, "GET", "/internal/platform/worldmachine/anon-aggregates"},
+		{"anon-aggregates direct at corpusd", 8086, "POST", "/internal/platform/worldmachine/anon-aggregates"},
+		{"anon-aggregates with GET at corpusd", 8086, "GET", "/internal/platform/worldmachine/anon-aggregates"},
 		{"proxy anything else", 8082, "GET", "/api/anything"},
 		{"maild send", 8087, "POST", "/api/email/drafts"},
 		{"maild message mutate", 8087, "DELETE", "/api/email/messages/msg-1"},
@@ -231,16 +235,19 @@ func TestAGuestCannotRemoveOrReplaceTheRelayedPair(t *testing.T) {
 	}
 }
 
-// The proxy's publication route is relayed (station P2): home reads the
-// computer's document through the signed forward. Only that route, only POST;
-// every route still closed answers the one ordinary refusal.
+// The proxy's publication route and opt-in anonymous aggregate route are
+// relayed (station P2 + K9 WM8 rev2): only those two routes, only POST; every
+// other route stays closed with the one ordinary refusal.
 func TestThePublicationRouteIsRelayedAndNothingElseAtTheProxy(t *testing.T) {
 	if !Allowed(8082, "POST", "/internal/platform/texture/publications") {
 		t.Fatal("the publication route is not relayed")
 	}
+	if !Allowed(8082, "POST", "/internal/platform/worldmachine/anon-aggregates") {
+		t.Fatal("the anon-aggregates route is not relayed at proxy")
+	}
 	for _, rt := range RelayedRoutes()[8082] {
-		if rt != "POST /internal/platform/texture/publications" {
-			t.Fatalf("the proxy relays %q besides the publication route", rt)
+		if rt != "POST /internal/platform/texture/publications" && rt != "POST /internal/platform/worldmachine/anon-aggregates" {
+			t.Fatalf("the proxy relays unexpected route %q", rt)
 		}
 	}
 	for _, c := range []struct {

@@ -9,16 +9,218 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/owneract"
 	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
 // maxGuestCaptureRequestBytes matches corpusd's capture request bound.
 const maxGuestCaptureRequestBytes = 64 << 20
+
+// maxGuestAnonAggregateBytes caps anonymous aggregate submissions (K9 WM8).
+const maxGuestAnonAggregateBytes = 16 << 10
+
+// isPlatformPublishComputer reports whether computerID is a platform-tier
+// computer (embedded computertiers roster). Fails closed (returns false) if
+// the tier file cannot be read — never inverts platform.IsPlatformComputer and
+// never keys privacy on warmness classes (K9 Station WM8).
+func isPlatformPublishComputer(computerID string) bool {
+	id := strings.TrimSpace(computerID)
+	if id == "" {
+		return false
+	}
+	tiers, err := platformRoster()
+	if err != nil {
+		return false
+	}
+	return tiers.PlatformComputer(id)
+}
+
+func (h *Handler) guestPublishVerifier() (*owneract.Verifier, error) {
+	if h == nil {
+		return nil, fmt.Errorf("personal computer publish requires an explicit owner publish act")
+	}
+	if h.ownerActPublishVerifier != nil {
+		return h.ownerActPublishVerifier, nil
+	}
+	if h.ownerActSigner != nil {
+		return owneract.NewVerifier(h.ownerActSigner.PublicKey())
+	}
+	return nil, fmt.Errorf("personal computer publish requires an explicit owner publish act")
+}
+
+func (h *Handler) ownerActClock() time.Time {
+	if h != nil && h.ownerActNow != nil {
+		return h.ownerActNow().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// consumeOwnerActReceipt records receipt ID, nonce, and digest as spent so a
+// signed owner-act receipt cannot be replayed.
+func (h *Handler) consumeOwnerActReceipt(verified owneract.Verified, now time.Time) error {
+	h.guestPublishNoncesMu.Lock()
+	defer h.guestPublishNoncesMu.Unlock()
+	if h.guestPublishNonces == nil {
+		h.guestPublishNonces = make(map[string]time.Time)
+	}
+	for k, exp := range h.guestPublishNonces {
+		if !now.Before(exp) {
+			delete(h.guestPublishNonces, k)
+		}
+	}
+	keys := []string{"id:" + verified.ReceiptID, "nonce:" + verified.Nonce, "digest:" + verified.Digest}
+	for _, k := range keys {
+		if _, seen := h.guestPublishNonces[k]; seen {
+			return fmt.Errorf("owner act receipt was already used")
+		}
+	}
+	for _, k := range keys {
+		h.guestPublishNonces[k] = verified.NotAfter
+	}
+	return nil
+}
+
+// verifyGuestPublishOwnerAct enforces the K9 WM8 explicit-publish-only content
+// boundary for non-platform (personal) computers on HandleGuestTexturePublication.
+// It fails closed unless the request carries a valid, non-expired, single-use
+// owneract.ActTexturePublish receipt binding the exact (owner_id, computer_id,
+// doc_id, revision_id).
+func (h *Handler) verifyGuestPublishOwnerAct(r *http.Request, ownership *vmctl.GuestOwnership, docID, revisionID string) error {
+	if ownership == nil {
+		return fmt.Errorf("personal computer publish requires an explicit owner publish act")
+	}
+	verifier, err := h.guestPublishVerifier()
+	if err != nil || verifier == nil {
+		return fmt.Errorf("personal computer publish requires an explicit owner publish act")
+	}
+	receipt, err := owneract.Decode(r.Header.Get(owneract.Header))
+	if err != nil {
+		return fmt.Errorf("personal computer publish requires an explicit owner publish act: %w", err)
+	}
+	now := h.ownerActClock()
+	computerID := strings.TrimSpace(ownership.ComputerID)
+	ownerID := strings.TrimSpace(ownership.UserID)
+	verified, err := verifier.Verify(receipt, computerID, owneract.ActTexturePublish, now)
+	if err != nil {
+		return fmt.Errorf("personal computer publish owner act refused: %w", err)
+	}
+	if strings.TrimSpace(verified.OwnerUserID) == "" || strings.TrimSpace(verified.OwnerUserID) != ownerID {
+		return fmt.Errorf("personal computer publish owner act does not bind this owner")
+	}
+	if strings.TrimSpace(verified.SubjectString("doc_id")) != strings.TrimSpace(docID) ||
+		strings.TrimSpace(verified.SubjectString("revision_id")) != strings.TrimSpace(revisionID) {
+		return fmt.Errorf("personal computer publish owner act does not bind this document and revision")
+	}
+	if err := h.consumeOwnerActReceipt(verified, now); err != nil {
+		return fmt.Errorf("personal computer publish %w", err)
+	}
+	return nil
+}
+
+// verifyGuestAnonAggregateOwnerAct enforces host-authoritative opt-in for
+// non-platform (personal) computers on HandleGuestAnonAggregate (K9 WM8 rev2):
+// fails closed unless the request carries a valid, non-expired, single-use
+// owneract.ActAnonAggregateSubmit receipt binding the exact (owner_id,
+// computer_id, day_bucket). The proxy NEVER trusts guest self-attestation.
+func (h *Handler) verifyGuestAnonAggregateOwnerAct(r *http.Request, ownership *vmctl.GuestOwnership, dayBucket string) error {
+	if ownership == nil {
+		return fmt.Errorf("personal computer anonymous aggregate requires a host-signed owner opt-in receipt")
+	}
+	verifier, err := h.guestPublishVerifier()
+	if err != nil || verifier == nil {
+		return fmt.Errorf("personal computer anonymous aggregate requires a host-signed owner opt-in receipt")
+	}
+	receipt, err := owneract.Decode(r.Header.Get(owneract.Header))
+	if err != nil {
+		return fmt.Errorf("personal computer anonymous aggregate requires a host-signed owner opt-in receipt: %w", err)
+	}
+	now := h.ownerActClock()
+	computerID := strings.TrimSpace(ownership.ComputerID)
+	ownerID := strings.TrimSpace(ownership.UserID)
+	verified, err := verifier.Verify(receipt, computerID, owneract.ActAnonAggregateSubmit, now)
+	if err != nil {
+		return fmt.Errorf("personal computer anonymous aggregate owner act refused: %w", err)
+	}
+	if strings.TrimSpace(verified.OwnerUserID) == "" || strings.TrimSpace(verified.OwnerUserID) != ownerID {
+		return fmt.Errorf("personal computer anonymous aggregate owner act does not bind this owner")
+	}
+	if strings.TrimSpace(verified.SubjectString("day_bucket")) != strings.TrimSpace(dayBucket) {
+		return fmt.Errorf("personal computer anonymous aggregate owner act does not bind this day_bucket")
+	}
+	if err := h.consumeOwnerActReceipt(verified, now); err != nil {
+		return fmt.Errorf("personal computer anonymous aggregate %w", err)
+	}
+	return nil
+}
+
+// claimGuestAnonAggregateDaySlot enforces at-most-1 anonymous aggregate
+// submission per (computer_id, day_bucket) at proxy ingress before identity is
+// stripped (K9 WM8 rev2). Returns a release function so transient upstream
+// failures do not permanently consume the slot.
+func (h *Handler) claimGuestAnonAggregateDaySlot(computerID, dayBucket string, now time.Time) (func(), error) {
+	computerID = strings.TrimSpace(computerID)
+	dayBucket = strings.TrimSpace(dayBucket)
+	if computerID == "" || dayBucket == "" {
+		return func() {}, fmt.Errorf("anonymous aggregate requires bound computer and day_bucket")
+	}
+	key := computerID + "\x00" + dayBucket
+	cutoff := now.UTC().AddDate(0, 0, -(worldmachine.MaxAnonAggregatePastDays + 2))
+
+	h.guestAnonSubmitDaysMu.Lock()
+	defer h.guestAnonSubmitDaysMu.Unlock()
+	if h.guestAnonSubmitDays == nil {
+		h.guestAnonSubmitDays = make(map[string]time.Time)
+	}
+	for k, ts := range h.guestAnonSubmitDays {
+		if ts.Before(cutoff) {
+			delete(h.guestAnonSubmitDays, k)
+		}
+	}
+	if _, exists := h.guestAnonSubmitDays[key]; exists {
+		return func() {}, fmt.Errorf("anonymous aggregate already submitted for this computer and day_bucket")
+	}
+	h.guestAnonSubmitDays[key] = now.UTC()
+	return func() {
+		h.guestAnonSubmitDaysMu.Lock()
+		delete(h.guestAnonSubmitDays, key)
+		h.guestAnonSubmitDaysMu.Unlock()
+	}, nil
+}
+
+// validateGuestAnonAggregateBody strictly decodes and validates one
+// worldmachine.AnonAggregateReport at now (K9 Station WM8 rev2): rejects
+// unknown fields, trailing JSON tokens, invalid enums, timestamps finer than
+// a day or outside [nowUTC-7d, nowUTC+1d], off-grid covert-channel floats,
+// MinK < 5, sub-k buckets, or buckets exceeding MaxAnonAggregateBucketCount.
+func validateGuestAnonAggregateBody(body []byte, now time.Time) (worldmachine.AnonAggregateReport, error) {
+	if len(body) == 0 {
+		return worldmachine.AnonAggregateReport{}, fmt.Errorf("empty aggregate report")
+	}
+	if len(body) > maxGuestAnonAggregateBytes {
+		return worldmachine.AnonAggregateReport{}, fmt.Errorf("aggregate report exceeds %d bytes", maxGuestAnonAggregateBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	var report worldmachine.AnonAggregateReport
+	if err := dec.Decode(&report); err != nil {
+		return worldmachine.AnonAggregateReport{}, fmt.Errorf("invalid aggregate report JSON: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return worldmachine.AnonAggregateReport{}, fmt.Errorf("invalid aggregate report JSON: trailing data")
+	}
+	if err := worldmachine.ValidateAnonAggregateReportAt(report, now); err != nil {
+		return worldmachine.AnonAggregateReport{}, err
+	}
+	return report, nil
+}
 
 func trustedInternalProxyTransport(r *http.Request) bool {
 	return trustedInternalProxyTransportFor(r, testing.Testing())

@@ -89,7 +89,35 @@ const (
 	// id is PlatformComputerID; its subject binds the release, the forced
 	// target and the reason's digest (platform.PlatformYankSubject).
 	ActPlatformYank = "platform.package.yank"
+	// ActTexturePublish is an explicit owner authorization to publish one exact
+	// (owner_id, computer_id, doc_id, revision_id) from a personal computer to
+	// the shared Autopaper graph (K9 Station WM8 personal computer privacy
+	// boundary).
+	ActTexturePublish = "texture.publish"
+	// ActAnonAggregateSubmit is an explicit, host-signed owner authorization to
+	// submit one k-anonymous world-machine aggregate report for one exact
+	// (owner_id, computer_id, day_bucket) from a personal computer (K9 Station
+	// WM8 rev2: host-authoritative opt-in; the proxy never trusts guest VM
+	// self-attestation).
+	ActAnonAggregateSubmit = "worldmachine.anon_aggregate.submit"
 )
+
+// TexturePublishSubject builds the signed owner-act subject binding one exact
+// document and revision for ActTexturePublish.
+func TexturePublishSubject(docID, revisionID string) map[string]any {
+	return map[string]any{
+		"doc_id":      strings.TrimSpace(docID),
+		"revision_id": strings.TrimSpace(revisionID),
+	}
+}
+
+// AnonAggregateSubmitSubject builds the signed owner-act subject binding one
+// exact UTC calendar day bucket (YYYY-MM-DD) for ActAnonAggregateSubmit.
+func AnonAggregateSubmitSubject(dayBucket string) map[string]any {
+	return map[string]any{
+		"day_bucket": strings.TrimSpace(dayBucket),
+	}
+}
 
 // PlatformComputerID fills the computer id of a receipt for a platform act,
 // which is no computer's act. Real computer ids are computer-<32 hex>, so a

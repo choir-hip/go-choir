@@ -1371,14 +1371,18 @@ func (h *APIHandler) learningNotebook(ctx context.Context, ownerID string, led a
 		}
 	}
 	counts := countsOf(claims)
+	var headText string
+	var archived bool
 	if h.notebook != nil {
 		st, err := h.notebook.NotebookRead(ctx, ownerID, notebookCaller)
 		switch {
 		case err != nil:
 			out["error"] = "the notebook could not be read: " + err.Error()
 		case err == nil && st.Archived:
+			archived = true
 			out["archived"], out["summary"] = true, "your notebook is archived: Autoradio reads and writes nothing until you restore it"
 		case err == nil && st.Found:
+			headText = st.Head.Text
 			doc := notebook.Parse(st.Head.Text)
 			var lines []map[string]any
 			for _, sl := range doc.AllLines() {
@@ -1445,6 +1449,7 @@ func (h *APIHandler) learningNotebook(ctx context.Context, ownerID string, led a
 		}
 	}
 	out["struck"], out["patches"], out["steering"], out["inputs"], out["retired"] = nonNilRows(struck), nonNilRows(patches), nonNilRows(notes), nonNilRows(inputs), nonNilRows(retired)
+	out["readable_text"] = RenderPersonalizationNotebookText(headText, archived, retired, struck, notes)
 	return out
 }
 

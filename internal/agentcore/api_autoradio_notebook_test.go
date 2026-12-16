@@ -49,9 +49,10 @@ type fakeNotebook struct {
 	n       int
 	// staleN makes the next NotebookApply calls answer stale (a lost race); cut
 	// and readErr make a read report a too-long chain or fail.
-	staleN  int
-	cut     bool
-	readErr error
+	staleN   int
+	cut      bool
+	archived bool
+	readErr  error
 }
 
 func (f *fakeNotebook) head() notebook.Revision { return f.chain[0] }
@@ -61,6 +62,9 @@ func (f *fakeNotebook) NotebookRead(_ context.Context, _, _ string) (notebook.St
 	defer f.mu.Unlock()
 	if f.readErr != nil {
 		return notebook.State{}, f.readErr
+	}
+	if f.archived {
+		return notebook.State{Archived: true}, nil
 	}
 	if !f.found {
 		return notebook.State{}, nil

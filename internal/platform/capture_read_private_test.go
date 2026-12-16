@@ -210,3 +210,278 @@ func TestCaptureReadPrivateOwnerPredicateEdges(t *testing.T) {
 		t.Fatalf("(b) empty owner, another owner's guest = %d, want 404", code)
 	}
 }
+
+// K9 Station WM8: cross-owner private capture body isolation.
+// GET /internal/platform/captures/bodies/<sha> MUST refuse (404, indistinguishable
+// from missing) any bound guest of another owner for ALL blob hashes belonging
+// exclusively to an owner-private capture (raw content, extracted text, blocks),
+// both direct tap-bound and relayed through the proxy via X-Choir-Bound-Owner,
+// as well as any orphan hash on disk not referenced by a live capture.
+func TestCaptureBodyRefusesOwnerPrivateBlobsCrossOwner(t *testing.T) {
+	mem := objectgraph.NewMemoryStore()
+	svc := objectgraph.NewService(objectgraph.Config{Memory: mem, Durable: mem})
+	defer svc.Close()
+	h := NewObjectGraphHandler(svc, mem)
+	if err := h.ConfigureGuestBinding(fakeGuestLookup{
+		"10.200.1.2": {Found: true, UserID: "owner-alice", ComputerID: "computer-alice-1"},
+		"10.200.1.3": {Found: true, UserID: "owner-alice", ComputerID: "computer-alice-2"},
+		"10.200.9.9": {Found: true, UserID: "owner-bob", ComputerID: "computer-bob-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.ConfigureCaptureBodies(t.TempDir())
+
+	write := func(url, bodyText string) (string, objectgraph.WebCaptureMetadata) {
+		t.Helper()
+		items := []sourcegraph.CaptureItem{{Item: sources.Item{
+			ID: url, SourceID: "rss:example", SourceType: sources.SourceTypeRSS,
+			Title: "Title " + url, Body: bodyText, URL: url,
+			FetchedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
+		}}}
+		raw, _ := json.Marshal(CaptureWriteRequest{OwnerID: "owner-alice", ComputerID: "computer-alice-1", Items: items})
+		req := httptest.NewRequest(http.MethodPost, "/internal/platform/captures", bytes.NewReader(raw))
+		req.RemoteAddr = "10.200.1.2:40000"
+		rec := httptest.NewRecorder()
+		h.HandleCaptures(rec, req)
+		var wrote CaptureWriteResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &wrote); rec.Code != http.StatusOK || err != nil || wrote.New != 1 {
+			t.Fatalf("write = %d %s", rec.Code, rec.Body)
+		}
+		obj, err := svc.GetObject(t.Context(), wrote.Captured[0].CaptureID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta, err := objectgraph.WebCaptureMetadataFromObject(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obj.CanonicalID, meta
+	}
+
+	_, publicMeta := write("https://example.com/public-world", "Public world news body text.")
+	privateID, privateMeta := write("https://example.com/private-diary", "TOP-SECRET-ALICE-DIARY-CANARY-99421")
+	privObj, err := svc.GetObject(t.Context(), privateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privObj.Metadata = types.StampMetadataLabels(privObj.Metadata, types.NewLabelSet(types.OwnerPrivateLabel("capture")))
+	if err := mem.PutObject(t.Context(), privObj); err != nil {
+		t.Fatal(err)
+	}
+	// Orphan blob written directly on disk with no referencing capture object.
+	orphanRef, err := h.captureBodies.PutBody([]byte("ORPHAN-UNREFERENCED-BODY"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readBody := func(blobRef, from string, mutate func(*http.Request)) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/bodies/"+blobRef, nil)
+		req.RemoteAddr = from + ":40000"
+		if mutate != nil {
+			mutate(req)
+		}
+		rec := httptest.NewRecorder()
+		h.HandleCaptureBody(rec, req)
+		return rec
+	}
+	internal := func(r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Header.Set("X-Internal-Caller", "true")
+	}
+	viaProxy := func(owner string) func(*http.Request) {
+		return func(r *http.Request) {
+			internal(r)
+			r.Header.Set(guestident.HeaderBoundOwner, owner)
+		}
+	}
+
+	privateRefs := []string{privateMeta.ContentBlobID, privateMeta.ExtractedTextBlobID, privateMeta.BlocksBlobID}
+	for _, ref := range privateRefs {
+		if ref == "" {
+			continue
+		}
+		// Cross-owner direct guest MUST get 404.
+		if rec := readBody(ref, "10.200.9.9", nil); rec.Code != http.StatusNotFound {
+			t.Fatalf("cross-owner direct guest read private body %s: status=%d body=%q", ref, rec.Code, rec.Body)
+		}
+		// Cross-owner proxy-relayed guest MUST get 404.
+		if rec := readBody(ref, "", viaProxy("owner-bob")); rec.Code != http.StatusNotFound {
+			t.Fatalf("cross-owner proxy guest read private body %s: status=%d body=%q", ref, rec.Code, rec.Body)
+		}
+		// Empty bound owner via proxy MUST fail closed (404).
+		if rec := readBody(ref, "", viaProxy("")); rec.Code != http.StatusNotFound {
+			t.Fatalf("empty bound owner read private body %s: status=%d", ref, rec.Code)
+		}
+		// Owner's own computers (same + second computer) and via proxy MUST succeed (200).
+		for name, rec := range map[string]*httptest.ResponseRecorder{
+			"own computer":   readBody(ref, "10.200.1.2", nil),
+			"second machine": readBody(ref, "10.200.1.3", nil),
+			"via proxy":      readBody(ref, "", viaProxy("owner-alice")),
+			"host internal":  readBody(ref, "", internal),
+		} {
+			if rec.Code != http.StatusOK {
+				t.Fatalf("authorized %s read private body %s: status=%d body=%q", name, ref, rec.Code, rec.Body)
+			}
+		}
+	}
+
+	// Orphan body on disk is refused (404) to guests, readable only to host-internal.
+	if rec := readBody(orphanRef, "10.200.9.9", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("guest read orphan body: status=%d", rec.Code)
+	}
+	if rec := readBody(orphanRef, "", internal); rec.Code != http.StatusOK {
+		t.Fatalf("host-internal read orphan body: status=%d", rec.Code)
+	}
+
+	// Public world capture body remains readable cross-owner (200).
+	if rec := readBody(publicMeta.ContentBlobID, "10.200.9.9", nil); rec.Code != http.StatusOK {
+		t.Fatalf("cross-owner read public body: status=%d body=%q", rec.Code, rec.Body)
+	}
+	if rec := readBody(publicMeta.ContentBlobID, "", viaProxy("owner-bob")); rec.Code != http.StatusOK {
+		t.Fatalf("cross-owner proxy read public body: status=%d body=%q", rec.Code, rec.Body)
+	}
+}
+
+// K9 Station WM8 rev2: Real PostgreSQL (dbxtest) test exercising
+// ObjectGraphStore.captureBodyReadableBy, including malformed/empty metadata
+// rows in og_objects (proving zero PostgreSQL 22P02 / HTTP 500 errors),
+// verifying the 3 partial expression indexes exist in pg_indexes, and proving
+// strict cross-owner 404 isolation on owner-private capture bodies.
+func TestCaptureBodyPostgresGuardedIndexedIsolation(t *testing.T) {
+	store, _ := openTestPlatformStore(t)
+	ogStore := NewObjectGraphStore(store)
+	svc := objectgraph.NewService(objectgraph.Config{Durable: ogStore})
+	defer svc.Close()
+	h := NewObjectGraphHandler(svc, ogStore)
+	if err := h.ConfigureGuestBinding(fakeGuestLookup{
+		"10.200.1.2": {Found: true, UserID: "owner-alice", ComputerID: "computer-alice-1"},
+		"10.200.9.9": {Found: true, UserID: "owner-bob", ComputerID: "computer-bob-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.ConfigureCaptureBodies(t.TempDir())
+
+	// Verify the 3 partial expression indexes on og_objects exist in Postgres.
+	for _, idxName := range []string{
+		"idx_og_objects_capture_content_blob",
+		"idx_og_objects_capture_extracted_text_blob",
+		"idx_og_objects_capture_blocks_blob",
+	} {
+		var count int
+		if err := store.corpus().QueryRowContext(t.Context(),
+			`SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'og_objects' AND indexname = ?`,
+			idxName).Scan(&count); err != nil {
+			t.Fatalf("query pg_indexes for %s: %v", idxName, err)
+		}
+		if count != 1 {
+			t.Fatalf("expected partial expression index %s in pg_indexes, got count=%d", idxName, count)
+		}
+	}
+
+	write := func(url, bodyText string) (string, objectgraph.WebCaptureMetadata) {
+		t.Helper()
+		items := []sourcegraph.CaptureItem{{Item: sources.Item{
+			ID: url, SourceID: "rss:example", SourceType: sources.SourceTypeRSS,
+			Title: "Title " + url, Body: bodyText, URL: url,
+			FetchedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC),
+		}}}
+		raw, _ := json.Marshal(CaptureWriteRequest{OwnerID: "owner-alice", ComputerID: "computer-alice-1", Items: items})
+		req := httptest.NewRequest(http.MethodPost, "/internal/platform/captures", bytes.NewReader(raw))
+		req.RemoteAddr = "10.200.1.2:40000"
+		rec := httptest.NewRecorder()
+		h.HandleCaptures(rec, req)
+		var wrote CaptureWriteResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &wrote); rec.Code != http.StatusOK || err != nil || wrote.New != 1 {
+			t.Fatalf("write = %d %s", rec.Code, rec.Body)
+		}
+		obj, err := svc.GetObject(t.Context(), wrote.Captured[0].CaptureID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta, err := objectgraph.WebCaptureMetadataFromObject(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obj.CanonicalID, meta
+	}
+
+	_, publicMeta := write("https://example.com/pg-public", "PG public world capture body")
+	privateID, privateMeta := write("https://example.com/pg-private", "PG-PRIVATE-ALICE-CANARY-7731")
+	privObj, err := svc.GetObject(t.Context(), privateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privObj.Metadata = types.StampMetadataLabels(privObj.Metadata, types.NewLabelSet(types.OwnerPrivateLabel("capture")))
+	if err := ogStore.PutObject(t.Context(), privObj); err != nil {
+		t.Fatal(err)
+	}
+
+	// Insert malformed-JSON and empty-metadata choir.web_capture rows directly
+	// into og_objects (including one containing the target blobRef substring in
+	// broken JSON) to prove pg_input_is_valid prevents PostgreSQL 22P02 / HTTP 500!
+	now := time.Now().UTC()
+	for i, badMeta := range []string{
+		"{broken-json",
+		"",
+		`{"content_blob_id":"` + privateMeta.ContentBlobID + `", broken`,
+	} {
+		cid := "obj:choir.web_capture:owner-alice:malformed-" + string(rune('a'+i))
+		if _, err := store.corpus().ExecContext(t.Context(),
+			`INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+			 VALUES (?, 'choir.web_capture', 'owner-alice', 'computer-alice-1', '', 'sha256:0', NULL, '', 0, ?, ?, ?, FALSE, '')`,
+			cid, badMeta, now, now); err != nil {
+			t.Fatalf("insert malformed row %d: %v", i, err)
+		}
+	}
+
+	readBody := func(blobRef, from string, mutate func(*http.Request)) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/internal/platform/captures/bodies/"+blobRef, nil)
+		req.RemoteAddr = from + ":40000"
+		if mutate != nil {
+			mutate(req)
+		}
+		rec := httptest.NewRecorder()
+		h.HandleCaptureBody(rec, req)
+		return rec
+	}
+	internal := func(r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Header.Set("X-Internal-Caller", "true")
+	}
+	viaProxy := func(owner string) func(*http.Request) {
+		return func(r *http.Request) {
+			internal(r)
+			r.Header.Set(guestident.HeaderBoundOwner, owner)
+		}
+	}
+
+	for _, ref := range []string{privateMeta.ContentBlobID, privateMeta.ExtractedTextBlobID, privateMeta.BlocksBlobID} {
+		if ref == "" {
+			continue
+		}
+		// Cross-owner direct & proxy MUST return 404 (NEVER 500 and NEVER 200!).
+		if rec := readBody(ref, "10.200.9.9", nil); rec.Code != http.StatusNotFound {
+			t.Fatalf("pg cross-owner direct guest private body %s: status=%d body=%q, want 404", ref, rec.Code, rec.Body)
+		}
+		if rec := readBody(ref, "", viaProxy("owner-bob")); rec.Code != http.StatusNotFound {
+			t.Fatalf("pg cross-owner proxy guest private body %s: status=%d body=%q, want 404", ref, rec.Code, rec.Body)
+		}
+		// Owner's own guest, proxy, and host-internal MUST return 200.
+		if rec := readBody(ref, "10.200.1.2", nil); rec.Code != http.StatusOK {
+			t.Fatalf("pg own guest private body %s: status=%d body=%q, want 200", ref, rec.Code, rec.Body)
+		}
+		if rec := readBody(ref, "", viaProxy("owner-alice")); rec.Code != http.StatusOK {
+			t.Fatalf("pg own proxy private body %s: status=%d body=%q, want 200", ref, rec.Code, rec.Body)
+		}
+		if rec := readBody(ref, "", internal); rec.Code != http.StatusOK {
+			t.Fatalf("pg host-internal private body %s: status=%d body=%q, want 200", ref, rec.Code, rec.Body)
+		}
+	}
+
+	// Public capture body stays readable cross-owner (200) without 500 despite malformed rows.
+	if rec := readBody(publicMeta.ContentBlobID, "10.200.9.9", nil); rec.Code != http.StatusOK {
+		t.Fatalf("pg cross-owner public body: status=%d body=%q, want 200", rec.Code, rec.Body)
+	}
+}

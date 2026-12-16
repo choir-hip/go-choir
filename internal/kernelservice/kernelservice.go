@@ -122,7 +122,7 @@ var builtin = []Manifest{
 		"choir.event_projection", "choir.event_claim",
 		// The courier copy of the paper's op-ed verdict and the changelog
 		// notices corpusd derives at publish (autopaper contracts 2 and 3).
-		"choir.oped_verdict", "choir.changelog_notice", "choir.page_render_record",
+		"choir.oped_verdict", "choir.changelog_notice", "choir.page_render_record", "choir.wm_anon_aggregate",
 	}},
 	{Name: Store, OwnedKinds: []string{"choir.stream_seq_lease"}},
 	{Name: OwnerFiles, OwnedKinds: []string{"choir.file", "choir.file_path"}},

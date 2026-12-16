@@ -252,8 +252,11 @@ type pubEnv struct {
 }
 
 const (
-	pubOwner    = "owner-paper"
-	pubComputer = "computer-paper"
+	pubOwner = "owner-paper"
+	// Autopaper paper computer from internal/computertiers/computer-tiers.json:
+	// automatic guest publication is admitted only for platform-tier computers
+	// (K9 WM8 explicit-publish-only boundary).
+	pubComputer = "computer-1355b83bced1613eb048ee28d66688a8"
 	pubAddr     = "10.200.0.2"
 )
 
@@ -314,7 +317,7 @@ func newPubEnv(t *testing.T) *pubEnv {
 	e.h.cfg.CorpusdURL = e.corpus.URL
 	e.mu.Lock()
 	e.lookup["site-a/"+pubAddr] = vmctl.GuestOwnership{UserID: pubOwner, ComputerID: pubComputer, DesktopID: "primary", VMID: "vm-paper"}
-	e.lookup["10.200.1.2"] = vmctl.GuestOwnership{UserID: pubOwner, ComputerID: "computer-home", DesktopID: "primary", ComputerURL: e.local.srv.URL, VMID: "vm-home"}
+	e.lookup["10.200.1.2"] = vmctl.GuestOwnership{UserID: pubOwner, ComputerID: pubComputer, DesktopID: "primary", ComputerURL: e.local.srv.URL, VMID: "vm-home"}
 	e.mu.Unlock()
 	e.setRows(routerSites, row(pubComputer, "site-a", "placed", 3))
 	e.refresh()

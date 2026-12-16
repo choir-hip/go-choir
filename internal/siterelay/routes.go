@@ -55,12 +55,12 @@ func prefix(p, methods string) route { return route{path: p + "/", methods: meth
 
 // relayedRoutes maps a service port to the routes a relayed guest may reach.
 var relayedRoutes = map[int][]route{
-	// proxy: the publication route only. A computer's own story publish: the
-	// proxy binds the relayed pair to a computer placed on that site and reads
-	// the document and revision through the signed forward to that computer
-	// (internal/proxy/publish_relayed.go). Every other proxy route stays closed.
+	// proxy: the publication route and the opt-in anonymous aggregate submit
+	// route only. Both enforce host-authoritative owneract checks on the proxy
+	// (port 8082) before touching corpusd; every other proxy route stays closed.
 	8082: {
 		exact("/internal/platform/texture/publications", "POST"),
+		exact("/internal/platform/worldmachine/anon-aggregates", "POST"),
 	},
 	// vmctl
 	8083: {

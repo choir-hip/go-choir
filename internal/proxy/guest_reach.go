@@ -6,6 +6,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
 // HandlePlatformObjectGraph forwards object graph API requests from the
@@ -140,6 +142,10 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(types.StoryRelationsPath, h.HandlePlatformObjectGraph)
 	s.HandleFunc(types.StoryEntitiesPath, h.HandlePlatformObjectGraph)
 	s.HandleFunc(types.StoryEntityCandidatesPath, h.HandlePlatformObjectGraph)
+	// World-machine opt-in anonymous aggregate statistics (K9 Station WM8):
+	// fixed-schema 16 KiB route that validates strictly, checks opt-in on
+	// personal computers, and strips caller identity before forwarding to corpusd.
+	s.HandleFunc(types.WorldMachineAnonAggregatesPath, h.HandleGuestAnonAggregate)
 	s.HandleFunc("/assets/", h.HandleComputerSurface)
 	s.HandleFunc("/", h.HandleComputerSurface)
 }
@@ -180,9 +186,23 @@ func (h *Handler) HandleGuestTexturePublication(w http.ResponseWriter, r *http.R
 		return
 	}
 	req := publishTextureRequest{DocID: strings.TrimSpace(story.DocID), RevisionID: strings.TrimSpace(story.RevisionID)}
-	// A computer's own publish is an Autopaper story: publish_mode auto.
+	// K9 Station WM8 explicit-publish-only content boundary (fail closed):
+	// automatic guest publication is admitted ONLY for platform-tier computers
+	// (embedded computertiers roster, never warmness classes). A personal
+	// (non-platform) computer MUST carry a verified, single-use owner publish
+	// act (owneract.ActTexturePublish) binding the exact (owner_id,
+	// computer_id, doc_id, revision_id).
+	publishMode := platform.PublishModeAuto
+	if !isPlatformPublishComputer(ownership.ComputerID) {
+		if err := h.verifyGuestPublishOwnerAct(r, ownership, req.DocID, req.RevisionID); err != nil {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error()})
+			h.lifecycle.record("platform_publish.guest", "personal_publish_refused", time.Since(started))
+			return
+		}
+		publishMode = platform.PublishModeOwner
+	}
 	if !relayed {
-		h.publishTextureRevision(w, r, strings.TrimSpace(ownership.UserID), strings.TrimSpace(ownership.ComputerURL), req, platform.PublishModeAuto, started)
+		h.publishTextureRevision(w, r, strings.TrimSpace(ownership.UserID), strings.TrimSpace(ownership.ComputerURL), req, publishMode, started)
 		return
 	}
 	// The ids name one document and one revision in a path home builds; one
@@ -210,5 +230,115 @@ func (h *Handler) HandleGuestTexturePublication(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer release()
-	h.publishTextureRevisionVia(w, r, fetchR, strings.TrimSpace(ownership.UserID), route.URL, req, platform.PublishModeAuto, started)
+	h.publishTextureRevisionVia(w, r, fetchR, strings.TrimSpace(ownership.UserID), route.URL, req, publishMode, started)
+}
+
+// HandleGuestAnonAggregate serves POST types.WorldMachineAnonAggregatesPath
+// (K9 Station WM8 rev2): accepts one strictly validated, k-anonymous, zero-PII
+// calibration aggregate report (<= 16 KiB, DisallowUnknownFields, date window
+// [now-7d, now+1d], 0.01 grid, bounded counts). For non-platform (personal)
+// computers it enforces a host-signed, single-use owneract.ActAnonAggregateSubmit
+// receipt binding exact (owner_id, computer_id, day_bucket) — NEVER asking the
+// guest VM to attest its own opt-in — and enforces at-most-1 submission per
+// (computer_id, day_bucket) before stripping ALL caller identity and forwarding
+// to corpusd:8086 as trustedInternalCaller.
+func (h *Handler) HandleGuestAnonAggregate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		return
+	}
+	var ownership *vmctl.GuestOwnership
+	if trustedInternalProxyTransport(r) {
+		if r.Header.Get(hostauth.MarkerHeader) != "true" || !hostauth.AuthorizeAtMost(r, h.objectGraphInternalAuth()) {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: "internal caller credential required"})
+			return
+		}
+	} else {
+		var err error
+		ownership, err = h.boundProxyGuest(r)
+		if err != nil || strings.TrimSpace(ownership.UserID) == "" {
+			writeJSON(w, http.StatusForbidden, errorResponse{Error: "guest caller is not bound to a live computer"})
+			return
+		}
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxGuestAnonAggregateBytes+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "failed to read aggregate report"})
+		return
+	}
+	if len(body) > maxGuestAnonAggregateBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "aggregate report exceeds 16 KiB limit"})
+		return
+	}
+	now := h.ownerActClock()
+	report, err := validateGuestAnonAggregateBody(body, now)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+		return
+	}
+	releaseSlot := func() {}
+	if ownership != nil {
+		// Personal (non-platform) computers MUST carry a host-signed,
+		// single-use owneract.ActAnonAggregateSubmit receipt binding exact
+		// (owner_id, computer_id, day_bucket). Fail closed; never trust guest
+		// self-attestation.
+		if !isPlatformPublishComputer(ownership.ComputerID) {
+			if err := h.verifyGuestAnonAggregateOwnerAct(r, ownership, report.DayBucket); err != nil {
+				writeJSON(w, http.StatusForbidden, errorResponse{Error: err.Error()})
+				return
+			}
+		}
+		// Enforce at-most-1 submission per (computer_id, day_bucket) at proxy
+		// ingress before stripping identity so one computer cannot poison a
+		// day's aggregates with repeated submissions.
+		var slotErr error
+		releaseSlot, slotErr = h.claimGuestAnonAggregateDaySlot(ownership.ComputerID, report.DayBucket, now)
+		if slotErr != nil {
+			writeJSON(w, http.StatusConflict, errorResponse{Error: slotErr.Error()})
+			return
+		}
+	}
+	// Strip caller identity at ingress: re-marshal ONLY the validated
+	// fixed-schema report and forward as a host-internal call with NO
+	// X-Choir-Bound-Owner, NO owner_id, and NO computer_id.
+	cleanPayload, err := json.Marshal(report)
+	if err != nil {
+		releaseSlot()
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "failed to encode aggregate report"})
+		return
+	}
+	target, err := joinBasePath(h.cfg.CorpusdURL, types.WorldMachineAnonAggregatesPath)
+	if err != nil {
+		releaseSlot()
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build corpusd URL"})
+		return
+	}
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(cleanPayload))
+	if err != nil {
+		releaseSlot()
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build corpusd request"})
+		return
+	}
+	hostauth.MarkInternal(httpReq)
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := h.corpusd.Do(httpReq)
+	if err != nil {
+		releaseSlot()
+		log.Printf("proxy: corpusd anon-aggregates: %v", err)
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to reach corpusd"})
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		releaseSlot()
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(resp.StatusCode)
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		log.Printf("proxy: corpusd anon-aggregates copy: %v", err)
+	}
 }

@@ -103,6 +103,29 @@ func (m *MemoryStore) DeleteObject(_ context.Context, id string) error {
 	return nil
 }
 
+// ForEachLiveObject invokes fn for every non-tombstoned object of the given
+// kind (or all kinds when kind == "") without applying a list truncation cap.
+// Iteration stops early when fn returns false.
+func (m *MemoryStore) ForEachLiveObject(kind ObjectKind, fn func(Object) bool) {
+	m.mu.RLock()
+	objs := make([]Object, 0, len(m.objects))
+	for _, obj := range m.objects {
+		if obj.Tombstone {
+			continue
+		}
+		if kind != "" && obj.ObjectKind != kind {
+			continue
+		}
+		objs = append(objs, obj)
+	}
+	m.mu.RUnlock()
+	for _, obj := range objs {
+		if !fn(obj) {
+			return
+		}
+	}
+}
+
 // ReadObjectSnapshotFiltered implements FilteredSnapshotStore under a single
 // read lock so MemoryStore snapshots are atomic across multiple object kinds.
 func (m *MemoryStore) ReadObjectSnapshotFiltered(_ context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error) {

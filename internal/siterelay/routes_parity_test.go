@@ -129,8 +129,9 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "POST", "/internal/platform/story-entities"),
 	relayedCall(8086, "POST", "/internal/platform/story-entities/candidates"),
 	// proxy
-	// relayed since P1 and P2 (internal/proxy/publish_relayed.go)
+	// relayed since P1 and P2 (internal/proxy/publish_relayed.go) and WM8
 	relayedCall(8082, "POST", "/internal/platform/texture/publications"),
+	relayedCall(8082, "POST", "/internal/platform/worldmachine/anon-aggregates"),
 	// vmctl
 	relayedCall(8083, "POST", "/internal/vmctl/computers/capsule-reservations"),
 	relayedCall(8083, "GET", "/internal/vmctl/computer-version-routes/resolve"),

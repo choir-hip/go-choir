@@ -111,6 +111,15 @@ CREATE TABLE IF NOT EXISTS og_objects (
 );
 CREATE INDEX IF NOT EXISTS idx_og_objects_kind_owner ON og_objects(object_kind, owner_id);
 CREATE INDEX IF NOT EXISTS idx_og_objects_updated ON og_objects(updated_at);
+CREATE INDEX IF NOT EXISTS idx_og_objects_capture_content_blob
+	ON og_objects ((substring(metadata FROM '"content_blob_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})"')))
+	WHERE object_kind = 'choir.web_capture' AND tombstone = FALSE;
+CREATE INDEX IF NOT EXISTS idx_og_objects_capture_extracted_text_blob
+	ON og_objects ((substring(metadata FROM '"extracted_text_blob_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})"')))
+	WHERE object_kind = 'choir.web_capture' AND tombstone = FALSE;
+CREATE INDEX IF NOT EXISTS idx_og_objects_capture_blocks_blob
+	ON og_objects ((substring(metadata FROM '"blocks_blob_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})"')))
+	WHERE object_kind = 'choir.web_capture' AND tombstone = FALSE;
 
 CREATE TABLE IF NOT EXISTS og_edges (
 	edge_id    TEXT NOT NULL PRIMARY KEY,

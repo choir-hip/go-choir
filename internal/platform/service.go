@@ -64,6 +64,8 @@ type Service struct {
 	// takeMu serialises writes to takes (takes.go): the daily bound and a
 	// delete are read-then-write.
 	takeMu sync.Mutex
+	// anonAggMu serialises daily anonymous aggregate merges (wm_anon_aggregates.go).
+	anonAggMu sync.Mutex
 	// The notice sequence (publication_links.go): seeded from storage before
 	// the first one is issued or read.
 	seedMu        sync.Mutex

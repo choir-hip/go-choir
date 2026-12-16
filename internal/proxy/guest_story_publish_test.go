@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/computertiers"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -101,8 +102,14 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 	}))
 	defer autoputer.Close()
 
+	tiers, err := computertiers.Load()
+	if err != nil || len(tiers.PlatformComputerIDs()) == 0 {
+		t.Fatalf("load platform tiers: %v", err)
+	}
+	paperComputerID := tiers.PlatformComputerIDs()[0]
+
 	guests := map[string]vmctl.GuestOwnership{
-		"10.200.1.2": {Found: true, UserID: "paper-owner", ComputerID: "computer-paper", ComputerURL: autoputer.URL},
+		"10.200.1.2": {Found: true, UserID: "paper-owner", ComputerID: paperComputerID, ComputerURL: autoputer.URL},
 	}
 	vmctlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -163,39 +170,39 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 	}
 
 	verdict := []types.StoryVerdict{{Key: "sp-1", Verdict: types.SupportSupported, Judge: "management"}}
-	if rec := send(types.StoryVerdictsPath, "10.200.1.2", types.StoryVerdictsRequest{OwnerID: "reader-owner", ComputerID: "computer-paper", Verdicts: verdict}); rec.Code != http.StatusForbidden {
+	if rec := send(types.StoryVerdictsPath, "10.200.1.2", types.StoryVerdictsRequest{OwnerID: "reader-owner", ComputerID: paperComputerID, Verdicts: verdict}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest wrote another owner's verdicts: %d %s", rec.Code, rec.Body)
 	}
-	if rec := send(types.StoryVerdictsPath, "10.200.1.2", types.StoryVerdictsRequest{OwnerID: "paper-owner", ComputerID: "computer-paper", Verdicts: verdict}); rec.Code != http.StatusOK {
+	if rec := send(types.StoryVerdictsPath, "10.200.1.2", types.StoryVerdictsRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Verdicts: verdict}); rec.Code != http.StatusOK {
 		t.Fatalf("guest verdicts = %d %s", rec.Code, rec.Body)
 	}
 	// The judged pair relations of the related_story edge pass under the same
 	// bound-guest rule: another owner's are refused, the guest's own reach
 	// corpusd.
 	rel := []types.StoryRelation{{StoryA: "pub-0123456789abcdef0123456789abcdef", StoryB: "pub-fedcba9876543210fedcba9876543210", Relation: types.StoryRelationSameIncident}}
-	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "reader-owner", ComputerID: "computer-paper", Relations: rel}); rec.Code != http.StatusForbidden {
+	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "reader-owner", ComputerID: paperComputerID, Relations: rel}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest wrote another owner's relations: %d %s", rec.Code, rec.Body)
 	}
 	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "paper-owner", ComputerID: "computer-other", Relations: rel}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest wrote another computer's relations: %d %s", rec.Code, rec.Body)
 	}
-	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "paper-owner", ComputerID: "computer-paper", Relations: rel}); rec.Code != http.StatusOK {
+	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Relations: rel}); rec.Code != http.StatusOK {
 		t.Fatalf("guest relations = %d %s", rec.Code, rec.Body)
 	}
 	// Entity attachments take the same rule.
 	ents := []types.StoryEntity{{EntityID: types.MintedEntityID("Harbor Authority"), Name: "Harbor Authority", Type: types.EntityTypeOrganization, New: true, Role: types.EntityRoleCentral}}
-	if rec := send(types.StoryEntitiesPath, "10.200.1.2", types.StoryEntitiesRequest{OwnerID: "reader-owner", ComputerID: "computer-paper", Story: rel[0].StoryA, Entities: ents}); rec.Code != http.StatusForbidden {
+	if rec := send(types.StoryEntitiesPath, "10.200.1.2", types.StoryEntitiesRequest{OwnerID: "reader-owner", ComputerID: paperComputerID, Story: rel[0].StoryA, Entities: ents}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest wrote another owner's entities: %d %s", rec.Code, rec.Body)
 	}
 	if rec := send(types.StoryEntitiesPath, "10.200.1.2", types.StoryEntitiesRequest{OwnerID: "paper-owner", ComputerID: "computer-other", Story: rel[0].StoryA, Entities: ents}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest wrote another computer's entities: %d %s", rec.Code, rec.Body)
 	}
-	if rec := send(types.StoryEntitiesPath, "10.200.1.2", types.StoryEntitiesRequest{OwnerID: "paper-owner", ComputerID: "computer-paper", Story: rel[0].StoryA, Entities: ents}); rec.Code != http.StatusOK {
+	if rec := send(types.StoryEntitiesPath, "10.200.1.2", types.StoryEntitiesRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Story: rel[0].StoryA, Entities: ents}); rec.Code != http.StatusOK {
 		t.Fatalf("guest entities = %d %s", rec.Code, rec.Body)
 	}
 	// The entity candidates read (slice c0) takes the same rule: it reads the
 	// owner's lexicon, so only the bound guest's own owner and computer pass.
-	cand := types.EntityCandidatesRequest{OwnerID: "paper-owner", ComputerID: "computer-paper", Title: "Harbor", Text: "Later, Harbor Authority reopened."}
+	cand := types.EntityCandidatesRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Title: "Harbor", Text: "Later, Harbor Authority reopened."}
 	other := cand
 	other.OwnerID = "reader-owner"
 	if rec := send(types.StoryEntityCandidatesPath, "10.200.1.2", other); rec.Code != http.StatusForbidden {
