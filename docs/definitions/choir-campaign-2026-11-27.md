@@ -122,9 +122,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (primary active mission: world-machine learning engine, starting WM0) + K10 (concurrent mission: docs archive cleanup via Gemini 4 Hydrogen, starting DC0). Earlier stations K1, M4, K3, K4, K5, K6, K7, K8 passed into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md.'
-  source_ref: origin/main b15709c38
-  deploy_identity: 'staging on 6b4f4b2a986bea6629e269a8963d1c0f91eba0f4 (verified HTTP 200 on 2026-12-16)'
+  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4). Station S5b home service VMs & HTTP ingress also live at acea8f450.'
+  source_ref: origin/main acea8f450
+  deploy_identity: 'staging on acea8f450b108c90a1d50e1ff941242782257014 (verified HTTP 200 via https://choir.news/health at 2026-12-16T17:34:55Z)'
   candidate:
     id: none
     state: none
@@ -149,11 +149,11 @@ now:
     evidence_ref: docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md
     owner_ratification_ref: owner direction 2026-12-16
   belief:
-    believed_state: 'Doctrine and machine spec are ratified (691933046), K9 and K10 are both authored as executable v7 missions, eight older stations are bridged into the changelog, and staging runs 6b4f4b2a9 cleanly.'
-    main_uncertainty: 'For K9: whether updated FourStroke.tla checks supersession exhaustively within tractable bounds and whether Phase 1 beats the lane-CI base rate. For K10: which scripts or tests hardcode paths inside git-history-archive/ or retired top-level docs.'
-    next_observation: 'TLC verification output on K9 WM0 and Hydrogen DC0 inventory/citer audit for K10.'
-  blocker_or_risk: 'none; Mac restarted and both K9 and K10 are ready to run concurrently.'
-  next_action: 'Run K9 WM0 (update FourStroke.tla + TLC proof + SPINE.v3 lane retirement) and launch K10 (Gemini 4 Hydrogen delegate in isolated worktree for DC0 -> DC1 -> DC2) concurrently.'
+    believed_state: 'K10 is complete (624 legacy archive files pruned, 34 superseded/historical docs distilled and archived, docs/inbox.md retired). All 9 K9 world-machine stations (WM0-WM8) are landed on origin/main and deployed live on staging (WM8 099620c8b live at 2026-12-16T17:17:56Z; Station S5b home service VMs + HTTP ingress acea8f450 live at 2026-12-16T17:34:55Z).'
+    main_uncertainty: 'For K9: live 7-day lane-CI Brier skill once GITHUB_ACTIONS_TOKEN is provisioned on Node B and d@e staging acceptance drills complete.'
+    next_observation: 'Owner provisioning of GITHUB_ACTIONS_TOKEN on Node B + POST /api/worldmachine/ci-schedule, and d@e staging acceptance drills.'
+  blocker_or_risk: 'Live 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B; Node B disk headroom sits near 89-90%.'
+  next_action: 'Finish live cross-node Scripta Matrix Service VMs proof (Lane 2), provision GITHUB_ACTIONS_TOKEN on Node B for K9 7-day Brier proof, and run d@e staging acceptance drills.'
 receipts: []
 ---
 

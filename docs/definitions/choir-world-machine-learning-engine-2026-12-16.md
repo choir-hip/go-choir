@@ -99,56 +99,56 @@ stations:
     class: red
     review: two seats
     depends_on: [WM1]
-    carrier: gemini-4-neon WM2 orchestrator worktree
-    status: working
+    carrier: origin/main fab64d0c5 (CI 49783464837, deploy 49786469236)
+    status: landed
   - id: WM3
     name: Choir software (lane-CI) beat and Methods desk live loop
     scope: 'Wire the Choir software beat (keyed on operational handles: gates, manifests, jobs, tests, hosts) and the read-bounded Methods desk onto WM1/WM2, measuring live Brier skill and feedback-view effectiveness on lane/* CI runs to course-correct before Phase 2.'
     class: orange
     review: one seat
     depends_on: [WM1, WM2]
-    carrier: gemini-4-neon WM3a orchestrator worktree (gateway + laneci + replay proof)
-    status: working
+    carrier: origin/main 0f60fde18 (WM3a CI 49774868387, deploy 49779354882) + 10d411773 (WM3b CI 49793826347, deploy 49796593023)
+    status: landed
   - id: WM4
     name: Capture desk local-region compression and Texture scoring
     scope: Wire capture desk to load local-region committed nowcasts/forecasts/claims/entities, self-score its reads, and write structured neighborhood collisions (confirms/adds/repeats/contradicts); wire Texture desks to score capture compression against raw text while keeping raw reads > 0.
     class: red
     review: two seats
     depends_on: [WM1, WM2]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 89cea0f7d (CI 49803884659, deploy 49807827973)
+    status: landed
   - id: WM5
     name: Hierarchical Autopaper newsroom tree (front, beats, offbeats, stories)
     scope: Wire persistent addressable sub-RLM tree (front -> beats + offbeats -> story Texture sub-RLMs) on the shared hypergraph; parent forecast sets ground, surprises cast down, emergent sub-beats from offbeats; front taught by beats and world (never directly by reader attention); crash-safe marker-backed bootstrap.
     class: red
     review: two seats
     depends_on: [WM4]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 8e89cfb16 (CI 49813787106, deploy 49817784607)
+    status: landed
   - id: WM6
     name: Multi-horizon prominence, overlapping stories, self-citation, and L9 gate
     scope: Replace subjective 1-10 importance with multi-horizon prominence forecasts across past/nowcast/forecast tenses; enable overlapping beat stories citing and transcluding Choir Textures and retrievable predictions; enforce L9 underlying-outlet corroboration counting; stack late citations lazily until queried.
     class: orange
     review: one seat
     depends_on: [WM5]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 6f019c6f3 (CI 49824355401, deploy 49827782977)
+    status: landed
   - id: WM7
     name: Calibrated capture-trust dialing, corpus reputation, and learned carry/exercise
     scope: Wire capture-trust raw-read share dialing (strictly > 0 floor), corpus-as-entity trust-weighted aggregate forecasts and reputation, and learnable options-space carry-vs-exercise scoring curve.
     class: orange
     review: one seat
     depends_on: [WM3, WM6]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 993da87bf (CI 49832887998, deploy 49835925047)
+    status: landed
   - id: WM8
     name: Personal computer privacy boundary and anonymous aggregate seam
     scope: Enforce explicit-publish-only content boundary between personal computers and shared graph, keep all user personalization as readable editable local text, and add the opt-in anonymous aggregate statistics seam.
     class: red
     review: two seats
     depends_on: [WM1, WM7]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 099620c8b (CI 49850444841, deploy 49853224807)
+    status: landed
 decisions_for_the_owner: []
 owner_rulings:
   - on: 2026-12-16
@@ -173,9 +173,9 @@ owner_rulings:
     said: 'idea supervision ui is texture... no need to worry about that as a separate thing. and i want to go aggressive with a hybrid of option a and option b. we should build everything, but do so in a way that lets us gain feedback and course correct as we build. ... so we should stick to the learning engine for now. its the real core, the part that needs to be derisked. ... this should be a throughline mission, and the active mission in the campaign.'
 now:
   status: working
-  slice: WM2 (REPL four-stroke bundling & store seams) + WM3a (GitHub Actions gateway, laneci handles, replay proof) in parallel
-  source_ref: origin/main f2f8a36e4
-  deploy_identity: staging on 123227c4c01cd59f748c79ee2102211857d9bb04 (verified HTTP 200 via https://choir.news/health at 2026-12-16T09:39:34Z)
+  slice: All 9 stations (WM0-WM8) landed and live on staging; awaiting owner GITHUB_ACTIONS_TOKEN provisioning + POST /api/worldmachine/ci-schedule (7-day live Brier clock) and d@e staging acceptance drills
+  source_ref: origin/main acea8f450
+  deploy_identity: staging on acea8f450b108c90a1d50e1ff941242782257014 (WM8 099620c8b deployed 2026-12-16T17:17:56Z; S5b acea8f450 deployed 2026-12-16T17:34:55Z; verified HTTP 200 via https://choir.news/health)
   candidate:
     id: none
     state: none
@@ -201,11 +201,11 @@ now:
     evidence_ref: docs/design/world-machine-spec-2026-12-10.md
     owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
   belief:
-    believed_state: 'WM0 (3d6ddaf0f) and WM1 (123227c4c, CI 49761113670, staging deploy 49764371407, verified live on https://choir.news/health at 2026-12-16T09:39:34Z, Seat 1 Hydrogen + Seat 2 Sonnet 5.5 both CLEAR) are proved and deployed. Two gemini-4-neon orchestrators are now running in parallel on WM2 (store.WorldMachine + FilteredSnapshotStore + agentcore/wm_bundle.go + retiring Put/Retract/SaveEvidence + deskprotocol 21.0.0) and WM3a (gateway github_actions + worldmachine/laneci + scripts/prove-wm3-lane-ci).'
-    main_uncertainty: 'Dual-write recovery boundary between ledger commits and WM event derivation in WM2, plus deskprotocol 21.0.0 major bump impact on existing desk tests.'
-    next_observation: 'Completion of WM2 and WM3a orchestrator branches, followed by two-seat red review on WM2, security review on WM3a gateway, lane CI, and staging deploy.'
-  blocker_or_risk: 'none; WM1 is deployed on staging and unblocks WM2 and WM3.'
-  next_action: 'Review, CI, and land WM2 and WM3a, then wire WM3b (lane-ci + methods app desks and GET /api/worldmachine/replay) so live 7-day lane-CI Brier measurement starts immediately.'
+    believed_state: 'All 9 stations of K9 (WM0 through WM8) have cleared independent code review, passed full 16-shard -race lane CI, landed on origin/main, and deployed live to staging on both Node B and Node A (latest WM8 099620c8b690 deployed at 2026-12-16T17:17:56Z, verified HTTP 200 via https://choir.news/health). Stations WM2-WM8 remain honestly marked landed (not proved) until live staging acceptance proofs run: the 7-day lane-CI Brier clock (blocked on owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B and arming POST /api/worldmachine/ci-schedule) and d@e staging drills covering capture collisions, newsroom tree, L6 restart safety, and WM8 privacy/aggregate boundaries.'
+    main_uncertainty: 'Whether live 7-day lane/* first CI runs beat the running base rate by >= 0.02 Brier once GITHUB_ACTIONS_TOKEN is provisioned, and whether live d@e staging drills surface any runtime edge case under real guest/host traffic.'
+    next_observation: 'Owner provisions read-only GITHUB_ACTIONS_TOKEN on Node B and arms POST /api/worldmachine/ci-schedule, plus d@e staging acceptance drill receipts.'
+  blocker_or_risk: 'Read-only GITHUB_ACTIONS_TOKEN (actions:read on choir-hip/go-choir) is not yet provisioned on Node B for the live lane-CI 7-day Brier clock; Node B root disk sits around 89-90% utilization (~52 GiB free after standard retention/GC).'
+  next_action: 'Provision GITHUB_ACTIONS_TOKEN on Node B, arm POST /api/worldmachine/ci-schedule to start the 7-day Brier window for claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci, and run the d@e staging acceptance drills.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -235,6 +235,69 @@ receipts:
       - docs/changes/2026-12-16-k9-wm1-unified-hypergraph-four-stroke-primitive.md
     rollback_ref: revert 123227c4c
     disposition: proved — lane CI 49761113670 (30/30 green), Seat 1 Hydrogen + Seat 2 Sonnet 5.5 both CLEAR, main deploy 49764371407 green (Node B + Node A), live https://choir.news/health confirmed 123227c4c at 2026-12-16T09:39:34Z
+  - id: WM2
+    boundary: deploy
+    identity: origin/main fab64d0c54ad5653afbcfa409b4f3ec7cc1d90d7
+    proof_refs:
+      - internal/agentcore/wm_bundle.go
+      - docs/changes/2026-12-16-k9-wm2-repl-four-stroke-bundling.md
+    rollback_ref: revert fab64d0c5
+    disposition: landed & deployed — two-seat RED CLEAR (Hydrogen + Sonnet 5.5), lane CI 49783464837 green, main deploy 49786469236 green (Node B + Node A), deskprotocol 21.0.0
+  - id: WM3
+    boundary: deploy
+    identity: origin/main 0f60fde18 (WM3a) + 10d411773 (WM3b)
+    proof_refs:
+      - internal/worldmachine/laneci
+      - internal/agentcore/wm_ci_schedule.go
+      - scripts/prove-wm3-lane-ci
+      - docs/changes/2026-12-16-k9-wm3a-github-actions-gateway-and-laneci-replay.md
+      - docs/changes/2026-12-16-k9-wm3b-lane-ci-methods-and-replay-route.md
+    rollback_ref: revert 10d411773 and 0f60fde18
+    disposition: landed & deployed — WM3a CI 49774868387 / deploy 49779354882; WM3b two-seat RED CLEAR, CI 49793826347 / deploy 49796593023 (Node B + Node A), deskprotocol 22.0.0; live 7-day Brier clock awaits GITHUB_ACTIONS_TOKEN
+  - id: WM4
+    boundary: deploy
+    identity: origin/main 89cea0f7dd0b
+    proof_refs:
+      - internal/agentcore/wm_capture.go
+      - internal/worldmachine/capture.go
+      - docs/changes/2026-12-16-k9-wm4-capture-compression-and-texture-scoring.md
+    rollback_ref: revert 89cea0f7dd0b
+    disposition: landed & deployed — two-seat RED rev2 CLEAR (Hydrogen + Sonnet 5.5), lane CI 49803884659 green, main deploy 49807827973 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T13:49:24Z
+  - id: WM5
+    boundary: deploy
+    identity: origin/main 8e89cfb16361
+    proof_refs:
+      - internal/worldmachine/newsroom.go
+      - internal/agentcore/api_worldmachine.go
+      - docs/changes/2026-12-16-k9-wm5-hierarchical-autopaper-newsroom-tree.md
+    rollback_ref: revert 8e89cfb16361
+    disposition: landed & deployed — two-seat RED rev3 CLEAR (Hydrogen + Sonnet 5.5), lane CI 49813787106 green, main deploy 49817784607 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T14:31:16Z
+  - id: WM6
+    boundary: deploy
+    identity: origin/main 6f019c6f3e00
+    proof_refs:
+      - internal/agentcore/wm_horizon_sweep.go
+      - internal/agentcore/story_publish.go
+      - docs/changes/2026-12-16-k9-wm6-prominence-self-citation-and-l9-gate.md
+    rollback_ref: revert 6f019c6f3e00
+    disposition: landed & deployed — Seat 2 Orange rev2 CLEAR (Sonnet 5.5), lane CI 49824355401 green, main deploy 49827782977 green (Node B + Node A), deskprotocol 22.1.0 + frontend SDK 2.6.0, verified https://choir.news/health 200 OK at 2026-12-16T15:16:20Z
+  - id: WM7
+    boundary: deploy
+    identity: origin/main 993da87bf731
+    proof_refs:
+      - internal/worldmachine/calibration.go
+      - docs/changes/2026-12-16-k9-wm7-capture-dialing-corpus-reputation-and-carry-exercise.md
+    rollback_ref: revert 993da87bf731
+    disposition: landed & deployed — Seat 2 Orange rev2 CLEAR (Sonnet 5.5), lane CI 49832887998 green, main deploy 49835925047 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T15:56:06Z
+  - id: WM8
+    boundary: deploy
+    identity: origin/main 099620c8b6907cac58d99aff76a5fc00657b4e6c
+    proof_refs:
+      - internal/platform/wm_anon_aggregates.go
+      - internal/agentcore/personalization_text.go
+      - docs/changes/2026-12-16-k9-wm8-personal-privacy-boundary-and-anon-aggregates.md
+    rollback_ref: revert 099620c8b690 and bf749feedf1f
+    disposition: landed & deployed — two-seat RED rev2 CLEAR (Hydrogen + Sonnet 5.5) + Seat 2 delta CLEAR, lane CI 49850444841 green, main deploy 49853224807 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T17:17:56Z
 ---
 
 # The world machine: unified four-stroke learning engine (K9)
