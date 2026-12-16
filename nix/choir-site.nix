@@ -108,6 +108,11 @@ let
       respond "forbidden" 403
     }
   '';
+  renderServiceAllowPath = hostPort: path: ''
+    handle ${path} {
+      reverse_proxy 127.0.0.1:${toString hostPort}
+    }
+  '';
   renderServiceCaddyExtra = s:
     let
       ing = s.httpIngress;
@@ -115,10 +120,19 @@ let
       wkBlocks = lib.concatMapStrings (k: renderServiceWellKnown k ing.wellKnown.${k}) wkKeys;
       denyBlocks = lib.concatMapStrings renderServiceDenyPath ing.denyPaths;
       extra = lib.optionalString (ing.extraConfig != "") (ing.extraConfig + "\n");
+      allowBlocks = lib.concatMapStrings (renderServiceAllowPath ing.hostPort) ing.allowPaths;
+      fallback =
+        if ing.allowPaths == [ ] then ''
+          handle {
+            reverse_proxy 127.0.0.1:${toString ing.hostPort}
+          }
+        '' else ''
+          handle {
+            respond "not found" 404
+          }
+        '';
     in ''
-      ${wkBlocks}${denyBlocks}${extra}handle {
-        reverse_proxy 127.0.0.1:${toString ing.hostPort}
-      }
+      ${wkBlocks}${denyBlocks}${extra}${allowBlocks}${fallback}
     '';
   serviceIngressVhosts = lib.listToAttrs (lib.mapAttrsToList (_: s: {
     name = s.httpIngress.publicHost;
@@ -136,6 +150,7 @@ let
       service = name;
       upstream = "127.0.0.1:${toString s.httpIngress.hostPort}";
       denyPaths = s.httpIngress.denyPaths;
+      allowPaths = s.httpIngress.allowPaths;
       wellKnown = s.httpIngress.wellKnown;
       extraConfig = renderServiceCaddyExtra s;
     };
@@ -350,6 +365,11 @@ in
                   default = [ ];
                   description = "Optional path patterns (e.g. /_synapse/admin/*) answered 403 before reverse_proxy on publicHost.";
                 };
+                allowPaths = lib.mkOption {
+                  type = lib.types.listOf (lib.types.strMatching "/[^ \t\n\r{}\"]*");
+                  default = [ ];
+                  description = "Optional path patterns (e.g. /_matrix/*) forwarded to 127.0.0.1:<hostPort> on publicHost; when non-empty, all other unmatched paths answer 404.";
+                };
                 wellKnown = lib.mkOption {
                   type = lib.types.attrsOf lib.types.str;
                   default = { };
@@ -507,6 +527,58 @@ in
         maxDiskGiB = 8;
         reach = { dns = true; publicTcp = [ 80 443 ]; };
         secrets = [ "podcast-api-key" ];
+      };
+    }
+    # Matrix homeserver service VMs (Scripta cross-node federation):
+    #   - matrix-tuwunel on node-a (matrix-a.choir-ip.com): 2 vCPU, 512 MiB, 4 GiB disk.
+    #     Fits Node A's default 4096 MiB service budget alongside probe (320) and
+    #     podcast-worker (3136): 320 + 3136 + 576 = 4032 MiB; disk 1 + 8 + 4 = 13 of 64 GiB.
+    #   - matrix-synapse on node-b (matrix-b.choir-ip.com): 2 vCPU, 1024 MiB, 8 GiB disk
+    #     (local PostgreSQL 17 + Synapse). Charge: 1088 of 4096 MiB, 8 of 64 GiB.
+    # Both use 443-only federation via .well-known, distinct health guestPorts (8090 / 8091)
+    # from httpIngress.guestPort (8008), block /_synapse/admin/* publicly (403), proxy only
+    # /_matrix/*, return 404 on unrelated root paths, and read runtime secrets from
+    # /var/lib/go-choir/service-secrets/<service>/{login-jwt-pub,registration-shared-secret}.
+    {
+      choirSite.services.matrix-tuwunel = {
+        site = "node-a";
+        vcpu = 2;
+        memMiB = 512;
+        diskGiB = 4;
+        guestPort = 8090;
+        reach = { dns = true; publicTcp = [ 80 443 ]; };
+        secrets = [ "login-jwt-pub" "registration-shared-secret" ];
+        httpIngress = {
+          guestPort = 8008;
+          hostPort = 18008;
+          publicHost = "matrix-a.choir-ip.com";
+          denyPaths = [ "/_synapse/admin/*" ];
+          allowPaths = [ "/_matrix/*" ];
+          wellKnown = {
+            "matrix/server" = ''{"m.server":"matrix-a.choir-ip.com:443"}'';
+            "matrix/client" = ''{"m.homeserver":{"base_url":"https://matrix-a.choir-ip.com"}}'';
+          };
+        };
+      };
+      choirSite.services.matrix-synapse = {
+        site = "node-b";
+        vcpu = 2;
+        memMiB = 1024;
+        diskGiB = 8;
+        guestPort = 8091;
+        reach = { dns = true; publicTcp = [ 80 443 ]; };
+        secrets = [ "login-jwt-pub" "registration-shared-secret" ];
+        httpIngress = {
+          guestPort = 8008;
+          hostPort = 18009;
+          publicHost = "matrix-b.choir-ip.com";
+          denyPaths = [ "/_synapse/admin/*" ];
+          allowPaths = [ "/_matrix/*" ];
+          wellKnown = {
+            "matrix/server" = ''{"m.server":"matrix-b.choir-ip.com:443"}'';
+            "matrix/client" = ''{"m.homeserver":{"base_url":"https://matrix-b.choir-ip.com"}}'';
+          };
+        };
       };
     }
     {

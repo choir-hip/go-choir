@@ -151,6 +151,8 @@ in {
   tcp = c.networking.firewall.allowedTCPPorts;
   users = builtins.attrNames c.users.users;
   isHome = c.choirSite.isHome; siteId = c.choirSite.siteId; caddy = c.services.caddy.enable;
+  caddyVhosts = builtins.attrNames c.services.caddy.virtualHosts;
+  serviceIngressHosts = builtins.attrNames c.choirSite.serviceIngressHosts;
   sudoUsers = lib.concatMap (r: r.users or []) c.security.sudo.extraRules;
   vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
   vmctlAfter = c.systemd.services.go-choir-vmctl.after;
@@ -160,8 +162,12 @@ in {
 }'''
 nb = ev(NODEB, "headA")
 check("H3 Node B evaluates with node-a home, and is not home", nb["isHome"] is False and nb["siteId"] == "node-b", nb["siteId"])
-check("H3 none of home's units, no Caddy", not (set(nb["names"]) & set(HOME_ONLY)) and "caddy" not in nb["names"] and nb["caddy"] is False,
-      sorted(set(nb["names"]) & set(HOME_ONLY)))
+check("H3 none of home's units, and Caddy serves only this site's own serviceIngressHosts (no choir.news/choir-ip.com)",
+      not (set(nb["names"]) & set(HOME_ONLY))
+      and set(nb["caddyVhosts"]) == set(nb["serviceIngressHosts"])
+      and "choir.news" not in nb["caddyVhosts"] and "choir-ip.com" not in nb["caddyVhosts"]
+      and nb["caddy"] is bool(nb["serviceIngressHosts"]),
+      (sorted(set(nb["names"]) & set(HOME_ONLY)), nb["caddy"], nb["caddyVhosts"], nb["serviceIngressHosts"]))
 check("H3 no off-host backup unit", not (set(nb["names"]) & set(BACKUP)), sorted(set(nb["names"]) & set(BACKUP)))
 check("H3 no deploy user, no sudo rule for it; the follow user and its rule", "choir-deploy" not in nb["users"] and "choir-deploy" not in nb["sudoUsers"]
       and "choir-follow" in nb["users"] and nb["sudoUsers"].count("choir-follow") == 1, (nb["users"], nb["sudoUsers"]))
@@ -267,7 +273,9 @@ in {view}'''.replace("ROOT/nix", "ROOT/nix")
 SA = r'''{ drv = c.system.build.toplevel.drvPath; names = builtins.attrNames c.systemd.services; users = builtins.attrNames c.users.users;
   sudoUsers = lib.concatMap (r: r.users or []) c.security.sudo.extraRules; isHome = c.choirSite.isHome;
   caddyText = (c.services.caddy.virtualHosts."choir.news".extraConfig or ""); redirText = (c.services.caddy.virtualHosts."choir-ip.com".extraConfig or "");
-  caddyOn = c.services.caddy.enable; deployKeys = c.users.users.choir-deploy.openssh.authorizedKeys.keys or [];
+  caddyOn = c.services.caddy.enable; caddyVhosts = builtins.attrNames c.services.caddy.virtualHosts;
+  serviceIngressHosts = builtins.attrNames c.choirSite.serviceIngressHosts;
+  deployKeys = c.users.users.choir-deploy.openssh.authorizedKeys.keys or [];
   followKeys = c.users.users.choir-follow.openssh.authorizedKeys.keys or []; }'''
 sa_home = ev(stand(view=SA), "headA")
 check("H4 the stand-in is home and has all of home's units", sa_home["isHome"] is True and set(HOME_ONLY) <= set(sa_home["names"]), sorted(set(HOME_ONLY) - set(sa_home["names"])))
@@ -282,9 +290,15 @@ check("H8 the follow user and the deploy user take the same two keys, each with 
       len(sa_home["deployKeys"]) == 2 and all("ci-deploy-forced-command" in k for k in sa_home["deployKeys"]), sa_home["deployKeys"])
 
 sa_site = ev(stand(view=SA), "head")
-check("H5 the stand-in under node-b home is a site: follow user and rule, no deploy user, none of home's units",
+sa_site_no_svc = ev(stand(extra="choirSite.services = lib.mkForce { };\n", view=SA), "head")
+check("H5 the stand-in under node-b home is a site: follow user and rule, no deploy user, none of home's units, Caddy serves only its serviceIngressHosts (and is off when none)",
       sa_site["isHome"] is False and "choir-follow" in sa_site["users"] and "choir-deploy" not in sa_site["users"] and [u for u in sa_site["sudoUsers"] if u != "root"] == ["choir-follow"]
-      and not (set(sa_site["names"]) & set(HOME_ONLY)) and not sa_site["caddyOn"], (sa_site["sudoUsers"], sorted(set(sa_site["names"]) & set(HOME_ONLY))))
+      and not (set(sa_site["names"]) & set(HOME_ONLY))
+      and set(sa_site["caddyVhosts"]) == set(sa_site["serviceIngressHosts"])
+      and "choir.news" not in sa_site["caddyVhosts"] and "choir-ip.com" not in sa_site["caddyVhosts"]
+      and sa_site["caddyOn"] is bool(sa_site["serviceIngressHosts"])
+      and sa_site_no_svc["caddyOn"] is False and "caddy" not in sa_site_no_svc["names"],
+      (sa_site["sudoUsers"], sorted(set(sa_site["names"]) & set(HOME_ONLY)), sa_site["caddyVhosts"], sa_site_no_svc["caddyOn"]))
 check("H8 the follow keys carry the follow forced command, not the deploy gate's",
       len(sa_site["followKeys"]) == 2 and all("follow-forced-command" in k and "ci-deploy" not in k for k in sa_site["followKeys"]), sa_site["followKeys"])
 

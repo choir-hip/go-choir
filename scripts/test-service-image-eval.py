@@ -81,7 +81,7 @@
 #           host: both wait for the one-shot service contract (the design's section 4)
 #   E8  a site declares nothing and still gets an activation snippet; a site
 #       that declares a service does not get one
-import json, os, re, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile, tomllib
 
 repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 os.chdir(repo)
@@ -97,20 +97,24 @@ def activation_ok(text, image_ids):
 
 RULE = "d /var/lib/go-choir/service-releases 0755 root root -"
 RO = "-/var/lib/go-choir/service-releases"
-def host_ok(tmpfiles, ro, etc, services, activation):
+def host_ok(tmpfiles, ro, etc, services, activation, expect_home_activation=True):
     """Problems with the home host's service-image surface, as a list (empty is good)."""
     bad = []
     if list(tmpfiles).count(RULE) != 1: bad.append("the service-releases tmpfiles rule is not present exactly once: %d" % list(tmpfiles).count(RULE))
     if list(ro or []).count(RO) != 1: bad.append("vmctl's ReadOnlyPaths lacks %s" % RO)
     if "choir/service-catalog.json" not in etc: bad.append("no catalog etc file")
     if "choir/service-ceiling.json" not in etc: bad.append("home lacks its own ceiling etc file (S5b)")
-    if "go-choir-service-release" in activation: bad.append("home has an activation snippet when no service is placed on home")
+    has_act = "go-choir-service-release" in activation
+    if expect_home_activation and not has_act: bad.append("home lacks an activation snippet when a service is placed on home")
+    if not expect_home_activation and has_act: bad.append("home has an activation snippet when no service is placed on home")
     if "go-choir-service-release-retention" not in services: bad.append("home lacks the service-release retention unit (S5b)")
     return bad
 
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
-PROBE_SHAPE = {"sizes": (1, 256, 1), "maxes": (1, 256, 1), "reach": {}, "secrets": None}
-WORKER_SHAPE = {"sizes": (4, 3072, 8), "maxes": (4, 4096, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
+PROBE_SHAPE = {"sizes": (1, 256, 1), "maxes": (1, 256, 1), "reach": {}, "secrets": None, "guest_port": 8085, "http_ingress": None}
+WORKER_SHAPE = {"sizes": (4, 3072, 8), "maxes": (4, 4096, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"], "guest_port": 8085, "http_ingress": None}
+TUWUNEL_SHAPE = {"sizes": (2, 512, 4), "maxes": (2, 512, 4), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["login-jwt-pub", "registration-shared-secret"], "guest_port": 8090, "http_ingress": {"guest_port": 8008, "host_port": 18008}}
+SYNAPSE_SHAPE = {"sizes": (2, 1024, 8), "maxes": (2, 1024, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["login-jwt-pub", "registration-shared-secret"], "guest_port": 8091, "http_ingress": {"guest_port": 8008, "host_port": 18009}}
 def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a", shape=PROBE_SHAPE):
     """Problems with what the host modules declare (empty is good): home's catalog and the site's ceiling
     name the service with one image id and every shared fact, and only home's vmctl is told where its
@@ -136,9 +140,13 @@ def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="no
             if cs.get("reach") != (shape["reach"] or None): bad.append("the ceiling's reach is not the catalog's")
             if cs.get("secrets") != shape["secrets"]: bad.append("the ceiling's secret names are not %s" % (shape["secrets"],))
             if "secrets" in r: bad.append("home's catalog row carries secrets")
-            if r["guest_port"] != 8085: bad.append("the guest port is not 8085")
+            want_port = shape.get("guest_port", 8085)
+            if r["guest_port"] != want_port: bad.append("the guest port is not %d" % want_port)
+            want_ing = shape.get("http_ingress")
+            if r.get("http_ingress") != want_ing: bad.append("the catalog http_ingress is not %s" % (want_ing,))
+            if cs.get("http_ingress") != want_ing: bad.append("the ceiling http_ingress is not %s" % (want_ing,))
     if home_env.count(CATALOG_ENV) != 1: bad.append("home's vmctl is not told where its catalog is")
-    if any(e.startswith("VMCTL_SERVICE_CATALOG=") for e in site_env): bad.append("a site's vmctl is told a catalog path")
+    if site_env is not None and any(e.startswith("VMCTL_SERVICE_CATALOG=") for e in site_env): bad.append("a site's vmctl is told a catalog path")
     return bad
 
 def budget_bad(mem_charge, mem_budget, disk, disk_budget):
@@ -149,15 +157,17 @@ def budget_bad(mem_charge, mem_budget, disk, disk_budget):
     return bad
 
 if "--selftest" in sys.argv:
-    ok = ([RULE], [RO], ["choir/service-catalog.json", "choir/service-ceiling.json"], ["go-choir-service-release-retention"], [])
+    ok = ([RULE], [RO], ["choir/service-catalog.json", "choir/service-ceiling.json"], ["go-choir-service-release-retention"], ["go-choir-service-release"])
     assert host_ok(*ok) == [], "the good host was refused"
-    assert host_ok([], [RO], ok[2], ok[3], []), "a missing rule passed"
-    assert host_ok([RULE, RULE], [RO], ok[2], ok[3], []), "a doubled rule passed"
-    assert host_ok([RULE], [], ok[2], ok[3], []), "a missing read-only path passed"
-    assert host_ok([RULE], [RO], ["choir/service-ceiling.json"], ok[3], []), "a missing catalog file passed"
-    assert host_ok([RULE], [RO], ["choir/service-catalog.json"], ok[3], []), "a missing ceiling file passed"
-    assert host_ok([RULE], [RO], ok[2], [], []), "a missing retention unit passed"
-    assert host_ok([RULE], [RO], ok[2], ok[3], ["go-choir-service-release"]), "an unexpected activation snippet on home passed"
+    assert host_ok([], [RO], ok[2], ok[3], ok[4]), "a missing rule passed"
+    assert host_ok([RULE, RULE], [RO], ok[2], ok[3], ok[4]), "a doubled rule passed"
+    assert host_ok([RULE], [], ok[2], ok[3], ok[4]), "a missing read-only path passed"
+    assert host_ok([RULE], [RO], ["choir/service-ceiling.json"], ok[3], ok[4]), "a missing catalog file passed"
+    assert host_ok([RULE], [RO], ["choir/service-catalog.json"], ok[3], ok[4]), "a missing ceiling file passed"
+    assert host_ok([RULE], [RO], ok[2], [], ok[4]), "a missing retention unit passed"
+    assert host_ok([RULE], [RO], ok[2], ok[3], []), "a missing activation snippet on home passed"
+    assert host_ok([RULE], [RO], ok[2], ok[3], [], expect_home_activation=False) == [], "a home with no services was refused"
+    assert host_ok([RULE], [RO], ok[2], ok[3], ["go-choir-service-release"], expect_home_activation=False), "an unexpected activation snippet on home passed"
     good = '/nix/store/x-go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-probe" /var/lib/go-choir/service-releases || true\n' % ("a" * 32)
     bad_dir = good.replace("service-releases", "guest-releases")
     other = good.replace("probe", "other").replace("a" * 32, "b" * 32)
@@ -272,7 +282,7 @@ let
       { boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = { device = "none"; fsType = "tmpfs"; }; system.stateVersion = "25.11"; } SITE ];
   };
   im = import (f.outPath + "/nix/service-images.nix") { };
-  p = im.probe; wk = im."podcast-worker";
+  p = im.probe; wk = im."podcast-worker"; mt = im."matrix-tuwunel"; ms = im."matrix-synapse";
   hc = home.config; sc = site.config;
   homePlaced = f.nixosConfigurations.go-choir-b.extendModules { modules = [ { choirSite.services.probe = lib.mkForce { site = "node-b"; }; } ]; };
   ingModA = {
@@ -280,10 +290,10 @@ let
       site = "node-a";
       httpIngress = {
         guestPort = 8008;
-        hostPort = 18008;
-        publicHost = "matrix-a.choir-ip.com";
+        hostPort = 18099;
+        publicHost = "ing-a.choir-ip.com";
         denyPaths = [ "/_synapse/admin/*" ];
-        wellKnown = { "matrix/server" = ''{"m.server":"matrix-a.choir-ip.com:443"}''; };
+        wellKnown = { "matrix/server" = ''{"m.server":"ing-a.choir-ip.com:443"}''; };
       };
     };
   };
@@ -292,10 +302,10 @@ let
       site = "node-b";
       httpIngress = {
         guestPort = 8008;
-        hostPort = 18008;
-        publicHost = "matrix-b.choir-ip.com";
+        hostPort = 18099;
+        publicHost = "ing-b.choir-ip.com";
         denyPaths = [ "/_synapse/admin/*" ];
-        wellKnown = { "matrix/server" = ''{"m.server":"matrix-b.choir-ip.com:443"}''; };
+        wellKnown = { "matrix/server" = ''{"m.server":"ing-b.choir-ip.com:443"}''; };
       };
     };
   };
@@ -303,6 +313,8 @@ let
   homeIng = f.nixosConfigurations.go-choir-b.extendModules { modules = [ ingModB ]; };
 in {
   workerId = wk.id; workerImageDrv = wk.image.drvPath;
+  tuwunelId = mt.id; tuwunelImageDrv = mt.image.drvPath;
+  synapseId = ms.id; synapseImageDrv = ms.image.drvPath;
   imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
   healthScript = p.facts.healthUnit;
   catalog = hc.environment.etc."choir/service-catalog.json".text;
@@ -312,6 +324,7 @@ in {
   emptyHasActivation = empty.config.system.activationScripts ? go-choir-service-release;
   homeHasCeiling = hc.environment.etc ? "choir/service-ceiling.json";
   homeCeiling = hc.environment.etc."choir/service-ceiling.json".text;
+  homeActivation = hc.system.activationScripts.go-choir-service-release;
   siteHasCatalog = sc.environment.etc ? "choir/service-catalog.json";
   homePlacedCeiling = homePlaced.config.environment.etc."choir/service-ceiling.json".text;
   homePlacedActivation = homePlaced.config.system.activationScripts.go-choir-service-release;
@@ -320,11 +333,16 @@ in {
   nodeAIngCatalog = (f.nixosConfigurations.go-choir-b.extendModules { modules = [ ingModA ]; }).config.environment.etc."choir/service-catalog.json".text;
   nodeAIngCeiling = nodeAIng.config.environment.etc."choir/service-ceiling.json".text;
   nodeAIngCaddyEnable = nodeAIng.config.services.caddy.enable;
-  nodeAIngVhost = nodeAIng.config.services.caddy.virtualHosts."matrix-a.choir-ip.com".extraConfig or "";
+  nodeAIngVhost = nodeAIng.config.services.caddy.virtualHosts."ing-a.choir-ip.com".extraConfig or "";
   homeIngCeiling = homeIng.config.environment.etc."choir/service-ceiling.json".text;
   homeIngVhosts = builtins.attrNames homeIng.config.services.caddy.virtualHosts;
   homeIngEdgeHosts = builtins.attrNames homeIng.config.choirHome.edgeUpstreams.hosts;
-  homeIngVhost = homeIng.config.services.caddy.virtualHosts."matrix-b.choir-ip.com".extraConfig or "";
+  homeIngVhost = homeIng.config.services.caddy.virtualHosts."ing-b.choir-ip.com".extraConfig or "";
+  nodeACaddyEnable = nodeA.config.services.caddy.enable;
+  nodeAMatrixVhost = nodeA.config.services.caddy.virtualHosts."matrix-a.choir-ip.com".extraConfig or "";
+  homeVhosts = builtins.attrNames hc.services.caddy.virtualHosts;
+  homeEdgeHosts = builtins.attrNames hc.choirHome.edgeUpstreams.hosts;
+  homeMatrixVhost = hc.services.caddy.virtualHosts."matrix-b.choir-ip.com".extraConfig or "";
   retentionUnit = sc.systemd.services.go-choir-service-release-retention.serviceConfig.ExecStart;
   homeTop = hc.system.build.toplevel.drvPath;
   siteTop = sc.system.build.toplevel.drvPath;
@@ -334,6 +352,7 @@ in {
   nodeASiteEnv = nodeA.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
   nodeASiteId = nodeA.config.choirSite.siteId;
   nodeBCeiling = (nodeA.extendModules { modules = [ { choirSite.siteId = lib.mkOverride 40 "node-b"; } ]; }).config.environment.etc."choir/service-ceiling.json".text;
+  nodeXCeiling = (nodeA.extendModules { modules = [ { choirSite.siteId = lib.mkOverride 40 "node-x"; } ]; }).config.environment.etc."choir/service-ceiling.json".text;
   nodeAHasCatalog = nodeA.config.environment.etc ? "choir/service-catalog.json";
   headCatalog = f.nixosConfigurations.go-choir-b.config.environment.etc."choir/service-catalog.json".text;
   headCeiling = headSite.config.environment.etc."choir/service-ceiling.json".text;
@@ -372,13 +391,13 @@ def wrapped(*extra):
 w1 = wrapped()
 w2 = wrapped("--override-input", "go-choir/nixpkgs", f"github:{kern['owner']}/{kern['repo']}/{kern['rev']}")
 check("E4 the two evaluations really had different host nixpkgs", w1["hostRev"] != w2["hostRev"], w1["hostRev"])
-check("E4 two host nixpkgs give one image id (home's catalog names it)", rowof(w1["catalog"], "probe")["image"] == rowof(w2["catalog"], "probe")["image"] == h["id"] and rowof(w1["catalog"], "podcast-worker")["image"] == rowof(w2["catalog"], "podcast-worker")["image"] == h["workerId"], f"{w1['catalog']} / {w2['catalog']}")
+check("E4 two host nixpkgs give one image id (home's catalog names it)", rowof(w1["catalog"], "probe")["image"] == rowof(w2["catalog"], "probe")["image"] == h["id"] and rowof(w1["catalog"], "podcast-worker")["image"] == rowof(w2["catalog"], "podcast-worker")["image"] == h["workerId"] and rowof(w1["catalog"], "matrix-tuwunel")["image"] == rowof(w2["catalog"], "matrix-tuwunel")["image"] == h["tuwunelId"] and rowof(w1["catalog"], "matrix-synapse")["image"] == rowof(w2["catalog"], "matrix-synapse")["image"] == h["synapseId"], f"{w1['catalog']} / {w2['catalog']}")
 print(f"     host nixpkgs {w1['hostRev'][:8]} vs {w2['hostRev'][:8]}: one id {h['id'][:12]}")
 
 # --- E5: what the host carries (absolute; the predicate is host_ok, mutated in --selftest) ----
 print(f"     go-choir-b toplevel {short(hh['b'])}")
-bad = host_ok(hh["tmpfiles"], hh["vmctlReadOnly"], hh["etc"], hh["services"], hh["activation"])
-check("E5 home has the catalog file, its own ceiling file (S5b), the one service-releases rule, vmctl's read-only path, the retention unit, and no activation snippet while no service is placed on home", not bad, bad)
+bad = host_ok(hh["tmpfiles"], hh["vmctlReadOnly"], hh["etc"], hh["services"], hh["activation"], expect_home_activation=True)
+check("E5 home has the catalog file, its own ceiling file (S5b), the one service-releases rule, vmctl's read-only path, the retention unit, and the activation snippet for home-placed services", not bad, bad)
 
 # --- E6: the rendered files -------------------------------------------------------------
 cat, ceil = json.loads(h["catalog"]), json.loads(h["ceiling"])
@@ -393,7 +412,7 @@ check("E6 the ceiling has schema 1, a positive budget and the same keys as the G
       and set(ceil["budget"]) == {"mem_mib", "disk_gib", "min_free_disk_gib", "min_free_mem_mib"} and set(c) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib"}, ceil)
 check("E6 home's catalog and the site's ceiling name the same image id", c["image"] == row["image"] == h["id"], (c["image"], row["image"], h["id"]))
 check("E6 the ceiling's maxima equal the declared sizes by default", (c["max_vcpu"], c["max_mem_mib"], c["max_disk_gib"]) == (row["vcpu"], row["mem_mib"], row["disk_gib"]), c)
-check("E6 only home renders the catalog, and both home and a site render their own ceiling (S5b)", h["homeHasCeiling"] and not h["siteHasCatalog"] and json.loads(h["homeCeiling"])["services"] == {})
+check("E6 only home renders the catalog, and both home and a site render their own ceiling (S5b)", h["homeHasCeiling"] and not h["siteHasCatalog"] and sorted(json.loads(h["homeCeiling"])["services"]) == ["matrix-synapse"])
 e = json.loads(h["emptyCeiling"])
 check("E6 a site that declares nothing still renders a valid, empty ceiling", e["schema"] == 1 and e["services"] == {}, e)
 
@@ -404,11 +423,11 @@ check("E11 that image id is the one the image expression computes", rowof(h["hea
 
 bad = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["nodeASiteEnv"], site=h["nodeASiteId"])
 check("E11 home's catalog row and Node A's ceiling (the three-file stand-in) agree on every shared fact: image, site, sizes, port, cache, running", not bad, bad)
-check("E11 a site that is not named in the declaration renders a ceiling without the probe (why the host check reads /etc/choir/site-id)", json.loads(h["nodeBCeiling"])["services"] == {}, h["nodeBCeiling"])
+check("E11 a site that is not named in any declaration renders an empty ceiling (why the host check reads /etc/choir/site-id)", json.loads(h["nodeXCeiling"])["services"] == {}, h["nodeXCeiling"])
 nceil = json.loads(h["nodeACeiling"])["services"]
-check("E11 a Node A that imports only choir-site.nix, the pins and the seam (not choir-host.nix) has a ceiling that names the probe and the worker, with home's image ids",
-      h["nodeAHasHostModule"] is False and not h["nodeAHasCatalog"] and sorted(nceil) == ["podcast-worker", "probe"] and nceil["probe"]["image"] == rowof(h["headCatalog"], "probe")["image"] == h["id"], (h["nodeAHasHostModule"], nceil))
-check("E11 and it materializes exactly the probe and the worker images into service-releases, once each", activation_ok(h["nodeAActivation"], [h["id"], h["workerId"]]), h["nodeAActivation"])
+check("E11 a Node A that imports only choir-site.nix, the pins and the seam (not choir-host.nix) has a ceiling that names matrix-tuwunel, podcast-worker and probe, with home's image ids",
+      h["nodeAHasHostModule"] is False and not h["nodeAHasCatalog"] and sorted(nceil) == ["matrix-tuwunel", "podcast-worker", "probe"] and nceil["probe"]["image"] == rowof(h["headCatalog"], "probe")["image"] == h["id"], (h["nodeAHasHostModule"], nceil))
+check("E11 and it materializes exactly the probe, worker and matrix-tuwunel images into service-releases, once each", activation_ok(h["nodeAActivation"], [h["id"], h["workerId"], h["tuwunelId"]]), h["nodeAActivation"])
 
 # --- E14: the podcast worker is declared beside the probe -------------------------------------------
 bad = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["nodeASiteEnv"], services="podcast-worker", site=h["nodeASiteId"], shape=WORKER_SHAPE)
@@ -419,7 +438,7 @@ check("E14 one image id: the catalog, Node A's ceiling and the image expression 
 check("E14 the probe's ceiling entry has no reach and no secrets (what it always was) and the worker's secret is a name, never a value or a path",
       set(nceil["probe"]) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib"} and nceil["podcast-worker"]["secrets"] == ["podcast-api-key"]
       and "podcast-api-key" not in h["headCatalog"] and "/" not in "".join(nceil["podcast-worker"]["secrets"]) and h["headCatalog"].count("secret") == 0, (nceil, h["headCatalog"][:300]))
-check("E14 a third host (a site that is not node-a) renders a ceiling with no service, and home's row names site node-a", json.loads(h["nodeBCeiling"])["services"] == {} and wrow.get("site") == "node-a", (h["nodeBCeiling"], wrow))
+check("E14 a third host (a site that is not node-a or node-b) renders a ceiling with no service, and home's row names site node-a", json.loads(h["nodeXCeiling"])["services"] == {} and wrow.get("site") == "node-a", (h["nodeXCeiling"], wrow))
 bud = json.loads(h["nodeACeiling"])["budget"]
 charge = sum(rowof(h["headCatalog"], n)["mem_mib"] + 64 for n in nceil); disk = sum(rowof(h["headCatalog"], n)["disk_gib"] for n in nceil)
 bad = budget_bad(charge, bud["mem_mib"], disk, bud["disk_gib"])
@@ -436,7 +455,7 @@ check("E7 the workload unit is probe-workload and the responder starts the handl
 check("E7 the responder is the handler with the reach program", "choir-service-health-handler" in h["healthScript"] and "probe-reach" in h["healthScript"])
 
 # --- E8: activation and retention on a site ----------------------------------------------
-check("E8 a site that declares services materializes exactly those images into service-releases and nothing into guest-releases", activation_ok(h["siteActivation"], [h["id"], h["workerId"]]), h["siteActivation"])
+check("E8 a site that declares services materializes exactly those images into service-releases and nothing into guest-releases", activation_ok(h["siteActivation"], [h["id"], h["workerId"], h["tuwunelId"]]), h["siteActivation"])
 check("E8 a site that declares nothing has no activation snippet", h["emptyHasActivation"] is False)
 check("E8 a site has the retention unit", "go-choir-service-release-retention" in h["retentionUnit"])
 
@@ -448,11 +467,11 @@ def closure(d):
     return set(r.stdout.split())
 home_cl, site_cl, home_placed_cl = closure(h["homeTop"]), closure(h["siteTop"]), closure(h["homePlacedTop"])
 print(f"     image drv {short(h['imageDrv'])}: home toplevel {short(h['homeTop'])} closure has it: {h['imageDrv'] in home_cl}; site toplevel {short(h['siteTop'])} closure has it: {h['imageDrv'] in site_cl}; home-placed toplevel has it: {h['imageDrv'] in home_placed_cl}")
-check("E10 home's toplevel derivation does not reference a service image placed only on a remote site", h["imageDrv"] not in home_cl)
-check("E10 the site's toplevel derivation does reference it (through its activation snippet)", h["imageDrv"] in site_cl)
-check("E10b (S5b) a service placed on home (node-b) passes assertions, renders into home's ceiling, materializes on home, and enters home's toplevel closure",
-      h["homePlacedFailed"] == [] and "probe" in json.loads(h["homePlacedCeiling"])["services"]
-      and activation_ok(h["homePlacedActivation"], [h["id"]]) and h["imageDrv"] in home_placed_cl,
+check("E10 home's toplevel derivation does not reference a service image placed only on a remote site", h["imageDrv"] not in home_cl and h["tuwunelImageDrv"] not in home_cl)
+check("E10 the site's toplevel derivation does reference its placed service images and not home-only ones", h["imageDrv"] in site_cl and h["tuwunelImageDrv"] in site_cl and h["synapseImageDrv"] not in site_cl)
+check("E10b (S5b) services placed on home (node-b) pass assertions, render into home's ceiling, materialize on home, and enter home's toplevel closure",
+      h["homePlacedFailed"] == [] and sorted(json.loads(h["homePlacedCeiling"])["services"]) == ["matrix-synapse", "probe"]
+      and activation_ok(h["homePlacedActivation"], [h["id"], h["synapseId"]]) and h["imageDrv"] in home_placed_cl and h["synapseImageDrv"] in home_cl,
       (h["homePlacedFailed"], h["homePlacedCeiling"][:200], h["homePlacedActivation"][:200]))
 check("E14 home's toplevel derivation does not reference the worker image's derivation, and the site's does", h["workerImageDrv"] not in home_cl and h["workerImageDrv"] in site_cl, (h["workerImageDrv"] in home_cl, h["workerImageDrv"] in site_cl))
 
@@ -460,20 +479,20 @@ check("E14 home's toplevel derivation does not reference the worker image's deri
 ing_cat = rowof(h["nodeAIngCatalog"], "probe")
 ing_ceil = json.loads(h["nodeAIngCeiling"])["services"]["probe"]
 check("E15 httpIngress renders guest_port and host_port into catalog and ceiling, and stays omitted on services without it",
-      ing_cat.get("http_ingress") == {"guest_port": 8008, "host_port": 18008}
-      and ing_ceil.get("http_ingress") == {"guest_port": 8008, "host_port": 18008}
+      ing_cat.get("http_ingress") == {"guest_port": 8008, "host_port": 18099}
+      and ing_ceil.get("http_ingress") == {"guest_port": 8008, "host_port": 18099}
       and "http_ingress" not in row and "http_ingress" not in c,
       (ing_cat.get("http_ingress"), ing_ceil.get("http_ingress")))
 check("E15 Node A stand-in (3-file import) automatically enables Caddy and emits virtualHosts.<publicHost> with denyPaths, wellKnown, and 127.0.0.1:<hostPort>",
       h["nodeAIngCaddyEnable"] is True
-      and "reverse_proxy 127.0.0.1:18008" in h["nodeAIngVhost"]
+      and "reverse_proxy 127.0.0.1:18099" in h["nodeAIngVhost"]
       and "handle /_synapse/admin/*" in h["nodeAIngVhost"]
       and "handle /.well-known/matrix/server" in h["nodeAIngVhost"],
       (h["nodeAIngCaddyEnable"], h["nodeAIngVhost"]))
 check("E15 home (node-b) with a home-placed httpIngress service emits its Caddy vhost and keeps edgeUpstreams.hosts equal to virtualHosts",
-      set(h["homeIngVhosts"]) == set(h["homeIngEdgeHosts"]) and "matrix-b.choir-ip.com" in h["homeIngVhosts"]
-      and "reverse_proxy 127.0.0.1:18008" in h["homeIngVhost"]
-      and json.loads(h["homeIngCeiling"])["services"]["probe"].get("http_ingress") == {"guest_port": 8008, "host_port": 18008},
+      set(h["homeIngVhosts"]) == set(h["homeIngEdgeHosts"]) and "ing-b.choir-ip.com" in h["homeIngVhosts"]
+      and "reverse_proxy 127.0.0.1:18099" in h["homeIngVhost"]
+      and json.loads(h["homeIngCeiling"])["services"]["probe"].get("http_ingress") == {"guest_port": 8008, "host_port": 18099},
       (h["homeIngVhosts"], h["homeIngEdgeHosts"], h["homeIngVhost"]))
 
 # --- E9: refused declarations (assertions), and the fixtures the Go tests read -------------
@@ -484,10 +503,10 @@ SCEN = {
     "name": '{ choirSite.services.x = { site = "node-a"; }; }',
     "nosuch": '{ choirSite.services.nosuch = { site = "node-a"; }; }',
     "badsite": '{ choirSite.services.probe = lib.mkForce { site = "node-z"; }; }',
-    "inghealth": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8085; hostPort = 18008; }; }; }',
-    "ingdup": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18008; }; }; choirSite.services."podcast-worker" = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8009; hostPort = 18008; }; }; }',
-    "ingreserved": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18008; publicHost = "choir.news"; }; }; }',
-    "ingbacktick": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18008; publicHost = "matrix-a.choir-ip.com"; wellKnown = { "matrix/server" = "`bad`"; }; }; }; }',
+    "inghealth": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8085; hostPort = 18096; }; }; }',
+    "ingdup": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18098; }; }; choirSite.services."podcast-worker" = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8009; hostPort = 18098; }; }; }',
+    "ingreserved": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18095; publicHost = "choir.news"; }; }; }',
+    "ingbacktick": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18097; publicHost = "bad-wk.choir-ip.com"; wellKnown = { "matrix/server" = "`bad`"; }; }; }; }',
     "control": MODS,
 }
 body = "{ " + " ".join(
@@ -699,6 +718,222 @@ hostimports += [x for x in ("flake.nix",) if any("builder-jit" in l and not l.ls
 check("B-7 no host module imports the minting unit (nothing outside its own two files names it)", hostimports == [], hostimports)
 check("B-7 the builder is not declared: home's catalog has no builder row and Node A's ceiling has no builder entry",
       "builder" not in [r["name"] for r in json.loads(h["headCatalog"])["services"]] and "builder" not in json.loads(h["headCeiling"])["services"], h["headCatalog"][:200])
+
+# --- M-1..M-6: Matrix homeserver service VMs (matrix-tuwunel on node-a, matrix-synapse on node-b) ---
+MIMG = r'''
+let im = import (f.outPath + "/nix/service-images.nix") { };
+    t = im."matrix-tuwunel"; s = im."matrix-synapse";
+in {
+  tuwunel = { out = t.image.outPath; drv = t.image.drvPath; id = t.id; };
+  synapse = { out = s.image.outPath; drv = s.image.drvPath; id = s.id; };
+}
+'''
+m0 = ev(head, MIMG)
+def mvariant(name, rel, text):
+    d = f"{tmp}/{name}"; shutil.copytree(head, d, symlinks=True)
+    with open(f"{d}/{rel}", "a") as fh: fh.write(text)
+    return ev(d, MIMG)
+md = mvariant("mdocs", "docs/system-map.md", "\nA docs-only change.\n")
+mg = mvariant("mgo", "internal/proxy/handlers.go", "\n// An unrelated Go change.\n")
+check("M-1 matrix-tuwunel and matrix-synapse image output paths and ids are equal across a docs-only change",
+      md["tuwunel"] == m0["tuwunel"] and md["synapse"] == m0["synapse"], (m0, md))
+check("M-1 matrix-tuwunel and matrix-synapse image output paths and ids are equal across an unrelated Go change",
+      mg["tuwunel"] == m0["tuwunel"] and mg["synapse"] == m0["synapse"], (m0, mg))
+print(f"     service image matrix-tuwunel: id {m0['tuwunel']['id'][:12]}  matrix-synapse: id {m0['synapse']['id'][:12]}")
+
+MCFG = r'''
+let
+  im = import (f.outPath + "/nix/service-images.nix") { };
+  tc = im."matrix-tuwunel".config;
+  sc = im."matrix-synapse".config;
+  tu = tc.systemd.services.matrix-tuwunel;
+  su = sc.systemd.services.matrix-synapse;
+in {
+  tuwunel = {
+    failed = map (a: a.message) (builtins.filter (a: !a.assertion) tc.assertions);
+    workload = tc.choirService.workloadUnit;
+    httpPort = tc.choirService.httpPort;
+    secrets = tc.choirService.secrets;
+    healthEnv = tc.systemd.services.choir-service-health.environment;
+    loadCred = tu.serviceConfig.LoadCredential or null;
+    mounts = map (m: { inherit (m) what where type options; }) tc.systemd.mounts;
+    nameservers = tc.networking.nameservers;
+    resolved = tc.services.resolved.enable;
+    uid = tc.users.users.tuwunel.uid;
+    gid = tc.users.groups.tuwunel.gid;
+    serverName = tc.scripta.matrixTuwunel.serverName;
+    port = tc.scripta.matrixTuwunel.port;
+    jwtPub = tc.scripta.matrixTuwunel.jwtPublicKeyFile;
+    regSecret = tc.scripta.matrixTuwunel.registrationSharedSecretFile;
+    baseConfigDrv = tc.system.build.tuwunelBaseConfig.drvPath;
+    jwtConfigDrv = tc.system.build.tuwunelJwtConfig.drvPath;
+    execStartPre = tu.serviceConfig.ExecStartPre;
+  };
+  synapse = {
+    failed = map (a: a.message) (builtins.filter (a: !a.assertion) sc.assertions);
+    workload = sc.choirService.workloadUnit;
+    httpPort = sc.choirService.httpPort;
+    secrets = sc.choirService.secrets;
+    healthEnv = sc.systemd.services.choir-service-health.environment;
+    loadCred = su.serviceConfig.LoadCredential or null;
+    mounts = map (m: { inherit (m) what where type options; }) sc.systemd.mounts;
+    tmpfiles = sc.systemd.tmpfiles.rules;
+    nameservers = sc.networking.nameservers;
+    resolved = sc.services.resolved.enable;
+    pgEnable = sc.services.postgresql.enable;
+    pgPkg = sc.services.postgresql.package.version;
+    synUid = sc.users.users.matrix-synapse.uid;
+    synGid = sc.users.groups.matrix-synapse.gid;
+    pgUid = sc.users.users.postgres.uid;
+    pgGid = sc.users.groups.postgres.gid;
+    synExtras = sc.services.matrix-synapse.extras;
+    synSettings = {
+      server_name = sc.services.matrix-synapse.settings.server_name;
+      enable_registration = sc.services.matrix-synapse.settings.enable_registration;
+      password_enabled = sc.services.matrix-synapse.settings.password_config.enabled;
+      url_preview_enabled = sc.services.matrix-synapse.settings.url_preview_enabled;
+      presence_enabled = sc.services.matrix-synapse.settings.presence.enabled;
+      enable_metrics = sc.services.matrix-synapse.settings.enable_metrics;
+      trusted_key_servers = sc.services.matrix-synapse.settings.trusted_key_servers;
+    };
+    jwtPub = sc.scripta.matrixSynapse.jwtPublicKeyFile;
+    regSecret = sc.scripta.matrixSynapse.registrationSharedSecretFile;
+  };
+}
+'''
+mc = ev(head, MCFG)
+mt, ms = mc["tuwunel"], mc["synapse"]
+WANT_SECRETS = ["login-jwt-pub", "registration-shared-secret"]
+check("M-2 matrix-tuwunel guest evaluates with zero failed assertions, httpPort 8008, fixed UID/GID 3901, /var/lib bind-mount, static resolvers, and LoadCredential secrets",
+      mt["failed"] == [] and mt["workload"] == "matrix-tuwunel.service" and mt["httpPort"] == 8008
+      and mt["secrets"] == WANT_SECRETS
+      and mt["healthEnv"].get("CHOIR_SERVICE_SECRETS") == "login-jwt-pub registration-shared-secret"
+      and mt["loadCred"] == ["login-jwt-pub:/run/choir-secrets/login-jwt-pub", "registration-shared-secret:/run/choir-secrets/registration-shared-secret"]
+      and any(m["where"] == "/var/lib" and m["what"] == "/mnt/persistent/var-lib" and m["options"] == "bind" for m in mt["mounts"])
+      and any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in mt["mounts"])
+      and len(mt["nameservers"]) == 2 and mt["resolved"] is False
+      and (mt["uid"], mt["gid"]) == (3901, 3901)
+      and mt["serverName"] == "matrix-a.choir-ip.com" and mt["port"] == 8008
+      and not mt["jwtPub"].startswith("/nix/store") and not mt["regSecret"].startswith("/nix/store"), mt)
+
+def drv_structured_value(drv_path):
+    raw = json.loads(nix("derivation", "show", drv_path))
+    dervs = raw.get("derivations", raw)
+    entry = next(iter(dervs.values()))
+    return entry["structuredAttrs"]["value"]
+
+def render_toml_dict(d, prefix=()):
+    lines = []
+    scalars = [(k, v) for k, v in sorted(d.items()) if not isinstance(v, dict)]
+    tables = [(k, v) for k, v in sorted(d.items()) if isinstance(v, dict)]
+    if prefix and scalars:
+        lines.append("[" + ".".join(prefix) + "]")
+    for k, v in scalars:
+        if isinstance(v, bool):
+            lines.append(f"{k} = {'true' if v else 'false'}")
+        elif isinstance(v, (int, float)):
+            lines.append(f"{k} = {v}")
+        elif isinstance(v, str):
+            lines.append(f"{k} = {json.dumps(v)}")
+        elif isinstance(v, list):
+            lines.append(f"{k} = {json.dumps(v)}")
+    for k, v in tables:
+        if lines:
+            lines.append("")
+        lines.extend(render_toml_dict(v, prefix + (k,)))
+    return lines
+
+tuwunel_base_val = drv_structured_value(mt["baseConfigDrv"])
+tuwunel_jwt_val = drv_structured_value(mt["jwtConfigDrv"])
+tuwunel_base_toml = "\n".join(render_toml_dict(tuwunel_base_val)) + "\n"
+tuwunel_jwt_toml = "\n".join(render_toml_dict(tuwunel_jwt_val)) + "\n"
+tuwunel_runtime_toml = tuwunel_base_toml + "\n" + tuwunel_jwt_toml + 'key = """\n-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n"""\n'
+tuwunel_parsed = tomllib.loads(tuwunel_runtime_toml)
+tg = tuwunel_parsed["global"]
+want_flat_lines = [
+    "login_with_password = false",
+    "allow_registration = false",
+    "registration_shared_secret_file =",
+    "allow_local_presence = false",
+    "allow_incoming_presence = false",
+    "allow_outgoing_presence = false",
+    "allow_public_room_directory_over_federation = false",
+    "error_on_unknown_config_opts = true",
+]
+forbid_nested_tables = [
+    "[global.authentication",
+    "[global.registration]",
+    "[global.presence]",
+    "[global.directory",
+]
+check("M-2b matrix-tuwunel 1.9.4 TOML uses exact flat [global] keys, sets error_on_unknown_config_opts = true, omits 2.x nested tables, and parses cleanly as single-[global.jwt] TOML 1.0",
+      all(s in tuwunel_base_toml for s in want_flat_lines)
+      and not any(s in tuwunel_base_toml for s in forbid_nested_tables)
+      and tg["login_with_password"] is False
+      and tg["allow_registration"] is False
+      and tg["registration_shared_secret_file"] == "/run/credentials/matrix-tuwunel.service/registration-shared-secret"
+      and tg["allow_local_presence"] is False
+      and tg["allow_incoming_presence"] is False
+      and tg["allow_outgoing_presence"] is False
+      and tg["allow_public_room_directory_over_federation"] is False
+      and tg["error_on_unknown_config_opts"] is True
+      and tg["trusted_servers"] == []
+      and tg["jwt"]["enable"] is True and tg["jwt"]["algorithm"] == "EdDSA" and tg["jwt"]["format"] == "EDDSA"
+      and tg["jwt"]["register_user"] is False and tg["jwt"]["require_exp"] is True
+      and mt["baseConfigDrv"] in closure(h["tuwunelImageDrv"]) and mt["jwtConfigDrv"] in closure(h["tuwunelImageDrv"]),
+      tuwunel_base_toml)
+check("M-3 matrix-synapse guest evaluates with zero failed assertions, PostgreSQL 17, httpPort 8008, fixed UIDs/GIDs, /var/lib bind-mount, tmpfiles, static resolvers, LoadCredential secrets, and Scripta invariants",
+      ms["failed"] == [] and ms["workload"] == "matrix-synapse.service" and ms["httpPort"] == 8008
+      and ms["secrets"] == WANT_SECRETS
+      and ms["healthEnv"].get("CHOIR_SERVICE_SECRETS") == "login-jwt-pub registration-shared-secret"
+      and ms["loadCred"] == ["login-jwt-pub:/run/choir-secrets/login-jwt-pub", "registration-shared-secret:/run/choir-secrets/registration-shared-secret"]
+      and any(m["where"] == "/var/lib" and m["what"] == "/mnt/persistent/var-lib" and m["options"] == "bind" for m in ms["mounts"])
+      and any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in ms["mounts"])
+      and "d /var/lib/matrix-synapse 0750 matrix-synapse matrix-synapse -" in ms["tmpfiles"]
+      and "d /var/lib/matrix-synapse/media_store 0750 matrix-synapse matrix-synapse -" in ms["tmpfiles"]
+      and len(ms["nameservers"]) == 2 and ms["resolved"] is False
+      and ms["pgEnable"] is True and ms["pgPkg"].startswith("17.")
+      and (ms["synUid"], ms["synGid"], ms["pgUid"], ms["pgGid"]) == (224, 224, 71, 71)
+      and "jwt" in ms["synExtras"]
+      and ms["synSettings"] == {
+          "server_name": "matrix-b.choir-ip.com",
+          "enable_registration": False,
+          "password_enabled": "only_for_reauth",
+          "url_preview_enabled": False,
+          "presence_enabled": False,
+          "enable_metrics": False,
+          "trusted_key_servers": [],
+      }
+      and not ms["jwtPub"].startswith("/nix/store") and not ms["regSecret"].startswith("/nix/store"), ms)
+
+bad_t = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["nodeASiteEnv"], services="matrix-tuwunel", site="node-a", shape=TUWUNEL_SHAPE)
+bad_s = declared_ok(h["headCatalog"], h["homeCeiling"], h["headHomeEnv"], None, services="matrix-synapse", site="node-b", shape=SYNAPSE_SHAPE)
+check("M-4 matrix-tuwunel catalog row and Node A ceiling match every contract field (2 vCPU, 512 MiB, 4 GiB, health 8090, httpIngress 8008->18008, reach dns+80/443, secrets in ceiling only)", not bad_t, bad_t)
+check("M-4 matrix-synapse catalog row and Node B (home) ceiling match every contract field (2 vCPU, 1024 MiB, 8 GiB, health 8091, httpIngress 8008->18009, reach dns+80/443, secrets in ceiling only)", not bad_s, bad_s)
+check("M-4 home materializes matrix-synapse and Node B budget holds it (1088 <= 4096 MiB, 8 <= 64 GiB)",
+      activation_ok(h["homeActivation"], [h["synapseId"]])
+      and not budget_bad(1024 + 64, json.loads(h["homeCeiling"])["budget"]["mem_mib"], 8, json.loads(h["homeCeiling"])["budget"]["disk_gib"]),
+      (h["homeActivation"], h["homeCeiling"]))
+
+def matrix_vhost_ok(vhost_text, host, host_port):
+    return (
+        f"handle /.well-known/matrix/server" in vhost_text
+        and f'"m.server":"{host}:443"' in vhost_text
+        and f"handle /.well-known/matrix/client" in vhost_text
+        and f'"base_url":"https://{host}"' in vhost_text
+        and "header Access-Control-Allow-Origin *" in vhost_text
+        and "handle /_synapse/admin/*" in vhost_text
+        and 'respond "forbidden" 403' in vhost_text
+        and "handle /_matrix/*" in vhost_text
+        and f"reverse_proxy 127.0.0.1:{host_port}" in vhost_text
+        and 'respond "not found" 404' in vhost_text
+    )
+check("M-5 Node A stand-in emits matrix-a.choir-ip.com Caddy vhost (.well-known with CORS, 403 /_synapse/admin/*, /_matrix/* -> 127.0.0.1:18008, 404 fallback)",
+      h["nodeACaddyEnable"] is True and matrix_vhost_ok(h["nodeAMatrixVhost"], "matrix-a.choir-ip.com", 18008), h["nodeAMatrixVhost"])
+check("M-5 Node B (home) emits matrix-b.choir-ip.com Caddy vhost and exports it in choirHome.edgeUpstreams.hosts",
+      set(h["homeVhosts"]) == set(h["homeEdgeHosts"]) and "matrix-b.choir-ip.com" in h["homeVhosts"]
+      and matrix_vhost_ok(h["homeMatrixVhost"], "matrix-b.choir-ip.com", 18009),
+      (h["homeVhosts"], h["homeEdgeHosts"], h["homeMatrixVhost"]))
 
 shutil.rmtree(tmp, ignore_errors=True)
 if fail:
