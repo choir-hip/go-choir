@@ -408,8 +408,19 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 	if len(inputs) == 0 {
 		return
 	}
-	if _, err := worldmachine.IngestCapturesBatch(wmCtx, wm, inputs); err != nil && !errors.Is(err, context.Canceled) {
+	results, err := worldmachine.IngestCapturesBatch(wmCtx, wm, inputs)
+	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("worldmachine: capture batch ingest owner=%s computer=%s count=%d: %v", ownerID, computerID, len(inputs), err)
+	}
+	hasFreshPublic := false
+	for _, res := range results {
+		if !res.Replayed && !res.OwnerPrivate && !worldmachine.IsOwnerPrivateSource(res.Source) {
+			hasFreshPublic = true
+			break
+		}
+	}
+	if hasFreshPublic && ctx.Err() == nil {
+		rt.evaluateNewsroomSurprisesAfterIngest(wmCtx, wm, results, now)
 	}
 }
 

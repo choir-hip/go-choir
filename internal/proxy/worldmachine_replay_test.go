@@ -72,4 +72,22 @@ func TestWorldMachineReplayProxyAuthAndForwarding(t *testing.T) {
 	if gotPath != "/api/worldmachine/ci-schedule" || gotUser != "owner-replay" {
 		t.Fatalf("upstream received path=%q user=%q, want /api/worldmachine/ci-schedule and owner-replay", gotPath, gotUser)
 	}
+
+	// Same proxy auth gate applies to GET /api/worldmachine/tree (K9 WM5).
+	unauthTree := httptest.NewRecorder()
+	handler.HandleAPI(unauthTree, httptest.NewRequest(http.MethodGet, "/api/worldmachine/tree", nil))
+	if unauthTree.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out GET /api/worldmachine/tree = %d, want 401", unauthTree.Code)
+	}
+	treeReq := httptest.NewRequest(http.MethodGet, "/api/worldmachine/tree", nil)
+	treeReq.Header.Set("X-Authenticated-User", "spoofed-attacker")
+	treeReq.AddCookie(&http.Cookie{Name: "choir_access", Value: issueTestAccessJWTWithEmail(priv, "owner-replay", "owner@example.com")})
+	treeRec := httptest.NewRecorder()
+	handler.HandleAPI(treeRec, treeReq)
+	if treeRec.Code != http.StatusOK {
+		t.Fatalf("authenticated GET /api/worldmachine/tree = %d body=%s", treeRec.Code, treeRec.Body.String())
+	}
+	if gotPath != "/api/worldmachine/tree" || gotUser != "owner-replay" {
+		t.Fatalf("upstream received path=%q user=%q, want /api/worldmachine/tree and owner-replay", gotPath, gotUser)
+	}
 }

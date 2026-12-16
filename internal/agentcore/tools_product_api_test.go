@@ -103,6 +103,7 @@ func TestProductAPIRequestRejectsDisallowedRoutes(t *testing.T) {
 		{name: "agent", method: "GET", path: "/api/agent/loops", want: "refuses non-product route"},
 		{name: "prompt config", method: "GET", path: "/api/prompts/super", want: "refuses non-product route"},
 		{name: "worldmachine replay", method: "GET", path: "/api/worldmachine/replay", want: "refuses non-product route"},
+		{name: "worldmachine tree", method: "GET", path: "/api/worldmachine/tree", want: "refuses non-product route"},
 		{name: "worldmachine ci-schedule get", method: "GET", path: "/api/worldmachine/ci-schedule", want: "refuses non-product route"},
 		{name: "worldmachine ci-schedule post", method: "POST", path: "/api/worldmachine/ci-schedule", want: "refuses non-product route"},
 		{name: "worldmachine ci-schedule delete", method: "DELETE", path: "/api/worldmachine/ci-schedule", want: "refuses non-product route"},

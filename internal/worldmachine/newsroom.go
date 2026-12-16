@@ -1,0 +1,3110 @@
+package worldmachine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// K9 Station WM5: Hierarchical Autopaper Newsroom Tree on the unified
+// hypergraph primitive (docs/design/world-machine-spec-2026-12-10.md §3.3,
+// Laws L1, L4, L5, L6, L8, L9, owner rulings R21, R26, R28, R49, R53).
+//
+// Hierarchy (zero separate graph tables — pure EntityDesk + ParentEntityID):
+//   - Root:       desk:newsroom:front
+//   - Beats:      desk:newsroom:beat:<slug> (parent = front, or parent beat for sub-beats <parent>/<child>)
+//   - Offbeats:   desk:newsroom:offbeats    (parent = front; catch-all & emergent beat incubator)
+//   - Stories:    desk:texture:<docID>      (parent = owning beat or offbeats)
+//
+// Invariants enforced structurally:
+//   - Parent forecasts set ground; post-call surprises above threshold cast down
+//     with parent WorldModelLessons carried via ParentEntityID lineage (R28).
+//   - Emergent sub-beats incubate in offbeats and require >= CorroborationMinOutlets
+//     independent external outlets under Law L9 (excluding Choir self-citations,
+//     aggregators, shorteners, and owner-private captures).
+//   - desk:newsroom:front is taught strictly by child beats and world/host outcomes,
+//     NEVER directly by reader attention (clicks, views, engagement, dwell, skips).
+
+const (
+	// NewsroomFrontEntityID is the canonical root front-page RLM entity ID.
+	NewsroomFrontEntityID = "desk:newsroom:front"
+
+	// NewsroomOffbeatsEntityID is the canonical catch-all offbeat incubator desk.
+	NewsroomOffbeatsEntityID = "desk:newsroom:offbeats"
+
+	// NewsroomBeatPrefix prefixes every beat and sub-beat desk entity ID.
+	NewsroomBeatPrefix = "desk:newsroom:beat:"
+
+	// NewsroomStoryPrefix prefixes every addressable story Texture sub-RLM entity
+	// ID, matching wmStoryDeskEntityID in agentcore.
+	NewsroomStoryPrefix = "desk:texture:"
+
+	// Canonical reserved world and host-rule scorer entity IDs permitted to
+	// submit ScoreWorld / ScoreHostRule teaching scores targeting desk:newsroom:front.
+	WorldScorerEntityID    = "system:world"
+	HostRuleScorerEntityID = "system:host_rule"
+
+	// Semantic score-direction aliases for hierarchical newsroom teaching.
+	// ScoreDelegateVsParent (ScoreInverse): child beat scores front, or story scores beat.
+	// ScoreParentVsDelegate (ScoreSupervisory): front scores child beat, or beat scores story.
+	ScoreDelegateVsParent ScoreDirection = ScoreInverse
+	ScoreParentVsDelegate ScoreDirection = ScoreSupervisory
+
+	// Entity.Metadata keys for newsroom tree nodes.
+	NewsroomRoleKey        = "newsroom_role"
+	NewsroomBeatSlugKey    = "beat_slug"
+	NewsroomTopicsKey      = "topic_entities"
+	NewsroomTopicTagsKey   = "topic_tags"
+	NewsroomEmergentKey    = "emergent"
+	NewsroomClusterKeyMeta = "cluster_key"
+	NewsroomStoryDocIDKey  = "doc_id"
+
+	// NewsroomRole values.
+	NewsroomRoleFront    = "front"
+	NewsroomRoleBeat     = "beat"
+	NewsroomRoleOffbeats = "offbeats"
+	NewsroomRoleStory    = "story"
+
+	// Event TopicTags and ClaimSpec.TargetKind markers for newsroom records.
+	NewsroomGroundTag               = "newsroom:ground_forecast"
+	NewsroomGroundTargetKind        = "newsroom_ground_forecast"
+	NewsroomSurpriseCastTag         = "newsroom:surprise_cast"
+	NewsroomSurpriseCastTargetKind  = "newsroom_surprise_cast"
+	NewsroomBeatPromotionTag        = "newsroom:beat_promotion"
+	NewsroomBeatPromotionTargetKind = "newsroom_beat_promotion"
+
+	// DefaultSurpriseThreshold is the minimum surprise magnitude in [0, 1] that
+	// triggers casting a surprise down from a parent desk to a child beat/story.
+	DefaultSurpriseThreshold = 0.35
+
+	// DefaultEmergentMinEvents is the default minimum number of offbeat events
+	// in a cluster before proposing an emergent beat.
+	DefaultEmergentMinEvents = 3
+
+	// DefaultEmergentMinOutlets is the Law L9 minimum number of distinct
+	// independent external outlets required for an emergent beat proposal.
+	DefaultEmergentMinOutlets = CorroborationMinOutlets
+
+	// maxNewsroomRecentCasts bounds the recent surprise casts listed in the
+	// read-only tree view.
+	maxNewsroomRecentCasts     = 50
+	maxBeatSlugLength          = 96
+	maxNewsroomSummaryLen      = 280
+	maxNewsroomLessonTextBytes = 400
+	maxNewsroomLessonRuleBytes = 200
+)
+
+// ErrFrontReaderAttentionRefused is returned whenever a reader-attention,
+// click, view, dwell, or engagement scorer targets desk:newsroom:front.
+// Wraps ErrInvalidInput so callers checking either sentinel match.
+var ErrFrontReaderAttentionRefused = fmt.Errorf("%w: front desk is taught only by beats and the world, never directly by reader attention", ErrInvalidInput)
+
+// NormalizeBeatSlug validates and canonicalizes a beat or sub-beat slug
+// (e.g. "Energy" -> "energy", "Energy / Grid Storage" -> "energy/grid-storage").
+func NormalizeBeatSlug(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return "", fmt.Errorf("%w: beat slug is required", ErrInvalidInput)
+	}
+	if strings.HasPrefix(s, NewsroomBeatPrefix) {
+		s = strings.TrimPrefix(s, NewsroomBeatPrefix)
+	}
+	if strings.HasPrefix(s, "/") || strings.HasSuffix(s, "/") || strings.Contains(s, "..") {
+		return "", fmt.Errorf("%w: invalid beat slug %q", ErrInvalidInput, raw)
+	}
+	parts := strings.Split(s, "/")
+	if len(parts) == 0 || len(parts) > 4 {
+		return "", fmt.Errorf("%w: beat slug %q exceeds depth bounds", ErrInvalidInput, raw)
+	}
+	cleanParts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		seg := sanitizeSlugSegment(part)
+		if seg == "" || seg == "." || seg == ".." || seg == "front" || seg == "offbeats" {
+			return "", fmt.Errorf("%w: invalid beat slug segment %q in %q", ErrInvalidInput, part, raw)
+		}
+		cleanParts = append(cleanParts, seg)
+	}
+	joined := strings.Join(cleanParts, "/")
+	if len(joined) > maxBeatSlugLength {
+		return "", fmt.Errorf("%w: beat slug %q exceeds %d bytes", ErrInvalidInput, raw, maxBeatSlugLength)
+	}
+	return joined, nil
+}
+
+func sanitizeSlugSegment(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	b.Grow(len(raw))
+	lastDash := false
+	for _, r := range raw {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			lastDash = false
+		case r == '-' || r == '_' || unicode.IsSpace(r):
+			if b.Len() > 0 && !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// NewsroomBeatEntityID returns the canonical entity ID desk:newsroom:beat:<slug>
+// for slug, or empty string if slug is invalid.
+func NewsroomBeatEntityID(slug string) string {
+	norm, err := NormalizeBeatSlug(slug)
+	if err != nil {
+		return ""
+	}
+	return NewsroomBeatPrefix + norm
+}
+
+// NewsroomStoryEntityID returns the canonical story Texture sub-RLM entity ID
+// desk:texture:<docID> (matching wmStoryDeskEntityID in agentcore).
+func NewsroomStoryEntityID(docID string) string {
+	docID = strings.TrimSpace(docID)
+	if docID == "" {
+		return ""
+	}
+	if strings.HasPrefix(docID, NewsroomStoryPrefix) {
+		docID = strings.TrimPrefix(docID, NewsroomStoryPrefix)
+	}
+	if docID == "" {
+		return ""
+	}
+	return NewsroomStoryPrefix + docID
+}
+
+// IsNewsroomFront reports whether id is the root front desk entity ID.
+func IsNewsroomFront(id string) bool {
+	return strings.TrimSpace(id) == NewsroomFrontEntityID
+}
+
+// IsNewsroomOffbeats reports whether id is the offbeats desk entity ID.
+func IsNewsroomOffbeats(id string) bool {
+	return strings.TrimSpace(id) == NewsroomOffbeatsEntityID
+}
+
+// IsNewsroomBeat reports whether id is a valid beat or sub-beat desk entity ID.
+func IsNewsroomBeat(id string) bool {
+	id = strings.TrimSpace(id)
+	if !strings.HasPrefix(id, NewsroomBeatPrefix) {
+		return false
+	}
+	_, err := NormalizeBeatSlug(strings.TrimPrefix(id, NewsroomBeatPrefix))
+	return err == nil
+}
+
+// IsNewsroomStory reports whether id is a story Texture sub-RLM entity ID.
+func IsNewsroomStory(id string) bool {
+	id = strings.TrimSpace(id)
+	return strings.HasPrefix(id, NewsroomStoryPrefix) && len(id) > len(NewsroomStoryPrefix)
+}
+
+// IsNewsroomParentDesk reports whether id is a parent desk that sets ground
+// forecasts for children (front or a beat).
+func IsNewsroomParentDesk(id string) bool {
+	return IsNewsroomFront(id) || IsNewsroomBeat(id)
+}
+
+// NewsroomBeatSlug extracts the normalized beat slug from desk:newsroom:beat:<slug>.
+func NewsroomBeatSlug(id string) string {
+	id = strings.TrimSpace(id)
+	if !strings.HasPrefix(id, NewsroomBeatPrefix) {
+		return ""
+	}
+	norm, err := NormalizeBeatSlug(strings.TrimPrefix(id, NewsroomBeatPrefix))
+	if err != nil {
+		return ""
+	}
+	return norm
+}
+
+// NewsroomStoryDocID extracts the Texture docID from desk:texture:<docID>.
+func NewsroomStoryDocID(id string) string {
+	id = strings.TrimSpace(id)
+	if !IsNewsroomStory(id) {
+		return ""
+	}
+	return strings.TrimPrefix(id, NewsroomStoryPrefix)
+}
+
+// NewsroomBeatParentEntityID returns the canonical parent desk ID for a beat
+// entity ID: desk:newsroom:beat:<parent> for hierarchical sub-beats
+// ("<parent>/<child>"), or desk:newsroom:front for top-level beats.
+func NewsroomBeatParentEntityID(beatEntityID string) string {
+	slug := NewsroomBeatSlug(beatEntityID)
+	if slug == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(slug, "/"); idx > 0 {
+		return NewsroomBeatPrefix + slug[:idx]
+	}
+	return NewsroomFrontEntityID
+}
+
+// canonicalNewsroomDeskID trims and canonicalizes a newsroom desk entity ID
+// (e.g. "desk:newsroom:beat:Energy/Grid_Storage" -> "desk:newsroom:beat:energy/grid-storage").
+func canonicalNewsroomDeskID(id string) string {
+	id = strings.TrimSpace(id)
+	if IsNewsroomBeat(id) {
+		return NewsroomBeatEntityID(id)
+	}
+	return id
+}
+
+// NewsroomGroundForecastEventID returns a deterministic ID for a parent ground forecast.
+func NewsroomGroundForecastEventID(parentDeskID string, joinedEntities []string, horizon time.Time) string {
+	normEnts := normalizeIDs(joinedEntities)
+	key := strings.TrimSpace(parentDeskID) + "|" + strings.Join(normEnts, ",") + "|" + horizon.UTC().Format(time.RFC3339Nano)
+	return "wm:newsroom:ground:" + captureShortHash(key)
+}
+
+// NewsroomSurpriseCastEventID returns a deterministic ID for a downward surprise
+// routing decision so replay and concurrent passes are strictly idempotent.
+func NewsroomSurpriseCastEventID(parentDeskID, targetChildID, sourceID, parentForecastID string) string {
+	key := strings.TrimSpace(parentDeskID) + "|" + strings.TrimSpace(targetChildID) + "|" +
+		strings.TrimSpace(sourceID) + "|" + strings.TrimSpace(parentForecastID)
+	return "wm:newsroom:cast:" + captureShortHash(key)
+}
+
+// NewsroomBeatPromotionEventID returns a deterministic ID for an emergent beat
+// promotion audit event.
+func NewsroomBeatPromotionEventID(parentDeskID, beatEntityID, clusterKey string) string {
+	key := strings.TrimSpace(parentDeskID) + "|" + strings.TrimSpace(beatEntityID) + "|" + strings.TrimSpace(clusterKey)
+	return "wm:newsroom:promote:" + captureShortHash(key)
+}
+
+// NewsroomFrontScoreEventID returns a deterministic ID for a front-page teaching score.
+func NewsroomFrontScoreEventID(scorerDeskID, forecastEventID string, direction ScoreDirection) string {
+	key := strings.TrimSpace(scorerDeskID) + "|" + strings.TrimSpace(forecastEventID) + "|" + string(direction)
+	return "wm:newsroom:front_score:" + captureShortHash(key)
+}
+
+// NewsroomBeatSpec describes a beat or sub-beat desk in the newsroom tree.
+type NewsroomBeatSpec struct {
+	Slug           string   `json:"slug"`
+	Label          string   `json:"label,omitempty"`
+	ParentBeatSlug string   `json:"parent_beat_slug,omitempty"` // empty -> parent is desk:newsroom:front
+	TopicEntities  []string `json:"topic_entities,omitempty"`
+	TopicTags      []string `json:"topic_tags,omitempty"`
+	Emergent       bool     `json:"emergent,omitempty"`
+	ClusterKey     string   `json:"cluster_key,omitempty"`
+}
+
+// NewsroomBootstrapResult reports which newsroom entities were newly registered
+// versus already present in the append-once hypergraph.
+type NewsroomBootstrapResult struct {
+	Created  []string `json:"created,omitempty"`
+	Existing []string `json:"existing,omitempty"`
+}
+
+func makeFrontEntity(at time.Time) Entity {
+	return Entity{
+		ID:        NewsroomFrontEntityID,
+		Kind:      EntityDesk,
+		Label:     "Front Page",
+		CreatedAt: at.UTC(),
+		Metadata: map[string]string{
+			NewsroomRoleKey: NewsroomRoleFront,
+		},
+	}
+}
+
+func makeOffbeatsEntity(at time.Time) Entity {
+	return Entity{
+		ID:             NewsroomOffbeatsEntityID,
+		Kind:           EntityDesk,
+		Label:          "Offbeats",
+		ParentEntityID: NewsroomFrontEntityID,
+		CreatedAt:      at.UTC(),
+		Metadata: map[string]string{
+			NewsroomRoleKey: NewsroomRoleOffbeats,
+		},
+	}
+}
+
+func makeBeatEntity(spec NewsroomBeatSpec, at time.Time) (Entity, error) {
+	slug, err := NormalizeBeatSlug(spec.Slug)
+	if err != nil {
+		return Entity{}, err
+	}
+	parentID := NewsroomFrontEntityID
+	if strings.TrimSpace(spec.ParentBeatSlug) != "" {
+		parentSlug, err := NormalizeBeatSlug(spec.ParentBeatSlug)
+		if err != nil {
+			return Entity{}, fmt.Errorf("parent beat slug: %w", err)
+		}
+		// If slug is bare (e.g. "grid") while ParentBeatSlug is "energy", compose "energy/grid".
+		if !strings.Contains(slug, "/") {
+			slug, err = NormalizeBeatSlug(parentSlug + "/" + slug)
+			if err != nil {
+				return Entity{}, err
+			}
+		}
+		parentID = NewsroomBeatPrefix + parentSlug
+	} else if idx := strings.LastIndex(slug, "/"); idx > 0 {
+		parentID = NewsroomBeatPrefix + slug[:idx]
+	}
+
+	label := strings.TrimSpace(spec.Label)
+	if label == "" {
+		label = slug
+	}
+	// Strip any owner-private entities/tags defensively before storing on a shared beat.
+	var topicEnts []string
+	for _, e := range normalizeIDs(spec.TopicEntities) {
+		if !IsOwnerPrivateLabel(e) {
+			topicEnts = append(topicEnts, e)
+		}
+	}
+	var topicTags []string
+	for _, tag := range normalizeIDs(spec.TopicTags) {
+		if !IsOwnerPrivateLabel(tag) {
+			topicTags = append(topicTags, strings.ToLower(tag))
+		}
+	}
+	topicTags = normalizeIDs(topicTags)
+
+	meta := map[string]string{
+		NewsroomRoleKey:     NewsroomRoleBeat,
+		NewsroomBeatSlugKey: slug,
+	}
+	if len(topicEnts) > 0 {
+		meta[NewsroomTopicsKey] = strings.Join(topicEnts, ",")
+	}
+	if len(topicTags) > 0 {
+		meta[NewsroomTopicTagsKey] = strings.Join(topicTags, ",")
+	}
+	if spec.Emergent {
+		meta[NewsroomEmergentKey] = "true"
+	}
+	if ck := strings.TrimSpace(spec.ClusterKey); ck != "" {
+		meta[NewsroomClusterKeyMeta] = ck
+	}
+	return Entity{
+		ID:             NewsroomBeatPrefix + slug,
+		Kind:           EntityDesk,
+		Label:          label,
+		ParentEntityID: parentID,
+		CreatedAt:      at.UTC(),
+		Metadata:       meta,
+	}, nil
+}
+
+// BootstrapNewsroomTree idempotently ensures desk:newsroom:front,
+// desk:newsroom:offbeats, and any configured beats exist in wm (pure entity
+// registration; never resumes interrupted in-flight work under Law L6).
+func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatSpec, at time.Time) (NewsroomBootstrapResult, error) {
+	if wm == nil {
+		return NewsroomBootstrapResult{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if err := wm.checkReady(); err != nil {
+		return NewsroomBootstrapResult{}, err
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+
+	desired := []Entity{
+		makeFrontEntity(at),
+		makeOffbeatsEntity(at),
+	}
+	seenIDs := map[string]bool{
+		NewsroomFrontEntityID:    true,
+		NewsroomOffbeatsEntityID: true,
+	}
+
+	// Build beat entities (ensuring ancestor beats exist before child sub-beats).
+	var beatEnts []Entity
+	for _, spec := range beats {
+		ent, err := makeBeatEntity(spec, at)
+		if err != nil {
+			return NewsroomBootstrapResult{}, err
+		}
+		// Ensure intermediate parent beats for multi-segment slugs (e.g. a/b/c).
+		slug := NewsroomBeatSlug(ent.ID)
+		segs := strings.Split(slug, "/")
+		for depth := 1; depth < len(segs); depth++ {
+			ancSlug := strings.Join(segs[:depth], "/")
+			ancID := NewsroomBeatPrefix + ancSlug
+			if !seenIDs[ancID] {
+				ancEnt, ancErr := makeBeatEntity(NewsroomBeatSpec{Slug: ancSlug}, at)
+				if ancErr != nil {
+					return NewsroomBootstrapResult{}, ancErr
+				}
+				seenIDs[ancID] = true
+				beatEnts = append(beatEnts, ancEnt)
+			}
+		}
+		if !seenIDs[ent.ID] {
+			seenIDs[ent.ID] = true
+			beatEnts = append(beatEnts, ent)
+		}
+	}
+	sort.Slice(beatEnts, func(i, j int) bool {
+		di := strings.Count(beatEnts[i].ID, "/")
+		dj := strings.Count(beatEnts[j].ID, "/")
+		if di != dj {
+			return di < dj
+		}
+		return beatEnts[i].ID < beatEnts[j].ID
+	})
+	desired = append(desired, beatEnts...)
+
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return NewsroomBootstrapResult{}, err
+	}
+	batch := newCaptureCommitBatch()
+	var res NewsroomBootstrapResult
+	var toCreate []Entity
+	for _, ent := range desired {
+		if _, exists := snap.Entities[ent.ID]; exists {
+			res.Existing = append(res.Existing, ent.ID)
+			continue
+		}
+		if err := batch.addEntity(wm, snap, ent); err != nil {
+			return NewsroomBootstrapResult{}, err
+		}
+		toCreate = append(toCreate, ent)
+	}
+	if batch.len() == 0 {
+		sort.Strings(res.Existing)
+		return res, nil
+	}
+	if err := batch.commit(ctx, wm); err != nil {
+		if !errors.Is(err, ErrConflict) {
+			return NewsroomBootstrapResult{}, err
+		}
+		// Concurrent bootstrap raced; fall back to idempotent per-entity PutEntity.
+		for _, ent := range toCreate {
+			putErr := wm.PutEntity(ctx, ent)
+			if putErr == nil {
+				res.Created = append(res.Created, ent.ID)
+			} else if errors.Is(putErr, ErrAlreadyExists) || errors.Is(putErr, ErrConflict) {
+				res.Existing = append(res.Existing, ent.ID)
+			} else {
+				return NewsroomBootstrapResult{}, putErr
+			}
+		}
+	} else {
+		for _, ent := range toCreate {
+			res.Created = append(res.Created, ent.ID)
+		}
+	}
+	sort.Strings(res.Created)
+	sort.Strings(res.Existing)
+	return res, nil
+}
+
+// RegisterNewsroomBeat idempotently registers one beat (or sub-beat) along with
+// its ancestor chain up to desk:newsroom:front.
+func RegisterNewsroomBeat(ctx context.Context, wm *Store, spec NewsroomBeatSpec, at time.Time) (Entity, error) {
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	ent, err := makeBeatEntity(spec, at)
+	if err != nil {
+		return Entity{}, err
+	}
+	if _, err := BootstrapNewsroomTree(ctx, wm, []NewsroomBeatSpec{spec}, at); err != nil {
+		return Entity{}, err
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return Entity{}, err
+	}
+	if stored, ok := snap.Entities[ent.ID]; ok {
+		return stored, nil
+	}
+	return ent, nil
+}
+
+// RegisterNewsroomStory idempotently attaches a persistent, addressable story
+// Texture sub-RLM (desk:texture:<docID>) under an already-registered beat
+// (desk:newsroom:beat:<slug>) or desk:newsroom:offbeats when beatSlug is empty,
+// "offbeats", or not yet registered in the newsroom tree. It never mints new
+// persistent beat entities from caller/cell input (explicit beat creation runs
+// only through BootstrapNewsroomTree, RegisterNewsroomBeat, or
+// PromoteEmergentBeat), ensuring WorldModelLessons hands down
+// front -> beat/offbeats -> story lessons automatically (R28).
+func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, label string, at time.Time) (Entity, error) {
+	if wm == nil {
+		return Entity{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	storyID := NewsroomStoryEntityID(docID)
+	if storyID == "" {
+		return Entity{}, fmt.Errorf("%w: story doc_id is required", ErrInvalidInput)
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+
+	if _, err := BootstrapNewsroomTree(ctx, wm, nil, at); err != nil {
+		return Entity{}, err
+	}
+
+	parentID := NewsroomOffbeatsEntityID
+	cleanSlug := ""
+	rawBeat := strings.TrimSpace(beatSlug)
+	if rawBeat != "" && rawBeat != NewsroomOffbeatsEntityID && !strings.EqualFold(rawBeat, NewsroomRoleOffbeats) {
+		norm, err := NormalizeBeatSlug(rawBeat)
+		if err != nil {
+			return Entity{}, err
+		}
+		candidateID := NewsroomBeatPrefix + norm
+		snap, err := wm.Snapshot(ctx)
+		if err != nil {
+			return Entity{}, err
+		}
+		if existingBeat, registered := snap.Entities[candidateID]; registered &&
+			existingBeat.Kind == EntityDesk &&
+			isSelfOrAncestor(snap, NewsroomFrontEntityID, candidateID) {
+			cleanSlug = norm
+			parentID = candidateID
+		}
+	}
+
+	cleanDocID := NewsroomStoryDocID(storyID)
+	meta := map[string]string{
+		NewsroomRoleKey:       NewsroomRoleStory,
+		NewsroomStoryDocIDKey: cleanDocID,
+	}
+	if cleanSlug != "" {
+		meta[NewsroomBeatSlugKey] = cleanSlug
+	} else {
+		meta[NewsroomBeatSlugKey] = NewsroomRoleOffbeats
+	}
+	storyLabel := strings.TrimSpace(label)
+	if storyLabel == "" {
+		storyLabel = cleanDocID
+	}
+	ent := Entity{
+		ID:             storyID,
+		Kind:           EntityDesk,
+		Label:          storyLabel,
+		ParentEntityID: parentID,
+		CreatedAt:      at,
+		Metadata:       meta,
+	}
+	err := wm.PutEntity(ctx, ent)
+	if err == nil {
+		return ent, nil
+	}
+	if errors.Is(err, ErrAlreadyExists) || errors.Is(err, ErrConflict) {
+		snap, snapErr := wm.Snapshot(ctx)
+		if snapErr != nil {
+			return Entity{}, snapErr
+		}
+		if existing, ok := snap.Entities[storyID]; ok {
+			return existing, nil
+		}
+	}
+	return Entity{}, err
+}
+
+// ParentGroundForecastInput specifies a ground-setting forecast issued by a
+// parent desk (front or a beat) over one or more entities/topics.
+type ParentGroundForecastInput struct {
+	ForecastID     string
+	ParentDeskID   string
+	JoinedEntities []string
+	TopicTags      []string
+	Probability    float64
+	Horizon        time.Time
+	GraceBuffer    time.Duration
+	CreatedAt      time.Time
+	Summary        string
+	Vector         []float64
+	SupersedesID   string
+}
+
+// RecordParentGroundForecast records a parent desk's (front or beat) ground
+// forecast on the shared hypergraph (idempotent on deterministic ForecastID).
+// Parent forecasts set ground for child desks; post-call captures/collisions
+// violating them trigger downward surprise casts.
+func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundForecastInput) (Event, error) {
+	if wm == nil {
+		return Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	parentID := canonicalNewsroomDeskID(in.ParentDeskID)
+	if !IsNewsroomParentDesk(parentID) {
+		return Event{}, fmt.Errorf("%w: parent_desk_id %q must be %s or a beat desk (%s<slug>)", ErrInvalidInput, in.ParentDeskID, NewsroomFrontEntityID, NewsroomBeatPrefix)
+	}
+	joined := normalizeIDs(in.JoinedEntities)
+	if len(joined) == 0 {
+		return Event{}, fmt.Errorf("%w: parent ground forecast requires at least one joined entity", ErrInvalidInput)
+	}
+	for _, ent := range joined {
+		if IsOwnerPrivateLabel(ent) {
+			return Event{}, fmt.Errorf("%w: owner-private entity cannot be placed in a shared newsroom ground forecast", ErrInvalidInput)
+		}
+	}
+	if !validProb(in.Probability) {
+		return Event{}, fmt.Errorf("%w: probability must be in [0,1]", ErrInvalidInput)
+	}
+	if in.Horizon.IsZero() {
+		return Event{}, fmt.Errorf("%w: horizon is required", ErrInvalidInput)
+	}
+	createdAt := in.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	horizon := in.Horizon.UTC()
+	if !horizon.After(createdAt) {
+		return Event{}, fmt.Errorf("%w: horizon must be strictly after created_at", ErrInvalidInput)
+	}
+
+	// Ensure the parent desk exists in the newsroom tree.
+	var beats []NewsroomBeatSpec
+	if IsNewsroomBeat(parentID) {
+		beats = append(beats, NewsroomBeatSpec{
+			Slug:          NewsroomBeatSlug(parentID),
+			TopicEntities: joined,
+			TopicTags:     in.TopicTags,
+		})
+	}
+	if _, err := BootstrapNewsroomTree(ctx, wm, beats, createdAt); err != nil {
+		return Event{}, err
+	}
+
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return Event{}, err
+	}
+	// Carry active lineage lesson IDs onto the ground forecast (R28).
+	parentLessons := WorldModelLessons(snap, parentID)
+	lessonIDs := make([]string, 0, len(parentLessons))
+	for _, l := range parentLessons {
+		lessonIDs = append(lessonIDs, l.Event.Envelope.ID)
+	}
+
+	fcID := strings.TrimSpace(in.ForecastID)
+	if fcID == "" {
+		fcID = NewsroomGroundForecastEventID(parentID, joined, horizon)
+	}
+	tags := make([]string, 0, len(in.TopicTags)+2)
+	tags = append(tags, NewsroomGroundTag)
+	if IsNewsroomBeat(parentID) {
+		tags = append(tags, "beat:"+NewsroomBeatSlug(parentID))
+	} else {
+		tags = append(tags, "beat:front")
+	}
+	for _, t := range in.TopicTags {
+		t = strings.TrimSpace(t)
+		if t != "" && !IsOwnerPrivateLabel(t) {
+			tags = append(tags, t)
+		}
+	}
+	tags = normalizeIDs(tags)
+
+	ev := Event{
+		Envelope: EventEnvelope{
+			ID:                fcID,
+			AuthorEntityID:    parentID,
+			Stroke:            StrokeForecast,
+			Tense:             TenseForecast,
+			BackingKind:       BackingClaim,
+			InterventionMode:  InterventionBaseline,
+			CreatedAt:         createdAt,
+			Horizon:           horizon,
+			GraceBuffer:       in.GraceBuffer,
+			JoinedEntities:    joined,
+			SupersedesEventID: strings.TrimSpace(in.SupersedesID),
+			ParentLessonIDs:   lessonIDs,
+			TopicTags:         tags,
+			Vector:            in.Vector,
+		},
+		Payload: &EventPayload{
+			Claim: &ClaimSpec{
+				Probability: in.Probability,
+				Distribution: map[string]float64{
+					"yes": in.Probability,
+					"no":  1.0 - in.Probability,
+				},
+				Horizon:     horizon,
+				GraceBuffer: in.GraceBuffer,
+				TargetKind:  NewsroomGroundTargetKind,
+				Summary:     clipCaptureText(strings.TrimSpace(in.Summary), maxNewsroomSummaryLen),
+			},
+		},
+	}
+	if err := wm.Call(ctx, ev); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			if existing, ok := snap.Events[fcID]; ok {
+				return existing, nil
+			}
+			freshSnap, snapErr := wm.Snapshot(ctx)
+			if snapErr == nil {
+				if existing, ok := freshSnap.Events[fcID]; ok {
+					return existing, nil
+				}
+			}
+		}
+		return Event{}, err
+	}
+	return ev, nil
+}
+
+// ComputeSurpriseMagnitude computes the deterministic surprise magnitude in
+// [0, 1] for an arriving capture/collision against a parent forecast holding
+// parentProb:
+//   - CollisionContradicts: high surprise weighted by parent confidence max(p, 1-p)
+//     and moderated modestly by capture uncertainty u.
+//   - CollisionAdds: residual (1 - p) against parent expectation, moderated by u
+//     (unexpected additions when parent gave low probability produce high surprise;
+//     expected additions when parent already gave high probability do not).
+//   - CollisionConfirms: when a post-call capture matches a forecast that the
+//     parent leaned AGAINST (p < 0.5), the unexpected occurrence has surprise
+//     (1 - p) * confidence; when p >= 0.5 it confirms expectation (surprise 0).
+//   - CollisionRepeats: 0 (duplicate; never casts down).
+func ComputeSurpriseMagnitude(parentProb float64, relation CollisionRelation, uncertainty float64) float64 {
+	if !validProb(parentProb) {
+		parentProb = 0.5
+	}
+	if !validProb(uncertainty) {
+		uncertainty = 0.25
+	}
+	confidence := 1.0 - 0.3*uncertainty
+	switch relation {
+	case CollisionContradicts:
+		base := math.Max(parentProb, 1.0-parentProb)
+		if base < 0.5 {
+			base = 0.5
+		}
+		return clampUnit(base * confidence)
+	case CollisionAdds:
+		residual := 1.0 - parentProb
+		return clampUnit(residual * confidence)
+	case CollisionConfirms:
+		if parentProb < 0.5 {
+			return clampUnit((1.0 - parentProb) * confidence)
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func clampUnit(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// SurpriseCastOptions configures pure surprise-routing evaluation.
+type SurpriseCastOptions struct {
+	// Threshold is the minimum surprise magnitude in (0, 1] required to cast
+	// down. Defaults to DefaultSurpriseThreshold (0.35) when <= 0.
+	Threshold float64
+	// OnlySourceIDs restricts evaluation to the listed capture Source IDs when
+	// non-empty (used by incremental capture-ingestion hooks).
+	OnlySourceIDs []string
+	// IncludeAlreadyCast retains decisions whose deterministic CastEventID is
+	// already stored in snap.Events.
+	IncludeAlreadyCast bool
+}
+
+// NewsroomCastDecision is a deterministic downward surprise routing decision
+// from a parent desk (front or beat) to a child beat (or offbeats) and optional
+// story Texture sub-RLM, carrying the parent's active WorldModelLessons (R28).
+type NewsroomCastDecision struct {
+	CastEventID       string            `json:"cast_event_id"`
+	ParentDeskID      string            `json:"parent_desk_id"`
+	TargetChildDeskID string            `json:"target_child_desk_id"`
+	TargetBeatDeskID  string            `json:"target_beat_desk_id,omitempty"`
+	TargetStoryDeskID string            `json:"target_story_desk_id,omitempty"`
+	NeedsNewStory     bool              `json:"needs_new_story,omitempty"`
+	RoutingPath       []string          `json:"routing_path"`
+	ParentForecastID  string            `json:"parent_forecast_id"`
+	CollisionEventID  string            `json:"collision_event_id,omitempty"`
+	SourceID          string            `json:"source_id"`
+	Relation          CollisionRelation `json:"relation"`
+	ParentProbability float64           `json:"parent_probability"`
+	Uncertainty       float64           `json:"uncertainty"`
+	Surprise          float64           `json:"surprise"`
+	MatchedEntities   []string          `json:"matched_entities,omitempty"`
+	ParentLessonIDs   []string          `json:"parent_lesson_ids,omitempty"`
+	InheritedLessons  []ActiveLesson    `json:"inherited_lessons,omitempty"`
+	AlreadyCast       bool              `json:"already_cast,omitempty"`
+}
+
+// newsroomIndex holds pre-computed linear maps over a Snapshot so routing,
+// emergent-beat detection, and NewsroomTreeSnapshot all run in O(|Entities| +
+// |Events| + |Backings| + |Sources|).
+type newsroomIndex struct {
+	snap              *Snapshot
+	backingsByEvent   map[string][]string
+	sourcesByEntity   map[string][]attachedSource
+	validatedScores   []Event
+	scoresByForecast  map[string][]Event
+	scoresBySubject   map[string][]Event
+	lessonsByScope       map[string][]Event
+	ownActiveLessonCount map[string]int
+	retractedLessons     map[string]bool
+	beatTopicEntities map[string]map[string]struct{} // beatID -> entity set
+	beatTopicTags     map[string]map[string]struct{} // beatID -> tag set
+	beatsByParent     map[string][]string            // parentID -> sorted child beat IDs
+	storiesByParent   map[string][]string            // parentID -> sorted child story IDs
+	storyEntities     map[string]map[string]struct{} // storyID -> entity set
+	ownedByAnyBeat      map[string]bool                // entity handle owned by >= 1 non-offbeats beat
+	beatClusterKeys     map[string]bool                // cluster keys already promoted to a beat
+	citesByFrom         map[string][]string            // author-verified corroborating cites for Law L9
+	outletsCache        map[string][]string            // memoized Law L9 underlying outlets per event
+	settlementsByAuthor map[string][]string            // authorEntityID -> settled forecast event IDs
+	lessonCheckCache    map[string]ForecastCheck       // memoized ForecastCheck per lesson ID
+}
+
+func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
+	idx := &newsroomIndex{
+		snap:                snap,
+		backingsByEvent:     buildBackingsByEvent(snap),
+		sourcesByEntity:     buildSourcesByEntity(snap),
+		scoresByForecast:    make(map[string][]Event),
+		scoresBySubject:     make(map[string][]Event),
+		lessonsByScope:       make(map[string][]Event),
+		ownActiveLessonCount: make(map[string]int),
+		retractedLessons:     make(map[string]bool),
+		beatTopicEntities:   make(map[string]map[string]struct{}),
+		beatTopicTags:       make(map[string]map[string]struct{}),
+		beatsByParent:       make(map[string][]string),
+		storiesByParent:     make(map[string][]string),
+		storyEntities:       make(map[string]map[string]struct{}),
+		ownedByAnyBeat:      make(map[string]bool),
+		beatClusterKeys:     make(map[string]bool),
+		citesByFrom:         make(map[string][]string),
+		outletsCache:        make(map[string][]string),
+		settlementsByAuthor: make(map[string][]string),
+		lessonCheckCache:    make(map[string]ForecastCheck),
+	}
+	if snap == nil {
+		return idx
+	}
+
+	// 1. Index entities (beats, sub-beats, stories, topic ownership).
+	for id, ent := range snap.Entities {
+		switch {
+		case IsNewsroomBeat(id):
+			parent := strings.TrimSpace(ent.ParentEntityID)
+			if parent == "" {
+				parent = NewsroomBeatParentEntityID(id)
+			}
+			idx.beatsByParent[parent] = append(idx.beatsByParent[parent], id)
+			entSet := make(map[string]struct{})
+			tagSet := make(map[string]struct{})
+			if raw := ent.Metadata[NewsroomTopicsKey]; raw != "" {
+				for _, part := range strings.Split(raw, ",") {
+					if e := strings.TrimSpace(part); e != "" && !IsOwnerPrivateLabel(e) {
+						entSet[e] = struct{}{}
+						idx.ownedByAnyBeat[e] = true
+					}
+				}
+			}
+			if raw := ent.Metadata[NewsroomTopicTagsKey]; raw != "" {
+				for _, part := range strings.Split(raw, ",") {
+					if t := strings.ToLower(strings.TrimSpace(part)); t != "" && !IsOwnerPrivateLabel(t) {
+						tagSet[t] = struct{}{}
+					}
+				}
+			}
+			if slug := NewsroomBeatSlug(id); slug != "" {
+				tagSet[slug] = struct{}{}
+				if slash := strings.LastIndex(slug, "/"); slash >= 0 && slash+1 < len(slug) {
+					tagSet[slug[slash+1:]] = struct{}{}
+				}
+				idx.beatClusterKeys[slug] = true
+			}
+			if ck := strings.TrimSpace(ent.Metadata[NewsroomClusterKeyMeta]); ck != "" {
+				idx.beatClusterKeys[strings.ToLower(ck)] = true
+			}
+			idx.beatTopicEntities[id] = entSet
+			idx.beatTopicTags[id] = tagSet
+
+		case IsNewsroomStory(id):
+			parent := strings.TrimSpace(ent.ParentEntityID)
+			idx.storiesByParent[parent] = append(idx.storiesByParent[parent], id)
+			if idx.storyEntities[id] == nil {
+				idx.storyEntities[id] = make(map[string]struct{})
+			}
+			if raw := ent.Metadata[NewsroomTopicsKey]; raw != "" {
+				for _, part := range strings.Split(raw, ",") {
+					if e := strings.TrimSpace(part); e != "" && !IsOwnerPrivateLabel(e) {
+						idx.storyEntities[id][e] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	for p := range idx.beatsByParent {
+		sort.Strings(idx.beatsByParent[p])
+	}
+	for p := range idx.storiesByParent {
+		sort.Strings(idx.storiesByParent[p])
+	}
+
+	// 2. Index corroborating citations once for O(V+E) Law L9 outlet walks.
+	for _, c := range snap.Citations {
+		if !isCorroboratingCitation(c.Kind) {
+			continue
+		}
+		fromEv, ok := snap.Events[c.FromEventID]
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(c.AuthorEntityID) == "" || strings.TrimSpace(c.AuthorEntityID) != fromEv.Envelope.AuthorEntityID {
+			continue
+		}
+		idx.citesByFrom[c.FromEventID] = append(idx.citesByFrom[c.FromEventID], c.ToEventID)
+	}
+	for fromID := range idx.citesByFrom {
+		sort.Strings(idx.citesByFrom[fromID])
+	}
+
+	// 3. Index validated scores once.
+	idx.validatedScores = latestValidatedScores(snap)
+	for _, ev := range idx.validatedScores {
+		sc := ev.Payload.Score
+		idx.scoresByForecast[sc.ForecastEventID] = append(idx.scoresByForecast[sc.ForecastEventID], ev)
+		idx.scoresBySubject[sc.SubjectEntityID] = append(idx.scoresBySubject[sc.SubjectEntityID], ev)
+	}
+
+	// 4. Single pass over events for lessons, retractions, and beat/story entity ownership.
+	for _, ev := range snap.Events {
+		if IsOwnerPrivateEvent(ev) {
+			continue
+		}
+		author := ev.Envelope.AuthorEntityID
+		if IsNewsroomBeat(author) && ev.Envelope.Stroke == StrokeForecast {
+			if idx.beatTopicEntities[author] == nil {
+				idx.beatTopicEntities[author] = make(map[string]struct{})
+			}
+			for _, e := range ev.Envelope.JoinedEntities {
+				if isNewsroomTopicEntity(e) {
+					idx.beatTopicEntities[author][e] = struct{}{}
+					idx.ownedByAnyBeat[e] = true
+				}
+			}
+		}
+		if IsNewsroomStory(author) {
+			if idx.storyEntities[author] == nil {
+				idx.storyEntities[author] = make(map[string]struct{})
+			}
+			for _, e := range ev.Envelope.JoinedEntities {
+				if isNewsroomTopicEntity(e) {
+					idx.storyEntities[author][e] = struct{}{}
+				}
+			}
+		}
+		if ev.Envelope.Stroke == StrokeLesson && ev.Payload != nil && ev.Payload.Lesson != nil {
+			if r := strings.TrimSpace(ev.Payload.Lesson.RetractsLessonID); r != "" {
+				if target, ok := snap.Events[r]; ok && target.Envelope.Stroke == StrokeLesson && target.Payload != nil && target.Payload.Lesson != nil {
+					targetScope := strings.TrimSpace(target.Payload.Lesson.ScopeDeskID)
+					if targetScope == "" {
+						targetScope = target.Envelope.AuthorEntityID
+					}
+					if isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, targetScope) {
+						idx.retractedLessons[r] = true
+					}
+				}
+			}
+			scopeDesk := strings.TrimSpace(ev.Payload.Lesson.ScopeDeskID)
+			if scopeDesk == "" {
+				scopeDesk = ev.Envelope.AuthorEntityID
+			}
+			if isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, scopeDesk) {
+				idx.lessonsByScope[scopeDesk] = append(idx.lessonsByScope[scopeDesk], ev)
+			}
+		}
+	}
+	for scope := range idx.lessonsByScope {
+		evs := idx.lessonsByScope[scope]
+		sort.Slice(evs, func(i, j int) bool {
+			return evs[i].Envelope.ID < evs[j].Envelope.ID
+		})
+		activeCount := 0
+		for _, ev := range evs {
+			if !idx.retractedLessons[ev.Envelope.ID] && ev.Payload != nil && ev.Payload.Lesson != nil {
+				activeCount++
+			}
+		}
+		if activeCount > 0 {
+			idx.ownActiveLessonCount[scope] = activeCount
+		}
+	}
+	// 5. Index settlements by forecast author once for O(1) amortized trust lookup.
+	for fcID := range snap.Settlements {
+		ev, ok := snap.Events[fcID]
+		if !ok || IsOwnerPrivateEvent(ev) || ev.Envelope.Stroke != StrokeForecast || IsCaptureCompressionEvent(ev) {
+			continue
+		}
+		if ev.Payload == nil || ev.Payload.Claim == nil {
+			continue
+		}
+		idx.settlementsByAuthor[ev.Envelope.AuthorEntityID] = append(idx.settlementsByAuthor[ev.Envelope.AuthorEntityID], fcID)
+	}
+	for author := range idx.settlementsByAuthor {
+		sort.Strings(idx.settlementsByAuthor[author])
+	}
+	return idx
+}
+
+func (idx *newsroomIndex) activeLessonsForDesk(deskID string) []ActiveLesson {
+	if idx == nil || idx.snap == nil || strings.TrimSpace(deskID) == "" {
+		return nil
+	}
+	deskID = strings.TrimSpace(deskID)
+	// Walk desk lineage (self -> parent -> grandparent ...), cycle-guarded.
+	lineage := []string{deskID}
+	seen := map[string]bool{deskID: true}
+	cur := deskID
+	for {
+		ent, ok := idx.snap.Entities[cur]
+		if !ok || strings.TrimSpace(ent.ParentEntityID) == "" {
+			break
+		}
+		parent := strings.TrimSpace(ent.ParentEntityID)
+		if seen[parent] {
+			break
+		}
+		seen[parent] = true
+		lineage = append(lineage, parent)
+		cur = parent
+	}
+	var out []ActiveLesson
+	for _, scopeDesk := range lineage {
+		for _, ev := range idx.lessonsByScope[scopeDesk] {
+			if idx.retractedLessons[ev.Envelope.ID] {
+				continue
+			}
+			chk, cached := idx.lessonCheckCache[ev.Envelope.ID]
+			if !cached {
+				chk = checkForecastIndexed(idx.snap, ev, idx.sourcesByEntity)
+				idx.lessonCheckCache[ev.Envelope.ID] = chk
+			}
+			out = append(out, ActiveLesson{
+				Event:     ev,
+				Inherited: scopeDesk != deskID,
+				FromDesk:  scopeDesk,
+				Check:     chk,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Event.Envelope.ID < out[j].Event.Envelope.ID
+	})
+	return out
+}
+
+func (idx *newsroomIndex) ownAndInheritedLessons(deskID string) ([]NewsroomLessonSummary, int) {
+	if idx == nil || idx.snap == nil || strings.TrimSpace(deskID) == "" {
+		return nil, 0
+	}
+	deskID = strings.TrimSpace(deskID)
+	var own []NewsroomLessonSummary
+	for _, ev := range idx.lessonsByScope[deskID] {
+		if idx.retractedLessons[ev.Envelope.ID] || ev.Payload == nil || ev.Payload.Lesson == nil {
+			continue
+		}
+		les := ev.Payload.Lesson
+		own = append(own, NewsroomLessonSummary{
+			ID:               ev.Envelope.ID,
+			FromDesk:         deskID,
+			Text:             clipCaptureText(les.Text, maxNewsroomLessonTextBytes),
+			Rule:             clipCaptureText(les.Rule, maxNewsroomLessonRuleBytes),
+			ProvenanceLabels: append([]string(nil), les.ProvenanceLabels...),
+			CreatedAt:        ev.Envelope.CreatedAt,
+		})
+	}
+	// Walk ancestors strictly above deskID (cycle-guarded) and sum active lesson
+	// counts in O(depth) time so tree size and CPU stay O(nodes + own_lessons).
+	inheritedCount := 0
+	seen := map[string]bool{deskID: true}
+	cur := deskID
+	for {
+		ent, ok := idx.snap.Entities[cur]
+		if !ok || strings.TrimSpace(ent.ParentEntityID) == "" {
+			break
+		}
+		parent := strings.TrimSpace(ent.ParentEntityID)
+		if seen[parent] {
+			break
+		}
+		seen[parent] = true
+		inheritedCount += idx.ownActiveLessonCount[parent]
+		cur = parent
+	}
+	return own, inheritedCount
+}
+
+func (idx *newsroomIndex) underlyingOutlets(eventID string) []string {
+	if cached, ok := idx.outletsCache[eventID]; ok {
+		return cached
+	}
+	if idx.snap == nil || eventID == "" {
+		return nil
+	}
+	if _, ok := idx.snap.Events[eventID]; !ok {
+		return nil
+	}
+	visited := make(map[string]bool)
+	outlets := make(map[string]struct{})
+	queue := []string{eventID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		for _, srcID := range idx.backingsByEvent[cur] {
+			src, ok := idx.snap.Sources[srcID]
+			if !ok {
+				continue
+			}
+			if IsOwnerPrivateSource(src) {
+				continue
+			}
+			if strings.TrimSpace(src.SourceDeskID) != "" {
+				continue
+			}
+			pub := sanitizeExternalPublisher(src.OriginPublisher)
+			if pub != "" {
+				outlets[pub] = struct{}{}
+			}
+		}
+		for _, nxt := range idx.citesByFrom[cur] {
+			if !visited[nxt] {
+				if _, exists := idx.snap.Events[nxt]; exists {
+					queue = append(queue, nxt)
+				}
+			}
+		}
+	}
+	var out []string
+	if len(outlets) > 0 {
+		out = make([]string, 0, len(outlets))
+		for o := range outlets {
+			out = append(out, o)
+		}
+		sort.Strings(out)
+	}
+	idx.outletsCache[eventID] = out
+	return out
+}
+
+func (idx *newsroomIndex) matchChildBeat(parentID string, entities, tags []string) string {
+	children := idx.beatsByParent[parentID]
+	if len(children) == 0 {
+		return ""
+	}
+	bestID := ""
+	bestEntMatches := 0
+	bestTagMatches := 0
+	for _, beatID := range children {
+		entMatches := 0
+		entSet := idx.beatTopicEntities[beatID]
+		for _, e := range entities {
+			if _, ok := entSet[e]; ok {
+				entMatches++
+			}
+		}
+		tagMatches := 0
+		tagSet := idx.beatTopicTags[beatID]
+		for _, t := range tags {
+			if _, ok := tagSet[strings.ToLower(t)]; ok {
+				tagMatches++
+			}
+		}
+		if entMatches == 0 && tagMatches == 0 {
+			continue
+		}
+		if bestID == "" ||
+			entMatches > bestEntMatches ||
+			(entMatches == bestEntMatches && tagMatches > bestTagMatches) ||
+			(entMatches == bestEntMatches && tagMatches == bestTagMatches && beatID < bestID) {
+			bestID = beatID
+			bestEntMatches = entMatches
+			bestTagMatches = tagMatches
+		}
+	}
+	return bestID
+}
+
+func (idx *newsroomIndex) matchStoryUnder(parentID string, entities []string) string {
+	stories := idx.storiesByParent[parentID]
+	if len(stories) == 0 {
+		return ""
+	}
+	bestID := ""
+	bestMatches := 0
+	for _, storyID := range stories {
+		matches := 0
+		entSet := idx.storyEntities[storyID]
+		for _, e := range entities {
+			if _, ok := entSet[e]; ok {
+				matches++
+			}
+		}
+		if matches == 0 {
+			continue
+		}
+		if bestID == "" || matches > bestMatches || (matches == bestMatches && storyID < bestID) {
+			bestID = storyID
+			bestMatches = matches
+		}
+	}
+	return bestID
+}
+
+func (idx *newsroomIndex) beatOwnsAny(beatID string, entities, tags []string) bool {
+	entSet := idx.beatTopicEntities[beatID]
+	for _, e := range entities {
+		if _, ok := entSet[e]; ok {
+			return true
+		}
+	}
+	tagSet := idx.beatTopicTags[beatID]
+	for _, t := range tags {
+		if _, ok := tagSet[strings.ToLower(t)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isNewsroomGroundForecast(ev Event) bool {
+	if ev.Payload != nil && ev.Payload.Claim != nil && ev.Payload.Claim.TargetKind == NewsroomGroundTargetKind {
+		return true
+	}
+	for _, tag := range ev.Envelope.TopicTags {
+		if tag == NewsroomGroundTag {
+			return true
+		}
+	}
+	return false
+}
+
+func isActiveParentGroundForecast(snap *Snapshot, id string, ev Event) bool {
+	if ev.Envelope.Stroke != StrokeForecast || IsOwnerPrivateEvent(ev) || IsCaptureCompressionEvent(ev) {
+		return false
+	}
+	if !IsNewsroomParentDesk(ev.Envelope.AuthorEntityID) {
+		return false
+	}
+	if !isNewsroomGroundForecast(ev) {
+		return false
+	}
+	if _, settled := snap.Settlements[id]; settled {
+		return false
+	}
+	if supersederOf(snap, id) != "" {
+		return false
+	}
+	return true
+}
+
+func hasActiveParentGroundForecast(snap *Snapshot) bool {
+	if snap == nil {
+		return false
+	}
+	for id, ev := range snap.Events {
+		if isActiveParentGroundForecast(snap, id, ev) {
+			return true
+		}
+	}
+	return false
+}
+
+// EvaluateSurpriseRouting evaluates active parent ground forecasts (from front
+// or beats) against arriving non-private post-call captures and collisions in
+// strictly linear O(|Entities| + |Events| + |Backings| + |Sources|) time.
+// Returns deterministic downward routing decisions carrying parent
+// WorldModelLessons (R28).
+func EvaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []NewsroomCastDecision {
+	if snap == nil || !hasActiveParentGroundForecast(snap) {
+		return nil
+	}
+	idx := buildNewsroomIndex(snap)
+	return evaluateSurpriseRoutingIndexed(idx, opts)
+}
+
+func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions) []NewsroomCastDecision {
+	snap := idx.snap
+	threshold := opts.Threshold
+	if threshold <= 0 || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		threshold = DefaultSurpriseThreshold
+	}
+	var filterSources map[string]bool
+	if len(opts.OnlySourceIDs) > 0 {
+		filterSources = make(map[string]bool, len(opts.OnlySourceIDs))
+		for _, id := range opts.OnlySourceIDs {
+			if id = strings.TrimSpace(id); id != "" {
+				filterSources[id] = true
+			}
+		}
+	}
+
+	// 1. Collect active (unsettled, unsuperseded, non-private) parent ground forecasts
+	//    and index them by joined entity for O(1) lookup.
+	activeForecasts := make(map[string]Event)
+	forecastsByEntity := make(map[string][]string)
+	for id, ev := range snap.Events {
+		if !isActiveParentGroundForecast(snap, id, ev) {
+			continue
+		}
+		activeForecasts[id] = ev
+		for _, ent := range ev.Envelope.JoinedEntities {
+			forecastsByEntity[ent] = append(forecastsByEntity[ent], id)
+		}
+	}
+	if len(activeForecasts) == 0 {
+		return nil
+	}
+
+	type candidate struct {
+		forecastID  string
+		sourceID    string
+		collisionID string
+		relation    CollisionRelation
+		uncertainty float64
+	}
+	pairBest := make(map[string]candidate)
+	pairKey := func(fcID, srcID string) string { return fcID + "|" + srcID }
+
+	// 2. Scan recorded collision events targeting active parent forecasts.
+	for id, ev := range snap.Events {
+		if ev.Payload == nil || ev.Payload.Collision == nil || IsOwnerPrivateEvent(ev) {
+			continue
+		}
+		col := ev.Payload.Collision
+		fc, ok := activeForecasts[col.TargetEventID]
+		if !ok {
+			continue
+		}
+		if filterSources != nil && !filterSources[col.CaptureSourceID] {
+			continue
+		}
+		src, ok := snap.Sources[col.CaptureSourceID]
+		if !ok || IsOwnerPrivateSource(src) {
+			continue
+		}
+		// Strict Law L4: only post-call captures produce surprises against fc.
+		if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
+			continue
+		}
+		k := pairKey(col.TargetEventID, col.CaptureSourceID)
+		cand := candidate{
+			forecastID:  col.TargetEventID,
+			sourceID:    col.CaptureSourceID,
+			collisionID: id,
+			relation:    col.Relation,
+			uncertainty: col.Uncertainty,
+		}
+		if prev, exists := pairBest[k]; !exists ||
+			(cand.relation == CollisionContradicts && prev.relation != CollisionContradicts) ||
+			(cand.relation == prev.relation && cand.collisionID < prev.collisionID) {
+			pairBest[k] = cand
+		}
+	}
+
+	// 3. Also evaluate post-call non-private sources mentioning a parent
+	//    forecast's entities when no explicit collision event was recorded yet.
+	for srcID, src := range snap.Sources {
+		if filterSources != nil && !filterSources[srcID] {
+			continue
+		}
+		if IsOwnerPrivateSource(src) || len(src.Mentions) == 0 {
+			continue
+		}
+		seenFc := make(map[string]bool)
+		for _, ent := range src.Mentions {
+			for _, fcID := range forecastsByEntity[ent] {
+				if seenFc[fcID] {
+					continue
+				}
+				seenFc[fcID] = true
+				fc := activeForecasts[fcID]
+				if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
+					continue
+				}
+				k := pairKey(fcID, srcID)
+				if _, exists := pairBest[k]; exists {
+					continue
+				}
+				pairBest[k] = candidate{
+					forecastID:  fcID,
+					sourceID:    srcID,
+					relation:    CollisionAdds,
+					uncertainty: 0.25,
+				}
+			}
+		}
+	}
+
+	if len(pairBest) == 0 {
+		return nil
+	}
+
+	// Cache active parent lessons per parent desk ID (at most a few desks).
+	parentLessonCache := make(map[string][]ActiveLesson)
+	getParentLessons := func(parentID string) ([]ActiveLesson, []string) {
+		lessons, ok := parentLessonCache[parentID]
+		if !ok {
+			lessons = idx.activeLessonsForDesk(parentID)
+			parentLessonCache[parentID] = lessons
+		}
+		if len(lessons) == 0 {
+			return nil, nil
+		}
+		ids := make([]string, len(lessons))
+		for i, l := range lessons {
+			ids[i] = l.Event.Envelope.ID
+		}
+		return lessons, ids
+	}
+
+	var decisions []NewsroomCastDecision
+	for _, cand := range pairBest {
+		fc := activeForecasts[cand.forecastID]
+		src := snap.Sources[cand.sourceID]
+		parentProb := 0.5
+		if fc.Payload != nil && fc.Payload.Claim != nil {
+			parentProb = fc.Payload.Claim.Probability
+		}
+		surprise := ComputeSurpriseMagnitude(parentProb, cand.relation, cand.uncertainty)
+		if surprise < threshold {
+			continue
+		}
+
+		matchedEnts := intersection(fc.Envelope.JoinedEntities, src.Mentions)
+		routeEnts := normalizeIDs(append(append([]string{}, matchedEnts...), src.Mentions...))
+		routeTags := normalizeIDs(fc.Envelope.TopicTags)
+		parentID := fc.Envelope.AuthorEntityID
+
+		var targetChildID, targetBeatID, targetStoryID string
+		var needsNewStory bool
+		var path []string
+
+		if IsNewsroomFront(parentID) {
+			path = append(path, NewsroomFrontEntityID)
+			beatID := idx.matchChildBeat(NewsroomFrontEntityID, routeEnts, routeTags)
+			if beatID == "" {
+				targetChildID = NewsroomOffbeatsEntityID
+				targetBeatID = NewsroomOffbeatsEntityID
+				path = append(path, NewsroomOffbeatsEntityID)
+				targetStoryID = idx.matchStoryUnder(NewsroomOffbeatsEntityID, routeEnts)
+				if targetStoryID != "" {
+					path = append(path, targetStoryID)
+				} else {
+					needsNewStory = true
+				}
+			} else {
+				targetChildID = beatID
+				targetBeatID = beatID
+				path = append(path, beatID)
+				// Walk down any deeper sub-beats owning the entities.
+				deepest := beatID
+				visited := map[string]bool{beatID: true}
+				for {
+					sub := idx.matchChildBeat(deepest, routeEnts, routeTags)
+					if sub == "" || visited[sub] {
+						break
+					}
+					visited[sub] = true
+					deepest = sub
+					targetBeatID = sub
+					path = append(path, sub)
+				}
+				targetStoryID = idx.matchStoryUnder(deepest, routeEnts)
+				if targetStoryID == "" && deepest != beatID {
+					targetStoryID = idx.matchStoryUnder(beatID, routeEnts)
+				}
+				if targetStoryID != "" {
+					path = append(path, targetStoryID)
+				} else {
+					needsNewStory = true
+				}
+			}
+		} else {
+			// Parent is a beat desk: cast down to child sub-beat -> story, or offbeats if out-of-scope.
+			path = append(path, parentID)
+			sub := idx.matchChildBeat(parentID, routeEnts, routeTags)
+			if sub != "" {
+				targetChildID = sub
+				targetBeatID = sub
+				path = append(path, sub)
+				targetStoryID = idx.matchStoryUnder(sub, routeEnts)
+				if targetStoryID != "" {
+					path = append(path, targetStoryID)
+				} else {
+					needsNewStory = true
+				}
+			} else if storyID := idx.matchStoryUnder(parentID, routeEnts); storyID != "" {
+				targetChildID = storyID
+				targetBeatID = parentID
+				targetStoryID = storyID
+				path = append(path, storyID)
+			} else if idx.beatOwnsAny(parentID, routeEnts, routeTags) {
+				targetChildID = parentID
+				targetBeatID = parentID
+				needsNewStory = true
+			} else {
+				targetChildID = NewsroomOffbeatsEntityID
+				targetBeatID = NewsroomOffbeatsEntityID
+				path = append(path, NewsroomOffbeatsEntityID)
+				needsNewStory = true
+			}
+		}
+
+		castID := NewsroomSurpriseCastEventID(parentID, targetChildID, src.ID, fc.Envelope.ID)
+		_, alreadyCast := snap.Events[castID]
+		if alreadyCast && !opts.IncludeAlreadyCast {
+			continue
+		}
+		lessons, lessonIDs := getParentLessons(parentID)
+		decisions = append(decisions, NewsroomCastDecision{
+			CastEventID:       castID,
+			ParentDeskID:      parentID,
+			TargetChildDeskID: targetChildID,
+			TargetBeatDeskID:  targetBeatID,
+			TargetStoryDeskID: targetStoryID,
+			NeedsNewStory:     needsNewStory,
+			RoutingPath:       path,
+			ParentForecastID:  fc.Envelope.ID,
+			CollisionEventID:  cand.collisionID,
+			SourceID:          src.ID,
+			Relation:          cand.relation,
+			ParentProbability: parentProb,
+			Uncertainty:       cand.uncertainty,
+			Surprise:          surprise,
+			MatchedEntities:   matchedEnts,
+			ParentLessonIDs:   lessonIDs,
+			InheritedLessons:  lessons,
+			AlreadyCast:       alreadyCast,
+		})
+	}
+
+	sort.Slice(decisions, func(i, j int) bool {
+		if decisions[i].Surprise != decisions[j].Surprise {
+			return decisions[i].Surprise > decisions[j].Surprise
+		}
+		return decisions[i].CastEventID < decisions[j].CastEventID
+	})
+	return decisions
+}
+
+func buildSurpriseCastEvent(d NewsroomCastDecision, at time.Time) (Event, Citation, error) {
+	d.ParentDeskID = canonicalNewsroomDeskID(d.ParentDeskID)
+	d.TargetChildDeskID = canonicalNewsroomDeskID(d.TargetChildDeskID)
+	if !IsNewsroomParentDesk(d.ParentDeskID) {
+		return Event{}, Citation{}, fmt.Errorf("%w: invalid surprise cast parent %q", ErrInvalidInput, d.ParentDeskID)
+	}
+	if strings.TrimSpace(d.TargetChildDeskID) == "" || strings.TrimSpace(d.SourceID) == "" || strings.TrimSpace(d.ParentForecastID) == "" {
+		return Event{}, Citation{}, fmt.Errorf("%w: target_child_desk_id, source_id, and parent_forecast_id are required", ErrInvalidInput)
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	castID := strings.TrimSpace(d.CastEventID)
+	if castID == "" {
+		castID = NewsroomSurpriseCastEventID(d.ParentDeskID, d.TargetChildDeskID, d.SourceID, d.ParentForecastID)
+	}
+	joined := make([]string, 0, len(d.MatchedEntities)+3)
+	joined = append(joined, d.ParentDeskID, d.TargetChildDeskID)
+	if d.TargetStoryDeskID != "" {
+		joined = append(joined, d.TargetStoryDeskID)
+	}
+	for _, e := range d.MatchedEntities {
+		if !IsOwnerPrivateLabel(e) {
+			joined = append(joined, e)
+		}
+	}
+	joined = normalizeIDs(joined)
+
+	tags := []string{
+		NewsroomSurpriseCastTag,
+		"newsroom:parent:" + d.ParentDeskID,
+		"newsroom:child:" + d.TargetChildDeskID,
+		"newsroom:source:" + d.SourceID,
+		"newsroom:forecast:" + d.ParentForecastID,
+		"newsroom:relation:" + string(d.Relation),
+	}
+	if d.TargetStoryDeskID != "" {
+		tags = append(tags, "newsroom:story:"+d.TargetStoryDeskID)
+	}
+	tags = normalizeIDs(tags)
+
+	summary := fmt.Sprintf("surprise=%.3f relation=%s parent_p=%.3f route=%s",
+		d.Surprise, d.Relation, d.ParentProbability, strings.Join(d.RoutingPath, "->"))
+	ev := Event{
+		Envelope: EventEnvelope{
+			ID:               castID,
+			AuthorEntityID:   d.ParentDeskID,
+			Stroke:           StrokeOutcome,
+			Tense:            TenseNowcast,
+			BackingKind:      BackingClaim,
+			InterventionMode: InterventionBaseline,
+			CreatedAt:        at,
+			JoinedEntities:   joined,
+			ParentLessonIDs:  normalizeIDs(d.ParentLessonIDs),
+			TopicTags:        tags,
+		},
+		Payload: &EventPayload{
+			Claim: &ClaimSpec{
+				Probability: clampUnit(d.Surprise),
+				TargetKind:  NewsroomSurpriseCastTargetKind,
+				Summary:     clipCaptureText(summary, maxNewsroomSummaryLen),
+			},
+		},
+	}
+	cite := Citation{
+		FromEventID:    castID,
+		ToEventID:      d.ParentForecastID,
+		Kind:           CitePrediction,
+		CreatedAt:      at,
+		AuthorEntityID: d.ParentDeskID,
+	}
+	return ev, cite, nil
+}
+
+// CastSurpriseDown idempotently persists a downward surprise routing event
+// citing the parent ground forecast (CitePrediction — non-corroborating under
+// Law L9) and carrying active parent lesson IDs (R28), while re-verifying
+// Law L4 (source arrived strictly after parent forecast) and non-private source
+// isolation.
+func CastSurpriseDown(ctx context.Context, wm *Store, decision NewsroomCastDecision, at time.Time) (Event, error) {
+	if wm == nil {
+		return Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if err := wm.checkReady(); err != nil {
+		return Event{}, err
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	decision.ParentDeskID = canonicalNewsroomDeskID(decision.ParentDeskID)
+	decision.TargetChildDeskID = canonicalNewsroomDeskID(decision.TargetChildDeskID)
+	ev, cite, err := buildSurpriseCastEvent(decision, at)
+	if err != nil {
+		return Event{}, err
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return Event{}, err
+	}
+	srcID := strings.TrimSpace(decision.SourceID)
+	src, ok := snap.Sources[srcID]
+	if !ok {
+		return Event{}, fmt.Errorf("%w: surprise source %s", ErrNotFound, srcID)
+	}
+	if IsOwnerPrivateSource(src) {
+		return Event{}, fmt.Errorf("%w: owner-private source %s cannot cast newsroom surprise", ErrInvalidInput, srcID)
+	}
+	fcID := strings.TrimSpace(decision.ParentForecastID)
+	fc, ok := snap.Events[fcID]
+	if !ok {
+		return Event{}, fmt.Errorf("%w: parent forecast %s", ErrNotFound, fcID)
+	}
+	if IsOwnerPrivateEvent(fc) {
+		return Event{}, fmt.Errorf("%w: owner-private forecast %s cannot cast newsroom surprise", ErrInvalidInput, fcID)
+	}
+	if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
+		return Event{}, fmt.Errorf("%w: source %s arrived at %s is not strictly after parent forecast %s created_at %s (Law L4)",
+			ErrInvalidInput, src.ID, src.ArrivedAt.UTC().Format(time.RFC3339Nano), fc.Envelope.ID, fc.Envelope.CreatedAt.UTC().Format(time.RFC3339Nano))
+	}
+	if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
+		return Event{}, err
+	}
+	if err := wm.Cite(ctx, cite); err != nil && !errors.Is(err, ErrAlreadyExists) {
+		return Event{}, err
+	}
+	return ev, nil
+}
+
+// CastSurprisesForSources evaluates downward surprise routing for sourceIDs
+// against snap and commits all newly triggered casts idempotently in a single
+// atomic batch (falling back to per-cast idempotent writes on conflict).
+func CastSurprisesForSources(ctx context.Context, wm *Store, snap *Snapshot, sourceIDs []string, opts SurpriseCastOptions, at time.Time) ([]NewsroomCastDecision, error) {
+	if wm == nil {
+		return nil, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if err := wm.checkReady(); err != nil {
+		return nil, err
+	}
+	if snap == nil {
+		var err error
+		snap, err = wm.Snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	opts.OnlySourceIDs = sourceIDs
+	opts.IncludeAlreadyCast = false
+	decisions := EvaluateSurpriseRouting(snap, opts)
+	if len(decisions) == 0 {
+		return nil, nil
+	}
+
+	batch := newCaptureCommitBatch()
+	for _, d := range decisions {
+		ev, cite, err := buildSurpriseCastEvent(d, at)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := batch.addEventWithCitation(wm, ev, cite); err != nil {
+			return nil, err
+		}
+	}
+	if err := batch.commit(ctx, wm); err != nil {
+		if !errors.Is(err, ErrConflict) {
+			return nil, err
+		}
+		for _, d := range decisions {
+			if _, castErr := CastSurpriseDown(ctx, wm, d, at); castErr != nil {
+				return nil, castErr
+			}
+		}
+	}
+	return decisions, nil
+}
+
+// EmergentBeatProposal represents a recurring unowned entity/topic cluster
+// incubated in offbeats and grounded in >= minDistinctOutlets independent
+// external outlets under Law L9.
+type EmergentBeatProposal struct {
+	ClusterKey       string   `json:"cluster_key"`
+	ProposedSlug     string   `json:"proposed_slug"`
+	ProposedEntityID string   `json:"proposed_entity_id"`
+	ParentDeskID     string   `json:"parent_desk_id"`
+	Label            string   `json:"label"`
+	TopicEntities    []string `json:"topic_entities"`
+	EventIDs         []string `json:"event_ids"`
+	SourceIDs        []string `json:"source_ids"`
+	DistinctOutlets  []string `json:"distinct_outlets"`
+	EventCount       int      `json:"event_count"`
+	OutletCount      int      `json:"outlet_count"`
+}
+
+func isNewsroomTopicEntity(entID string) bool {
+	entID = strings.TrimSpace(entID)
+	if entID == "" || IsOwnerPrivateLabel(entID) {
+		return false
+	}
+	for _, prefix := range []string{
+		"desk:", "capture:", "system:", "corpus:", "egress_check:", "read:", "record:", "newsroom:",
+	} {
+		if strings.HasPrefix(entID, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+func topicEntityToSlug(entID string) string {
+	s := strings.TrimSpace(entID)
+	if idx := strings.Index(s, ":"); idx >= 0 && idx+1 < len(s) {
+		s = s[idx+1:]
+	}
+	return sanitizeSlugSegment(s)
+}
+
+// DetectEmergentBeats is a pure deterministic function over offbeats
+// collisions, surprise casts, and unowned outcome events that identifies
+// recurring entity/topic clusters grounded in >= minDistinctOutlets independent
+// external publishers under Law L9 (strictly excluding owner-private captures,
+// Choir self-citations, aggregators, and clusters already owned by an existing
+// beat). Runs in linear O(|Entities| + |Events| + |Backings| + |Sources|) time.
+//
+// Law L9 floor: minDistinctOutlets is floored to CorroborationMinOutlets (2) so
+// single-outlet clusters can never propose an emergent beat.
+func DetectEmergentBeats(snap *Snapshot, minClusterEvents, minDistinctOutlets int) []EmergentBeatProposal {
+	if snap == nil {
+		return nil
+	}
+	idx := buildNewsroomIndex(snap)
+	return detectEmergentBeatsIndexed(idx, minClusterEvents, minDistinctOutlets)
+}
+
+func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinctOutlets int) []EmergentBeatProposal {
+	snap := idx.snap
+	if minClusterEvents <= 0 {
+		minClusterEvents = DefaultEmergentMinEvents
+	}
+	if minDistinctOutlets < CorroborationMinOutlets {
+		minDistinctOutlets = CorroborationMinOutlets
+	}
+
+	type offbeatItem struct {
+		eventID          string
+		fromSurpriseCast bool
+		parentBeatID     string // optional parent beat when cast from a beat into offbeats
+		entities         []string
+		sourceIDs        []string
+		outlets          []string
+	}
+	var items []offbeatItem
+	seenItemEvents := make(map[string]bool)
+
+	addItem := func(evID string, fromCast bool, parentBeat string, ents, srcIDs, outlets []string) {
+		if evID == "" || seenItemEvents[evID] {
+			return
+		}
+		if len(ents) == 0 || len(outlets) == 0 {
+			return
+		}
+		// Keep only unowned topic entities.
+		var unowned []string
+		for _, e := range normalizeIDs(ents) {
+			if isNewsroomTopicEntity(e) && !idx.ownedByAnyBeat[e] {
+				unowned = append(unowned, e)
+			}
+		}
+		if len(unowned) == 0 {
+			return
+		}
+		seenItemEvents[evID] = true
+		items = append(items, offbeatItem{
+			eventID:          evID,
+			fromSurpriseCast: fromCast,
+			parentBeatID:     parentBeat,
+			entities:         unowned,
+			sourceIDs:        normalizeIDs(srcIDs),
+			outlets:          normalizeIDs(outlets),
+		})
+	}
+
+	// Deterministic event scan order.
+	eventIDs := make([]string, 0, len(snap.Events))
+	for id := range snap.Events {
+		eventIDs = append(eventIDs, id)
+	}
+	sort.Strings(eventIDs)
+
+	for _, id := range eventIDs {
+		ev := snap.Events[id]
+		if IsOwnerPrivateEvent(ev) || IsCaptureCompressionEvent(ev) {
+			continue
+		}
+
+		// Case 1: Surprise cast routed to desk:newsroom:offbeats.
+		if ev.Payload != nil && ev.Payload.Claim != nil && ev.Payload.Claim.TargetKind == NewsroomSurpriseCastTargetKind {
+			routedToOffbeats := false
+			var srcID string
+			for _, tag := range ev.Envelope.TopicTags {
+				if tag == "newsroom:child:"+NewsroomOffbeatsEntityID {
+					routedToOffbeats = true
+				}
+				if strings.HasPrefix(tag, "newsroom:source:") {
+					srcID = strings.TrimPrefix(tag, "newsroom:source:")
+				}
+			}
+			if !routedToOffbeats || srcID == "" {
+				continue
+			}
+			src, ok := snap.Sources[srcID]
+			if !ok || IsOwnerPrivateSource(src) || strings.TrimSpace(src.SourceDeskID) != "" {
+				continue
+			}
+			outlets := map[string]struct{}{}
+			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
+				outlets[pub] = struct{}{}
+			}
+			if b, ok := snap.Backings[srcID]; ok {
+				for _, pub := range idx.underlyingOutlets(b.EventID) {
+					outlets[pub] = struct{}{}
+				}
+			}
+			if len(outlets) == 0 {
+				continue
+			}
+			var outletList []string
+			for o := range outlets {
+				outletList = append(outletList, o)
+			}
+			parentBeat := ""
+			if IsNewsroomBeat(ev.Envelope.AuthorEntityID) {
+				parentBeat = ev.Envelope.AuthorEntityID
+			}
+			ents := append([]string{}, ev.Envelope.JoinedEntities...)
+			ents = append(ents, src.Mentions...)
+			addItem(id, true, parentBeat, ents, []string{srcID}, outletList)
+			continue
+		}
+
+		// Case 2: Collision event targeting an offbeats, front, capture-outcome,
+		// or offbeats-story event whose entities are unowned by any existing beat.
+		if ev.Payload != nil && ev.Payload.Collision != nil {
+			col := ev.Payload.Collision
+			target, ok := snap.Events[col.TargetEventID]
+			if !ok || IsOwnerPrivateEvent(target) {
+				continue
+			}
+			src, ok := snap.Sources[col.CaptureSourceID]
+			if !ok || IsOwnerPrivateSource(src) || strings.TrimSpace(src.SourceDeskID) != "" {
+				continue
+			}
+			targetOwner := target.Envelope.AuthorEntityID
+			isOffbeatTarget := IsNewsroomOffbeats(targetOwner) ||
+				IsNewsroomFront(targetOwner) ||
+				targetOwner == CaptureDeskEntityID ||
+				(IsNewsroomStory(targetOwner) && snap.Entities[targetOwner].ParentEntityID == NewsroomOffbeatsEntityID)
+			if !isOffbeatTarget {
+				continue
+			}
+			outlets := map[string]struct{}{}
+			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
+				outlets[pub] = struct{}{}
+			}
+			if b, ok := snap.Backings[src.ID]; ok {
+				for _, pub := range idx.underlyingOutlets(b.EventID) {
+					outlets[pub] = struct{}{}
+				}
+			}
+			if len(outlets) == 0 {
+				continue
+			}
+			var outletList []string
+			for o := range outlets {
+				outletList = append(outletList, o)
+			}
+			ents := append([]string{}, src.Mentions...)
+			ents = append(ents, ev.Envelope.JoinedEntities...)
+			addItem(id, false, "", ents, []string{src.ID}, outletList)
+			continue
+		}
+
+		// Case 3: Source-backed outcome event in offbeats (or unowned by any existing beat).
+		if ev.Envelope.BackingKind == BackingSources {
+			// Skip if authored by an existing beat or a story under an existing beat.
+			author := ev.Envelope.AuthorEntityID
+			if IsNewsroomBeat(author) {
+				continue
+			}
+			if IsNewsroomStory(author) {
+				if p := snap.Entities[author].ParentEntityID; IsNewsroomBeat(p) {
+					continue
+				}
+			}
+			outlets := idx.underlyingOutlets(id)
+			if len(outlets) == 0 {
+				continue
+			}
+			ov := outcomeEventViewIndexed(snap, id, idx.backingsByEvent)
+			var cleanSrcIDs []string
+			var ents []string
+			ents = append(ents, ev.Envelope.JoinedEntities...)
+			for _, srcID := range ov.SourceIDs {
+				src, ok := snap.Sources[srcID]
+				if !ok || IsOwnerPrivateSource(src) || strings.TrimSpace(src.SourceDeskID) != "" {
+					continue
+				}
+				cleanSrcIDs = append(cleanSrcIDs, srcID)
+				ents = append(ents, src.Mentions...)
+			}
+			if len(cleanSrcIDs) == 0 {
+				continue
+			}
+			// If ANY entity on this outcome event is already owned by an existing beat,
+			// it belongs to that beat rather than offbeats.
+			owned := false
+			for _, e := range ents {
+				if idx.ownedByAnyBeat[e] {
+					owned = true
+					break
+				}
+			}
+			if owned {
+				continue
+			}
+			addItem(id, false, "", ents, cleanSrcIDs, outlets)
+		}
+	}
+
+	if len(items) == 0 {
+		return nil
+	}
+
+	// Group offbeat items by unowned topic entity handle.
+	type entityBucket struct {
+		anchorEntity      string
+		itemIdxs          []int
+		eventSet          map[string]struct{}
+		sourceSet         map[string]struct{}
+		outletSet         map[string]struct{}
+		coEntityCnt       map[string]int
+		parentBeats       map[string]int
+		surpriseCastCount int
+	}
+	buckets := make(map[string]*entityBucket)
+	for i, it := range items {
+		for _, ent := range it.entities {
+			b, ok := buckets[ent]
+			if !ok {
+				b = &entityBucket{
+					anchorEntity: ent,
+					eventSet:     make(map[string]struct{}),
+					sourceSet:    make(map[string]struct{}),
+					outletSet:    make(map[string]struct{}),
+					coEntityCnt:  make(map[string]int),
+					parentBeats:  make(map[string]int),
+				}
+				buckets[ent] = b
+			}
+			b.itemIdxs = append(b.itemIdxs, i)
+			b.eventSet[it.eventID] = struct{}{}
+			for _, sid := range it.sourceIDs {
+				b.sourceSet[sid] = struct{}{}
+			}
+			for _, o := range it.outlets {
+				b.outletSet[o] = struct{}{}
+			}
+			for _, co := range it.entities {
+				b.coEntityCnt[co]++
+			}
+			if it.fromSurpriseCast {
+				b.surpriseCastCount++
+				if it.parentBeatID != "" {
+					b.parentBeats[it.parentBeatID]++
+				}
+			}
+		}
+	}
+
+	// Filter qualifying buckets and deduplicate clusters with identical event sets.
+	type rawProposal struct {
+		prop     EmergentBeatProposal
+		eventSig string
+	}
+	var candidates []rawProposal
+	for anchor, b := range buckets {
+		// Prevent a single capture from inflating cluster counts via multiple
+		// derived records (outcome + collision + surprise cast): require both
+		// >= minClusterEvents distinct events/observations AND >= minClusterEvents
+		// distinct underlying sources when all evidence is source-backed.
+		effectiveCount := len(b.eventSet)
+		if len(b.sourceSet) > 0 && len(b.sourceSet) < effectiveCount {
+			effectiveCount = len(b.sourceSet)
+		}
+		if effectiveCount < minClusterEvents || len(b.outletSet) < minDistinctOutlets {
+			continue
+		}
+		seg := topicEntityToSlug(anchor)
+		if seg == "" {
+			continue
+		}
+		// Determine parent desk: if ALL surprise casts in this cluster came from
+		// one parent beat (ignoring capture-level outcome/collision items),
+		// propose a sub-beat <parent>/<seg>; otherwise propose a top-level beat under front.
+		parentDeskID := NewsroomFrontEntityID
+		proposedSlug := seg
+		if b.surpriseCastCount > 0 && len(b.parentBeats) == 1 {
+			for pb, cnt := range b.parentBeats {
+				if cnt == b.surpriseCastCount && IsNewsroomBeat(pb) {
+					parentSlug := NewsroomBeatSlug(pb)
+					if composed, err := NormalizeBeatSlug(parentSlug + "/" + seg); err == nil {
+						parentDeskID = pb
+						proposedSlug = composed
+					}
+				}
+			}
+		}
+		normSlug, err := NormalizeBeatSlug(proposedSlug)
+		if err != nil {
+			continue
+		}
+		if idx.beatClusterKeys[normSlug] || idx.beatClusterKeys[strings.ToLower(anchor)] {
+			continue
+		}
+		proposedID := NewsroomBeatPrefix + normSlug
+		if _, exists := snap.Entities[proposedID]; exists {
+			continue
+		}
+
+		evIDs := mapKeysSorted(b.eventSet)
+		srcIDs := mapKeysSorted(b.sourceSet)
+		outlets := mapKeysSorted(b.outletSet)
+
+		// Include the anchor plus any co-occurring entities present in >= 2 events of the cluster.
+		topicEnts := []string{anchor}
+		for co, cnt := range b.coEntityCnt {
+			if co != anchor && cnt >= 2 {
+				topicEnts = append(topicEnts, co)
+			}
+		}
+		topicEnts = normalizeIDs(topicEnts)
+
+		candidates = append(candidates, rawProposal{
+			prop: EmergentBeatProposal{
+				ClusterKey:       normSlug,
+				ProposedSlug:     normSlug,
+				ProposedEntityID: proposedID,
+				ParentDeskID:     parentDeskID,
+				Label:            strings.ReplaceAll(seg, "-", " "),
+				TopicEntities:    topicEnts,
+				EventIDs:         evIDs,
+				SourceIDs:        srcIDs,
+				DistinctOutlets:  outlets,
+				EventCount:       effectiveCount,
+				OutletCount:      len(outlets),
+			},
+			eventSig: strings.Join(evIDs, ","),
+		})
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].prop.OutletCount != candidates[j].prop.OutletCount {
+			return candidates[i].prop.OutletCount > candidates[j].prop.OutletCount
+		}
+		if candidates[i].prop.EventCount != candidates[j].prop.EventCount {
+			return candidates[i].prop.EventCount > candidates[j].prop.EventCount
+		}
+		return candidates[i].prop.ProposedSlug < candidates[j].prop.ProposedSlug
+	})
+
+	// Deduplicate proposals backed by the exact same event set.
+	seenSigs := make(map[string]bool, len(candidates))
+	var out []EmergentBeatProposal
+	for _, c := range candidates {
+		if seenSigs[c.eventSig] {
+			continue
+		}
+		seenSigs[c.eventSig] = true
+		out = append(out, c.prop)
+	}
+	return out
+}
+
+func mapKeysSorted(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// PromoteEmergentBeat validates a Law-L9-grounded EmergentBeatProposal and
+// idempotently registers the new beat under proposal.ParentDeskID (front or
+// parent beat) along with a durable NewsroomBeatPromotion audit event.
+func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatProposal, at time.Time) (Entity, Event, error) {
+	if wm == nil {
+		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	normSlug, err := NormalizeBeatSlug(proposal.ProposedSlug)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+	parentID := canonicalNewsroomDeskID(proposal.ParentDeskID)
+	if parentID == "" {
+		parentID = NewsroomBeatParentEntityID(NewsroomBeatPrefix + normSlug)
+	}
+	if !IsNewsroomParentDesk(parentID) {
+		return Entity{}, Event{}, fmt.Errorf("%w: invalid emergent beat parent_desk_id %q", ErrInvalidInput, parentID)
+	}
+
+	// Re-verify proposal.SourceIDs directly against snap.Sources (non-private,
+	// Law L9 >= 2 independent external publishers) rather than trusting caller-
+	// supplied proposal.DistinctOutlets.
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+	srcIDs := normalizeIDs(proposal.SourceIDs)
+	validOutlets := make(map[string]struct{})
+	for _, srcID := range srcIDs {
+		src, ok := snap.Sources[srcID]
+		if !ok {
+			return Entity{}, Event{}, fmt.Errorf("%w: emergent beat %q cites unknown source %q", ErrInvalidInput, normSlug, srcID)
+		}
+		if IsOwnerPrivateSource(src) {
+			return Entity{}, Event{}, fmt.Errorf("%w: owner-private source %q cannot seed emergent beat %q", ErrInvalidInput, srcID, normSlug)
+		}
+		if strings.TrimSpace(src.SourceDeskID) != "" {
+			continue
+		}
+		if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
+			validOutlets[pub] = struct{}{}
+		}
+	}
+	if len(validOutlets) < CorroborationMinOutlets {
+		return Entity{}, Event{}, fmt.Errorf("%w: emergent beat %q requires >= %d verified independent external outlets from stored sources under Law L9 (got %d)",
+			ErrInvalidInput, normSlug, CorroborationMinOutlets, len(validOutlets))
+	}
+
+	// Reject any owner-private entities.
+	var topicEnts []string
+	for _, e := range normalizeIDs(proposal.TopicEntities) {
+		if IsOwnerPrivateLabel(e) {
+			return Entity{}, Event{}, fmt.Errorf("%w: owner-private entity cannot seed an emergent beat", ErrInvalidInput)
+		}
+		if isNewsroomTopicEntity(e) {
+			topicEnts = append(topicEnts, e)
+		}
+	}
+	parentBeatSlug := ""
+	if IsNewsroomBeat(parentID) {
+		parentBeatSlug = NewsroomBeatSlug(parentID)
+	}
+	clusterKey := strings.TrimSpace(proposal.ClusterKey)
+	if clusterKey == "" {
+		clusterKey = normSlug
+	}
+	beatSpec := NewsroomBeatSpec{
+		Slug:           normSlug,
+		Label:          proposal.Label,
+		ParentBeatSlug: parentBeatSlug,
+		TopicEntities:  topicEnts,
+		Emergent:       true,
+		ClusterKey:     clusterKey,
+	}
+	beatEnt, err := RegisterNewsroomBeat(ctx, wm, beatSpec, at)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+
+	evID := NewsroomBeatPromotionEventID(parentID, beatEnt.ID, clusterKey)
+	joined := append([]string{parentID, beatEnt.ID}, topicEnts...)
+	joined = normalizeIDs(joined)
+	outletsSorted := mapKeysSorted(validOutlets)
+	ev := Event{
+		Envelope: EventEnvelope{
+			ID:               evID,
+			AuthorEntityID:   parentID,
+			Stroke:           StrokeOutcome,
+			Tense:            TenseNowcast,
+			BackingKind:      BackingClaim,
+			InterventionMode: InterventionBaseline,
+			CreatedAt:        at,
+			JoinedEntities:   joined,
+			TopicTags: normalizeIDs([]string{
+				NewsroomBeatPromotionTag,
+				"beat:" + normSlug,
+			}),
+		},
+		Payload: &EventPayload{
+			Claim: &ClaimSpec{
+				Probability: 1.0,
+				TargetKind:  NewsroomBeatPromotionTargetKind,
+				Summary: clipCaptureText(fmt.Sprintf("promoted emergent beat %s from offbeats (events=%d outlets=%d: %s)",
+					beatEnt.ID, proposal.EventCount, len(outletsSorted), strings.Join(outletsSorted, ",")), maxNewsroomSummaryLen),
+			},
+		},
+	}
+	if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
+		return Entity{}, Event{}, err
+	}
+	return beatEnt, ev, nil
+}
+
+// readerAttentionTokens are tokens/prefixes identifying direct reader attention,
+// click/view telemetry, or personal-edition engagement signals that MUST NEVER
+// teach desk:newsroom:front (spec §3.3 / Law L8).
+var readerAttentionTokens = []string{
+	"reader_attention",
+	"readerattention",
+	"reader attention",
+	"reader-attention",
+	"reader:",
+	"attention:",
+	"user_attention",
+	"user-attention",
+	"clickthrough",
+	"clickstream",
+	"click",
+	"clicks",
+	"viewership",
+	"views24h",
+	"view",
+	"views",
+	"pageview",
+	"impression",
+	"dwelltime",
+	"dwell",
+	"engagement",
+	"ctr",
+	"listener:",
+	"autoradio:listener",
+	"autoradio:plays",
+	"personal_edition",
+	"personal-edition",
+	"skip_rate",
+	"skip-rate",
+	"listen_rate",
+	"listen-rate",
+}
+
+// IsReaderAttentionScorer reports whether a scorer identity, notes, or tags
+// represent direct reader-attention / click / view / engagement feedback, which
+// is structurally refused from teaching desk:newsroom:front. Matches tokens
+// directly as substrings against lowercased scorerEntityID and tags, while
+// applying word-boundary matching only on free-text notes to avoid false
+// positives on words like "review".
+func IsReaderAttentionScorer(scorerEntityID, notes string, tags []string) bool {
+	checkStrict := func(s string) bool {
+		low := strings.ToLower(strings.TrimSpace(s))
+		if low == "" {
+			return false
+		}
+		for _, tok := range readerAttentionTokens {
+			if strings.Contains(low, tok) {
+				return true
+			}
+		}
+		return false
+	}
+	checkNotes := func(s string) bool {
+		low := strings.ToLower(strings.TrimSpace(s))
+		if low == "" {
+			return false
+		}
+		for _, tok := range readerAttentionTokens {
+			if strings.Contains(low, tok) {
+				if tok == "view" || tok == "views" || tok == "click" || tok == "clicks" || tok == "ctr" || tok == "dwell" {
+					if hasTokenMatch(low, tok) {
+						return true
+					}
+					continue
+				}
+				return true
+			}
+		}
+		return false
+	}
+	if checkStrict(scorerEntityID) || checkNotes(notes) {
+		return true
+	}
+	for _, t := range tags {
+		if checkStrict(t) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTokenMatch(s, tok string) bool {
+	for i := 0; i < len(s); {
+		idx := strings.Index(s[i:], tok)
+		if idx < 0 {
+			return false
+		}
+		start := i + idx
+		end := start + len(tok)
+		leftOK := start == 0 || !isAlphaNum(s[start-1])
+		rightOK := end == len(s) || !isAlphaNum(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		i = start + 1
+	}
+	return false
+}
+
+func isAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+}
+
+// FrontTeachingScoreInput specifies a teaching score targeting a forecast
+// authored by desk:newsroom:front.
+type FrontTeachingScoreInput struct {
+	ScoreEventID    string
+	ForecastEventID string
+	ScorerEntityID  string
+	Direction       ScoreDirection // ScoreWorld, ScoreHostRule, or ScoreDelegateVsParent (ScoreInverse)
+	Value           float64
+	Weight          float64
+	Notes           string
+	TopicTags       []string
+	CreatedAt       time.Time
+}
+
+var beatSlugCompoundAttentionTokens = []string{
+	"readerattention",
+	"reader-attention",
+	"user-attention",
+	"clickthrough",
+	"clickstream",
+	"dwelltime",
+	"viewership",
+	"views24h",
+	"pageview",
+	"autoradio:plays",
+	"personal-edition",
+	"skip-rate",
+	"listen-rate",
+}
+
+func isReaderAttentionBeatSlug(slug string) bool {
+	low := strings.ToLower(strings.TrimSpace(slug))
+	if low == "" {
+		return false
+	}
+	for _, tok := range beatSlugCompoundAttentionTokens {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	for _, tok := range readerAttentionTokens {
+		if hasTokenMatch(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedFrontTeacher(snap *Snapshot, scorerID string, direction ScoreDirection, notes string, tags []string) error {
+	scorerID = strings.TrimSpace(scorerID)
+	if scorerID == "" {
+		return fmt.Errorf("%w: scorer_entity_id is required", ErrInvalidInput)
+	}
+	isCanonBeat := IsNewsroomBeat(scorerID) && scorerID == NewsroomBeatEntityID(scorerID)
+	isBeatOrOffbeats := isCanonBeat || scorerID == NewsroomOffbeatsEntityID
+	// Defense-in-depth: reject reader-attention markers even on allowlisted IDs.
+	// For canonical beat/offbeats IDs, avoid false positives on benign slugs like
+	// "electric-vehicles" ("ctr"), "interviews" ("view"), "overview" ("view"), or
+	// "reviews" ("view") by checking notes/tags strictly and checking the beat
+	// slug on word/hyphen/segment boundaries plus explicit compound attention words.
+	if isBeatOrOffbeats {
+		if IsReaderAttentionScorer("", notes, tags) || (isCanonBeat && isReaderAttentionBeatSlug(NewsroomBeatSlug(scorerID))) {
+			return fmt.Errorf("%w: scorer %q", ErrFrontReaderAttentionRefused, scorerID)
+		}
+	} else {
+		if IsReaderAttentionScorer(scorerID, notes, tags) {
+			return fmt.Errorf("%w: scorer %q", ErrFrontReaderAttentionRefused, scorerID)
+		}
+	}
+	if direction == ScoreSelf || scorerID == NewsroomFrontEntityID {
+		return fmt.Errorf("%w: front desk cannot self-teach or self-score as authority (Law L8)", ErrInvalidInput)
+	}
+	// Strict allowlist: only canonical world/host scorers or registered descendant beats/offbeats may teach front.
+	switch direction {
+	case ScoreWorld:
+		if scorerID != WorldScorerEntityID {
+			return fmt.Errorf("%w: only %s may submit %s teaching scores to %s (got %q)",
+				ErrInvalidInput, WorldScorerEntityID, direction, NewsroomFrontEntityID, scorerID)
+		}
+		return nil
+	case ScoreHostRule:
+		if scorerID != HostRuleScorerEntityID {
+			return fmt.Errorf("%w: only %s may submit %s teaching scores to %s (got %q)",
+				ErrInvalidInput, HostRuleScorerEntityID, direction, NewsroomFrontEntityID, scorerID)
+		}
+		return nil
+	case ScoreDelegateVsParent: // ScoreInverse
+		if !isBeatOrOffbeats {
+			return fmt.Errorf("%w: only registered child beats or offbeats may submit %s teaching scores to %s (got %q)",
+				ErrInvalidInput, direction, NewsroomFrontEntityID, scorerID)
+		}
+		if snap == nil {
+			return fmt.Errorf("%w: snapshot required to verify registered beat lineage for %q", ErrInvalidInput, scorerID)
+		}
+		if _, ok := snap.Entities[scorerID]; !ok {
+			return fmt.Errorf("%w: beat scorer %q is not registered in the newsroom tree", ErrNotFound, scorerID)
+		}
+		if !isSelfOrAncestor(snap, NewsroomFrontEntityID, scorerID) {
+			return fmt.Errorf("%w: beat scorer %q is not a descendant of %s", ErrInvalidInput, scorerID, NewsroomFrontEntityID)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: direction %q cannot teach %s (allowed: %s, %s, %s)",
+			ErrInvalidInput, direction, NewsroomFrontEntityID, ScoreWorld, ScoreHostRule, ScoreDelegateVsParent)
+	}
+}
+
+// RecordFrontTeachingScore structurally enforces that desk:newsroom:front is
+// taught ONLY by world/host outcomes (ScoreWorld, ScoreHostRule) and child-beat
+// external scores (ScoreDelegateVsParent / ScoreInverse), explicitly refusing
+// any reader-attention / click / view / engagement scorer or self-score.
+func RecordFrontTeachingScore(ctx context.Context, wm *Store, in FrontTeachingScoreInput) (Event, error) {
+	if wm == nil {
+		return Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if err := wm.checkReady(); err != nil {
+		return Event{}, err
+	}
+	scorerID := strings.TrimSpace(in.ScorerEntityID)
+	fcID := strings.TrimSpace(in.ForecastEventID)
+	if fcID == "" {
+		return Event{}, fmt.Errorf("%w: forecast_event_id is required", ErrInvalidInput)
+	}
+	if !validProb(in.Value) {
+		return Event{}, fmt.Errorf("%w: score value must be in [0,1]", ErrInvalidInput)
+	}
+	if !validWeight(in.Weight) {
+		return Event{}, fmt.Errorf("%w: score weight out of range", ErrInvalidInput)
+	}
+
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return Event{}, err
+	}
+	if err := isAllowedFrontTeacher(snap, scorerID, in.Direction, in.Notes, in.TopicTags); err != nil {
+		return Event{}, err
+	}
+	fc, ok := snap.Events[fcID]
+	if !ok {
+		return Event{}, fmt.Errorf("%w: forecast %s", ErrNotFound, fcID)
+	}
+	if fc.Envelope.AuthorEntityID != NewsroomFrontEntityID {
+		return Event{}, fmt.Errorf("%w: forecast %s is authored by %s, not %s", ErrInvalidInput, fcID, fc.Envelope.AuthorEntityID, NewsroomFrontEntityID)
+	}
+
+	createdAt := in.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	evID := strings.TrimSpace(in.ScoreEventID)
+	if evID == "" {
+		evID = NewsroomFrontScoreEventID(scorerID, fcID, in.Direction)
+	}
+	weight := in.Weight
+	if weight <= 0 {
+		weight = 1.0
+	}
+	ev := Event{
+		Envelope: EventEnvelope{
+			ID:               evID,
+			AuthorEntityID:   scorerID,
+			Stroke:           StrokeTrust,
+			Tense:            TenseNowcast,
+			BackingKind:      BackingEvents,
+			InterventionMode: InterventionBaseline,
+			CreatedAt:        createdAt,
+			JoinedEntities:   normalizeIDs([]string{scorerID, NewsroomFrontEntityID}),
+			TopicTags:        normalizeIDs(in.TopicTags),
+		},
+		Payload: &EventPayload{
+			Score: &ScoreSpec{
+				ForecastEventID: fcID,
+				Direction:       in.Direction,
+				ScorerEntityID:  scorerID,
+				SubjectEntityID: NewsroomFrontEntityID,
+				Value:           in.Value,
+				Weight:          weight,
+				Notes:           strings.TrimSpace(in.Notes),
+			},
+		},
+	}
+	if err := wm.RecordScore(ctx, ev); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			if existing, ok := snap.Events[evID]; ok {
+				return existing, nil
+			}
+		}
+		return Event{}, err
+	}
+	return ev, nil
+}
+
+// FrontTrustEstimate computes desk:newsroom:front's trust strictly from
+// verifiable world/host outcomes (SettleAtHorizon, ScoreWorld, ScoreHostRule)
+// and child-beat external scores (ScoreDelegateVsParent / ScoreInverse),
+// structurally filtering out any reader-attention or self-scores even on raw
+// in-memory snapshots.
+func FrontTrustEstimate(snap *Snapshot) TrustEstimate {
+	if snap == nil {
+		return TrustEstimate{
+			TrusterEntityID: CorpusEntityID,
+			TargetEntityID:  NewsroomFrontEntityID,
+			Score:           1.0,
+			Low:             0.5,
+			High:            2.0,
+			NTooSmall:       true,
+			MeanAccuracy:    0.5,
+		}
+	}
+	idx := buildNewsroomIndex(snap)
+	return idx.frontTrustEstimate()
+}
+
+func (idx *newsroomIndex) frontTrustEstimate() TrustEstimate {
+	return idx.deskTrustEstimate(NewsroomFrontEntityID, true)
+}
+
+func (idx *newsroomIndex) deskTrustEstimate(deskID string, enforceFrontRule bool) TrustEstimate {
+	est := TrustEstimate{
+		TrusterEntityID: CorpusEntityID,
+		TargetEntityID:  deskID,
+		Score:           1.0,
+		Low:             0.5,
+		High:            2.0,
+		NTooSmall:       true,
+		MeanAccuracy:    0.5,
+	}
+	if idx == nil || idx.snap == nil || deskID == "" {
+		return est
+	}
+	type weightedObs struct {
+		val float64
+		w   float64
+	}
+	var obs []weightedObs
+
+	for _, ev := range idx.scoresBySubject[deskID] {
+		sc := ev.Payload.Score
+		if !sc.Direction.IsExternal() {
+			continue
+		}
+		scorer := ev.Envelope.AuthorEntityID
+		if scorer == deskID {
+			continue
+		}
+		if enforceFrontRule {
+			if err := isAllowedFrontTeacher(idx.snap, scorer, sc.Direction, sc.Notes, ev.Envelope.TopicTags); err != nil {
+				continue
+			}
+		}
+		w := sc.Weight
+		if w <= 0 {
+			w = 1.0
+		}
+		obs = append(obs, weightedObs{val: sc.Value, w: w})
+	}
+
+	// Settled mechanical world outcomes for forecasts authored by deskID (pre-indexed).
+	for _, id := range idx.settlementsByAuthor[deskID] {
+		st, settled := idx.snap.Settlements[id]
+		if !settled {
+			continue
+		}
+		ev, ok := idx.snap.Events[id]
+		if !ok || ev.Payload == nil || ev.Payload.Claim == nil {
+			continue
+		}
+		y := 0.0
+		if st.Verdict == VerdictMet {
+			y = 1.0
+		}
+		d := ev.Payload.Claim.Probability - y
+		obs = append(obs, weightedObs{val: 1.0 - d*d, w: 1.0})
+	}
+
+	if len(obs) == 0 {
+		return est
+	}
+	const priorWeight = 2.0
+	var sum, totalW float64
+	for _, o := range obs {
+		sum += o.val * o.w
+		totalW += o.w
+	}
+	rawMean := sum / totalW
+	shrunkMean := (sum + priorWeight*0.5) / (totalW + priorWeight)
+	var sqDiff float64
+	for _, o := range obs {
+		d := o.val - rawMean
+		sqDiff += o.w * d * d
+	}
+	variance := (sqDiff + 0.04) / (totalW + priorWeight)
+	se := math.Sqrt(variance / (totalW + priorWeight))
+	margin := 1.96 * se
+
+	est.Samples = len(obs)
+	est.NTooSmall = len(obs) < MinTrustSamples
+	est.MeanAccuracy = rawMean
+	est.Score = math.Exp(2.0 * (shrunkMean - 0.5))
+	est.Low = math.Exp(2.0 * (shrunkMean - margin - 0.5))
+	est.High = math.Exp(2.0 * (shrunkMean + margin - 0.5))
+	return est
+}
+
+// NewsroomLessonSummary is a compact, UTF-8-safe projection of one node's own
+// active world-model lesson in NewsroomNodeView, preventing quadratic payload
+// growth when lessons are inherited across many descendant beats and stories.
+type NewsroomLessonSummary struct {
+	ID               string    `json:"id"`
+	FromDesk         string    `json:"from_desk"`
+	Text             string    `json:"text"`
+	Rule             string    `json:"rule,omitempty"`
+	ProvenanceLabels []string  `json:"provenance_labels,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+// NewsroomNodeView summarizes one persistent addressable desk in the newsroom
+// hierarchy (front, beat, sub-beat, offbeats, or story Texture sub-RLM).
+type NewsroomNodeView struct {
+	EntityID             string                  `json:"entity_id"`
+	Role                 string                  `json:"role"`
+	Label                string                  `json:"label,omitempty"`
+	Slug                 string                  `json:"slug,omitempty"`
+	ParentEntityID       string                  `json:"parent_entity_id,omitempty"`
+	Emergent             bool                    `json:"emergent,omitempty"`
+	TopicEntities        []string                `json:"topic_entities,omitempty"`
+	TopicTags            []string                `json:"topic_tags,omitempty"`
+	OwnLessons           []NewsroomLessonSummary `json:"own_lessons,omitempty"`
+	InheritedLessonCount int                     `json:"inherited_lesson_count,omitempty"`
+	ActiveForecasts      int                     `json:"active_forecasts"`
+	Calibration          DeskCalibration         `json:"calibration"`
+	Trust                TrustEstimate           `json:"trust"`
+	RecentCasts          int                     `json:"recent_casts"`
+	SubBeats             []NewsroomNodeView      `json:"sub_beats,omitempty"`
+	Stories              []NewsroomNodeView      `json:"stories,omitempty"`
+}
+
+// NewsroomCastSummary is a concise read-only projection of a persisted downward
+// surprise cast event.
+type NewsroomCastSummary struct {
+	CastEventID       string    `json:"cast_event_id"`
+	ParentDeskID      string    `json:"parent_desk_id"`
+	TargetChildDeskID string    `json:"target_child_desk_id"`
+	TargetStoryDeskID string    `json:"target_story_desk_id,omitempty"`
+	SourceID          string    `json:"source_id,omitempty"`
+	ParentForecastID  string    `json:"parent_forecast_id,omitempty"`
+	Relation          string    `json:"relation,omitempty"`
+	Surprise          float64   `json:"surprise"`
+	ParentLessonIDs   []string  `json:"parent_lesson_ids,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+// NewsroomTreeView is the complete pure read-only snapshot of the hierarchical
+// Autopaper newsroom tree (Law L1 & Law L5).
+type NewsroomTreeView struct {
+	Bootstrapped           bool                   `json:"bootstrapped"`
+	Front                  *NewsroomNodeView      `json:"front,omitempty"`
+	Beats                  []NewsroomNodeView     `json:"beats,omitempty"`
+	Offbeats               *NewsroomNodeView      `json:"offbeats,omitempty"`
+	OrphanStories          []NewsroomNodeView     `json:"orphan_stories,omitempty"`
+	PendingOffbeatClusters []EmergentBeatProposal `json:"pending_offbeat_clusters,omitempty"`
+	RecentSurpriseCasts    []NewsroomCastSummary  `json:"recent_surprise_casts,omitempty"`
+	TotalNodes             int                    `json:"total_nodes"`
+	TotalBeats             int                    `json:"total_beats"`
+	TotalStories           int                    `json:"total_stories"`
+}
+
+// NewsroomTreeSnapshot computes the full addressable hierarchical newsroom tree
+// purely from snap in linear O(|Entities| + |Events| + |Backings| + |Sources|)
+// time (Laws L1 & L5). Owner-private events and sources are strictly excluded.
+func NewsroomTreeSnapshot(snap *Snapshot) NewsroomTreeView {
+	view := NewsroomTreeView{}
+	if snap == nil {
+		return view
+	}
+	idx := buildNewsroomIndex(snap)
+
+	// Pre-aggregate per-desk active forecasts, settled calibration, and cast counts in ONE pass over Events.
+	type deskCalAgg struct {
+		activeForecasts int
+		settledCount    int
+		metCount        int
+		brierSum        float64
+		outcomes        []float64
+		diffSum         float64
+		diffCount       int
+		castCount       int
+	}
+	aggByDesk := make(map[string]*deskCalAgg)
+	getAgg := func(deskID string) *deskCalAgg {
+		a, ok := aggByDesk[deskID]
+		if !ok {
+			a = &deskCalAgg{}
+			aggByDesk[deskID] = a
+		}
+		return a
+	}
+
+	var recentCasts []NewsroomCastSummary
+	for id, ev := range snap.Events {
+		if IsOwnerPrivateEvent(ev) || IsCaptureCompressionEvent(ev) {
+			continue
+		}
+		author := ev.Envelope.AuthorEntityID
+
+		// Track persisted surprise casts.
+		if ev.Payload != nil && ev.Payload.Claim != nil && ev.Payload.Claim.TargetKind == NewsroomSurpriseCastTargetKind {
+			cs := NewsroomCastSummary{
+				CastEventID:     id,
+				ParentDeskID:    author,
+				Surprise:        ev.Payload.Claim.Probability,
+				ParentLessonIDs: ev.Envelope.ParentLessonIDs,
+				CreatedAt:       ev.Envelope.CreatedAt,
+			}
+			for _, tag := range ev.Envelope.TopicTags {
+				switch {
+				case strings.HasPrefix(tag, "newsroom:child:"):
+					cs.TargetChildDeskID = strings.TrimPrefix(tag, "newsroom:child:")
+				case strings.HasPrefix(tag, "newsroom:story:"):
+					cs.TargetStoryDeskID = strings.TrimPrefix(tag, "newsroom:story:")
+				case strings.HasPrefix(tag, "newsroom:source:"):
+					cs.SourceID = strings.TrimPrefix(tag, "newsroom:source:")
+				case strings.HasPrefix(tag, "newsroom:forecast:"):
+					cs.ParentForecastID = strings.TrimPrefix(tag, "newsroom:forecast:")
+				case strings.HasPrefix(tag, "newsroom:relation:"):
+					cs.Relation = strings.TrimPrefix(tag, "newsroom:relation:")
+				}
+			}
+			getAgg(author).castCount++
+			if cs.TargetChildDeskID != "" && cs.TargetChildDeskID != author {
+				getAgg(cs.TargetChildDeskID).castCount++
+			}
+			recentCasts = append(recentCasts, cs)
+			continue
+		}
+
+		if ev.Envelope.Stroke != StrokeForecast {
+			continue
+		}
+		if !IsNewsroomFront(author) && !IsNewsroomBeat(author) && !IsNewsroomOffbeats(author) && !IsNewsroomStory(author) {
+			continue
+		}
+		agg := getAgg(author)
+		st, settled := snap.Settlements[id]
+		if !settled && supersederOf(snap, id) == "" {
+			agg.activeForecasts++
+		}
+		// Compute self-vs-external diff from pre-indexed scoresByForecast.
+		if scores := idx.scoresByForecast[id]; len(scores) > 0 {
+			var selfSum, selfW, extSum, extW float64
+			var selfN, extN int
+			for _, sev := range scores {
+				sc := sev.Payload.Score
+				w := sc.Weight
+				if w <= 0 {
+					w = 1.0
+				}
+				if sc.Direction == ScoreSelf {
+					selfSum += sc.Value * w
+					selfW += w
+					selfN++
+				} else if sc.Direction.IsExternal() {
+					if IsNewsroomFront(author) {
+						if err := isAllowedFrontTeacher(snap, sev.Envelope.AuthorEntityID, sc.Direction, sc.Notes, sev.Envelope.TopicTags); err != nil {
+							continue
+						}
+					}
+					extSum += sc.Value * w
+					extW += w
+					extN++
+				}
+			}
+			if selfN > 0 && extN > 0 && selfW > 0 && extW > 0 {
+				agg.diffSum += (selfSum / selfW) - (extSum / extW)
+				agg.diffCount++
+			}
+		}
+		if settled && ev.Payload != nil && ev.Payload.Claim != nil {
+			y := 0.0
+			if st.Verdict == VerdictMet {
+				y = 1.0
+				agg.metCount++
+			}
+			agg.outcomes = append(agg.outcomes, y)
+			d := ev.Payload.Claim.Probability - y
+			agg.brierSum += d * d
+			agg.settledCount++
+		}
+	}
+
+	buildCal := func(deskID string) (DeskCalibration, int, int) {
+		cal := DeskCalibration{DeskEntityID: deskID}
+		agg, ok := aggByDesk[deskID]
+		if !ok {
+			return cal, 0, 0
+		}
+		cal.SettledCount = agg.settledCount
+		cal.MetCount = agg.metCount
+		cal.DiffCount = agg.diffCount
+		if agg.diffCount > 0 {
+			cal.MeanSelfExtDiff = agg.diffSum / float64(agg.diffCount)
+		}
+		if agg.settledCount > 0 {
+			cal.BaseRate = float64(agg.metCount) / float64(agg.settledCount)
+			cal.MeanBrier = agg.brierSum / float64(agg.settledCount)
+			var baseSum float64
+			for _, y := range agg.outcomes {
+				d := cal.BaseRate - y
+				baseSum += d * d
+			}
+			cal.BaseRateBrier = baseSum / float64(agg.settledCount)
+			cal.SkillOverBase = cal.BaseRateBrier - cal.MeanBrier
+		}
+		return cal, agg.activeForecasts, agg.castCount
+	}
+
+	buildStoryNode := func(storyID string) NewsroomNodeView {
+		ent := snap.Entities[storyID]
+		cal, activeFC, casts := buildCal(storyID)
+		ownLessons, inheritedCount := idx.ownAndInheritedLessons(storyID)
+		return NewsroomNodeView{
+			EntityID:             storyID,
+			Role:                 NewsroomRoleStory,
+			Label:                ent.Label,
+			Slug:                 NewsroomStoryDocID(storyID),
+			ParentEntityID:       ent.ParentEntityID,
+			OwnLessons:           ownLessons,
+			InheritedLessonCount: inheritedCount,
+			ActiveForecasts:      activeFC,
+			Calibration:          cal,
+			Trust:                idx.deskTrustEstimate(storyID, false),
+			RecentCasts:          casts,
+		}
+	}
+
+	visitedBeats := make(map[string]bool)
+	var buildBeatNode func(beatID string) NewsroomNodeView
+	buildBeatNode = func(beatID string) NewsroomNodeView {
+		visitedBeats[beatID] = true
+		ent := snap.Entities[beatID]
+		cal, activeFC, casts := buildCal(beatID)
+		ownLessons, inheritedCount := idx.ownAndInheritedLessons(beatID)
+		node := NewsroomNodeView{
+			EntityID:             beatID,
+			Role:                 NewsroomRoleBeat,
+			Label:                ent.Label,
+			Slug:                 NewsroomBeatSlug(beatID),
+			ParentEntityID:       ent.ParentEntityID,
+			Emergent:             strings.EqualFold(ent.Metadata[NewsroomEmergentKey], "true"),
+			TopicEntities:        mapKeysSorted(idx.beatTopicEntities[beatID]),
+			TopicTags:            mapKeysSorted(idx.beatTopicTags[beatID]),
+			OwnLessons:           ownLessons,
+			InheritedLessonCount: inheritedCount,
+			ActiveForecasts:      activeFC,
+			Calibration:          cal,
+			Trust:                idx.deskTrustEstimate(beatID, false),
+			RecentCasts:          casts,
+		}
+		view.TotalNodes++
+		view.TotalBeats++
+		for _, childBeatID := range idx.beatsByParent[beatID] {
+			if visitedBeats[childBeatID] {
+				continue
+			}
+			node.SubBeats = append(node.SubBeats, buildBeatNode(childBeatID))
+		}
+		for _, storyID := range idx.storiesByParent[beatID] {
+			node.Stories = append(node.Stories, buildStoryNode(storyID))
+			view.TotalNodes++
+			view.TotalStories++
+		}
+		return node
+	}
+
+	_, hasFront := snap.Entities[NewsroomFrontEntityID]
+	_, hasOffbeats := snap.Entities[NewsroomOffbeatsEntityID]
+	view.Bootstrapped = hasFront && hasOffbeats
+
+	if hasFront {
+		ent := snap.Entities[NewsroomFrontEntityID]
+		cal, activeFC, casts := buildCal(NewsroomFrontEntityID)
+		ownLessons, inheritedCount := idx.ownAndInheritedLessons(NewsroomFrontEntityID)
+		frontNode := NewsroomNodeView{
+			EntityID:             NewsroomFrontEntityID,
+			Role:                 NewsroomRoleFront,
+			Label:                ent.Label,
+			ParentEntityID:       ent.ParentEntityID,
+			OwnLessons:           ownLessons,
+			InheritedLessonCount: inheritedCount,
+			ActiveForecasts:      activeFC,
+			Calibration:          cal,
+			Trust:                idx.frontTrustEstimate(),
+			RecentCasts:          casts,
+		}
+		view.Front = &frontNode
+		view.TotalNodes++
+	}
+
+	// Build top-level beats under front, plus any beat whose parent wasn't front/visited.
+	for _, beatID := range idx.beatsByParent[NewsroomFrontEntityID] {
+		if !visitedBeats[beatID] {
+			view.Beats = append(view.Beats, buildBeatNode(beatID))
+		}
+	}
+	var extraBeats []string
+	for id := range snap.Entities {
+		if IsNewsroomBeat(id) && !visitedBeats[id] {
+			extraBeats = append(extraBeats, id)
+		}
+	}
+	sort.Strings(extraBeats)
+	for _, beatID := range extraBeats {
+		if !visitedBeats[beatID] {
+			view.Beats = append(view.Beats, buildBeatNode(beatID))
+		}
+	}
+
+	if hasOffbeats {
+		ent := snap.Entities[NewsroomOffbeatsEntityID]
+		cal, activeFC, casts := buildCal(NewsroomOffbeatsEntityID)
+		ownLessons, inheritedCount := idx.ownAndInheritedLessons(NewsroomOffbeatsEntityID)
+		offNode := NewsroomNodeView{
+			EntityID:             NewsroomOffbeatsEntityID,
+			Role:                 NewsroomRoleOffbeats,
+			Label:                ent.Label,
+			ParentEntityID:       ent.ParentEntityID,
+			OwnLessons:           ownLessons,
+			InheritedLessonCount: inheritedCount,
+			ActiveForecasts:      activeFC,
+			Calibration:          cal,
+			Trust:                idx.deskTrustEstimate(NewsroomOffbeatsEntityID, false),
+			RecentCasts:          casts,
+		}
+		view.TotalNodes++
+		for _, storyID := range idx.storiesByParent[NewsroomOffbeatsEntityID] {
+			offNode.Stories = append(offNode.Stories, buildStoryNode(storyID))
+			view.TotalNodes++
+			view.TotalStories++
+		}
+		view.Offbeats = &offNode
+	}
+
+	// Any story desk not parented under a beat or offbeats is listed in OrphanStories.
+	var orphanIDs []string
+	for parentID, storyIDs := range idx.storiesByParent {
+		if IsNewsroomBeat(parentID) || IsNewsroomOffbeats(parentID) {
+			continue
+		}
+		orphanIDs = append(orphanIDs, storyIDs...)
+	}
+	sort.Strings(orphanIDs)
+	for _, storyID := range orphanIDs {
+		view.OrphanStories = append(view.OrphanStories, buildStoryNode(storyID))
+		view.TotalNodes++
+		view.TotalStories++
+	}
+
+	// Sort recent casts newest-first and cap.
+	sort.Slice(recentCasts, func(i, j int) bool {
+		if !recentCasts[i].CreatedAt.Equal(recentCasts[j].CreatedAt) {
+			return recentCasts[i].CreatedAt.After(recentCasts[j].CreatedAt)
+		}
+		return recentCasts[i].CastEventID < recentCasts[j].CastEventID
+	})
+	if len(recentCasts) > maxNewsroomRecentCasts {
+		recentCasts = recentCasts[:maxNewsroomRecentCasts]
+	}
+	view.RecentSurpriseCasts = recentCasts
+
+	// Pending emergent offbeat clusters using default Law L9 thresholds.
+	view.PendingOffbeatClusters = detectEmergentBeatsIndexed(idx, DefaultEmergentMinEvents, DefaultEmergentMinOutlets)
+	return view
+}

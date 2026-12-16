@@ -461,18 +461,26 @@ func isCaptureCollisionTarget(ev Event) bool {
 		strings.HasPrefix(id, "wm:capture:self_score:") ||
 		strings.HasPrefix(id, "wm:capture:collision:") ||
 		strings.HasPrefix(id, "wm:capture:texture_score:") ||
+		strings.HasPrefix(id, "wm:newsroom:cast:") ||
+		strings.HasPrefix(id, "wm:newsroom:promote:") ||
 		strings.HasPrefix(id, "egress:") ||
 		strings.HasPrefix(id, "wm:egress:") {
 		return false
 	}
 	if ev.Payload != nil && ev.Payload.Claim != nil {
 		tk := ev.Payload.Claim.TargetKind
-		if tk == CaptureCompressionTargetKind || strings.HasPrefix(tk, "egress:") {
+		if tk == CaptureCompressionTargetKind ||
+			tk == NewsroomSurpriseCastTargetKind ||
+			tk == NewsroomBeatPromotionTargetKind ||
+			strings.HasPrefix(tk, "egress:") {
 			return false
 		}
 	}
 	for _, tag := range ev.Envelope.TopicTags {
-		if tag == CaptureCompressionTag || strings.HasPrefix(tag, "egress:") {
+		if tag == CaptureCompressionTag ||
+			tag == NewsroomSurpriseCastTag ||
+			tag == NewsroomBeatPromotionTag ||
+			strings.HasPrefix(tag, "egress:") {
 			return false
 		}
 	}
@@ -629,8 +637,12 @@ func (b *captureCommitBatch) addObject(obj objectgraph.Object, edges []objectgra
 
 func (b *captureCommitBatch) addEntity(wm *Store, snap *Snapshot, ent Entity) error {
 	ent.ID = strings.TrimSpace(ent.ID)
+	ent.ParentEntityID = strings.TrimSpace(ent.ParentEntityID)
 	if ent.ID == "" {
 		return fmt.Errorf("%w: entity id is required", ErrInvalidInput)
+	}
+	if ent.ParentEntityID != "" && (ent.ParentEntityID == ent.ID || (snap != nil && isSelfOrAncestor(snap, ent.ID, ent.ParentEntityID))) {
+		return fmt.Errorf("%w: entity %s parent %s creates a lineage cycle", ErrInvalidInput, ent.ID, ent.ParentEntityID)
 	}
 	if snap != nil {
 		if _, exists := snap.Entities[ent.ID]; exists {

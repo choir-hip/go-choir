@@ -39,6 +39,7 @@ func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureo
 	s.HandleFunc("/api/trust", h.HandleTrust)
 	s.HandleFunc("/api/worldmachine/replay", h.HandleWorldMachineReplay)
 	s.HandleFunc("/api/worldmachine/ci-schedule", h.HandleWorldMachineCISchedule)
+	s.HandleFunc("/api/worldmachine/tree", h.HandleWorldMachineTree)
 	s.HandleFunc("/api/captures", h.HandleCaptures)
 	s.HandleFunc("/api/decisions", h.HandleDecisions)
 	s.HandleFunc("/api/model-policy/", h.HandleModelPolicyRouter)

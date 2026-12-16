@@ -1,28 +1,422 @@
 package agentcore
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
-// K9 Station WM3b: read-only GET /api/worldmachine/replay route serving the
-// authenticated owner's computer *worldmachine.Snapshot JSON for reproducible
-// chronological Brier replay verification (compatible with prove-wm3-lane-ci),
-// and owner-authenticated GET/POST/DELETE /api/worldmachine/ci-schedule for
-// managing the durable wm_ci_due poll & settlement schedule.
+// K9 Stations WM3b & WM5:
+//   - GET /api/worldmachine/replay: read-only authenticated snapshot export
+//   - GET/POST/DELETE /api/worldmachine/ci-schedule: durable wm_ci_due schedule
+//   - GET /api/worldmachine/tree: read-only hierarchical Autopaper newsroom tree
 
 // wmReplayMaxResponseBytes caps the serialized snapshot response size so a
 // runaway store cannot exhaust memory or response budgets on one GET.
-const wmReplayMaxResponseBytes = 16 << 20
+var wmReplayMaxResponseBytes = 16 << 20
+
+// wmTreeMaxResponseBytes caps the serialized newsroom tree response size.
+var wmTreeMaxResponseBytes = 4 << 20
 
 const wmCIScheduleMaxBodyBytes = 4 << 10
+
+var errWMPayloadTooLarge = errors.New("world-machine response exceeds byte bound")
+
+// wmLimitedBuffer is a bounded io.Writer that aborts incremental item-by-item
+// JSON writes immediately as soon as encoded output would exceed limit bytes,
+// avoiding whole-tree or whole-snapshot marshaling allocation on overflow.
+type wmLimitedBuffer struct {
+	buf        bytes.Buffer
+	limit      int
+	writeCount int
+}
+
+func (b *wmLimitedBuffer) Write(p []byte) (int, error) {
+	b.writeCount++
+	if b.buf.Len()+len(p) > b.limit {
+		return 0, errWMPayloadTooLarge
+	}
+	return b.buf.Write(p)
+}
+
+func (b *wmLimitedBuffer) writeString(s string) error {
+	_, err := b.Write([]byte(s))
+	return err
+}
+
+func (b *wmLimitedBuffer) writeJSONValue(v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = b.Write(raw)
+	return err
+}
+
+func writeJSONSliceBounded[T any](lb *wmLimitedBuffer, items []T) error {
+	if err := lb.writeString(`[`); err != nil {
+		return err
+	}
+	for i, item := range items {
+		if i > 0 {
+			if err := lb.writeString(`,`); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeJSONValue(item); err != nil {
+			return err
+		}
+	}
+	return lb.writeString(`]`)
+}
+
+func writeJSONMapBounded[V any](lb *wmLimitedBuffer, fieldName string, m map[string]V, needComma *bool) error {
+	if *needComma {
+		if err := lb.writeString(`,`); err != nil {
+			return err
+		}
+	}
+	*needComma = true
+	if err := lb.writeJSONValue(fieldName); err != nil {
+		return err
+	}
+	if m == nil {
+		return lb.writeString(`:null`)
+	}
+	if err := lb.writeString(`:{`); err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for i, k := range keys {
+		if i > 0 {
+			if err := lb.writeString(`,`); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeJSONValue(k); err != nil {
+			return err
+		}
+		if err := lb.writeString(`:`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(m[k]); err != nil {
+			return err
+		}
+	}
+	return lb.writeString(`}`)
+}
+
+func writeNewsroomNodeBounded(lb *wmLimitedBuffer, node worldmachine.NewsroomNodeView) error {
+	if err := lb.writeString(`{"entity_id":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(node.EntityID); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"role":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(node.Role); err != nil {
+		return err
+	}
+	if node.Label != "" {
+		if err := lb.writeString(`,"label":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.Label); err != nil {
+			return err
+		}
+	}
+	if node.Slug != "" {
+		if err := lb.writeString(`,"slug":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.Slug); err != nil {
+			return err
+		}
+	}
+	if node.ParentEntityID != "" {
+		if err := lb.writeString(`,"parent_entity_id":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.ParentEntityID); err != nil {
+			return err
+		}
+	}
+	if node.Emergent {
+		if err := lb.writeString(`,"emergent":true`); err != nil {
+			return err
+		}
+	}
+	if len(node.TopicEntities) > 0 {
+		if err := lb.writeString(`,"topic_entities":`); err != nil {
+			return err
+		}
+		if err := writeJSONSliceBounded(lb, node.TopicEntities); err != nil {
+			return err
+		}
+	}
+	if len(node.TopicTags) > 0 {
+		if err := lb.writeString(`,"topic_tags":`); err != nil {
+			return err
+		}
+		if err := writeJSONSliceBounded(lb, node.TopicTags); err != nil {
+			return err
+		}
+	}
+	if len(node.OwnLessons) > 0 {
+		if err := lb.writeString(`,"own_lessons":`); err != nil {
+			return err
+		}
+		if err := writeJSONSliceBounded(lb, node.OwnLessons); err != nil {
+			return err
+		}
+	}
+	if node.InheritedLessonCount != 0 {
+		if err := lb.writeString(`,"inherited_lesson_count":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.InheritedLessonCount); err != nil {
+			return err
+		}
+	}
+	if err := lb.writeString(`,"active_forecasts":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(node.ActiveForecasts); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"calibration":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(node.Calibration); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"trust":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(node.Trust); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"recent_casts":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(node.RecentCasts); err != nil {
+		return err
+	}
+	if len(node.SubBeats) > 0 {
+		if err := lb.writeString(`,"sub_beats":[`); err != nil {
+			return err
+		}
+		for i, sub := range node.SubBeats {
+			if i > 0 {
+				if err := lb.writeString(`,`); err != nil {
+					return err
+				}
+			}
+			if err := writeNewsroomNodeBounded(lb, sub); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeString(`]`); err != nil {
+			return err
+		}
+	}
+	if len(node.Stories) > 0 {
+		if err := lb.writeString(`,"stories":[`); err != nil {
+			return err
+		}
+		for i, st := range node.Stories {
+			if i > 0 {
+				if err := lb.writeString(`,`); err != nil {
+					return err
+				}
+			}
+			if err := writeNewsroomNodeBounded(lb, st); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeString(`]`); err != nil {
+			return err
+		}
+	}
+	return lb.writeString(`}`)
+}
+
+func encodeNewsroomTreeBoundedInto(lb *wmLimitedBuffer, computerID string, tree worldmachine.NewsroomTreeView) error {
+	if err := lb.writeString(`{"computer_id":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(computerID); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"tree":{"bootstrapped":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(tree.Bootstrapped); err != nil {
+		return err
+	}
+	if tree.Front != nil {
+		if err := lb.writeString(`,"front":`); err != nil {
+			return err
+		}
+		if err := writeNewsroomNodeBounded(lb, *tree.Front); err != nil {
+			return err
+		}
+	}
+	if len(tree.Beats) > 0 {
+		if err := lb.writeString(`,"beats":[`); err != nil {
+			return err
+		}
+		for i, beat := range tree.Beats {
+			if i > 0 {
+				if err := lb.writeString(`,`); err != nil {
+					return err
+				}
+			}
+			if err := writeNewsroomNodeBounded(lb, beat); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeString(`]`); err != nil {
+			return err
+		}
+	}
+	if tree.Offbeats != nil {
+		if err := lb.writeString(`,"offbeats":`); err != nil {
+			return err
+		}
+		if err := writeNewsroomNodeBounded(lb, *tree.Offbeats); err != nil {
+			return err
+		}
+	}
+	if len(tree.OrphanStories) > 0 {
+		if err := lb.writeString(`,"orphan_stories":[`); err != nil {
+			return err
+		}
+		for i, st := range tree.OrphanStories {
+			if i > 0 {
+				if err := lb.writeString(`,`); err != nil {
+					return err
+				}
+			}
+			if err := writeNewsroomNodeBounded(lb, st); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeString(`]`); err != nil {
+			return err
+		}
+	}
+	if len(tree.PendingOffbeatClusters) > 0 {
+		if err := lb.writeString(`,"pending_offbeat_clusters":`); err != nil {
+			return err
+		}
+		if err := writeJSONSliceBounded(lb, tree.PendingOffbeatClusters); err != nil {
+			return err
+		}
+	}
+	if len(tree.RecentSurpriseCasts) > 0 {
+		if err := lb.writeString(`,"recent_surprise_casts":`); err != nil {
+			return err
+		}
+		if err := writeJSONSliceBounded(lb, tree.RecentSurpriseCasts); err != nil {
+			return err
+		}
+	}
+	if err := lb.writeString(`,"total_nodes":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(tree.TotalNodes); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"total_beats":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(tree.TotalBeats); err != nil {
+		return err
+	}
+	if err := lb.writeString(`,"total_stories":`); err != nil {
+		return err
+	}
+	if err := lb.writeJSONValue(tree.TotalStories); err != nil {
+		return err
+	}
+	return lb.writeString(`}}`)
+}
+
+// encodeNewsroomTreeBounded incrementally streams the newsroom tree JSON
+// element-by-element into a bounded buffer, returning errWMPayloadTooLarge
+// immediately on the item that would cross maxBytes.
+func encodeNewsroomTreeBounded(computerID string, tree worldmachine.NewsroomTreeView, maxBytes int) ([]byte, int, error) {
+	if maxBytes <= 0 {
+		return nil, 0, errWMPayloadTooLarge
+	}
+	lb := &wmLimitedBuffer{limit: maxBytes}
+	if err := encodeNewsroomTreeBoundedInto(lb, computerID, tree); err != nil {
+		return nil, lb.writeCount, err
+	}
+	return lb.buf.Bytes(), lb.writeCount, nil
+}
+
+func encodeWorldMachineReplayBoundedInto(lb *wmLimitedBuffer, snap *worldmachine.Snapshot) error {
+	if snap == nil {
+		return lb.writeString(`null`)
+	}
+	if err := lb.writeString(`{`); err != nil {
+		return err
+	}
+	needComma := false
+	if err := writeJSONMapBounded(lb, "Entities", snap.Entities, &needComma); err != nil {
+		return err
+	}
+	if err := writeJSONMapBounded(lb, "Sources", snap.Sources, &needComma); err != nil {
+		return err
+	}
+	if err := writeJSONMapBounded(lb, "Events", snap.Events, &needComma); err != nil {
+		return err
+	}
+	if err := writeJSONMapBounded(lb, "Backings", snap.Backings, &needComma); err != nil {
+		return err
+	}
+	if err := writeJSONMapBounded(lb, "Citations", snap.Citations, &needComma); err != nil {
+		return err
+	}
+	if err := writeJSONMapBounded(lb, "Supersessions", snap.Supersessions, &needComma); err != nil {
+		return err
+	}
+	if err := writeJSONMapBounded(lb, "Settlements", snap.Settlements, &needComma); err != nil {
+		return err
+	}
+	return lb.writeString(`}`)
+}
+
+// encodeWorldMachineReplayBounded incrementally streams Snapshot's top-level
+// maps entry-by-entry into a bounded buffer, returning errWMPayloadTooLarge
+// immediately on the entry that would cross maxBytes.
+func encodeWorldMachineReplayBounded(snap *worldmachine.Snapshot, maxBytes int) ([]byte, int, error) {
+	if maxBytes <= 0 {
+		return nil, 0, errWMPayloadTooLarge
+	}
+	lb := &wmLimitedBuffer{limit: maxBytes}
+	if err := encodeWorldMachineReplayBoundedInto(lb, snap); err != nil {
+		return nil, lb.writeCount, err
+	}
+	return lb.buf.Bytes(), lb.writeCount, nil
+}
 
 // HandleWorldMachineReplay serves GET /api/worldmachine/replay.
 // Strictly read-only, authenticated via authenticateUser (owner-scoped), bound
@@ -50,14 +444,14 @@ func (h *APIHandler) HandleWorldMachineReplay(w http.ResponseWriter, r *http.Req
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to load world-machine snapshot"})
 		return
 	}
-	raw, err := json.Marshal(snap)
+	raw, _, err := encodeWorldMachineReplayBounded(snap, wmReplayMaxResponseBytes)
 	if err != nil {
+		if errors.Is(err, errWMPayloadTooLarge) {
+			writeAPIJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "world-machine snapshot exceeds replay response bound"})
+			return
+		}
 		log.Printf("runtime api: worldmachine replay marshal: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to serialize world-machine snapshot"})
-		return
-	}
-	if len(raw) > wmReplayMaxResponseBytes {
-		writeAPIJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "world-machine snapshot exceeds replay response bound"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -173,4 +567,48 @@ func (h *APIHandler) HandleWorldMachineCISchedule(w http.ResponseWriter, r *http
 	default:
 		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
 	}
+}
+
+// HandleWorldMachineTree serves GET /api/worldmachine/tree.
+// Strictly read-only, authenticated via authenticateUser (owner-scoped), bound
+// to this computer's TextureComputerID (never trusts caller-supplied owner or
+// computer query parameters), Cache-Control: no-store, bounded in response size,
+// and blocked from management product_api by the /api/worldmachine/ prefix rule.
+func (h *APIHandler) HandleWorldMachineTree(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+		return
+	}
+	ownerID, err := authenticateUser(r)
+	if err != nil {
+		writeAPIJSON(w, http.StatusUnauthorized, apiError{Error: "authentication required"})
+		return
+	}
+	rt := h.rt
+	if rt == nil || rt.store == nil {
+		writeAPIJSON(w, http.StatusServiceUnavailable, apiError{Error: "store unavailable"})
+		return
+	}
+	computerID := rt.TextureComputerID()
+	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(r.Context()))
+	if err != nil {
+		log.Printf("runtime api: worldmachine tree: %v", err)
+		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to load world-machine snapshot"})
+		return
+	}
+	tree := worldmachine.NewsroomTreeSnapshot(snap)
+	raw, _, err := encodeNewsroomTreeBounded(computerID, tree, wmTreeMaxResponseBytes)
+	if err != nil {
+		if errors.Is(err, errWMPayloadTooLarge) {
+			writeAPIJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "newsroom tree exceeds response bound"})
+			return
+		}
+		log.Printf("runtime api: worldmachine tree marshal: %v", err)
+		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to serialize newsroom tree"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
 }

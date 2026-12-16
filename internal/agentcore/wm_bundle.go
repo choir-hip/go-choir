@@ -935,6 +935,12 @@ func (rt *Runtime) registerWorldMachineChildLineage(ctx context.Context, ownerID
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	parentDeskID, childDeskID = strings.TrimSpace(parentDeskID), strings.TrimSpace(childDeskID)
+	if worldmachine.IsNewsroomBeat(parentDeskID) {
+		parentDeskID = worldmachine.NewsroomBeatEntityID(parentDeskID)
+	}
+	if worldmachine.IsNewsroomBeat(childDeskID) {
+		childDeskID = worldmachine.NewsroomBeatEntityID(childDeskID)
+	}
 	if ownerID == "" || computerID == "" || childDeskID == "" {
 		return nil
 	}
@@ -943,22 +949,34 @@ func (rt *Runtime) registerWorldMachineChildLineage(ctx context.Context, ownerID
 	}
 	wm := rt.store.WorldMachine(ownerID, computerID)
 	if parentDeskID != "" {
-		parentOfParent := ""
-		if parentDeskID == "desk:"+deskmanifest.TaskRoleName() {
-			parentOfParent = string(objectgraph.WriterManagement)
-			_ = wmEnsureEntity(ctx, wm, worldmachine.Entity{
-				ID:        parentOfParent,
-				Kind:      worldmachine.EntityDesk,
-				CreatedAt: at,
-			})
-		}
-		if err := wmEnsureEntity(ctx, wm, worldmachine.Entity{
-			ID:             parentDeskID,
-			Kind:           worldmachine.EntityDesk,
-			ParentEntityID: parentOfParent,
-			CreatedAt:      at,
-		}); err != nil {
-			return err
+		if worldmachine.IsNewsroomBeat(parentDeskID) {
+			if _, err := worldmachine.BootstrapNewsroomTree(ctx, wm, []worldmachine.NewsroomBeatSpec{{
+				Slug: worldmachine.NewsroomBeatSlug(parentDeskID),
+			}}, at); err != nil {
+				return err
+			}
+		} else if worldmachine.IsNewsroomFront(parentDeskID) || worldmachine.IsNewsroomOffbeats(parentDeskID) {
+			if _, err := worldmachine.BootstrapNewsroomTree(ctx, wm, nil, at); err != nil {
+				return err
+			}
+		} else {
+			parentOfParent := ""
+			if parentDeskID == "desk:"+deskmanifest.TaskRoleName() {
+				parentOfParent = string(objectgraph.WriterManagement)
+				_ = wmEnsureEntity(ctx, wm, worldmachine.Entity{
+					ID:        parentOfParent,
+					Kind:      worldmachine.EntityDesk,
+					CreatedAt: at,
+				})
+			}
+			if err := wmEnsureEntity(ctx, wm, worldmachine.Entity{
+				ID:             parentDeskID,
+				Kind:           worldmachine.EntityDesk,
+				ParentEntityID: parentOfParent,
+				CreatedAt:      at,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	return wmEnsureEntity(ctx, wm, worldmachine.Entity{

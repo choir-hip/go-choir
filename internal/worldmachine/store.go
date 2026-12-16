@@ -201,13 +201,18 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 }
 
 // PutEntity writes an entity(id) record append-once (idempotent if identical).
+// Rejects self-parenting and cyclic parent chains with ErrInvalidInput.
 func (s *Store) PutEntity(ctx context.Context, e Entity) error {
 	if err := s.checkReady(); err != nil {
 		return err
 	}
 	e.ID = strings.TrimSpace(e.ID)
+	e.ParentEntityID = strings.TrimSpace(e.ParentEntityID)
 	if e.ID == "" {
 		return fmt.Errorf("%w: entity id is required", ErrInvalidInput)
+	}
+	if e.ParentEntityID != "" && e.ParentEntityID == e.ID {
+		return fmt.Errorf("%w: entity %s cannot be its own parent", ErrInvalidInput, e.ID)
 	}
 	if e.Kind == "" {
 		e.Kind = EntityOther
@@ -230,6 +235,38 @@ func (s *Store) PutEntity(ctx context.Context, e Entity) error {
 			return nil
 		}
 		return fmt.Errorf("%w: entity %s", ErrAlreadyExists, e.ID)
+	}
+	if e.ParentEntityID != "" {
+		chainSnap := &Snapshot{Entities: make(map[string]Entity)}
+		cur := e.ParentEntityID
+		for cur != "" {
+			if _, seen := chainSnap.Entities[cur]; seen {
+				break
+			}
+			parentCID, cidErr := s.canonicalID(KindEntity, cur)
+			if cidErr != nil {
+				return cidErr
+			}
+			parentObj, loadErr := s.backend.LoadObject(ctx, parentCID)
+			if loadErr != nil {
+				if errors.Is(loadErr, objectgraph.ErrNotFound) {
+					break
+				}
+				return loadErr
+			}
+			if parentObj.Tombstone {
+				break
+			}
+			var parentEnt Entity
+			if unmarshalErr := json.Unmarshal(parentObj.Body, &parentEnt); unmarshalErr != nil {
+				return fmt.Errorf("decode parent entity %s: %w", cur, unmarshalErr)
+			}
+			chainSnap.Entities[cur] = parentEnt
+			cur = strings.TrimSpace(parentEnt.ParentEntityID)
+		}
+		if isSelfOrAncestor(chainSnap, e.ID, e.ParentEntityID) {
+			return fmt.Errorf("%w: entity %s parent %s creates a lineage cycle", ErrInvalidInput, e.ID, e.ParentEntityID)
+		}
 	}
 	return s.commitConditional(ctx, []objectgraph.ObjectCondition{{CanonicalID: obj.CanonicalID, Exists: false}}, objectgraph.Batch{
 		Objects: []objectgraph.Object{obj},
@@ -1235,6 +1272,15 @@ func (s *Store) RecordScore(ctx context.Context, ev Event) error {
 		}
 		if sc.ScorerEntityID == sc.SubjectEntityID {
 			return fmt.Errorf("%w: external score %s cannot target scorer %s itself", ErrInvalidInput, sc.Direction, sc.ScorerEntityID)
+		}
+		if sc.SubjectEntityID == NewsroomFrontEntityID || fc.Envelope.AuthorEntityID == NewsroomFrontEntityID {
+			snap, err := s.Snapshot(ctx)
+			if err != nil {
+				return err
+			}
+			if err := isAllowedFrontTeacher(snap, sc.ScorerEntityID, sc.Direction, sc.Notes, ev.Envelope.TopicTags); err != nil {
+				return err
+			}
 		}
 	}
 

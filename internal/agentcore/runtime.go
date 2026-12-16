@@ -1372,6 +1372,7 @@ func (rt *Runtime) Start(ctx context.Context) {
 	bootPhase("selfdev_close_after_crash", func() { rt.closeSelfDevelopmentOperationsAfterCrash(ctx) })
 	bootPhase("source_schedules_after_restart", func() { rt.recoverSourceSchedulesAtBoot(ctx) })
 	bootPhase("wm_ci_schedules_after_restart", func() { rt.recoverWMCISchedulesAtBoot(ctx) })
+	bootPhase("wm_newsroom_bootstrap", func() { rt.bootstrapNewsroomTreesAtBoot(ctx) })
 	bootPhase("platform_polls_after_restart", func() { rt.recoverPlatformPollsAtBoot(ctx, true) })
 	// The sweep repairs a wake lost while the computer stays up (an outage that
 	// poisons wakes); its first pass is one interval after boot.

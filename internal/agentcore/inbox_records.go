@@ -895,11 +895,14 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			if committed.Records[i].OpenedStory {
 				docID := strings.TrimPrefix(committed.Records[i].Inbox, deskmanifest.DocumentCustodianName()+":")
 				var openedAt time.Time
+				var recPtr *types.CommitmentRecord
 				if i < len(records) {
+					recPtr = &records[i]
 					openedAt = wmRecordCommittedAt(records[i])
 				}
-				if wmErr := rt.registerWorldMachineChildLineage(ctx, r.scope.OwnerID, r.scope.ComputerID, wmAuthorEntityID(r.rec, r.scope.FromRole, r.scope.DeskAgentID), wmStoryDeskEntityID(docID), openedAt); wmErr != nil {
-					log.Printf("worldmachine: register story lineage %s: %v", docID, wmErr)
+				beatSlug, storyLabel := wmOpenedStoryBeatAndLabel(r.rec, r.scope, in, recPtr)
+				if _, wmErr := rt.RegisterNewsroomStory(ctx, r.scope.OwnerID, r.scope.ComputerID, docID, beatSlug, storyLabel, openedAt); wmErr != nil {
+					log.Printf("worldmachine: register newsroom story lineage %s: %v", docID, wmErr)
 				}
 			}
 			if committed.Records[i].OpenedStory || in.Kind == yaegikernel.IntentDelegate {

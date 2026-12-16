@@ -1,0 +1,331 @@
+package agentcore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
+	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
+)
+
+// K9 Station WM5: Hierarchical Autopaper Newsroom Tree runtime wiring
+// (docs/design/world-machine-spec-2026-12-10.md §3.3, Laws L1/L4/L5/L6/L8/L9).
+//
+// Crash-safe bootstrap discipline (Law L6):
+//   - BootstrapNewsroomTree performs pure idempotent entity registration
+//     (desk:newsroom:front, desk:newsroom:offbeats, and configured beats) on the
+//     shared hypergraph. It NEVER resumes interrupted in-flight work after a
+//     crash boot.
+//   - Live capture surprise routing runs asynchronously inside wmCaptureWorker
+//     (in-memory best-effort queue, never resuming across crash restarts, never
+//     blocking HandleSourcePollDue or deskEgress, strictly skipping replayed and
+//     owner-private captures).
+
+// wmOpenedStoryBeatAndLabel resolves any beat slug and story label carried on a
+// story-opening Cast so inbox_records attaches newly opened stories directly
+// under an already-registered desk:newsroom:beat:<slug> (or
+// desk:newsroom:offbeats when absent or unregistered, never minting new
+// persistent beat entities from untrusted cell text) rather than locking
+// immutable ParentEntityID to desk:management.
+func wmOpenedStoryBeatAndLabel(rec *types.RunRecord, scope ReductionScope, in yaegikernel.StagedIntent, committed *types.CommitmentRecord) (beatSlug, label string) {
+	candidate := ""
+	if author := wmAuthorEntityID(rec, scope.FromRole, scope.DeskAgentID); worldmachine.IsNewsroomBeat(author) {
+		candidate = worldmachine.NewsroomBeatSlug(author)
+	}
+	if candidate == "" && committed != nil && len(committed.SubjectRefs) > 0 {
+		for _, k := range []string{"beat_slug", "beat"} {
+			if v := strings.TrimSpace(committed.SubjectRefs[k]); v != "" {
+				candidate = v
+				break
+			}
+		}
+	}
+	if candidate == "" {
+		raw := strings.TrimSpace(in.Statement)
+		if strings.HasPrefix(raw, "{") {
+			var meta struct {
+				BeatSlug string `json:"beat_slug"`
+				Beat     string `json:"beat"`
+			}
+			if err := json.Unmarshal([]byte(raw), &meta); err == nil {
+				if v := strings.TrimSpace(meta.BeatSlug); v != "" {
+					candidate = v
+				} else if v := strings.TrimSpace(meta.Beat); v != "" {
+					candidate = v
+				}
+			}
+		}
+	}
+	if candidate != "" && candidate != worldmachine.NewsroomOffbeatsEntityID && !strings.EqualFold(candidate, worldmachine.NewsroomRoleOffbeats) {
+		if norm, err := worldmachine.NormalizeBeatSlug(candidate); err == nil {
+			beatSlug = norm
+		}
+	}
+	label = strings.TrimSpace(in.Objective)
+	if label == "" && committed != nil && committed.Directive != nil {
+		label = strings.TrimSpace(committed.Directive.Objective)
+	}
+	label = wmTruncateUTF8Bytes(label, 160)
+	return beatSlug, label
+}
+
+// BootstrapNewsroomTree idempotently initializes desk:newsroom:front,
+// desk:newsroom:offbeats, and any configured beats in (ownerID, computerID).
+// Pure idempotent entity registration — never resumes in-flight work (Law L6).
+func (rt *Runtime) BootstrapNewsroomTree(ctx context.Context, ownerID, computerID string, beats []worldmachine.NewsroomBeatSpec) (worldmachine.NewsroomBootstrapResult, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.NewsroomBootstrapResult{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.NewsroomBootstrapResult{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.BootstrapNewsroomTree(wmCtx, wm, beats, time.Now().UTC())
+}
+
+// bootstrapNewsroomTreesAtBoot runs once at Runtime.Start to idempotently
+// ensure front + offbeats entities exist for every known owner on this
+// computer. It never resumes or starts in-flight work (Law L6).
+func (rt *Runtime) bootstrapNewsroomTreesAtBoot(ctx context.Context) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if computerID == "" {
+		return
+	}
+	ownerSet := make(map[string]struct{})
+	addOwner := func(id string) {
+		if id = strings.TrimSpace(id); id != "" {
+			ownerSet[id] = struct{}{}
+		}
+	}
+	addOwner(rt.selfdevRouteOwnerID)
+	addOwner(rt.deskLogOwner)
+	if schedules, err := rt.store.ListSourceSchedules(scheduleCustodian(ctx), ""); err == nil {
+		for _, s := range schedules {
+			addOwner(s.OwnerID)
+		}
+	}
+	if ciScheds, err := rt.store.ListWMCISchedules(wmCIScheduleCustodianRead(ctx), ""); err == nil {
+		for _, s := range ciScheds {
+			addOwner(s.OwnerID)
+		}
+	}
+	if len(ownerSet) == 0 {
+		return
+	}
+	owners := make([]string, 0, len(ownerSet))
+	for id := range ownerSet {
+		owners = append(owners, id)
+	}
+	sort.Strings(owners)
+	for _, ownerID := range owners {
+		if _, err := rt.BootstrapNewsroomTree(ctx, ownerID, computerID, nil); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("worldmachine: boot newsroom bootstrap owner=%s computer=%s: %v", ownerID, computerID, err)
+		}
+	}
+}
+
+// RegisterNewsroomBeat idempotently registers a beat or sub-beat in the
+// computer's newsroom tree under desk:newsroom:front (or its parent beat).
+func (rt *Runtime) RegisterNewsroomBeat(ctx context.Context, ownerID, computerID string, spec worldmachine.NewsroomBeatSpec, at time.Time) (worldmachine.Entity, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.Entity{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.Entity{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.RegisterNewsroomBeat(wmCtx, wm, spec, at)
+}
+
+// RegisterNewsroomStory attaches a story Texture sub-RLM (desk:texture:<docID>)
+// under beatSlug when that beat is already registered in the newsroom tree (or
+// desk:newsroom:offbeats when beatSlug is empty or unregistered; never mints
+// new persistent beat entities) so worldMachineFrameLessons automatically
+// inherits front -> beat/offbeats -> story WorldModelLessons (R28).
+func (rt *Runtime) RegisterNewsroomStory(ctx context.Context, ownerID, computerID, docID, beatSlug, label string, at time.Time) (worldmachine.Entity, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.Entity{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.Entity{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.RegisterNewsroomStory(wmCtx, wm, docID, beatSlug, label, at)
+}
+
+// RecordNewsroomGroundForecast records a parent desk's (front or beat)
+// ground-setting forecast on the shared hypergraph.
+func (rt *Runtime) RecordNewsroomGroundForecast(ctx context.Context, ownerID, computerID string, in worldmachine.ParentGroundForecastInput) (worldmachine.Event, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.Event{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.Event{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.RecordParentGroundForecast(wmCtx, wm, in)
+}
+
+// CastNewsroomSurprises evaluates active parent ground forecasts against
+// arriving non-private captures and persists idempotent downward surprise casts
+// carrying parent WorldModelLessons (R28).
+func (rt *Runtime) CastNewsroomSurprises(ctx context.Context, ownerID, computerID string, sourceIDs []string, opts worldmachine.SurpriseCastOptions, at time.Time) ([]worldmachine.NewsroomCastDecision, error) {
+	if rt == nil || rt.store == nil {
+		return nil, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return nil, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.CastSurprisesForSources(wmCtx, wm, nil, sourceIDs, opts, at)
+}
+
+// DetectAndPromoteEmergentBeats inspects offbeats for Law-L9-grounded recurring
+// clusters and optionally promotes each qualifying cluster into a persistent
+// beat linked under front (or its parent beat) idempotently.
+func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, computerID string, minClusterEvents, minDistinctOutlets int, promote bool, at time.Time) ([]worldmachine.EmergentBeatProposal, []worldmachine.Entity, error) {
+	if rt == nil || rt.store == nil {
+		return nil, nil, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return nil, nil, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	snap, err := wm.Snapshot(wmCtx)
+	if err != nil {
+		return nil, nil, err
+	}
+	proposals := worldmachine.DetectEmergentBeats(snap, minClusterEvents, minDistinctOutlets)
+	if !promote || len(proposals) == 0 {
+		return proposals, nil, nil
+	}
+	promoted := make([]worldmachine.Entity, 0, len(proposals))
+	for _, prop := range proposals {
+		ent, _, err := worldmachine.PromoteEmergentBeat(wmCtx, wm, prop, at)
+		if err != nil {
+			return proposals, promoted, err
+		}
+		promoted = append(promoted, ent)
+	}
+	return proposals, promoted, nil
+}
+
+// RecordFrontTeachingScore records a beat-level or world/host teaching score
+// targeting desk:newsroom:front, structurally refusing reader-attention scores.
+func (rt *Runtime) RecordFrontTeachingScore(ctx context.Context, ownerID, computerID string, in worldmachine.FrontTeachingScoreInput) (worldmachine.Event, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.Event{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.Event{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.RecordFrontTeachingScore(wmCtx, wm, in)
+}
+
+// WorldMachineNewsroomTree returns the pure read-only hierarchical newsroom
+// tree view for (ownerID, computerID) (Laws L1 & L5; writes nothing).
+func (rt *Runtime) WorldMachineNewsroomTree(ctx context.Context, ownerID, computerID string) (worldmachine.NewsroomTreeView, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.NewsroomTreeView{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.NewsroomTreeView{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmCtx)
+	if err != nil {
+		return worldmachine.NewsroomTreeView{}, err
+	}
+	return worldmachine.NewsroomTreeSnapshot(snap), nil
+}
+
+// evaluateNewsroomSurprisesAfterIngest runs asynchronously inside
+// wmCaptureWorker after a capture batch commits, evaluating non-private world
+// captures against active parent ground forecasts and persisting deterministic
+// downward surprise casts. Owner-private captures are strictly excluded.
+func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, wm *worldmachine.Store, results []worldmachine.CaptureIngestResult, now time.Time) {
+	if wm == nil || len(results) == 0 {
+		return
+	}
+	sourceIDs := make([]string, 0, len(results))
+	for _, res := range results {
+		if res.Replayed || res.OwnerPrivate || worldmachine.IsOwnerPrivateSource(res.Source) {
+			continue
+		}
+		if id := strings.TrimSpace(res.Source.ID); id != "" {
+			sourceIDs = append(sourceIDs, id)
+		}
+	}
+	if len(sourceIDs) == 0 {
+		return
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil || snap == nil {
+		return
+	}
+	// Fast path: skip if no newsroom tree or ground forecasts exist in this scope.
+	if _, hasFront := snap.Entities[worldmachine.NewsroomFrontEntityID]; !hasFront {
+		return
+	}
+	if _, err := worldmachine.CastSurprisesForSources(ctx, wm, snap, sourceIDs, worldmachine.SurpriseCastOptions{}, now); err != nil && !errors.Is(err, context.Canceled) {
+		log.Printf("worldmachine: newsroom surprise routing count=%d: %v", len(sourceIDs), err)
+	}
+}

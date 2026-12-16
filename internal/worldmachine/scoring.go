@@ -276,6 +276,11 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		if scorer == targetEntityID {
 			continue
 		}
+		if targetEntityID == NewsroomFrontEntityID {
+			if err := isAllowedFrontTeacher(snap, scorer, sc.Direction, sc.Notes, ev.Envelope.TopicTags); err != nil {
+				continue
+			}
+		}
 		w := sc.Weight
 		if w <= 0 {
 			w = 1.0
