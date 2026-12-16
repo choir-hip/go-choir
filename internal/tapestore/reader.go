@@ -27,8 +27,17 @@ type Reader struct {
 	sealed map[string]*sealedSeg // by index path
 	open   map[string]*openSeg   // by segment path
 
+	coldMu       sync.RWMutex
+	coldFetcher  ColdFetcher
+	coldCacheDir string
+	coldMaxBytes int64
+	coldCacheMu  sync.Mutex
+	coldFlightMu sync.Mutex
+	coldFlights  map[string]*coldFlight
+
 	segmentHits, legacyHits, notFound, corrupt, digestMismatch atomic.Uint64
 	segmentErrorFallbacks                                      atomic.Uint64
+	coldHits, coldCacheHits, coldFetchErrors                   atomic.Uint64
 	fallbackLogged                                             sync.Map // computer id -> struct{}: one log line each
 }
 
@@ -43,6 +52,12 @@ type Stats struct {
 	// that were served from a legacy file hashing to the digest. Any
 	// non-zero value is segment corruption to investigate.
 	SegmentErrorFallbacks uint64 `json:"segment_error_fallbacks"`
+	// ColdHits counts cache-miss downloads of cold-tiered segments from ColdFetcher.
+	ColdHits uint64 `json:"cold_hits"`
+	// ColdCacheHits counts reads of cold-tiered segments served from the bounded local cache.
+	ColdCacheHits uint64 `json:"cold_cache_hits"`
+	// ColdFetchErrors counts failed or unavailable cold-tiered segment fetches.
+	ColdFetchErrors uint64 `json:"cold_fetch_errors"`
 }
 
 // NewReader returns a reader over the artifacts root. It performs no I/O.
@@ -67,6 +82,9 @@ func (r *Reader) Stats() Stats {
 		DigestMismatch: r.digestMismatch.Load(),
 
 		SegmentErrorFallbacks: r.segmentErrorFallbacks.Load(),
+		ColdHits:              r.coldHits.Load(),
+		ColdCacheHits:         r.coldCacheHits.Load(),
+		ColdFetchErrors:       r.coldFetchErrors.Load(),
 	}
 }
 
@@ -94,10 +112,13 @@ func (r *Reader) Read(computerID string, ns NS, digest string) ([]byte, Source, 
 func (r *Reader) readWith(computerID string, ns NS, digest string, segment func(NS, string) ([]byte, bool, error)) ([]byte, Source, error) {
 	body, found, err := segment(ns, digest)
 	if err != nil {
-		if errors.Is(err, ErrDigestMismatch) {
-			r.digestMismatch.Add(1)
-		} else {
-			r.corrupt.Add(1)
+		coldErr := errors.Is(err, ErrColdStoreUnavailable) || errors.Is(err, errColdFetch)
+		if !coldErr {
+			if errors.Is(err, ErrDigestMismatch) {
+				r.digestMismatch.Add(1)
+			} else {
+				r.corrupt.Add(1)
+			}
 		}
 		if errors.Is(err, ErrUnsupportedVersion) {
 			return nil, 0, err // a format this binary does not know is not rot
@@ -178,9 +199,10 @@ func (r *Reader) HasSegments(computerID string) (bool, error) {
 
 // segFiles is one segment number's files on disk.
 type segFiles struct {
-	segno  uint64
-	hasSeg bool
-	hasIdx bool
+	segno     uint64
+	hasSeg    bool
+	hasIdx    bool
+	hasTiered bool
 }
 
 // list reads the computer's segment directory. A missing directory (or an
@@ -239,16 +261,21 @@ func (r *Reader) listNames(computerID string) (string, []segFiles, []string, err
 			// at the last index it saw at open and the new entry has a newer
 			// one; POSIX leaves it unspecified). rename(2) keeps the path
 			// itself resolving to the old file or the new one throughout,
-			// so the path decides; only a segment the path cannot find is
-			// corruption.
-			present, err := segmentPresent(filepath.Join(dir, SegmentFileName(f.segno)))
+			// so the path decides; only a segment the path cannot find (and
+			// that has no valid .tiered.json sidecar) is corruption.
+			segPath := filepath.Join(dir, SegmentFileName(f.segno))
+			present, err := segmentPresent(segPath)
 			if err != nil {
 				return dir, nil, nil, fmt.Errorf("tapestore: stat segment %d of %s: %w", f.segno, computerID, err)
 			}
-			if !present {
-				return dir, nil, nil, corruptf("computer %s: index %s has no segment file", computerID, IndexFileName(f.segno))
+			if present {
+				f.hasSeg = true
+			} else {
+				if _, serr := readTieredSidecar(TieredSidecarPath(segPath)); serr != nil {
+					return dir, nil, nil, corruptf("computer %s: index %s has no segment file", computerID, IndexFileName(f.segno))
+				}
+				f.hasTiered = true
 			}
-			f.hasSeg = true
 		}
 		segs = append(segs, *f)
 	}
@@ -299,7 +326,7 @@ func (r *Reader) readSegment(computerID string, ns NS, digest string) ([]byte, b
 			if err != nil {
 				return nil, false, err
 			}
-			body, found, err = s.read(ns, want)
+			body, found, err = s.read(r, ns, want)
 			if err != nil {
 				return nil, false, err
 			}
@@ -391,6 +418,21 @@ type sealedSeg struct {
 	count    uint32
 	fanout   [256]uint32
 	computer string
+
+	mu     sync.RWMutex
+	tiered *TieredMeta
+}
+
+func (s *sealedSeg) getTiered() *TieredMeta {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tiered
+}
+
+func (s *sealedSeg) setTiered(m *TieredMeta) {
+	s.mu.Lock()
+	s.tiered = m
+	s.mu.Unlock()
 }
 
 func (r *Reader) loadSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
@@ -486,14 +528,28 @@ func openSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
 			return nil, corruptf("%s: fanout disagrees with the entries at bucket %d", label, i)
 		}
 	}
-	info, err := os.Stat(segPath)
+	info, err := os.Lstat(segPath)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			sidecar, serr := readTieredSidecar(TieredSidecarPath(segPath))
+			if serr != nil {
+				return nil, corruptf("%s: segment file missing and tiered sidecar invalid: %v", label, serr)
+			}
+			if sidecar.Size != int64(segSize) {
+				return nil, corruptf("%s: tiered sidecar size %d disagrees with index sealed %d", label, sidecar.Size, segSize)
+			}
+			s.tiered = sidecar
+			return s, nil
+		}
 		return nil, fmt.Errorf("tapestore: stat segment %s: %w", segPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, corruptf("%s: segment path is not a regular file", label)
 	}
 	if info.Size() != int64(segSize) {
 		return nil, corruptf("%s: segment is %d bytes, index sealed %d", label, info.Size(), segSize)
 	}
-	f, err := os.Open(segPath)
+	f, err := openRegular(segPath, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("tapestore: open segment %s: %w", segPath, err)
 	}
@@ -509,7 +565,7 @@ func openSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
 }
 
 // read looks (ns, digest) up in the index and returns the verified record.
-func (s *sealedSeg) read(ns NS, digest [32]byte) ([]byte, bool, error) {
+func (s *sealedSeg) read(r *Reader, ns NS, digest [32]byte) ([]byte, bool, error) {
 	b0 := int(digest[0])
 	lo := uint32(0)
 	if b0 > 0 {
@@ -549,9 +605,9 @@ func (s *sealedSeg) read(ns NS, digest [32]byte) ([]byte, bool, error) {
 	if found == nil {
 		return nil, false, nil
 	}
-	seg, err := os.Open(s.segPath)
+	seg, err := r.openSealedSegFile(s)
 	if err != nil {
-		return nil, false, fmt.Errorf("tapestore: open segment %s: %w", s.segPath, err)
+		return nil, false, err
 	}
 	defer seg.Close()
 	body, err := readRecordAt(seg, fmt.Sprintf("computer %s segment %d", s.computer, s.segno), int64(found.off), s.segSize, ns, digest, int64(found.length))

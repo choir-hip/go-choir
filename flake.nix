@@ -341,6 +341,8 @@
         "cmd/escrowkey" "cmd/taperepack"
         # computer bundle export/verify/import (S3/S4); beside corpusd
         "cmd/choir-bundle"
+        # S3 cold-tiering CLI (K11 D3a); beside corpusd
+        "cmd/choir-cold-tier"
         # the operator's one-off deletion of unproved accounts (docs/ship/purge-unproved.md); installed beside auth (extraBins), run by hand
         "cmd/purge-unproved"
       ];
@@ -445,8 +447,8 @@
           subPackage = "cmd/corpusd";
           # FP9's operator tools act on corpusd's escrow key and artifacts
           # root; on Node B they are at
-          # /var/lib/go-choir/services/corpusd/bin/{escrowkey,taperepack,choir-bundle}.
-          extraBins = [ "escrowkey" "taperepack" "choir-bundle" ];
+          # /var/lib/go-choir/services/corpusd/bin/{escrowkey,taperepack,choir-bundle,choir-cold-tier}.
+          extraBins = [ "escrowkey" "taperepack" "choir-bundle" "choir-cold-tier" ];
         };
         checkpointd = mkGoService {
           pname = "checkpointd";

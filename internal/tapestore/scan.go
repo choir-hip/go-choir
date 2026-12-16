@@ -3,6 +3,7 @@ package tapestore
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,21 +33,32 @@ func (r *Reader) Scan(computerID string, fn func(Record) error) error {
 	for i, f := range segs {
 		isLast := i == len(segs)-1
 		label := fmt.Sprintf("computer %s segment %d", computerID, f.segno)
-		raw, err := os.ReadFile(filepath.Join(dir, SegmentFileName(f.segno)))
-		if err != nil {
-			return fmt.Errorf("tapestore: read segment %s: %w", label, err)
-		}
+		var raw []byte
 		var idx map[openKey]idxEntry
 		if f.hasIdx {
-			s, err := openSealed(dir, computerID, f.segno)
+			s, err := r.loadSealed(dir, computerID, f.segno)
 			if err != nil {
 				return err
 			}
 			if idx, err = readAllEntries(s); err != nil {
 				return err
 			}
+			sf, err := r.openSealedSegFile(s)
+			if err != nil {
+				return err
+			}
+			raw, err = io.ReadAll(sf)
+			_ = sf.Close()
+			if err != nil {
+				return fmt.Errorf("tapestore: read segment %s: %w", label, err)
+			}
 			if int64(len(raw)) != s.segSize {
 				return corruptf("%s: segment is %d bytes, index sealed %d", label, len(raw), s.segSize)
+			}
+		} else {
+			raw, err = os.ReadFile(filepath.Join(dir, SegmentFileName(f.segno)))
+			if err != nil {
+				return fmt.Errorf("tapestore: read segment %s: %w", label, err)
 			}
 		}
 		if len(raw) < segHeaderSize {

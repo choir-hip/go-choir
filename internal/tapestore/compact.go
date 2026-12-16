@@ -192,6 +192,12 @@ func CompactSealed(artifactsRoot, computerID string, segno uint64, opts CompactO
 	} else if err != nil {
 		return res, err
 	}
+	if _, err := os.Lstat(segPath); errors.Is(err, fs.ErrNotExist) {
+		if _, serr := readTieredSidecar(TieredSidecarPath(segPath)); serr == nil {
+			res.Action, res.Skip = CompactActionSkipped, "tiered"
+			return res, nil
+		}
+	}
 	sealed, err := openSealed(dir, computerID, segno)
 	if err != nil {
 		return res, err

@@ -369,6 +369,14 @@ let
     export VMCTL_CORPUSD_URL="http://127.0.0.1:8086"
     exec ${serviceExec "vmctl" goChoirPackages.vmctl} "$@"
   '';
+  coldTierExec = pkgs.writeShellScript "go-choir-cold-tier-exec" ''
+    set -euo pipefail
+    pointer="/var/lib/go-choir/services/corpusd/bin/choir-cold-tier"
+    if [ -x "$pointer" ]; then
+      exec "$pointer" "$@"
+    fi
+    exec "${goChoirPackages.corpusd}/bin/choir-cold-tier" "$@"
+  '';
   # Common systemd service hardening options applied to all go-choir
   # services. These restrict what the service process can do at the
   # Linux kernel level, reducing the blast radius of any compromise.
@@ -1144,6 +1152,10 @@ in
         # key-escrow-kek, which the daily backup excludes. Activation makes it
         # (go-choir-escrow-kek); a missing file fails this unit's start.
         "key-escrow-kek:${escrowKekFile}"
+        # Station B1 / K11 D3a S3 cold-store credentials for transparent
+        # read-through of cold-tiered sealed tape segments.
+        "s3-repository:/var/lib/go-choir/secrets/s3-backup/repository"
+        "s3-credentials:/var/lib/go-choir/secrets/s3-backup/s3-credentials"
       ];
       # Track K two-approval operator credentials live in a deploy-created
       # file outside git (same trust class as gateway credentials):
@@ -1334,6 +1346,43 @@ in
       OnBootSec = "5min";
       OnUnitInactiveSec = "10min";
       Unit = "go-choir-front-importance.service";
+    };
+  };
+
+  # K11 D3a: daily S3 cold tiering for sealed tape-seg files older than 14 days
+  # (336h). Uploads raw sealed segment bytes preserving on-disk encryption,
+  # verifies SHA-256 + S3 HEAD, writes <seg>.tiered.json atomically, and only
+  # then removes the local .seg while keeping .idx locally.
+  systemd.services.go-choir-cold-tier = {
+    description = "Cold-tier aged sealed tape-seg files to S3";
+    restartIfChanged = false;
+    stopIfChanged = false;
+    after = [ "network-online.target" "go-choir-corpusd.service" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = commonServiceHardening // {
+      Type = "oneshot";
+      ExecStart = "${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 336h --time-budget 45m";
+      TimeoutStartSec = "60min";
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 10;
+      MemoryMax = "512M";
+      OOMScoreAdjust = 1000;
+      ReadWritePaths = [ platformArtifactsDir ];
+      InaccessiblePaths = hiddenSecretsExcept [ ];
+      LoadCredential = [
+        "repository:/var/lib/go-choir/secrets/s3-backup/repository"
+        "s3-credentials:/var/lib/go-choir/secrets/s3-backup/s3-credentials"
+      ];
+    };
+  };
+  systemd.timers.go-choir-cold-tier = {
+    description = "Daily S3 cold tiering for aged sealed tape-seg files";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "daily";
+      AccuracySec = "5min";
+      Persistent = false;
     };
   };
 

@@ -13,12 +13,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/ledgerwitness"
+	"github.com/yusefmosiah/go-choir/internal/s3cold"
+	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
 
 func main() {
@@ -28,7 +32,13 @@ func main() {
 	records := flag.String("records", "", "comma-separated record ids")
 	maxEvents := flag.Int("max-events", 50000, "at most this many events are read")
 	flag.Parse()
-	res, err := ledgerwitness.Walk(context.Background(), ledgerwitness.Config{ArtifactsRoot: *root, ComputerID: *computer, Head: *head, MaxEvents: *maxEvents},
+	reader := tapestore.NewReader(*root)
+	if client, err := s3cold.OpenFromEnv(); err == nil {
+		reader.SetColdFetcher(client, filepath.Join(*root, "cold-cache", tapestore.SegDirName), tapestore.DefaultColdCacheBytes)
+	} else if !errors.Is(err, s3cold.ErrNotConfigured) {
+		fmt.Fprintf(os.Stderr, "ledger-witness: warning: S3 cold store config error (local-only): %v\n", err)
+	}
+	res, err := ledgerwitness.Walk(context.Background(), ledgerwitness.Config{ArtifactsRoot: *root, ComputerID: *computer, Head: *head, MaxEvents: *maxEvents, Reader: reader},
 		strings.Split(*records, ","))
 	out, _ := json.MarshalIndent(res, "", "  ")
 	fmt.Println(string(out))

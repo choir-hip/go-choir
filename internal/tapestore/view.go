@@ -183,6 +183,9 @@ func (v *SegmentView) lookup(ns NS, digest string) ([]byte, bool, error) {
 			return body, true, nil
 		}
 		if err != nil && !isDamage(err) {
+			if errors.Is(err, ErrColdStoreUnavailable) || errors.Is(err, errColdFetch) {
+				return nil, false, err
+			}
 			return v.fallback(ns, digest)
 		}
 		if pass == 1 {
@@ -309,7 +312,7 @@ func (v *SegmentView) probe(i int, ns NS, want [32]byte) ([]byte, bool, error) {
 	}
 	f := v.segs[i]
 	if f.hasIdx {
-		return v.sealed[f.segno].read(ns, want)
+		return v.sealed[f.segno].read(v.r, ns, want)
 	}
 	o := v.r.openFor(filepath.Join(v.dir, SegmentFileName(f.segno)), f.segno)
 	return o.read(v.computer, i == len(v.segs)-1, ns, want)
@@ -382,9 +385,9 @@ func (v *SegmentView) SegmentLocs(i int) ([]SegLoc, error) {
 func (v *SegmentView) Read(loc SegLoc) ([]byte, error) {
 	label := fmt.Sprintf("computer %s segment %d", v.computer, loc.Segno)
 	if s := v.sealed[loc.Segno]; s != nil {
-		f, err := os.Open(s.segPath)
+		f, err := v.r.openSealedSegFile(s)
 		if err != nil {
-			return nil, fmt.Errorf("tapestore: open segment %s: %w", s.segPath, err)
+			return nil, err
 		}
 		defer f.Close()
 		return readRecordAt(f, label, loc.Off, s.segSize, loc.NS, loc.Digest, int64(loc.Length))

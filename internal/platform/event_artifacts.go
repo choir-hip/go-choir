@@ -274,6 +274,21 @@ func eventArtifactDigestFromRef(raw string) (string, bool) {
 	return ref.Digest().String(), true
 }
 
+// SetTapeColdFetcher attaches a ColdFetcher and bounded 1 GiB read-through
+// cache (<artifactsRoot>/cold-cache/tape-seg) to the service's tape reader.
+func (s *Service) SetTapeColdFetcher(fetcher tapestore.ColdFetcher) {
+	if s == nil {
+		return
+	}
+	s.tapeReaderMu.Lock()
+	defer s.tapeReaderMu.Unlock()
+	s.tapeColdFetcher = fetcher
+	if s.tapeReaderVal != nil {
+		cacheDir := filepath.Join(filepath.Clean(s.artifactsRoot), "cold-cache", tapestore.SegDirName)
+		s.tapeReaderVal.SetColdFetcher(fetcher, cacheDir, tapestore.DefaultColdCacheBytes)
+	}
+}
+
 // tapeReader is the one tape read path: segment first, legacy second, every
 // returned byte digest-checked (internal/tapestore, forward-fix doc section
 // 9). It follows the artifacts root, so a service whose root is set after
@@ -283,7 +298,12 @@ func (s *Service) tapeReader() *tapestore.Reader {
 	defer s.tapeReaderMu.Unlock()
 	root := filepath.Clean(s.artifactsRoot)
 	if s.tapeReaderVal == nil || s.tapeReaderVal.Root() != root {
-		s.tapeReaderVal = tapestore.NewReader(root)
+		r := tapestore.NewReader(root)
+		if s.tapeColdFetcher != nil {
+			cacheDir := filepath.Join(root, "cold-cache", tapestore.SegDirName)
+			r.SetColdFetcher(s.tapeColdFetcher, cacheDir, tapestore.DefaultColdCacheBytes)
+		}
+		s.tapeReaderVal = r
 	}
 	return s.tapeReaderVal
 }

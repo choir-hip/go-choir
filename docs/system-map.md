@@ -82,7 +82,10 @@ not released [6][CH].
   cell confined, then commits what it staged [3].
 - The tape is the computer's hash-chained event log; `state.db` is a
   rebuildable projection of it. The host keeps tape segments on disk and
-  heads and receipts in Postgres [2].
+  heads and receipts in Postgres [2]. Sealed `tape-seg` files older than 14 days
+  are cold-tiered to S3 (`choir-cold/tape-seg/<computer>/<seg>`, encrypted as
+  sealed on disk) with local `.idx` + `.tiered.json` sidecars and a bounded
+  1 GiB LRU read-through cache in corpusd (K11 D3a, built, not yet deployed).
 
 ### One thing through the system: a source to a spoken sentence
 

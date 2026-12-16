@@ -73,6 +73,9 @@ type Options struct {
 	// right after the engine compared it. It may stop the run by returning an
 	// error. A delete step runs here and unlinks only if v.Deletable().
 	OnVerdict func(Verdict) error
+	// Reader, when non-nil, overrides tapestore.NewReader(Root) so callers with
+	// S3 cold-tiering configured can inspect cold-tiered segments.
+	Reader *tapestore.Reader
 
 	// Test seams.
 	testAfterAppend func(bucket int) error // after a bucket's appends, before its result is saved
@@ -177,7 +180,11 @@ func Run(opts Options) (*Report, error) {
 	if opts.Apply {
 		e.dir = filepath.Join(opts.WorkDir, "apply")
 	}
-	e.reader = tapestore.NewReader(root)
+	if opts.Reader != nil {
+		e.reader = opts.Reader
+	} else {
+		e.reader = tapestore.NewReader(root)
+	}
 	if opts.Apply {
 		e.app = tapestore.NewAppender(root)
 		if opts.testSyncHook != nil {
