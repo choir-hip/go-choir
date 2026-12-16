@@ -58,6 +58,19 @@ const (
 	CiteCollisionPrefix = "collision_"
 )
 
+// isExplicitCiteKind reports whether kind is permitted on direct Store.Cite
+// calls (content transclusions, default citations, and prediction citations).
+// Structural kinds (supersedes, score_of, lesson_evidence, retracts_lesson,
+// collision_*) are written only by their dedicated Store instructions.
+func isExplicitCiteKind(kind string) bool {
+	switch strings.TrimSpace(kind) {
+	case "", CiteDefault, CiteTranscludes, CitePrediction:
+		return true
+	default:
+		return false
+	}
+}
+
 // isCorroboratingCitation reports whether kind propagates underlying external
 // outlet corroboration under Law L9.
 func isCorroboratingCitation(kind string) bool {
@@ -333,12 +346,18 @@ type HorizonSettlement struct {
 // relations for one (OwnerID, ComputerID) scope. Every derived view in views.go
 // and scoring.go is a pure function of Snapshot (Law L1 & Law L5).
 type Snapshot struct {
-	Entities    map[string]Entity
-	Sources     map[string]Source
-	Events      map[string]Event
-	Backings    map[string]Backing           // keyed by SourceID
-	Citations   map[string]Citation          // keyed by citationKey(FromEventID, ToEventID)
-	Settlements map[string]HorizonSettlement // keyed by ForecastEventID
+	Entities      map[string]Entity
+	Sources       map[string]Source
+	Events        map[string]Event
+	Backings      map[string]Backing           // keyed by SourceID
+	Citations     map[string]Citation          // keyed by citationKey(FromEventID, ToEventID) (non-supersession citations)
+	Supersessions map[string]string            // targetForecastID -> supersederEventID (from single-slot CiteSupersedes records)
+	Settlements   map[string]HorizonSettlement // keyed by ForecastEventID
+
+	// backingHashes holds the exact objectgraph.Object.ContentHash observed
+	// for each Backing inside the Snapshot read so Split and Merge condition
+	// on the exact snapshot state they decided on (no stale re-read TOCTOU).
+	backingHashes map[string]string
 }
 
 // EffectiveHorizon returns the forecast's horizon from Envelope or Payload.Claim.
@@ -458,6 +477,10 @@ func validScoreDirection(d ScoreDirection) bool {
 
 func validProb(p float64) bool {
 	return !math.IsNaN(p) && !math.IsInf(p, 0) && p >= 0 && p <= 1
+}
+
+func validWeight(w float64) bool {
+	return !math.IsNaN(w) && !math.IsInf(w, 0) && w >= 0 && w <= 1000
 }
 
 func validVector(v []float64) bool {

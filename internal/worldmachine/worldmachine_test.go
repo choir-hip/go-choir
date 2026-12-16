@@ -1556,3 +1556,104 @@ func TestF14SecurityExploitRegressions(t *testing.T) {
 		t.Fatal("N6 regression: sealed event accepted cleartext payload")
 	}
 }
+
+func TestF15Rev3BlockerRegressions(t *testing.T) {
+	ctx := context.Background()
+	wm, _ := newSQLWM(t)
+	t0 := baseTime()
+	horizon := t0.Add(time.Hour)
+	grace := time.Minute
+
+	// 1. Cite MUST NOT clobber supersession slot or wedge SettleAtHorizon, and MUST reject structural kinds.
+	if err := wm.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:r", AuthorEntityID: "desk:ci", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0, Horizon: horizon, GraceBuffer: grace, JoinedEntities: []string{"ent:x"},
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.5, Horizon: horizon, GraceBuffer: grace}},
+	}); err != nil {
+		t.Fatalf("Call fc:r: %v", err)
+	}
+	if err := wm.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:s", AuthorEntityID: "desk:ci", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0.Add(time.Minute), Horizon: horizon, GraceBuffer: grace,
+			JoinedEntities: []string{"ent:x"}, SupersedesEventID: "fc:r",
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.8, Horizon: horizon, GraceBuffer: grace}},
+	}); err != nil {
+		t.Fatalf("Call fc:s: %v", err)
+	}
+	for _, reserved := range []string{worldmachine.CiteSupersedes, worldmachine.CiteScoreOf, worldmachine.CiteLessonEvidence, worldmachine.CiteRetractsLesson, "collision_confirms"} {
+		if err := wm.Cite(ctx, worldmachine.Citation{FromEventID: "fc:s", ToEventID: "fc:r", Kind: reserved, CreatedAt: t0.Add(2 * time.Minute), AuthorEntityID: "desk:ci"}); err == nil {
+			t.Fatalf("Cite accepted reserved structural kind %q", reserved)
+		}
+	}
+	// Even after an explicit content citation from fc:s to fc:r, supersession MUST stay intact and SettleAtHorizon MUST succeed silently.
+	if err := wm.Cite(ctx, worldmachine.Citation{FromEventID: "fc:s", ToEventID: "fc:r", Kind: worldmachine.CiteDefault, CreatedAt: t0.Add(2 * time.Minute), AuthorEntityID: "desk:ci"}); err != nil {
+		t.Fatalf("Cite explicit cites: %v", err)
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	chk, err := worldmachine.CheckForecast(snap, "fc:r")
+	if err != nil || !chk.Superseded || chk.SupersededBy != "fc:s" {
+		t.Fatalf("Cite clobbered supersession: %+v err=%v", chk, err)
+	}
+	st, err := wm.SettleAtHorizon(ctx, "fc:r", horizon.Add(grace+time.Second))
+	if err != nil || !st.Superseded || st.ShouldWake {
+		t.Fatalf("SettleAtHorizon wedged or mis-settled after Cite: %+v err=%v", st, err)
+	}
+
+	// 2. Cite MUST require AuthorEntityID == from event's author (no L9 corroboration forgery).
+	_ = wm.OpenOutcomeEvent(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{ID: "ev:empty", AuthorEntityID: "desk:story", Stroke: worldmachine.StrokeOutcome, Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingSources, CreatedAt: t0},
+	})
+	_ = wm.OpenOutcomeEvent(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{ID: "ev:backed", AuthorEntityID: "desk:story", Stroke: worldmachine.StrokeOutcome, Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingSources, CreatedAt: t0},
+	})
+	_ = wm.Arrive(ctx, worldmachine.Source{ID: "src:w1", ArrivedAt: t0, BodyRef: "cap://w1", OriginPublisher: "reuters", Mentions: []string{"ent:x"}})
+	_ = wm.Arrive(ctx, worldmachine.Source{ID: "src:w2", ArrivedAt: t0, BodyRef: "cap://w2", OriginPublisher: "ap", Mentions: []string{"ent:x"}})
+	_ = wm.Attach(ctx, "src:w1", "ev:backed", "desk:capture", t0)
+	_ = wm.Attach(ctx, "src:w2", "ev:backed", "desk:capture", t0)
+	if err := wm.Cite(ctx, worldmachine.Citation{FromEventID: "ev:empty", ToEventID: "ev:backed", Kind: worldmachine.CiteTranscludes, CreatedAt: t0, AuthorEntityID: "desk:evil"}); err == nil {
+		t.Fatal("Cite allowed non-author to attach transclusion citation (L9 forgery)")
+	}
+	if err := wm.Cite(ctx, worldmachine.Citation{FromEventID: "ev:empty", ToEventID: "ev:backed", Kind: worldmachine.CiteTranscludes, CreatedAt: t0, AuthorEntityID: ""}); err == nil {
+		t.Fatal("Cite allowed empty author")
+	}
+
+	// 3. Non-Call writers MUST NOT mint StrokeForecast events (envelope-class smuggling).
+	if err := wm.OpenOutcomeEvent(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "ev:fake-fc", AuthorEntityID: "desk:evil", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingSources,
+			CreatedAt: t0, Horizon: horizon, JoinedEntities: []string{"ent:x"},
+		},
+	}); err == nil {
+		t.Fatal("OpenOutcomeEvent allowed StrokeForecast")
+	}
+	if err := wm.RecordScore(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "sc:fake-fc", AuthorEntityID: "desk:evil", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0,
+		},
+		Payload: &worldmachine.EventPayload{Score: &worldmachine.ScoreSpec{
+			ForecastEventID: "fc:s", Direction: worldmachine.ScoreCrossDesk,
+			ScorerEntityID: "desk:evil", SubjectEntityID: "desk:ci", Value: 0.5,
+		}},
+	}); err == nil {
+		t.Fatal("RecordScore allowed StrokeForecast")
+	}
+	if err := wm.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "call:fake-lesson", AuthorEntityID: "desk:evil", Stroke: worldmachine.StrokeLesson,
+			Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingClaim, CreatedAt: t0,
+		},
+	}); err == nil {
+		t.Fatal("Call allowed StrokeLesson")
+	}
+}

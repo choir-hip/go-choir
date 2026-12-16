@@ -6,7 +6,11 @@ kind: landing
 p: 0.80
 settle_by: 2026-12-17T23:59Z
 evidence_source: GitHub Actions CI run on updated lane/k9-wm1-hypergraph plus fresh Seat 1 (Hydrogen) and Seat 2 (Sonnet 5.5) red review verdicts
-status: open
+status: settled
+settled: 2026-12-16T09:12Z
+outcome: false
+brier: 0.64
+evidence: Both rev3 red review seats (Hydrogen and Sonnet 5.5) returned BLOCK on 4b7621bb6 for 4 real defects (Split/Merge stale LoadObject hash re-read causing 1-11% TestF13 failures, Cite clobbering supersession slot in Snapshot.Citations, Cite missing author check, and non-Call writers able to mint StrokeForecast).
 ---
 After moving raw objectgraph reads into `internal/objectgraph/wm_backend.go`
 (clearing `scripts/check-store-handles`), fixing all three Seat 1 blocking

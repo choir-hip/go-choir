@@ -140,12 +140,14 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 		return nil, fmt.Errorf("load worldmachine scope: %w", err)
 	}
 	snap := &Snapshot{
-		Entities:    make(map[string]Entity),
-		Sources:     make(map[string]Source),
-		Events:      make(map[string]Event),
-		Backings:    make(map[string]Backing),
-		Citations:   make(map[string]Citation),
-		Settlements: make(map[string]HorizonSettlement),
+		Entities:      make(map[string]Entity),
+		Sources:       make(map[string]Source),
+		Events:        make(map[string]Event),
+		Backings:      make(map[string]Backing),
+		Citations:     make(map[string]Citation),
+		Supersessions: make(map[string]string),
+		Settlements:   make(map[string]HorizonSettlement),
+		backingHashes: make(map[string]string),
 	}
 	for _, obj := range objs {
 		if obj.Tombstone {
@@ -176,12 +178,17 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 				return nil, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
 			}
 			snap.Backings[b.SourceID] = b
+			snap.backingHashes[b.SourceID] = obj.ContentHash
 		case KindCitation:
 			var c Citation
 			if err := json.Unmarshal(obj.Body, &c); err != nil {
 				return nil, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
 			}
-			snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
+			if c.Kind == CiteSupersedes {
+				snap.Supersessions[c.ToEventID] = c.FromEventID
+			} else {
+				snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
+			}
 		case KindSettlement:
 			var st HorizonSettlement
 			if err := json.Unmarshal(obj.Body, &st); err != nil {
@@ -369,6 +376,8 @@ func (s *Store) prepareEvent(ev Event) (Event, objectgraph.Object, []objectgraph
 			return Event{}, objectgraph.Object{}, nil, fmt.Errorf("%w: payload_digest mismatch", ErrInvalidInput)
 		}
 		ev.Envelope.PayloadDigest = d
+	} else if strings.TrimSpace(ev.Envelope.PayloadDigest) != "" {
+		return Event{}, objectgraph.Object{}, nil, fmt.Errorf("%w: unsealed event without payload must not set payload_digest", ErrInvalidInput)
 	}
 
 	obj, err := s.marshalObject(KindEvent, ev.Envelope.ID, ev, map[string]any{
@@ -408,6 +417,12 @@ func (s *Store) OpenOutcomeEvent(ctx context.Context, ev Event) error {
 	}
 	if ev.Envelope.BackingKind != BackingSources {
 		return fmt.Errorf("%w: outcome event must have backing_kind=%s", ErrInvalidInput, BackingSources)
+	}
+	if ev.Envelope.Stroke != StrokeOutcome || ev.Envelope.Tense == TenseForecast {
+		return fmt.Errorf("%w: outcome event requires stroke=%s and tense!=%s", ErrInvalidInput, StrokeOutcome, TenseForecast)
+	}
+	if !ev.Envelope.Horizon.IsZero() {
+		return fmt.Errorf("%w: outcome event cannot set horizon", ErrInvalidInput)
 	}
 	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
 		return fmt.Errorf("%w: outcome event cannot set supersedes_event_id", ErrInvalidInput)
@@ -538,6 +553,12 @@ func (s *Store) Split(ctx context.Context, fromEventID string, newEvent Event, m
 	if newEvent.Envelope.BackingKind != BackingSources {
 		return fmt.Errorf("%w: split target must have backing_kind=%s", ErrInvalidInput, BackingSources)
 	}
+	if newEvent.Envelope.Stroke != StrokeOutcome || newEvent.Envelope.Tense == TenseForecast {
+		return fmt.Errorf("%w: split target requires stroke=%s and tense!=%s", ErrInvalidInput, StrokeOutcome, TenseForecast)
+	}
+	if !newEvent.Envelope.Horizon.IsZero() {
+		return fmt.Errorf("%w: split target cannot set horizon", ErrInvalidInput)
+	}
 	if strings.TrimSpace(newEvent.Envelope.SupersedesEventID) != "" {
 		return fmt.Errorf("%w: split target cannot set supersedes_event_id", ErrInvalidInput)
 	}
@@ -609,22 +630,23 @@ func (s *Store) Split(ctx context.Context, fromEventID string, newEvent Event, m
 		Edges:   newEvEdges,
 	}
 
-	// Guard EVERY backing of fromEventID (moved and unmoved) by ExpectedContentHash
-	// so two concurrent disjoint Splits across separate Store handles serialize
-	// cleanly in SQLite without ever emptying fromEventID.
+	// Guard EVERY backing of fromEventID (moved and unmoved) using the exact
+	// ContentHash captured inside the Snapshot read above (never re-reading
+	// after Snapshot), so two concurrent disjoint Splits across separate Store
+	// handles serialize atomically in SQLite without ever emptying fromEventID.
 	for _, srcID := range allFromSourceIDs {
 		bCID, err := s.canonicalID(KindBacking, srcID)
 		if err != nil {
 			return err
 		}
-		existingObj, err := s.backend.LoadObject(ctx, bCID)
-		if err != nil {
-			return err
+		snapHash := snap.backingHashes[srcID]
+		if snapHash == "" {
+			return fmt.Errorf("%w: missing snapshot content hash for backing %s", ErrConflict, srcID)
 		}
 		conditions = append(conditions, objectgraph.ObjectCondition{
 			CanonicalID:         bCID,
 			Exists:              true,
-			ExpectedContentHash: existingObj.ContentHash,
+			ExpectedContentHash: snapHash,
 		})
 		if !moveSet[srcID] {
 			continue
@@ -731,14 +753,14 @@ func (s *Store) Merge(ctx context.Context, fromEventID, intoEventID, actor strin
 		if err != nil {
 			return err
 		}
-		existingObj, err := s.backend.LoadObject(ctx, bCID)
-		if err != nil {
-			return err
+		snapHash := snap.backingHashes[srcID]
+		if snapHash == "" {
+			return fmt.Errorf("%w: missing snapshot content hash for backing %s", ErrConflict, srcID)
 		}
 		conditions = append(conditions, objectgraph.ObjectCondition{
 			CanonicalID:         bCID,
 			Exists:              true,
-			ExpectedContentHash: existingObj.ContentHash,
+			ExpectedContentHash: snapHash,
 		})
 		updated := Backing{
 			SourceID:   srcID,
@@ -790,8 +812,17 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 	if ev.Envelope.BackingKind != BackingClaim {
 		return fmt.Errorf("%w: Call requires backing_kind=%s", ErrInvalidInput, BackingClaim)
 	}
-	if ev.Payload != nil && (ev.Payload.Lesson != nil || ev.Payload.Score != nil || ev.Payload.Collision != nil) {
-		return fmt.Errorf("%w: Call payload may only carry claim", ErrInvalidInput)
+	if ev.Envelope.Stroke != StrokeForecast && ev.Envelope.Stroke != StrokeOutcome {
+		return fmt.Errorf("%w: Call requires stroke=%s or %s", ErrInvalidInput, StrokeForecast, StrokeOutcome)
+	}
+	if ev.Payload != nil {
+		if ev.Payload.Lesson != nil || ev.Payload.Score != nil || ev.Payload.Collision != nil {
+			return fmt.Errorf("%w: Call payload may only carry claim", ErrInvalidInput)
+		}
+		if ev.Payload.Claim != nil {
+			claimCopy := *ev.Payload.Claim
+			ev.Payload = &EventPayload{Claim: &claimCopy}
+		}
 	}
 	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" && ev.Envelope.Stroke != StrokeForecast {
 		return fmt.Errorf("%w: only a forecast event may set supersedes_event_id", ErrInvalidInput)
@@ -944,9 +975,21 @@ func (s *Store) buildCitationWithKey(c Citation, logicalKey string) (objectgraph
 }
 
 // Cite writes an append-once cites(from_event, to_event) link + wm_cites edge.
+// Only explicit content/prediction citation kinds (cites, transcludes,
+// prediction) are accepted; structural kinds (supersedes, score_of,
+// lesson_evidence, retracts_lesson, collision_*) are reserved for their
+// dedicated Store instructions. Citation.AuthorEntityID must match the from
+// event's AuthorEntityID (Law L9 anti-forgery).
 func (s *Store) Cite(ctx context.Context, c Citation) error {
 	if err := s.checkReady(); err != nil {
 		return err
+	}
+	if !isExplicitCiteKind(c.Kind) {
+		return fmt.Errorf("%w: Cite does not accept reserved structural citation kind %q", ErrInvalidInput, c.Kind)
+	}
+	c.AuthorEntityID = strings.TrimSpace(c.AuthorEntityID)
+	if c.AuthorEntityID == "" {
+		return fmt.Errorf("%w: citation author_entity_id is required", ErrInvalidInput)
 	}
 	obj, edge, err := s.buildCitation(c)
 	if err != nil {
@@ -964,11 +1007,19 @@ func (s *Store) Cite(ctx context.Context, c Citation) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.backend.LoadObject(ctx, fromCID); err != nil {
+	fromObj, err := s.backend.LoadObject(ctx, fromCID)
+	if err != nil {
 		if errors.Is(err, objectgraph.ErrNotFound) {
 			return fmt.Errorf("%w: from event %s", ErrNotFound, c.FromEventID)
 		}
 		return err
+	}
+	var fromEv Event
+	if err := json.Unmarshal(fromObj.Body, &fromEv); err != nil {
+		return fmt.Errorf("decode from event %s: %w", c.FromEventID, err)
+	}
+	if c.AuthorEntityID != fromEv.Envelope.AuthorEntityID {
+		return fmt.Errorf("%w: citation author %s does not match from event author %s", ErrInvalidInput, c.AuthorEntityID, fromEv.Envelope.AuthorEntityID)
 	}
 	if _, err := s.backend.LoadObject(ctx, toCID); err != nil {
 		if errors.Is(err, objectgraph.ErrNotFound) {
@@ -1121,6 +1172,12 @@ func (s *Store) RecordScore(ctx context.Context, ev Event) error {
 	if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Score == nil {
 		return fmt.Errorf("%w: RecordScore requires backing_kind=%s and payload.score", ErrInvalidInput, BackingEvents)
 	}
+	if ev.Envelope.Stroke != StrokeTrust && ev.Envelope.Stroke != StrokeOutcome {
+		return fmt.Errorf("%w: score event requires stroke=%s or %s", ErrInvalidInput, StrokeTrust, StrokeOutcome)
+	}
+	if !ev.Envelope.Horizon.IsZero() {
+		return fmt.Errorf("%w: score event cannot set horizon", ErrInvalidInput)
+	}
 	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
 		return fmt.Errorf("%w: score event cannot set supersedes_event_id", ErrInvalidInput)
 	}
@@ -1139,8 +1196,8 @@ func (s *Store) RecordScore(ctx context.Context, ev Event) error {
 	if sc.ScorerEntityID != strings.TrimSpace(ev.Envelope.AuthorEntityID) {
 		return fmt.Errorf("%w: score scorer_entity_id must match event author_entity_id", ErrInvalidInput)
 	}
-	if sc.Weight < 0 {
-		return fmt.Errorf("%w: score weight must be non-negative", ErrInvalidInput)
+	if !validWeight(sc.Weight) {
+		return fmt.Errorf("%w: score weight must be finite and in [0,1000]", ErrInvalidInput)
 	}
 
 	fcCID, err := s.canonicalID(KindEvent, sc.ForecastEventID)
@@ -1219,6 +1276,12 @@ func (s *Store) RecordCollision(ctx context.Context, ev Event) error {
 	}
 	if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Collision == nil {
 		return fmt.Errorf("%w: RecordCollision requires backing_kind=%s and payload.collision", ErrInvalidInput, BackingEvents)
+	}
+	if ev.Envelope.Stroke != StrokeOutcome {
+		return fmt.Errorf("%w: collision event requires stroke=%s", ErrInvalidInput, StrokeOutcome)
+	}
+	if !ev.Envelope.Horizon.IsZero() {
+		return fmt.Errorf("%w: collision event cannot set horizon", ErrInvalidInput)
 	}
 	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
 		return fmt.Errorf("%w: collision event cannot set supersedes_event_id", ErrInvalidInput)

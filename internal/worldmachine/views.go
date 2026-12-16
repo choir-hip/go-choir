@@ -129,25 +129,15 @@ func supersederOf(snap *Snapshot, forecastID string) string {
 	if !ok || target.Envelope.Stroke != StrokeForecast {
 		return ""
 	}
-	var candidates []string
-	for _, ev := range snap.Events {
-		if ev.Envelope.SupersedesEventID != forecastID {
-			continue
+	if supID, ok := snap.Supersessions[forecastID]; ok && supID != "" {
+		if ev, exists := snap.Events[supID]; exists &&
+			ev.Envelope.Stroke == StrokeForecast &&
+			ev.Envelope.AuthorEntityID == target.Envelope.AuthorEntityID &&
+			ev.Envelope.SupersedesEventID == forecastID {
+			return supID
 		}
-		if ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != target.Envelope.AuthorEntityID {
-			continue
-		}
-		cite, hasCite := snap.Citations[citationKey(ev.Envelope.ID, forecastID)]
-		if !hasCite || cite.Kind != CiteSupersedes {
-			continue
-		}
-		candidates = append(candidates, ev.Envelope.ID)
 	}
-	if len(candidates) == 0 {
-		return ""
-	}
-	sort.Strings(candidates)
-	return candidates[0]
+	return ""
 }
 
 func sourceMatchesForecast(fc Event, src Source) bool {
@@ -628,10 +618,16 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 	}
 	citesByFrom := make(map[string][]string)
 	for _, c := range snap.Citations {
-		// Law L9: only content/transclusion citations propagate external outlet
-		// corroboration. Structural citations (supersedes, score_of,
-		// lesson_evidence, retracts_lesson, collision_*) never pull in outlets.
+		// Law L9: only content/transclusion citations authored by the citing
+		// event's own author propagate external outlet corroboration.
 		if !isCorroboratingCitation(c.Kind) {
+			continue
+		}
+		fromEv, ok := snap.Events[c.FromEventID]
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(c.AuthorEntityID) == "" || strings.TrimSpace(c.AuthorEntityID) != fromEv.Envelope.AuthorEntityID {
 			continue
 		}
 		citesByFrom[c.FromEventID] = append(citesByFrom[c.FromEventID], c.ToEventID)
