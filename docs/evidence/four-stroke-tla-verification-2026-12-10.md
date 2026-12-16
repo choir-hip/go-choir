@@ -1,8 +1,50 @@
-# TLA+ verification of the four-stroke machine (2026-12-10)
+# TLA+ verification of the four-stroke machine (2026-12-10, updated 2026-12-16 for K9 WM0)
 
-Standing: built | kind: happened | settled-by: TLC2 v2.19 model check runs over docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla, imported into repo 2026-12-16
+Standing: built | kind: happened | settled-by: TLC2 v2.19 exhaustive model checks over docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla on 2026-12-16 (WM0)
 
 Spec file: [FourStroke.tla](four-stroke-tla-2026-12-10/FourStroke.tla). Machine design checked: [world-machine-spec-2026-12-10.md](../design/world-machine-spec-2026-12-10.md).
+
+## 2026-12-16 WM0 Verification Update (closes 2026-12-10 Findings 1 & 2 + exhaustive supersession)
+
+On 2026-12-16, `FourStroke.tla` was updated to match the ratified world-machine spec (`origin/main` `691933046`):
+1. **Strict per-source L4 matching** (`SWitness`: the witnessing post-call source itself must mention a joined entity; legacy event-union matching moved behind seeded defect `Variant = "union_l4"`).
+2. **Grace-buffered horizon settlement** (`Grace = 1`, `settled[f] \in {"none","met","lapsed"}` stamped once at `clock > hor + Grace`, never overwritten; `Learn(f)` reads `settled[f]`).
+3. **R92 forecast supersession** (superseded forecasts stop receiving new source deliveries and horizon wakes, yet still settle silently once after `hor + Grace`).
+
+### Exhaustive unseeded passes (`Variant="ok"`, `GuardL8=TRUE`, TLC2 v2.19, 4 workers)
+
+| run | config | properties checked | result | states generated / distinct | wall time |
+|---|---|---|---|---|---|
+| `sup_ok` | `SteadyState=TRUE`, 2 forecasts (`{f1,f2}`), 2 sources, 2 events, clock 0..3, `Grace=1`, `Span=1`, `MaxBoots=0` | `TypeOK`, `L2`, `L3_never_both`, `L3_settled_implies_live`, `L3_lesson_matches_verdict`, `L3_settled_stable`, `L4_literal`, `L4_deliveries`, `L4_strict`, `L_sup_no_new_delivery`, `L_sup_no_new_hwake`, `L6_*`, `L7_cause`, `L8`, `L10_*` | **PASS** | 12,793,580 / 2,643,084 (0 queued) | 72 s |
+| `boot_chain_ok` | `SteadyState=FALSE`, 1 forecast, 2 sources, 2 events, clock 0..2, `Grace=1`, `MaxBoots=2`, `TrackQuiet=TRUE` | same list + `L6_canboot_only_after_marker` + `L7_chain_bound` | **PASS** | 6,160,140 / 1,355,725 (0 queued) | 23 s |
+| `boot_full_ok` | `SteadyState=FALSE`, 1 forecast, 2 sources, 2 events, clock 0..3, `Grace=1`, `MaxBoots=3` | same list + `L6_canboot_only_after_marker` (depth 23) | **PASS** | 96,725,259 / 19,794,401 (0 queued) | 365 s |
+
+### Seeded defects (all 5 must FAIL, all 5 FAILED on their target invariant)
+
+| run | seeded defect | violated invariant | states generated / distinct | wall time |
+|---|---|---|---|---|
+| `seeded_union_l4` | `Variant="union_l4"` (legacy event-union L4) | `L4_strict` | 5,830 / 2,545 | <1 s |
+| `seeded_early` | `Variant="early"` (mark before adopt) | `L6_order` | 3,411 / 1,762 | <1 s |
+| `seeded_early_l10` | `Variant="early"` (mark before adopt) | `L10_delivered` | 62,529 / 24,549 | 1 s |
+| `seeded_ratchet` | `Variant="ratchet"` (wake at `clock >= hor`) | `L7_cause` | 144 / 109 | <1 s |
+| `seeded_self_l8` | `GuardL8=FALSE` (self-delivery to inbox) | `L8` | 3,153 / 1,348 | 1 s |
+
+### Reachability probes (all 4 must be VIOLATED to prove non-vacuity, all 4 VIOLATED)
+
+| probe | scenario proved reachable | states generated / distinct | wall time |
+|---|---|---|---|
+| `pr_met` | Forecast settles `"met"` after `hor + Grace` | 468,378 / 173,592 | 8 s |
+| `pr_lapsed` | Forecast settles `"lapsed"` after `hor + Grace` | 11,407 / 5,178 | 4 s |
+| `pr_sup_settled` | Superseded forecast settles cleanly without duplicate wake | 32,745 / 13,941 | 3 s |
+| `pr_late_attach` | Timely source attaches late after `settled[f]="lapsed"`, flipping `Met(f)` while `L3_settled_stable` keeps `settled[f]` fixed | 41,676 / 15,084 | 3 s |
+
+### Superseded 2026-12-09 SPINE.v3 lanes audit (WM0)
+
+Checked all four parked 2026-12-09 `SPINE.v3` code lanes on 2026-12-16: none was ever pushed to `origin`; all four exist only as local worktrees under `.lane/trees/` (`paper-contract` `70d1eeb72`, `p1-st2-forecast-fields` `6032d492a`, `p1-st3a-wake-rules` `d3c3c35bb`, `p1-st5-side-tables` `f978a4097`, plus `p0-st4-claims-filter` `55d2965c4` and `p0-st21-resolve-by-target` `63010a73e` whose doc/claim fixes are already accounted for). All four `SPINE.v3` code lanes are superseded by K9 `WM1`–`WM6` due to the six structural incompatibilities listed in `docs/design/world-machine-spec-2026-12-10.md` §5 and will not be merged.
+
+---
+
+## Earlier baseline run (2026-12-09, preserved for history)
 
 Files: `FourStroke.tla` (one module; the seeded defects are `Variant` and `GuardL8` constants),
 `gen.sh` (writes a `.cfg`), `run.sh` (one TLC run plus a line in `summary.txt`), `trace.py`

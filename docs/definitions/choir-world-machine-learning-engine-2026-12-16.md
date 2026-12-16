@@ -83,8 +83,8 @@ stations:
     class: yellow
     review: none
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: lane k9-wm0-tla-proof
+    status: proved
   - id: WM1
     name: Unified hypergraph and four-stroke storage primitive
     scope: Implement the append-once hypergraph relations (entity incl. desks, source, mentions, event with intervention_mode + separable envelope/payload, joins, backs, claim, cites, horizon_settlement after grace buffer) and pure derived views (per-source check, co-occurrence, virtual vector edges, neighborhood query, self-vs-external difference, world-model lessons, source trust) with replay equivalence tests.
@@ -173,8 +173,8 @@ owner_rulings:
     said: 'idea supervision ui is texture... no need to worry about that as a separate thing. and i want to go aggressive with a hybrid of option a and option b. we should build everything, but do so in a way that lets us gain feedback and course correct as we build. ... so we should stick to the learning engine for now. its the real core, the part that needs to be derisked. ... this should be a throughline mission, and the active mission in the campaign.'
 now:
   status: working
-  slice: WM0 (Phase 0 formal TLA+ proof update and SPINE.v3 lane retirement)
-  source_ref: origin/main 691933046
+  slice: WM1 (Phase 1 unified hypergraph and four-stroke storage primitive)
+  source_ref: origin/main e5c142356
   deploy_identity: staging on 6b4f4b2a986bea6629e269a8963d1c0f91eba0f4
   candidate:
     id: none
@@ -191,8 +191,9 @@ now:
     edge: independence
     delta_o: Exclude mechanical pre-review missing-trailer refusals and score strictly chronological first CI runs so persistence or static lookups cannot flatter the Brier score.
     scope_if_supported: Operational software CI forecasting on the unified hypergraph primitive; Phase 2 still independently tests Autopaper capture compression and multi-horizon prominence.
-    status: proposed
-    evidence_refs: []
+    status: active
+    evidence_refs:
+      - docs/evidence/four-stroke-tla-verification-2026-12-10.md
   decision:
     what: Execute the unified four-stroke world-machine learning engine in four ordered, verified phases (WM0 -> WM1-WM3 -> WM4-WM6 -> WM7-WM8) as the active mission (K9) in the campaign, keeping Autoradio parked until the learning engine runs autonomously.
     kind: architecture
@@ -200,11 +201,11 @@ now:
     evidence_ref: docs/design/world-machine-spec-2026-12-10.md
     owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
   belief:
-    believed_state: Doctrine and machine spec are reconciled and ratified in the repo at 691933046 with zero open design contradictions; staging is healthy on 6b4f4b2a9; TLC previously verified 32.2M states of FourStroke.tla and found two real flaws (L4 phantom match and L3 late-attach flip) that WM0 will close formally before Go implementation begins.
-    main_uncertainty: Whether TLC can exhaustively check supersession alongside per-source L4 and grace-buffered L3 within tractable state bounds, and whether Phase 1 live lane-CI forecasts achieve >= 0.02 Brier skill over the running base rate.
-    next_observation: TLC run output on updated FourStroke.tla (WM0) after the owner restarts their Mac and kicks off execution.
-  blocker_or_risk: 'Owner is restarting their Mac before running Phase 0; do not begin WM1 Go schema work until WM0 passes TLC cleanly.'
-  next_action: 'Run WM0 (update FourStroke.tla for strict per-source L4, grace-buffered L3, and exhaustive supersession; run TLC to pass; document the 4 superseded Dec 9 SPINE.v3 lanes).'
+    believed_state: 'WM0 is proved: TLC2 exhaustively verified strict per-source L4, grace-buffered L3 settlement, R92 supersession (sup_ok: 12.79M states / 2.64M distinct, 0 errors), L7 chain bound (boot_chain_ok: 6.16M states, 0 errors), and full crash/planned-boot bootstrap (boot_full_ok: 96.73M states / 19.79M distinct, 0 errors), catching all 5 seeded defects and reaching all 4 non-vacuity probes. The 4 local Dec 9 SPINE.v3 lanes are documented superseded. Ready for WM1.'
+    main_uncertainty: 'How cleanly WM1''s append-once hypergraph tables integrate with existing internal/objectgraph, internal/store, and internal/platform Postgres/SQLite boundaries without breaking existing readers or replay determinism.'
+    next_observation: 'Code audit of internal/objectgraph, internal/types/commitment.go, internal/store/world_event.go, and internal/platform graph tables to design WM1''s exact failure list, tests, and schema.'
+  blocker_or_risk: 'none; WM0 formal proof is green and unblocks WM1.'
+  next_action: 'Audit existing objectgraph/commitment/store/platform packages, write WM1 failure list and tests first, and implement the unified hypergraph and four-stroke storage primitive in its own lane.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -217,6 +218,14 @@ receipts:
       - docs/evidence/choir-self-citation-baseline-2026-12-09.md
     rollback_ref: revert 691933046 and 08175a245
     disposition: all eight open design questions ratified and reconciled in-repo
+  - id: WM0
+    boundary: define
+    identity: lane k9-wm0-tla-proof (FourStroke.tla + verification evidence)
+    proof_refs:
+      - docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla
+      - docs/evidence/four-stroke-tla-verification-2026-12-10.md
+    rollback_ref: revert WM0 commit
+    disposition: proved — sup_ok (12.79M states), boot_chain_ok (6.16M states), boot_full_ok (96.73M states) PASS; 5/5 seeded defects caught; 4/4 reachability probes hit; 4 Dec 9 SPINE.v3 lanes audited and marked superseded
 ---
 
 # The world machine: unified four-stroke learning engine (K9)
