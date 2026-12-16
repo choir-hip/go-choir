@@ -1,0 +1,859 @@
+#!/usr/bin/env python3
+"""Read-only replay and Brier scoring proof for K9 Station WM3 (lane-CI beat).
+
+Scores the Choir software beat's settled forecasts on first scored CI runs of
+lane/* branches from an append-once world-machine hypergraph snapshot against
+claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci:
+
+  - Exclude cancelled/skipped/voided runs (ci_void:<run_id> or outcome=void)
+    so they never falsely lapse as "pass".
+  - Exclude mechanical pre-review missing-trailer check-guest-security-epoch
+    refusals (metadata.mechanical_missing_trailer_only == "true").
+  - Enforce strict per-source Law L4 (forecast created_at strictly before
+    outcome source arrived_at) and R92 supersession (score terminal forecast).
+  - Score strictly chronologically against the Laplace running base rate
+    (1 + fails_so_far) / (2 + seen_so_far) over earlier runs only (NEVER
+    in-sample mean).
+  - Verdict:
+      * n < 30: not_settled (exit 3)
+      * n >= 30, base_brier - beat_brier >= 0.02, and
+        second_half_brier <= first_half_brier: pass (exit 0)
+      * otherwise: fail (exit 1)
+
+Usage:
+  python3 -I scripts/prove-wm3-lane-ci --selftest
+  python3 -I scripts/prove-wm3-lane-ci --dump /path/to/worldmachine-snapshot.json
+  python3 -I scripts/prove-wm3-lane-ci --url https://choir.news/api/worldmachine/replay \\
+      --api-key-file ~/key --computer <computer-id>
+
+The API key is sent only in the Authorization header and is never printed.
+"""
+import argparse
+import datetime as dt
+import http.server
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DEFAULT_DESK_ID = "desk:choir-software"
+DEFAULT_MIN_N = 30
+DEFAULT_MIN_MARGIN = 0.02
+EPS = 1e-12
+
+RE_CI_FAIL = re.compile(r"^ci_fail:(\d+)$")
+RE_CI_VOID = re.compile(r"^ci_void:(\d+)$")
+
+
+def parse_ts(raw):
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        t = dt.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    return t.astimezone(dt.timezone.utc)
+
+
+def _get(d, *keys, default=None):
+    if not isinstance(d, dict):
+        return default
+    for k in keys:
+        if k in d and d[k] is not None:
+            return d[k]
+    return default
+
+
+def _as_dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _as_list(v):
+    return v if isinstance(v, list) else []
+
+
+def _extract_run_id_from_entities(entities):
+    for ent in _as_list(entities):
+        m = RE_CI_FAIL.match(str(ent).strip())
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _extract_lane_from_tags(tags, outcome_src):
+    meta = _as_dict(_get(outcome_src, "metadata", "Metadata"))
+    hb = str(meta.get("head_branch", "")).strip()
+    if hb:
+        if hb.startswith("lane/"):
+            return "lane:" + hb[len("lane/"):].lower()
+        return hb.lower()
+    for tag in _as_list(tags):
+        s = str(tag).strip().lower()
+        if s.startswith("lane:"):
+            return s
+    for m in _as_list(_get(outcome_src, "mentions", "Mentions")):
+        s = str(m).strip().lower()
+        if s.startswith("lane:"):
+            return s
+    return ""
+
+
+def _is_voided_source(run_id, outcome_src):
+    if not isinstance(outcome_src, dict):
+        return False
+    meta = _as_dict(_get(outcome_src, "metadata", "Metadata"))
+    if str(meta.get("outcome", "")).strip().lower() == "void":
+        return True
+    void_marker = f"ci_void:{run_id}"
+    for m in _as_list(_get(outcome_src, "mentions", "Mentions")):
+        if str(m).strip() == void_marker:
+            return True
+    return False
+
+
+def _is_mechanical_missing_trailer_source(outcome_src):
+    if not isinstance(outcome_src, dict):
+        return False
+    meta = _as_dict(_get(outcome_src, "metadata", "Metadata"))
+    val = meta.get("mechanical_missing_trailer_only")
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() == "true"
+
+
+def _has_pass_outcome(run_id, outcome_src):
+    if not isinstance(outcome_src, dict):
+        return False
+    meta = _as_dict(_get(outcome_src, "metadata", "Metadata"))
+    if str(meta.get("outcome", "")).strip().lower() == "pass":
+        return True
+    pass_marker = f"ci_pass:{run_id}"
+    return any(str(m).strip() == pass_marker for m in _as_list(_get(outcome_src, "mentions", "Mentions")))
+
+
+def _has_fail_outcome(run_id, outcome_src):
+    if not isinstance(outcome_src, dict):
+        return False
+    meta = _as_dict(_get(outcome_src, "metadata", "Metadata"))
+    if str(meta.get("outcome", "")).strip().lower() == "fail":
+        return True
+    fail_marker = f"ci_fail:{run_id}"
+    return any(str(m).strip() == fail_marker for m in _as_list(_get(outcome_src, "mentions", "Mentions")))
+
+
+def extract_records_from_snapshot(data, desk_id=DEFAULT_DESK_ID, first_per_lane=True):
+    """Extract chronological scored forecast rows from a worldmachine.Snapshot JSON."""
+    events = _as_dict(_get(data, "events", "Events"))
+    sources = _as_dict(_get(data, "sources", "Sources"))
+    settlements = _as_dict(_get(data, "settlements", "Settlements"))
+    supersessions = _as_dict(_get(data, "supersessions", "Supersessions"))
+
+    # Also collect superseded forecast IDs from envelope.supersedes_event_id.
+    superseded_ids = set(supersessions.keys())
+    for ev in events.values():
+        env = _as_dict(_get(ev, "envelope", "Envelope"))
+        sup = str(_get(env, "supersedes_event_id", "SupersedesEventID", default="")).strip()
+        if sup:
+            superseded_ids.add(sup)
+
+    counts = {
+        "total_forecasts_seen": 0,
+        "excluded_unsettled": 0,
+        "excluded_superseded": 0,
+        "excluded_sealed_or_claimless": 0,
+        "excluded_no_outcome": 0,
+        "excluded_void": 0,
+        "excluded_mechanical_missing_trailer": 0,
+        "excluded_l4_backdated": 0,
+        "excluded_later_lane_run": 0,
+        "excluded_duplicate_run": 0,
+    }
+
+    candidates = []
+    for ev_key, ev in events.items():
+        env = _as_dict(_get(ev, "envelope", "Envelope"))
+        ev_id = str(_get(env, "id", "ID", default=ev_key)).strip()
+        author = str(_get(env, "author_entity_id", "AuthorEntityID", default="")).strip()
+        stroke = str(_get(env, "stroke", "Stroke", default="")).strip()
+        if stroke != "forecast":
+            continue
+        if desk_id and author != desk_id:
+            continue
+        joined = _as_list(_get(env, "joined_entities", "JoinedEntities"))
+        run_id = _extract_run_id_from_entities(joined)
+        if run_id is None:
+            continue
+
+        counts["total_forecasts_seen"] += 1
+
+        if ev_id in superseded_ids:
+            counts["excluded_superseded"] += 1
+            continue
+
+        st = settlements.get(ev_id)
+        if not isinstance(st, dict):
+            counts["excluded_unsettled"] += 1
+            continue
+        if _get(st, "superseded", "Superseded", default=False):
+            counts["excluded_superseded"] += 1
+            continue
+
+        payload = _as_dict(_get(ev, "payload", "Payload"))
+        claim = _as_dict(_get(payload, "claim", "Claim"))
+        prob_raw = _get(claim, "probability", "Probability")
+        if _get(env, "sealed", "Sealed", default=False) or prob_raw is None:
+            counts["excluded_sealed_or_claimless"] += 1
+            continue
+        prob = float(prob_raw)
+        if not (0.0 <= prob <= 1.0) or math.isnan(prob):
+            raise ValueError(f"forecast {ev_id}: invalid probability {prob_raw!r}")
+
+        created_at = parse_ts(_get(env, "created_at", "CreatedAt"))
+        if created_at is None:
+            raise ValueError(f"forecast {ev_id}: missing or invalid created_at")
+
+        outcome_src_id = f"gh_run_outcome:{run_id}"
+        outcome_src = sources.get(outcome_src_id)
+        if _is_voided_source(run_id, outcome_src):
+            counts["excluded_void"] += 1
+            continue
+        if _is_mechanical_missing_trailer_source(outcome_src):
+            counts["excluded_mechanical_missing_trailer"] += 1
+            continue
+        if not isinstance(outcome_src, dict):
+            counts["excluded_no_outcome"] += 1
+            continue
+
+        out_ts = parse_ts(_get(outcome_src, "arrived_at", "ArrivedAt"))
+        if out_ts is None:
+            counts["excluded_no_outcome"] += 1
+            continue
+        if created_at >= out_ts:
+            counts["excluded_l4_backdated"] += 1
+            continue
+
+        verdict = str(_get(st, "verdict", "Verdict", default="")).strip().lower()
+        if verdict not in ("met", "lapsed"):
+            counts["excluded_unsettled"] += 1
+            continue
+        if verdict == "lapsed":
+            if not _has_pass_outcome(run_id, outcome_src):
+                counts["excluded_no_outcome"] += 1
+                continue
+        else:
+            witness_id = str(_get(st, "witness_source_id", "WitnessSourceID", default="")).strip()
+            if witness_id != outcome_src_id or not _has_fail_outcome(run_id, outcome_src):
+                counts["excluded_no_outcome"] += 1
+                continue
+        y = 1.0 if verdict == "met" else 0.0
+
+        lane = _extract_lane_from_tags(_get(env, "topic_tags", "TopicTags"), outcome_src)
+        candidates.append({
+            "forecast_id": ev_id,
+            "run_id": run_id,
+            "lane": lane,
+            "created_at": created_at,
+            "p": prob,
+            "y": y,
+            "verdict": verdict,
+        })
+
+    # Sort chronologically; deterministic tie-breakers on run_id and forecast_id.
+    candidates.sort(key=lambda r: (r["created_at"], r["run_id"], r["forecast_id"]))
+
+    # Deduplicate by run_id (keeping the earliest unsuperseded forecast per run_id)
+    # and optionally keep only the first scored run per lane.
+    seen_runs = set()
+    seen_lanes = set()
+    scored = []
+    for r in candidates:
+        if r["run_id"] in seen_runs:
+            counts["excluded_duplicate_run"] += 1
+            continue
+        seen_runs.add(r["run_id"])
+        if first_per_lane and r["lane"]:
+            if r["lane"] in seen_lanes:
+                counts["excluded_later_lane_run"] += 1
+                continue
+            seen_lanes.add(r["lane"])
+        scored.append(r)
+
+    return scored, counts
+
+
+def extract_records_from_flat_runs(data, first_per_lane=True):
+    """Support simplified flat {'runs': [...]} replay dumps alongside Snapshot dumps."""
+    runs = _as_list(data.get("runs"))
+    counts = {
+        "total_forecasts_seen": len(runs),
+        "excluded_unsettled": 0,
+        "excluded_superseded": 0,
+        "excluded_sealed_or_claimless": 0,
+        "excluded_void": 0,
+        "excluded_mechanical_missing_trailer": 0,
+        "excluded_l4_backdated": 0,
+        "excluded_later_lane_run": 0,
+        "excluded_duplicate_run": 0,
+    }
+    candidates = []
+    for idx, r in enumerate(runs):
+        if not isinstance(r, dict):
+            continue
+        if r.get("superseded"):
+            counts["excluded_superseded"] += 1
+            continue
+        outcome = str(r.get("outcome", "")).strip().lower()
+        if outcome == "void" or r.get("void"):
+            counts["excluded_void"] += 1
+            continue
+        if r.get("mechanical_missing_trailer_only"):
+            counts["excluded_mechanical_missing_trailer"] += 1
+            continue
+        if r.get("p") is None or (r.get("y") is None and outcome not in ("fail", "pass", "met", "lapsed")):
+            counts["excluded_unsettled"] += 1
+            continue
+        created_at = parse_ts(r.get("created_at"))
+        if created_at is None:
+            created_at = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=idx)
+        out_ts = parse_ts(r.get("outcome_arrived_at"))
+        if out_ts is not None and created_at >= out_ts:
+            counts["excluded_l4_backdated"] += 1
+            continue
+        p = float(r["p"])
+        if not (0.0 <= p <= 1.0) or math.isnan(p):
+            raise ValueError(f"run {r.get('run_id', idx)}: invalid probability {p!r}")
+        if r.get("y") is not None:
+            y = 1.0 if float(r["y"]) >= 0.5 else 0.0
+        else:
+            y = 1.0 if outcome in ("fail", "met") else 0.0
+        lane = str(r.get("lane", "")).strip().lower()
+        if lane.startswith("lane/"):
+            lane = "lane:" + lane[len("lane/"):]
+        candidates.append({
+            "forecast_id": str(r.get("forecast_id", f"fc:{r.get('run_id', idx)}")),
+            "run_id": int(r.get("run_id", idx + 1)),
+            "lane": lane,
+            "created_at": created_at,
+            "p": p,
+            "y": y,
+            "verdict": "met" if y == 1.0 else "lapsed",
+        })
+
+    candidates.sort(key=lambda r: (r["created_at"], r["run_id"], r["forecast_id"]))
+    seen_runs = set()
+    seen_lanes = set()
+    scored = []
+    for r in candidates:
+        if r["run_id"] in seen_runs:
+            counts["excluded_duplicate_run"] += 1
+            continue
+        seen_runs.add(r["run_id"])
+        if first_per_lane and r["lane"]:
+            if r["lane"] in seen_lanes:
+                counts["excluded_later_lane_run"] += 1
+                continue
+            seen_lanes.add(r["lane"])
+        scored.append(r)
+    return scored, counts
+
+
+def evaluate_replay(data, desk_id=DEFAULT_DESK_ID, min_n=DEFAULT_MIN_N, min_margin=DEFAULT_MIN_MARGIN, first_per_lane=True, allow_flat_runs=False):
+    """Evaluate a replay payload and return a structured score report."""
+    if not isinstance(data, dict):
+        raise ValueError("replay payload must be a JSON object")
+    if "events" in data or "Events" in data:
+        scored, counts = extract_records_from_snapshot(data, desk_id=desk_id, first_per_lane=first_per_lane)
+    elif allow_flat_runs and "runs" in data:
+        scored, counts = extract_records_from_flat_runs(data, first_per_lane=first_per_lane)
+    elif "runs" in data:
+        raise ValueError("flat 'runs' input is restricted to --selftest; --dump and --url require a worldmachine.Snapshot JSON object")
+    else:
+        raise ValueError("replay payload must contain worldmachine snapshot ('events'/'Events')")
+
+    n = len(scored)
+    fails_so_far = 0
+    seen_so_far = 0
+    beat_briers = []
+    base_briers = []
+
+    for row in scored:
+        p_base = (1.0 + fails_so_far) / (2.0 + seen_so_far)
+        y = row["y"]
+        beat_briers.append((row["p"] - y) ** 2)
+        base_briers.append((p_base - y) ** 2)
+        fails_so_far += int(y)
+        seen_so_far += 1
+
+    beat_brier = (sum(beat_briers) / n) if n else None
+    base_brier = (sum(base_briers) / n) if n else None
+    margin = (base_brier - beat_brier) if n else None
+
+    mid = n // 2
+    first_half_brier = (sum(beat_briers[:mid]) / mid) if mid > 0 else None
+    second_half_brier = (sum(beat_briers[mid:]) / (n - mid)) if (n - mid) > 0 else None
+
+    reasons = []
+    if n < min_n:
+        status = "not_settled"
+        reasons.append(f"n={n} < required minimum {min_n}")
+    else:
+        beats_base = margin >= (min_margin - EPS)
+        non_degrading = (
+            first_half_brier is not None
+            and second_half_brier is not None
+            and second_half_brier <= first_half_brier + EPS
+        )
+        if not beats_base:
+            reasons.append(f"margin {margin:.6f} < required {min_margin:.6f}")
+        if not non_degrading:
+            reasons.append(
+                f"second-half Brier {second_half_brier:.6f} > first-half Brier {first_half_brier:.6f}"
+            )
+        status = "pass" if (beats_base and non_degrading) else "fail"
+
+    return {
+        "claim": "20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci",
+        "desk_id": desk_id,
+        "first_per_lane": first_per_lane,
+        "status": status,
+        "reasons": reasons,
+        "n": n,
+        "min_n": min_n,
+        "min_margin": min_margin,
+        "failures": fails_so_far,
+        "failure_rate": (fails_so_far / n) if n else None,
+        "beat_brier": beat_brier,
+        "laplace_base_brier": base_brier,
+        "margin": margin,
+        "first_half_n": mid,
+        "second_half_n": n - mid,
+        "first_half_brier": first_half_brier,
+        "second_half_brier": second_half_brier,
+        "counts": counts,
+    }
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def validate_replay_url(url):
+    parsed = urllib.parse.urlparse(str(url).strip())
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not parsed.netloc or not host:
+        raise ValueError(f"invalid replay URL {url!r}: missing host")
+    if scheme == "https":
+        return
+    if scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return
+    raise ValueError(
+        f"refusing insecure replay URL {url!r}: require https:// (http:// allowed only for 127.0.0.1/localhost/::1)"
+    )
+
+
+def fetch_url(url, api_key=None, computer=None, timeout=30):
+    try:
+        validate_replay_url(url)
+    except ValueError as e:
+        sys.exit(str(e))
+    headers = {"Accept": "application/json", "User-Agent": "prove-wm3-lane-ci/0.1"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    if computer:
+        headers["X-Choir-Computer"] = computer
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            return json.loads(raw)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"GET {url}: HTTP {e.code}")
+    except urllib.error.URLError as e:
+        sys.exit(f"GET {url}: {e.reason}")
+
+
+def read_key(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            key = "".join(f.read().split())
+    except OSError as e:
+        sys.exit(f"cannot read key file: {e.strerror}")
+    if not key:
+        sys.exit("key file is empty")
+    return key
+
+
+def _make_snapshot(items, pascal_case=False):
+    """Build a realistic worldmachine.Snapshot JSON fixture for --selftest."""
+    events = {}
+    sources = {}
+    settlements = {}
+    supersessions = {}
+    base_t = dt.datetime(2026, 12, 16, 10, 0, 0, tzinfo=dt.timezone.utc)
+
+    for idx, it in enumerate(items):
+        run_id = it["run_id"]
+        fc_id = it.get("forecast_id", f"fc:{run_id}")
+        lane = it.get("lane", f"lane:lane-{run_id}")
+        created = it.get("created_at") or (base_t + dt.timedelta(minutes=idx * 10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        out_at = it.get("outcome_arrived_at") or (base_t + dt.timedelta(minutes=idx * 10 + 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        horizon = (base_t + dt.timedelta(minutes=idx * 10 + 60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        outcome = it["outcome"]  # "fail", "pass", "void"
+        mech = it.get("mechanical_missing_trailer_only", False)
+        verdict = it.get("verdict", "met" if outcome == "fail" else "lapsed")
+        superseded_by = it.get("superseded_by")
+
+        marker = {"fail": f"ci_fail:{run_id}", "pass": f"ci_pass:{run_id}", "void": f"ci_void:{run_id}"}[outcome]
+        src_id = f"gh_run_outcome:{run_id}"
+        src_obj = {
+            "id": src_id,
+            "arrived_at": out_at,
+            "body_ref": f"https://github.com/choir-hip/go-choir/actions/runs/{run_id}#outcome",
+            "origin_publisher": "github.com/choir-hip/go-choir",
+            "mentions": [marker, lane],
+            "metadata": {
+                "run_id": str(run_id),
+                "head_branch": "lane/" + lane[len("lane:"):] if lane.startswith("lane:") else lane,
+                "outcome": outcome,
+                "mechanical_missing_trailer_only": "true" if mech else "false",
+            },
+        }
+        sources[src_id] = src_obj
+
+        ev_obj = {
+            "envelope": {
+                "id": fc_id,
+                "author_entity_id": it.get("author", DEFAULT_DESK_ID),
+                "stroke": "forecast",
+                "tense": "forecast",
+                "backing_kind": "claim",
+                "created_at": created,
+                "horizon": horizon,
+                "joined_entities": [f"ci_fail:{run_id}"],
+                "topic_tags": ["lane-ci", lane],
+                "sealed": it.get("sealed", False),
+            },
+            "payload": None if it.get("sealed", False) else {
+                "claim": {
+                    "probability": it["p"],
+                    "horizon": horizon,
+                    "target_kind": "lane_ci_failure",
+                }
+            },
+        }
+        events[fc_id] = ev_obj
+        if not it.get("unsettled", False):
+            st_obj = {
+                "forecast_event_id": fc_id,
+                "horizon": horizon,
+                "settled_at": horizon,
+                "verdict": verdict,
+                "superseded": bool(superseded_by),
+            }
+            if "witness_source_id" in it:
+                st_obj["witness_source_id"] = it["witness_source_id"]
+            elif verdict == "met":
+                st_obj["witness_source_id"] = src_id
+            settlements[fc_id] = st_obj
+        if superseded_by:
+            supersessions[fc_id] = superseded_by
+
+    if pascal_case:
+        return {
+            "Entities": {},
+            "Sources": sources,
+            "Events": events,
+            "Backings": {},
+            "Citations": {},
+            "Supersessions": supersessions,
+            "Settlements": settlements,
+        }
+    return {
+        "entities": {},
+        "sources": sources,
+        "events": events,
+        "backings": {},
+        "citations": {},
+        "supersessions": supersessions,
+        "settlements": settlements,
+    }
+
+
+def run_selftest():
+    # 1. Hand-computed Brier + strictly chronological Laplace running base rate (NOT in-sample mean!).
+    snap1 = _make_snapshot([
+        {"run_id": 1, "p": 0.8, "outcome": "fail"},
+        {"run_id": 2, "p": 0.2, "outcome": "pass"},
+        {"run_id": 3, "p": 0.7, "outcome": "fail"},
+        {"run_id": 4, "p": 0.3, "outcome": "pass"},
+    ])
+    rep1 = evaluate_replay(snap1, min_n=4)
+    want_beat = (0.04 + 0.04 + 0.09 + 0.09) / 4.0  # 0.065
+    want_base = (0.25 + (2.0 / 3.0) ** 2 + 0.25 + 0.36) / 4.0  # 0.3261111111111111
+    assert abs(rep1["beat_brier"] - want_beat) < 1e-12, f"beat_brier={rep1['beat_brier']} want {want_beat}"
+    assert abs(rep1["laplace_base_brier"] - want_base) < 1e-12, f"base_brier={rep1['laplace_base_brier']} want {want_base}"
+    # Verify this is strictly chronological Laplace, NOT in-sample mean (0.25).
+    assert abs(rep1["laplace_base_brier"] - 0.25) > 0.05, "base rate erroneously used in-sample mean"
+    assert rep1["n"] == 4 and rep1["status"] == "fail"  # second half 0.09 > first half 0.04!
+    assert abs(rep1["first_half_brier"] - 0.04) < 1e-12
+    assert abs(rep1["second_half_brier"] - 0.09) < 1e-12
+
+    # 2. Exclusions: void/cancelled, mechanical missing-trailer, superseded, L4 backdated, later lane run, PascalCase.
+    snap2 = _make_snapshot([
+        {"run_id": 10, "p": 0.8, "outcome": "fail", "lane": "lane:alpha"},
+        {"run_id": 11, "p": 0.9, "outcome": "void", "lane": "lane:void-lane", "verdict": "lapsed"},
+        {"run_id": 12, "p": 0.9, "outcome": "fail", "lane": "lane:mech-lane", "mechanical_missing_trailer_only": True},
+        {"run_id": 13, "p": 0.2, "outcome": "pass", "lane": "lane:beta", "forecast_id": "fc:13-old", "superseded_by": "fc:13-new"},
+        {"run_id": 13, "p": 0.1, "outcome": "pass", "lane": "lane:beta", "forecast_id": "fc:13-new"},
+        {"run_id": 14, "p": 0.99, "outcome": "fail", "lane": "lane:backdated", "created_at": "2026-12-16T12:00:00Z", "outcome_arrived_at": "2026-12-16T12:00:00Z"},
+        {"run_id": 15, "p": 0.5, "outcome": "pass", "lane": "lane:alpha"},  # second run on lane:alpha
+    ], pascal_case=True)
+    rep2 = evaluate_replay(snap2, min_n=30)
+    assert rep2["n"] == 2, f"expected 2 scored runs, got {rep2['n']} ({rep2['counts']})"
+    assert rep2["counts"]["excluded_void"] == 1
+    assert rep2["counts"]["excluded_mechanical_missing_trailer"] == 1
+    assert rep2["counts"]["excluded_superseded"] == 1
+    assert rep2["counts"]["excluded_l4_backdated"] == 1
+    assert rep2["counts"]["excluded_later_lane_run"] == 1
+    assert rep2["status"] == "not_settled"
+
+    # 3. n < 30 (n = 29) reports not_settled even with strong skill.
+    items29 = [
+        {"run_id": 100 + i, "p": 0.85 if i % 2 == 0 else 0.15, "outcome": "fail" if i % 2 == 0 else "pass"}
+        for i in range(29)
+    ]
+    rep29 = evaluate_replay(_make_snapshot(items29))
+    assert rep29["n"] == 29 and rep29["status"] == "not_settled", f"rep29={rep29}"
+
+    # 4. PASS: n = 30, base - beat >= 0.02, and second_half <= first_half.
+    items_pass = []
+    for i in range(30):
+        fail = (i % 2 == 0)
+        # First half error 0.25, second half error 0.15 (improving over time).
+        err = 0.25 if i < 15 else 0.15
+        p = (1.0 - err) if fail else err
+        items_pass.append({"run_id": 200 + i, "p": p, "outcome": "fail" if fail else "pass"})
+    rep_pass = evaluate_replay(_make_snapshot(items_pass))
+    assert rep_pass["n"] == 30
+    assert rep_pass["margin"] >= 0.02, f"margin={rep_pass['margin']}"
+    assert rep_pass["second_half_brier"] <= rep_pass["first_half_brier"]
+    assert rep_pass["status"] == "pass", f"expected pass, got {rep_pass}"
+
+    # 5. FAIL on second-half degradation even when overall margin >= 0.02.
+    items_degrade = []
+    for i in range(30):
+        fail = (i % 2 == 0)
+        # First half error 0.10, second half error 0.30 (still beats ~0.25 base overall, but degrades).
+        err = 0.10 if i < 15 else 0.30
+        p = (1.0 - err) if fail else err
+        items_degrade.append({"run_id": 300 + i, "p": p, "outcome": "fail" if fail else "pass"})
+    rep_deg = evaluate_replay(_make_snapshot(items_degrade))
+    assert rep_deg["n"] == 30
+    assert rep_deg["margin"] >= 0.02, f"expected margin >= 0.02 to isolate degradation check, got {rep_deg['margin']}"
+    assert rep_deg["second_half_brier"] > rep_deg["first_half_brier"]
+    assert rep_deg["status"] == "fail", f"expected fail on second-half degradation, got {rep_deg}"
+
+    # 6. FAIL on insufficient margin (< 0.02) even when second_half <= first_half.
+    items_small_margin = []
+    for i in range(30):
+        fail = (i % 2 == 0)
+        # Positive but insufficient margin (~0.01 < 0.02) with non-degrading halves.
+        err = 0.51 if i < 15 else 0.505
+        p = (1.0 - err) if fail else err
+        items_small_margin.append({"run_id": 400 + i, "p": p, "outcome": "fail" if fail else "pass"})
+    rep_sm = evaluate_replay(_make_snapshot(items_small_margin))
+    assert rep_sm["n"] == 30
+    assert rep_sm["second_half_brier"] <= rep_sm["first_half_brier"]
+    assert 0.0 < rep_sm["margin"] < 0.02, f"expected 0 < margin < 0.02, got {rep_sm['margin']}"
+    assert rep_sm["status"] == "fail", f"expected fail on small margin, got {rep_sm}"
+
+    # 7. B4: Missing or mismatched outcome sources MUST NOT lapse as passes (excluded_no_outcome).
+    snap_b4 = _make_snapshot([
+        {"run_id": 501, "p": 0.2, "outcome": "pass", "verdict": "lapsed"},
+        {"run_id": 502, "p": 0.8, "outcome": "fail", "verdict": "met"},
+        {"run_id": 503, "p": 0.3, "outcome": "fail", "verdict": "lapsed"},  # outcome=fail cannot pass lapsed
+        {"run_id": 504, "p": 0.7, "outcome": "fail", "verdict": "met", "witness_source_id": "other:source"},
+        {"run_id": 505, "p": 0.1, "outcome": "pass", "verdict": "lapsed"},  # valid
+    ])
+    del snap_b4["sources"]["gh_run_outcome:501"]
+    del snap_b4["sources"]["gh_run_outcome:502"]
+    rep_b4 = evaluate_replay(snap_b4, min_n=30)
+    assert rep_b4["n"] == 1, f"B4 failed: expected n=1, got {rep_b4['n']} ({rep_b4['counts']})"
+    assert rep_b4["counts"].get("excluded_no_outcome") == 4, f"B4 failed: counts={rep_b4['counts']}"
+
+    # 8. B5: Flat {'runs': [...]} rejected outside --selftest (including --dump),
+    #        --url requires https:// (except loopback), and redirects are refused.
+    flat_payload = {"runs": [{"run_id": 1, "p": 0.8, "outcome": "fail"}]}
+    try:
+        evaluate_replay(flat_payload)
+        raise AssertionError("B5 failed: evaluate_replay accepted flat 'runs' by default")
+    except ValueError:
+        pass
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+        json.dump(flat_payload, tf)
+        tmp_path = tf.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", os.path.abspath(__file__), "--dump", tmp_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, f"B5 failed: --dump accepted flat JSON! stdout={proc.stdout!r}"
+    finally:
+        os.unlink(tmp_path)
+
+    for ok_url in (
+        "https://choir.news/api/worldmachine/replay",
+        "http://127.0.0.1:8080/api/worldmachine/replay",
+        "http://localhost:8080/api/worldmachine/replay",
+    ):
+        validate_replay_url(ok_url)
+    for bad_url in (
+        "http://choir.news/api/worldmachine/replay",
+        "ftp://choir.news/replay.json",
+        "file:///etc/passwd",
+    ):
+        try:
+            validate_replay_url(bad_url)
+            raise AssertionError(f"B5 failed: validate_replay_url accepted {bad_url!r}")
+        except ValueError:
+            pass
+
+    redirect_target_hits = 0
+
+    class _RedirTestHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            nonlocal redirect_target_hits
+            if self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/target")
+                self.end_headers()
+                return
+            redirect_target_hits += 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format, *args):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _RedirTestHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        try:
+            fetch_url(f"http://127.0.0.1:{srv.server_port}/redirect", api_key="secret-test-key", timeout=5)
+            raise AssertionError("B5 failed: fetch_url followed 302 redirect")
+        except SystemExit as e:
+            assert "HTTP 302" in str(e), f"unexpected SystemExit: {e}"
+        assert redirect_target_hits == 0, "B5 failed: redirect target was contacted"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    print("prove-wm3-lane-ci: selftest PASS (8/8 fixtures verified)")
+
+
+def format_report(rep):
+    lines = [
+        f"claim: {rep['claim']}",
+        f"status: {rep['status']} (desk={rep['desk_id']}, n={rep['n']}, min_n={rep['min_n']}, first_per_lane={rep['first_per_lane']})",
+    ]
+    if rep["n"] > 0:
+        lines.append(
+            f"brier: beat={rep['beat_brier']:.6f} laplace_base={rep['laplace_base_brier']:.6f} "
+            f"margin={rep['margin']:+.6f} (need >= {rep['min_margin']:.2f})"
+        )
+        lines.append(
+            f"halves: first_half({rep['first_half_n']})={rep['first_half_brier']:.6f} "
+            f"second_half({rep['second_half_n']})={rep['second_half_brier']:.6f}"
+        )
+        lines.append(f"outcomes: failures={rep['failures']}/{rep['n']} ({rep['failure_rate']:.1%})")
+    c = rep["counts"]
+    lines.append(
+        "exclusions: "
+        f"void={c['excluded_void']} "
+        f"mechanical_missing_trailer={c['excluded_mechanical_missing_trailer']} "
+        f"no_outcome={c.get('excluded_no_outcome', 0)} "
+        f"superseded={c['excluded_superseded']} "
+        f"unsettled={c['excluded_unsettled']} "
+        f"l4_backdated={c['excluded_l4_backdated']} "
+        f"later_lane_run={c['excluded_later_lane_run']}"
+    )
+    if rep["reasons"]:
+        lines.append("reasons: " + "; ".join(rep["reasons"]))
+    return "\n".join(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Read-only replay and Brier scorer for K9 WM3 lane-CI beat.")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--selftest", action="store_true", help="run built-in unit/fixture verification suite")
+    mode.add_argument("--dump", metavar="FILE", help="path to saved JSON world-machine snapshot dump")
+    mode.add_argument("--url", metavar="URL", help="live replay endpoint URL (e.g. https://choir.news/api/worldmachine/replay)")
+    ap.add_argument("--api-key-file", metavar="FILE", help="bearer API key file for --url")
+    ap.add_argument("--computer", metavar="ID", help="X-Choir-Computer header for --url")
+    ap.add_argument("--desk", default=DEFAULT_DESK_ID, help=f"forecast author desk entity ID (default: {DEFAULT_DESK_ID})")
+    ap.add_argument("--min-n", type=int, default=DEFAULT_MIN_N, help=f"minimum scored runs to settle (default: {DEFAULT_MIN_N})")
+    ap.add_argument("--min-margin", type=float, default=DEFAULT_MIN_MARGIN, help=f"required Brier improvement over base (default: {DEFAULT_MIN_MARGIN})")
+    ap.add_argument("--include-later-runs", action="store_true", help="score all runs instead of only the first scored run per lane")
+    ap.add_argument("--json", action="store_true", help="emit JSON report")
+    ap.add_argument("--timeout", type=int, default=30, help="HTTP timeout seconds for --url")
+    args = ap.parse_args()
+
+    if args.selftest:
+        run_selftest()
+        return
+
+    if args.dump:
+        try:
+            with open(args.dump, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            sys.exit(f"failed to read dump {args.dump}: {e}")
+    else:
+        api_key = read_key(args.api_key_file) if args.api_key_file else None
+        data = fetch_url(args.url, api_key=api_key, computer=args.computer, timeout=args.timeout)
+
+    try:
+        rep = evaluate_replay(
+            data,
+            desk_id=args.desk,
+            min_n=args.min_n,
+            min_margin=args.min_margin,
+            first_per_lane=not args.include_later_runs,
+        )
+    except ValueError as e:
+        sys.exit(f"invalid replay payload: {e}")
+    if args.json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+    else:
+        print(format_report(rep))
+
+    if rep["status"] == "pass":
+        sys.exit(0)
+    elif rep["status"] == "not_settled":
+        sys.exit(3)
+    else:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

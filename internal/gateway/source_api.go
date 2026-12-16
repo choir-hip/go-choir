@@ -17,6 +17,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,6 +40,20 @@ const (
 	// EnvSourceAPIDaily overrides the per-provider daily budgets, as
 	// "fred=2000,newsapi_ai=50".
 	EnvSourceAPIDaily = "CHOIR_SOURCE_API_DAILY"
+	// EnvGitHubActionsToken is the dedicated least-privilege host token for
+	// github_actions read-only endpoints (no fallback to broad GITHUB_TOKEN).
+	EnvGitHubActionsToken = "GITHUB_ACTIONS_TOKEN"
+
+	gitHubActionsBasePath       = "/repos/choir-hip/go-choir/actions"
+	gitHubJobLogDefaultMaxBytes = 32 << 10
+	gitHubJobLogMaxBytes        = 64 << 10
+	// gitHubJobLogStreamMaxBytes caps total bytes streamed for one job log so a
+	// rogue or unbounded stream cannot exhaust gateway memory or request time.
+	gitHubJobLogStreamMaxBytes int64 = 16 << 20
+	sourceAPIMaxBackoff              = time.Hour
+	// GitHub REST API secondary rate-limit guidance ("wait at least one minute"
+	// when Retry-After and X-RateLimit-Reset are absent on 429/403).
+	sourceAPIDefault429Backoff = 60 * time.Second
 )
 
 // SourceAPIRequest is the guest's request.
@@ -51,13 +66,14 @@ type SourceAPIRequest struct {
 // SourceAPIResponse is the gateway's answer once the upstream was reached.
 // Body holds a whole JSON answer; Text holds anything else, or a cut one.
 type SourceAPIResponse struct {
-	Provider       string          `json:"provider"`
-	Endpoint       string          `json:"endpoint"`
-	UpstreamStatus int             `json:"upstream_status"`
-	Body           json.RawMessage `json:"body,omitempty"`
-	Text           string          `json:"text,omitempty"`
-	Truncated      bool            `json:"truncated,omitempty"`
-	Error          string          `json:"error,omitempty"`
+	Provider          string          `json:"provider"`
+	Endpoint          string          `json:"endpoint"`
+	UpstreamStatus    int             `json:"upstream_status"`
+	Body              json.RawMessage `json:"body,omitempty"`
+	Text              string          `json:"text,omitempty"`
+	Truncated         bool            `json:"truncated,omitempty"`
+	RetryAfterSeconds int             `json:"retry_after_seconds,omitempty"`
+	Error             string          `json:"error,omitempty"`
 }
 
 type sourceParamKind int
@@ -70,6 +86,9 @@ const (
 	paramEnum
 	paramDate
 	paramDateTime
+	paramNumericID
+	paramGitHubLaneBranch
+	paramGitHubCreated
 )
 
 type sourceParamPlace int
@@ -78,6 +97,7 @@ const (
 	inQuery sourceParamPlace = iota
 	inPath
 	inBody
+	inLocal
 )
 
 type sourceParam struct {
@@ -104,34 +124,48 @@ type sourceEndpoint struct {
 	// path is the upstream path; {name} is a required path parameter and
 	// {name?} an optional one (dropped with its leading slash when absent).
 	path     string
+	pathFn   func(pathVals map[string]string, localVals map[string]any) (string, error)
 	params   []sourceParam
 	fixed    map[string]any // fixed query values (GET) or body fields (POST)
 	keyPlace *keyPlace      // overrides the provider's key place
 	keyName  string
 	// free endpoints cost the provider nothing and are not counted.
 	free bool
+	// followLogRedirect follows at most one 302 redirect to an allowlisted
+	// GitHub Actions log storage host without forwarding any auth header.
+	followLogRedirect bool
+	// streamTail streams the response through a bounded ring buffer of size
+	// max_bytes (up to gitHubJobLogMaxBytes) rather than truncating at the
+	// front 2 MiB.
+	streamTail bool
+	// project transforms a successful upstream payload into a clean JSON body.
+	project func(data []byte, truncated bool, localVals map[string]any) ([]byte, error)
 }
 
 type sourceProvider struct {
-	name      string
-	envKey    string
-	base      string
-	keyPlace  keyPlace
-	keyName   string
-	keyPrefix string
-	daily     int
-	endpoints map[string]sourceEndpoint
+	name         string
+	envKey       string
+	base         string
+	keyPlace     keyPlace
+	keyName      string
+	keyPrefix    string
+	extraHeaders map[string]string
+	daily        int
+	endpoints    map[string]sourceEndpoint
 }
 
 var (
-	reSeriesID  = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
-	reVideoID   = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
-	reChannelID = regexp.MustCompile(`^UC[A-Za-z0-9_-]{22}$`)
-	reHandle    = regexp.MustCompile(`^@[A-Za-z0-9._-]{3,100}$`)
-	rePlaylist  = regexp.MustCompile(`^[A-Za-z0-9_-]{2,64}$`)
-	rePageToken = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-	reCourt     = regexp.MustCompile(`^[a-z0-9]{2,20}( [a-z0-9]{2,20}){0,19}$`)
-	reLang3     = regexp.MustCompile(`^[a-z]{3}$`)
+	reSeriesID          = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
+	reVideoID           = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+	reChannelID         = regexp.MustCompile(`^UC[A-Za-z0-9_-]{22}$`)
+	reHandle            = regexp.MustCompile(`^@[A-Za-z0-9._-]{3,100}$`)
+	rePlaylist          = regexp.MustCompile(`^[A-Za-z0-9_-]{2,64}$`)
+	rePageToken         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	reCourt             = regexp.MustCompile(`^[a-z0-9]{2,20}( [a-z0-9]{2,20}){0,19}$`)
+	reLang3             = regexp.MustCompile(`^[a-z]{3}$`)
+	reNumericID         = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+	reGitHubLaneBranch  = regexp.MustCompile(`^lane/[A-Za-z0-9._/-]{1,120}$`)
+	reGitHubCreatedPart = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?$`)
 )
 
 func keyPlaceRef(p keyPlace) *keyPlace { return &p }
@@ -237,6 +271,68 @@ func sourceProviders() map[string]*sourceProvider {
 				"usage": {method: http.MethodGet, path: "/api/v1/usage", keyPlace: keyPlaceRef(keyQuery), keyName: "apiKey", free: true},
 			},
 		},
+		"github_actions": {
+			name:      "github_actions",
+			envKey:    EnvGitHubActionsToken,
+			base:      "https://api.github.com",
+			keyPlace:  keyHeader,
+			keyName:   "Authorization",
+			keyPrefix: "Bearer ",
+			extraHeaders: map[string]string{
+				"Accept":               "application/vnd.github+json",
+				"X-GitHub-Api-Version": "2022-11-28",
+			},
+			// Gateway UTC-day budget for github_actions (GitHub's published
+			// authenticated REST limit is 5,000/hr); real GitHub API 403/429
+			// refusals also activate provider backoff.
+			daily: 5000,
+			endpoints: map[string]sourceEndpoint{
+				"lane_runs": {
+					method: http.MethodGet,
+					path:   gitHubActionsBasePath + "/workflows/ci.yml/runs",
+					fixed:  map[string]any{"event": "push"},
+					params: []sourceParam{
+						{name: "per_page", kind: paramInt, min: 1, max: 100},
+						{name: "page", kind: paramInt, min: 1, max: 10},
+						{name: "status", kind: paramEnum, enum: []string{"queued", "in_progress", "completed"}},
+						{name: "branch", kind: paramGitHubLaneBranch},
+						{name: "created", kind: paramGitHubCreated},
+					},
+					project: projectGitHubLaneRuns,
+				},
+				"run_jobs": {
+					method: http.MethodGet,
+					path:   gitHubActionsBasePath + "/runs/{run_id}/jobs",
+					pathFn: func(pathVals map[string]string, localVals map[string]any) (string, error) {
+						runID, ok := pathVals["run_id"]
+						if !ok || runID == "" {
+							return "", badSourceRequest("run_id is required")
+						}
+						if attempt, ok := localVals["attempt"].(int64); ok && attempt > 0 {
+							return fmt.Sprintf("%s/runs/%s/attempts/%d/jobs", gitHubActionsBasePath, runID, attempt), nil
+						}
+						return fmt.Sprintf("%s/runs/%s/jobs", gitHubActionsBasePath, runID), nil
+					},
+					params: []sourceParam{
+						{name: "run_id", kind: paramNumericID, place: inPath, required: true},
+						{name: "attempt", kind: paramInt, place: inLocal, min: 1, max: 20},
+						{name: "per_page", kind: paramInt, min: 1, max: 100},
+						{name: "page", kind: paramInt, min: 1, max: 10},
+					},
+					project: projectGitHubRunJobs,
+				},
+				"job_log_tail": {
+					method:            http.MethodGet,
+					path:              gitHubActionsBasePath + "/jobs/{job_id}/logs",
+					followLogRedirect: true,
+					streamTail:        true,
+					params: []sourceParam{
+						{name: "job_id", kind: paramNumericID, place: inPath, required: true},
+						{name: "max_bytes", kind: paramInt, place: inLocal, min: 1024, max: gitHubJobLogMaxBytes},
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -257,9 +353,10 @@ type SourceAPIClient struct {
 	http      *http.Client
 	now       func() time.Time
 
-	mu   sync.Mutex
-	day  string
-	used map[string]int
+	mu           sync.Mutex
+	day          string
+	used         map[string]int
+	backoffUntil map[string]time.Time
 }
 
 // NewSourceAPIClientFromEnv reads each provider's key and the budget
@@ -301,8 +398,9 @@ func newSourceAPIClient(providers map[string]*sourceProvider, keys map[string]st
 			// one would carry the key header to wherever it points.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		now:  time.Now,
-		used: map[string]int{},
+		now:          time.Now,
+		used:         map[string]int{},
+		backoffUntil: map[string]time.Time{},
 	}
 }
 
@@ -320,7 +418,7 @@ func defaultSourceAPIClient() *SourceAPIClient {
 // without the key.
 func (c *SourceAPIClient) Status() string {
 	var parts []string
-	for _, name := range []string{"fred", "congress", "courtlistener", "youtube", "newsapi_ai"} {
+	for _, name := range []string{"fred", "congress", "courtlistener", "youtube", "newsapi_ai", "github_actions"} {
 		p := c.providers[name]
 		state := "no key"
 		if c.keys[name] != "" {
@@ -400,6 +498,37 @@ func (sp sourceParam) value(raw json.RawMessage) (any, error) {
 			return nil, badSourceRequest("%s: want an integer from %d to %d", sp.name, sp.min, sp.max)
 		}
 		return i, nil
+	case paramNumericID:
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			return nil, badSourceRequest("%s: want a positive numeric id", sp.name)
+		}
+		var digits string
+		if trimmed[0] == '"' {
+			if err := json.Unmarshal(trimmed, &digits); err != nil {
+				return nil, badSourceRequest("%s: want a positive numeric id", sp.name)
+			}
+		} else {
+			dec := json.NewDecoder(bytes.NewReader(trimmed))
+			dec.UseNumber()
+			var v any
+			if err := dec.Decode(&v); err != nil {
+				return nil, badSourceRequest("%s: want a positive numeric id", sp.name)
+			}
+			n, ok := v.(json.Number)
+			if !ok {
+				return nil, badSourceRequest("%s: want a positive numeric id", sp.name)
+			}
+			digits = n.String()
+		}
+		if !reNumericID.MatchString(digits) {
+			return nil, badSourceRequest("%s: want a positive digits-only identifier", sp.name)
+		}
+		id, err := strconv.ParseInt(digits, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, badSourceRequest("%s: want a positive digits-only identifier", sp.name)
+		}
+		return strconv.FormatInt(id, 10), nil
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -451,6 +580,16 @@ func (sp sourceParam) value(raw json.RawMessage) (any, error) {
 			return nil, badSourceRequest("%s: want an RFC 3339 time", sp.name)
 		}
 		return t.UTC().Format("2006-01-02T15:04:05Z"), nil
+	case paramGitHubLaneBranch:
+		if !isValidGitHubLaneBranch(s) {
+			return nil, badSourceRequest("%s: want a lane/* branch name (excluding lane/land-*)", sp.name)
+		}
+		return s, nil
+	case paramGitHubCreated:
+		if !isValidGitHubCreatedFilter(s) {
+			return nil, badSourceRequest("%s: want a valid GitHub created date or range", sp.name)
+		}
+		return s, nil
 	}
 	return nil, badSourceRequest("%s: unsupported parameter", sp.name)
 }
@@ -467,14 +606,14 @@ func formatSourceValue(v any) string {
 
 // build checks a request against the table and returns the upstream request
 // without the key.
-func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEndpoint, *http.Request, map[string]any, error) {
+func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEndpoint, *http.Request, map[string]any, map[string]string, map[string]any, error) {
 	p, ok := c.providers[req.Provider]
 	if !ok {
-		return nil, sourceEndpoint{}, nil, nil, badSourceRequest("unknown provider %q", req.Provider)
+		return nil, sourceEndpoint{}, nil, nil, nil, nil, badSourceRequest("unknown provider %q", req.Provider)
 	}
 	ep, ok := p.endpoints[req.Endpoint]
 	if !ok {
-		return nil, sourceEndpoint{}, nil, nil, badSourceRequest("unknown endpoint %q for %s", req.Endpoint, p.name)
+		return nil, sourceEndpoint{}, nil, nil, nil, nil, badSourceRequest("unknown endpoint %q for %s", req.Endpoint, p.name)
 	}
 	known := map[string]sourceParam{}
 	for _, sp := range ep.params {
@@ -482,10 +621,11 @@ func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEn
 	}
 	for name := range req.Params {
 		if _, ok := known[name]; !ok {
-			return nil, sourceEndpoint{}, nil, nil, badSourceRequest("unknown parameter %q for %s.%s", name, p.name, ep.path)
+			return nil, sourceEndpoint{}, nil, nil, nil, nil, badSourceRequest("unknown parameter %q for %s.%s", name, p.name, ep.path)
 		}
 	}
 	pathVals := map[string]string{}
+	localVals := map[string]any{}
 	query := url.Values{}
 	body := map[string]any{}
 	for k, v := range ep.fixed {
@@ -499,13 +639,13 @@ func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEn
 		raw, present := req.Params[sp.name]
 		if !present || string(raw) == "null" {
 			if sp.required {
-				return nil, sourceEndpoint{}, nil, nil, badSourceRequest("%s is required", sp.name)
+				return nil, sourceEndpoint{}, nil, nil, nil, nil, badSourceRequest("%s is required", sp.name)
 			}
 			continue
 		}
 		v, err := sp.value(raw)
 		if err != nil {
-			return nil, sourceEndpoint{}, nil, nil, err
+			return nil, sourceEndpoint{}, nil, nil, nil, nil, err
 		}
 		upstream := sp.upstream
 		if upstream == "" {
@@ -516,17 +656,27 @@ func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEn
 			pathVals[sp.name] = url.PathEscape(formatSourceValue(v))
 		case inBody:
 			body[upstream] = v
+		case inLocal:
+			localVals[sp.name] = v
 		default:
 			query.Set(upstream, formatSourceValue(v))
 		}
 	}
-	path, err := fillSourcePath(ep.path, pathVals)
+	var (
+		path string
+		err  error
+	)
+	if ep.pathFn != nil {
+		path, err = ep.pathFn(pathVals, localVals)
+	} else {
+		path, err = fillSourcePath(ep.path, pathVals)
+	}
 	if err != nil {
-		return nil, sourceEndpoint{}, nil, nil, err
+		return nil, sourceEndpoint{}, nil, nil, nil, nil, err
 	}
 	u, err := url.Parse(p.base)
 	if err != nil {
-		return nil, sourceEndpoint{}, nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "provider base is not a URL"}
+		return nil, sourceEndpoint{}, nil, nil, nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "provider base is not a URL"}
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + path
 	u.RawPath = ""
@@ -538,11 +688,14 @@ func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEn
 		httpReq, err = http.NewRequest(http.MethodGet, u.String(), nil)
 	}
 	if err != nil {
-		return nil, sourceEndpoint{}, nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "could not build the upstream request"}
+		return nil, sourceEndpoint{}, nil, nil, nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "could not build the upstream request"}
 	}
 	httpReq.Header.Set("User-Agent", sourceAPIUserAgent)
 	httpReq.Header.Set("Accept", "application/json")
-	return p, ep, httpReq, body, nil
+	for k, v := range p.extraHeaders {
+		httpReq.Header.Set(k, v)
+	}
+	return p, ep, httpReq, body, pathVals, localVals, nil
 }
 
 // fillSourcePath substitutes checked, escaped path values.
@@ -606,13 +759,32 @@ func scrubKey(s, key string) string {
 // Do runs one checked request. A *sourceAPIError carries the gateway status
 // for a request that did not reach the upstream.
 func (c *SourceAPIClient) Do(req SourceAPIRequest) (*SourceAPIResponse, error) {
-	p, ep, httpReq, body, err := c.build(req)
+	p, ep, httpReq, body, pathVals, localVals, err := c.build(req)
 	if err != nil {
 		return nil, err
 	}
 	key := c.keys[p.name]
 	if key == "" {
 		return nil, &sourceAPIError{status: http.StatusServiceUnavailable, msg: "provider not configured: " + p.name}
+	}
+	if wait := c.activeBackoff(p.name); wait > 0 {
+		return nil, &sourceAPIError{
+			status:     http.StatusTooManyRequests,
+			retryAfter: wait,
+			msg:        fmt.Sprintf("upstream rate limit active for %s; retry in %s", p.name, wait.Round(time.Second)),
+		}
+	}
+	if p.name == "github_actions" {
+		switch req.Endpoint {
+		case "run_jobs":
+			if respOut, verifyErr := c.verifyGitHubActionsRun(p, key, req.Endpoint, pathVals["run_id"]); verifyErr != nil || respOut != nil {
+				return respOut, verifyErr
+			}
+		case "job_log_tail":
+			if respOut, verifyErr := c.verifyGitHubActionsJob(p, key, req.Endpoint, pathVals["job_id"]); verifyErr != nil || respOut != nil {
+				return respOut, verifyErr
+			}
+		}
 	}
 	if !ep.free {
 		if ok, resetIn := c.take(p); !ok {
@@ -629,25 +801,109 @@ func (c *SourceAPIClient) Do(req SourceAPIRequest) (*SourceAPIResponse, error) {
 		log.Printf("gateway: source-api %s.%s upstream request failed after %s: %s", p.name, logField(req.Endpoint, 64), c.now().Sub(start).Round(time.Millisecond), logText(scrubKey(err.Error(), key)))
 		return nil, &sourceAPIError{status: http.StatusBadGateway, msg: "upstream request failed"}
 	}
+	isRedirectedLogResp := false
+	if ep.followLogRedirect && resp.StatusCode == http.StatusFound {
+		locRaw := resp.Header.Get("Location")
+		_ = resp.Body.Close()
+		locURL, locErr := allowedGitHubLogRedirect(p.base, locRaw)
+		if locErr != nil {
+			log.Printf("gateway: source-api %s.%s refused log redirect: %s", p.name, logField(req.Endpoint, 64), logText(locErr.Error()))
+			return &SourceAPIResponse{
+				Provider:       p.name,
+				Endpoint:       req.Endpoint,
+				UpstreamStatus: http.StatusFound,
+				Error:          "upstream log redirect refused",
+			}, nil
+		}
+		// Never carry the GitHub token or any auth header onto the log storage redirect.
+		redirReq, reqErr := http.NewRequest(http.MethodGet, locURL.String(), nil)
+		if reqErr != nil {
+			return &SourceAPIResponse{
+				Provider:       p.name,
+				Endpoint:       req.Endpoint,
+				UpstreamStatus: http.StatusFound,
+				Error:          "could not build log redirect request",
+			}, nil
+		}
+		redirReq.Header.Set("User-Agent", sourceAPIUserAgent)
+		resp, err = c.http.Do(redirReq)
+		if err != nil {
+			log.Printf("gateway: source-api %s.%s log redirect fetch failed after %s (host=%s)", p.name, logField(req.Endpoint, 64), c.now().Sub(start).Round(time.Millisecond), logField(locURL.Host, 128))
+			return nil, &sourceAPIError{status: http.StatusBadGateway, msg: "upstream log redirect failed"}
+		}
+		isRedirectedLogResp = true
+	}
 	defer func() { _ = resp.Body.Close() }()
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, sourceAPIMaxBody+1))
 	out := &SourceAPIResponse{Provider: p.name, Endpoint: req.Endpoint, UpstreamStatus: resp.StatusCode}
-	log.Printf("gateway: source-api %s.%s upstream=%d bytes=%d in %s", p.name, logField(req.Endpoint, 64), resp.StatusCode, len(data), c.now().Sub(start).Round(time.Millisecond))
 	if resp.StatusCode >= 300 {
+		errData, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		log.Printf("gateway: source-api %s.%s upstream=%d bytes=%d in %s", p.name, logField(req.Endpoint, 64), resp.StatusCode, len(errData), c.now().Sub(start).Round(time.Millisecond))
+		// Scope rate-limit backoff strictly to the primary API host response,
+		// never to redirected blob storage (e.g. Azure blob expired-SAS 403s).
+		if !isRedirectedLogResp {
+			if wait, limited := parseUpstreamRateLimit(resp, c.now()); limited {
+				c.recordBackoff(p.name, wait)
+				out.RetryAfterSeconds = int(math.Ceil(wait.Seconds()))
+			}
+		}
 		// An error body may echo the request, key included; only the
 		// status goes back.
 		out.Error = fmt.Sprintf("upstream answered %d", resp.StatusCode)
 		return out, nil
 	}
+	if ep.streamTail {
+		maxBytes := resolveGitHubJobLogMaxBytes(localVals)
+		tail, totalRead, capped, readErr := readStreamTail(resp.Body, maxBytes+len(key), gitHubJobLogStreamMaxBytes)
+		log.Printf("gateway: source-api %s.%s upstream=%d bytes=%d in %s", p.name, logField(req.Endpoint, 64), resp.StatusCode, totalRead, c.now().Sub(start).Round(time.Millisecond))
+		if readErr != nil {
+			out.Error = "upstream body ended early"
+		}
+		scrubbed := []byte(scrubKey(string(tail), key))
+		truncated := capped || totalRead > int64(maxBytes) || len(scrubbed) > maxBytes
+		if len(scrubbed) > maxBytes {
+			scrubbed = scrubbed[len(scrubbed)-maxBytes:]
+			// Drop up to 3 leading UTF-8 continuation bytes left by slicing mid-rune.
+			for i := 0; i < 3 && len(scrubbed) > 0 && (scrubbed[0]&0xC0) == 0x80; i++ {
+				scrubbed = scrubbed[1:]
+			}
+		}
+		projected, projErr := projectGitHubJobLogTail(scrubbed, truncated, totalRead)
+		if projErr != nil {
+			out.Error = "upstream payload projection failed"
+			return out, nil
+		}
+		out.Body = json.RawMessage(projected)
+		return out, nil
+	}
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, sourceAPIMaxBody+1))
+	log.Printf("gateway: source-api %s.%s upstream=%d bytes=%d in %s", p.name, logField(req.Endpoint, 64), resp.StatusCode, len(data), c.now().Sub(start).Round(time.Millisecond))
 	if readErr != nil {
 		out.Error = "upstream body ended early"
 	}
 	data = []byte(scrubKey(string(data), key))
+	truncated := false
 	if len(data) > sourceAPIMaxBody {
 		data = data[:sourceAPIMaxBody]
 		for len(data) > 0 && !utf8.Valid(data) {
 			data = data[:len(data)-1]
 		}
+		truncated = true
+	}
+	if ep.project != nil {
+		if truncated && !ep.followLogRedirect {
+			out.Truncated = true
+			out.Text = string(data)
+			return out, nil
+		}
+		projected, projErr := ep.project(data, truncated, localVals)
+		if projErr != nil {
+			out.Error = "upstream payload projection failed"
+			return out, nil
+		}
+		out.Body = json.RawMessage(projected)
+		return out, nil
+	}
+	if truncated {
 		out.Truncated = true
 		out.Text = string(data)
 		return out, nil
@@ -658,6 +914,463 @@ func (c *SourceAPIClient) Do(req SourceAPIRequest) (*SourceAPIResponse, error) {
 		out.Text = strings.ToValidUTF8(string(data), "")
 	}
 	return out, nil
+}
+
+func (c *SourceAPIClient) doGitHubAPIGET(p *sourceProvider, key, endpointName, path string) ([]byte, *SourceAPIResponse, error) {
+	if wait := c.activeBackoff(p.name); wait > 0 {
+		return nil, nil, &sourceAPIError{
+			status:     http.StatusTooManyRequests,
+			retryAfter: wait,
+			msg:        fmt.Sprintf("upstream rate limit active for %s; retry in %s", p.name, wait.Round(time.Second)),
+		}
+	}
+	if ok, resetIn := c.take(p); !ok {
+		return nil, nil, &sourceAPIError{
+			status:     http.StatusTooManyRequests,
+			retryAfter: resetIn,
+			msg:        fmt.Sprintf("daily budget of %s spent; resets in %s", p.name, resetIn.Round(time.Minute)),
+		}
+	}
+	u, err := url.Parse(p.base)
+	if err != nil {
+		return nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "provider base is not a URL"}
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + path
+	u.RawPath = ""
+	u.RawQuery = ""
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "could not build the upstream request"}
+	}
+	req.Header.Set("User-Agent", sourceAPIUserAgent)
+	req.Header.Set("Accept", "application/json")
+	for k, v := range p.extraHeaders {
+		req.Header.Set(k, v)
+	}
+	if err := c.attachKey(p, sourceEndpoint{}, req, nil, key); err != nil {
+		return nil, nil, &sourceAPIError{status: http.StatusInternalServerError, msg: "could not build the upstream request"}
+	}
+	start := c.now()
+	resp, err := c.http.Do(req)
+	if err != nil {
+		log.Printf("gateway: source-api %s.%s verification failed after %s: %s", p.name, logField(endpointName, 64), c.now().Sub(start).Round(time.Millisecond), logText(scrubKey(err.Error(), key)))
+		return nil, nil, &sourceAPIError{status: http.StatusBadGateway, msg: "upstream request failed"}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 {
+		if wait, limited := parseUpstreamRateLimit(resp, c.now()); limited {
+			c.recordBackoff(p.name, wait)
+			return nil, &SourceAPIResponse{
+				Provider:          p.name,
+				Endpoint:          endpointName,
+				UpstreamStatus:    resp.StatusCode,
+				RetryAfterSeconds: int(math.Ceil(wait.Seconds())),
+				Error:             fmt.Sprintf("upstream answered %d", resp.StatusCode),
+			}, nil
+		}
+		return nil, nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions run verification refused"}
+	}
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, sourceAPIMaxBody+1))
+	if readErr != nil || len(data) > sourceAPIMaxBody {
+		return nil, nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions run verification refused"}
+	}
+	return data, nil, nil
+}
+
+func (c *SourceAPIClient) verifyGitHubActionsRun(p *sourceProvider, key, endpointName, runID string) (*SourceAPIResponse, error) {
+	data, respOut, err := c.doGitHubAPIGET(p, key, endpointName, fmt.Sprintf("%s/runs/%s", gitHubActionsBasePath, runID))
+	if err != nil || respOut != nil {
+		return respOut, err
+	}
+	var run struct {
+		ID         int64  `json:"id"`
+		Path       string `json:"path"`
+		Event      string `json:"event"`
+		HeadBranch string `json:"head_branch"`
+	}
+	if err := json.Unmarshal(data, &run); err != nil {
+		return nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions run verification refused"}
+	}
+	if run.ID != 0 && strconv.FormatInt(run.ID, 10) != runID {
+		return nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions run id mismatch"}
+	}
+	if run.Path != ".github/workflows/ci.yml" || run.Event != "push" || !isValidGitHubLaneBranch(run.HeadBranch) {
+		return nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions run outside choir-hip/go-choir ci.yml push on lane/*"}
+	}
+	return nil, nil
+}
+
+func (c *SourceAPIClient) verifyGitHubActionsJob(p *sourceProvider, key, endpointName, jobID string) (*SourceAPIResponse, error) {
+	data, respOut, err := c.doGitHubAPIGET(p, key, endpointName, fmt.Sprintf("%s/jobs/%s", gitHubActionsBasePath, jobID))
+	if err != nil || respOut != nil {
+		return respOut, err
+	}
+	var job struct {
+		ID    int64 `json:"id"`
+		RunID int64 `json:"run_id"`
+	}
+	if err := json.Unmarshal(data, &job); err != nil || job.RunID <= 0 {
+		return nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions job verification refused"}
+	}
+	if job.ID != 0 && strconv.FormatInt(job.ID, 10) != jobID {
+		return nil, &sourceAPIError{status: http.StatusForbidden, msg: "github_actions job id mismatch"}
+	}
+	return c.verifyGitHubActionsRun(p, key, endpointName, strconv.FormatInt(job.RunID, 10))
+}
+
+func (c *SourceAPIClient) activeBackoff(provider string) time.Duration {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	until, ok := c.backoffUntil[provider]
+	if !ok || !until.After(now) {
+		return 0
+	}
+	return until.Sub(now)
+}
+
+func (c *SourceAPIClient) recordBackoff(provider string, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	if d > sourceAPIMaxBackoff {
+		d = sourceAPIMaxBackoff
+	}
+	until := c.now().Add(d)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if prev, ok := c.backoffUntil[provider]; !ok || until.After(prev) {
+		c.backoffUntil[provider] = until
+	}
+}
+
+func parseUpstreamRateLimit(resp *http.Response, now time.Time) (time.Duration, bool) {
+	if resp == nil {
+		return 0, false
+	}
+	is429 := resp.StatusCode == http.StatusTooManyRequests
+	is403Rate := resp.StatusCode == http.StatusForbidden &&
+		(strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0" ||
+			strings.TrimSpace(resp.Header.Get("Retry-After")) != "")
+	if !is429 && !is403Rate {
+		return 0, false
+	}
+	if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs > 0 {
+			d := time.Duration(secs) * time.Second
+			if d > sourceAPIMaxBackoff {
+				d = sourceAPIMaxBackoff
+			}
+			return d, true
+		}
+		if t, err := http.ParseTime(ra); err == nil && t.After(now) {
+			d := t.Sub(now)
+			if d > sourceAPIMaxBackoff {
+				d = sourceAPIMaxBackoff
+			}
+			return d, true
+		}
+	}
+	if reset := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")); reset != "" {
+		if epoch, err := strconv.ParseInt(reset, 10, 64); err == nil {
+			t := time.Unix(epoch, 0)
+			if t.After(now) {
+				d := t.Sub(now)
+				if d > sourceAPIMaxBackoff {
+					d = sourceAPIMaxBackoff
+				}
+				return d, true
+			}
+		}
+	}
+	// GitHub REST API secondary rate-limit guidance: "wait at least one minute"
+	// when Retry-After and X-RateLimit-Reset headers are absent on 429/403.
+	return sourceAPIDefault429Backoff, true
+}
+
+func isValidGitHubLaneBranch(s string) bool {
+	if !reGitHubLaneBranch.MatchString(s) {
+		return false
+	}
+	if strings.HasPrefix(s, "lane/land-") {
+		return false
+	}
+	if strings.Contains(s, "..") || strings.Contains(s, "//") {
+		return false
+	}
+	if strings.HasSuffix(s, "/") || strings.HasSuffix(s, ".") {
+		return false
+	}
+	return true
+}
+
+func isValidGitHubCreatedFilter(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	if left, right, isRange := strings.Cut(s, ".."); isRange {
+		if strings.Contains(right, "..") {
+			return false
+		}
+		return isValidGitHubTimestampOrDate(left) && isValidGitHubTimestampOrDate(right)
+	}
+	for _, prefix := range []string{">=", "<=", ">", "<"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimPrefix(s, prefix)
+			break
+		}
+	}
+	return isValidGitHubTimestampOrDate(s)
+}
+
+func isValidGitHubTimestampOrDate(s string) bool {
+	if !reGitHubCreatedPart.MatchString(s) {
+		return false
+	}
+	if strings.Contains(s, "T") {
+		_, err := time.Parse("2006-01-02T15:04:05Z", s)
+		return err == nil
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
+
+func allowedGitHubLogRedirect(baseRaw, locRaw string) (*url.URL, error) {
+	locRaw = strings.TrimSpace(locRaw)
+	if locRaw == "" {
+		return nil, fmt.Errorf("empty redirect location")
+	}
+	loc, err := url.Parse(locRaw)
+	if err != nil || !loc.IsAbs() || loc.Host == "" {
+		return nil, fmt.Errorf("malformed redirect location")
+	}
+	if loc.User != nil {
+		return nil, fmt.Errorf("redirect location must not carry userinfo")
+	}
+	base, err := url.Parse(baseRaw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid base URL")
+	}
+	baseHost := strings.ToLower(base.Hostname())
+	if baseHost == "127.0.0.1" || baseHost == "localhost" || baseHost == "::1" {
+		if (loc.Scheme == "http" || loc.Scheme == "https") && loc.Host == base.Host {
+			return loc, nil
+		}
+		return nil, fmt.Errorf("disallowed test redirect host %q", loc.Host)
+	}
+	if loc.Scheme != "https" {
+		return nil, fmt.Errorf("redirect scheme must be https")
+	}
+	if port := loc.Port(); port != "" && port != "443" {
+		return nil, fmt.Errorf("disallowed redirect port %q", port)
+	}
+	host := strings.ToLower(loc.Hostname())
+	if net.ParseIP(host) != nil {
+		return nil, fmt.Errorf("redirect host must not be a literal IP")
+	}
+	if host == "objects.githubusercontent.com" ||
+		strings.HasSuffix(host, ".actions.githubusercontent.com") ||
+		strings.HasSuffix(host, ".blob.core.windows.net") {
+		return loc, nil
+	}
+	return nil, fmt.Errorf("disallowed redirect host %q", host)
+}
+
+type projectedGitHubRun struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name,omitempty"`
+	HeadBranch   string `json:"head_branch"`
+	HeadSHA      string `json:"head_sha"`
+	Event        string `json:"event,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Conclusion   string `json:"conclusion,omitempty"`
+	RunAttempt   int    `json:"run_attempt,omitempty"`
+	CreatedAt    string `json:"created_at,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+	RunStartedAt string `json:"run_started_at,omitempty"`
+	HTMLURL      string `json:"html_url,omitempty"`
+	DisplayTitle string `json:"display_title,omitempty"`
+}
+
+func projectGitHubLaneRuns(data []byte, _ bool, _ map[string]any) ([]byte, error) {
+	var raw struct {
+		TotalCount   int                  `json:"total_count"`
+		WorkflowRuns []projectedGitHubRun `json:"workflow_runs"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	filtered := make([]projectedGitHubRun, 0, len(raw.WorkflowRuns))
+	for _, r := range raw.WorkflowRuns {
+		if strings.HasPrefix(r.HeadBranch, "lane/") && !strings.HasPrefix(r.HeadBranch, "lane/land-") {
+			filtered = append(filtered, r)
+		}
+	}
+	return json.Marshal(struct {
+		TotalCount   int                  `json:"total_count"`
+		WorkflowRuns []projectedGitHubRun `json:"workflow_runs"`
+	}{
+		TotalCount:   len(filtered),
+		WorkflowRuns: filtered,
+	})
+}
+
+type projectedGitHubStep struct {
+	Name       string `json:"name"`
+	Status     string `json:"status,omitempty"`
+	Conclusion string `json:"conclusion,omitempty"`
+	Number     int    `json:"number,omitempty"`
+}
+
+type projectedGitHubJob struct {
+	ID          int64                 `json:"id"`
+	RunID       int64                 `json:"run_id,omitempty"`
+	RunAttempt  int                   `json:"run_attempt,omitempty"`
+	Name        string                `json:"name"`
+	Status      string                `json:"status,omitempty"`
+	Conclusion  string                `json:"conclusion,omitempty"`
+	StartedAt   string                `json:"started_at,omitempty"`
+	CompletedAt string                `json:"completed_at,omitempty"`
+	Labels      []string              `json:"labels,omitempty"`
+	RunnerName  string                `json:"runner_name,omitempty"`
+	Steps       []projectedGitHubStep `json:"steps,omitempty"`
+}
+
+func projectGitHubRunJobs(data []byte, _ bool, _ map[string]any) ([]byte, error) {
+	var raw struct {
+		TotalCount int                  `json:"total_count"`
+		Jobs       []projectedGitHubJob `json:"jobs"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Jobs == nil {
+		raw.Jobs = []projectedGitHubJob{}
+	}
+	return json.Marshal(raw)
+}
+
+func resolveGitHubJobLogMaxBytes(localVals map[string]any) int {
+	if v, ok := localVals["max_bytes"].(int64); ok && v >= 1024 && v <= gitHubJobLogMaxBytes {
+		return int(v)
+	}
+	return gitHubJobLogDefaultMaxBytes
+}
+
+type tailRingBuffer struct {
+	buf   []byte
+	cap   int
+	start int
+	full  bool
+}
+
+func newTailRingBuffer(capacity int) *tailRingBuffer {
+	if capacity <= 0 {
+		capacity = 1
+	}
+	return &tailRingBuffer{
+		buf: make([]byte, 0, capacity),
+		cap: capacity,
+	}
+}
+
+func (r *tailRingBuffer) Write(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	if len(p) >= r.cap {
+		r.buf = r.buf[:r.cap]
+		copy(r.buf, p[len(p)-r.cap:])
+		r.start = 0
+		r.full = true
+		return
+	}
+	if !r.full {
+		avail := r.cap - len(r.buf)
+		if len(p) <= avail {
+			r.buf = append(r.buf, p...)
+			if len(r.buf) == r.cap {
+				r.full = true
+				r.start = 0
+			}
+			return
+		}
+		r.buf = append(r.buf, p[:avail]...)
+		r.full = true
+		r.start = 0
+		p = p[avail:]
+	}
+	n := len(p)
+	first := r.cap - r.start
+	if n <= first {
+		copy(r.buf[r.start:], p)
+		r.start = (r.start + n) % r.cap
+		return
+	}
+	copy(r.buf[r.start:], p[:first])
+	copy(r.buf[0:], p[first:])
+	r.start = n - first
+}
+
+func (r *tailRingBuffer) Bytes() []byte {
+	if !r.full {
+		out := make([]byte, len(r.buf))
+		copy(out, r.buf)
+		return out
+	}
+	out := make([]byte, r.cap)
+	first := r.cap - r.start
+	copy(out, r.buf[r.start:])
+	copy(out[first:], r.buf[:r.start])
+	return out
+}
+
+func readStreamTail(r io.Reader, keepBytes int, streamCap int64) ([]byte, int64, bool, error) {
+	ring := newTailRingBuffer(keepBytes)
+	chunk := make([]byte, 32<<10)
+	var totalRead int64
+	var capped bool
+	for {
+		if totalRead >= streamCap {
+			var probe [1]byte
+			n, perr := r.Read(probe[:])
+			if n > 0 {
+				capped = true
+			}
+			if perr != nil && perr != io.EOF {
+				return ring.Bytes(), totalRead, capped, perr
+			}
+			break
+		}
+		toRead := len(chunk)
+		if rem := streamCap - totalRead; int64(toRead) > rem {
+			toRead = int(rem)
+		}
+		n, rerr := r.Read(chunk[:toRead])
+		if n > 0 {
+			ring.Write(chunk[:n])
+			totalRead += int64(n)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return ring.Bytes(), totalRead, capped, rerr
+		}
+	}
+	return ring.Bytes(), totalRead, capped, nil
+}
+
+func projectGitHubJobLogTail(tail []byte, truncated bool, bytesRead int64) ([]byte, error) {
+	return json.Marshal(struct {
+		Tail      string `json:"tail"`
+		Truncated bool   `json:"truncated"`
+		BytesRead int64  `json:"bytes_read"`
+	}{
+		Tail:      strings.ToValidUTF8(string(tail), ""),
+		Truncated: truncated,
+		BytesRead: bytesRead,
+	})
 }
 
 // SourceAPIStatus names each source provider and whether its key is loaded.
