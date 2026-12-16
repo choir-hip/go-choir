@@ -53,15 +53,20 @@ func textHasRefusalSecret(r io.Reader) (bool, error) {
 	windowed := false // this line was longer than a window
 	for {
 		part, err := reader.ReadSlice('\n')
-		for _, b := range part {
-			if b == ' ' || b == '\t' {
-				if blanks++; blanks > textScanBlankRun {
-					continue
+		if !bytes.ContainsAny(part, " \t") {
+			blanks = 0
+			line = append(line, part...)
+		} else {
+			for _, b := range part {
+				if b == ' ' || b == '\t' {
+					if blanks++; blanks > textScanBlankRun {
+						continue
+					}
+				} else {
+					blanks = 0
 				}
-			} else {
-				blanks = 0
+				line = append(line, b)
 			}
-			line = append(line, b)
 		}
 		switch {
 		case errors.Is(err, bufio.ErrBufferFull):

@@ -615,7 +615,7 @@ func (s *Store) EventTableLeaseReady() error {
 	if st.State != leaseReady.String() {
 		return fmt.Errorf("%w: state %s (watch stream_seq_lease in /api/runtime/observability)", ErrEventTableLeaseNotReady, st.State)
 	}
-	if !s.lease.onTape.Load() {
+	if !st.OnTape || !s.lease.onTape.Load() {
 		return fmt.Errorf("%w: state ready, but its lease row is not on the projection tape (seeded before a tape was bound; the next refill writes one)", ErrEventTableLeaseNotReady)
 	}
 	return nil

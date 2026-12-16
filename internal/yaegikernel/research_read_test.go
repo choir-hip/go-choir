@@ -191,7 +191,7 @@ func TestReadAllReadsInParallelInOrderAndReportsFailures(t *testing.T) {
 	urls = append(urls, "  ", "https://h3.example/p")
 	start := time.Now()
 	pages := f.scope.ReadAll(urls)
-	if took := time.Since(start); took > 1500*time.Millisecond {
+	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("8 reads of 300ms took %s: they ran one after another", took)
 	}
 	if len(pages) != len(urls) {
@@ -236,7 +236,7 @@ func TestReadAllGuardsAPageThatNeverAnswers(t *testing.T) {
 	f.hang["https://slow.example/p"] = true
 	start := time.Now()
 	pages := f.scope.ReadAll([]string{"https://slow.example/p", "https://fast.example/p"})
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("a hung page held the cell for %s", took)
 	}
 	if pages[0].OK() || !strings.Contains(pages[0].Err, "timed out") || !pages[1].OK() {

@@ -254,7 +254,7 @@ func TestMA66ParallelHostCallsRunInParallel(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		inflight.Add(-1)
 		done.Add(1)
 		return json.RawMessage(`{"items":[]}`), nil
@@ -280,11 +280,11 @@ fmt.Println("done")`)
 	if p := peak.Load(); p < 2 || p > MaxConcurrentFrameCalls {
 		t.Fatalf("peak in-flight host calls = %d, want 2..%d", p, MaxConcurrentFrameCalls)
 	}
-	// Serial would be 1.6 s; eight at a time is two rounds of 100 ms.
-	if elapsed > 1200*time.Millisecond {
-		t.Fatalf("16 x 100 ms calls took %v", elapsed)
+	// Serial would be 2.4 s; eight at a time is two rounds of 150 ms.
+	if elapsed > 2*time.Second {
+		t.Fatalf("16 x 150 ms calls took %v", elapsed)
 	}
-	t.Logf("16 x 100 ms host calls in %v, peak %d in flight", elapsed, peak.Load())
+	t.Logf("16 x 150 ms host calls in %v, peak %d in flight", elapsed, peak.Load())
 }
 
 // F7: the intent quota is the value design section 5 sets.

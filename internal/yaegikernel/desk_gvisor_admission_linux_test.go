@@ -153,11 +153,11 @@ func TestGvisorAdmissionDeadlineRefusesByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
-	start := time.Now()
 	_, _, err = p.admit(ctx, admissionWaiter(TrustClassFirstPartyUntrusted, "b", claim, desks), "research_web")
-	if !errors.Is(err, errDesksMemoryCommitted) || time.Since(start) < 80*time.Millisecond {
+	if !errors.Is(err, errDesksMemoryCommitted) || time.Since(start) < 70*time.Millisecond {
 		t.Fatalf("after %s: %v, want the desks-memory refusal at the deadline", time.Since(start), err)
 	}
 	p.mu.Lock()

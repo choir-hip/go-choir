@@ -431,12 +431,22 @@ func TestSplitMigratesFixtureStore(t *testing.T) {
 // the same as an uninterrupted migration's.
 func TestSplitCrashAfterEveryStepThenNextOpenCompletes(t *testing.T) {
 	splitTestDisk(t, 1<<40)
+	base := newSplitFixture(t, 140, 60)
+	baseBytes, err := os.ReadFile(base.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := oldSplitDigests(t, base.statePath)
 	steps := []string{"preflight", "checkpoint-old", "stage", "copy-schema", "copy-tables", "copy-og_objects", "copy-choir_events",
 		"build-indexes", "verify", "staged", "swap/renamed-old", "swap/renamed-new", "swap/floored", "swap"}
 	for _, step := range steps {
 		t.Run(strings.ReplaceAll(step, "/", "_"), func(t *testing.T) {
-			f := newSplitFixture(t, 600, 300)
-			before := oldSplitDigests(t, f.statePath)
+			dir := t.TempDir()
+			f := splitFixture{dbPath: filepath.Join(dir, "runtime.db"), objects: base.objects, events: base.events, bodyBytes: base.bodyBytes}
+			f.statePath = StateDBPath(f.dbPath)
+			if err := os.WriteFile(f.statePath, baseBytes, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			splitTestHook(t, crashAt(step))
 			if err := MigrateHeaderBodySplit(f.dbPath, nil); !errors.Is(err, errSplitTestCrash) {
 				t.Fatalf("crash at %s: err = %v", step, err)

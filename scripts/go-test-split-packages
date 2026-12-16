@@ -12,3 +12,5 @@
 ./internal/vmctl
 ./internal/capsule
 ./internal/snapshot
+./internal/podcastworker
+./internal/auth

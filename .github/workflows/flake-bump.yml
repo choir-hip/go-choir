@@ -66,15 +66,17 @@ jobs:
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
           echo "operation=existing" >> "$GITHUB_OUTPUT"
 
-      - name: Update the base nixpkgs input only
+      - name: Update the base nixpkgs and microvm inputs
         id: bump
         if: ${{ !inputs.build_only }}
         uses: DeterminateSystems/update-flake-lock@da03c0f078bc4b2c37ee4f7e072d34bf8f188bb3 # v29
         with:
-          inputs: nixpkgs
+          inputs: |
+            nixpkgs
+            microvm
           token: ${{ secrets.PATCH_BOT_TOKEN || github.token }}
           branch: ${{ env.BUMP_BRANCH }}
-          commit-msg: 'flake.lock: weekly nixpkgs bump to the current nixos-unstable (base input only)'
+          commit-msg: 'flake.lock: weekly nixpkgs and microvm bump (base inputs)'
           pr-title: 'Weekly nixpkgs bump (base input, nixos-unstable)'
           pr-labels: |
             dependencies

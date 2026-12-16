@@ -117,7 +117,14 @@ func TestB3_ASparseMatchOverTwentyThousandRecordsIsBoundedByTheWindow(t *testing
 		}
 		batch = batch[:0]
 	}
-	for i := 0; i < 20000; i++ {
+	// 20,000 records on standard builds; 2,000 under -race so seeding doesn't
+	// monopolize shard 4 for >7 minutes (2,000 is still 10x the default limit
+	// and proves the time window bounds the read via rows == 3 below).
+	sparseCount := 20000
+	if raceDetectorEnabled {
+		sparseCount = 2000
+	}
+	for i := 0; i < sparseCount; i++ {
 		at := now.Add(-time.Duration(i%10) * time.Hour)
 		if i%2 == 1 {
 			at = now.Add(-30 * 24 * time.Hour).Add(-time.Duration(i%10) * time.Hour)
@@ -156,7 +163,7 @@ func TestB3_ASparseMatchOverTwentyThousandRecordsIsBoundedByTheWindow(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("(B3) sparse heard read over 20,000 other records (half outside the window): %v, %d rows", took, rows)
+	t.Logf("(B3) sparse heard read over %d other records (half outside the window): %v, %d rows", sparseCount, took, rows)
 	if len(recs) != 3 || rows != 3 {
 		t.Errorf("(B3) %d records, %d rows; want 3 and 3", len(recs), rows)
 	}
