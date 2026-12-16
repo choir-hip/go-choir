@@ -62,6 +62,8 @@ type VMManagerService struct {
 	BootEpoch      int64
 	// Secrets are the NAMES the site's ceiling gives the service (W2); never a value.
 	Secrets []string
+	// HTTPIngress is the optional S7 inbound HTTP serving port + host loopback port.
+	HTTPIngress *sc.ServiceHTTPIngress
 }
 
 // siteServiceState is what a service record keeps beyond a computer's: the
@@ -115,20 +117,86 @@ func serviceBootConfig(l sc.ServiceLaunch, placementEpoch, bootEpoch int64, secr
 		Service: &VMManagerService{
 			Name: l.Name, ImageID: l.ImageID, VCPU: l.VCPU, MemMiB: l.MemMiB, DiskGiB: l.DiskGiB, GuestPort: l.GuestPort,
 			Reach: l.Reach, LaunchDigest: l.Digest(), PlacementEpoch: placementEpoch, BootEpoch: bootEpoch, Secrets: secrets,
+			HTTPIngress: l.HTTPIngress.Clone(),
 		},
 	}
 }
 
 // ---- the preamble every service call shares --------------------------------
 
+// serviceHostProvider lets an adapter (such as homeHost) expose ServiceHost
+// only when its underlying VM manager implements the service launch path.
+type serviceHostProvider interface {
+	serviceHost() (ServiceHost, bool)
+}
+
+func serviceHostFor(host SiteHost) (ServiceHost, bool) {
+	if host == nil {
+		return nil, false
+	}
+	if p, ok := host.(serviceHostProvider); ok {
+		return p.serviceHost()
+	}
+	svch, ok := host.(ServiceHost)
+	return svch, ok
+}
+
+// SetServiceCeiling installs or replaces the ceiling file loader read on every
+// service request (used by home's HostController in station S5b).
+func (h *HostController) SetServiceCeiling(fn func() *sc.ServiceCeilingFile) {
+	if fn == nil {
+		h.svcCeiling.Store(nil)
+		return
+	}
+	h.svcCeiling.Store(&fn)
+}
+
 // serviceCeiling is the site's ceiling file as of THIS request (nil declares
 // nothing).
 func (h *HostController) serviceCeiling() *sc.ServiceCeilingFile {
+	if p := h.svcCeiling.Load(); p != nil && *p != nil {
+		return (*p)()
+	}
 	if h.cfg.ServiceCeiling == nil {
 		return nil
 	}
 	return h.cfg.ServiceCeiling()
 }
+
+// OwnedServiceVMIDs returns the explicit set of service VM ids owned by this
+// host controller (recorded in state, bound to a service principal, or pending
+// boot admission). Used by home's OwnershipRegistry.ReconcileVMProcesses skip
+// set (station S5b, F2/F3).
+func (h *HostController) OwnedServiceVMIDs() map[string]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]bool)
+	for vmID, rec := range h.st.VMs {
+		if rec == nil {
+			if HasServiceVMPrefix(vmID) {
+				out[vmID] = true
+			}
+			continue
+		}
+		if rec.Kind == sc.KindService || HasServiceVMPrefix(vmID) {
+			out[vmID] = true
+		}
+	}
+	for vmID, owner := range h.st.Bound {
+		if HasServiceVMPrefix(vmID) || sc.IsServiceID(owner) {
+			out[vmID] = true
+		}
+	}
+	for name := range h.svcPending {
+		out[sc.ServiceVMPrefix+name] = true
+	}
+	return out
+}
+
+// ReconcileServices runs the service re-adoption pass (reconcileServices)
+// directly. On a site, Reconcile calls it; on home (station S5b), main calls
+// it at start before serving so surviving home-placed service VMs are adopted.
+func (h *HostController) ReconcileServices() []string { return h.reconcileServices() }
 
 // serviceAdmit is checks (1), (2) and (4) for the three calls that carry no
 // launch, and the first of them for start: the fence, the role, the host, the
@@ -154,8 +222,8 @@ func (h *HostController) serviceAdmit(op, id string, epoch int64, bodyCheck func
 	if err = checkVMID(id, vmID); err != nil {
 		return
 	}
-	if h.cfg.Role != SiteRoleSite {
-		err = sc.Refuse(sc.CodeWrongKind, "a home host serves no service until S5b")
+	if h.cfg.Role != SiteRoleSite && h.cfg.Role != SiteRoleHome {
+		err = sc.Refuse(sc.CodeWrongKind, "this host role %q does not serve services", clipID(h.cfg.Role))
 		return
 	}
 	if validate != nil {
@@ -177,7 +245,7 @@ func (h *HostController) serviceAdmit(op, id string, epoch int64, bodyCheck func
 	// The host's seam last: a host without it answers wrong_kind only to a
 	// request that is otherwise well formed and current.
 	var ok bool
-	if svch, ok = h.host().(ServiceHost); !ok {
+	if svch, ok = serviceHostFor(h.host()); !ok {
 		err = sc.Refuse(sc.CodeWrongKind, "this host has no service launch path")
 	}
 	return
@@ -883,7 +951,7 @@ func (h *HostController) StatusService(name string, in SiteInstruction) (Service
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := ServiceStatus{Phase: sc.PhaseNone}
-	st.Site, st.Kind, st.ObeyedEpoch, st.StoppedAt = h.cfg.Label, sc.KindService, h.st.Epochs[id], h.st.StopFloor[id]
+	st.Site, st.Kind, st.ObeyedEpoch, st.StoppedAt = h.siteLabel(), sc.KindService, h.st.Epochs[id], h.st.StopFloor[id]
 	st.Unknown, st.Live = live == sc.LiveUnknown, live
 	if ceil != nil {
 		st.CeilingImage = ceil.Services[name].Image
@@ -911,8 +979,8 @@ func (h *HostController) StatusService(name string, in SiteInstruction) (Service
 // only thing that kills) arrives. A record whose process is gone is left as it
 // is: a crash for the supervisor.
 func (h *HostController) reconcileServices() []string {
-	if h.cfg.Role != SiteRoleSite {
-		return nil // a home-role controller acts on no service record (I0.7.9)
+	if h.cfg.Role != SiteRoleSite && h.cfg.Role != SiteRoleHome {
+		return nil
 	}
 	h.mu.Lock()
 	recs := map[string]siteVMRecord{}
@@ -936,7 +1004,7 @@ func (h *HostController) reconcileServices() []string {
 	}
 	sort.Strings(ids)
 	host := h.host()
-	svch, _ := host.(ServiceHost)
+	svch, _ := serviceHostFor(host)
 	for _, vmID := range ids {
 		rec := recs[vmID]
 		if rec.Service == nil || rec.Service.Launch.Name == "" ||
@@ -946,6 +1014,9 @@ func (h *HostController) reconcileServices() []string {
 		}
 		name := rec.Service.Launch.Name
 		if svch == nil {
+			if rec.Phase == sc.PhaseStopped {
+				continue
+			}
 			out = append(out, fmt.Sprintf("service %s has a record and this host has no service launch path: left alone, unproven", clipID(name)))
 			continue
 		}

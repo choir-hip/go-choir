@@ -146,8 +146,8 @@ func TestCatalogFromStoreSites(t *testing.T) {
 		return []placement.Site{{ID: "node-a", State: placement.SiteActive}, {ID: "node-b", State: placement.SiteDraining}, {ID: "node-h", State: placement.SiteActive}}, nil
 	}
 	r := ReadServiceCatalogWithSites(context.Background(), p, "node-h", sites)
-	if len(r.Entries) != 1 || r.Entries[0].Name != "probe" || len(r.Skipped) != 2 {
-		t.Fatalf("only an active site that is not home counts: %+v", r)
+	if len(r.Entries) != 2 || r.Entries[0].Name != "probe" || r.Entries[1].Name != "athome" || len(r.Skipped) != 1 || r.Skipped[0].Name != "far" {
+		t.Fatalf("every active site (including home, S5b) counts, draining is skipped: %+v", r)
 	}
 	failing := func(context.Context) ([]placement.Site, error) { return nil, errors.New("db down") }
 	// A store that cannot list sites, for a file that decoded: nothing loads, it is said.

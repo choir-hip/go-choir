@@ -126,7 +126,7 @@ func normalizeFakeSpec(spec []string) ([]string, bool) {
 		val string
 		set bool
 	}
-	var s, d, in, out, proto, dport, dports, sport, ctstate, uidOwner, comment, target, toDest, connAbove, connMask opt
+	var s, d, in, out, proto, dport, dports, sport, sports, ctstate, uidOwner, comment, target, toDest, connAbove, connMask opt
 	connSaddr := false
 	neg := false
 	for i := 0; i < len(spec); i++ {
@@ -161,6 +161,8 @@ func normalizeFakeSpec(spec []string) ([]string, bool) {
 			dst = &dports
 		case "--sport":
 			dst = &sport
+		case "--sports":
+			dst = &sports
 		case "--comment":
 			dst = &comment
 		case "--uid-owner":
@@ -207,8 +209,9 @@ func normalizeFakeSpec(spec []string) ([]string, bool) {
 	add(in, "-i")
 	add(out, "-o")
 	add(proto, "-p")
-	if dports.set {
+	if dports.set || sports.set {
 		outFields = append(outFields, "-m", "multiport")
+		add(sports, "--sports")
 		add(dports, "--dports")
 	}
 	if dport.set || sport.set {
@@ -570,6 +573,11 @@ func fakeMatches(fields []string, p fakePacket) bool {
 			ok = p.dport == val
 		case "--sport":
 			ok = p.sport == val
+		case "--sports":
+			ok = false
+			for _, port := range strings.Split(val, ",") {
+				ok = ok || p.sport == port
+			}
 		case "--dports":
 			ok = false
 			for _, port := range strings.Split(val, ",") {

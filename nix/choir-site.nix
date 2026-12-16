@@ -89,6 +89,57 @@ let
   reachOf = s:
     lib.optionalAttrs s.reach.dns { dns = true; }
     // lib.optionalAttrs (s.reach.publicTcp != [ ]) { public_tcp = lib.unique (lib.sort builtins.lessThan s.reach.publicTcp); };
+  httpIngressOf = s:
+    if s.httpIngress == null then null else {
+      guest_port = s.httpIngress.guestPort;
+      host_port = s.httpIngress.hostPort;
+    };
+  # Services on this host that also declare a public Caddy virtual host.
+  onThisSitePublicIngress = lib.filterAttrs (_: s: s.httpIngress != null && s.httpIngress.publicHost != null) onThisSite;
+  renderServiceWellKnown = path: body: ''
+    handle /.well-known/${path} {
+      header Content-Type application/json
+      header Access-Control-Allow-Origin *
+      respond `${body}` 200
+    }
+  '';
+  renderServiceDenyPath = path: ''
+    handle ${path} {
+      respond "forbidden" 403
+    }
+  '';
+  renderServiceCaddyExtra = s:
+    let
+      ing = s.httpIngress;
+      wkKeys = lib.sort builtins.lessThan (builtins.attrNames ing.wellKnown);
+      wkBlocks = lib.concatMapStrings (k: renderServiceWellKnown k ing.wellKnown.${k}) wkKeys;
+      denyBlocks = lib.concatMapStrings renderServiceDenyPath ing.denyPaths;
+      extra = lib.optionalString (ing.extraConfig != "") (ing.extraConfig + "\n");
+    in ''
+      ${wkBlocks}${denyBlocks}${extra}handle {
+        reverse_proxy 127.0.0.1:${toString ing.hostPort}
+      }
+    '';
+  serviceIngressVhosts = lib.listToAttrs (lib.mapAttrsToList (_: s: {
+    name = s.httpIngress.publicHost;
+    value = {
+      logFormat = ''
+        output stderr
+        format json
+      '';
+      extraConfig = renderServiceCaddyExtra s;
+    };
+  }) onThisSitePublicIngress);
+  serviceIngressEdgeHosts = lib.listToAttrs (lib.mapAttrsToList (name: s: {
+    name = s.httpIngress.publicHost;
+    value = {
+      service = name;
+      upstream = "127.0.0.1:${toString s.httpIngress.hostPort}";
+      denyPaths = s.httpIngress.denyPaths;
+      wellKnown = s.httpIngress.wellKnown;
+      extraConfig = renderServiceCaddyExtra s;
+    };
+  }) onThisSitePublicIngress);
   # The site's own ceiling file (VMCTL_SERVICE_CEILING, default
   # /etc/choir/service-ceiling.json; internal/servicecontract.ServiceCeilingFile),
   # rendered from the option set home's catalog is rendered from.
@@ -109,7 +160,8 @@ let
     # Omitted when empty: the file of a site that declares only the probe is
     # byte for byte what it was before revision 7.
     // lib.optionalAttrs (reachOf s != { }) { reach = reachOf s; }
-    // lib.optionalAttrs (s.secrets != [ ]) { secrets = lib.unique (lib.sort builtins.lessThan s.secrets); }) onThisSite;
+    // lib.optionalAttrs (s.secrets != [ ]) { secrets = lib.unique (lib.sort builtins.lessThan s.secrets); }
+    // lib.optionalAttrs (httpIngressOf s != null) { http_ingress = httpIngressOf s; }) onThisSite;
   };
   # Home's catalog (internal/servicecontract.CatalogFile): every field is
   # required in every row.
@@ -126,7 +178,7 @@ let
       persistence = "cache";
       reach = reachOf s;
       desired = "running";
-    }) declared;
+    } // lib.optionalAttrs (httpIngressOf s != null) { http_ingress = httpIngressOf s; }) declared;
   };
   serviceReleaseRetention = pkgs.writeShellScript "go-choir-service-release-retention"
     ''
@@ -269,8 +321,56 @@ in
               home's catalog, and never a value.
             '';
           };
+          httpIngress = lib.mkOption {
+            default = null;
+            description = ''
+              Optional inbound HTTP ingress for this service VM (station S7).
+              Distinct from guestPort (the health responder): the host opens its
+              per-tap firewall only to guestPort (TCP), binds a stable loopback
+              listener at 127.0.0.1:<hostPort>, and optionally emits a Caddy
+              virtual host for publicHost reverse-proxying to 127.0.0.1:<hostPort>.
+            '';
+            type = lib.types.nullOr (lib.types.submodule {
+              options = {
+                guestPort = lib.mkOption {
+                  type = lib.types.ints.between 1024 65535;
+                  description = "TCP port inside the service VM serving HTTP traffic (must differ from the service's health guestPort).";
+                };
+                hostPort = lib.mkOption {
+                  type = lib.types.ints.between 1024 65535;
+                  description = "Loopback TCP port on the host (127.0.0.1:<hostPort>) forwarded to <guestIP>:<guestPort>. Unique per site.";
+                };
+                publicHost = lib.mkOption {
+                  type = lib.types.nullOr (lib.types.strMatching "[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+");
+                  default = null;
+                  description = "Optional public hostname for which Caddy reverse-proxies to 127.0.0.1:<hostPort> on whichever host runs this service.";
+                };
+                denyPaths = lib.mkOption {
+                  type = lib.types.listOf (lib.types.strMatching "/[^ \t\n\r{}\"]*");
+                  default = [ ];
+                  description = "Optional path patterns (e.g. /_synapse/admin/*) answered 403 before reverse_proxy on publicHost.";
+                };
+                wellKnown = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.str;
+                  default = { };
+                  description = "Optional /.well-known/<key> static JSON responses (e.g. matrix/server, matrix/client) served directly by Caddy on publicHost with CORS.";
+                };
+                extraConfig = lib.mkOption {
+                  type = lib.types.lines;
+                  default = "";
+                  description = "Optional additional Caddy directives placed before the default reverse_proxy handle on publicHost.";
+                };
+              };
+            });
+          };
         };
       });
+    };
+    serviceIngressHosts = lib.mkOption {
+      type = lib.types.attrs;
+      readOnly = true;
+      default = serviceIngressEdgeHosts;
+      description = "Read-only map of publicHost -> ingress metadata for services running on this host that declare httpIngress.publicHost.";
     };
     serviceBudget = {
       memMiB = lib.mkOption { type = lib.types.ints.positive; default = 4096; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
@@ -693,6 +793,7 @@ in
       # and nothing set it, so a catalog on disk was never read. A site reads
       # its ceiling from a default path at every request and needs no variable.
       ++ lib.optional cfg.isHome "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
+      ++ [ "VMCTL_SERVICE_CEILING=/etc/choir/service-ceiling.json" ]
       ++ lib.optional (cfg.siteId != null) "VMCTL_SITE_ID=${cfg.siteId}"
       # What follows from the hardware (nix/choir-site-profile.nix): the write
       # bound on a spinning disk, and on a site the admission floors (home
@@ -918,6 +1019,9 @@ in
 
     (lib.mkIf (cfg.siteId != null) {
       environment.etc."choir/site-id".text = cfg.siteId + "\n";
+    })
+
+    (lib.mkIf (!cfg.isHome && cfg.siteId != null) {
       # The site's signing key (design section 5 and station N2: the relay
       # adds the site's signature). Ed25519, PEM, generated once at first
       # boot like Node B's owner-act key; the public half is derived beside
@@ -956,9 +1060,6 @@ in
         assertion = builtins.match "[a-z][a-z0-9-]{1,30}" name != null;
         message = "choirSite.services.${name}: a service name is 2 to 31 characters of a-z, 0-9 and hyphen, starting with a letter (internal/servicecontract ServiceNameRE).";
       }) declared ++ lib.mapAttrsToList (name: s: {
-        assertion = !(cfg.isHome && cfg.siteId != null && s.site == cfg.siteId);
-        message = "choirSite.services.${name}: this host is home and its own site id is ${toString cfg.siteId}, so it would only be in the catalog, never run (no ceiling file, no image, no retention): a service on a home host arrives with a later station (S5b); name another site.";
-      }) declared ++ lib.mapAttrsToList (name: s: {
         # The names the sites table holds (nix/home.nix and choirHost.name use the same two). A
         # typo here renders a catalog row no site's ceiling will ever name. Whether the real
         # Node A calls itself node-a is checked on the host: scripts/proofs/service-vm.sh
@@ -971,18 +1072,51 @@ in
       }) declared ++ lib.mapAttrsToList (name: _: {
         assertion = serviceImages ? ${name};
         message = "choirSite.services.${name}: there is no nix/services/${name}.nix, so there is no image to run.";
-      }) declared;
+      }) declared ++ lib.mapAttrsToList (name: s: {
+        assertion = s.httpIngress == null || s.httpIngress.guestPort != s.guestPort;
+        message = "choirSite.services.${name}: httpIngress.guestPort (${toString (if s.httpIngress == null then 0 else s.httpIngress.guestPort)}) must differ from health guestPort (${toString s.guestPort}).";
+      }) declared ++ lib.mapAttrsToList (name: s: {
+        assertion = s.httpIngress == null || s.httpIngress.publicHost == null || !(lib.elem s.httpIngress.publicHost [ "choir.news" "choir-ip.com" ]);
+        message = "choirSite.services.${name}: httpIngress.publicHost must not collide with home's reserved hosts (choir.news, choir-ip.com).";
+      }) declared ++ lib.concatLists (lib.mapAttrsToList (name: s:
+        if s.httpIngress == null then [ ] else
+        lib.mapAttrsToList (k: v: {
+          assertion = builtins.match "[A-Za-z0-9/_.-]+" k != null && !(lib.hasPrefix "/" k) && !(lib.hasInfix ".." k) && !(lib.hasInfix "`" v);
+          message = "choirSite.services.${name}: httpIngress.wellKnown.${k} has an invalid path key or contains a backtick in its body.";
+        }) s.httpIngress.wellKnown
+      ) declared) ++ (
+        let
+          withIngress = lib.mapAttrsToList (name: s: { inherit name; site = s.site; hostPort = s.httpIngress.hostPort; publicHost = s.httpIngress.publicHost; })
+            (lib.filterAttrs (_: s: s.httpIngress != null) declared);
+          sites = lib.unique (map (x: x.site) withIngress);
+        in lib.concatMap (site:
+          let
+            onS = lib.filter (x: x.site == site) withIngress;
+            ports = map (x: x.hostPort) onS;
+            pubHosts = map (x: x.publicHost) (lib.filter (x: x.publicHost != null) onS);
+          in [
+            {
+              assertion = lib.length ports == lib.length (lib.unique ports);
+              message = "choirSite.services on site ${site}: httpIngress.hostPort values must be unique per site.";
+            }
+            {
+              assertion = lib.length pubHosts == lib.length (lib.unique pubHosts);
+              message = "choirSite.services on site ${site}: httpIngress.publicHost values must be unique per site.";
+            }
+          ]
+        ) sites
+      );
     })
 
-    # Home renders the catalog; it runs no service itself in slice 1.
+    # Home renders the catalog of all declared services across the fleet.
     (lib.mkIf cfg.isHome {
       environment.etc."choir/service-catalog.json".text = catalogFile + "\n";
     })
 
-    # A site renders its own ceiling file (always, empty when it declares
-    # none: a missing file means no service may start), materializes the
-    # images it runs and prunes the directory.
-    (lib.mkIf (!cfg.isHome) {
+    # Every host (home and site alike, station S5b) renders its own ceiling file
+    # (empty when it declares none: a missing file means no service may start),
+    # materializes the images placed on it, and prunes the service-releases directory.
+    {
       environment.etc."choir/service-ceiling.json".text = ceilingFile + "\n";
 
       # Before vmctl restarts into the new ceiling, and like the computer
@@ -1018,6 +1152,14 @@ in
           Persistent = true;
         };
       };
+    }
+
+    # Services running on this host with a declared httpIngress.publicHost get a
+    # Caddy virtual host reverse-proxying to 127.0.0.1:<hostPort>. When home uses
+    # an external edge, choir-host.nix / choirHome.edgeUpstreams owns the vhosts.
+    (lib.mkIf (onThisSitePublicIngress != { } && (!cfg.isHome || (config.choirHome.edge or "caddy") == "caddy")) {
+      services.caddy.enable = lib.mkDefault true;
+      services.caddy.virtualHosts = serviceIngressVhosts;
     })
   ];
 }

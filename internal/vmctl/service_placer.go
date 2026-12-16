@@ -33,8 +33,8 @@ type ServicePlacer struct {
 	Store ServiceStore
 	// Logf logs a line; nil discards.
 	Logf func(format string, args ...any)
-	// HomeID is home's own site id: an entry naming it is refused (a home
-	// serves no service until S5b), not placed to sit inert.
+	// HomeID is home's own site id (station S5b: home-placed services are
+	// placed and supervised transparently alongside remote sites).
 	HomeID string
 
 	// Under mu: the last line logged per key (a pass that finds nothing new logs
@@ -154,12 +154,6 @@ func (p *ServicePlacer) Apply(ctx context.Context, r ServiceCatalogReading) Plac
 		wanted[e.Name] = true
 	}
 	for _, e := range r.Entries {
-		if p.HomeID != "" && e.Site == p.HomeID {
-			err := sc.Refuse(sc.CodeInvalidLaunch, "service %s names the home site %s, which serves no service until S5b", e.Name, e.Site)
-			rep.Refused = append(rep.Refused, PlacerRefusal{Name: e.Name, Err: err})
-			p.note("refused:"+e.Name, "vmctl: service placer: %v", err)
-			continue
-		}
 		row, created, err := p.Store.EnsureService(ctx, e.Name, e.Site)
 		if err != nil {
 			rep.Refused = append(rep.Refused, PlacerRefusal{Name: e.Name, Err: err})

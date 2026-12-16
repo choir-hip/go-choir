@@ -61,6 +61,11 @@ in
       default = null;
       description = "An executable run for GET /reach?<query> on the health port; absent, /reach is 404. Only the probe service sets it.";
     };
+    httpPort = lib.mkOption {
+      type = lib.types.nullOr (lib.types.ints.between 1024 65535);
+      default = null;
+      description = "Optional TCP port the workload listens on for inbound HTTP ingress (station S7). Must differ from the launch's health guest_port.";
+    };
   };
 
   config = {
@@ -181,6 +186,12 @@ EOF
         case "$port" in
           "" | *[!0-9]*) echo "choir-service-health: no guest_port on the kernel command line" >&2; exit 1 ;;
         esac
+        ${lib.optionalString (cfg.httpPort != null) ''
+        if [ "$port" = "${toString cfg.httpPort}" ]; then
+          echo "choir-service-health: guest_port ($port) collides with choirService.httpPort (${toString cfg.httpPort})" >&2
+          exit 1
+        fi
+        ''}
         exec socat TCP-LISTEN:"$port",reuseaddr,fork,max-children=8 EXEC:"${handlerCommand}"
       '';
     };
@@ -210,10 +221,12 @@ EOF
 
     # What this image is, for a person on a console; the manager reads
     # service.json beside the image, not this.
-    environment.etc."choir-service-image".text = builtins.toJSON {
+    environment.etc."choir-service-image".text = builtins.toJSON ({
       schema = 1;
       name = cfg.name;
       workload_unit = cfg.workloadUnit;
-    };
+    } // lib.optionalAttrs (cfg.httpPort != null) {
+      http_port = cfg.httpPort;
+    });
   };
 }

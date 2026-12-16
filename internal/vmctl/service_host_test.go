@@ -471,19 +471,21 @@ func TestEveryFailurePathReleasesTheReservation(t *testing.T) {
 	}
 }
 
-// O8: the home role and a computer's id.
+// O8 (updated for S5b): a home-role controller serves services cleanly; a
+// controller with no role set and computer IDs are still wrong_kind.
 func TestHomeRoleAndComputerIDsAreWrongKind(t *testing.T) {
 	rig := newRealServiceRig(t, func(c *FakeServiceSite) { c.Home = true })
 	h := rig.ctl.hc
-	if sc.CodeOf(h.StartService(svcSpec(1), svcInstr("probe", 1))) != sc.CodeWrongKind ||
-		sc.CodeOf(h.StopService("probe", svcInstr("probe", 1))) != sc.CodeWrongKind ||
-		sc.CodeOf(h.RestartService("probe", 1, svcInstr("probe", 1))) != sc.CodeWrongKind {
-		t.Fatal("a home-role controller served a service call")
+	if err := h.StartService(svcSpec(1), svcInstr("probe", 1)); err != nil {
+		t.Fatalf("a home-role controller must start a service (S5b): %v", err)
 	}
-	if _, err := h.StatusService("probe", svcInstr("probe", 1)); sc.CodeOf(err) != sc.CodeWrongKind {
-		t.Fatalf("home status: %v", err)
+	if st, err := h.StatusService("probe", svcInstr("probe", 1)); err != nil || !st.Running {
+		t.Fatalf("home status: %+v %v", st, err)
 	}
-	// A controller with no role set (home's own host) is the home role.
+	if err := h.StopService("probe", svcInstr("probe", 1)); err != nil {
+		t.Fatalf("home stop: %v", err)
+	}
+	// A controller with no role set refuses service calls.
 	hc, _ := newHostController(HostConfig{Label: "home", StateDir: t.TempDir(), StateFile: func() string { return "" }, Host: func() SiteHost { return newSvcFakeHost() }})
 	if sc.CodeOf(hc.StartService(svcSpec(1), svcInstr("probe", 1))) != sc.CodeWrongKind {
 		t.Fatal("a controller with no role started a service")
@@ -668,9 +670,9 @@ func TestRestartWritesStoppedOnlyAfterTheProof(t *testing.T) {
 	}
 }
 
-// N1, N2: Reconcile on a home-role controller acts on no service record; a
-// service-prefixed record with no kind (or another) is left alone, never handed
-// to the computer path.
+// N1, N2 (updated for S5b): Reconcile on a home-role controller re-adopts a
+// consistent running service record cleanly (never reaps); a service-prefixed
+// record with no kind (or another) is left alone, never handed to the computer path.
 func TestReconcileRoleAndTheKindlessServiceRecord(t *testing.T) {
 	write := func(dir, state string, vms map[string]*siteVMRecord) {
 		raw, _ := json.Marshal(siteState{Epochs: map[string]int64{}, StopFloor: map[string]int64{}, Bound: map[string]string{}, VMs: vms})
@@ -680,13 +682,28 @@ func TestReconcileRoleAndTheKindlessServiceRecord(t *testing.T) {
 	}
 	good := &siteVMRecord{ComputerID: "service:probe", VMID: "service-probe", Kind: sc.KindService, PlacementEpoch: 1, BootEpoch: 1, Phase: sc.PhaseRunning, HostURL: "http://10.0.0.9:8085",
 		Service: &siteServiceState{Launch: svcSpec(1).Launch, Digest: svcSpec(1).Launch.Digest(), StartedAt: 1}}
+	// Home role re-adopts a consistent running service record and never reaps it.
+	{
+		rig := newRealServiceRig(t, func(c *FakeServiceSite) { c.Home = true })
+		write(rig.dir, rig.state, map[string]*siteVMRecord{"service-probe": good})
+		host := newSvcFakeHost()
+		host.alive["probe"] = true
+		host.orphans["service-probe"] = true
+		rig.build(host)
+		rig.ctl.Reconcile()
+		if len(host.reaped) != 0 {
+			t.Errorf("home role: reaped %v", host.reaped)
+		}
+		if evs := host.eventsCopy(); len(evs) != 1 || evs[0] != "reattach" {
+			t.Errorf("home role: expected re-adoption of service-probe, got events=%v reattach=%v", evs, host.reattach)
+		}
+	}
 	for name, recs := range map[string]map[string]*siteVMRecord{
-		"home role":     {"service-probe": good},
 		"kindless":      {"service-probe": {ComputerID: "service:probe", VMID: "service-probe", PlacementEpoch: 1, BootEpoch: 1, Phase: sc.PhaseRunning, HostURL: "http://10.0.0.9:8085"}},
 		"computer kind": {"service-probe": {ComputerID: "c1", VMID: "service-probe", Kind: "computer", PlacementEpoch: 1, BootEpoch: 1, Phase: sc.PhaseRunning, HostURL: "http://10.0.0.9:8085"}},
 		"unknown kind":  {"service-probe": {ComputerID: "service:probe", VMID: "service-probe", Kind: "robot", PlacementEpoch: 1, BootEpoch: 1, Phase: sc.PhaseRunning, HostURL: "http://10.0.0.9:8085"}},
 	} {
-		rig := newRealServiceRig(t, func(c *FakeServiceSite) { c.Home = name == "home role" })
+		rig := newRealServiceRig(t, nil)
 		write(rig.dir, rig.state, recs)
 		host := newSvcFakeHost()
 		host.alive["probe"] = true

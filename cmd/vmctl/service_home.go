@@ -12,11 +12,13 @@ import (
 )
 
 // setUpServiceHome reads the service catalog named by VMCTL_SERVICE_CATALOG
-// once and logs what it found (build plan S5a1). An unset variable or an absent
-// file is an empty catalog; a file that cannot be used is logged loudly and
-// yields no service action. Nothing here can stop vmctl or a computer: the
-// reading is a value. startServiceSupervisor (S5a2) acts on it.
-func setUpServiceHome(store *placement.Store, siteID string) *vmctl.ServiceHome {
+// once and logs what it found (build plan S5a1, S5b). An unset variable or an
+// absent file is an empty catalog; a file that cannot be used is logged loudly
+// and yields no service action. Nothing here can stop vmctl or a computer: the
+// reading is a value. When local is non-nil, services placed on siteID (home's
+// own host) are supervised directly through local. startServiceSupervisor
+// (S5a2/S5b) acts on it.
+func setUpServiceHome(store *placement.Store, siteID string, local vmctl.ServiceEndpoint) *vmctl.ServiceHome {
 	var signer *vmctl.InstructionSigner
 	if keyPath := instructionKeyPath(os.Getenv); keyPath != "" {
 		// A key that does not load is already reported by the cold move's own start.
@@ -26,7 +28,7 @@ func setUpServiceHome(store *placement.Store, siteID string) *vmctl.ServiceHome 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return vmctl.NewServiceHome(ctx, os.Getenv("VMCTL_SERVICE_CATALOG"), store.Sites, store, siteID, signer, log.Printf)
+	return vmctl.NewServiceHomeWithLocal(ctx, os.Getenv("VMCTL_SERVICE_CATALOG"), store.Sites, store, siteID, local, signer, log.Printf)
 }
 
 // startServiceSupervisor ticks the service supervisor every

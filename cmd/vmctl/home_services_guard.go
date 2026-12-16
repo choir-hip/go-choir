@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -69,12 +70,8 @@ func RefuseHomeWithServices(stateDir string, prover HostProver, siteStatePaths .
 	case !scan.Scanned():
 		return errors.New("a home vmctl has no completed process scan to show that no service VM runs")
 	}
-	for _, id := range scan.IDs() {
-		if vmctl.HasServiceVMPrefix(id) {
-			return fmt.Errorf("a home vmctl does not start while a service VM runs on this host: %q is a live Firecracker or jailer process; stop the service (a signed stop) and wait until it is down", clip(id))
-		}
-	}
 	names := map[string]bool{}
+	activeHome := map[string]bool{}
 	if stateDir != "" {
 		entries, err := os.ReadDir(stateDir)
 		switch {
@@ -106,17 +103,52 @@ func RefuseHomeWithServices(stateDir string, prover HostProver, siteStatePaths .
 		case err != nil:
 			return fmt.Errorf("a home vmctl cannot read its host state file to prove no service VM is recorded: %w", err)
 		default:
-			traced, err := vmctl.ServiceTraces(raw)
-			if err != nil {
-				return fmt.Errorf("a home vmctl does not start while its host state file holds a service in a state that is not proven stopped: %w; stop the service (a signed stop) and wait until its record says stopped", err)
-			}
-			for _, n := range traced {
-				names[n] = true
+			// Station S5b: home's own state file (host-ops-state.json) may hold
+			// consistent running/starting records for home-placed services that
+			// ReconcileServices will re-adopt. A site's state file
+			// (.site-instructions.json) is NOT read by home's HostController, so
+			// services recorded there must still be stopped and proven down.
+			if filepath.Base(siteStatePath) == "host-ops-state.json" {
+				active, stopped, err := vmctl.HomeServiceTraces(raw)
+				if err != nil {
+					return fmt.Errorf("a home vmctl does not start while its host state file holds a service in an inconsistent state: %w", err)
+				}
+				for _, n := range active {
+					activeHome[n] = true
+					names[n] = true
+				}
+				for _, n := range stopped {
+					names[n] = true
+				}
+			} else {
+				traced, err := vmctl.ServiceTraces(raw)
+				if err != nil {
+					return fmt.Errorf("a home vmctl does not start while its host state file holds a service in a state that is not proven stopped: %w; stop the service (a signed stop) and wait until its record says stopped", err)
+				}
+				for _, n := range traced {
+					names[n] = true
+				}
 			}
 		}
 	}
+	for _, id := range scan.IDs() {
+		if !vmctl.HasServiceVMPrefix(id) {
+			continue
+		}
+		name := strings.TrimPrefix(id, sc.ServiceVMPrefix)
+		wantID, nerr := sc.ServiceVMID(name)
+		if nerr == nil && wantID == id && activeHome[name] {
+			// Consistent home-owned active service record: ReconcileServices
+			// will re-adopt it and the reaper skip set protects it.
+			continue
+		}
+		return fmt.Errorf("a home vmctl does not start while an unowned or stopped service VM runs on this host: %q is a live Firecracker or jailer process; stop the service (a signed stop) and wait until it is down", clip(id))
+	}
 	sorted := make([]string, 0, len(names))
 	for n := range names {
+		if activeHome[n] {
+			continue
+		}
 		sorted = append(sorted, n)
 	}
 	sort.Strings(sorted)

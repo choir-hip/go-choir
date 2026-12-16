@@ -12,10 +12,15 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/vmmanager"
 )
 
-// The service half of the site's host seam (build plan S2b): vmctl.ServiceHost
-// over the manager's service launch path (S3a).
+// The service half of the host seam (build plan S2b, S5b): vmctl.ServiceHost
+// over the manager's service launch path (S3a). Implemented on vmManagerAdapter
+// so both a site (siteHost embeds *vmManagerAdapter) and home (homeHost reads
+// r.vmManager) share the exact same service launch path.
 
-var _ vmctl.ServiceHost = siteHost{}
+var (
+	_ vmctl.ServiceHost = (*vmManagerAdapter)(nil)
+	_ vmctl.ServiceHost = siteHost{}
+)
 
 // toManagerServiceConfig maps a service launch to the manager's config: the VM
 // id and Service, no computer field.
@@ -26,24 +31,29 @@ func toManagerServiceConfig(cfg vmctl.VMManagerConfig) vmmanager.VMConfig {
 		Service: &vmmanager.ServiceConfig{
 			Name: s.Name, ImageID: s.ImageID, VCPU: s.VCPU, MemMiB: s.MemMiB, DiskGiB: s.DiskGiB, GuestPort: s.GuestPort,
 			Reach: s.Reach, LaunchDigest: s.LaunchDigest, PlacementEpoch: s.PlacementEpoch, BootEpoch: s.BootEpoch, Secrets: s.Secrets,
+			HTTPIngress: s.HTTPIngress.Clone(),
 		},
 	}
 }
 
-func (h siteHost) CheckServiceRelease(cfg vmctl.VMManagerConfig) error {
-	return h.mgr.CheckServiceRelease(toManagerServiceConfig(cfg))
+func (a *vmManagerAdapter) CheckServiceRelease(cfg vmctl.VMManagerConfig) error {
+	return a.mgr.CheckServiceRelease(toManagerServiceConfig(cfg))
 }
 
-func (h siteHost) ServiceJailerReady(vmID string) error { return h.mgr.ServiceJailerReady(vmID) }
-
-func (h siteHost) CreateServiceDataImage(cfg vmctl.VMManagerConfig) error {
-	return h.mgr.CreateServiceDataImage(toManagerServiceConfig(cfg))
+func (a *vmManagerAdapter) ServiceJailerReady(vmID string) error {
+	return a.mgr.ServiceJailerReady(vmID)
 }
 
-func (h siteHost) RemoveServiceSecretsDisk(vmID string) { h.mgr.RemoveServiceSecretsDisk(vmID) }
+func (a *vmManagerAdapter) CreateServiceDataImage(cfg vmctl.VMManagerConfig) error {
+	return a.mgr.CreateServiceDataImage(toManagerServiceConfig(cfg))
+}
 
-func (h siteHost) ServiceProvenDown(name string) (bool, error) {
-	return h.mgr.ServiceProvenDown(name)
+func (a *vmManagerAdapter) RemoveServiceSecretsDisk(vmID string) {
+	a.mgr.RemoveServiceSecretsDisk(vmID)
+}
+
+func (a *vmManagerAdapter) ServiceProvenDown(name string) (bool, error) {
+	return a.mgr.ServiceProvenDown(name)
 }
 
 // serviceCeilingLoader reads the site's own ceiling file at EVERY call

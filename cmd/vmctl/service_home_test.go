@@ -51,7 +51,7 @@ func TestServiceSupervisorWithNoCatalogDoesNothing(t *testing.T) {
 	t.Setenv("VMCTL_SERVICE_CATALOG", "")
 	s := serviceHomeStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done, _ := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
+	done, _ := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b", nil), s, "node-b")
 	select {
 	case <-done:
 		t.Fatal("the loop ended by itself")
@@ -75,7 +75,7 @@ func TestServiceSupervisorPlacesTheCatalogOnceAndSurvivesAnUnreachableSite(t *te
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
 	s := serviceHomeStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done, _ := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
+	done, _ := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b", nil), s, "node-b")
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		rows, _ := s.ListServices(context.Background(), false)
@@ -103,7 +103,7 @@ func TestServiceOperatorRoutesAreOnHomeAndNotOnASite(t *testing.T) {
 	defer hostauth.SetForTesting(hostauth.ModeEnforce, "tok-0123456789abcdef0123456789abcdef")()
 	s := serviceHomeStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done, op := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b"), s, "node-b")
+	done, op := startServiceSupervisor(ctx, setUpServiceHome(s, "node-b", nil), s, "node-b")
 	defer stopsWithin(t, cancel, done)
 	call := func(srv *server.Server, method, path, body string) int {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

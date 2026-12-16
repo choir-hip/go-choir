@@ -142,6 +142,7 @@ type HostController struct {
 	// name, and the launches admitted but not yet recorded (under mu).
 	svcLocks   serviceLocks
 	svcPending map[string]sc.ServiceLaunch
+	svcCeiling atomic.Pointer[func() *sc.ServiceCeilingFile]
 	nilLogged  map[string]bool // ids whose null record was logged (under mu)
 }
 

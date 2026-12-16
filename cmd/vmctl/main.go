@@ -362,15 +362,24 @@ func main() {
 		hc := installHostGuard(registry)
 		if hc != nil {
 			hc.SetLabel(siteID) // the database's home: InitPlacements refused any other
+			hc.SetServiceCeiling(serviceCeilingLoader(os.Getenv))
+			for _, line := range hc.ReconcileServices() {
+				log.Printf("vmctl: home service reconcile: %s", line)
+			}
 		}
 		if role == vmctl.SiteRoleHome {
 			setUpColdMove(handler, registry, placementStore, siteID, hc)
-			// Reads and logs the catalog; the service supervisor (S5a2) places
-			// it and ticks. It stops with vmctl, and vmctl waits for it before
-			// the deferred database close (deferred after that close, so it runs first).
+			// Reads and logs the catalog; the service supervisor (S5a2, S5b)
+			// places it and ticks (both remote sites and home-local services).
+			// It stops with vmctl, and vmctl waits for it before the deferred
+			// database close (deferred after that close, so it runs first).
 			supCtx, stopSup := context.WithCancel(context.Background())
 			var supDone <-chan struct{}
-			supDone, serviceOp = startServiceSupervisor(supCtx, setUpServiceHome(placementStore, siteID), placementStore, siteID)
+			var localSvc vmctl.ServiceEndpoint
+			if hc != nil {
+				localSvc = &vmctl.LocalServiceEndpoint{Site: siteID, HC: hc}
+			}
+			supDone, serviceOp = startServiceSupervisor(supCtx, setUpServiceHome(placementStore, siteID, localSvc), placementStore, siteID)
 			defer func() {
 				stopSup()
 				select {

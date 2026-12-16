@@ -326,8 +326,9 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 		{Name: "an invalid launch is refused", Steps: []CaseStep{start(caseLaunch("probe", caseImageProbe, 0, 256, 1), 1, 1, sc.CodeInvalidLaunch)}},
 		{Name: "the jailer must be ready", Tweak: func(c *FakeServiceSite) { c.JailerMissing = true }, Steps: []CaseStep{
 			start(p, 1, 1, sc.CodeJailerRequired)}},
-		{Name: "a home host serves no service yet", Tweak: func(c *FakeServiceSite) { c.Home = true }, Steps: []CaseStep{
-			start(p, 1, 1, sc.CodeWrongKind)}},
+		{Name: "a home host serves services cleanly (S5b)", Tweak: func(c *FakeServiceSite) { c.Home = true }, Steps: []CaseStep{
+			withAfter(start(p, 1, 1, ""), &CaseStatus{Name: "probe", Running: true, BootEpoch: 1, ObeyedEpoch: 1, RunningImage: caseImageProbe, StatusEpoch: 1}),
+			{Do: "stop", Epoch: 1}}},
 		{Name: "a computer id is wrong_kind on every service call", Steps: []CaseStep{
 			{Do: "stop", ID: "computer-1", Epoch: 1, WantCode: sc.CodeWrongKind},
 			{Do: "restart", ID: "computer-1", Epoch: 1, Boot: 1, WantCode: sc.CodeWrongKind},
@@ -383,9 +384,6 @@ func ServiceEndpointCases() []ServiceEndpointCase {
 		{Name: "an epoch below 1 is invalid on every call", Steps: []CaseStep{
 			start(p, 0, 1, sc.CodeInvalidLaunch), {Do: "stop", Epoch: 0, WantCode: sc.CodeInvalidLaunch},
 			{Do: "restart", Epoch: 0, Boot: 1, WantCode: sc.CodeInvalidLaunch}, {Do: "status", Epoch: 0, WantCode: sc.CodeInvalidLaunch}}},
-		{Name: "a home host refuses all four calls", Tweak: func(c *FakeServiceSite) { c.Home = true }, Steps: []CaseStep{
-			start(p, 1, 1, sc.CodeWrongKind), {Do: "stop", Epoch: 1, WantCode: sc.CodeWrongKind},
-			{Do: "restart", Epoch: 1, Boot: 1, WantCode: sc.CodeWrongKind}, {Do: "status", Epoch: 1, WantCode: sc.CodeWrongKind}}},
 		{Name: "the body must name the service the instruction names", Steps: []CaseStep{
 			{Do: "start_as", ID: "service:second", Launch: p, Epoch: 1, Boot: 1, WantCode: sc.CodePrincipalVMMismatch},
 			{Do: "start_as", ID: "computer-1", Launch: p, Epoch: 1, Boot: 1, WantCode: sc.CodeWrongKind},

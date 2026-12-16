@@ -610,6 +610,11 @@ type OwnershipRegistry struct {
 	// manager does not track
 	// (host_capacity.go).
 	unmanagedSince map[string]time.Time
+	// serviceVMSkip returns the set of VM ids currently owned by home's
+	// service controller (station S5b, F2/F3). ReconcileVMProcesses skips
+	// membership in this set so live service VMs are never reaped or
+	// re-scored as computers, while unowned processes are still reaped.
+	serviceVMSkip func() map[string]bool
 	// lastProcessReconcile is the latest reconcile pass, for health.
 	lastProcessReconcile VMProcessReconcileResult
 	// networkDeadSince records when a live guest first refused a connection

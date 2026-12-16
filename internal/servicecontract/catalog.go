@@ -3,6 +3,7 @@ package servicecontract
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 )
 
 // Persistence values (I0.12). Only "cache" loads in slice 1.
@@ -27,21 +28,22 @@ type CatalogFile struct {
 // (VMCTL_SERVICE_CATALOG). Every field is required: a row that lacks any key
 // (reach included) is skipped as invalid_launch.
 type CatalogEntry struct {
-	Name        string       `json:"name"`
-	Image       string       `json:"image"` // the 32-character release id
-	Site        string       `json:"site"`  // an active site in `sites`
-	VCPU        int          `json:"vcpu"`
-	MemMiB      int          `json:"mem_mib"`
-	DiskGiB     int          `json:"disk_gib"`
-	GuestPort   int          `json:"guest_port"`
-	Persistence string       `json:"persistence"` // "cache"; "kept" is refused (no mover)
-	Reach       ServiceReach `json:"reach"`       // slice 1: zero
-	Desired     string       `json:"desired"`     // slice 1: "running" only ("stopped" is stopped_not_supported)
+	Name        string              `json:"name"`
+	Image       string              `json:"image"` // the 32-character release id
+	Site        string              `json:"site"`  // an active site in `sites`
+	VCPU        int                 `json:"vcpu"`
+	MemMiB      int                 `json:"mem_mib"`
+	DiskGiB     int                 `json:"disk_gib"`
+	GuestPort   int                 `json:"guest_port"`
+	Persistence string              `json:"persistence"`            // "cache"; "kept" is refused (no mover)
+	Reach       ServiceReach        `json:"reach"`                  // revision 7
+	HTTPIngress *ServiceHTTPIngress `json:"http_ingress,omitempty"` // optional S7 inbound HTTP serving port
+	Desired     string              `json:"desired"`                // slice 1: "running" only ("stopped" is stopped_not_supported)
 }
 
 // Launch is the ServiceLaunch home sends for this entry.
 func (e CatalogEntry) Launch() ServiceLaunch {
-	return ServiceLaunch{Name: e.Name, ImageID: e.Image, VCPU: e.VCPU, MemMiB: e.MemMiB, DiskGiB: e.DiskGiB, GuestPort: e.GuestPort, Reach: e.Reach}
+	return ServiceLaunch{Name: e.Name, ImageID: e.Image, VCPU: e.VCPU, MemMiB: e.MemMiB, DiskGiB: e.DiskGiB, GuestPort: e.GuestPort, Reach: e.Reach, HTTPIngress: e.HTTPIngress.Clone()}
 }
 
 // Validate is the launch's Validate plus the catalog-only fields.
@@ -115,6 +117,7 @@ func DecodeCatalog(data []byte, siteActive func(string) bool) ([]CatalogEntry, [
 	var out []CatalogEntry
 	var skipped []CatalogSkip
 	seen := map[string]bool{}
+	seenHostPorts := map[string]map[int]string{}
 	for i, raw := range rows {
 		skip := func(name, code, reason string) {
 			skipped = append(skipped, CatalogSkip{Index: i, Name: clip(name), Code: code, Reason: reason})
@@ -131,6 +134,16 @@ func DecodeCatalog(data []byte, siteActive func(string) bool) ([]CatalogEntry, [
 		if seen[e.Name] {
 			skip(e.Name, CodeInvalidLaunch, "the name is repeated; the first row is kept")
 			continue
+		}
+		if e.HTTPIngress != nil {
+			if seenHostPorts[e.Site] == nil {
+				seenHostPorts[e.Site] = map[int]string{}
+			}
+			if prev, dup := seenHostPorts[e.Site][e.HTTPIngress.HostPort]; dup {
+				skip(e.Name, CodeInvalidLaunch, fmt.Sprintf("http_ingress.host_port %d on site %s overlaps with %s", e.HTTPIngress.HostPort, e.Site, prev))
+				continue
+			}
+			seenHostPorts[e.Site][e.HTTPIngress.HostPort] = e.Name
 		}
 		seen[e.Name] = true
 		out = append(out, e)

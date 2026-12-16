@@ -1274,6 +1274,7 @@ func (m *Manager) markJailedExit(vmID string, expected *VMInstance, pid int) {
 	}
 	if current.cmd == nil && current.PID == pid {
 		log.Printf("vmmanager: jailed Firecracker for VM %s exited; removing its tap network", vmID)
+		m.stopServiceIngress(vmID)
 		m.deleteTapDevice(tapNameForVMID(vmID))
 	}
 }

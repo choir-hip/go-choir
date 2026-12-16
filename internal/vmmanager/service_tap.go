@@ -24,7 +24,7 @@ import (
 //	INPUT   (the host's own addresses, every port, the wildcard listeners)
 //	  1  ! -s <guest>      -i <tap>                       DROP  anti-spoof, first
 //	  2  -i <tap>  ! ESTABLISHED                          DROP  nothing guest-initiated
-//	  3  -i <tap>  tcp ! --sport <guest port>             DROP  only the health flow
+//	  3  -i <tap>  tcp ! --sport <guest port>             DROP  only the health flow (or multiport ! --sports <p1>,<p2> when http_ingress is declared)
 //	  4  -i <tap>  ! tcp                                  DROP  no UDP, no ICMP
 //	  (what survives is an established reply, and goes on to the host's own
 //	   INPUT rules, which accept established replies as they do for any peer)
@@ -49,6 +49,10 @@ import (
 // pins that for names of length 2 and 31.
 
 func serviceTapInputSpecs(tap, guestIP string, guestPort int) [][]string {
+	return serviceTapInputSpecsWithIngress(tap, guestIP, guestPort, 0)
+}
+
+func serviceTapInputSpecsWithIngress(tap, guestIP string, guestPort, httpIngressGuestPort int) [][]string {
 	c := tapComment(tap)
 	if guestPort <= 0 { // the closed variant
 		return [][]string{
@@ -56,10 +60,20 @@ func serviceTapInputSpecs(tap, guestIP string, guestPort int) [][]string {
 			{"-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"},
 		}
 	}
+	var sportDrop []string
+	if httpIngressGuestPort > 0 && httpIngressGuestPort != guestPort {
+		lo, hi := guestPort, httpIngressGuestPort
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		sportDrop = []string{"-i", tap, "-p", "tcp", "-m", "multiport", "!", "--sports", fmt.Sprintf("%d,%d", lo, hi), "-m", "comment", "--comment", c, "-j", "DROP"}
+	} else {
+		sportDrop = []string{"-i", tap, "-p", "tcp", "-m", "tcp", "!", "--sport", fmt.Sprintf("%d", guestPort), "-m", "comment", "--comment", c, "-j", "DROP"}
+	}
 	return [][]string{
 		tapInputDropSpec(tap, guestIP),
 		{"-i", tap, "-m", "conntrack", "!", "--ctstate", "ESTABLISHED", "-m", "comment", "--comment", c, "-j", "DROP"},
-		{"-i", tap, "-p", "tcp", "-m", "tcp", "!", "--sport", fmt.Sprintf("%d", guestPort), "-m", "comment", "--comment", c, "-j", "DROP"},
+		sportDrop,
 		{"!", "-p", "tcp", "-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"},
 	}
 }
@@ -129,16 +143,30 @@ func (r tapRuleSet) hasReach() bool { return r.chain != "" }
 // variant; a zero or invalid reach is S3b's set, byte for byte. An invalid
 // reach is never honored in part (callers refuse it before: applyServiceTapPolicy).
 func serviceTapPolicy(tap, guestIP string, guestPort int, reach sc.ServiceReach) tapRuleSet {
+	return serviceTapPolicyWithIngress(tap, guestIP, guestPort, reach, nil)
+}
+
+// serviceTapPolicyWithIngress is serviceTapPolicy with an optional S7 inbound
+// HTTP serving port. When httpIngress is nil, the result is byte-for-byte
+// identical to serviceTapPolicy. When non-nil and valid, INPUT admits
+// ESTABLISHED replies from both guestPort and httpIngress.GuestPort (all other
+// ports and guest-initiated flows remain dropped). An invalid httpIngress fails
+// closed with the total close.
+func serviceTapPolicyWithIngress(tap, guestIP string, guestPort int, reach sc.ServiceReach, httpIngress *sc.ServiceHTTPIngress) tapRuleSet {
 	c := tapComment(tap)
 	var rs tapRuleSet
+	httpPort := 0
+	if httpIngress != nil {
+		httpPort = httpIngress.GuestPort
+	}
 	switch {
-	case guestIP == "" || reach.Validate() != nil:
+	case guestIP == "" || reach.Validate() != nil || (httpIngress != nil && httpIngress.Validate(guestPort) != nil):
 		// The total close: no address, so every packet in from the tap is
-		// dropped (an invalid reach gets it too: the health flow is not kept
-		// for a record that cannot be honored).
+		// dropped (an invalid reach or http_ingress gets it too: the health
+		// flow is not kept for a record that cannot be honored).
 		rs.input = [][]string{{"-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"}}
 	default:
-		rs.input = serviceTapInputSpecs(tap, guestIP, guestPort)
+		rs.input = serviceTapInputSpecsWithIngress(tap, guestIP, guestPort, httpPort)
 	}
 	if len(rs.input) == 1 || guestPort <= 0 || reach.IsZero() {
 		rs.filterFwd = serviceTapForwardSpecs(tap)
@@ -198,6 +226,12 @@ func (h *hostNet) ensureServiceTap(tap, guestIP string, guestPort int) error {
 // verify) is closed totally before it returns: no reach rule or chain of the
 // tap stands.
 func (h *hostNet) ensureServiceTapReach(tap, guestIP string, guestPort int, reach sc.ServiceReach) error {
+	return h.ensureServiceTapPolicy(tap, guestIP, guestPort, reach, nil)
+}
+
+// ensureServiceTapPolicy installs a service tap's policy from its health port,
+// optional egress reach, and optional S7 inbound HTTP ingress port.
+func (h *hostNet) ensureServiceTapPolicy(tap, guestIP string, guestPort int, reach sc.ServiceReach, httpIngress *sc.ServiceHTTPIngress) error {
 	if !isOwnedTapName(tap) {
 		return fmt.Errorf("refuse firewall rules for %q: not a guest tap name", tap)
 	}
@@ -221,12 +255,12 @@ func (h *hostNet) ensureServiceTapReach(tap, guestIP string, guestPort int, reac
 		if floorErr != nil {
 			gate = fmt.Errorf("guest egress policy: %w", floorErr)
 		}
-		if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}); err != nil {
+		if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}, nil); err != nil {
 			return errors.Join(gate, fmt.Errorf("and the total close of %s failed: %w", tap, err))
 		}
 		return gate
 	}
-	return h.ensureServiceTapLocked(tap, guestIP, guestPort, reach)
+	return h.ensureServiceTapLocked(tap, guestIP, guestPort, reach, httpIngress)
 }
 
 // totalCloseServiceTap drops everything in from the tap and forwarded either
@@ -238,10 +272,10 @@ func (h *hostNet) totalCloseServiceTap(tap string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{})
+	return h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}, nil)
 }
 
-func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int, reach sc.ServiceReach) error {
+func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int, reach sc.ServiceReach, httpIngress *sc.ServiceHTTPIngress) error {
 	// guestIP "" is the total close: no address to bind to, so every packet
 	// in from the tap and every one forwarded either way is dropped.
 	if guestIP != "" {
@@ -256,7 +290,15 @@ func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int, rea
 		}
 		return verr
 	}
-	pol := serviceTapPolicy(tap, guestIP, guestPort, reach)
+	if httpIngress != nil {
+		if verr := httpIngress.Validate(guestPort); verr != nil {
+			if cerr := h.installServiceTapLocked(tap, serviceTapPolicy(tap, "", 0, sc.ServiceReach{})); cerr != nil {
+				return errors.Join(verr, fmt.Errorf("and the total close of %s failed: %w", tap, cerr))
+			}
+			return verr
+		}
+	}
+	pol := serviceTapPolicyWithIngress(tap, guestIP, guestPort, reach, httpIngress)
 	err := h.installServiceTapLocked(tap, pol)
 	if err == nil || !pol.hasReach() {
 		return err
@@ -440,7 +482,7 @@ type serviceClaim struct {
 // does not validate (a stored record cannot carry one, but a claim is built by
 // hand) is refused, never partly honored, and the tap is closed.
 func (h *hostNet) applyServiceTapPolicy(tap, guestIP string, rec ServiceLaunchRecord) error {
-	return h.ensureServiceTapReach(tap, guestIP, rec.GuestPort, rec.Reach)
+	return h.ensureServiceTapPolicy(tap, guestIP, rec.GuestPort, rec.Reach, rec.HTTPIngress)
 }
 
 // tapClaimsFromState reads the launch records of the services, by tap name

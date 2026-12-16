@@ -30,13 +30,58 @@ const (
 // the strict decoder), NO credential and NO site (the verified instruction
 // names the site).
 type ServiceLaunch struct {
-	Name      string       `json:"name"`       // ServiceNameRE; the VM id and directory derive from it
-	ImageID   string       `json:"image_id"`   // ReleaseIDRE; the site must hold it AND it must be built for Name
-	VCPU      int          `json:"vcpu"`       // MinServiceVCPU..MaxServiceVCPU, and <= the site's ceiling
-	MemMiB    int          `json:"mem_mib"`    // bounds above, and <= the site's ceiling
-	DiskGiB   int          `json:"disk_gib"`   // bounds above, <= ceiling, and EQUAL to an existing image's size (disk_shrink: slice 1 neither shrinks nor grows)
-	GuestPort int          `json:"guest_port"` // MinServiceGuestPort..MaxServiceGuestPort; /health answers here
-	Reach     ServiceReach `json:"reach"`      // revision 7: see ServiceReach.Validate; the site's ceiling must grant it (ServiceReach.Within)
+	Name        string              `json:"name"`                   // ServiceNameRE; the VM id and directory derive from it
+	ImageID     string              `json:"image_id"`               // ReleaseIDRE; the site must hold it AND it must be built for Name
+	VCPU        int                 `json:"vcpu"`                   // MinServiceVCPU..MaxServiceVCPU, and <= the site's ceiling
+	MemMiB      int                 `json:"mem_mib"`                // bounds above, and <= the site's ceiling
+	DiskGiB     int                 `json:"disk_gib"`               // bounds above, <= ceiling, and EQUAL to an existing image's size (disk_shrink: slice 1 neither shrinks nor grows)
+	GuestPort   int                 `json:"guest_port"`             // MinServiceGuestPort..MaxServiceGuestPort; /health answers here
+	Reach       ServiceReach        `json:"reach"`                  // revision 7: see ServiceReach.Validate; the site's ceiling must grant it (ServiceReach.Within)
+	HTTPIngress *ServiceHTTPIngress `json:"http_ingress,omitempty"` // optional S7 inbound HTTP serving port + host loopback forwarder
+}
+
+// ServiceHTTPIngress declares an optional inbound HTTP serving port for a
+// service VM, distinct from the health GuestPort. On the host, vmmanager binds
+// a loopback-only forwarder at 127.0.0.1:<HostPort> -> <guestIP>:<GuestPort>
+// and the service tap admits established TCP replies from sport GuestPort.
+type ServiceHTTPIngress struct {
+	GuestPort int `json:"guest_port"` // MinServiceGuestPort..MaxServiceGuestPort; must != ServiceLaunch.GuestPort
+	HostPort  int `json:"host_port"`  // MinServiceGuestPort..MaxServiceGuestPort; loopback 127.0.0.1:<HostPort> only
+}
+
+// Validate checks port bounds and, when healthGuestPort > 0, refuses collision
+// with the health responder port.
+func (h *ServiceHTTPIngress) Validate(healthGuestPort int) error {
+	if h == nil {
+		return nil
+	}
+	if h.GuestPort < MinServiceGuestPort || h.GuestPort > MaxServiceGuestPort {
+		return Refuse(CodeInvalidLaunch, "http_ingress.guest_port %d is outside %d..%d", h.GuestPort, MinServiceGuestPort, MaxServiceGuestPort)
+	}
+	if healthGuestPort > 0 && h.GuestPort == healthGuestPort {
+		return Refuse(CodeInvalidLaunch, "http_ingress.guest_port %d collides with health guest_port %d", h.GuestPort, healthGuestPort)
+	}
+	if h.HostPort < MinServiceGuestPort || h.HostPort > MaxServiceGuestPort {
+		return Refuse(CodeInvalidLaunch, "http_ingress.host_port %d is outside %d..%d", h.HostPort, MinServiceGuestPort, MaxServiceGuestPort)
+	}
+	return nil
+}
+
+// Clone returns a copy of h, or nil when h is nil.
+func (h *ServiceHTTPIngress) Clone() *ServiceHTTPIngress {
+	if h == nil {
+		return nil
+	}
+	cp := *h
+	return &cp
+}
+
+// Equal reports whether h and other declare the exact same ingress (including both nil).
+func (h *ServiceHTTPIngress) Equal(other *ServiceHTTPIngress) bool {
+	if h == nil || other == nil {
+		return h == other
+	}
+	return h.GuestPort == other.GuestPort && h.HostPort == other.HostPort
 }
 
 // ServiceReach names destination classes a service may reach (revision 7).
@@ -124,6 +169,9 @@ func (l ServiceLaunch) Validate() error {
 			return Refuse(CodeInvalidLaunch, "%s %d is outside %d..%d", b.what, b.v, b.lo, b.hi)
 		}
 	}
+	if err := l.HTTPIngress.Validate(l.GuestPort); err != nil {
+		return err
+	}
 	return l.Reach.Validate()
 }
 
@@ -146,6 +194,7 @@ const digestVersion = "choir-service-launch-v1\n"
 // an unsorted list, so a valid launch has one canonical form.
 func (l ServiceLaunch) Digest() string {
 	c := l
+	c.HTTPIngress = l.HTTPIngress.Clone()
 	c.Reach = ServiceReach{
 		DNS:       l.Reach.DNS,
 		PublicTCP: sortedCopy(l.Reach.PublicTCP),

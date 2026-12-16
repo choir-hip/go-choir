@@ -30,14 +30,35 @@ import (
 // A record is the file's claim; whether the process is gone is decided by the
 // caller from the process table and the manager's witness, never from here.
 func ServiceTraces(raw []byte) ([]string, error) {
+	active, stopped, err := parseServiceTraces(raw, false)
+	if err != nil {
+		return nil, err
+	}
+	_ = active
+	return stopped, nil
+}
+
+// HomeServiceTraces reads home's own host state file (host-ops-state.json) for
+// station S5b: consistent running (with host_url), starting, and stopped
+// service records are all accepted (home now runs and re-adopts its own
+// services), while every malformed, null, inconsistent, or mismatched record
+// still fails closed. active names services with a consistent running or
+// starting record (which may legitimately have a live process to re-adopt);
+// stopped names every other traced service (which must be proven down).
+func HomeServiceTraces(raw []byte) (active, stopped []string, err error) {
+	return parseServiceTraces(raw, true)
+}
+
+func parseServiceTraces(raw []byte, allowActive bool) (activeOut, stoppedOut []string, err error) {
 	var st *siteState
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return nil, fmt.Errorf("the state file cannot be parsed: %w", err)
+		return nil, nil, fmt.Errorf("the state file cannot be parsed: %w", err)
 	}
 	if st == nil {
-		return nil, fmt.Errorf("the state file is JSON null, not a state")
+		return nil, nil, fmt.Errorf("the state file is JSON null, not a state")
 	}
 	names := map[string]bool{}
+	active := map[string]bool{}
 	addPrincipal := func(what, id string) error {
 		if !strings.HasPrefix(id, sc.ServiceIDPrefix) {
 			return fmt.Errorf("%s %q is a service-like name in a form the site does not write", what, clipID(id))
@@ -60,10 +81,10 @@ func ServiceTraces(raw []byte) ([]string, error) {
 			continue
 		}
 		if err := addPrincipal("the owner of binding "+clipID(vm), owner); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if ValidVMID(vm) != nil || checkVMID(owner, vm) != nil {
-			return nil, fmt.Errorf("the binding of VM %q does not match its owner", clipID(vm))
+			return nil, nil, fmt.Errorf("the binding of VM %q does not match its owner", clipID(vm))
 		}
 	}
 	for _, w := range []struct {
@@ -81,10 +102,10 @@ func ServiceTraces(raw []byte) ([]string, error) {
 				continue
 			}
 			if err := addPrincipal("the "+what+" key", id); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if m[id] < 0 {
-				return nil, fmt.Errorf("the %s of %q is negative", what, clipID(id))
+				return nil, nil, fmt.Errorf("the %s of %q is negative", what, clipID(id))
 			}
 		}
 	}
@@ -97,42 +118,62 @@ func ServiceTraces(raw []byte) ([]string, error) {
 		rec := st.VMs[id]
 		if rec == nil {
 			if HasServiceVMPrefix(id) {
-				return nil, fmt.Errorf("the record of VM %q is null: it cannot be proven stopped", clipID(id))
+				return nil, nil, fmt.Errorf("the record of VM %q is null: it cannot be proven stopped", clipID(id))
 			}
 			continue // a computer's null record is not a service's concern
 		}
 		if !(strings.EqualFold(rec.Kind, sc.KindService) || HasServiceVMPrefix(id) || HasServiceVMPrefix(rec.VMID) || HasServicePrincipalPrefix(rec.ComputerID)) {
 			continue
 		}
-		if rec.Phase == sc.PhaseRunning || rec.Phase == sc.PhaseStarting {
-			return nil, fmt.Errorf("service VM %q is recorded %s", clipID(id), rec.Phase)
+		if !allowActive && (rec.Phase == sc.PhaseRunning || rec.Phase == sc.PhaseStarting) {
+			return nil, nil, fmt.Errorf("service VM %q is recorded %s", clipID(id), rec.Phase)
 		}
 		if err := addPrincipal("the principal of record "+clipID(id), rec.ComputerID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		name, _ := sc.ServiceName(rec.ComputerID)
 		if why := serviceRecordProblem(rec.ComputerID, id, name, rec); why != "" {
-			return nil, fmt.Errorf("the record of VM %q is not a consistent service record: %s", clipID(id), why)
+			return nil, nil, fmt.Errorf("the record of VM %q is not a consistent service record: %s", clipID(id), why)
 		}
 		if rec.Service != nil {
 			if verr := rec.Service.Launch.Validate(); verr != nil {
-				return nil, fmt.Errorf("the launch in the record of VM %q is not valid: %v", clipID(id), verr)
+				return nil, nil, fmt.Errorf("the launch in the record of VM %q is not valid: %v", clipID(id), verr)
 			}
 		}
 		if want, werr := sc.ServiceVMID(name); werr != nil || rec.VMID != id || id != want || ValidVMID(id) != nil || rec.Kind != sc.KindService {
-			return nil, fmt.Errorf("the record of VM %q does not agree with its key", clipID(id))
+			return nil, nil, fmt.Errorf("the record of VM %q does not agree with its key", clipID(id))
 		}
 		if rec.PlacementEpoch < 1 || rec.BootEpoch < 1 {
-			return nil, fmt.Errorf("the record of VM %q has an epoch below 1 (placement %d, boot %d): the writer cannot have written it", clipID(id), rec.PlacementEpoch, rec.BootEpoch)
+			return nil, nil, fmt.Errorf("the record of VM %q has an epoch below 1 (placement %d, boot %d): the writer cannot have written it", clipID(id), rec.PlacementEpoch, rec.BootEpoch)
 		}
-		if rec.Phase != sc.PhaseStopped || rec.HostURL != "" {
-			return nil, fmt.Errorf("the record of VM %q is not stopped (phase %q)", clipID(id), clipID(rec.Phase))
+		switch rec.Phase {
+		case sc.PhaseStopped:
+			if rec.HostURL != "" {
+				return nil, nil, fmt.Errorf("the record of VM %q is not stopped (phase %q)", clipID(id), clipID(rec.Phase))
+			}
+		case sc.PhaseRunning:
+			if !allowActive || rec.HostURL == "" {
+				return nil, nil, fmt.Errorf("the record of VM %q is running without a host URL", clipID(id))
+			}
+			active[name] = true
+		case sc.PhaseStarting:
+			if !allowActive {
+				return nil, nil, fmt.Errorf("service VM %q is recorded %s", clipID(id), rec.Phase)
+			}
+			active[name] = true
+		default:
+			return nil, nil, fmt.Errorf("the record of VM %q is not stopped (phase %q)", clipID(id), clipID(rec.Phase))
 		}
 	}
-	out := make([]string, 0, len(names))
+	for n := range active {
+		activeOut = append(activeOut, n)
+	}
+	sort.Strings(activeOut)
 	for n := range names {
-		out = append(out, n)
+		if !active[n] {
+			stoppedOut = append(stoppedOut, n)
+		}
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(stoppedOut)
+	return activeOut, stoppedOut, nil
 }

@@ -510,3 +510,55 @@ func TestFenceAuditPrintsHowManyDirectoriesItScannedForTheHomeLine(t *testing.T)
 		t.Fatalf("code %d out %q", code, out.String())
 	}
 }
+
+// Station S5b: home tolerates its own consistent active (running/starting)
+// service records in host-ops-state.json alongside their matching live
+// processes, while still refusing unowned live service-* processes, running
+// records in .site-instructions.json, and corrupt records.
+func TestRefuseHomeWithServicesS5bActiveHomeServices(t *testing.T) {
+	runningBody := strings.Replace(realStopped(t), `"phase": "stopped"`, `"phase": "running", "host_url": "http://172.16.0.2:8085"`, 1)
+	if !strings.Contains(runningBody, `"phase": "running"`) {
+		runningBody = strings.Replace(realStopped(t), `"phase":"stopped"`, `"phase":"running","host_url":"http://172.16.0.2:8085"`, 1)
+	}
+	if !strings.Contains(runningBody, `"running"`) {
+		t.Fatalf("fixture did not contain stopped phase: %s", runningBody)
+	}
+
+	t.Run("owned running service in host-ops-state.json passes with live process", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "service-probe"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		st := write(t, dir, "host-ops-state.json", runningBody)
+		prover := &fakeProver{
+			live:    map[string][]int{"service-probe": {1234}},
+			running: map[string]bool{"probe": true},
+		}
+		if err := RefuseHomeWithServices(dir, prover, st); err != nil {
+			t.Fatalf("S5b owned active service on home must pass, got: %v", err)
+		}
+	})
+
+	t.Run("unowned live service process beside owned one still refuses", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "service-probe"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		st := write(t, dir, "host-ops-state.json", runningBody)
+		prover := &fakeProver{
+			live:    map[string][]int{"service-probe": {1234}, "service-rogue": {5678}},
+			running: map[string]bool{"probe": true, "rogue": true},
+		}
+		if err := RefuseHomeWithServices(dir, prover, st); err == nil || !strings.Contains(err.Error(), "service-rogue") {
+			t.Fatalf("unowned live service-rogue must still refuse, got: %v", err)
+		}
+	})
+
+	t.Run("running service in .site-instructions.json still refuses", func(t *testing.T) {
+		dir := t.TempDir()
+		st := write(t, dir, ".site-instructions.json", runningBody)
+		if err := RefuseHomeWithServices(dir, &fakeProver{}, st); err == nil {
+			t.Fatal("running service in .site-instructions.json must still refuse")
+		}
+	})
+}

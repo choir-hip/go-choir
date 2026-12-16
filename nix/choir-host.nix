@@ -141,6 +141,7 @@ let
         if h ? redirect then ''
           redir ${h.redirect}${lib.optionalString h.permanent " permanent"}
         ''
+        else if h ? extraConfig then h.extraConfig
         else mainHostText h.routes;
     };
 in
@@ -260,8 +261,9 @@ in
       ];
     }
 
-    # A home: the CI deploy channel.
+    # A home: its site id (S5b: home can host service VMs too) and the CI deploy channel.
     (lib.mkIf isHome {
+      choirSite.siteId = lib.mkDefault cfg.site.id;
       # After the host's own rules (the order of the rendered list is part of
       # its evaluated system).
       choirHome.extraTmpfilesRules = lib.mkAfter [ roleDirRule ];

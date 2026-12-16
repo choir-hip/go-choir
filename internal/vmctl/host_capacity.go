@@ -82,6 +82,27 @@ func protectedWarmnessClass(class WarmnessClass) bool {
 	return false
 }
 
+// SetServiceVMSkip installs the provider returning the set of VM ids owned by
+// home's service controller (station S5b, F2/F3). ReconcileVMProcesses skips
+// exact members of this set so live service VMs are never reaped by reapOrphan
+// or re-scored to computer OOM priorities, while genuine orphaned user VMs (and
+// any unowned process) are still reaped.
+func (r *OwnershipRegistry) SetServiceVMSkip(fn func() map[string]bool) {
+	r.mu.Lock()
+	r.serviceVMSkip = fn
+	r.mu.Unlock()
+}
+
+func (r *OwnershipRegistry) serviceVMSkipSet() map[string]bool {
+	r.mu.RLock()
+	fn := r.serviceVMSkip
+	r.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
 // ReconcileVMProcesses makes the registry account for every Firecracker
 // process on the host. A process the manager tracks gets its class's OOM
 // priority. A process behind a stopped ownership is reattached when its
@@ -102,6 +123,7 @@ func (r *OwnershipRegistry) ReconcileVMProcesses(ctx context.Context, guard Comp
 	// process survived the kill (boot_claim.go).
 	r.closeInterruptedStarts()
 	live := pc.LiveFirecrackerVMs()
+	skipServices := r.serviceVMSkipSet()
 	vmIDs := make([]string, 0, len(live))
 	for vmID := range live {
 		vmIDs = append(vmIDs, vmID)
@@ -111,6 +133,9 @@ func (r *OwnershipRegistry) ReconcileVMProcesses(ctx context.Context, guard Comp
 	seen := make(map[string]bool, len(vmIDs))
 
 	for _, vmID := range vmIDs {
+		if skipServices[vmID] {
+			continue
+		}
 		res.Live++
 		r.mu.RLock()
 		own := cloneOwnership(r.vmByID[vmID])

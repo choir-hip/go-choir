@@ -45,11 +45,14 @@ type ServiceConfig struct {
 	// service (revision 7, W2). Not part of the launch digest (home never names
 	// one); the manager resolves each under its own secrets directory.
 	Secrets []string
+	// HTTPIngress declares the optional inbound HTTP serving port and host
+	// loopback forwarder port (S7). Part of the launch digest.
+	HTTPIngress *sc.ServiceHTTPIngress
 }
 
 // launch is the ServiceLaunch the fields describe.
 func (c ServiceConfig) launch() sc.ServiceLaunch {
-	return sc.ServiceLaunch{Name: c.Name, ImageID: c.ImageID, VCPU: c.VCPU, MemMiB: c.MemMiB, DiskGiB: c.DiskGiB, GuestPort: c.GuestPort, Reach: c.Reach}
+	return sc.ServiceLaunch{Name: c.Name, ImageID: c.ImageID, VCPU: c.VCPU, MemMiB: c.MemMiB, DiskGiB: c.DiskGiB, GuestPort: c.GuestPort, Reach: c.Reach, HTTPIngress: c.HTTPIngress.Clone()}
 }
 
 func checkServiceFields(vmID string, l sc.ServiceLaunch, digest string, placementEpoch int64) error {
@@ -87,7 +90,7 @@ func (c ServiceConfig) Validate(vmID string) error {
 // Record is the launch record of this config's boot.
 func (c ServiceConfig) Record() ServiceLaunchRecord {
 	return ServiceLaunchRecord{Name: c.Name, ImageID: c.ImageID, LaunchDigest: c.LaunchDigest, VCPU: c.VCPU, MemMiB: c.MemMiB,
-		DiskGiB: c.DiskGiB, GuestPort: c.GuestPort, Reach: c.Reach, PlacementEpoch: c.PlacementEpoch, BootEpoch: c.BootEpoch, Secrets: c.Secrets}
+		DiskGiB: c.DiskGiB, GuestPort: c.GuestPort, Reach: c.Reach, PlacementEpoch: c.PlacementEpoch, BootEpoch: c.BootEpoch, Secrets: c.Secrets, HTTPIngress: c.HTTPIngress.Clone()}
 }
 
 // ServiceLaunchRecord is launchRecord.Service (guest-release.json, beside
@@ -97,23 +100,24 @@ func (c ServiceConfig) Record() ServiceLaunchRecord {
 // valid record gets no tap rule beyond the anti-spoof drop and is never
 // adopted with computer rules (S3a, S3b).
 type ServiceLaunchRecord struct {
-	Name           string          `json:"name"`
-	ImageID        string          `json:"image_id"`
-	LaunchDigest   string          `json:"launch_digest"`
-	VCPU           int             `json:"vcpu"`
-	MemMiB         int             `json:"mem_mib"`
-	DiskGiB        int             `json:"disk_gib"`
-	GuestPort      int             `json:"guest_port"`
-	Reach          sc.ServiceReach `json:"reach"`
-	PlacementEpoch int64           `json:"placement_epoch"`
-	BootEpoch      int64           `json:"boot_epoch"`
-	Secrets        []string        `json:"secrets,omitempty"` // the names on the drive at this boot; never a value, never a hash
+	Name           string                 `json:"name"`
+	ImageID        string                 `json:"image_id"`
+	LaunchDigest   string                 `json:"launch_digest"`
+	VCPU           int                    `json:"vcpu"`
+	MemMiB         int                    `json:"mem_mib"`
+	DiskGiB        int                    `json:"disk_gib"`
+	GuestPort      int                    `json:"guest_port"`
+	Reach          sc.ServiceReach        `json:"reach"`
+	PlacementEpoch int64                  `json:"placement_epoch"`
+	BootEpoch      int64                  `json:"boot_epoch"`
+	Secrets        []string               `json:"secrets,omitempty"`      // the names on the drive at this boot; never a value, never a hash
+	HTTPIngress    *sc.ServiceHTTPIngress `json:"http_ingress,omitempty"` // optional S7 inbound HTTP serving port + host loopback port
 }
 
 // Validate checks the record against the state directory name it was read
 // from (dirName is the VM id).
 func (r ServiceLaunchRecord) Validate(dirName string) error {
-	l := sc.ServiceLaunch{Name: r.Name, ImageID: r.ImageID, VCPU: r.VCPU, MemMiB: r.MemMiB, DiskGiB: r.DiskGiB, GuestPort: r.GuestPort, Reach: r.Reach}
+	l := sc.ServiceLaunch{Name: r.Name, ImageID: r.ImageID, VCPU: r.VCPU, MemMiB: r.MemMiB, DiskGiB: r.DiskGiB, GuestPort: r.GuestPort, Reach: r.Reach, HTTPIngress: r.HTTPIngress.Clone()}
 	if err := checkServiceFields(dirName, l, r.LaunchDigest, r.PlacementEpoch); err != nil {
 		return err
 	}

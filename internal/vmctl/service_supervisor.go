@@ -249,19 +249,17 @@ const (
 	wantUp    = "up"
 )
 
-// want is the one total function of what a service row is wanted to be (S7a):
-// leave if it is on home; else down if it is removed or operator-stopped (a stop
-// beats the catalog); else up if an authoritative catalog names it at the row's
-// site; else leave. It reads nothing but the row and the catalog.
+// want is the one total function of what a service row is wanted to be (S7a/S5b):
+// down if it is removed or operator-stopped (a stop beats the catalog); else up
+// if an authoritative catalog names it at the row's site (including home's own
+// site); else leave. It reads nothing but the row and the catalog.
 func (s *ServiceSupervisor) want(row placement.ServiceRow, entries map[string]sc.CatalogEntry, name string) string {
 	return serviceWant(s.HomeID, row, entries, name)
 }
 
 // serviceWant is want without a supervisor: the routes' list uses the same function.
 func serviceWant(homeID string, row placement.ServiceRow, entries map[string]sc.CatalogEntry, name string) string {
-	if homeID != "" && row.SiteID == homeID {
-		return wantLeave
-	}
+	_ = homeID
 	if row.State == placement.StateRemoved || row.OperatorStopped {
 		return wantDown
 	}
@@ -361,9 +359,6 @@ func (s *ServiceSupervisor) Tick(ctx context.Context) []SupervisedService {
 		r := SupervisedService{Name: name}
 		entry, ok := entries[name]
 		switch {
-		case s.HomeID != "" && row.SiteID == s.HomeID:
-			r.Action = SupHomePlaced
-			st.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is placed on the home site %s: not supervised until S5b", name, row.SiteID))
 		case !ok:
 			r.Action = SupNotInCatalog
 			st.logOnce(s, fmt.Sprintf("vmctl: service supervisor: %s is placed but the catalog does not name it: not supervised", name))

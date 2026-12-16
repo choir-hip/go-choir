@@ -663,6 +663,11 @@ type Manager struct {
 	captureCloneFn       func(dst, src *os.File) error
 	captureCloneDeadline time.Duration
 	captureAbandonedDone func()
+
+	// Host-side loopback forwarders for service VMs that declare http_ingress
+	// (service_ingress.go). Guarded by svcIngress.mu, never m.mu.
+	ingressOnce sync.Once
+	svcIngress  *serviceIngressManager
 }
 
 func (m *Manager) StateDir() string {
@@ -939,6 +944,10 @@ func (m *Manager) stop(stopVMs bool) {
 	if done != nil {
 		<-done
 	}
+
+	// Release host-side loopback forwarders held by this vmctl process so
+	// replacement vmctl can immediately rebind on reattach and no sockets leak.
+	m.stopAllServiceIngress()
 
 	if !stopVMs {
 		log.Printf("vmmanager: stopped health checker; managed VMs left running for reattach")
@@ -1415,11 +1424,13 @@ func (m *Manager) StopVM(vmID string) error {
 
 	inst, ok := m.vms[vmID]
 	if !ok {
+		m.stopServiceIngress(vmID)
 		m.removeServiceSecretsDiskIfService(vmID) // W2: a service the manager no longer tracks leaves no disk
 		return fmt.Errorf("vm %s not found", vmID)
 	}
 
 	if inst.State != StateRunning && inst.State != StateFailed {
+		m.stopServiceIngress(vmID)
 		m.removeServiceSecretsDiskIfService(vmID)
 		return nil // already stopped or hibernated
 	}
@@ -1427,6 +1438,7 @@ func (m *Manager) StopVM(vmID string) error {
 	m.killFirecrackerProcess(inst, "stop")
 	inst.State = StateStopped
 	inst.Healthy = false
+	m.stopServiceIngress(vmID)
 	m.removeServiceSecretsDiskIfService(vmID) // W2: no secrets disk outlives its service
 
 	log.Printf("vmmanager: stopped VM %s", vmID)
@@ -1772,6 +1784,25 @@ func (m *Manager) reattachVM(vmID, hostURL string, epoch int64, overrides VMConf
 			m.mu.Unlock()
 			return nil, err
 		}
+	} else if cfg.Service != nil && cfg.Service.HTTPIngress != nil {
+		hostPort, ok := m.hostPortFromHostURL(hostURL)
+		if !ok {
+			m.mu.Lock()
+			if m.vms[vmID] == inst {
+				delete(m.vms, vmID)
+			}
+			m.mu.Unlock()
+			return nil, fmt.Errorf("reattach service %s: cannot derive guest IP from host_url %q for http_ingress", vmID, hostURL)
+		}
+		guestIP, _ := m.guestAndHostIP(hostPort)
+		if err := m.ensureServiceIngress(vmID, guestIP, cfg.Service.HTTPIngress); err != nil {
+			m.mu.Lock()
+			if m.vms[vmID] == inst {
+				delete(m.vms, vmID)
+			}
+			m.mu.Unlock()
+			return nil, fmt.Errorf("reattach service %s: %w", vmID, err)
+		}
 	}
 	m.ensureGuestEgressPolicy()
 	m.adoptConsole(vmID, pid, inst.confinement.jailed())
@@ -1824,6 +1855,7 @@ func (m *Manager) RemoveVM(vmID string) error {
 			log.Printf("vmmanager: remove jail of VM %s: %v", vmID, err)
 		}
 	}
+	m.stopServiceIngress(vmID)
 	delete(m.vms, vmID)
 	log.Printf("vmmanager: removed VM %s from management (persistent data preserved)", vmID)
 	return nil
@@ -1866,6 +1898,7 @@ func (m *Manager) DestroyVMState(vmID string) error {
 		_ = os.Remove(m.pidPath(vmID))
 	}
 
+	m.stopServiceIngress(vmID)
 	if len(vmID) >= 8 {
 		m.deleteTapDevice(tapNameForVMID(vmID))
 	}
@@ -1941,6 +1974,7 @@ func (m *Manager) releaseExitedVMNetwork(vmID string, expected *VMInstance, cmd 
 		return
 	}
 	log.Printf("vmmanager: Firecracker for VM %s exited; removing its tap network", vmID)
+	m.stopServiceIngress(vmID)
 	m.deleteTapDevice(tapNameForVMID(vmID))
 }
 
@@ -2805,7 +2839,10 @@ func (m *Manager) killFirecrackerProcess(inst *VMInstance, cause string) {
 		}
 	}
 
-	// Clean up the tap device.
+	// Clean up any host-side service ingress forwarder and the tap device.
+	if vmID != "" {
+		m.stopServiceIngress(vmID)
+	}
 	if vmID != "" && len(vmID) >= 8 {
 		m.deleteTapDevice(tapNameForVMID(vmID))
 	}

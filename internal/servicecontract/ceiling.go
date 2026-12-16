@@ -1,6 +1,9 @@
 package servicecontract
 
-import "regexp"
+import (
+	"regexp"
+	"sort"
+)
 
 // ServiceCeilingFile is the site's own declaration of what it will ever run
 // (I0.6), rendered by the SITE's nix (VMCTL_SERVICE_CEILING, default
@@ -36,12 +39,13 @@ func ValidSecretName(name string) bool { return secretNameRE.MatchString(name) }
 // both are omitted when empty, so the file of a site that declares only the
 // probe is byte for byte what it was.
 type ServiceCeiling struct {
-	Image      string       `json:"image"` // the release id the SITE's own configuration names for this service (ReleaseIDRE)
-	MaxVCPU    int          `json:"max_vcpu"`
-	MaxMemMiB  int          `json:"max_mem_mib"`
-	MaxDiskGiB int          `json:"max_disk_gib"`
-	Reach      ServiceReach `json:"reach,omitzero"`    // the most this site lets the service reach (ServiceReach.Within)
-	Secrets    []string     `json:"secrets,omitempty"` // names only (SecretNameRE), sorted, unique; the site resolves each under its own directory; never a value
+	Image       string              `json:"image"` // the release id the SITE's own configuration names for this service (ReleaseIDRE)
+	MaxVCPU     int                 `json:"max_vcpu"`
+	MaxMemMiB   int                 `json:"max_mem_mib"`
+	MaxDiskGiB  int                 `json:"max_disk_gib"`
+	Reach       ServiceReach        `json:"reach,omitzero"`         // the most this site lets the service reach (ServiceReach.Within)
+	Secrets     []string            `json:"secrets,omitempty"`      // names only (SecretNameRE), sorted, unique; the site resolves each under its own directory; never a value
+	HTTPIngress *ServiceHTTPIngress `json:"http_ingress,omitempty"` // exact inbound HTTP serving ingress this site grants (nil: none)
 }
 
 // DecodeCeiling reads and validates a ceiling file (strict: unknown fields,
@@ -65,7 +69,14 @@ func (f *ServiceCeilingFile) Validate() error {
 	if f.Budget.MemMiB < 1 || f.Budget.DiskGiB < 1 || f.Budget.MinFreeDiskGiB < 0 || f.Budget.MinFreeMemMiB < 0 {
 		return Refuse(CodeInvalidLaunch, "ceiling file: budget needs mem_mib and disk_gib of at least 1 and min_free_disk_gib and min_free_mem_mib of at least 0")
 	}
-	for name, c := range f.Services {
+	names := make([]string, 0, len(f.Services))
+	for name := range f.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	seenHostPorts := map[int]string{}
+	for _, name := range names {
+		c := f.Services[name]
 		if err := checkName(name); err != nil {
 			return err
 		}
@@ -74,6 +85,15 @@ func (f *ServiceCeilingFile) Validate() error {
 		}
 		if err := c.Reach.Validate(); err != nil {
 			return Refuse(CodeInvalidLaunch, "ceiling file: reach of %s: %v", name, err)
+		}
+		if c.HTTPIngress != nil {
+			if err := c.HTTPIngress.Validate(0); err != nil {
+				return Refuse(CodeInvalidLaunch, "ceiling file: http_ingress of %s: %v", name, err)
+			}
+			if prev, dup := seenHostPorts[c.HTTPIngress.HostPort]; dup {
+				return Refuse(CodeInvalidLaunch, "ceiling file: http_ingress.host_port %d of %s overlaps with %s", c.HTTPIngress.HostPort, name, prev)
+			}
+			seenHostPorts[c.HTTPIngress.HostPort] = name
 		}
 		prevSecret := ""
 		for _, sn := range c.Secrets {
@@ -162,6 +182,8 @@ func (c ServiceCeiling) CheckSizes(l ServiceLaunch) error {
 		return Refuse(CodeServiceCeilingExceeded, "disk_gib %d is above this site's ceiling %d", l.DiskGiB, c.MaxDiskGiB)
 	case !l.Reach.Within(c.Reach):
 		return Refuse(CodeServiceCeilingExceeded, "reach asks for more than this site's ceiling grants")
+	case l.HTTPIngress != nil && !l.HTTPIngress.Equal(c.HTTPIngress):
+		return Refuse(CodeServiceCeilingExceeded, "http_ingress %d->%d is not granted by this site's ceiling", l.HTTPIngress.HostPort, l.HTTPIngress.GuestPort)
 	}
 	return nil
 }

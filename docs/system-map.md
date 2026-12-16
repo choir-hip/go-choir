@@ -69,7 +69,12 @@ not released [6][CH].
 - A computer is a Firecracker microVM plus its own data image holding
   `state.db` (SQLite). Its identity (`computer-<hex>`) is stable; the VM is
   replaceable [1]. The guest runs `cmd/autoputer`: the agent runtime, the
-  desks, the web app's server side [3].
+  desks, the web app's server side [3]. Service VMs (`service-<name>`) run on
+  both `site` (`node-a`) and `home` (`node-b`, station S5b, built 2026-12-16,
+  not deployed) with optional inbound HTTP ingress (`httpIngress`: default-deny
+  tap admitting only the declared `guestPort`, host loopback forwarder on
+  `127.0.0.1:<hostPort>`, and automatic Caddy virtual host when `publicHost` is
+  set).
 - Desks are model agents: management, Texture, research (with two child
   roles), engineering, plus the `autoradio` package desk (a manifest and two
   routes, no cell) [3]. A desk wakes on a record or deadline, gets one model

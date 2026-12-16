@@ -608,7 +608,7 @@ in
               ];
             };
             "choir-ip.com" = { redirect = "https://choir.news{uri}"; permanent = true; };
-          };
+          } // config.choirSite.serviceIngressHosts;
           # What Caddy does that the text above does not say and a server that
           # replaces it must do too.
           compression = {

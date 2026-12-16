@@ -203,7 +203,7 @@ func TestOpEveryCellOfTheStateTableHasAStatedAction(t *testing.T) { // the sweep
 	}
 }
 
-func TestOpLeaveCellsSendNothing(t *testing.T) { // the third want: the home site, a name the catalog lacks, another site
+func TestOpLeaveCellsSendNothing(t *testing.T) { // leave-alone cases: a name the catalog lacks, another site, or unusable reading (S5b supervises home-placed rows)
 	ctx := context.Background()
 	e := entry("probe", "node-a")
 	other := e
@@ -212,7 +212,6 @@ func TestOpLeaveCellsSendNothing(t *testing.T) { // the third want: the home sit
 		site    string
 		reading ServiceCatalogReading
 	}{
-		"on the home site":          {"node-b", okReading(func() sc.CatalogEntry { x := e; x.Site = "node-b"; return x }())},
 		"not in the catalog":        {"node-a", okReading()},
 		"the catalog names another": {"node-a", okReading(other)},
 		"the reading is not usable": {"node-a", ServiceCatalogReading{Status: CatalogCorrupt, Err: errors.New("x")}},
@@ -223,10 +222,22 @@ func TestOpLeaveCellsSendNothing(t *testing.T) { // the third want: the home sit
 			site := &cellSite{st: allCells()[0].status(e)}
 			sup := &ServiceSupervisor{Store: store, HomeID: "node-b", Reading: setup.reading, Endpoints: func(string) (ServiceEndpoint, error) { return site, nil }}
 			got := sup.Tick(ctx)
-			if len(site.calls) != 0 || len(got) != 1 || !strings.Contains("home_placed not_in_catalog site_mismatch", got[0].Action) {
+			if len(site.calls) != 0 || len(got) != 1 || !strings.Contains("not_in_catalog site_mismatch", got[0].Action) {
 				t.Fatalf("%+v %v", got, site.calls)
 			}
 		})
 	}
+	t.Run("on the home site supervises cleanly (S5b)", func(t *testing.T) {
+		store := NewFakeServiceStore()
+		store.EnsureService(ctx, "probe", "node-b")
+		homeEntry := e
+		homeEntry.Site = "node-b"
+		site := &cellSite{st: allCells()[0].status(homeEntry)}
+		sup := &ServiceSupervisor{Store: store, HomeID: "node-b", Reading: okReading(homeEntry), Endpoints: func(string) (ServiceEndpoint, error) { return site, nil }}
+		got := sup.Tick(ctx)
+		if len(got) != 1 || got[0].Action != SupStarted {
+			t.Fatalf("%+v %v", got, site.calls)
+		}
+	})
 	_ = placement.StatePlaced
 }

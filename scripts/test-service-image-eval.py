@@ -103,9 +103,9 @@ def host_ok(tmpfiles, ro, etc, services, activation):
     if list(tmpfiles).count(RULE) != 1: bad.append("the service-releases tmpfiles rule is not present exactly once: %d" % list(tmpfiles).count(RULE))
     if list(ro or []).count(RO) != 1: bad.append("vmctl's ReadOnlyPaths lacks %s" % RO)
     if "choir/service-catalog.json" not in etc: bad.append("no catalog etc file")
-    if "choir/service-ceiling.json" in etc: bad.append("home renders a ceiling (site only)")
-    if "go-choir-service-release" in activation: bad.append("home has the site-only activation snippet")
-    if "go-choir-service-release-retention" in services: bad.append("home has the site-only retention unit")
+    if "choir/service-ceiling.json" not in etc: bad.append("home lacks its own ceiling etc file (S5b)")
+    if "go-choir-service-release" in activation: bad.append("home has an activation snippet when no service is placed on home")
+    if "go-choir-service-release-retention" not in services: bad.append("home lacks the service-release retention unit (S5b)")
     return bad
 
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
@@ -149,14 +149,15 @@ def budget_bad(mem_charge, mem_budget, disk, disk_budget):
     return bad
 
 if "--selftest" in sys.argv:
-    ok = ([RULE], [RO], ["choir/service-catalog.json"], [], [])
+    ok = ([RULE], [RO], ["choir/service-catalog.json", "choir/service-ceiling.json"], ["go-choir-service-release-retention"], [])
     assert host_ok(*ok) == [], "the good host was refused"
-    assert host_ok([], [RO], ok[2], [], []), "a missing rule passed"
-    assert host_ok([RULE, RULE], [RO], ok[2], [], []), "a doubled rule passed"
-    assert host_ok([RULE], [], ok[2], [], []), "a missing read-only path passed"
-    assert host_ok([RULE], [RO], [], [], []), "a missing catalog file passed"
-    assert host_ok([RULE], [RO], ok[2], ["go-choir-service-release-retention"], []), "a site unit on home passed"
-    assert host_ok([RULE], [RO], ok[2], [], ["go-choir-service-release"]), "a site snippet on home passed"
+    assert host_ok([], [RO], ok[2], ok[3], []), "a missing rule passed"
+    assert host_ok([RULE, RULE], [RO], ok[2], ok[3], []), "a doubled rule passed"
+    assert host_ok([RULE], [], ok[2], ok[3], []), "a missing read-only path passed"
+    assert host_ok([RULE], [RO], ["choir/service-ceiling.json"], ok[3], []), "a missing catalog file passed"
+    assert host_ok([RULE], [RO], ["choir/service-catalog.json"], ok[3], []), "a missing ceiling file passed"
+    assert host_ok([RULE], [RO], ok[2], [], []), "a missing retention unit passed"
+    assert host_ok([RULE], [RO], ok[2], ok[3], ["go-choir-service-release"]), "an unexpected activation snippet on home passed"
     good = '/nix/store/x-go-choir-guest-release-materialize "/nix/store/%s-choir-service-image-probe" /var/lib/go-choir/service-releases || true\n' % ("a" * 32)
     bad_dir = good.replace("service-releases", "guest-releases")
     other = good.replace("probe", "other").replace("a" * 32, "b" * 32)
@@ -273,6 +274,33 @@ let
   im = import (f.outPath + "/nix/service-images.nix") { };
   p = im.probe; wk = im."podcast-worker";
   hc = home.config; sc = site.config;
+  homePlaced = f.nixosConfigurations.go-choir-b.extendModules { modules = [ { choirSite.services.probe = lib.mkForce { site = "node-b"; }; } ]; };
+  ingModA = {
+    choirSite.services.probe = lib.mkForce {
+      site = "node-a";
+      httpIngress = {
+        guestPort = 8008;
+        hostPort = 18008;
+        publicHost = "matrix-a.choir-ip.com";
+        denyPaths = [ "/_synapse/admin/*" ];
+        wellKnown = { "matrix/server" = ''{"m.server":"matrix-a.choir-ip.com:443"}''; };
+      };
+    };
+  };
+  ingModB = {
+    choirSite.services.probe = lib.mkForce {
+      site = "node-b";
+      httpIngress = {
+        guestPort = 8008;
+        hostPort = 18008;
+        publicHost = "matrix-b.choir-ip.com";
+        denyPaths = [ "/_synapse/admin/*" ];
+        wellKnown = { "matrix/server" = ''{"m.server":"matrix-b.choir-ip.com:443"}''; };
+      };
+    };
+  };
+  nodeAIng = nodeA.extendModules { modules = [ ingModA ]; };
+  homeIng = f.nixosConfigurations.go-choir-b.extendModules { modules = [ ingModB ]; };
 in {
   workerId = wk.id; workerImageDrv = wk.image.drvPath;
   imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
@@ -283,7 +311,20 @@ in {
   siteActivation = sc.system.activationScripts.go-choir-service-release;
   emptyHasActivation = empty.config.system.activationScripts ? go-choir-service-release;
   homeHasCeiling = hc.environment.etc ? "choir/service-ceiling.json";
+  homeCeiling = hc.environment.etc."choir/service-ceiling.json".text;
   siteHasCatalog = sc.environment.etc ? "choir/service-catalog.json";
+  homePlacedCeiling = homePlaced.config.environment.etc."choir/service-ceiling.json".text;
+  homePlacedActivation = homePlaced.config.system.activationScripts.go-choir-service-release;
+  homePlacedTop = homePlaced.config.system.build.toplevel.drvPath;
+  homePlacedFailed = map (a: a.message) (lib.filter (a: !a.assertion) homePlaced.config.assertions);
+  nodeAIngCatalog = (f.nixosConfigurations.go-choir-b.extendModules { modules = [ ingModA ]; }).config.environment.etc."choir/service-catalog.json".text;
+  nodeAIngCeiling = nodeAIng.config.environment.etc."choir/service-ceiling.json".text;
+  nodeAIngCaddyEnable = nodeAIng.config.services.caddy.enable;
+  nodeAIngVhost = nodeAIng.config.services.caddy.virtualHosts."matrix-a.choir-ip.com".extraConfig or "";
+  homeIngCeiling = homeIng.config.environment.etc."choir/service-ceiling.json".text;
+  homeIngVhosts = builtins.attrNames homeIng.config.services.caddy.virtualHosts;
+  homeIngEdgeHosts = builtins.attrNames homeIng.config.choirHome.edgeUpstreams.hosts;
+  homeIngVhost = homeIng.config.services.caddy.virtualHosts."matrix-b.choir-ip.com".extraConfig or "";
   retentionUnit = sc.systemd.services.go-choir-service-release-retention.serviceConfig.ExecStart;
   homeTop = hc.system.build.toplevel.drvPath;
   siteTop = sc.system.build.toplevel.drvPath;
@@ -337,7 +378,7 @@ print(f"     host nixpkgs {w1['hostRev'][:8]} vs {w2['hostRev'][:8]}: one id {h[
 # --- E5: what the host carries (absolute; the predicate is host_ok, mutated in --selftest) ----
 print(f"     go-choir-b toplevel {short(hh['b'])}")
 bad = host_ok(hh["tmpfiles"], hh["vmctlReadOnly"], hh["etc"], hh["services"], hh["activation"])
-check("E5 home has the catalog file, the one service-releases rule, vmctl's read-only path, and no site-only unit or snippet", not bad, bad)
+check("E5 home has the catalog file, its own ceiling file (S5b), the one service-releases rule, vmctl's read-only path, the retention unit, and no activation snippet while no service is placed on home", not bad, bad)
 
 # --- E6: the rendered files -------------------------------------------------------------
 cat, ceil = json.loads(h["catalog"]), json.loads(h["ceiling"])
@@ -352,7 +393,7 @@ check("E6 the ceiling has schema 1, a positive budget and the same keys as the G
       and set(ceil["budget"]) == {"mem_mib", "disk_gib", "min_free_disk_gib", "min_free_mem_mib"} and set(c) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib"}, ceil)
 check("E6 home's catalog and the site's ceiling name the same image id", c["image"] == row["image"] == h["id"], (c["image"], row["image"], h["id"]))
 check("E6 the ceiling's maxima equal the declared sizes by default", (c["max_vcpu"], c["max_mem_mib"], c["max_disk_gib"]) == (row["vcpu"], row["mem_mib"], row["disk_gib"]), c)
-check("E6 only home renders the catalog and only a site the ceiling", not h["homeHasCeiling"] and not h["siteHasCatalog"])
+check("E6 only home renders the catalog, and both home and a site render their own ceiling (S5b)", h["homeHasCeiling"] and not h["siteHasCatalog"] and json.loads(h["homeCeiling"])["services"] == {})
 e = json.loads(h["emptyCeiling"])
 check("E6 a site that declares nothing still renders a valid, empty ceiling", e["schema"] == 1 and e["services"] == {}, e)
 
@@ -405,11 +446,35 @@ def closure(d):
     if r.returncode != 0:
         print(r.stderr[-1500:]); sys.exit(2)
     return set(r.stdout.split())
-home_cl, site_cl = closure(h["homeTop"]), closure(h["siteTop"])
-print(f"     image drv {short(h['imageDrv'])}: home toplevel {short(h['homeTop'])} closure has it: {h['imageDrv'] in home_cl}; site toplevel {short(h['siteTop'])} closure has it: {h['imageDrv'] in site_cl}")
-check("E10 home's toplevel derivation does not reference the service image's derivation", h["imageDrv"] not in home_cl)
+home_cl, site_cl, home_placed_cl = closure(h["homeTop"]), closure(h["siteTop"]), closure(h["homePlacedTop"])
+print(f"     image drv {short(h['imageDrv'])}: home toplevel {short(h['homeTop'])} closure has it: {h['imageDrv'] in home_cl}; site toplevel {short(h['siteTop'])} closure has it: {h['imageDrv'] in site_cl}; home-placed toplevel has it: {h['imageDrv'] in home_placed_cl}")
+check("E10 home's toplevel derivation does not reference a service image placed only on a remote site", h["imageDrv"] not in home_cl)
 check("E10 the site's toplevel derivation does reference it (through its activation snippet)", h["imageDrv"] in site_cl)
+check("E10b (S5b) a service placed on home (node-b) passes assertions, renders into home's ceiling, materializes on home, and enters home's toplevel closure",
+      h["homePlacedFailed"] == [] and "probe" in json.loads(h["homePlacedCeiling"])["services"]
+      and activation_ok(h["homePlacedActivation"], [h["id"]]) and h["imageDrv"] in home_placed_cl,
+      (h["homePlacedFailed"], h["homePlacedCeiling"][:200], h["homePlacedActivation"][:200]))
 check("E14 home's toplevel derivation does not reference the worker image's derivation, and the site's does", h["workerImageDrv"] not in home_cl and h["workerImageDrv"] in site_cl, (h["workerImageDrv"] in home_cl, h["workerImageDrv"] in site_cl))
+
+# --- E15 (S7): generic service HTTP ingress + automatic Caddy vhost on node-a and node-b -----
+ing_cat = rowof(h["nodeAIngCatalog"], "probe")
+ing_ceil = json.loads(h["nodeAIngCeiling"])["services"]["probe"]
+check("E15 httpIngress renders guest_port and host_port into catalog and ceiling, and stays omitted on services without it",
+      ing_cat.get("http_ingress") == {"guest_port": 8008, "host_port": 18008}
+      and ing_ceil.get("http_ingress") == {"guest_port": 8008, "host_port": 18008}
+      and "http_ingress" not in row and "http_ingress" not in c,
+      (ing_cat.get("http_ingress"), ing_ceil.get("http_ingress")))
+check("E15 Node A stand-in (3-file import) automatically enables Caddy and emits virtualHosts.<publicHost> with denyPaths, wellKnown, and 127.0.0.1:<hostPort>",
+      h["nodeAIngCaddyEnable"] is True
+      and "reverse_proxy 127.0.0.1:18008" in h["nodeAIngVhost"]
+      and "handle /_synapse/admin/*" in h["nodeAIngVhost"]
+      and "handle /.well-known/matrix/server" in h["nodeAIngVhost"],
+      (h["nodeAIngCaddyEnable"], h["nodeAIngVhost"]))
+check("E15 home (node-b) with a home-placed httpIngress service emits its Caddy vhost and keeps edgeUpstreams.hosts equal to virtualHosts",
+      set(h["homeIngVhosts"]) == set(h["homeIngEdgeHosts"]) and "matrix-b.choir-ip.com" in h["homeIngVhosts"]
+      and "reverse_proxy 127.0.0.1:18008" in h["homeIngVhost"]
+      and json.loads(h["homeIngCeiling"])["services"]["probe"].get("http_ingress") == {"guest_port": 8008, "host_port": 18008},
+      (h["homeIngVhosts"], h["homeIngEdgeHosts"], h["homeIngVhost"]))
 
 # --- E9: refused declarations (assertions), and the fixtures the Go tests read -------------
 HOMEREL = '{ choirSite.siteId = lib.mkForce "node-a"; }'
@@ -419,18 +484,25 @@ SCEN = {
     "name": '{ choirSite.services.x = { site = "node-a"; }; }',
     "nosuch": '{ choirSite.services.nosuch = { site = "node-a"; }; }',
     "badsite": '{ choirSite.services.probe = lib.mkForce { site = "node-z"; }; }',
+    "inghealth": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8085; hostPort = 18008; }; }; }',
+    "ingdup": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18008; }; }; choirSite.services."podcast-worker" = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8009; hostPort = 18008; }; }; }',
+    "ingreserved": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18008; publicHost = "choir.news"; }; }; }',
+    "ingbacktick": '{ choirSite.services.probe = lib.mkForce { site = "node-a"; httpIngress = { guestPort = 8008; hostPort = 18008; publicHost = "matrix-a.choir-ip.com"; wellKnown = { "matrix/server" = "`bad`"; }; }; }; }',
     "control": MODS,
 }
 body = "{ " + " ".join(
     '%s = let c = f.nixosConfigurations.go-choir-b.extendModules { modules = [ %s ]; }; in map (a: a.message) (lib.filter (a: !a.assertion) c.config.assertions);' % (k, v)
     for k, v in SCEN.items()) + " }"
 fl = ev(head, body)
-m = fl["home"]
-check("E9 a service whose site is the home host's own site id is an evaluation error with a plain message", any("is home" in x and "probe" in x for x in m), m)
+check("E9 (S5b) a service whose site is the home host's own site id passes evaluation assertions", fl["home"] == [], fl["home"])
 check("E9 a size above its ceiling is an evaluation error", any("at most the matching max" in x for x in fl["size"]), fl["size"])
 check("E9 a one-character service name (ServiceNameRE needs 2 to 31) is refused", any("2 to 31 characters" in x for x in fl["name"]), fl["name"])
 check("E9 a service with no nix/services file is refused", any("no nix/services/nosuch.nix" in x for x in fl["nosuch"]), fl["nosuch"])
 check("E9 a service at a site that is not node-a or node-b is refused, naming the site", any("site node-z is not a known site" in x for x in fl["badsite"]), fl["badsite"])
+check("E9 httpIngress.guestPort colliding with health guestPort is refused", any("must differ from health guestPort" in x for x in fl["inghealth"]), fl["inghealth"])
+check("E9 duplicate httpIngress.hostPort on the same site is refused", any("hostPort values must be unique per site" in x for x in fl["ingdup"]), fl["ingdup"])
+check("E9 httpIngress.publicHost colliding with choir.news is refused", any("reserved hosts" in x for x in fl["ingreserved"]), fl["ingreserved"])
+check("E9 httpIngress.wellKnown body with a backtick is refused", any("backtick" in x for x in fl["ingbacktick"]), fl["ingbacktick"])
 check("E9 the control declaration passes every assertion", fl["control"] == [], fl["control"])
 r = subprocess.run([sys.executable, "-I", "scripts/render-service-fixtures", "--check", "--root", head], capture_output=True, text=True)
 check("E9 the fixtures the Go tests read are what nix renders", r.returncode == 0, (r.stdout + r.stderr)[-600:])

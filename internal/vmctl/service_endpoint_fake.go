@@ -275,9 +275,6 @@ func (f *FakeServiceEndpoint) admitLocked(op, id, bodyName string, epoch int64, 
 	if _, err := sc.ServiceName(id); err != nil {
 		return "", err
 	}
-	if f.cfg.Home {
-		return "", sc.Refuse(sc.CodeWrongKind, "a home host serves no service until S5b")
-	}
 	if validate != nil {
 		if err := validate(); err != nil {
 			return "", err
@@ -372,10 +369,7 @@ func (f *FakeServiceEndpoint) StartWithID(_ context.Context, id string, placemen
 	if err := spec.CheckInstruction(id); err != nil {
 		return err
 	}
-	// (2) home, (3) Validate
-	if f.cfg.Home {
-		return sc.Refuse(sc.CodeWrongKind, "a home host serves no service until S5b")
-	}
+	// (2) Validate
 	if err := spec.Validate(); err != nil {
 		return err
 	}

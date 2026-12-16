@@ -775,6 +775,19 @@ func TestSupRefusesHomePlacedUnnamedAndMismatchedRows(t *testing.T) {
 	ctx := context.Background()
 	store := NewFakeServiceStore()
 	r := newSupRig(t, store, entry("probe", "node-a"))
+	homeCfg := ServiceCaseSite()
+	homeCfg.ID = "node-b"
+	homeCfg.Home = true
+	homeCfg.Ceiling.Services["homey"] = homeCfg.Ceiling.Services["probe"]
+	homeCfg.Images[caseImageProbe] = FakeServiceImage{IsService: true, ServiceName: "homey"}
+	homeSite := NewFakeServiceEndpoint(homeCfg)
+	baseEndpoints := r.sup.Endpoints
+	r.sup.Endpoints = func(siteID string) (ServiceEndpoint, error) {
+		if siteID == "node-b" {
+			return homeSite, nil
+		}
+		return baseEndpoints(siteID)
+	}
 	r.sup.Placer = nil // rows are placed by hand: the placer would tombstone the unnamed one
 	for _, n := range []struct{ name, site string }{{"probe", "node-a"}, {"homey", "node-b"}, {"orphan", "node-a"}, {"moved", "node-a"}} {
 		if _, _, err := store.EnsureService(ctx, n.name, n.site); err != nil {
@@ -786,7 +799,7 @@ func TestSupRefusesHomePlacedUnnamedAndMismatchedRows(t *testing.T) {
 	for _, s := range r.sup.Tick(ctx) {
 		got[s.Name] = s.Action
 	}
-	if got["homey"] != SupHomePlaced || got["orphan"] != SupNotInCatalog || got["moved"] != SupSiteMismatch || got["probe"] != SupStarted {
+	if got["homey"] != SupStarted || got["orphan"] != SupNotInCatalog || got["moved"] != SupSiteMismatch || got["probe"] != SupStarted {
 		t.Fatalf("%v", got)
 	}
 	for _, c := range r.site.Calls() {
@@ -794,13 +807,13 @@ func TestSupRefusesHomePlacedUnnamedAndMismatchedRows(t *testing.T) {
 			t.Fatalf("%v", r.site.Calls())
 		}
 	}
-	// The placer refuses an entry that names the home site: no row is made.
+	// Station S5b: the placer accepts an entry that names the home site.
 	p := &ServicePlacer{Store: NewFakeServiceStore(), HomeID: "node-b"}
 	rep := p.Apply(ctx, okReading(entry("homey", "node-b")))
-	if len(rep.Refused) != 1 || len(rep.Placed) != 0 {
+	if len(rep.Refused) != 0 || len(rep.Placed) != 1 {
 		t.Fatalf("%+v", rep)
 	}
-	if rows, _ := p.Store.ListServices(ctx, true); len(rows) != 0 {
+	if rows, _ := p.Store.ListServices(ctx, true); len(rows) != 1 || rows[0].SiteID != "node-b" {
 		t.Fatalf("%v", rows)
 	}
 }

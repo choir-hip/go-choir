@@ -63,6 +63,13 @@ func (h *homeHost) LiveVMs() (map[string][]int, error) {
 // holds exactly one VM (ownershipKey and the ownerships map, ownership.go); the
 // check below refuses to stop through a desktop whose ownership is another VM.
 func (h *homeHost) StopVM(vmID string) error {
+	if HasServiceVMPrefix(vmID) {
+		m := h.manager()
+		if m == nil {
+			return errors.New("home has no VM manager")
+		}
+		return m.StopVM(vmID)
+	}
 	own := h.ownership(vmID)
 	if own == nil {
 		return fmt.Errorf("home holds no ownership of VM %s", vmID)
@@ -100,15 +107,39 @@ func (h *homeHost) CheckHealth(vmID string) (bool, error) {
 	return false, fmt.Errorf("home holds no ownership of VM %s", vmID)
 }
 
-// Home boots through the registry (its credentials, its admission), never
-// through these.
+// Home boots computers through the registry (its credentials, its admission);
+// service VMs (station S5b) boot and reattach directly through the manager's
+// service launch path with zero computer credentials or ownership rows.
+func (h *homeHost) serviceHost() (ServiceHost, bool) {
+	if m := h.manager(); m != nil {
+		if svch, ok := m.(ServiceHost); ok {
+			return svch, true
+		}
+	}
+	return nil, false
+}
+
 func (h *homeHost) ReserveBootEpoch(string, int64) (int64, error) {
 	return 0, errors.New("home reserves boot epochs through its registry")
 }
-func (h *homeHost) BootVM(VMManagerConfig) (*VMInstanceInfo, error) {
+func (h *homeHost) BootVM(cfg VMManagerConfig) (*VMInstanceInfo, error) {
+	if cfg.Service != nil {
+		m := h.manager()
+		if m == nil {
+			return nil, errors.New("home has no VM manager")
+		}
+		return m.BootVM(cfg)
+	}
 	return nil, errors.New("home boots through its registry")
 }
-func (h *homeHost) ReattachVM(string, string, int64) (*VMInstanceInfo, error) {
+func (h *homeHost) ReattachVM(vmID, hostURL string, bootEpoch int64) (*VMInstanceInfo, error) {
+	if HasServiceVMPrefix(vmID) {
+		m := h.manager()
+		if m == nil {
+			return nil, errors.New("home has no VM manager")
+		}
+		return m.ReattachVM(vmID, hostURL, bootEpoch)
+	}
 	return nil, errors.New("home re-adopts through its registry")
 }
 
@@ -190,16 +221,23 @@ func NewHomeHostController(r *OwnershipRegistry, stateFile string, marker func()
 		marker = func() guestPlannedRestartMarker { return httpGuestMarker{} }
 	}
 	hc, err := newHostController(HostConfig{
-		Label:     "home",
-		StateDir:  r.DataImageStateDir(),
-		StateFile: func() string { return stateFile },
-		Host:      func() SiteHost { return host },
-		Marker:    marker,
+		Label:      "home",
+		StateDir:   r.DataImageStateDir(),
+		StateFile:  func() string { return stateFile },
+		Host:       func() SiteHost { return host },
+		Marker:     marker,
+		Role:       SiteRoleHome,
+		FreeDisk:   freeBytes,
+		FreeMemMiB: hostAvailableMemMiB,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("home's host state: %w", err)
 	}
 	r.SetHostGuard(hc.BeginOrdinaryStart)
+	// Station S5b (F2/F3): wire the service VM skip set onto the registry
+	// immediately so ReconcileVMProcesses never reaps a live service VM owned
+	// by this controller, even before the first reconcile or supervisor tick.
+	r.SetServiceVMSkip(hc.OwnedServiceVMIDs)
 	return hc, nil
 }
 

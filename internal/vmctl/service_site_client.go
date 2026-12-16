@@ -236,16 +236,107 @@ type siteLookup interface {
 	CheckEndpoint(endpoint string) error
 }
 
+// LocalServiceEndpoint is home's own host as the supervisor and operator see
+// it (station S5b): an in-process ServiceEndpoint over home's HostController,
+// parallel to cold_move_local.go's LocalEndpoint for computers. Every call
+// passes through the same kind fence, body validation, ceiling, budget and
+// state machine as a remote site.
+type LocalServiceEndpoint struct {
+	Site string
+	HC   *HostController
+}
+
+var _ ServiceEndpoint = (*LocalServiceEndpoint)(nil)
+
+func (l *LocalServiceEndpoint) SiteID() string { return l.Site }
+
+func (l *LocalServiceEndpoint) Status(ctx context.Context, id string, placementEpoch int64) (ServiceStatus, error) {
+	if l == nil || l.HC == nil {
+		return ServiceStatus{}, sc.Refuse(sc.CodeWrongKind, "home has no local service host controller")
+	}
+	if err := ctx.Err(); err != nil {
+		return ServiceStatus{}, err
+	}
+	name, err := serviceNameFor("service_status", id)
+	if err != nil {
+		return ServiceStatus{}, err
+	}
+	return l.HC.StatusService(name, SiteInstruction{Op: "service_status", Site: l.Site, ComputerID: id, PlacementEpoch: placementEpoch})
+}
+
+func (l *LocalServiceEndpoint) Start(ctx context.Context, placementEpoch int64, spec sc.ServiceStartSpec) error {
+	if l == nil || l.HC == nil {
+		return sc.Refuse(sc.CodeWrongKind, "home has no local service host controller")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	id, err := sc.ServiceID(spec.Launch.Name)
+	if err != nil {
+		return err
+	}
+	if err := spec.CheckInstruction(id); err != nil {
+		return err
+	}
+	return l.HC.StartService(spec, SiteInstruction{Op: "service_start", Site: l.Site, ComputerID: id, PlacementEpoch: placementEpoch})
+}
+
+func (l *LocalServiceEndpoint) Stop(ctx context.Context, id string, placementEpoch int64) error {
+	if l == nil || l.HC == nil {
+		return sc.Refuse(sc.CodeWrongKind, "home has no local service host controller")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	name, err := serviceNameFor("service_stop", id)
+	if err != nil {
+		return err
+	}
+	if err := (sc.ServiceStopRequest{Name: name}).Validate(); err != nil {
+		return err
+	}
+	return l.HC.StopService(name, SiteInstruction{Op: "service_stop", Site: l.Site, ComputerID: id, PlacementEpoch: placementEpoch})
+}
+
+func (l *LocalServiceEndpoint) Restart(ctx context.Context, id string, placementEpoch, bootEpoch int64) error {
+	if l == nil || l.HC == nil {
+		return sc.Refuse(sc.CodeWrongKind, "home has no local service host controller")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	name, err := serviceNameFor("service_restart", id)
+	if err != nil {
+		return err
+	}
+	if err := (sc.ServiceRestartRequest{Name: name, BootEpoch: bootEpoch}).Validate(); err != nil {
+		return err
+	}
+	return l.HC.RestartService(name, bootEpoch, SiteInstruction{Op: "service_restart", Site: l.Site, ComputerID: id, PlacementEpoch: placementEpoch})
+}
+
 // NewServiceSiteEndpoints is the service stations' endpoint factory, as
-// NewSiteEndpoints is the mover's: a site is a SiteClient at the endpoint its
-// row in `sites` names, read at the time of use, signed with home's key. Home's
-// own host serves no service until S5b (I0.7 rule 9): it is wrong_kind here, so
-// nothing is ever instructed to home. With no key or no endpoint the site is
-// refused with that reason.
+// NewSiteEndpoints is the mover's: a remote site is a SiteClient at the
+// endpoint its row in `sites` names, signed with home's key. Pass a local
+// ServiceEndpoint via NewServiceSiteEndpointsWithLocal so home supervises its
+// own locally-placed services directly (station S5b).
 func NewServiceSiteEndpoints(sites siteLookup, homeID string, signer *InstructionSigner) func(siteID string) (ServiceEndpoint, error) {
+	return NewServiceSiteEndpointsWithLocal(sites, homeID, nil, signer)
+}
+
+// NewServiceSiteEndpointsWithLocal is NewServiceSiteEndpoints with home's own
+// local service endpoint (station S5b). When id == homeID and local != nil,
+// home supervises its own host directly with no tunnel or signing key needed.
+func NewServiceSiteEndpointsWithLocal(sites siteLookup, homeID string, local ServiceEndpoint, signer *InstructionSigner) func(siteID string) (ServiceEndpoint, error) {
 	return func(id string) (ServiceEndpoint, error) {
 		if id == homeID {
-			return nil, sc.Refuse(sc.CodeWrongKind, "home's own host serves no service until S5b")
+			if local != nil {
+				return local, nil
+			}
+			return nil, sc.Refuse(sc.CodeWrongKind, "home has no local service host controller configured")
 		}
 		if signer == nil {
 			return nil, errors.New("home holds no instruction key (the choir-instruction-key credential, or VMCTL_INSTRUCTION_KEY_FILE)")

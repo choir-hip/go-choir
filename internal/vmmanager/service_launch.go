@@ -981,6 +981,20 @@ func (m *Manager) bootServiceVM(cfg VMConfig) (_ *VMInstance, bootErr error) {
 		}
 		return nil, oomErr
 	}
+	// If the service declares an inbound HTTP serving port, bind or retarget
+	// the stable loopback forwarder 127.0.0.1:<hostPort> -> <guestIP>:<guestPort>.
+	// Failure fails closed: kill the VM and report boot_failed.
+	if err := m.ensureServiceIngress(vmID, guestIP, svc.HTTPIngress); err != nil {
+		inst.State = StateFailed
+		inst.Healthy = false
+		m.killFirecrackerProcess(inst, "service-ingress-bind-failed")
+		ingErr := bootFailed(fmt.Errorf("service %s: %w", svc.Name, err))
+		tl.finish("failed", ingErr)
+		if perr := tl.persist(m.cfg.StateDir); perr != nil {
+			log.Printf("vmmanager: warning: could not persist boot timeline for %s: %v", vmID, perr)
+		}
+		return nil, ingErr
+	}
 	inst.State = StateRunning
 	inst.Healthy = true
 	inst.LastHealthCheck = time.Now()
@@ -1226,6 +1240,7 @@ func (m *Manager) reattachServiceConfig(vmID string, epoch int64, overrides VMCo
 		Name: rec.Name, ImageID: rec.ImageID, VCPU: rec.VCPU, MemMiB: rec.MemMiB, DiskGiB: rec.DiskGiB,
 		GuestPort: rec.GuestPort, Reach: rec.Reach, LaunchDigest: rec.LaunchDigest,
 		PlacementEpoch: rec.PlacementEpoch, BootEpoch: rec.BootEpoch, Secrets: rec.Secrets,
+		HTTPIngress: rec.HTTPIngress.Clone(),
 	}
 	return VMConfig{VMID: vmID, Service: &svc, Epoch: svc.BootEpoch, GuestPort: svc.GuestPort,
 		MachineCPUCount: svc.VCPU, MachineMemSizeMib: svc.MemMiB}, nil

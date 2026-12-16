@@ -265,7 +265,7 @@ func ruleOptions(spec []string) (opts map[string]string, extra []string) {
 			continue
 		}
 		switch tok {
-		case "-s", "-d", "-i", "-o", "-p", "--dport", "--dports", "--sport", "--comment", "-j", "--to-destination", "--ctstate":
+		case "-s", "-d", "-i", "-o", "-p", "--dport", "--dports", "--sport", "--sports", "--comment", "-j", "--to-destination", "--ctstate":
 			if i+1 >= len(spec) {
 				extra = append(extra, tok)
 				continue
@@ -834,7 +834,7 @@ func (h *hostNet) reconcileComputersAtStart(serviceTaps, stuckLegacy map[string]
 		for tap := range serviceTaps {
 			if addressed[tap] == "" {
 				errs = append(errs, h.claimedErr(len(serviceTaps), "service tap "+tap+" is live but has no address in the guest pool: it cannot be filtered", nil))
-				if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}); err != nil {
+				if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}, nil); err != nil {
 					errs = append(errs, fmt.Errorf("total close of %s: %w", tap, err))
 				}
 			}
@@ -883,7 +883,7 @@ func (h *hostNet) reconcileComputersAtStart(serviceTaps, stuckLegacy map[string]
 func (h *hostNet) closeServiceTapsLocked(serviceTaps map[string]bool) []error {
 	var errs []error
 	for tap := range serviceTaps {
-		if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}); err != nil {
+		if err := h.ensureServiceTapLocked(tap, "", 0, sc.ServiceReach{}, nil); err != nil {
 			errs = append(errs, fmt.Errorf("total close of service tap %s: %w", tap, err))
 		}
 	}

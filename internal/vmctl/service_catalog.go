@@ -128,9 +128,8 @@ func ReadServiceCatalog(path string, siteActive func(string) bool) ServiceCatalo
 }
 
 // ReadServiceCatalogWithSites is ReadServiceCatalog with the site check read
-// from the store's sites: active ones, except home's own (home serves no
-// service until S5b, and a row naming it would be placed and never reached). The
-// file is read first, so a store error never masks the file's own status; a
+// from the store's sites: every active site, including home's own site (S5b).
+// The file is read first, so a store error never masks the file's own status; a
 // store that cannot list sites matters only for a file that decoded, and then
 // nothing loads and nothing follows.
 func ReadServiceCatalogWithSites(ctx context.Context, path, homeID string, sites func(context.Context) ([]placement.Site, error)) ServiceCatalogReading {
@@ -151,7 +150,7 @@ func ReadServiceCatalogWithSites(ctx context.Context, path, homeID string, sites
 			}
 			active = map[string]bool{}
 			for _, s := range list {
-				if s.State == placement.SiteActive && s.ID != homeID {
+				if s.State == placement.SiteActive {
 					active[s.ID] = true
 				}
 			}
@@ -184,8 +183,14 @@ type ServiceHome struct {
 // not usable) and builds the endpoint factory. It never fails: whatever is
 // wrong is in the reading, and computers serve regardless.
 func NewServiceHome(ctx context.Context, path string, sites func(context.Context) ([]placement.Site, error), lookup siteLookup, homeID string, signer *InstructionSigner, logf func(string, ...any)) *ServiceHome {
+	return NewServiceHomeWithLocal(ctx, path, sites, lookup, homeID, nil, signer, logf)
+}
+
+// NewServiceHomeWithLocal is NewServiceHome with home's local service endpoint
+// wired so home supervises services placed on homeID directly (station S5b).
+func NewServiceHomeWithLocal(ctx context.Context, path string, sites func(context.Context) ([]placement.Site, error), lookup siteLookup, homeID string, local ServiceEndpoint, signer *InstructionSigner, logf func(string, ...any)) *ServiceHome {
 	h := &ServiceHome{homeID: homeID, Reading: ReadServiceCatalogWithSites(ctx, path, homeID, sites)}
-	h.Endpoints = NewServiceSiteEndpoints(lookup, homeID, signer)
+	h.Endpoints = NewServiceSiteEndpointsWithLocal(lookup, homeID, local, signer)
 	if logf != nil {
 		switch h.Reading.Status {
 		case CatalogUnset, CatalogAbsent, CatalogOK:

@@ -202,10 +202,7 @@ func (o *ServiceOperator) HandleStop(w http.ResponseWriter, r *http.Request) {
 		opFail(w, http.StatusNotFound, opNotFound, "no service %s", name)
 		return
 	}
-	if o.HomeID != "" && cur.SiteID == o.HomeID {
-		opFail(w, http.StatusConflict, opHomePlaced, "service %s is placed on the home site, which is not supervised: nothing was recorded", name)
-		return
-	}
+	_ = cur
 	row, found, err := o.Store.SetOperatorStop(ctx, name)
 	if err != nil {
 		opFail(w, http.StatusServiceUnavailable, opStoreFailed, "the operator stop could not be recorded: %v", err)
@@ -319,8 +316,6 @@ func (o *ServiceOperator) refuseStart(ctx context.Context, w http.ResponseWriter
 		opFail(w, http.StatusNotFound, opNotFound, "no service %s", name)
 	case cur.State != placement.StatePlaced:
 		opFail(w, http.StatusConflict, opRemoved, "service %s is removed from the catalog (epoch %d): nothing was changed", name, cur.Epoch)
-	case o.HomeID != "" && cur.SiteID == o.HomeID:
-		opFail(w, http.StatusConflict, opHomePlaced, "service %s is placed on the home site: nothing was changed", name)
 	case cur.Epoch != epoch:
 		opFail(w, http.StatusConflict, opStaleEpoch, "service %s is at epoch %d, not %d: nothing was changed", name, cur.Epoch, epoch)
 	case !cur.OperatorStopped:
@@ -384,8 +379,6 @@ func (o *ServiceOperator) HandleList(w http.ResponseWriter, r *http.Request) {
 		it := ServiceListItem{Name: name, Site: row.SiteID, Epoch: row.Epoch, Placement: row.State, OperatorStopped: row.OperatorStopped,
 			InCatalog: in, Want: serviceWant(o.HomeID, row, entries, name), Hold: o.hold(ctx, name)}
 		switch {
-		case o.HomeID != "" && row.SiteID == o.HomeID:
-			it.ObservedError = "placed on the home site: no site to ask"
 		case o.Endpoints == nil:
 			it.ObservedError = "no site endpoints on this host"
 		default:
