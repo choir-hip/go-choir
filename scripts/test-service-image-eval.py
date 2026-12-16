@@ -357,6 +357,7 @@ in {
   nodeAIngCaddyEnable = nodeAIng.config.services.caddy.enable;
   nodeAIngVhost = nodeAIng.config.services.caddy.virtualHosts."ing-a.choir-ip.com".extraConfig or "";
   nodeACaddyEnable = nodeA.config.services.caddy.enable;
+  nodeACaddyGlobal = nodeA.config.services.caddy.globalConfig;
   nodeAMatrixVhost = nodeA.config.services.caddy.virtualHosts."matrix-a.choir-ip.com".extraConfig or "";
   nodeACeiling = nodeA.config.environment.etc."choir/service-ceiling.json".text;
   nodeAActivation = nodeA.config.system.activationScripts.go-choir-service-release;
@@ -974,8 +975,11 @@ def matrix_vhost_ok(vhost_text, host, host_port):
         and f"reverse_proxy 127.0.0.1:{host_port}" in vhost_text
         and 'respond "not found" 404' in vhost_text
     )
-check("M-5 Node A stand-in emits matrix-a.choir-ip.com Caddy vhost (.well-known with CORS, 403 /_synapse/admin/*, /_matrix/* -> 127.0.0.1:18008, 404 fallback)",
-      h["nodeACaddyEnable"] is True and matrix_vhost_ok(h["nodeAMatrixVhost"], "matrix-a.choir-ip.com", 18008), h["nodeAMatrixVhost"])
+check("M-5 Node A stand-in emits matrix-a.choir-ip.com Caddy vhost (.well-known with CORS, 403 /_synapse/admin/*, /_matrix/* -> 127.0.0.1:18008, 404 fallback) and auto_https ignore_loaded_certs",
+      h["nodeACaddyEnable"] is True
+      and "auto_https ignore_loaded_certs" in h["nodeACaddyGlobal"]
+      and matrix_vhost_ok(h["nodeAMatrixVhost"], "matrix-a.choir-ip.com", 18008),
+      (h["nodeACaddyGlobal"], h["nodeAMatrixVhost"]))
 check("M-5 Node B (home) emits matrix-b.choir-ip.com Caddy vhost and exports it in choirHome.edgeUpstreams.hosts",
       set(h["homeVhosts"]) == set(h["homeEdgeHosts"]) and "matrix-b.choir-ip.com" in h["homeVhosts"]
       and matrix_vhost_ok(h["homeMatrixVhost"], "matrix-b.choir-ip.com", 18009),

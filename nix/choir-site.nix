@@ -1241,6 +1241,13 @@ in
     # an external edge, choir-host.nix / choirHome.edgeUpstreams owns the vhosts.
     (lib.mkIf (onThisSitePublicIngress != { } && (!cfg.isHome || (config.choirHome.edge or "caddy") == "caddy")) {
       services.caddy.enable = lib.mkDefault true;
+      # On non-home sites (e.g. node-a, which loads a manual wildcard Cloudflare
+      # Origin CA cert for *.choir-ip.com), ensure Caddy still obtains public ACME
+      # certs for service-ingress vhosts while leaving home's modeled Caddy global
+      # options (F12) untouched.
+      services.caddy.globalConfig = lib.mkIf (!cfg.isHome) (lib.mkAfter ''
+        auto_https ignore_loaded_certs
+      '');
       services.caddy.virtualHosts = serviceIngressVhosts;
     })
   ];
