@@ -87,6 +87,7 @@ cat >"$root/fakepsql" <<'FAKE'
 sql="$*"
 [ -n "${F_PSQL_FAIL:-}" ] && { echo "psql: error" >&2; exit 2; }
 [ -n "${F_PSQL_FAIL_ON:-}" ] && case "$sql" in *"$F_PSQL_FAIL_ON"*) echo "psql: boom" >&2; exit 2 ;; esac
+[ -n "${F_PSQL_WARN:-}" ] && printf '%s\n' "$F_PSQL_WARN" >&2
 case "$sql" in
   *pg_ls_archive_statusdir*) echo "${F_READY-0}" ;;
   *pg_is_in_recovery*) echo "${F_RECOVERY:-f}" ;;
@@ -146,6 +147,8 @@ o="$(runchk F_RECOVERY=t F_RECV=stopping)"; r=$?; check "L4 a receiver that is n
 o="$(runchk F_RECOVERY=f)"; r=$?; check "L4 a server not in recovery fails (promoted or mis-seeded)" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'recovery'"
 o="$(runchk F_RECOVERY=t F_BACKLOG=999999999999)"; r=$?; check "L4 a replay backlog over the bound fails" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -qi 'backlog'"
 o="$(runchk F_RECOVERY=garbage)"; r=$?; check "L4 an unreadable recovery answer fails" "[ $r -ne 0 ]"
+o="$(runchk F_RECOVERY=t F_PSQL_WARN='WARNING:  database "postgres" has a collation version mismatch')"; r=$?; check "L4 non-fatal psql stderr warning (e.g. glibc collation mismatch) does not corrupt stdout answer" "[ $r -eq 0 ]"
+o="$(runchk F_RECOVERY=t F_PSQL_FAIL=1)"; r=$?; check "L4 failed psql still fails and reports stderr diagnostic" "[ $r -ne 0 ] && printf '%s' \"\$o\" | grep -q 'psql: error'"
 
 # ---------- the archive command ----------
 ap="$here/choir-archive-push"
