@@ -1,6 +1,6 @@
 # Operational Invariants Register (draft)
 
-Standing: undecided | kind: wanted | settled-by: nothing; this file's status (line 5): draft for owner review | note: the owner ratified a principle on 2026-10-08 (line 157); the register is not
+Standing: superseded | kind: wanted | settled-by: historical Dolt-era draft register archived 2026-12-16; invariants distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/runtime-invariants.md
 
 Date: 2026-10-08. Status: **draft for owner review** — proposed as a new
 operational invariant class beside the doctrine's derived semantic invariants
@@ -155,7 +155,7 @@ persistent state has exactly one durable home outside any realization — tape
 (derived) — and a realization is a cache built from them. Recovery, resume,
 host move, hosted↔desktop placement and forks are one operation. Owner
 ratified the principle 2026-10-08; it restates the
-[computer ontology](computer-ontology.md) ("a realization may be replaced
+[computer ontology](../computer-ontology.md) ("a realization may be replaced
 without changing ComputerID") as an enforceable property.
 Evidence: `fresh-realization-missing-privacy-key-blind-boot` (privacy key
 only on the realization disk), `sa-projection-base-watermark-never-refreshed`
@@ -358,6 +358,6 @@ regression passed unit tests and an 8-model frozen-candidate review.
 ## Merged from state-homes-inventory-2026-10-08.md (2026-10-08, in git history)
 
 **State Homes Inventory.**
-Date: 2026-10-08. Status: **draft inventory** (read-only survey, green). Enforces the proposed operational invariant **O21 — a realization holds no unique state** in the [operational invariants register](operational-invariants-register-2026-10-08.md). Restates, operationally, what [computer-ontology.md](computer-ontology.md) already says: "a realization may be replaced without changing ComputerID" and "realization is
+Date: 2026-10-08. Status: **draft inventory** (read-only survey, green). Enforces the proposed operational invariant **O21 — a realization holds no unique state** in the [operational invariants register](operational-invariants-register-2026-10-08.md). Restates, operationally, what [computer-ontology.md](../computer-ontology.md) already says: "a realization may be replaced without changing ComputerID" and "realization is
 
 (Full text in git history at the path above.)

@@ -9,8 +9,8 @@ second while the first is live) shows the ledger agreeing. Mutation class of
 this document: **green** (no code changed by it).
 
 Items: SDC ARCH-10, launch half
-([security-density-architecture-checklist-2026-10-21.md](../security-density-architecture-checklist-2026-10-21.md));
-launch item L3-08 ([launch-checklist-2026-10-21.md](../launch-checklist-2026-10-21.md)).
+([security-density-architecture-checklist-2026-10-21.md](../archive/security-density-architecture-checklist-2026-10-21.md));
+launch item L3-08 ([launch-checklist-2026-10-21.md](../archive/launch-checklist-2026-10-21.md)).
 Station: [choir-launch-fp4-selfdev-architecture-2026-10-21.md](../definitions/choir-launch-fp4-selfdev-architecture-2026-10-21.md).
 
 ## The claim

@@ -67,7 +67,7 @@ homotopy:
 boundaries:
   mutation_class: green (docs, read-only scripts); the flag-gated benchmark creates test computers only when FP0 passes --create-vms
   authority_sources:
-    - docs/security-density-architecture-checklist-2026-10-21.md items RES-07, RES-19, RES-21
+    - docs/archive/security-density-architecture-checklist-2026-10-21.md items RES-07, RES-19, RES-21
     - docs/reports/vm-density-limits-2026-10-14.md §4 and Residuals
     - git-history-archive/definitions/choir-ledger-lr-resource-2026-10-13.md (source sweep, oversubscription probe)
     - git-history-archive/reports/lr-guest-memory-return-2026-10-14.md (staging proof plan, steps 3-6)

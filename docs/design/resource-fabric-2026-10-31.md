@@ -528,7 +528,7 @@ append. Two things follow:
 The phrase has carried three meanings in the repository:
 
 1. **Self-development**: Choir changing its own code through a Choir
-   computer ([Texture live supervision](../texture-live-supervision-architecture.md)
+   computer ([Texture live supervision](../archive/texture-live-supervision-architecture.md)
    §6). That is capsule-based and stays so. `CLAUDE.md`: "Never use a
    candidate/worker VM as a self-development candidate of its parent;
    self-development candidates are capsules."
@@ -1266,7 +1266,7 @@ These come before most of the builds, and need almost nothing new:
   vfkit, the File Provider, the resource budget.
 - [CPU oversubscription](../evidence/cpu-oversubscription-2026-10-28.md)
   §5.1-5.3: the TTL proposal this document declines.
-- [Texture live supervision](../texture-live-supervision-architecture.md)
+- [Texture live supervision](../archive/texture-live-supervision-architecture.md)
   §6 and the vision: the other meanings of Choir in Choir.
 - Mike (`~/Dev/mike`, external): `docs/voice-chat.md`,
   `docs/fluid-speech-mini-iphone.md`, `docs/phonon-read-aloud.md`,

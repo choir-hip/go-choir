@@ -2,7 +2,7 @@
 definition_version: 4
 
 # FP10 of the launch first pass (choir-launch-first-pass-metamission-2026-10-21.md),
-# item RES-08 of docs/security-density-architecture-checklist-2026-10-21.md
+# item RES-08 of docs/archive/security-density-architecture-checklist-2026-10-21.md
 # (P2, red): share the base OS in guest RAM with a read-only virtio-pmem
 # device and an uncompressed EROFS mounted -o dax. The item is behind a
 # security panel (DEC-05: cross-tenant shared pages, Flush+Reload), and its
@@ -85,7 +85,7 @@ boundaries:
     route in the guest daemon (internal/server)
   authority_sources:
     - owner 2026-10-21 (the metamission quotes)
-    - docs/security-density-architecture-checklist-2026-10-21.md RES-08, DEC-05
+    - docs/archive/security-density-architecture-checklist-2026-10-21.md RES-08, DEC-05
     - docs/reports/vm-density-limits-2026-10-14.md lever L10, finding 3, residual on fincore
     - git-history-archive/reports/computer-isolation-security-review-2026-10-14.md §1.5, §3.7, §4.7
   must_preserve:

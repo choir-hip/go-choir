@@ -1,7 +1,7 @@
 # Guest and host identity rides tap addresses and firewall rules (2026-10-22)
 
 Status: open. Documented for SDC NET-03 and NET-04
-([checklist](../security-density-architecture-checklist-2026-10-21.md)).
+([checklist](../archive/security-density-architecture-checklist-2026-10-21.md)).
 Mutation class of this record: green. Design:
 [vsock-control-plane-and-nic-removal-2026-10-22.md](../design/vsock-control-plane-and-nic-removal-2026-10-22.md).
 

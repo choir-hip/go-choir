@@ -39,5 +39,5 @@ Found 2026-10-22 by reading code during the provider vault design.
 R1, 2026-10-23: "Yes, just for me." Vault and host-policy acts are
 admitted by a committed allowlist holding the owner's user ID. The design
 adds a step-up receipt bound to each write
-(`docs/provider-vault-and-model-policy-design-2026-10-22.md` §2.5).
+(`docs/archive/provider-vault-and-model-policy-design-2026-10-22.md` §2.5).
 Whether existing owner acts should also take step-up is not decided here.

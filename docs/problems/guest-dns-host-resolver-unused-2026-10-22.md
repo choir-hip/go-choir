@@ -2,7 +2,7 @@
 
 Date: 2026-10-22. Found by reading `internal/vmmanager` and `nix/` on `main`
 (a35b3586f) for item SEC-10 of the
-[security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md).
+[security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: FP3 group 2
 (`choir-launch-fp3-groups-2-3-2026-10-21.md` (in git history prior to 2026-12-16)),
 lane `lane/fp3-sec10-guest-dns`. Status: documented; the fix follows in

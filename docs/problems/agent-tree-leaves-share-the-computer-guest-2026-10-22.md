@@ -2,7 +2,7 @@
 
 Station: [FP10, ARCH-11 and ARCH-12](../definitions/choir-launch-fp10-arch-11-12-2026-10-21.md).
 Checklist items: ARCH-11, ARCH-12 in
-[security-density-architecture-checklist-2026-10-21.md](../security-density-architecture-checklist-2026-10-21.md).
+[security-density-architecture-checklist-2026-10-21.md](../archive/security-density-architecture-checklist-2026-10-21.md).
 Problem first; no fix here. Mutation class of this record: green.
 
 ## The problem

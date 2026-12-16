@@ -61,7 +61,7 @@ plan:
 - the mobile sign-in and push designs
   (`pre-2026-12-16 archive `reports/autoradio-mobile-app-plan-2026-10-14.md` (in git history)`, §8.1,
   §8.2) and launch checklist phases 6 and 7
-  (`docs/launch-checklist-2026-10-21.md:419-460`).
+  (`docs/archive/launch-checklist-2026-10-21.md:419-460`).
 
 ## 4. Lanes
 

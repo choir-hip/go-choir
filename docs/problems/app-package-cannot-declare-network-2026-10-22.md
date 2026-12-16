@@ -1,7 +1,7 @@
 # An app package cannot declare its agent's network (NET-10)
 
 Date: 2026-10-22. Class: design gap, red when built. Checklist item: NET-10
-in the [security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md).
+in the [security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: `FP10 NET-10` (`choir-launch-fp10-net10-2026-10-22.md`, in git history prior to 2026-12-16).
 
 ## Observed (code at main 51cb3a8cd)

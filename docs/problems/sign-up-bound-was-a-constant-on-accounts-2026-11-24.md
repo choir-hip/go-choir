@@ -84,7 +84,7 @@ error) counts 0, so the computer holds its whole footprint back
 Node B vmctl holds `CAP_SYS_ADMIN` (`nix/node-b.nix`, the unit's capability
 bounding set), so production runs the exact measure; the read-only probe of
 2026-10-22 recorded `disk_bytes_method=btrfs_extents` equal to the tree search
-(`docs/security-density-architecture-checklist-2026-10-21.md`, RES-14). The
+(`docs/archive/security-density-architecture-checklist-2026-10-21.md`, RES-14). The
 deployed proof checks the method on every snapshot and the journal for a
 fallback. Each computer's figure is cached and recomputed on its state change
 or on the 30 s tick, and a publish that a registry change triggers reuses it.

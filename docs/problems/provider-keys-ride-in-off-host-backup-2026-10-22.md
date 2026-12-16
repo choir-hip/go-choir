@@ -27,7 +27,7 @@ Found 2026-10-22 by reading code. No backup was opened.
 R5, 2026-10-23: the vault key "for now just kept out of backups". The
 design keeps sealed provider records in the backup and leaves out their
 KEK, named `provider-vault-kek*`
-(`docs/provider-vault-and-model-policy-design-2026-10-22.md` §2.2).
+(`docs/archive/provider-vault-and-model-policy-design-2026-10-22.md` §2.2).
 
 ## Open
 

@@ -1,4 +1,8 @@
-Standing: governing | kind: happened | settled-by: CLAUDE.md Delivery, owner 2026-11-22: 'its hard to catch up on what claude has done'; every landing is entered here
+# Choir Semantic Changelog
+
+Standing: governing | kind: happened | settled-by: CLAUDE.md Delivery, owner 2026-11-22: 'its hard to catch up on what claude has done'; owner 2026-12-16: 'changes.md thats our semantic changelog'; every landing is entered here
+
+Together with [`docs/changes/`](changes/README.md) (one file per entry from 2026-11-27 onward), this file is Choir's **semantic changelog** — not a commit log, but a distilled record of **what** changed or was learned, **why** it matters, **proof** (or explicit unproved gaps), **what it replaced**, **how to undo it**, and **durable descriptive insights** extracted from historical planning, design, and review documents as they are archived. Read newest first via `scripts/changes [--since YYYY-MM-DD] [--full]` (see [`changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md`](changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md) for insights distilled from archived top-level memos and reviews).
 
 ## 2026-12-06: the fence between users' computers and service VMs on a site (red; lane `svc-fence`)
 

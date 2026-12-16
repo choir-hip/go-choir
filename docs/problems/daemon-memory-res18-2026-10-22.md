@@ -3,7 +3,7 @@
 Status 2026-10-30: the Dolt store sections below are historical (the Dolt servers and embedded workspaces are deleted); only the non-Dolt daemon measurements still describe the running system. Design source for the new data system: [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 Date: 2026-10-22. Checklist item: RES-18 in
-[security-density-architecture-checklist-2026-10-21.md](../security-density-architecture-checklist-2026-10-21.md).
+[security-density-architecture-checklist-2026-10-21.md](../archive/security-density-architecture-checklist-2026-10-21.md).
 Status: **measured; no fix in this record**. Mutation class of this record:
 green. Evidence class: read-only reads of the paper (computer-1355b83b…,
 vm-1669020a) and host `/proc` on Node B. Every guest read was sent without the

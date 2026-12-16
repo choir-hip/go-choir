@@ -1,7 +1,7 @@
 # vmmanager has no hypervisor seam, and the recovered seam predates three VMM changes
 
 Date: 2026-10-21. Item: RES-20 in
-[the security and density checklist](../security-density-architecture-checklist-2026-10-21.md).
+[the security and density checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: [FP10 RES-20](../definitions/choir-launch-fp10-res-20-2026-10-21.md).
 Class of the problem: substrate (VM lifecycle).
 

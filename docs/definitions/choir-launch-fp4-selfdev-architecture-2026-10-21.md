@@ -131,7 +131,7 @@ boundaries:
   authority_sources:
     - owner 2026-10-21, owner notes sections 36 and 37 (the SDC; app agents are desks)
     - docs/choir-doctrine.md (the management admission ledger; I26 app desks; C2)
-    - docs/security-density-architecture-checklist-2026-10-21.md, items ARCH-03, ARCH-04, ARCH-10
+    - docs/archive/security-density-architecture-checklist-2026-10-21.md, items ARCH-03, ARCH-04, ARCH-10
     - docs/computer-ontology.md (management admission)
     - CLAUDE.md (Restarts End Work; Problem Documentation First; Testing)
   must_preserve:

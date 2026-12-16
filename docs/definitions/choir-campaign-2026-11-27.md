@@ -18,10 +18,10 @@ metamission:
     note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously.'
   - id: K10
     path: docs/definitions/choir-docs-archive-cleanup-2026-12-16.md
-    readiness: executable
-    status: working
+    readiness: reviewed
+    status: complete
     depends_on: []
-    note: 'CONCURRENT MISSION (owner, 2026-12-16): docs archive cleanup and streamlining executed by a Gemini 4 Hydrogen subagent — delete the 624-file legacy git-history-archive/, move current superseded/retired top-level docs (such as roadmap-2026-10-31.md, ACTIVE.md, NOW.md) and superseded drafts into a clean git-history-archive/, and repair every citer and gate. Succeeds K1.'
+    note: 'COMPLETE (2026-12-16, origin/main 5e8e68439 + 123227c4c + Pass 2): Gemini 4 Hydrogen pruned all 624 legacy docs/archive/ files, distilled & archived 34 superseded/historical docs (16 Pass 1 + 18 Pass 2 into semantic changelog docs/changes/), retired docs/inbox.md, left 17 live top-level docs/*.md with zero dangling links, and settled claim 20261216T0817Z true.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -68,7 +68,7 @@ homotopy:
 boundaries:
   mutation_class: green for this file; each mission states its own
   authority_sources:
-  - the owner's words in docs/inbox.md, which is where this session's statements are kept verbatim
+  - the owner's words distilled into docs/operating-contract-rationale.md (from retired docs/inbox.md)
   - CLAUDE.md
   - each station file's authority
   must_preserve:
@@ -219,7 +219,7 @@ organisation's private scope.
 | next iPhone build | alerts as push notifications in the app (owner, 2026-12-01) | phone and server |
 | 1.3 | monitoring as a desk, with public figures; the two monitoring apps in the Choir desktop rewritten as one, with the status view in it (owner, 2026-12-01: "We have 2 and they both suck") | server |
 | 1.3; a station since 2026-12-08: K8, [learning and trust](../archive/definitions/choir-learning-trust-2026-12-08.md). The owner, 2026-12-08, named what is learned: "do-say scores for entities and sources". The kept model of the world that a settled claim adds to is its later station C1 | Autopaper's lesson and trust strokes: a kept model of the world that a settled claim adds to, and a per-source weight moved by outcomes that decides which sources enter the context (owner, 2026-11-27; start from docs/design/autopaper-learning-materiality-2026-11-04.md) | server |
-| 1.3 | the owner's statements routed from docs/inbox.md into the document that governs each subject, and each linked from the campaign row it bears on | docs |
+| 1.3 | (done 2026-12-16) durable owner statements distilled from retired `docs/inbox.md` into `docs/operating-contract-rationale.md` and `docs/big-picture.md` | docs |
 | 1.4 | service VMs; Node A as an independent host | host |
 | 1.4 | the transcription and pictures services | host |
 | 1.5 | the desktop app with computer use | desktop |

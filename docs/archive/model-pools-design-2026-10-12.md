@@ -1,6 +1,6 @@
 # Model pools: design
 
-Standing: built | kind: happened | scope: in part | settled-by: b0d69d4d4 M0 model pools; 8e515d24b pools autoroute on failures | note: 269c1e11a made every desk thread run gpt-6-luna with deepseek only as failover, unlike the two-model mix designed
+Standing: superseded | kind: happened | scope: in part | settled-by: M0 landed (b0d69d4d4, 8e515d24b); insights distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/current-architecture.md
 
 Owner direction, 2026-10-12. Every desk runs on a mix of two models,
 opencode-go `deepseek-v4.1-flash` (lowest cost, good quality) and chatgpt

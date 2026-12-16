@@ -9,7 +9,7 @@ you did.
 
 On 2026-10-14 the Choir owner asked for a stopgap: keep an encrypted copy of
 Choir's Node B data on node-a until Choir gets a real offsite target.
-(`docs/node-a-shared-host.md` has the earlier arrangement: node-a is also
+(`docs/archive/node-a-shared-host.md` has the earlier arrangement: node-a is also
 Choir's Nix builder; that is unchanged and untouched.) Terms the owner set:
 a quota-limited subvolume, ciphertext only, and a key that is never on
 node-a. You have root here, so the design assumes you could read anything
@@ -157,4 +157,4 @@ needed or has been moved to a real offsite target.
 
 - Design, risks and the client: `docs/problems/no-off-host-backup-2026-10-20.md`
 - Owner ruling: `docs/reports/owner-notes-2026-10-14.md`, section 27 item 17
-- Shared-host rules: `docs/node-a-shared-host.md`
+- Shared-host rules: `docs/archive/node-a-shared-host.md`

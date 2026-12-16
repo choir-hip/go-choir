@@ -1,6 +1,6 @@
 # Provider key vault, host model policy and agentic model onboarding: design
 
-Standing: undecided | kind: wanted | settled-by: nothing; status line 5: proposal, not owner-ratified (the owner rulings R1 to R5 of 2026-10-23 in its section 9 answer five open questions, they do not ratify the design) | note: overlaps design/secrets-vault-design-2026-10-28.md, both keep the platform's secrets; owner 2026-11-27 'we need two vaults' (docs/inbox.md lines 167-169); which design serves the platform vault is open; no vault service was found in internal/, cmd/ or nix/
+Standing: superseded | kind: wanted | settled-by: archived 2026-10-22 vault/policy proposal; open platform vault design tracked in docs/design/secrets-vault-design-2026-10-28.md and distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/design/secrets-vault-design-2026-10-28.md
 
 Date: 2026-10-22. Status: proposal (FP0 design worker; not owner-ratified).
 Mutation class of this document: green (docs only). The slices it plans
@@ -387,7 +387,7 @@ These are pure owner acts. No agent and no script takes part.
 - **Revoke, then replace.** These are two acts with nothing between them.
   The provider runs on its remaining entries in the meantime. If none
   remain, the model breaker opens and threads fail over to the next pool
-  member, as today (`docs/model-pools-design-2026-10-12.md` §5).
+  member, as today (`docs/archive/model-pools-design-2026-10-12.md` §5).
 - **Several accounts.** Add another entry for the same provider. The pool
   order decides which is drawn first. Weights inside a provider's
   credential pool are not needed now: first healthy entry wins, as for
@@ -449,7 +449,7 @@ OpenCode pool is the replacement already in the tree.
    unit (`nix/node-b.nix:2278`) and the two files from the backup set
    (`scripts/off-host-backup.sh:235-236`). The script is deleted, and in
    the same commit every citer is repaired:
-   `docs/model-pools-design-2026-10-12.md` (its Node B residual), the
+   `docs/archive/model-pools-design-2026-10-12.md` (its Node B residual), the
    `docs/learn/03-gateway-and-providers.md` pages, and the comments at
    `nix/node-b.nix:2252-2276`. An owner act shreds the old files.
 5. **Until slice 1 lands**, `SYNTHETIC_API_KEY` reaches Node B through the
@@ -807,12 +807,12 @@ The lane's probe notes should be kept as the first probe receipt, in the
   guest, and its header says runtime internals are not exposed there
   (`SettingsApp.svelte:390`). The per-computer frontend memo keeps host
   chrome in the thin platform shell, and computer panes in the computer
-  (`docs/memo-per-computer-frontend-2026-08-13.md:49-51`, `:146-157`).
+  (`docs/archive/memo-per-computer-frontend-2026-08-13.md:49-51`, `:146-157`).
   Provider keys and host policy are host control-plane state, so they
   belong to the shell.
 - **Texture is the supervision surface. The panel is the actuator.**
   Onboarding proposals, demotions and pending key requests reach the owner
-  as commitments rendered in Texture (`docs/texture-live-supervision-architecture.md`).
+  as commitments rendered in Texture (`docs/archive/texture-live-supervision-architecture.md`).
   Each carries a link that opens the panel at that item, as Mail's
   approval link does (`frontend/src/App.svelte:245-262`). Acts happen in
   the panel, under step-up. The panel never reaches into a computer.
@@ -942,7 +942,7 @@ pool, per-task routing finer than a pool, and cost-aware routing.
      the durable policy. Pinned stage state survives, because it is the
      policy itself.
 3. **What still references what this deletes?** The script and the env
-   file are cited by `docs/model-pools-design-2026-10-12.md`,
+   file are cited by `docs/archive/model-pools-design-2026-10-12.md`,
    `docs/learn/03-gateway-and-providers.md`, `nix/node-b.nix:2252-2278`
    and `scripts/off-host-backup.sh:235-236`. Each is repaired in the
    deletion commit (2.8 step 4). Nothing is deleted before then.

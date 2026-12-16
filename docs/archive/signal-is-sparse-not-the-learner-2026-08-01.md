@@ -1,13 +1,15 @@
 # The Signal Is Sparse, Not the Learner
 
+Standing: superseded | kind: decided | settled-by: foundational 2026-08-01 essay archived 2026-12-16; core thesis promoted into docs/choir-vision.md, docs/choir-doctrine.md, docs/learning-engine.md, and distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/learning-engine.md
+
 **Memo — 1 August 2026**
 
 > Foundational argument for the Choir vision
-> ([`choir-vision.md`](choir-vision.md)). Read before the doctrine and
+> ([`choir-vision.md`](../choir-vision.md)). Read before the doctrine and
 > architecture docs: this is why the environment — the tape, the harness, the
 > plurality, the settlement spine — is the durable layer, and why supervision
 > is the binding constraint. Status: memo, not doctrine. Where it conflicts
-> with [`choir-doctrine.md`](choir-doctrine.md), the doctrine is apex.
+> with [`choir-doctrine.md`](../choir-doctrine.md), the doctrine is apex.
 
 ## The misdiagnosis
 

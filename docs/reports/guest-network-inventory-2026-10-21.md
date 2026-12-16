@@ -3,7 +3,7 @@
 Status 2026-10-30: the Dolt, Store and Qdrant references below describe services that were deleted on 2026-10-30; remove them from the egress inventory when it is next re-run. Design source for the new data system: [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 Status: inventory, read from the code. Mutation class of this document:
-green (docs only). It is the table that [SDC NET-01](../security-density-architecture-checklist-2026-10-21.md)
+green (docs only). It is the table that [SDC NET-01](../archive/security-density-architecture-checklist-2026-10-21.md)
 ("host fetch service; no general guest internet") and NET-04 ("remove the
 guest NIC") need before either can close an egress path without breaking a
 capability. It also answers SDC NET-01's complaint that the desk-cells

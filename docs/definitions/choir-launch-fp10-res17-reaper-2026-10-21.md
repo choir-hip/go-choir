@@ -3,7 +3,7 @@ definition_version: 4
 readiness: executable
 # Authority to execute: the launch first pass metamission, station FP10
 # (git-history-archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md), item
-# RES-17 of docs/security-density-architecture-checklist-2026-10-21.md.
+# RES-17 of docs/archive/security-density-architecture-checklist-2026-10-21.md.
 ---
 
 # FP10 / RES-17: desk-worker idle reaper and a smaller worker binary

@@ -5,7 +5,7 @@ definition_version: 4
 # (choir-launch-first-pass-metamission-2026-10-21.md): agents are records,
 # worker slots are pooled. Authority: the metamission's FP10 entry (the P2
 # items, each decided item by item) and SDC ARCH-06 in
-# docs/security-density-architecture-checklist-2026-10-21.md.
+# docs/archive/security-density-architecture-checklist-2026-10-21.md.
 # Decision of this lane: design only. Every slice edits
 # internal/agentcore/tools_desk.go, which RES-17 (lane/fp10-res17-reaper,
 # rebased as lane/res17-on-fp2) changes, and reads FP2's desk manifest and

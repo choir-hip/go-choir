@@ -1,6 +1,6 @@
 # Re-engineering decisions, 2026-10-12
 
-Standing: governing | kind: decided | settled-by: owner-agreed design direction (status line 5), agreed before any code change
+Standing: superseded | kind: decided | settled-by: Oct 2026 cutover decisions superseded by Nov/Dec architecture and K9 world-machine spec; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/design/world-machine-spec-2026-12-10.md
 
 Status: owner-agreed design direction, written after an iterative review
 of the master report
@@ -39,7 +39,7 @@ live. Deferred missions come after.
    now. Do not build behaviour on top of the limit.
 6. **Restart rule unchanged** (CLAUDE.md): a crash closes work, a planned
    restart may resume it. The code breaks it today in both directions
-   ([problems/crash-restart-leaves-work-open-and-recasts-engineering-2026-10-12.md](problems/crash-boots-redrive-applies-2026-10-13.md)).
+   ([problems/crash-restart-leaves-work-open-and-recasts-engineering-2026-10-12.md](../problems/crash-boots-redrive-applies-2026-10-13.md)).
 7. **Language.** Provider failure is normal: say "M of N search providers
    active". "Degraded" means users get worse searchability or results.
 

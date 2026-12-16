@@ -86,7 +86,7 @@ item 17:
 > only ciphertext. "True durable offsite backup requires more infra which
 > we will get later." Node-a is also the tape cleanup's archive target.
 
-Constraints that follow, from `docs/node-a-shared-host.md` and the
+Constraints that follow, from `docs/archive/node-a-shared-host.md` and the
 roadmap's "Node-a stopgap" section:
 
 - node-a runs another project and its administrators have root. Only

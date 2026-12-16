@@ -93,8 +93,8 @@ boundaries:
   mutation_class: red (vmctl; host firewall; host service authority)
   authority_sources:
     - owner 2026-10-21 (the metamission quotes), CLAUDE.md "Restarts End Work (Crash) Or Resume It (Planned Update)"
-    - docs/restart-subsystem-design-2026-10-13.md §1 (bounded spawns per external event) and §9
-    - docs/security-density-architecture-checklist-2026-10-21.md items SEC-03, SEC-09, SEC-10, NET-07, REC-02, SEC-11, SEC-12
+    - docs/archive/restart-subsystem-design-2026-10-13.md §1 (bounded spawns per external event) and §9
+    - docs/archive/security-density-architecture-checklist-2026-10-21.md items SEC-03, SEC-09, SEC-10, NET-07, REC-02, SEC-11, SEC-12
   must_preserve:
     - A crash restart never resumes work; a deploy-initiated boot of a failure-stopped computer is a crash boot with no planned-restart marker.
     - At most one automatic boot per (computer, deploy target) after a failure stop, and the 24-hour backstop.

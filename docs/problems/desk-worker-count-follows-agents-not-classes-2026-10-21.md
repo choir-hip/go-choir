@@ -1,7 +1,7 @@
 # Desk worker count follows agents, not desk classes
 
 Found 2026-10-21 while reading the desk worker pool for SDC ARCH-06
-(docs/security-density-architecture-checklist-2026-10-21.md; station
+(docs/archive/security-density-architecture-checklist-2026-10-21.md; station
 docs/definitions/choir-launch-fp10-arch-06-2026-10-21.md). Evidence class:
 code reading at main d1c60ad87, plus RES-17's measured idle worker RSS
 (lane/fp10-res17-reaper 6d04b4651). Not measured on a live computer.

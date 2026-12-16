@@ -5,7 +5,7 @@ green. Every build step below is red (vmmanager, vmctl, gateway auth, the
 guest image, guest authority predicates) and carries its own ceremony when
 built. Problem: [guest-host-identity-rides-tap-addresses-2026-10-22.md](../problems/guest-host-identity-rides-tap-addresses-2026-10-22.md).
 Station: [choir-launch-fp10-net-03-04-2026-10-21.md](../definitions/choir-launch-fp10-net-03-04-2026-10-21.md).
-Checklist: [SDC NET-03, NET-04](../security-density-architecture-checklist-2026-10-21.md).
+Checklist: [SDC NET-03, NET-04](../archive/security-density-architecture-checklist-2026-10-21.md).
 
 Basis: main d1c60ad87, read; FP8 (`lane/fp8-image-jailer` ee2dcf0a3), NET-01
 (`lane/fp10-net01-host-fetch`), NET-02 (`lane/fp10-net02-mirrors`) and NET-10

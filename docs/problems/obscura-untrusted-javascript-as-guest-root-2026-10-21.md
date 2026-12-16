@@ -9,7 +9,7 @@ host (SDC SEC-07, SEC-15). Mutation class of the fix: red (guest boundary,
 egress, deployment image).
 
 The record stays at the level the SDC already published
-([SEC-07](../security-density-architecture-checklist-2026-10-21.md)). It
+([SEC-07](../archive/security-density-architecture-checklist-2026-10-21.md)). It
 holds no payloads and no internal addresses.
 
 ## Problem

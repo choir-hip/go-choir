@@ -4,7 +4,7 @@ Date: 2026-10-21. Source: the computer isolation security review
 (finding F9, section 4.6), the learning document
 [03-gateway-and-providers.md](../learn/03-gateway-and-providers.md) §2.3,
 and a re-read of the code at origin/main 26c4e1ed0. Tracked as SEC-05 in the
-[checklist](../security-density-architecture-checklist-2026-10-21.md). Station:
+[checklist](../archive/security-density-architecture-checklist-2026-10-21.md). Station:
 [FP7](../definitions/choir-launch-fp7-gateway-identity-2026-10-21.md).
 Mutation class of any fix: **red** (gateway credentials, auth). Problem
 first; no fix in the commit that wrote this record. Status: fix built in

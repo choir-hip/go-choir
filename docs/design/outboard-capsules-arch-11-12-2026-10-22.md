@@ -3,7 +3,7 @@
 Station: [FP10](../definitions/choir-launch-fp10-arch-11-12-2026-10-21.md).
 Problem: [agent-tree-leaves-share-the-computer-guest-2026-10-22.md](../problems/agent-tree-leaves-share-the-computer-guest-2026-10-22.md).
 Checklist: ARCH-11, ARCH-12, DEC-05 in
-[security-density-architecture-checklist-2026-10-21.md](../security-density-architecture-checklist-2026-10-21.md).
+[security-density-architecture-checklist-2026-10-21.md](../archive/security-density-architecture-checklist-2026-10-21.md).
 Status: design only, P2, not launch work. Mutation class of this file:
 green. Every slice below is orange or red and names its ceremony.
 
@@ -45,7 +45,7 @@ the guest rather than a namespace inside it.
 Names considered and rejected:
 
 - **executor VM** (the checklist's working title): "executor" already names
-  the per-computer vmctl executor (`docs/vmctl-360-review-2026-10-10.md:140`)
+  the per-computer vmctl executor (`docs/archive/vmctl-360-review-2026-10-10.md:140`)
   and the guest capsule executor (`internal/capsule/executor.go`).
 - **worker VM**: retired (`docs/computer-ontology.md`, Naming Rules).
 - **ephemeral fork**: an ephemeral fork is a real computer with identity

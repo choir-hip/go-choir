@@ -1,10 +1,12 @@
 # Why Texture
 
+Standing: superseded | kind: decided | settled-by: 2026-06-15 explanatory seed archived 2026-12-16; runtime/supervision rules promoted into docs/choir-doctrine.md and docs/agent-product-doctrine.md, distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/choir-doctrine.md
+
 Date: 2026-06-15
 
 Status: current explanatory support document and orientation seed. This file
-inherits [choir-doctrine.md](choir-doctrine.md) and the operating contract in
-[AGENTS.md](../AGENTS.md). It names the Texture ontology that the hard-cutover
+inherits [choir-doctrine.md](../choir-doctrine.md) and the operating contract in
+[AGENTS.md](../../AGENTS.md). It names the Texture ontology that the hard-cutover
 mission must propagate through code, prompts, tests, UI, docs, and the docs
 checker.
 

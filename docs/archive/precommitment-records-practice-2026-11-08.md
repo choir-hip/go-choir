@@ -1,20 +1,20 @@
 # Precommitment records: the practice (2026-11-08)
 
-Standing: built | kind: happened | settled-by: line 3 status says it describes the engineering on main; internal/store/commitment.go exists on origin/main
+Standing: superseded | kind: happened | settled-by: MA8.0 snapshot (2026-11-08) superseded by K9 world-machine spec and checkpoint; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/design/world-machine-checkpoint-2026-12-10.md
 
 Status: written at MA8.0 of the modular architecture mission. It describes the
 engineering on main at the date above: the files, the invariants, the failure
 modes and how to extend each part. The theory is the four-stroke learning
-engine, [learning-engine.md](learning-engine.md) (2026-11-14), whose words map
+engine, [learning-engine.md](../learning-engine.md) (2026-11-14), whose words map
 onto this document's: a precommitment record is a forecast, a settlement is an
 outcome. The earlier theory is
 `psa-theory-2026-11-08.md` and the
 longer, earlier statement `precommitment-records.md` (both
 in git history prior to the 2026-12-16 archive prune); this document replaces the latter's engineering sections (4 to 6) as
 the description of what runs. The plan
-([design/modular-architecture-plan-2026-11-04.md](design/modular-architecture-plan-2026-11-04.md))
+([design/modular-architecture-plan-2026-11-04.md](../design/modular-architecture-plan-2026-11-04.md))
 and the ledger
-([definitions/choir-modular-architecture-2026-11-04.ledger.md](definitions/choir-modular-architecture-2026-11-04.ledger.md))
+([definitions/choir-modular-architecture-2026-11-04.ledger.md](../definitions/choir-modular-architecture-2026-11-04.ledger.md))
 hold the history. Line numbers drift; find code by name.
 
 This document is revised at every phase that changes the protocol. A protocol
@@ -194,7 +194,7 @@ judgment client (`rt.candidateJudge`, the gateway judgment client) and stand. An
 LLM judgment of a candidate goes through a desk.
 
 Desk shots are the worked example (design:
-[desk-shots-and-review-2026-11-07.md](design/desk-shots-and-review-2026-11-07.md)).
+[desk-shots-and-review-2026-11-07.md](../design/desk-shots-and-review-2026-11-07.md)).
 A platform candidate-shot worker was deleted. Management has three verbs:
 `choir.ShotStart(operationID)` starts the before and after shots in the existing
 sandbox; `choir.ShotWait(jobID, maxSeconds)` waits (at most 240 s inside the 300
@@ -222,7 +222,7 @@ management's, on its desk, sized by risk (950e35eb8; corrected 2026-11-14, this
 section had described the deleted platform model seats). The seat records name
 the desk that judged. Known limits: the review's prediction is stated and never
 scored (no resolve is written for it), so it is a forecast with no outcome
-([learning-engine.md](learning-engine.md), section 9). Publisher reputation (`trust/reputation.go`)
+([learning-engine.md](../learning-engine.md), section 9). Publisher reputation (`trust/reputation.go`)
 is written as sentences with n from signed settled outcomes, never a score.
 
 ## 9. The trust view and the act gate

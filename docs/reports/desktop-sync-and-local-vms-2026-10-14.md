@@ -126,7 +126,7 @@ The problems were documented first, before any fix, in
   transport decodes compression first, and Content-Length is fixed up. So the
   desktop shows the platform shell when signed out, and the vmctl-resolved
   computer surface when signed in, exactly like a browser. This removes break
-  case 4 of [memo-per-computer-frontend-2026-08-13.md](../memo-per-computer-frontend-2026-08-13.md).
+  case 4 of [memo-per-computer-frontend-2026-08-13.md](../archive/memo-per-computer-frontend-2026-08-13.md).
   An unreachable server gives page loads an offline page and API calls JSON
   502. Tests were written before the code (`surface_proxy_test.go`; the
   failure modes are listed at its top). The existing proxy and auth tests

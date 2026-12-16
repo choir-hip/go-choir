@@ -77,7 +77,7 @@ homotopy:
 boundaries:
   mutation_class: green for this station (docs); every build step in the design is red (vmmanager, vmctl, gateway auth, guest image)
   authority_sources:
-    - docs/security-density-architecture-checklist-2026-10-21.md (NET-03, NET-04, SEC-05)
+    - docs/archive/security-density-architecture-checklist-2026-10-21.md (NET-03, NET-04, SEC-05)
     - git-history-archive/reports/computer-isolation-security-review-2026-10-14.md section 4.6
     - docs/learn/03-gateway-and-providers.md section 2.4
     - docs/reports/guest-network-inventory-2026-10-21.md

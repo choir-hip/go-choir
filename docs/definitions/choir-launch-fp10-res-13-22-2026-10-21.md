@@ -3,7 +3,7 @@ definition_version: 4
 
 # FP10 of the launch first pass (choir-launch-first-pass-metamission-2026-10-21.md),
 # items RES-13 (snapshot levers L3, L4, L20) and RES-22 (host slab and
-# btrfs metadata, L19) of docs/security-density-architecture-checklist-2026-10-21.md.
+# btrfs metadata, L19) of docs/archive/security-density-architecture-checklist-2026-10-21.md.
 # Both are P2 and red. FP0's assignment: both need host or guest readings
 # this lane cannot take (no Node B), and vmctl and vmmanager are FP8's
 # (lane/fp8-image-jailer), so this station writes the design and FP0's

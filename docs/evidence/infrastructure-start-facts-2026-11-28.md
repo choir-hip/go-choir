@@ -13,7 +13,7 @@ or a document's claim.
   `configuration.nix` imports the builder key, Mike's workstation VMs, Mike's
   vault, staging and gate, the backup target and the agents VM.
 - This repository keeps a stale copy of the backup module
-  (`nix/node-a-choir-backup-target.nix`). `docs/node-a-shared-host.md` says
+  (`nix/node-a-choir-backup-target.nix`). `docs/archive/node-a-shared-host.md` says
   this repository stopped deploying Node A on 2026-10-09 (document).
 - **Nix builder** (config): `nix/node-b.nix:3394-3418` names Node A as a build
   machine with three jobs. With Node A away, Node B builds locally under a
@@ -259,7 +259,7 @@ index, 52 tables counted, 77 GiB free at the lowest.
 
 ## Where the documents disagree
 
-- `docs/node-a-shared-host.md` says Node A carries only the builder; the
+- `docs/archive/node-a-shared-host.md` says Node A carries only the builder; the
   config also runs the agents VM, the backup target and Mike's stack.
 - `docs/system-map.md` calls the backup's state open; `nix/node-b.nix` has it
   enabled.

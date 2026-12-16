@@ -8,7 +8,7 @@ the per-capsule allowlisting proxy (284f7c1a2, `ecosystem_proxy`); not built:
 L1, L3, L4, `EgressGrant`, `request_grant`/`decide_grant`, dep-lock. Open
 P1 against L2: [egress-proxy-tunnel-identity-2026-10-21.md](../problems/egress-proxy-tunnel-identity-2026-10-21.md);
 the mirror argument in principle 2 below is its durable fix. Tracked as
-SEC-06, NET-02 and NET-05 in the [checklist](../security-density-architecture-checklist-2026-10-21.md). Source: owner request 2026-10-10;
+SEC-06, NET-02 and NET-05 in the [checklist](../archive/security-density-architecture-checklist-2026-10-21.md). Source: owner request 2026-10-10;
 synthesis by a research agent. Under standing question 1 this is a
 **proposal** until the owner ratifies it.
 Mutation class of this document: `green`. Every implementation phase below is
@@ -16,7 +16,7 @@ Mutation class of this document: `green`. Every implementation phase below is
 Invariant served: **O17 Capsule confinement**: "Capsule egress is
 policy-mediated and recorded; a capsule's authority … is broker-owned and
 bound to its activation, never widened by model-authored code"
-(`docs/operational-invariants-register-2026-10-08.md:241`).
+(`docs/archive/operational-invariants-register-2026-10-08.md:241`).
 
 ---
 

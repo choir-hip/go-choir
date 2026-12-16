@@ -105,7 +105,8 @@ Signal density comes from a learner with standing questions and from correction
 by genuinely independent others — and both have to be built into the
 environment the intelligence runs in. The environment is the durable layer, not
 the model. Read the argument in
-[docs/signal-is-sparse-not-the-learner-2026-08-01.md](docs/signal-is-sparse-not-the-learner-2026-08-01.md),
+[docs/archive/signal-is-sparse-not-the-learner-2026-08-01.md](docs/archive/signal-is-sparse-not-the-learner-2026-08-01.md)
+(distilled in [the semantic changelog](docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md)),
 and the deeper architecture in [the vision](docs/choir-vision.md).
 
 ## Try it

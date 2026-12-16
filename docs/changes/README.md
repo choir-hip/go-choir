@@ -1,12 +1,8 @@
-# Change-log entries
+# Choir Semantic Changelog Entries (`docs/changes/`)
 
-One file per thing built, named `YYYY-MM-DD-<slug>.md` (lowercase letters,
-digits and hyphens; the date is the day you write it). Two lanes never write the
-same file, so they never conflict. Read them newest first with
-`scripts/changes [--since YYYY-MM-DD] [--full]`; it also lists the older entries
-of [docs/changes.md](../changes.md), the record up to 2026-11-27, which is not
-split or migrated. Updating an entry edits its own file. `scripts/check-entries`
-(run by `scripts/gates`) validates every file here.
+Together with [`docs/changes.md`](../changes.md) (the single-file record up to 2026-11-27/12-06), this directory is Choir's **semantic changelog**: the distilled record of **what** was built or settled, **why**, **proof** (or explicit unproved gaps), **what it replaced**, **how to undo it**, and **durable descriptive insights** extracted from historical planning, design, and review documents when they are archived.
+
+One file per thing built or distilled, named `YYYY-MM-DD-<slug>.md` (lowercase letters, digits and hyphens; the date is the day you write it). Two lanes never write the same file, so they never conflict. Read all entries newest first with `scripts/changes [--since YYYY-MM-DD] [--full]`, which merges this directory with the older entries in [`docs/changes.md`](../changes.md) (kept intact, not split or migrated). Updating an entry edits its own file. `scripts/check-entries` (run by `scripts/gates`) validates every file here.
 
 ```
 ---

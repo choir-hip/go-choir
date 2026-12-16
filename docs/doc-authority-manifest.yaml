@@ -5,7 +5,7 @@ documents:
     is_root: [authority, entry]
     is_evidence: false
     annotations: {doc_role: doctrine, authority: apex, lifecycle: living}
-    witnesses: [docs/choir-doctrine.md, docs/heresy-detectors.md, docs/memo-per-computer-frontend-2026-08-13.md]
+    witnesses: [docs/choir-doctrine.md, docs/heresy-detectors.md, docs/archive/memo-per-computer-frontend-2026-08-13.md]
     refresh_triggers: [doctrine_change, protected_surface_change]
 
   - path: docs/choir-vision.md
@@ -16,12 +16,12 @@ documents:
     witnesses: [docs/choir-vision.md, docs/choir-doctrine.md, docs/archive/choir-coherent-computer-convergence-2026-07-21.md]
     refresh_triggers: [doctrine_change, product_vision_change]
 
-  - path: docs/signal-is-sparse-not-the-learner-2026-08-01.md
+  - path: docs/archive/signal-is-sparse-not-the-learner-2026-08-01.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: vision, authority: support, lifecycle: living}
-    witnesses: [docs/signal-is-sparse-not-the-learner-2026-08-01.md, docs/choir-vision.md]
+    witnesses: [docs/archive/signal-is-sparse-not-the-learner-2026-08-01.md, docs/choir-vision.md]
     refresh_triggers: [product_vision_change, doctrine_change]
 
   - path: docs/learning-engine.md
@@ -29,7 +29,7 @@ documents:
     is_root: [entry]
     is_evidence: false
     annotations: {doc_role: mechanism_spec, authority: support, lifecycle: living}
-    witnesses: [docs/learning-engine.md, docs/precommitment-records-practice-2026-11-08.md, docs/choir-vision.md, docs/choir-doctrine.md]
+    witnesses: [docs/learning-engine.md, docs/archive/precommitment-records-practice-2026-11-08.md, docs/choir-vision.md, docs/choir-doctrine.md]
     refresh_triggers: [product_vision_change, doctrine_change]
 
   - path: docs/archive/learning/precommitment-records.md
@@ -72,7 +72,7 @@ documents:
     witnesses: [docs/README.md, docs/choir-doctrine.md, AGENTS.md]
     refresh_triggers: [documentation_index_change, doctrine_change]
 
-  - path: docs/semantic-registry.md
+  - path: docs/archive/semantic-registry.md
     claim_scope: current
     is_root: [entry]
     is_evidence: false
@@ -117,7 +117,7 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: doctrine, authority: domain_doctrine, lifecycle: living}
-    witnesses: [docs/computer-ontology.md, docs/choir-doctrine.md, docs/memo-per-computer-frontend-2026-08-13.md, internal]
+    witnesses: [docs/computer-ontology.md, docs/choir-doctrine.md, docs/archive/memo-per-computer-frontend-2026-08-13.md, internal]
     refresh_triggers: [computer_ontology_change, vm_or_promotion_change]
 
   - path: docs/runtime-invariants.md
@@ -128,12 +128,12 @@ documents:
     witnesses: [docs/runtime-invariants.md, internal/agentcore, internal/store]
     refresh_triggers: [runtime_authority_change, prompt_default_change]
 
-  - path: docs/texture-agentic-invariants-2026-06-13.md
+  - path: docs/archive/texture-agentic-invariants-2026-06-13.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: doctrine, authority: domain_invariant, lifecycle: living}
-    witnesses: [docs/texture-agentic-invariants-2026-06-13.md, internal/textureowner, frontend]
+    witnesses: [docs/archive/texture-agentic-invariants-2026-06-13.md, internal/textureowner, frontend]
     refresh_triggers: [texture_authority_change, texture_tool_change]
 
   - path: docs/source-external-data-publication.md
@@ -160,12 +160,12 @@ documents:
     witnesses: [docs/heresy-detectors.md, cmd/doccheck/main.go]
     refresh_triggers: [detector_change, doctrine_change]
 
-  - path: docs/why-texture-2026-06-15.md
+  - path: docs/archive/why-texture-2026-06-15.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: explanatory_support, authority: support, lifecycle: living}
-    witnesses: [docs/why-texture-2026-06-15.md, docs/choir-doctrine.md]
+    witnesses: [docs/archive/why-texture-2026-06-15.md, docs/choir-doctrine.md]
     refresh_triggers: [texture_ontology_change]
 
   - path: docs/archive/supervision-protocol.md
@@ -200,12 +200,12 @@ documents:
     witnesses: [docs/memo-problem-documentation-first.md, AGENTS.md]
     refresh_triggers: [problem_documentation_policy_change]
 
-  - path: docs/memo-per-computer-frontend-2026-08-13.md
+  - path: docs/archive/memo-per-computer-frontend-2026-08-13.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: architecture_synthesis, authority: support, lifecycle: living}
-    witnesses: [docs/memo-per-computer-frontend-2026-08-13.md, docs/choir-doctrine.md, docs/computer-ontology.md, docs/agent-product-doctrine.md, docs/archive/choir-supervised-self-development-effects-2026-08-11.md]
+    witnesses: [docs/archive/memo-per-computer-frontend-2026-08-13.md, docs/choir-doctrine.md, docs/computer-ontology.md, docs/agent-product-doctrine.md, docs/archive/choir-supervised-self-development-effects-2026-08-11.md]
     refresh_triggers: [doctrine_change, computer_ontology_change, frontend_app_change, capsule_effect_boundary_change]
 
   - path: frontend/public/legal/privacy-policy.md
@@ -263,7 +263,7 @@ documents:
     is_evidence: true
     annotations: {doc_role: definition, authority: superseded_incomplete_mission_evidence, lifecycle: frozen, entrypoint: false}
     superseded_by: [docs/archive/choir-supervised-self-development-effects-2026-08-11.md]
-    witnesses: [docs/archive/choir-coherent-computer-convergence-2026-07-21.md, docs/evidence/continuous-texture-supervision-definition-consensus-2026-08-07.md, docs/archive/evidence/continuous-texture-supervision-joined-runtime-review-2026-08-08.md, docs/archive/evidence/continuous-texture-supervision-requirement-audit-2026-08-08.md, docs/mission-graph.yaml, docs/ACTIVE.md, docs/standing-questions.md, docs/computer-ontology.md, docs/agent-product-doctrine.md, docs/choir-doctrine.md, docs/archive/supervision-protocol.md, docs/texture-agentic-invariants-2026-06-13.md]
+    witnesses: [docs/archive/choir-coherent-computer-convergence-2026-07-21.md, docs/evidence/continuous-texture-supervision-definition-consensus-2026-08-07.md, docs/archive/evidence/continuous-texture-supervision-joined-runtime-review-2026-08-08.md, docs/archive/evidence/continuous-texture-supervision-requirement-audit-2026-08-08.md, docs/mission-graph.yaml, docs/ACTIVE.md, docs/standing-questions.md, docs/computer-ontology.md, docs/agent-product-doctrine.md, docs/choir-doctrine.md, docs/archive/supervision-protocol.md, docs/archive/texture-agentic-invariants-2026-06-13.md]
     refresh_triggers: []
 
   - path: docs/archive/choir-tape-recovery-2026-08-13.md
@@ -271,7 +271,7 @@ documents:
     is_root: []
     is_evidence: true
     annotations: {doc_role: definition, authority: settled_restore_substrate, lifecycle: frozen, entrypoint: false}
-    witnesses: [docs/memo-per-computer-frontend-2026-08-13.md, docs/choir-doctrine.md, docs/computer-ontology.md, docs/agent-product-doctrine.md, docs/archive/choir-supervised-self-development-effects-2026-08-11.md, docs/standing-questions.md, docs/mission-graph.yaml, docs/ACTIVE.md, AGENTS.md]
+    witnesses: [docs/archive/memo-per-computer-frontend-2026-08-13.md, docs/choir-doctrine.md, docs/computer-ontology.md, docs/agent-product-doctrine.md, docs/archive/choir-supervised-self-development-effects-2026-08-11.md, docs/standing-questions.md, docs/mission-graph.yaml, docs/ACTIVE.md, AGENTS.md]
     refresh_triggers: [mission_state_change, deployment_identity_change, owner_ratification_change, checkpoint_witness_change, rematerialization_change, serving_join_change, deployed_acceptance, registry_closure]
 
   - path: docs/archive/choir-supervised-self-development-effects-2026-08-11.md
@@ -312,15 +312,15 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/operational-invariants-register-2026-10-08.md]
-    witnesses: [docs/operational-invariants-register-2026-10-08.md, docs/mission-graph.yaml, docs/ACTIVE.md]
+    depends_on: [docs/archive/operational-invariants-register-2026-10-08.md]
+    witnesses: [docs/archive/operational-invariants-register-2026-10-08.md, docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, deployment_identity_change, owner_ratification_change, deployed_acceptance]
-  - path: docs/operational-invariants-register-2026-10-08.md
+  - path: docs/archive/operational-invariants-register-2026-10-08.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: register, authority: support, lifecycle: living}
-    witnesses: [docs/operational-invariants-register-2026-10-08.md, docs/archive/evidence/problem-doc-triage-2026-10-08.jsonl, docs/choir-doctrine.md]
+    witnesses: [docs/archive/operational-invariants-register-2026-10-08.md, docs/archive/evidence/problem-doc-triage-2026-10-08.jsonl, docs/choir-doctrine.md]
     refresh_triggers: [doctrine_change, owner_ratification_change]
   - path: docs/archive/definitions/choir-persistent-desks-metamission-2026-10-11.md
     claim_scope: current
@@ -354,20 +354,20 @@ documents:
     depends_on: [docs/choir-doctrine.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
-  - path: docs/re-engineering-decisions-2026-10-12.md
+  - path: docs/archive/re-engineering-decisions-2026-10-12.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: decision_record, authority: support, lifecycle: living}
     depends_on: [docs/choir-doctrine.md]
-    witnesses: [docs/re-engineering-decisions-2026-10-12.md, docs/archive/reports/re-engineering-studies-2026-10-12/README.md]
+    witnesses: [docs/archive/re-engineering-decisions-2026-10-12.md, docs/archive/reports/re-engineering-studies-2026-10-12/README.md]
     refresh_triggers: [owner_ratification_change, doctrine_change]
   - path: docs/archive/definitions/choir-reeng-metamission-2026-10-12.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/choir-doctrine.md, docs/re-engineering-decisions-2026-10-12.md]
+    depends_on: [docs/choir-doctrine.md, docs/archive/re-engineering-decisions-2026-10-12.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
   - path: docs/archive/definitions/choir-reeng-cut0-eyes-2026-10-12.md
@@ -375,7 +375,7 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/choir-doctrine.md, docs/re-engineering-decisions-2026-10-12.md, docs/archive/definitions/choir-reeng-metamission-2026-10-12.md]
+    depends_on: [docs/choir-doctrine.md, docs/archive/re-engineering-decisions-2026-10-12.md, docs/archive/definitions/choir-reeng-metamission-2026-10-12.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
   - path: docs/archive/definitions/choir-reeng-cut1-authority-2026-10-12.md
@@ -383,7 +383,7 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/choir-doctrine.md, docs/re-engineering-decisions-2026-10-12.md, docs/archive/definitions/choir-reeng-metamission-2026-10-12.md]
+    depends_on: [docs/choir-doctrine.md, docs/archive/re-engineering-decisions-2026-10-12.md, docs/archive/definitions/choir-reeng-metamission-2026-10-12.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
   - path: docs/archive/definitions/choir-reeng-cut2-evidence-to-publication-2026-10-12.md
@@ -391,7 +391,7 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/choir-doctrine.md, docs/re-engineering-decisions-2026-10-12.md, docs/archive/definitions/choir-reeng-metamission-2026-10-12.md]
+    depends_on: [docs/choir-doctrine.md, docs/archive/re-engineering-decisions-2026-10-12.md, docs/archive/definitions/choir-reeng-metamission-2026-10-12.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
   - path: docs/archive/definitions/choir-autopaper-metamission-2026-10-11.md
@@ -431,23 +431,23 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/operational-invariants-register-2026-10-08.md, docs/operational-invariants-register-2026-10-08.md]
-    witnesses: [docs/operational-invariants-register-2026-10-08.md, docs/mission-graph.yaml, docs/ACTIVE.md]
+    depends_on: [docs/archive/operational-invariants-register-2026-10-08.md, docs/archive/operational-invariants-register-2026-10-08.md]
+    witnesses: [docs/archive/operational-invariants-register-2026-10-08.md, docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, deployment_identity_change, owner_ratification_change, deployed_acceptance]
   - path: docs/archive/definitions/choir-appdev-sp-production-infrastructure-2026-10-09.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/operational-invariants-register-2026-10-08.md, docs/operational-invariants-register-2026-10-08.md]
+    depends_on: [docs/archive/operational-invariants-register-2026-10-08.md, docs/archive/operational-invariants-register-2026-10-08.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md]
     refresh_triggers: [mission_state_change, owner_ratification_change]
-  - path: docs/operational-invariants-register-2026-10-08.md
+  - path: docs/archive/operational-invariants-register-2026-10-08.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: register, authority: support, lifecycle: living}
-    witnesses: [docs/operational-invariants-register-2026-10-08.md, docs/computer-ontology.md]
+    witnesses: [docs/archive/operational-invariants-register-2026-10-08.md, docs/computer-ontology.md]
     refresh_triggers: [doctrine_change, owner_ratification_change, deployed_acceptance]
   - path: docs/evidence/choir-rlm-engineering-carrier-p0-freeze-2026-09-11.md
     claim_scope: current
@@ -642,26 +642,26 @@ documents:
     is_root: [authority, entry]
     is_evidence: false
     annotations: {doc_role: definition, authority: working_mission_contract, lifecycle: living, entrypoint: true}
-    depends_on: [docs/choir-doctrine.md, docs/launch-checklist-2026-10-21.md, docs/security-density-architecture-checklist-2026-10-21.md]
+    depends_on: [docs/choir-doctrine.md, docs/archive/launch-checklist-2026-10-21.md, docs/archive/security-density-architecture-checklist-2026-10-21.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md, docs/reports/owner-notes-2026-10-14.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
 
-  - path: docs/launch-checklist-2026-10-21.md
+  - path: docs/archive/launch-checklist-2026-10-21.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: register, authority: support, lifecycle: living}
-    depends_on: [docs/security-density-architecture-checklist-2026-10-21.md, docs/reports/owner-notes-2026-10-14.md]
+    depends_on: [docs/archive/security-density-architecture-checklist-2026-10-21.md, docs/reports/owner-notes-2026-10-14.md]
     witnesses: [docs/ACTIVE.md]
     refresh_triggers: [owner_ratification_change, deployed_acceptance]
 
-  - path: docs/security-density-architecture-checklist-2026-10-21.md
+  - path: docs/archive/security-density-architecture-checklist-2026-10-21.md
     claim_scope: current
     is_root: []
     is_evidence: false
     annotations: {doc_role: register, authority: support, lifecycle: living}
     depends_on: [docs/choir-doctrine.md, docs/reports/owner-notes-2026-10-14.md]
-    witnesses: [docs/ACTIVE.md, docs/launch-checklist-2026-10-21.md]
+    witnesses: [docs/ACTIVE.md, docs/archive/launch-checklist-2026-10-21.md]
     refresh_triggers: [owner_ratification_change, deployed_acceptance]
 
   - path: docs/definitions/choir-lp-s6-commit-gate-2026-10-20.md
@@ -678,7 +678,7 @@ documents:
     is_root: []
     is_evidence: false
     annotations: {doc_role: definition, authority: mission, lifecycle: living, entrypoint: false}
-    depends_on: [docs/choir-doctrine.md, docs/archive/definitions/choir-ledger-metamission-2026-10-13.md, docs/restart-subsystem-design-2026-10-13.md, docs/reports/lu-guest-updates-design-2026-10-14.md]
+    depends_on: [docs/choir-doctrine.md, docs/archive/definitions/choir-ledger-metamission-2026-10-13.md, docs/archive/restart-subsystem-design-2026-10-13.md, docs/reports/lu-guest-updates-design-2026-10-14.md]
     witnesses: [docs/mission-graph.yaml, docs/ACTIVE.md, docs/archive/reports/lu-guest-updates-adjudication-2026-10-14.md]
     refresh_triggers: [mission_state_change, owner_ratification_change, deployed_acceptance]
 

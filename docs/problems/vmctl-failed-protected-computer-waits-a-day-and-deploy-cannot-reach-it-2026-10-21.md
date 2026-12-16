@@ -32,7 +32,7 @@ The bound does what it was built for (no crash loop), but its only inputs are
 the clock and the owner. The restart design says the allowance is **per
 external event**: "an external event (owner act ... a deploy refresh carrying a
 new build ...) opens a new episode with a fresh allowance"
-([restart-subsystem-design-2026-10-13.md](../restart-subsystem-design-2026-10-13.md) §1).
+([restart-subsystem-design-2026-10-13.md](../archive/restart-subsystem-design-2026-10-13.md) §1).
 A deploy of a different build is such an event. Nothing in the retry decision
 reads it.
 

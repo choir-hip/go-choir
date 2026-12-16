@@ -1,13 +1,15 @@
 # Security, Density and Architecture Checklist
 
-Status 2026-10-30: the Dolt-era items (line 175, SEC-12, RES-18) are retargeted by the cutover: read them against host PostgreSQL and guest SQLite. Design source for the new data system: [the data system frame](design/choir-data-system-frame-2026-10-30.md).
+Standing: superseded | kind: happened | settled-by: Oct 2026 living checklist archived 2026-12-16; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/current-architecture.md
+
+Status 2026-10-30: the Dolt-era items (line 175, SEC-12, RES-18) are retargeted by the cutover: read them against host PostgreSQL and guest SQLite. Design source for the new data system: [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 Date: 2026-10-21. Status: **living checklist**; tick items as they land.
 Mutation class of this document: green (docs only). Each item names its own
 class. Base: `origin/main` at 8f71f9c64, every origin branch compared with
 `git log origin/main..origin/<branch>`.
 
-Owner direction (2026-10-21, [owner notes §36](reports/owner-notes-2026-10-14.md)):
+Owner direction (2026-10-21, [owner notes §36](../reports/owner-notes-2026-10-14.md)):
 make the isolation, egress and memory review a comprehensive checklist,
 say for each item whether work or plans already exist, update those plans,
 and land the security and resource fixes as soon as possible. The goal is a
@@ -118,7 +120,7 @@ item below:
     `/var/lib/go-choir/{services,guest}`) and 3777a3b47 (a
     `choir-issuer-token` only vmctl and corpusd hold gates credential
     issuance, observe first). 173 commits behind main; merges cleanly.
-  - Plans: [host-compromise-blast-radius-2026-10-20.md](problems/host-compromise-blast-radius-2026-10-20.md)
+  - Plans: [host-compromise-blast-radius-2026-10-20.md](../problems/host-compromise-blast-radius-2026-10-20.md)
     (its stated residual: vmctl is still root-equivalent through PID 1's
     socket).
   - Plan update owed: no doc on main names the branch; ACTIVE omits it
@@ -141,7 +143,7 @@ item below:
   - Existing work: `origin/land/desk-cell-confinement` (9cee80a2d; REC-01),
     rebased 10-15 and 831 commits behind main; its own landing record
     (432cbede0) lists what the rebase found.
-  - Plans: [desk-cells-run-as-guest-root-and-egress-is-open-2026-10-14.md](problems/desk-boundary-residuals-2026-10-21.md)
+  - Plans: [desk-cells-run-as-guest-root-and-egress-is-open-2026-10-14.md](../problems/desk-boundary-residuals-2026-10-21.md)
     (needs inventory, failure modes 1-9); security review F4 and M4; ladder
     rung 1; ACTIVE landing order item 6; owner notes §31 (landed before
     launch).
@@ -162,7 +164,7 @@ item below:
     carry Exec and WriteFile.
   - Existing work: none. Plans: none before this change.
   - Plan update: new problem record
-    [desk-frame-actions-not-role-checked-by-host-2026-10-21.md](problems/desk-boundary-residuals-2026-10-21.md)
+    [desk-frame-actions-not-role-checked-by-host-2026-10-21.md](../problems/desk-boundary-residuals-2026-10-21.md)
     (this change). The role table should come from the desk manifest
     (ARCH-02).
 - [x] **SEC-03 · P0 · red — Host egress floor for guest taps**
@@ -210,7 +212,7 @@ item below:
     Only baseline evidence exists (`evidence/vmm-confinement-baseline-2026-10-14.json`).
   - Depends on RES-05, or the rollout regresses host page-cache sharing.
   - Owed: rollout steps 2-4 of
-    [firecracker-runs-as-root-without-jailer-2026-10-14.md](problems/firecracker-runs-as-root-without-jailer-2026-10-14.md)
+    [firecracker-runs-as-root-without-jailer-2026-10-14.md](../problems/firecracker-runs-as-root-without-jailer-2026-10-14.md)
     (`VMCTL_JAILER_ONLY`, `scripts/vmm_confinement_verify.py`, snapshot and
     wake, vmctl-restart reattach, assumed-breach probe; step 4 cold boots
     every hibernated computer once).
@@ -229,7 +231,7 @@ item below:
 - [ ] **SEC-06 · P0 · red — Egress proxy tunnel identity (a P1 finding, promoted to P0)**
   - Now: suffix match admits subdomains and broad suffixes
     (`githubusercontent.com`, `hf.co`) (`internal/capsule/egress.go:104-143`).
-  - Plans: [egress-proxy-tunnel-identity-2026-10-21.md](problems/egress-proxy-tunnel-identity-2026-10-21.md)
+  - Plans: [egress-proxy-tunnel-identity-2026-10-21.md](../problems/egress-proxy-tunnel-identity-2026-10-21.md)
     (fix not chosen); the grants design's earlier argument for
     protocol-aware mirrors (`design/engineering-network-grants-2026-10-10.md`
     principle 2, threats T1/T8).
@@ -260,7 +262,7 @@ item below:
     The owner's Claude token sits on the guest credential disk, readable by
     any guest-root process, including today's unconfined desk cells; the
     delegate calls `api.anthropic.com` directly, bypassing the gateway.
-  - Plans: [design/claude-delegate-slice1-2026-10-14.md](design/claude-delegate-slice1-2026-10-14.md)
+  - Plans: [design/claude-delegate-slice1-2026-10-14.md](../design/claude-delegate-slice1-2026-10-14.md)
     (I19 exception, one week, now two);
     `reports/claude-agent-sdk-in-choir-2026-10-14.md` Options R/T/K.
   - Decided (owner, 2026-10-21, owner notes §36): the delegate stays on
@@ -292,13 +294,13 @@ item below:
     `192.0.2.*` in production (`internal/proxy/guest_authority.go:20-51`),
     then forwards to corpusd marked internal (`internal/proxy/handlers.go:1799-1820`).
   - Plan update: added as a residual to
-    [loopback-is-a-credential-2026-10-14.md](problems/loopback-is-a-credential-2026-10-14.md)
+    [loopback-is-a-credential-2026-10-14.md](../problems/loopback-is-a-credential-2026-10-14.md)
     (this change).
 - [ ] **SEC-12 · P1 · red — Dolt auth stages 2-3 and owner-act enforce**
   - Now: hostauth enforces (9a42a7abb); Dolt is at stage "users" so
     passwordless root still works (`nix/node-b.nix:111`); owner-act is in
     observe (`:92`).
-  - Plans: loopback doc residuals; [hostauth-enforce-flip-2026-10-20.md](problems/hostauth-enforce-flip-2026-10-20.md).
+  - Plans: loopback doc residuals; [hostauth-enforce-flip-2026-10-20.md](../problems/hostauth-enforce-flip-2026-10-20.md).
 - [ ] **SEC-13 · P1 · red — Capsule seccomp: `clone3` and user namespaces**
   - Now: `clone3` allowed (`internal/capsule/seccomp.go:28`); target ENOSYS
     for `clone3` and deny `CLONE_NEWUSER`. Plans: ladder items.
@@ -431,7 +433,7 @@ item below:
   - Now: the jailer places a reflink or full copy of the store image per VM
     (`internal/vmmanager/confinement.go:600-664`).
   - Plan update: new problem record
-    [jailer-copies-store-image-per-vm-2026-10-21.md](problems/jailer-copies-store-image-per-vm-2026-10-21.md)
+    [jailer-copies-store-image-per-vm-2026-10-21.md](../problems/jailer-copies-store-image-per-vm-2026-10-21.md)
     (this change). Blocks SEC-04.
 - [ ] **RES-06 · P1 · red — Make the guest give memory back**
   - Target: proactive reclaim of cold guest page cache (`DAMON_RECLAIM`,
@@ -493,7 +495,7 @@ item below:
     `scripts/snapshot_budget_bytes_probe.py`; on main in deploy J,
     a84b39bac) read Node B at 09:00 UTC on deploy I (58e705802); reading
     358741b5d in
-    [snapshot-budget-falls-back-to-logical-bytes-2026-10-14.md](problems/snapshot-budget-falls-back-to-logical-bytes-2026-10-14.md).
+    [snapshot-budget-falls-back-to-logical-bytes-2026-10-14.md](../problems/snapshot-budget-falls-back-to-logical-bytes-2026-10-14.md).
     The budget counts the true compressed bytes (`btrfs_extents` equals
     the tree search for all three committed snapshots, 790 to 1,503 MiB);
     G2 answered (the 4 GiB hotplug region is all holes, so `need` reserves
@@ -509,16 +511,16 @@ item below:
 - [ ] **RES-15 · P2 · green — Record that admission does not reserve a
   running VM's growth** (`internal/vmctl/host_admission.go:58-66, 149-210`).
 - [ ] **RES-16 · P1 · red — Data images that shrink**: Firecracker 1.17,
-  then `VM_DATA_DISCARD` ([guest-data-image-never-trims-2026-10-20.md](problems/guest-data-image-never-trims-2026-10-20.md)).
+  then `VM_DATA_DISCARD` ([guest-data-image-never-trims-2026-10-20.md](../problems/guest-data-image-never-trims-2026-10-20.md)).
 - [ ] **RES-17 · P2 · orange — Desk-worker idle reaper and a smaller worker
   binary** (`docs/learn/02-desk-runtime.md:604-613`: reclaim runs only on
   acquire and done; a dedicated binary saves an estimated 40-60 MiB).
 - [ ] **RES-18 · P1 · orange — Daemon memory**: Dolt cache knob off by
   default (`internal/gomemlimit/gomemlimit.go:63-65`);
-  [guest-appender-retains-every-projection-payload-2026-10-19.md](problems/guest-appender-retains-every-projection-payload-2026-10-19.md);
+  [guest-appender-retains-every-projection-payload-2026-10-19.md](../problems/guest-appender-retains-every-projection-payload-2026-10-19.md);
   `GOMEMLIMIT` fixed at boot (J14).
   - Now (2026-10-22): measured on the paper, no lever landed
-    ([daemon-memory-res18-2026-10-22.md](problems/daemon-memory-res18-2026-10-22.md)).
+    ([daemon-memory-res18-2026-10-22.md](../problems/daemon-memory-res18-2026-10-22.md)).
     The appender leak is fixed on main (b36519198). The daemon's largest
     retained term is Dolt's table-file indexes (about 0.5 GiB at a 20 GiB
     store), not the node cache (full at 256 MiB). The guest is filled by
@@ -551,7 +553,7 @@ item below:
   several docs say 4 GiB test computers. (Corrected 2026-10-21.)
   - Done: 57a994549 (docs).
 - [ ] **RES-22 · P2 · red — Host slab and btrfs metadata** (density L19;
-  [node-b-btrfs-metadata-exhausted-small-artifact-files-2026-10-16.md](problems/node-b-btrfs-metadata-exhausted-small-artifact-files-2026-10-16.md)).
+  [node-b-btrfs-metadata-exhausted-small-artifact-files-2026-10-16.md](../problems/node-b-btrfs-metadata-exhausted-small-artifact-files-2026-10-16.md)).
 
 ## 4. App desks and scale-out
 
@@ -663,8 +665,8 @@ item below:
 
 Done in this change (2026-10-21):
 
-- [x] Problem record: [desk-frame-actions-not-role-checked-by-host-2026-10-21.md](problems/desk-boundary-residuals-2026-10-21.md) (SEC-02).
-- [x] Problem record: [jailer-copies-store-image-per-vm-2026-10-21.md](problems/jailer-copies-store-image-per-vm-2026-10-21.md) (RES-05).
+- [x] Problem record: [desk-frame-actions-not-role-checked-by-host-2026-10-21.md](../problems/desk-boundary-residuals-2026-10-21.md) (SEC-02).
+- [x] Problem record: [jailer-copies-store-image-per-vm-2026-10-21.md](../problems/jailer-copies-store-image-per-vm-2026-10-21.md) (RES-05).
 - [x] Status lines: desk-cells (REC-01), jailer (SEC-04), loopback (plus the
   proxy-route residual, SEC-11), engineering network grants (NET-05),
   goproxy design (NET-02), snapshot budget (RES-14), pressure reclaim.

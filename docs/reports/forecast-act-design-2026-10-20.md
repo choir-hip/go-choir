@@ -16,7 +16,7 @@ witness (b),
 the [source coverage gaps](source-coverage-gap-analysis-2026-10-20.md), the
 `L3 station` (`choir-ledger-l3-hypotheses-settled-2026-10-13.md`, in git history prior to 2026-12-16)
 (which this design narrows) and
-[the signal is sparse](../signal-is-sparse-not-the-learner-2026-08-01.md),
+[the signal is sparse](../archive/signal-is-sparse-not-the-learner-2026-08-01.md),
 whose point is that correction must come from outside the learner: here, a
 settler the desk does not control, on events it does not influence.
 

@@ -8,7 +8,7 @@ Node B (`VMCTL_JAILER=off`); the rollout is authorized (owner notes §27
 item 3) and steps 2-4 below are owed. Before turning it on, read
 [jailer-copies-store-image-per-vm-2026-10-21.md](jailer-copies-store-image-per-vm-2026-10-21.md):
 the jail gets a per-VM copy of the shared store image. Tracked as SEC-04
-and RES-05 in the [checklist](../security-density-architecture-checklist-2026-10-21.md). See "Design: slice 1" and
+and RES-05 in the [checklist](../archive/security-density-architecture-checklist-2026-10-21.md). See "Design: slice 1" and
 "Implementation notes" below. Mutation class of any fix: red (vmctl, VM
 lifecycle, tenant isolation).
 

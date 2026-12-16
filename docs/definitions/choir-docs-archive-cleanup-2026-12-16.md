@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 review:
   reviewer: owner (2026-12-16 direct instruction to make docs archive cleanup a concurrent campaign mission run by a Hydrogen subagent)
   frozen_ref: b15709c382b0d8571fbf4385d5dadaa61c0cb8a3
@@ -65,7 +65,7 @@ stations:
     status: proved
   - id: DC1
     name: Delete legacy 624-file docs/archive/ and repair citers
-    scope: Delete the pre-2026-12-16 `docs/archive/` directory (624 files; preserved in git history) and update or redirect every surviving link in live docs (e.g. `docs/learning-engine.md`, `docs/README.md`, `docs/system-map.md`, `docs/standing.md`) to cite git history or the current governing doc instead.
+    scope: Delete the pre-2026-12-16 `docs/archive/` directory (624 files; preserved in git history) and update or redirect every surviving link in live docs (e.g. `docs/learning-engine.md`, `docs/README.md`, `docs/system-map.md`, `docs/archive/standing.md`) to cite git history or the current governing doc instead.
     class: green
     review: none
     depends_on: [DC0]
@@ -79,6 +79,14 @@ stations:
     depends_on: [DC1]
     carrier: Gemini 4 Hydrogen subagent (t3/prune-docs-archive)
     status: proved
+  - id: DC3
+    name: Pass 2 deep top-level cleanup, semantic changelog distillation, and inbox retirement
+    scope: Make Choir's semantic changelog role explicit in `docs/changes.md`, `docs/changes/README.md`, and `docs/README.md`; distill durable architectural insights from 18 older historical top-level memos/reviews/checklists/essays into `docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md` and move all 18 into `docs/archive/`; distill late-Nov/early-Dec 2026 owner rulings from `docs/inbox.md` into `docs/operating-contract-rationale.md` and delete `docs/inbox.md`; repair all citers so top-level `docs/` retains only 17 live governing/reference docs.
+    class: green
+    review: none
+    depends_on: [DC2]
+    carrier: Gemini 4 Hydrogen subagent (t3/archive-historical-docs)
+    status: proved
 decisions_for_the_owner: []
 owner_rulings:
   - on: 2026-12-16
@@ -87,10 +95,13 @@ owner_rulings:
   - on: 2026-12-16
     decision: campaign streamlining bridged via changelog
     said: '"ok, restarted computer. lets get both missions in the campaign ... maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
+  - on: 2026-12-16
+    decision: Pass 2 semantic changelog framing, historical doc distillation, and inbox cleanup
+    said: '"docs like these should also be archived, and whatevers interesting going to changes.md thats our semantic changelog. that should be more clear. and we should clean out the inbox... and maybe delete it? where did that come from anyway?" and "maybe they have some descriptive insights but that should be extracted from such historical planning documents like Memo: Per-Computer Frontend or vmctl-360-review-2026-10-10.md"'
 now:
-  status: working
-  slice: 'DC0, DC1 (623/624 legacy files pruned; 1 non-ASCII em-dash file deferred to ride K9 WM1 code push so this push stays deploy_needed=false), and DC2 (16 superseded docs archived) landed on origin/main'
-  source_ref: origin/main 3d6ddaf0f
+  status: complete
+  slice: 'Complete: all 624 legacy docs/archive/ files pruned (623 in 5e8e68439 + 624th non-ASCII file in 123227c4c), 34 superseded/historical docs archived (16 Pass 1 + 18 Pass 2 distilled into semantic changelog), docs/inbox.md retired, 17 live top-level docs/*.md remain.'
+  source_ref: origin/main 123227c4c
   deploy_identity: not_applicable (docs-only; deploy_needed=false)
   candidate:
     id: none
@@ -107,24 +118,27 @@ now:
     edge: missing_oracle
     delta_o: Check `AGENTS.md`, `CLAUDE.md`, `scripts/`, `.github/`, and Go tests for hardcoded doc paths before deleting or moving any file.
     scope_if_supported: Repository documentation hygiene and gate cleanliness; does not affect runtime behavior.
-    status: active
+    status: settled
     evidence_refs:
       - docs/changes/2026-12-16-docs-archive-pruned-and-superseded-docs-archived.md
+      - docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md
       - docs/archive/README.md
+      - docs/calibration/claims/20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.md
   decision:
-    what: Land 623/624 legacy deletions + 16 archived superseded docs now as docs_only=true / deploy_needed=false; delete the final non-ASCII em-dash file alongside K9 WM1 so no docs push triggers a host/VM deploy.
+    what: Land Pass 1 (623/624 legacy deletions + 16 archived superseded docs) and Pass 2 (18 historical top-level docs distilled & archived + semantic changelog framed + inbox retired) as docs_only=true / deploy_needed=false; delete the final non-ASCII em-dash file alongside K9 WM1 so no docs push triggers a host/VM deploy.
     kind: operational
     status: settled
     evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
     owner_ratification_ref: owner instruction 2026-12-16
   belief:
-    believed_state: 623 of 624 legacy docs/archive/ files deleted; 16 superseded/retired docs (8 top-level, 1 design, 7 definitions) moved into fresh docs/archive/; 36 top-level docs/*.md remain; all citers updated; all local gates pass with docs_only=true and deploy_needed=false.
+    believed_state: 623 of 624 legacy docs/archive/ files deleted; Pass 1 archived 16 superseded/retired docs and Pass 2 distilled & archived 18 historical top-level docs plus retired docs/inbox.md (17 live governing/reference top-level docs/*.md remain); all citers updated; all local gates pass with docs_only=true and deploy_needed=false.
     main_uncertainty: None; only the single non-ASCII em-dash legacy file remains to be deleted alongside K9 WM1 before closing K10 complete and settling claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.
-    next_observation: Removal of `docs/archive/precommitment/Precommitment Records — Engineering Memo.md` in K9 WM1.
+    next_observation: Pass 2 merge to origin/main and removal of `docs/archive/precommitment/Precommitment Records — Engineering Memo.md` in K9 WM1.
   blocker_or_risk: None; deleting the non-ASCII file in a docs-only push causes default `git diff --name-only` C-quoting to trip deploy_needed=true, so riding WM1 avoids a wasted VM deploy.
-  next_action: Delete the single remaining non-ASCII legacy archive file in K9 WM1, then mark K10 complete and settle claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.
+  next_action: Land Pass 2 (`t3/archive-historical-docs`) and delete the single remaining non-ASCII legacy archive file in K9 WM1, then mark K10 complete and settle claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.
 receipts:
   - 'DC0-DC2 (landed on origin/main from t3/prune-docs-archive): deleted 623/624 legacy files from docs/archive/ (1 non-ASCII em-dash file deferred to ride K9 WM1), moved 16 superseded/retired docs to fresh docs/archive/, created docs/archive/README.md, repaired citers across docs/, CLAUDE.md/AGENTS.md, and SECURITY.md, left skills/agentic-consensus/ untouched so deploy_needed=false.'
+  - 'DC3 (Pass 2 on t3/archive-historical-docs): clarified semantic changelog role in docs/changes.md, docs/changes/README.md, and docs/README.md; distilled insights and archived 18 historical top-level docs into docs/archive/ with bridge entry docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md; distilled late-Nov/early-Dec owner quotes into docs/operating-contract-rationale.md and deleted docs/inbox.md; left 17 live top-level docs/*.md and repaired all citers.'
 ---
 
 # Docs archive cleanup and streamlining (K10)

@@ -4,7 +4,7 @@ Standing: built | kind: happened | scope: in part | settled-by: 117871ae6 (ARCH-
 
 Station of the launch first pass
 (`metamission` (`definitions/choir-launch-first-pass-metamission-2026-10-21.md`, in git history prior to 2026-12-16)); items from
-[the security-density checklist](../security-density-architecture-checklist-2026-10-21.md).
+[the security-density checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Lane branch `lane/fp10-p2-small`.
 
 ## now

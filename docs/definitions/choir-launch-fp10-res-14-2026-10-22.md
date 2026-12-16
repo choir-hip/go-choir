@@ -2,7 +2,7 @@
 definition_version: 4
 
 # FP10 of the launch first pass (choir-launch-first-pass-metamission-2026-10-21.md),
-# item RES-14 (P1, red) of docs/security-density-architecture-checklist-2026-10-21.md:
+# item RES-14 (P1, red) of docs/archive/security-density-architecture-checklist-2026-10-21.md:
 # verify the snapshot budget counts real bytes. FP0's assignment: the
 # problem record (what the code counts against what the disk holds), a
 # read-only probe FP0 runs on Node B, and a fix only if the count is wrong

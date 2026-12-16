@@ -203,7 +203,7 @@ pulse, reader, settings, slides, texture, video and others; the registry has no 
 Texture (staging). Crash guard (`frontend/src/lib/crash-guard.js`, landed `a43cf5013`): proven in Chromium and WebKit on
 staging, ledger C110 settled true 2026-11-16. A computer serves its own frontend build some minutes after a deploy, so a
 fresh deploy is not immediately what a computer shows: unknown how long; settle by timing one deploy on d@e
-(`docs/memo-per-computer-frontend-2026-08-13.md`).
+(`docs/archive/memo-per-computer-frontend-2026-08-13.md`).
 
 ## 8. Self-development (checked 2026-11-16)
 

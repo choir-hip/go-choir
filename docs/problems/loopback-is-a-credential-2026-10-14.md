@@ -9,7 +9,7 @@ and against the code at origin/main 980ffaf4e. Status (2026-10-21): the
 host-internal credential landed (44656ef90) and enforces (9a42a7abb); Dolt
 auth is at stage "users" and owner acts are in observe; residuals below,
 including the proxy object-graph route found 2026-10-21. Tracked as SEC-11
-and SEC-12 in the [checklist](../security-density-architecture-checklist-2026-10-21.md).
+and SEC-12 in the [checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Mutation class of any fix: **red** (auth/session, gateway credentials,
 vmctl, deployment routing).
 

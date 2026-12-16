@@ -36,7 +36,7 @@ Mutation class of the fix: orange for the desktop client (no server change).
   surface to signed-in ones (`internal/proxy/computer_surface.go`,
   `nix/node-b.nix` Caddy block).
 - So the desktop is the "third copy" named as a break case in
-  [memo-per-computer-frontend-2026-08-13.md](../memo-per-computer-frontend-2026-08-13.md):
+  [memo-per-computer-frontend-2026-08-13.md](../archive/memo-per-computer-frontend-2026-08-13.md):
   outside restore, and stale the moment staging deploys a new frontend.
 - It also makes a fresh checkout fail to build: `//go:embed all:frontend/dist`
   matches nothing because the dist copy is gitignored.

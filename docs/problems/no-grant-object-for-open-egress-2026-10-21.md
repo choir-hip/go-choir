@@ -1,7 +1,7 @@
 # No grant object for open egress (NET-05)
 
 Date: 2026-10-21. Class: design gap, red when built. Checklist item: NET-05
-in the [security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md).
+in the [security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: `FP10 NET-05` (`choir-launch-fp10-net-05-2026-10-21.md`, in git history prior to 2026-12-16).
 
 ## Observed (code at main d1c60ad87)

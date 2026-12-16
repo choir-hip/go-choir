@@ -22,7 +22,7 @@ start:
   - 'A host is not a thing in code: no host record, host key or writer lease. Single-host assumptions were found in nix/node-b.nix (the host name, PostgreSQL on localhost, one backup host), cmd/vmctl/main.go (one ownership file), the proxy''s execution identity, CI (one deploy host and key) and the 1,186-line deploy script. The design that names host records and leases (docs/design/resource-fabric-2026-10-31.md) was accepted by the owner on 2026-10-31 and is not built.'
   - 'Mike is a fork of an open legal-chat product: a Node backend with PostgreSQL, an auth service, object storage, Redis, a worker and a frontend, with each chat in a per-account workstation VM and a vault of about 1,960 lines of TypeScript. It is paused, 494 commits ahead of and 362 behind its upstream as of 2026-10-30. Two of its workstations (ws-03, ws-04) were assigned to accounts on 2026-10-13.'
   - 'Node A''s memory is oversubscribed by its own config: about 40 GiB of guests on a 31.9 GiB host, per the out-of-memory problem record.'
-  - 'docs/node-a-shared-host.md is marked governing and is stale: it says Node A carries only the builder.'
+  - 'docs/archive/node-a-shared-host.md is marked governing and is stale: it says Node A carries only the builder.'
   worktrees:
   - path: .lane/trees/infra-mission
     status: clean
@@ -94,7 +94,7 @@ boundaries:
 stations:
 - id: I0
   name: the facts on the live hosts
-  scope: 'read-only, on Node A and Node B: the deployed generation of Node A against Mike main and the unpushed branch; memory and disk; whether the runner VM exists and which VM landings use; the last backup, the last prune, the repository size; where Mike''s own backups go; whether ws-03 and ws-04 hold account data. Result in the evidence file; docs/node-a-shared-host.md corrected or archived'
+  scope: 'read-only, on Node A and Node B: the deployed generation of Node A against Mike main and the unpushed branch; memory and disk; whether the runner VM exists and which VM landings use; the last backup, the last prune, the repository size; where Mike''s own backups go; whether ws-03 and ws-04 hold account data. Result in the evidence file; docs/archive/node-a-shared-host.md corrected or archived'
   class: green
   review: none
   depends_on: []

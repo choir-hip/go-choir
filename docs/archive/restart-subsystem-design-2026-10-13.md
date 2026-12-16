@@ -1,6 +1,6 @@
 # Restart subsystem: bounded recovery, no crash loops (design draft, 2026-10-13)
 
-Standing: built | kind: happened | scope: in part | settled-by: 22fec6022 planned restart one resume; 23c461b58 delete restart-resumption sweeps; CLAUDE.md Restarts rules | note: the v3 design's numbered parts were not each matched to code
+Standing: superseded | kind: happened | scope: in part | settled-by: restart rules live in CLAUDE.md/AGENTS.md and docs/operating-contract-rationale.md; design distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/operating-contract-rationale.md
 
 Status: **v3**: v2 after a lateral review (seven panelists, §8), amended by
 the convergent round (six answered, five ready with changes, §9). Where §9

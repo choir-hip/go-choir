@@ -6,7 +6,7 @@ Read from code at `origin/main` f399a2e8c; nothing was run on a guest. Status:
 documented; the fixes follow in the lane. Mutation class of the fixes: **red**
 (guest desk confinement, the worker frame protocol, capsule seccomp, the guest
 image). Items are those of the
-[security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md).
+[security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 The two larger records for this batch already exist:
 [desk-frame-actions-not-role-checked-by-host](desk-boundary-residuals-2026-10-21.md)
 (SEC-02) and
@@ -181,7 +181,7 @@ Date: 2026-10-14. Found by the computer isolation security review (`pre-2026-12-
 ## Merged from docs/problems/desk-frame-actions-not-role-checked-by-host-2026-10-21.md (2026-10-21)
 
 **The Daemon Answers a Desk Worker's Frames Without Checking the Desk's Role.**
-Date: 2026-10-21. Found while auditing desk isolation for the [security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md) (item SEC-02). Read from code at `origin/main` 8f71f9c64; nothing was run. Status: documented; no fix yet. Mutation class of any fix: **red** (desk authority boundary, product API reachability from model code).
+Date: 2026-10-21. Found while auditing desk isolation for the [security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md) (item SEC-02). Read from code at `origin/main` 8f71f9c64; nothing was run. Status: documented; no fix yet. Mutation class of any fix: **red** (desk authority boundary, product API reachability from model code).
 - Status: documented; no fix yet. Mutation class of any fix: **red** (desk
 
 (Full text in git history at the path above.)

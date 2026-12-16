@@ -5,7 +5,7 @@ Standing: governing | kind: decided | settled-by: owner rulings 2026-11-09 (line
 Status: design r2, not built (r1 reviewed by Devin and a Sonnet seat, both
 "build with changes"; owner rulings of 2026-11-09 folded in; section 8). Class of the design: green. It is a build order
 for section 3 of
-[provider-vault-and-model-policy-design-2026-10-22.md](../provider-vault-and-model-policy-design-2026-10-22.md)
+[provider-vault-and-model-policy-design-2026-10-22.md](../archive/provider-vault-and-model-policy-design-2026-10-22.md)
 (the host model policy), which was designed and never built. It does not
 replace that design; it cuts the smallest slice that lets the owner switch
 models from a command.

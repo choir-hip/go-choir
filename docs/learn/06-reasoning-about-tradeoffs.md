@@ -244,7 +244,7 @@ that cannot tell slow from failed teaches its users the wrong lesson.
 The first designed fix was a deadline ladder (provider about 10 s, gateway
 about 25 s, guest about 35 s). The owner chose a different shape: make
 search asynchronous, so nothing waits on the slowest provider at all
-([re-engineering decisions](../re-engineering-decisions-2026-10-12.md) §5,
+([re-engineering decisions](../archive/re-engineering-decisions-2026-10-12.md) §5,
 doc). Commit 88734e8ab (code) added `choir.SearchStart`, which returns a
 stub at once; each provider's answer lands in the desk's REPL state as a
 `StreamSearchArrival` frame. Today the guest's search client is built with

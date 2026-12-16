@@ -59,8 +59,8 @@ with a typed `privacy_key_unavailable` condition before boot, and report any
 fatal guest startup error as a typed refusal promptly.
 
 **Decided.** Owner ratified operational invariant O21 ("a realization holds
-no unique state", [register](../operational-invariants-register-2026-10-08.md),
-[inventory](../operational-invariants-register-2026-10-08.md)) and its consequence for
+no unique state", [register](../archive/operational-invariants-register-2026-10-08.md),
+[inventory](../archive/operational-invariants-register-2026-10-08.md)) and its consequence for
 this key: the escrowed key is delivered to the same computer's new
 realization automatically — bound to ComputerID and realization epoch,
 consume-once, recorded in key-escrow transparency before unwrap, delivered

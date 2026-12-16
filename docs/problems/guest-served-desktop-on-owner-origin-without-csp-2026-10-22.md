@@ -40,4 +40,4 @@ because those take a cookie with no step-up
 
 The admin panel must not live on this origin. The design puts it on a
 host-served origin of its own, with a strict CSP
-(`docs/provider-vault-and-model-policy-design-2026-10-22.md` §5.1).
+(`docs/archive/provider-vault-and-model-policy-design-2026-10-22.md` §5.1).

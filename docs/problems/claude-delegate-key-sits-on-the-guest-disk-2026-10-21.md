@@ -6,7 +6,7 @@ section 7, "Introduced"), the research report
 ([claude-agent-sdk-in-choir-2026-10-14.md](../reports/claude-agent-sdk-in-choir-2026-10-14.md),
 sections 2.2, 2.3 and 3.3, Options R, T and K), owner notes section 36
 (2026-10-21), and a re-read of the code at origin/main 26c4e1ed0. Tracked
-as SEC-08 in the [checklist](../security-density-architecture-checklist-2026-10-21.md).
+as SEC-08 in the [checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: [FP7](../definitions/choir-launch-fp7-gateway-identity-2026-10-21.md).
 Mutation class of any fix: **red** (credential custody, gateway and provider
 calls, the guest credential disk, capsule egress). Problem first; no fix in

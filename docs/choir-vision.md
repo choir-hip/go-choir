@@ -162,7 +162,7 @@ app agent: its own desk, with front ends as replaceable clients.
 
 ## Why This Vision Is Right
 
-[`signal-is-sparse-not-the-learner-2026-08-01.md`](signal-is-sparse-not-the-learner-2026-08-01.md)
+[`archive/signal-is-sparse-not-the-learner-2026-08-01.md`](archive/signal-is-sparse-not-the-learner-2026-08-01.md)
 is the foundational argument: sample inefficiency is undirected learning, not
 architecture; signal density comes from a learner with standing questions and
 from correction by genuinely independent others; both must be built into the
@@ -178,7 +178,7 @@ vision is the architecture supervision lives in.
 - `docs/computer-ontology.md` — persistent computer, candidate, promotion
   ontology.
 - `docs/learning-engine.md` — the core mechanism.
-- `docs/signal-is-sparse-not-the-learner-2026-08-01.md` — the foundational
+- `docs/archive/signal-is-sparse-not-the-learner-2026-08-01.md` — the foundational
   argument.
 - `choir-state-and-vision-2026-10-14.md` (in git history prior to 2026-12-16) — what is built, designed
   and vision today, and the business model.

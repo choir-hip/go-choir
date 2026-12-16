@@ -19,8 +19,8 @@ Sections 8 and 9 were rewritten on 2026-12-09 from a read of the code at
 `4a08761de`, each line re-read in code or marked as not re-read, and
 sections 14 to 17 reflect the 2026-12-16 ratified design.
 
-**Authority.** This page is the theory. The as-built reference is
-[precommitment-records-practice-2026-11-08.md](precommitment-records-practice-2026-11-08.md).
+**Authority.** This page is the theory. The historical 2026-11-08 practice snapshot is
+[archive/precommitment-records-practice-2026-11-08.md](archive/precommitment-records-practice-2026-11-08.md).
 Architecture stays normative in [choir-doctrine.md](choir-doctrine.md). This
 page replaces `precommitment-records.md`, `psa-theory-2026-11-08.md`,
 `design/bayesian-trust-2026-11-04.md` and
@@ -599,7 +599,7 @@ The owner's statements this page rests on, 2026-11-13 unless dated:
 The longer argument (perspective as the unit of intelligence, why plural
 providers are more than horizontal scale, functional differentiation over
 role names, trust as upstream of suggestibility) is the owner's and is not
-restated here. [signal-is-sparse-not-the-learner-2026-08-01.md](signal-is-sparse-not-the-learner-2026-08-01.md)
+restated here. [archive/signal-is-sparse-not-the-learner-2026-08-01.md](archive/signal-is-sparse-not-the-learner-2026-08-01.md)
 makes the plurality argument in the repo.
 
 ## 13. Decisions ratified (2026-12-16) and remaining empirical questions

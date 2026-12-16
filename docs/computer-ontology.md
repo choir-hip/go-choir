@@ -131,7 +131,7 @@ picker chrome, proxy/vmctl/corpusd, host PostgreSQL, NixOS) remains OUT. Do not 
 computer" was put back while the UI remains `frontend-current`. A successor
 serving envelope is required; recording a frontend digest without that join
 fails the invariant. See
-[memo-per-computer-frontend-2026-08-13.md](memo-per-computer-frontend-2026-08-13.md).
+[archive/memo-per-computer-frontend-2026-08-13.md](archive/memo-per-computer-frontend-2026-08-13.md).
 External sends/publishes/payments are outside restore by nature.
 This restore-set boundary is not an autonomy boundary. External sends,
 publications, payments, and shared-ledger mutations may be autonomously

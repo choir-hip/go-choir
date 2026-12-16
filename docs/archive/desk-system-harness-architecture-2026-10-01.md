@@ -1,9 +1,11 @@
 # The Desk System — Harness Architecture
 
+Standing: superseded | kind: happened | settled-by: Oct 2026 harness note archived 2026-12-16; Luhmann/Simon coupling and record insights distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/agent-product-doctrine.md
+
 **2026-10-01 · Status: describes the live system plus explicitly labeled Target
-transitions.** Companion to [current-architecture.md](current-architecture.md)
+transitions.** Companion to [current-architecture.md](../current-architecture.md)
 (landed-state tracking) and
-[learning-engine.md](learning-engine.md)
+[learning-engine.md](../learning-engine.md)
 (the learning theory; historical `precommitment-records.md` is in git history prior to 2026-12-16). This document explains the multi-agent machinery itself:
 desks, cells, records, packets, wakes — and the record-native messaging
 redesign the owner directed on 2026-10-01.

@@ -3,7 +3,7 @@
 Status: open. This record documents the problem first; this commit has no
 fix. Mutation class of a fix: orange (operator script). The replacement is
 the provider key vault
-(`docs/provider-vault-and-model-policy-design-2026-10-22.md` §2.8).
+(`docs/archive/provider-vault-and-model-policy-design-2026-10-22.md` §2.8).
 
 Found 2026-10-22 by reading code. No value was read or printed.
 

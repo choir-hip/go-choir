@@ -32,7 +32,7 @@ seed-only tree as the computer's latest file root and cite it on the tape. The o
 are still in older roots in the content store, but the computer's current
 state no longer contains them — silent data loss on every lost or moved
 realization. This is the files row of the
-[state homes inventory](../operational-invariants-register-2026-10-08.md), which
+[state homes inventory](../archive/operational-invariants-register-2026-10-08.md), which
 assumed hydration covered a fresh realization.
 
 ## Fix direction

@@ -9,7 +9,7 @@ app package in S7-0
 (`choir-appdev-s7-app-packages-2026-10-01.md` (in git history prior to 2026-12-16),
 addendum "App packages carry app-agent desks"). The email desk below should
 be the desk that package carries. Tracked as ARCH-01 to ARCH-05 in the
-[checklist](../security-density-architecture-checklist-2026-10-21.md).
+[checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 
 Evidence labels: **code** (read in this repository at `c3c9b4cf8`, with a
 path), **doc** (a dated Choir document), **web** (a vendor or standards page,

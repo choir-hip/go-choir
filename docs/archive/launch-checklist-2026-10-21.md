@@ -1,6 +1,6 @@
 # Launch Checklist
 
-Standing: governing | kind: wanted | settled-by: owner direction 2026-10-21 (line 9); historically linked from docs/archive/ACTIVE.md | note: a living checklist; read it against docs/current-architecture.md
+Standing: superseded | kind: happened | settled-by: Oct 2026 launch checklist archived 2026-12-16 after Autoradio 1 App Store approval; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/big-picture.md
 
 Date: 2026-10-21. Status: **living checklist, revised after a panel review**;
 tick items as they land. Mutation class of this document: green (docs only).
@@ -17,7 +17,7 @@ the next piece, not only by importance: "we can blitz out all this work at
 agentic pace."
 
 Then the owner's launch condition and notes (2026-10-21,
-[owner notes §37](reports/owner-notes-2026-10-14.md)): launch is a
+[owner notes §37](../reports/owner-notes-2026-10-14.md)): launch is a
 condition, not a date; the foundations matter most (security, density, the
 self-development loop); and work lands in bigger batches.
 

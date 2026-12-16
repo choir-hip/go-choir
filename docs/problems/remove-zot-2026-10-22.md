@@ -87,7 +87,7 @@ Docs (current-state docs are fixed; dated records stay as receipts):
 | `docs/heresy-detectors.md` H028 | fixed (the replacement surface is gone too) |
 | `cmd/desktop/README.md` `/api/super-console/ws` | fixed |
 | `docs/problems/auth-boundary-gaps-from-surface-audit-2026-10-14.md`, `s1-non-root-runtime-child-uid-boundary-2026-10-04.md` (open residuals naming zot children) | dated note appended |
-| `docs/definitions/*`, `docs/design/*`, `docs/reports/*`, `docs/reviews/*`, `docs/evidence/*`, `docs/model-pools-design-2026-10-12.md`, other `docs/problems/*` | dated records: left as written (they record what was true then) |
+| `docs/definitions/*`, `docs/design/*`, `docs/reports/*`, `docs/reviews/*`, `docs/evidence/*`, `docs/archive/model-pools-design-2026-10-12.md`, other `docs/problems/*` | dated records: left as written (they record what was true then) |
 | `docs/deck/shot-worldwire.png` | binary false positive |
 
 ## Residuals
@@ -103,7 +103,7 @@ Docs (current-state docs are fixed; dated records stay as receipts):
   code paths.
 - Dated records (`docs/definitions/*`, `docs/design/*`, `docs/reports/*`,
   `pre-2026-12-16 archive `desk-rlm-rectification-plan-2026-09-23.md` (in git history)`,
-  `docs/model-pools-design-2026-10-12.md`, older `docs/problems/*`) still
+  `docs/archive/model-pools-design-2026-10-12.md`, older `docs/problems/*`) still
   mention zot and `super-console` as they were; they are receipts.
 - Old guests keep their `/api/super-console/ws` route until refreshed; the
   proxy's explicit 404 makes it unreachable from the browser in the

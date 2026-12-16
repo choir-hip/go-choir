@@ -1,6 +1,6 @@
 # Memo: Per-Computer Frontend
 
-Standing: governing | kind: decided | settled-by: listed as a source in docs/choir-doctrine.md lines 34 and 235; cited in docs/current-architecture.md line 190
+Standing: superseded | kind: decided | scope: in part | settled-by: core invariants promoted into docs/choir-doctrine.md (C15, I25) and docs/computer-ontology.md; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/computer-ontology.md
 
 **Status:** architecture synthesis; invariant asserted 2026-08-13
 **Mutation class:** green (documentation only)

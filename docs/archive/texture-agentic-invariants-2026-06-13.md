@@ -1,12 +1,14 @@
 # Texture Agentic Invariants - 2026-06-13
 
+Standing: superseded | kind: decided | settled-by: 2026-06-13 invariants superseded by docs/agent-product-doctrine.md and docs/choir-prompting-invariants.md; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/agent-product-doctrine.md
+
 ## Status
 
 Doctrine and guardrail document. This records the working Texture semantics after
 the M3 regression review, where an acceptance probe accidentally turned Texture
 research-desk delegation into a forced runtime workflow.
 
-This document inherits [choir-doctrine.md](choir-doctrine.md). Choir Doctrine
+This document inherits [choir-doctrine.md](../choir-doctrine.md). Choir Doctrine
 is the apex; this file specializes it for Texture. If this document is used to
 justify hidden workflow forcing, first update the doctrine-level conjecture and
 protected-surface evidence packet.

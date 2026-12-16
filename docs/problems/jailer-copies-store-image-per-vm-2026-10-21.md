@@ -1,7 +1,7 @@
 # The Jailer Gives Every VM Its Own Copy of the Shared Store Image
 
 Date: 2026-10-21. Found while auditing memory density for the
-[security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md)
+[security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md)
 (item RES-05). Read from code at `origin/main` 8f71f9c64; nothing was run,
 and the page-cache effect is inference from Linux semantics, not a
 measurement. Status: fix built on lane/fp8-image-jailer (FP8, see "As built" below), not deployed; it acts only on jailed launches, and the jailer is off. Mutation class of any fix:

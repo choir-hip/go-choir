@@ -5,7 +5,7 @@ about what the code does; none depends on a ledger. Mutation class of this
 document: **green**.
 
 Item: SDC ARCH-04
-([security-density-architecture-checklist-2026-10-21.md](../security-density-architecture-checklist-2026-10-21.md)),
+([security-density-architecture-checklist-2026-10-21.md](../archive/security-density-architecture-checklist-2026-10-21.md)),
 one writer per object kind. Station:
 [choir-launch-fp4-selfdev-architecture-2026-10-21.md](../definitions/choir-launch-fp4-selfdev-architecture-2026-10-21.md).
 Plans: doctrine C2 ("Texture is the canonical document and artifact

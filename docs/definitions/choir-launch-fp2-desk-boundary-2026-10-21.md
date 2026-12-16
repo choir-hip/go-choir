@@ -6,7 +6,7 @@ definition_version: 4
 # Spine: git-history-archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md.
 # Items: SDC ARCH-02 (the desk manifest, launch item L1-04), ARCH-05, ARCH-07,
 # SEC-01, SEC-02, SEC-13, SEC-15, RES-01, RES-02, RES-03, RES-04
-# (docs/security-density-architecture-checklist-2026-10-21.md).
+# (docs/archive/security-density-architecture-checklist-2026-10-21.md).
 # Owner 2026-10-21 (owner notes sections 36 and 37): every security and density
 # item that can land before launch does; desk-cell confinement lands before
 # launch; app agents get their own desks.
@@ -165,7 +165,7 @@ boundaries:
   mutation_class: red (guest desk confinement, the frame protocol, run authority); green for the docs commits
   authority_sources:
     - CLAUDE.md "Desk Ontology" and docs/agent-product-doctrine.md "Authority Boundaries" (Texture sole writer of canonical revisions; management admits engineering through delegated casts; engineering capsule-bound mutation; research read-only world evidence)
-    - docs/security-density-architecture-checklist-2026-10-21.md items named above, and owner notes sections 36 and 37
+    - docs/archive/security-density-architecture-checklist-2026-10-21.md items named above, and owner notes sections 36 and 37
     - docs/problems/desk-boundary-residuals-2026-10-21.md and docs/problems/desk-boundary-residuals-2026-10-21.md
   must_preserve:
     - No desk's authority widens. The manifest reproduces the old tables and every difference narrows (exec, write_file and emit leave the Texture, management and research handles; emit leaves all frame tables). A parity test fails if a change widens a desk.

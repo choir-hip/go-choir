@@ -1,7 +1,7 @@
 # Agent trees get a time slice only; no tree's spending is ever totalled (2026-10-21)
 
 Checklist item: ARCH-08 in
-[security-density-architecture-checklist-2026-10-21.md](../security-density-architecture-checklist-2026-10-21.md).
+[security-density-architecture-checklist-2026-10-21.md](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: [FP10 ARCH-08](../definitions/choir-launch-fp10-arch-08-2026-10-21.md).
 Problem first; no fix here.
 

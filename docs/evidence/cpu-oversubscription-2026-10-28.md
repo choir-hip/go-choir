@@ -749,7 +749,7 @@ Repo evidence:
   decision, nosmt estimate, marker TTL, sweeper behavior).
 - `docs/archive/reports/boundary-strength-ladder-2026-10-15.md` (CPU side door,
   VMScape state, microcode EOL, stranger policy options).
-- `docs/security-density-architecture-checklist-2026-10-21.md` (NET-07,
+- `docs/archive/security-density-architecture-checklist-2026-10-21.md` (NET-07,
   DEC-06, L17 jailer off).
 - `docs/archive/definitions/choir-data-architecture-selection-2026-10-28.md` (owner
   notes, host facts, tape schema v2, FP0 desktop notes).

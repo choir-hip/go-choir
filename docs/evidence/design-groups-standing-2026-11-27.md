@@ -12,12 +12,12 @@ or a landed build says so. Where the evidence does not decide, the file is
 No vault is built. A search of `internal/`, `cmd/` and `nix/` finds no vault
 service and no key release code. The only "vault" in Go is the snapshot store in
 `internal/vmmanager`, which is a different thing. The owner said on 2026-11-27
-"we need two vaults" (docs/inbox.md lines 167 to 169): one for the platform's
+"we need two vaults" (retired docs/inbox.md, distilled in docs/operating-contract-rationale.md; lines 167 to 169): one for the platform's
 secrets, one for people's credentials. No design is written for the second.
 
 | Doc | Was | Now | Evidence |
 | --- | --- | --- | --- |
-| docs/provider-vault-and-model-policy-design-2026-10-22.md | undecided | undecided, note names the other vault design | Proposal, not ratified (line 5). Owner rulings R1 to R5 of 2026-10-23 (section 9) settle five questions, not the design. No code. |
+| docs/archive/provider-vault-and-model-policy-design-2026-10-22.md | undecided | undecided, note names the other vault design | Proposal, not ratified (line 5). Owner rulings R1 to R5 of 2026-10-23 (section 9) settle five questions, not the design. No code. |
 | docs/design/secrets-vault-design-2026-10-28.md | undecided | undecided, note names the other vault design | Draft; line 386 says "design accepted; execution held by the owner" but quotes no ruling. The acceptance in the log is a review seat (Devin). No code. |
 | docs/design/mac-device-key-release-2026-11-01.md | undecided | undecided, note says it is a third thing | Accepted by a review seat, not the owner. Its goal is also undecided. No code. |
 

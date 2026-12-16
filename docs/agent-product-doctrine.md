@@ -92,7 +92,7 @@ changes only after verified guest materialization.
   non-conformance. Thin platform shell (TLS, auth, picker chrome) may remain
   host software. Do not ship UI in the current effects candidate; the browser
   would not read it. See
-  [memo-per-computer-frontend-2026-08-13.md](memo-per-computer-frontend-2026-08-13.md).
+  [archive/memo-per-computer-frontend-2026-08-13.md](archive/memo-per-computer-frontend-2026-08-13.md).
 - **vmctl projection:** vmctl remains the sole route-slot CAS actuator and
   verifies exact accepted-event, checkpoint, materialization, verifier, and
   route-certificate joins. Post-genesis legacy route authority refuses.
@@ -289,7 +289,7 @@ engineering with delegated `choir.Cast`; research and engineering return
 into idea-level versions and redirects the trajectory. The owner samples and
 corrects the current head asynchronously rather than approving each version.
 
-Read [texture-agentic-invariants-2026-06-13.md](texture-agentic-invariants-2026-06-13.md)
+Read [archive/texture-agentic-invariants-2026-06-13.md](archive/texture-agentic-invariants-2026-06-13.md)
 before changing Texture tools, prompts, routing, revision creation, desk wake
 behavior, Trace/Texture projection, run acceptance involving Texture, or
 missions that use Texture as their owner-readable narrative. Texture is the

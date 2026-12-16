@@ -188,7 +188,7 @@ realization runs (standing question 5). The wedge verdict, the stale URL, the
 gap.
 
 Existing replacement: the restart design's L1b boot ledger
-(`docs/restart-subsystem-design-2026-10-13.md` §1, §3.1: "every Firecracker
+(`docs/archive/restart-subsystem-design-2026-10-13.md` §1, §3.1: "every Firecracker
 spawn requires a grant recorded durably … before the spawn") is the designed
 substrate and is not built. A fix here must be a compatible precursor (a
 durable record before the spawn), not a competing authority.
@@ -486,7 +486,7 @@ count, at worst one early charge) and never boots the wrong thing.
 - Each spawn adds one ownership-file write.
 - The deploy rescue's deferral text for a live, still-closing process still
   names the wedge detector. This is cosmetic.
-- The L1b boot ledger (`docs/restart-subsystem-design-2026-10-13.md`) is
+- The L1b boot ledger (`docs/archive/restart-subsystem-design-2026-10-13.md`) is
   still the substrate this claim anticipates: a grant without a boot result.
 
 ## Review round 2 (bunch 37, 2026-10-22)

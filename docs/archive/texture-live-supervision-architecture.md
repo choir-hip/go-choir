@@ -1,4 +1,6 @@
 # Texture Live Supervision & Revision Surface Architecture
+
+Standing: superseded | kind: decided | settled-by: 2026-09-23 supervision architecture superseded by docs/agent-product-doctrine.md and docs/design/world-machine-spec-2026-12-10.md; distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/agent-product-doctrine.md
 **Date:** 2026-09-23 (rewritten for the desk-RLM rectification)
 **Classification:** Green Architecture Doctrine
 **Authority:** `docs/choir-doctrine.md`, `docs/agent-product-doctrine.md`,

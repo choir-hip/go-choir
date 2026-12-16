@@ -80,7 +80,7 @@ is identical before and after each commit:
 - So `hardware = null` derives nothing, and Node A keeps evaluating until its
   configuration adds its hardware lines.
 - That addition is Node A's next step, and it is the owner's (section 6, D2).
-  Node A shares its nix-daemon with another project (docs/node-a-shared-host.md
+  Node A shares its nix-daemon with another project (docs/archive/node-a-shared-host.md
   rule 4).
 - For that reason the build knobs are set with `mkDefault`, so a shared host
   can still state its own.

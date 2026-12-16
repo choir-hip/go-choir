@@ -7,7 +7,7 @@ bound landed (9001e9842), and vmctl's unit gained `CAP_SYS_ADMIN` for the
 jailer (10e9f18e1), which may let the exact method succeed; no staging read
 records which method hibernates now log. The 2026-10-22 audit at the end
 names what the budget counts, two small gaps and FP0's probe. Tracked as RES-14 in the
-[checklist](../security-density-architecture-checklist-2026-10-21.md). Mutation class of any fix: red (vmctl unit
+[checklist](../archive/security-density-architecture-checklist-2026-10-21.md). Mutation class of any fix: red (vmctl unit
 capabilities or the snapshot path).
 
 ## Evidence (read-only, Node B, 2026-10-14 ~15:00 UTC)

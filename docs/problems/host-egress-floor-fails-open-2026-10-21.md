@@ -2,7 +2,7 @@
 
 Date: 2026-10-21. Found by re-reading `internal/vmmanager` on `main`
 (b489ed48f) for items SEC-03, SEC-09, SEC-10 and NET-07 of the
-[security, density and architecture checklist](../security-density-architecture-checklist-2026-10-21.md).
+[security, density and architecture checklist](../archive/security-density-architecture-checklist-2026-10-21.md).
 Station: FP3 groups 2 and 3
 (`choir-launch-fp3-groups-2-3-2026-10-21.md` (in git history prior to 2026-12-16)).
 Status: documented; the fix follows in separate commits. Mutation class of

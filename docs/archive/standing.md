@@ -1,9 +1,9 @@
 # Standing triage of 281 documents
 
-Standing: governing | kind: happened | settled-by: the triage of 2026-11-27, station T6 of docs/definitions/choir-docs-transform-2026-11-27.md; a file's own first line wins over this list
+Standing: superseded | kind: happened | settled-by: Nov 27 triage snapshot (K1) superseded by K10 archive cleanup (2026-12-16) | replaced-by: docs/README.md
 
 Produced 2026-11-27 by a builder lane (station T6 of
-[the docs transform](definitions/choir-docs-transform-2026-11-27.md)). **This list is the triage
+[the docs transform](../definitions/choir-docs-transform-2026-11-27.md)). **This list is the triage
 record, not the source of truth: where a file carries a `Standing:` line, that line wins over
 this table.** The list was made from a header-only skim of `docs/design`, `docs/definitions` and
 the top level (buckets A governing, B built, C undecided, D superseded, E could not tell), then
@@ -34,7 +34,7 @@ by path or title only), superseded (with its replacement); the newest date in th
     $ scripts/docs vault
     undecided  docs/design/mac-device-key-release-2026-11-01.md  Releasing a computer's key to the owner's Mac (st…  | nothing; accepted by a review seat (Devin ro…
     undecided  docs/design/secrets-vault-design-2026-10-28.md  Secrets vault design (draft, 2026-10-28; revision…  | nothing; this file's status (line 5): draft fo…
-    undecided  docs/provider-vault-and-model-policy-design-2026-10-22.md  Provider key vault, host model policy and agentic…  | nothing; this file's status (line 5…
+    undecided  docs/archive/provider-vault-and-model-policy-design-2026-10-22.md  Provider key vault, host model policy and agentic…  | nothing; this file's status (line 5…
 
     $ scripts/docs restore bases
     unmarked   docs/problems/restore-bases-design-three-review-rounds-structural-assessment-2026-11-15.md  Restore bases design: three review rounds without…  (no S
@@ -58,7 +58,7 @@ A 3, D 8, C 10. Not assessed (E 47).
 
 ## Built (station T10, 2026-11-27)
 
-Headed by a builder lane (first half of station T10 of [the docs transform](definitions/choir-docs-transform-2026-11-27.md)): the 126 documents the triage sorted as built were each read and checked for evidence on main. The triage was often wrong: most mission files still read `working` or `checkpoint_incomplete`. Where a file carries a `Standing:` line, that line wins over this list. Paths are under `docs/`.
+Headed by a builder lane (first half of station T10 of [the docs transform](../definitions/choir-docs-transform-2026-11-27.md)): the 126 documents the triage sorted as built were each read and checked for evidence on main. The triage was often wrong: most mission files still read `working` or `checkpoint_incomplete`. Where a file carries a `Standing:` line, that line wins over this list. Paths are under `docs/`.
 
 ### Built (34)
 
@@ -213,7 +213,7 @@ No evidence found either way.
 held by the owner" but no owner ruling is quoted), `provider-vault-and-model-policy-design-2026-10-22.md`
 (proposal, not owner-ratified) and `design/mac-device-key-release-2026-11-01.md` (accepted by a
 review seat, Devin round 3, not by the owner; it releases a computer's key to the owner's Mac). The
-owner said on 2026-11-27 "we need two vaults" (`docs/inbox.md` line 169; `docs/big-picture.md`
+owner said on 2026-11-27 "we need two vaults" (`docs/operating-contract-rationale.md` (distilled from retired `docs/inbox.md`) line 169; `docs/big-picture.md`
 item 4): one for the platform's secrets, one for people's credentials. No design is written for the
 second; which design, if any, serves the first is the owner's to say.
 
@@ -320,15 +320,15 @@ Skim bucket, path, standing set here, basis, replaced-by, reason when not headed
 | A | docs/design/selfdev-apply-and-revert-2026-11-06.md | governing | owner rulings 2026-11-06 (section 0, line 12); docs/system-map.md says read first for self-development |  |  |
 | A | docs/heresy-detectors.md | governing | executable: scripts/check-heresies.sh reads it in CI; named by docs/choir-doctrine.md line 39 |  |  |
 | A | docs/inbox.md | governing | the owner's words, dated, as said (line 5); named an authority source in docs/definitions/choir-docs-transform-2026-11-27.md |  |  |
-| A | docs/launch-checklist-2026-10-21.md | governing | owner direction 2026-10-21 (line 9); linked from docs/archive/ACTIVE.md |  |  |
+| A | docs/archive/launch-checklist-2026-10-21.md | governing | owner direction 2026-10-21 (line 9); linked from docs/archive/ACTIVE.md |  |  |
 | A | docs/learning-engine.md | governing | written from the owner's statements of 2026-11-13 and 2026-11-14 (line 6); named in CLAUDE.md Desks |  |  |
-| A | docs/memo-per-computer-frontend-2026-08-13.md | governing | listed as a source in docs/choir-doctrine.md lines 34 and 235; cited in docs/current-architecture.md line 190 |  |  |
+| A | docs/archive/memo-per-computer-frontend-2026-08-13.md | governing | listed as a source in docs/choir-doctrine.md lines 34 and 235; cited in docs/current-architecture.md line 190 |  |  |
 | A | docs/memo-problem-documentation-first.md | governing | CLAUDE.md 'Problems come first' names it as the rule |  |  |
-| A | docs/node-a-shared-host.md | governing | owner decision 2026-10-09 (line 5) |  |  |
+| A | docs/archive/node-a-shared-host.md | governing | owner decision 2026-10-09 (line 5) |  |  |
 | A | docs/operating-contract-rationale.md | governing | keeps the owner quotes, dates and reasons behind each CLAUDE.md rule (line 6) |  |  |
-| A | docs/re-engineering-decisions-2026-10-12.md | governing | owner-agreed design direction (status line 5), agreed before any code change |  |  |
+| A | docs/archive/re-engineering-decisions-2026-10-12.md | governing | owner-agreed design direction (status line 5), agreed before any code change |  |  |
 | A | docs/archive/roadmap-2026-10-31.md | governing | owner 2026-10-31 (line 10): 'that's my mental roadmap'; named in CLAUDE.md Product |  |  |
-| A | docs/security-density-architecture-checklist-2026-10-21.md | unverified |  |  | a living checklist linked from docs/archive/ACTIVE.md; no owner ruling found in it |
+| A | docs/archive/security-density-architecture-checklist-2026-10-21.md | unverified |  |  | a living checklist linked from docs/archive/ACTIVE.md; no owner ruling found in it |
 | A | docs/standing-questions.md | governing | CLAUDE.md Missions: read before authoring or running a goal file |  |  |
 | A | docs/system-map.md | governing | CLAUDE.md Product, owner 2026-11-22: 'each compaction you lose context on the complex system' |  |  |
 | D | docs/archive/NOW.md | superseded | this file's status (line 5): retired 2026-09-08; it points to docs/archive/ACTIVE.md | docs/archive/ACTIVE.md |  |
@@ -385,9 +385,9 @@ Skim bucket, path, standing set here, basis, replaced-by, reason when not headed
 | C | docs/design/texture-spec-follows-owner-2026-10-25.md | unverified |  |  | a change record (red, tier 1); no status line; probably built |
 | C | docs/design/vsock-control-plane-and-nic-removal-2026-10-22.md | unverified |  |  | design, nothing built; no statement on ratification |
 | C | docs/archive/memo-diagonal-media-strategy-2026-09-17.md | unverified |  |  | skim was wrong: owner strategy direction recorded, not doctrine, predates Autopaper (header update 2026-10-14) |
-| C | docs/operational-invariants-register-2026-10-08.md | undecided | nothing; this file's status (line 5): draft for owner review |  |  |
-| C | docs/provider-vault-and-model-policy-design-2026-10-22.md | undecided | nothing; this file's status (line 5): proposal, not owner-ratified |  |  |
-| C | docs/signal-is-sparse-not-the-learner-2026-08-01.md | unverified |  |  | skim was wrong: a foundational memo, not a proposal; its status says memo, not doctrine |
+| C | docs/archive/operational-invariants-register-2026-10-08.md | undecided | nothing; this file's status (line 5): draft for owner review |  |  |
+| C | docs/archive/provider-vault-and-model-policy-design-2026-10-22.md | undecided | nothing; this file's status (line 5): proposal, not owner-ratified |  |  |
+| C | docs/archive/signal-is-sparse-not-the-learner-2026-08-01.md | unverified |  |  | skim was wrong: a foundational memo, not a proposal; its status says memo, not doctrine |
 | B | docs/archive/autopaper-sw-design-2026-10-09.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
 | B | git-history-archive/definitions/choir-autopaper-improvement-2026-11-09.ledger.md | not assessed |  |  | bucket B is not headed in this station; skim said: log/ledger of a finished mission (history, not design) |
 | B | git-history-archive/definitions/choir-autopaper-improvement-2026-11-09.md | not assessed |  |  | bucket B is not headed in this station; skim said: executed mission goal file |
@@ -509,11 +509,11 @@ Skim bucket, path, standing set here, basis, replaced-by, reason when not headed
 | B | docs/design/tape-group-commit-2026-10-31.md | not assessed |  |  | bucket B is not headed in this station; skim said: tape group commit landed (abfab8754) |
 | B | docs/design/tetramark-motion-2026-11-18.md | not assessed |  |  | bucket B is not headed in this station; skim said: built (header); UI rule |
 | B | docs/design/visual-evidence-slice-2026-10-15.md | not assessed |  |  | bucket B is not headed in this station; skim said: header says built/landed |
-| B | docs/model-pools-design-2026-10-12.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
-| B | docs/precommitment-records-practice-2026-11-08.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
-| B | docs/restart-subsystem-design-2026-10-13.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
-| B | docs/semantic-registry.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
-| B | docs/vmctl-360-review-2026-10-10.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
+| B | docs/archive/model-pools-design-2026-10-12.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
+| B | docs/archive/precommitment-records-practice-2026-11-08.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
+| B | docs/archive/restart-subsystem-design-2026-10-13.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
+| B | docs/archive/semantic-registry.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
+| B | docs/archive/vmctl-360-review-2026-10-10.md | not assessed |  |  | bucket B is not headed in this station; skim said: built / describes the live system |
 | E | docs/definitions/choir-autoradio-learning-loop-2026-11-18.md | not assessed |  |  | bucket E is not headed in this station; skim said: readiness drafted; owner cleared the goal 2026-11-18 |
 | E | docs/design/account-boundary-2026-11-21.md | not assessed |  |  | bucket E is not headed in this station; skim said: status unclear; owner request but no ratification line and no build evidence found |
 | E | docs/design/account-switcher-2026-11-09.md | not assessed |  |  | bucket E is not headed in this station; skim said: no clear status in header |
@@ -554,10 +554,10 @@ Skim bucket, path, standing set here, basis, replaced-by, reason when not headed
 | E | docs/design/texture-holds-the-trajectory-2026-10-25.md | not assessed |  |  | bucket E is not headed in this station; skim said: status unclear; owner request but no ratification line and no build evidence found |
 | E | docs/design/trace-segment-log-2026-10-22.md | not assessed |  |  | bucket E is not headed in this station; skim said: no clear status in header |
 | E | docs/design/update-now-2026-11-09.md | not assessed |  |  | bucket E is not headed in this station; skim said: no clear status in header |
-| E | docs/desk-system-harness-architecture-2026-10-01.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
+| E | docs/archive/desk-system-harness-architecture-2026-10-01.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
 | E | docs/archive/mission-residues.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
 | E | docs/runtime-invariants.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
 | E | docs/source-external-data-publication.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
-| E | docs/texture-agentic-invariants-2026-06-13.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
-| E | docs/texture-live-supervision-architecture.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
-| E | docs/why-texture-2026-06-15.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
+| E | docs/archive/texture-agentic-invariants-2026-06-13.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
+| E | docs/archive/texture-live-supervision-architecture.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |
+| E | docs/archive/why-texture-2026-06-15.md | not assessed |  |  | bucket E is not headed in this station; skim said: cannot tell |

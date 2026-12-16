@@ -1,6 +1,6 @@
 # ACTIVE is retired
 
-Standing: superseded | kind: happened | settled-by: owner 2026-12-01, quoted in docs/inbox.md: the big picture replaces ACTIVE.md | replaced-by: docs/big-picture.md
+Standing: superseded | kind: happened | settled-by: owner 2026-12-01, distilled in docs/operating-contract-rationale.md (from retired docs/inbox.md): the big picture replaces ACTIVE.md | replaced-by: docs/big-picture.md
 
 The owner, 2026-12-01: "we should make the big picture replace active.md,
 the mission graph, and campaign reflect the standing metamission".

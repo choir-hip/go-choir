@@ -28,7 +28,7 @@ says whether it was measured or estimated. The estimates are what the
 benchmark at the end has to replace.
 
 **Lever status, 2026-10-21** (code at 8f71f9c64; tracked in the
-[checklist](../security-density-architecture-checklist-2026-10-21.md)): done: L1, L2. Partial: L3b (FIEMAP bound,
+[checklist](../archive/security-density-architecture-checklist-2026-10-21.md)): done: L1, L2. Partial: L3b (FIEMAP bound,
 unverified on staging), L6 (`GOMEMLIMIT`; Dolt cache knob off), L7
 (scheduled compaction), L8 (fstrim; discard waits for Firecracker 1.17),
 L11 (lease controller on test computers, no staging proof, no small base),

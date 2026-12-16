@@ -1,6 +1,6 @@
 # Node A — shared NixOS host
 
-Standing: governing | kind: decided | settled-by: owner decision 2026-10-09 (line 5)
+Standing: superseded | kind: happened | settled-by: Node A repurposed to Choir host in Dec 2026 (owner rulings 2026-11-28/12-01/12-02); distilled in docs/changes/2026-12-16-historical-top-level-docs-distilled-and-archived.md | replaced-by: docs/system-map.md
 
 Owner decision, 2026-10-09: node-a is shared. Choir keeps using it as Node
 B's Nix remote builder; the rest of the machine is free for another

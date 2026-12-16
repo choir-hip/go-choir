@@ -1035,7 +1035,7 @@ agents inside" design, the owner, verbatim:
 Taken as:
 
 - The checklist is
-  [`docs/security-density-architecture-checklist-2026-10-21.md`](../security-density-architecture-checklist-2026-10-21.md);
+  [`docs/archive/security-density-architecture-checklist-2026-10-21.md`](../archive/security-density-architecture-checklist-2026-10-21.md);
   P0 items land before launch, one red deploy at a time.
 - App agents are desks (as §5 already said); §23's "no new desks" was about
   coordinator-invented desks, not app desks. Doctrine still names four

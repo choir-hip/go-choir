@@ -1,7 +1,7 @@
 # Every hibernate writes the whole 8 GiB guest, idle computers stay up 30 minutes, and every guest-artifact deploy voids every snapshot (2026-10-22)
 
 Status: documented, not fixed. Checklist item RES-13 (P2, red) in
-`docs/security-density-architecture-checklist-2026-10-21.md`; levers L3,
+`docs/archive/security-density-architecture-checklist-2026-10-21.md`; levers L3,
 L4 and L20 of `docs/reports/vm-density-limits-2026-10-14.md`. Design:
 `docs/design/fp10-snapshot-levers-and-host-slab-2026-10-22.md`.
 

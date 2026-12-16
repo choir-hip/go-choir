@@ -23,7 +23,7 @@ Owner, 2026-11-16 (said again after months of regressions):
 The policy is elicited by orientation, not enforced by gates (owner,
 2026-11-16: "we should be able to elicit correct behavior with the right
 prompt. And if the behavior is wrong, it means the prompt is wrong."; see
-[why-texture-2026-06-15.md](../why-texture-2026-06-15.md), "Runtime Boundary":
+[why-texture-2026-06-15.md](../archive/why-texture-2026-06-15.md), "Runtime Boundary":
 semantics in oriented agents, invariants in the runtime). The runtime holds
 only mechanical invariants: delivery, wake, identity, provenance. No turn is
 refused for lacking a Write, no `Done` is held back, and the kernel stages no

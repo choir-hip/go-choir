@@ -25,15 +25,15 @@ Supporting docs:
   [runtime-invariants.md](runtime-invariants.md)
 - [learning-engine.md](learning-engine.md) — the core learning-and-oversight
   mechanism, the four-stroke learning engine (forecast, outcome, lesson,
-  trust); as built in
-  [precommitment-records-practice-2026-11-08.md](precommitment-records-practice-2026-11-08.md).
+  trust); historical engineering snapshot in
+  [archive/precommitment-records-practice-2026-11-08.md](archive/precommitment-records-practice-2026-11-08.md).
   The earlier statements (precommitment records, PSA; in git history prior to 2026-12-16) are retired. The Markdown
   [conjecture-assertion-ledger-2026-06.md](archive/conjecture-assertion-ledger-2026-06.md)
   is its historical ancestor, not the live ledger.
-- [memo-per-computer-frontend-2026-08-13.md](memo-per-computer-frontend-2026-08-13.md)
-  — computer-surface frontend is per-computer; host SPA is non-conformance.
-- [why-texture-2026-06-15.md](why-texture-2026-06-15.md),
-  [texture-agentic-invariants-2026-06-13.md](texture-agentic-invariants-2026-06-13.md),
+- [archive/memo-per-computer-frontend-2026-08-13.md](archive/memo-per-computer-frontend-2026-08-13.md)
+  — historical synthesis: computer-surface frontend is per-computer; host SPA is non-conformance.
+- [archive/why-texture-2026-06-15.md](archive/why-texture-2026-06-15.md),
+  [archive/texture-agentic-invariants-2026-06-13.md](archive/texture-agentic-invariants-2026-06-13.md),
   [source-external-data-publication.md](source-external-data-publication.md)
 - [heresy-detectors.md](heresy-detectors.md) — executable detector manifest.
 
@@ -53,7 +53,7 @@ off-distribution judgment — and the system is the compounding memory that
 accumulates that judgment as durable owned state surviving model churn.
 
 The foundational argument is
-[signal-is-sparse-not-the-learner-2026-08-01.md](signal-is-sparse-not-the-learner-2026-08-01.md):
+[archive/signal-is-sparse-not-the-learner-2026-08-01.md](archive/signal-is-sparse-not-the-learner-2026-08-01.md):
 sample inefficiency is undirected learning, not architecture; signal density
 comes from a learner with standing questions and from correction by genuinely
 independent others; both must be built into the environment the intelligence
@@ -231,7 +231,7 @@ host-global SPA is not a computer. Thin platform shell (TLS, Caddy bootstrap,
 `/auth/*`, picker chrome, proxy/vmctl/corpusd, NixOS) may remain host software;
 Desktop, Texture, apps, Settings computer panes, and the served asset graph may
 not. Recording a frontend digest without a serving join does not satisfy this.
-Synthesis: [memo-per-computer-frontend-2026-08-13.md](memo-per-computer-frontend-2026-08-13.md).
+Synthesis: [archive/memo-per-computer-frontend-2026-08-13.md](archive/memo-per-computer-frontend-2026-08-13.md).
 
 ### Open Hyperthesis Edges
 

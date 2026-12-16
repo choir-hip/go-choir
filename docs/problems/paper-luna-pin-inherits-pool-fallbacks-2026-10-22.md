@@ -6,7 +6,7 @@ fix. Mutation class of a fix: orange, with full ceremony, because it
 touches model routing.
 
 Found 2026-10-22 by reading code, during the provider vault design
-(`docs/provider-vault-and-model-policy-design-2026-10-22.md` §3.4). No
+(`docs/archive/provider-vault-and-model-policy-design-2026-10-22.md` §3.4). No
 trace has yet shown a paper failover onto deepseek after the pin.
 
 ## What the owner asked for

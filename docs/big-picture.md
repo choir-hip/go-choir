@@ -1,6 +1,6 @@
 # The big picture
 
-Standing: governing | kind: decided | settled-by: owner 2026-12-01, quoted in docs/inbox.md: 'we should make the big picture replace active.md, the mission graph'; 'we will revise the big picture ofc' | note: the plan; its version table and order are still to be revised by the owner
+Standing: governing | kind: decided | settled-by: owner 2026-12-01, distilled in docs/operating-contract-rationale.md: 'we should make the big picture replace active.md, the mission graph'; 'we will revise the big picture ofc' | note: the plan; its version table and order are still to be revised by the owner
 
 Date: 2026-11-27; made the plan on 2026-12-01. Status: **the plan.** The
 owner, 2026-12-01: "we should make the big picture replace active.md, the
@@ -9,7 +9,7 @@ revise the big picture ofc." It replaces
 [roadmap-2026-10-31.md](archive/roadmap-2026-10-31.md), [ACTIVE.md](archive/ACTIVE.md) and
 the mission graph. It was written as a draft from a two-day planning session
 (2026-11-26 and 27) and the owner has not yet cut it down, so where a line
-here differs from a later owner statement in [inbox.md](inbox.md), the later
+here differs from a later owner statement in [operating-contract-rationale.md](operating-contract-rationale.md) (which preserves quotes distilled from retired `docs/inbox.md`), the later
 statement wins and this file is corrected. What exists is still
 [current-architecture.md](current-architecture.md). The live missions, and
 the file `/goal` runs, are in
@@ -86,7 +86,7 @@ the class work and are scheduled around it.
 
 ## Decided in this session
 
-Each is the owner's, with the words in [inbox.md](inbox.md).
+Each is the owner's, with the words distilled into [operating-contract-rationale.md](operating-contract-rationale.md) (and the retired 2026-11-27 `docs/inbox.md` preserved in git history).
 
 1. The docs transform comes before more code.
 2. Then the move from Swift to Exact is completed and dead code deleted. No
@@ -352,7 +352,7 @@ showed the size of the docs problem.
   was accepted by the owner on 2026-10-31. It does not cover service VMs,
   a vault for people's credentials, rolling a platform release, or the
   free offer.
-- [provider-vault-and-model-policy-design-2026-10-22.md](provider-vault-and-model-policy-design-2026-10-22.md):
+- [archive/provider-vault-and-model-policy-design-2026-10-22.md](archive/provider-vault-and-model-policy-design-2026-10-22.md):
   a vault for the platform's own provider keys (a proposal, not ratified).
   Mike's vault is for people's credentials. They are two vaults (owner,
   2026-11-27).
