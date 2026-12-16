@@ -55,9 +55,15 @@ metamission:
   - id: K8
     path: docs/definitions/choir-learning-trust-2026-12-08.md
     readiness: drafted
+    status: superseded
+    depends_on: []
+    note: 'the Autopaper object graph (2026-12-08 draft): superseded on 2026-12-16 by K9 (choir-world-machine-learning-engine-2026-12-16.md) after the owner ratified the unified hypergraph world-machine learning engine (origin/main 691933046). Kept from K8: G7 (rectified in docs/learning-engine.md), G10 slices 1-2 (internal/messagekinds and self-settlement guard), and G2a/G1 step 1b (7a04185c2).'
+  - id: K9
+    path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
+    readiness: executable
     status: working
     depends_on: []
-    note: 'the Autopaper object graph: identity, attribution and trust. Event and story identity in the graph and not per computer, attribution edges, do-say dependability of sources, then entities and claims, nowcast and forecast, the front scored on the same table; the radio desk, the edition and the message kinds learn on it beside. Was "learning and trust". The owner, 2026-12-08: "the autopaper is really to be thought of as secondary to the corpus graph"; "we learn dependability of entities, sources, and claims". It takes over the rows "1.3 Autopaper''s lesson and trust strokes" and part of "1.10" of the table below. Its G5 waits for K7''s N5, the design of the root, written in its depends_on. State 2026-12-09: G7 and G10 slice 1 landed, G1 step 1a landed with the G1 step design, G2a commit 1 is in a lane, G2b, G8 and G9 are not started; the current-state card of its goal file is the record.'
+    note: 'ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -122,6 +128,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-16
+  decision: active mission K9 (world-machine learning engine) and focus
+  said: '"this should be a throughline mission, and the active mission in the campaign" and "stick to the learning engine for now. its the real core, the part that needs to be derisked. the autoradio stuff is straightforward enough"'
+  read_as: 'K9 (docs/definitions/choir-world-machine-learning-engine-2026-12-16.md) is the active mission in the campaign, superseding K8. Build the unified hypergraph four-stroke engine aggressively in ordered, verified phases (WM0 -> WM1-WM3 -> WM4-WM6 -> WM7-WM8) so live feedback guides course correction. Keep Autoradio fixes parked until the learning engine runs autonomously.'
 - on: 2026-12-08
   decision: 'order: core before product'
   said: "i realize that we need all these infrastructural and core improvements before we return to product work. well, we got on the app store with the last architecture. now we need to build for scale"
@@ -150,9 +160,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K6 (train 1 is landing; S6 landed 7bb14086d; P1, design revision 7 and the witness install are in builders; the transcription stations are in review or build; the owner ruled D1 to D9 on 2026-12-08). K7''s prerequisites N1 to N3 are in motion in lanes k7-run-memory, k7-source-refs and k7-retention (started 2026-12-08, not landed); K8''s G1 (event identity) is being read and designed; their first stations need nothing from K6'
-  source_ref: origin/main ae96e596f
-  deploy_identity: 'the paper''s guest on 2a7d6aadf (read 2026-12-08 04:26Z); home''s and the site''s host services unknown'
+  slice: 'K9 (ACTIVE MISSION, ratified 2026-12-16): docs/definitions/choir-world-machine-learning-engine-2026-12-16.md, starting at WM0 (Phase 0 formal TLA+ update + SPINE.v3 lane retirement), then WM1-WM3 (unified hypergraph + REPL bundling + live Choir lane-CI/Methods feedback), WM4-WM6 (capture compression + Autopaper newsroom tree + prominence/self-citation), WM7-WM8 (calibration + personal aggregate seam). K8 superseded with its landed foundations kept. Autoradio fixes parked until K9 runs autonomously.'
+  source_ref: origin/main 691933046
+  deploy_identity: 'staging on 6b4f4b2a986bea6629e269a8963d1c0f91eba0f4 (verified HTTP 200 on 2026-12-16)'
   candidate:
     id: none
     state: none
@@ -162,26 +172,26 @@ now:
     scope: []
   conjecture:
     id: K-C1
-    calibration_claim: C257
-    claim: see K1 (ledger C257); this file makes no claim of its own
-    test: the station files' tests
+    calibration_claim: 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci
+    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci); this campaign file makes no separate claim of its own
+    test: K9 station tests and live 7-day lane-CI Brier replay
     edge: independence
-    delta_o: one landing at a time with its own proof before the next
+    delta_o: one verified phase at a time with deployed receipts before locking the next
     scope_if_supported: none of its own
     status: active
     evidence_refs: []
   decision:
-    what: none
-    kind: none
-    status: none
-    evidence_ref: none
-    owner_ratification_ref: not_applicable
+    what: K9 (unified world-machine learning engine) is the active mission; Autoradio stays parked until K9 runs autonomously
+    kind: architecture
+    status: settled
+    evidence_ref: docs/design/world-machine-spec-2026-12-10.md
+    owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
   belief:
-    believed_state: 'on 2026-12-08 the owner redirected the infrastructure work: hosts as peers with a witness and object storage, not a switch of home; the paper as several computers; trust as do-say scores. K5 is superseded with what it proved kept. K6, K7 and K8 are drafted from the owner''s words of that day and are not yet reviewed or ratified as files. On main that night: the page a person sees when their computer is down (cd6537810) and the streaming snapshot (2a7d6aadf), under which the paper took its first snapshot since 2026-11-26. In lanes, reviewed, not landed: site-cut-ac, snapshot-alarm, notice-behind. K1, K3, K4 and M4 were not read for this card and their own now cards are their authority.'
-    main_uncertainty: 'whether the owner accepts the three files'' decisions as defaulted, and where K4''s unfinished stations stand now that K6 takes backups in a third place'
-    next_observation: 'the drill of K6''s A1 on staging; the owner''s verdict on the designs each of K6, K7 and K8 revises'
-  blocker_or_risk: 'the loss of Node B still stops everything, and the paper''s volume has about two weeks of room at its present growth'
-  next_action: 'K6: land A1, A2 and A3 and run their drills, and start B1 and D1. Beside it, K7''s N1 to N3 (in motion) and N5, and K8''s G1, G2 and G7, each in its own lane. App and product work waits behind these three on the owner''s word of 2026-12-08'
+    believed_state: 'All Dec 9-10 durable design notes and TLA+ evidence are in the repo, learning-engine.md and world-machine-spec-2026-12-10.md are ratified with zero open contradictions (691933046), staging runs 6b4f4b2a9 cleanly, and K9 is authored as executable with K8 superseded.'
+    main_uncertainty: 'Whether updated FourStroke.tla checks supersession exhaustively within tractable bounds, and whether Phase 1 live lane-CI forecasts beat the running base rate by >= 0.02 Brier over 7 days.'
+    next_observation: 'TLC verification output on updated FourStroke.tla (K9 WM0) once the owner restarts their computer and starts the run.'
+  blocker_or_risk: 'Waiting on owner Mac restart before launching K9 WM0.'
+  next_action: 'Run K9 WM0 (update FourStroke.tla for strict per-source L4, grace-buffered L3, and exhaustive supersession; verify with TLC; document retirement of the 4 superseded Dec 9 SPINE.v3 lanes).'
 receipts: []
 ---
 

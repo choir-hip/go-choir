@@ -1,0 +1,3 @@
+# Ledger: The world machine — unified four-stroke learning engine (K9)
+
+- **2026-12-16 07:46Z:** Mission authored as `K9` (`definition_version: 7`, `readiness: executable`, `now.status: working`) from owner ratification `691933046` (`docs/learning-engine.md`, `docs/design/world-machine-spec-2026-12-10.md`). Precommitted conjecture claim `20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci` (`p=0.65`). Promoted to active mission in `docs/definitions/choir-campaign-2026-11-27.md`, superseding `K8` (`choir-learning-trust-2026-12-08.md`). Standing by for owner Mac restart before executing `WM0`.

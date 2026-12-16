@@ -331,8 +331,8 @@ owner_rulings:
     said: 'Hmm, this is the design issue. I think we decided this sometime ago. The papers hierarchal structure is supposed to handle this. Scores are on the graph, but have to be given by agent desks because I don''t think deterministic code can do scoring safely anyway. Basically, scoring is a function done in the repl. Let''s dive deeper into this, it''s the essence of the paper desk rlm structure, with "root texture" — note that we are in the process of expanding this as we go to multi-vm paper. So there''s a lot of notes to make coherent here'
     read_as: 'the lead''s reading: GD3 stays open and its default line above is not in force; this conflicts with the value line and G3''s scope as written (settlements by host code), to be worked through with the owner before G3 is designed'
 now:
-  status: working
-  slice: 'G7 landed (a02c6d61d) and G10 slice 1 landed (227c9c6a3) and slice 2 landed (b0f9c1257), with its fix forward in the same train as this line. G1 step 1a landed (b2183ab79) with the G1 step design. G2a commit 1 landed (062de8d33). G2a commit 2 (the attribution writer, with the fix forward of the key function) and G1 step 1b (the host side of event identity) land in the train that carries this line, both after two seats. The sameness design is accepted in review (docs/design/graph-event-sameness-2026-12-09.md); its steps are not built yet; they may land in turn after review (owner, 2026-12-09). Next: G1 step 1c, G1 step 2, the sameness host step. G8 and G9 not started. The newsroom mission is in motion in its own lanes'
+  status: superseded
+  slice: 'superseded on 2026-12-16 by K9 (docs/definitions/choir-world-machine-learning-engine-2026-12-16.md) after the owner ratified the unified hypergraph world-machine design (691933046). Kept from K8: G7 (rectified in docs/learning-engine.md), G10 slice 1 (internal/messagekinds, 227c9c6a3), G10 slice 2 (b0f9c1257 / 60cfc6443), G2a capture attribution edges and G1 step 1b host event-identity routes (7a04185c2).'
   source_ref: origin/main a3f8f5d09 (2026-12-09)
   deploy_identity: the paper's guest on 2a7d6aadf (read 2026-12-08 04:26Z); home's and the site's host services unknown; the phone build unknown
   candidate:
@@ -372,7 +372,7 @@ now:
 
 # The Autopaper object graph: identity, attribution and trust
 
-Standing: undecided | kind: wanted | settled-by: nothing
+Standing: superseded | kind: wanted | settled-by: superseded 2026-12-16 by K9 (docs/definitions/choir-world-machine-learning-engine-2026-12-16.md) | replaced-by: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
 
 The owner's words are in
 [the direction](../design/owner-direction-autopaper-scale-and-learning-2026-12-08.md).
