@@ -53,7 +53,7 @@ func frameBytes(stream byte, payload []byte) []byte {
 
 var allActions = []BrokerAction{
 	ActionExec, ActionReadFile, ActionWriteFile, ActionListDir, ActionSearchStart, ActionRead, ActionPollSource,
-	ActionSourceAPI, ActionReadCapture, ActionSearchWireCorpus, ActionResearch, ActionSaveEvidence, ActionReadEvidence,
+	ActionSourceAPI, ActionReadCapture, ActionSearchWireCorpus, ActionResearch, ActionReadEvidence,
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories,
 	ActionRelate, ActionRequestLease, ActionTextureSearch, ActionObjectGet, ActionObjectList, ActionReadMail,
 	ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges,
@@ -107,7 +107,7 @@ func FuzzBrokerRequestDecode(f *testing.F) {
 func decodePayloads(raw json.RawMessage) {
 	for _, dst := range []any{&ExecPayload{}, &ReadFilePayload{}, &WriteFilePayload{}, &ListDirPayload{}, &ResearchPayload{},
 		&ProductAPIPayload{}, &StoriesPayload{}, &ReadPayload{}, &PollSourcePayload{}, &SourceAPIPayload{}, &RequestLeasePayload{},
-		&ReadCapturePayload{}, &SearchWireCorpusPayload{}, &SaveEvidencePayload{}, &ReadEvidencePayload{}, &ListEvidencePayload{},
+		&ReadCapturePayload{}, &SearchWireCorpusPayload{}, &ReadEvidencePayload{}, &ListEvidencePayload{},
 		&GetRunMemoryEntryPayload{}, &SearchStartPayload{}, &System1Payload{}, &RelatePayload{}, &RelateStoriesPayload{},
 		&ObjectGetPayload{}, &ObjectListPayload{}, &TextureSearchPayload{},
 		&CorpusCapturesPayload{}, &CorpusTextsPayload{}, &CorpusNearPayload{}, &CorpusEdgesPayload{}} {

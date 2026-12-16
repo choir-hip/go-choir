@@ -1071,6 +1071,7 @@ func (s *Store) Learn(ctx context.Context, ev Event, citedEventIDs []string) err
 	lessonCopy.ScopeDeskID = strings.TrimSpace(lessonCopy.ScopeDeskID)
 	lessonCopy.TargetEntities = normalizeIDs(lessonCopy.TargetEntities)
 	lessonCopy.RetractsLessonID = strings.TrimSpace(lessonCopy.RetractsLessonID)
+	lessonCopy.ProvenanceLabels = normalizeIDs(lessonCopy.ProvenanceLabels)
 	claimCopy := *ev.Payload.Claim
 	ev.Payload = &EventPayload{Lesson: &lessonCopy, Claim: &claimCopy}
 

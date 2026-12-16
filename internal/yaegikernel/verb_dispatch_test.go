@@ -73,7 +73,7 @@ func TestVerbDispatchMatchesKernel(t *testing.T) {
 	}
 	// Every verb in the manifest's table dispatches what it says.
 	for _, verb := range []string{"ReadFile", "ListDir", "WriteFile", "Exec", "SearchStart", "Read", "PollSource", "SourceAPI",
-		"ReadCapture", "SearchWireCorpus", "SaveEvidence", "ReadEvidence", "ListEvidence", "RunMemoryEntry",
+		"ReadCapture", "SearchWireCorpus", "ReadEvidence", "ListEvidence", "RunMemoryEntry",
 		"ProductAPI", "Stories", "Research", "System1", "RelateStories", "Relate"} {
 		action, _, ok := deskmanifest.VerbAction(verb)
 		if !ok {

@@ -478,12 +478,9 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"Relate":           func() reflect.Value { return reflect.ValueOf(s.Relate) },
 		"RequestLease":     func() reflect.Value { return reflect.ValueOf(s.RequestLease) },
 		"ReadMail":         func() reflect.Value { return reflect.ValueOf(s.ReadMail) },
-		"Put":              func() reflect.Value { return reflect.ValueOf(s.Put) },
 		"Get":              func() reflect.Value { return reflect.ValueOf(s.Get) },
 		"List":             func() reflect.Value { return reflect.ValueOf(s.List) },
-		"Retract":          func() reflect.Value { return reflect.ValueOf(s.Retract) },
 		"StoryAnalysis":    func() reflect.Value { return reflect.ValueOf(s.StoryAnalysis) },
-		"SaveEvidence":     func() reflect.Value { return reflect.ValueOf(s.SaveEvidence) },
 		"ReadEvidence":     func() reflect.Value { return reflect.ValueOf(s.ReadEvidence) },
 		"ListEvidence":     func() reflect.Value { return reflect.ValueOf(s.ListEvidence) },
 		"RunMemoryEntry":   func() reflect.Value { return reflect.ValueOf(s.RunMemoryEntry) },
@@ -693,11 +690,16 @@ func researchChildSpecs(children any) ([]ResearchChild, error) {
 // into a shared capture (a block document with its raw bytes) and returns
 // the capture id, URL, title, block count and the first blocks with their
 // ids; a long page also returns next_block and a digest of its headings.
-// An unchanged page re-read returns its existing capture.
-func (s *ChoirScope) Read(url string) (JSON, error) {
+// An unchanged page re-read returns its existing capture. An optional trailing
+// expect map bundles a four-stroke forecast that the host mechanically scores.
+func (s *ChoirScope) Read(url string, expect ...any) (JSON, error) {
+	exp, err := readExpectArg("Read", expect)
+	if err != nil {
+		return nil, err
+	}
 	var out JSON
 	s.noteAttempt(url)
-	err := s.call(ActionRead, ReadPayload{URL: url}, &out)
+	err = s.call(ActionRead, ReadPayload{URL: url, Expect: exp}, &out)
 	s.recordRead(url, out, err)
 	return out, err
 }
@@ -769,36 +771,8 @@ func (s *ChoirScope) ReadMail(ref string) (JSON, error) {
 	return out, err
 }
 
-// Put stages the write of one object of your package's own kinds: kind is the
-// full kind name (choir.app.<package>.<kind>), id names the object within it,
-// and body is a map or JSON that satisfies the kind's schema. The write is
-// made as your desk when the cell returns; a refusal (a kind that is not your
-// package's, a body that breaks the schema or the size bound, an exhausted
-// quota) is the cell's error. Get reads it from the next cell.
-func (s *ChoirScope) Put(kind, id string, body any) (string, error) {
-	t, err := s.boundTray("put")
-	if err != nil {
-		return "", err
-	}
-	raw, err := jsonCellArg(body)
-	if err != nil {
-		return "", fmt.Errorf("choir: Put: body: %w", err)
-	}
-	return t.ObjectPut(kind, id, raw)
-}
-
-// Retract stages the withdrawal of one object of your package's own kinds.
-func (s *ChoirScope) Retract(kind, id string) (string, error) {
-	t, err := s.boundTray("retract")
-	if err != nil {
-		return "", err
-	}
-	return t.ObjectRetract(kind, id)
-}
-
 // Get reads one live object of your package's own kinds as the committed
 // state stands: {kind, id, body, schema_version, created_at, updated_at}.
-// A Put staged in this cell is not in it yet.
 func (s *ChoirScope) Get(kind, id string) (JSON, error) {
 	var out JSON
 	err := s.call(ActionObjectGet, ObjectGetPayload{Kind: kind, ID: id}, &out)
@@ -818,8 +792,13 @@ func (s *ChoirScope) List(kind string, limit int) (JSON, error) {
 // maxChars characters (0 means 8000), and next_block when more remain.
 //
 // On Texture, captureID may also be a frame source handle (r1.c1): it reads
-// the capture that source names.
-func (s *ChoirScope) ReadCapture(captureID string, fromBlock, maxChars int) (JSON, error) {
+// the capture that source names. An optional trailing expect map bundles a
+// four-stroke forecast that the host mechanically scores.
+func (s *ChoirScope) ReadCapture(captureID string, fromBlock, maxChars int, expect ...any) (JSON, error) {
+	exp, err := readExpectArg("ReadCapture", expect)
+	if err != nil {
+		return nil, err
+	}
 	if deskmanifest.IsDocumentCustodian(s.desk) {
 		id, err := s.frameCaptureID(captureID)
 		if err != nil {
@@ -828,7 +807,7 @@ func (s *ChoirScope) ReadCapture(captureID string, fromBlock, maxChars int) (JSO
 		captureID = id
 	}
 	var out JSON
-	err := s.call(ActionReadCapture, ReadCapturePayload{CaptureID: captureID, FromBlock: fromBlock, MaxChars: maxChars}, &out)
+	err = s.call(ActionReadCapture, ReadCapturePayload{CaptureID: captureID, FromBlock: fromBlock, MaxChars: maxChars, Expect: exp}, &out)
 	if err == nil {
 		s.noteCaptureRead(out)
 	}
@@ -858,27 +837,30 @@ func (s *ChoirScope) frameCaptureID(ref string) (string, error) {
 
 var frameHandleRE = regexp.MustCompile(`^r[0-9]+\.c[0-9]+$`)
 
-// SearchWireCorpus searches the owner's published wire corpus.
-func (s *ChoirScope) SearchWireCorpus(query string, limit int) (JSON, error) {
+// SearchWireCorpus searches the owner's published wire corpus. An optional
+// trailing expect map bundles a four-stroke forecast mechanically scored by the host.
+func (s *ChoirScope) SearchWireCorpus(query string, limit int, expect ...any) (JSON, error) {
+	exp, err := readExpectArg("SearchWireCorpus", expect)
+	if err != nil {
+		return nil, err
+	}
 	var out JSON
-	err := s.call(ActionSearchWireCorpus, SearchWireCorpusPayload{Query: query, Limit: limit}, &out)
+	err = s.call(ActionSearchWireCorpus, SearchWireCorpusPayload{Query: query, Limit: limit, Expect: exp}, &out)
 	return out, err
 }
 
 // SearchTexture is the Texture custodian's guarded search of the owner's
 // stories: ranked refs with bounded snippets labelled owner_private:texture,
 // never a document body. Only the research desk's Texture child is served it,
-// under the texture.search lease issued for its call.
-func (s *ChoirScope) SearchTexture(query string, limit int) (JSON, error) {
+// under the texture.search lease issued for its call. An optional trailing
+// expect map bundles a four-stroke forecast mechanically scored by the host.
+func (s *ChoirScope) SearchTexture(query string, limit int, expect ...any) (JSON, error) {
+	exp, err := readExpectArg("SearchTexture", expect)
+	if err != nil {
+		return nil, err
+	}
 	var out JSON
-	err := s.call(ActionTextureSearch, TextureSearchPayload{Query: query, Limit: limit}, &out)
-	return out, err
-}
-
-// SaveEvidence persists evidentiary material into the owner's Dolt workspace.
-func (s *ChoirScope) SaveEvidence(kind, sourceURI, title, content string, metadata []byte) (JSON, error) {
-	var out JSON
-	err := s.call(ActionSaveEvidence, SaveEvidencePayload{Kind: kind, SourceURI: sourceURI, Title: title, Content: content, Metadata: json.RawMessage(metadata)}, &out)
+	err = s.call(ActionTextureSearch, TextureSearchPayload{Query: query, Limit: limit, Expect: exp}, &out)
 	return out, err
 }
 
@@ -1564,29 +1546,119 @@ func (s *ChoirScope) ReadDoc() DocSnapshot {
 // on the cell's tray, so a Done after it in the same cell is refused too
 // unless an earlier Write in it staged, rather than completing the work at
 // the unrevised document.
-func (s *ChoirScope) Write(edits, why string, pSupported ...float64) (string, error) {
+func (s *ChoirScope) Write(edits, why string, opts ...any) (string, error) {
 	t, err := s.boundTray("write")
 	if err != nil {
 		return "", err
 	}
-	id, err := s.stageWrite(t, edits, why, pSupported)
+	id, err := s.stageWrite(t, edits, why, opts)
 	if err != nil {
 		t.noteWriteRefused(err.Error())
 	}
 	return id, err
 }
 
-func (s *ChoirScope) stageWrite(t *Tray, edits, why string, pSupported []float64) (string, error) {
+func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string, error) {
 	var selfP *float64
-	switch {
-	case len(pSupported) > 1:
-		return "", fmt.Errorf("choir: Write refused, nothing staged: pSupported is one number for the whole Write (the probability that every new citation's passage supports its sentence), not one per citation; got %d", len(pSupported))
-	case len(pSupported) == 1:
-		if p := pSupported[0]; !(p >= 0 && p <= 1) {
-			return "", fmt.Errorf("choir: Write refused, nothing staged: pSupported is a probability from 0 to 1, not %v", p)
+	var tense string
+	var horizonHours float64
+	var entities []string
+	parseOptFloat := func(v any) (float64, bool) {
+		switch x := v.(type) {
+		case float64:
+			return x, true
+		case float32:
+			return float64(x), true
+		case int:
+			return float64(x), true
+		case int64:
+			return float64(x), true
 		}
-		p := pSupported[0]
-		selfP = &p
+		return 0, false
+	}
+	checkTense := func(raw string) (string, error) {
+		raw = strings.ToLower(strings.TrimSpace(raw))
+		switch raw {
+		case "", "past", "nowcast", "forecast":
+			return raw, nil
+		default:
+			return "", fmt.Errorf("choir: Write refused, nothing staged: tense must be past, nowcast, or forecast, not %q", raw)
+		}
+	}
+	if len(opts) > 2 {
+		return "", fmt.Errorf("choir: Write refused, nothing staged: expected at most 2 optional arguments (pSupported, tense or options map), got %d", len(opts))
+	}
+	for _, arg := range opts {
+		if arg == nil {
+			continue
+		}
+		if p, ok := parseOptFloat(arg); ok {
+			if selfP != nil {
+				return "", fmt.Errorf("choir: Write refused, nothing staged: pSupported is one number for the whole Write, not one per citation")
+			}
+			if !(p >= 0 && p <= 1) {
+				return "", fmt.Errorf("choir: Write refused, nothing staged: pSupported is a probability from 0 to 1, not %v", p)
+			}
+			v := p
+			selfP = &v
+			continue
+		}
+		decodeWriteOpts := func(raw string) error {
+			var m struct {
+				PSupported   *float64 `json:"p_supported"`
+				Tense        string   `json:"tense"`
+				HorizonHours float64  `json:"horizon_hours"`
+				Entities     []string `json:"entities"`
+			}
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&m); err != nil {
+				return fmt.Errorf("choir: Write refused, nothing staged: options: %w", err)
+			}
+			if m.PSupported != nil {
+				if !(*m.PSupported >= 0 && *m.PSupported <= 1) {
+					return fmt.Errorf("choir: Write refused, nothing staged: p_supported must be in [0,1], not %v", *m.PSupported)
+				}
+				selfP = m.PSupported
+			}
+			ts, err := checkTense(m.Tense)
+			if err != nil {
+				return err
+			}
+			if ts != "" {
+				tense = ts
+			}
+			combinedEntities := append(append([]string(nil), entities...), m.Entities...)
+			cleanEntities, err := types.ValidateTextureWriteBounds(m.HorizonHours, combinedEntities)
+			if err != nil {
+				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
+			}
+			horizonHours = m.HorizonHours
+			entities = cleanEntities
+			return nil
+		}
+		if str, ok := arg.(string); ok {
+			trimmed := strings.TrimSpace(str)
+			if strings.HasPrefix(trimmed, "{") {
+				if err := decodeWriteOpts(trimmed); err != nil {
+					return "", err
+				}
+				continue
+			}
+			ts, err := checkTense(trimmed)
+			if err != nil {
+				return "", err
+			}
+			tense = ts
+			continue
+		}
+		raw, err := jsonCellArg(arg)
+		if err != nil {
+			return "", fmt.Errorf("choir: Write refused, nothing staged: options: %w", err)
+		}
+		if err := decodeWriteOpts(raw); err != nil {
+			return "", err
+		}
 	}
 	if s.doc == nil || strings.TrimSpace(s.doc.RevisionID) == "" {
 		return "", fmt.Errorf("choir: Write has no bound document in this cell")
@@ -1608,7 +1680,14 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, pSupported []float64
 		case turn.Wait != "":
 			return fmt.Errorf("choir: this cell already called Wait, which records a turn without a revision; a cell either Writes or Waits")
 		}
-		turn.Write = &TextureWrite{Edits: edits, Why: strings.TrimSpace(why), PSupported: selfP}
+		turn.Write = &TextureWrite{
+			Edits:        edits,
+			Why:          strings.TrimSpace(why),
+			PSupported:   selfP,
+			Tense:        tense,
+			HorizonHours: horizonHours,
+			Entities:     entities,
+		}
 		return nil
 	})
 }
@@ -1618,14 +1697,19 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, pSupported []float64
 // On a management task it ends the task: the cell's acts commit, then the
 // host sends management the task's final Report, listing what each leased
 // capture became and, with why as their reason, the captures left
-// undisposed.
-func (s *ChoirScope) Done(why string) (string, error) {
+// undisposed. An optional trailing lesson map bundles a world-modeling lesson
+// carrying its own testable forecast claim (WM2, R55).
+func (s *ChoirScope) Done(why string, lesson ...any) (string, error) {
+	parsedLesson, err := lessonArg("Done", lesson)
+	if err != nil {
+		return "", err
+	}
 	if s != nil && deskmanifest.IsTaskRole(s.desk) {
 		t, err := s.boundTray("done")
 		if err != nil {
 			return "", err
 		}
-		return t.TaskDone(why)
+		return t.TaskDone(why, parsedLesson)
 	}
 	return s.closeTurn("done", why, func(turn *TextureTurn, why string) error {
 		switch {
@@ -1642,6 +1726,9 @@ func (s *ChoirScope) Done(why string) (string, error) {
 		// revision answers the request, so nothing is left to wait on.
 		turn.Wait = ""
 		turn.Done = why
+		if parsedLesson != nil {
+			turn.Lesson = parsedLesson
+		}
 		return nil
 	})
 }
@@ -1657,18 +1744,30 @@ func (s *ChoirScope) Done(why string) (string, error) {
 // rolled back the Write and the Cast with it
 // (docs/problems/texture-wait-after-write-loses-intents-2026-11-03.md).
 // Write after Wait stays refused, and after Done a Wait is refused.
-func (s *ChoirScope) Wait(why string) (string, error) {
+// An optional trailing lesson map bundles a world-modeling lesson carrying its
+// own testable forecast claim (WM2, R55).
+func (s *ChoirScope) Wait(why string, lesson ...any) (string, error) {
+	parsedLesson, err := lessonArg("Wait", lesson)
+	if err != nil {
+		return "", err
+	}
 	return s.closeTurn("wait", why, func(turn *TextureTurn, why string) error {
 		switch {
 		case turn.Wait != "":
 			return fmt.Errorf("choir: Wait once per cell")
 		case turn.Done != "" && turn.Write != nil:
 			// The revision already completes the request; nothing waits.
+			if parsedLesson != nil && turn.Lesson == nil {
+				turn.Lesson = parsedLesson
+			}
 			return nil
 		case turn.Done != "":
 			return fmt.Errorf("choir: this cell already called Done; the work is either done or waiting")
 		}
 		turn.Wait = why
+		if parsedLesson != nil {
+			turn.Lesson = parsedLesson
+		}
 		return nil
 	})
 }
@@ -1840,13 +1939,18 @@ func requestArg(verb string, req []any) (*types.RequestFields, error) {
 	return fields, nil
 }
 
-// Reply answers a staged Ask.
-func (s *ChoirScope) Reply(toDesk, targetRef, answer string) (string, error) {
+// Reply answers a staged Ask. An optional trailing selfScore in [0,1] (or
+// map {"self_score": p}) bundles the delegate's self-score (WM2, R35-R37).
+func (s *ChoirScope) Reply(toDesk, targetRef, answer string, selfScore ...any) (string, error) {
 	t, err := s.boundTray("reply")
 	if err != nil {
 		return "", err
 	}
-	return t.Reply(toDesk, targetRef, answer)
+	sc, err := selfScoreArg("Reply", selfScore)
+	if err != nil {
+		return "", err
+	}
+	return t.Reply(toDesk, targetRef, answer, sc)
 }
 
 // CancelAct retracts a commitment by ref.
@@ -1915,12 +2019,105 @@ func (s *ChoirScope) Restate(target string, statement any) (string, error) {
 }
 
 // Report asserts a typed claim with evidence refs and a named resolver.
-func (s *ChoirScope) Report(toDesk, claim string, evidenceRefs []string, resolverID string) (string, error) {
+// An optional trailing selfScore in [0,1] (or map {"self_score": p}) bundles
+// the delegate's self-score (WM2, R35-R37).
+func (s *ChoirScope) Report(toDesk, claim string, evidenceRefs []string, resolverID string, selfScore ...any) (string, error) {
 	t, err := s.boundTray("report")
 	if err != nil {
 		return "", err
 	}
-	return t.Report(toDesk, claim, evidenceRefs, resolverID)
+	sc, err := selfScoreArg("Report", selfScore)
+	if err != nil {
+		return "", err
+	}
+	return t.Report(toDesk, claim, evidenceRefs, resolverID, sc)
+}
+
+func readExpectArg(verb string, expect []any) (*types.ReadExpect, error) {
+	if len(expect) == 0 || (len(expect) == 1 && expect[0] == nil) {
+		return nil, nil
+	}
+	if len(expect) > 1 {
+		return nil, fmt.Errorf("choir: %s takes at most one expect argument, not %d", verb, len(expect))
+	}
+	raw, err := jsonCellArg(expect[0])
+	if err != nil {
+		return nil, fmt.Errorf("choir: %s: expect: %w", verb, err)
+	}
+	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "null" {
+		return nil, nil
+	}
+	parsed, err := types.ParseReadExpect(raw)
+	if err != nil {
+		return nil, fmt.Errorf("choir: %s: %w", verb, err)
+	}
+	return parsed, nil
+}
+
+func lessonArg(verb string, lesson []any) (*types.WorldModelLesson, error) {
+	if len(lesson) == 0 || (len(lesson) == 1 && lesson[0] == nil) {
+		return nil, nil
+	}
+	if len(lesson) > 1 {
+		return nil, fmt.Errorf("choir: %s takes at most one lesson argument, not %d", verb, len(lesson))
+	}
+	raw, err := jsonCellArg(lesson[0])
+	if err != nil {
+		return nil, fmt.Errorf("choir: %s: lesson: %w", verb, err)
+	}
+	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "null" {
+		return nil, nil
+	}
+	parsed, err := types.ParseWorldModelLesson(raw)
+	if err != nil {
+		return nil, fmt.Errorf("choir: %s: %w", verb, err)
+	}
+	return parsed, nil
+}
+
+func selfScoreArg(verb string, selfScore []any) (*float64, error) {
+	if len(selfScore) == 0 || (len(selfScore) == 1 && selfScore[0] == nil) {
+		return nil, nil
+	}
+	if len(selfScore) > 1 {
+		return nil, fmt.Errorf("choir: %s takes at most one selfScore argument, not %d", verb, len(selfScore))
+	}
+	switch v := selfScore[0].(type) {
+	case float64:
+		if !(v >= 0 && v <= 1) {
+			return nil, fmt.Errorf("choir: %s: selfScore %v must be in [0,1]", verb, v)
+		}
+		return &v, nil
+	case float32:
+		f := float64(v)
+		if !(f >= 0 && f <= 1) {
+			return nil, fmt.Errorf("choir: %s: selfScore %v must be in [0,1]", verb, f)
+		}
+		return &f, nil
+	case int:
+		f := float64(v)
+		if !(f >= 0 && f <= 1) {
+			return nil, fmt.Errorf("choir: %s: selfScore %v must be in [0,1]", verb, f)
+		}
+		return &f, nil
+	default:
+		raw, err := jsonCellArg(v)
+		if err != nil {
+			return nil, fmt.Errorf("choir: %s: selfScore: %w", verb, err)
+		}
+		var m struct {
+			SelfScore *float64 `json:"self_score"`
+		}
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&m); err != nil || m.SelfScore == nil {
+			return nil, fmt.Errorf("choir: %s: selfScore must be a number in [0,1] or {\"self_score\": p}", verb)
+		}
+		if !(*m.SelfScore >= 0 && *m.SelfScore <= 1) {
+			return nil, fmt.Errorf("choir: %s: selfScore %v must be in [0,1]", verb, *m.SelfScore)
+		}
+		return m.SelfScore, nil
+	}
 }
 
 // ReportPacket asserts a report whose body is the full coagent source-packet

@@ -161,7 +161,7 @@ func TestMA66r1PollsOfOneSourceAreSerialWithinARun(t *testing.T) {
 func TestMA66r1DisclosureSinksAreTheFrameLoopsSinks(t *testing.T) {
 	actions := []yaegikernel.BrokerAction{
 		yaegikernel.ActionSearchStart, yaegikernel.ActionRead, yaegikernel.ActionSearchWireCorpus, yaegikernel.ActionTextureSearch,
-		yaegikernel.ActionSaveEvidence, yaegikernel.ActionReadEvidence, yaegikernel.ActionListEvidence, yaegikernel.ActionGetRunMemoryEntry,
+		yaegikernel.ActionReadEvidence, yaegikernel.ActionListEvidence, yaegikernel.ActionGetRunMemoryEntry,
 		yaegikernel.ActionProductAPI, yaegikernel.ActionResearch, yaegikernel.ActionPollSource, yaegikernel.ActionReadCapture,
 		yaegikernel.ActionStories, yaegikernel.ActionSystem1, yaegikernel.ActionRelateStories, yaegikernel.ActionRelate,
 		yaegikernel.ActionSourceAPI, yaegikernel.ActionRequestLease, yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList,

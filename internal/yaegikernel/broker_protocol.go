@@ -42,7 +42,6 @@ const (
 	// ActionResearch runs child research activations on the host and
 	// returns their findings to the calling cell (RLM actor recursion).
 	ActionResearch          BrokerAction = "research"
-	ActionSaveEvidence      BrokerAction = "save_evidence"
 	ActionReadEvidence      BrokerAction = "read_evidence"
 	ActionListEvidence      BrokerAction = "list_evidence"
 	ActionGetRunMemoryEntry BrokerAction = "get_run_memory_entry"
@@ -379,9 +378,10 @@ func (p StoriesPage) String() string {
 
 // ReadPayload defines ActionRead: a host-resolved fetch into a shared
 // capture; the cell receives the capture id and bounded blocks, never a
-// socket.
+// socket. Expect optionally carries a four-stroke read forecast (WM2).
 type ReadPayload struct {
-	URL string `json:"url"`
+	URL    string            `json:"url"`
+	Expect *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // PollSourcePayload defines ActionPollSource: poll one registry source into
@@ -442,11 +442,13 @@ type ObjectListPayload struct {
 }
 
 // ReadCapturePayload defines ActionReadCapture: read one shared capture's
-// blocks from FromBlock (Autopaper W1; Cut 2 unit 2a).
+// blocks from FromBlock (Autopaper W1; Cut 2 unit 2a). Expect optionally
+// carries a four-stroke read forecast (WM2).
 type ReadCapturePayload struct {
-	CaptureID string `json:"capture_id"`
-	FromBlock int    `json:"from_block,omitempty"`
-	MaxChars  int    `json:"max_chars,omitempty"`
+	CaptureID string            `json:"capture_id"`
+	FromBlock int               `json:"from_block,omitempty"`
+	MaxChars  int               `json:"max_chars,omitempty"`
+	Expect    *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // The remaining research cell verbs. Each action name equals its registry
@@ -454,27 +456,22 @@ type ReadCapturePayload struct {
 // one source of truth for charging and projection. Results return as opaque
 // JSON (the tool's bounded projection) into the cell.
 type SearchWireCorpusPayload struct {
-	Query string `json:"query"`
-	Limit int    `json:"limit,omitempty"`
+	Query  string            `json:"query"`
+	Limit  int               `json:"limit,omitempty"`
+	Expect *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // TextureSearchPayload defines ActionTextureSearch: the query and how many
 // hits (the custodian clamps it).
 type TextureSearchPayload struct {
-	Query string `json:"query"`
-	Limit int    `json:"limit,omitempty"`
+	Query  string            `json:"query"`
+	Limit  int               `json:"limit,omitempty"`
+	Expect *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // Evidence + run-memory cell verbs. These resolve through rt-bound tools on
 // the host (agentcore), not the researchtools deps table — the action name
 // equals the tool name there too.
-type SaveEvidencePayload struct {
-	Kind      string          `json:"kind"`
-	SourceURI string          `json:"source_uri,omitempty"`
-	Title     string          `json:"title,omitempty"`
-	Content   string          `json:"content"`
-	Metadata  json.RawMessage `json:"metadata,omitempty"`
-}
 type ReadEvidencePayload struct {
 	EvidenceID string `json:"evidence_id"`
 }
@@ -506,7 +503,7 @@ func (r *BrokerRequest) Validate() error {
 	switch r.Action {
 	case ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
-		ActionSaveEvidence, ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
+		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
 		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges:
 		return nil

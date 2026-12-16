@@ -169,7 +169,7 @@ func TestDeskSurfaceHotSetsAreTheDesksOwn(t *testing.T) {
 	}
 	// An app desk has no hot list: every verb is a card, no cold line.
 	app := DeskSurface("app:surfaceprobe", "", false)
-	if len(coldNames(app)) != 0 || !strings.Contains(app, "choir.Put(") {
+	if len(coldNames(app)) != 0 || !strings.Contains(app, "choir.Get(") {
 		t.Errorf("app desk block should show every verb as a card:\n%s", app)
 	}
 	// Hidden intake verbs are in neither list; shown, management has them cold.
@@ -336,7 +336,7 @@ func TestAPIShapeErrorsNameTheRightShape(t *testing.T) {
 		{"wrong field on a stories page", "p, err := choir.Stories(50, \"\")\nfmt.Println(p.Items)", "2:15: undefined field: Items",
 			[]string{"p has no field Items", "Stories ([]StoryEntry"}},
 		{"wrong argument type", "x := 1\nchoir.Done(5)", "2:12: cannot convert 5 to string",
-			[]string{"Signature: choir.Done(why string)"}},
+			[]string{"Signature: choir.Done(why string, lesson ...any)"}},
 		{"slice past the end", "s := \"abc\"\nfmt.Println(s[:3000])", "reflect.Value.Slice: string slice index out of bounds",
 			[]string{"s[:min(len(s), n)]"}},
 	}

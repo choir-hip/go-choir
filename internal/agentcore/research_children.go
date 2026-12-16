@@ -280,9 +280,16 @@ func (rt *Runtime) runResearchChildWork(ctx context.Context, parent toolregistry
 		result.Error = err.Error()
 		return result
 	}
+	objectiveText := spec.Objective
+	if lessonsBlock, lessonLabels := rt.worldMachineChildLessonsPrompt(childCtx, lineage.ownerID, parent.ComputerID, wmAuthorEntityID(parent.RunRecord, parent.Profile, parent.AgentID), "desk:"+role); lessonsBlock != "" {
+		objectiveText = lessonsBlock + "\n" + objectiveText
+		if len(lessonLabels) > 0 {
+			rt.taintRun(childExec.RunID, lessonLabels)
+		}
+	}
 	userMsg, _ := json.Marshal(map[string]any{
 		"role":    "user",
-		"content": []any{map[string]string{"type": "text", "text": spec.Objective}},
+		"content": []any{map[string]string{"type": "text", "text": objectiveText}},
 	})
 	// A child is not a run: its one durable line is the models it served,
 	// written on the parent run under the child's role so the

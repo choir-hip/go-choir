@@ -53,7 +53,7 @@ var (
 	fuzzEgressActions = []yaegikernel.BrokerAction{
 		yaegikernel.ActionSystem1, yaegikernel.ActionRelateStories, yaegikernel.ActionRelate, yaegikernel.ActionRequestLease,
 		yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList, yaegikernel.ActionProductAPI, yaegikernel.ActionStories,
-		yaegikernel.ActionTextureSearch, yaegikernel.ActionSaveEvidence, yaegikernel.ActionReadEvidence,
+		yaegikernel.ActionTextureSearch, yaegikernel.ActionReadEvidence,
 		yaegikernel.ActionListEvidence, yaegikernel.ActionGetRunMemoryEntry, yaegikernel.ActionRead, yaegikernel.ActionPollSource,
 		yaegikernel.ActionSourceAPI, yaegikernel.ActionReadCapture, yaegikernel.ActionSearchWireCorpus,
 	}
@@ -169,7 +169,6 @@ func FuzzDeskEgressHandlers(f *testing.F) {
 	seed(yaegikernel.ActionReadEvidence, 2, `{"evidence_id":"`+fuzzOwnEvID+`"}`)
 	seed(yaegikernel.ActionListEvidence, 2, `{"agent_id":"agent-other","limit":100000}`)
 	seed(yaegikernel.ActionGetRunMemoryEntry, 2, `{"entry_id":"`+fuzzOtherEntryID+`"}`)
-	seed(yaegikernel.ActionSaveEvidence, 2, `{"kind":"note","content":"c","metadata":{"labels":["world"]}}`)
 	seed(yaegikernel.ActionRequestLease, 3, `{"kinds":["choir.web_capture"],"purpose":"p","req":null}`)
 
 	f.Fuzz(func(t *testing.T, which, deskIdx uint8, payload []byte) {

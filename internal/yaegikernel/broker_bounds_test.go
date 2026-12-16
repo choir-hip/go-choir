@@ -203,7 +203,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionExec: ExecPayload{}, ActionReadFile: ReadFilePayload{}, ActionWriteFile: WriteFilePayload{}, ActionListDir: ListDirPayload{},
 	ActionSearchStart: SearchStartPayload{}, ActionRead: ReadPayload{}, ActionPollSource: PollSourcePayload{},
 	ActionSourceAPI: SourceAPIPayload{}, ActionReadCapture: ReadCapturePayload{}, ActionSearchWireCorpus: SearchWireCorpusPayload{},
-	ActionTextureSearch: TextureSearchPayload{}, ActionResearch: ResearchPayload{}, ActionSaveEvidence: SaveEvidencePayload{},
+	ActionTextureSearch: TextureSearchPayload{}, ActionResearch: ResearchPayload{},
 	ActionReadEvidence: ReadEvidencePayload{}, ActionListEvidence: ListEvidencePayload{},
 	ActionGetRunMemoryEntry: GetRunMemoryEntryPayload{}, ActionProductAPI: ProductAPIPayload{}, ActionStories: StoriesPayload{}, ActionShotStart: ShotStartPayload{}, ActionShotWait: ShotWaitPayload{}, ActionScreens: ScreensPayload{}, ActionInstallPacket: InstallPacketPayload{},
 	ActionSystem1: System1Payload{}, ActionRelateStories: RelateStoriesPayload{}, ActionRelate: RelatePayload{},
@@ -218,8 +218,16 @@ var actionPayloads = map[BrokerAction]any{
 var boundElsewhere = map[BrokerAction]map[string]string{
 	ActionExec:          {"env": "structural only: no desk row serves exec on the host (FrameAllowed refuses it)"},
 	ActionWriteFile:     {"content": "structural only: no desk row serves write_file on the host"},
-	ActionResearch:      {"children": "admission: researchChildBounds per child; handler: ResearchChildrenBounds, then per child researchChildRoleOf and openChildCast"},
-	ActionSaveEvidence:  {"content": "maxPayloadString (3 MiB): evidence text is the largest field", "metadata": "structural; labels in it are discarded and restamped (MA3.5)"},
+	ActionResearch:         {"children": "admission: researchChildBounds per child; handler: ResearchChildrenBounds, then per child researchChildRoleOf and openChildCast"},
+	ActionRead:             {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionReadCapture:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionSearchStart:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionSearchWireCorpus: {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionTextureSearch:    {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionCorpusCaptures:   {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionCorpusTexts:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionCorpusNear:       {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionCorpusEdges:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionProductAPI:    {"body": "handler: productAPIMaxBodyBytes"},
 	ActionSourceAPI:     {"params": "structural; the gateway checks each provider's endpoint params"},
 	ActionRequestLease:  {"req": "handler: the lease service validates the request fields (types.RequestFields)"},
@@ -352,5 +360,26 @@ func TestValidatePayloadNumbersAndNeighbours(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestValidatePayloadRejectsCaseVariantExpectAndReservedEntity(t *testing.T) {
+	bad := []struct {
+		name    string
+		payload string
+	}{
+		{"case-variant Expect", `{"capture_id":"cap-1","Expect":{"probability":99}}`},
+		{"case-variant EXPECT", `{"capture_id":"cap-1","EXPECT":{"expect_found":true}}`},
+		{"reserved egress_check entity", `{"capture_id":"cap-1","expect":{"expect_found":true,"entities":["egress_check:spoof"]}}`},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidatePayload(ActionReadCapture, json.RawMessage(tc.payload)); err == nil {
+				t.Fatalf("ValidatePayload(%s) unexpectedly accepted %s", tc.name, tc.payload)
+			}
+		})
+	}
+	if err := ValidatePayload(ActionReadCapture, json.RawMessage(`{"capture_id":"cap-1","expect":{"expect_found":true,"entities":["ent:ok"]}}`)); err != nil {
+		t.Fatalf("ValidatePayload rejected valid expect payload: %v", err)
 	}
 }

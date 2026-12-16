@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/yusefmosiah/go-choir/internal/apppackage"
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
@@ -19,12 +17,10 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
-// Package desks' object verbs (MA3.8). A package desk keeps its data as
-// objects of its own package's kinds (choir.app.<pkg>.<kind>). Put and Retract
-// stage tray intents the reducer commits; Get and List are host reads. In all
-// four the desk is the run record's desk, never anything the cell says: the
-// intent has no writer field, the reducer declares the writer from the record
-// (objectgraph.DeskWriter), and the host reads as the session's desk.
+// Package desks' read-only object verbs (WM2 retired generic Put and Retract;
+// only Get and List remain on the cell surface). In both, the desk is the run
+// record's desk, never anything the cell says: the host reads as the session's
+// desk.
 
 const (
 	deskObjectDefaultPage = 50
@@ -46,7 +42,7 @@ func appDeskPackage(role string) (string, bool) {
 	return strings.TrimPrefix(d.Name, "app:"), true
 }
 
-// deskObjectTarget is a Put, Get, List or Retract resolved against the desk:
+// deskObjectTarget is a Get or List resolved against the desk:
 // the writer the run's desk holds and the kind's registration.
 type deskObjectTarget struct {
 	pkg     string
@@ -83,167 +79,6 @@ func resolveDeskObject(role, kind string) (deskObjectTarget, error) {
 		version, _ = strconv.Atoi(v)
 	}
 	return deskObjectTarget{pkg: pkg, writer: writer, kind: k, reg: reg, version: version}, nil
-}
-
-// validateObjectIntent is the reducer's pure check of a Put or Retract: the
-// desk is a package desk, the kind is its own, the id is well formed and a
-// Put's body is within the size bound and satisfies the kind's schema.
-func validateObjectIntent(role string, in yaegikernel.StagedIntent) error {
-	t, err := resolveDeskObject(role, in.ObjectKind)
-	if err != nil {
-		return fmt.Errorf("reduce: %s %s: %w", in.Kind, in.LocalID, err)
-	}
-	if !objectgraph.ValidPackageObjectID(in.ObjectID) {
-		return fmt.Errorf("reduce: %s %s: object id %q must match %s", in.Kind, in.LocalID, in.ObjectID, "[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-	}
-	if in.Kind != yaegikernel.IntentObjectPut {
-		return nil
-	}
-	if len(in.Body) > yaegikernel.MaxObjectBody {
-		return fmt.Errorf("reduce: put %s: body %d bytes exceeds %d", in.LocalID, len(in.Body), yaegikernel.MaxObjectBody)
-	}
-	schema, ok := apppackage.SchemaFor(t.kind)
-	if !ok {
-		return fmt.Errorf("reduce: put %s: kind %q has no schema", in.LocalID, t.kind)
-	}
-	if err := schema.Validate([]byte(in.Body)); err != nil {
-		return fmt.Errorf("reduce: put %s: body breaks the schema of %s (version %d): %w", in.LocalID, t.kind, t.version, err)
-	}
-	return nil
-}
-
-// objectRole is the desk the reduction's run belongs to: the run record's, and
-// the scope's only when the record is absent.
-func (r *rlmCallReduction) objectRole() string {
-	if r.rec != nil && strings.TrimSpace(r.rec.AgentProfile) != "" {
-		return strings.TrimSpace(r.rec.AgentProfile)
-	}
-	return strings.TrimSpace(r.scope.FromRole)
-}
-
-func objectIntent(in yaegikernel.StagedIntent) bool {
-	return in.Kind == yaegikernel.IntentObjectPut || in.Kind == yaegikernel.IntentObjectRetract
-}
-
-// The objects and bytes check below reads the owner's usage and then the
-// reducer commits, with nothing between that serializes the two. The guarantee
-// that two cells of one desk never pass a nearly full quota together lives in
-// the desk session: one agent id is one session lease, and the cell's
-// evaluation and its commit both run inside it (tools_desk.go, acquire and the
-// commit under it). A second committer for one desk, or a per-instance agent
-// identity for app desks, must add a per-desk commit lock here first. Owner
-// route writes are not counted against a desk's bound by design.
-//
-// preflightObjectIntents holds a cell's object writes against the desk's
-// quotas before anything commits (MA3.9): the live objects and stored bytes the
-// owner's package kinds would hold afterwards, and the writes in the rolling
-// hour. A refusal leaves the whole cell uncommitted.
-func (r *rlmCallReduction) preflightObjectIntents(ctx context.Context, intents []yaegikernel.StagedIntent) error {
-	var writes []yaegikernel.StagedIntent
-	for _, in := range intents {
-		if objectIntent(in) {
-			writes = append(writes, in)
-		}
-	}
-	if len(writes) == 0 {
-		return nil
-	}
-	role := r.objectRole()
-	if r.ledger == nil {
-		return errors.New("reduce: object writes need the store")
-	}
-	first, err := resolveDeskObject(role, writes[0].ObjectKind)
-	if err != nil {
-		return fmt.Errorf("reduce: %s %s: %w", writes[0].Kind, writes[0].LocalID, err)
-	}
-	rt := r.rt()
-	limits := rt.limitsForDesks()
-	readCtx := objectgraph.WithReader(ctx, first.writer)
-	var kinds []objectgraph.ObjectKind
-	for _, reg := range objectgraph.PackageKindsOf(first.pkg) {
-		kinds = append(kinds, reg.Kind)
-	}
-	objects, bytes, err := r.ledger.DeskObjectUsage(readCtx, r.scope.OwnerID, kinds)
-	if err != nil {
-		return fmt.Errorf("reduce: read %s's object usage: %w", role, err)
-	}
-	// The cell's writes in order against what the owner holds: a Put adds an
-	// object or replaces one, a Retract frees one, and a Retract then a Put in
-	// one cell nets out.
-	held := map[string]int64{} // kind|id -> body bytes, -1 when none is live
-	size := func(in yaegikernel.StagedIntent) (int64, error) {
-		key := in.ObjectKind + "|" + in.ObjectID
-		if n, ok := held[key]; ok {
-			return n, nil
-		}
-		prior, err := r.ledger.GetPackageObject(readCtx, objectgraph.ObjectKind(in.ObjectKind), r.scope.OwnerID, in.ObjectID)
-		switch {
-		case err == nil:
-			held[key] = int64(len(prior.Body))
-		case errors.Is(err, store.ErrNotFound):
-			held[key] = -1
-		default:
-			return 0, fmt.Errorf("reduce: read %s %s: %w", in.ObjectKind, in.ObjectID, err)
-		}
-		return held[key], nil
-	}
-	for _, in := range writes {
-		key := in.ObjectKind + "|" + in.ObjectID
-		prior, err := size(in)
-		if err != nil {
-			return err
-		}
-		switch {
-		case in.Kind == yaegikernel.IntentObjectPut && prior >= 0:
-			bytes += int64(len(in.Body)) - prior
-			held[key] = int64(len(in.Body))
-		case in.Kind == yaegikernel.IntentObjectPut:
-			objects++
-			bytes += int64(len(in.Body))
-			held[key] = int64(len(in.Body))
-		case prior >= 0:
-			objects--
-			bytes -= prior
-			held[key] = -1
-		}
-	}
-	if objects > limits.Objects {
-		return fmt.Errorf("reduce: %w: desk %s would keep %d objects (at most %d); Retract some first", ErrDeskQuota, role, objects, limits.Objects)
-	}
-	if bytes > limits.Bytes {
-		return fmt.Errorf("reduce: %w: desk %s would keep %d bytes of objects (at most %d); Retract or shrink some first", ErrDeskQuota, role, bytes, limits.Bytes)
-	}
-	if rt == nil {
-		return errors.New("reduce: object writes need the runtime")
-	}
-	if held, ok := rt.deskRates.take("write:"+canonicalDeskName(role), len(writes), limits.WritesPerHour, time.Now()); !ok {
-		return fmt.Errorf("reduce: %w: desk %s made %d object writes in the last hour (at most %d)", ErrDeskQuota, role, held, limits.WritesPerHour)
-	}
-	return nil
-}
-
-// commitObjectIntent writes one Put or Retract as the run's desk. The writer
-// is read from the run record (objectRole), the kind and body were checked by
-// validateObjectIntent, and the object carries the schema version of the kind
-// as registered, the run and the run's labels.
-func (r *rlmCallReduction) commitObjectIntent(ctx context.Context, in yaegikernel.StagedIntent) error {
-	if r.ledger == nil {
-		return errors.New("object writes need the store")
-	}
-	t, err := resolveDeskObject(r.objectRole(), in.ObjectKind)
-	if err != nil {
-		return err
-	}
-	ctx = objectgraph.WithWriter(objectgraph.WithReader(ctx, t.writer), t.writer)
-	if in.Kind == yaegikernel.IntentObjectRetract {
-		err := r.ledger.RetractDeskObject(ctx, t.writer, t.kind, r.scope.OwnerID, in.ObjectID)
-		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("no live object %s of %s to retract", in.ObjectID, t.kind)
-		}
-		return err
-	}
-	_, err = r.ledger.PutDeskObject(ctx, t.writer, t.kind, r.scope.OwnerID, in.ObjectID, json.RawMessage(in.Body), t.version, r.scope.RunID, r.scope.Labels)
-	return err
 }
 
 // deskObjectJSON is what Get and List return to the cell.

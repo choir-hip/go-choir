@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/searchquery"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // Async search, worker side (Cut 2 unit 2a,
@@ -207,8 +208,9 @@ type SearchStartPayload struct {
 	Earlier  int    `json:"earlier,omitempty"`
 	Returned int    `json:"returned,omitempty"`
 	Tried    int    `json:"tried,omitempty"`
-	Read     int    `json:"read,omitempty"`
-	Outlets  int    `json:"outlets,omitempty"`
+	Read     int               `json:"read,omitempty"`
+	Outlets  int               `json:"outlets,omitempty"`
+	Expect   *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // SearchStartResult is the host's answer to ActionSearchStart.
@@ -520,15 +522,20 @@ func searchHitKey(raw string) string {
 // of the same terms as an earlier search of the run is answered from it; one
 // search of the run runs at a time. Nothing else holds a search: the run is given
 // what the object graph holds and told to use it first (research_digest.go).
-func (s *ChoirScope) SearchStart(query string) (SearchStub, error) {
-	return s.startSearch(query, searchOpts{verb: "search_start"})
+func (s *ChoirScope) SearchStart(query string, expect ...any) (SearchStub, error) {
+	exp, err := readExpectArg("SearchStart", expect)
+	if err != nil {
+		return SearchStub{}, err
+	}
+	return s.startSearch(query, searchOpts{verb: "search_start", expect: exp})
 }
 
 // searchOpts says how a search reaches startSearch: the verb (for the host's
-// record) and SearchAll's question key.
+// record), SearchAll's question key, and an optional four-stroke read forecast.
 type searchOpts struct {
-	verb string
-	qk   string
+	verb   string
+	qk     string
+	expect *types.ReadExpect
 }
 
 // startSearch is the one path a web search takes to the host. One search at a
@@ -568,7 +575,7 @@ func (s *ChoirScope) startSearch(query string, o searchOpts) (SearchStub, error)
 	outlets := s.searches.outletsHeld() // before the send: what the run held when it asked
 	ns := s.searches.needState()
 	var out SearchStartResult
-	payload := SearchStartPayload{Query: query, Verb: o.verb, Earlier: ns.earlier, Returned: ns.returned, Tried: ns.tried, Read: ns.read, Outlets: ns.outlets}
+	payload := SearchStartPayload{Query: query, Verb: o.verb, Earlier: ns.earlier, Returned: ns.returned, Tried: ns.tried, Read: ns.read, Outlets: ns.outlets, Expect: o.expect}
 	if err := s.call(ActionSearchStart, payload, &out); err != nil {
 		return SearchStub{}, err
 	}

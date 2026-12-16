@@ -32,7 +32,7 @@ import (
 var effectful = []string{"os", "os/exec", "os/signal", "net", "net/http", "net/rpc", "syscall", "unsafe", "reflect", "runtime", "plugin", "io/ioutil", "embed"}
 
 func TestMA66EachDeskComputesItsOwnImportSet(t *testing.T) {
-	app, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{Name: "app:ma66-notes", Verbs: []string{"Put", "Get", "List", "Retract"},
+	app, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{Name: "app:ma66-notes", Verbs: []string{"Get", "List"},
 		Taint: deskmanifest.TaintUntrustedInput, UID: 62166, WorkerMaxBytes: 128 << 20, OwnedKinds: []string{"choir.app.ma66-notes.note"}})
 	if err != nil {
 		t.Fatal(err)
@@ -48,10 +48,10 @@ func TestMA66EachDeskComputesItsOwnImportSet(t *testing.T) {
 	}{
 		{deskmanifest.Management, []string{"Cast", "ProductAPI", "Stories", "Delegate", "Records"}, []string{"Write", "WriteFile", "Exec", "Read", "SearchTexture", "Put"}},
 		{deskmanifest.Texture, []string{"Write", "ReadDoc", "Done", "Wait", "Records"}, []string{"ProductAPI", "Read", "WriteFile", "Delegate", "Put"}},
-		{deskmanifest.Research, []string{"Read", "SearchStart", "SaveEvidence", "Research", "Records"}, []string{"Write", "WriteFile", "Exec", "ProductAPI", "Delegate"}},
+		{deskmanifest.Research, []string{"Read", "SearchStart", "ReadEvidence", "Research", "Records"}, []string{"Write", "WriteFile", "Exec", "ProductAPI", "Delegate", "SaveEvidence"}},
 		{deskmanifest.Engineering, []string{"WriteFile", "Exec", "Start", "Complete", "Freeze"}, []string{"Cast", "ProductAPI", "Read", "Write", "Delegate"}},
 		{deskmanifest.ResearchWeb, []string{"Read", "SearchStart"}, []string{"SearchTexture", "Cast", "Report"}},
-		{app.Name, []string{"Put", "Get", "List", "Records"}, []string{"Cast", "ProductAPI", "Read", "WriteFile", "Write"}},
+		{app.Name, []string{"Get", "List", "Records"}, []string{"Put", "Retract", "Cast", "ProductAPI", "Read", "WriteFile", "Write"}},
 	}
 	base := DefaultSafeStdlibPackagesList()
 	digests := map[string]string{}
@@ -115,9 +115,9 @@ func TestMA66ImportSetDigestIsStableUnderGrantOrder(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = deskmanifest.RetireApp(name) })
 	}
-	register("app:ma66-a", 62167, "Put", "Get", "List", "Retract", "Cast")
-	register("app:ma66-b", 62168, "Cast", "List", "Retract", "Get", "Put")
-	register("app:ma66-c", 62169, "Cast", "List", "Retract", "Get", "Put", "Report")
+	register("app:ma66-a", 62167, "Get", "List", "Cast")
+	register("app:ma66-b", 62168, "Cast", "List", "Get")
+	register("app:ma66-c", 62169, "Cast", "List", "Get", "Report")
 	digest := func(name string) string {
 		s := DeskImportSet(name, []string{"example.com/z", "example.com/a"})
 		s.Desk = ""

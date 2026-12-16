@@ -1479,6 +1479,9 @@ func (rt *Runtime) deskEgress(egrCtx context.Context, deskRole string, cellExec 
 			rt.noteStoryCaptureRead(cellExec.OwnerID, cellExec.ComputerID, storyDocOfDeskAgent(deskAgentForCursor(cellExec)), p.CaptureID)
 		}
 	}
+	if _, _, expErr := extractReadExpect(action, payload); expErr != nil {
+		return nil, fmt.Errorf("choir.%s: %w", action, expErr)
+	}
 	// A call that carries what the run composed to a destination is the
 	// egress sink of the disclosure path (disclosure_gate.go).
 	if err := rt.gateEgressCall(egrCtx, deskRole, cellExec, action, payload); err != nil {
@@ -1493,6 +1496,9 @@ func (rt *Runtime) deskEgress(egrCtx context.Context, deskRole string, cellExec 
 		}
 		// Every read point the cell reaches taints the run (run_labels.go).
 		rt.noteEgressRead(egrCtx, cellExec, action, payload, out)
+		rt.recordEgressReadWorldMachine(egrCtx, deskRole, cellExec, action, payload, out, nil)
+	} else {
+		rt.recordEgressReadWorldMachine(egrCtx, deskRole, cellExec, action, payload, nil, err)
 	}
 	return out, err
 }

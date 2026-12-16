@@ -265,7 +265,6 @@ var Roots = []Root{
 	{Name: "yaegikernel.RelatedStory", Direction: Received},
 	{Name: "yaegikernel.CorpusEdges", Direction: Received},
 	{Name: "yaegikernel.TextureSearchPayload", Direction: Emitted},
-	{Name: "yaegikernel.SaveEvidencePayload", Direction: Emitted},
 	{Name: "yaegikernel.ReadEvidencePayload", Direction: Emitted},
 	{Name: "yaegikernel.ListEvidencePayload", Direction: Emitted},
 	{Name: "yaegikernel.GetRunMemoryEntryPayload", Direction: Emitted},

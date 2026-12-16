@@ -98,12 +98,6 @@ const (
 	// host then mints the task's final Report from its durable
 	// dispositions.
 	IntentTaskDone = "task_done"
-	// IntentObjectPut stages a package desk's write of one object of its own
-	// package's kinds (MA3.8): ObjectKind and ObjectID name it, Body is the
-	// JSON body. The writer is not in the intent: the reducer declares it from
-	// the run record. IntentObjectRetract withdraws one.
-	IntentObjectPut     = "object_put"
-	IntentObjectRetract = "object_retract"
 )
 
 // DelegateSpec is the body of a Delegate intent: the task kind, the
@@ -149,6 +143,9 @@ type TextureTurn struct {
 	// over the range the cell read.
 	InboxRecords []types.CommitmentRecord  `json:"inbox_records,omitempty"`
 	InboxCursor  *types.InboxCursorAdvance `json:"inbox_cursor,omitempty"`
+	// Lesson carries an optional world-modeling lesson bundled with Done/Wait
+	// carrying its own testable forecast claim (WM2, R55).
+	Lesson *types.WorldModelLesson `json:"lesson,omitempty"`
 }
 
 // TextureWrite is one Write: the edit script and why.
@@ -160,6 +157,14 @@ type TextureWrite struct {
 	// (docs/archive/reports/icrl-calibration-experiment-2026-10-14.md). Nil when
 	// the Write states none.
 	PSupported *float64 `json:"p_supported,omitempty"`
+	// Tense names the commitment's temporal stance: "past", "nowcast" (default),
+	// or "forecast" (world-machine spec section 2, R23).
+	Tense string `json:"tense,omitempty"`
+	// HorizonHours optionally sets the forecast horizon in hours for a tensed
+	// Texture write commitment (defaults to 24h when stroke is forecast).
+	HorizonHours float64 `json:"horizon_hours,omitempty"`
+	// Entities optionally names hypergraph entities joined by the write commitment.
+	Entities []string `json:"entities,omitempty"`
 }
 
 // TextureReject declines one record (by record id) or one leftover update
@@ -194,9 +199,6 @@ const (
 	MaxIntentsPerCell = 64
 	MaxIntentBody     = 16 << 10
 	MaxTrayBytes      = 256 << 10
-	// MaxObjectBody bounds one object a package desk puts (MA3.8). It is
-	// larger than a message body: an object is data the desk keeps.
-	MaxObjectBody = 64 << 10
 )
 
 // IncomingMessage is one mailbox message delivered as a cell-start snapshot.
@@ -410,10 +412,12 @@ type StagedIntent struct {
 	Cwd         string   `json:"cwd,omitempty"`
 	WallClockMS int64    `json:"wall_clock_ms,omitempty"`
 	MemoryMiB   int      `json:"memory_mib,omitempty"`
-	// Object fields (IntentObjectPut, IntentObjectRetract): the package kind
-	// and the object id. Never a writer.
-	ObjectKind string `json:"object_kind,omitempty"`
-	ObjectID   string `json:"object_id,omitempty"`
+	// SelfScore carries an optional delegate self-score in [0,1] bundled with
+	// Report or Reply (WM2, R35-R37).
+	SelfScore *float64 `json:"self_score,omitempty"`
+	// Lesson carries an optional world-modeling lesson bundled with TaskDone
+	// (WM2, R55).
+	Lesson *types.WorldModelLesson `json:"lesson,omitempty"`
 }
 
 // Tray stages one cell's outbound intents. It is not safe for concurrent use:
@@ -706,8 +710,9 @@ func (t *Tray) CancelTask(taskID, reason string) (string, error) {
 	return t.stage(StagedIntent{Kind: IntentCancelTask, TargetRef: strings.TrimSpace(taskID), Body: strings.TrimSpace(reason)})
 }
 
-// TaskDone stages the end of a management task, once per cell.
-func (t *Tray) TaskDone(note string) (string, error) {
+// TaskDone stages the end of a management task, once per cell, optionally
+// carrying a world-modeling lesson with its own forecast claim (WM2, R55).
+func (t *Tray) TaskDone(note string, lesson ...*types.WorldModelLesson) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, in := range t.intents {
@@ -715,44 +720,36 @@ func (t *Tray) TaskDone(note string) (string, error) {
 			return "", fmt.Errorf("tray: Done once per cell")
 		}
 	}
-	return t.stage(StagedIntent{Kind: IntentTaskDone, Body: strings.TrimSpace(note)})
-}
-
-// ObjectPut stages the write of one object of the desk's own package kinds. The
-// reducer checks the kind, the id, the body against the kind's schema and the
-// desk's quota, and writes it as the run's desk; a refusal reaches the cell as
-// the cell's error. The object is readable with Get from the next cell.
-func (t *Tray) ObjectPut(kind, id, bodyJSON string) (string, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if strings.TrimSpace(kind) == "" || strings.TrimSpace(id) == "" {
-		return "", fmt.Errorf("tray: put requires a kind and an id")
+	var l *types.WorldModelLesson
+	if len(lesson) > 1 {
+		return "", fmt.Errorf("tray: Done takes at most one lesson")
 	}
-	if strings.TrimSpace(bodyJSON) == "" || !json.Valid([]byte(bodyJSON)) {
-		return "", fmt.Errorf("tray: put requires a JSON body")
+	if len(lesson) == 1 && lesson[0] != nil {
+		if err := types.ValidateWorldModelLesson(lesson[0]); err != nil {
+			return "", fmt.Errorf("tray: %w", err)
+		}
+		cp := *lesson[0]
+		l = &cp
 	}
-	return t.stage(StagedIntent{Kind: IntentObjectPut, ObjectKind: strings.TrimSpace(kind), ObjectID: strings.TrimSpace(id), Body: bodyJSON})
-}
-
-// ObjectRetract stages the withdrawal of one object of the desk's own package
-// kinds.
-func (t *Tray) ObjectRetract(kind, id string) (string, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if strings.TrimSpace(kind) == "" || strings.TrimSpace(id) == "" {
-		return "", fmt.Errorf("tray: retract requires a kind and an id")
-	}
-	return t.stage(StagedIntent{Kind: IntentObjectRetract, ObjectKind: strings.TrimSpace(kind), ObjectID: strings.TrimSpace(id)})
+	return t.stage(StagedIntent{Kind: IntentTaskDone, Body: strings.TrimSpace(note), Lesson: l})
 }
 
 // Reply answers a staged Ask; targetRef is the Ask's correlation id.
-func (t *Tray) Reply(toDesk, targetRef, answer string) (string, error) {
+func (t *Tray) Reply(toDesk, targetRef, answer string, selfScore ...*float64) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if toDesk == "" || targetRef == "" {
 		return "", fmt.Errorf("tray: reply requires a desk and the ask's target ref")
 	}
-	return t.stage(StagedIntent{Kind: IntentReply, ToDesk: toDesk, TargetRef: targetRef, Answer: answer})
+	var sc *float64
+	if len(selfScore) == 1 && selfScore[0] != nil {
+		v := *selfScore[0]
+		if !(v >= 0 && v <= 1) {
+			return "", fmt.Errorf("tray: reply self_score %v must be in [0,1]", v)
+		}
+		sc = &v
+	}
+	return t.stage(StagedIntent{Kind: IntentReply, ToDesk: toDesk, TargetRef: targetRef, Answer: answer, SelfScore: sc})
 }
 
 // Cancel retracts a commitment by its correlation/record ref.
@@ -814,13 +811,21 @@ func (t *Tray) Restate(target, bodyJSON string) (string, error) {
 }
 
 // Report asserts a typed claim with evidence refs and names its resolver.
-func (t *Tray) Report(toDesk, claim string, evidenceRefs []string, resolverID string) (string, error) {
+func (t *Tray) Report(toDesk, claim string, evidenceRefs []string, resolverID string, selfScore ...*float64) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if toDesk == "" || claim == "" {
 		return "", fmt.Errorf("tray: report requires a desk and a claim")
 	}
-	return t.stage(StagedIntent{Kind: IntentReport, ToDesk: toDesk, Claim: claim, EvidenceRefs: evidenceRefs, ResolverID: resolverID})
+	var sc *float64
+	if len(selfScore) == 1 && selfScore[0] != nil {
+		v := *selfScore[0]
+		if !(v >= 0 && v <= 1) {
+			return "", fmt.Errorf("tray: report self_score %v must be in [0,1]", v)
+		}
+		sc = &v
+	}
+	return t.stage(StagedIntent{Kind: IntentReport, ToDesk: toDesk, Claim: claim, EvidenceRefs: evidenceRefs, ResolverID: resolverID, SelfScore: sc})
 }
 
 // ReportPacket stages a report whose body is the full coagent source-packet
@@ -912,17 +917,17 @@ func (t *Tray) stage(in StagedIntent) (string, error) {
 			size += len(raw)
 		}
 	}
+	if in.Lesson != nil {
+		if raw, err := json.Marshal(in.Lesson); err == nil {
+			size += len(raw)
+		}
+	}
 	for _, refs := range [][]string{in.EvidenceRefs, in.ExecutionRefs, in.TestReceipts, in.DependencyToolchainRefs, in.VerifierRefs, in.Captures, in.Argv} {
 		for _, ref := range refs {
 			size += len(ref)
 		}
 	}
-	size += len(in.ObjectKind) + len(in.ObjectID)
-	if in.Kind == IntentObjectPut {
-		if len(in.Body) > MaxObjectBody {
-			return "", fmt.Errorf("tray: object body %d bytes exceeds %d", len(in.Body), MaxObjectBody)
-		}
-	} else if in.Kind != IntentTextureTurn && len(in.Body) > MaxIntentBody {
+	if in.Kind != IntentTextureTurn && len(in.Body) > MaxIntentBody {
 		return "", fmt.Errorf("tray: message body %d bytes exceeds %d", len(in.Body), MaxIntentBody)
 	}
 	if t.bytes+size > MaxTrayBytes {

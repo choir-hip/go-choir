@@ -306,7 +306,6 @@ var verbDispatch = map[string]dispatch{
 	"CorpusTexts":      {"corpus_texts", false},
 	"CorpusNear":       {"corpus_near", false},
 	"CorpusEdges":      {"corpus_edges", false},
-	"SaveEvidence":     {"save_evidence", false},
 	"ReadEvidence":     {"read_evidence", false},
 	"ListEvidence":     {"list_evidence", false},
 	"RunMemoryEntry":   {"get_run_memory_entry", false},
@@ -401,7 +400,7 @@ var system = []Desk{
 		// is issued one.
 		Grants: []Grant{G("act.cast"), G("act.ask"), G("act.reply"), G("act.cancel"),
 			G("act.escalate"), G("act.precommit"), G("act.report"), G("act.report_packet"), G("act.resolve"), G("act.disagree"),
-			G("world.read"), G("texture.search"), G("captures.read"), G("source.poll"), G("evidence.write"), G("evidence.read"), G("run.memory"),
+			G("world.read"), G("texture.search"), G("captures.read"), G("source.poll"), G("evidence.read"), G("run.memory"),
 			G("research.spawn"), G("system1.call"), G("story.relate"), G("capsule.read"), G("corpus.read")},
 		Sandbox:    Sandbox{Profile: "desk_cell", UID: 61003},
 		Taint:      TaintUntrustedInput,
@@ -845,7 +844,7 @@ var appDeskVerbs = map[string]bool{
 	"Cast": true, "Ask": true, "Reply": true, "CancelAct": true, "Escalate": true,
 	"Precommit": true, "Report": true, "ReportPacket": true, "Resolve": true, "Disagreement": true,
 	"ReadCapture": true, "RequestLease": true, "ReadMail": true, "Done": true,
-	"Put": true, "Get": true, "List": true, "Retract": true,
+	"Get": true, "List": true,
 }
 
 // FirstPartyOnlyVerb reports whether verb is an app-desk verb that only a

@@ -7,20 +7,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
-	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
-// egressEvidenceTool maps the evidence + run-memory tool names to their
-// rt-bound Funcs so a desk cell's choir.* egress verbs resolve through the
-// same tool surface — one behavior/ledger, the cell never holds a socket.
+// egressEvidenceTool maps the read-only evidence + run-memory tool names to
+// their rt-bound Funcs so a desk cell's choir.* egress verbs resolve through
+// the same tool surface — one behavior/ledger, the cell never holds a socket.
+// Generic direct evidence writes (save_evidence) were retired in WM2.
 // Keyed by tool name (== the broker action string).
 func (rt *Runtime) egressEvidenceTool() map[string]toolregistry.ToolFunc {
 	m := map[string]toolregistry.ToolFunc{}
 	for _, tool := range []toolregistry.Tool{
-		newSaveEvidenceTool(rt),
 		newReadEvidenceTool(rt),
 		newListEvidenceTool(rt),
 		newGetRunMemoryEntryTool(rt),
@@ -76,74 +73,6 @@ func newGetRunMemoryEntryTool(rt *Runtime) toolregistry.Tool {
 				"reason":              entry.Reason,
 				"details":             entry.Details,
 				"created_at":          entry.CreatedAt.Format(time.RFC3339Nano),
-			})
-		}}
-}
-
-func newSaveEvidenceTool(rt *Runtime) toolregistry.Tool {
-	type args struct {
-		Kind      string          `json:"kind"`
-		SourceURI string          `json:"source_uri,omitempty"`
-		Title     string          `json:"title,omitempty"`
-		Content   string          `json:"content"`
-		Metadata  json.RawMessage `json:"metadata,omitempty"`
-	}
-	return toolregistry.Tool{Name: "save_evidence",
-		Description: "Persist retrieved or evidentiary material into the user's embedded Dolt workspace.",
-		Parameters: toolregistry.JSONSchemaObject(map[string]any{
-			"kind":       map[string]any{"type": "string"},
-			"source_uri": map[string]any{"type": "string"},
-			"title":      map[string]any{"type": "string"},
-			"content":    map[string]any{"type": "string"},
-			"metadata":   map[string]any{"type": "object"},
-		}, []string{"kind", "content"}, false),
-		Func: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			var in args
-			if err := json.Unmarshal(raw, &in); err != nil {
-				return "", fmt.Errorf("decode save_evidence args: %w", err)
-			}
-			ownerID := toolregistry.ExecutionContextFrom(ctx).OwnerID
-			agentID := toolregistry.ExecutionContextFrom(ctx).AgentID
-			if ownerID == "" || agentID == "" {
-				return "", fmt.Errorf("save_evidence missing owner or agent context")
-			}
-			kind := strings.TrimSpace(in.Kind)
-			if kind == "" {
-				return "", fmt.Errorf("kind must not be empty")
-			}
-			content := strings.TrimSpace(in.Content)
-			if content == "" {
-				return "", fmt.Errorf("content must not be empty")
-			}
-			exec := toolregistry.ExecutionContextFrom(ctx)
-			labels, err := rt.flushRunLabels(ctx, ownerID, exec.ComputerID, exec.RunID)
-			if err != nil {
-				return "", fmt.Errorf("save_evidence: persist the run's labels: %w", err)
-			}
-			rec := types.EvidenceRecord{
-				EvidenceID: uuid.NewString(),
-				OwnerID:    ownerID,
-				AgentID:    agentID,
-				Kind:       kind,
-				SourceURI:  strings.TrimSpace(in.SourceURI),
-				Title:      strings.TrimSpace(in.Title),
-				Content:    in.Content,
-				// The object carries the labels of everything the run read;
-				// a label the writer supplied is discarded (MA3.5).
-				Metadata:  types.StampMetadataLabels(in.Metadata, labels),
-				CreatedAt: time.Now().UTC(),
-			}
-			if err := rt.store.CreateEvidence(ctx, rec); err != nil {
-				return "", err
-			}
-			return toolregistry.ResultJSON(map[string]any{
-				"evidence_id": rec.EvidenceID,
-				"owner_id":    rec.OwnerID,
-				"agent_id":    rec.AgentID,
-				"kind":        rec.Kind,
-				"source_uri":  rec.SourceURI,
-				"title":       rec.Title,
-				"created_at":  rec.CreatedAt.Format(time.RFC3339Nano),
 			})
 		}}
 }

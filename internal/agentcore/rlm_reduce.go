@@ -199,6 +199,19 @@ func validateCellIntents(scope ReductionScope, intents []yaegikernel.StagedInten
 			if strings.TrimSpace(in.Body) == "" {
 				return fmt.Errorf("reduce: texture_turn %s missing its body", in.LocalID)
 			}
+			var turn yaegikernel.TextureTurn
+			if err := json.Unmarshal([]byte(in.Body), &turn); err == nil {
+				if turn.Write != nil {
+					if _, err := types.ValidateTextureWriteBounds(turn.Write.HorizonHours, turn.Write.Entities); err != nil {
+						return fmt.Errorf("reduce: texture_turn %s write: %w", in.LocalID, err)
+					}
+				}
+				if turn.Lesson != nil {
+					if err := types.ValidateWorldModelLesson(turn.Lesson); err != nil {
+						return fmt.Errorf("reduce: texture_turn %s lesson: %w", in.LocalID, err)
+					}
+				}
+			}
 		case yaegikernel.IntentRestate:
 			if !deskmanifest.AdmitsAssignments(fromDesk) && !deskmanifest.IsAssignmentPerformer(fromDesk) {
 				return fmt.Errorf("reduce: restate %s: only management and engineering restate", in.LocalID)
@@ -211,12 +224,6 @@ func validateCellIntents(scope ReductionScope, intents []yaegikernel.StagedInten
 					return fmt.Errorf("reduce: restate %s: restate before the evidence, not in the cell that stages %s", in.LocalID, other.Kind)
 				}
 			}
-		case yaegikernel.IntentObjectPut, yaegikernel.IntentObjectRetract:
-			// A package desk's own objects (MA3.8): the desk is the scope's,
-			// from the run record, and the intent names no writer.
-			if err := validateObjectIntent(scope.FromRole, in); err != nil {
-				return err
-			}
 		case yaegikernel.IntentDelegate, yaegikernel.IntentCancelTask, yaegikernel.IntentTaskDone:
 			// Management delegation (S2a): the records route reduces them;
 			// a desk off that route has no arm for them.
@@ -228,6 +235,11 @@ func validateCellIntents(scope ReductionScope, intents []yaegikernel.StagedInten
 			}
 			if in.Kind == yaegikernel.IntentCancelTask && strings.TrimSpace(in.TargetRef) == "" {
 				return fmt.Errorf("reduce: cancel_task %s names no task", in.LocalID)
+			}
+			if in.Kind == yaegikernel.IntentTaskDone && in.Lesson != nil {
+				if err := types.ValidateWorldModelLesson(in.Lesson); err != nil {
+					return fmt.Errorf("reduce: task_done %s: %w", in.LocalID, err)
+				}
 			}
 		default:
 			if err := validateSemanticActIntent(in); err != nil {
@@ -886,9 +898,6 @@ func (r *rlmCallReduction) commit(ctx context.Context, intents []yaegikernel.Sta
 	if err := validateCellIntents(r.scope, intents); err != nil {
 		return err
 	}
-	if err := r.preflightObjectIntents(ctx, intents); err != nil {
-		return err
-	}
 	if rt := r.rt(); rt != nil {
 		runID := r.scope.RunID
 		if r.toolCtx != nil && r.toolCtx.AgentRunID != "" {
@@ -1095,16 +1104,21 @@ func (r *rlmCallReduction) recoverPartialActCommit(ctx context.Context, intents 
 	var (
 		cursor       uint64
 		cursorLoaded bool
+		wmRecovered  bool
 	)
+	allCommitted := len(intents) > 0
 	for _, in := range intents {
 		if !isSemanticActKind(in.Kind) {
+			allCommitted = false
 			continue
 		}
-		exists, err := r.ledger.CommitmentRecordExists(ctx, r.scope.OwnerID, r.scope.ComputerID, commitmentRecordForIntent(r.scope, in).RecordID)
+		recordID := commitmentRecordForIntent(r.scope, in).RecordID
+		exists, err := r.ledger.CommitmentRecordExists(ctx, r.scope.OwnerID, r.scope.ComputerID, recordID)
 		if err != nil {
 			return false, fmt.Errorf("recover partial act commit: inspect %s: %w", in.LocalID, err)
 		}
 		if !exists {
+			allCommitted = false
 			continue
 		}
 		if !cursorLoaded {
@@ -1122,23 +1136,35 @@ func (r *rlmCallReduction) recoverPartialActCommit(ctx context.Context, intents 
 		if err != nil {
 			return false, err
 		}
-		if !mailed {
-			continue
-		}
-		messages, _, err := r.mb.ChannelRead(r.scope.ChannelID, 0)
-		if err != nil {
-			return false, fmt.Errorf("recover partial act commit: inspect envelope %s: %w", in.LocalID, err)
-		}
-		key := intentIdempotencyKey(r.scope, in.LocalID, to, content)
-		for _, message := range messages {
-			if message.IdempotencyKey == key {
-				goto nextIntent
+		if mailed {
+			messages, _, err := r.mb.ChannelRead(r.scope.ChannelID, 0)
+			if err != nil {
+				return false, fmt.Errorf("recover partial act commit: inspect envelope %s: %w", in.LocalID, err)
+			}
+			key := intentIdempotencyKey(r.scope, in.LocalID, to, content)
+			foundEnvelope := false
+			for _, message := range messages {
+				if message.IdempotencyKey == key {
+					foundEnvelope = true
+					break
+				}
+			}
+			if !foundEnvelope {
+				return true, r.commitTray(ctx, intents, highWater)
 			}
 		}
-		return true, r.commitTray(ctx, intents, highWater)
-	nextIntent:
+		// Ledger record (and any envelope + cursor) already committed; derive
+		// any missing world-machine event idempotently without re-running work
+		// (WM2, Law L6).
+		didRecover, err := r.recoverMissingWorldMachineForAct(ctx, in, recordID)
+		if err != nil {
+			return false, fmt.Errorf("recover partial act commit: worldmachine %s: %w", in.LocalID, err)
+		}
+		if didRecover {
+			wmRecovered = true
+		}
 	}
-	return false, nil
+	return wmRecovered && allCommitted, nil
 }
 
 func (r *rlmCallReduction) commitTray(ctx context.Context, intents []yaegikernel.StagedIntent, highWater uint64) error {
@@ -1261,10 +1287,6 @@ func (r *rlmCallReduction) commitTray(ctx context.Context, intents []yaegikernel
 					r.rt().noteCalibrationPredicted(r.scope.RunID, time.Now())
 				}
 			}
-		case yaegikernel.IntentObjectPut, yaegikernel.IntentObjectRetract:
-			// A package desk's object write: no mailbox envelope, no record;
-			// the object is the commit (MA3.8).
-			err = r.commitObjectIntent(ctx, in)
 		case yaegikernel.IntentTextureTurn:
 			// A Texture turn: no mailbox envelope — commit it through
 			// ApplyTextureTurn via the bound owner.
@@ -1378,6 +1400,9 @@ func (r *rlmCallReduction) commitActIntent(ctx context.Context, in yaegikernel.S
 		r.ledger != nil && r.rt() != nil {
 		seq, actErr := r.commitLifecycleActIntent(ctx, in, rec)
 		if actErr == nil {
+			if wmErr := r.bundleWorldMachineForAct(ctx, in, rec); wmErr != nil {
+				log.Printf("worldmachine: bundle lifecycle act %s (%s): %v", rec.RecordID, in.Kind, wmErr)
+			}
 			return seq, nil
 		}
 		if !isLifecycleActNonLifecycleCaller(actErr) {
@@ -1388,6 +1413,9 @@ func (r *rlmCallReduction) commitActIntent(ctx context.Context, in yaegikernel.S
 	if r.ledger != nil {
 		if _, err := r.ledger.AppendCommitmentRecord(ctx, r.scope.OwnerID, r.scope.ComputerID, rec); err != nil {
 			return 0, err
+		}
+		if wmErr := r.bundleWorldMachineForAct(ctx, in, rec); wmErr != nil {
+			log.Printf("worldmachine: bundle act %s (%s): %v", rec.RecordID, in.Kind, wmErr)
 		}
 	}
 	// A packet-bodied report carries the coagent packet schema as its body
@@ -1441,6 +1469,7 @@ func (r *rlmCallReduction) commitTextureAuthorIntent(ctx context.Context, in yae
 	if err != nil {
 		return 0, err
 	}
+	var revisionID string
 	if strings.TrimSpace(receipt) != "" {
 		log.Printf("runtime: texture cell authored turn (run %s): %s", r.scope.RunID, receipt)
 		// Each Cast the turn sent to its story's research desk leaves its
@@ -1451,11 +1480,15 @@ func (r *rlmCallReduction) commitTextureAuthorIntent(ctx context.Context, in yae
 			InboxRecords []types.InboxRecordReceipt `json:"inbox_records"`
 		}
 		if json.Unmarshal([]byte(receipt), &sent) == nil {
+			revisionID = sent.RevisionID
 			r.pageRevision = sent.RevisionID
 			for _, rec := range sent.InboxRecords {
 				rt.logStoryResearchCast(ctx, r.scope.OwnerID, r.scope.ComputerID, r.scope.RunID, deskmanifest.DocumentCustodianName(), rec)
 			}
 		}
+	}
+	if wmErr := r.bundleWorldMachineForTextureTurn(ctx, in, revisionID, revisionIdentity); wmErr != nil {
+		log.Printf("worldmachine: bundle texture turn %s: %v", revisionIdentity, wmErr)
 	}
 	return 0, nil
 }

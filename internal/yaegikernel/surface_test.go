@@ -33,7 +33,7 @@ func registerSurfaceProbeApp() {
 	if _, ok := deskmanifest.Lookup("app:surfaceprobe"); ok {
 		return
 	}
-	d, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{Name: "app:surfaceprobe", Verbs: []string{"Cast", "ReadCapture", "RequestLease", "Put", "Get", "List", "Retract", "Done"},
+	d, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{Name: "app:surfaceprobe", Verbs: []string{"Cast", "ReadCapture", "RequestLease", "Get", "List", "Done"},
 		Taint: deskmanifest.TaintUntrustedInput, UID: 62950, WorkerMaxBytes: 64 << 20})
 	if err != nil {
 		panic(err)
@@ -193,7 +193,7 @@ func TestHelpOnFunctionShowsSignatureAndReturnFields(t *testing.T) {
 
 func TestDeskSurfacePromptBlock(t *testing.T) {
 	block := DeskSurface("texture", "", false)
-	for _, want := range []string{"choir.Write(edits string, why string, pSupported ...float64)", "choir.Done(why string)", "choir.Wait(why string)", "choir.ReadDoc()", "choir.Help()"} {
+	for _, want := range []string{"choir.Write(edits string, why string, opts ...any)", "choir.Done(why string, lesson ...any)", "choir.Wait(why string, lesson ...any)", "choir.ReadDoc()", "choir.Help()"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("texture surface block missing %q:\n%s", want, block)
 		}
@@ -226,7 +226,7 @@ func TestCellErrorHintNamesWhatExists(t *testing.T) {
 		{"choir.Ledger()", `1:1: package choir "choir" has no symbol Ledger`, []string{"choir has no Ledger", "choir.Help()"}},
 		{"d := ReadDoc()", "1:6: constant definition loop", []string{"choir.ReadDoc()"}},
 		{"x := Inbox()", "1:6: undefined: Inbox", []string{"choir.Inbox()"}},
-		{`choir.Report("management", "claim")`, "1:1: not enough arguments in call to choir.Report", []string{"choir.Report(toDesk string, claim string, evidenceRefs []string, resolverID string)"}},
+		{`choir.Report("management", "claim")`, "1:1: not enough arguments in call to choir.Report", []string{"choir.Report(toDesk string, claim string, evidenceRefs []string, resolverID string, selfScore ...any)"}},
 	}
 	surface := map[string]bool{}
 	for _, name := range names {
@@ -333,7 +333,7 @@ func TestSearchSurfaceIsAsyncOnResearchOnly(t *testing.T) {
 	}
 	block := DeskSurface("research", "", true)
 	for _, want := range []string{
-		"choir.SearchStart(query string) (SearchStub, error)",
+		"choir.SearchStart(query string, expect ...any) (SearchStub, error)",
 		"choir.Searches.Get(id string) (Search, error), choir.Searches.List() []Search",
 		"choir.SearchWait(id string, ms int) (SearchCount, error)",
 		"never wakes you",

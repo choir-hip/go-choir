@@ -2,6 +2,7 @@ package objectgraph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 )
 
@@ -75,4 +76,12 @@ type ConditionalBatchStore interface {
 type SnapshotStore interface {
 	Store
 	ReadObjectSnapshot(ctx context.Context, ownerID, computerID string) ([]Object, error)
+}
+
+// FilteredSnapshotStore reads only objects matching the requested kinds (and
+// optional metadata predicate) inside one serializable read transaction,
+// avoiding full-computer scans when a caller needs only a small kind subset.
+type FilteredSnapshotStore interface {
+	Store
+	ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error)
 }

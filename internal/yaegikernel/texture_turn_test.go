@@ -120,3 +120,33 @@ func TestApplyTextureIsGoneFromTexture(t *testing.T) {
 		t.Error("ApplyTexture is still documented")
 	}
 }
+
+func TestTextureWriteRejectsHorizonOverflowAndUnboundedEntities(t *testing.T) {
+	tooMany := make([]string, 65)
+	for i := range tooMany {
+		tooMany[i] = "ent:item"
+	}
+	cases := []struct {
+		name string
+		opt  any
+	}{
+		{"horizon overflow JSON", `{"tense":"forecast","horizon_hours":1e10}`},
+		{"horizon overflow map", map[string]any{"tense": "forecast", "horizon_hours": 1e10}},
+		{"horizon >87600", map[string]any{"tense": "forecast", "horizon_hours": 87601.0}},
+		{"entities >64", map[string]any{"tense": "forecast", "entities": tooMany}},
+		{"entity >256 bytes", map[string]any{"tense": "forecast", "entities": []string{strings.Repeat("x", 257)}}},
+		{"empty entity", map[string]any{"tense": "forecast", "entities": []string{"  "}}},
+		{"reserved egress_check prefix", map[string]any{"tense": "forecast", "entities": []string{"egress_check:deadbeef"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scope, hooks := textureTurnScope(t)
+			if _, err := scope.Write("@insert end\nNew paragraph.", "test write", tc.opt); err == nil {
+				t.Fatalf("Write(%s) unexpectedly succeeded", tc.name)
+			}
+			if got := hooks.End(); len(got) != 0 {
+				t.Fatalf("refused Write(%s) staged intents: %+v", tc.name, got)
+			}
+		})
+	}
+}

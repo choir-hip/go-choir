@@ -53,12 +53,12 @@ func TestCodeKeysAreDerived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"intent:cast", "intent:job", "intent:object_retract", "request:lease_request", "directive:notice", "recordkind:disagreement", "body:Oped", "body:SubCall"} {
+	for _, k := range []string{"intent:cast", "intent:job", "intent:texture_turn", "request:lease_request", "directive:notice", "recordkind:disagreement", "body:Oped", "body:SubCall"} {
 		if !keys[k] {
 			t.Errorf("derived code keys lack the sentinel %q: the derivation no longer reads what it must", k)
 		}
 	}
-	floor := map[string]int{"intent": 25, "request": 7, "directive": 6, "recordkind": 5, "body": 16}
+	floor := map[string]int{"intent": 23, "request": 7, "directive": 6, "recordkind": 5, "body": 16}
 	count := map[string]int{}
 	for k := range keys {
 		count[k[:strings.Index(k, ":")]]++

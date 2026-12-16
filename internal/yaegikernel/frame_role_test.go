@@ -22,7 +22,7 @@ import (
 var pinnedFrameActions = map[string][]BrokerAction{
 	"management": {ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
 	"texture":    {ActionReadCapture},
-	"research": {ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionSaveEvidence,
+	"research": {ActionSearchStart, ActionRead, ActionSearchWireCorpus,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry, ActionResearch,
 		ActionPollSource, ActionReadCapture, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionTextureSearch,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges},
@@ -35,7 +35,7 @@ var pinnedFrameActions = map[string][]BrokerAction{
 
 var allBrokerActions = []BrokerAction{
 	ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
-	ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionSaveEvidence, ActionReadEvidence,
+	ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionReadEvidence,
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionResearch, ActionPollSource,
 	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail,
 	ActionTextureSearch, ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges,
@@ -214,10 +214,10 @@ func TestForgedFrameClaimsAnotherDesk(t *testing.T) {
 // refused at the frame check, named, and reported, and no handler runs.
 func TestFrameRoleResearchChildrenAreNarrowerAndDisjoint(t *testing.T) {
 	refused := map[string][]BrokerAction{
-		SessionRoleResearchWeb: {ActionTextureSearch, ActionSaveEvidence, ActionPollSource, ActionSourceAPI, ActionSystem1,
+		SessionRoleResearchWeb: {ActionTextureSearch, ActionPollSource, ActionSourceAPI, ActionSystem1,
 			ActionRelateStories, ActionRelate, ActionResearch, ActionGetRunMemoryEntry},
 		SessionRoleResearchTexture: {ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionReadCapture, ActionPollSource,
-			ActionSourceAPI, ActionReadEvidence, ActionListEvidence, ActionSaveEvidence, ActionResearch, ActionSystem1,
+			ActionSourceAPI, ActionReadEvidence, ActionListEvidence, ActionResearch, ActionSystem1,
 			ActionRelateStories, ActionRelate, ActionGetRunMemoryEntry, ActionProductAPI},
 	}
 	for role, actions := range refused {

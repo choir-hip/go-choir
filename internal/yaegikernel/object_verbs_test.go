@@ -7,39 +7,34 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 )
 
-// MA3.8: the object verbs stage intents that name a kind and an id and never a
-// writer; the tray bounds an object body at MaxObjectBody, larger than a
-// message body, and refuses an empty or non-JSON one.
-func TestObjectVerbsStageIntentsWithoutAWriter(t *testing.T) {
-	tr := &Tray{}
-	if _, err := tr.ObjectPut("choir.app.x.note", "n1", `{"a":1}`); err != nil {
-		t.Fatal(err)
+// WM2 (R30): generic direct object writes (Put, Retract, SaveEvidence) are
+// retired from the REPL; read-only object verbs (Get, List) stay available to
+// app desks only and remain bounded at the frame layer.
+func TestDirectObjectWriteVerbsAreRetired(t *testing.T) {
+	scope := &ChoirScope{desk: deskmanifest.Research}
+	exports := scope.ChoirExports()["choir/choir"]
+	for _, retired := range []string{"Put", "Retract", "SaveEvidence"} {
+		if _, ok := exports[retired]; ok {
+			t.Errorf("retired verb choir.%s is still exported", retired)
+		}
+		if _, ok := choirFunctionDocs[retired]; ok {
+			t.Errorf("retired verb choir.%s still has a surface doc", retired)
+		}
 	}
-	if _, err := tr.ObjectRetract("choir.app.x.note", "n1"); err != nil {
-		t.Fatal(err)
+	if _, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{
+		Name: "app:retired-probe", Verbs: []string{"Put"}, Taint: deskmanifest.TaintUntrustedInput, UID: 62965, WorkerMaxBytes: 64 << 20,
+	}); err == nil {
+		t.Fatal("NewAppDesk accepted retired Put verb")
 	}
-	got := tr.Drain()
-	if len(got) != 2 || got[0].Kind != IntentObjectPut || got[0].ObjectKind != "choir.app.x.note" || got[0].ObjectID != "n1" || got[1].Kind != IntentObjectRetract {
-		t.Fatalf("intents = %+v", got)
-	}
-	if _, err := tr.ObjectPut("", "n1", `{}`); err == nil {
-		t.Fatal("a put without a kind was staged")
-	}
-	if _, err := tr.ObjectPut("k", "n1", `not json`); err == nil {
-		t.Fatal("a put with a non-JSON body was staged")
-	}
-	big := `{"x":"` + strings.Repeat("a", MaxIntentBody+1) + `"}`
-	if _, err := tr.ObjectPut("k", "n1", big); err != nil {
-		t.Fatalf("an object body past the message bound but within MaxObjectBody: %v", err)
-	}
-	huge := `{"x":"` + strings.Repeat("a", MaxObjectBody) + `"}`
-	if _, err := tr.ObjectPut("k", "n2", huge); err == nil {
-		t.Fatal("an oversize object body was staged")
+	if _, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{
+		Name: "app:retired-probe", Verbs: []string{"Retract"}, Taint: deskmanifest.TaintUntrustedInput, UID: 62966, WorkerMaxBytes: 64 << 20,
+	}); err == nil {
+		t.Fatal("NewAppDesk accepted retired Retract verb")
 	}
 }
 
-// Only an app desk holds the object verbs; a built-in desk's module set has
-// none of them.
+// Only an app desk holds the read-only object verbs; a built-in desk's module
+// set has none of them.
 func TestOnlyAppDesksHoldTheObjectVerbs(t *testing.T) {
 	for _, name := range deskmanifest.Names() {
 		d, _ := deskmanifest.Lookup(name)

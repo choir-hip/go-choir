@@ -218,7 +218,7 @@ func TestChoirResearchScopeIsReadOnly(t *testing.T) {
 	// surface rides the broker, not filesystem mutation. read-only denies
 	// WriteFile/Exec only.
 	for _, sym := range []string{"SearchStart", "Searches", "SearchWait", "Read", "ReadCapture",
-		"SearchWireCorpus", "SaveEvidence", "ReadEvidence",
+		"SearchWireCorpus", "ReadEvidence",
 		"ListEvidence", "RunMemoryEntry"} {
 		if _, ok := exports[sym]; !ok {
 			t.Fatalf("researcher missing egress/message verb %s", sym)

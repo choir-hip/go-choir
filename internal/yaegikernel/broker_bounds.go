@@ -81,7 +81,6 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionReadEvidence:      {"evidence_id": strMax(256)},
 	ActionListEvidence:      {"agent_id": strMax(256), "limit": numRange(0, 1000)},
 	ActionGetRunMemoryEntry: {"entry_id": strMax(256)},
-	ActionSaveEvidence:      {"kind": strMax(128), "source_uri": strMax(8192), "title": strMax(4096)},
 	ActionStories:           {"limit": numRange(0, 500), "before": strMax(MaxStoriesBeforeBytes)},
 	ActionShotStart:         {"operation_id": strMax(128)},
 	ActionScreens:           {"operation_id": strMax(128)},
@@ -216,6 +215,30 @@ func ValidatePayload(action BrokerAction, raw json.RawMessage) error {
 				}
 				if err := researchChildBounds(spec); err != nil {
 					return fmt.Errorf("broker protocol: research child %d: %w", i+1, err)
+				}
+			}
+		}
+	}
+	// Validate optional four-stroke read forecast (expect) at the admission boundary
+	// so spoofed identity keys or out-of-range probabilities never reach a handler.
+	// Case-variant keys (e.g. "Expect") are rejected so encoding/json's
+	// case-insensitive struct decoder cannot bypass validation.
+	switch action {
+	case ActionRead, ActionReadCapture, ActionSearchStart, ActionSearchWireCorpus, ActionTextureSearch,
+		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges:
+		var envelope map[string]json.RawMessage
+		if json.Unmarshal(raw, &envelope) == nil {
+			for k, expRaw := range envelope {
+				if !strings.EqualFold(k, "expect") {
+					continue
+				}
+				if k != "expect" {
+					return fmt.Errorf("broker protocol: %s.%s: use lowercase \"expect\"", action, k)
+				}
+				if len(expRaw) > 0 && string(expRaw) != "null" {
+					if _, err := types.ParseReadExpect(string(expRaw)); err != nil {
+						return fmt.Errorf("broker protocol: %s.expect: %w", action, err)
+					}
 				}
 			}
 		}

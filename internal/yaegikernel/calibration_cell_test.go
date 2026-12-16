@@ -17,7 +17,7 @@ import (
 
 func TestWriteSelfScore(t *testing.T) {
 	scope, hooks := textureTurnScope(t)
-	for _, bad := range [][]float64{{1.5}, {-0.1}, {0.5, 0.6}} {
+	for _, bad := range [][]any{{1.5}, {-0.1}, {0.5, 0.6}} {
 		if _, err := scope.Write("@insert end\nA.", "x", bad...); err == nil {
 			t.Fatalf("pSupported %v staged", bad)
 		}

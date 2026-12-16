@@ -1,0 +1,221 @@
+package objectgraph
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// S2 failure-list tests (written before implementation):
+//  1. ScopedBackend.LoadScope calls ReadObjectSnapshot (full-computer scan)
+//     even when the underlying store implements FilteredSnapshotStore.
+//  2. Non-WM objects in SQLStore (including kinds the reader cannot read,
+//     such as another desk's or a package's kind) are scanned/loaded when
+//     LoadScope requests only the 6 choir.wm_* kinds.
+type filteredSnapshotSpy struct {
+	*SQLStore
+	fullCalls     int
+	filteredCalls int
+	filteredKinds []ObjectKind
+}
+
+func (s *filteredSnapshotSpy) ReadObjectSnapshot(ctx context.Context, ownerID, computerID string) ([]Object, error) {
+	s.fullCalls++
+	return s.SQLStore.ReadObjectSnapshot(ctx, ownerID, computerID)
+}
+
+func (s *filteredSnapshotSpy) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error) {
+	s.filteredCalls++
+	s.filteredKinds = append([]ObjectKind(nil), kinds...)
+	return s.SQLStore.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, keep)
+}
+
+func TestScopedBackendLoadScopeUsesFilteredSnapshotStore(t *testing.T) {
+	db := openTestDB(t)
+	sqlStore := NewSQLStore(db)
+	ctx := context.Background()
+	if err := sqlStore.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	owner, computer := "owner-s2", "computer-s2"
+
+	// Put a WM entity and a WM event in scope.
+	wmKinds := []ObjectKind{
+		"choir.wm_entity",
+		"choir.wm_source",
+		"choir.wm_event",
+		"choir.wm_backing",
+		"choir.wm_citation",
+		"choir.wm_settlement",
+	}
+	wmObj := Object{
+		CanonicalID: "obj:choir.wm_entity:owner-s2:ent1",
+		ObjectKind:  "choir.wm_entity",
+		OwnerID:     owner,
+		ComputerID:  computer,
+		ContentHash: "sha256:wm1",
+		Body:        []byte(`{"id":"desk:management"}`),
+		Metadata:    json.RawMessage(`{"wm_id":"desk:management"}`),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := sqlStore.PutObject(WithWriter(ctx, WriterKernel), wmObj); err != nil {
+		t.Fatal(err)
+	}
+
+	// Put non-WM objects in the same (owner, computer) scope, including a
+	// Texture-custodied document and a management world event.
+	nonWM := []struct {
+		writer Writer
+		obj    Object
+	}{
+		{
+			writer: WriterTexture,
+			obj: Object{
+				CanonicalID: "obj:choir.texture_document:owner-s2:doc1",
+				ObjectKind:  "choir.texture_document",
+				OwnerID:     owner,
+				ComputerID:  computer,
+				ContentHash: "sha256:doc1",
+				Body:        []byte(`{"doc_id":"doc1","body":"huge non-wm document"}`),
+				Metadata:    json.RawMessage(`{"doc_id":"doc1"}`),
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			},
+		},
+		{
+			writer: WriterManagement,
+			obj: Object{
+				CanonicalID: "obj:choir.world_event:owner-s2:we1",
+				ObjectKind:  "choir.world_event",
+				OwnerID:     owner,
+				ComputerID:  computer,
+				ContentHash: "sha256:we1",
+				Body:        []byte(`{"event_id":"we1"}`),
+				Metadata:    json.RawMessage(`{"event_id":"we1"}`),
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			},
+		},
+	}
+	for _, item := range nonWM {
+		if err := sqlStore.PutObject(WithWriter(ctx, item.writer), item.obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Prove via spy that ScopedBackend routes through ReadObjectSnapshotFiltered
+	// and NEVER invokes full-graph ReadObjectSnapshot.
+	spy := &filteredSnapshotSpy{SQLStore: sqlStore}
+	backend := NewScopedBackend(spy)
+
+	// Compile-time check that *SQLStore satisfies FilteredSnapshotStore.
+	var _ FilteredSnapshotStore = sqlStore
+
+	// Use a desk reader (WriterResearch) that is NOT admitted to read
+	// choir.texture_document or choir.world_event; if LoadScope scanned
+	// non-WM objects or called ReadObjectSnapshot without kind filtering,
+	// it would scan or hit non-WM rows.
+	got, err := backend.LoadScope(WithReader(ctx, WriterResearch), owner, computer, wmKinds)
+	if err != nil {
+		t.Fatalf("LoadScope failed: %v", err)
+	}
+	if spy.fullCalls != 0 {
+		t.Fatalf("LoadScope called ReadObjectSnapshot %d times, want 0 (must use ReadObjectSnapshotFiltered)", spy.fullCalls)
+	}
+	if spy.filteredCalls != 1 {
+		t.Fatalf("LoadScope called ReadObjectSnapshotFiltered %d times, want 1", spy.filteredCalls)
+	}
+	if len(spy.filteredKinds) != len(wmKinds) {
+		t.Fatalf("LoadScope passed %d kinds to ReadObjectSnapshotFiltered, want %d", len(spy.filteredKinds), len(wmKinds))
+	}
+	if len(got) != 1 || got[0].CanonicalID != wmObj.CanonicalID {
+		t.Fatalf("LoadScope returned %+v, want only %s", got, wmObj.CanonicalID)
+	}
+
+	// Also prove directly on *SQLStore (without spy) that tombstoned WM rows
+	// are excluded and non-WM rows are never loaded.
+	tombWM := wmObj
+	tombWM.CanonicalID = fmt.Sprintf("obj:choir.wm_entity:%s:ent-tomb", owner)
+	tombWM.ContentHash = "sha256:wmtomb"
+	tombWM.Tombstone = true
+	if err := sqlStore.PutObject(WithWriter(ctx, WriterKernel), tombWM); err != nil {
+		t.Fatal(err)
+	}
+	directGot, err := NewScopedBackend(sqlStore).LoadScope(WithReader(ctx, WriterResearch), owner, computer, wmKinds)
+	if err != nil {
+		t.Fatalf("direct SQLStore LoadScope failed: %v", err)
+	}
+	if len(directGot) != 1 || directGot[0].CanonicalID != wmObj.CanonicalID {
+		t.Fatalf("direct SQLStore LoadScope returned %+v, want only live %s", directGot, wmObj.CanonicalID)
+	}
+}
+
+func TestMemoryStoreImplementsFilteredSnapshotStore(t *testing.T) {
+	mem := NewMemoryStore()
+	var _ FilteredSnapshotStore = mem
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	owner, computer := "owner-mem", "comp-mem"
+	objs := []Object{
+		{
+			CanonicalID: "obj:choir.wm_entity:owner-mem:e1",
+			ObjectKind:  "choir.wm_entity",
+			OwnerID:     owner,
+			ComputerID:  computer,
+			ContentHash: "sha256:e1",
+			Metadata:    json.RawMessage(`{"keep":true}`),
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
+		{
+			CanonicalID: "obj:choir.wm_event:owner-mem:ev1",
+			ObjectKind:  "choir.wm_event",
+			OwnerID:     owner,
+			ComputerID:  computer,
+			ContentHash: "sha256:ev1",
+			Metadata:    json.RawMessage(`{"keep":false}`),
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
+		{
+			CanonicalID: "obj:choir.texture_document:owner-mem:doc1",
+			ObjectKind:  "choir.texture_document",
+			OwnerID:     owner,
+			ComputerID:  computer,
+			ContentHash: "sha256:doc1",
+			Metadata:    json.RawMessage(`{"keep":true}`),
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
+	}
+	for _, o := range objs {
+		if err := mem.PutObject(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wmKinds := []ObjectKind{"choir.wm_entity", "choir.wm_event"}
+	got, err := mem.ReadObjectSnapshotFiltered(ctx, owner, computer, wmKinds, func(_ ObjectKind, meta json.RawMessage) bool {
+		return string(meta) == `{"keep":true}`
+	})
+	if err != nil {
+		t.Fatalf("ReadObjectSnapshotFiltered: %v", err)
+	}
+	if len(got) != 1 || got[0].CanonicalID != "obj:choir.wm_entity:owner-mem:e1" {
+		t.Fatalf("filtered snapshot = %+v, want only e1", got)
+	}
+
+	loaded, err := NewScopedBackend(mem).LoadScope(ctx, owner, computer, wmKinds)
+	if err != nil {
+		t.Fatalf("ScopedBackend.LoadScope on MemoryStore: %v", err)
+	}
+	if len(loaded) != 2 {
+		t.Fatalf("LoadScope on MemoryStore = %d objects, want 2 WM objects", len(loaded))
+	}
+}

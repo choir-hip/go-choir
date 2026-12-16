@@ -2,7 +2,10 @@ package objectgraph
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -98,6 +101,40 @@ func (m *MemoryStore) DeleteObject(_ context.Context, id string) error {
 	defer m.mu.Unlock()
 	delete(m.objects, id)
 	return nil
+}
+
+// ReadObjectSnapshotFiltered implements FilteredSnapshotStore under a single
+// read lock so MemoryStore snapshots are atomic across multiple object kinds.
+func (m *MemoryStore) ReadObjectSnapshotFiltered(_ context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error) {
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return nil, fmt.Errorf("objectgraph memory: snapshot owner_id and computer_id are required")
+	}
+	kindSet := make(map[ObjectKind]struct{}, len(kinds))
+	for _, k := range kinds {
+		kindSet[k] = struct{}{}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]Object, 0)
+	for _, obj := range m.objects {
+		if obj.OwnerID != ownerID || obj.ComputerID != computerID {
+			continue
+		}
+		if len(kindSet) > 0 {
+			if _, ok := kindSet[obj.ObjectKind]; !ok {
+				continue
+			}
+		}
+		if keep != nil && !keep(obj.ObjectKind, obj.Metadata) {
+			continue
+		}
+		out = append(out, obj)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CanonicalID < out[j].CanonicalID
+	})
+	return out, nil
 }
 
 func (m *MemoryStore) Close() error { return nil }

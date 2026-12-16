@@ -259,13 +259,15 @@ type ClaimSpec struct {
 
 // LessonSpec is a world-modeling lesson written by a desk (ratified 2026-12-16:
 // lessons are about world modeling, not source trust). Every lesson carries its
-// own ClaimSpec so it is kept or retired by its forecast record (R55).
+// own ClaimSpec so it is kept or retired by its forecast record (R55), and
+// ProvenanceLabels records the emitting run's IFC label set at write time (B5).
 type LessonSpec struct {
 	Text             string   `json:"text"`
 	ScopeDeskID      string   `json:"scope_desk_id"`
 	TargetEntities   []string `json:"target_entities,omitempty"`
 	RetractsLessonID string   `json:"retracts_lesson_id,omitempty"`
 	Rule             string   `json:"rule,omitempty"`
+	ProvenanceLabels []string `json:"provenance_labels,omitempty"`
 }
 
 // ScoreSpec is an authored score event (self or external) about a forecast or

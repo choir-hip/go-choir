@@ -37,8 +37,10 @@ func (b *ScopedBackend) LoadObject(ctx context.Context, canonicalID string) (Obj
 }
 
 // LoadScope reads all live objects matching (ownerID, computerID) and kinds.
-// When the underlying store implements SnapshotStore (e.g. SQLStore), all
-// kinds are read from one serializable read transaction via ReadObjectSnapshot.
+// When the underlying store implements FilteredSnapshotStore (e.g. SQLStore),
+// only the requested kinds are read from one serializable read transaction via
+// ReadObjectSnapshotFiltered, avoiding a full-computer graph scan. Otherwise
+// it falls back to SnapshotStore or per-kind ListObjects.
 func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]Object, error) {
 	if b == nil || b.store == nil {
 		return nil, fmt.Errorf("objectgraph: nil scoped backend")
@@ -52,6 +54,23 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 	kindSet := make(map[ObjectKind]bool, len(kinds))
 	for _, k := range kinds {
 		kindSet[k] = true
+	}
+
+	if fs, ok := b.store.(FilteredSnapshotStore); ok {
+		all, err := fs.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, nil)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Object, 0, len(all))
+		for _, obj := range all {
+			if obj.Tombstone {
+				continue
+			}
+			if len(kindSet) == 0 || kindSet[obj.ObjectKind] {
+				out = append(out, obj)
+			}
+		}
+		return out, nil
 	}
 
 	if ss, ok := b.store.(SnapshotStore); ok {

@@ -54,7 +54,6 @@ var choirExamples = map[string]string{
 	"Resolve":          `id, err := choir.Resolve(targetRef, map[string]any{"verdict": "confirmed", "evidence_refs": []string{ref}})`,
 	"Restate":          `id, err := choir.Restate("tests_pass", map[string]any{"p": 0.8})`,
 	"RunMemoryEntry":   `m, err := choir.RunMemoryEntry(entryID)`,
-	"SaveEvidence":     `e, err := choir.SaveEvidence("note", "https://example.com/a", "Title", "the text to keep", nil)`,
 	"Screens":          `s, err := choir.Screens(operationID)` + "\n" + `fmt.Println(s.State, len(s.Screens))`,
 	"ShotStart":        `j, err := choir.ShotStart(operationID)` + "\n" + `fmt.Println(j.JobID, j.State)`,
 	"ShotVerdict":      `err := choir.ShotVerdict(operationID, "pass", []map[string]any{{"Pair": "home", "BeforeSHA256": before, "AfterSHA256": after, "Answers": map[string]any{"q1": "yes"}, "Note": "matches"}}, "")`,

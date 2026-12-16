@@ -3,6 +3,8 @@ package yaegikernel
 import (
 	"fmt"
 	"strings"
+
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // The corpus as values (owner, 2026-11-24: "we should definitely be able to
@@ -14,31 +16,35 @@ import (
 
 // CorpusCapturesPayload defines ActionCorpusCaptures.
 type CorpusCapturesPayload struct {
-	Since    string `json:"since,omitempty"`
-	Until    string `json:"until,omitempty"`
-	SourceID string `json:"source_id,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Cursor   string `json:"cursor,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	Since    string            `json:"since,omitempty"`
+	Until    string            `json:"until,omitempty"`
+	SourceID string            `json:"source_id,omitempty"`
+	Kind     string            `json:"kind,omitempty"`
+	Cursor   string            `json:"cursor,omitempty"`
+	Limit    int               `json:"limit,omitempty"`
+	Expect   *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // CorpusTextsPayload defines ActionCorpusTexts.
 type CorpusTextsPayload struct {
-	IDs      []string `json:"ids"`
-	MaxChars int      `json:"max_chars,omitempty"`
+	IDs      []string          `json:"ids"`
+	MaxChars int               `json:"max_chars,omitempty"`
+	Expect   *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // CorpusNearPayload defines ActionCorpusNear.
 type CorpusNearPayload struct {
-	Of    string `json:"of"`
-	K     int    `json:"k,omitempty"`
-	Since string `json:"since,omitempty"`
-	Until string `json:"until,omitempty"`
+	Of     string            `json:"of"`
+	K      int               `json:"k,omitempty"`
+	Since  string            `json:"since,omitempty"`
+	Until  string            `json:"until,omitempty"`
+	Expect *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // CorpusEdgesPayload defines ActionCorpusEdges.
 type CorpusEdgesPayload struct {
-	Ref string `json:"ref"`
+	Ref    string            `json:"ref"`
+	Expect *types.ReadExpect `json:"expect,omitempty"`
 }
 
 // CorpusRow is one capture's metadata: no text. Kind is "source" (a source's
@@ -256,9 +262,13 @@ func (r CorpusEdges) SourceIDs() []string {
 // (arrived by a source's poll) or "read" (fetched by a research Read) or "";
 // cursor is a page's Next. limit 0 means 1000, at most 5000; a page is also cut
 // at about 2 MiB, and then Next is set.
-func (s *ChoirScope) CorpusCaptures(since, until, source, kind, cursor string, limit int) (CorpusPage, error) {
+func (s *ChoirScope) CorpusCaptures(since, until, source, kind, cursor string, limit int, expect ...any) (CorpusPage, error) {
+	exp, err := readExpectArg("CorpusCaptures", expect)
+	if err != nil {
+		return CorpusPage{}, err
+	}
 	var out CorpusPage
-	err := s.call(ActionCorpusCaptures, CorpusCapturesPayload{Since: since, Until: until, SourceID: source, Kind: kind, Cursor: cursor, Limit: limit}, &out)
+	err = s.call(ActionCorpusCaptures, CorpusCapturesPayload{Since: since, Until: until, SourceID: source, Kind: kind, Cursor: cursor, Limit: limit, Expect: exp}, &out)
 	if out.Captures == nil {
 		out.Captures = []CorpusRow{}
 	}
@@ -269,13 +279,17 @@ func (s *ChoirScope) CorpusCaptures(since, until, source, kind, cursor string, l
 // blocks (id and text) up to maxChars characters (0 means 20000, at most
 // 200000), the answer cut at about 3 MiB with Unreached naming the rest. A
 // capture of another computer or an owner-private one is not served (Err).
-func (s *ChoirScope) CorpusTexts(ids any, maxChars int) (CorpusTexts, error) {
+func (s *ChoirScope) CorpusTexts(ids any, maxChars int, expect ...any) (CorpusTexts, error) {
 	list, err := captureIDsArg(ids)
 	if err != nil {
 		return CorpusTexts{}, fmt.Errorf("choir: CorpusTexts: %w", err)
 	}
+	exp, err := readExpectArg("CorpusTexts", expect)
+	if err != nil {
+		return CorpusTexts{}, err
+	}
 	var out CorpusTexts
-	if err := s.call(ActionCorpusTexts, CorpusTextsPayload{IDs: list, MaxChars: maxChars}, &out); err != nil {
+	if err := s.call(ActionCorpusTexts, CorpusTextsPayload{IDs: list, MaxChars: maxChars, Expect: exp}, &out); err != nil {
 		return CorpusTexts{}, err
 	}
 	for _, t := range out.Texts {
@@ -289,9 +303,13 @@ func (s *ChoirScope) CorpusTexts(ids any, maxChars int) (CorpusTexts, error) {
 // CorpusNear finds the nearest captures and published stories to of: a capture
 // id, a publication id (pub-...) or any other text, which the host embeds. k is
 // how many of each (0 means 20, at most 500); since and until bound the day.
-func (s *ChoirScope) CorpusNear(of string, k int, since, until string) (CorpusNear, error) {
+func (s *ChoirScope) CorpusNear(of string, k int, since, until string, expect ...any) (CorpusNear, error) {
+	exp, err := readExpectArg("CorpusNear", expect)
+	if err != nil {
+		return CorpusNear{}, err
+	}
 	var out CorpusNear
-	err := s.call(ActionCorpusNear, CorpusNearPayload{Of: of, K: k, Since: since, Until: until}, &out)
+	err = s.call(ActionCorpusNear, CorpusNearPayload{Of: of, K: k, Since: since, Until: until, Expect: exp}, &out)
 	if out.Captures == nil {
 		out.Captures = []NearCapture{}
 	}
@@ -303,15 +321,19 @@ func (s *ChoirScope) CorpusNear(of string, k int, since, until string) (CorpusNe
 
 // CorpusEdges reads the edges around a capture id, a publication id or a
 // story version id.
-func (s *ChoirScope) CorpusEdges(ref string) (CorpusEdges, error) {
+func (s *ChoirScope) CorpusEdges(ref string, expect ...any) (CorpusEdges, error) {
+	exp, err := readExpectArg("CorpusEdges", expect)
+	if err != nil {
+		return CorpusEdges{}, err
+	}
 	var out CorpusEdges
-	err := s.call(ActionCorpusEdges, CorpusEdgesPayload{Ref: strings.TrimSpace(ref)}, &out)
+	err = s.call(ActionCorpusEdges, CorpusEdgesPayload{Ref: strings.TrimSpace(ref), Expect: exp}, &out)
 	return out, err
 }
 
 func init() {
-	choirFunctionDocs["CorpusCaptures"] = FunctionDoc{Args: []string{"since", "until", "source", "kind", "cursor", "limit"}, Summary: "A page of this computer's captures, newest fetched first, as values: p.Captures is a []CorpusRow (CaptureID, Title, URL, Host, SourceID, Kind, Language, FetchedAt, PublishedAt, HasText) and p.Next is the cursor of the next page (empty at the end). since (inclusive) and until (exclusive) are a day (2026-11-20) or an RFC 3339 time on the fetch time; source keeps one source id; kind is \"source\" (a source's poll brought it in), \"read\" (a research Read fetched it) or \"\" for both. limit 0 means 1000, at most 5000; a page is also cut at 2 MiB as written (the cursor is set). Owner-private and withdrawn captures are never listed. Metadata only, and nothing prints unless you print it: p.IDs() is the ids; read text with CorpusTexts.", Example: "p, err := choir.CorpusCaptures(\"2026-11-23\", \"\", \"\", \"source\", \"\", 0)\nfmt.Println(p, err)\nids := p.IDs()"}
-	choirFunctionDocs["CorpusTexts"] = FunctionDoc{Args: []string{"ids", "maxChars"}, Summary: "The text of up to 200 captures of this computer in one call: r.Texts holds, in order, a CorpusText for each (CaptureID, Title, URL, Blocks [{ID, Text}], Chars, Truncated, Err; t.Text() joins the blocks). maxChars is per capture (0 means 20000, at most 200000). The answer is cut at its byte bound (2 MiB as written): r.Unreached names the ids to ask for next. A capture that is not this computer's shareable corpus (another computer's, owner-private, withdrawn, unknown) comes back with Err set, always the same Err: read an owner-private one with ReadCapture. Reading text this way taints the run as ReadCapture does. Held by the research desk only: a web child does not have these verbs, so pass it the ids or texts it should read. Quote a block by its ID and the capture's id, as after ReadCapture.", Example: "r, err := choir.CorpusTexts(ids[:20], 4000)\nfor _, t := range r.Texts {\n\tfmt.Println(t.CaptureID, len(t.Text()), t.Err)\n}"}
-	choirFunctionDocs["CorpusNear"] = FunctionDoc{Args: []string{"of", "k", "since", "until"}, Summary: "The nearest captures and published stories to of by meaning, best first, each with its cosine similarity (Score, 1 is the same direction): of is a capture id of this computer, a publication id (pub-...) or any text (the host embeds it). r.Captures is a []NearCapture (the CorpusRow fields and Score) and r.Stories a []NearStory (PublicationID, VersionID, Revision, Title, Day, Score: the latest version). k 0 means 20, at most 500 of each (r.Cut names a list shortened at the byte bound; stories are one row each, so fewer than k can come back); since and until are days. r.Unavailable says why the vectors could not answer (a capture not embedded yet has none); r.State is exact, approximate or partial. The capture or story asked about is never in its own list. No generative model is called: a text is embedded, once.", Example: "r, err := choir.CorpusNear(\"harbor strike talks\", 200, \"2026-11-17\", \"\")\nfmt.Println(r, err)\nfor _, c := range r.Captures[:min(5, len(r.Captures))] {\n\tfmt.Println(c.Score, c.Title)\n}"}
-	choirFunctionDocs["CorpusEdges"] = FunctionDoc{Args: []string{"ref"}, Summary: "The edges around a capture id, a publication id or a story version id: the only edges that exist. For a capture: r.Stories (the published story versions that cite it, with Latest) and r.SamePage (its other captures of the same page). For a story or version: r.Story, r.Versions, r.Sources (the captures that version cites which this computer holds), and r.Related (stories joined by a recorded related_story edge, with Relation same_incident, later_development or same_subject: the edge has no direction). r.Missing is one answer for every way nothing was found (not held, not shareable, not published, restricted). r.Cut names lists shortened at the byte bound. A story the Texture custodian holds as a document is not here.", Example: "e, err := choir.CorpusEdges(r.Stories[0].PublicationID)\nfmt.Println(e, err)\nids := e.SourceIDs()"}
+	choirFunctionDocs["CorpusCaptures"] = FunctionDoc{Args: []string{"since", "until", "source", "kind", "cursor", "limit", "expect"}, Summary: "A page of this computer's captures, newest fetched first, as values: p.Captures is a []CorpusRow (CaptureID, Title, URL, Host, SourceID, Kind, Language, FetchedAt, PublishedAt, HasText) and p.Next is the cursor of the next page (empty at the end). since (inclusive) and until (exclusive) are a day (2026-11-20) or an RFC 3339 time on the fetch time; source keeps one source id; kind is \"source\" (a source's poll brought it in), \"read\" (a research Read fetched it) or \"\" for both. limit 0 means 1000, at most 5000; a page is also cut at 2 MiB as written (the cursor is set). Owner-private and withdrawn captures are never listed. Metadata only, and nothing prints unless you print it: p.IDs() is the ids; read text with CorpusTexts.", Example: "p, err := choir.CorpusCaptures(\"2026-11-23\", \"\", \"\", \"source\", \"\", 0)\nfmt.Println(p, err)\nids := p.IDs()"}
+	choirFunctionDocs["CorpusTexts"] = FunctionDoc{Args: []string{"ids", "maxChars", "expect"}, Summary: "The text of up to 200 captures of this computer in one call: r.Texts holds, in order, a CorpusText for each (CaptureID, Title, URL, Blocks [{ID, Text}], Chars, Truncated, Err; t.Text() joins the blocks). maxChars is per capture (0 means 20000, at most 200000). The answer is cut at its byte bound (2 MiB as written): r.Unreached names the ids to ask for next. A capture that is not this computer's shareable corpus (another computer's, owner-private, withdrawn, unknown) comes back with Err set, always the same Err: read an owner-private one with ReadCapture. Reading text this way taints the run as ReadCapture does. Held by the research desk only: a web child does not have these verbs, so pass it the ids or texts it should read. Quote a block by its ID and the capture's id, as after ReadCapture.", Example: "r, err := choir.CorpusTexts(ids[:20], 4000)\nfor _, t := range r.Texts {\n\tfmt.Println(t.CaptureID, len(t.Text()), t.Err)\n}"}
+	choirFunctionDocs["CorpusNear"] = FunctionDoc{Args: []string{"of", "k", "since", "until", "expect"}, Summary: "The nearest captures and published stories to of by meaning, best first, each with its cosine similarity (Score, 1 is the same direction): of is a capture id of this computer, a publication id (pub-...) or any text (the host embeds it). r.Captures is a []NearCapture (the CorpusRow fields and Score) and r.Stories a []NearStory (PublicationID, VersionID, Revision, Title, Day, Score: the latest version). k 0 means 20, at most 500 of each (r.Cut names a list shortened at the byte bound; stories are one row each, so fewer than k can come back); since and until are days. r.Unavailable says why the vectors could not answer (a capture not embedded yet has none); r.State is exact, approximate or partial. The capture or story asked about is never in its own list. No generative model is called: a text is embedded, once.", Example: "r, err := choir.CorpusNear(\"harbor strike talks\", 200, \"2026-11-17\", \"\")\nfmt.Println(r, err)\nfor _, c := range r.Captures[:min(5, len(r.Captures))] {\n\tfmt.Println(c.Score, c.Title)\n}"}
+	choirFunctionDocs["CorpusEdges"] = FunctionDoc{Args: []string{"ref", "expect"}, Summary: "The edges around a capture id, a publication id or a story version id: the only edges that exist. For a capture: r.Stories (the published story versions that cite it, with Latest) and r.SamePage (its other captures of the same page). For a story or version: r.Story, r.Versions, r.Sources (the captures that version cites which this computer holds), and r.Related (stories joined by a recorded related_story edge, with Relation same_incident, later_development or same_subject: the edge has no direction). r.Missing is one answer for every way nothing was found (not held, not shareable, not published, restricted). r.Cut names lists shortened at the byte bound. A story the Texture custodian holds as a document is not here.", Example: "e, err := choir.CorpusEdges(r.Stories[0].PublicationID)\nfmt.Println(e, err)\nids := e.SourceIDs()"}
 }

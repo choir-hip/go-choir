@@ -92,9 +92,9 @@ var catalogue = map[string]grantSpec{
 	"lease.request":     {Verbs: []string{"RequestLease"}},
 	// The Mail custodian's read of the one email a mail.read lease names.
 	"mail.read": {Verbs: []string{"ReadMail"}},
-	// A package desk's own objects (MA3.8): the four verbs are one grant, and
-	// reach only the desk's own package kinds.
-	"objects.own":         {Verbs: []string{"Put", "Get", "List", "Retract"}},
+	// A package desk's own objects (read-only; generic direct graph writes
+	// Put/Retract were retired in WM2 per world-machine spec R30).
+	"objects.read":        {Verbs: []string{"Get", "List"}},
 	"lifecycle.done":      {Verbs: []string{"Done"}, Lifecycle: true},
 	"updates.read":        {Modules: []string{ModuleUpdatesRead}},
 	"calibration.read":    {Verbs: []string{"Calibration"}},
@@ -148,7 +148,6 @@ var catalogue = map[string]grantSpec{
 	// and computer whatever the desk).
 	"corpus.read":    {Verbs: []string{"CorpusCaptures", "CorpusTexts", "CorpusNear", "CorpusEdges"}, Privileged: true},
 	"source.poll":    {Verbs: []string{"PollSource", "SourceAPI"}, Privileged: true},
-	"evidence.write": {Verbs: []string{"SaveEvidence"}, Privileged: true},
 	"evidence.read":  {Verbs: []string{"ReadEvidence", "ListEvidence"}},
 	"run.memory":     {Verbs: []string{"RunMemoryEntry"}},
 	"research.spawn": {Verbs: []string{"Research"}, Privileged: true},

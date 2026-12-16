@@ -198,6 +198,7 @@ func (rt *Runtime) requestLeaseEgress(ctx context.Context, deskRole string, exec
 		}
 		return nil, err
 	}
+	rt.bundleWorldMachineForLease(ctx, &held, deskRole, req, granted)
 	return json.Marshal(granted)
 }
 

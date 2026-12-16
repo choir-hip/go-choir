@@ -225,5 +225,6 @@ internal/vmmanager
 internal/vmrecords
 internal/vocabmigrate
 internal/workitem
+internal/worldmachine
 internal/yaegikernel
 cmd/choir-tool

@@ -780,6 +780,11 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			return
 		}
 		rt.closeManagementTask(ctx, taskRow, types.TaskClosureDone, taskDone.Body, "", r.scope.RunID)
+		if taskDone.Lesson != nil {
+			if wmErr := r.commitWorldModelLesson(ctx, wmLessonEventID(r.scope.CellID+":"+taskDone.LocalID), taskDone.Lesson, time.Now().UTC()); wmErr != nil {
+				log.Printf("worldmachine: bundle task_done lesson %s: %v", taskDone.LocalID, wmErr)
+			}
+		}
 		receipt.Intents = append(receipt.Intents, ReducedIntent{LocalID: taskDone.LocalID, Kind: taskDone.Kind})
 	}
 	if len(records) == 0 && cursor == nil {
@@ -872,6 +877,11 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 	decidedAt := time.Now()
 	for i, in := range localIDs {
 		seq, opened := int64(0), ""
+		if i < len(records) {
+			if wmErr := r.bundleWorldMachineForAct(ctx, in, records[i]); wmErr != nil {
+				log.Printf("worldmachine: bundle records act %s (%s): %v", records[i].RecordID, in.Kind, wmErr)
+			}
+		}
 		if i < len(committed.Records) {
 			if choice := rt.logManagementStoryChoice(r.scope.RunID, strings.TrimSpace(r.rec.AgentProfile), committed.Records[i], in); choice != nil {
 				decisionRows = append(decisionRows, rt.decisionRows(r.scope.OwnerID, r.scope.ComputerID, r.scope.RunID, req.CommandID, *choice, decidedAt)...)
@@ -882,6 +892,16 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 				logResearchReport(r.scope.RunID, r.scope.DeskAgentID, in.Packet, records[i].Final)
 			}
 			seq = committed.Records[i].InboxSeq
+			if committed.Records[i].OpenedStory {
+				docID := strings.TrimPrefix(committed.Records[i].Inbox, deskmanifest.DocumentCustodianName()+":")
+				var openedAt time.Time
+				if i < len(records) {
+					openedAt = wmRecordCommittedAt(records[i])
+				}
+				if wmErr := rt.registerWorldMachineChildLineage(ctx, r.scope.OwnerID, r.scope.ComputerID, wmAuthorEntityID(r.rec, r.scope.FromRole, r.scope.DeskAgentID), wmStoryDeskEntityID(docID), openedAt); wmErr != nil {
+					log.Printf("worldmachine: register story lineage %s: %v", docID, wmErr)
+				}
+			}
 			if committed.Records[i].OpenedStory || in.Kind == yaegikernel.IntentDelegate {
 				// The receipt names the story a Cast to texture:new opened,
 				// so management can feed it (Cut 2 2b), and the inbox of

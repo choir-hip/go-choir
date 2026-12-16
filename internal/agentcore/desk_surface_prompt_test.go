@@ -18,9 +18,9 @@ func TestEveryDeskPromptCarriesItsSurface(t *testing.T) {
 		want    []string
 		absent  []string
 	}{
-		{agentprofile.Texture, nil, []string{"choir.ReadDoc()", "choir.Write(edits string, why string, pSupported ...float64)", "choir.Done(why string)", "choir.Wait(why string)", "choir.Reject(record string, why string)", "choir.Cast("}, []string{"choir.Exec(", "choir.ApplyTexture(", "choir.Judge(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}},
+		{agentprofile.Texture, nil, []string{"choir.ReadDoc()", "choir.Write(edits string, why string, opts ...any)", "choir.Done(why string, lesson ...any)", "choir.Wait(why string, lesson ...any)", "choir.Reject(record string, why string)", "choir.Cast("}, []string{"choir.Exec(", "choir.ApplyTexture(", "choir.Judge(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}},
 		{agentprofile.Management, nil, []string{"choir.Cast(", "choir.ProductAPI(", "choir.ReadCapture(", "choir.Verify("}, []string{"choir.Write(", "choir.Judge(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}},
-		{agentprofile.Research, nil, []string{"choir.SearchStart(", "choir.Searches.Get(", "choir.SearchWait(", "choir.Read(", "choir.ReadCapture(", "choir.SearchWireCorpus(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}, []string{"choir.Exec(", "choir.WriteFile(", "choir.WebSearch(", "choir.Judge("}},
+		{agentprofile.Research, nil, []string{"choir.SearchStart(", "choir.Searches.Get(", "choir.SearchWait(", "choir.Read(", "choir.ReadCapture(", "choir.SearchWireCorpus(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}, []string{"choir.Exec(", "choir.WriteFile(", "choir.WebSearch(", "choir.Judge(", "choir.SaveEvidence("}},
 		{agentprofile.Engineering, map[string]any{runMetadataEngineeringSlot: "verifier"}, []string{"choir.Exec(", "choir.InspectBundle()"}, []string{"choir.Verify(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}},
 	}
 	for _, tc := range cases {
