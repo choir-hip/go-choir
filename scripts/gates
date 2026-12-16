@@ -448,6 +448,8 @@ run bash scripts/test-choir-witness-probe.sh
 run bash scripts/test-choir-s3-restic.sh
 # the S3 restic backup client and timed restore drill (stations B2/B3; fake choir-s3-restic; no nix)
 run bash scripts/test-choir-s3-backup.sh
+run bash scripts/off-host-backup-images-test.sh
+run bash scripts/off-host-backup-pgbackrest-test.sh
 run bash scripts/selftest-drive-backup-sync
 # The nix evaluation checks (tag `nix`): each evaluates the flake or the guest closures, so the Linux runner of the
 # "Landing Gates" job (no nix) cannot run them under --ci. The lane's "Nix Evaluation Gates" job runs exactly these with

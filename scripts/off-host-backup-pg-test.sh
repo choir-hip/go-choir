@@ -93,6 +93,7 @@ run() { # subcommand; extra env as VAR=value arguments after
   local sub="$1"; shift
   OUT="$(env PATH="$R/bin:$PATH" OFFHOST_DATA_ROOT="$R/root" OFFHOST_SECRETS_DIR="$R/sec" \
     OFFHOST_PG_PASSWORD_FILE="$R/sec/pg-app-password" OFFHOST_NO_TUNNEL=1 OFFHOST_MIN_FREE_GIB=0 \
+    OFFHOST_PGBACKREST_CONF="$R/no-pgbackrest.conf" \
     "$@" bash "$SCRIPT" "$sub" 2>&1)"; RC=$?
 }
 field() { jq -r ".$1 // \"\"" "$ST"; }

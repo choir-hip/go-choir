@@ -160,15 +160,10 @@ let
     # is about twice that plus the restic cache (2 GB) and pinned extents,
     # against 164 GiB free. Raise it as the dumps grow.
     minFreeGiB = 45;
-    # Guest data.img images in the nightly run: the paper and the owner
-    # computer only. A computer rebuilds from its tape by design; an image
-    # is a recovery-time hedge, and the tracers' test computers need none
-    # (docs/problems/no-off-host-backup-2026-10-20.md section 13 item 10).
-    # Empty = every image.
-    imageComputers = [
-      "computer-1355b83bced1613eb048ee28d66688a8" # the paper computer
-      "computer-03335285269bdba4f94377e56879f9e6" # the owner computer
-    ];
+    # Guest data.img images in the nightly run: discovered dynamically per host
+    # when OFFHOST_IMAGE_COMPUTERS is unset and OFFHOST_SITE_ID is set, from
+    # control.placements or local regular data.img files, never failing on 0500
+    # placeholders of computers moved to another site.
     # Created by the owner's keygen (2026-10-20). The unit fails to start
     # (loudly) if any credential file below goes missing.
     secretsDir = "/var/lib/go-choir/secrets/offhost-backup";
@@ -177,7 +172,7 @@ let
   offHostBackupScript = pkgs.writeShellScript "go-choir-offhost-backup"
     (builtins.readFile ../scripts/off-host-backup.sh);
   offHostBackupEnv = [
-    "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.findutils pkgs.util-linux pkgs.jq pkgs.curl pkgs.restic pkgs.openssh pkgs.sqlite pkgs.postgresql_17 pkgs.apacheHttpd pkgs.systemd ]}"
+    "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.findutils pkgs.util-linux pkgs.jq pkgs.curl pkgs.restic pkgs.openssh pkgs.sqlite pkgs.postgresql_17 pkgs.pgbackrest pkgs.apacheHttpd pkgs.systemd ]}"
     "OFFHOST_STATE_DIR=${offHostBackup.stateDir}"
     # where the state trees are (nix/choir-home-paths.nix: one place)
     "OFFHOST_ARTIFACTS_DIR=${paths.state.platformArtifactsDir}"
@@ -196,7 +191,9 @@ let
     "OFFHOST_QUOTA_GIB=${toString offHostBackup.quotaGiB}"
     "OFFHOST_UPLOAD_LIMIT_KIB=${toString offHostBackup.uploadLimitKiB}"
     "OFFHOST_MIN_FREE_GIB=${toString offHostBackup.minFreeGiB}"
-    "OFFHOST_IMAGE_COMPUTERS=${lib.concatStringsSep "," offHostBackup.imageComputers}"
+    "OFFHOST_SITE_ID=${config.choirHost.name}"
+    "OFFHOST_PGBACKREST_CONF=/run/choir-pgbackrest/pgbackrest.conf"
+    "OFFHOST_PGBACKREST_STANZA=choir"
     # Go runtime soft limit for restic, 2 GiB under MemoryHigh: the
     # collector runs harder near it instead of letting GOGC slack grow
     # past the unit's line (docs/problems/offhost-backup-reads-terabytes-

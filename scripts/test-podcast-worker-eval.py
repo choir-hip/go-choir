@@ -105,15 +105,15 @@ subprocess.run(["tar", "--null", "-T", "-", "-cf", os.path.join(tmp, "head.tar")
 subprocess.run(["tar", "-xf", os.path.join(tmp, "head.tar"), "-C", head], check=True)
 arc = subprocess.run(["git", "archive", base_ref], capture_output=True, check=True).stdout
 subprocess.run(["tar", "-x", "-C", base], input=arc, check=True)
-# "without": this tree with the change's nix removed (node-b.nix as on the base, the
-# three new files gone). Go source changes of the same commit alter every Go-built
-# unit and the guest image's derivation (the services build from all of internal/),
-# so the nix change is compared against the SAME tree without it, not against the base.
+# "without": this tree with the podcast worker's nix files and service declaration
+# removed. Go source changes or unrelated nix/node-b.nix changes of a commit
+# legitimately move Node B's derivations, so the podcast worker nix is compared
+# against the SAME tree without it (node-b.nix is checked separately below to
+# never import any podcast-worker*.nix).
 without = os.path.join(tmp, "without")
 shutil.copytree(head, without)
 for f in ("podcast-worker.nix", "podcast-worker-packages.nix", "podcast-worker-build.nix"):
     os.remove(os.path.join(without, "nix", f))
-shutil.copy(os.path.join(base, "nix", "node-b.nix"), os.path.join(without, "nix", "node-b.nix"))
 # the declaration of the worker as a service (nix/choir-site.nix, W4) names the image that imports the module, so
 # the tree without the module is also without the declaration
 cs = os.path.join(without, "nix", "choir-site.nix")
