@@ -1497,6 +1497,7 @@ func (rt *Runtime) deskEgress(egrCtx context.Context, deskRole string, cellExec 
 		// Every read point the cell reaches taints the run (run_labels.go).
 		rt.noteEgressRead(egrCtx, cellExec, action, payload, out)
 		rt.recordEgressReadWorldMachine(egrCtx, deskRole, cellExec, action, payload, out, nil)
+		rt.observeCaptureEgressWorldMachine(egrCtx, deskRole, cellExec, action, payload, out)
 	} else {
 		rt.recordEgressReadWorldMachine(egrCtx, deskRole, cellExec, action, payload, nil, err)
 	}

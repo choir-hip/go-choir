@@ -1101,15 +1101,33 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 }
 
 func putBatchTx(ctx context.Context, tx *sql.Tx, batch Batch, derived *DerivedKeys) error {
-	for _, obj := range batch.Objects {
-		if _, err := WriteObjectTx(ctx, tx, obj); err != nil {
-			return fmt.Errorf("objectgraph sql: batch put object %s: %w", obj.CanonicalID, err)
+	if len(batch.Objects) > 1 {
+		headerStmt, err := tx.PrepareContext(ctx, ObjectHeaderUpsertSQL)
+		if err != nil {
+			return fmt.Errorf("objectgraph sql: prepare object header upsert: %w", err)
 		}
-		derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
+		defer headerStmt.Close()
+		bodyStmt, err := tx.PrepareContext(ctx, ObjectBodyUpsertSQL)
+		if err != nil {
+			return fmt.Errorf("objectgraph sql: prepare object body upsert: %w", err)
+		}
+		defer bodyStmt.Close()
+		for _, obj := range batch.Objects {
+			if _, err := WriteObjectStmts(ctx, headerStmt, bodyStmt, obj); err != nil {
+				return fmt.Errorf("objectgraph sql: batch put object %s: %w", obj.CanonicalID, err)
+			}
+			derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
+		}
+	} else {
+		for _, obj := range batch.Objects {
+			if _, err := WriteObjectTx(ctx, tx, obj); err != nil {
+				return fmt.Errorf("objectgraph sql: batch put object %s: %w", obj.CanonicalID, err)
+			}
+			derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
+		}
 	}
 
-	for _, edge := range batch.Edges {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO og_edges
+	const edgeUpsertSQL = `INSERT INTO og_edges
 			(edge_id, from_id, to_id, kind, metadata, created_at, tombstone)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (edge_id) DO UPDATE SET
@@ -1117,10 +1135,27 @@ func putBatchTx(ctx context.Context, tx *sql.Tx, batch Batch, derived *DerivedKe
 			to_id = excluded.to_id,
 			kind = excluded.kind,
 			metadata = excluded.metadata,
-			tombstone = excluded.tombstone`,
-			edge.EdgeID, edge.FromID, edge.ToID, string(edge.Kind), string(edge.Metadata),
-			edge.CreatedAt.UTC(), edge.Tombstone); err != nil {
-			return fmt.Errorf("objectgraph sql: batch put edge %s: %w", edge.EdgeID, err)
+			tombstone = excluded.tombstone`
+	if len(batch.Edges) > 1 {
+		edgeStmt, err := tx.PrepareContext(ctx, edgeUpsertSQL)
+		if err != nil {
+			return fmt.Errorf("objectgraph sql: prepare edge upsert: %w", err)
+		}
+		defer edgeStmt.Close()
+		for _, edge := range batch.Edges {
+			if _, err := edgeStmt.ExecContext(ctx,
+				edge.EdgeID, edge.FromID, edge.ToID, string(edge.Kind), string(edge.Metadata),
+				edge.CreatedAt.UTC(), edge.Tombstone); err != nil {
+				return fmt.Errorf("objectgraph sql: batch put edge %s: %w", edge.EdgeID, err)
+			}
+		}
+	} else {
+		for _, edge := range batch.Edges {
+			if _, err := tx.ExecContext(ctx, edgeUpsertSQL,
+				edge.EdgeID, edge.FromID, edge.ToID, string(edge.Kind), string(edge.Metadata),
+				edge.CreatedAt.UTC(), edge.Tombstone); err != nil {
+				return fmt.Errorf("objectgraph sql: batch put edge %s: %w", edge.EdgeID, err)
+			}
 		}
 	}
 	return nil
@@ -1897,6 +1932,16 @@ func checkConditions(ctx context.Context, tx *sql.Tx, conditions []ObjectConditi
 		return strings.TrimSpace(orderedConditions[i].CanonicalID) < strings.TrimSpace(orderedConditions[j].CanonicalID)
 	})
 	seen := make(map[string]struct{}, len(orderedConditions))
+	const condSelectSQL = `SELECT version_id, content_hash FROM og_objects WHERE canonical_id = ?`
+	var condStmt *sql.Stmt
+	if len(orderedConditions) > 1 {
+		var prepErr error
+		condStmt, prepErr = tx.PrepareContext(ctx, condSelectSQL)
+		if prepErr != nil {
+			return fmt.Errorf("objectgraph sql: prepare condition check: %w", prepErr)
+		}
+		defer condStmt.Close()
+	}
 	for _, condition := range orderedConditions {
 		id := strings.TrimSpace(condition.CanonicalID)
 		if id == "" {
@@ -1907,10 +1952,12 @@ func checkConditions(ctx context.Context, tx *sql.Tx, conditions []ObjectConditi
 		}
 		seen[id] = struct{}{}
 		var versionID, contentHash string
-		err := tx.QueryRowContext(ctx,
-			`SELECT version_id, content_hash FROM og_objects WHERE canonical_id = ?`,
-			id,
-		).Scan(&versionID, &contentHash)
+		var err error
+		if condStmt != nil {
+			err = condStmt.QueryRowContext(ctx, id).Scan(&versionID, &contentHash)
+		} else {
+			err = tx.QueryRowContext(ctx, condSelectSQL, id).Scan(&versionID, &contentHash)
+		}
 		switch {
 		case err == sql.ErrNoRows && !condition.Exists:
 			continue

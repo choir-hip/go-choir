@@ -172,6 +172,9 @@ func DeskCalibrationSummary(snap *Snapshot, deskEntityID string) DeskCalibration
 		if ev.Envelope.AuthorEntityID != deskEntityID || ev.Envelope.Stroke != StrokeForecast {
 			continue
 		}
+		if IsCaptureCompressionEvent(ev) {
+			continue
+		}
 		if diff, err := SelfVsExternalDifference(snap, id); err == nil && diff.SelfCount > 0 && diff.ExternalCount > 0 {
 			diffSum += diff.SignedDifference
 			out.DiffCount++
@@ -291,6 +294,9 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		for _, id := range evIDs {
 			ev := snap.Events[id]
 			if ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != targetEntityID {
+				continue
+			}
+			if IsCaptureCompressionEvent(ev) {
 				continue
 			}
 			st, settled := snap.Settlements[id]

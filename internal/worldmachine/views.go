@@ -21,9 +21,8 @@ type OutcomeView struct {
 // OutcomeEventView computes the span, mentioned entities, and mean vector of an
 // outcome event purely from snap.Backings and snap.Sources (Law L1).
 func OutcomeEventView(snap *Snapshot, eventID string) OutcomeView {
-	out := OutcomeView{EventID: eventID}
 	if snap == nil {
-		return out
+		return OutcomeView{EventID: eventID}
 	}
 	var srcIDs []string
 	for srcID, b := range snap.Backings {
@@ -31,6 +30,38 @@ func OutcomeEventView(snap *Snapshot, eventID string) OutcomeView {
 			srcIDs = append(srcIDs, srcID)
 		}
 	}
+	return outcomeEventViewFromSourceIDs(snap, eventID, srcIDs)
+}
+
+func buildBackingsByEvent(snap *Snapshot) map[string][]string {
+	if snap == nil || len(snap.Backings) == 0 {
+		return nil
+	}
+	byEvent := make(map[string][]string)
+	for srcID, b := range snap.Backings {
+		byEvent[b.EventID] = append(byEvent[b.EventID], srcID)
+	}
+	return byEvent
+}
+
+func outcomeEventViewIndexed(snap *Snapshot, eventID string, backingsByEvent map[string][]string) OutcomeView {
+	if snap == nil {
+		return OutcomeView{EventID: eventID}
+	}
+	if backingsByEvent == nil {
+		return OutcomeEventView(snap, eventID)
+	}
+	rawIDs := backingsByEvent[eventID]
+	if len(rawIDs) == 0 {
+		return OutcomeView{EventID: eventID}
+	}
+	srcIDs := make([]string, len(rawIDs))
+	copy(srcIDs, rawIDs)
+	return outcomeEventViewFromSourceIDs(snap, eventID, srcIDs)
+}
+
+func outcomeEventViewFromSourceIDs(snap *Snapshot, eventID string, srcIDs []string) OutcomeView {
+	out := OutcomeView{EventID: eventID}
 	sort.Strings(srcIDs)
 	out.SourceIDs = srcIDs
 
@@ -198,6 +229,93 @@ func intersection(a, b []string) []string {
 	return out
 }
 
+type attachedSource struct {
+	src     Source
+	eventID string
+}
+
+func buildSourcesByEntity(snap *Snapshot) map[string][]attachedSource {
+	if snap == nil || len(snap.Backings) == 0 {
+		return nil
+	}
+	byEnt := make(map[string][]attachedSource)
+	for srcID, b := range snap.Backings {
+		src, ok := snap.Sources[srcID]
+		if !ok || len(src.Mentions) == 0 {
+			continue
+		}
+		item := attachedSource{src: src, eventID: b.EventID}
+		for _, ent := range src.Mentions {
+			byEnt[ent] = append(byEnt[ent], item)
+		}
+	}
+	return byEnt
+}
+
+func checkForecastIndexed(snap *Snapshot, fc Event, sourcesByEntity map[string][]attachedSource) ForecastCheck {
+	forecastID := fc.Envelope.ID
+	chk := ForecastCheck{ForecastID: forecastID}
+	if supBy := supersederOf(snap, forecastID); supBy != "" {
+		chk.Superseded = true
+		chk.SupersededBy = supBy
+	}
+
+	var witnessSource Source
+	var witnessEventID string
+	found := false
+	for _, ent := range fc.Envelope.JoinedEntities {
+		for _, cand := range sourcesByEntity[ent] {
+			if !sourceMatchesForecast(fc, cand.src) {
+				continue
+			}
+			if !found || cand.src.ArrivedAt.Before(witnessSource.ArrivedAt) ||
+				(cand.src.ArrivedAt.Equal(witnessSource.ArrivedAt) && cand.src.ID < witnessSource.ID) {
+				found = true
+				witnessSource = cand.src
+				witnessEventID = cand.eventID
+			}
+		}
+	}
+	if found {
+		chk.LiveMet = true
+		chk.WitnessSourceID = witnessSource.ID
+		chk.WitnessEventID = witnessEventID
+	}
+
+	if st, settled := snap.Settlements[forecastID]; settled {
+		stCopy := st
+		chk.Settled = true
+		chk.Settlement = &stCopy
+		chk.EffectiveMet = st.Verdict == VerdictMet
+	} else {
+		chk.EffectiveMet = chk.LiveMet
+	}
+	return chk
+}
+
+func intersectionWithSet(set map[string]struct{}, b []string) []string {
+	if len(set) == 0 || len(b) == 0 {
+		return nil
+	}
+	var out []string
+	var seen map[string]struct{}
+	for _, y := range b {
+		if _, ok := set[y]; ok {
+			if seen == nil {
+				seen = make(map[string]struct{}, 4)
+			}
+			if _, dup := seen[y]; !dup {
+				seen[y] = struct{}{}
+				out = append(out, y)
+			}
+		}
+	}
+	if len(out) > 1 {
+		sort.Strings(out)
+	}
+	return out
+}
+
 // CheckForecast evaluates forecastID purely from snap (Law L1, L3, L4, L5).
 // LiveMet reflects the strict per-source L4 witness across all currently
 // attached sources (matching SWitness in FourStroke.tla). EffectiveMet locks to
@@ -289,6 +407,9 @@ func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatc
 		if ev.Envelope.Stroke != StrokeForecast {
 			continue
 		}
+		if IsCaptureCompressionEvent(ev) {
+			continue
+		}
 		if _, settled := snap.Settlements[ev.Envelope.ID]; settled {
 			continue
 		}
@@ -314,9 +435,13 @@ func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatc
 	return out
 }
 
-// effectiveEntitiesAndSpan returns an event's entities, span, and vector
+// effectiveEventGeometry returns an event's entities, span, and vector
 // combining Envelope fields with OutcomeEventView for source-backed events.
 func effectiveEventGeometry(snap *Snapshot, ev Event) (entities []string, span TimeSpan, vec []float64) {
+	return effectiveEventGeometryIndexed(snap, ev, nil)
+}
+
+func effectiveEventGeometryIndexed(snap *Snapshot, ev Event, backingsByEvent map[string][]string) (entities []string, span TimeSpan, vec []float64) {
 	entSet := make(map[string]struct{}, len(ev.Envelope.JoinedEntities))
 	for _, e := range ev.Envelope.JoinedEntities {
 		entSet[e] = struct{}{}
@@ -324,7 +449,7 @@ func effectiveEventGeometry(snap *Snapshot, ev Event) (entities []string, span T
 	span = ev.Envelope.Span
 	vec = ev.Envelope.Vector
 	if ev.Envelope.BackingKind == BackingSources {
-		ov := OutcomeEventView(snap, ev.Envelope.ID)
+		ov := outcomeEventViewIndexed(snap, ev.Envelope.ID, backingsByEvent)
 		for _, e := range ov.Entities {
 			entSet[e] = struct{}{}
 		}
@@ -403,7 +528,8 @@ func CoOccurrences(snap *Snapshot, eventID string) []CoOccurrence {
 	if !ok {
 		return nil
 	}
-	baseEnts, baseSpan, _ := effectiveEventGeometry(snap, base)
+	backingsByEvent := buildBackingsByEvent(snap)
+	baseEnts, baseSpan, _ := effectiveEventGeometryIndexed(snap, base, backingsByEvent)
 	if len(baseEnts) == 0 {
 		return nil
 	}
@@ -412,7 +538,7 @@ func CoOccurrences(snap *Snapshot, eventID string) []CoOccurrence {
 		if id == eventID {
 			continue
 		}
-		ents, span, _ := effectiveEventGeometry(snap, ev)
+		ents, span, _ := effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
 		shared := intersection(baseEnts, ents)
 		if len(shared) == 0 || !spansOverlap(baseSpan, span) {
 			continue
@@ -468,9 +594,10 @@ func VirtualVectorEdges(snap *Snapshot, queryVector []float64, minSimilarity flo
 	if snap == nil || len(queryVector) == 0 {
 		return nil
 	}
+	backingsByEvent := buildBackingsByEvent(snap)
 	var out []VirtualEdge
 	for id, ev := range snap.Events {
-		_, _, vec := effectiveEventGeometry(snap, ev)
+		_, _, vec := effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
 		if len(vec) != len(queryVector) {
 			continue
 		}
@@ -526,23 +653,41 @@ type NeighborhoodItem struct {
 // Neighborhood returns ranked events sharing entities, topic tags, or virtual
 // vector similarity with query (R51, R65, R69).
 func Neighborhood(snap *Snapshot, query NeighborhoodQuery) []NeighborhoodItem {
+	return neighborhoodFiltered(snap, query, nil, nil)
+}
+
+func neighborhoodFiltered(snap *Snapshot, query NeighborhoodQuery, filter func(Event) bool, backingsByEvent map[string][]string) []NeighborhoodItem {
 	if snap == nil {
 		return nil
 	}
+	if backingsByEvent == nil {
+		backingsByEvent = buildBackingsByEvent(snap)
+	}
 	qEnts := normalizeIDs(query.Entities)
 	qTags := normalizeIDs(query.TopicTags)
+	qEntSet := make(map[string]struct{}, len(qEnts))
+	for _, e := range qEnts {
+		qEntSet[e] = struct{}{}
+	}
+	qTagSet := make(map[string]struct{}, len(qTags))
+	for _, t := range qTags {
+		qTagSet[t] = struct{}{}
+	}
 	var out []NeighborhoodItem
 
 	for id, ev := range snap.Events {
 		if id == query.ExcludeEventID {
 			continue
 		}
-		ents, span, vec := effectiveEventGeometry(snap, ev)
+		if filter != nil && !filter(ev) {
+			continue
+		}
+		ents, span, vec := effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
 		if query.Window != nil && !spansOverlap(*query.Window, span) {
 			continue
 		}
-		sharedEnts := intersection(qEnts, ents)
-		sharedTags := intersection(qTags, ev.Envelope.TopicTags)
+		sharedEnts := intersectionWithSet(qEntSet, ents)
+		sharedTags := intersectionWithSet(qTagSet, ev.Envelope.TopicTags)
 		var sim float64
 		if len(query.Vector) > 0 && len(vec) == len(query.Vector) {
 			sim = CosineSimilarity(query.Vector, vec)
@@ -555,19 +700,13 @@ func Neighborhood(snap *Snapshot, query NeighborhoodQuery) []NeighborhoodItem {
 		if sim > 0 {
 			rank += sim
 		}
-		item := NeighborhoodItem{
+		out = append(out, NeighborhoodItem{
 			Event:            ev,
 			SharedEntities:   sharedEnts,
 			SharedTopics:     sharedTags,
 			VectorSimilarity: sim,
 			RankScore:        rank,
-		}
-		if ev.Envelope.Stroke == StrokeForecast || ev.Envelope.Stroke == StrokeLesson {
-			if chk, err := CheckForecast(snap, id); err == nil {
-				item.Check = &chk
-			}
-		}
-		out = append(out, item)
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].RankScore != out[j].RankScore {
@@ -577,6 +716,19 @@ func Neighborhood(snap *Snapshot, query NeighborhoodQuery) []NeighborhoodItem {
 	})
 	if query.Limit > 0 && len(out) > query.Limit {
 		out = out[:query.Limit]
+	}
+	var sourcesByEntity map[string][]attachedSource
+	builtSources := false
+	for i := range out {
+		ev := out[i].Event
+		if ev.Envelope.Stroke == StrokeForecast || ev.Envelope.Stroke == StrokeLesson {
+			if !builtSources {
+				sourcesByEntity = buildSourcesByEntity(snap)
+				builtSources = true
+			}
+			chk := checkForecastIndexed(snap, ev, sourcesByEntity)
+			out[i].Check = &chk
+		}
 	}
 	return out
 }

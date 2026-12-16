@@ -158,6 +158,7 @@ func (rt *Runtime) flushRunLabels(ctx context.Context, ownerID, computerID, runI
 func (rt *Runtime) dropRunLabels(runID string) {
 	if rt != nil {
 		rt.runLabels.Delete(strings.TrimSpace(runID))
+		rt.dropWMCaptureReadState(runID)
 	}
 }
 

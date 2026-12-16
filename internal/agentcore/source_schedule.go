@@ -281,6 +281,9 @@ func (rt *Runtime) HandleSourcePollDue(ctx context.Context, ownerID, computerID,
 		// world events off this path (event_layer.go). It never gates the
 		// arrival.
 		rt.enqueueEventResolution(ctx, ownerID, computerID, sched.SourceID, report.Captured)
+		// WM4: populate the computer's world-machine capture local-region
+		// collision graph idempotently; errors are logged and never block arrival.
+		rt.ingestCapturesWorldMachine(ctx, ownerID, computerID, sched.SourceID, report.Captured)
 		// The poll's new captures reach management as one record (Cut 2
 		// 2b), after any the source still has pending, at most the poll's
 		// limit. Captures a failed append could not announce stay pending

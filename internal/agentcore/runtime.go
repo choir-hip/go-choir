@@ -139,6 +139,12 @@ type Runtime struct {
 	// (run id -> *runLabelAccumulator, run_labels.go): the union of the
 	// labels of everything the run read, host-side, never in the cell.
 	runLabels sync.Map
+	// wmCaptureReads holds each running run's compressed-vs-raw capture read
+	// tracker for WM4 Texture capture-compression scoring (wm_capture.go).
+	wmCaptureReads sync.Map
+	// wmCaptureWork is the bounded in-memory background worker for WM4 capture
+	// ingestion and raw-text compression scoring (wm_capture.go; Law L6).
+	wmCaptureWork wmCaptureWorker
 	// runSearch holds each running run's search counts until its summary
 	// line is logged (search_run_summary.go).
 	runSearch sync.Map
@@ -1451,6 +1457,7 @@ func (rt *Runtime) Stop() {
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
 	rt.stopIntakeLabels()
+	rt.stopWMCaptureWorker()
 	rt.bgStopOnce.Do(func() { close(rt.backgroundStop()) })
 	// The sub-call settler ends before the store can: its context is
 	// cancelled and Stop waits for it, bounded.

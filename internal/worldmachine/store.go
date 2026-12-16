@@ -1392,6 +1392,9 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 		if fc.Envelope.Stroke != StrokeForecast && fc.Envelope.Stroke != StrokeLesson {
 			return HorizonSettlement{}, fmt.Errorf("%w: event %s is not a forecast or lesson", ErrInvalidInput, forecastEventID)
 		}
+		if IsCaptureCompressionEvent(fc) {
+			return HorizonSettlement{}, fmt.Errorf("%w: capture compression event %s is scored via %s, not horizon settlement", ErrInvalidInput, forecastEventID, ScoreTextureVsCapture)
+		}
 		horizon := fc.EffectiveHorizon()
 		if horizon.IsZero() {
 			return HorizonSettlement{}, fmt.Errorf("%w: forecast %s has no horizon", ErrInvalidInput, forecastEventID)

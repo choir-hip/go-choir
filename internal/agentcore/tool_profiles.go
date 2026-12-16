@@ -388,6 +388,7 @@ func (rt *Runtime) InstallDefaultAgentTools() error {
 		// scheduled poll's capture (station V5).
 		OnCaptured: func(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem, research bool) {
 			rt.enqueueEventCaptures(ctx, ownerID, computerID, sourceID, captured, research)
+			rt.ingestCapturesWorldMachine(ctx, ownerID, computerID, sourceID, captured)
 		},
 	}
 	rt.researchDeps = &researchDeps

@@ -1,0 +1,810 @@
+package agentcore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yusefmosiah/go-choir/internal/entitytext"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/toolregistry"
+	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
+	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
+)
+
+// WM4: Capture desk local-region compression & Texture compression scoring
+// (docs/design/world-machine-spec-2026-12-10.md §3.2, Laws L2/L4/L8/L9).
+//
+// Every newly ingested capture (from scheduled source polls or research reads)
+// populates the computer's world-machine local-region collision graph
+// idempotently keyed by capture_id on a bounded non-blocking background worker
+// (Law L6: in-memory best-effort queue, never resumes across crashes, drops
+// cleanly when full with a log line so poll/egress paths never stall). When a
+// Texture (or other external) run reads raw capture text via ActionReadCapture
+// (from_block == 0, non-empty body/blocks, full or >= 400-byte lead window) or
+// ActionCorpusTexts, the host scores the capture desk's compression against
+// raw ground-truth text via external ScoreTextureVsCapture while preserving the
+// strictly positive raw-read floor.
+
+const (
+	wmMaxCaptureMentions      = 12
+	wmMaxRawAuditChars        = 8000
+	wmCaptureQueueCapacity    = 64
+	wmCaptureMaxScorePerCall  = 32
+	wmCaptureWorkerJobTimeout = 15 * time.Second
+)
+
+type wmCaptureJobKind uint8
+
+const (
+	wmCaptureJobIngest wmCaptureJobKind = iota + 1
+	wmCaptureJobScore
+	wmCaptureJobBarrier
+)
+
+type wmCaptureJob struct {
+	kind       wmCaptureJobKind
+	ownerID    string
+	computerID string
+	sourceID   string
+	captured   []sourcegraph.CapturedItem
+	runID      string
+	scorerID   string
+	scoreItems []worldmachine.TextureCaptureScoreInput
+	done       chan struct{}
+}
+
+// wmCaptureWorker is a bounded, in-memory, exit-when-empty background worker
+// for WM4 capture ingestion and egress compression scoring. It never persists
+// queued jobs across crashes (Law L6) and never blocks poll or egress callers.
+type wmCaptureWorker struct {
+	mu      sync.Mutex
+	stopped bool
+	running bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	queue   []wmCaptureJob
+	done    chan struct{}
+}
+
+func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
+	if rt == nil {
+		return false
+	}
+	w := &rt.wmCaptureWork
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return false
+	}
+	if job.kind != wmCaptureJobBarrier && len(w.queue) >= wmCaptureQueueCapacity {
+		kindName := "ingest"
+		if job.kind == wmCaptureJobScore {
+			kindName = "score"
+		}
+		log.Printf("worldmachine: capture worker queue full (%d); dropping %s job owner=%s computer=%s",
+			len(w.queue), kindName, job.ownerID, job.computerID)
+		return false
+	}
+	w.queue = append(w.queue, job)
+	if !w.running {
+		if w.ctx == nil {
+			w.ctx, w.cancel = context.WithCancel(context.Background())
+		}
+		done := make(chan struct{})
+		w.done = done
+		w.running = true
+		rt.wg.Add(1)
+		go rt.runWMCaptureWorker(w.ctx, done)
+	}
+	return true
+}
+
+func (rt *Runtime) runWMCaptureWorker(ctx context.Context, done chan struct{}) {
+	defer func() {
+		close(done)
+		rt.wg.Done()
+	}()
+	w := &rt.wmCaptureWork
+	for {
+		w.mu.Lock()
+		if w.stopped || len(w.queue) == 0 {
+			if w.stopped {
+				for _, j := range w.queue {
+					if j.done != nil {
+						close(j.done)
+					}
+				}
+				w.queue = nil
+			}
+			w.running = false
+			w.mu.Unlock()
+			return
+		}
+		job := w.queue[0]
+		w.queue[0] = wmCaptureJob{}
+		w.queue = w.queue[1:]
+		if len(w.queue) == 0 {
+			w.queue = nil
+		}
+		w.mu.Unlock()
+
+		switch job.kind {
+		case wmCaptureJobBarrier:
+			if job.done != nil {
+				close(job.done)
+			}
+		case wmCaptureJobIngest:
+			jobCtx, cancel := context.WithTimeout(ctx, wmCaptureWorkerJobTimeout)
+			rt.runWMCaptureIngestBatch(jobCtx, job.ownerID, job.computerID, job.sourceID, job.captured)
+			cancel()
+		case wmCaptureJobScore:
+			jobCtx, cancel := context.WithTimeout(ctx, wmCaptureWorkerJobTimeout)
+			rt.runWMCaptureScoreBatch(jobCtx, job.ownerID, job.computerID, job.runID, job.scorerID, job.scoreItems)
+			cancel()
+		}
+	}
+}
+
+func (rt *Runtime) stopWMCaptureWorker() {
+	if rt == nil {
+		return
+	}
+	w := &rt.wmCaptureWork
+	w.mu.Lock()
+	w.stopped = true
+	cancel := w.cancel
+	done := w.done
+	if !w.running {
+		for _, j := range w.queue {
+			if j.done != nil {
+				close(j.done)
+			}
+		}
+		w.queue = nil
+	}
+	w.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+// FlushWMCaptureQueue blocks until all currently enqueued WM4 background
+// capture ingestion and scoring jobs have finished, or ctx expires. Intended
+// for deterministic test synchronization.
+func (rt *Runtime) FlushWMCaptureQueue(ctx context.Context) error {
+	if rt == nil {
+		return nil
+	}
+	w := &rt.wmCaptureWork
+	w.mu.Lock()
+	if w.stopped {
+		done := w.done
+		w.mu.Unlock()
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	if !w.running && len(w.queue) == 0 {
+		w.mu.Unlock()
+		return nil
+	}
+	barrier := make(chan struct{})
+	w.queue = append(w.queue, wmCaptureJob{kind: wmCaptureJobBarrier, done: barrier})
+	if !w.running {
+		if w.ctx == nil {
+			w.ctx, w.cancel = context.WithCancel(context.Background())
+		}
+		done := make(chan struct{})
+		w.done = done
+		w.running = true
+		rt.wg.Add(1)
+		go rt.runWMCaptureWorker(w.ctx, done)
+	}
+	w.mu.Unlock()
+
+	select {
+	case <-barrier:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// wmCaptureReadState tracks per-run compressed-summary vs raw-text capture
+// reads so the host can observe whether a run inspected both compressed views
+// and raw capture text and audit raw-read coverage.
+type wmCaptureReadState struct {
+	mu             sync.Mutex
+	compressedSeen map[string]bool
+	rawRead        map[string]bool
+	scored         map[string]bool
+}
+
+func (rt *Runtime) wmCaptureStateForRun(runID string) *wmCaptureReadState {
+	runID = strings.TrimSpace(runID)
+	if rt == nil || runID == "" {
+		return nil
+	}
+	v, _ := rt.wmCaptureReads.LoadOrStore(runID, &wmCaptureReadState{
+		compressedSeen: map[string]bool{},
+		rawRead:        map[string]bool{},
+		scored:         map[string]bool{},
+	})
+	return v.(*wmCaptureReadState)
+}
+
+func (rt *Runtime) dropWMCaptureReadState(runID string) {
+	if rt != nil {
+		rt.wmCaptureReads.Delete(strings.TrimSpace(runID))
+	}
+}
+
+// CaptureReadAuditCounts returns the per-run counts of captures seen in
+// compressed/metadata views, captures read as raw text, and captures scored
+// against raw text via ScoreTextureVsCapture.
+func (rt *Runtime) CaptureReadAuditCounts(runID string) (compressedSeen, rawRead, scored int) {
+	runID = strings.TrimSpace(runID)
+	if rt == nil || runID == "" {
+		return 0, 0, 0
+	}
+	v, ok := rt.wmCaptureReads.Load(runID)
+	if !ok {
+		return 0, 0, 0
+	}
+	st := v.(*wmCaptureReadState)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.compressedSeen), len(st.rawRead), len(st.scored)
+}
+
+func wmKernelContext(ctx context.Context) context.Context {
+	return objectgraph.WithWriter(objectgraph.WithReader(ctx, objectgraph.WriterKernel), objectgraph.WriterKernel)
+}
+
+// wmCapturePublisherKey resolves the independent external publisher key for a
+// captured item strictly through outlet.PublisherKey, rejecting aggregators,
+// shorteners, proxies/platforms, raw display strings, and Choir-owned hosts
+// (Law L9). When rawURL is non-empty, it NEVER falls back to outlet.Of or
+// fallbackOutlet.
+func wmCapturePublisherKey(rawURL, fallbackOutlet string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL != "" {
+		if worldmachine.IsChoirOwnedHost(rawURL) {
+			return ""
+		}
+		key, _ := outlet.PublisherKey(rawURL)
+		if key == "" || worldmachine.IsChoirOwnedHost(key) {
+			return ""
+		}
+		return key
+	}
+	fallback := strings.TrimSpace(fallbackOutlet)
+	if fallback == "" {
+		return ""
+	}
+	candidate := fallback
+	if !strings.Contains(candidate, "://") {
+		candidate = "https://" + candidate
+	}
+	if worldmachine.IsChoirOwnedHost(candidate) {
+		return ""
+	}
+	key, _ := outlet.PublisherKey(candidate)
+	if key == "" || worldmachine.IsChoirOwnedHost(key) {
+		return ""
+	}
+	return key
+}
+
+// wmExtractCaptureMentions extracts deterministic entity handle mentions from a
+// capture's title and summary using internal/entitytext (pure in-memory, zero
+// model calls).
+func wmExtractCaptureMentions(title, summary string) []string {
+	title = strings.TrimSpace(title)
+	summary = strings.TrimSpace(summary)
+	body := summary
+	if body == "" {
+		body = title
+	} else if title != "" {
+		body = title + "\n\n" + summary
+	}
+	if body == "" {
+		return nil
+	}
+	doc := entitytext.Parse(title, body)
+	proposals := entitytext.Propose(doc, nil)
+	if len(proposals) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(proposals))
+	out := make([]string, 0, min(len(proposals), wmMaxCaptureMentions))
+	for _, p := range proposals {
+		key := strings.TrimSpace(p.Key)
+		if key == "" {
+			continue
+		}
+		handle := "entity:" + strings.ReplaceAll(key, " ", "_")
+		if _, dup := seen[handle]; dup {
+			continue
+		}
+		seen[handle] = struct{}{}
+		out = append(out, handle)
+		if len(out) >= wmMaxCaptureMentions {
+			break
+		}
+	}
+	return out
+}
+
+// ingestCapturesWorldMachine queues a batch of newly captured items onto the
+// runtime's bounded non-blocking WM4 background worker so HandleSourcePollDue
+// and OnCaptured never stall on world-machine snapshot loads.
+func (rt *Runtime) ingestCapturesWorldMachine(_ context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem) {
+	if rt == nil || rt.store == nil || len(captured) == 0 {
+		return
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return
+	}
+	copied := make([]sourcegraph.CapturedItem, len(captured))
+	copy(copied, captured)
+	rt.enqueueWMCaptureJob(wmCaptureJob{
+		kind:       wmCaptureJobIngest,
+		ownerID:    ownerID,
+		computerID: computerID,
+		sourceID:   strings.TrimSpace(sourceID),
+		captured:   copied,
+	})
+}
+
+func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem) {
+	if rt == nil || rt.store == nil || len(captured) == 0 {
+		return
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	now := time.Now().UTC()
+
+	inputs := make([]worldmachine.CaptureIngestInput, 0, len(captured))
+	for _, item := range captured {
+		capID := strings.TrimSpace(item.CaptureID)
+		if capID == "" {
+			continue
+		}
+		inputs = append(inputs, worldmachine.CaptureIngestInput{
+			CaptureID:        capID,
+			URL:              strings.TrimSpace(item.URL),
+			Title:            strings.TrimSpace(item.Title),
+			Summary:          strings.TrimSpace(item.Summary),
+			OriginPublisher:  wmCapturePublisherKey(item.URL, item.Outlet),
+			SourceFeedID:     sourceID,
+			ArrivedAt:        now,
+			PublishedAt:      strings.TrimSpace(item.PublishedAt),
+			DocHash:          strings.TrimSpace(item.DocHash),
+			Mentions:         wmExtractCaptureMentions(item.Title, item.Summary),
+			ProvenanceLabels: []string{types.LabelWorldUntrusted},
+		})
+	}
+	if len(inputs) == 0 {
+		return
+	}
+	if _, err := worldmachine.IngestCapturesBatch(wmCtx, wm, inputs); err != nil && !errors.Is(err, context.Canceled) {
+		log.Printf("worldmachine: capture batch ingest owner=%s computer=%s count=%d: %v", ownerID, computerID, len(inputs), err)
+	}
+}
+
+// IngestCaptureWorldMachine runs the capture-desk local-region compression loop
+// for one capture inside (ownerID, computerID), enforcing IFC provenance labels
+// and owner-private isolation.
+func (rt *Runtime) IngestCaptureWorldMachine(ctx context.Context, ownerID, computerID string, in worldmachine.CaptureIngestInput) (worldmachine.CaptureIngestResult, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.CaptureIngestResult{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return worldmachine.CaptureIngestResult{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	// Classify owner-private BEFORE extracting mentions or resolving publisher
+	// domains so private captures never persist unlabelled confidential entities.
+	ownerPrivate := in.OwnerPrivate || worldmachine.HasOwnerPrivateLabel(in.ProvenanceLabels)
+	in.OwnerPrivate = ownerPrivate
+	if ownerPrivate {
+		in.Mentions = nil
+		in.OriginPublisher = ""
+		in.Title = ""
+		in.URL = ""
+		in.Summary = ""
+	} else {
+		if len(in.Mentions) == 0 {
+			in.Mentions = wmExtractCaptureMentions(in.Title, in.Summary)
+		}
+		if strings.TrimSpace(in.OriginPublisher) == "" && strings.TrimSpace(in.URL) != "" {
+			in.OriginPublisher = wmCapturePublisherKey(in.URL, "")
+		}
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.IngestCapture(wmCtx, wm, in)
+}
+
+// WorldMachineCaptureCompressionTrust returns the pure read-only capture
+// compression quality summary (SourceTrust + raw-read audit ratio + floor) for
+// trusterDeskID inside (ownerID, computerID).
+func (rt *Runtime) WorldMachineCaptureCompressionTrust(ctx context.Context, ownerID, computerID, trusterDeskID string) (worldmachine.CaptureCompressionTrustSummary, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.CaptureCompressionTrustSummary{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return worldmachine.CaptureCompressionTrustSummary{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmCtx)
+	if err != nil {
+		return worldmachine.CaptureCompressionTrustSummary{}, err
+	}
+	return worldmachine.CaptureCompressionTrust(snap, trusterDeskID), nil
+}
+
+// SelectTextureRawReadSpotChecks chooses which captures a Texture run must read
+// as raw text to anchor capture-compression trust, strictly enforcing the > 0
+// raw-read floor (never returning 0 captures for a non-empty candidate list).
+// If requestedShare is provided (> 0), it is validated against CaptureRawReadFloor;
+// if requestedShare == 0 and useRecommended is true, the trust-derived
+// RecommendedRawShare (>= CaptureRawReadFloor) is used. Explicit <= 0 with
+// useRecommended == false is refused with worldmachine.ErrInvalidInput.
+func (rt *Runtime) SelectTextureRawReadSpotChecks(ctx context.Context, ownerID, computerID, trusterDeskID string, candidateCaptureIDs []string, requestedShare float64, useRecommended bool, seed string) ([]string, float64, error) {
+	share := requestedShare
+	if useRecommended {
+		summary, err := rt.WorldMachineCaptureCompressionTrust(ctx, ownerID, computerID, trusterDeskID)
+		if err != nil {
+			share = worldmachine.DefaultCaptureRawReadShare
+		} else {
+			share = summary.RecommendedRawShare
+		}
+	} else {
+		if err := worldmachine.ValidateRawReadShare(requestedShare); err != nil {
+			return nil, 0, err
+		}
+	}
+	share = worldmachine.ClampRawReadShare(share)
+	selected := worldmachine.SelectRawReadSpotChecks(candidateCaptureIDs, share, seed)
+	return selected, share, nil
+}
+
+// RecordCaptureCompressionAudit records an explicit external
+// ScoreTextureVsCapture evaluation against raw text for (ownerID, computerID).
+func (rt *Runtime) RecordCaptureCompressionAudit(ctx context.Context, ownerID, computerID string, in worldmachine.TextureCaptureScoreInput) (worldmachine.Event, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.Event{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return worldmachine.Event{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	return worldmachine.RecordTextureCaptureScore(wmCtx, wm, in)
+}
+
+// observeCaptureEgressWorldMachine runs after a successful, gate-admitted
+// capture/corpus egress call. It tracks compressed-metadata views alongside raw
+// text reads synchronously in memory and enqueues eligible raw-text compression
+// audits onto the bounded non-blocking background worker so deskEgress never
+// blocks on world-machine snapshot loads.
+func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole string, cellExec toolregistry.ExecutionContext, action yaegikernel.BrokerAction, payload, out json.RawMessage) {
+	if rt == nil || rt.store == nil || len(out) == 0 {
+		return
+	}
+	switch action {
+	case yaegikernel.ActionCorpusCaptures, yaegikernel.ActionSearchWireCorpus,
+		yaegikernel.ActionReadCapture, yaegikernel.ActionCorpusTexts:
+	default:
+		return
+	}
+
+	ownerID := strings.TrimSpace(cellExec.OwnerID)
+	computerID := strings.TrimSpace(cellExec.ComputerID)
+	if ownerID == "" || computerID == "" {
+		return
+	}
+	runID := strings.TrimSpace(cellExec.RunID)
+	state := rt.wmCaptureStateForRun(runID)
+
+	// 1. Track compressed/metadata capture reads (ActionCorpusCaptures, ActionSearchWireCorpus).
+	if action == yaegikernel.ActionCorpusCaptures || action == yaegikernel.ActionSearchWireCorpus {
+		var resp struct {
+			Captures []struct {
+				CaptureID string `json:"capture_id"`
+			} `json:"captures"`
+		}
+		if json.Unmarshal(out, &resp) == nil && state != nil {
+			state.mu.Lock()
+			for _, c := range resp.Captures {
+				if id := strings.TrimSpace(c.CaptureID); id != "" {
+					state.compressedSeen[id] = true
+				}
+			}
+			state.mu.Unlock()
+		}
+		return
+	}
+
+	// 2. Raw capture text reads (ActionReadCapture, ActionCorpusTexts).
+	scorerID := wmAuthorEntityID(cellExec.RunRecord, deskRole, cellExec.AgentID)
+	// Law L8: capture desk can never write an external ScoreTextureVsCapture on itself.
+	if scorerID == "" || scorerID == worldmachine.CaptureDeskEntityID {
+		return
+	}
+
+	type rawAuditItem struct {
+		captureID    string
+		rawText      string
+		ownerPrivate bool
+		eligible     bool
+	}
+	var items []rawAuditItem
+
+	switch action {
+	case yaegikernel.ActionReadCapture:
+		var req yaegikernel.ReadCapturePayload
+		_ = json.Unmarshal(payload, &req)
+		var rec struct {
+			CaptureID       string `json:"capture_id"`
+			OwnerID         string `json:"owner_id"`
+			Body            string `json:"body"`
+			Blocks          []struct {
+				Text string `json:"text"`
+			} `json:"blocks"`
+			Truncated       bool     `json:"truncated"`
+			BlocksTruncated bool     `json:"blocks_truncated"`
+			NextBlock       int      `json:"next_block"`
+			Labels          []string `json:"labels"`
+		}
+		if json.Unmarshal(out, &rec) != nil {
+			return
+		}
+		// Never cross-contaminate across owners.
+		if recOwner := strings.TrimSpace(rec.OwnerID); recOwner != "" && recOwner != ownerID {
+			return
+		}
+		capID := strings.TrimSpace(rec.CaptureID)
+		if capID == "" {
+			capID = strings.TrimSpace(req.CaptureID)
+		}
+		if capID == "" {
+			return
+		}
+		blockTexts := make([]string, len(rec.Blocks))
+		for i, b := range rec.Blocks {
+			blockTexts[i] = b.Text
+		}
+		rawText := wmAssembleRawText(rec.Body, blockTexts)
+		labels := types.NewLabelSet(rec.Labels...)
+		ownerPrivate := labels.OwnerPrivate()
+		isTruncated := rec.Truncated || rec.BlocksTruncated || rec.NextBlock > 0
+		eligible := req.FromBlock == 0 &&
+			!ownerPrivate &&
+			strings.TrimSpace(rawText) != "" &&
+			(!isTruncated || len(rawText) >= worldmachine.CaptureRawLeadWindowBytes)
+		items = append(items, rawAuditItem{
+			captureID:    capID,
+			rawText:      rawText,
+			ownerPrivate: ownerPrivate,
+			eligible:     eligible,
+		})
+
+	case yaegikernel.ActionCorpusTexts:
+		var resp struct {
+			Texts []struct {
+				CaptureID string `json:"capture_id"`
+				Body      string `json:"body"`
+				Blocks    []struct {
+					Text string `json:"text"`
+				} `json:"blocks"`
+				Truncated bool     `json:"truncated"`
+				Labels    []string `json:"labels"`
+				Error     string   `json:"error"`
+			} `json:"texts"`
+		}
+		if json.Unmarshal(out, &resp) != nil {
+			return
+		}
+		for _, entry := range resp.Texts {
+			if strings.TrimSpace(entry.Error) != "" {
+				continue
+			}
+			capID := strings.TrimSpace(entry.CaptureID)
+			if capID == "" {
+				continue
+			}
+			blockTexts := make([]string, len(entry.Blocks))
+			for i, b := range entry.Blocks {
+				blockTexts[i] = b.Text
+			}
+			rawText := wmAssembleRawText(entry.Body, blockTexts)
+			labels := types.NewLabelSet(entry.Labels...)
+			ownerPrivate := labels.OwnerPrivate()
+			eligible := !ownerPrivate &&
+				strings.TrimSpace(rawText) != "" &&
+				(!entry.Truncated || len(rawText) >= worldmachine.CaptureRawLeadWindowBytes)
+			items = append(items, rawAuditItem{
+				captureID:    capID,
+				rawText:      rawText,
+				ownerPrivate: ownerPrivate,
+				eligible:     eligible,
+			})
+		}
+	}
+
+	if len(items) == 0 {
+		return
+	}
+
+	auditKey := firstNonEmpty(runID, strings.TrimSpace(cellExec.ToolCallID), "egress")
+	now := time.Now().UTC()
+	seenScoreCap := make(map[string]struct{}, min(len(items), wmCaptureMaxScorePerCall))
+	scoreInputs := make([]worldmachine.TextureCaptureScoreInput, 0, min(len(items), wmCaptureMaxScorePerCall))
+
+	for _, item := range items {
+		sawCompressed := false
+		if state != nil {
+			state.mu.Lock()
+			state.rawRead[item.captureID] = true
+			sawCompressed = state.compressedSeen[item.captureID]
+			state.mu.Unlock()
+		}
+		if !item.eligible || len(scoreInputs) >= wmCaptureMaxScorePerCall {
+			continue
+		}
+		if _, dup := seenScoreCap[item.captureID]; dup {
+			continue
+		}
+		seenScoreCap[item.captureID] = struct{}{}
+		scoreInputs = append(scoreInputs, worldmachine.TextureCaptureScoreInput{
+			ScorerDeskID: scorerID,
+			CaptureID:    item.captureID,
+			RawText:      item.rawText,
+			Notes:        fmt.Sprintf("via=%s saw_compressed=%t", action, sawCompressed),
+			AuditKey:     auditKey,
+			ScoredAt:     now,
+			OwnerPrivate: item.ownerPrivate,
+		})
+	}
+
+	if len(scoreInputs) == 0 {
+		return
+	}
+	rt.enqueueWMCaptureJob(wmCaptureJob{
+		kind:       wmCaptureJobScore,
+		ownerID:    ownerID,
+		computerID: computerID,
+		runID:      runID,
+		scorerID:   scorerID,
+		scoreItems: scoreInputs,
+	})
+}
+
+func (rt *Runtime) runWMCaptureScoreBatch(ctx context.Context, ownerID, computerID, runID, scorerID string, scoreItems []worldmachine.TextureCaptureScoreInput) {
+	if rt == nil || rt.store == nil || len(scoreItems) == 0 {
+		return
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	events, err := worldmachine.RecordTextureCaptureScoresBatch(wmCtx, wm, scoreItems)
+	if err != nil {
+		logUnexpectedScoreErrors(scorerID, err)
+	}
+	if len(events) == 0 || runID == "" {
+		return
+	}
+	// Use Load (not LoadOrStore) so finishing an async audit after a run's
+	// dropWMCaptureReadState never resurrects an orphaned map entry.
+	if v, ok := rt.wmCaptureReads.Load(runID); ok {
+		state := v.(*wmCaptureReadState)
+		state.mu.Lock()
+		for _, ev := range events {
+			if ev.Payload != nil && ev.Payload.Score != nil {
+				capID := strings.TrimPrefix(ev.Payload.Score.ForecastEventID, "wm:capture:read:")
+				if capID != "" {
+					state.scored[capID] = true
+				}
+			}
+		}
+		state.mu.Unlock()
+	}
+}
+
+func logUnexpectedScoreErrors(scorerID string, err error) {
+	if err == nil {
+		return
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, sub := range joined.Unwrap() {
+			logUnexpectedScoreErrors(scorerID, sub)
+		}
+		return
+	}
+	if errors.Is(err, worldmachine.ErrNotFound) ||
+		errors.Is(err, worldmachine.ErrAlreadyExists) ||
+		errors.Is(err, worldmachine.ErrOwnerPrivateRedacted) ||
+		errors.Is(err, context.Canceled) {
+		return
+	}
+	log.Printf("worldmachine: capture raw audit scorer=%s: %v", scorerID, err)
+}
+
+// wmAssembleRawText concatenates ONLY actual raw capture body/blocks text
+// (strictly excluding Title, which the compression summary is derived from)
+// up to wmMaxRawAuditChars bytes without splitting multi-byte UTF-8 runes.
+func wmAssembleRawText(body string, blocks []string) string {
+	var b strings.Builder
+	appendBounded := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || b.Len() >= wmMaxRawAuditChars {
+			return
+		}
+		sep := 0
+		if b.Len() > 0 {
+			sep = 1
+		}
+		rem := wmMaxRawAuditChars - b.Len() - sep
+		if rem <= 0 {
+			return
+		}
+		if len(s) > rem {
+			s = wmTruncateUTF8Bytes(s, rem)
+		}
+		if s == "" {
+			return
+		}
+		if sep > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(s)
+	}
+	for _, blk := range blocks {
+		appendBounded(blk)
+	}
+	if len(blocks) == 0 {
+		appendBounded(body)
+	}
+	return b.String()
+}
+
+func wmTruncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
+}
