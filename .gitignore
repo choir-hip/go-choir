@@ -34,8 +34,6 @@
 .envrc.local
 gateway-provider.env
 
-# Dolt databases (per-user, not committed)
-*.dolt/
 
 # Go vendor (Nix handles vendoring via vendorHash)
 vendor/
@@ -66,8 +64,6 @@ specs/states/
 /doccheck.json
 
 
-# Local Dolt/database files
-.dolt/
 *.db
 # Local tool caches (e.g. transient GOCACHE pointed at repo root)
 .cache/
@@ -76,6 +72,8 @@ specs/states/
 .agentic-consensus/
 /choir-updater
 /choir-builder
+
+.cloudflare/
 
 # Operator-local tools (OVH API, token install); kept off the public repo.
 /ops-local/
