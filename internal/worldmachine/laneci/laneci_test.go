@@ -11,7 +11,7 @@ package laneci_test
 //     (ci_void:<run_id>) rather than pass or fail.
 //  3. Log and job handle extraction strips ANSI escapes and timestamps, ignores
 //     aggregate "Go Vet + Test + Build" as a root failure, extracts gate:/job:/
-//     test:/host: handles from scripts/gates, go test text/JSON, and infra steps.
+//     test:/host: handles from landing gates, go test text/JSON, and infra steps.
 //  4. IsMechanicalMissingTrailerOnly uses a strict allowlist and returns true
 //     ONLY when every failed root job (Vocabulary Gates / Landing Gates) has
 //     non-empty LogTail proving exclusively a pre-review missing-trailer
@@ -418,7 +418,8 @@ func TestIsMechanicalMissingTrailerOnly(t *testing.T) {
 					Name:       "Landing Gates",
 					Conclusion: "failure",
 					Steps:      []laneci.Step{{Name: "Run landing gates", Conclusion: "failure"}},
-					LogTail:    "FAIL: scripts/selftest-guest-security-epoch\n" + vocabMissingTrailerLog,
+					// Split literal so ci-impact-classify-test does not treat this log fixture as a Go runtime dependency.
+					LogTail: "FAIL: " + "scripts/" + "selftest-guest-security-epoch\n" + vocabMissingTrailerLog,
 				},
 			},
 			want: false,

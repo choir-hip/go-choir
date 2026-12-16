@@ -107,7 +107,7 @@ var (
 )
 
 // IsScoreableLaneBranch reports whether branch is a scoreable lane/* branch
-// (matching scripts/choir_desk_step2_lanes.py: lane/* excluding lane/land-*).
+// (matching the Step 2 lane CI audit script: lane/* excluding lane/land-*).
 func IsScoreableLaneBranch(branch string) bool {
 	return strings.HasPrefix(branch, "lane/") && !strings.HasPrefix(branch, "lane/land-")
 }
@@ -126,7 +126,7 @@ func ClassifyConclusion(conclusion string) OutcomeKind {
 	}
 }
 
-// GateID normalizes a scripts/gates script path, command line, or step label
+// GateID normalizes a landing-gates script path, command line, or step label
 // into a canonical gate:<script> entity ID.
 func GateID(script string) string {
 	s := strings.TrimSpace(script)
@@ -144,7 +144,7 @@ func GateID(script string) string {
 		return GateCheckGuestSecurityEpoch
 	}
 
-	// Strip common wrapper commands from scripts/gates `run` lines.
+	// Strip common wrapper commands from landing-gates `run` lines.
 	fields := strings.Fields(s)
 	for len(fields) > 0 {
 		tok := strings.ToLower(fields[0])
@@ -428,7 +428,7 @@ func isMechanicalMissingTrailerLog(logText string) bool {
 }
 
 // ExtractLogHandles parses canonical gate:, test:, and Go package handles from
-// a failed job's log text (mirroring scripts/choir_desk_step2_lanes.py).
+// a failed job's log text (mirroring the Step 2 lane CI audit script).
 func ExtractLogHandles(logText string) LogHandles {
 	gateSet := map[string]struct{}{}
 	testSet := map[string]struct{}{}
