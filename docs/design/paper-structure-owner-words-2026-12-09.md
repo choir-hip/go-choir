@@ -1,8 +1,14 @@
 # What the owner has said about the paper's structure, in the owner's words (2026-12-09)
 
-Standing: undecided | kind: wanted | settled-by: the owner's verdict on the draft design of the paper's structure
+Standing: superseded | kind: wanted | settled-by: superseded 2026-12-16 by the full verbatim rulings archive R1–R100 and the rectified learning doctrine | replaced-by: docs/design/owner-rulings-2026-12-09.md
 
-Owner words and the reader's readings are kept apart. A line in quotation marks is the owner's, checked character for character at the cited line; a line starting "Reading:" is the reader's and is not the owner's. Cites are paths under `docs/`. "Rulings" is the owner's interview of 2026-12-09, kept outside the repo, cited by its line. The facts about the code are in [paper-redesign-fact-base-2026-12-09.md](paper-redesign-fact-base-2026-12-09.md).
+> **Superseded 2026-12-16.** This early 2026-12-09 extract stopped at R24 and
+> referred to an out-of-repo rulings file. The full verbatim rulings R1–R100
+> now live in [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md),
+> consolidated into [learning-engine.md](../learning-engine.md) and
+> [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md).
+
+Owner words and the reader's readings are kept apart. A line in quotation marks is the owner's, checked character for character at the cited line; a line starting "Reading:" is the reader's and is not the owner's. Cites are paths under `docs/`. "Rulings" is the owner's interview of 2026-12-09, now checked in at [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md). The facts about the code are in [paper-redesign-fact-base-2026-12-09.md](paper-redesign-fact-base-2026-12-09.md).
 
 ## 2026-10-20
 

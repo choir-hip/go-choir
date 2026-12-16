@@ -1,14 +1,21 @@
-# The world machine: where it stands (checkpoint, 2026-12-10)
+# The world machine: measurements and point-A checkpoint (2026-12-10)
 
-Standing: undecided | kind: wanted | settled-by: nothing; a checkpoint of a design in progress, not ratified | note: section 2 is measured fact at origin/main 1735d16a6; sections 3 and 4 are a working frame
+Standing: undecided | kind: wanted | settled-by: owner ratification of docs/design/world-machine-spec-2026-12-10.md; sections 2 and 3.3 are measured fact at origin/main 1735d16a6 and 6bb6e36c4
 
-This is the whole current state of one idea, written to be read straight
-through. It is rewritten whole when it changes. It gathers the owner's
-statements of 2026-12-09 and 2026-12-10, a read of the code at `origin/main`
-1735d16a6, and two measurements made that night. Nothing in sections 3 and 4
-is built unless [current-architecture.md](../current-architecture.md) says so.
-The theory it extends is [learning-engine.md](../learning-engine.md), which
-governs until the owner ratifies a change.
+This document records the measured baseline of the codebase (Point A) and the
+empirical probes (steps 0 and 1; step 2 lane-CI probe landed separately) that
+ground the world-machine redesign. On 2026-12-16 the full set of owner rulings
+(R1–R100), the consolidated architecture and four-stroke machine spec, and the
+TLA+ verification run were imported into the repository so nothing sits outside
+version control:
+
+- Governing theory (rectified 2026-12-16): [learning-engine.md](../learning-engine.md)
+- Verbatim owner rulings (R1–R100): [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md)
+- Unified architecture & abstract machine spec: [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md)
+- Formal TLA+ verification & findings: [four-stroke-tla-verification-2026-12-10.md](../evidence/four-stroke-tla-verification-2026-12-10.md)
+- Choir self-citation baseline (M34): [choir-self-citation-baseline-2026-12-09.md](../evidence/choir-self-citation-baseline-2026-12-09.md)
+
+Nothing in sections 3 and 4 is built unless [current-architecture.md](../current-architecture.md) says so.
 
 ## 1. Why
 
@@ -259,21 +266,25 @@ measured in 2.4 gives 74 first-run failures.
 - The Choir desk reads Choir as software and the Methods desk reads it as a
   learner, on the same graph, so a failure the second finds is an event the
   first can trace to a subsystem.
-- The smallest change found so far: handles as entity key prefixes;
-  `SubjectRefs` filled at write time; writers for the capture edges;
-  a one-way export of commitment records to the corpus for platform
-  computers; and the acting pack carrying a verdict only for a rule
-  resolver. None of it is started.
-- Sealing is left out. The seam is kept by holding the envelope (author,
-  subjects, span) apart from the claim, so a sealed claim can still act as
-  a subscription.
-- Reflexivity is left out. A warning that is acted on reads as a miss. No
-  mechanical answer is known.
-- Open: whether lessons and trust move independently or trust is made of
-  lessons; how the carry and the exercise of a forecast are mixed (the owner
-  allows it to be learned); what a user shares and what stays on their own
-  computer. [learning-engine.md](../learning-engine.md) still says a desk
-  never scores itself, which this frame does not.
+- **Process note (rectified 2026-12-16 against R57, R60, R63):** An earlier
+  draft of this checkpoint listed a "smallest change" slice (entity key
+  prefixes, `SubjectRefs`, capture edge writers, one-way platform export,
+  rule-only acting pack verdict). That slice is recorded as a candidate
+  building block, not a 48-hour trial: R57, R60, and R63 explicitly reject a
+  thin slice in favour of polishing and formally verifying the full design
+  first, then cutting once cleanly. Cut order is open question 7 in
+  [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md).
+- Sealing is left out for now; the seam is kept by holding the envelope
+  (author, subjects, span) apart from the claim, so a sealed claim can still
+  act as a subscription (open question 5).
+- Reflexivity is left out for now; a warning that is acted on reads as a miss
+  without intervention tagging (open question 5).
+- **Remaining open questions:** Consolidated into the eight open questions in
+  [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md) section
+  7 and [learning-engine.md](../learning-engine.md) section 13. (The earlier
+  contradiction on self-scoring in `learning-engine.md` was rectified on
+  2026-12-16 to match R34–R38; desks as entities was already ruled in R74;
+  learning the carry-versus-exercise mix was already approved in R97.)
 
 ## 5. What the author of this checkpoint finds unresolved
 

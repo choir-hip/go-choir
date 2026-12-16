@@ -1,19 +1,25 @@
 # The four-stroke learning engine
 
-Standing: governing | kind: decided | settled-by: written from the owner's statements of 2026-11-13 and 2026-11-14 (line 6); named in CLAUDE.md Desks
+Standing: governing | kind: decided | settled-by: written from the owner's statements of 2026-11-13 and 2026-11-14 (section 12), amended 2026-12-16 to incorporate the verbatim owner rulings of 2026-12-09 and 2026-12-10 (R20–R99 in docs/design/owner-rulings-2026-12-09.md); named in CLAUDE.md Desks
 
 The theory of how a Choir computer learns, and the one current home for it.
 Written 2026-11-14 from the owner's statements of 2026-11-13 and 2026-11-14
-(section 12) and a read of the code and docs at `origin/main` 5af04baad.
+(section 12), updated 2026-12-09 with code audits and graph-learning rules,
+and rectified 2026-12-16 against the owner's verbatim rulings R20–R99
+([owner-rulings-2026-12-09.md](design/owner-rulings-2026-12-09.md)) so this
+governing page no longer contradicts the December redesign.
 
-Where this theory is being extended, with measurements, and not yet ratified:
+The consolidated working architecture and abstract machine specification is
+[design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md).
+Measured code reality and the three empirical probes (steps 0, 1, 2) are in
 [design/world-machine-checkpoint-2026-12-10.md](design/world-machine-checkpoint-2026-12-10.md).
+The formal TLA+ verification run is in
+[evidence/four-stroke-tla-verification-2026-12-10.md](evidence/four-stroke-tla-verification-2026-12-10.md).
 
 Sections 8 and 9 were rewritten on 2026-12-09 from a read of the code at
 `4a08761de`, each line re-read in code or marked as not re-read, and
-sections 14 to 17 were added from
-the owner's words of 2026-12-08 (station G7 of
-[the graph mission](definitions/choir-learning-trust-2026-12-08.md)).
+sections 14 to 17 were added from the owner's words of 2026-12-08 and amended
+2026-12-16 for rulings R20–R99.
 
 **Authority.** This page is the theory. The as-built reference is
 [precommitment-records-practice-2026-11-08.md](precommitment-records-practice-2026-11-08.md).
@@ -31,10 +37,10 @@ section 9 says which is the plan and which is the fact.
 
 | Stroke | What happens | Code name today |
 |---|---|---|
-| **Forecast** | Before acting, say what you expect, with a probability. | precommitment record; `Precommit`, `Cast` with `p_success` |
-| **Outcome** | Someone else says what happened. | settlement, resolve, score |
-| **Lesson** | Write down the most general thing learned, where the next actor and whoever it is about can read it. | built for Autoradio's notebook only (section 9) |
-| **Trust** | Be given more, or less, ahead of the next outcome. | ceiling, lease, act gate, breaker |
+| **Forecast** | Before acting, reading, retrieving, or delegating, say what you expect, with a probability (R34). | precommitment record; `Precommit`, `Cast` with `p_success` |
+| **Outcome** | What actually happened, checked by the world, host rules, external desks, and the actor's own self-score — where the **difference** between self-score and external scores is the key signal (R35–R37). | settlement, resolve, score |
+| **Lesson** | Write down the abstraction that updates context and prompts to reduce misconceptions, carrying its own forecast recursively (R28, R54–R55, R75, R97). | built for Autoradio's notebook only (section 9) |
+| **Trust** | Relational parameters between entities (with reputation as the Choir corpus's trust in an entity) that determine how much compression, forecast weight, or authority is granted ahead of the next outcome (R46, R72, R95). | ceiling, lease, act gate, breaker |
 
 The strokes run in that order and a skipped stroke means the engine does not
 run. One stroke makes the power: the outcome meeting the forecast. The
@@ -42,20 +48,49 @@ surprise is the fuel, and a forecast that is never met by an outcome is intake
 with no spark. Trust is also the flywheel: it carries what was earned into the
 next cycle.
 
+**The core subloop and REPL bundling (R31, R32, R34, R39–R41).** Every read,
+retrieval, or delegation passes through four-stroke learning: predict before
+you read or retrieve, and nest the loop when delegated (beat -> story ->
+research -> read), lifting next-token prediction into belief space for
+in-context reinforcement learning (R34). The four strokes are bundled directly
+into ordinary REPL operations rather than exposed only as bare calls — bundling
+the learning protocol with ordinary agent actions is the whole point of the
+REPL over bash (R39–R41). An RLM never writes generic objects to the graph;
+every write goes through the four-stroke protocol (R31). Lacking the
+four-stroke learning concept explicitly in code (beyond "precommitment records")
+is a defect to fix (R32).
+
 An engine cycles in order to move something. This is not a loop that returns
 to where it started (owner, 2026-11-13: "You want to be making progress").
 
-## 2. Two rules
+## 2. Two rules (amended 2026-12-09, R34–R38)
 
-**Rule 1. You do not mark your own work.** It has two parts, and both must
-hold:
+**Rule 1. Self-scoring is encouraged, never sole authority; the difference
+between self-scores and external scores is the key signal.**
 
-- **1a.** The one who made the forecast does not settle it.
-- **1b.** The one whose act is being judged cannot write the outcome. An
-  outcome the actor can write is not evidence.
+The November 14 draft stated a flat prohibition ("The one who made the forecast
+does not settle it"). On 2026-12-09 the owner explicitly softened that rule
+(R35–R38) while keeping external reality as the anchor:
 
-A recipient who settles the sender's forecast about the recipient's own work
-passes 1a and fails 1b.
+- **Self-scoring is encouraged (R34–R35).** A desk predicting before a read,
+  retrieval, or delegation can and should score its own prediction.
+- **Multi-directional external scoring sits alongside it (R29, R35, R50).**
+  Downward supervisory scoring (front page scores beats; beats score stories),
+  upward inverse scoring (stories score beats; beats score front page), lateral
+  cross-desk scoring (desks covering the same topic score each other), and
+  Texture desks scoring the capture desk against full raw sources.
+- **Model abstraction (R38).** Cross-desk scoring means desks scoring each
+  other, not pitting model families against one another; scores, lessons, and
+  trust attach to the desk.
+- **The world keeps RLMs honest (R36).** RLMs are permitted to write scores
+  inside the REPL; do not over-engineer anti-gaming fences against desks
+  writing scores, because the constantly changing world and incoming source
+  stream keep the record honest. What remains barred is an unverified
+  self-score standing alone as sole authority over trust or external grants, or
+  an actor fabricating the underlying world/mechanical event itself.
+- **The key signal is the difference (R37).** Rather than scoring scores in an
+  infinite regress of meta-scorers, what matters is the **difference between a
+  desk's self-score and external scores** on the same forecast.
 
 **Rule 2. Nothing is held about you that you cannot read.** No hidden
 dossiers. Owner, 2026-11-13: "everything that we learn about the listener is
@@ -66,12 +101,16 @@ that's a good symmetry. I do like that.").
 
 Two things rule 2 does not say:
 
-- **Readable is not writable.** A desk may read every record held about it
-  because it can write none of them. Independence defends against gaming;
-  secrecy does not have to.
+- **Readable is not writable.** A desk may read records held about it without
+  being able to alter another party's score or the raw world event.
 - **A test may be unseen until it is marked.** A blind arm or a held-out
   sample may stay hidden while its window is open. When the window closes the
   actor gets the paper back. Nothing stays hidden for good.
+
+*(Open tension to settle with the owner: the 2026-12-10 companion spec proposed
+keeping subjective model-scorer grades behind the Methods desk boundary in a
+score-free acting pack while returning mechanical outcomes and discrepancies.
+Rule 2 and R37 govern until the owner rules on open question 1 in section 13.)*
 
 ## 3. The outcome is the teacher
 
@@ -98,9 +137,14 @@ and why a judge model needs more care than the other three.
 
 **The three-question test** for any place a forecast is made:
 
-1. Is there a teacher? (Does anything settle it?)
-2. Is the teacher someone other than the student? (Rule 1, both parts.)
-3. Does the student get the paper back? (Rule 2, and the lesson stroke.)
+1. Is there a teacher? (Does an outcome — world arrival, host rule, or desk
+   score — meet it?)
+2. Is it anchored outside the author alone? (Either an external/world outcome
+   settles it directly, or a self-scored read/retrieval/delegation forecast is
+   paired with supervisory, inverse, cross-desk, or world scoring so the
+   self-versus-external difference exists, per R35–R37.)
+3. Does the student get the paper back? (Rule 2, the self-vs-external
+   difference, and the lesson stroke.)
 
 A site that fails a question is fixed or stops asking for the forecast.
 
@@ -132,8 +176,25 @@ exposed before the evidence is in.
   whose 0.6 means 0.6 tells the delegator when to check first. A desk can be
   unreliable at a task and still trustworthy about how unreliable it is.
 - **Trust belongs to a relation:** who, whom, for what. Inside one computer
-  there is one truster, the owner, acting through management. The relation
-  matters across computers, where it is reputation.
+  there is one truster, the owner, acting through management. Across the
+  network, **reputation is trust from the perspective of the Choir corpus**
+  (R95): the corpus is itself an entity whose trust-weighted aggregate forecast
+  is scored against the world as the single top-level measure of improvement
+  (R96).
+- **Where trust matters most in Autopaper (R46, R59).** Corroboration remains
+  a standing rule: trust never lets a desk publish off a single source. Trust
+  matters most (1) toward the **capture desk**, where calibrated trust yields
+  higher compression (Texture desks never stop reading raw sources, but trust
+  lets them read fewer raw sources per story so stories synthesize more total
+  sources), and (2) toward **forecasts**, where calibrated trust creates alpha.
+- **No withdrawal; implicit reputation staking; carry and exercise (R92–R97).**
+  Forecasts cost nothing to issue and are never withdrawn; changing one's mind
+  issues a new superseding forecast event while the old forecast stays and is
+  still answered, forming an aggregatable narrative. Each forecast implicitly
+  stakes its author's reputation in proportion to reputation held. Scoring
+  combines **carry** (belief held over time) with a stronger **exercise** bonus
+  for holding the right call at resolution; how carry and exercise are mixed
+  may be learned (R97).
 - **Trust is also turned inward.** An actor's confidence is earned the same
   way: a record of having called it and been right. Owner, 2026-11-14:
   "Learning isn't just about learning, but about self-confidence."
@@ -177,6 +238,16 @@ The lesson stroke is the one the system lacks outside Autoradio's notebook
 - **The highest lesson is the generalization** that lets several lessons be
   deleted. Owner, 2026-11-13, on why: it restructures the whole ontology "into
   a lower energy state", so there is less updating afterwards.
+- **Prompts are programs; lessons update context recursively (R8, R28, R54–R55,
+  R75, R97).** A lesson updates an RLM's initial prompt and REPL ("prompts are
+  programs in a particular program space"); standing RLMs receive iterative
+  updates while new stories initialize from current world understanding.
+  Lessons reduce misconceptions and themselves pass through the four strokes
+  recursively, with the lesson corpus analyzed for meta-learnings. Once Choir
+  reaches usage scale, proven symbolic lessons can distill into model weights
+  (R8). *(Open question 2 in section 13: reconciling R72's "trust is
+  represented as clusters of lessons" with lessons and trust as two distinct
+  projections over the event tape.)*
 
 When the owner promotes a lesson by hand into [CLAUDE.md](../CLAUDE.md), that
 is this stroke at full verification. A desk promoting a lesson into a shared
@@ -494,13 +565,16 @@ notebook, the pitch.
 "Perspective" is the word for what a lesson changes. It belongs to the theory
 and stays out of product language.
 
-**Not renamed on the wire.** The record kind `"precommit"` is in the desk
-protocol lock (20.0.0 on 2026-12-09, `internal/deskprotocol/version.go:6`), there is a `choir precommit` command, and `precommit`
-appears in 51 Go files. Those names stay until a protocol bump is wanted for
-another reason. Two words already have another meaning in the code and must
-not be changed by search and replace: "forecast" is also a hypothesis kind for
-a scheduled world event, and "settlement" is also how a mission or a work item
-closes.
+**Wire names vs. code concept (amended by R32, 2026-12-09).** The record kind
+`"precommit"` is in the desk protocol lock (20.0.0 on 2026-12-09,
+`internal/deskprotocol/version.go:6`), there is a `choir precommit` command,
+and `precommit` appears in 51 Go files. Wire names stay compatible until a
+protocol cut, **but** R32 ruled that lacking the four-stroke learning concept
+in code is a defect to fix (and R39–R41 ruled that the REPL bundles the four
+strokes with ordinary operations). Two words already have another meaning in
+the code and must not be changed by blind search and replace: "forecast" is
+also a hypothesis kind for a scheduled world event, and "settlement" is also
+how a mission or a work item closes.
 
 ## 12. Why trust, and where it came from
 
@@ -534,35 +608,56 @@ role names, trust as upstream of suggestibility) is the owner's and is not
 restated here. [signal-is-sparse-not-the-learner-2026-08-01.md](signal-is-sparse-not-the-learner-2026-08-01.md)
 makes the plurality argument in the repo.
 
-## 13. Open questions
+## 13. Open questions (reconciled 2026-12-16)
 
-1. **A judge the student can read.** When the teacher is a model with a
-   rubric, a desk that reads the rubric can write toward it. Autopaper
-   importance has this problem today. Rule checks and human acts do not.
-2. **Strategic omission.** Committing narrowly and acting broadly is caught by
-   coverage, which has no inputs. Until it does, the stakes classes and the
-   frame log are the only defence.
-3. **Who is "someone else"?** Two judges from one model family share blind
-   spots.
-4. **The home of a lesson.** Autoradio's notebook is the first home and exists
-   in code (section 9.1). For desks no kind, no custodian and no reader
-   exists.
-5. **A forecast open at a crash.** Today it closes as interrupted and is
-   excluded. The engine says nothing more.
-6. **The actor's read route.** Rule 2 needs one. `GET /api/trust` is an owner
-   route and no desk reads the claims API.
-7. **Model-specific bias.** Evidence is thin both ways: two models, confounded
-   with the computer they ran on.
-8. **Does the lesson stroke work?** Nothing has shown it. Autoradio is the
-   experiment.
-9. **Is trust the score, or what the score earns?** Section 4 says trust is
-   what you are given ahead of the outcome. The owner of 2026-12-08 says the
-   do-say score is "basically the 'trust' which gets learned" (section 14).
-   The October design says say-do is never folded into one trust number.
-10. **How independent are the origins?** Corroboration counts original
-    publishers once each, but nothing records a capture's original publisher
-    yet (section 15). Until station G2 lands, a count of sources overstates
-    independence.
+Several earlier open questions were settled by the owner's 2026-12-09/10 rulings
+([owner-rulings-2026-12-09.md](design/owner-rulings-2026-12-09.md)):
+self-scoring + multi-directional scoring + difference signal (R34–R38),
+abstracting over model families (R38), REPL bundling (R39–R41), multi-horizon
+prominence replacing subjective importance (R56–R58), nowcasting objective and
+`past`/`nowcast`/`forecast` tenses (R71, R77), desks as entities (R74),
+no-withdrawal/reputation-staking/learnable carry-vs-exercise curve (R92–R97),
+and refusing a thin 48-hour slice in favour of designing and verifying in
+advance (R57, R60, R63).
+
+Eight genuine open questions remain for owner ratification (mirrored in
+[design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md),
+section 7):
+
+1. **Score visibility to acting desks:** Rule 2 ("no hidden dossiers") + R37
+   (return self-vs-external difference to the acting desk) vs. the 2026-12-10
+   companion spec hiding subjective model-scorer grades behind the Methods
+   boundary (`view:pack_score_free`) while returning mechanical outcomes and
+   discrepancies.
+2. **Lessons vs. trust:** R72 ("trust is represented as clusters of lessons")
+   vs. lessons and multiplicative relational trust parameters as two distinct
+   projections over the same event tape.
+3. **Verdict stability on late attachment (TLC Finding 2, Law L3):** Freeze
+   verdicts at the horizon as a stored settlement event, forbid late
+   attach/split/merge into closed forecast spans, or keep verdicts purely
+   computed and emit a corrective event on flip?
+4. **Hypergraph edges & capture desk details:** Keep `cites(event, event)` as
+   the one stored event-to-event link (exception to R68)?; under L9 (2-outlet
+   gate), does a cited Choir story count strictly as its underlying external
+   outlets?; does the capture desk write scores (R35) and explicit novelty
+   judgments (R50)?
+5. **Reflexive warnings & sealed precommitments:** Tag intervention mode
+   (`baseline_trajectory` vs. `post_intervention`) and defer counterfactual
+   math while keeping envelope separable from payload for future sealing?
+6. **Personal vs. shared graph boundary:** Strictly explicit publish acts only,
+   or opt-in anonymous/aggregate learning signals from personal computers?
+7. **Cut order (R57/R60/R63):** Once 1–6 settle and `FourStroke.tla`
+   exhaustively checks supersession + per-source L4 + chosen L3, cut Autopaper
+   + Choir beat + Methods together on the unified primitive, or verify the
+   unified primitive on the live lane-CI + Methods stream first before cutting
+   over Autopaper's newsroom tree?
+8. **Idea-supervision UX (R97) & Autoradio banal fixes:** Run Autoradio fixes
+   in parallel while parking new idea-supervision UI until the engine lands, or
+   design the idea-supervision UX in parallel without touching app code yet?
+
+*(Empirical status still unproved in production: whether lessons improve
+Autoradio listening, ledger claim C120; whether the unified world-machine cut
+improves Brier skill over time on lane CI and Autopaper.)*
 
 ## 14. Do-say: what is learned about a source or an actor
 
@@ -596,28 +691,40 @@ word.
   shadow), G8 (the radio desk's DJ, lesson lines and a take's publisher), G9
   (the edition). None is built.
 
-**Rules the mission binds the build to** (planned, not built): host code
-settles, never a desk; the paper's own stories never count as evidence for a
-source; a score is shown with n, an interval and "n too small" where it is,
-never as a number alone; an actor that says only safe things reads
-"uninformative", not "reliable"; no named person is scored in public.
+**Settlement authority (amended 2026-12-09 afternoon, GD3 and R35–R36).**
+The 2026-12-09 morning graph mission originally bound the build to "host code
+settles, never a desk". That line was superseded later the same day: host code
+handles mechanical counts and comparisons (independent-publisher corroboration
+counts, multi-horizon prominence arrival counts, rule receipts), while agent
+desks perform semantic scoring in the REPL alongside self-scoring, kept honest
+by incoming world sources and self-versus-external differences (R35–R37). Still
+binding: a score is shown with n, an interval, and "n too small" where it is,
+never as a bare number; an actor that says only safe things reads
+"uninformative"; no named person is scored in public; corroboration stays
+required before publishing (never single-source publishing, R46).
 
-**No penalty on agreement.** The owner, 2026-12-08, correcting the lead on
+**Nowcasting, multi-horizon prominence, and no penalty on agreement (2026-12-08
+and R56–R58, R71, R77).** The owner, 2026-12-08, correcting the lead on
 the front page: "the autopaper front page is a commitment to cover the
 world's key events. the reason its all osint is its all stuff that is common
 knowledge. if we show wacky or boring stories on the front page why are we
 even doing it? so, we arent chasing the herd (other sources), we are
 following what is heard around the world", and "i think youre trying to solve
 for a bias which isnt there". So no term in a score penalises agreement with
-what many sources carried. The measures are coverage, rank and lead time,
-tracked over time.
+what many sources carried. On 2026-12-09/10 (R56–R58, R71, R77), the owner
+sharpened this further: **nowcasting** is the primary objective, **past** is
+upstream, **forecasting** verifies it, and subjective 1–10 importance ratings
+are replaced by **prominence** forecast at multiple time horizons at once
+("will there be more news about this story, topic, entity or idea?"), while
+rejecting single-source lead-time publishing (R46).
 
-**Two statements to keep apart** (open question 9). Section 4 says trust is
-what you are given ahead of the outcome. The owner says the do-say score is
-"basically the 'trust' which gets learned". This page does not choose between
-them. It keeps both: the score is the record that a grant of trust rests on.
-The October design adds that say-do never folds into one goodness or trust
-number; the owner's words do not say whether that still holds.
+**Lessons and trust (open question 2 in section 13).** Section 4 and R95 frame
+trust as relational parameters (reputation from the corpus's perspective)
+granting exposure ahead of an outcome, while R72 states that trust is
+"represented as clusters of lessons" and the 2026-12-08 words call do-say
+"basically the 'trust' which gets learned". Reconciling whether trust is
+derived directly from lesson clusters or stays a distinct projection over the
+event tape is open question 2.
 
 ## 15. Attribution is structure
 
@@ -672,21 +779,25 @@ the dependability of each entity, each source and each claim. A paper, an
 edition and a newsroom are readers of the graph and contributors to it. The
 graph's job is to say what is happening now and what will happen.
 
-What this changes in the theory. The table in section 7 reads "across
-computers" as published objects and their records. With a primary graph, the
-cycle's last row is the graph's own: a forecast about the world is made on
-it, settled by later captures, and written back to the node it is about. The
-loop is the same four strokes; the place the lesson and the score live is the
-node, not the desk.
+What this changes in the theory (incorporating R21, R26, R49–R53, R62–R69,
+R73–R74, R83–R90). The Autopaper object graph is a **hypergraph**: nodes are
+entities (including desks, R74), and events are non-local hyperedges over
+entities across any span (including eras and ideas, R66–R67). Forecasts,
+outcomes, and lessons are all events on the same graph (R72). Vector and
+keyword similarity act as virtual hyperedges, including over compressions
+(R69). The paper's hierarchy is resolved (R21, R26, R49, R53): the front page
+RLM sits at the root, taught by its beats and the world (never directly by
+reader attention), above beat sub-RLMs and offbeat desks, above persistent,
+addressable story Texture sub-RLMs. Overlapping stories across beats are
+encouraged when each cites and transcludes existing Choir stories and
+retrievable predictions (R62, R64, R73). Nothing leaves an event even by
+allegation, and late attachments stack lazily until queried (R83–R84).
 
-**Status.** Planned. In code today an event's identity is made per computer:
-`eventID` hashes the computer's id with the opening capture's id
-(`internal/agentcore/event_layer.go:296-299`), so two computers that open an
-event on one occurrence mint two ids. The graph registers an `in_event` edge
-(`registry.go:378`). Station G1 moves identity into the graph; G5 builds the
-nowcast and the paper root's forecasts on it. Neither is built. What the root
-Texture is when the paper is several computers is the owner's open question,
-carried by decisions GD4 and GD9 of the mission.
+**Status.** Mostly planned; two early foundations landed in `7a04185c2`
+(G2a capture attribution edges and G1 step 1b host-side event-identity routes,
+though no guest writes to the graph-event routes yet). Full reconciliation of
+code and hypergraph schema waits on the unified spec
+([design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md)).
 
 ## 17. Every message is a learning signal
 
@@ -698,18 +809,21 @@ now 'four stroke learning engine'. every message must be a learning signal".
 record, not a new thing. Every message that crosses is a forecast that some
 outcome later settles, so no message is only traffic.
 
-**The rule, with its four checks.** A message is a learning signal when all
-four hold:
+**The rule, with its four checks (amended for R34–R38).** A message or
+bundled REPL operation is a learning signal when all four hold:
 
 1. **It carries a forecast.** A probability stated before the outcome.
-2. **Another party settles it.** Not the sender, and not a recipient who
-   judges the sender's forecast about the recipient's own work (rule 1, both
-   parts). Host code or a third party.
+2. **An outcome meets it with external grounding.** Either host code, a world
+   arrival, or an external desk settles it directly, OR a self-scored
+   read/retrieval/delegation forecast is paired with supervisory, inverse,
+   cross-desk, or world scoring so the self-versus-external difference exists
+   (rule 1 as amended by R35–R37).
 3. **The result returns to the sender.** At its next decision, in a form it
-   can read (rule 2 and section 6).
-4. **It moves trust.** The score changes what the sender is given.
+   can read (rule 2, R37, and section 6; visibility of subjective model-scorer
+   grades is open question 1).
+4. **It moves trust.** The record feeds relational trust / reputation.
 
-A message with no possible settler carries no number.
+A message with no possible outcome carries no number.
 
 **Where the code stands**, read on 2026-12-09 at `4a08761de`. The numbers
 refer to the sites of section 9.1. I could not rebuild the audit's list of
@@ -755,9 +869,9 @@ prediction has a trust reader (`package_reputation.go` `reviewOutcomes`, which
 reads a seat prediction that has a resolve), but no code writes that resolve,
 so nothing reaches it.
 
-**Planned (G10, the rest).** One rule applied everywhere: a message names its
-settler when it is sent; the settler is host code or a third party; the score
-comes back at the sender's next decision; a message with no possible settler
-carries no number. The mailbox between computers (station N8 of the newsroom mission) applies the
-same rule across computers. G10 follows G7, so the list above is the one to
-start from.
+**Planned (G10, unified into the world-machine cut).** One rule applied
+everywhere: every bundled REPL action and inter-desk message carries its
+forecast and names how it is grounded; self-scores sit beside external/world
+outcomes so the difference is produced; the result returns at the next wake;
+a message with no possible outcome carries no number. The mailbox between
+computers applies the same rule across computers.
