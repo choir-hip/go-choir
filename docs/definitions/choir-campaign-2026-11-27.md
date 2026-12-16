@@ -22,6 +22,12 @@ metamission:
     status: complete
     depends_on: []
     note: 'COMPLETE (2026-12-16, origin/main 5e8e68439 + 123227c4c + Pass 2): Gemini 4 Hydrogen pruned all 624 legacy docs/archive/ files, distilled & archived 34 superseded/historical docs (16 Pass 1 + 18 Pass 2 into semantic changelog docs/changes/), retired docs/inbox.md, left 17 live top-level docs/*.md with zero dangling links, and settled claim 20261216T0817Z true.'
+  - id: K11
+    path: docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'ACTIVE INFRASTRUCTURE MISSION (owner, 2026-12-16): 4-tier storage architecture, immediate disk reclamation across Node B (~86 GiB), Node A (~98 GiB), and /Volumes/ChoirArchive (~148 GiB incl. mike-node-a), unblock deploy & Matrix federation proof, fix offhost backup + complete S3 restic B2/B3 restore drill + automated superseded-image reaper, and permanent S3 cold-tiering for sealed tape-seg, capture-bodies, append receipts, and file-cas chunks.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -87,6 +93,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-16
+  decision: launch K11 tiered storage, disk reclamation, and S3 cold archive mission
+  said: '"Hmm, we need to clean up node b disk. What can we get rid of? What''s redundant? What can be stored on node a only? And our slow local disk backup (choirarchive external drive on this Mac). And don''t we have an aws s3 backup now? Let''s think about the data architecture. We shouldn''t be using node b as cold storage." and "make all 3 steps a new mission (confirming deletion of mike-node-a from choirarchive) and start it with a new neon orchestrator"'
+  read_as: 'Added K11 (docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md) as an active campaign mission alongside K9 under a dedicated Gemini 4 Neon orchestrator: D1 immediate reclamation (including mike-node-a on ChoirArchive) + deploy/Matrix unblock, D2 backup fix + S3 restic B2/B3 restore drill + superseded-image reaper, D3 permanent S3 cold-tiering for sealed tape-seg, capture-bodies, append receipts, and file-cas chunks.'
+- on: 2026-12-16
   decision: streamline campaign to K9 + K10 and bridge retired stations into changelog
   said: '"i think you should have a hydrogen subagent go through the docs and archive the old ones, and delete the old archive (we haven needed them in a while). that should be its own mission in the campaign. i think it can run concurrently to the learning engine" and "lets get both missions in the campaign ... maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
   read_as: 'Campaign active list is streamlined to K9 (world-machine learning engine, primary) and K10 (docs archive cleanup via Gemini 4 Hydrogen, concurrent). Earlier stations K1, M4, K3, K4, K5, K6, K7, and K8 are passed into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md.'
@@ -122,9 +132,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4). Station S5b home service VMs & HTTP ingress also live at acea8f450.'
-  source_ref: origin/main acea8f450
-  deploy_identity: 'staging on acea8f450b108c90a1d50e1ff941242782257014 (verified HTTP 200 via https://choir.news/health at 2026-12-16T17:34:55Z)'
+  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (active: tiered storage, Node B disk reclamation & S3 cold archive). Station S5b home service VMs & HTTP ingress also live at acea8f450.'
+  source_ref: origin/main 2a6bea4c9
+  deploy_identity: 'staging node-b and node-a on f1e1bc9c33d84557994af0e1e854b8b29de1616c (deploy 49899357473 for 2a6bea4c9 paused at 50 GiB Node B disk preflight floor)'
   candidate:
     id: none
     state: none
@@ -152,8 +162,8 @@ now:
     believed_state: 'K10 is complete (624 legacy archive files pruned, 34 superseded/historical docs distilled and archived, docs/inbox.md retired). All 9 K9 world-machine stations (WM0-WM8) are landed on origin/main and deployed live on staging (WM8 099620c8b live at 2026-12-16T17:17:56Z; Station S5b home service VMs + HTTP ingress acea8f450 live at 2026-12-16T17:34:55Z).'
     main_uncertainty: 'For K9: live 7-day lane-CI Brier skill once GITHUB_ACTIONS_TOKEN is provisioned on Node B and d@e staging acceptance drills complete.'
     next_observation: 'Owner provisioning of GITHUB_ACTIONS_TOKEN on Node B + POST /api/worldmachine/ci-schedule, and d@e staging acceptance drills.'
-  blocker_or_risk: 'Live 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B; Node B disk headroom sits near 89-90%.'
-  next_action: 'Finish live cross-node Scripta Matrix Service VMs proof (Lane 2), provision GITHUB_ACTIONS_TOKEN on Node B for K9 7-day Brier proof, and run d@e staging acceptance drills.'
+  blocker_or_risk: 'Node B disk headroom sits at 49.18 GiB free (600 MiB below the 50 GiB deploy floor, pausing deploy 49899357473); K9 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B.'
+  next_action: 'Execute K11 D1 reclamation to unblock staging deploy 49899357473 and cross-node Matrix federation proof, then complete K11 D2 (S3 restic + reaper) and D3 (S3 cold tiering); in parallel finish K9 d@e staging proofs.'
 receipts: []
 ---
 
