@@ -32,17 +32,15 @@ func TestDepthSummaryCountsImportantStoriesWithKnownDepth(t *testing.T) {
 		{PublicationID: "pub-deeper", SourceCount: intp(19)},
 		{PublicationID: "pub-unknown"},                        // mode 1: skipped
 		{PublicationID: "pub-promo", SourceCount: intp(1)},    // mode 2: skipped
-		{PublicationID: "pub-minor", SourceCount: intp(1)},    // below 7: skipped
-		{PublicationID: "pub-unscored", SourceCount: intp(1)}, // no score: skipped
+		{PublicationID: "pub-unscored", SourceCount: intp(1)}, // no row: skipped
 	}
 	scores := map[string]scoreRow{
-		"pub-stub":    {Importance: 8},
-		"pub-two":     {Importance: 7},
-		"pub-deep":    {Importance: 9},
-		"pub-deeper":  {Importance: 7},
-		"pub-unknown": {Importance: 10},
-		"pub-promo":   {Importance: 8, Promo: true},
-		"pub-minor":   {Importance: 6},
+		"pub-stub":    {Revision: 1},
+		"pub-two":     {Revision: 1},
+		"pub-deep":    {Revision: 1},
+		"pub-deeper":  {Revision: 1},
+		"pub-unknown": {Revision: 1},
+		"pub-promo":   {Revision: 1, Promo: true},
 	}
 	got := summarizeDepth(stories, scores)
 	if got.Important != 4 || got.Deep != 2 {
@@ -62,22 +60,22 @@ func TestDepthSummaryCountsImportantStoriesWithKnownDepth(t *testing.T) {
 
 func TestRunReportsDepthFromThisRunsScores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scores.json")
-	// Previously scored 3; this run rescores the new revision to 8 (mode 3).
+	// Previously promo=true; this run rescores the new revision to promo=false (mode 3).
 	if err := writeScores(path, scoresFile{Version: 1, Scores: map[string]scoreRow{
-		"pub-a": fullRow(1, 3),
+		"pub-a": fullRow(1, true),
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	stories := []frontStory{{PublicationID: "pub-a", Title: "A", LatestRevision: 2, SourceCount: intp(1)}}
 	srv := frontServer(t, http.StatusOK, stories)
-	stats, err := run(context.Background(), testConfig(srv.URL, path), srv.Client(), &fakeJev{answers: map[string]string{"A": "8"}}, time.Now)
+	stats, err := run(context.Background(), testConfig(srv.URL, path), srv.Client(), &fakeJev{promo: map[string]string{"A": "no"}}, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stats.Depth.Important != 1 || len(stats.Depth.Thin) != 1 {
-		t.Fatalf("depth = %+v, want the rescored story counted as important and thin", stats.Depth)
+		t.Fatalf("depth = %+v, want the rescored story counted as non-promo and thin", stats.Depth)
 	}
-	if got := readScores(path).Scores["pub-a"]; got.Importance != 8 || got.Revision != 2 {
+	if got := readScores(path).Scores["pub-a"]; got.Promo || got.Importance != 0 || got.Revision != 2 {
 		t.Fatalf("scores file = %+v, want the rescore written (mode 5)", got)
 	}
 }

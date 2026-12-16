@@ -23,6 +23,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
 // Automatic publishing (Cut 2 2b, W3; defaults taken 4 and 6). Every
@@ -266,7 +267,7 @@ func (rt *Runtime) publishPreconditionHold(ctx context.Context, ownerID string, 
 		}
 		return held
 	}
-	if outlets, linkOnly, err := rt.citedOutlets(ctx, ownerID, rev); err != nil || len(outlets) < MinPublishOutlets {
+	if outlets, linkOnly, err := rt.citedOutletsInScope(ctx, ownerID, firstNonEmpty(v.ComputerID, rt.TextureComputerID()), firstNonEmpty(v.DocID, rev.DocID), rev); err != nil || len(outlets) < MinPublishOutlets {
 		held := fmt.Sprintf("it cites %d outlet%s (%s); a story publishes only when its citations span at least %d distinct outlets, so v%d stays a gap; the next revision that cites another outlet's capture publishes",
 			len(outlets), plural(len(outlets)), strings.Join(outlets, ", "), MinPublishOutlets, v.Revision)
 		if len(linkOnly) > 0 {
@@ -284,20 +285,28 @@ func (rt *Runtime) publishPreconditionHold(ctx context.Context, ownerID string, 
 	return ""
 }
 
-// MinPublishOutlets is how many distinct outlets a story's citations must
-// span before it publishes (owner §24: "We always should have two, ideally
-// more"; docs/problems/capture-and-production-are-coupled-2026-10-16.md).
-const MinPublishOutlets = 2
+// MinPublishOutlets is how many distinct independent external outlets a story's
+// citations must span before it publishes, unified with Law L9
+// (worldmachine.CorroborationMinOutlets = 2; owner §24: "We always should have
+// two, ideally more"; docs/problems/capture-and-production-are-coupled-2026-10-16.md).
+const MinPublishOutlets = worldmachine.CorroborationMinOutlets
 
 // citedOutletsTimeout bounds the capture reads on Texture's turn.
 const citedOutletsTimeout = 20 * time.Second
 
-// citedOutlets returns the distinct outlets of the captures rev cites,
-// sorted, and the outlets of cited captures that hold only links. A cited
-// capture the store cannot resolve, whose URL names no outlet, or that
-// holds only links does not count.
+// citedOutlets returns the distinct independent external outlets of the
+// captures rev cites, sorted, and the outlets of cited captures that hold only
+// links. Under Law L9, captures of Choir-owned hosts (choir.news, etc.) NEVER
+// count as independent outlets themselves; instead, their underlying external
+// outlets are resolved recursively through worldmachine.UnderlyingOutlets and
+// unioned with direct external outlets.
 // A store that is not configured is an error: the revision is held.
 func (rt *Runtime) citedOutlets(ctx context.Context, ownerID string, rev types.Revision) ([]string, []string, error) {
+	return rt.citedOutletsInScope(ctx, ownerID, rt.TextureComputerID(), rev.DocID, rev)
+}
+
+func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID, excludeDocID string, rev types.Revision) ([]string, []string, error) {
+	excludeDocID = firstNonEmpty(strings.TrimSpace(excludeDocID), strings.TrimSpace(rev.DocID))
 	docs, err := texturewrite.CitedCaptures(rev)
 	if err != nil {
 		return nil, nil, err
@@ -310,13 +319,61 @@ func (rt *Runtime) citedOutlets(ctx context.Context, ownerID string, rev types.R
 	defer cancel()
 	seen, seenLinkOnly := map[string]bool{}, map[string]bool{}
 	var out, linkOnly []string
+	var wmSnap *worldmachine.Snapshot
+	wmLoaded := false
+	loadWMSnap := func() *worldmachine.Snapshot {
+		if wmLoaded {
+			return wmSnap
+		}
+		wmLoaded = true
+		if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) == "" {
+			return nil
+		}
+		snap, serr := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(ctx))
+		if serr == nil {
+			wmSnap = snap
+		}
+		return wmSnap
+	}
+	addOutlet := func(key string) {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" || worldmachine.IsChoirOwnedHost(key) {
+			return
+		}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+
 	for _, doc := range docs {
 		capture, err := captures.CaptureBlocks(ctx, ownerID, doc)
 		if err != nil {
 			log.Printf("story publish: cited capture %s does not count toward outlets: %v", doc, err)
 			continue
 		}
-		key := outlet.Of(capture.URL)
+		key, _ := outlet.PublisherKey(capture.URL)
+		isChoir := worldmachine.IsChoirOwnedHost(capture.URL) || (key != "" && worldmachine.IsChoirOwnedHost(key))
+		if isChoir {
+			if captureHoldsOnlyLinks(capture.Blocks) {
+				continue
+			}
+			// Law L9: Choir-owned story captures never count as an external
+			// outlet themselves; resolve the cited Choir story's WM revision
+			// event (strictly excluding this story's own docID) and union its
+			// underlying external outlets.
+			snap := loadWMSnap()
+			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, capture.URL, "", excludeDocID); citedRevEvID != "" {
+				for _, u := range worldmachine.UnderlyingOutlets(snap, citedRevEvID).Outlets {
+					if norm, _ := outlet.PublisherKey("https://" + u); norm != "" && !worldmachine.IsChoirOwnedHost(norm) {
+						addOutlet(norm)
+					} else {
+						addOutlet(u)
+					}
+				}
+			}
+			continue
+		}
 		if key == "" {
 			continue
 		}
@@ -327,10 +384,7 @@ func (rt *Runtime) citedOutlets(ctx context.Context, ownerID string, rev types.R
 			}
 			continue
 		}
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, key)
-		}
+		addOutlet(key)
 	}
 	sort.Strings(out)
 	sort.Strings(linkOnly)

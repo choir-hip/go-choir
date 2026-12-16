@@ -15,6 +15,7 @@ package platform
 import (
 	"encoding/json"
 	"log"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -39,8 +40,11 @@ type frontImportanceFile struct {
 }
 
 type frontImportanceRow struct {
-	Revision   int  `json:"revision"`
-	Importance int  `json:"importance"`
+	Revision int `json:"revision"`
+	// Prominence is the optional normalized multi-horizon prominence score in [0, 1].
+	Prominence *float64 `json:"prominence,omitempty"`
+	// Importance (subjective 1..10) is retired (K9 Station WM6); never attached.
+	Importance int  `json:"importance,omitempty"`
 	Promo      bool `json:"promo"`
 	// Section is the row's primary section as the scorer wrote it. With a
 	// section list it is recomputed at load from SectionP and the list's
@@ -124,9 +128,20 @@ func (c *frontImportanceCache) loadWithList(now time.Time) (map[string]frontImpo
 				list = file.SectionList
 			}
 			for id, row := range file.Scores {
-				if strings.TrimSpace(id) != "" && row.Importance >= 1 && row.Importance <= 10 {
-					scores[id] = resolveSections(row, list)
+				if strings.TrimSpace(id) == "" {
+					continue
 				}
+				if row.Prominence != nil {
+					p := *row.Prominence
+					if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+						continue
+					}
+				}
+				// Subjective 1-10 importance is retired (K9 Station WM6):
+				// never attach it onto front rows, while keeping Promo,
+				// Prominence, and Section/SectionP working seamlessly.
+				row.Importance = 0
+				scores[id] = resolveSections(row, list)
 			}
 		} else if err == nil {
 			err = errUnsupportedFrontImportanceVersion
@@ -215,9 +230,9 @@ func (s *Service) frontSectionValid(id string) bool {
 	return list != nil && list.Has(id)
 }
 
-// attachFrontImportance sets Importance, Promo and the sections on rows the
-// scores file scores. A row scored at an older revision keeps that score until the
-// scorer rescores it.
+// attachFrontImportance sets Prominence, Promo and the sections on rows the
+// scores file covers. Subjective 1-10 Importance is retired and never attached.
+// A row scored at an older revision keeps that row until the scorer rescores it.
 func (s *Service) attachFrontImportance(stories []FrontStory) {
 	if s == nil || len(stories) == 0 {
 		return
@@ -228,7 +243,10 @@ func (s *Service) attachFrontImportance(stories []FrontStory) {
 	}
 	for i := range stories {
 		if row, ok := scores[stories[i].PublicationID]; ok {
-			stories[i].Importance = row.Importance
+			if row.Prominence != nil {
+				v := *row.Prominence
+				stories[i].Prominence = &v
+			}
 			stories[i].Promo = row.Promo
 			stories[i].Section = row.Section
 			stories[i].Sections = row.Sections

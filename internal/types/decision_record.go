@@ -90,6 +90,7 @@ type DecisionShown struct {
 	PublicationID string   `json:"publication_id"`
 	Score         *float64 `json:"score,omitempty"`
 	Demoted       bool     `json:"demoted,omitempty"`
+	Prominence    *float64 `json:"prominence,omitempty"`
 	Importance    *float64 `json:"importance,omitempty"`
 	Promo         bool     `json:"promo,omitempty"`
 	SourceCount   *float64 `json:"source_count,omitempty"`

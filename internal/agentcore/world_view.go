@@ -78,17 +78,19 @@ type worldViewCollisionSummary struct {
 }
 
 type worldViewResponse struct {
-	ComputerID       string                         `json:"computer_id"`
-	GeneratedAt      time.Time                      `json:"generated_at"`
-	Counts           worldViewSnapshotCounts        `json:"counts"`
-	Desks            []worldViewDeskSummary         `json:"desks,omitempty"`
-	LaneCIBrier      *laneci.BaselineStats          `json:"lane_ci_brier,omitempty"`
-	ScoreDifferences []worldmachine.ScoreDifference `json:"score_differences,omitempty"`
-	SourceTrust      []worldmachine.TrustEstimate   `json:"source_trust,omitempty"`
-	Lessons          []worldViewLessonSummary       `json:"lessons,omitempty"`
-	Collisions       worldViewCollisionSummary      `json:"collisions"`
-	Labels           []string                       `json:"labels,omitempty"`
-	Truncated        bool                           `json:"truncated,omitempty"`
+	ComputerID       string                                `json:"computer_id"`
+	GeneratedAt      time.Time                             `json:"generated_at"`
+	Counts           worldViewSnapshotCounts               `json:"counts"`
+	Desks            []worldViewDeskSummary                `json:"desks,omitempty"`
+	LaneCIBrier      *laneci.BaselineStats                 `json:"lane_ci_brier,omitempty"`
+	ScoreDifferences []worldmachine.ScoreDifference        `json:"score_differences,omitempty"`
+	SourceTrust      []worldmachine.TrustEstimate          `json:"source_trust,omitempty"`
+	Lessons          []worldViewLessonSummary              `json:"lessons,omitempty"`
+	Collisions       worldViewCollisionSummary             `json:"collisions"`
+	SelfCitation     *worldmachine.SelfCitationStats       `json:"self_citation,omitempty"`
+	TopProminence    []worldmachine.StoryProminenceSummary `json:"top_prominence,omitempty"`
+	Labels           []string                              `json:"labels,omitempty"`
+	Truncated        bool                                  `json:"truncated,omitempty"`
 }
 
 func resolveWorldViewDesk(deskRole string) (deskmanifest.Desk, bool) {
@@ -409,6 +411,12 @@ func buildWorldViewSummary(snap *worldmachine.Snapshot, computerID string, req y
 		labelSet = labelSet.Union(types.NewLabelSet(types.LabelWorldUntrusted))
 	}
 	resp.Lessons = lessons
+	// Self-citation metrics (R62/R64) and top multi-horizon prominence summaries (R56-R58).
+	selfCit := worldmachine.ComputeSelfCitationStats(snap)
+	resp.SelfCitation = &selfCit
+	if topProm := worldmachine.TopStoryProminence(snap, now, maxEntities); len(topProm) > 0 {
+		resp.TopProminence = topProm
+	}
 	resp.Labels = labelSet.Strings()
 	return resp
 }
@@ -424,6 +432,9 @@ func marshalBoundedWorldView(resp worldViewResponse) (json.RawMessage, error) {
 		switch {
 		case len(resp.Lessons) > 0:
 			resp.Lessons = resp.Lessons[:len(resp.Lessons)/2]
+			trimmed = true
+		case len(resp.TopProminence) > 0:
+			resp.TopProminence = resp.TopProminence[:len(resp.TopProminence)/2]
 			trimmed = true
 		case len(resp.ScoreDifferences) > 0:
 			resp.ScoreDifferences = resp.ScoreDifferences[:len(resp.ScoreDifferences)/2]

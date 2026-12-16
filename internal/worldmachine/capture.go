@@ -235,6 +235,11 @@ func IsOwnerPrivateEvent(ev Event) bool {
 			return true
 		}
 	}
+	for _, lbl := range ev.Envelope.ProvenanceLabels {
+		if IsOwnerPrivateLabel(lbl) {
+			return true
+		}
+	}
 	if ev.Payload != nil && ev.Payload.Lesson != nil {
 		for _, lbl := range ev.Payload.Lesson.ProvenanceLabels {
 			if IsOwnerPrivateLabel(lbl) {

@@ -8,24 +8,19 @@ package frontimportance
 import "sort"
 
 const (
-	// depthImportantAt is the importance from which a story counts as
-	// important for the measure.
-	depthImportantAt = 7
 	// depthDeepSources is how many cited sources make a story deep.
 	depthDeepSources = 3
 )
 
-// depthStats summarizes the important stories with known depth.
+// depthStats summarizes non-promo classified stories with known depth.
 type depthStats struct {
-	// Important counts non-promo stories scored depthImportantAt or more
-	// whose depth corpusd reported.
+	// Important counts non-promo classified stories whose depth corpusd reported.
 	Important int
 	// Deep counts those citing depthDeepSources or more sources.
 	Deep int
 	// MedianSources is the median of their source counts (0 with none).
 	MedianSources float64
-	// Thin lists the important stories citing fewer than depthDeepSources
-	// sources, in front-list order.
+	// Thin lists those citing fewer than depthDeepSources sources, in front-list order.
 	Thin []string
 }
 
@@ -34,7 +29,7 @@ func summarizeDepth(stories []frontStory, scores map[string]scoreRow) depthStats
 	var counts []int
 	for _, story := range stories {
 		row, ok := scores[story.PublicationID]
-		if !ok || row.Promo || row.Importance < depthImportantAt || story.SourceCount == nil {
+		if !ok || row.Promo || story.SourceCount == nil {
 			continue
 		}
 		n := *story.SourceCount

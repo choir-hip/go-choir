@@ -74,5 +74,9 @@
  "single": [
   "f01"
  ],
- "empty": []
+ "empty": [],
+ "retired_importance_ignored": [
+  "r02",
+  "r01"
+ ]
 }

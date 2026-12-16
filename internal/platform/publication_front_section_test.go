@@ -53,7 +53,7 @@ func newSectionFixture(t *testing.T) frontFixture {
 	scores := map[string]map[string]any{}
 	for _, s := range page.Stories {
 		if sec, ok := sectionOf[s.Title]; ok {
-			scores[s.PublicationID] = map[string]any{"revision": s.LatestRevision, "importance": 5, "section": sec}
+			scores[s.PublicationID] = map[string]any{"revision": s.LatestRevision, "prominence": 0.5, "section": sec}
 		}
 	}
 	raw, _ := json.Marshal(map[string]any{"version": 1, "scores": scores})
@@ -88,8 +88,8 @@ func TestFrontSectionFiltersAndPagesAcrossBatches(t *testing.T) {
 			if s.Section != "world" {
 				t.Fatalf("story %q has section %q in the world list", s.Title, s.Section)
 			}
-			if s.Importance != 5 {
-				t.Fatalf("story %q has no attached importance: %+v", s.Title, s)
+			if s.Prominence == nil || *s.Prominence != 0.5 || s.Importance != 0 {
+				t.Fatalf("story %q has wrong prominence/importance: %+v", s.Title, s)
 			}
 		}
 		got = append(got, storyIDs(page)...)

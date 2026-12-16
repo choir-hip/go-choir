@@ -26,7 +26,9 @@ export type FrontStory = {
   version_count: number;
   latest_revision: number;
   route: { bare: string; permalink: string };
-  /** Model-judged importance 1..10 (host front-importance scorer); absent when unscored. */
+  /** Normalized multi-horizon prominence score in [0, 1] (K9 Station WM6); absent when unscored. */
+  prominence?: number;
+  /** Retired subjective 1..10 importance (never used for ranking). */
   importance?: number;
   /** The scorer judged the story promotional (or an internal instruction). */
   promo?: boolean;
@@ -208,34 +210,32 @@ export function frontProminence(story: FrontStory, edition: number): number {
   return updated + lift;
 }
 
-// Importance rank. When at least half the stories carry a model-judged
-// importance (1..10, attached by corpusd from the host scorer's file), a
-// story's prominence is its importance times its depth times a recency
-// decay with a 24-hour half-life, measured from the edition time (so it
-// still reads no clock). Depth is the quality of our article, not of the
-// event (docs/archive/problems/front-page-leads-with-a-one-source-stub-2026-10-14.md):
-// one source (or none) halves it, two sources weigh 0.75, three or more
-// count in full, and a body under FRONT_THIN_WORDS words weighs a further
-// 0.8. A story citing fewer than two sources never leads; it can still sit
-// in the top tier. A story whose depth corpusd did not report counts in
-// full. On the front page the reader's own section habit (visits counted
-// on this device) lifts stories of the sections they read most, by up to
-// FRONT_SECTION_LIFT.
-// An unscored story counts as importance 4. A story judged promotional, or
-// whose title is a leaked internal instruction ("Open a story on ..."),
-// never leads and never sits in the top tier: it ranks after every other
-// story, still listed. With fewer than half scored, the rank above applies
-// unchanged.
+// Multi-horizon prominence rank (K9 Station WM6, R56-R58). When at least half
+// the stories carry a multi-horizon prominence score in [0, 1], a story's rank
+// score is its prominence times its depth times a recency decay with a 24-hour
+// half-life, measured from the edition time (so it reads no clock). Subjective
+// 1-10 importance is retired and ignored. Depth is the quality of our article,
+// not of the event: one source (or none) halves it, two sources weigh 0.75,
+// three or more count in full, and a body under FRONT_THIN_WORDS words weighs a
+// further 0.8. A story citing fewer than two sources never leads; it can still
+// sit in the top tier. A story whose depth corpusd did not report counts in
+// full. On the front page the reader's own section habit (visits counted on
+// this device) lifts stories of the sections they read most, by up to
+// FRONT_SECTION_LIFT. An unscored story counts as prominence 0.4. A story
+// judged promotional, or whose title is a leaked internal instruction
+// ("Open a story on ..."), never leads and never sits in the top tier: it ranks
+// after every other story, still listed. With fewer than half scored, the
+// recency rank above applies unchanged.
 
-/** The recency half-life of the importance rank. */
-export const FRONT_IMPORTANCE_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
-/** The importance an unscored story counts as under the importance rank. */
-export const FRONT_DEFAULT_IMPORTANCE = 4;
+/** The recency half-life of the multi-horizon prominence rank. */
+export const FRONT_PROMINENCE_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
+/** The prominence an unscored story counts as under the prominence rank. */
+export const FRONT_DEFAULT_PROMINENCE = 0.4;
 
-function storyImportance(story: FrontStory): number | null {
-  if (story?.importance === undefined || story?.importance === null) return null;
-  const n = Number(story.importance);
-  return Number.isFinite(n) && n >= 1 && n <= 10 ? n : null;
+function storyProminence(story: FrontStory): number | null {
+  if (story?.prominence === undefined || story?.prominence === null) return null;
+  const n = Number(story.prominence);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
 }
 
 /** Under this many body words a story counts as short. */
@@ -251,7 +251,7 @@ function finiteCount(value: unknown): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-/** How much of a story's importance our article earns: its sources and length. 1 when unknown. */
+/** How much of a story's prominence our article earns: its sources and length. 1 when unknown. */
 export function depthFactor(story: FrontStory): number {
   let factor = 1;
   const sources = finiteCount(story?.source_count);
@@ -268,15 +268,15 @@ export function canLead(story: FrontStory): boolean {
   return sources === null || sources >= FRONT_LEAD_MIN_SOURCES;
 }
 
-/** Whether enough stories are scored for the importance rank to apply. */
-export function usesImportanceRank(stories: FrontStory[]): boolean {
+/** Whether enough stories carry multi-horizon prominence for the prominence rank to apply. */
+export function usesProminenceRank(stories: FrontStory[]): boolean {
   const list = Array.isArray(stories) ? stories : [];
   if (list.length === 0) return false;
-  const scored = list.filter((story) => storyImportance(story) !== null).length;
+  const scored = list.filter((story) => storyProminence(story) !== null).length;
   return scored * 2 >= list.length;
 }
 
-/** A story that may not lead or sit in the top tier under the importance rank. */
+/** A story that may not lead or sit in the top tier under the prominence rank. */
 export function isDemotedStory(story: FrontStory): boolean {
   return story?.promo === true || /^\s*open a story/i.test(String(story?.title || ''));
 }
@@ -289,13 +289,13 @@ export function sectionLift(story: FrontStory, sectionShares?: Record<string, nu
   return 1 + FRONT_SECTION_LIFT * Math.min(1, share);
 }
 
-/** A story's importance-rank prominence against an edition time. */
-export function importanceProminence(story: FrontStory, edition: number, sectionShares?: Record<string, number> | null): number {
+/** A story's multi-horizon prominence rank score against an edition time. */
+export function prominenceRankScore(story: FrontStory, edition: number, sectionShares?: Record<string, number> | null): number {
   const updated = updatedMs(story);
   if (!Number.isFinite(updated)) return Number.NEGATIVE_INFINITY;
   const age = Number.isFinite(edition) ? Math.max(0, edition - updated) : 0;
-  const importance = storyImportance(story) ?? FRONT_DEFAULT_IMPORTANCE;
-  return importance * depthFactor(story) * sectionLift(story, sectionShares) * Math.pow(0.5, age / FRONT_IMPORTANCE_HALF_LIFE_MS);
+  const prominence = storyProminence(story) ?? FRONT_DEFAULT_PROMINENCE;
+  return prominence * depthFactor(story) * sectionLift(story, sectionShares) * Math.pow(0.5, age / FRONT_PROMINENCE_HALF_LIFE_MS);
 }
 
 export type RankOptions = {
@@ -307,12 +307,12 @@ export type RankOptions = {
 export function rankFrontStories(stories: FrontStory[], options: RankOptions = {}): FrontStory[] {
   const list = Array.isArray(stories) ? stories : [];
   const edition = editionTime(list);
-  if (usesImportanceRank(list)) {
+  if (usesProminenceRank(list)) {
     const ranked = list
       .map((story) => ({
         story,
         demoted: isDemotedStory(story) ? 1 : 0,
-        score: importanceProminence(story, edition, options.sectionShares),
+        score: prominenceRankScore(story, edition, options.sectionShares),
         updated: updatedMs(story),
       }))
       .sort((a, b) => {

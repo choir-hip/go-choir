@@ -56,7 +56,7 @@ import (
 const (
 	ogKindPageRender = objectgraph.ObjectKind("choir.page_render_record")
 	frontRenderOwner = "corpusd"
-	frontRenderRule  = "frontrank.RankScored, the web page's and the daily digest's rank (importance x depth x 24-hour half-life, or recency when under half the list is scored; demoted stories last under the importance rank; the first story that can lead moved to the front), without the reader's per-device section habit and not the phone's own ranking; the canonical first page (limit 60) of the whole list as served"
+	frontRenderRule  = "frontrank.RankScored, the web page's and the daily digest's rank (prominence x depth x 24-hour half-life, or recency when under half the list carries prominence; demoted stories last under the prominence rank; the first story that can lead moved to the front), without the reader's per-device section habit and not the phone's own ranking; the canonical first page (limit 60) of the whole list as served"
 )
 
 const (
@@ -139,9 +139,9 @@ func frontRowOf(s FrontStory) frontrank.Row {
 		PublicationID: s.PublicationID, Title: s.Title, Dek: s.Dek, UpdatedAt: s.UpdatedAt.UTC().Format(time.RFC3339Nano),
 		VersionCount: float64(s.VersionCount), LatestRevision: s.LatestRevision, Promo: s.Promo, Section: s.Section,
 	}
-	if s.Importance > 0 {
-		v := float64(s.Importance)
-		r.Importance = &v
+	if s.Prominence != nil {
+		v := *s.Prominence
+		r.Prominence = &v
 	}
 	if s.SourceCount != nil {
 		v := float64(*s.SourceCount)
@@ -186,7 +186,7 @@ func (s *Service) RecordFrontRender(ctx context.Context, limit int, cursor, sect
 		}
 		shown[i] = types.DecisionShown{
 			Rank: i + 1, PublicationID: sc.Row.PublicationID, Score: score, Demoted: sc.Demoted,
-			Importance: sc.Row.Importance, Promo: sc.Row.Promo, SourceCount: sc.Row.SourceCount, Words: sc.Row.Words,
+			Prominence: sc.Row.Prominence, Promo: sc.Row.Promo, SourceCount: sc.Row.SourceCount, Words: sc.Row.Words,
 			VersionCount: sc.Row.VersionCount, UpdatedAt: sc.Row.UpdatedAt, Section: sc.Row.Section, Title: sc.Row.Title,
 		}
 		ids[i] = sc.Row.PublicationID

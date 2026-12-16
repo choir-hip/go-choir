@@ -90,7 +90,7 @@ func (f *fakeJev) Decide(_ context.Context, _ string, req gateway.JudgmentReques
 	house := sectionlist.House()
 	answers := map[string]any{}
 	asked := map[string][]string{}
-	hasImportance := false
+	hasPromo := false
 	for name, raw := range req.Questions {
 		handle, rest, ok := strings.Cut(name, "_")
 		st, known := state.Stories[handle]
@@ -105,23 +105,25 @@ func (f *fakeJev) Decide(_ context.Context, _ string, req gateway.JudgmentReques
 			continue // a partial answer set: this story gets nothing
 		}
 		if rest == "importance" {
-			hasImportance = true
+			return nil, errors.New("retired subjective 1-10 importance question must not be asked")
+		}
+		if rest == "promo" {
+			hasPromo = true
 			var q struct {
 				Type    string   `json:"type"`
 				Choices []string `json:"choices"`
 			}
 			_ = json.Unmarshal(raw, &q)
-			if q.Type != "choice" || len(q.Choices) != 10 || q.Choices[0] != "1" || q.Choices[9] != "10" {
-				return nil, errors.New("bad importance question shape")
+			if q.Type != "choice" || strings.Join(q.Choices, ",") != "yes,no" {
+				return nil, errors.New("bad promo question shape")
 			}
-			if _, ok := req.Questions[handle+"_promo"]; !ok {
-				return nil, errors.New("missing promo question")
+			choice := "no"
+			if v, ok := f.promo[title]; ok {
+				choice = v
+			} else if v, ok := f.answers[title]; ok && (v == "yes" || v == "no" || v == "" || v == "11") {
+				choice = v
 			}
-			answers[name] = map[string]any{"choice": f.answers[title]}
-			continue
-		}
-		if rest == "promo" {
-			answers[name] = map[string]any{"choice": f.promo[title]}
+			answers[name] = map[string]any{"choice": choice}
 			continue
 		}
 		var sq struct {
@@ -162,7 +164,7 @@ func (f *fakeJev) Decide(_ context.Context, _ string, req gateway.JudgmentReques
 		}
 		answers[name] = map[string]any{"choice": choice, "probabilities": map[string]float64{"yes": p, "no": 1 - p}}
 	}
-	if f.sectionsDown && !hasImportance {
+	if f.sectionsDown && !hasPromo {
 		return nil, errors.New("jev unavailable")
 	}
 	var titles []string
@@ -192,9 +194,9 @@ func questionBytes(qs map[string]json.RawMessage) int {
 }
 
 // fullRow is a row current for the house list: every question answered, so
-// a run asks it nothing (world yes).
-func fullRow(rev, importance int) scoreRow {
-	r := scoreRow{Revision: rev, Importance: importance, Criteria: scoringCriteria, Judge: sectionJudgeVersion, SectionP: map[string]float64{}}
+// a run asks it nothing (world yes). Subjective 1-10 importance is always 0.
+func fullRow(rev int, promo bool) scoreRow {
+	r := scoreRow{Revision: rev, Promo: promo, Criteria: scoringCriteria, Judge: sectionJudgeVersion, SectionP: map[string]float64{}}
 	for _, s := range sectionlist.House().Sections {
 		p := 0.1
 		if s.ID == "world" {
@@ -228,10 +230,10 @@ func TestScorerScoresKeepsAndPrunes(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "scores.json")
 	writePrev := scoresFile{Version: 1, Scores: map[string]scoreRow{
-		"pub-a":    fullRow(2, 7),                                                  // current: kept, no call
-		"pub-b":    {Revision: 1, Importance: 6},                                   // revised: rescored
-		"pub-c":    {Revision: 1, Importance: 5},                                   // revised, Jev fails: old kept
-		"pub-gone": {Revision: 1, Importance: 9, ScoredAt: "2000-01-01T00:00:00Z"}, // off the window, past retention: pruned
+		"pub-a":    fullRow(2, false),                                          // current: kept, no call
+		"pub-b":    {Revision: 1, Promo: true},                                 // revised: rescored
+		"pub-c":    {Revision: 1, Promo: false},                                // revised, Jev fails: old kept
+		"pub-gone": {Revision: 1, Promo: false, ScoredAt: "2000-01-01T00:00:00Z"}, // off the window, past retention: pruned
 	}}
 	if err := writeScores(path, writePrev); err != nil {
 		t.Fatal(err)
@@ -245,8 +247,13 @@ func TestScorerScoresKeepsAndPrunes(t *testing.T) {
 		{PublicationID: "pub-f", Title: "Bad", LatestRevision: 1},
 	}
 	jev := &fakeJev{
-		answers: map[string]string{"B": "9", "Open a story on widgets": "1", "E": "4", "Bad": "11"},
-		promo:   map[string]string{"B": "no", "Open a story on widgets": "yes", "E": ""},
+		promo: map[string]string{
+			"B":                       "no",
+			"C":                       "", // fail
+			"Open a story on widgets": "yes",
+			"E":                       "no",
+			"Bad":                     "maybe", // invalid choice
+		},
 	}
 	srv := frontServer(t, http.StatusOK, stories)
 	stats, err := run(context.Background(), testConfig(srv.URL, path), srv.Client(), jev, time.Now)
@@ -255,19 +262,19 @@ func TestScorerScoresKeepsAndPrunes(t *testing.T) {
 	}
 	got := readScores(path)
 	want := map[string]scoreRow{
-		"pub-a": {Revision: 2, Importance: 7},
-		"pub-b": {Revision: 2, Importance: 9},
-		"pub-c": {Revision: 1, Importance: 5},
-		"pub-d": {Revision: 1, Importance: 1, Promo: true},
-		"pub-e": {Revision: 1, Importance: 4, Promo: false},
+		"pub-a": {Revision: 2, Promo: false},
+		"pub-b": {Revision: 2, Promo: false},
+		"pub-c": {Revision: 1, Promo: false},
+		"pub-d": {Revision: 1, Promo: true},
+		"pub-e": {Revision: 1, Promo: false},
 	}
 	if len(got.Scores) != len(want) {
 		t.Fatalf("scores = %+v, want %+v", got.Scores, want)
 	}
 	for id, w := range want {
 		g := got.Scores[id]
-		if g.Revision != w.Revision || g.Importance != w.Importance || g.Promo != w.Promo {
-			t.Fatalf("%s = %+v, want %+v", id, g, w)
+		if g.Revision != w.Revision || g.Importance != 0 || g.Promo != w.Promo {
+			t.Fatalf("%s = %+v, want rev=%d promo=%v importance=0", id, g, w.Revision, w.Promo)
 		}
 	}
 	for _, title := range jev.calls {
@@ -364,15 +371,15 @@ func TestScorerFillsSectionsWithinTheCallBound(t *testing.T) {
 		t.Fatalf("first run: calls = %d, stats = %+v", len(jev.calls), stats)
 	}
 	got := readScores(path).Scores
-	if got["pub-a"].Section != "tech_ai" || got["pub-a"].Importance != 6 || len(got["pub-a"].SectionP) != 10 {
-		t.Fatalf("pub-a = %+v, want rescored with section tech_ai and ten answers", got["pub-a"])
+	if got["pub-a"].Section != "tech_ai" || got["pub-a"].Importance != 0 || got["pub-a"].Criteria != scoringCriteria || len(got["pub-a"].SectionP) != 10 {
+		t.Fatalf("pub-a = %+v, want rescored with section tech_ai, importance=0, and ten answers", got["pub-a"])
 	}
 	pub := sectionlist.House().Published()
 	if pl := pub.Place(got["pub-b"].SectionP); strings.Join(pl.Sections, ",") != "science,sports" {
 		t.Fatalf("pub-b placement = %+v, want both science and sports (a story can be in several)", pl)
 	}
-	if got["pub-d"].Importance != 3 || got["pub-d"].Section != "" {
-		t.Fatalf("deferred pub-d = %+v, want its old score kept", got["pub-d"])
+	if got["pub-d"].Section != "" || got["pub-d"].Criteria == scoringCriteria {
+		t.Fatalf("deferred pub-d = %+v, want its old row kept", got["pub-d"])
 	}
 	// The next run reaches the deferred rows.
 	jev.calls = nil
@@ -390,12 +397,12 @@ func TestScorerFillsSectionsWithinTheCallBound(t *testing.T) {
 func TestScorerRescoresRowsUnderOlderCriteria(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scores.json")
 	prev := scoresFile{Version: 1, Scores: map[string]scoreRow{
-		// Current revision and section, judged before criteria versions.
-		"pub-a": withCriteria(fullRow(1, 5), 0),
-		// The same, but Jev fails: the old score is kept.
-		"pub-b": withCriteria(fullRow(1, 6), 0),
+		// Current revision and section, judged before criteria versions (with legacy importance).
+		"pub-a": withCriteria(scoreRow{Revision: 1, Importance: 5, Judge: sectionJudgeVersion, Section: "world", SectionP: fullRow(1, false).SectionP}, 0),
+		// The same, but Jev fails: the old row is kept.
+		"pub-b": withCriteria(fullRow(1, true), 0),
 		// Already under the current criteria: kept without a call.
-		"pub-c": fullRow(1, 8),
+		"pub-c": fullRow(1, false),
 	}}
 	if err := writeScores(path, prev); err != nil {
 		t.Fatal(err)
@@ -405,7 +412,7 @@ func TestScorerRescoresRowsUnderOlderCriteria(t *testing.T) {
 		{PublicationID: "pub-b", Title: "B", LatestRevision: 1},
 		{PublicationID: "pub-c", Title: "C", LatestRevision: 1},
 	}
-	jev := &fakeJev{answers: map[string]string{"A": "7", "C": "2"}, yes: map[string][]string{"A": {"tech_ai"}}}
+	jev := &fakeJev{promo: map[string]string{"A": "yes", "B": "", "C": "yes"}, yes: map[string][]string{"A": {"tech_ai"}}}
 	srv := frontServer(t, http.StatusOK, stories)
 	cfg := testConfig(srv.URL, path)
 	stats, err := run(context.Background(), cfg, srv.Client(), jev, time.Now)
@@ -413,13 +420,13 @@ func TestScorerRescoresRowsUnderOlderCriteria(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readScores(path).Scores
-	if a := got["pub-a"]; a.Importance != 7 || a.Criteria != scoringCriteria {
-		t.Fatalf("pub-a = %+v, want rescored to 7 under the current criteria", a)
+	if a := got["pub-a"]; !a.Promo || a.Importance != 0 || a.Criteria != scoringCriteria {
+		t.Fatalf("pub-a = %+v, want rescored promo=true, importance=0 under current criteria", a)
 	}
-	if b := got["pub-b"]; b.Importance != 6 || b.Criteria != 0 {
-		t.Fatalf("pub-b = %+v, want its old score kept after a failed rescore", b)
+	if b := got["pub-b"]; !b.Promo || b.Criteria != 0 {
+		t.Fatalf("pub-b = %+v, want its old row kept after a failed rescore", b)
 	}
-	if c := got["pub-c"]; c.Importance != 8 {
+	if c := got["pub-c"]; c.Promo || c.Criteria != scoringCriteria {
 		t.Fatalf("pub-c = %+v, want kept", c)
 	}
 	for _, title := range jev.calls {
@@ -432,14 +439,14 @@ func TestScorerRescoresRowsUnderOlderCriteria(t *testing.T) {
 	}
 	// The failed row is retried next run; the rescored one is not.
 	jev.calls = nil
-	jev.answers["B"] = "4"
+	jev.promo["B"] = "no"
 	if _, err := run(context.Background(), cfg, srv.Client(), jev, time.Now); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(jev.calls, ",") != "B" {
 		t.Fatalf("second run calls = %v, want only B", jev.calls)
 	}
-	if b := readScores(path).Scores["pub-b"]; b.Importance != 4 || b.Criteria != scoringCriteria {
+	if b := readScores(path).Scores["pub-b"]; b.Promo || b.Importance != 0 || b.Criteria != scoringCriteria {
 		t.Fatalf("pub-b after retry = %+v", b)
 	}
 }

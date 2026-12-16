@@ -368,6 +368,7 @@ func (s *Store) prepareEvent(ev Event) (Event, objectgraph.Object, []objectgraph
 	ev.Envelope.JoinedEntities = normalizeIDs(ev.Envelope.JoinedEntities)
 	ev.Envelope.ParentLessonIDs = normalizeIDs(ev.Envelope.ParentLessonIDs)
 	ev.Envelope.TopicTags = normalizeIDs(ev.Envelope.TopicTags)
+	ev.Envelope.ProvenanceLabels = normalizeIDs(ev.Envelope.ProvenanceLabels)
 	ev.Envelope.SupersedesEventID = strings.TrimSpace(ev.Envelope.SupersedesEventID)
 
 	if ev.Envelope.GraceBuffer < 0 {
@@ -1450,12 +1451,33 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			return HorizonSettlement{}, fmt.Errorf("%w: %s <= %s + %s", ErrBeforeGrace, now.Format(time.RFC3339), horizon.Format(time.RFC3339), grace)
 		}
 
-		chk, err := CheckForecast(snap, forecastEventID)
-		if err != nil {
-			return HorizonSettlement{}, err
+		var (
+			liveMet         bool
+			witnessSourceID string
+			witnessEventID  string
+			superseded      bool
+		)
+		if IsProminenceEvent(fc) {
+			pchk, err := ProminenceCheck(snap, forecastEventID, now)
+			if err != nil {
+				return HorizonSettlement{}, err
+			}
+			liveMet = pchk.LiveMet
+			witnessSourceID = pchk.WitnessSourceID
+			witnessEventID = pchk.WitnessEventID
+			superseded = pchk.Superseded
+		} else {
+			chk, err := CheckForecast(snap, forecastEventID)
+			if err != nil {
+				return HorizonSettlement{}, err
+			}
+			liveMet = chk.LiveMet
+			witnessSourceID = chk.WitnessSourceID
+			witnessEventID = chk.WitnessEventID
+			superseded = chk.Superseded
 		}
 		verdict := VerdictLapsed
-		if chk.LiveMet {
+		if liveMet {
 			verdict = VerdictMet
 		}
 		settlement := HorizonSettlement{
@@ -1464,10 +1486,10 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			GraceBuffer:     grace,
 			SettledAt:       now,
 			Verdict:         verdict,
-			WitnessSourceID: chk.WitnessSourceID,
-			WitnessEventID:  chk.WitnessEventID,
-			Superseded:      chk.Superseded,
-			ShouldWake:      !chk.Superseded,
+			WitnessSourceID: witnessSourceID,
+			WitnessEventID:  witnessEventID,
+			Superseded:      superseded,
+			ShouldWake:      !superseded,
 		}
 		obj, err := s.marshalObject(KindSettlement, forecastEventID, settlement, map[string]any{
 			"forecast_event_id": forecastEventID,
@@ -1480,7 +1502,7 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 		conditions := []objectgraph.ObjectCondition{
 			{CanonicalID: obj.CanonicalID, Exists: false},
 		}
-		if !chk.Superseded {
+		if !superseded {
 			// Ensure no concurrent Call superseded forecastEventID after Snapshot.
 			conditions = append(conditions, objectgraph.ObjectCondition{
 				CanonicalID: supSlotCID,

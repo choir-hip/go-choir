@@ -15,10 +15,10 @@
       "bare": "/pub/texture/slug-a01",
       "permalink": "/pub/texture/slug-a01/v1"
      },
-     "importance": 9,
      "source_count": 6,
      "words": 600,
-     "section": "world"
+     "section": "world",
+     "prominence": 0.9
     },
     {
      "publication_id": "a02",
@@ -31,10 +31,10 @@
       "bare": "/pub/texture/slug-a02",
       "permalink": "/pub/texture/slug-a02/v1"
      },
-     "importance": 9,
      "source_count": 5,
      "words": 500,
-     "section": "world"
+     "section": "world",
+     "prominence": 0.9
     },
     {
      "publication_id": "a03",
@@ -47,10 +47,10 @@
       "bare": "/pub/texture/slug-a03",
       "permalink": "/pub/texture/slug-a03/v1"
      },
-     "importance": 10,
      "source_count": 1,
      "words": 700,
-     "section": "us_politics"
+     "section": "us_politics",
+     "prominence": 1.0
     },
     {
      "publication_id": "a04",
@@ -63,10 +63,10 @@
       "bare": "/pub/texture/slug-a04",
       "permalink": "/pub/texture/slug-a04/v1"
      },
-     "importance": 8,
      "source_count": 4,
      "words": 120,
-     "section": "business"
+     "section": "business",
+     "prominence": 0.8
     },
     {
      "publication_id": "a05",
@@ -79,10 +79,10 @@
       "bare": "/pub/texture/slug-a05",
       "permalink": "/pub/texture/slug-a05/v1"
      },
-     "importance": 7,
      "source_count": 2,
      "words": 400,
-     "section": "tech_ai"
+     "section": "tech_ai",
+     "prominence": 0.7
     },
     {
      "publication_id": "a06",
@@ -95,10 +95,10 @@
       "bare": "/pub/texture/slug-a06",
       "permalink": "/pub/texture/slug-a06/v1"
      },
-     "importance": 7,
      "source_count": 2,
      "words": 400,
-     "section": "tech_ai"
+     "section": "tech_ai",
+     "prominence": 0.7
     },
     {
      "publication_id": "a07",
@@ -111,11 +111,11 @@
       "bare": "/pub/texture/slug-a07",
       "permalink": "/pub/texture/slug-a07/v1"
      },
-     "importance": 9,
      "promo": true,
      "source_count": 5,
      "words": 500,
-     "section": "business"
+     "section": "business",
+     "prominence": 0.9
     },
     {
      "publication_id": "a08",
@@ -128,10 +128,10 @@
       "bare": "/pub/texture/slug-a08",
       "permalink": "/pub/texture/slug-a08/v1"
      },
-     "importance": 10,
      "source_count": 7,
      "words": 900,
-     "section": "world"
+     "section": "world",
+     "prominence": 1.0
     },
     {
      "publication_id": "a09",
@@ -158,9 +158,9 @@
       "bare": "/pub/texture/slug-a10",
       "permalink": "/pub/texture/slug-a10/v1"
      },
-     "importance": 11,
      "source_count": 3,
-     "words": 300
+     "words": 300,
+     "prominence": 1.1
     },
     {
      "publication_id": "a11",
@@ -173,10 +173,10 @@
       "bare": "/pub/texture/slug-a11",
       "permalink": "/pub/texture/slug-a11/v1"
      },
-     "importance": 5.5,
      "source_count": 3,
      "words": 300,
-     "section": "world"
+     "section": "world",
+     "prominence": 0.55
     },
     {
      "publication_id": "a12",
@@ -189,7 +189,7 @@
       "bare": "/pub/texture/slug-a12",
       "permalink": "/pub/texture/slug-a12/v1"
      },
-     "importance": 6
+     "prominence": 0.6
     },
     {
      "publication_id": "a13",
@@ -202,9 +202,9 @@
       "bare": "/pub/texture/slug-a13",
       "permalink": "/pub/texture/slug-a13/v1"
      },
-     "importance": 10,
      "source_count": 9,
-     "words": 900
+     "words": 900,
+     "prominence": 1.0
     },
     {
      "publication_id": "a14",
@@ -217,10 +217,10 @@
       "bare": "/pub/texture/slug-a14",
       "permalink": "/pub/texture/slug-a14/v1"
      },
-     "importance": 4,
      "source_count": 3,
      "words": 250,
-     "section": "business"
+     "section": "business",
+     "prominence": 0.4
     },
     {
      "publication_id": "b01",
@@ -233,9 +233,9 @@
       "bare": "/pub/texture/slug-b01",
       "permalink": "/pub/texture/slug-b01/v1"
      },
-     "importance": 6,
      "source_count": 3,
-     "words": 300
+     "words": 300,
+     "prominence": 0.6
     },
     {
      "publication_id": "b02",
@@ -248,9 +248,9 @@
       "bare": "/pub/texture/slug-b02",
       "permalink": "/pub/texture/slug-b02/v1"
      },
-     "importance": 6,
      "source_count": 3,
-     "words": 300
+     "words": 300,
+     "prominence": 0.6
     },
     {
      "publication_id": "a15",
@@ -263,10 +263,10 @@
       "bare": "/pub/texture/slug-a15",
       "permalink": "/pub/texture/slug-a15/v1"
      },
-     "importance": 3,
      "source_count": 0,
      "words": 90,
-     "section": "us_politics"
+     "section": "us_politics",
+     "prominence": 0.3
     }
    ]
   },
@@ -340,9 +340,9 @@
       "bare": "/pub/texture/slug-c05",
       "permalink": "/pub/texture/slug-c05/v1"
      },
-     "importance": 8,
      "source_count": 3,
-     "words": 400
+     "words": 400,
+     "prominence": 0.8
     },
     {
      "publication_id": "c06",
@@ -355,9 +355,9 @@
       "bare": "/pub/texture/slug-c06",
       "permalink": "/pub/texture/slug-c06/v1"
      },
-     "importance": 9,
      "source_count": 3,
-     "words": 400
+     "words": 400,
+     "prominence": 0.9
     },
     {
      "publication_id": "c07",
@@ -466,9 +466,9 @@
       "bare": "/pub/texture/slug-d01",
       "permalink": "/pub/texture/slug-d01/v1"
      },
-     "importance": 10,
      "source_count": 1,
-     "words": 800
+     "words": 800,
+     "prominence": 1.0
     },
     {
      "publication_id": "d02",
@@ -481,9 +481,9 @@
       "bare": "/pub/texture/slug-d02",
       "permalink": "/pub/texture/slug-d02/v1"
      },
-     "importance": 6,
      "source_count": 4,
-     "words": 800
+     "words": 800,
+     "prominence": 0.6
     },
     {
      "publication_id": "d03",
@@ -496,9 +496,9 @@
       "bare": "/pub/texture/slug-d03",
       "permalink": "/pub/texture/slug-d03/v1"
      },
-     "importance": 9,
      "source_count": 1,
-     "words": 800
+     "words": 800,
+     "prominence": 0.9
     },
     {
      "publication_id": "d04",
@@ -511,9 +511,9 @@
       "bare": "/pub/texture/slug-d04",
       "permalink": "/pub/texture/slug-d04/v1"
      },
-     "importance": 5,
      "source_count": 3,
-     "words": 800
+     "words": 800,
+     "prominence": 0.5
     }
    ]
   },
@@ -531,9 +531,9 @@
       "bare": "/pub/texture/slug-e01",
       "permalink": "/pub/texture/slug-e01/v1"
      },
-     "importance": 10,
      "source_count": 1,
-     "words": 800
+     "words": 800,
+     "prominence": 1.0
     },
     {
      "publication_id": "e02",
@@ -546,9 +546,9 @@
       "bare": "/pub/texture/slug-e02",
       "permalink": "/pub/texture/slug-e02/v1"
      },
-     "importance": 6,
      "source_count": 0,
-     "words": 800
+     "words": 800,
+     "prominence": 0.6
     }
    ]
   },
@@ -566,9 +566,9 @@
       "bare": "/pub/texture/slug-h01",
       "permalink": "/pub/texture/slug-h01/v1"
      },
-     "importance": 8,
      "source_count": 3,
-     "words": 149
+     "words": 149,
+     "prominence": 0.8
     },
     {
      "publication_id": "h02",
@@ -581,9 +581,9 @@
       "bare": "/pub/texture/slug-h02",
       "permalink": "/pub/texture/slug-h02/v1"
      },
-     "importance": 7,
      "source_count": 3,
-     "words": 150
+     "words": 150,
+     "prominence": 0.7
     },
     {
      "publication_id": "h03",
@@ -596,9 +596,9 @@
       "bare": "/pub/texture/slug-h03",
       "permalink": "/pub/texture/slug-h03/v1"
      },
-     "importance": 10,
      "source_count": 2,
-     "words": 400
+     "words": 400,
+     "prominence": 1.0
     },
     {
      "publication_id": "h04",
@@ -611,9 +611,9 @@
       "bare": "/pub/texture/slug-h04",
       "permalink": "/pub/texture/slug-h04/v1"
      },
-     "importance": 6,
      "source_count": 5,
-     "words": 400
+     "words": 400,
+     "prominence": 0.6
     },
     {
      "publication_id": "h05",
@@ -626,9 +626,9 @@
       "bare": "/pub/texture/slug-h05",
       "permalink": "/pub/texture/slug-h05/v1"
      },
-     "importance": 7.5,
      "source_count": 2,
-     "words": 400
+     "words": 400,
+     "prominence": 0.75
     },
     {
      "publication_id": "h06",
@@ -641,9 +641,9 @@
       "bare": "/pub/texture/slug-h06",
       "permalink": "/pub/texture/slug-h06/v1"
      },
-     "importance": 9,
      "source_count": 1,
-     "words": 400
+     "words": 400,
+     "prominence": 0.9
     }
    ]
   },
@@ -731,9 +731,9 @@
       "bare": "/pub/texture/slug-k05",
       "permalink": "/pub/texture/slug-k05/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     },
     {
      "publication_id": "k06",
@@ -746,9 +746,9 @@
       "bare": "/pub/texture/slug-k06",
       "permalink": "/pub/texture/slug-k06/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     },
     {
      "publication_id": "k07",
@@ -761,9 +761,9 @@
       "bare": "/pub/texture/slug-k07",
       "permalink": "/pub/texture/slug-k07/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     }
    ]
   },
@@ -837,9 +837,9 @@
       "bare": "/pub/texture/slug-k04",
       "permalink": "/pub/texture/slug-k04/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     },
     {
      "publication_id": "k05",
@@ -852,9 +852,9 @@
       "bare": "/pub/texture/slug-k05",
       "permalink": "/pub/texture/slug-k05/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     },
     {
      "publication_id": "k06",
@@ -867,9 +867,9 @@
       "bare": "/pub/texture/slug-k06",
       "permalink": "/pub/texture/slug-k06/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     },
     {
      "publication_id": "k07",
@@ -882,9 +882,9 @@
       "bare": "/pub/texture/slug-k07",
       "permalink": "/pub/texture/slug-k07/v1"
      },
-     "importance": 10,
      "source_count": 4,
-     "words": 500
+     "words": 500,
+     "prominence": 1.0
     }
    ]
   },
@@ -902,13 +902,50 @@
       "bare": "/pub/texture/slug-f01",
       "permalink": "/pub/texture/slug-f01/v1"
      },
-     "importance": 5
+     "prominence": 0.5
     }
    ]
   },
   {
    "name": "empty",
    "stories": []
+  },
+  {
+   "name": "retired_importance_ignored",
+   "stories": [
+    {
+     "publication_id": "r01",
+     "title": "Older high legacy importance",
+     "dek": "Older story",
+     "updated_at": "2026-10-20T06:00:00Z",
+     "version_count": 1,
+     "latest_revision": 1,
+     "route": {
+      "bare": "/pub/texture/slug-r01",
+      "permalink": "/pub/texture/slug-r01/v1"
+     },
+     "importance": 10,
+     "source_count": 5,
+     "words": 500,
+     "section": "world"
+    },
+    {
+     "publication_id": "r02",
+     "title": "Newer low legacy importance",
+     "dek": "Newer story",
+     "updated_at": "2026-10-20T09:00:00Z",
+     "version_count": 1,
+     "latest_revision": 1,
+     "route": {
+      "bare": "/pub/texture/slug-r02",
+      "permalink": "/pub/texture/slug-r02/v1"
+     },
+     "importance": 2,
+     "source_count": 5,
+     "words": 500,
+     "section": "world"
+    }
+   ]
   }
  ]
 }

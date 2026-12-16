@@ -77,8 +77,13 @@ func paperJSONPartial(partial string, stories ...paperStory) string {
 	return string(b)
 }
 
-func paperStoryAt(route, title, dek string, age time.Duration, kw, vec, importance int, sources *int) paperStory {
-	s := paperStory{Title: title, Dek: dek, UpdatedAt: time.Now().Add(-age), Importance: importance, SourceCount: sources, KeywordRank: kw, VectorRank: vec, Section: "world"}
+func paperStoryAt(route, title, dek string, age time.Duration, kw, vec, prominenceTenths int, sources *int) paperStory {
+	var prom *float64
+	if prominenceTenths > 0 {
+		v := float64(prominenceTenths) / 10.0
+		prom = &v
+	}
+	s := paperStory{Title: title, Dek: dek, UpdatedAt: time.Now().Add(-age), Prominence: prom, SourceCount: sources, KeywordRank: kw, VectorRank: vec, Section: "world"}
 	s.Route.Bare = route
 	return s
 }
@@ -596,10 +601,11 @@ func TestAutoradioPaperCutsNeverSplitACharacter(t *testing.T) {
 // platform.PublishedAsk and the desk's paperAnswer are the same contract.
 func TestAutoradioPaperDecodesThePlatformsAnswer(t *testing.T) {
 	n := 7
+	prom := 0.8
 	story := platform.AskedStory{
 		FrontStory: platform.FrontStory{
 			PublicationID: "pub-1", Title: "Taiwan weighs a rule", Dek: "A lede.", UpdatedAt: time.Now().Add(-time.Hour).UTC(),
-			Route: platform.FrontRoute{Bare: "/s/taiwan", Permalink: "/s/taiwan@2"}, Importance: 8, Section: "world", SourceCount: &n,
+			Route: platform.FrontRoute{Bare: "/s/taiwan", Permalink: "/s/taiwan@2"}, Prominence: &prom, Section: "world", SourceCount: &n,
 		},
 		KeywordRank: 2, VectorRank: 3, VectorScore: 0.61,
 	}
@@ -615,7 +621,7 @@ func TestAutoradioPaperDecodesThePlatformsAnswer(t *testing.T) {
 		t.Fatalf("(A16) answer = %+v", got)
 	}
 	g := got.Stories[0]
-	if g.Title != story.Title || g.Dek != story.Dek || g.Route.Bare != "/s/taiwan" || g.Importance != 8 || g.Section != "world" ||
+	if g.Title != story.Title || g.Dek != story.Dek || g.Route.Bare != "/s/taiwan" || g.Prominence == nil || *g.Prominence != 0.8 || g.Section != "world" ||
 		g.SourceCount == nil || *g.SourceCount != 7 || g.KeywordRank != 2 || g.VectorRank != 3 || g.VectorScore != 0.61 || !g.UpdatedAt.Equal(story.UpdatedAt) {
 		t.Fatalf("(A16) story = %+v", g)
 	}

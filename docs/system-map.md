@@ -106,8 +106,9 @@ not released [6][CH].
    source, fewer than 2 distinct outlets, no headline, under 100 words
    (once), not English, or the disclosure gate refuses. A hold is not a
    drop; the next passing revision publishes [4].
-8. A host timer runs `corpusd front-importance` every 10 minutes: Jev scores
-   importance and 10 yes/no sections. `GET /api/platform/publications/front`
+8. A host timer runs `corpusd front-importance` every 10 minutes: Jev classifies
+   promo and 10 yes/no sections (subjective 1–10 importance is retired in favor
+   of multi-horizon prominence forecasts). `GET /api/platform/publications/front`
    lists stories newest first, with no sign-in [4][7].
 9. The phone fetches the front page with the owner's key, keeps it offline,
    and POSTs `/api/autoradio/programme`; the answer's entries go at the end

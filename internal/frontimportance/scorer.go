@@ -57,8 +57,10 @@ type scoresFile struct {
 }
 
 type scoreRow struct {
-	Revision   int  `json:"revision"`
-	Importance int  `json:"importance"`
+	Revision int `json:"revision"`
+	// Importance (subjective 1..10) is retired (K9 Station WM6, R56-R58).
+	// Always omitted (0); front ranking uses multi-horizon prominence instead.
+	Importance int  `json:"importance,omitempty"`
 	Promo      bool `json:"promo"`
 	// Section is the story's primary section under the thresholds in force
 	// when the row was written. It is kept for readers that predate
@@ -80,11 +82,13 @@ type scoreRow struct {
 	Criteria int `json:"criteria,omitempty"`
 }
 
-// scoringCriteria versions the judgement prompt in scoreStory. Bump it when
+// scoringCriteria versions the judgement prompt in promoQuestion. Bump it when
 // the criteria change so every row is rescored under the new text (within
-// the per-run call bound). 2: general editorial criteria for seriousness
-// and promotion (docs/archive/problems/front-importance-underrates-major-stories-2026-10-14.md).
-const scoringCriteria = 2
+// the per-run call bound).
+// 2: general editorial criteria for seriousness and promotion.
+// 3: K9 Station WM6 — retired subjective 1-10 importance rubric; kept promo
+// and section classification only (R56-R58).
+const scoringCriteria = 3
 
 // sectionJudgeVersion versions the framing around the section questions
 // (the instructions wrapper and the yes/no criteria). Bump it to ask every
@@ -171,8 +175,8 @@ func Main(args []string) int {
 		shares = append(shares, fmt.Sprintf("%s %d", c.ID, c.Count))
 	}
 	log.Printf("front-importance: sections (members, a story may be in several): %s; %d placed by top section below threshold; broad: %v", strings.Join(shares, ", "), stats.Fallback, stats.Broad)
-	log.Printf("front-importance: depth: %d important (>= %d, not promo) with known depth, %d cite >= %d sources, median %.1f sources; thin: %v",
-		stats.Depth.Important, depthImportantAt, stats.Depth.Deep, depthDeepSources, stats.Depth.MedianSources, stats.Depth.Thin)
+	log.Printf("front-importance: depth: %d non-promo with known depth, %d cite >= %d sources, median %.1f sources; thin: %v",
+		stats.Depth.Important, stats.Depth.Deep, depthDeepSources, stats.Depth.MedianSources, stats.Depth.Thin)
 	return 0
 }
 
@@ -230,20 +234,19 @@ type sectionCount struct {
 	Count int
 }
 
-// storyAsk is what one story needs asked: the importance and promo
-// questions (new revision or older criteria) and the section questions
-// whose answers are not cached.
+// storyAsk is what one story needs asked: the promo question (new revision or
+// older criteria) and the section questions whose answers are not cached.
 type storyAsk struct {
-	story      frontStory
-	importance bool
-	sections   []sectionlist.Section
+	story    frontStory
+	promo    bool
+	sections []sectionlist.Section
 }
 
 // questions is how many questions the story's calls carry.
 func (a storyAsk) questions() int {
 	n := len(a.sections)
-	if a.importance {
-		n += 2
+	if a.promo {
+		n++
 	}
 	return n
 }
@@ -260,7 +263,7 @@ const requestByteBound = 30000
 // hash is stored is a hit.
 func plan(story frontStory, old scoreRow, had bool, list sectionlist.List) storyAsk {
 	a := storyAsk{story: story}
-	a.importance = !had || old.Revision != story.LatestRevision || old.Criteria != scoringCriteria
+	a.promo = !had || old.Revision != story.LatestRevision || old.Criteria != scoringCriteria
 	live := had && old.Revision == story.LatestRevision && old.Judge == sectionJudgeVersion
 	for _, s := range list.Sections {
 		if live {
@@ -375,7 +378,7 @@ func run(ctx context.Context, cfg config, client *http.Client, jev decider, now 
 		old, had := previous.Scores[id]
 		row, err := results[i].value, results[i].err
 		if err != nil {
-			if row.Revision == ask.story.LatestRevision && row.Importance >= 1 {
+			if row.Revision == ask.story.LatestRevision && row.Criteria == scoringCriteria {
 				// Part of the story's questions were answered before the
 				// failure: keep that progress, it is cached.
 				row.ScoredAt = now().UTC().Format(time.RFC3339)
@@ -600,8 +603,6 @@ func writeScores(path string, file scoresFile) error {
 	return nil
 }
 
-var importanceChoices = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-
 // sectionQuestionName names a section question on the wire: the hash is the
 // question's identity, so a renamed section is the same wire question.
 func sectionQuestionName(s sectionlist.Section) string {
@@ -623,33 +624,11 @@ func sectionQuestion(s sectionlist.Section) json.RawMessage {
 	return q
 }
 
-func importanceQuestions() (importance, promo json.RawMessage) {
-	importance, _ = json.Marshal(map[string]any{
-		"type": "choice",
-		"instructions": "How important is state.story as news, from 1 (not news) to 10 (major news)? Judge as the editor of a serious " +
-			"newspaper's front page would. Weigh: consequence for many people; public interest and how widely it will be talked about; " +
-			"novelty and surprise; and seriousness - crime, espionage or security breaches, corruption, abuse of power, scandal or " +
-			"wrongdoing at a major institution, government or company, deaths, violence, war, disasters and institutional failure " +
-			"all raise importance. A criminal charge, arrest, leak or investigation involving a powerful institution is serious news " +
-			"even when few people are directly affected. Routine company updates rank low. A company's own announcement, case study, " +
-			"customer success story, product or feature launch, advocacy or marketing post is promotional and scores 1 to 3, " +
-			"however large the company. A story whose title is an internal instruction (for example one that starts \"Open a story on\" " +
-			"or \"Write the story of\") is not news and scores 1.",
-		"criteria": map[string]string{
-			"1":  "Not news: an internal instruction or placeholder, or pure marketing.",
-			"2":  "Promotional: a company's own product, feature, case study or advocacy announcement.",
-			"3":  "Minor news of narrow interest, trivia, or a routine company update.",
-			"4":  "Routine news of modest interest.",
-			"5":  "Ordinary news of some public interest.",
-			"6":  "Notable news: real consequence for a sizable group, or a serious incident at a known institution.",
-			"7":  "Important news with broad public interest: a major scandal, crime or security breach at a powerful institution, a significant policy or political development.",
-			"8":  "Major news with consequence for many people or a story the whole country or industry will talk about.",
-			"9":  "Very major news with wide consequence and high novelty.",
-			"10": "Historic news of the highest consequence.",
-		},
-		"choices": importanceChoices,
-	})
-	promo, _ = json.Marshal(map[string]any{
+// promoQuestion asks Jev whether state.story is promotional rather than news.
+// Subjective 1-10 importance scoring is retired (K9 Station WM6, R56-R58);
+// front ranking uses multi-horizon prominence forecasts instead.
+func promoQuestion() json.RawMessage {
+	promo, _ := json.Marshal(map[string]any{
 		"type": "choice",
 		"instructions": "Is state.story promotional rather than news? Promotional means it is written from a company's own announcement to " +
 			"promote it: marketing copy, a product or feature launch, a customer case study, or an advocacy post; or the title is an internal " +
@@ -661,7 +640,7 @@ func importanceQuestions() (importance, promo json.RawMessage) {
 		},
 		"choices": []string{"yes", "no"},
 	})
-	return importance, promo
+	return promo
 }
 
 // answer is one question's answer on the wire.
@@ -722,7 +701,7 @@ func batchRequest(asked []storyAsk, idx []int) (req gateway.JudgmentRequest, han
 		}
 	}
 	state, err := json.Marshal(map[string]any{
-		"task":    "You are the front-page editor of a general news site. Judge how important each story in state.stories is for readers, and which sections of the paper it belongs in. Each question names its story.",
+		"task":    "You are the front-page editor of a general news site. Judge whether each story in state.stories is promotional rather than news, and which sections of the paper it belongs in. Each question names its story.",
 		"stories": stories,
 	})
 	if err != nil {
@@ -762,13 +741,13 @@ func packStories(asked []storyAsk, bound int) [][]int {
 }
 
 // storyQuestions is the questions one story needs, every name and every
-// reference to the story carrying its handle: `<handle>_importance`,
-// `<handle>_promo`, `<handle>_sec_<hash>`, about state.stories.<handle>.
+// reference to the story carrying its handle: `<handle>_promo` and
+// `<handle>_sec_<hash>`, about state.stories.<handle>. Subjective 1-10
+// importance is retired (K9 Station WM6).
 func storyQuestions(ask storyAsk, handle string) map[string]json.RawMessage {
 	questions := map[string]json.RawMessage{}
-	if ask.importance {
-		imp, promo := importanceQuestions()
-		questions[handle+"_importance"], questions[handle+"_promo"] = forHandle(imp, handle), forHandle(promo, handle)
+	if ask.promo {
+		questions[handle+"_promo"] = forHandle(promoQuestion(), handle)
 	}
 	for _, s := range ask.sections {
 		questions[handle+"_"+sectionQuestionName(s)] = forHandle(sectionQuestion(s), handle)
@@ -784,9 +763,10 @@ func forHandle(q json.RawMessage, handle string) json.RawMessage {
 // baseRow is the row a story's answers merge into: its previous row when at
 // the same revision (cached answers stay), else an empty one.
 func baseRow(ask storyAsk, old scoreRow) scoreRow {
-	row := scoreRow{Revision: ask.story.LatestRevision, Criteria: scoringCriteria, Judge: sectionJudgeVersion, SectionP: map[string]float64{}}
+	row := scoreRow{Revision: ask.story.LatestRevision, Judge: sectionJudgeVersion, SectionP: map[string]float64{}}
 	if old.Revision == ask.story.LatestRevision {
 		row = old
+		row.Importance = 0
 		row.Judge = sectionJudgeVersion
 		row.SectionP = map[string]float64{}
 		if old.Judge == sectionJudgeVersion {
@@ -810,7 +790,7 @@ func askBatch(ctx context.Context, jev decider, asked []storyAsk, idx []int, pre
 	}
 	failAll := func(err error) ([]scoreRow, []error) {
 		for k, i := range idx {
-			rows[k], errs[k] = failedRow(rows[k], asked[i].importance), err
+			rows[k], errs[k] = failedRow(rows[k], asked[i].promo), err
 		}
 		return rows, errs
 	}
@@ -834,22 +814,19 @@ func askBatch(ctx context.Context, jev decider, asked []storyAsk, idx []int, pre
 	for k, i := range idx {
 		ask, h := asked[i], handles[k]
 		row := rows[k]
-		if ask.importance {
-			imp := decision.Answers[h+"_importance"]
-			n, err := strconv.Atoi(strings.TrimSpace(imp.Choice))
-			if err != nil || n < 1 || n > 10 {
-				rows[k], errs[k] = failedRow(row, true), fmt.Errorf("Jev importance %q is not 1..10", imp.Choice)
-				continue
-			}
-			row.Importance, row.Criteria = n, scoringCriteria
-			switch strings.TrimSpace(decision.Answers[h+"_promo"].Choice) {
+		if ask.promo {
+			promoChoice := strings.TrimSpace(decision.Answers[h+"_promo"].Choice)
+			switch promoChoice {
 			case "yes":
 				row.Promo = true
 			case "no":
 				row.Promo = false
 			default:
-				row.Promo = n <= 2
+				rows[k], errs[k] = failedRow(row, true), fmt.Errorf("Jev promo %q is not yes/no", promoChoice)
+				continue
 			}
+			row.Importance = 0
+			row.Criteria = scoringCriteria
 		}
 		for _, s := range ask.sections {
 			// A section question that comes back unusable is left unasked;
@@ -863,11 +840,11 @@ func askBatch(ctx context.Context, jev decider, asked []storyAsk, idx []int, pre
 	return rows, errs
 }
 
-// failedRow is the row after a failed call: a revision's importance that was
+// failedRow is the row after a failed call: a revision's promo check that was
 // never answered leaves it unusable (zero revision), so the caller keeps the
 // previous row instead.
-func failedRow(row scoreRow, importancePending bool) scoreRow {
-	if importancePending && row.Importance == 0 {
+func failedRow(row scoreRow, promoPending bool) scoreRow {
+	if promoPending && row.Criteria != scoringCriteria {
 		return scoreRow{}
 	}
 	return row

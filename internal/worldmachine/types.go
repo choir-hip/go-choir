@@ -43,13 +43,14 @@ const CorroborationMinOutlets = 2
 const MinTrustSamples = 3
 
 // Typed citation kinds on Citation.Kind (cites(event, event)).
-// Only corroborating kinds (CiteDefault, CiteTranscludes) are traversed by
-// UnderlyingOutlets under Law L9; structural/meta links (supersedes, score_of,
-// lesson_evidence, retracts_lesson, collision_*) never propagate external
-// publisher corroboration.
+// Only corroborating kinds (CiteDefault, CiteTranscludes, CiteSupports) are
+// traversed by UnderlyingOutlets under Law L9; structural/meta links
+// (supersedes, score_of, lesson_evidence, retracts_lesson, collision_*) never
+// propagate external publisher corroboration.
 const (
 	CiteDefault         = "cites"
 	CiteTranscludes     = "transcludes"
+	CiteSupports        = "supports"
 	CitePrediction      = "prediction"
 	CiteSupersedes      = "supersedes"
 	CiteLessonEvidence  = "lesson_evidence"
@@ -59,12 +60,13 @@ const (
 )
 
 // isExplicitCiteKind reports whether kind is permitted on direct Store.Cite
-// calls (content transclusions, default citations, and prediction citations).
-// Structural kinds (supersedes, score_of, lesson_evidence, retracts_lesson,
-// collision_*) are written only by their dedicated Store instructions.
+// calls (content transclusions, capture supports, default citations, and
+// prediction citations). Structural kinds (supersedes, score_of,
+// lesson_evidence, retracts_lesson, collision_*) are written only by their
+// dedicated Store instructions.
 func isExplicitCiteKind(kind string) bool {
 	switch strings.TrimSpace(kind) {
-	case "", CiteDefault, CiteTranscludes, CitePrediction:
+	case "", CiteDefault, CiteTranscludes, CiteSupports, CitePrediction:
 		return true
 	default:
 		return false
@@ -75,7 +77,7 @@ func isExplicitCiteKind(kind string) bool {
 // outlet corroboration under Law L9.
 func isCorroboratingCitation(kind string) bool {
 	switch strings.TrimSpace(kind) {
-	case "", CiteDefault, CiteTranscludes:
+	case "", CiteDefault, CiteTranscludes, CiteSupports:
 		return true
 	default:
 		return false
@@ -241,6 +243,7 @@ type EventEnvelope struct {
 	Sealed            bool             `json:"sealed,omitempty"`
 	PayloadDigest     string           `json:"payload_digest,omitempty"`
 	TopicTags         []string         `json:"topic_tags,omitempty"`
+	ProvenanceLabels  []string         `json:"provenance_labels,omitempty"`
 	Vector            []float64        `json:"vector,omitempty"`
 }
 

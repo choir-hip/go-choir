@@ -295,7 +295,7 @@ func TestDigestRunSendsOneMailToTheSubscriber(t *testing.T) {
 		t.Fatalf("unexpected cc/bcc/reply-to: %+v", p)
 	}
 	run := d.lastRun("scheduled")
-	if run.Status != "sent" || run.ProviderMessageID == "" || run.RankedBy != "importance" || len(run.StoryIDs) != 4 || run.RunDate != "2026-10-20" {
+	if run.Status != "sent" || run.ProviderMessageID == "" || run.RankedBy != "prominence" || len(run.StoryIDs) != 4 || run.RunDate != "2026-10-20" {
 		t.Fatalf("run row = %+v", run)
 	}
 }
@@ -704,7 +704,7 @@ func TestDigestPreviewSendsAndWritesNothing(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &pv); err != nil {
 		t.Fatal(err)
 	}
-	if !pv.Preview || pv.Status != "ok" || pv.RankedBy != "importance" || len(pv.Stories) != 4 || pv.Subject == "" || pv.Text == "" {
+	if !pv.Preview || pv.Status != "ok" || pv.RankedBy != "prominence" || len(pv.Stories) != 4 || pv.Subject == "" || pv.Text == "" {
 		t.Fatalf("preview = %+v", pv)
 	}
 	if pv.Stories[0].PublicationID != "s1" || pv.Stories[0].Link != "https://choir.news/pub/texture/slug-s1" || pv.Stories[0].Rank != 1 {
@@ -780,7 +780,7 @@ func TestDigestStatusReportsLastRun(t *testing.T) {
 		t.Fatalf("status = %s (%v)", w.Body.String(), err)
 	}
 	lr := st.LastRun
-	if lr.RunDate != "2026-10-20" || lr.Kind != "scheduled" || lr.Status != "sent" || lr.ProviderMessageID == "" || len(lr.StoryIDs) != 4 || lr.RankedBy != "importance" {
+	if lr.RunDate != "2026-10-20" || lr.Kind != "scheduled" || lr.Status != "sent" || lr.ProviderMessageID == "" || len(lr.StoryIDs) != 4 || lr.RankedBy != "prominence" {
 		t.Fatalf("last_run = %+v", lr)
 	}
 }

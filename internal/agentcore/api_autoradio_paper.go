@@ -85,8 +85,8 @@ var autoradioPaperDeadline = 1500 * time.Millisecond
 //	             is exactly what was asked for still beats a new one that is not;
 //	             a story of unknown age (no time, or one in the future) counts
 //	             as one half life old.
-//	importance = 0.6 + 0.4 * importance/10, the front list's stored 1 to 10
-//	             score; a story with none counts as 5 (neutral).
+//	prominence = 0.6 + 0.4 * prominence, the story's normalized multi-horizon
+//	             prominence in [0, 1]; a story with none counts as 0.5 (neutral).
 //	citations  = 0.7 + 0.3 * min(1, ln(1+sources)/ln(1+12)): the number of
 //	             distinct sources the story cites, log-scaled, saturating at
 //	             12; unknown counts as 0.
@@ -96,8 +96,8 @@ const (
 	paperRRFk            = 60.0
 	paperRecencyHalfLife = 72 * time.Hour
 	paperRecencyFloor    = 0.3
-	paperImportanceFloor = 0.6
-	paperImportanceNone  = 5
+	paperProminenceFloor = 0.6
+	paperProminenceNone  = 0.5
 	paperCiteFloor       = 0.7
 	paperCiteSaturate    = 12.0
 )
@@ -110,12 +110,12 @@ type paperStory struct {
 	Route     struct {
 		Bare string `json:"bare"`
 	} `json:"route"`
-	Importance  int     `json:"importance"`
-	Section     string  `json:"section"`
-	SourceCount *int    `json:"source_count"`
-	KeywordRank int     `json:"keyword_rank"`
-	VectorRank  int     `json:"vector_rank"`
-	VectorScore float64 `json:"vector_score"`
+	Prominence  *float64 `json:"prominence,omitempty"`
+	Section     string   `json:"section"`
+	SourceCount *int     `json:"source_count"`
+	KeywordRank int      `json:"keyword_rank"`
+	VectorRank  int      `json:"vector_rank"`
+	VectorScore float64  `json:"vector_score"`
 
 	score float64
 }
@@ -148,17 +148,20 @@ func paperScore(s paperStory, now time.Time) float64 {
 		age = now.Sub(s.UpdatedAt)
 	}
 	recency := paperRecencyFloor + (1-paperRecencyFloor)*math.Pow(0.5, float64(age)/float64(paperRecencyHalfLife))
-	imp := s.Importance
-	if imp < 1 || imp > 10 {
-		imp = paperImportanceNone
+	promVal := paperProminenceNone
+	if s.Prominence != nil {
+		v := *s.Prominence
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1 {
+			promVal = v
+		}
 	}
-	importance := paperImportanceFloor + (1-paperImportanceFloor)*float64(imp)/10
+	prominence := paperProminenceFloor + (1-paperProminenceFloor)*promVal
 	sources := 0
 	if s.SourceCount != nil && *s.SourceCount > 0 {
 		sources = *s.SourceCount
 	}
 	cite := paperCiteFloor + (1-paperCiteFloor)*math.Min(1, math.Log1p(float64(sources))/math.Log1p(paperCiteSaturate))
-	return rel * recency * importance * cite
+	return rel * recency * prominence * cite
 }
 
 // rankPaper scores the stories and returns them best first (ties keep the

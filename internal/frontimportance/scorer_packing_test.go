@@ -22,13 +22,17 @@ import (
 
 func packingStories(n int) ([]frontStory, map[string]string) {
 	var stories []frontStory
-	answers := map[string]string{}
+	promos := map[string]string{}
 	for i := 0; i < n; i++ {
 		title := fmt.Sprintf("T%02d", i)
 		stories = append(stories, frontStory{PublicationID: "pub-" + title, Title: title, LatestRevision: 1})
-		answers[title] = fmt.Sprint(1 + i%10)
+		if i%2 == 0 {
+			promos[title] = "yes"
+		} else {
+			promos[title] = "no"
+		}
 	}
-	return stories, answers
+	return stories, promos
 }
 
 // packAcross raises maxStoriesPerCall for one test (packing across stories
@@ -72,8 +76,9 @@ func TestScorerPacksSmallStoriesIntoOneCall(t *testing.T) {
 	}
 	scores := readScores(path).Scores
 	for _, st := range stories {
-		if got := fmt.Sprint(scores[st.PublicationID].Importance); got != answers[st.Title] {
-			t.Fatalf("%s importance = %s, want %s", st.Title, got, answers[st.Title])
+		wantPromo := answers[st.Title] == "yes"
+		if got := scores[st.PublicationID]; got.Promo != wantPromo || got.Importance != 0 {
+			t.Fatalf("%s = %+v, want promo=%v importance=0", st.Title, got, wantPromo)
 		}
 	}
 }
@@ -83,15 +88,16 @@ func TestScorerPacksSmallStoriesIntoOneCall(t *testing.T) {
 func TestScorerCallsAreSerialAndHandlesDoNotCross(t *testing.T) {
 	packAcross(t, 99)
 	stories, answers := packingStories(12)
-	jev := &fakeJev{answers: answers, delay: 5 * time.Millisecond}
+	jev := &fakeJev{promo: answers, delay: 5 * time.Millisecond}
 	stats, path := runPacked(t, stories, jev, func(c *config) { c.RequestBytes = 1 << 30 })
 	if jev.nCalls != 1 || jev.perCall[0] != 12 {
 		t.Fatalf("calls = %d (%v), want one call of 12", jev.nCalls, jev.perCall)
 	}
 	scores := readScores(path).Scores
 	for _, st := range stories {
-		if got := fmt.Sprint(scores[st.PublicationID].Importance); got != answers[st.Title] {
-			t.Fatalf("%s importance = %s, want %s (handle mismatch)", st.Title, got, answers[st.Title])
+		wantPromo := answers[st.Title] == "yes"
+		if got := scores[st.PublicationID]; got.Promo != wantPromo || got.Importance != 0 {
+			t.Fatalf("%s = %+v, want promo=%v importance=0 (handle mismatch)", st.Title, got, wantPromo)
 		}
 	}
 	// And split: one story a call still runs one at a time.
@@ -136,7 +142,7 @@ func TestScorerPartialAnswerAndFailedCall(t *testing.T) {
 		t.Fatalf("stats = %+v, want 2 scored and 1 failed", stats)
 	}
 	scores := readScores(path).Scores
-	if _, ok := scores["pub-T01"]; ok || scores["pub-T00"].Importance != 1 || scores["pub-T02"].Importance != 3 {
+	if _, ok := scores["pub-T01"]; ok || !scores["pub-T00"].Promo || !scores["pub-T02"].Promo || scores["pub-T00"].Importance != 0 {
 		t.Fatalf("scores = %+v", scores)
 	}
 
@@ -186,8 +192,8 @@ func TestScorerQuestionNamesAreUniquePerStory(t *testing.T) {
 			seen[name] = true
 		}
 	}
-	if len(seen) != 4*12 {
-		t.Fatalf("questions = %d, want 48", len(seen))
+	if len(seen) != 4*11 {
+		t.Fatalf("questions = %d, want 44 (10 sections + promo per story; no 1-10 importance)", len(seen))
 	}
 }
 
@@ -228,12 +234,12 @@ func TestScorerDeferredBatchKeepsOldRows(t *testing.T) {
 	scores := readScores(path).Scores
 	deferred := 0
 	for _, st := range stories {
-		if scores[st.PublicationID].Importance == 9 {
+		if scores[st.PublicationID].Revision == 0 {
 			deferred++
 		}
 	}
 	if deferred != 4 || len(scores) != 8 {
-		t.Fatalf("%d rows kept their old score of %d rows, want 4 of 8", deferred, len(scores))
+		t.Fatalf("%d rows kept their old row of %d rows, want 4 of 8", deferred, len(scores))
 	}
 }
 
@@ -241,7 +247,7 @@ func TestScorerDeferredBatchKeepsOldRows(t *testing.T) {
 func TestScorerStoryOverTheBoundIsSentAlone(t *testing.T) {
 	packAcross(t, 4)
 	stories, answers := packingStories(3)
-	jev := &fakeJev{answers: answers}
+	jev := &fakeJev{promo: answers}
 	stats, path := runPacked(t, stories, jev, func(c *config) { c.RequestBytes = 100 })
 	if jev.nCalls != 3 || stats.Scored != 3 {
 		t.Fatalf("calls = %d (%v) stats = %+v, want each story sent alone and scored", jev.nCalls, jev.perCall, stats)
@@ -252,7 +258,7 @@ func TestScorerStoryOverTheBoundIsSentAlone(t *testing.T) {
 		}
 	}
 	for i, b := range jev.reqBytes {
-		if b < 7000 {
+		if b < 4500 {
 			t.Fatalf("call %d is %d bytes: the story was truncated", i, b)
 		}
 	}

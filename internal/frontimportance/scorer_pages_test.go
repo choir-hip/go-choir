@@ -73,7 +73,7 @@ func TestScorerFollowsPagesOnlyWhenAsked(t *testing.T) {
 
 	// Default: one page, today's behaviour.
 	got, queries := run1(0)
-	if len(queries) != 1 || queries[0] != "limit=100" || len(got) != 1 || got["pub-1"].Importance != 5 {
+	if len(queries) != 1 || queries[0] != "limit=100" || len(got) != 1 || got["pub-1"].Importance != 0 || got["pub-1"].Criteria != scoringCriteria {
 		t.Fatalf("default read queries=%v scores=%+v, want one page", queries, got)
 	}
 	// -pages 2: the second page is read through next_cursor, the third not.
@@ -81,7 +81,7 @@ func TestScorerFollowsPagesOnlyWhenAsked(t *testing.T) {
 	if len(queries) != 2 || queries[1] != "limit=100&cursor=c1" {
 		t.Fatalf("pages=2 queries = %v", queries)
 	}
-	if len(got) != 2 || got["pub-1"].Importance != 5 || got["pub-2"].Importance != 6 {
+	if len(got) != 2 || got["pub-1"].Criteria != scoringCriteria || got["pub-2"].Criteria != scoringCriteria {
 		t.Fatalf("pages=2 scores = %+v, want pub-1 and pub-2", got)
 	}
 	// -pages 9 stops at the last page (no next_cursor).
@@ -100,10 +100,10 @@ func TestScorerKeepsStoriesReadWhenALaterPageFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scores.json")
 	cfg := testConfig(srv.URL, path)
 	cfg.Pages = 3
-	if _, err := run(context.Background(), cfg, srv.Client(), &fakeJev{answers: map[string]string{"One": "5"}}, time.Now); err != nil {
+	if _, err := run(context.Background(), cfg, srv.Client(), &fakeJev{promo: map[string]string{"One": "no"}}, time.Now); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if got := readScores(path).Scores; len(got) != 1 || got["pub-1"].Importance != 5 {
+	if got := readScores(path).Scores; len(got) != 1 || got["pub-1"].Criteria != scoringCriteria || got["pub-1"].Importance != 0 {
 		t.Fatalf("scores = %+v, want pub-1 kept despite page 2 failing", got)
 	}
 }

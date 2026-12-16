@@ -44,7 +44,7 @@ func digestRow(id string, minsAgo int, opts ...rowOpt) FrontRow {
 		UpdatedAt:      digestTestNow.Add(-time.Duration(minsAgo) * time.Minute).Format(time.RFC3339),
 		VersionCount:   1,
 		LatestRevision: 1,
-		Importance:     f64p(6),
+		Prominence:     f64p(0.6),
 		SourceCount:    f64p(4),
 		Words:          f64p(400),
 	}
@@ -58,7 +58,7 @@ func digestRow(id string, minsAgo int, opts ...rowOpt) FrontRow {
 
 func withSection(s string) rowOpt { return func(r *FrontRow) { r.Section = s } }
 func withImportance(n float64) rowOpt {
-	return func(r *FrontRow) { r.Importance = f64p(n) }
+	return func(r *FrontRow) { r.Prominence = f64p(n / 10.0) }
 }
 func withSources(n float64) rowOpt { return func(r *FrontRow) { r.SourceCount = f64p(n) } }
 func withRevision(n int) rowOpt {
@@ -67,7 +67,7 @@ func withRevision(n int) rowOpt {
 func withTitle(s string) rowOpt { return func(r *FrontRow) { r.Title = s } }
 func withBare(s string) rowOpt  { return func(r *FrontRow) { r.Route.Bare = s } }
 func asPromo() rowOpt           { return func(r *FrontRow) { r.Promo = true } }
-func unscored() rowOpt          { return func(r *FrontRow) { r.Importance = nil } }
+func unscored() rowOpt          { return func(r *FrontRow) { r.Prominence = nil; r.Importance = nil } }
 
 func selIDs(sel digestSelection) []string {
 	ids := make([]string, 0, len(sel.Stories))
@@ -202,8 +202,8 @@ func TestDigestSelectionStaleScoresFallBackToRecency(t *testing.T) {
 		t.Fatalf("recency lead = %v, want new first", got)
 	}
 	rows = []FrontRow{digestRow("a", 10), digestRow("b", 20), digestRow("c", 30)}
-	if sel := selectDigest(rows, digestTestNow, nil); sel.RankedBy != "importance" {
-		t.Fatalf("ranked_by = %q, want importance", sel.RankedBy)
+	if sel := selectDigest(rows, digestTestNow, nil); sel.RankedBy != "prominence" {
+		t.Fatalf("ranked_by = %q, want prominence", sel.RankedBy)
 	}
 }
 

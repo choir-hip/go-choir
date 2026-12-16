@@ -62,10 +62,11 @@ var scoresWrites int
 
 func writeFrontScores(t *testing.T, path string, ids map[string]string, harbor, bridge, canal int) {
 	t.Helper()
+	prom := func(n int) string { return strconv.FormatFloat(float64(n)/10.0, 'f', 2, 64) }
 	body := `{"version":1,"scored_at":"2026-11-24T00:00:00Z","scores":{` +
-		`"` + ids["Harbor reopens"] + `":{"revision":3,"importance":` + strconv.Itoa(harbor) + `},` +
-		`"` + ids["Bridge closes"] + `":{"revision":1,"importance":` + strconv.Itoa(bridge) + `},` +
-		`"` + ids["Canal dredged"] + `":{"revision":1,"importance":` + strconv.Itoa(canal) + `}}}`
+		`"` + ids["Harbor reopens"] + `":{"revision":3,"prominence":` + prom(harbor) + `},` +
+		`"` + ids["Bridge closes"] + `":{"revision":1,"prominence":` + prom(bridge) + `},` +
+		`"` + ids["Canal dredged"] + `":{"revision":1,"prominence":` + prom(canal) + `}}}`
 	writeScores(t, path, body)
 	// The scores cache is keyed on the file's mtime: every write gets a later
 	// one, so a rewrite within one second is still reread.
@@ -128,8 +129,8 @@ func TestARenderRecordsTheRankedOrderWithEachScoreAndItsInputs(t *testing.T) {
 		}
 	}
 	assertShownIsRankScoredOfItsInputs(t, r)
-	if s := r.Shown[0]; s.Importance == nil || *s.Importance != 9 {
-		t.Fatalf("bridge inputs = %+v, want importance 9", s)
+	if s := r.Shown[0]; s.Prominence == nil || *s.Prominence != 0.9 {
+		t.Fatalf("bridge inputs = %+v, want prominence 0.9", s)
 	}
 	var harbor types.DecisionShown
 	for _, s := range r.Shown {
@@ -137,8 +138,8 @@ func TestARenderRecordsTheRankedOrderWithEachScoreAndItsInputs(t *testing.T) {
 			harbor = s
 		}
 	}
-	if harbor.VersionCount != 3 || harbor.Importance == nil || *harbor.Importance != 3 || harbor.SourceCount == nil || harbor.Words == nil {
-		t.Fatalf("harbor inputs = %+v (version count, importance, depth)", harbor)
+	if harbor.VersionCount != 3 || harbor.Prominence == nil || *harbor.Prominence != 0.3 || harbor.SourceCount == nil || harbor.Words == nil {
+		t.Fatalf("harbor inputs = %+v (version count, prominence, depth)", harbor)
 	}
 }
 
@@ -192,8 +193,8 @@ func TestAnUnchangedListWritesNoSecondRowAndAChangedImportanceAddsOneWithoutTouc
 		t.Fatalf("the earlier row changed: %v", got)
 	}
 	for _, s := range older.Shown {
-		if s.Title == "Canal dredged" && (s.Importance == nil || *s.Importance != 8) {
-			t.Fatalf("the earlier row lost its importance history: %+v", s)
+		if s.Title == "Canal dredged" && (s.Prominence == nil || *s.Prominence != 0.8) {
+			t.Fatalf("the earlier row lost its prominence history: %+v", s)
 		}
 	}
 
@@ -251,7 +252,7 @@ func assertShownIsRankScoredOfItsInputs(t *testing.T, r types.DecisionRecord) {
 	rows := make([]frontrank.Row, len(r.Shown))
 	for i, s := range r.Shown {
 		rows[i] = frontrank.Row{PublicationID: s.PublicationID, Title: s.Title, UpdatedAt: s.UpdatedAt, VersionCount: s.VersionCount,
-			Promo: s.Promo, Section: s.Section, Importance: s.Importance, SourceCount: s.SourceCount, Words: s.Words}
+			Promo: s.Promo, Section: s.Section, Prominence: s.Prominence, SourceCount: s.SourceCount, Words: s.Words}
 	}
 	got := frontrank.RankScored(rows)
 	if len(got) != len(r.Shown) {
@@ -381,9 +382,10 @@ func hundredStoryPage(n int, bump int) *FrontPage {
 	page := &FrontPage{Stories: []FrontStory{}}
 	base := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < n; i++ {
+		p := float64(1+(i*7+bump)%9) / 10.0
 		page.Stories = append(page.Stories, FrontStory{
 			PublicationID: "pub-" + strconv.Itoa(i), Title: "Story " + strconv.Itoa(i), UpdatedAt: base.Add(-time.Duration(i) * time.Minute),
-			Importance: 1 + (i*7+bump)%9, VersionCount: 1,
+			Prominence: &p, VersionCount: 1,
 		})
 	}
 	return page

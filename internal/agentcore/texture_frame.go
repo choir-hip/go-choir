@@ -166,10 +166,12 @@ func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord
 			}
 		}
 	}
-	lessons, lessonLabels := rt.worldMachineFrameLessons(ctx, rec.OwnerID, rec.ComputerID, doc.DocID)
+	lessons, related, predictions, wmLabels := rt.worldMachineFrameContext(ctx, rec.OwnerID, rec.ComputerID, doc.DocID)
 	frame.WorldModelLessons = lessons
-	if len(lessonLabels) > 0 && rec != nil {
-		rt.taintRun(rec.RunID, lessonLabels)
+	frame.RelatedStories = related
+	frame.Predictions = predictions
+	if len(wmLabels) > 0 && rec != nil {
+		rt.taintRun(rec.RunID, wmLabels)
 	}
 	return frame, nil
 }

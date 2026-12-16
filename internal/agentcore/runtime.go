@@ -227,6 +227,8 @@ type Runtime struct {
 	sourceSweepStop chan struct{}
 	// wmCI holds the lane-CI world-machine poll & settlement schedule state.
 	wmCI wmCIScheduleState
+	// wmHorizon holds the periodic Law-L3 horizon-settlement sweep loop state.
+	wmHorizon wmHorizonSweepState
 	// cadence is the automatic checkpoint bind (checkpoint_cadence.go).
 	cadence checkpointCadence
 	// snapshots is the periodic snapshot producer (snapshot_producer.go).
@@ -1378,6 +1380,7 @@ func (rt *Runtime) Start(ctx context.Context) {
 	// poisons wakes); its first pass is one interval after boot.
 	rt.startSourceScheduleSweep(ctx)
 	rt.startWMCIScheduleSweep(ctx)
+	rt.startWMHorizonSweep(ctx)
 	bootPhase("selfdev_materialization_reconcile", func() { rt.triggerSelfDevelopmentReconcile() })
 	// Automatic checkpoints: a standing intent whose ticks are new work. It
 	// binds nothing before its initial delay, and counts from the platform's
@@ -1455,6 +1458,7 @@ func (rt *Runtime) Stop() {
 	rt.stopProjector()
 	rt.stopSourceScheduleSweep()
 	rt.stopWMCIScheduleSweep()
+	rt.stopWMHorizonSweep()
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
 	rt.stopIntakeLabels()

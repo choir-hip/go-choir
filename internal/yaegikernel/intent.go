@@ -165,6 +165,15 @@ type TextureWrite struct {
 	HorizonHours float64 `json:"horizon_hours,omitempty"`
 	// Entities optionally names hypergraph entities joined by the write commitment.
 	Entities []string `json:"entities,omitempty"`
+	// ProminenceHorizons optionally declares multi-horizon prominence forecasts
+	// over the story's topical entities (K9 Station WM6, R56-R58).
+	ProminenceHorizons []types.ProminenceForecastSpec `json:"prominence_horizons,omitempty"`
+	// CitedStories optionally names cited Choir story doc/event IDs to link via
+	// CiteTranscludes on the world-machine hypergraph (K9 Station WM6, R62/R64).
+	CitedStories []string `json:"cited_stories,omitempty"`
+	// CitedPredictions optionally names cited Choir forecast event IDs to link
+	// via CitePrediction on the world-machine hypergraph (K9 Station WM6, R73).
+	CitedPredictions []string `json:"cited_predictions,omitempty"`
 }
 
 // TextureReject declines one record (by record id) or one leftover update

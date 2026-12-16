@@ -249,34 +249,34 @@ test.describe('front-page rank', () => {
     expect(rankFrontStories([])).toEqual([]);
   });
 
-  const scored = (s, importance, promo) => ({ ...s, importance, ...(promo === undefined ? {} : { promo }) });
+  const scored = (s, prominence, promo) => ({ ...s, prominence, ...(promo === undefined ? {} : { promo }) });
 
-  test('with at least half scored, importance times a 24 h recency decay orders the stories', () => {
-    // Serious news from 20 h ago (9 * 0.56 = 5.1) leads fresher minor news (3 * 1 = 3).
-    const serious = scored(story('serious', 'Serious', '', 20 * HOUR, 1, now), 9);
-    const minor = scored(story('minor', 'Minor', '', 0, 1, now), 3);
-    // Unscored counts as 4: fresh and unscored (4) sits above minor, below serious.
+  test('with at least half scored, prominence times a 24 h recency decay orders the stories', () => {
+    // High-prominence news from 20 h ago (0.9 * 0.56 = 0.51) leads fresher low-prominence news (0.3 * 1 = 0.3).
+    const serious = scored(story('serious', 'Serious', '', 20 * HOUR, 1, now), 0.9);
+    const minor = scored(story('minor', 'Minor', '', 0, 1, now), 0.3);
+    // Unscored counts as 0.4: fresh and unscored (0.4) sits above minor, below serious.
     const unscored = story('unscored', 'Unscored', '', 0, 1, now);
-    // Two days old at 9 decays to 2.25: below minor.
-    const old = scored(story('old', 'Old', '', 48 * HOUR, 1, now), 9);
+    // Two days old at 0.9 decays to 0.225: below minor.
+    const old = scored(story('old', 'Old', '', 48 * HOUR, 1, now), 0.9);
     expect(rankFrontStories([minor, unscored, old, serious]).map((s) => s.title)).toEqual([
       'Serious',
       'Unscored',
       'Minor',
       'Old',
     ]);
-    // Without scores the same stories rank by recency (today's rule).
-    const plain = [minor, unscored, old, serious].map(({ importance, ...rest }) => rest);
+    // Without prominence scores (even with retired subjective importance) stories rank by recency.
+    const plain = [minor, unscored, old, serious].map(({ prominence, ...rest }) => ({ ...rest, importance: 9 }));
     expect(rankFrontStories(plain).map((s) => s.title)).toEqual(['Minor', 'Unscored', 'Serious', 'Old']);
   });
 
   test('promotional stories and leaked "Open a story" titles never lead or sit in the top tier', () => {
     const list = [
-      scored(story('promo', 'New phone launches with three cameras', '', 0, 3, now), 9, true),
-      scored(story('leak', 'Open a story on the harbor fire', '', 0, 1, now), 8),
-      scored(story('leak2', 'open A STORY about rail', '', 0, 1, now), 7, false),
+      scored(story('promo', 'New phone launches with three cameras', '', 0, 3, now), 0.9, true),
+      scored(story('leak', 'Open a story on the harbor fire', '', 0, 1, now), 0.8),
+      scored(story('leak2', 'open A STORY about rail', '', 0, 1, now), 0.7, false),
     ];
-    for (let i = 0; i < 11; i += 1) list.push(scored(story(`n${i}`, `News ${i}`, '', (i + 1) * HOUR, 1, now), 5));
+    for (let i = 0; i < 11; i += 1) list.push(scored(story(`n${i}`, `News ${i}`, '', (i + 1) * HOUR, 1, now), 0.5));
     const ranked = rankFrontStories(list);
     const layout = layoutFrontPage(ranked);
     const demoted = ['New phone launches with three cameras', 'Open a story on the harbor fire', 'open A STORY about rail'];
@@ -290,62 +290,62 @@ test.describe('front-page rank', () => {
     const { first } = fixture(now);
     const baseline = rankFrontStories(first).map((s) => s.publication_id);
     // Score fewer than half (6 of 14), including a promo story, in reverse
-    // recency order so an importance rank would visibly differ.
-    const partly = first.map((s, i) => (i >= first.length - 6 ? scored(s, 10, i === first.length - 1) : s));
+    // recency order so a prominence rank would visibly differ.
+    const partly = first.map((s, i) => (i >= first.length - 6 ? scored(s, 1.0, i === first.length - 1) : s));
     expect(rankFrontStories(partly).map((s) => s.publication_id)).toEqual(baseline);
-    // At half scored the importance rank applies and the order changes.
-    const half = first.map((s, i) => (i >= first.length / 2 ? scored(s, 10) : s));
+    // At half scored the prominence rank applies and the order changes.
+    const half = first.map((s, i) => (i >= first.length / 2 ? scored(s, 1.0) : s));
     expect(rankFrontStories(half).map((s) => s.publication_id)).not.toEqual(baseline);
   });
 
-  const deep = (s, importance, source_count, words) => ({ ...s, importance, source_count, words });
+  const deep = (s, prominence, source_count, words) => ({ ...s, prominence, source_count, words });
 
-  test('depth weighs importance: one source halves it, two weigh 0.75, a short body 0.8, unknown counts in full', () => {
+  test('depth weighs prominence: one source halves it, two weigh 0.75, a short body 0.8, unknown counts in full', () => {
     const base = story('x', 'X', '', 0, 1, now);
-    expect(depthFactor(deep(base, 5, 3, 400))).toBe(1);
-    expect(depthFactor(deep(base, 5, 2, 400))).toBe(0.75);
-    expect(depthFactor(deep(base, 5, 1, 400))).toBe(0.5);
-    expect(depthFactor(deep(base, 5, 0, 400))).toBe(0.5);
-    expect(depthFactor(deep(base, 5, 3, 121))).toBeCloseTo(0.8);
-    expect(depthFactor(deep(base, 5, 1, 121))).toBeCloseTo(0.4);
+    expect(depthFactor(deep(base, 0.5, 3, 400))).toBe(1);
+    expect(depthFactor(deep(base, 0.5, 2, 400))).toBe(0.75);
+    expect(depthFactor(deep(base, 0.5, 1, 400))).toBe(0.5);
+    expect(depthFactor(deep(base, 0.5, 0, 400))).toBe(0.5);
+    expect(depthFactor(deep(base, 0.5, 3, 121))).toBeCloseTo(0.8);
+    expect(depthFactor(deep(base, 0.5, 1, 121))).toBeCloseTo(0.4);
     expect(depthFactor(base)).toBe(1);
-    // The Mauritius case: importance 8, one source, 121 words (8 x 0.4 = 3.2)
-    // falls below a researched importance-6 story of the same hour (6).
-    const stub = deep(story('stub', 'Stub', '', 0, 1, now), 8, 1, 121);
-    const researched = deep(story('deep', 'Researched', '', 20 * MIN, 3, now), 6, 5, 600);
-    const plain = deep(story('plain', 'Plain', '', 10 * MIN, 1, now), 3, 3, 300);
+    // The Mauritius case: prominence 0.8, one source, 121 words (0.8 x 0.4 = 0.32)
+    // falls below a researched prominence-0.6 story of the same hour (0.6).
+    const stub = deep(story('stub', 'Stub', '', 0, 1, now), 0.8, 1, 121);
+    const researched = deep(story('deep', 'Researched', '', 20 * MIN, 3, now), 0.6, 5, 600);
+    const plain = deep(story('plain', 'Plain', '', 10 * MIN, 1, now), 0.3, 3, 300);
     expect(rankFrontStories([stub, researched, plain]).map((s) => s.title)).toEqual(['Researched', 'Stub', 'Plain']);
-    // Without depth fields the same stories rank as before (importance x recency).
+    // Without depth fields the same stories rank as before (prominence x recency).
     const bare = [stub, researched, plain].map(({ source_count, words, ...rest }) => rest);
     expect(rankFrontStories(bare).map((s) => s.title)).toEqual(['Stub', 'Researched', 'Plain']);
   });
 
   test('a story citing fewer than two sources never leads, but keeps its place in the top tier', () => {
-    // Importance 10 with one long source still outscores the rest (10 x 0.5 = 5).
-    const big = deep(story('big', 'Big one-source', '', 0, 1, now), 10, 1, 500);
-    const two = deep(story('two', 'Two sources', '', 30 * MIN, 1, now), 6, 2, 500);
-    const three = deep(story('three', 'Three sources', '', HOUR, 1, now), 4, 3, 500);
+    // Prominence 1.0 with one long source still outscores the rest (1.0 x 0.5 = 0.5).
+    const big = deep(story('big', 'Big one-source', '', 0, 1, now), 1.0, 1, 500);
+    const two = deep(story('two', 'Two sources', '', 30 * MIN, 1, now), 0.6, 2, 500);
+    const three = deep(story('three', 'Three sources', '', HOUR, 1, now), 0.4, 3, 500);
     const ranked = rankFrontStories([three, big, two]);
     expect(ranked.map((s) => s.title)).toEqual(['Two sources', 'Big one-source', 'Three sources']);
     const layout = layoutFrontPage(ranked);
     expect(layout.lead.title).toBe('Two sources');
     expect(layout.top[0].title).toBe('Big one-source');
     // Unknown depth may lead; with no story eligible the order stands.
-    const unknown = { ...story('unknown', 'Unknown depth', '', 2 * HOUR, 1, now), importance: 3 };
+    const unknown = { ...story('unknown', 'Unknown depth', '', 2 * HOUR, 1, now), prominence: 0.3 };
     expect(rankFrontStories([big, unknown])[0].title).toBe('Unknown depth');
-    const lone = deep(story('lone', 'Lone', '', 0, 1, now), 2, 0, 50);
+    const lone = deep(story('lone', 'Lone', '', 0, 1, now), 0.2, 0, 50);
     expect(rankFrontStories([lone, big]).map((s) => s.title)).toEqual(['Big one-source', 'Lone']);
     // Promo stories still never lead.
-    const promo = { ...deep(story('promo', 'Promo', '', 0, 1, now), 9, 5, 500), promo: true };
+    const promo = { ...deep(story('promo', 'Promo', '', 0, 1, now), 0.9, 5, 500), promo: true };
     expect(rankFrontStories([promo, big, two])[0].title).toBe('Two sources');
   });
 
   test('sections: filed stories, filtering, the half rule, and the reader habit lift', () => {
-    const filed = (s, importance, section) => ({ ...s, importance, section });
-    const world = filed(story('w', 'World story', '', 0, 1, now), 6, 'world');
-    const tech = filed(story('t', 'Tech story', '', 0, 1, now), 5, 'tech_ai');
-    const biz = filed(story('b', 'Business story', '', 0, 1, now), 4, 'business');
-    const loose = { ...story('l', 'Unfiled story', '', 0, 1, now), importance: 3 };
+    const filed = (s, prominence, section) => ({ ...s, prominence, section });
+    const world = filed(story('w', 'World story', '', 0, 1, now), 0.6, 'world');
+    const tech = filed(story('t', 'Tech story', '', 0, 1, now), 0.5, 'tech_ai');
+    const biz = filed(story('b', 'Business story', '', 0, 1, now), 0.4, 'business');
+    const loose = { ...story('l', 'Unfiled story', '', 0, 1, now), prominence: 0.3 };
     const list = [world, tech, biz, loose];
     expect(usesSections(list)).toBe(true);
     expect(usesSections([world, loose, { ...loose, publication_id: 'pub-l2' }])).toBe(false);
@@ -433,7 +433,7 @@ function sectionedFixture(now = Date.now()) {
   const fx = fixture(now);
   const file = (s, i) => {
     const key = s.publication_id.replace(/^pub-/, '');
-    const out = { ...s, importance: 3 + (i % 6), source_count: 3, words: 300 };
+    const out = { ...s, prominence: (3 + (i % 6)) / 10, source_count: 3, words: 300 };
     if (SECTION_OF[key]) out.section = SECTION_OF[key];
     return out;
   };
@@ -522,7 +522,7 @@ test.describe('Autopaper sections', () => {
     // Politics rows on the front page (court, vaccine, election) are dropped,
     // as when the section has been quiet for more than the newest 60 stories.
     const front = { first: fx.first.filter((s) => s.section !== 'politics'), second: fx.second };
-    const old = { ...fx.first[0], publication_id: 'pub-old-politics', title: 'Senate passes the budget after an overnight session', section: 'politics', importance: 6 };
+    const old = { ...fx.first[0], publication_id: 'pub-old-politics', title: 'Senate passes the budget after an overnight session', section: 'politics', prominence: 0.6 };
     const requests = [];
     const sectionBody = (section) => (section === 'politics' ? { stories: [old] } : { stories: [] });
     await openFront(page, { width: 1280, height: 900 }, front, '', { sectionBody, requests });

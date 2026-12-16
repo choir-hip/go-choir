@@ -46,11 +46,11 @@ func TestNewStoryIsOneCallOfTwelveQuestions(t *testing.T) {
 	jev := &fakeJev{answers: map[string]string{"A": "6"}}
 	runOnce(t, testConfig("", path), oneStory(), jev)
 	if len(jev.calls) != 1 || len(jev.asked[0]) != 10 {
-		t.Fatalf("calls = %d asked = %v, want one call with ten section questions (and importance, promo)", len(jev.calls), jev.asked)
+		t.Fatalf("calls = %d asked = %v, want one call with ten section questions (and promo)", len(jev.calls), jev.asked)
 	}
 	file := readScores(path)
 	row := file.Scores["pub-a"]
-	if row.Importance != 6 || row.Judge != sectionJudgeVersion || len(row.SectionP) != 10 || row.Section != "world" {
+	if row.Importance != 0 || row.Criteria != scoringCriteria || row.Judge != sectionJudgeVersion || len(row.SectionP) != 10 || row.Section != "world" {
 		t.Fatalf("row = %+v", row)
 	}
 	if file.SectionList == nil || len(file.SectionList.Entries) != 10 {
@@ -75,19 +75,19 @@ func TestScorerRefusesTooLongList(t *testing.T) {
 	}
 }
 
-// A legacy row (importance current, no section answers) is asked only the
-// section questions: importance is not rescored.
+// A legacy row (promo current, no section answers) is asked only the
+// section questions: promo is not rescored.
 func TestLegacyRowAsksOnlySections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "scores.json")
-	old := scoreRow{Revision: 1, Importance: 8, Criteria: scoringCriteria, Section: "world"}
+	old := scoreRow{Revision: 1, Promo: true, Criteria: scoringCriteria, Section: "world"}
 	if err := writeScores(path, scoresFile{Version: 1, Scores: map[string]scoreRow{"pub-a": old}}); err != nil {
 		t.Fatal(err)
 	}
-	jev := &fakeJev{answers: map[string]string{"A": "2"}}
+	jev := &fakeJev{promo: map[string]string{"A": "no"}}
 	runOnce(t, testConfig("", path), oneStory(), jev)
 	row := readScores(path).Scores["pub-a"]
-	if row.Importance != 8 || len(row.SectionP) != 10 {
-		t.Fatalf("row = %+v, want importance 8 kept and ten answers", row)
+	if !row.Promo || row.Importance != 0 || len(row.SectionP) != 10 {
+		t.Fatalf("row = %+v, want promo=true kept, importance=0, and ten answers", row)
 	}
 }
 
@@ -226,8 +226,8 @@ func TestScorerJevDownKeepsLastScores(t *testing.T) {
 		t.Fatalf("list lost")
 	}
 	row := after.Scores["pub-a"]
-	if row.Importance != 6 || row.Revision != 1 {
-		t.Fatalf("row = %+v, want the last scores", row)
+	if row.Importance != 0 || row.Criteria != scoringCriteria || row.Revision != 1 {
+		t.Fatalf("row = %+v, want the last scores (importance=0, current criteria, rev=1)", row)
 	}
 	// The still-valid answers of the other nine are kept for the front page.
 	if len(row.SectionP) != 9 || len(before.Scores["pub-a"].SectionP) != 10 {

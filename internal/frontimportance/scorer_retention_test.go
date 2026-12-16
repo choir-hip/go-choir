@@ -22,11 +22,11 @@ func TestScorerCarriesForwardRowsOutsideTheWindow(t *testing.T) {
 	base := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	ts := func(age time.Duration) string { return base.Add(-age).Format(time.RFC3339) }
 	if err := writeScores(path, scoresFile{Version: 1, Scores: map[string]scoreRow{
-		"pub-fresh":  {Revision: 1, Importance: 6, Section: "us_politics", Criteria: scoringCriteria, ScoredAt: ts(2 * time.Hour)},
-		"pub-aging":  {Revision: 1, Importance: 5, Section: "world", Criteria: scoringCriteria, ScoredAt: ts(13 * 24 * time.Hour)},
-		"pub-stale":  {Revision: 1, Importance: 9, Section: "world", Criteria: scoringCriteria, ScoredAt: ts(15 * 24 * time.Hour)},
-		"pub-nodate": {Revision: 1, Importance: 9, Section: "world", Criteria: scoringCriteria},
-		"pub-in":     withScoredAt(fullRow(1, 7), ts(time.Hour)),
+		"pub-fresh":  {Revision: 1, Section: "us_politics", Criteria: scoringCriteria, ScoredAt: ts(2 * time.Hour)},
+		"pub-aging":  {Revision: 1, Section: "world", Criteria: scoringCriteria, ScoredAt: ts(13 * 24 * time.Hour)},
+		"pub-stale":  {Revision: 1, Section: "world", Criteria: scoringCriteria, ScoredAt: ts(15 * 24 * time.Hour)},
+		"pub-nodate": {Revision: 1, Section: "world", Criteria: scoringCriteria},
+		"pub-in":     withScoredAt(fullRow(1, false), ts(time.Hour)),
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestScorerCarriesForwardRowsOutsideTheWindow(t *testing.T) {
 		{PublicationID: "pub-in", Title: "In", LatestRevision: 1},
 		{PublicationID: "pub-new", Title: "New", LatestRevision: 1},
 	}
-	jev := &fakeJev{answers: map[string]string{"New": "4"}}
+	jev := &fakeJev{promo: map[string]string{"New": "no"}}
 	srv := frontServer(t, http.StatusOK, stories)
 	cfg := testConfig(srv.URL, path)
 	clock := func() time.Time { return base }
@@ -43,7 +43,7 @@ func TestScorerCarriesForwardRowsOutsideTheWindow(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	got := readScores(path).Scores
-	if r, ok := got["pub-fresh"]; !ok || r.Section != "us_politics" || r.Importance != 6 {
+	if r, ok := got["pub-fresh"]; !ok || r.Section != "us_politics" || r.Importance != 0 {
 		t.Fatalf("pub-fresh (outside the window, within retention) = %+v ok=%v, want carried", r, ok)
 	}
 	if _, ok := got["pub-aging"]; !ok {

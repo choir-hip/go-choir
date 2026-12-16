@@ -16,6 +16,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/lease"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -661,6 +662,18 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("worldmachine: texture write: %w", err)
 		}
+		cleanProm, err := types.ValidateProminenceForecastSpecs(turn.Write.ProminenceHorizons)
+		if err != nil {
+			return fmt.Errorf("worldmachine: texture write: %w", err)
+		}
+		cleanCitedStories, err := types.ValidateTextureCitedRefs("cited_stories", turn.Write.CitedStories)
+		if err != nil {
+			return fmt.Errorf("worldmachine: texture write: %w", err)
+		}
+		cleanCitedPreds, err := types.ValidateTextureCitedRefs("cited_predictions", turn.Write.CitedPredictions)
+		if err != nil {
+			return fmt.Errorf("worldmachine: texture write: %w", err)
+		}
 		tense := worldmachine.TenseNowcast
 		switch strings.ToLower(strings.TrimSpace(turn.Write.Tense)) {
 		case string(worldmachine.TensePast):
@@ -675,13 +688,38 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 			stroke = worldmachine.StrokeForecast
 		}
 		joined := append([]string(nil), cleanEntities...)
+		topicTags := []string{"document:write", "tense:" + string(tense)}
 		if docID != "" {
 			joined = append(joined, "doc:"+docID, wmStoryDeskEntityID(docID))
+			topicTags = append(topicTags, "doc:"+docID)
 		}
 		joined = append(joined, authorID)
+
+		// Load the committed revision (best-effort) to stamp its version tag
+		// and collect cited capture refs for real wm_cites edges (Law L2/L9).
+		var committedRev *types.Revision
+		if revID := strings.TrimSpace(revisionID); revID != "" {
+			readCtx := withKindReader(ctx, "choir.texture_revision")
+			if rev, rerr := rt.store.GetLifecycleRevision(readCtx, ownerID, computerID, revID); rerr == nil {
+				committedRev = &rev
+			} else if rev, rerr := rt.store.GetRevision(readCtx, revID, ownerID); rerr == nil {
+				committedRev = &rev
+			}
+		}
+		if committedRev != nil {
+			topicTags = append(topicTags, fmt.Sprintf("version:v%d", types.RevisionNumber(committedRev.VersionNumber)))
+		}
+		provLabels := r.runProvenanceLabels(ctx, ownerID, computerID).Strings()
+		for _, lbl := range provLabels {
+			if worldmachine.IsOwnerPrivateLabel(lbl) {
+				topicTags = append(topicTags, lbl)
+			}
+		}
+
+		revEventID := wmTextureRevEventID(turnKey)
 		ev := worldmachine.Event{
 			Envelope: worldmachine.EventEnvelope{
-				ID:               wmTextureRevEventID(turnKey),
+				ID:               revEventID,
 				AuthorEntityID:   authorID,
 				Stroke:           stroke,
 				Tense:            tense,
@@ -689,7 +727,8 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 				InterventionMode: worldmachine.InterventionBaseline,
 				CreatedAt:        now,
 				JoinedEntities:   joined,
-				TopicTags:        []string{"document:write", "tense:" + string(tense)},
+				TopicTags:        topicTags,
+				ProvenanceLabels: provLabels,
 			},
 		}
 		if stroke == worldmachine.StrokeForecast {
@@ -723,6 +762,53 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		if err := wmCallIdempotent(ctx, wm, ev); err != nil {
 			return err
 		}
+
+		// Emit real wm_cites edges from the committed Texture revision event:
+		// 1. CiteSupports -> cited capture outcome events (NEVER Attach; Law L2;
+		//    ONLY captures actually cited in committedRev, never unread handles)
+		// 2. CiteTranscludes -> cited own-host Choir story rev events (from capture URLs + explicit CitedStories, never self/private/non-story)
+		// 3. CitePrediction -> explicit cited Choir forecast events
+		rt.emitTextureRevisionCitations(ctx, wm, ownerID, computerID, docID, revEventID, authorID, committedRev, turn.Handles, cleanCitedStories, cleanCitedPreds, now)
+
+		// Emit optional multi-horizon prominence commitments over topical entities
+		// (never doc: entities; R56-R58), preserving the author run's IFC labels.
+		if len(cleanProm) > 0 && docID != "" {
+			topical := worldmachine.FilterTopicalEntities(cleanEntities)
+			if len(topical) > 0 {
+				items := make([]worldmachine.ProminenceForecastItem, 0, len(cleanProm))
+				for _, ps := range cleanProm {
+					pt := worldmachine.TenseForecast
+					switch ps.Tense {
+					case string(worldmachine.TensePast):
+						pt = worldmachine.TensePast
+					case string(worldmachine.TenseNowcast):
+						pt = worldmachine.TenseNowcast
+					case "", string(worldmachine.TenseForecast):
+						pt = worldmachine.TenseForecast
+					}
+					items = append(items, worldmachine.ProminenceForecastItem{
+						HorizonHours: ps.HorizonHours,
+						Probability:  ps.Probability,
+						RangeMin:     ps.RangeMin,
+						RangeMax:     ps.RangeMax,
+						Tense:        pt,
+						Summary:      firstNonEmpty(ps.Summary, wmClipSummary(turn.Write.Why, 512)),
+					})
+				}
+				if _, perr := worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
+					StoryDocID:        docID,
+					RevisionKey:       turnKey,
+					AuthorEntityID:    authorID,
+					TopicalEntities:   topical,
+					ProvenanceLabels:  provLabels,
+					CreatedAt:         now,
+					Items:             items,
+					SupersedePrevious: true,
+				}); perr != nil {
+					log.Printf("worldmachine: prominence forecasts %s: %v", revEventID, perr)
+				}
+			}
+		}
 	}
 
 	if turn.Lesson != nil {
@@ -753,6 +839,181 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		}
 	}
 	return nil
+}
+
+func wmCiteIdempotent(ctx context.Context, wm *worldmachine.Store, c worldmachine.Citation) {
+	if wm == nil {
+		return
+	}
+	err := wm.Cite(ctx, c)
+	if err == nil || errors.Is(err, worldmachine.ErrAlreadyExists) || errors.Is(err, worldmachine.ErrNotFound) {
+		return
+	}
+	log.Printf("worldmachine: cite %s->%s (%s): %v", c.FromEventID, c.ToEventID, c.Kind, err)
+}
+
+// emitTextureRevisionCitations stamps real wm_cites edges from a committed
+// Texture revision event:
+//  1. CiteSupports -> each capture ACTUALLY cited in committedRev's body
+//     (NEVER Attach, preserving Law L2; NEVER uncited/read-only handles).
+//  2. CiteTranscludes -> each cited own-host Choir story rev event (derived
+//     from cited own-host capture URLs AND optional explicit citedStories,
+//     strictly validated to canonical non-owner-private wm:texture_rev: events
+//     with docID != self).
+//  3. CitePrediction -> each explicitly cited non-owner-private Choir forecast event.
+func (rt *Runtime) emitTextureRevisionCitations(
+	ctx context.Context,
+	wm *worldmachine.Store,
+	ownerID, computerID, docID, revEventID, authorID string,
+	committedRev *types.Revision,
+	handles map[string]texturewrite.Source,
+	citedStories, citedPredictions []string,
+	now time.Time,
+) {
+	if rt == nil || wm == nil || revEventID == "" || authorID == "" {
+		return
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil || snap == nil {
+		return
+	}
+
+	// Build a read-only URL lookup map from turn handles to enrich cited
+	// captures ONLY when already cited in committedRev (never iterate handles
+	// to mint citations for unread/uncited captures).
+	handleURLByCapture := make(map[string]string, len(handles))
+	for _, src := range handles {
+		cid := strings.TrimSpace(src.CaptureID)
+		u := strings.TrimSpace(src.URL)
+		if cid != "" && u != "" && handleURLByCapture[cid] == "" {
+			handleURLByCapture[cid] = u
+		}
+	}
+
+	type capRef struct {
+		id  string
+		url string
+	}
+	refs := make([]capRef, 0)
+	seenRef := make(map[string]bool)
+	addRef := func(id, rawURL string) {
+		id = strings.TrimSpace(id)
+		rawURL = strings.TrimSpace(rawURL)
+		key := id + "|" + rawURL
+		if key == "|" || seenRef[key] {
+			return
+		}
+		seenRef[key] = true
+		refs = append(refs, capRef{id: id, url: rawURL})
+	}
+
+	if committedRev != nil {
+		if docs, derr := texturewrite.CitedCaptures(*committedRev); derr == nil {
+			for _, doc := range docs {
+				addRef(doc, handleURLByCapture[strings.TrimSpace(doc)])
+			}
+		}
+	}
+
+	captures := rt.TextureCaptures()
+	for _, ref := range refs {
+		capID := ref.id
+		capURL := ref.url
+		if captures != nil {
+			lookup := firstNonEmpty(capID, capURL)
+			if lookup != "" {
+				if capDoc, cerr := captures.CaptureBlocks(ctx, ownerID, lookup); cerr == nil {
+					if strings.TrimSpace(capDoc.Doc) != "" {
+						capID = strings.TrimSpace(capDoc.Doc)
+					}
+					if strings.TrimSpace(capDoc.URL) != "" {
+						capURL = strings.TrimSpace(capDoc.URL)
+					}
+				}
+			}
+		}
+
+		// Own-host Choir story capture -> CiteTranscludes to cited story rev event
+		// (never self, never owner-private, never non-story events).
+		isChoirURL := worldmachine.IsChoirOwnedHost(capURL)
+		if !isChoirURL && capURL != "" {
+			if pubKey, _ := outlet.PublisherKey(capURL); pubKey != "" && worldmachine.IsChoirOwnedHost(pubKey) {
+				isChoirURL = true
+			}
+		}
+		if isChoirURL {
+			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, capURL, "", docID); citedRevEvID != "" && citedRevEvID != revEventID {
+				wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+					FromEventID:    revEventID,
+					ToEventID:      citedRevEvID,
+					Kind:           worldmachine.CiteTranscludes,
+					CreatedAt:      now,
+					AuthorEntityID: authorID,
+				})
+			}
+		}
+
+		// Capture outcome event -> CiteSupports (NEVER Attach, preserving Law L2).
+		if capID != "" {
+			var targetEvID string
+			if b, ok := snap.Backings[worldmachine.CaptureSourceID(capID)]; ok && strings.TrimSpace(b.EventID) != "" {
+				targetEvID = b.EventID
+			} else if cand := worldmachine.CaptureOutcomeEventID(capID); snap.Events[cand].Envelope.ID != "" {
+				targetEvID = cand
+			}
+			if targetEvID != "" && targetEvID != revEventID {
+				wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+					FromEventID:    revEventID,
+					ToEventID:      targetEvID,
+					Kind:           worldmachine.CiteSupports,
+					CreatedAt:      now,
+					AuthorEntityID: authorID,
+				})
+			}
+		}
+	}
+
+	for _, storyRef := range citedStories {
+		if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, storyRef, storyRef, docID); citedRevEvID != "" && citedRevEvID != revEventID {
+			wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+				FromEventID:    revEventID,
+				ToEventID:      citedRevEvID,
+				Kind:           worldmachine.CiteTranscludes,
+				CreatedAt:      now,
+				AuthorEntityID: authorID,
+			})
+		}
+	}
+
+	for _, predID := range citedPredictions {
+		if predEv, ok := snap.Events[predID]; ok &&
+			predEv.Envelope.Stroke == worldmachine.StrokeForecast &&
+			!worldmachine.IsOwnerPrivateEvent(predEv) &&
+			predID != revEventID {
+			wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+				FromEventID:    revEventID,
+				ToEventID:      predID,
+				Kind:           worldmachine.CitePrediction,
+				CreatedAt:      now,
+				AuthorEntityID: authorID,
+			})
+		}
+	}
+}
+
+// runProvenanceLabels computes the union of IFC labels carried by this call's
+// scope, persisted run record, and consumed inbox records.
+func (r *rlmCallReduction) runProvenanceLabels(ctx context.Context, ownerID, computerID string) types.LabelSet {
+	rt := r.rt()
+	runID := strings.TrimSpace(r.scope.RunID)
+	if runID == "" && r.rec != nil {
+		runID = strings.TrimSpace(r.rec.RunID)
+	}
+	var runLabels types.LabelSet
+	if rt != nil {
+		runLabels = rt.runLabelsOf(ctx, ownerID, computerID, runID)
+	}
+	return r.scope.Labels.Union(runLabels, r.records.labelsThrough())
 }
 
 // commitWorldModelLesson writes an R55 world-model lesson carrying its own
@@ -806,14 +1067,7 @@ func (r *rlmCallReduction) commitWorldModelLesson(ctx context.Context, lessonEve
 	} else {
 		horizon = at.Add(time.Duration(lesson.HorizonHours * float64(time.Hour)))
 	}
-	runID := strings.TrimSpace(r.scope.RunID)
-	if runID == "" && r.rec != nil {
-		runID = strings.TrimSpace(r.rec.RunID)
-	}
-	provenanceLabels := r.scope.Labels.Union(
-		rt.runLabelsOf(ctx, ownerID, computerID, runID),
-		r.records.labelsThrough(),
-	)
+	provenanceLabels := r.runProvenanceLabels(ctx, ownerID, computerID)
 	ev := worldmachine.Event{
 		Envelope: worldmachine.EventEnvelope{
 			ID:               lessonEventID,
@@ -1028,23 +1282,29 @@ func wmUnionFrameLessonLabels(lessons []texturewrite.FrameLesson) types.LabelSet
 	return set
 }
 
-// worldMachineFrameLessons loads active world-model lessons for a Texture
-// document's lineage (both the story instance entity and desk:texture) for
-// injection into the Texture frame (R28), bounded deterministically to the most
-// recent lessons and returning the union of rendered lessons' provenance labels
-// so callers propagate IFC taint (B5).
-func (rt *Runtime) worldMachineFrameLessons(ctx context.Context, ownerID, computerID, docID string) ([]texturewrite.FrameLesson, types.LabelSet) {
+// worldMachineFrameContext loads active world-model lessons, overlapping/late-citing
+// Choir stories (Neighborhood + CitedBy), and ranked retrievable Choir predictions
+// for a Texture document from a single Snapshot read, enforcing strict count/byte
+// bounds and returning the union of rendered provenance labels (floored with
+// world_untrusted whenever related stories or predictions are injected) so callers
+// propagate IFC taint (B5, R28, R62, R64, R73, R84).
+func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, computerID, docID string) ([]texturewrite.FrameLesson, []texturewrite.FrameRelated, []texturewrite.FramePrediction, types.LabelSet) {
 	if rt == nil || rt.store == nil {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	if ownerID == "" || computerID == "" {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
 	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(ctx)
 	if err != nil || snap == nil {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
+
+	var labelSet types.LabelSet
+
+	// 1. Active world-model lessons.
+	var keptLessons []texturewrite.FrameLesson
 	seen := map[string]worldmachine.ActiveLesson{}
 	collect := func(deskID string) {
 		for _, l := range worldmachine.WorldModelLessons(snap, deskID) {
@@ -1057,17 +1317,88 @@ func (rt *Runtime) worldMachineFrameLessons(ctx context.Context, ownerID, comput
 		collect(wmStoryDeskEntityID(docID))
 	}
 	collect(string(objectgraph.WriterTexture))
-	if len(seen) == 0 {
-		return nil, nil
+	if len(seen) > 0 {
+		active := make([]worldmachine.ActiveLesson, 0, len(seen))
+		for _, l := range seen {
+			active = append(active, l)
+		}
+		wmSortActiveLessonsNewestFirst(active)
+		candidates := wmToFrameLessons(active)
+		keptLessons, _ = texturewrite.BoundFrameLessons(texturewrite.FrameLessonsHeader, candidates)
+		labelSet = labelSet.Union(wmUnionFrameLessonLabels(keptLessons))
 	}
-	active := make([]worldmachine.ActiveLesson, 0, len(seen))
-	for _, l := range seen {
-		active = append(active, l)
+
+	// 2. Overlapping beat stories, lazy late citations (CitedBy), and retrievable predictions.
+	var keptRelated []texturewrite.FrameRelated
+	var keptPreds []texturewrite.FramePrediction
+	if docID != "" {
+		relSummaries, predSummaries := worldmachine.StoryRelatedAndPredictions(
+			snap, docID, nil, texturewrite.MaxFrameRelated, texturewrite.MaxFramePredictions,
+		)
+		if len(relSummaries) > 0 {
+			candRel := make([]texturewrite.FrameRelated, 0, len(relSummaries))
+			for _, r := range relSummaries {
+				candRel = append(candRel, texturewrite.FrameRelated{
+					DocID:            r.DocID,
+					EventID:          r.EventID,
+					AuthorDesk:       r.AuthorDeskID,
+					Relation:         r.Relation,
+					CitationKind:     r.CitationKind,
+					SharedEntities:   r.SharedEntities,
+					Summary:          r.Summary,
+					ProvenanceLabels: types.NewLabelSet(r.ProvenanceLabels...).Strings(),
+				})
+			}
+			keptRelated, _ = texturewrite.BoundFrameRelated(texturewrite.FrameRelatedHeader, candRel)
+			for _, r := range keptRelated {
+				labelSet = labelSet.Union(types.NewLabelSet(types.LabelWorldUntrusted))
+				if len(r.ProvenanceLabels) > 0 {
+					labelSet = labelSet.Union(types.NewLabelSet(r.ProvenanceLabels...))
+				}
+			}
+		}
+		if len(predSummaries) > 0 {
+			candPred := make([]texturewrite.FramePrediction, 0, len(predSummaries))
+			for _, p := range predSummaries {
+				hStr := ""
+				if !p.Horizon.IsZero() {
+					hStr = p.Horizon.UTC().Format(time.RFC3339)
+				}
+				candPred = append(candPred, texturewrite.FramePrediction{
+					EventID:          p.EventID,
+					AuthorDesk:       p.AuthorDeskID,
+					TargetKind:       p.TargetKind,
+					Tense:            string(p.Tense),
+					Probability:      p.Probability,
+					Horizon:          hStr,
+					SharedEntities:   p.SharedEntities,
+					Summary:          p.Summary,
+					Settled:          p.Settled,
+					EffectiveMet:     p.EffectiveMet,
+					ProvenanceLabels: types.NewLabelSet(p.ProvenanceLabels...).Strings(),
+				})
+			}
+			keptPreds, _ = texturewrite.BoundFramePredictions(texturewrite.FramePredictionsHeader, candPred)
+			for _, p := range keptPreds {
+				labelSet = labelSet.Union(types.NewLabelSet(types.LabelWorldUntrusted))
+				if len(p.ProvenanceLabels) > 0 {
+					labelSet = labelSet.Union(types.NewLabelSet(p.ProvenanceLabels...))
+				}
+			}
+		}
 	}
-	wmSortActiveLessonsNewestFirst(active)
-	candidates := wmToFrameLessons(active)
-	kept, _ := texturewrite.BoundFrameLessons(texturewrite.FrameLessonsHeader, candidates)
-	return kept, wmUnionFrameLessonLabels(kept)
+
+	return keptLessons, keptRelated, keptPreds, labelSet
+}
+
+// worldMachineFrameLessons loads active world-model lessons for a Texture
+// document's lineage (both the story instance entity and desk:texture) for
+// injection into the Texture frame (R28), bounded deterministically to the most
+// recent lessons and returning the union of rendered lessons' provenance labels
+// so callers propagate IFC taint (B5).
+func (rt *Runtime) worldMachineFrameLessons(ctx context.Context, ownerID, computerID, docID string) ([]texturewrite.FrameLesson, types.LabelSet) {
+	lessons, _, _, _ := rt.worldMachineFrameContext(ctx, ownerID, computerID, docID)
+	return lessons, wmUnionFrameLessonLabels(lessons)
 }
 
 // worldMachineChildLessonsPrompt formats active world-model lessons handed down

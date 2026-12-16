@@ -19,12 +19,16 @@ type Row struct {
 	UpdatedAt      string   `json:"updated_at"`
 	VersionCount   float64  `json:"version_count"`
 	LatestRevision int      `json:"latest_revision"`
-	Importance     *float64 `json:"importance,omitempty"`
-	Promo          bool     `json:"promo,omitempty"`
-	SourceCount    *float64 `json:"source_count,omitempty"`
-	Words          *float64 `json:"words,omitempty"`
-	Section        string   `json:"section,omitempty"`
-	Route          struct {
+	// Prominence is the normalized multi-horizon prominence score in [0, 1]
+	// derived from world-machine prominence forecasts (K9 Station WM6, R56-R58).
+	Prominence *float64 `json:"prominence,omitempty"`
+	// Importance (subjective 1..10) is retired and never used for ranking.
+	Importance  *float64 `json:"importance,omitempty"`
+	Promo       bool     `json:"promo,omitempty"`
+	SourceCount *float64 `json:"source_count,omitempty"`
+	Words       *float64 `json:"words,omitempty"`
+	Section     string   `json:"section,omitempty"`
+	Route       struct {
 		Bare      string `json:"bare"`
 		Permalink string `json:"permalink"`
 	} `json:"route"`
@@ -45,7 +49,7 @@ const (
 	digestVersionLiftMs      = int64(45 * 60 * 1000)
 	digestMaxLiftedVersions  = 4
 	digestHalfLifeMs         = float64(24 * 60 * 60 * 1000)
-	digestDefaultImportance  = 4.0
+	digestDefaultProminence  = 0.4
 	digestThinWords          = 150
 	digestLeadMinSources     = 2
 	digestUnparsableUpdateMs = int64(math.MinInt64)
@@ -68,12 +72,12 @@ func (r Row) UpdatedMs() (int64, bool) {
 	return digestUnparsableUpdateMs, false
 }
 
-func (r Row) importance() (float64, bool) {
-	if r.Importance == nil {
+func (r Row) prominence() (float64, bool) {
+	if r.Prominence == nil {
 		return 0, false
 	}
-	n := *r.Importance
-	if math.IsNaN(n) || math.IsInf(n, 0) || n < 1 || n > 10 {
+	n := *r.Prominence
+	if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 1 {
 		return 0, false
 	}
 	return n, true
@@ -128,15 +132,16 @@ func (r Row) CanLead() bool {
 	return !ok || sources >= digestLeadMinSources
 }
 
-// FrontRowsUseImportance mirrors usesImportanceRank: at least half the rows
-// carry a usable importance.
-func FrontRowsUseImportance(rows []Row) bool {
+// FrontRowsUseProminence mirrors usesProminenceRank: at least half the rows
+// carry a usable multi-horizon prominence score in [0, 1]. Subjective 1-10
+// importance is retired and ignored.
+func FrontRowsUseProminence(rows []Row) bool {
 	if len(rows) == 0 {
 		return false
 	}
 	scored := 0
 	for _, r := range rows {
-		if _, ok := r.importance(); ok {
+		if _, ok := r.prominence(); ok {
 			scored++
 		}
 	}
@@ -173,8 +178,8 @@ func (r Row) recencyProminence(edition int64, haveEdition bool) (float64, bool) 
 	return float64(updated + lift), true
 }
 
-// importanceProminence mirrors importanceProminence without the section lift.
-func (r Row) importanceProminence(edition int64, haveEdition bool) (float64, bool) {
+// multiHorizonProminence mirrors prominenceRankScore without the section lift.
+func (r Row) multiHorizonProminence(edition int64, haveEdition bool) (float64, bool) {
 	updated, ok := r.UpdatedMs()
 	if !ok {
 		return 0, false
@@ -183,11 +188,11 @@ func (r Row) importanceProminence(edition int64, haveEdition bool) (float64, boo
 	if haveEdition {
 		age = math.Max(0, float64(edition-updated))
 	}
-	importance, scored := r.importance()
+	prom, scored := r.prominence()
 	if !scored {
-		importance = digestDefaultImportance
+		prom = digestDefaultProminence
 	}
-	return importance * r.depthFactor() * math.Pow(0.5, age/digestHalfLifeMs), true
+	return prom * r.depthFactor() * math.Pow(0.5, age/digestHalfLifeMs), true
 }
 
 type rankedRow struct {
@@ -212,17 +217,17 @@ func sortKey(r Row, score func(Row) (float64, bool)) (float64, float64) {
 // Scored is one row in front-page order with what put it there.
 type Scored struct {
 	Row Row
-	// Score is the prominence the order sorted by: the importance rank's
-	// (importance x depth x half-life decay) or, when fewer than half the
-	// rows carry an importance, the recency rank's. Known is false when the
+	// Score is the prominence the order sorted by: the multi-horizon prominence
+	// rank's (prominence x depth x half-life decay) or, when fewer than half the
+	// rows carry a prominence score, the recency rank's. Known is false when the
 	// update time does not parse (the page's -Infinity).
 	Score float64
 	Known bool
 	// Demoted rows (promotional, a leaked instruction) sort behind the rest
-	// under the importance rank.
+	// under the prominence rank.
 	Demoted bool
-	// ByImportance says which of the two ranks ordered the list.
-	ByImportance bool
+	// ByProminence says which of the two ranks ordered the list.
+	ByProminence bool
 }
 
 // Rank is rankFrontStories: the rows in front-page order, most prominent
@@ -244,17 +249,17 @@ func RankScored(rows []Row) []Scored {
 		return []Scored{}
 	}
 	edition, haveEdition := frontEditionMs(rows)
-	byImportance := FrontRowsUseImportance(rows)
+	byProminence := FrontRowsUseProminence(rows)
 	ranked := make([]rankedRow, len(rows))
 	for i, r := range rows {
 		score, updated := sortKey(r, func(r Row) (float64, bool) {
-			if byImportance {
-				return r.importanceProminence(edition, haveEdition)
+			if byProminence {
+				return r.multiHorizonProminence(edition, haveEdition)
 			}
 			return r.recencyProminence(edition, haveEdition)
 		})
 		demoted := 0
-		if byImportance && r.IsDemoted() {
+		if byProminence && r.IsDemoted() {
 			demoted = 1
 		}
 		ranked[i] = rankedRow{row: r, demoted: demoted, score: score, updated: updated}
@@ -274,9 +279,9 @@ func RankScored(rows []Row) []Scored {
 	})
 	out := make([]Scored, len(ranked))
 	for i, r := range ranked {
-		out[i] = Scored{Row: r.row, Score: r.score, Known: !math.IsInf(r.score, -1), Demoted: r.demoted == 1, ByImportance: byImportance}
+		out[i] = Scored{Row: r.row, Score: r.score, Known: !math.IsInf(r.score, -1), Demoted: r.demoted == 1, ByProminence: byProminence}
 	}
-	if byImportance {
+	if byProminence {
 		// The lead is the first story that may lead; the stories it passes
 		// keep their order behind it. With none eligible the order stands.
 		for i, r := range out {

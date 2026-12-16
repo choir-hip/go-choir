@@ -39,8 +39,8 @@ type digestStory struct {
 
 type digestSelection struct {
 	Stories []digestStory
-	// RankedBy is "importance" or "recency": which of the page's two ranks
-	// ordered the list (recency when too few rows carry a score).
+	// RankedBy is "prominence" or "recency": which of the page's two ranks
+	// ordered the list (recency when too few rows carry a prominence score).
 	RankedBy string
 	// Skipped is "too_few" when fewer than digestMinStories qualify.
 	Skipped string
@@ -73,8 +73,8 @@ func digestSlug(bare string) string {
 //  5. Fewer than 3 selected: nothing is sent.
 func selectDigest(rows []FrontRow, now time.Time, sent map[string]int) digestSelection {
 	sel := digestSelection{RankedBy: "recency"}
-	if frontrank.FrontRowsUseImportance(rows) {
-		sel.RankedBy = "importance"
+	if frontrank.FrontRowsUseProminence(rows) {
+		sel.RankedBy = "prominence"
 	}
 	cutoff := now.Add(-digestCandidateWindow)
 	perSection := map[string]int{}

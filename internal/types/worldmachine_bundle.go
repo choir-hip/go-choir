@@ -53,7 +53,102 @@ const (
 	MaxWorldMachineHorizonHours = 87600.0
 	MaxWorldMachineEntities     = 64
 	MaxWorldMachineIDLen        = 256
+	MaxProminenceHorizons       = 16
+	MaxTextureCitedRefs         = 64
 )
+
+// ProminenceForecastSpec is one horizon entry of a multi-horizon prominence
+// commitment bundled with a TextureWrite (K9 Station WM6, R56-R58).
+type ProminenceForecastSpec struct {
+	HorizonHours int      `json:"horizon_hours"`
+	Probability  float64  `json:"probability"`
+	RangeMin     *float64 `json:"range_min,omitempty"`
+	RangeMax     *float64 `json:"range_max,omitempty"`
+	Tense        string   `json:"tense,omitempty"`
+	Summary      string   `json:"summary,omitempty"`
+}
+
+// ValidateProminenceForecastSpecs checks count, horizon, probability, range,
+// tense, and summary bounds on multi-horizon prominence entries.
+func ValidateProminenceForecastSpecs(specs []ProminenceForecastSpec) ([]ProminenceForecastSpec, error) {
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	if len(specs) > MaxProminenceHorizons {
+		return nil, fmt.Errorf("prominence_horizons: at most %d entries allowed", MaxProminenceHorizons)
+	}
+	out := make([]ProminenceForecastSpec, 0, len(specs))
+	for i, s := range specs {
+		if s.HorizonHours <= 0 || float64(s.HorizonHours) > MaxWorldMachineHorizonHours {
+			return nil, fmt.Errorf("prominence_horizons[%d]: horizon_hours %d must be in [1, %d]", i, s.HorizonHours, int(MaxWorldMachineHorizonHours))
+		}
+		if math.IsNaN(s.Probability) || math.IsInf(s.Probability, 0) || s.Probability < 0 || s.Probability > 1 {
+			return nil, fmt.Errorf("prominence_horizons[%d]: probability %v must be in [0,1]", i, s.Probability)
+		}
+		if s.RangeMin != nil && (math.IsNaN(*s.RangeMin) || math.IsInf(*s.RangeMin, 0) || *s.RangeMin < 0) {
+			return nil, fmt.Errorf("prominence_horizons[%d]: range_min must be finite and non-negative", i)
+		}
+		if s.RangeMax != nil && (math.IsNaN(*s.RangeMax) || math.IsInf(*s.RangeMax, 0) || *s.RangeMax < 0) {
+			return nil, fmt.Errorf("prominence_horizons[%d]: range_max must be finite and non-negative", i)
+		}
+		if s.RangeMin != nil && s.RangeMax != nil && *s.RangeMax < *s.RangeMin {
+			return nil, fmt.Errorf("prominence_horizons[%d]: range_max < range_min", i)
+		}
+		tense := strings.ToLower(strings.TrimSpace(s.Tense))
+		switch tense {
+		case "", "past", "nowcast", "forecast":
+		default:
+			return nil, fmt.Errorf("prominence_horizons[%d]: invalid tense %q", i, s.Tense)
+		}
+		summary := strings.TrimSpace(s.Summary)
+		if len(summary) > 512 {
+			return nil, fmt.Errorf("prominence_horizons[%d]: summary exceeds 512 bytes", i)
+		}
+		cp := ProminenceForecastSpec{
+			HorizonHours: s.HorizonHours,
+			Probability:  s.Probability,
+			Tense:        tense,
+			Summary:      summary,
+		}
+		if s.RangeMin != nil {
+			v := *s.RangeMin
+			cp.RangeMin = &v
+		}
+		if s.RangeMax != nil {
+			v := *s.RangeMax
+			cp.RangeMax = &v
+		}
+		out = append(out, cp)
+	}
+	return out, nil
+}
+
+// ValidateTextureCitedRefs checks count and length bounds on optional explicit
+// cited Choir story / prediction IDs carried on a TextureWrite.
+func ValidateTextureCitedRefs(field string, refs []string) ([]string, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	if len(refs) > MaxTextureCitedRefs {
+		return nil, fmt.Errorf("%s: at most %d entries allowed", field, MaxTextureCitedRefs)
+	}
+	clean := make([]string, 0, len(refs))
+	seen := make(map[string]bool, len(refs))
+	for _, raw := range refs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("%s: entry must be non-empty", field)
+		}
+		if len(id) > MaxWorldMachineIDLen {
+			return nil, fmt.Errorf("%s: entry exceeds %d bytes", field, MaxWorldMachineIDLen)
+		}
+		if !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	return clean, nil
+}
 
 // ValidateTextureWriteBounds enforces finite horizon bounds (0 <= horizonHours
 // <= 87600, matching ValidateWorldModelLesson and preventing time.Duration

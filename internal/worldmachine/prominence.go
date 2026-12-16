@@ -1,0 +1,1174 @@
+package worldmachine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// K9 Station WM6: Multi-horizon prominence forecasts (replacing subjective 1-10
+// importance; R56-R58), count-aware ProminenceCheck (Laws L1/L3/L4/L5), generic
+// horizon-settlement sweep, overlapping beat stories & retrievable Choir
+// prediction retrieval (R62/R64/R73/R83-R84), and Choir self-citation metrics.
+
+const (
+	// ProminenceTargetKind identifies multi-horizon prominence ClaimSpec events
+	// across past, nowcast, and forecast tenses.
+	ProminenceTargetKind = "prominence"
+
+	// ProminenceTopicTag tags multi-horizon prominence events in TopicTags.
+	ProminenceTopicTag = "prominence"
+
+	// ProminenceDefaultGraceBuffer is the default Law L3 grace buffer applied
+	// to prominence forecasts when the caller omits one.
+	ProminenceDefaultGraceBuffer = 15 * time.Minute
+
+	// prominenceDocTagPrefix links a prominence event to its story document in
+	// TopicTags so StoryProminenceScore can look it up without polluting
+	// JoinedEntities with non-topical doc: entities.
+	prominenceDocTagPrefix = "doc:"
+
+	// prominenceHorizonTagPrefix records the canonical horizon bucket tag.
+	prominenceHorizonTagPrefix = "horizon:"
+
+	// textureRevEventPrefix identifies Texture revision events in snap.Events.
+	textureRevEventPrefix = "wm:texture_rev:"
+
+	// laneCITargetKind and laneCITopicTag identify lane-CI's specialized
+	// forecasts so the generic horizon sweep preserves lane-CI's own settler.
+	laneCITargetKind = "lane_ci_failure"
+	laneCITopicTag   = "lane-ci"
+)
+
+// ProminenceHorizonsHours is the canonical multi-horizon ladder (1h, 24h, 7d, 30d)
+// from world-machine-spec-2026-12-10.md §3 (R56-R58): short horizons give fast
+// feedback; long horizons measure lasting significance.
+var ProminenceHorizonsHours = []int{1, 24, 168, 720}
+
+// nonTopicalEntityPrefixes are internal scaffolding prefixes stripped from
+// prominence JoinedEntities so post-call world captures mentioning topical
+// entities actually resolve prominence mechanically.
+var nonTopicalEntityPrefixes = []string{
+	"doc:",
+	"desk:",
+	"record:",
+	"capture:",
+	"egress_check:",
+	"kind:",
+	"grant:",
+	"read:",
+	OwnerPrivateLabelPrefix,
+}
+
+// IsProminenceEvent reports whether ev carries a multi-horizon prominence claim.
+func IsProminenceEvent(ev Event) bool {
+	return ev.Payload != nil && ev.Payload.Claim != nil && strings.TrimSpace(ev.Payload.Claim.TargetKind) == ProminenceTargetKind
+}
+
+// isTopicalEntity reports whether entityID is a real topical entity rather than
+// internal document/desk/egress/private scaffolding.
+func isTopicalEntity(entityID string) bool {
+	s := strings.TrimSpace(entityID)
+	if s == "" {
+		return false
+	}
+	lower := strings.ToLower(s)
+	for _, pref := range nonTopicalEntityPrefixes {
+		if strings.HasPrefix(lower, pref) {
+			return false
+		}
+	}
+	return true
+}
+
+// FilterTopicalEntities returns the sorted, deduplicated topical entities from
+// entities, stripping non-topical doc:/desk:/record:/capture:/owner_private: IDs.
+func FilterTopicalEntities(entities []string) []string {
+	if len(entities) == 0 {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]struct{}, len(entities))
+	for _, raw := range entities {
+		id := strings.TrimSpace(raw)
+		if !isTopicalEntity(id) {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ProminenceForecastEventID returns a deterministic event ID for one story's
+// prominence commitment at horizonHours.
+func ProminenceForecastEventID(storyDocID, revKey string, horizonHours int) string {
+	doc := strings.TrimSpace(storyDocID)
+	rev := strings.TrimSpace(revKey)
+	if rev == "" {
+		rev = "head"
+	}
+	return fmt.Sprintf("wm:prominence:%s:%s:%dh", doc, rev, horizonHours)
+}
+
+// ProminenceForecastItem specifies one horizon entry when recording multi-horizon
+// prominence commitments for a story.
+type ProminenceForecastItem struct {
+	HorizonHours int      `json:"horizon_hours"`
+	Probability  float64  `json:"probability"`
+	RangeMin     *float64 `json:"range_min,omitempty"`
+	RangeMax     *float64 `json:"range_max,omitempty"`
+	Tense        Tense    `json:"tense,omitempty"`
+	Summary      string   `json:"summary,omitempty"`
+}
+
+// StoryProminenceInput specifies a batch of multi-horizon prominence commitments
+// authored by a desk for a story over its topical entities.
+type StoryProminenceInput struct {
+	StoryDocID        string
+	RevisionKey       string
+	AuthorEntityID    string
+	TopicalEntities   []string
+	TopicTags         []string
+	ProvenanceLabels  []string
+	CreatedAt         time.Time
+	GraceBuffer       time.Duration
+	Items             []ProminenceForecastItem
+	SupersedePrevious bool
+}
+
+// RecordStoryProminenceForecasts persists multi-horizon prominence commitments
+// across past, nowcast, and forecast tenses, joining ONLY topical entities
+// (never doc: entities) and linking the story via TopicTags ("doc:<storyDocID>").
+func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProminenceInput) ([]Event, error) {
+	if wm == nil {
+		return nil, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	docID := strings.TrimSpace(in.StoryDocID)
+	authorID := strings.TrimSpace(in.AuthorEntityID)
+	if docID == "" || authorID == "" {
+		return nil, fmt.Errorf("%w: story_doc_id and author_entity_id are required", ErrInvalidInput)
+	}
+	if len(in.Items) == 0 {
+		return nil, fmt.Errorf("%w: at least one prominence item is required", ErrInvalidInput)
+	}
+	topical := FilterTopicalEntities(in.TopicalEntities)
+	if len(topical) == 0 {
+		return nil, fmt.Errorf("%w: prominence forecasts require at least one topical entity (doc: and desk: entities are excluded)", ErrInvalidInput)
+	}
+	now := in.CreatedAt.UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	grace := in.GraceBuffer
+	if grace <= 0 {
+		grace = ProminenceDefaultGraceBuffer
+	}
+
+	var snap *Snapshot
+	if in.SupersedePrevious {
+		var err error
+		snap, err = wm.Snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	out := make([]Event, 0, len(in.Items))
+	for _, item := range in.Items {
+		if item.HorizonHours <= 0 || item.HorizonHours > 87600 {
+			return nil, fmt.Errorf("%w: invalid prominence horizon_hours %d", ErrInvalidInput, item.HorizonHours)
+		}
+		if !validProb(item.Probability) {
+			return nil, fmt.Errorf("%w: prominence probability %v out of [0,1]", ErrInvalidInput, item.Probability)
+		}
+		if item.RangeMin != nil && (math.IsNaN(*item.RangeMin) || math.IsInf(*item.RangeMin, 0) || *item.RangeMin < 0) {
+			return nil, fmt.Errorf("%w: invalid prominence range_min", ErrInvalidInput)
+		}
+		if item.RangeMax != nil && (math.IsNaN(*item.RangeMax) || math.IsInf(*item.RangeMax, 0) || *item.RangeMax < 0) {
+			return nil, fmt.Errorf("%w: invalid prominence range_max", ErrInvalidInput)
+		}
+		if item.RangeMin != nil && item.RangeMax != nil && *item.RangeMax < *item.RangeMin {
+			return nil, fmt.Errorf("%w: prominence range_max < range_min", ErrInvalidInput)
+		}
+
+		tense := item.Tense
+		if tense == "" {
+			tense = TenseForecast
+		}
+		if !validTense(tense) {
+			return nil, fmt.Errorf("%w: invalid prominence tense %q", ErrInvalidInput, tense)
+		}
+		stroke := StrokeForecast
+		horizon := now.Add(time.Duration(item.HorizonHours) * time.Hour)
+		span := TimeSpan{Start: now, End: horizon}
+		if tense == TensePast {
+			stroke = StrokeOutcome
+			span = TimeSpan{Start: now.Add(-time.Duration(item.HorizonHours) * time.Hour), End: now}
+			horizon = time.Time{}
+		}
+
+		evID := ProminenceForecastEventID(docID, in.RevisionKey, item.HorizonHours)
+		provLabels := normalizeIDs(in.ProvenanceLabels)
+		tags := []string{
+			ProminenceTopicTag,
+			prominenceDocTagPrefix + docID,
+			fmt.Sprintf("%s%dh", prominenceHorizonTagPrefix, item.HorizonHours),
+			"tense:" + string(tense),
+		}
+		for _, t := range in.TopicTags {
+			if nt := strings.TrimSpace(t); nt != "" {
+				tags = append(tags, nt)
+			}
+		}
+		for _, lbl := range provLabels {
+			if IsOwnerPrivateLabel(lbl) {
+				tags = append(tags, lbl)
+			}
+		}
+
+		var supID string
+		if in.SupersedePrevious && stroke == StrokeForecast && snap != nil && !HasOwnerPrivateLabel(provLabels) && !HasOwnerPrivateLabel(tags) {
+			supID = findLatestActiveProminenceForecast(snap, docID, authorID, item.HorizonHours, evID, now)
+		}
+
+		var rangeMinCopy, rangeMaxCopy *float64
+		if item.RangeMin != nil {
+			v := *item.RangeMin
+			rangeMinCopy = &v
+		}
+		if item.RangeMax != nil {
+			v := *item.RangeMax
+			rangeMaxCopy = &v
+		}
+
+		ev := Event{
+			Envelope: EventEnvelope{
+				ID:                evID,
+				AuthorEntityID:    authorID,
+				Stroke:            stroke,
+				Tense:             tense,
+				Span:              span,
+				BackingKind:       BackingClaim,
+				InterventionMode:  InterventionBaseline,
+				CreatedAt:         now,
+				Horizon:           horizon,
+				GraceBuffer:       grace,
+				JoinedEntities:    topical,
+				SupersedesEventID: supID,
+				TopicTags:         tags,
+				ProvenanceLabels:  provLabels,
+			},
+			Payload: &EventPayload{
+				Claim: &ClaimSpec{
+					Probability: item.Probability,
+					Horizon:     horizon,
+					GraceBuffer: grace,
+					RangeMin:    rangeMinCopy,
+					RangeMax:    rangeMaxCopy,
+					TargetKind:  ProminenceTargetKind,
+					Summary:     strings.TrimSpace(item.Summary),
+				},
+			},
+		}
+		if stroke == StrokeOutcome {
+			ev.Envelope.GraceBuffer = 0
+			ev.Payload.Claim.GraceBuffer = 0
+		}
+		if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, nil
+}
+
+func findLatestActiveProminenceForecast(snap *Snapshot, docID, authorID string, horizonHours int, excludeID string, at time.Time) string {
+	docTag := prominenceDocTagPrefix + docID
+	hTag := fmt.Sprintf("%s%dh", prominenceHorizonTagPrefix, horizonHours)
+	var bestID string
+	var bestAt time.Time
+	for id, ev := range snap.Events {
+		if id == excludeID || ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != authorID {
+			continue
+		}
+		if !IsProminenceEvent(ev) || IsOwnerPrivateEvent(ev) {
+			continue
+		}
+		if _, settled := snap.Settlements[id]; settled {
+			continue
+		}
+		if supersederOf(snap, id) != "" {
+			continue
+		}
+		if ev.Envelope.CreatedAt.After(at) {
+			continue
+		}
+		if !eventHasTag(ev, docTag) {
+			continue
+		}
+		if !eventHasTag(ev, hTag) && prominenceHorizonHours(ev) != horizonHours {
+			continue
+		}
+		if bestID == "" || ev.Envelope.CreatedAt.After(bestAt) || (ev.Envelope.CreatedAt.Equal(bestAt) && id > bestID) {
+			bestID = id
+			bestAt = ev.Envelope.CreatedAt
+		}
+	}
+	return bestID
+}
+
+// ProminenceCheckResult is the pure count-aware evaluation of a prominence
+// forecast under strict per-source Law L4 and Law L3 grace-buffered settlement.
+type ProminenceCheckResult struct {
+	ForecastID      string             `json:"forecast_id"`
+	HorizonHours    int                `json:"horizon_hours"`
+	ObservedCount   int                `json:"observed_count"`
+	RangeMin        *float64           `json:"range_min,omitempty"`
+	RangeMax        *float64           `json:"range_max,omitempty"`
+	Probability     float64            `json:"probability"`
+	Settled         bool               `json:"settled"`
+	Settlement      *HorizonSettlement `json:"settlement,omitempty"`
+	LiveMet         bool               `json:"live_met"`
+	EffectiveMet    bool               `json:"effective_met"`
+	BrierError      float64            `json:"brier_error"`
+	CountError      float64            `json:"count_error"`
+	WitnessSourceID string             `json:"witness_source_id,omitempty"`
+	WitnessEventID  string             `json:"witness_event_id,omitempty"`
+	Superseded      bool               `json:"superseded"`
+	SupersededBy    string             `json:"superseded_by,omitempty"`
+}
+
+// ProminenceCheck evaluates a multi-horizon prominence forecast purely from
+// snap (Laws L1, L3, L4, L5). It counts post-call non-owner-private external
+// sources (src.ArrivedAt > fc.Envelope.CreatedAt strictly per Law L4, within
+// [span.Start, horizon] and <= now when now is non-zero) mentioning any joined
+// topical entity, compares against RangeMin/RangeMax when set (or >= 1 binary
+// fallback), and computes BrierError and CountError.
+func ProminenceCheck(snap *Snapshot, forecastEventID string, now time.Time) (ProminenceCheckResult, error) {
+	if snap == nil {
+		return ProminenceCheckResult{}, fmt.Errorf("%w: nil snapshot", ErrInvalidInput)
+	}
+	fc, ok := snap.Events[forecastEventID]
+	if !ok {
+		return ProminenceCheckResult{}, fmt.Errorf("%w: forecast %s", ErrNotFound, forecastEventID)
+	}
+	res := ProminenceCheckResult{
+		ForecastID:   forecastEventID,
+		HorizonHours: prominenceHorizonHours(fc),
+	}
+	if supBy := supersederOf(snap, forecastEventID); supBy != "" {
+		res.Superseded = true
+		res.SupersededBy = supBy
+	}
+	if fc.Payload != nil && fc.Payload.Claim != nil {
+		res.Probability = fc.Payload.Claim.Probability
+		if fc.Payload.Claim.RangeMin != nil {
+			v := *fc.Payload.Claim.RangeMin
+			res.RangeMin = &v
+		}
+		if fc.Payload.Claim.RangeMax != nil {
+			v := *fc.Payload.Claim.RangeMax
+			res.RangeMax = &v
+		}
+	}
+
+	topical := FilterTopicalEntities(fc.Envelope.JoinedEntities)
+	horizon := fc.EffectiveHorizon()
+	var witnessSource Source
+	var witnessEventID string
+	found := false
+	observed := 0
+
+	if len(topical) > 0 {
+		for srcID, b := range snap.Backings {
+			src, exists := snap.Sources[srcID]
+			if !exists {
+				continue
+			}
+			// Exclude owner-private sources and internal Choir desk artifacts
+			// so Choir cannot self-inflate prominence counts.
+			if IsOwnerPrivateSource(src) {
+				continue
+			}
+			if strings.TrimSpace(src.SourceDeskID) != "" {
+				continue
+			}
+			// Strict per-source Law L4: strictly after forecast CreatedAt.
+			if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
+				continue
+			}
+			if !fc.Envelope.Span.Start.IsZero() && src.ArrivedAt.Before(fc.Envelope.Span.Start) {
+				continue
+			}
+			if !horizon.IsZero() && src.ArrivedAt.After(horizon) {
+				continue
+			}
+			if !fc.Envelope.Span.End.IsZero() && src.ArrivedAt.After(fc.Envelope.Span.End) {
+				continue
+			}
+			if !now.IsZero() && src.ArrivedAt.After(now.UTC()) {
+				continue
+			}
+			if !hasIntersection(topical, src.Mentions) {
+				continue
+			}
+			observed++
+			if !found || src.ArrivedAt.Before(witnessSource.ArrivedAt) ||
+				(src.ArrivedAt.Equal(witnessSource.ArrivedAt) && src.ID < witnessSource.ID) {
+				found = true
+				witnessSource = src
+				witnessEventID = b.EventID
+			}
+		}
+	}
+
+	res.ObservedCount = observed
+	if found {
+		res.WitnessSourceID = witnessSource.ID
+		res.WitnessEventID = witnessEventID
+	}
+
+	if res.RangeMin != nil || res.RangeMax != nil {
+		met := true
+		if res.RangeMin != nil && float64(observed) < *res.RangeMin {
+			met = false
+		}
+		if res.RangeMax != nil && float64(observed) > *res.RangeMax {
+			met = false
+		}
+		res.LiveMet = met
+	} else {
+		res.LiveMet = observed >= 1
+	}
+
+	if st, settled := snap.Settlements[forecastEventID]; settled {
+		stCopy := st
+		res.Settled = true
+		res.Settlement = &stCopy
+		res.EffectiveMet = st.Verdict == VerdictMet
+	} else {
+		res.EffectiveMet = res.LiveMet
+	}
+
+	y := 0.0
+	if res.EffectiveMet {
+		y = 1.0
+	}
+	d := res.Probability - y
+	res.BrierError = d * d
+	res.CountError = prominenceCountError(observed, res.RangeMin, res.RangeMax, res.EffectiveMet)
+	return res, nil
+}
+
+func prominenceCountError(observed int, rangeMin, rangeMax *float64, effectiveMet bool) float64 {
+	obs := float64(observed)
+	if rangeMin != nil || rangeMax != nil {
+		if rangeMin != nil && obs < *rangeMin {
+			return *rangeMin - obs
+		}
+		if rangeMax != nil && obs > *rangeMax {
+			return obs - *rangeMax
+		}
+		return 0
+	}
+	if effectiveMet {
+		return 0
+	}
+	return 1
+}
+
+// HorizonProminenceEntry summarizes one horizon bucket in a story's multi-horizon
+// prominence ladder.
+type HorizonProminenceEntry struct {
+	HorizonHours  int      `json:"horizon_hours"`
+	EventID       string   `json:"event_id"`
+	Tense         Tense    `json:"tense"`
+	Probability   float64  `json:"probability"`
+	RangeMin      *float64 `json:"range_min,omitempty"`
+	RangeMax      *float64 `json:"range_max,omitempty"`
+	ObservedCount int      `json:"observed_count"`
+	Settled       bool     `json:"settled"`
+	EffectiveMet  bool     `json:"effective_met"`
+	BrierError    float64  `json:"brier_error"`
+	Surprise      float64  `json:"surprise"`
+}
+
+// StoryProminenceSummary is the pure normalized multi-horizon prominence view
+// for one story document, combining latest-chain multi-horizon forecasts across
+// the canonical ladder plus live surprise and settled calibration (excluding
+// owner-private events; Laws L1 & L5).
+type StoryProminenceSummary struct {
+	StoryDocID      string                   `json:"story_doc_id"`
+	Score           float64                  `json:"score"` // normalized in [0, 1]
+	HasProminence   bool                     `json:"has_prominence"`
+	Horizons        []HorizonProminenceEntry `json:"horizons,omitempty"`
+	SettledCount    int                      `json:"settled_count"`
+	MeanBrier       float64                  `json:"mean_brier,omitempty"`
+	SurpriseBoost   float64                  `json:"surprise_boost,omitempty"`
+	LatestUpdatedAt time.Time                `json:"latest_updated_at,omitempty"`
+}
+
+func horizonWeight(hours int) float64 {
+	switch {
+	case hours <= 1:
+		return 0.20
+	case hours <= 24:
+		return 0.35
+	case hours <= 168:
+		return 0.30
+	default:
+		return 0.15
+	}
+}
+
+func prominenceHorizonHours(ev Event) int {
+	for _, tag := range ev.Envelope.TopicTags {
+		if strings.HasPrefix(tag, prominenceHorizonTagPrefix) && strings.HasSuffix(tag, "h") {
+			raw := strings.TrimSuffix(strings.TrimPrefix(tag, prominenceHorizonTagPrefix), "h")
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	h := ev.EffectiveHorizon()
+	if !h.IsZero() && !ev.Envelope.CreatedAt.IsZero() && h.After(ev.Envelope.CreatedAt) {
+		hrs := int(math.Round(h.Sub(ev.Envelope.CreatedAt).Hours()))
+		if hrs < 1 {
+			hrs = 1
+		}
+		return hrs
+	}
+	if !ev.Envelope.Span.Start.IsZero() && !ev.Envelope.Span.End.IsZero() && ev.Envelope.Span.End.After(ev.Envelope.Span.Start) {
+		hrs := int(math.Round(ev.Envelope.Span.End.Sub(ev.Envelope.Span.Start).Hours()))
+		if hrs < 1 {
+			hrs = 1
+		}
+		return hrs
+	}
+	return 24
+}
+
+func eventHasTag(ev Event, want string) bool {
+	for _, t := range ev.Envelope.TopicTags {
+		if t == want {
+			return true
+		}
+	}
+	return false
+}
+
+func storyDocIDOfEvent(ev Event) string {
+	for _, tag := range ev.Envelope.TopicTags {
+		if strings.HasPrefix(tag, prominenceDocTagPrefix) {
+			if id := strings.TrimSpace(strings.TrimPrefix(tag, prominenceDocTagPrefix)); id != "" {
+				return id
+			}
+		}
+	}
+	for _, ent := range ev.Envelope.JoinedEntities {
+		if strings.HasPrefix(ent, prominenceDocTagPrefix) {
+			if id := strings.TrimSpace(strings.TrimPrefix(ent, prominenceDocTagPrefix)); id != "" {
+				return id
+			}
+		}
+	}
+	if doc := NewsroomStoryDocID(ev.Envelope.AuthorEntityID); doc != "" {
+		return doc
+	}
+	return ""
+}
+
+// StoryProminenceScore computes the pure multi-horizon prominence summary for
+// storyDocID from snap at time now, excluding owner-private events (Laws L1/L5).
+func StoryProminenceScore(snap *Snapshot, storyDocID string, now time.Time) StoryProminenceSummary {
+	storyDocID = strings.TrimSpace(storyDocID)
+	out := StoryProminenceSummary{StoryDocID: storyDocID}
+	if snap == nil || storyDocID == "" {
+		return out
+	}
+
+	storyDeskID := NewsroomStoryEntityID(storyDocID)
+	docTag := prominenceDocTagPrefix + storyDocID
+
+	// Keep the latest unsuperseded prominence event per horizon bucket, plus
+	// settled calibration across all settled prominence forecasts for this story.
+	latestByHorizon := make(map[int]Event)
+	var settledBrierSum float64
+	settledCount := 0
+
+	for id, ev := range snap.Events {
+		if !IsProminenceEvent(ev) || IsOwnerPrivateEvent(ev) || ev.Envelope.Sealed {
+			continue
+		}
+		if !eventHasTag(ev, docTag) && ev.Envelope.AuthorEntityID != storyDeskID {
+			continue
+		}
+		if st, settled := snap.Settlements[id]; settled && ev.Payload != nil && ev.Payload.Claim != nil {
+			y := 0.0
+			if st.Verdict == VerdictMet {
+				y = 1.0
+			}
+			d := ev.Payload.Claim.Probability - y
+			settledBrierSum += d * d
+			settledCount++
+		}
+		if supersederOf(snap, id) != "" {
+			continue
+		}
+		h := prominenceHorizonHours(ev)
+		prev, exists := latestByHorizon[h]
+		if !exists || ev.Envelope.CreatedAt.After(prev.Envelope.CreatedAt) ||
+			(ev.Envelope.CreatedAt.Equal(prev.Envelope.CreatedAt) && id > prev.Envelope.ID) {
+			latestByHorizon[h] = ev
+		}
+	}
+
+	if len(latestByHorizon) == 0 {
+		return out
+	}
+
+	horizons := make([]int, 0, len(latestByHorizon))
+	for h := range latestByHorizon {
+		horizons = append(horizons, h)
+	}
+	sort.Ints(horizons)
+
+	var weightedSum, weightTotal, surpriseSum float64
+	entries := make([]HorizonProminenceEntry, 0, len(horizons))
+	for _, h := range horizons {
+		ev := latestByHorizon[h]
+		if ev.Envelope.CreatedAt.After(out.LatestUpdatedAt) {
+			out.LatestUpdatedAt = ev.Envelope.CreatedAt
+		}
+		chk, err := ProminenceCheck(snap, ev.Envelope.ID, now)
+		if err != nil {
+			continue
+		}
+		// Compute normalized signal for this horizon in [0, 1].
+		sig := chk.Probability
+		// Modest lift when expected source count (RangeMin/RangeMax) is high.
+		if chk.RangeMin != nil && *chk.RangeMin > 1 {
+			density := math.Min(1.0, math.Log1p(*chk.RangeMin)/math.Log1p(10.0))
+			sig = 0.75*sig + 0.25*density
+		}
+		// Surprise drives attention (R56-R58): unexpected post-call arrivals
+		// lift unsettled horizons; settled misses dampen.
+		var surprise float64
+		if chk.Settled {
+			if chk.EffectiveMet {
+				surprise = 1.0 - chk.Probability
+				sig = math.Max(sig, 0.5+0.5*sig)
+			} else {
+				surprise = -chk.Probability
+				sig *= 0.5
+			}
+		} else if chk.ObservedCount > 0 {
+			expected := chk.Probability
+			if chk.RangeMin != nil && *chk.RangeMin > expected {
+				expected = *chk.RangeMin
+			}
+			excess := float64(chk.ObservedCount) - expected
+			if excess > 0 {
+				surprise = math.Min(0.25, 0.08*math.Log1p(excess))
+				sig = math.Min(1.0, sig+surprise)
+			}
+		}
+		w := horizonWeight(h)
+		weightedSum += w * sig
+		weightTotal += w
+		if surprise > 0 {
+			surpriseSum += w * surprise
+		}
+		entries = append(entries, HorizonProminenceEntry{
+			HorizonHours:  h,
+			EventID:       ev.Envelope.ID,
+			Tense:         ev.Envelope.Tense,
+			Probability:   chk.Probability,
+			RangeMin:      chk.RangeMin,
+			RangeMax:      chk.RangeMax,
+			ObservedCount: chk.ObservedCount,
+			Settled:       chk.Settled,
+			EffectiveMet:  chk.EffectiveMet,
+			BrierError:    chk.BrierError,
+			Surprise:      surprise,
+		})
+	}
+	if weightTotal == 0 {
+		return out
+	}
+
+	rawScore := weightedSum / weightTotal
+	// Calibration factor from settled prominence forecasts on this story:
+	// perfect Brier (0) keeps 1.0x; poor Brier (1.0) gently damps to 0.8x.
+	if settledCount > 0 {
+		out.SettledCount = settledCount
+		out.MeanBrier = settledBrierSum / float64(settledCount)
+		calibFactor := 1.0 - 0.2*math.Min(1.0, math.Max(0.0, out.MeanBrier))
+		rawScore *= calibFactor
+	}
+	if rawScore < 0 {
+		rawScore = 0
+	}
+	if rawScore > 1 {
+		rawScore = 1
+	}
+
+	out.HasProminence = true
+	out.Score = rawScore
+	out.Horizons = entries
+	out.SurpriseBoost = surpriseSum / weightTotal
+	return out
+}
+
+// TopStoryProminence computes multi-horizon prominence summaries for every
+// story with prominence events in snap, sorted by descending Score (tie-broken
+// by StoryDocID) and capped at limit (when limit > 0).
+func TopStoryProminence(snap *Snapshot, now time.Time, limit int) []StoryProminenceSummary {
+	if snap == nil {
+		return nil
+	}
+	docSet := make(map[string]struct{})
+	for _, ev := range snap.Events {
+		if !IsProminenceEvent(ev) || IsOwnerPrivateEvent(ev) || ev.Envelope.Sealed {
+			continue
+		}
+		if docID := storyDocIDOfEvent(ev); docID != "" {
+			docSet[docID] = struct{}{}
+		}
+	}
+	if len(docSet) == 0 {
+		return nil
+	}
+	out := make([]StoryProminenceSummary, 0, len(docSet))
+	for docID := range docSet {
+		sum := StoryProminenceScore(snap, docID, now)
+		if sum.HasProminence {
+			out = append(out, sum)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].StoryDocID < out[j].StoryDocID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// HorizonSweepResult summarizes one pass of SettleDueForecasts.
+type HorizonSweepResult struct {
+	Evaluated int                 `json:"evaluated"`
+	Settled   []HorizonSettlement `json:"settled,omitempty"`
+	Skipped   int                 `json:"skipped"`
+	Errors    []string            `json:"errors,omitempty"`
+}
+
+func isLaneCISpecializedForecast(ev Event) bool {
+	if ev.Payload != nil && ev.Payload.Claim != nil && ev.Payload.Claim.TargetKind == laneCITargetKind {
+		return true
+	}
+	return eventHasTag(ev, laneCITopicTag)
+}
+
+// SettleDueForecasts settles every unsettled, non-superseded, non-sealed
+// forecast (and lesson forecast) whose horizon + grace_buffer has strictly
+// elapsed at now (Law L3), using ProminenceCheck for TargetKind=="prominence"
+// and CheckForecast otherwise while preserving lane-CI's specialized settler.
+func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonSweepResult, error) {
+	var res HorizonSweepResult
+	if wm == nil {
+		return res, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return res, err
+	}
+
+	evIDs := make([]string, 0, len(snap.Events))
+	for id := range snap.Events {
+		evIDs = append(evIDs, id)
+	}
+	sort.Strings(evIDs)
+
+	for _, id := range evIDs {
+		ev := snap.Events[id]
+		if ev.Envelope.Stroke != StrokeForecast && ev.Envelope.Stroke != StrokeLesson {
+			continue
+		}
+		if IsCaptureCompressionEvent(ev) || ev.Envelope.Sealed || isLaneCISpecializedForecast(ev) {
+			res.Skipped++
+			continue
+		}
+		if _, settled := snap.Settlements[id]; settled {
+			continue
+		}
+		if supersederOf(snap, id) != "" {
+			res.Skipped++
+			continue
+		}
+		horizon := ev.EffectiveHorizon()
+		if horizon.IsZero() {
+			res.Skipped++
+			continue
+		}
+		if !now.After(horizon.Add(ev.EffectiveGrace())) {
+			continue
+		}
+		res.Evaluated++
+		st, err := wm.SettleAtHorizon(ctx, id, now)
+		if err != nil {
+			if errors.Is(err, ErrBeforeGrace) {
+				res.Skipped++
+				continue
+			}
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", id, err))
+			continue
+		}
+		res.Settled = append(res.Settled, st)
+	}
+	return res, nil
+}
+
+// RelatedStorySummary describes one overlapping or late-citing Choir story
+// surfaced into a Texture frame (R62/R64/R84).
+type RelatedStorySummary struct {
+	DocID            string   `json:"doc_id"`
+	EventID          string   `json:"event_id"`
+	AuthorDeskID     string   `json:"author_desk_id"`
+	Relation         string   `json:"relation"` // "overlap" or "cited_by"
+	SharedEntities   []string `json:"shared_entities,omitempty"`
+	CitationKind     string   `json:"citation_kind,omitempty"`
+	Summary          string   `json:"summary,omitempty"`
+	ProvenanceLabels []string `json:"provenance_labels,omitempty"`
+	RankScore        float64  `json:"rank_score"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+// RetrievablePrediction describes one ranked Choir prediction bearing on a
+// story's topical entities for citation/transclusion (R73).
+type RetrievablePrediction struct {
+	EventID          string    `json:"event_id"`
+	AuthorDeskID     string    `json:"author_desk_id"`
+	TargetKind       string    `json:"target_kind,omitempty"`
+	Tense            Tense     `json:"tense"`
+	Probability      float64   `json:"probability"`
+	Horizon          time.Time `json:"horizon,omitempty"`
+	RangeMin         *float64  `json:"range_min,omitempty"`
+	RangeMax         *float64  `json:"range_max,omitempty"`
+	SharedEntities   []string  `json:"shared_entities,omitempty"`
+	Summary          string    `json:"summary,omitempty"`
+	Settled          bool      `json:"settled"`
+	EffectiveMet     bool      `json:"effective_met"`
+	RankScore        float64   `json:"rank_score"`
+	ProvenanceLabels []string  `json:"provenance_labels,omitempty"`
+}
+
+func eventProvenanceLabels(ev Event) []string {
+	labels := []string{WorldUntrustedLabel}
+	for _, lbl := range ev.Envelope.ProvenanceLabels {
+		if s := strings.TrimSpace(lbl); s != "" {
+			labels = append(labels, s)
+		}
+	}
+	for _, tag := range ev.Envelope.TopicTags {
+		if IsOwnerPrivateLabel(tag) {
+			labels = append(labels, strings.TrimSpace(tag))
+		}
+	}
+	if ev.Payload != nil && ev.Payload.Lesson != nil {
+		for _, lbl := range ev.Payload.Lesson.ProvenanceLabels {
+			if s := strings.TrimSpace(lbl); s != "" {
+				labels = append(labels, s)
+			}
+		}
+	}
+	return normalizeIDs(labels)
+}
+
+func isTextureRevisionEvent(ev Event) bool {
+	return strings.HasPrefix(ev.Envelope.ID, textureRevEventPrefix) ||
+		eventHasTag(ev, "document:write")
+}
+
+// StoryRelatedAndPredictions computes bounded, non-owner-private overlapping
+// Choir stories (from Neighborhood + lazy late citations via CitedBy) and
+// ranked retrievable Choir predictions bearing on storyDocID's topical entities
+// (Laws L1, L5, L7; R62, R64, R73, R84).
+func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical []string, maxRelated, maxPredictions int) ([]RelatedStorySummary, []RetrievablePrediction) {
+	if snap == nil {
+		return nil, nil
+	}
+	storyDocID = strings.TrimSpace(storyDocID)
+	storyDeskID := NewsroomStoryEntityID(storyDocID)
+	docTag := prominenceDocTagPrefix + storyDocID
+
+	if maxRelated <= 0 {
+		maxRelated = 10
+	}
+	if maxPredictions <= 0 {
+		maxPredictions = 10
+	}
+
+	// Collect this story's own Texture rev events and union their topical entities.
+	ownRevIDs := make([]string, 0)
+	ownEventSet := make(map[string]bool)
+	entPool := append([]string(nil), extraTopical...)
+	for id, ev := range snap.Events {
+		if IsOwnerPrivateEvent(ev) {
+			continue
+		}
+		belongs := false
+		if storyDocID != "" {
+			if ev.Envelope.AuthorEntityID == storyDeskID || eventHasTag(ev, docTag) {
+				belongs = true
+			} else {
+				for _, je := range ev.Envelope.JoinedEntities {
+					if je == docTag || je == storyDeskID {
+						belongs = true
+						break
+					}
+				}
+			}
+		}
+		if belongs {
+			ownEventSet[id] = true
+			if isTextureRevisionEvent(ev) {
+				ownRevIDs = append(ownRevIDs, id)
+			}
+			entPool = append(entPool, ev.Envelope.JoinedEntities...)
+		}
+	}
+	sort.Strings(ownRevIDs)
+	topical := FilterTopicalEntities(entPool)
+
+	relatedByDoc := make(map[string]RelatedStorySummary)
+	upsertRelated := func(cand RelatedStorySummary) {
+		key := cand.DocID
+		if key == "" {
+			key = cand.EventID
+		}
+		prev, exists := relatedByDoc[key]
+		if !exists || cand.RankScore > prev.RankScore ||
+			(cand.RankScore == prev.RankScore && cand.CreatedAt.After(prev.CreatedAt)) ||
+			(cand.RankScore == prev.RankScore && cand.CreatedAt.Equal(prev.CreatedAt) && cand.EventID < prev.EventID) {
+			relatedByDoc[key] = cand
+		}
+	}
+
+	// 1. Lazy late citations pointing to this story's rev events (CitedBy, R84).
+	lateKinds := []string{CiteTranscludes, CiteDefault, CitePrediction}
+	for _, revID := range ownRevIDs {
+		for _, c := range CitedBy(snap, revID, lateKinds) {
+			if ownEventSet[c.FromEventID] {
+				continue
+			}
+			fromEv, ok := snap.Events[c.FromEventID]
+			if !ok || IsOwnerPrivateEvent(fromEv) || fromEv.Envelope.Sealed {
+				continue
+			}
+			otherDoc := storyDocIDOfEvent(fromEv)
+			if storyDocID != "" && otherDoc == storyDocID {
+				continue
+			}
+			summary := ""
+			if fromEv.Payload != nil && fromEv.Payload.Claim != nil {
+				summary = fromEv.Payload.Claim.Summary
+			}
+			shared := intersection(topical, FilterTopicalEntities(fromEv.Envelope.JoinedEntities))
+			upsertRelated(RelatedStorySummary{
+				DocID:            otherDoc,
+				EventID:          fromEv.Envelope.ID,
+				AuthorDeskID:     fromEv.Envelope.AuthorEntityID,
+				Relation:         "cited_by",
+				SharedEntities:   shared,
+				CitationKind:     c.Kind,
+				Summary:          summary,
+				ProvenanceLabels: eventProvenanceLabels(fromEv),
+				RankScore:        5.0 + float64(len(shared))*2.0,
+				CreatedAt:        c.CreatedAt,
+			})
+		}
+	}
+
+	// 2. Overlapping stories and retrievable predictions via unified Neighborhood.
+	var predictions []RetrievablePrediction
+	if len(topical) > 0 {
+		backingsByEvent := buildBackingsByEvent(snap)
+		items := neighborhoodFiltered(snap, NeighborhoodQuery{
+			Entities: topical,
+		}, func(ev Event) bool {
+			return !IsOwnerPrivateEvent(ev) && !ev.Envelope.Sealed && !IsCaptureCompressionEvent(ev)
+		}, backingsByEvent)
+
+		for _, it := range items {
+			ev := it.Event
+			if ownEventSet[ev.Envelope.ID] {
+				continue
+			}
+			sharedTopical := FilterTopicalEntities(it.SharedEntities)
+			if len(sharedTopical) == 0 {
+				continue
+			}
+			otherDoc := storyDocIDOfEvent(ev)
+			if isTextureRevisionEvent(ev) && (storyDocID == "" || otherDoc != storyDocID) {
+				summary := ""
+				if ev.Payload != nil && ev.Payload.Claim != nil {
+					summary = ev.Payload.Claim.Summary
+				}
+				upsertRelated(RelatedStorySummary{
+					DocID:            otherDoc,
+					EventID:          ev.Envelope.ID,
+					AuthorDeskID:     ev.Envelope.AuthorEntityID,
+					Relation:         "overlap",
+					SharedEntities:   sharedTopical,
+					Summary:          summary,
+					ProvenanceLabels: eventProvenanceLabels(ev),
+					RankScore:        float64(len(sharedTopical))*2.0 + it.VectorSimilarity,
+					CreatedAt:        ev.Envelope.CreatedAt,
+				})
+			}
+
+			if ev.Envelope.Stroke == StrokeForecast &&
+				ev.Payload != nil && ev.Payload.Claim != nil &&
+				supersederOf(snap, ev.Envelope.ID) == "" {
+				settled := false
+				effectiveMet := false
+				if it.Check != nil {
+					settled = it.Check.Settled
+					effectiveMet = it.Check.EffectiveMet
+				}
+				if IsProminenceEvent(ev) {
+					if pchk, err := ProminenceCheck(snap, ev.Envelope.ID, time.Time{}); err == nil {
+						settled = pchk.Settled
+						effectiveMet = pchk.EffectiveMet
+					}
+				}
+				score := float64(len(sharedTopical))*2.0 + it.VectorSimilarity
+				if !settled {
+					score += 1.0 // prioritize active open predictions bearing on the story
+				}
+				var rMin, rMax *float64
+				if ev.Payload.Claim.RangeMin != nil {
+					v := *ev.Payload.Claim.RangeMin
+					rMin = &v
+				}
+				if ev.Payload.Claim.RangeMax != nil {
+					v := *ev.Payload.Claim.RangeMax
+					rMax = &v
+				}
+				predictions = append(predictions, RetrievablePrediction{
+					EventID:          ev.Envelope.ID,
+					AuthorDeskID:     ev.Envelope.AuthorEntityID,
+					TargetKind:       ev.Payload.Claim.TargetKind,
+					Tense:            ev.Envelope.Tense,
+					Probability:      ev.Payload.Claim.Probability,
+					Horizon:          ev.EffectiveHorizon(),
+					RangeMin:         rMin,
+					RangeMax:         rMax,
+					SharedEntities:   sharedTopical,
+					Summary:          ev.Payload.Claim.Summary,
+					Settled:          settled,
+					EffectiveMet:     effectiveMet,
+					RankScore:        score,
+					ProvenanceLabels: eventProvenanceLabels(ev),
+				})
+			}
+		}
+	}
+
+	related := make([]RelatedStorySummary, 0, len(relatedByDoc))
+	for _, r := range relatedByDoc {
+		related = append(related, r)
+	}
+	sort.Slice(related, func(i, j int) bool {
+		if related[i].RankScore != related[j].RankScore {
+			return related[i].RankScore > related[j].RankScore
+		}
+		if !related[i].CreatedAt.Equal(related[j].CreatedAt) {
+			return related[i].CreatedAt.After(related[j].CreatedAt)
+		}
+		return related[i].EventID < related[j].EventID
+	})
+	if len(related) > maxRelated {
+		related = related[:maxRelated]
+	}
+
+	sort.Slice(predictions, func(i, j int) bool {
+		if predictions[i].RankScore != predictions[j].RankScore {
+			return predictions[i].RankScore > predictions[j].RankScore
+		}
+		return predictions[i].EventID < predictions[j].EventID
+	})
+	if len(predictions) > maxPredictions {
+		predictions = predictions[:maxPredictions]
+	}
+	return related, predictions
+}
+
+// SelfCitationStats summarizes Choir self-citation (CiteTranscludes +
+// CitePrediction) versus capture citation (CiteSupports / capture-outcome
+// citations) across the hypergraph (excluding owner-private events).
+type SelfCitationStats struct {
+	TranscludeCount     int     `json:"transclude_count"`
+	PredictionCiteCount int     `json:"prediction_cite_count"`
+	CaptureCiteCount    int     `json:"capture_cite_count"`
+	TotalContentCites   int     `json:"total_content_cites"`
+	SelfCitationRatio   float64 `json:"self_citation_ratio"`
+}
+
+// ComputeSelfCitationStats computes Choir self-citation vs. capture citation
+// counts purely from snap, excluding owner-private events (Laws L1 & L5).
+func ComputeSelfCitationStats(snap *Snapshot) SelfCitationStats {
+	var stats SelfCitationStats
+	if snap == nil {
+		return stats
+	}
+	for _, c := range snap.Citations {
+		fromEv, ok := snap.Events[c.FromEventID]
+		if !ok || IsOwnerPrivateEvent(fromEv) {
+			continue
+		}
+		toEv, toOK := snap.Events[c.ToEventID]
+		if toOK && IsOwnerPrivateEvent(toEv) {
+			continue
+		}
+		switch strings.TrimSpace(c.Kind) {
+		case CiteTranscludes:
+			stats.TranscludeCount++
+		case CitePrediction:
+			stats.PredictionCiteCount++
+		case CiteSupports:
+			stats.CaptureCiteCount++
+		case "", CiteDefault:
+			if toOK && toEv.Envelope.BackingKind == BackingSources {
+				stats.CaptureCiteCount++
+			} else if toOK && isTextureRevisionEvent(toEv) {
+				stats.TranscludeCount++
+			}
+		}
+	}
+	selfTotal := stats.TranscludeCount + stats.PredictionCiteCount
+	stats.TotalContentCites = selfTotal + stats.CaptureCiteCount
+	if stats.TotalContentCites > 0 {
+		stats.SelfCitationRatio = float64(selfTotal) / float64(stats.TotalContentCites)
+	}
+	return stats
+}

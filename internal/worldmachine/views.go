@@ -759,7 +759,8 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 	if snap == nil || eventID == "" {
 		return res
 	}
-	if _, ok := snap.Events[eventID]; !ok {
+	rootEv, ok := snap.Events[eventID]
+	if !ok || IsOwnerPrivateEvent(rootEv) {
 		return res
 	}
 
@@ -776,7 +777,7 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 			continue
 		}
 		fromEv, ok := snap.Events[c.FromEventID]
-		if !ok {
+		if !ok || IsOwnerPrivateEvent(fromEv) {
 			continue
 		}
 		if strings.TrimSpace(c.AuthorEntityID) == "" || strings.TrimSpace(c.AuthorEntityID) != fromEv.Envelope.AuthorEntityID {
@@ -802,12 +803,18 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 			if !ok {
 				continue
 			}
-			// Internal Choir desk source never counts as an independent external outlet.
+			// Owner-private sources never count toward L9 corroboration or leak
+			// into publication hold messages.
+			if IsOwnerPrivateSource(src) {
+				continue
+			}
+			// Internal Choir desk source or Choir-owned host never counts as an
+			// independent external outlet (Law L9).
 			if strings.TrimSpace(src.SourceDeskID) != "" {
 				continue
 			}
 			pub := strings.ToLower(strings.TrimSpace(src.OriginPublisher))
-			if pub != "" {
+			if pub != "" && !IsChoirOwnedHost(pub) {
 				outlets[pub] = struct{}{}
 			}
 		}
@@ -816,7 +823,7 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 		sort.Strings(nexts)
 		for _, nxt := range nexts {
 			if !visited[nxt] {
-				if _, exists := snap.Events[nxt]; exists {
+				if nxtEv, exists := snap.Events[nxt]; exists && !IsOwnerPrivateEvent(nxtEv) {
 					queue = append(queue, nxt)
 				}
 			}
@@ -837,6 +844,51 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 		sort.Strings(res.Outlets)
 	}
 	return res
+}
+
+// CitedBy is the pure inverse citation index over snap.Citations returning
+// every citation pointing to eventID (filtered by kinds when non-empty),
+// strictly excluding owner-private citing events (Laws L1, L5, L7, R84).
+// Late citations stack passively in the store without waking old stories and
+// surface lazily whenever CitedBy is queried.
+func CitedBy(snap *Snapshot, eventID string, kinds []string) []Citation {
+	if snap == nil || strings.TrimSpace(eventID) == "" {
+		return nil
+	}
+	eventID = strings.TrimSpace(eventID)
+	var kindSet map[string]bool
+	if len(kinds) > 0 {
+		kindSet = make(map[string]bool, len(kinds))
+		for _, k := range kinds {
+			if nk := strings.TrimSpace(k); nk != "" {
+				kindSet[nk] = true
+			}
+		}
+	}
+	var out []Citation
+	for _, c := range snap.Citations {
+		if c.ToEventID != eventID {
+			continue
+		}
+		if len(kindSet) > 0 && !kindSet[strings.TrimSpace(c.Kind)] {
+			continue
+		}
+		fromEv, ok := snap.Events[c.FromEventID]
+		if !ok || IsOwnerPrivateEvent(fromEv) {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		if out[i].FromEventID != out[j].FromEventID {
+			return out[i].FromEventID < out[j].FromEventID
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out
 }
 
 // ActiveLesson is one active, unretracted world-modeling lesson applicable to a

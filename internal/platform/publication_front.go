@@ -41,8 +41,10 @@ type FrontStory struct {
 	VersionCount   int        `json:"version_count"`
 	LatestRevision int        `json:"latest_revision"`
 	Route          FrontRoute `json:"route"`
-	// Importance (1..10) and Promo come from the host front-importance
-	// scores file when it scores this story; absent otherwise.
+	// Prominence is the normalized multi-horizon prominence score in [0, 1]
+	// derived from world-machine prominence forecasts (K9 Station WM6, R56-R58).
+	Prominence *float64 `json:"prominence,omitempty"`
+	// Importance (subjective 1..10) is retired (K9 Station WM6) and omitted.
 	Importance int  `json:"importance,omitempty"`
 	Promo      bool `json:"promo,omitempty"`
 	// Section is the story's primary section id, and Sections every section

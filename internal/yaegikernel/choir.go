@@ -1591,6 +1591,9 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 	var tense string
 	var horizonHours float64
 	var entities []string
+	var prominenceHorizons []types.ProminenceForecastSpec
+	var citedStories []string
+	var citedPredictions []string
 	parseOptFloat := func(v any) (float64, bool) {
 		switch x := v.(type) {
 		case float64:
@@ -1633,10 +1636,13 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 		}
 		decodeWriteOpts := func(raw string) error {
 			var m struct {
-				PSupported   *float64 `json:"p_supported"`
-				Tense        string   `json:"tense"`
-				HorizonHours float64  `json:"horizon_hours"`
-				Entities     []string `json:"entities"`
+				PSupported         *float64                       `json:"p_supported"`
+				Tense              string                         `json:"tense"`
+				HorizonHours       float64                        `json:"horizon_hours"`
+				Entities           []string                       `json:"entities"`
+				ProminenceHorizons []types.ProminenceForecastSpec `json:"prominence_horizons"`
+				CitedStories       []string                       `json:"cited_stories"`
+				CitedPredictions   []string                       `json:"cited_predictions"`
 			}
 			dec := json.NewDecoder(strings.NewReader(raw))
 			dec.DisallowUnknownFields()
@@ -1661,8 +1667,26 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 			if err != nil {
 				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
 			}
+			combinedProm := append(append([]types.ProminenceForecastSpec(nil), prominenceHorizons...), m.ProminenceHorizons...)
+			cleanProm, err := types.ValidateProminenceForecastSpecs(combinedProm)
+			if err != nil {
+				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
+			}
+			combinedStories := append(append([]string(nil), citedStories...), m.CitedStories...)
+			cleanStories, err := types.ValidateTextureCitedRefs("cited_stories", combinedStories)
+			if err != nil {
+				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
+			}
+			combinedPreds := append(append([]string(nil), citedPredictions...), m.CitedPredictions...)
+			cleanPreds, err := types.ValidateTextureCitedRefs("cited_predictions", combinedPreds)
+			if err != nil {
+				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
+			}
 			horizonHours = m.HorizonHours
 			entities = cleanEntities
+			prominenceHorizons = cleanProm
+			citedStories = cleanStories
+			citedPredictions = cleanPreds
 			return nil
 		}
 		if str, ok := arg.(string); ok {
@@ -1709,12 +1733,15 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 			return fmt.Errorf("choir: this cell already called Wait, which records a turn without a revision; a cell either Writes or Waits")
 		}
 		turn.Write = &TextureWrite{
-			Edits:        edits,
-			Why:          strings.TrimSpace(why),
-			PSupported:   selfP,
-			Tense:        tense,
-			HorizonHours: horizonHours,
-			Entities:     entities,
+			Edits:              edits,
+			Why:                strings.TrimSpace(why),
+			PSupported:         selfP,
+			Tense:              tense,
+			HorizonHours:       horizonHours,
+			Entities:           entities,
+			ProminenceHorizons: prominenceHorizons,
+			CitedStories:       citedStories,
+			CitedPredictions:   citedPredictions,
 		}
 		return nil
 	})
