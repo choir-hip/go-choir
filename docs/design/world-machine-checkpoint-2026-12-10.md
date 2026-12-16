@@ -1,6 +1,6 @@
 # The world machine: measurements and point-A checkpoint (2026-12-10)
 
-Standing: undecided | kind: wanted | settled-by: owner ratification of docs/design/world-machine-spec-2026-12-10.md; sections 2 and 3.3 are measured fact at origin/main 1735d16a6 and 6bb6e36c4
+Standing: built | kind: happened | settled-by: Point-A code audit and step 0/1 empirical probes measured at origin/main 1735d16a6 and 6bb6e36c4; design ratified in docs/design/world-machine-spec-2026-12-10.md on 2026-12-16
 
 This document records the measured baseline of the codebase (Point A) and the
 empirical probes (steps 0 and 1; step 2 lane-CI probe landed separately) that
@@ -266,25 +266,17 @@ measured in 2.4 gives 74 first-run failures.
 - The Choir desk reads Choir as software and the Methods desk reads it as a
   learner, on the same graph, so a failure the second finds is an event the
   first can trace to a subsystem.
-- **Process note (rectified 2026-12-16 against R57, R60, R63):** An earlier
-  draft of this checkpoint listed a "smallest change" slice (entity key
-  prefixes, `SubjectRefs`, capture edge writers, one-way platform export,
-  rule-only acting pack verdict). That slice is recorded as a candidate
-  building block, not a 48-hour trial: R57, R60, and R63 explicitly reject a
-  thin slice in favour of polishing and formally verifying the full design
-  first, then cutting once cleanly. Cut order is open question 7 in
-  [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md).
-- Sealing is left out for now; the seam is kept by holding the envelope
-  (author, subjects, span) apart from the claim, so a sealed claim can still
-  act as a subscription (open question 5).
-- Reflexivity is left out for now; a warning that is acted on reads as a miss
-  without intervention tagging (open question 5).
-- **Remaining open questions:** Consolidated into the eight open questions in
+- **Process note (ratified 2026-12-16):** The "smallest change" building blocks
+  listed here are subsumed into the ratified phased build plan in
   [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md) section
-  7 and [learning-engine.md](../learning-engine.md) section 13. (The earlier
-  contradiction on self-scoring in `learning-engine.md` was rectified on
-  2026-12-16 to match R34–R38; desks as entities was already ruled in R74;
-  learning the carry-versus-exercise mix was already approved in R97.)
+  7 (build the full unified hypergraph engine in ordered, verified phases so
+  live feedback lets us course-correct as we build).
+- Sealing and reflexivity seams are ratified: tag `intervention_mode` and store
+  envelope metadata apart from claim payload, deferring counterfactual math and
+  timelock crypto for now.
+- **All design questions ratified (2026-12-16):** See
+  [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md) section
+  7 and [learning-engine.md](../learning-engine.md) section 13.
 
 ## 5. What the author of this checkpoint finds unresolved
 

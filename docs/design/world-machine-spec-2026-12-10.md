@@ -1,15 +1,15 @@
-# The world machine: unified architecture and four-stroke machine spec (2026-12-10, consolidated 2026-12-16)
+# The world machine: unified architecture and four-stroke machine spec (2026-12-10, ratified 2026-12-16)
 
-Standing: undecided | kind: wanted | settled-by: owner rulings on the eight remaining open questions in section 7; consolidates WORLD-MACHINE.md, MACHINE.md, and FOUR-STROKE-CORE.md from the 2026-12-09/10 design sessions
+Standing: governing | kind: decided | settled-by: owner ratification 2026-12-16 closing all eight open questions in section 7; consolidates WORLD-MACHINE.md, MACHINE.md, and FOUR-STROKE-CORE.md from 2026-12-09/10
 
-This document is the single in-repo working specification of the world machine
+This document is the single in-repo governing specification of the world machine
 (the four-stroke learning engine protocol across Autopaper, self-development,
-and personal computers). It consolidates the three overlapping out-of-repo
-drafts written on 2026-12-09 and 2026-12-10 (`WORLD-MACHINE.md`, `MACHINE.md`,
-and `redesign/FOUR-STROKE-CORE.md`) and reconciles them against the verbatim
-owner rulings in [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md)
-(R20–R99) and the TLC model check in
-[four-stroke-tla-verification-2026-12-10.md](../evidence/four-stroke-tla-verification-2026-12-10.md).
+and personal computers). It consolidates the three earlier 2026-12-09/10 drafts
+(`WORLD-MACHINE.md`, `MACHINE.md`, and `redesign/FOUR-STROKE-CORE.md`),
+reconciles them against [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md)
+and the TLC model check in
+[four-stroke-tla-verification-2026-12-10.md](../evidence/four-stroke-tla-verification-2026-12-10.md),
+and records the owner's 2026-12-16 ratification of all remaining design choices.
 
 Nothing here is built unless [current-architecture.md](../current-architecture.md)
 and section 8–9 of [learning-engine.md](../learning-engine.md) say so.
@@ -41,9 +41,11 @@ Measured code reality and the three empirical probes (steps 0, 1, 2) live in
   nowcast and forecast) feeds nowcasting upstream. **Forecasting** is how
   reality tests nowcasting downstream, while honestly correcting for own-source
   sample bias.
-- **Process rule (R57, R60, R63):** No thin 48-hour test slice and no two-part
-  design split. Measure twice, cut once: polish and formally verify the full
-  design first, then build and cut to staging cleanly.
+- **Process rule (ratified 2026-12-16):** Build the full unified system — not
+  throwaway thin slices — in ordered, verified phases where each phase lands
+  live on the real unified hypergraph primitive, generates immediate feedback,
+  and lets us course-correct as we build. Keep focus strictly on derisking the
+  learning engine core before resuming Autoradio app fixes.
 
 ---
 
@@ -187,16 +189,21 @@ Restates rulings R66–R99 as a minimal machine (originally drafted in
 1. `entity(id)`
 2. `source(id, arrived_at, body_ref)`
 3. `mentions(source, entity)`
-4. `event(id, author, tense, span, backing_kind)` where `tense` is one of
-   `past`, `nowcast`, `forecast`, and `backing_kind` is one of `sources`,
-   `claim`, `events`. (Envelope metadata stays separable from claim payload to
-   preserve a future sealing seam.)
+4. `event(id, author, tense, span, backing_kind, intervention_mode)` where
+   `tense` is one of `past`, `nowcast`, `forecast`, `backing_kind` is one of
+   `sources`, `claim`, `events`, and `intervention_mode` tags
+   `baseline_trajectory` vs. `post_intervention` (seam for future reflexive
+   scoring). Envelope metadata stays separable from claim payload to preserve
+   a future sealing seam.
 5. `joins(event, entity)` — explicit hyperedge members for claim-backed events.
 6. `backs(event, source)` — source attached to an outcome event.
 7. `claim(event, distribution, horizon)` — author's probabilities and horizon.
 8. `cites(event, event)` — authored Texture/prediction transclusion and lesson
-   abstraction links (kept pending owner confirmation against R68; open #4).
-9. Transport: inbox records, cursors, planned-restart marker, and epoch.
+   abstraction links (ratified 2026-12-16 as the one stored event-to-event link).
+9. `horizon_settlement(forecast_event, settled_at, verdict)` — stamped once
+   after `horizon + grace_buffer` (ratified 2026-12-16 to start simple while
+   preserving raw append-only sources for future retroactive/advanced scoring).
+10. Transport: inbox records, cursors, planned-restart marker, and epoch.
 
 ### 4.3 Instructions
 
@@ -230,29 +237,35 @@ Reading, retrieving, and delegating compile to bundles around `call` (section 2)
   Texture overlap/prediction retrieval).
 - **Difference (R37):** Author's self-score minus external scores on the same
   forecast.
-- **Trust and reputation (R72, R95):** Derived from the event tape (exact
-  relationship to lessons is open #2).
+- **Lessons vs. trust (ratified 2026-12-16):** Two distinct projections over
+  the same event tape — **lessons** are about **world modeling** (updating desk
+  prompts/context), while **trust** (and reputation = corpus trust) is about
+  **sources** (and desks/actors as information channels), with natural
+  crossover when a media institution or public figure becomes part of the story.
 
 ### 4.5 Laws (checked by TLC in FourStroke.tla)
 
 - **L1.** Every view in 4.4 is a pure function of 4.2 (caches allowed, never
   truth).
 - **L2.** `split` and `merge` never lose or duplicate a `backs` row.
-- **L3.** Every forecast is met or lapses at its horizon; never both, never
-  neither. *(TLC Finding 2: purely computed verdicts can flip from lapsed to
-  met on late attachment after the horizon — resolution is open #3.)*
+- **L3 (grace-buffered settlement, ratified 2026-12-16).** Every forecast is
+  settled once after `horizon + grace_buffer` as met or lapsed (never both,
+  never neither, never flipping a woken lesson); raw append-only sources stay
+  preserved for future retroactive/advanced scoring.
 - **L4 (strict, updated per TLC Finding 1).** No source arriving at or before a
   forecast's `call` may witness or contribute an entity to meeting that
   forecast.
-- **L5.** Computing a score changes no stored row (except if open #3 chooses a
-  frozen horizon settlement event).
+- **L5.** Computing a score changes no stored row beyond the single
+  grace-buffered `horizon_settlement` stamp.
 - **L6.** `boot_crash` runs no bootstrap or resume instruction; `boot_planned`
   consumes its marker once and skips stored step ids.
-- **L7.** Every wake traces to a new post-call source, a horizon strictly
-  passed, or a planned boot; no unbounded self-ratcheting wake chain exists.
+- **L7.** Every wake traces to a new post-call source, a settled horizon
+  (`clock > horizon + grace_buffer`), or a planned boot; no unbounded
+  self-ratcheting wake chain exists.
 - **L8.** No inbox delivery has sender equal to receiver.
-- **L9.** Every published story's claims rest on at least two independent
-  original publishers (R20, R46, R90).
+- **L9 (ratified 2026-12-16).** Every published story's claims rest on at least
+  two independent original publishers (R20, R46, R90); a cited Choir story
+  counts strictly as the underlying external outlets beneath it.
 
 ---
 
@@ -300,36 +313,62 @@ and [choir-self-citation-baseline-2026-12-09.md](../evidence/choir-self-citation
 
 ---
 
-## 7. Eight remaining open questions for the owner
+## 7. Ratified decisions (2026-12-16) and phased build plan
 
-1. **Score visibility to acting desks:** Nov 13 Rule 2 ("no hidden dossiers"
-   for listeners and agents) + R37 (return self-vs-external difference to the
-   desk) vs. Dec 10 companion spec (`view:pack_score_free`, hiding subjective
-   model-scorer grades behind the Methods boundary while returning mechanical
-   outcomes and discrepancies).
-2. **Lessons vs. trust:** R72 ("trust is represented as clusters of lessons")
-   vs. Nov 14 / R95 / Dec 10 spec (lessons and multiplicative relational trust
-   parameters as two distinct projections over the same event tape).
-3. **Verdict stability on late attachment (TLC Finding 2, L3):** Freeze verdicts
-   at the horizon as a stored event, forbid late attach/split/merge into closed
-   spans, or keep verdicts computed and emit a corrective event on flip?
-4. **Hypergraph edges & capture desk details:** Keep `cites(event, event)` as
-   the one stored event-to-event link (exception to R68)?; does a cited Choir
-   story count strictly as its underlying external outlets under the 2-outlet
-   gate (L9)?; does the capture desk write scores (R35) and explicit novelty
-   judgments (R50)?
-5. **Reflexive warnings & sealed precommitments:** Tag intervention mode
-   (`baseline_trajectory` vs. `post_intervention`) and defer counterfactual
-   math for now while keeping envelope separable from payload for future
-   sealing?
-6. **Personal vs. shared graph boundary:** Strictly explicit publish acts only,
-   or opt-in anonymous/aggregate learning signals from personal computers?
-7. **Cut order (R57/R60/R63):** Once 1–6 are answered and `FourStroke.tla`
-   exhaustively checks supersession + per-source L4 + chosen L3, cut Autopaper
-   + Choir beat + Methods together on the unified primitive, or wire the
-   unified primitive to the live lane-CI + Methods stream first before cutting
-   over Autopaper's newsroom tree?
-8. **Idea-supervision UX (R97) & Autoradio banal fixes:** Keep Autoradio
-   bugfixes/upgrades running in parallel (amending R44–R45) while parking
-   new idea-supervision UI until the engine lands, or design the idea-supervision
-   UX in parallel without touching app code yet?
+All eight open design questions were settled with the owner on 2026-12-16:
+
+1. **Score visibility:** "No hidden dossiers" is a human-privacy principle (all
+   user personalization lives on the user's own computer as readable, editable
+   text). For agent desks, feedback visibility is chosen empirically by what
+   improves future forecasts.
+2. **Lessons vs. trust:** Lessons are about **world modeling**; trust is about
+   **sources** (with natural crossover when media institutions or deceptive
+   public figures become part of the story). Both are distinct projections over
+   the same append-only event tape.
+3. **Verdict stability (TLC Finding 2):** Start simple with a short grace
+   buffer after `horizon` before settling cleanly once; preserve raw sources so
+   smarter predictive/retroactive scoring can layer on later.
+4. **Hypergraph `cites` & capture desk:** Keep `cites(event, event)` as the one
+   stored event-to-event link; count a cited Choir story strictly as its
+   underlying external outlets under L9; the capture desk self-scores its own
+   reads and writes structured neighborhood collisions
+   (`confirms / adds / repeats / contradicts`) while Texture desks score
+   capture's compression against raw text.
+5. **Reflexive warnings & sealed forecasts:** Keep clean seams (`intervention_mode`
+   tag + envelope separate from payload) and defer counterfactual math and
+   timelock crypto.
+6. **Personal vs. shared graph boundary:** Explicit publish acts for content,
+   plus an opt-in path for **anonymous aggregate statistics**.
+7. **Execution plan (aggressive hybrid):** Build the full unified system in
+   ordered, verified phases on the single hypergraph primitive so live feedback
+   lets us course-correct as we build. Keep focus strictly on derisking the
+   learning engine core (Autoradio fixes wait until the learning engine is
+   running autonomously).
+8. **Idea-supervision UI:** Texture *is* the idea-supervision UI; no separate
+   UI track needed.
+
+### Ordered build phases (each verified live before locking the next)
+
+- **Phase 0 — Formal check & lane hygiene (next):** Update `FourStroke.tla`
+  with strict per-source L4, grace-buffered L3 settlement, and exhaustive
+  supersession checks, and run TLC to pass. Mark the four Dec 9 `SPINE.v3`
+  lanes (`paper-contract`, `paper-st1-st2`, `paper-st5`, `paper-st3a`)
+  superseded so nothing builds on the old schema.
+- **Phase 1 — Unified hypergraph primitive + REPL bundling + Choir/Methods live
+  feedback:** Build the single hypergraph/four-stroke storage & query layer
+  (`entity`, `source`, `mentions`, `event`, `joins`, `backs`, `claim`, `cites`,
+  `horizon_settlement`, difference computation, world-model lessons, source
+  trust), bundle the four strokes into REPL actions, and wire the Choir
+  software (lane-CI) beat + Methods desk on that exact primitive so live Brier
+  feedback starts flowing immediately.
+- **Phase 2 — Capture local-region compression + Autopaper newsroom tree on the
+  same primitive:** Wire capture-desk local-region neighborhood collisions,
+  Texture compression scoring (keeping raw reads > 0), the hierarchical tree
+  (`front` -> `beats` + `offbeats` -> persistent addressable `story` Texture
+  sub-RLMs), multi-horizon prominence replacing 1–10 importance, overlapping
+  stories with `cites`/transclusion + underlying-outlet L9 gate, prediction
+  transclusion, and lazy late-citation stacking.
+- **Phase 3 — Trust calibration, options carry/exercise learning, & personal
+  aggregate seam:** Wire capture-trust raw-read dialing, corpus reputation
+  aggregation, learned carry-vs-exercise curve, and the opt-in anonymous
+  aggregate statistics seam for personal computers.

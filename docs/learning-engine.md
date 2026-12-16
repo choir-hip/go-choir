@@ -1,15 +1,14 @@
 # The four-stroke learning engine
 
-Standing: governing | kind: decided | settled-by: written from the owner's statements of 2026-11-13 and 2026-11-14 (section 12), amended 2026-12-16 to incorporate the verbatim owner rulings of 2026-12-09 and 2026-12-10 (R20–R99 in docs/design/owner-rulings-2026-12-09.md); named in CLAUDE.md Desks
+Standing: governing | kind: decided | settled-by: owner ratification 2026-12-16 (building on 2026-11-13/14 and 2026-12-08/09/10); named in CLAUDE.md Desks
 
 The theory of how a Choir computer learns, and the one current home for it.
 Written 2026-11-14 from the owner's statements of 2026-11-13 and 2026-11-14
 (section 12), updated 2026-12-09 with code audits and graph-learning rules,
-and rectified 2026-12-16 against the owner's verbatim rulings R20–R99
-([owner-rulings-2026-12-09.md](design/owner-rulings-2026-12-09.md)) so this
-governing page no longer contradicts the December redesign.
+and ratified 2026-12-16 with all eight open design decisions closed in
+[design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md).
 
-The consolidated working architecture and abstract machine specification is
+The consolidated governing architecture and abstract machine specification is
 [design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md).
 Measured code reality and the three empirical probes (steps 0, 1, 2) are in
 [design/world-machine-checkpoint-2026-12-10.md](design/world-machine-checkpoint-2026-12-10.md).
@@ -18,8 +17,7 @@ The formal TLA+ verification run is in
 
 Sections 8 and 9 were rewritten on 2026-12-09 from a read of the code at
 `4a08761de`, each line re-read in code or marked as not re-read, and
-sections 14 to 17 were added from the owner's words of 2026-12-08 and amended
-2026-12-16 for rulings R20–R99.
+sections 14 to 17 reflect the 2026-12-16 ratified design.
 
 **Authority.** This page is the theory. The as-built reference is
 [precommitment-records-practice-2026-11-08.md](precommitment-records-practice-2026-11-08.md).
@@ -92,25 +90,21 @@ does not settle it"). On 2026-12-09 the owner explicitly softened that rule
   infinite regress of meta-scorers, what matters is the **difference between a
   desk's self-score and external scores** on the same forecast.
 
-**Rule 2. Nothing is held about you that you cannot read.** No hidden
-dossiers. Owner, 2026-11-13: "everything that we learn about the listener is
-going to be visible to the listener. No hidden dossiers. Fundamentally, I
-think that that's borderline unethical." The same rule holds for agent desks
-(owner, same day: "maybe ... no hidden dossiers also applies to agents. Maybe
-that's a good symmetry. I do like that.").
+**Rule 2. No hidden dossiers on humans; empirical feedback for agent desks (clarified 2026-12-16).**
 
-Two things rule 2 does not say:
-
-- **Readable is not writable.** A desk may read records held about it without
-  being able to alter another party's score or the raw world event.
-- **A test may be unseen until it is marked.** A blind arm or a held-out
-  sample may stay hidden while its window is open. When the window closes the
-  actor gets the paper back. Nothing stays hidden for good.
-
-*(Open tension to settle with the owner: the 2026-12-10 companion spec proposed
-keeping subjective model-scorer grades behind the Methods desk boundary in a
-score-free acting pack while returning mechanical outcomes and discrepancies.
-Rule 2 and R37 govern until the owner rules on open question 1 in section 13.)*
+- **For humans:** No hidden dossiers. All user personalization lives on the
+  user's own computer in files represented as readable, intelligible, editable
+  text. We do not secretly track or profile people.
+- **For agent desks:** What feedback a desk sees is an empirical engineering
+  question: **give a desk whatever feedback actually improves its future
+  forecasts**, and test/measure what helps versus what causes rubric gaming
+  (starting with world outcomes, peer/supervisory disagreements, and
+  self-versus-external differences visible to the desk, while keeping
+  third-party rubric audits separable when testing for judge gaming).
+- **Readable is not writable.** A desk reading outcomes or differences cannot
+  alter another party's score or the underlying raw world event.
+- **A test may be unseen until it is marked.** A blind arm or held-out window
+  stays hidden while open so evaluation stays honest.
 
 ## 3. The outcome is the teacher
 
@@ -238,16 +232,17 @@ The lesson stroke is the one the system lacks outside Autoradio's notebook
 - **The highest lesson is the generalization** that lets several lessons be
   deleted. Owner, 2026-11-13, on why: it restructures the whole ontology "into
   a lower energy state", so there is less updating afterwards.
-- **Prompts are programs; lessons update context recursively (R8, R28, R54–R55,
-  R75, R97).** A lesson updates an RLM's initial prompt and REPL ("prompts are
-  programs in a particular program space"); standing RLMs receive iterative
-  updates while new stories initialize from current world understanding.
-  Lessons reduce misconceptions and themselves pass through the four strokes
-  recursively, with the lesson corpus analyzed for meta-learnings. Once Choir
-  reaches usage scale, proven symbolic lessons can distill into model weights
-  (R8). *(Open question 2 in section 13: reconciling R72's "trust is
-  represented as clusters of lessons" with lessons and trust as two distinct
-  projections over the event tape.)*
+- **Prompts are programs; lessons are world modeling, trust is sources (ratified 2026-12-16; R8, R28, R54–R55, R75, R97).**
+  A lesson updates an RLM's initial prompt and REPL ("prompts are programs in
+  a particular program space"); standing RLMs receive iterative updates while
+  new stories initialize from current world understanding. **Lessons are about
+  world modeling** (reducing misconceptions about how the world works); **trust
+  is about sources** (and desks/actors as information channels), with natural
+  crossover when media institutions or deceptive public figures themselves
+  become part of the story. Both are derived as distinct, complementary
+  projections over the same append-only event tape. Lessons recursively carry
+  their own forecasts, and at usage scale proven symbolic lessons can distill
+  into model weights (R8).
 
 When the owner promotes a lesson by hand into [CLAUDE.md](../CLAUDE.md), that
 is this stroke at full verification. A desk promoting a lesson into a shared
@@ -608,56 +603,49 @@ role names, trust as upstream of suggestibility) is the owner's and is not
 restated here. [signal-is-sparse-not-the-learner-2026-08-01.md](signal-is-sparse-not-the-learner-2026-08-01.md)
 makes the plurality argument in the repo.
 
-## 13. Open questions (reconciled 2026-12-16)
+## 13. Decisions ratified (2026-12-16) and remaining empirical questions
 
-Several earlier open questions were settled by the owner's 2026-12-09/10 rulings
-([owner-rulings-2026-12-09.md](design/owner-rulings-2026-12-09.md)):
-self-scoring + multi-directional scoring + difference signal (R34–R38),
-abstracting over model families (R38), REPL bundling (R39–R41), multi-horizon
-prominence replacing subjective importance (R56–R58), nowcasting objective and
-`past`/`nowcast`/`forecast` tenses (R71, R77), desks as entities (R74),
-no-withdrawal/reputation-staking/learnable carry-vs-exercise curve (R92–R97),
-and refusing a thin 48-hour slice in favour of designing and verifying in
-advance (R57, R60, R63).
-
-Eight genuine open questions remain for owner ratification (mirrored in
-[design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md),
+All eight design questions from the December redesign are now settled (mirrored
+in [design/world-machine-spec-2026-12-10.md](design/world-machine-spec-2026-12-10.md),
 section 7):
 
-1. **Score visibility to acting desks:** Rule 2 ("no hidden dossiers") + R37
-   (return self-vs-external difference to the acting desk) vs. the 2026-12-10
-   companion spec hiding subjective model-scorer grades behind the Methods
-   boundary (`view:pack_score_free`) while returning mechanical outcomes and
-   discrepancies.
-2. **Lessons vs. trust:** R72 ("trust is represented as clusters of lessons")
-   vs. lessons and multiplicative relational trust parameters as two distinct
-   projections over the same event tape.
-3. **Verdict stability on late attachment (TLC Finding 2, Law L3):** Freeze
-   verdicts at the horizon as a stored settlement event, forbid late
-   attach/split/merge into closed forecast spans, or keep verdicts purely
-   computed and emit a corrective event on flip?
-4. **Hypergraph edges & capture desk details:** Keep `cites(event, event)` as
-   the one stored event-to-event link (exception to R68)?; under L9 (2-outlet
-   gate), does a cited Choir story count strictly as its underlying external
-   outlets?; does the capture desk write scores (R35) and explicit novelty
-   judgments (R50)?
-5. **Reflexive warnings & sealed precommitments:** Tag intervention mode
-   (`baseline_trajectory` vs. `post_intervention`) and defer counterfactual
-   math while keeping envelope separable from payload for future sealing?
-6. **Personal vs. shared graph boundary:** Strictly explicit publish acts only,
-   or opt-in anonymous/aggregate learning signals from personal computers?
-7. **Cut order (R57/R60/R63):** Once 1–6 settle and `FourStroke.tla`
-   exhaustively checks supersession + per-source L4 + chosen L3, cut Autopaper
-   + Choir beat + Methods together on the unified primitive, or verify the
-   unified primitive on the live lane-CI + Methods stream first before cutting
-   over Autopaper's newsroom tree?
-8. **Idea-supervision UX (R97) & Autoradio banal fixes:** Run Autoradio fixes
-   in parallel while parking new idea-supervision UI until the engine lands, or
-   design the idea-supervision UX in parallel without touching app code yet?
+1. **Visibility:** "No hidden dossiers" is a human-privacy principle (all user
+   personalization lives on the user's own computer as readable, editable text).
+   For agent desks, feedback visibility is governed empirically by whatever
+   improves future forecasts.
+2. **Lessons vs. trust:** Lessons are about **world modeling**; trust is about
+   **sources** (and desks/actors as channels), with natural crossover when a
+   media institution or public figure becomes part of the story. Both are
+   distinct projections derived from the same event tape.
+3. **Horizon settlement on late attachment (TLC Finding 2, Law L3):** Start
+   simple — wait a short grace buffer after the horizon so in-flight captures
+   attach, then settle cleanly; keep raw append-only sources so smarter
+   retroactive/advanced scoring can layer on later.
+4. **Hypergraph citations & capture desk:** Keep `cites(event, event)` as the
+   one stored event-to-event link for authored transclusions; a cited Choir
+   story counts strictly as its underlying external outlets under the 2-outlet
+   corroboration gate; the capture desk self-scores its reads and writes
+   structured neighborhood collisions (`confirms / adds / repeats / contradicts`)
+   while Texture desks score capture's compression against raw text.
+5. **Reflexive warnings & sealed precommitments:** Keep clean seams now
+   (intervention tag + envelope header stored separately from payload) and
+   defer counterfactual math and timelock crypto.
+6. **Personal vs. shared graph boundary:** Explicit publish acts for content,
+   plus an opt-in path for **anonymous aggregate statistics**.
+7. **Execution approach:** Aggressive hybrid — build the full unified
+   hypergraph and four-stroke engine in ordered, verified phases so live
+   feedback lets us course-correct as we build, starting with derisking the
+   learning engine core (leaving Autoradio fixes paused until the engine is
+   running autonomously).
+8. **Idea-supervision UI:** Texture *is* the idea-supervision UI; no separate
+   UI track needed.
 
-*(Empirical status still unproved in production: whether lessons improve
-Autoradio listening, ledger claim C120; whether the unified world-machine cut
-improves Brier skill over time on lane CI and Autopaper.)*
+**Remaining empirical questions (answered by live runs, not further meetings):**
+- Which desk feedback views maximize Brier improvement without rubric gaming?
+- Does the unified world-machine loop measurably improve Brier skill over time
+  on lane CI, Autopaper prominence/nowcasting, and Autoradio (C120)?
+- What carry-versus-exercise weighting curve and capture raw-read schedule
+  converge best on live data?
 
 ## 14. Do-say: what is learned about a source or an actor
 
@@ -718,13 +706,11 @@ are replaced by **prominence** forecast at multiple time horizons at once
 ("will there be more news about this story, topic, entity or idea?"), while
 rejecting single-source lead-time publishing (R46).
 
-**Lessons and trust (open question 2 in section 13).** Section 4 and R95 frame
-trust as relational parameters (reputation from the corpus's perspective)
-granting exposure ahead of an outcome, while R72 states that trust is
-"represented as clusters of lessons" and the 2026-12-08 words call do-say
-"basically the 'trust' which gets learned". Reconciling whether trust is
-derived directly from lesson clusters or stays a distinct projection over the
-event tape is open question 2.
+**Lessons and trust (ratified 2026-12-16).** Lessons are about **world
+modeling** (updating how desks understand the world in context); trust is about
+**sources** (and desks/actors as information channels), with natural crossover
+when a media institution or public figure becomes part of the story. Both are
+distinct, complementary projections over the same append-only event tape.
 
 ## 15. Attribution is structure
 
@@ -818,9 +804,8 @@ bundled REPL operation is a learning signal when all four hold:
    read/retrieval/delegation forecast is paired with supervisory, inverse,
    cross-desk, or world scoring so the self-versus-external difference exists
    (rule 1 as amended by R35–R37).
-3. **The result returns to the sender.** At its next decision, in a form it
-   can read (rule 2, R37, and section 6; visibility of subjective model-scorer
-   grades is open question 1).
+3. **The result returns to the sender.** At its next decision, using whatever
+   feedback view empirically improves future forecasts (rule 2, R37, section 6).
 4. **It moves trust.** The record feeds relational trust / reputation.
 
 A message with no possible outcome carries no number.
