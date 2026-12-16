@@ -23,6 +23,57 @@ type ScoreDifference struct {
 	MechanicalBrier  *float64                   `json:"mechanical_brier,omitempty"`
 }
 
+type scoreDedupeKey struct {
+	scorer     string
+	forecastID string
+	direction  ScoreDirection
+}
+
+// latestValidatedScores returns at most one authenticated score event per
+// (scorer, forecast, direction), keeping the chronologically newest (tie-broken
+// by event ID). Scorer is always taken from ev.Envelope.AuthorEntityID so no
+// payload can impersonate a third-party scorer (Law L8 / B3), and duplicate
+// score spam by one scorer on one forecast cannot inflate N (N2).
+func latestValidatedScores(snap *Snapshot) []Event {
+	latest := make(map[scoreDedupeKey]Event)
+	for _, ev := range snap.Events {
+		if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Score == nil {
+			continue
+		}
+		sc := ev.Payload.Score
+		scorer := strings.TrimSpace(ev.Envelope.AuthorEntityID)
+		if scorer == "" || strings.TrimSpace(sc.ScorerEntityID) != scorer {
+			continue
+		}
+		fc, ok := snap.Events[sc.ForecastEventID]
+		if !ok || (fc.Envelope.Stroke != StrokeForecast && fc.Envelope.Stroke != StrokeLesson) {
+			continue
+		}
+		if sc.Direction == ScoreSelf && scorer != fc.Envelope.AuthorEntityID {
+			continue
+		}
+		if sc.Direction.IsExternal() {
+			if scorer == fc.Envelope.AuthorEntityID || scorer == strings.TrimSpace(sc.SubjectEntityID) {
+				continue
+			}
+		}
+		k := scoreDedupeKey{scorer: scorer, forecastID: sc.ForecastEventID, direction: sc.Direction}
+		prev, exists := latest[k]
+		if !exists || ev.Envelope.CreatedAt.After(prev.Envelope.CreatedAt) ||
+			(ev.Envelope.CreatedAt.Equal(prev.Envelope.CreatedAt) && ev.Envelope.ID > prev.Envelope.ID) {
+			latest[k] = ev
+		}
+	}
+	out := make([]Event, 0, len(latest))
+	for _, ev := range latest {
+		out = append(out, ev)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Envelope.ID < out[j].Envelope.ID
+	})
+	return out
+}
+
 // SelfVsExternalDifference computes the R37 self-vs-external difference signal
 // on forecastID purely from snap (Law L1, L5).
 func SelfVsExternalDifference(snap *Snapshot, forecastID string) (ScoreDifference, error) {
@@ -42,10 +93,7 @@ func SelfVsExternalDifference(snap *Snapshot, forecastID string) (ScoreDifferenc
 	dirSum := make(map[ScoreDirection]float64)
 	dirWeight := make(map[ScoreDirection]float64)
 	var selfSum, selfW, extSum, extW float64
-	for _, ev := range snap.Events {
-		if ev.Payload == nil || ev.Payload.Score == nil {
-			continue
-		}
+	for _, ev := range latestValidatedScores(snap) {
 		sc := ev.Payload.Score
 		if sc.ForecastEventID != forecastID {
 			continue
@@ -55,20 +103,12 @@ func SelfVsExternalDifference(snap *Snapshot, forecastID string) (ScoreDifferenc
 			w = 1.0
 		}
 		if sc.Direction == ScoreSelf {
-			if sc.ScorerEntityID != fc.Envelope.AuthorEntityID {
-				continue
-			}
 			dirSum[sc.Direction] += sc.Value * w
 			dirWeight[sc.Direction] += w
 			selfSum += sc.Value * w
 			selfW += w
 			out.SelfCount++
 		} else if sc.Direction.IsExternal() {
-			// Defensive Law L8 / R37 guard: the forecast author never counts as
-			// an external scorer of its own forecast.
-			if sc.ScorerEntityID == fc.Envelope.AuthorEntityID {
-				continue
-			}
 			dirSum[sc.Direction] += sc.Value * w
 			dirWeight[sc.Direction] += w
 			extSum += sc.Value * w
@@ -173,10 +213,10 @@ func DeskCalibrationSummary(snap *Snapshot, deskEntityID string) DeskCalibration
 type TrustEstimate struct {
 	TrusterEntityID string  `json:"truster_entity_id"`
 	TargetEntityID  string  `json:"target_entity_id"`
-	Score           float64 `json:"score"`      // strictly > 0; neutral prior = 1.0
-	Low             float64 `json:"low"`        // lower interval bound (> 0)
-	High            float64 `json:"high"`       // upper interval bound (> Low)
-	Samples         int     `json:"samples"`    // count of external/settled observations
+	Score           float64 `json:"score"`   // strictly > 0; neutral prior = 1.0
+	Low             float64 `json:"low"`     // lower interval bound (> 0)
+	High            float64 `json:"high"`    // upper interval bound (> Low)
+	Samples         int     `json:"samples"` // count of external/settled observations
 	NTooSmall       bool    `json:"n_too_small"`
 	MeanAccuracy    float64 `json:"mean_accuracy"` // in [0,1] across observations
 }
@@ -216,18 +256,9 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 	}
 	var obs []weightedObs
 
-	// 1. Verifiable external score events (ScoreSelf strictly excluded!).
-	evIDs := make([]string, 0, len(snap.Events))
-	for id := range snap.Events {
-		evIDs = append(evIDs, id)
-	}
-	sort.Strings(evIDs)
-
-	for _, id := range evIDs {
-		ev := snap.Events[id]
-		if ev.Payload == nil || ev.Payload.Score == nil {
-			continue
-		}
+	// 1. Verifiable external score events (ScoreSelf strictly excluded;
+	// deduped per (scorer, forecast, direction) via latestValidatedScores).
+	for _, ev := range latestValidatedScores(snap) {
 		sc := ev.Payload.Score
 		if !sc.Direction.IsExternal() {
 			continue
@@ -235,10 +266,11 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		if sc.SubjectEntityID != targetEntityID {
 			continue
 		}
-		if !isCorpus && sc.ScorerEntityID != trusterEntityID {
+		scorer := ev.Envelope.AuthorEntityID
+		if !isCorpus && scorer != trusterEntityID {
 			continue
 		}
-		if sc.ScorerEntityID == targetEntityID {
+		if scorer == targetEntityID {
 			continue
 		}
 		w := sc.Weight
@@ -247,6 +279,12 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		}
 		obs = append(obs, weightedObs{val: sc.Value, w: w})
 	}
+
+	evIDs := make([]string, 0, len(snap.Events))
+	for id := range snap.Events {
+		evIDs = append(evIDs, id)
+	}
+	sort.Strings(evIDs)
 
 	// 2. Mechanical settled forecast outcomes authored by targetEntityID.
 	if trusterEntityID != targetEntityID {
@@ -314,13 +352,13 @@ func CorpusReputation(snap *Snapshot, targetEntityID string) TrustEstimate {
 // CarryExerciseResult holds the options-space carry-vs-exercise breakdown over
 // an R92 superseding forecast chain (R93, R97).
 type CarryExerciseResult struct {
-	HeadForecastID string  `json:"head_forecast_id"`
+	HeadForecastID string   `json:"head_forecast_id"`
 	ChainIDs       []string `json:"chain_ids"`
-	CarryWeight    float64 `json:"carry_weight"`
-	CarryScore     float64 `json:"carry_score"`    // time-weighted accuracy in [0,1]
-	ExerciseScore  float64 `json:"exercise_score"` // terminal accuracy in [0,1]
-	Combined       float64 `json:"combined"`       // carryWeight*Carry + (1-carryWeight)*Exercise
-	Outcome        float64 `json:"outcome"`        // 1.0 if met, 0.0 if lapsed
+	CarryWeight    float64  `json:"carry_weight"`
+	CarryScore     float64  `json:"carry_score"`    // time-weighted accuracy in [0,1]
+	ExerciseScore  float64  `json:"exercise_score"` // terminal accuracy in [0,1]
+	Combined       float64  `json:"combined"`       // carryWeight*Carry + (1-carryWeight)*Exercise
+	Outcome        float64  `json:"outcome"`        // 1.0 if met, 0.0 if lapsed
 }
 
 // CarryExerciseScore scores a settled R92 superseding forecast chain ending at

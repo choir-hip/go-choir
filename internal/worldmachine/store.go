@@ -354,15 +354,11 @@ func (s *Store) prepareEvent(ev Event) (Event, objectgraph.Object, []objectgraph
 	}
 
 	if ev.Envelope.Sealed {
+		if ev.Payload != nil {
+			return Event{}, objectgraph.Object{}, nil, fmt.Errorf("%w: sealed event must not store cleartext payload", ErrInvalidInput)
+		}
 		if strings.TrimSpace(ev.Envelope.PayloadDigest) == "" {
-			if ev.Payload == nil {
-				return Event{}, objectgraph.Object{}, nil, fmt.Errorf("%w: sealed event requires payload_digest", ErrInvalidInput)
-			}
-			d, err := computePayloadDigest(ev.Payload)
-			if err != nil {
-				return Event{}, objectgraph.Object{}, nil, err
-			}
-			ev.Envelope.PayloadDigest = d
+			return Event{}, objectgraph.Object{}, nil, fmt.Errorf("%w: sealed event requires payload_digest", ErrInvalidInput)
 		}
 	} else if ev.Payload != nil {
 		d, err := computePayloadDigest(ev.Payload)
@@ -412,6 +408,12 @@ func (s *Store) OpenOutcomeEvent(ctx context.Context, ev Event) error {
 	}
 	if ev.Envelope.BackingKind != BackingSources {
 		return fmt.Errorf("%w: outcome event must have backing_kind=%s", ErrInvalidInput, BackingSources)
+	}
+	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
+		return fmt.Errorf("%w: outcome event cannot set supersedes_event_id", ErrInvalidInput)
+	}
+	if ev.Payload != nil {
+		return fmt.Errorf("%w: outcome event must not carry claim/lesson/score/collision payload", ErrInvalidInput)
 	}
 	_, obj, edges, err := s.prepareEvent(ev)
 	if err != nil {
@@ -535,6 +537,12 @@ func (s *Store) Split(ctx context.Context, fromEventID string, newEvent Event, m
 	}
 	if newEvent.Envelope.BackingKind != BackingSources {
 		return fmt.Errorf("%w: split target must have backing_kind=%s", ErrInvalidInput, BackingSources)
+	}
+	if strings.TrimSpace(newEvent.Envelope.SupersedesEventID) != "" {
+		return fmt.Errorf("%w: split target cannot set supersedes_event_id", ErrInvalidInput)
+	}
+	if newEvent.Payload != nil {
+		return fmt.Errorf("%w: split target must not carry claim/lesson/score/collision payload", ErrInvalidInput)
 	}
 	if strings.TrimSpace(newEvent.Envelope.ID) == fromEventID {
 		return fmt.Errorf("%w: split target must differ from source event", ErrInvalidInput)
@@ -782,6 +790,12 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 	if ev.Envelope.BackingKind != BackingClaim {
 		return fmt.Errorf("%w: Call requires backing_kind=%s", ErrInvalidInput, BackingClaim)
 	}
+	if ev.Payload != nil && (ev.Payload.Lesson != nil || ev.Payload.Score != nil || ev.Payload.Collision != nil) {
+		return fmt.Errorf("%w: Call payload may only carry claim", ErrInvalidInput)
+	}
+	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" && ev.Envelope.Stroke != StrokeForecast {
+		return fmt.Errorf("%w: only a forecast event may set supersedes_event_id", ErrInvalidInput)
+	}
 	if ev.Envelope.Stroke == StrokeForecast {
 		if len(normalizeIDs(ev.Envelope.JoinedEntities)) == 0 {
 			return fmt.Errorf("%w: forecast must join at least one entity", ErrInvalidInput)
@@ -983,17 +997,31 @@ func (s *Store) Learn(ctx context.Context, ev Event, citedEventIDs []string) err
 	if ev.Envelope.Stroke != StrokeLesson || ev.Envelope.BackingKind != BackingEvents {
 		return fmt.Errorf("%w: Learn requires stroke=%s and backing_kind=%s", ErrInvalidInput, StrokeLesson, BackingEvents)
 	}
+	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
+		return fmt.Errorf("%w: lesson event cannot set supersedes_event_id", ErrInvalidInput)
+	}
+	if len(normalizeIDs(ev.Envelope.JoinedEntities)) == 0 {
+		return fmt.Errorf("%w: lesson must join at least one entity so its own forecast can be tested (R55)", ErrInvalidInput)
+	}
 	if ev.Payload == nil || ev.Payload.Lesson == nil || strings.TrimSpace(ev.Payload.Lesson.Text) == "" {
 		return fmt.Errorf("%w: lesson payload with non-empty text is required", ErrInvalidInput)
+	}
+	if ev.Payload.Score != nil || ev.Payload.Collision != nil {
+		return fmt.Errorf("%w: Learn payload may only carry lesson and claim", ErrInvalidInput)
 	}
 	if ev.Payload.Claim == nil || !validProb(ev.Payload.Claim.Probability) || ev.EffectiveHorizon().IsZero() {
 		return fmt.Errorf("%w: every lesson must carry its own forecast claim with probability in [0,1] and non-zero horizon (R55)", ErrInvalidInput)
 	}
-	if strings.TrimSpace(ev.Payload.Lesson.ScopeDeskID) == "" {
-		ev.Payload.Lesson.ScopeDeskID = ev.Envelope.AuthorEntityID
+	// Copy LessonSpec to avoid mutating caller's pointer.
+	lessonCopy := *ev.Payload.Lesson
+	if strings.TrimSpace(lessonCopy.ScopeDeskID) == "" {
+		lessonCopy.ScopeDeskID = ev.Envelope.AuthorEntityID
 	}
-	ev.Payload.Lesson.TargetEntities = normalizeIDs(ev.Payload.Lesson.TargetEntities)
-	ev.Payload.Lesson.RetractsLessonID = strings.TrimSpace(ev.Payload.Lesson.RetractsLessonID)
+	lessonCopy.ScopeDeskID = strings.TrimSpace(lessonCopy.ScopeDeskID)
+	lessonCopy.TargetEntities = normalizeIDs(lessonCopy.TargetEntities)
+	lessonCopy.RetractsLessonID = strings.TrimSpace(lessonCopy.RetractsLessonID)
+	claimCopy := *ev.Payload.Claim
+	ev.Payload = &EventPayload{Lesson: &lessonCopy, Claim: &claimCopy}
 
 	ev, obj, edges, err := s.prepareEvent(ev)
 	if err != nil {
@@ -1001,13 +1029,40 @@ func (s *Store) Learn(ctx context.Context, ev Event, citedEventIDs []string) err
 	}
 
 	allCited := append([]string{}, citedEventIDs...)
-	if ev.Payload.Lesson.RetractsLessonID != "" {
-		allCited = append(allCited, ev.Payload.Lesson.RetractsLessonID)
+	if lessonCopy.RetractsLessonID != "" {
+		allCited = append(allCited, lessonCopy.RetractsLessonID)
 	}
 	allCited = normalizeIDs(allCited)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	snap, err := s.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	// Authenticate lesson scope: author must be ScopeDeskID or an ancestor of it.
+	if !isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, lessonCopy.ScopeDeskID) {
+		return fmt.Errorf("%w: author %s cannot write lesson scoped to unrelated desk %s", ErrInvalidInput, ev.Envelope.AuthorEntityID, lessonCopy.ScopeDeskID)
+	}
+	// Authenticate retraction: target must exist, be a lesson, and author must
+	// own or be an ancestor of the retracted lesson's scope desk.
+	if lessonCopy.RetractsLessonID != "" {
+		target, ok := snap.Events[lessonCopy.RetractsLessonID]
+		if !ok {
+			return fmt.Errorf("%w: retracted lesson %s", ErrNotFound, lessonCopy.RetractsLessonID)
+		}
+		if target.Envelope.Stroke != StrokeLesson || target.Payload == nil || target.Payload.Lesson == nil {
+			return fmt.Errorf("%w: retracted target %s is not a lesson", ErrInvalidInput, lessonCopy.RetractsLessonID)
+		}
+		targetScope := strings.TrimSpace(target.Payload.Lesson.ScopeDeskID)
+		if targetScope == "" {
+			targetScope = target.Envelope.AuthorEntityID
+		}
+		if !isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, targetScope) {
+			return fmt.Errorf("%w: author %s cannot retract lesson %s scoped to %s", ErrInvalidInput, ev.Envelope.AuthorEntityID, lessonCopy.RetractsLessonID, targetScope)
+		}
+	}
 
 	if existing, err := s.backend.LoadObject(ctx, obj.CanonicalID); err == nil && !existing.Tombstone {
 		if bytes.Equal(existing.Body, obj.Body) {
@@ -1066,7 +1121,15 @@ func (s *Store) RecordScore(ctx context.Context, ev Event) error {
 	if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Score == nil {
 		return fmt.Errorf("%w: RecordScore requires backing_kind=%s and payload.score", ErrInvalidInput, BackingEvents)
 	}
-	sc := ev.Payload.Score
+	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
+		return fmt.Errorf("%w: score event cannot set supersedes_event_id", ErrInvalidInput)
+	}
+	if ev.Payload.Claim != nil || ev.Payload.Lesson != nil || ev.Payload.Collision != nil {
+		return fmt.Errorf("%w: RecordScore payload may only carry score", ErrInvalidInput)
+	}
+	scCopy := *ev.Payload.Score
+	sc := &scCopy
+	ev.Payload = &EventPayload{Score: sc}
 	sc.ForecastEventID = strings.TrimSpace(sc.ForecastEventID)
 	sc.ScorerEntityID = strings.TrimSpace(sc.ScorerEntityID)
 	sc.SubjectEntityID = strings.TrimSpace(sc.SubjectEntityID)
@@ -1157,7 +1220,15 @@ func (s *Store) RecordCollision(ctx context.Context, ev Event) error {
 	if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Collision == nil {
 		return fmt.Errorf("%w: RecordCollision requires backing_kind=%s and payload.collision", ErrInvalidInput, BackingEvents)
 	}
-	col := ev.Payload.Collision
+	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
+		return fmt.Errorf("%w: collision event cannot set supersedes_event_id", ErrInvalidInput)
+	}
+	if ev.Payload.Claim != nil || ev.Payload.Lesson != nil || ev.Payload.Score != nil {
+		return fmt.Errorf("%w: RecordCollision payload may only carry collision", ErrInvalidInput)
+	}
+	colCopy := *ev.Payload.Collision
+	col := &colCopy
+	ev.Payload = &EventPayload{Collision: col}
 	col.CaptureSourceID = strings.TrimSpace(col.CaptureSourceID)
 	col.TargetEventID = strings.TrimSpace(col.TargetEventID)
 	if col.CaptureSourceID == "" || col.TargetEventID == "" || !validCollisionRelation(col.Relation) || !validProb(col.Uncertainty) {

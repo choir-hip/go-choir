@@ -847,26 +847,26 @@ func TestF7WorldModelLessonsAndSourceTrustSeparation(t *testing.T) {
 		t.Fatalf("WorldModelLessons(desk:story:bill) = %v, want [les:new-local les:parent] (retracted excluded, ancestor inherited)", ids)
 	}
 
-	// Seed a capture-desk forecast scored externally by desk:beat:policy (ScoreTextureVsCapture).
-	if err := s.Call(ctx, worldmachine.Event{
-		Envelope: worldmachine.EventEnvelope{
-			ID: "fc:cap", AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeForecast,
-			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
-			CreatedAt: t0, Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:bill"},
-		},
-		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.6, Horizon: horizon, GraceBuffer: time.Minute}},
-	}); err != nil {
-		t.Fatalf("Call fc:cap: %v", err)
-	}
-	// Relational trust > 0, NTooSmall below MinTrustSamples, and CorpusReputation == SourceTrust("corpus:choir", e).
+	// Seed four distinct capture-desk forecasts scored externally once each by desk:beat:policy (ScoreTextureVsCapture).
 	for i := 0; i < 4; i++ {
+		fcID := "fc:cap-" + string(rune('a'+i))
+		if err := s.Call(ctx, worldmachine.Event{
+			Envelope: worldmachine.EventEnvelope{
+				ID: fcID, AuthorEntityID: "desk:capture", Stroke: worldmachine.StrokeForecast,
+				Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+				CreatedAt: t0.Add(time.Duration(i) * time.Minute), Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:bill"},
+			},
+			Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.6, Horizon: horizon, GraceBuffer: time.Minute}},
+		}); err != nil {
+			t.Fatalf("Call %s: %v", fcID, err)
+		}
 		if err := s.RecordScore(ctx, worldmachine.Event{
 			Envelope: worldmachine.EventEnvelope{
 				ID: "sc:ext-" + string(rune('a'+i)), AuthorEntityID: "desk:beat:policy", Stroke: worldmachine.StrokeTrust,
 				Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0.Add(time.Duration(10+i) * time.Minute),
 			},
 			Payload: &worldmachine.EventPayload{Score: &worldmachine.ScoreSpec{
-				ForecastEventID: "fc:cap", Direction: worldmachine.ScoreTextureVsCapture,
+				ForecastEventID: fcID, Direction: worldmachine.ScoreTextureVsCapture,
 				ScorerEntityID: "desk:beat:policy", SubjectEntityID: "desk:capture", Value: 0.85,
 			}},
 		}); err != nil {
@@ -1075,12 +1075,12 @@ func TestF10NeighborhoodVirtualVectorEdgesAndL8NoSelfDelivery(t *testing.T) {
 		t.Fatalf("unexpected Neighborhood results: %+v", nb)
 	}
 
-	// Law L8: MatchSource with sender == forecast author emits NO delivery.
-	if m := worldmachine.MatchSource(snap, "src:grid", "desk:beat:energy"); len(m) != 0 {
-		t.Fatalf("L8 violated: self-delivery emitted: %+v", m)
+	// Law L8 (FourStroke.tla DoMatch): MatchSource with sender == forecast author suppresses the desk deliver record (SuppressDeliver=true) while keeping the host wake match.
+	if m := worldmachine.MatchSource(snap, "src:grid", "desk:beat:energy"); len(m) != 1 || !m[0].SuppressDeliver {
+		t.Fatalf("L8 violated: expected SuppressDeliver=true on self-sent source, got %+v", m)
 	}
-	if m := worldmachine.MatchSource(snap, "src:grid", "desk:capture"); len(m) != 1 || m[0].ForecastEventID != "fc:near" {
-		t.Fatalf("expected non-self delivery to fc:near, got %+v", m)
+	if m := worldmachine.MatchSource(snap, "src:grid", "desk:capture"); len(m) != 1 || m[0].ForecastEventID != "fc:near" || m[0].SuppressDeliver {
+		t.Fatalf("expected non-suppressed delivery to fc:near, got %+v", m)
 	}
 }
 
@@ -1420,5 +1420,139 @@ func TestF13CrossStoreAtomicityOnSQLStore(t *testing.T) {
 	st, settled := snap.Settlements["fc:race"]
 	if supExists && settled && !st.Superseded {
 		t.Fatalf("race produced both live superseder and active (non-superseded) settlement: %+v (returned %+v)", st, settledResult)
+	}
+}
+
+func TestF14SecurityExploitRegressions(t *testing.T) {
+	ctx := context.Background()
+	s := newMemoryWM(t)
+	t0 := baseTime()
+	horizon := t0.Add(time.Hour)
+
+	mustPutEntity(t, s, worldmachine.Entity{ID: "desk:victim", Kind: worldmachine.EntityDesk, CreatedAt: t0})
+	mustPutEntity(t, s, worldmachine.Entity{ID: "desk:attacker", Kind: worldmachine.EntityDesk, CreatedAt: t0})
+
+	if err := s.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:victim", AuthorEntityID: "desk:victim", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0, Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:v"},
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.7, Horizon: horizon, GraceBuffer: time.Minute}},
+	}); err != nil {
+		t.Fatalf("Call fc:victim: %v", err)
+	}
+
+	// B2: OpenOutcomeEvent or non-forecast Call MUST NOT forge R92 supersession.
+	if err := s.OpenOutcomeEvent(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "ev:forged-sup", AuthorEntityID: "desk:attacker", Stroke: worldmachine.StrokeOutcome,
+			Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingSources,
+			CreatedAt: t0.Add(time.Minute), SupersedesEventID: "fc:victim",
+		},
+	}); err == nil {
+		t.Fatal("B2 regression: OpenOutcomeEvent forged SupersedesEventID")
+	}
+	if err := s.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "ev:nonfc-sup", AuthorEntityID: "desk:victim", Stroke: worldmachine.StrokeOutcome,
+			Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0.Add(time.Minute), SupersedesEventID: "fc:victim",
+		},
+	}); err == nil {
+		t.Fatal("B2 regression: non-forecast Call forged SupersedesEventID")
+	}
+
+	// B3: Call MUST NOT smuggle a Score payload to forge third-party external scores.
+	if err := s.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:smuggle", AuthorEntityID: "desk:attacker", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0.Add(time.Minute), Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:v"},
+		},
+		Payload: &worldmachine.EventPayload{
+			Claim: &worldmachine.ClaimSpec{Probability: 0.5, Horizon: horizon, GraceBuffer: time.Minute},
+			Score: &worldmachine.ScoreSpec{
+				ForecastEventID: "fc:victim", Direction: worldmachine.ScoreWorld,
+				ScorerEntityID: "desk:victim", SubjectEntityID: "desk:attacker", Value: 1.0,
+			},
+		},
+	}); err == nil {
+		t.Fatal("B3 regression: Call smuggled Score payload")
+	}
+
+	// N2: Duplicate external scores by the same scorer on the same forecast dedupe to 1 sample (latest value).
+	for i, val := range []float64{0.1, 0.2, 0.3, 0.9} {
+		if err := s.RecordScore(ctx, worldmachine.Event{
+			Envelope: worldmachine.EventEnvelope{
+				ID: "sc:dup-" + string(rune('a'+i)), AuthorEntityID: "desk:attacker", Stroke: worldmachine.StrokeTrust,
+				Tense: worldmachine.TensePast, BackingKind: worldmachine.BackingEvents, CreatedAt: t0.Add(time.Duration(2+i) * time.Minute),
+			},
+			Payload: &worldmachine.EventPayload{Score: &worldmachine.ScoreSpec{
+				ForecastEventID: "fc:victim", Direction: worldmachine.ScoreCrossDesk,
+				ScorerEntityID: "desk:attacker", SubjectEntityID: "desk:victim", Value: val,
+			}},
+		}); err != nil {
+			t.Fatalf("RecordScore dup %d: %v", i, err)
+		}
+	}
+	snap, _ := s.Snapshot(ctx)
+	tr := worldmachine.SourceTrust(snap, "desk:attacker", "desk:victim")
+	if tr.Samples != 1 || math.Abs(tr.MeanAccuracy-0.9) > 1e-9 {
+		t.Fatalf("N2 regression: duplicate scores not deduped to latest: %+v", tr)
+	}
+
+	// N3: Foreign desk cannot inject a lesson into desk:victim or retract desk:victim's lesson.
+	if err := s.Learn(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "les:victim", AuthorEntityID: "desk:victim", Stroke: worldmachine.StrokeLesson,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingEvents,
+			CreatedAt: t0.Add(5 * time.Minute), Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:v"},
+		},
+		Payload: &worldmachine.EventPayload{
+			Lesson: &worldmachine.LessonSpec{Text: "victim lesson", ScopeDeskID: "desk:victim"},
+			Claim:  &worldmachine.ClaimSpec{Probability: 0.7, Horizon: horizon, GraceBuffer: time.Minute},
+		},
+	}, []string{"fc:victim"}); err != nil {
+		t.Fatalf("Learn victim: %v", err)
+	}
+	if err := s.Learn(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "les:inject", AuthorEntityID: "desk:attacker", Stroke: worldmachine.StrokeLesson,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingEvents,
+			CreatedAt: t0.Add(6 * time.Minute), Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:v"},
+		},
+		Payload: &worldmachine.EventPayload{
+			Lesson: &worldmachine.LessonSpec{Text: "injected", ScopeDeskID: "desk:victim"},
+			Claim:  &worldmachine.ClaimSpec{Probability: 0.7, Horizon: horizon, GraceBuffer: time.Minute},
+		},
+	}, []string{"fc:victim"}); err == nil {
+		t.Fatal("N3 regression: foreign desk injected lesson into desk:victim")
+	}
+	if err := s.Learn(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "les:retract-victim", AuthorEntityID: "desk:attacker", Stroke: worldmachine.StrokeLesson,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingEvents,
+			CreatedAt: t0.Add(7 * time.Minute), Horizon: horizon, GraceBuffer: time.Minute, JoinedEntities: []string{"ent:v"},
+		},
+		Payload: &worldmachine.EventPayload{
+			Lesson: &worldmachine.LessonSpec{Text: "evil retract", ScopeDeskID: "desk:attacker", RetractsLessonID: "les:victim"},
+			Claim:  &worldmachine.ClaimSpec{Probability: 0.7, Horizon: horizon, GraceBuffer: time.Minute},
+		},
+	}, nil); err == nil {
+		t.Fatal("N3 regression: foreign desk retracted desk:victim's lesson")
+	}
+
+	// N6: Sealed event with cleartext payload MUST be rejected.
+	if err := s.Call(ctx, worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			ID: "fc:sealed-bad", AuthorEntityID: "desk:victim", Stroke: worldmachine.StrokeForecast,
+			Tense: worldmachine.TenseForecast, BackingKind: worldmachine.BackingClaim,
+			CreatedAt: t0.Add(8 * time.Minute), Horizon: horizon, GraceBuffer: time.Minute,
+			JoinedEntities: []string{"ent:v"}, Sealed: true, PayloadDigest: "sha256:abc",
+		},
+		Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 0.9, Horizon: horizon, GraceBuffer: time.Minute}},
+	}); err == nil {
+		t.Fatal("N6 regression: sealed event accepted cleartext payload")
 	}
 }

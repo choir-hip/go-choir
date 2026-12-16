@@ -93,12 +93,55 @@ type ForecastCheck struct {
 	SupersededBy    string             `json:"superseded_by,omitempty"`
 }
 
+func isSelfOrAncestor(snap *Snapshot, actorID, targetDeskID string) bool {
+	actorID = strings.TrimSpace(actorID)
+	targetDeskID = strings.TrimSpace(targetDeskID)
+	if actorID == "" || targetDeskID == "" {
+		return false
+	}
+	if actorID == targetDeskID {
+		return true
+	}
+	if snap == nil {
+		return false
+	}
+	visited := map[string]bool{targetDeskID: true}
+	cur := targetDeskID
+	for {
+		ent, ok := snap.Entities[cur]
+		if !ok {
+			return false
+		}
+		parent := strings.TrimSpace(ent.ParentEntityID)
+		if parent == "" || visited[parent] {
+			return false
+		}
+		if parent == actorID {
+			return true
+		}
+		visited[parent] = true
+		cur = parent
+	}
+}
+
 func supersederOf(snap *Snapshot, forecastID string) string {
+	target, ok := snap.Events[forecastID]
+	if !ok || target.Envelope.Stroke != StrokeForecast {
+		return ""
+	}
 	var candidates []string
 	for _, ev := range snap.Events {
-		if ev.Envelope.SupersedesEventID == forecastID {
-			candidates = append(candidates, ev.Envelope.ID)
+		if ev.Envelope.SupersedesEventID != forecastID {
+			continue
 		}
+		if ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != target.Envelope.AuthorEntityID {
+			continue
+		}
+		cite, hasCite := snap.Citations[citationKey(ev.Envelope.ID, forecastID)]
+		if !hasCite || cite.Kind != CiteSupersedes {
+			continue
+		}
+		candidates = append(candidates, ev.Envelope.ID)
 	}
 	if len(candidates) == 0 {
 		return ""
@@ -220,17 +263,23 @@ func CheckForecast(snap *Snapshot, forecastID string) (ForecastCheck, error) {
 }
 
 // DeliveryMatch describes one eligible forecast subscription matched by a source.
+// When SuppressDeliver is true (sender == receiver), Law L8 forbids emitting a
+// desk-to-desk deliver inbox record while the host wake still proceeds,
+// matching DoMatch in FourStroke.tla.
 type DeliveryMatch struct {
 	SourceID        string   `json:"source_id"`
 	ForecastEventID string   `json:"forecast_event_id"`
 	ReceiverDeskID  string   `json:"receiver_desk_id"`
 	SenderEntityID  string   `json:"sender_entity_id,omitempty"`
 	MatchedEntities []string `json:"matched_entities"`
+	SuppressDeliver bool     `json:"suppress_deliver,omitempty"`
 }
 
 // MatchSource returns every live, unsuperseded, unsettled forecast subscribed
-// to sourceID under strict per-source Law L4 and Law L8 (no self-delivery when
-// senderEntityID == forecast.AuthorEntityID). Works on sealed forecasts because
+// to sourceID under strict per-source Law L4 and Law L8. When senderEntityID is
+// empty it defaults to src.SourceDeskID; when sender == forecast author,
+// SuppressDeliver is set true (suppressing the L8 self-delivery while keeping
+// the host wake, matching FourStroke.tla). Works on sealed forecasts because
 // routing uses Envelope fields only.
 func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatch {
 	if snap == nil {
@@ -241,6 +290,9 @@ func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatc
 		return nil
 	}
 	senderEntityID = strings.TrimSpace(senderEntityID)
+	if senderEntityID == "" {
+		senderEntityID = strings.TrimSpace(src.SourceDeskID)
+	}
 
 	var out []DeliveryMatch
 	for _, ev := range snap.Events {
@@ -253,19 +305,17 @@ func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatc
 		if supersederOf(snap, ev.Envelope.ID) != "" {
 			continue
 		}
-		if senderEntityID != "" && senderEntityID == ev.Envelope.AuthorEntityID {
-			// Law L8: no delivery has sender == receiver.
-			continue
-		}
 		if !sourceMatchesForecast(ev, src) {
 			continue
 		}
+		suppress := senderEntityID != "" && senderEntityID == ev.Envelope.AuthorEntityID
 		out = append(out, DeliveryMatch{
 			SourceID:        src.ID,
 			ForecastEventID: ev.Envelope.ID,
 			ReceiverDeskID:  ev.Envelope.AuthorEntityID,
 			SenderEntityID:  senderEntityID,
 			MatchedEntities: intersection(ev.Envelope.JoinedEntities, src.Mentions),
+			SuppressDeliver: suppress,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -677,13 +727,27 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 		cur = parent
 	}
 
-	// Collect all retracted lesson IDs.
+	// Collect authenticated retracted lesson IDs (only the lesson's scope desk
+	// or its ancestor may retract it).
 	retracted := make(map[string]bool)
 	for _, ev := range snap.Events {
-		if ev.Envelope.Stroke == StrokeLesson && ev.Payload != nil && ev.Payload.Lesson != nil {
-			if r := strings.TrimSpace(ev.Payload.Lesson.RetractsLessonID); r != "" {
-				retracted[r] = true
-			}
+		if ev.Envelope.Stroke != StrokeLesson || ev.Payload == nil || ev.Payload.Lesson == nil {
+			continue
+		}
+		r := strings.TrimSpace(ev.Payload.Lesson.RetractsLessonID)
+		if r == "" {
+			continue
+		}
+		target, ok := snap.Events[r]
+		if !ok || target.Envelope.Stroke != StrokeLesson || target.Payload == nil || target.Payload.Lesson == nil {
+			continue
+		}
+		targetScope := strings.TrimSpace(target.Payload.Lesson.ScopeDeskID)
+		if targetScope == "" {
+			targetScope = target.Envelope.AuthorEntityID
+		}
+		if isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, targetScope) {
+			retracted[r] = true
 		}
 	}
 
@@ -698,6 +762,9 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 		scopeDesk := strings.TrimSpace(ev.Payload.Lesson.ScopeDeskID)
 		if scopeDesk == "" {
 			scopeDesk = ev.Envelope.AuthorEntityID
+		}
+		if !isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, scopeDesk) {
+			continue
 		}
 		if !lineage[scopeDesk] {
 			continue

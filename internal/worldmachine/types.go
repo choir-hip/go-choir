@@ -196,10 +196,10 @@ type Entity struct {
 // Source is immutable raw material from the world (source(id, arrived_at, body_ref))
 // together with its entity mentions (mentions(source, entity)).
 type Source struct {
-	ID              string            `json:"id"`
-	ArrivedAt       time.Time         `json:"arrived_at"`
-	BodyRef         string            `json:"body_ref"`
-	OriginPublisher string            `json:"origin_publisher,omitempty"`
+	ID              string    `json:"id"`
+	ArrivedAt       time.Time `json:"arrived_at"`
+	BodyRef         string    `json:"body_ref"`
+	OriginPublisher string    `json:"origin_publisher,omitempty"`
 	// SourceDeskID is non-empty when this source was emitted by an internal
 	// Choir desk rather than an independent external publisher (Law L9).
 	SourceDeskID string            `json:"source_desk_id,omitempty"`
